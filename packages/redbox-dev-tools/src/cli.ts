@@ -242,6 +242,7 @@ generate
     parseLanguageDefaults
   )
   .option('--auth <roles>', 'Default roles for auth rules (can be overridden per-route)', val => val.split(','))
+  .option('--public', 'Explicitly allow unauthenticated access (default: protected)')
   .action(async (name, options) => {
     try {
       const globalOptions = program.opts();
@@ -255,6 +256,7 @@ generate
         route: options.route,
         routes: options.routes,
         auth: options.auth,
+        public: options.public,
         navigation: options.nav,
         languageDefaults: options.lang,
         className: options.className,
@@ -307,6 +309,7 @@ generate
   .option('--route <route>', 'Route path (for controllers)')
   .option('--http <verb>', 'HTTP verb (GET, POST, etc.)')
   .option('--auth <roles>', 'Comma-separated list of roles', val => val.split(','))
+  .option('--public', 'Explicitly allow unauthenticated access (default: protected)')
   .option(
     '--nav <nav>',
     'Navigation mappings: type[:containerId]:labelKey[:itemId],... (e.g., menu:plan:create-rdmp:plan-create)',
@@ -329,6 +332,7 @@ generate
         route: options.route,
         http: options.http,
         auth: options.auth,
+        public: options.public,
         navigation: options.nav,
         languageDefaults: options.lang,
         dryRun: globalOptions.dryRun,

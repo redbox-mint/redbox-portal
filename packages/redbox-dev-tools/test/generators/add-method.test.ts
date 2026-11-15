@@ -22,24 +22,13 @@ describe('AddMethodGenerator', () => {
     fs.writeFileSync(
       path.join(coreTypesRoot, 'src', 'controllers', 'index.ts'),
       `
-export const ControllerExports: Record<string, any> = {};
-export const ControllerNames: string[] = [];
+export const existingDeclaration = true;
 `
     );
     fs.writeFileSync(
       path.join(coreTypesRoot, 'src', 'services', 'index.ts'),
       `
-export const ServiceExports: Record<string, any> = {};
-`
-    );
-
-    // Create mock routes.config.ts
-    fs.writeFileSync(
-      path.join(coreTypesRoot, 'src', 'config', 'routes.config.ts'),
-      `
-export const routes: any = {
-    '/': 'RenderViewController.render',
-};
+export const existingDeclaration = true;
 `
     );
 
@@ -63,57 +52,15 @@ export const auth: any = {
     fs.rmSync(tempRoot, { recursive: true, force: true });
   });
 
-  it('defaults a bare route to GET and emits a callable native handler', async function () {
-    this.timeout(30000);
-    const ts = require('typescript') as typeof import('typescript');
-    const file = path.join(coreTypesRoot, 'src', 'controllers', 'StatusController.ts');
-    fs.writeFileSync(file, 'export class Status {}\n');
-    const paths = pathsModule.resolvePaths({ root: tempRoot });
-    await new addMethodGeneratorModule.AddMethodGenerator({
-      file, method: 'show', route: '/status', root: tempRoot, paths,
-    }).generate();
-
-    // Resolve the same public package exports as the dev-tools consumer.
-    const scope = path.join(tempRoot, 'node_modules', '@researchdatabox');
-    fs.mkdirSync(scope, { recursive: true });
-    fs.symlinkSync(path.dirname(require.resolve('@researchdatabox/redbox-core/package.json')),
-      path.join(scope, 'redbox-core'), 'junction');
-    const entry = path.join(coreTypesRoot, 'src', 'registration.ts');
-    fs.writeFileSync(entry, `
-      import type { RedboxExtension } from '@researchdatabox/redbox-core/extensions';
-      import { handlers } from './controllers/StatusController';
-      import { routes } from './config/extensionRoutes';
-      export const registration = { apiVersion: 1, handlers, routes } satisfies RedboxExtension;
-    `);
-    const outDir = path.join(tempRoot, 'compiled');
-    const program = ts.createProgram([entry], {
-      strict: true, skipLibCheck: true, target: ts.ScriptTarget.ES2022,
-      module: ts.ModuleKind.NodeNext, moduleResolution: ts.ModuleResolutionKind.NodeNext,
-      rootDir: path.dirname(entry), outDir, noEmitOnError: true,
-    });
-    const emitted = program.emit();
-    const diagnostics = [...ts.getPreEmitDiagnostics(program), ...emitted.diagnostics];
-    expect(diagnostics.map(d => ts.flattenDiagnosticMessageText(d.messageText, '\n'))).to.deep.equal([]);
-    const { registration } = require(path.join(outDir, 'registration.js'));
-    expect(registration.routes).to.have.length(1);
-    expect(registration.handlers).to.have.length(1);
-    const [factory] = registration.handlers;
-    expect(factory.name).to.equal('StatusController-show');
-    expect(registration.routes[0]).to.include({ method: 'get', path: '/status', handler: factory.name });
-    const responses: unknown[] = [];
-    await factory.create()({}, { json: (value: unknown) => responses.push(value) }, () => {});
-    expect(responses).to.deep.equal([{ data: { message: 'Action show in Status' } }]);
-  });
-
   it('should add a method to an existing controller', async () => {
     const controllerPath = path.join(coreTypesRoot, 'src', 'controllers', 'TestController.ts');
-    fs.writeFileSync(
-      controllerPath,
-      `
-export class Test {
-}
-`
-    );
+    const { ControllerGenerator } = require('../../src/generators/controller');
+    await new ControllerGenerator({
+      root: tempRoot,
+      paths: pathsModule.resolvePaths({ root: tempRoot }),
+      name: 'Test',
+      actions: ['index'],
+    }).generate();
 
     const paths = pathsModule.resolvePaths({ root: tempRoot });
     const generator = new addMethodGeneratorModule.AddMethodGenerator({
@@ -130,18 +77,18 @@ export class Test {
     const content = fs.readFileSync(controllerPath, 'utf-8');
     // console.log('CONTENT:', content);
     expect(content).to.contain('newMethod');
-    expect(content).to.contain('TestController-newMethod');
-    expect(content).to.contain('res.json(');
+    expect(content).to.contain('this.input.newMethod(request)');
 
     const routesContent = fs.readFileSync(path.join(coreTypesRoot, 'src', 'config', 'extensionRoutes.ts'), 'utf-8');
-    expect(routesContent).to.contain('/new-route');
-    expect(routesContent).to.contain('TestController-newMethod');
+    expect(routesContent).to.contain('controller: "TestController"');
 
     const authContent = fs.readFileSync(path.join(coreTypesRoot, 'src', 'config', 'auth.config.ts'), 'utf-8');
     expect(authContent).to.contain("{ path: '/new-route', role: 'Admin', can_read: true }");
 
     const indexContent = fs.readFileSync(path.join(coreTypesRoot, 'src', 'controllers', 'index.ts'), 'utf-8');
-    expect(indexContent).to.contain("export * as TestControllerModule from './TestController'");
+    expect(indexContent).to.contain("from './TestController'");
+    expect(content).to.contain('"newMethod"');
+    expect(content).to.contain('interface TestInput');
   });
 
   it('should add a method to an existing service', async () => {
@@ -149,7 +96,10 @@ export class Test {
     fs.writeFileSync(
       servicePath,
       `
-export class Test {
+export namespace Services {
+  export class Test {
+    public init(): void {}
+  }
 }
 `
     );
@@ -166,9 +116,143 @@ export class Test {
 
     const content = fs.readFileSync(servicePath, 'utf-8');
     expect(content).to.contain('newServiceMethod');
-    expect(content).to.contain('Method newServiceMethod in Test');
+    expect(content).to.contain("return { message: 'Method newServiceMethod in Test' }");
+    expect(content).not.to.contain('_exportedMethods');
 
     const indexContent = fs.readFileSync(path.join(coreTypesRoot, 'src', 'services', 'index.ts'), 'utf-8');
     expect(indexContent).to.contain("export * as TestServiceModule from './TestService'");
+  });
+  it('updates native inputs/exposure once, honors --http and keeps CSRF with explicit public access', async () => {
+    const paths = pathsModule.resolvePaths({ root: tempRoot });
+    const { ControllerGenerator } = require('../../src/generators/controller');
+    await new ControllerGenerator({ root: tempRoot, paths, name: 'Test', actions: ['index'] }).generate();
+    const file = path.join(coreTypesRoot, 'src/controllers/TestController.ts');
+    for (let n = 0; n < 2; n++)
+      await new addMethodGeneratorModule.AddMethodGenerator({
+        root: tempRoot,
+        paths,
+        file,
+        method: 'publish',
+        route: '/public',
+        http: 'POST',
+        public: true,
+      }).generate();
+    const { Project, SyntaxKind } = require('ts-morph');
+    const project = new Project();
+    const source = project.addSourceFileAtPath(file);
+    expect(
+      source
+        .getClass('Test')
+        .getMethods()
+        .filter((m: any) => m.getName() === 'publish')
+    ).to.have.length(1);
+    expect(
+      source
+        .getInterface('TestInput')
+        .getMethods()
+        .filter((m: any) => m.getName() === 'publish')
+    ).to.have.length(1);
+    const routes = project
+      .addSourceFileAtPath(path.join(coreTypesRoot, 'src/config/extensionRoutes.ts'))
+      .getVariableDeclaration('routes')
+      .getInitializerIfKind(SyntaxKind.ArrayLiteralExpression);
+    expect(routes.getElements()).to.have.length(1);
+    expect(routes.getText()).to.contain('method: "post"');
+    expect(routes.getText()).to.contain('"kind": "public"');
+    expect(routes.getText()).to.contain('csrf: true');
+    expect(source.getText()).not.to.contain('express');
+  });
+
+  for (const initiallyPublic of [true, false])
+    it(`rejects a conflicting ${initiallyPublic ? 'public to protected' : 'protected to public'} rerun without changing files`, async () => {
+      const paths = pathsModule.resolvePaths({ root: tempRoot });
+      const { ControllerGenerator } = require('../../src/generators/controller');
+      await new ControllerGenerator({
+        root: tempRoot,
+        paths,
+        name: 'Test',
+        public: initiallyPublic,
+        route: '/rerun',
+        actions: ['read'],
+        auth: initiallyPublic ? undefined : ['Admin'],
+      }).generate();
+      const file = path.join(coreTypesRoot, 'src/controllers/TestController.ts');
+      const routeFile = path.join(coreTypesRoot, 'src/config/extensionRoutes.ts');
+      const authFile = path.join(coreTypesRoot, 'src/config/auth.config.ts');
+      const before = [file, routeFile, authFile].map(f => fs.readFileSync(f, 'utf8'));
+      try {
+        await new addMethodGeneratorModule.AddMethodGenerator({
+          root: tempRoot,
+          paths,
+          file,
+          method: 'read',
+          route: '/rerun',
+          public: !initiallyPublic,
+          auth: initiallyPublic ? ['Admin'] : undefined,
+        }).generate();
+        throw new Error('Expected conflicting route rejection');
+      } catch (error: any) {
+        expect(error.message).to.contain('Conflicting declaration');
+      }
+      expect([file, routeFile, authFile].map(f => fs.readFileSync(f, 'utf8'))).to.deep.equal(before);
+    });
+
+  it('follows the exported factory to its class, input and declared identity', async () => {
+    const paths = pathsModule.resolvePaths({ root: tempRoot });
+    const file = path.join(coreTypesRoot, 'src/controllers/ExampleController.ts');
+    fs.writeFileSync(
+      file,
+      `import {defineController as define} from '@researchdatabox/redbox-core/http';
+      class Unrelated {}
+      export interface Operations {}
+      export class Example { constructor(private readonly input: Operations) {} }
+      export const exampleController = define({name: 'ActualExampleController', actions: [], create: (input: Operations) => new Example(input)});`
+    );
+    await new addMethodGeneratorModule.AddMethodGenerator({
+      root: tempRoot,
+      paths,
+      file,
+      method: 'read',
+      route: '/example',
+    }).generate();
+    const content = fs.readFileSync(file, 'utf8');
+    expect(content).to.contain('this.input.read(request)');
+    expect(content).to.match(/interface Operations\s*{\s*read\(/);
+    expect(fs.readFileSync(path.join(coreTypesRoot, 'src/config/extensionRoutes.ts'), 'utf8')).to.contain(
+      'controller: "ActualExampleController"'
+    );
+    expect(fs.existsSync(path.join(coreTypesRoot, 'src/config/extensionControllers.ts'))).to.equal(false);
+    await new addMethodGeneratorModule.AddMethodGenerator({ root: tempRoot, paths, file, method: 'delete' }).generate();
+    expect(fs.readFileSync(file, 'utf8')).to.contain('this.input.delete(request)');
+  });
+
+  it('rejects methods that collide with the injected input field', () => {
+    expect(
+      () =>
+        new addMethodGeneratorModule.AddMethodGenerator({
+          root: tempRoot,
+          paths: pathsModule.resolvePaths({ root: tempRoot }),
+          file: 'src/controllers/TestController.ts',
+          method: 'input',
+        })
+    ).to.throw('Invalid generated identifier');
+  });
+
+  it('rejects legacy controllers before editing their source', async () => {
+    const file = path.join(coreTypesRoot, 'src/controllers/LegacyController.ts');
+    const original = 'export class Legacy {}';
+    fs.writeFileSync(file, original);
+    try {
+      await new addMethodGeneratorModule.AddMethodGenerator({
+        root: tempRoot,
+        paths: pathsModule.resolvePaths({ root: tempRoot }),
+        file,
+        method: 'read',
+      }).generate();
+      throw new Error('Expected API2 migration guidance');
+    } catch (error: any) {
+      expect(error.message).to.contain('legacy controllers require explicit conversion');
+    }
+    expect(fs.readFileSync(file, 'utf8')).to.equal(original);
   });
 });

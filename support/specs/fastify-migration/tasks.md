@@ -334,7 +334,7 @@ Keep the full Core discovery and browser suites alongside focused provider runs.
 
 ## P6 — Tooling, consumers and WSU
 
-- [ ] **FM-037 — Update generators and v6 scaffold.**
+- [x] **FM-037 — Update generators and v6 scaffold.**
   - Dependencies: G2.
   - Work: generate typed classes/actions, factory inputs, explicit route/policy
     declarations and API2 wiring; update method generator and migration examples.

@@ -47,9 +47,7 @@ export class ServiceGenerator extends Generator {
       await updateServiceIndex({
         project: this.project,
         paths: this.paths,
-        root: this.root,
         serviceName: serviceName,
-        className: className,
         dryRun: this.dryRun
       });
     }

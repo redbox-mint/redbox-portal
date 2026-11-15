@@ -54,6 +54,32 @@ Your hook project's `tsconfig.json` should extend the shared configuration:
 }
 ```
 
+## Fastify extensions with `--template v6`
+
+The package is a portal extension. Install its pack in the deployment and bind
+its concrete module and `ensureNamedQuery` repository inputs through
+`createPortalFastifyApplication`'s `bindings` option; supply typed controller inputs
+through `http.bindings` using `bindControllerFactory`. Supply a writable audit path and the
+finalized `config.custom[hookName].greeting`. The production application owns
+initialization, activation, migration ledger, HTTP admission, drain and close;
+the hook does not create another listener or signal owner. Protected routes need
+ordered policies. The sample status GET is public; the greeting POST uses
+authentication, brand/role checks and CSRF.
+
+Controller, add-method and Angular-page routes use the host's ordered
+`nocache`, `brandingandportal`, `iswebserviceauthenticated`, `brandactor` and
+`checkauth` policies. Supply a path with `/:branding/:portal` parameters and
+the v6 scaffold already includes generated route/controller declarations. Bind
+`GeneratedControllerInputs` through `bindGeneratedControllers`. Write methods select
+`csrf: true`: browser callers send a session token,
+and independently verified API bearer credentials receive the host's exemption.
+
+See [v6 conversion and deployment bindings](../../support/specs/sails-retirement/hook-migration-v6.md)
+and [the generated API2 qualification](../redbox-core/test/http/fastify/GeneratedExtensionMongo.test.ts).
+The latter runs the CLI, strictly compiles a fresh hook, links it through installed
+extension discovery and exercises real protected/public HTTP, CSRF, typed errors
+and a subsequently generated method. Clean packed consumers remain FM-039.
+
 **Note:** Shared runtime path injection for packages such as `rxjs`, `axios`, `lodash`, and `@researchdatabox/sails-ng-common` is handled by the `run-hook-tsc` and `run-hook-mocha` entrypoints, not by hard-coded hook-local `paths` blocks.
 
 ## Compiling TypeScript

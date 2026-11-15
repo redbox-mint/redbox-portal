@@ -6,7 +6,7 @@ import { updateRoutes } from '../../src/utils/config-helper';
 function fixture() {
   const project = new Project({ useInMemoryFileSystem: true, compilerOptions: { module: ts.ModuleKind.CommonJS } });
   const options = {
-    project, target: 'extension' as const, paths: { coreTypes: '/generated/core' },
+    project, paths: { root: '/generated', angular: '/generated/angular', coreTypes: '/generated/core' },
     controllerName: 'GeneratedController', action: 'save', webservice: true, dryRun: false,
   };
   const file = '/generated/core/src/config/extensionRoutes.ts';
@@ -15,7 +15,7 @@ function fixture() {
     assert.equal(project.getFileSystem().readFileSync(file), source.getFullText());
     const js = source.getEmitOutput().getOutputFiles().find(output => output.getFilePath().endsWith('.js'));
     assert.ok(js);
-    const output: { routes?: Array<{ name: string; handler: string; access: string[] }> } = {};
+    const output: { routes?: Array<{ name: string; controller: string; action: string; csrf: boolean }> } = {};
     new Function('exports', js.getText())(output);
     assert.ok(output.routes);
     return output.routes;
@@ -31,10 +31,12 @@ describe('extension route generation', () => {
     for (const route of [`post ${write}`, `get ${write}`, `get ${alias}`, `POST ${write}`, alias])
       await updateRoutes({ ...options, route });
     const handler = 'api-GeneratedController-save';
-    const access = ['noCache', 'brandingAndPortal', 'isWebServiceAuthenticated', 'brandActor', 'checkAuth'];
+    const policy = ['nocache', 'brandingandportal', 'iswebserviceauthenticated', 'brandactor', 'checkauth'];
     const expected = (method: string, path: string) => ({
       name: `${handler}-${method}-${createHash('sha256').update(path).digest('hex').slice(0, 16)}`,
-      method, path, handler, access: method === 'post' ? [...access, 'csrf'] : access,
+      method, path, controller: 'webservice/GeneratedController', action: 'save',
+      access: { kind: 'policies', names: policy }, csrf: method === 'post',
+      api: { method, path, controller: 'webservice/GeneratedController', action: 'save', csrf: method === 'post', policy },
     });
     assert.deepEqual(emit(), [expected('post', write), expected('get', write), expected('get', alias)]);
   });
@@ -43,14 +45,17 @@ describe('extension route generation', () => {
     const { options, emit } = fixture();
     const path = '/item/:"item-id"';
     for (const method of ['head', 'options', 'put', 'patch', 'delete', 'delete'])
-      await updateRoutes({ ...options, route: `${method} ${path}` });
-    await updateRoutes({ ...options, route: `delete ${path}`, webservice: false, action: 'x'.repeat(80) });
+      await updateRoutes({ ...options, webservice: false, route: `${method} ${path}` });
+    await updateRoutes({ ...options, route: 'delete /other', webservice: false, action: 'x'.repeat(80) });
     const routes = emit();
     assert.equal(routes.length, 6);
     assert.equal(new Set(routes.map(route => route.name)).size, 6);
-    assert.deepEqual(routes.map(route => route.access.includes('csrf')), [false, false, true, true, true, true]);
+    assert.deepEqual(routes.map(route => route.csrf), [false, false, true, true, true, true]);
     assert.equal(routes[5].name.length, 100);
-    assert.equal(routes[5].handler, 'GeneratedController-' + 'x'.repeat(80));
+    assert.equal(routes[5].controller, 'GeneratedController');
+    assert.equal(routes[5].action, 'x'.repeat(80));
+    await assert.rejects(updateRoutes({ ...options, webservice: false, route: `delete ${path}`, action: 'other' }),
+      /Conflicting declaration/);
   });
 
   it('rejects invalid inputs and keeps dry runs in memory', async () => {

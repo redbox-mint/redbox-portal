@@ -5,7 +5,7 @@ const { globSync } = require('node:fs');
 
 function expectedTestFiles() {
   const files = new Set(globSync('test/**/*.test.ts'));
-  assert.equal(files.size, 748, 'Review changes to the Core discovery inventory');
+  assert.equal(files.size, 749, 'Review changes to the Core discovery inventory');
   return files;
 }
 
