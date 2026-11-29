@@ -696,8 +696,85 @@ describe('EmailService', function() {
       sinon.stub(EmailService, 'metTriggerCondition').returns('true');
       const sendStub = sinon.stub(EmailService, 'sendMessage').returns(of({ success: true, msg: 'sent' }));
 
+      const chronicle = sinon.spy(EmailService, 'updateChronicle');
+
       await rejects(EmailService.sendRecordNotification('oid-1', record, options, {}, {}), /Invalid email address/);
       expect(sendStub.called).to.be.false;
+      expect(chronicle.calledWithMatch({ emailNotificationOutcome: 'invalid-recipient' })).to.be.true;
+    });
+
+    it('should accept and deduplicate recipient arrays of strings and address objects', async function() {
+      const record = { id: '1', metadata: {} };
+      const options = {
+        template: 'test-template',
+        to: [
+          'researcher@example.edu',
+          ' ',
+          'RESEARCHER@example.edu, library@example.edu',
+          { name: 'Jane Smith', address: 'jane@example.edu' },
+          { address: 'Library@Example.edu' },
+          { name: '', address: 'team@example.edu' },
+        ],
+        triggerCondition: 'true',
+      };
+
+      sinon.stub(EmailService, 'metTriggerCondition').returns('true');
+      sinon.stub(EmailService, 'buildFromTemplateAsync').resolves({ status: 200, body: 'Email Body' });
+      const sendStub = sinon.stub(EmailService, 'sendMessage').returns(of({ success: true, msg: 'sent' }));
+
+      await EmailService.sendRecordNotification('oid-1', record, options, {}, {});
+
+      expect(sendStub.calledOnce).to.be.true;
+      expect(sendStub.firstCall.args[0]).to.equal('researcher@example.edu,library@example.edu,"Jane Smith" <jane@example.edu>,team@example.edu');
+    });
+
+    it('should reject a recipient array with no usable address', async function() {
+      const record = { id: '1', metadata: {} };
+      const options = { template: 'test-template', to: ['', '  ', { address: '' }], triggerCondition: 'true' };
+
+      sinon.stub(EmailService, 'metTriggerCondition').returns('true');
+      const sendStub = sinon.stub(EmailService, 'sendMessage').returns(of({ success: true, msg: 'sent' }));
+      const chronicle = sinon.spy(EmailService, 'updateChronicle');
+
+      await rejects(EmailService.sendRecordNotification('oid-1', record, options, {}, {}), /Invalid email address/);
+      expect(sendStub.called).to.be.false;
+      expect(chronicle.calledWithMatch({ emailNotificationOutcome: 'invalid-recipient' })).to.be.true;
+    });
+  });
+
+  describe('normalizeRecipientAddresses', function() {
+    const { normalizeRecipientAddresses } = require('../../src/services/EmailService');
+
+    it('should re-escape display names containing quotes and backslashes', function() {
+      expect(normalizeRecipientAddresses('"Jane \\"JJ\\" Smith" <jane@example.edu>'))
+        .to.equal('"Jane \\"JJ\\" Smith" <jane@example.edu>');
+      expect(normalizeRecipientAddresses([{ name: 'Lab \\ Ops "North"', address: 'ops@example.edu' }]))
+        .to.equal('"Lab \\\\ Ops \\"North\\"" <ops@example.edu>');
+    });
+
+    it('should flatten address groups to their member mailboxes', function() {
+      expect(normalizeRecipientAddresses('Library: jane@example.edu, john@example.edu;'))
+        .to.equal('jane@example.edu,john@example.edu');
+    });
+
+    it('should produce a list nodemailer delivers to each mailbox once with display names intact', async function() {
+      const realCreateTransport = (nodemailer.createTransport as unknown as sinon.SinonStub).wrappedMethod;
+      const transport = realCreateTransport({ jsonTransport: true });
+      const to = normalizeRecipientAddresses([
+        '"Smith, Jane" <jane@example.edu>, JANE@example.edu',
+        { name: 'Lab \\ Ops "North"', address: 'ops@example.edu' },
+        'Library: lib@example.edu, ops@EXAMPLE.edu;',
+      ]);
+
+      const info = await transport.sendMail({ from: 'noreply@example.edu', to, subject: 'Subject', text: 'Body' });
+      const message = JSON.parse(info.message);
+
+      expect(info.envelope.to).to.deep.equal(['jane@example.edu', 'ops@example.edu', 'lib@example.edu']);
+      expect(message.to).to.deep.equal([
+        { address: 'jane@example.edu', name: 'Smith, Jane' },
+        { address: 'ops@example.edu', name: 'Lab \\ Ops "North"' },
+        { address: 'lib@example.edu', name: '' },
+      ]);
     });
   });
 });

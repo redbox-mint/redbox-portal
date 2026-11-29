@@ -52,17 +52,34 @@ export function emailRecordUrl(brandUrl: unknown, oid: unknown, action: 'view' |
 /**
  * Normalise a rendered recipient list: drop blank entries and keep the first
  * entry for each mailbox address (case-insensitive), so one person receives one copy.
+ *
+ * Accepts the forms nodemailer accepts for `to`: a comma-separated string, a
+ * `{ name, address }` object, or an array of either. Address groups are
+ * flattened to their member mailboxes, so the group name is not kept.
  */
 export function normalizeRecipientAddresses(addresses: unknown): string {
-  if (typeof addresses !== 'string') return '';
   const seen = new Set<string>();
   const unique: string[] = [];
-  for (const { name, address } of addressparser(addresses, { flatten: true })) {
-    const mailbox = address?.trim();
-    if (!mailbox || seen.has(mailbox.toLowerCase())) continue;
+  const add = (name: string | undefined, address: string | undefined) => {
+    const mailbox = typeof address === 'string' ? address.trim() : '';
+    if (!mailbox || seen.has(mailbox.toLowerCase())) return;
     seen.add(mailbox.toLowerCase());
-    unique.push(name ? `"${name.replace(/(["\\])/g, '\\$1')}" <${mailbox}>` : mailbox);
-  }
+    const displayName = typeof name === 'string' ? name.trim() : '';
+    unique.push(displayName ? `"${displayName.replace(/(["\\])/g, '\\$1')}" <${mailbox}>` : mailbox);
+  };
+  const visit = (entry: unknown) => {
+    if (Array.isArray(entry)) {
+      entry.forEach(visit);
+    } else if (typeof entry === 'string') {
+      for (const { name, address } of addressparser(entry, { flatten: true })) add(name, address);
+    } else if (entry && typeof entry === 'object' && typeof (entry as { address?: unknown }).address === 'string') {
+      const { name, address } = entry as { name?: string, address: string };
+      // A plain address string may itself hold a display name or several mailboxes.
+      if (typeof name === 'string' && name.trim()) add(name, address);
+      else visit(address);
+    }
+  };
+  visit(addresses);
   return unique.join(',');
 }
 
