@@ -624,5 +624,80 @@ describe('EmailService', function() {
 
       expect(EmailService.sendMessage.called).to.be.false;
     });
+
+    it('should trim, drop empty entries, and deduplicate rendered to addresses case-insensitively', async function() {
+      const record = {
+        id: '1',
+        metadata: {
+          contributor_ci: { email: ' Researcher@Example.edu ' },
+          contributor_data_manager: { email: 'researcher@example.edu' },
+          extra: '',
+        },
+      };
+      const options = {
+        template: 'test-template',
+        to: '{{record.metadata.contributor_ci.email}}, {{record.metadata.contributor_data_manager.email}}, , {{record.metadata.extra}}, librarian@example.edu, LIBRARIAN@EXAMPLE.EDU',
+        triggerCondition: 'true',
+      };
+
+      sinon.stub(EmailService, 'metTriggerCondition').returns('true');
+      sinon.stub(EmailService, 'buildFromTemplateAsync').resolves({ status: 200, body: 'Email Body' });
+      const sendStub = sinon.stub(EmailService, 'sendMessage').returns(of({ success: true, msg: 'sent' }));
+
+      await EmailService.sendRecordNotification('oid-1', record, options, {}, {});
+
+      expect(sendStub.calledOnce).to.be.true;
+      expect(sendStub.firstCall.args[0]).to.equal('Researcher@Example.edu,librarian@example.edu');
+    });
+
+    it('should preserve quoted display names containing commas when deduplicating to addresses', async function() {
+      const record = { id: '1', metadata: {} };
+      const options = {
+        template: 'test-template',
+        to: '"Smith, Jane" <jane@example.edu>, "smith, jane" <JANE@example.edu>, team@example.edu',
+        triggerCondition: 'true',
+      };
+
+      sinon.stub(EmailService, 'metTriggerCondition').returns('true');
+      sinon.stub(EmailService, 'buildFromTemplateAsync').resolves({ status: 200, body: 'Email Body' });
+      const sendStub = sinon.stub(EmailService, 'sendMessage').returns(of({ success: true, msg: 'sent' }));
+
+      await EmailService.sendRecordNotification('oid-1', record, options, {}, {});
+
+      expect(sendStub.calledOnce).to.be.true;
+      expect(sendStub.firstCall.args[0]).to.equal('"Smith, Jane" <jane@example.edu>,team@example.edu');
+    });
+
+    it('should deduplicate the same mailbox with and without a display name', async function() {
+      const record = { id: '1', metadata: {} };
+      const options = {
+        template: 'test-template',
+        to: '"Smith, Jane" <jane@example.edu>, JANE@example.edu, Jane Smith <jane@example.edu>, Library: lib@example.edu, team@example.edu;',
+        triggerCondition: 'true',
+      };
+
+      sinon.stub(EmailService, 'metTriggerCondition').returns('true');
+      sinon.stub(EmailService, 'buildFromTemplateAsync').resolves({ status: 200, body: 'Email Body' });
+      const sendStub = sinon.stub(EmailService, 'sendMessage').returns(of({ success: true, msg: 'sent' }));
+
+      await EmailService.sendRecordNotification('oid-1', record, options, {}, {});
+
+      expect(sendStub.firstCall.args[0]).to.equal('"Smith, Jane" <jane@example.edu>,lib@example.edu,team@example.edu');
+    });
+
+    it('should reject when rendered to contains only blank entries and commas', async function() {
+      const record = { id: '1', metadata: { ci: '', dm: '   ' } };
+      const options = {
+        template: 'test-template',
+        to: '{{record.metadata.ci}}, {{record.metadata.dm}}, ,',
+        triggerCondition: 'true',
+      };
+
+      sinon.stub(EmailService, 'metTriggerCondition').returns('true');
+      const sendStub = sinon.stub(EmailService, 'sendMessage').returns(of({ success: true, msg: 'sent' }));
+
+      await rejects(EmailService.sendRecordNotification('oid-1', record, options, {}, {}), /Invalid email address/);
+      expect(sendStub.called).to.be.false;
+    });
   });
 });

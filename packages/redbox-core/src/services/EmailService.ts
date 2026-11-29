@@ -27,6 +27,7 @@ import * as fs from 'graceful-fs';
 import { join } from 'node:path';
 import { EmailTemplateError, readEmailTemplateDefault, safeEmailTemplateError, validateEmailTemplate, emailTemplateContextRoots, validateEmailLength, hardenEmailSubject } from './EmailTemplateService';
 import * as nodemailer from 'nodemailer';
+import addressparser from 'nodemailer/lib/addressparser';
 import {isObservable} from "rxjs";
 import {handlebarsCompile} from "@researchdatabox/sails-ng-common";
 import { compileEmailTemplatePreview } from '../utilities/EmailTemplatePreview';
@@ -46,6 +47,23 @@ export interface EmailRenderContext {
 export function emailRecordUrl(brandUrl: unknown, oid: unknown, action: 'view' | 'edit'): string | undefined {
   return typeof brandUrl === 'string' && brandUrl && typeof oid === 'string' && oid
     ? `${brandUrl}/record/${action}/${encodeURIComponent(oid)}` : undefined;
+}
+
+/**
+ * Normalise a rendered recipient list: drop blank entries and keep the first
+ * entry for each mailbox address (case-insensitive), so one person receives one copy.
+ */
+export function normalizeRecipientAddresses(addresses: unknown): string {
+  if (typeof addresses !== 'string') return '';
+  const seen = new Set<string>();
+  const unique: string[] = [];
+  for (const { name, address } of addressparser(addresses, { flatten: true })) {
+    const mailbox = address?.trim();
+    if (!mailbox || seen.has(mailbox.toLowerCase())) continue;
+    seen.add(mailbox.toLowerCase());
+    unique.push(name ? `"${name.replace(/(["\\])/g, '\\$1')}" <${mailbox}>` : mailbox);
+  }
+  return unique.join(',');
 }
 
 export function curateEmailRecordData(data: Record<string, unknown>): Record<string, unknown> {
@@ -668,7 +686,8 @@ export namespace Services {
           brandId: _.get(record, 'metaMetadata.brandId') as string | undefined,
         });
 
-        if (!optionsEvaluated.toRendered) {
+        const toRendered = normalizeRecipientAddresses(optionsEvaluated.toRendered);
+        if (!toRendered) {
           const error = new Error('Invalid email address.');
           this.updateChronicle({ emailNotificationOutcome: 'invalid-recipient' }, [error]);
           throw error;
@@ -684,7 +703,7 @@ export namespace Services {
           throw error;
         }
         const sendResult = await firstValueFrom(this.sendMessage(
-          optionsEvaluated.toRendered,
+          toRendered,
           buildResult['body'] as string,
           (buildResult['subject'] as string | undefined) ?? optionsEvaluated.subjectRendered,
           optionsEvaluated.fromRendered,
