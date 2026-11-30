@@ -54,9 +54,9 @@ import { DOCUMENT, Location, LocationStrategy, PathLocationStrategy } from '@ang
 import { HttpErrorResponse } from '@angular/common/http';
 import {
   AbstractControl,
+  FormArray,
   FormControlStatus,
   FormGroup,
-  FormArray,
   PristineChangeEvent,
   StatusChangeEvent,
   ValueChangeEvent
@@ -85,6 +85,7 @@ import {
   DynamicScriptResponse,
   FormConfigFrame,
   FormRuntimeMeta,
+  type FormRowProofs,
   FormRequestParamsMap,
   FormRequestParamValue,
   FormRuntimeRequestContext,
@@ -104,7 +105,11 @@ import {
   LineagePathsOptional,
 } from '@researchdatabox/sails-ng-common';
 import { FormBaseWrapperComponent } from './component/base-wrapper.component';
+import { DataLocationComponent } from './component/data-location.component';
+import { PublishDataLocationSelectorComponent } from './component/publish-data-location-selector.component';
+import { FileUploadComponent } from './component/file-upload.component';
 import { ControlValidationError, FormComponentsMap, FormService } from './form.service';
+import { FormSaveRows } from './form-save-rows';
 import { FormComponentEventBus } from './form-state/events/form-component-event-bus.service';
 import {
   FormComponentFocusRequestCoordinator
@@ -319,6 +324,7 @@ export class FormComponent extends BaseComponent implements OnDestroy {
    * Indicates whether the form components have been loaded
    */
   componentsLoaded = signal<boolean>(false);
+  protected readonly creatingRecord = signal(false);
   readonly error = this.facade.error;
   public readonly debugState = inject(FormDebugStateService);
   private readonly serverSyncService = inject(FormServerSyncService);
@@ -1307,6 +1313,95 @@ export class FormComponent extends BaseComponent implements OnDestroy {
     return contract?.displayTargets.length ? projectRelatedDisplayMetadata(value, contract) : value;
   }
 
+  private readonly formSaveRows = new FormSaveRows();
+  private readonly repeatableEntryPaths = new WeakMap<FormArray, FormFieldCompMapEntry[]>();
+
+  public rememberLoadedRow(array: FormArray, row: AbstractControl, index: number): void {
+    this.formSaveRows.remember(array, row, index);
+  }
+
+  public forgetLoadedRows(array: FormArray): void {
+    this.formSaveRows.forget(array);
+  }
+
+  public importRows(array: FormArray, isComplete: () => boolean): () => void {
+    return this.formSaveRows.importRows(array, isComplete);
+  }
+
+  public isLoadedRow(array: FormArray, row: AbstractControl): boolean {
+    const oid = this.trimmedParams.oid();
+    return !!oid && this.formConfigMeta['oid'] === oid && this.formSaveRows.isLoadedRow(array, row);
+  }
+
+  public markRowsReadOnly(array: FormArray, renderedCount: () => number): void {
+    this.formSaveRows.markRowsReadOnly(array, renderedCount);
+  }
+
+  public canEditRepeatable(array: FormArray, requiresProofs: boolean): boolean {
+    const editableRowPaths = this.formConfigMeta['editableRowPaths'] as string[] | undefined;
+    if (!editableRowPaths) return !requiresProofs;
+    const path: (string | null)[] = [];
+    let control: AbstractControl = array;
+    while (control.parent) {
+      const parent = control.parent;
+      if (parent instanceof FormArray) {
+        path.unshift(null);
+      } else {
+        const key = Object.keys(parent.controls).find(key => parent.controls[key] === control);
+        if (key === undefined) return false;
+        path.unshift(key);
+      }
+      control = parent;
+    }
+
+    if (control !== this.form || !editableRowPaths.includes(JSON.stringify(path))) return false;
+    if (!requiresProofs) return true;
+    const oid = this.trimmedParams.oid();
+    const proofs = this.formConfigMeta['rowProofs'] as FormRowProofs | undefined;
+    return !!(this.form.enabled && oid && this.formConfigMeta['oid'] === oid && proofs &&
+      this.repeatableEntryPath(array)?.every(entry => this.includesSaveEntry(entry, true)) &&
+      this.formSaveRows.canTrack(array, this.form, proofs));
+  }
+
+  private repeatableEntryPath(array: FormArray): FormFieldCompMapEntry[] | undefined {
+    const cached = this.repeatableEntryPaths.get(array);
+    if (cached) return cached;
+
+    const find = (entries: FormFieldCompMapEntry[]): FormFieldCompMapEntry[] | undefined => {
+      for (const entry of entries) {
+        if (entry.model?.formControl === array) return [entry];
+        const childPath = find(entry.component?.formFieldCompMapEntries ?? []);
+        if (childPath) return [entry, ...childPath];
+      }
+      return undefined;
+    };
+    const path = find(this.componentDefArr);
+    if (path) this.repeatableEntryPaths.set(array, path);
+    return path;
+  }
+
+  private includesSaveEntry(entry: FormFieldCompMapEntry, trackRows: boolean): boolean {
+    const control = entry.model?.formControl;
+    const allowAggregateDisabled = trackRows && (control instanceof FormGroup || control instanceof FormArray);
+    return this.formService.shouldIncludeInFormControlMap(entry, allowAggregateDisabled);
+  }
+
+  private snapshotForSave(proofs?: FormRowProofs, updating = !!proofs) {
+    const excluded = new Set<AbstractControl>();
+    const collectExcluded = (entries: FormFieldCompMapEntry[], parentExcluded = false) => {
+      for (const entry of entries) {
+        const control = entry.model?.formControl;
+        const omit = parentExcluded || !this.includesSaveEntry(entry, !!proofs);
+        if (omit && control) excluded.add(control);
+        collectExcluded(entry.component?.formFieldCompMapEntries ?? [], omit);
+      }
+    };
+    collectExcluded(this.componentDefArr);
+
+    const editableRowPaths = this.formConfigMeta['editableRowPaths'] as string[] | undefined;
+    return this.formSaveRows.snapshot(this.form, control => !excluded.has(control) && !this.isActiveRelatedDisplayControl(control), proofs, updating, editableRowPaths);
+  }
+
   private getComponentDebugInfo(
     formFieldCompMapEntry: FormFieldCompMapEntry,
     parentNamePath: string[] = [],
@@ -1515,8 +1610,35 @@ export class FormComponent extends BaseComponent implements OnDestroy {
     return this.formService.getFormFieldCompMapEntry(name, componentDefArr ?? this.componentDefArr);
   }
 
+  private prepareFieldsForCreate(entries: FormFieldCompMapEntry[]): string | undefined {
+    for (const { component } of entries) {
+      if (!component?.isVisible) continue;
+      if (component instanceof DataLocationComponent || component instanceof FileUploadComponent ||
+          component instanceof PublishDataLocationSelectorComponent) {
+        const problem = component.prepareForCreate();
+        if (problem) return problem;
+      }
+      const problem = this.prepareFieldsForCreate(component?.formFieldCompMapEntries ?? []);
+      if (problem) return problem;
+    }
+    return undefined;
+  }
+
+  protected get hasFailedInitialImport(): boolean {
+    return this.behaviourManager.hasFailedInitialImport;
+  }
+
+  protected get isLoadingRecordMetadata(): boolean {
+    return this.behaviourManager.isLoadingMetadata;
+  }
+
+  protected retryInitialImports(): Promise<void> {
+    return this.behaviourManager.retryInitialImports();
+  }
+
   public async saveForm(options?: SaveOperationEventConfig & SaveRedirectEventConfig): Promise<void> {
-    if (this.saveValidationScope || _isNull(this.saveResponse()) || this.manualConflictResolutionPending()) return;
+    if (this.saveValidationScope || _isNull(this.saveResponse()) || this.manualConflictResolutionPending() ||
+      this.creatingRecord()) return;
     await this.runSaveAttempt(options);
   }
 
@@ -1600,7 +1722,7 @@ export class FormComponent extends BaseComponent implements OnDestroy {
     const ownsSave = () => !this.isDestroyed && this.form === form && this.formLoadRevision === loadRevision &&
       this.trimmedParams.oid() === saveOid && this.trimmedParams.recordType() === recordType &&
       this.trimmedParams.formName() === formName;
-    if (!ownsSave()) return;
+    if (!ownsSave() || this.creatingRecord()) return;
     const conflict = this.formConflictState();
     if (this.saveNavigationPending() || this.saveBlockedByConflict()) {
       complete(createFormSaveFailureEvent({
@@ -1662,6 +1784,31 @@ export class FormComponent extends BaseComponent implements OnDestroy {
 
     if (this.form && formIsModified) {
       if (formIsValid) {
+        const creating = !this.trimmedParams.oid();
+        if (this.behaviourManager.isLoadingMetadata || this.formSaveRows.hasPendingImport(this.form)) {
+          complete(createFormSaveFailureEvent({
+            error: 'Wait for the linked record to finish loading before saving.',
+            formScopeId: this.eventScopeId,
+          }));
+          return;
+        }
+        if (this.behaviourManager.hasPendingRecordImport) {
+          complete(createFormSaveFailureEvent({
+            error: this.hasFailedInitialImport
+              ? 'Retry the initial linked record import before saving.'
+              : 'Retry or change the linked record before saving.',
+            formScopeId: this.eventScopeId,
+          }));
+          return;
+        }
+        const pendingInput = creating ? this.prepareFieldsForCreate(this.componentDefArr) : undefined;
+        if (pendingInput) {
+          complete(createFormSaveFailureEvent({ error: pendingInput, formScopeId: this.eventScopeId }));
+          return;
+        }
+
+        let leavingCreatedRecord = false;
+        if (creating) this.creatingRecord.set(true);
         this.saveValidationErrors.set(undefined);
         this.saveResponse.set(null); // Indicate save in progress
         this.loggerService.info(
@@ -1743,8 +1890,15 @@ export class FormComponent extends BaseComponent implements OnDestroy {
           // edits made after this save payload was sent.
           this.hasUnconfirmedSaveEdits ||= this.hasChangesToSave();
           this.localDirtyRequestControls = new WeakSet<AbstractControl>();
+          const proofs = !creating && this.formConfigMeta['oid'] === saveOid
+            ? this.formConfigMeta['rowProofs'] as FormRowProofs | undefined : undefined;
+          const submitted = proofs && !resolutionRetryAttempted ? this.snapshotForSave(proofs, true) : undefined;
+          const formSaveOptions = proofs ? {
+            ...(formName ? { formName } : {}),
+            ...(submitted?.hasLists ? { rowEdits: submitted.rowEdits } : {}),
+          } : undefined;
           this.form.markAsPristine();
-          if (_isEmpty(this.trimmedParams.oid())) {
+          if (creating) {
             // Actual record creation via RecordService call
             response = await this.recordService.create(
               currentFormValue,
@@ -1754,13 +1908,14 @@ export class FormComponent extends BaseComponent implements OnDestroy {
               concurrency
             );
           } else {
-            // Actual record update via RecordService call
+            // The record version and the row proofs describe the same loaded representation.
             response = await this.recordService.update(
               this.trimmedParams.oid(),
-              currentFormValue,
+              submitted?.metadata ?? currentFormValue,
               targetStep,
               operation,
-              concurrency
+              concurrency,
+              ...(formSaveOptions ? [formSaveOptions] : [])
             );
           }
           if (!ownsSave()) return;
@@ -1853,7 +2008,8 @@ export class FormComponent extends BaseComponent implements OnDestroy {
                 currentFormValue,
                 '',
                 undefined,
-                concurrency
+                concurrency,
+                ...(formSaveOptions ? [{ formName }] : [])
               );
               if (!ownsSave()) return;
               if (this.recordBaselineState() !== requestBaseline) {
@@ -1869,8 +2025,9 @@ export class FormComponent extends BaseComponent implements OnDestroy {
           if (response.wasPersisted()) {
             this.hasUnconfirmedSaveEdits = false;
             this.loggerService.info(`${this.logName}: Form submitted successfully:`, response);
-            if (_isEmpty(this.trimmedParams.oid()) && !_isEmpty(response?.oid)) {
-              const createdOid = String(response?.oid);
+            if (!resolutionRetryAttempted) submitted?.markSaved(response.savedRowProofs, response.confirmedListPaths);
+            if (creating && response.oid) {
+              const createdOid = String(response.oid);
               this.oid.set(createdOid);
               saveOid = createdOid;
               this.locationService.replaceState(this.buildRecordPath('edit', createdOid));
@@ -1890,7 +2047,9 @@ export class FormComponent extends BaseComponent implements OnDestroy {
             // A route-authorised form renders under its own name while the
             // record keeps its stored form, so names are only compared when
             // there is no fingerprint pair to decide the form contract.
-            const formChanged = response.concurrency?.formReloadRequired === true ||
+            const formChanged = response.reloadEditForm === true ||
+              response.concurrency?.formReloadRequired === true ||
+              !!(proofs && resolutionRetryAttempted) ||
               Boolean(
                 (fingerprintsKnown && savedFingerprint !== renderedFingerprint) ||
                 (!fingerprintsKnown && savedFormName && renderedFormName && savedFormName !== renderedFormName) ||
@@ -1905,9 +2064,14 @@ export class FormComponent extends BaseComponent implements OnDestroy {
                 JSON.parse(JSON.stringify(latestValue))
               );
             };
-            const keepChangedFormOpen = formChanged && (!isComplete || hasNewEdits());
-            const closing = isComplete && Boolean(options?.closeOnSave) && !keepChangedFormOpen;
-            const reloadChangedForm = formChanged && !keepChangedFormOpen && !closing;
+            const canClose = isComplete && Boolean(options?.closeOnSave) &&
+              (!creating || !!redirectLocation || this.canNavigateBack());
+            const needsCreatedEditForm = creating && isComplete && !canClose && !redirectLocation &&
+              Array.isArray(this.formConfigMeta['editableRowPaths']);
+            const keepChangedFormOpen = (formChanged || needsCreatedEditForm) && (!isComplete || hasNewEdits());
+            const closing = canClose && !keepChangedFormOpen;
+            const reopenCreated = needsCreatedEditForm && !keepChangedFormOpen;
+            const reloadChangedForm = (formChanged && !keepChangedFormOpen && !closing) || reopenCreated;
             const requireReload = () => this.requireSavedFormReload(
               oid, response, currentFormValue, renderedFingerprint
             );
@@ -1991,7 +2155,7 @@ export class FormComponent extends BaseComponent implements OnDestroy {
             let modelSnapshot: Record<string, unknown> | undefined;
             if (keepChangedFormOpen) {
               requireReload();
-            } else if (formChanged || closing) {
+            } else if (formChanged || closing || reopenCreated) {
               this.formConflictState.set(null);
               this.formConflictReviewState.set(null);
             } else {
@@ -2010,12 +2174,15 @@ export class FormComponent extends BaseComponent implements OnDestroy {
                 formScopeId: this.eventScopeId,
                 requestId: response.requestId,
                 modelSnapshot,
-                closeOnSave: isComplete && !keepChangedFormOpen ? options?.closeOnSave : undefined,
+                closeOnSave: isComplete && !keepChangedFormOpen && options?.closeOnSave ? closing : undefined,
                 redirectLocation: keepChangedFormOpen ? undefined : redirectLocation || undefined,
                 redirectDelaySeconds: options?.redirectDelaySeconds,
               })
             );
-            if (reloadChangedForm) {
+            if (reopenCreated) {
+              leavingCreatedRecord = true;
+              this.finishCreateNavigation(this.buildRecordPath('edit', oid));
+            } else if (reloadChangedForm) {
               this.reloadSavedRecordForm(oid);
             }
             return;
@@ -2087,6 +2254,8 @@ export class FormComponent extends BaseComponent implements OnDestroy {
             formScopeId: this.eventScopeId,
             requestId: failure.requestId,
           }));
+        } finally {
+          if (!leavingCreatedRecord) this.creatingRecord.set(false);
         }
       } else {
         this.saveResponse.set(undefined); // Reset save response
@@ -3229,8 +3398,38 @@ export class FormComponent extends BaseComponent implements OnDestroy {
     }, redirectDelayMs);
   }
 
-  protected changeLocationHref(redirectLocation: string): void {
-    if (this.window?.location) {
+  protected canNavigateBack(): boolean {
+    const browser = this.window as (Window & { navigation?: { canGoBack: boolean } }) | null;
+    return browser?.navigation?.canGoBack ?? false;
+  }
+
+  @HostListener('window:pageshow', ['$event'])
+  protected restoreCreatedRecord(event: PageTransitionEvent): void {
+    const oid = this.trimmedParams.oid();
+    if (event.persisted && this.creatingRecord() && oid) {
+      this.finishCreateNavigation(this.buildRecordPath('edit', oid));
+    }
+  }
+
+  private finishCreateNavigation(path: string, closeOnSave = false): void {
+    try {
+      this.locationService.replaceState(path);
+      this.refreshRequestParamsFromUrl(path);
+      if (!closeOnSave) {
+        this.componentsLoaded.set(false);
+        this.changeLocationHref(path, true);
+      }
+    } catch (error) {
+      this.loggerService.error(`${this.logName}: Could not open the saved record`, error);
+      this.componentsLoaded.set(false);
+      this.store.dispatch(FormActions.loadInitialDataFailure({ error: 'form-load-error' }));
+    }
+  }
+
+  protected changeLocationHref(redirectLocation: string, replace = false): void {
+    if (replace) {
+      this.window?.location.replace(redirectLocation);
+    } else if (this.window?.location) {
       this.window.location.href = redirectLocation;
     }
   }

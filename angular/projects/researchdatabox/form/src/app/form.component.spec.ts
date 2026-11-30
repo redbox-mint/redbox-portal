@@ -1774,6 +1774,7 @@ describe('FormComponent', () => {
         callable: evaluateTransfer,
       }],
     });
+    flushMicrotasks();
     const input = (fixture.nativeElement as HTMLElement).querySelector<HTMLInputElement>('input[type="text"]')!;
     const projectName = formComponent.form!.get('project_name')!;
     expect(evaluateTransfer).toHaveBeenCalledTimes(1);
@@ -2168,6 +2169,33 @@ describe('FormComponent', () => {
       }));
     }
   }
+
+  it('keeps an edit made during create when the saved record needs to reopen', async () => {
+    const { fixture, formComponent } = await createConcurrencyTestForm(false, undefined, '');
+    formComponent.formDefMap!.formConfigMeta = { editableRowPaths: [] };
+    const navigate = spyOn<any>(formComponent, 'changeLocationHref');
+    const title = formComponent.form!.get('title')!;
+    const http = TestBed.inject(HttpTestingController);
+    const url = formComponent.recordService.brandingAndPortalUrl;
+    title.markAsDirty();
+
+    const saving = formComponent.saveForm();
+    const create = http.expectOne({ method: 'POST', url: `${url}/recordmeta/rdmp` });
+    title.setValue('Changed during create');
+    title.markAsDirty();
+    create.flush({ meta: { outcome: 'saved', oid: 'oid-created' } });
+    await saving;
+    fixture.detectChanges();
+
+    expect(navigate).not.toHaveBeenCalled();
+    expect(formComponent.oid()).toBe('oid-created');
+    expect(formComponent.saveNavigationPending()).toBeFalse();
+    expect(formComponent.formReloadRequired()).toBeTrue();
+    expect(fixture.nativeElement.querySelector('.rb-form-components').hasAttribute('inert')).toBeFalse();
+    expect(title.value).toBe('Changed during create');
+    expect(title.dirty).toBeTrue();
+    expectNavigationWarning(formComponent, true);
+  });
 
   it('sends the created record tag on the next strict Save after a never-sync close is cancelled', fakeAsync(async () => {
     const { fixture, formComponent } = await createFormAndWaitForReady({
