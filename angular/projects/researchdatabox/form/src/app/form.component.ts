@@ -2020,13 +2020,10 @@ export class FormComponent extends BaseComponent implements OnDestroy {
                   );
                   if (!ownsSave()) return;
                   if (this.serverSyncRequiresReview(syncResult)) {
-                    const conflict = this.formConflictState();
-                    if (conflict) {
-                      this.parkConflictForReview(conflict);
-                    } else {
-                      this.form.markAsDirty();
-                      this.broadcastFormStatus(false);
-                    }
+                    // The write committed even if the editor could not apply every returned value.
+                    this.adoptConfirmedSaveBaseline(response, currentFormValue, requestBaseline);
+                    this.form.markAsDirty();
+                    this.broadcastFormStatus(false);
                     this.saveResponse.set(response);
                     this.eventBus.publish(
                       createFormSaveFailureEvent({
