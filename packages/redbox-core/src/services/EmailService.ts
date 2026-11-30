@@ -639,7 +639,8 @@ export namespace Services {
     }
 
     private runAddressTemplate(template: string, variables: Record<string, unknown>) {
-      return template?.includes('{{')
+      // Only strings are templates; address objects and arrays pass through to the normaliser.
+      return typeof template === 'string' && template.includes('{{')
         ? handlebarsCompile(template, { strict: true })(this.createRenderData(variables, undefined, false)) : template;
     }
 

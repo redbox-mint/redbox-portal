@@ -728,6 +728,20 @@ describe('EmailService', function() {
       expect(sendStub.firstCall.args[0]).to.equal('researcher@example.edu,library@example.edu,"Jane Smith" <jane@example.edu>,team@example.edu');
     });
 
+    it('should accept a standalone recipient address object', async function() {
+      const record = { id: '1', metadata: {} };
+      const options = { template: 'test-template', to: { name: 'Jane Smith', address: ' Jane@Example.edu ' }, triggerCondition: 'true' };
+
+      sinon.stub(EmailService, 'metTriggerCondition').returns('true');
+      sinon.stub(EmailService, 'buildFromTemplateAsync').resolves({ status: 200, body: 'Email Body' });
+      const sendStub = sinon.stub(EmailService, 'sendMessage').returns(of({ success: true, msg: 'sent' }));
+
+      await EmailService.sendRecordNotification('oid-1', record, options, {}, {});
+
+      expect(sendStub.calledOnce).to.be.true;
+      expect(sendStub.firstCall.args[0]).to.equal('"Jane Smith" <Jane@Example.edu>');
+    });
+
     it('should reject a recipient array with no usable address', async function() {
       const record = { id: '1', metadata: {} };
       const options = { template: 'test-template', to: ['', '  ', { address: '' }], triggerCondition: 'true' };
