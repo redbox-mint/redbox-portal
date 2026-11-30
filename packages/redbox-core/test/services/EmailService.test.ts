@@ -766,6 +766,13 @@ describe('EmailService', function() {
         .to.equal('"Lab \\\\ Ops \\"North\\"" <ops@example.edu>');
     });
 
+    it('should ignore values that are not addresses and non-string display names', function() {
+      expect(normalizeRecipientAddresses(undefined)).to.equal('');
+      expect(normalizeRecipientAddresses(42)).to.equal('');
+      expect(normalizeRecipientAddresses([null, 7, { name: 'No address' }, { address: 5 }, 'a@example.edu'])).to.equal('a@example.edu');
+      expect(normalizeRecipientAddresses({ name: 12, address: 'b@example.edu' })).to.equal('b@example.edu');
+    });
+
     it('should flatten address groups to their member mailboxes', function() {
       expect(normalizeRecipientAddresses('Library: jane@example.edu, john@example.edu;'))
         .to.equal('jane@example.edu,john@example.edu');
