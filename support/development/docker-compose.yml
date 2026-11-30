@@ -115,7 +115,7 @@ services:
     ports:
       - '27017:27017'
   solr:
-    image: solr:latest@sha256:f396e075c4a09e1ec5009fa736792b80e5886319804817e7e334d1c8f05e9c58
+    image: solr:latest@sha256:3b75fc84c3222052b16b8b08dcacaefc581d50d7d9b930b3107ead1952ae4cef
     expose:
       - '8983'
     ports:
