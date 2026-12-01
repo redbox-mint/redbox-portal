@@ -3,7 +3,7 @@ import { relatedDisplayEmptyValue, setRelatedDisplayAbsent } from './form-state/
 import { retainRelatedDisplayValues, relatedDisplayActive } from '@researchdatabox/sails-ng-common';
 import { Injectable, inject } from '@angular/core';
 import { AbstractControl, FormArray, FormGroup, ValueChangeEvent } from '@angular/forms';
-import { get, has, isEqual, set, unset } from 'lodash-es';
+import { get, has, isEqual, isPlainObject, set, unset } from 'lodash-es';
 import { LoggerService } from '@researchdatabox/portal-ng-common';
 import { FormComponentsMap, FormService } from './form.service';
 import { setControlValue } from './form-state/custom-set-value.control';
@@ -21,6 +21,26 @@ export type ServerSyncSkipReason =
 export interface ServerSyncResult {
   patched: string[];
   skipped: Array<{ name: string; reason: ServerSyncSkipReason }>;
+}
+
+// The server may omit optional group children that were blank when submitted.
+function completeBlankGroupChildren(control: AbstractControl, sent: unknown, server: unknown): unknown {
+  if (control instanceof FormArray && Array.isArray(sent) && Array.isArray(server) &&
+      sent.length === server.length && control.length === server.length) {
+    return server.map((row, index) => completeBlankGroupChildren(control.at(index), sent[index], row));
+  }
+  if (!(control instanceof FormGroup) || !isPlainObject(sent) || !isPlainObject(server)) return server;
+
+  const submitted = sent as Record<string, unknown>;
+  const result = { ...server as Record<string, unknown> };
+  for (const [name, child] of Object.entries(control.controls)) {
+    if (Object.hasOwn(result, name)) {
+      result[name] = completeBlankGroupChildren(child, submitted[name], result[name]);
+    } else if (Object.hasOwn(submitted, name) && (submitted[name] === null || submitted[name] === '')) {
+      result[name] = submitted[name];
+    }
+  }
+  return result;
 }
 
 @Injectable({ providedIn: 'root' })
@@ -111,7 +131,7 @@ export class FormServerSyncService {
       const comparison = ancestor ? originalServer : serverValue;
       const present = has(comparison, path);
       const sent = get(sentValue, path);
-      const server = get(comparison, path);
+      const server = completeBlankGroupChildren(control, sent, get(comparison, path));
       if (!present && !replaceMissing) return 'not-in-server';
       if (isEqual(ancestor ? localView(sent, path) : sent, ancestor ? localView(server, path) : server) &&
         (!replaceMissing || present)) return 'unchanged';
@@ -291,7 +311,8 @@ export class FormServerSyncService {
       });
       try {
         for (const target of deferredTargets) setRelatedDisplayAbsent(form.get(target.path)!, true);
-        await setControlValue(control, server, { emitEvent: false });
+        const value = completeBlankGroupChildren(control, get(sentValue, path), server);
+        await setControlValue(control, value, { emitEvent: false });
 
         if (concurrentEditVersion > 0) {
           let restoredVersion = 0;
