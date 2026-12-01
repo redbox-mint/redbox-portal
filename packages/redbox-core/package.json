@@ -82,7 +82,7 @@
     "fs-extra": "11.4.1",
     "genson-js": "0.0.8",
     "glob": "14.0.4",
-    "graceful-fs": "4.2.11",
+    "graceful-fs": "4.2.12",
     "graphql": "16.14.2",
     "graphql-yoga": "6.1.0",
     "handlebars": "4.7.10",
