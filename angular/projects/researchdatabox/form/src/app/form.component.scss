@@ -842,24 +842,18 @@ redbox-generation-side-panel {
   grid-column: 1 / -1 !important;
 }
 
-.rb-form-edit .rb-form-inline-fields .rb-form-contributor-inline__field,
-.rb-form-edit .rb-form-inline-fields .rb-form-inline-fields__field,
-.rb-form-edit .rb-form-contributor-inline .rb-form-inline-fields__field,
-.rb-form-edit .rb-form-contributor-inline .rb-form-contributor-inline__field {
+.rb-form-edit :is(.rb-form-inline-fields, .rb-form-contributor-inline)
+  :is(.rb-form-contributor-inline__field, .rb-form-inline-fields__field) {
   width: 100%;
 }
 
-.rb-form-edit .rb-form-inline-fields .rb-form-field-layout,
-.rb-form-edit .rb-form-inline-fields .rb-form-inline-layout,
-.rb-form-edit .rb-form-contributor-inline .rb-form-field-layout,
-.rb-form-edit .rb-form-contributor-inline .rb-form-inline-layout {
+.rb-form-edit :is(.rb-form-inline-fields, .rb-form-contributor-inline)
+  :is(.rb-form-field-layout, .rb-form-inline-layout) {
   margin-bottom: 0;
 }
 
-.rb-form-edit .rb-form-inline-fields .rb-form-inline-layout,
-.rb-form-edit .rb-form-inline-fields .rb-form-inline-layout__control,
-.rb-form-edit .rb-form-contributor-inline .rb-form-inline-layout,
-.rb-form-edit .rb-form-contributor-inline .rb-form-inline-layout__control {
+.rb-form-edit :is(.rb-form-inline-fields, .rb-form-contributor-inline)
+  :is(.rb-form-inline-layout, .rb-form-inline-layout__control) {
   width: 100%;
 }
 
@@ -898,9 +892,8 @@ redbox-generation-side-panel {
   min-width: 0;
 }
 
-.rb-form-edit .rb-form-related-link-inline .rb-form-field-layout,
-.rb-form-edit .rb-form-related-link-inline .rb-form-inline-layout,
-.rb-form-edit .rb-form-related-link-inline .rb-form-inline-layout__control {
+.rb-form-edit .rb-form-related-link-inline
+  :is(.rb-form-field-layout, .rb-form-inline-layout, .rb-form-inline-layout__control) {
   width: 100%;
   margin-bottom: 0;
 }
