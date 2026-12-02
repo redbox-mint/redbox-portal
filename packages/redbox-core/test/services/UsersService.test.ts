@@ -1,6 +1,6 @@
 import * as sinon from 'sinon';
 import * as AuthorizedEmailAccess from '../../src/utilities/AuthorizedEmailAccess';
-import { of, throwError, Subject, EMPTY, Observable } from 'rxjs';
+import { of, throwError, Subject, EMPTY, Observable, firstValueFrom } from 'rxjs';
 import { UserWLDef } from '../../src/waterline-models/User';
 import {
   setupServiceTestGlobals,
@@ -21,6 +21,7 @@ describe('UsersService', function () {
   let mockUserLink: any;
   let mockRecord: any;
   let mockRole: any;
+  let findMemberships: sinon.SinonStub;
 
   before(async function () {
     const chai = await import('chai');
@@ -49,6 +50,7 @@ describe('UsersService', function () {
     });
 
     mockUser = {
+      schema: { roles: { referenceIdentity: 'memberships', on: 'user_column' } },
       find: sinon.stub().returns(createQueryObject([])),
       findOne: sinon.stub().returns(createQueryObject(null)),
       create: sinon.stub().returns(createQueryObject({ id: 'user-1', username: 'testuser' })),
@@ -91,6 +93,15 @@ describe('UsersService', function () {
         members: sinon.stub().returns(createQueryObject([])),
       }),
     };
+
+    findMemberships = sinon.stub().resolves([]);
+    mockSails.models = { memberships: {
+      schema: {
+        member: { columnName: 'user_column', references: 'user' },
+        permission: { columnName: 'role_column', references: 'role' },
+      },
+      find: findMemberships,
+    } };
 
     setupServiceTestGlobals(mockSails);
     (global as any).User = mockUser;
@@ -580,47 +591,149 @@ describe('UsersService', function () {
     });
   });
 
-  describe('getUsersForBrand', function () {
-    it('should return users for specific brand', async function () {
-      const users = [
-        { id: 'user-1', username: 'user1', roles: [{ branding: 'brand-1' }] },
-        { id: 'user-2', username: 'user2', roles: [{ branding: 'brand-2' }] },
-      ];
-      configureModelMethod(mockUser.find, users);
-
-      const result = await UsersService.getUsersForBrand('brand-1').toPromise();
-
-      expect(result).to.have.length(1);
-      expect(result[0].id).to.equal('user-1');
+  function seedRolePopulation(
+    users: Array<{ id: string; type: string }>,
+    roles: Array<{ id?: string | null; name: string; branding: string; description?: string }>,
+    memberships: Array<{ member?: string | number | null; permission?: string | number | null }>
+  ) {
+    findMemberships.callsFake(async (criteria: { member?: (string | number)[]; permission?: (string | number)[] }) => {
+      const key = criteria.member ? 'member' : 'permission';
+      const ids = new Set(criteria[key]?.map(String));
+      return memberships.filter(row => ids.has(String(row[key])));
     });
+    mockRole.find.callsFake(({ id, branding }: { id?: (string | number)[]; branding?: string }) => {
+      const ids = new Set(id?.map(String));
+      return createQueryObject(roles.filter(role => id ? ids.has(String(role.id)) : role.branding === branding));
+    });
+    mockUser.find.callsFake(({ id, type }: { id?: (string | number)[]; type?: string }) => {
+      const ids = new Set(id?.map(String));
+      return createQueryObject(users.filter(user => (!id || ids.has(user.id)) && (!type || user.type === type)).map(user => ({ ...user })));
+    });
+  }
 
+  describe('getUsersForBrand', function () {
     it('should return empty array for empty brand', async function () {
       const result = await UsersService.getUsersForBrand('').toPromise();
 
       expect(result).to.be.an('array').that.is.empty;
+      sinon.assert.notCalled(mockRole.find);
+      sinon.assert.notCalled(mockUser.find);
     });
 
-    it('should accept brand object', async function () {
-      const users = [{ id: 'user-1', username: 'user1', roles: [{ branding: 'brand-1' }] }];
-      configureModelMethod(mockUser.find, users);
-
-      const result = await UsersService.getUsersForBrand({ id: 'brand-1', name: 'default' }).toPromise();
-
-      expect(result).to.have.length(1);
-    });
-
-    it('should include linked alias users for the brand even when they no longer have brand roles', async function () {
-      configureModelMethod(mockUser.find, [
-        { id: 'primary-1', username: 'primary', roles: [{ branding: 'brand-1' }] },
-        { id: 'alias-1', username: 'alias', linkedPrimaryUserId: 'primary-1', roles: [] },
+    it('matches populated brand members and linked secondaries, including all their roles', async function () {
+      const roles = [
+        { id: 'role-3', name: 'Other', branding: 'brand-2' },
+        { id: 'role-1', name: 'Admin', branding: 'brand-1', description: 'Custom description' },
+        { id: 'role-2', name: 'Researcher', branding: 'brand-1' },
+      ];
+      const primary = { id: 'primary', username: 'primary', type: 'local' };
+      const member = { id: 'member', username: 'member', type: 'oidc' };
+      const alias = { id: 'alias', username: 'alias', type: 'oidc', linkedPrimaryUserId: 'primary' };
+      const external = { id: 'external', username: 'external', type: 'oidc' };
+      seedRolePopulation([primary, member, alias, external], roles, [
+        { member: 'primary', permission: 'role-3' },
+        { member: 'primary', permission: 'role-2' },
+        { member: 'primary', permission: 'role-1' },
+        { member: 'member', permission: 'role-2' },
+        { member: 'external', permission: 'role-3' },
       ]);
       configureModelMethod(mockUserLink.find, [
-        { primaryUserId: 'primary-1', secondaryUserId: 'alias-1', brandId: 'brand-1', status: 'active' },
+        { primaryUserId: 'primary', secondaryUserId: 'alias', brandId: 'brand-1', status: 'active' },
+      ]);
+      const expected = [
+        { ...primary, roles: [roles[1], roles[2], roles[0]] },
+        { ...member, roles: [roles[2]] },
+        { ...alias, roles: [] },
+      ];
+
+      const result = await firstValueFrom(UsersService.getUsersForBrand({ id: 'brand-1', name: 'default' }));
+      expect(result).to.deep.equal(expected);
+      expect(mockUser.find.firstCall.args[0]).to.deep.equal({ id: ['primary', 'member', 'alias'] });
+      sinon.assert.notCalled(mockUser.find.firstCall.returnValue.populate);
+      sinon.assert.calledOnceWithExactly(mockUserLink.find, { brandId: 'brand-1', status: 'active' });
+
+      mockUser.find.resetHistory();
+      mockRole.find.resetHistory();
+      findMemberships.resetHistory();
+      const oidcUsers = await firstValueFrom(UsersService.getUsersForBrand('brand-1', 'oidc'));
+      expect(oidcUsers).to.deep.equal(expected.filter(user => user.type === 'oidc'));
+      sinon.assert.calledOnceWithExactly(mockUser.find, { type: 'oidc' });
+      sinon.assert.calledOnceWithExactly(findMemberships, { member: ['member', 'alias', 'external'] });
+      sinon.assert.callOrder(mockUser.find, findMemberships, mockRole.find);
+      sinon.assert.calledOnceWithExactly(mockRole.find, { id: ['role-2', 'role-3'] });
+    });
+
+    it('matches numeric link and junction IDs to string user and role IDs', async function () {
+      const alias = { id: '42', type: 'oidc' };
+      const member = { id: '7', type: 'oidc' };
+      const role = { id: '9', name: 'Researcher', branding: 'brand-1' };
+      seedRolePopulation([alias, member], [role], [
+        { member: 7, permission: 9 },
+        { member: '7', permission: '9' },
+      ]);
+      configureModelMethod(mockUserLink.find, [
+        { secondaryUserId: 42 },
+        { secondaryUserId: '7' },
       ]);
 
-      const result = await UsersService.getUsersForBrand('brand-1').toPromise();
+      const expected = [{ ...alias, roles: [] }, { ...member, roles: [role] }];
+      expect(await firstValueFrom(UsersService.getUsersForBrand('brand-1'))).to.deep.equal(expected);
+      expect(await firstValueFrom(UsersService.getUsersForBrand('brand-1', 'oidc'))).to.deep.equal(expected);
+      expect(mockUser.find.firstCall.args[0].id.map(String)).to.deep.equal(['7', '42']);
+    });
 
-      expect(result).to.have.length(2);
+    it('omits null, undefined and empty link and junction IDs from database lookups', async function () {
+      const user = { id: 'member', type: 'local' };
+      const role = { id: 'researcher', name: 'Researcher', branding: 'brand-1' };
+      const invalidIds = [null, undefined, ''];
+      seedRolePopulation([user], [role, ...invalidIds.map(id => ({ ...role, id }))], [
+        { member: user.id, permission: role.id },
+        ...invalidIds.map(member => ({ member, permission: role.id })),
+        ...invalidIds.map(permission => ({ member: user.id, permission })),
+      ]);
+      configureModelMethod(mockUserLink.find, invalidIds.map(secondaryUserId => ({ secondaryUserId })));
+
+      expect(await firstValueFrom(UsersService.getUsersForBrand('brand-1'))).to.deep.equal([{ ...user, roles: [role] }]);
+      sinon.assert.calledOnceWithExactly(mockUser.find, { id: [user.id] });
+      expect(findMemberships.args).to.deep.equal([[{ permission: [role.id] }], [{ member: [user.id] }]]);
+      expect(mockRole.find.args).to.deep.equal([[{ branding: 'brand-1' }], [{ id: [role.id] }]]);
+    });
+
+    it('uses the same number of model queries for one or a thousand brand members', async function () {
+      const role = { id: 'researcher', name: 'Researcher', branding: 'brand-1' };
+      for (const size of [1, 1000]) {
+        const users = Array.from({ length: size }, (_, i) => ({ id: `user-${i}`, type: 'local' }));
+        seedRolePopulation(users, [role], users.map(user => ({ member: user.id, permission: role.id })));
+        for (const find of [mockUser.find, mockRole.find, findMemberships, mockUserLink.find]) find.resetHistory();
+
+        const result = await firstValueFrom(UsersService.getUsersForBrand('brand-1'));
+
+        expect(result).to.have.length(size);
+        expect(result.every((user: { roles: unknown[] }) => user.roles[0] === role)).to.equal(true);
+        sinon.assert.calledOnce(mockUser.find);
+        sinon.assert.calledOnce(mockUserLink.find);
+        sinon.assert.calledTwice(mockRole.find);
+        sinon.assert.calledTwice(findMemberships);
+        expect(findMemberships.firstCall.args[0]).to.deep.equal({ permission: ['researcher'] });
+        expect(mockRole.find.lastCall.args[0]).to.deep.equal({ id: ['researcher'] });
+      }
+    });
+
+    it('chunks user and role ID lookups without losing memberships', async function () {
+      const primaryRole = { id: 'brand-role', name: 'Researcher', branding: 'brand-1' };
+      const users = Array.from({ length: 5001 }, (_, i) => ({ id: `user-${i}`, type: 'local' }));
+      const roles = users.map(user => ({ id: `role-${user.id}`, name: 'Other', branding: 'brand-2' }));
+      seedRolePopulation(users, [primaryRole, ...roles], users.flatMap((user, i) => [
+        { member: user.id, permission: primaryRole.id },
+        { member: user.id, permission: roles[i].id },
+      ]));
+
+      const result = await firstValueFrom(UsersService.getUsersForBrand('brand-1'));
+
+      expect(result).to.deep.equal(users.map((user, i) => ({ ...user, roles: [primaryRole, roles[i]] })));
+      expect(mockUser.find.getCalls().map((call: sinon.SinonSpyCall) => call.args[0].id.length)).to.deep.equal([5000, 1]);
+      expect(findMemberships.getCalls().slice(1).map(call => call.args[0].member.length)).to.deep.equal([5000, 1]);
+      expect(mockRole.find.getCalls().slice(1).map((call: sinon.SinonSpyCall) => call.args[0].id.length)).to.deep.equal([5000, 2]);
     });
   });
 
@@ -742,7 +855,6 @@ describe('UsersService', function () {
           name: 'Primary User',
           email: 'primary@test.com',
           accountLinkState: 'active',
-          roles: [{ branding: 'brand-1' }],
         },
         {
           id: 'user-2',
@@ -750,7 +862,6 @@ describe('UsersService', function () {
           name: 'Orphan User',
           email: 'orphan@test.com',
           accountLinkState: 'active',
-          roles: [],
         },
         {
           id: 'user-3',
@@ -758,7 +869,6 @@ describe('UsersService', function () {
           name: 'Linked User',
           email: 'linked@test.com',
           accountLinkState: 'linked-alias',
-          roles: [{ branding: 'brand-1' }],
         },
         {
           id: 'user-4',
@@ -766,8 +876,16 @@ describe('UsersService', function () {
           name: 'Other User',
           email: 'other@test.com',
           accountLinkState: 'active',
-          roles: [{ branding: 'brand-2' }],
         },
+      ]);
+      findMemberships.resolves([
+        { member: 'user-1', permission: 'role-1' },
+        { member: 'user-3', permission: 'role-1' },
+        { member: 'user-4', permission: 'role-2' },
+      ]);
+      configureModelMethod(mockRole.find, [
+        { id: 'role-1', branding: 'brand-1' },
+        { id: 'role-2', branding: 'brand-2' },
       ]);
       configureModelMethod(mockUserLink.find, []);
 
@@ -781,6 +899,9 @@ describe('UsersService', function () {
       });
       expect(result).to.have.length(1);
       expect(result[0].username).to.equal('orphan');
+      sinon.assert.calledOnce(findMemberships);
+      sinon.assert.calledOnce(mockRole.find);
+      sinon.assert.notCalled(mockUser.find.firstCall.returnValue.populate);
     });
 
     it('should exclude users who already have linked accounts of their own', async function () {

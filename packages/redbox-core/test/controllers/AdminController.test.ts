@@ -94,6 +94,38 @@ describe('AdminController', () => {
         expect(payload.data).to.have.length(2);
         expect(payload.data[0].linkedAccountCount).to.equal(1);
         expect(payload.data[1].effectivePrimaryUsername).to.equal('primary-user');
+        sinon.assert.calledOnceWithExactly(UserLink.find as sinon.SinonStub, { brandId: 'brand-1', status: 'active' });
+        expect((global as any).UsersService.getUsersForBrand.firstCall.args[2]).to.deep.equal([
+            { primaryUserId: 'primary-1', secondaryUserId: 'alias-1', brandId: 'brand-1', status: 'active' }
+        ]);
+        sinon.assert.notCalled(User.find as sinon.SinonStub);
+    });
+
+    it('reuses cached primaries across ID types and omits missing IDs from primary lookups', async () => {
+        const invalidIds = [null, undefined, ''];
+        (UserLink.find as sinon.SinonStub).returns(createQueryObject([
+            { primaryUserId: 42, secondaryUserId: 'a' },
+            { primaryUserId: '43', secondaryUserId: 'b' }
+        ]));
+        (User.find as sinon.SinonStub).returns(createQueryObject([{ id: '43', username: 'external-primary' }]));
+        (UsersService.getUsersForBrand as sinon.SinonStub).returns(of([
+            { id: '42', username: 'cached-primary', roles: [] },
+            { id: 'a', username: 'first-alias', linkedPrimaryUserId: 42, roles: [] },
+            { id: 'b', username: 'second-alias', linkedPrimaryUserId: 43, roles: [] },
+            { id: 'c', username: 'third-alias', linkedPrimaryUserId: '43', roles: [] },
+            ...invalidIds.map((linkedPrimaryUserId, index) => ({ id: `invalid-${index}`, roles: [], linkedPrimaryUserId }))
+        ]));
+        const send = sinon.stub(controller as any, 'sendResp');
+
+        await controller.getUsers({ session: { branding: 'default' }, query: {} } as Sails.Req, {} as Sails.Res);
+
+        sinon.assert.calledOnce(User.find as sinon.SinonStub);
+        expect((User.find as sinon.SinonStub).firstCall.args[0].id.map(String)).to.deep.equal(['43']);
+        const { data } = send.firstCall.args[2];
+        expect(data[0].linkedAccountCount).to.equal(1);
+        expect(data[1].effectivePrimaryUsername).to.equal('cached-primary');
+        expect(data[2].effectivePrimaryUsername).to.equal('external-primary');
+        expect(data[3].effectivePrimaryUsername).to.equal('external-primary');
     });
 
     it('paginates after literal search, role, sign-in and disabled filtering with stable sorting', async () => {
@@ -122,6 +154,29 @@ describe('AdminController', () => {
         await controller.getUsers({ session: { branding: 'default' }, query: { page: '1', excludeRole: 'Researcher', candidates: 'true', includeDisabled: 'true' } } as any, {} as any);
         expect(send.firstCall.args[2].data.summary.numFound).to.equal(0);
         expect(send.firstCall.args[2].data.roleCounts.Researcher.active).to.equal(1);
+    });
+
+    it('keeps the legacy array contract with disabled and hidden users, suppressed credentials and brand roles', async () => {
+        const brandRole = { branding: { id: 'brand-1' }, name: 'Researcher' };
+        const fixture = [
+            { id: 'active', username: 'active', name: 'Active', roles: [brandRole, { branding: 'other', name: 'Admin' }], password: 'secret', token: 'token' },
+            { id: 'hidden', username: 'hidden-user', name: 'Hidden', roles: [brandRole] },
+            { id: 'disabled', username: 'disabled', name: 'Disabled', effectiveLoginDisabled: true, roles: [brandRole] }
+        ];
+        (global as any).sails.config.auth.hiddenUsers = ['hidden-user'];
+        (global as any).UsersService.getUsersForBrand.callsFake(() => of(fixture.map(user => ({ ...user }))));
+        (global as any).UsersService.enrichUsersWithEffectiveDisabledState.callsFake(async (rows: unknown[]) => rows);
+        const send = sinon.stub(controller as any, 'sendResp');
+        const req = { session: { branding: 'default' }, query: {} } as Sails.Req;
+        const res = {} as Sails.Res;
+
+        await controller.getUsers(req, res);
+        expect(send.lastCall.args[2].data).to.deep.equal([{
+            id: 'active', username: 'active', name: 'Active', roles: [brandRole], accountLinkState: 'active',
+            linkedAccountCount: 0, effectivePrimaryUsername: 'active', token: 'user-has-token-but-is-suppressed'
+        }]);
+        await controller.getUsers({ ...req, query: { includeDisabled: 'true' } } as Sails.Req, res);
+        expect(send.lastCall.args[2].data.map((user: { id: string }) => user.id)).to.deep.equal(['active', 'disabled']);
     });
 
     it('rejects malformed or unbounded user pagination before reading users', async () => {
