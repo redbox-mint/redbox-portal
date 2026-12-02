@@ -1433,6 +1433,8 @@ export class FormComponent extends BaseComponent implements OnDestroy {
   public canEditRepeatable(array: FormArray, requiresProofs: boolean): boolean {
     const editableRowPaths = this.formConfigMeta['editableRowPaths'] as string[] | undefined;
     if (!editableRowPaths) return !requiresProofs;
+    // OnPush repeatables first render before the root group attaches their controls.
+    if (!this.componentsLoaded()) return false;
     const path: (string | null)[] = [];
     let control: AbstractControl = array;
     while (control.parent) {

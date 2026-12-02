@@ -1,4 +1,5 @@
 import { expect, type Locator, type Page } from '@playwright/test';
+import { ResponseGate } from './response-gate';
 
 export function field(page: Page | Locator, label: string): Locator {
   const labelled = page.getByLabel(label, { exact: true }).first();
@@ -33,4 +34,33 @@ export async function saveForm(page: Page): Promise<void> {
   expect(response.ok()).toBeTruthy();
   expect(await response.finished()).toBeNull();
   await expect(page.locator('redbox-form-save-status [role="status"]')).toContainText(/saved|success/i);
+}
+
+export async function waitForFormReload(page: Page, ready: Locator): Promise<void> {
+  await page.waitForEvent('domcontentloaded');
+  await page.waitForLoadState('load');
+  await expect(ready).toBeVisible();
+  await page.evaluate(() => document.fonts.ready.then(() => undefined));
+}
+
+export async function saveAndReload(
+  page: Page,
+  button: Locator,
+  method: 'POST' | 'PUT',
+  url: RegExp,
+  ready: Locator,
+) {
+  const gate = new ResponseGate(page, { method, url });
+  await gate.install();
+  try {
+    await button.click();
+    const response = await gate.waitForCapture();
+    expect(response.ok()).toBeTruthy();
+    // Capture the body before the browser processes the response and reloads.
+    const body = await response.json();
+    await Promise.all([waitForFormReload(page, ready), gate.release()]);
+    return body;
+  } finally {
+    await gate.dispose();
+  }
 }

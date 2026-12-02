@@ -1,6 +1,7 @@
 import { chromium, type Page, type Request, type Route } from '@playwright/test';
 import { expect, test } from './fixtures/test';
 import type { BrowserDiagnostics } from './fixtures/diagnostics';
+import { waitForFormReload } from './helpers/forms';
 import { MongoClient, ObjectId } from 'mongodb';
 import { writeFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
@@ -48,7 +49,7 @@ test('loads the demo vocabulary and saves, reopens, activates and prints selecte
 
   const saveDraft = () => page.getByRole('button', { name: 'Save draft' }).click();
   const created = await captureSave(page, 'POST', demoType);
-  const [createdResponse] = await Promise.all([created.response, page.waitForEvent('load'), saveDraft()]);
+  const [createdResponse] = await Promise.all([created.response, waitForFormReload(page, title), saveDraft()]);
   const { body: saved, request: createRequest } = createdResponse;
   expect(createdResponse.ok, JSON.stringify(saved)).toBeTruthy();
   const oid = saved.data.redboxOid;
@@ -229,7 +230,7 @@ const save = async (
   } = {}
 ) => {
   const { response } = await captureSave(page, method, id, transformPayload);
-  const reload = waitForReload ? page.waitForEvent('load') : undefined;
+  const reload = waitForReload ? waitForFormReload(page, page.getByRole('textbox', { name: 'Project title' })) : undefined;
   const [data] = await Promise.all([
     response.then(({ ok, body }) => {
       expect(ok, JSON.stringify(body)).toBeTruthy();
