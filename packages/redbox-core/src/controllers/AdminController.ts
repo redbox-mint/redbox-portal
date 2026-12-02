@@ -1,9 +1,10 @@
 import { adminUserListQuery } from '../api-routes/groups/admin-users';
 import { Controllers as controllers } from '../CoreController';
-import { BrandingModel } from '../model';
+import { BrandingModel, RoleModel } from '../model';
 import { firstValueFrom } from 'rxjs';
 import { v4 as uuidv4 } from 'uuid';
 import { UserAttributes } from '../waterline-models/User';
+import { UserLinkAttributes } from '../waterline-models/UserLink';
 
 export namespace Controllers {
   /**
@@ -85,19 +86,29 @@ export namespace Controllers {
         if (signIn !== undefined && (typeof signIn !== 'string' || (signIn && !RolesService.getSignInMethods(brand).includes(signIn)))) {
           return this.sendResp(req, res, { status: 400, displayErrors: [{ detail: 'Invalid sign-in method' }], headers: this.getNoCacheHeaders() });
         }
-        const users = await firstValueFrom(UsersService.getUsersForBrand(brand, signIn as string));
         const links = typeof UserLink !== 'undefined'
-          ? await UserLink.find({ brandId: String(brandId), status: 'active' })
+          ? (await UserLink.find({ brandId: String(brandId), status: 'active' })) as UserLinkAttributes[]
           : [];
-        const linkCountByPrimary = _.countBy(links as globalThis.Record<string, unknown>[], (link: globalThis.Record<string, unknown>) => String(link.primaryUserId ?? ''));
-        const primaryIds = _.uniq(_.map(links as globalThis.Record<string, unknown>[], (link: globalThis.Record<string, unknown>) => String(link.primaryUserId ?? '')));
-        const primaryUsers = _.isEmpty(primaryIds) || typeof User === 'undefined' ? [] : await User.find({ id: primaryIds });
-        const primaryUsernamesById = _.reduce(primaryUsers as globalThis.Record<string, unknown>[], (acc: globalThis.Record<string, string>, user: globalThis.Record<string, unknown>) => {
-          acc[String(user.id ?? '')] = String(user.username ?? '');
-          return acc;
-        }, {} as globalThis.Record<string, string>);
-
-        const enrichedUsers = await UsersService.enrichUsersWithEffectiveDisabledState(users);
+        const users = await firstValueFrom(UsersService.getUsersForBrand(brand, signIn, links));
+        const linkCountByPrimary = new Map<string, number>();
+        for (const link of links) {
+          const id = String(link.primaryUserId ?? '');
+          if (id) linkCountByPrimary.set(id, (linkCountByPrimary.get(id) ?? 0) + 1);
+        }
+        const primaryUsersById = new Map<string, UserAttributes>();
+        if (typeof User !== 'undefined') {
+          for (const user of users) {
+            const id = String(user.id ?? '');
+            if (id) primaryUsersById.set(id, user);
+          }
+          const missingPrimaryIds = _.uniqBy(users.map(user => user.linkedPrimaryUserId).filter(id => id != null && id !== ''), String)
+            .filter(id => !primaryUsersById.has(String(id)));
+          for (const ids of _.chunk(missingPrimaryIds, 5000)) {
+            const primaryUsers = (await User.find({ id: ids })) as UserAttributes[];
+            for (const user of primaryUsers) primaryUsersById.set(String(user.id), user);
+          }
+        }
+        const enrichedUsers = await UsersService.enrichUsersWithEffectiveDisabledState(users, primaryUsersById);
         const includeDisabled = req.query?.includeDisabled === 'true';
         const responseUsers: globalThis.Record<string, unknown>[] = [];
         _.map(enrichedUsers, (user: globalThis.Record<string, unknown>) => {
@@ -106,10 +117,10 @@ export namespace Controllers {
               return;
             }
             user.accountLinkState = user.accountLinkState || 'active';
-            user.linkedAccountCount = linkCountByPrimary[String(user.id ?? '')] || 0;
-            user.effectivePrimaryUsername = _.isEmpty(user.linkedPrimaryUserId)
-              ? user.username
-              : (primaryUsernamesById[String(user.linkedPrimaryUserId ?? '')] || user.username);
+            user.linkedAccountCount = linkCountByPrimary.get(String(user.id ?? '')) ?? 0;
+            const primaryId = String(user.linkedPrimaryUserId ?? '');
+            user.effectivePrimaryUsername =
+              (linkCountByPrimary.has(primaryId) && primaryUsersById.get(primaryId)?.username) || user.username;
             user.token = _.isEmpty(user.token) ? null : "user-has-token-but-is-suppressed";
             user.roles = brandId ? _.filter(user.roles as globalThis.Record<string, unknown>[], (role: globalThis.Record<string, unknown>) => role.branding === brandId || (role.branding as globalThis.Record<string, unknown>)?.id === brandId) : user.roles;
             delete user.password;
@@ -156,9 +167,8 @@ export namespace Controllers {
 
     public async getBrandRoles(req: Sails.Req, res: Sails.Res) {
       const brand = BrandingService.getBrand(req.session.branding as string);
-      const roles = await firstValueFrom(RolesService.getRolesWithBrand(brand));
+      const roles = (await Role.find({ branding: brand.id })) as RoleModel[];
       const visible = roles.filter(role => !sails.config.auth.hiddenRoles.includes(role.name));
-      // No populated user objects (passwords/tokens) leave this endpoint.
       this.sendResp(req, res, { data: RolesService.adminRoleSummary(brand, visible), headers: this.getNoCacheHeaders() });
     }
 
