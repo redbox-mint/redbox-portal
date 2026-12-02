@@ -160,7 +160,12 @@ test('F15 validation save-operations restore ordinary groups after success, reje
   await restored();
   diagnostics.expectFailure({ kind: 'response', method: 'PUT', url: saveUrl, status: 400, count: 1, reason: 'The browser save endpoint returns 400 for real submission validation rejection.' });
   diagnostics.expectFailure({ kind: 'console', url: saveUrl, message: /Failed to load resource.*400/, count: 1, reason: 'Chromium reports the same rejected submit.' });
-  const rejected = adminPage.waitForResponse(response => response.request().method() === 'PUT' && response.url().endsWith(`${record.oid}?operation=submit`));
+  const rejected = adminPage.waitForResponse(response => {
+    const url = new URL(response.url());
+    return response.request().method() === 'PUT' &&
+      url.pathname === `/default/rdmp/recordmeta/${record.oid}` &&
+      url.searchParams.get('operation') === 'submit';
+  });
   await adminPage.getByRole('button', { name: 'Submit for validation', exact: true }).click();
   expect((await (await rejected).json()).meta.problems).toEqual([expect.objectContaining({ kind: 'validation', issues: [expect.objectContaining({ pointer: '/submitValue' })] })]);
   await expect(adminPage.locator('redbox-form-save-status [role="alert"]')).toBeVisible();

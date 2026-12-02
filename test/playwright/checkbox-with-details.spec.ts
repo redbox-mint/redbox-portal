@@ -1,6 +1,7 @@
 import { chromium, type Page, type Request, type Route } from '@playwright/test';
 import { expect, test } from './fixtures/test';
 import type { BrowserDiagnostics } from './fixtures/diagnostics';
+import { preloadSaveFeedbackFont, waitForFormReload } from './helpers/forms';
 import { MongoClient, ObjectId } from 'mongodb';
 import { writeFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
@@ -47,8 +48,9 @@ test('loads the demo vocabulary and saves, reopens, activates and prints selecte
   await description.fill('Instrument export bundles');
 
   const saveDraft = () => page.getByRole('button', { name: 'Save draft' }).click();
+  await preloadSaveFeedbackFont(page);
   const created = await captureSave(page, 'POST', demoType);
-  const [createdResponse] = await Promise.all([created.response, page.waitForEvent('load'), saveDraft()]);
+  const [createdResponse] = await Promise.all([created.response, waitForFormReload(page, title), saveDraft()]);
   const { body: saved, request: createRequest } = createdResponse;
   expect(createdResponse.ok, JSON.stringify(saved)).toBeTruthy();
   const oid = saved.data.redboxOid;
@@ -228,8 +230,9 @@ const save = async (
     transformPayload?: (payload: SavePayload) => SavePayload;
   } = {}
 ) => {
+  if (waitForReload) await preloadSaveFeedbackFont(page);
   const { response } = await captureSave(page, method, id, transformPayload);
-  const reload = waitForReload ? page.waitForEvent('load') : undefined;
+  const reload = waitForReload ? waitForFormReload(page, page.getByRole('textbox', { name: 'Project title' })) : undefined;
   const [data] = await Promise.all([
     response.then(({ ok, body }) => {
       expect(ok, JSON.stringify(body)).toBeTruthy();
@@ -266,6 +269,77 @@ test('initializes a newly selected row after reopening a saved record', async ({
     { value: 'tabulated', details: { volume: '250 CSV files' } },
     { value: 'other', details: { volume: '10 GB', description: 'Custom exports' } },
   ]);
+});
+
+test('saves and submits in the same editor when optional contributor fields are omitted', async ({ adminPage: page }) => {
+  const title = page.getByRole('textbox', { name: 'Project title' });
+  await page.goto(newRecord);
+  await title.fill('Contributor save regression');
+  const draft = await save(page, 'Save draft', 'POST', demoType);
+  const oid = draft.redboxOid;
+  const formName = `checkbox-details-contributor-${oid}`;
+  const editUrl = `${prefix}/record/edit/${oid}`;
+  const contributor = { name: 'Example Investigator', email: 'researcher@example.test' };
+  const mongo = await new MongoClient(process.env.CHECKBOX_DETAILS_MONGO_URL ?? 'mongodb://mongodb:27017', {
+    serverSelectionTimeoutMS: 5000,
+  }).connect();
+  const forms = mongo.db('redbox-portal').collection('form');
+  const records = mongo.db('redbox-storage').collection('record');
+  try {
+    const source = await forms.findOne({ name: draft.metaMetadata.form });
+    expect(source).toBeTruthy();
+    const { _id: _sourceId, ...form } = source!;
+    form.name = formName;
+    form.configuration.name = formName;
+    form.configuration.componentDefinitions.push({
+      name: 'contributor_ci',
+      model: { class: 'GroupModel' },
+      component: { class: 'GroupComponent', config: {
+        componentDefinitions: ['name', 'email', 'orcid', 'ID'].map(name => ({
+          name,
+          layout: { class: 'DefaultLayout', config: { label: name } },
+          model: { class: 'SimpleInputModel' },
+          component: { class: 'SimpleInputComponent' },
+        })),
+      } },
+    });
+    await forms.insertOne(form);
+    await records.updateOne({ redboxOid: oid }, { $set: {
+      'metaMetadata.form': formName,
+      'metadata.contributor_ci': contributor,
+      'metadata.digitalFormatEstimates': [{ value: 'tabulated', details: { volume: '10 GB' } }],
+    } });
+
+    await page.goto(editUrl);
+    await title.fill('Contributor draft edit');
+    const isUpdate = (request: Request) =>
+      request.method() === 'PUT' && new URL(request.url()).pathname === savePath + oid;
+    const saved = page.waitForResponse(response => isUpdate(response.request()));
+    await page.getByRole('button', { name: 'Save draft', exact: true }).click();
+    const first = await saved;
+    expect(first.ok(), await first.text()).toBeTruthy();
+    const firstPayload = first.request().postDataJSON();
+    expect((firstPayload.metadata ?? firstPayload).contributor_ci)
+      .toEqual({ ...contributor, orcid: null, ID: null });
+    expect((await records.findOne({ redboxOid: oid }))?.metadata.contributor_ci).toEqual(contributor);
+    await expect(page.getByText('Saved successfully.', { exact: true })).toBeVisible();
+    await expect(page.getByText('The record was saved, but some server values could not be applied.', { exact: false })).toBeHidden();
+    // The core form throttles successive save requests for 250 ms.
+    await page.waitForTimeout(250);
+    const version = await first.headerValue('etag');
+    expect(version).toBeTruthy();
+
+    await title.fill('Contributor submit edit');
+    const submit = page.waitForRequest(isUpdate);
+    const active = await save(page, 'Activate', 'PUT', oid, { waitForReload: true });
+    expect(await (await submit).headerValue('if-match')).toBe(version);
+    expect(active.workflow.stage).toBe('active');
+    expect((await records.findOne({ redboxOid: oid }))?.metadata.contributor_ci).toEqual(contributor);
+  } finally {
+    await forms.deleteOne({ name: formName });
+    await records.deleteOne({ redboxOid: oid });
+    await mongo.close();
+  }
 });
 
 test('restores saved details when a researcher reselects a choice after its vocabulary loads', async ({ adminPage: page }) => {

@@ -1070,7 +1070,7 @@ describe('FormComponent', () => {
     }
   });
 
-  it('does not publish save success or advance the baseline when post-save server sync requires review', async () => {
+  it('advances the committed revision and keeps the form actionable when post-save sync requires review', async () => {
     const { formComponent } = await createConcurrencyTestForm();
     formComponent.form?.get('title')?.setValue('Mine');
     formComponent.form?.get('title')?.markAsDirty();
@@ -1083,7 +1083,18 @@ describe('FormComponent', () => {
         formFingerprint: 'sha256:form_1',
       },
     });
-    spyOn(formComponent.recordService, 'update').and.resolveTo(response);
+    const update = spyOn(formComponent.recordService, 'update').and.returnValues(
+      Promise.resolve(response),
+      Promise.resolve(persistedSaveResponse({
+        oid: 'oid-123',
+        metadata: { title: 'Reviewed title', notes: 'Loaded notes' },
+        concurrency: {
+          revision: 6,
+          entityTag: `"rb-record-v1.6.${'c'.repeat(43)}"`,
+          formFingerprint: 'sha256:form_1',
+        },
+      }))
+    );
     spyOn((formComponent as any).serverSyncService, 'applyServerMetadata').and.resolveTo({
       patched: [],
       skipped: [{ name: 'title', reason: 'set-failed' }],
@@ -1104,9 +1115,20 @@ describe('FormComponent', () => {
       expect(successEvents).toEqual([]);
       expect(failureEvents).toHaveSize(1);
       expect(failureEvents[0].error).toBe('@form-server-sync-review-message');
-      expect(formComponent.recordBaseline()).toEqual(jasmine.objectContaining({ revision: 4 }));
+      expect(formComponent.recordBaseline()).toEqual(jasmine.objectContaining({
+        revision: 5,
+        entityTag: response.concurrency.entityTag,
+        metadata: { title: 'Server-normalized', notes: 'Loaded notes' },
+      }));
       expect(formComponent.form?.dirty).toBeTrue();
       expect(formComponent.saveResponse()).toBe(response);
+
+      formComponent.form?.get('title')?.setValue('Reviewed title');
+      await formComponent.saveForm();
+
+      expect(update).toHaveBeenCalledTimes(2);
+      expect(update.calls.argsFor(1)[4]).toEqual(response.concurrency);
+      expect(formComponent.recordBaseline()).toEqual(jasmine.objectContaining({ revision: 6 }));
     } finally {
       successSub.unsubscribe();
       failureSub.unsubscribe();

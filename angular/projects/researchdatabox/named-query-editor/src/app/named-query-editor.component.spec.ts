@@ -1,3 +1,4 @@
+import { cloneQuery, sanitizeQuery } from './named-query-draft';
 import { SavedQueryChooserComponent } from './saved-query-chooser.component';
 import {
   validateNamedQueryName,
@@ -1345,12 +1346,12 @@ describe('NamedQueryEditorComponent', () => {
     fixture.detectChanges();
     await component.waitForInit();
 
-    const result = (component as any).cloneQuery({
+    const result = cloneQuery({
       name: 'q',
       collectionName: 'c',
-      mongoQuery: undefined,
-      queryParams: undefined,
-      resultObjectMapping: undefined,
+      mongoQuery: undefined!,
+      queryParams: undefined!,
+      resultObjectMapping: undefined!,
       sort: undefined,
       relatedRecordFilters: undefined,
     });
@@ -1367,12 +1368,12 @@ describe('NamedQueryEditorComponent', () => {
     fixture.detectChanges();
     await component.waitForInit();
 
-    const result = (component as any).sanitizeQuery({
+    const result = sanitizeQuery({
       name: '',
       collectionName: '',
-      mongoQuery: undefined,
-      queryParams: undefined,
-      resultObjectMapping: undefined,
+      mongoQuery: undefined!,
+      queryParams: undefined!,
+      resultObjectMapping: undefined!,
       sort: [],
       expandRelations: true,
       relatedRecordFilters: [],

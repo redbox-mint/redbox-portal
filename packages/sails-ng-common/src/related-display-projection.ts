@@ -1,4 +1,4 @@
-import { formatJsonPointer, parseJsonPointer } from '@jsonjoy.com/json-pointer';
+import { formatJsonPointer, parseJsonPointer } from '@jsonjoy.com/json-pointer/lib/util.js';
 import { normalizeRelatedReferenceValues, readRelatedReference as at } from './related-reference-values';
 import type { RelatedFormDescriptors } from './related-records.model';
 

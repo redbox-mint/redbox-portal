@@ -1,23 +1,19 @@
 import { expect, test } from '../fixtures/test';
 import { openScenario } from './_scenario';
 import { ResponseGate } from '../helpers/response-gate';
-import { field, saveForm } from '../helpers/forms';
+import { field, saveAndReload, saveForm } from '../helpers/forms';
 import { trackRecord } from '../helpers/records';
 
 test('A13 create and update a form through its configured save action', async ({ adminPage, adminCsrfToken, resources }) => {
   await openScenario(adminPage, 'initialisation-modes');
   const title = field(adminPage, 'Title');
   await title.fill('Created in the browser');
-  const created = adminPage.waitForResponse(response => response.request().method() === 'POST' && new URL(response.url()).pathname === '/default/rdmp/recordmeta/e2e-initialisation-modes');
-  await adminPage.getByRole('button', { name: 'Save', exact: true }).click();
-  const response = await created;
-  const body = await response.json();
-  const oid = body.oid ?? body.meta?.oid ?? body.data?.oid;
+  const body = await saveAndReload(adminPage, adminPage.getByRole('button', { name: 'Save', exact: true }),
+    'POST', /\/recordmeta\/e2e-initialisation-modes(?:\?|$)/, title);
+  const oid = body.meta.oid;
   expect(oid).toEqual(expect.any(String));
   trackRecord(adminPage.context().request, adminCsrfToken, resources, oid);
-  expect(response.ok()).toBeTruthy();
-  await expect(adminPage.locator('redbox-form-save-status .alert-success')).toBeVisible();
-  await adminPage.goto(`/default/rdmp/record/edit/${oid}`);
+  await expect(adminPage).toHaveURL(new RegExp(`/record/edit/${oid}$`));
   await expect(title).toHaveValue('Created in the browser');
   await title.fill('Updated in the browser');
   await saveForm(adminPage);
