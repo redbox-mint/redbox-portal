@@ -39,10 +39,14 @@ describe('Deferred admin users and roles', () => {
         userFK: { references: 'user', columnName: 'userFK' },
         roleFK: { references: 'role', columnName: 'roleFK' },
       },
+      find: sinon.stub().resolves([]),
       updateOne: sinon.stub().returns({ set: sinon.stub().resolves({ id: 'membership' }) }),
       destroyOne: sinon.stub().resolves({ id: 'membership' }),
     };
-    (global as any).sails = { ...createMockSails(), models: { memberships: junction } };
+    (global as any).sails = {
+      ...createMockSails({ config: { auth: { hiddenRoles: [] } } }),
+      models: { memberships: junction },
+    };
     (global as any).User = {
       schema: { roles: { referenceIdentity: 'memberships', on: 'userFK' } },
       find: sinon.stub().returns(createQueryObject([user, { id: 'other', roles: [{ branding: 'other' }] }])),
@@ -101,9 +105,71 @@ describe('Deferred admin users and roles', () => {
   });
 
   it('applies sign-in at the database query and still excludes another brand', async () => {
+    junction.find = sinon.stub().resolves([{ userFK: 'u', roleFK: 'Researcher' }]);
+    const findUsers = sinon.stub().returns(createQueryObject([{ id: 'u', type: 'oidc' }]));
+    Object.assign(User, { find: findUsers });
+    const findRoles = sinon.stub();
+    findRoles.withArgs({ branding: 'b' }).returns(createQueryObject(roleRows));
+    findRoles.withArgs({ id: ['Researcher'] }).returns(createQueryObject([roleRows[2]]));
+    Object.assign(Role, { find: findRoles });
+
     const result = await firstValueFrom(users.getUsersForBrand(brand, 'oidc'));
-    expect((global as any).User.find.firstCall.args[0]).to.deep.equal({ type: 'oidc' });
+    sinon.assert.calledOnceWithExactly(findUsers, { type: 'oidc' });
+    sinon.assert.calledOnceWithExactly(junction.find, { userFK: ['u'] });
     expect(result.map(item => item.id)).to.deep.equal(['u']);
+  });
+
+  it('queries brand roles directly for the admin summary', async () => {
+    sails.config.auth.hiddenRoles = ['Librarians'];
+    const controller = new Controllers.Admin();
+    const send = sinon.stub(controller as unknown as { sendResp: (req: Sails.Req, res: Sails.Res, payload: { data: unknown }) => void }, 'sendResp');
+    const query = createQueryObject(roleRows);
+    const find = sinon.stub().returns(query);
+    Object.assign(Role, { find });
+    const getRolesWithBrand = sinon.spy(roles, 'getRolesWithBrand');
+    await controller.getBrandRoles({ session: { branding: 'brand' } } as Sails.Req, {} as Sails.Res);
+
+    sinon.assert.calledOnceWithExactly(find, { branding: 'b' });
+    sinon.assert.notCalled(query.populate);
+    sinon.assert.notCalled(getRolesWithBrand);
+    expect(send.firstCall.args[2].data).to.deep.equal(roles.adminRoleSummary(brand, [roleRows[0], ...roleRows.slice(2)]));
+  });
+
+  it('reuses one out-of-list primary lookup for username and disabled state', async () => {
+    sails.config.auth.hiddenUsers = [];
+    const alias = {
+      id: 'alias', username: 'alias', type: 'oidc', roles: [], accountLinkState: 'linked-alias', linkedPrimaryUserId: 'primary',
+    };
+    const findUsers = sinon.stub();
+    findUsers.withArgs({ type: 'oidc' }).returns(createQueryObject([alias]));
+    findUsers.withArgs({ id: ['primary'] }).returns(createQueryObject([
+      { id: 'primary', username: 'primary-name', type: 'local', loginDisabled: true },
+    ]));
+    Object.assign(User, { find: findUsers });
+    const findLinks = sinon.stub().resolves([{ primaryUserId: 'primary', secondaryUserId: 'alias' }]);
+    Object.assign(globalThis, { UserLink: { find: findLinks } });
+    const controller = new Controllers.Admin();
+    const send = sinon.stub(controller as unknown as { sendResp: (req: Sails.Req, res: Sails.Res, payload: { data: unknown }) => void }, 'sendResp');
+    const req = {
+      session: { branding: 'brand' }, query: { signIn: 'oidc', page: '1', includeDisabled: 'true' },
+    } as Sails.Req;
+    await controller.getUsers(req, {} as Sails.Res);
+
+    sinon.assert.calledOnceWithExactly(findLinks, { brandId: 'b', status: 'active' });
+    sinon.assert.calledTwice(findUsers);
+    expect(send.firstCall.args[2].data).to.deep.equal({
+      records: [{
+        ...alias,
+        effectivePrimaryUsername: 'primary-name',
+        effectiveLoginDisabled: true,
+        disabledByPrimaryUserId: 'primary',
+        disabledByPrimaryUsername: 'primary-name',
+        linkedAccountCount: 0,
+        token: null,
+      }],
+      summary: { numFound: 1, page: 1, start: 0 },
+      roleCounts: {},
+    });
   });
 
   it('exposes enabled methods and the top-level brand default without populated users', () => {

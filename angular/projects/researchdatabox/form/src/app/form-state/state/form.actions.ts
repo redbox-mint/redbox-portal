@@ -33,6 +33,9 @@ export const submitForm = createAction(
 /** A save has entered the transport path, including a reviewed conflict retry. */
 export const submitFormStarted = createAction('[Form] Submit Form Started');
 
+// Starts the same submission state when the component already owns execution.
+export const beginFormSubmit = createAction('[Form] Begin Form Submit');
+
 export const submitFormSuccess = createAction(
   '[Form] Submit Form Success',
   props<{ savedData: any; lastSavedAt: string } & SaveRedirectEventConfig>()

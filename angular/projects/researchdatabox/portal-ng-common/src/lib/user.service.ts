@@ -17,7 +17,7 @@
 // with this program; if not, write to the Free Software Foundation, Inc.,
 // 51 Franklin Street, Fifth Floor, Boston, MA 02110-1301 USA.
 
-import { map, firstValueFrom } from 'rxjs';
+import { map, firstValueFrom, Observable } from 'rxjs';
 import { Inject, Injectable } from '@angular/core';
 import { HttpClient } from '@angular/common/http';
 import { APP_BASE_HREF } from '@angular/common';
@@ -219,13 +219,17 @@ export class UserService extends HttpClientService {
   }
 
   public async getUserPage(options: AdminUserQuery = {}): Promise<AdminUserPage> {
+    return firstValueFrom(this.getUserPage$(options));
+  }
+
+  public getUserPage$(options: AdminUserQuery = {}): Observable<AdminUserPage> {
     const params: Record<string, string> = { page: '1', pageSize: '25' };
     for (const [key, value] of Object.entries(options)) {
       if (value !== undefined && value !== '') params[key] = String(value);
     }
-    return firstValueFrom(this.http.get<AdminUserPage>(`${this.brandingAndPortalUrl}/admin/users/get`, {
+    return this.http.get<AdminUserPage>(`${this.brandingAndPortalUrl}/admin/users/get`, {
       responseType: 'json', observe: 'body', context: this.httpContext, params
-    }));
+    });
   }
 
   public async updateUserDetails(userid: any, details: any) {

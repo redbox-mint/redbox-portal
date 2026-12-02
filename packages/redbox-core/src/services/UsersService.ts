@@ -17,7 +17,7 @@
 // with this program; if not, write to the Free Software Foundation, Inc.,
 // 51 Franklin Street, Fifth Floor, Boston, MA 02110-1301 USA.
 
-import { Observable, of, from, throwError, firstValueFrom, Subscription } from 'rxjs';
+import { Observable, defer, of, from, throwError, firstValueFrom, Subscription } from 'rxjs';
 import { mergeMap as flatMap, map, last } from 'rxjs/operators';
 
 import { isObservable } from 'rxjs';
@@ -29,6 +29,7 @@ import { RoleModel } from '../model/storage/RoleModel';
 import { SearchService } from '../SearchService';
 import { UserModel } from '../model/storage/UserModel';
 import { UserAttributes } from '../waterline-models/User';
+import { UserLinkAttributes } from '../waterline-models/UserLink';
 import { Services as services } from '../CoreService';
 
 import * as crypto from 'crypto';
@@ -40,6 +41,16 @@ export namespace Services {
   type DoneCallback = (err: unknown, user?: unknown, info?: unknown) => void;
   const DEFAULT_AAF_ATTRIBUTES_FIELD = 'https://aaf.edu.au/attributes';
   const DEFAULT_AAF_USERNAME_FIELD = 'sub';
+  const ID_BATCH_SIZE = 5000;
+  type ModelId = string | number;
+  type RoleMembershipRow = Record<string, ModelId>;
+  type UserPrimary = Pick<UserAttributes, 'id' | 'username' | 'loginDisabled'>;
+  type RoleJunction = {
+    schema: Record<string, { columnName?: string; references?: string }>;
+    find: (where: object) => PromiseLike<RoleMembershipRow[]>;
+    updateOne: (where: object) => { set: (values: object) => PromiseLike<unknown> };
+    destroyOne: (where: object) => PromiseLike<unknown>;
+  };
   type BcryptLike = {
     compare: (password: string, hash: string, cb: (err: unknown, res: boolean) => void) => void;
     hash: (password: string, saltRounds: number, cb: (err: unknown, hash: string) => void) => void;
@@ -365,18 +376,21 @@ export namespace Services {
       }
     }
 
-    public async enrichUsersWithEffectiveDisabledState<T extends UserAttributes>(users: T[]): Promise<T[]> {
-      const primaryIds = _.uniq(
-        _.compact(_.map(users, (u: T) => (!_.isEmpty(u.linkedPrimaryUserId) ? String(u.linkedPrimaryUserId) : null)))
-      );
-      const primaryUsers = _.isEmpty(primaryIds) ? [] : await User.find({ id: primaryIds });
-      const primaryUsersById = _.keyBy(primaryUsers as AnyRecord[], (u: AnyRecord) => String(u.id ?? ''));
+    public async enrichUsersWithEffectiveDisabledState<T extends UserAttributes>(
+      users: T[],
+      primaryUsersById?: ReadonlyMap<string, UserPrimary>
+    ): Promise<T[]> {
+      if (!primaryUsersById) {
+        const primaryIds = this.uniqueModelIds(users.map(user => user.linkedPrimaryUserId));
+        const primaryUsers = await this.findInIdBatches([...primaryIds.values()], async id => (await User.find({ id })) as UserPrimary[]);
+        primaryUsersById = new Map(primaryUsers.map(user => [String(user.id), user]));
+      }
 
       return _.map(users, (user: T) => {
         if (user.loginDisabled === true) {
           user.effectiveLoginDisabled = true;
-        } else if (!_.isEmpty(user.linkedPrimaryUserId)) {
-          const primary = primaryUsersById[String(user.linkedPrimaryUserId)];
+        } else if (String(user.linkedPrimaryUserId ?? '') !== '') {
+          const primary = primaryUsersById.get(String(user.linkedPrimaryUserId));
           if (primary != null && primary.loginDisabled === true) {
             user.effectiveLoginDisabled = true;
             user.disabledByPrimaryUserId = String(primary.id ?? '');
@@ -2004,28 +2018,114 @@ export namespace Services {
       return super.getObservable<UserModel[]>(User.find({}).populate('roles'));
     };
 
-    /**
-     * Retrieve all users that hold at least one role for the supplied brand.
-     * @param brand The brand or brand id to scope the search to.
-     */
-    public getUsersForBrand = (brand: BrandingModel | string, signIn?: string): Observable<UserModel[]> => {
+    private getRoleJunction() {
+      // Waterline generates the junction model and its foreign keys.
+      const userModel = User as unknown as { schema: Record<string, { referenceIdentity: string; on: string }> };
+      const association = userModel.schema?.roles;
+      const junction = sails.models?.[association?.referenceIdentity] as unknown as RoleJunction | undefined;
+      const foreignKeys = Object.entries(junction?.schema ?? {}).filter(([, attr]) => attr.references);
+      const userKey = foreignKeys.find(([, attr]) => attr.columnName === association?.on)?.[0];
+      const roleKey = foreignKeys.find(([key]) => key !== userKey)?.[0];
+      if (!junction || !userKey || !roleKey) throw new Error('Role membership storage is unavailable');
+      return { junction, userKey, roleKey };
+    }
+
+    private async findInIdBatches<T>(
+      ids: readonly ModelId[],
+      find: (batch: ModelId[]) => PromiseLike<T[]>
+    ): Promise<T[]> {
+      const results: T[] = [];
+      for (const batch of _.chunk(ids, ID_BATCH_SIZE)) {
+        for (const row of await find(batch)) results.push(row);
+      }
+      return results;
+    }
+
+    private uniqueModelIds(ids: readonly (ModelId | null | undefined)[]): Map<string, ModelId> {
+      const uniqueIds = new Map<string, ModelId>();
+      for (const id of ids) {
+        if (id != null && id !== '') uniqueIds.set(String(id), id);
+      }
+      return uniqueIds;
+    }
+
+    private async attachRolesToUsers<T extends UserAttributes>(users: T[]): Promise<void> {
+      if (users.length === 0) return;
+
+      const { junction, userKey, roleKey } = this.getRoleJunction();
+      const usersById = new Map<string, T>();
+      for (const user of users) {
+        if (user.id != null && user.id !== '') usersById.set(String(user.id), user);
+        user.roles = [];
+      }
+      const memberships = await this.findInIdBatches([...usersById.values()].map(user => user.id), ids =>
+        junction.find({ [userKey]: ids })
+      );
+      const usersByRoleId = new Map<string, { id: ModelId; users: Set<T> }>();
+      for (const row of memberships) {
+        const user = usersById.get(String(row[userKey] ?? ''));
+        const roleId = row[roleKey];
+        if (!user || roleId == null || roleId === '') continue;
+        const key = String(roleId);
+        const members = usersByRoleId.get(key) ?? { id: roleId, users: new Set<T>() };
+        members.users.add(user);
+        usersByRoleId.set(key, members);
+      }
+
+      const roleIds = [...usersByRoleId.values()].map(members => members.id);
+      const roles = await this.findInIdBatches(roleIds, async id => (await Role.find({ id })) as RoleModel[]);
+      // Mongo's populate uses an unsorted role lookup. Use the role IDs to keep
+      // the order consistent across users and batches.
+      roles.sort((a, b) => String(a.id).localeCompare(String(b.id)));
+      for (const role of roles) {
+        for (const user of usersByRoleId.get(String(role.id ?? ''))?.users ?? []) {
+          user.roles!.push(role);
+        }
+      }
+    }
+
+    /** Retrieve brand role members and active linked secondaries. */
+    public getUsersForBrand = (
+      brand: BrandingModel | string,
+      signIn?: string,
+      activeLinks?: readonly UserLinkAttributes[]
+    ): Observable<UserModel[]> => {
       const brandId = typeof brand === 'string' ? brand : _.get(brand, 'id');
       if (_.isEmpty(brandId)) {
         return of([]);
       }
 
-      return super.getObservable<UserModel[]>(User.find(signIn ? { type: signIn } : {}).populate('roles')).pipe(
-        flatMap(async (users: UserModel[]) => {
-          const activeLinks =
-            typeof UserLink !== 'undefined' ? await UserLink.find({ brandId: brandId, status: 'active' }) : [];
-          const linkedSecondaryIds = new Set(
-            _.map(activeLinks as AnyRecord[], (link: unknown) => String((link as AnyRecord).secondaryUserId ?? ''))
+      return defer(async () => {
+        const [usersForSignIn, roles, links] = await Promise.all([
+          signIn ? User.find({ type: signIn }) as PromiseLike<UserModel[]> : null,
+          signIn ? [] : Role.find({ branding: brandId }) as PromiseLike<RoleModel[]>,
+          activeLinks ?? (typeof UserLink !== 'undefined'
+            ? UserLink.find({ brandId, status: 'active' }) as PromiseLike<UserLinkAttributes[]>
+            : []),
+        ]);
+        const linkedSecondaryIds = this.uniqueModelIds(links.map(link => link.secondaryUserId));
+        let users = usersForSignIn;
+        if (users === null) {
+          const brandRoleIds = this.uniqueModelIds(roles.map(role => role.id));
+          let memberIds = new Map<string, ModelId>();
+          if (brandRoleIds.size > 0) {
+            const { junction, userKey, roleKey } = this.getRoleJunction();
+            const memberships = await this.findInIdBatches([...brandRoleIds.values()], ids =>
+              junction.find({ [roleKey]: ids })
+            );
+            memberIds = this.uniqueModelIds(memberships.map(row => row[userKey]));
+          }
+          for (const [key, id] of linkedSecondaryIds) {
+            if (!memberIds.has(key)) memberIds.set(key, id);
+          }
+          users = await this.findInIdBatches([...memberIds.values()], async id =>
+            (await User.find({ id })) as UserModel[]
           );
-          return _.filter(users, (user: UserModel) => {
-            return this.hasRoleInBrand(user, String(brandId)) || linkedSecondaryIds.has(String(user.id ?? ''));
-          });
-        })
-      );
+        }
+        await this.attachRolesToUsers(users);
+        // A role or membership can change between the two junction reads.
+        return users.filter(user => linkedSecondaryIds.has(String(user.id ?? '')) || this.hasRoleInBrand(user, brandId));
+      });
     };
 
     public getEffectiveUser = (userOrId: unknown): Observable<UserModel | null> => {
@@ -2130,18 +2230,16 @@ export namespace Services {
             ];
           }
 
-          const users = await User.find(userWhere).populate('roles');
-          const enrichedUsers = await this.enrichUsersWithEffectiveDisabledState(users as UserAttributes[]);
+          const users = (await User.find(userWhere)) as UserAttributes[];
+          await this.attachRolesToUsers(users);
+          const enrichedUsers = await this.enrichUsersWithEffectiveDisabledState(users);
           let primaryUserIdsWithLinkedAccounts = new Set<string>();
           if (typeof UserLink !== 'undefined' && !_.isEmpty(enrichedUsers)) {
             const candidateUserIds = _.map(enrichedUsers, (user: UserAttributes) => String(user.id ?? ''));
-            const activeLinks = await UserLink.find({
-              status: 'active',
-              primaryUserId: candidateUserIds,
-            });
-            primaryUserIdsWithLinkedAccounts = new Set(
-              _.map(activeLinks as AnyRecord[], (link: unknown) => String((link as AnyRecord).primaryUserId ?? ''))
+            const activeLinks = await this.findInIdBatches(candidateUserIds, async primaryUserId =>
+              (await UserLink.find({ status: 'active', primaryUserId })) as UserLinkAttributes[]
             );
+            primaryUserIdsWithLinkedAccounts = new Set(activeLinks.map(link => String(link.primaryUserId ?? '')));
           }
 
           return _.chain(enrichedUsers)
@@ -2443,18 +2541,7 @@ export namespace Services {
       }
       const newIds = [...(user.roles ?? []).filter(role => String(role.id) !== roleId).map(role => role.id), ...remaining.map(role => String(role.id))];
       await this.assertAdminRoleRetained(user, newIds);
-      // Resolve generated junction/foreign-key names from Waterline rather than hard-coding Mongo names.
-      const userModel = User as unknown as { schema: Record<string, { referenceIdentity: string; on: string }> };
-      const association = userModel.schema.roles;
-      const junction = sails.models[association.referenceIdentity] as unknown as {
-        schema: Record<string, { columnName?: string; references?: string }>;
-        updateOne: (where: AnyRecord) => { set: (values: AnyRecord) => Promise<unknown> };
-        destroyOne: (where: AnyRecord) => Promise<unknown>;
-      };
-      const foreignKeys = Object.entries(junction.schema).filter(([, attr]) => attr.references);
-      const userKey = foreignKeys.find(([, attr]) => attr.columnName === association.on)?.[0];
-      const roleKey = foreignKeys.find(([key]) => key !== userKey)?.[0];
-      if (!userKey || !roleKey) throw new Error('Role membership storage is unavailable');
+      const { junction, userKey, roleKey } = this.getRoleJunction();
       const where = { [userKey]: userId, [roleKey]: roleId };
       const changed = current.length === 1
         ? await junction.updateOne(where).set({ [roleKey]: remaining[0].id })

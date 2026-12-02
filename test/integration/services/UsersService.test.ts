@@ -18,6 +18,9 @@ describe('The UsersService', function () {
       await firstValueFrom(UsersService.updateUserRoles(user.id, roles.filter(role => role.name !== 'Admin').map(role => role.id)));
       const updated = await firstValueFrom(UsersService.getUserWithId(user.id));
       expect(RolesService.getRoleWithName(updated.roles, 'Admin')).to.be.undefined;
+      const members = await firstValueFrom(UsersService.getUsersForBrand(brand, 'local'));
+      const listed = members.find(member => member.id === user.id);
+      expect(listed?.roles).to.have.deep.members(updated.roles);
     } finally {
       await User.destroy({ id: user.id });
     }

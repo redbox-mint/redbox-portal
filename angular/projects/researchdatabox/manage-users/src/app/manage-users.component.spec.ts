@@ -1,10 +1,12 @@
 import { CommonModule } from '@angular/common';
 import { A11yModule, CdkTrapFocus } from '@angular/cdk/a11y';
+import { HttpRequest, provideHttpClient } from '@angular/common/http';
+import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
 import { AdminPagerComponent, AdminDiscardDialogComponent, AdminModalDirective, AdminCountPipe } from '@researchdatabox/portal-ng-common';
 import { By } from '@angular/platform-browser';
-import { TestBed, ComponentFixture } from '@angular/core/testing';
+import { TestBed, ComponentFixture, fakeAsync, tick } from '@angular/core/testing';
 import { ManageUsersComponent } from './manage-users.component';
-import { ApplicationRef, ChangeDetectorRef, Injector, NgZone, runInInjectionContext } from '@angular/core';
+import { ApplicationRef, ChangeDetectorRef, InjectionToken, Injector, NgZone, runInInjectionContext } from '@angular/core';
 import { APP_BASE_HREF } from '@angular/common';
 import { FormsModule, FormBuilder, ReactiveFormsModule } from '@angular/forms';
 import { UtilityService, LoggerService, TranslationService, ConfigService, UserService, I18NextPipe, AdminDatePipe } from '@researchdatabox/portal-ng-common';
@@ -17,6 +19,8 @@ let translationService: any;
 let fixtures: ComponentFixture<ManageUsersComponent>[] = [];
 const username = 'testUser';
 const password = 'very-scary-password';
+const HTTP_USER_SERVICE = new InjectionToken<UserService>('HTTP_USER_SERVICE');
+const isUserPageRequest = (request: HttpRequest<unknown>): boolean => request.url.endsWith('/admin/users/get');
 
 const baseRolesData = [
   {
@@ -148,6 +152,8 @@ describe('ManageUsersComponent', () => {
         ModalModule
       ],
       providers: [
+        provideHttpClient(),
+        provideHttpClientTesting(),
         FormBuilder,
         {
           provide: APP_BASE_HREF,
@@ -165,13 +171,16 @@ describe('ManageUsersComponent', () => {
         },
         {
           provide: UserService,
-          useValue: userService
+          useFactory: () => userService
+        },
+        {
+          provide: HTTP_USER_SERVICE,
+          useClass: UserService
         }
       ]
     });
 
     TestBed.inject(FormBuilder);
-    TestBed.inject(UserService);
     await testModule.compileComponents();
   });
 
@@ -246,7 +255,301 @@ describe('ManageUsersComponent', () => {
     ));
   }
 
-  for (const readMethod of ['getBrandRoles', 'getUsers']) {
+  function startHttpLoad() {
+    userService = TestBed.inject(HTTP_USER_SERVICE);
+    const http = TestBed.inject(HttpTestingController);
+    const fixture = TestBed.createComponent(ManageUsersComponent);
+    fixture.detectChanges();
+    tick();
+    return { fixture, app: fixture.componentInstance, http };
+  }
+
+  function userPage(page = 1, numFound = usersData.length) {
+    return { records: usersData, summary: { page, start: (page - 1) * 25, numFound }, roleCounts: {} };
+  }
+
+  function finishHttpLoad(fixture: ComponentFixture<ManageUsersComponent>, http: HttpTestingController) {
+    http.expectOne(request => request.url.endsWith('/admin/roles/get')).flush(rolesData);
+    http.expectOne(request => request.url.endsWith('/admin/users/options')).flush({ signInMethods: ['local'] });
+    http.expectOne(isUserPageRequest).flush(userPage());
+    tick();
+    fixture.detectChanges();
+    tick();
+  }
+
+  function enterSearchText(fixture: ComponentFixture<ManageUsersComponent>, text: string) {
+    const input: HTMLInputElement = fixture.nativeElement.querySelector('#manage-users-search');
+    input.value = text;
+    input.dispatchEvent(new Event('input'));
+  }
+
+  it('starts the first users page while roles and sign-in methods are still pending', fakeAsync(() => {
+    const { app, http } = startHttpLoad();
+    const roles = http.expectOne(request => request.url.endsWith('/admin/roles/get'));
+    const options = http.expectOne(request => request.url.endsWith('/admin/users/options'));
+    const page = http.expectOne(isUserPageRequest);
+    expect(page.request.params.get('page')).toBe('1');
+    expect(page.request.params.has('role')).toBeFalse();
+    expect(page.request.params.has('signIn')).toBeFalse();
+
+    page.flush(userPage());
+    tick();
+    expect(app.totalUsers).toBe(usersData.length);
+    expect(app.loadPending).toBeTrue();
+    roles.flush(rolesData);
+    options.flush({ signInMethods: ['local'] });
+    tick();
+    expect(app.loadPending).toBeFalse();
+    expect(app.allRoles).toEqual(rolesData);
+    expect(app.signInMethods).toEqual(['local']);
+    http.verify();
+  }));
+
+  it('debounces rapid typing to one trimmed request and skips an unchanged query', fakeAsync(() => {
+    const { fixture, app, http } = startHttpLoad();
+    finishHttpLoad(fixture, http);
+    app.changePage(2);
+    http.expectOne(isUserPageRequest).flush(userPage(2, 50));
+    tick();
+
+    enterSearchText(fixture, 'h');
+    tick(100);
+    enterSearchText(fixture, 'har');
+    tick(100);
+    enterSearchText(fixture, ' harrison ');
+    tick(299);
+    http.expectNone(isUserPageRequest);
+    tick(1);
+
+    const page = http.expectOne(isUserPageRequest);
+    expect(page.request.params.get('query')).toBe('harrison');
+    expect(page.request.params.get('page')).toBe('1');
+    page.flush(userPage(1, 1));
+    tick();
+    enterSearchText(fixture, 'harrison');
+    tick(300);
+    http.expectNone(isUserPageRequest);
+    http.verify();
+  }));
+
+  it('applies a pending search at page one when Next is clicked', fakeAsync(() => {
+    const { fixture, app, http } = startHttpLoad();
+    finishHttpLoad(fixture, http);
+    app.changePage(2);
+    http.expectOne(isUserPageRequest).flush(userPage(2, 75));
+    tick();
+    fixture.detectChanges();
+
+    enterSearchText(fixture, 'harrison');
+    tick(100);
+    const next: HTMLButtonElement = fixture.nativeElement.querySelector('rb-admin-pager li:last-child button');
+    next.click();
+
+    const search = http.expectOne(isUserPageRequest);
+    expect(search.request.params.get('query')).toBe('harrison');
+    expect(search.request.params.get('page')).toBe('1');
+    search.flush(userPage(1, 1));
+    tick(300);
+    expect(app.page).toBe(1);
+    http.verify();
+  }));
+
+  it('applies a pending filter at page one when the search text returns to the displayed text', fakeAsync(() => {
+    const { fixture, app, http } = startHttpLoad();
+    finishHttpLoad(fixture, http);
+    enterSearchText(fixture, 'smith');
+    tick(300);
+    http.expectOne(isUserPageRequest).flush(userPage(1, 75));
+    tick();
+    app.changePage(2);
+    http.expectOne(isUserPageRequest).flush(userPage(2, 75));
+    tick();
+    fixture.detectChanges();
+
+    app.roleFilter = 'Admin';
+    app.onFilterChange();
+    const roleRequest = http.expectOne(isUserPageRequest);
+    enterSearchText(fixture, 'smiths');
+    expect(roleRequest.cancelled).toBeTrue();
+    enterSearchText(fixture, 'smith');
+    tick(100);
+    app.changePage(3);
+
+    const applied = http.expectOne(isUserPageRequest);
+    expect(applied.request.params.get('query')).toBe('smith');
+    expect(applied.request.params.get('role')).toBe('Admin');
+    expect(applied.request.params.get('page')).toBe('1');
+    applied.flush(userPage(1, 1));
+    tick(300);
+    http.verify();
+  }));
+
+  it('cancels in-flight users requests at the next keystroke and on destroy', fakeAsync(() => {
+    const { fixture, app, http } = startHttpLoad();
+    finishHttpLoad(fixture, http);
+    enterSearchText(fixture, 'har');
+    tick(300);
+    const first = http.expectOne(isUserPageRequest);
+    const displayedRows = app.filteredUsers;
+    enterSearchText(fixture, 'harrison');
+    expect(first.cancelled).toBeTrue();
+    expect(app.usersLoading).toBeFalse();
+    expect(() => first.flush({ ...userPage(), records: [] })).toThrowError(/cancelled/);
+    expect(() => first.flush(null, { status: 500, statusText: 'Server error' })).toThrowError(/cancelled/);
+    expect(app.filteredUsers).toBe(displayedRows);
+    expect(app.updateDetailsMsg).toBe('');
+    tick(299);
+    http.expectNone(isUserPageRequest);
+    tick(1);
+    const second = http.expectOne(isUserPageRequest);
+    expect(app.usersLoading).toBeTrue();
+
+    fixture.destroy();
+    expect(second.cancelled).toBeTrue();
+    expect(app.usersLoading).toBeFalse();
+    http.verify();
+  }));
+
+  it('refreshes the displayed page after a failed page change', fakeAsync(() => {
+    const { fixture, app, http } = startHttpLoad();
+    finishHttpLoad(fixture, http);
+    app.changePage(2);
+    http.expectOne(isUserPageRequest).flush(userPage(2, 75));
+    tick();
+    app.changePage(3);
+    http.expectOne(isUserPageRequest).flush(null, { status: 500, statusText: 'Server error' });
+    tick();
+    expect(app.page).toBe(2);
+
+    void app.refreshUsers().catch(() => undefined);
+    const refresh = http.expectOne(isUserPageRequest);
+    expect(refresh.request.params.get('page')).toBe('2');
+    refresh.flush(userPage(2, 75));
+    tick();
+    expect(app.page).toBe(2);
+    http.verify();
+  }));
+
+  it('clears a previous user-list load error after a later search succeeds', fakeAsync(() => {
+    const { fixture, app, http } = startHttpLoad();
+    finishHttpLoad(fixture, http);
+    enterSearchText(fixture, 'har');
+    tick(300);
+    http.expectOne(isUserPageRequest).flush(null, { status: 500, statusText: 'Server error' });
+    expect(app.updateDetailsMsg).toBe(translationService.t('admin-users-load-error'));
+
+    enterSearchText(fixture, 'harrison');
+    tick(300);
+    http.expectOne(isUserPageRequest).flush(userPage());
+    expect(app.updateDetailsMsg).toBe('');
+    http.verify();
+  }));
+
+  it('settles awaited user refreshes when superseded or destroyed', fakeAsync(() => {
+    const { fixture, app, http } = startHttpLoad();
+    finishHttpLoad(fixture, http);
+    const superseded = jasmine.createSpy('superseded refresh');
+    void app.refreshUsers().then(superseded);
+    const first = http.expectOne(isUserPageRequest);
+    enterSearchText(fixture, 'harrison');
+    tick();
+    expect(first.cancelled).toBeTrue();
+    expect(superseded).toHaveBeenCalledOnceWith(undefined);
+
+    const destroyed = jasmine.createSpy('destroyed refresh');
+    void app.refreshUsers().then(destroyed);
+    const second = http.expectOne(isUserPageRequest);
+    fixture.destroy();
+    tick();
+    expect(second.cancelled).toBeTrue();
+    expect(destroyed).toHaveBeenCalledOnceWith(undefined);
+    http.verify();
+  }));
+
+  it('requests filter, sort and page changes immediately', fakeAsync(() => {
+    const { fixture, app, http } = startHttpLoad();
+    finishHttpLoad(fixture, http);
+
+    enterSearchText(fixture, 'admin');
+    app.roleFilter = 'Admin';
+    app.onFilterChange();
+    const filtered = http.expectOne(isUserPageRequest);
+    expect(filtered.request.params.get('query')).toBe('admin');
+    expect(filtered.request.params.get('role')).toBe('Admin');
+
+    app.sortUsers();
+    const sorted = http.expectOne(isUserPageRequest);
+    expect(filtered.cancelled).toBeTrue();
+    expect(sorted.request.params.get('order')).toBe('desc');
+    sorted.flush(userPage(1, 150));
+
+    app.changePage(2);
+    const paged = http.expectOne(isUserPageRequest);
+    expect(paged.request.params.get('page')).toBe('2');
+    expect(paged.request.params.get('role')).toBe('Admin');
+    expect(paged.request.params.get('order')).toBe('desc');
+    paged.flush(userPage(2, 150));
+    tick(300);
+    expect(app.totalPages).toBe(6);
+    expect(app.pageStart).toBe(26);
+    http.verify();
+  }));
+
+  it('clears the search immediately and drops pending text', fakeAsync(() => {
+    const { fixture, http } = startHttpLoad();
+    finishHttpLoad(fixture, http);
+
+    enterSearchText(fixture, 'har');
+    tick(300);
+    const first = http.expectOne(isUserPageRequest);
+    enterSearchText(fixture, 'harrison');
+    enterSearchText(fixture, '');
+
+    const cleared = http.expectOne(isUserPageRequest);
+    expect(first.cancelled).toBeTrue();
+    expect(cleared.request.params.has('query')).toBeFalse();
+    cleared.flush(userPage());
+    tick(300);
+    http.verify();
+  }));
+
+  it('reloads the same query immediately after a successful disable', fakeAsync(() => {
+    const { fixture, app, http } = startHttpLoad();
+    finishHttpLoad(fixture, http);
+    app.onSearchChange('admin');
+    tick(300);
+    const original = http.expectOne(isUserPageRequest);
+    original.flush(userPage());
+
+    void app.disableUser(app.allUsers[0]);
+    http.expectOne(request => request.url.endsWith('/admin/users/ABC123/disable')).flush({ status: true, message: 'ok' });
+    tick();
+    const refreshed = http.expectOne(isUserPageRequest);
+    expect(refreshed.request.urlWithParams).toBe(original.request.urlWithParams);
+    refreshed.flush({ ...userPage(1, 0), records: [] });
+    tick();
+    expect(app.totalUsers).toBe(0);
+    http.verify();
+  }));
+
+  it('keeps the displayed users after a request error and can retry the same query', fakeAsync(() => {
+    const { fixture, app, http } = startHttpLoad();
+    finishHttpLoad(fixture, http);
+    app.toggleShowDisabled();
+    http.expectOne(isUserPageRequest).flush({}, { status: 500, statusText: 'Server error' });
+    tick();
+
+    expect(app.usersLoading).toBeFalse();
+    expect(app.filteredUsers.length).toBe(usersData.length);
+    expect(app.updateDetailsMsgType).toBe('danger');
+    expect(app.updateDetailsMsg).toBe('admin-users-load-error');
+    app.onFilterChange();
+    http.expectOne(isUserPageRequest).flush(userPage());
+    tick();
+    http.verify();
+  }));
+
+  for (const readMethod of ['getBrandRoles', 'getUserOptions', 'getUsers']) {
     it(`shows an initial ${readMethod} error and recovers with retry`, async () => {
       const original = userService[readMethod].bind(userService);
       const read = spyOn(userService, readMethod).and.rejectWith({ status: 403 });
@@ -299,15 +602,16 @@ describe('ManageUsersComponent', () => {
     expect(app.currentUser.roles.length).toBeGreaterThan(0);
   });
 
-  it('should filter users by name', async () => {
+  it('should filter users by name', fakeAsync(() => {
     const app = createBareComponent();
     app.allUsers = usersData as any;
     app.filteredUsers = usersData as any;
     app.searchFilter.name = 'Local Admin';
-    await app.onFilterChange();
+    app.onFilterChange();
+    tick();
     expect(app.filteredUsers.length).toBeGreaterThan(0);
     expect(app.filteredUsers[0].name).toBe('Local Admin');
-  });
+  }));
 
   it('shows a generated API key, then removes it after revocation', async () => {
     const {fixture, app} = await createComponent();
@@ -751,7 +1055,7 @@ describe('ManageUsersComponent', () => {
     spyOn(userService, 'disableUser').and.resolveTo({ status: true, message: 'ok' });
     spyOn(userService, 'enableUser').and.resolveTo({ status: false, message: 'nope' });
 
-    await app.toggleShowDisabled();
+    app.toggleShowDisabled();
     expect(app.showDisabledUsers).toBeTrue();
     expect(userService.getUsers).toHaveBeenCalledWith({ includeDisabled: true });
 
@@ -813,52 +1117,58 @@ describe('ManageUsersComponent', () => {
     expect(app.getAccountStatusContext({} as any)).toBeNull();
   });
 
-  it('should reset filters back to the full user list', async () => {
+  it('should reset filters back to the full user list', fakeAsync(() => {
     const app = createBareComponent();
     app.allUsers = cloneTestData(usersData) as any;
     app.filteredUsers = [usersData[0]] as any;
     app.searchFilter.name = 'Admin';
-    app.searchFilter.prevName = 'Admin';
     app.searchFilter.users = [
       { value: null, label: 'Any', checked: false },
       { value: 'Local Admin', label: 'Local Admin', checked: true }
     ];
 
-    await app.resetFilter();
+    app.resetFilter();
+    tick();
 
     expect(app.filteredUsers.length).toBe(usersData.length);
     expect(app.searchFilter.name).toBe('');
     expect(app.roleFilter).toBe('');
-  });
-  it('clears disabled-users and sign-in filters in one refresh', async () => {
+  }));
+  it('clears disabled-users and sign-in filters in one refresh', fakeAsync(() => {
     const app = createBareComponent();
     app.showDisabledUsers = true;
     app.signInFilter = 'local';
     app.roleFilter = 'Admin';
     app.searchFilter.name = 'someone';
-    const refresh = spyOn(app, 'refreshUsers').and.resolveTo();
-    await app.resetFilter();
+    const read = spyOn(userService, 'getUserPage$').and.callThrough();
+    app.resetFilter();
+    tick();
     expect(app.showDisabledUsers).toBeFalse();
     expect(app.signInFilter).toBe('');
     expect(app.roleFilter).toBe('');
     expect(app.searchFilter.name).toBe('');
-    expect(refresh).toHaveBeenCalledTimes(1);
-  });
+    expect(read).toHaveBeenCalledOnceWith(jasmine.objectContaining({
+      page: 1, includeDisabled: false, signIn: '', role: '', query: ''
+    }));
+  }));
 
-  it('combines role and email filters and retains them after refreshing users', async () => {
+  it('combines role and email filters and retains them after refreshing users', fakeAsync(() => {
     const app = createBareComponent();
     app.allUsers = usersData as any;
     app.roleFilter = 'Admin';
     app.searchFilter.name = 'alias@example.com';
-    await app.onFilterChange();
+    app.onFilterChange();
+    tick();
     expect(app.filteredUsers.length).toBe(0);
     app.roleFilter = '';
-    await app.refreshUsers();
+    void app.refreshUsers();
+    tick();
     expect(app.filteredUsers.map(user => user.username)).toEqual(['alias']);
     app.searchFilter.name = 'ADMIN';
-    await app.onFilterChange();
+    app.onFilterChange();
+    tick();
     expect(app.filteredUsers.map(user => user.username)).toEqual(['admin']);
-  });
+  }));
 
   it('requires confirmation before disabling and keeps failures available for retry', async () => {
     const app = createBareComponent();
@@ -990,12 +1300,12 @@ describe('ManageUsersComponent', () => {
     const { fixture, app } = await createComponent();
     const read = spyOn(userService, 'getUsers').and.resolveTo(baseUsersData);
     app.signInFilter = 'local';
-    await app.changeSignInFilter();
+    app.changeSignInFilter();
     expect(read).toHaveBeenCalledWith({ includeDisabled: false, signIn: 'local' });
     expect(app.signInMethods).toEqual(['local', 'aaf', 'oidc']);
     fixture.detectChanges();
     expect(fixture.nativeElement.querySelector('#manage-users-sign-in')).toBeTruthy();
-    await app.resetFilter();
+    app.resetFilter();
     expect(read).toHaveBeenCalledWith({ includeDisabled: false });
   });
 
@@ -1009,24 +1319,6 @@ describe('ManageUsersComponent', () => {
     await fixture.whenStable(); fixture.detectChanges(); fixture.debugElement.injector.get(ChangeDetectorRef).detectChanges();
     expect(document.activeElement?.id).toBe('detailsform-name');
     expect(fixture.nativeElement.querySelector('.modal-body').textContent).toContain('06/11/2026');
-  });
-
-  it('uses server totals, filters and sort before paging, and discards older responses', async () => {
-    const { fixture, app } = await createComponent();
-    const result = { records: baseUsersData, summary: { numFound: 150, page: 2, start: 25 }, roleCounts: {} };
-    const read = spyOn(userService, 'getUserPage').and.resolveTo(result);
-    await app.changePage(2);
-    expect(app.totalPages).toBe(6); expect(app.pageStart).toBe(26);
-    app.roleFilter = 'Researcher'; app.searchFilter.name = 'test';
-    await app.onFilterChange();
-    expect(read).toHaveBeenCalledWith(jasmine.objectContaining({ page: 1, role: 'Researcher', query: 'test' }));
-    let resolve!: (value: any) => void;
-    read.and.returnValue(new Promise(done => resolve = done));
-    const pending = app.refreshUsers(1);
-    read.and.resolveTo({ ...result, summary: { numFound: 1, page: 1, start: 0 } });
-    await app.refreshUsers(1);
-    resolve(result); await pending;
-    expect(app.totalUsers).toBe(1);
   });
 
 });

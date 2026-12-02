@@ -3,6 +3,7 @@
 */
 import { merge as _merge, isEmpty as _isEmpty } from "lodash-es";
 import { InitOptions, TOptions } from 'i18next';
+import { defer } from 'rxjs';
 /**
  * Returns stub for `ConfigService`.
  *
@@ -160,6 +161,8 @@ export function getStubUserService(username: string = '', password: string = '',
       return rolesData;
     }, getUsers(_options?: any) {
       return userData;
+    }, getUserPage$(options: any = {}) {
+      return defer(() => this.getUserPage(options));
     }, async getUserPage(options: any = {}) {
       const rows = await this.getUsers({ includeDisabled: !!options.includeDisabled, ...(options.signIn ? { signIn: options.signIn } : {}) });
       const roleCounts: any = {};
