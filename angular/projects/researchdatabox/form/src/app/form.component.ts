@@ -173,6 +173,8 @@ interface PreparedConflictResolution {
   readonly concurrency: RecordMutationConcurrencyOptions;
 }
 
+type SaveResultEvent = ReturnType<typeof createFormSaveSuccessEvent> | ReturnType<typeof createFormSaveFailureEvent>;
+
 interface FormValueGenerationSnapshot {
   readonly generation: number;
   readonly value: Record<string, unknown>;
@@ -433,6 +435,8 @@ export class FormComponent extends BaseComponent implements OnDestroy {
   private readonly document = inject(DOCUMENT);
   private window: Window & typeof globalThis | null;
   private allowConflictNavigationOnce = false;
+  private deleteNavigationStarted = false;
+  private hasUnconfirmedSaveEdits = false;
   private conflictExportCompleted = false;
   private formValueGeneration = 0;
 
@@ -632,6 +636,8 @@ export class FormComponent extends BaseComponent implements OnDestroy {
     this.saveNavigationPending.set(false);
     this.canCompleteSaveRedirect = undefined;
     this.allowConflictNavigationOnce = false;
+    this.deleteNavigationStarted = false;
+    this.hasUnconfirmedSaveEdits = false;
     this.conflictExportCompleted = false;
   }
 
@@ -774,8 +780,7 @@ export class FormComponent extends BaseComponent implements OnDestroy {
         if (evt.closeOnDelete) {
           this.eventBus.publish(
             createFormRedirectRequestedEvent({
-              // if closeOnDelete is true, but no redirect is specified, go to the previous page.
-              historyDelta: evt?.redirectLocation ? undefined : -1,
+              afterDelete: true,
               redirectLocation: evt?.redirectLocation,
               redirectDelaySeconds: evt?.redirectDelaySeconds,
               formScopeId: this.eventScopeId,
@@ -811,10 +816,10 @@ export class FormComponent extends BaseComponent implements OnDestroy {
     this.subMaps['formStatusDirtyRequestSub'] = this.eventBus
       .select$(FormComponentEventType.FORM_STATUS_DIRTY_REQUEST)
       .subscribe((evt: FormStatusDirtyRequestEvent) => {
-        if (!this.form) {
+        if (!this.form || (evt.control && evt.control.root !== this.form)) {
           return;
         }
-        const targetControl = evt.fieldId ? this.form.get(evt.fieldId) : null;
+        const targetControl = evt.control ?? (evt.fieldId ? this.form.get(evt.fieldId) : null);
         if (targetControl && this.isActiveRelatedDisplayControl(targetControl)) return;
         const trackLocalChanges = !!this.formDefMap?.formConfig?.relatedRecords?.displayTargets?.length;
         const wasDirty = this.form.dirty;
@@ -863,6 +868,7 @@ export class FormComponent extends BaseComponent implements OnDestroy {
           historyDelta: evt?.historyDelta,
           redirectLocation: evt?.redirectLocation,
           redirectDelaySeconds: evt?.redirectDelaySeconds,
+          afterDelete: evt.afterDelete,
         };
         try {
           this.doRedirect(redirectOptions);
@@ -1630,10 +1636,82 @@ export class FormComponent extends BaseComponent implements OnDestroy {
     return this.behaviourManager.retryInitialImports();
   }
 
-  public async saveForm(
+  public async saveForm(options?: SaveOperationEventConfig & SaveRedirectEventConfig): Promise<void> {
+    if (this.saveValidationScope || _isNull(this.saveResponse()) || this.manualConflictResolutionPending() ||
+      this.creatingRecord()) return;
+    await this.runSaveAttempt(options);
+  }
+
+  private async runSaveAttempt(
     options?: SaveOperationEventConfig & SaveRedirectEventConfig,
-    preparedResolution?: PreparedConflictResolution
-  ) {
+    manualResolution?: { conflict: FormConflictState; candidate: Record<string, unknown> }
+  ): Promise<boolean> {
+    const form = this.form;
+    const loadRevision = this.formLoadRevision;
+    const identity = this.currentFormRecordIdentity();
+    const ownsForm = () => !this.isDestroyed && this.form === form && this.formLoadRevision === loadRevision;
+    const ownsOriginalRecord = () => ownsForm() && _isEqual(this.currentFormRecordIdentity(), identity);
+    let completed = false;
+    let persisted = false;
+    const complete = (event: SaveResultEvent) => {
+      if (completed || !ownsForm()) return;
+      completed = true;
+      if (manualResolution) {
+        persisted = this.saveResponse()?.wasPersisted() === true;
+        // Subscribers can submit synchronously after NgRx handles the result.
+        this.manualConflictResolutionPending.set(false);
+        try {
+          this.refreshManualConflictReview();
+        } catch (error) {
+          this.loggerService.warn(`${this.logName}: Unable to refresh the manual conflict review.`, error);
+        }
+      }
+      this.eventBus.publish(event);
+    };
+
+    let failureMessage = '@record-save-not-dispatched';
+    try {
+      let prepared: PreparedConflictResolution | undefined;
+      if (manualResolution) {
+        this.manualConflictResolutionPending.set(true);
+        this.store.dispatch(FormActions.beginFormSubmit());
+        if (!ownsOriginalRecord()) return false;
+        this.saveResponse.set(undefined);
+        this.clearServerSaveProblems();
+        const retry = await this.prepareConflictRetry(
+          manualResolution.conflict, manualResolution.candidate, 'client-manually-resolved', false
+        );
+        if (!ownsOriginalRecord()) return false;
+        if (!retry) {
+          failureMessage = '@form-conflict-reviewing-message';
+          return false;
+        }
+        this.form?.markAllAsDirty();
+        prepared = retry;
+      }
+      await this.executeSave(options, prepared, complete);
+      return persisted && ownsOriginalRecord();
+    } catch (error) {
+      if (ownsForm()) this.loggerService.error(`${this.logName}: Error completing form submission:`, error);
+      return false;
+    } finally {
+      if (!completed && ownsOriginalRecord()) {
+        if (_isNull(this.saveResponse())) this.saveResponse.set(undefined);
+        complete(createFormSaveFailureEvent({
+          error: failureMessage,
+          operation: identity.oid ? 'update' : 'create',
+          formScopeId: this.eventScopeId,
+          requestId: manualResolution?.conflict.requestId,
+        }));
+      }
+    }
+  }
+
+  private async executeSave(
+    options: (SaveOperationEventConfig & SaveRedirectEventConfig) | undefined,
+    preparedResolution: PreparedConflictResolution | undefined,
+    complete: (event: SaveResultEvent) => void
+  ): Promise<void> {
     const form = this.form;
     const loadRevision = this.formLoadRevision;
     let saveOid = this.trimmedParams.oid();
@@ -1647,7 +1725,7 @@ export class FormComponent extends BaseComponent implements OnDestroy {
     if (!ownsSave() || this.creatingRecord()) return;
     const conflict = this.formConflictState();
     if (this.saveNavigationPending() || this.saveBlockedByConflict()) {
-      this.eventBus.publish(createFormSaveFailureEvent({
+      complete(createFormSaveFailureEvent({
         error: this.saveNavigationPending() || this.formReloadRequired()
           ? '@record-form-reload-required'
           : conflict?.status === 'form-changed' ? '@record-save-form-definition-changed'
@@ -1657,7 +1735,6 @@ export class FormComponent extends BaseComponent implements OnDestroy {
       }));
       return;
     }
-    if (this.saveValidationScope || _isNull(this.saveResponse())) return;
     const forceSave = options?.force ?? false;
     const operation = options?.operation;
     const targetStep = options?.targetStep ?? '';
@@ -1669,29 +1746,20 @@ export class FormComponent extends BaseComponent implements OnDestroy {
     // the interactive groups before transport and before applying server errors.
     const validation = form ? { interactiveGroups: [...this.enabledValidationGroups] } : undefined;
     this.saveValidationScope = validation;
+    let validationSettled = true;
     let formIsValid: boolean | undefined;
     try {
-      this.clearServerSaveProblems();
+      if (!preparedResolution) this.clearServerSaveProblems();
       if (form && options?.enabledValidationGroups) {
         this.applyValidationGroups(enabledValidationGroups, false);
       }
       if (this.formService.hasPendingValidation(form)) {
-        const validationSettled = await this.waitForPendingValidation();
+        validationSettled = await this.waitForPendingValidation();
         if (!ownsSave() || this.saveBlockedByConflict()) return;
-        if (!validationSettled) {
-          const message = '@dmpt-form-validation-timeout';
-          this.loggerService.warn(`${this.logName}: ${message}`);
-          this.eventBus.publish(createFormSaveFailureEvent({
-            kind: 'client-validation',
-            error: message,
-            formScopeId: this.eventScopeId,
-          }));
-          return;
-        }
-        this.broadcastFormStatus(false);
+        if (validationSettled) this.broadcastFormStatus(false);
       }
       formIsValid = form?.valid;
-      if (form?.invalid && formIsModified) {
+      if (validationSettled && form?.invalid && formIsModified) {
         this.revealSaveValidationErrors(form, validation?.interactiveGroups ?? this.enabledValidationGroups);
       }
     } finally {
@@ -1703,27 +1771,39 @@ export class FormComponent extends BaseComponent implements OnDestroy {
         }
       }
     }
+    if (!validationSettled) {
+      const message = '@dmpt-form-validation-timeout';
+      this.loggerService.warn(`${this.logName}: ${message}`);
+      complete(createFormSaveFailureEvent({
+        kind: 'client-validation',
+        error: message,
+        formScopeId: this.eventScopeId,
+      }));
+      return;
+    }
 
     if (this.form && formIsModified) {
       if (formIsValid) {
         const creating = !this.trimmedParams.oid();
         if (this.behaviourManager.isLoadingMetadata || this.formSaveRows.hasPendingImport(this.form)) {
-          this.eventBus.publish(createFormSaveFailureEvent({
+          complete(createFormSaveFailureEvent({
             error: 'Wait for the linked record to finish loading before saving.',
+            formScopeId: this.eventScopeId,
           }));
           return;
         }
         if (this.behaviourManager.hasPendingRecordImport) {
-          this.eventBus.publish(createFormSaveFailureEvent({
+          complete(createFormSaveFailureEvent({
             error: this.hasFailedInitialImport
               ? 'Retry the initial linked record import before saving.'
               : 'Retry or change the linked record before saving.',
+            formScopeId: this.eventScopeId,
           }));
           return;
         }
         const pendingInput = creating ? this.prepareFieldsForCreate(this.componentDefArr) : undefined;
         if (pendingInput) {
-          this.eventBus.publish(createFormSaveFailureEvent({ error: pendingInput }));
+          complete(createFormSaveFailureEvent({ error: pendingInput, formScopeId: this.eventScopeId }));
           return;
         }
 
@@ -1771,7 +1851,7 @@ export class FormComponent extends BaseComponent implements OnDestroy {
               // FORM_SUBMIT has already moved the scoped NgRx state to SAVING.
               // Completing this non-dispatched attempt keeps the form usable
               // while retaining its conflict/review state.
-              this.eventBus.publish(
+              complete(
                 createFormSaveFailureEvent({
                   error: '@form-conflict-reviewing-message',
                   operation: saveOperation,
@@ -1791,7 +1871,7 @@ export class FormComponent extends BaseComponent implements OnDestroy {
             if (!ownsSave()) return;
             if (!prepared) {
               this.saveResponse.set(undefined);
-              this.eventBus.publish(
+              complete(
                 createFormSaveFailureEvent({
                   error: '@form-conflict-reviewing-message',
                   operation: saveOperation,
@@ -1808,6 +1888,7 @@ export class FormComponent extends BaseComponent implements OnDestroy {
           }
           // Snapshot and mark pristine together: preserveLocalEdits uses dirty to identify
           // edits made after this save payload was sent.
+          this.hasUnconfirmedSaveEdits ||= this.hasChangesToSave();
           this.localDirtyRequestControls = new WeakSet<AbstractControl>();
           const proofs = !creating && this.formConfigMeta['oid'] === saveOid
             ? this.formConfigMeta['rowProofs'] as FormRowProofs | undefined : undefined;
@@ -1866,7 +1947,7 @@ export class FormComponent extends BaseComponent implements OnDestroy {
               if (!ownsSave()) return;
               if (!adopted) {
                 this.saveResponse.set(response);
-                this.eventBus.publish(
+                complete(
                   createFormSaveFailureEvent({
                     error: '@form-conflict-reviewing-message',
                     response,
@@ -1880,9 +1961,10 @@ export class FormComponent extends BaseComponent implements OnDestroy {
               if (response.concurrency) {
                 response.concurrency = { ...response.concurrency, resolution: 'already-current' };
               }
+              this.hasUnconfirmedSaveEdits = false;
               this.saveResponse.set(response);
               const adoptedValue = this.getPersistedFormValue();
-              this.eventBus.publish(
+              complete(
                 createFormSaveSuccessEvent({
                   savedData: adoptedValue,
                   oid: this.trimmedParams.oid(),
@@ -1906,7 +1988,7 @@ export class FormComponent extends BaseComponent implements OnDestroy {
               if (!ownsSave()) return;
               if (!prepared) {
                 this.saveResponse.set(response);
-                this.eventBus.publish(
+                complete(
                   createFormSaveFailureEvent({
                     error: '@form-conflict-reviewing-message',
                     response,
@@ -1941,6 +2023,7 @@ export class FormComponent extends BaseComponent implements OnDestroy {
           // open only when required save work remains incomplete.
           const isComplete = response.isComplete();
           if (response.wasPersisted()) {
+            this.hasUnconfirmedSaveEdits = false;
             this.loggerService.info(`${this.logName}: Form submitted successfully:`, response);
             if (!resolutionRetryAttempted) submitted?.markSaved(response.savedRowProofs, response.confirmedListPaths);
             if (creating && response.oid) {
@@ -1973,6 +2056,7 @@ export class FormComponent extends BaseComponent implements OnDestroy {
                 (savedStage && renderedStage && savedStage !== renderedStage)
               );
             const hasNewEdits = () => {
+              if (this.hasChangesToSave()) return true;
               const latestValue = this.getPersistedFormValue();
               // A control can add an undefined property that the JSON save omits.
               return !_isEqual(currentFormValue, latestValue) && !_isEqual(
@@ -1980,20 +2064,88 @@ export class FormComponent extends BaseComponent implements OnDestroy {
                 JSON.parse(JSON.stringify(latestValue))
               );
             };
-            const keepChangedFormOpen = formChanged && (!isComplete || hasNewEdits());
-            const closing = isComplete && Boolean(options?.closeOnSave) && !keepChangedFormOpen &&
+            const canClose = isComplete && Boolean(options?.closeOnSave) &&
               (!creating || !!redirectLocation || this.canNavigateBack());
-            const reopenCreated = creating && isComplete && !closing && !redirectLocation &&
+            const needsCreatedEditForm = creating && isComplete && !canClose && !redirectLocation &&
               Array.isArray(this.formConfigMeta['editableRowPaths']);
+            const keepChangedFormOpen = (formChanged || needsCreatedEditForm) && (!isComplete || hasNewEdits());
+            const closing = canClose && !keepChangedFormOpen;
+            const reopenCreated = needsCreatedEditForm && !keepChangedFormOpen;
             const reloadChangedForm = (formChanged && !keepChangedFormOpen && !closing) || reopenCreated;
             const requireReload = () => this.requireSavedFormReload(
               oid, response, currentFormValue, renderedFingerprint
             );
+            const metadata = response.metadata;
+            const formDefMap = this.formDefMap;
+            const syncMode = formDefMap?.formConfig?.serverSyncOnSave ?? 'preserveLocalEdits';
+            const canSyncMetadata = metadata !== null && typeof metadata === 'object' &&
+              !Array.isArray(metadata) && formDefMap && form;
+            const finishOpenSave = async (syncMetadata: boolean, metadataSyncMode = syncMode): Promise<boolean> => {
+              if (!ownsSave()) return false;
+              // The persisted version is confirmed even if applying server values requires review.
+              this.adoptConfirmedSaveBaseline(response, currentFormValue, requestBaseline);
+              if (syncMetadata && canSyncMetadata) {
+                if (metadataSyncMode !== 'never') {
+                  let requiresReview: boolean;
+                  try {
+                    const syncResult = await this.serverSyncService.applyServerMetadata(
+                      currentFormValue, metadata, formDefMap, form, metadataSyncMode
+                    );
+                    requiresReview = this.serverSyncRequiresReview(syncResult);
+                  } catch (error) {
+                    this.loggerService.error(`${this.logName}: Error applying saved record metadata:`, error);
+                    requiresReview = true;
+                  }
+                  if (!ownsSave()) return false;
+                  if (requiresReview) {
+                    form.markAsDirty();
+                    this.broadcastFormStatus(false);
+                    this.saveResponse.set(response);
+                    const event = createFormSaveFailureEvent({
+                      kind: 'server-sync-review',
+                      error: '@form-server-sync-review-message',
+                      response,
+                      operation: saveOperation,
+                      formScopeId: this.eventScopeId,
+                      requestId: response.requestId,
+                    });
+                    if (closing) {
+                      // The save already completed when it started the redirect delay.
+                      this.eventBus.publish(event);
+                    } else {
+                      complete(event);
+                    }
+                    return false;
+                  }
+                }
+                this.broadcastFormStatus();
+              }
+              return ownsSave();
+            };
             if (closing) {
               this.canCompleteSaveRedirect = () => {
                 if (!ownsSave() || !this.saveNavigationPending()) return false;
-                if (!formChanged || !hasNewEdits()) return true;
-                requireReload();
+                if (formChanged) {
+                  if (!hasNewEdits()) return true;
+                  requireReload();
+                  return false;
+                }
+                if (!this.hasChangesToSave()) {
+                  this.adoptConfirmedSaveBaseline(response, currentFormValue, requestBaseline);
+                  return true;
+                }
+                // Success was already announced to start the redirect delay.
+                // Preserve the edits that cancelled navigation and refresh the model snapshot.
+                void finishOpenSave(true, syncMode === 'never' ? 'never' : 'preserveLocalEdits').then(finished => {
+                  if (finished && ownsSave()) this.facade.syncModelSnapshot(this.getPersistedFormValue());
+                }).catch((error: unknown) => {
+                  this.loggerService.error(`${this.logName}: Error completing save with the form open:`, error);
+                }).finally(() => {
+                  if (ownsSave()) {
+                    this.saveNavigationPending.set(false);
+                    this.canCompleteSaveRedirect = undefined;
+                  }
+                });
                 return false;
               };
             }
@@ -2001,57 +2153,19 @@ export class FormComponent extends BaseComponent implements OnDestroy {
               this.saveNavigationPending.set(true);
             }
             let modelSnapshot: Record<string, unknown> | undefined;
-            if (!formChanged && !options?.closeOnSave && !redirectLocation && this.form) {
-              modelSnapshot = this.getPersistedFormValue();
-              if (
-                response.metadata !== null &&
-                typeof response.metadata === 'object' &&
-                !Array.isArray(response.metadata) &&
-                this.formDefMap
-              ) {
-                const syncMode = this.formDefMap.formConfig?.serverSyncOnSave ?? 'preserveLocalEdits';
-                if (syncMode !== 'never') {
-                  const syncResult = await this.serverSyncService.applyServerMetadata(
-                    currentFormValue,
-                    response.metadata,
-                    this.formDefMap,
-                    this.form,
-                    syncMode
-                  );
-                  if (!ownsSave()) return;
-                  if (this.serverSyncRequiresReview(syncResult)) {
-                    // The write committed even if the editor could not apply every returned value.
-                    this.adoptConfirmedSaveBaseline(response, currentFormValue, requestBaseline);
-                    this.form.markAsDirty();
-                    this.broadcastFormStatus(false);
-                    this.saveResponse.set(response);
-                    this.eventBus.publish(
-                      createFormSaveFailureEvent({
-                        error: '@form-server-sync-review-message',
-                        response,
-                        operation: saveOperation,
-                        formScopeId: this.eventScopeId,
-                        requestId: response.requestId,
-                      })
-                    );
-                    return;
-                  }
-                  modelSnapshot = this.getPersistedFormValue();
-                }
-                this.broadcastFormStatus();
-              }
-            }
             if (keepChangedFormOpen) {
               requireReload();
-            } else if (formChanged) {
+            } else if (formChanged || closing || reopenCreated) {
               this.formConflictState.set(null);
               this.formConflictReviewState.set(null);
             } else {
-              this.adoptConfirmedSaveBaseline(response, currentFormValue, requestBaseline);
+              const syncMetadata = !options?.closeOnSave && !redirectLocation && !!form;
+              if (!await finishOpenSave(syncMetadata) || !ownsSave()) return;
+              if (syncMetadata) modelSnapshot = this.getPersistedFormValue();
             }
             this.saveResponse.set(response);
             // Emit success event
-            this.eventBus.publish(
+            complete(
               createFormSaveSuccessEvent({
                 savedData: currentFormValue,
                 oid: oid,
@@ -2110,8 +2224,8 @@ export class FormComponent extends BaseComponent implements OnDestroy {
             ) {
               failureMessage = validationTimeoutMessageKey;
             }
-            // Emit failure event
-            this.eventBus.publish(
+            this.saveResponse.set(response);
+            complete(
               createFormSaveFailureEvent({
                 error: failureMessage,
                 response,
@@ -2121,7 +2235,6 @@ export class FormComponent extends BaseComponent implements OnDestroy {
               })
             );
           }
-          this.saveResponse.set(response);
         } catch (error: unknown) {
           if (!ownsSave()) return;
           this.loggerService.error(`${this.logName}: Error occurred while submitting form:`, error);
@@ -2134,7 +2247,7 @@ export class FormComponent extends BaseComponent implements OnDestroy {
           this.saveResponse.set(failure);
           this.applyServerSaveProblems(failure);
           // emit failure event
-          this.eventBus.publish(createFormSaveFailureEvent({
+          complete(createFormSaveFailureEvent({
             error: errorMsg,
             response: failure,
             operation: saveOperation,
@@ -2148,7 +2261,7 @@ export class FormComponent extends BaseComponent implements OnDestroy {
         this.saveResponse.set(undefined); // Reset save response
         this.loggerService.warn(`${this.logName}: Form is invalid. Cannot submit.`);
         // Handle form errors, e.g., show a message to the user
-        this.eventBus.publish(
+        complete(
           createFormSaveFailureEvent({
             kind: 'client-validation',
             error: '@dmpt-form-invalid',
@@ -2161,7 +2274,7 @@ export class FormComponent extends BaseComponent implements OnDestroy {
       // TODO: Do we need to discriminate between not defined and not modified events?
       const message = !this.form ? '@dmpt-form-not-defined' : '@dmpt-form-not-modified';
       this.loggerService.warn(`${this.logName}: ${message} Cannot submit.`);
-      this.eventBus.publish(createFormSaveFailureEvent({ error: message, formScopeId: this.eventScopeId }));
+      complete(createFormSaveFailureEvent({ error: message, formScopeId: this.eventScopeId }));
     }
   }
 
@@ -2234,7 +2347,13 @@ export class FormComponent extends BaseComponent implements OnDestroy {
     if (!conflict || conflict.cause !== 'record-stale' || conflict.retryRecovery === 'reload-required') {
       return false;
     }
-    const local = this.getPersistedFormValue();
+    let local: Record<string, unknown>;
+    try {
+      local = this.getPersistedFormValue();
+    } catch (error) {
+      if (error instanceof DOMException && error.name === 'DataCloneError') return false;
+      throw error;
+    }
     const plan = this.planLocalConflictRebase(
       baseline,
       { ...conflict, status: 'stale' },
@@ -2608,14 +2727,10 @@ export class FormComponent extends BaseComponent implements OnDestroy {
    * or bypass option is added to the request.
    */
   public async submitManualConflictResolution(choices: Readonly<Record<string, FormConflictChoice>>): Promise<boolean> {
-    if (this.manualConflictResolutionPending()) {
+    if (this.manualConflictResolutionPending() || this.facade.isSaving() || this.facade.isDeleting() ||
+        this.saveValidationScope || _isNull(this.saveResponse())) {
       return false;
     }
-    const form = this.form;
-    const loadRevision = this.formLoadRevision;
-    const identity = this.currentFormRecordIdentity();
-    const ownsResolution = () => !this.isDestroyed && this.form === form && this.formLoadRevision === loadRevision &&
-      _isEqual(this.currentFormRecordIdentity(), identity);
     const conflict = this.formConflictState();
     const baseline = this.recordBaselineState();
     if (
@@ -2651,35 +2766,17 @@ export class FormComponent extends BaseComponent implements OnDestroy {
 
     this.formConflictState.set(reviewing);
     this.formConflictReviewState.set(projection);
-    this.manualConflictResolutionPending.set(true);
-    try {
-      const prepared = await this.prepareConflictRetry(reviewing, candidate, 'client-manually-resolved', false);
-      if (!ownsResolution() || !prepared) {
-        return false;
-      }
-      // This is local Angular validation/dirtiness, not a force option sent to the API.
-      this.form?.markAllAsDirty();
-      await this.saveForm(undefined, prepared);
-      return ownsResolution() && this.saveResponse()?.wasPersisted() === true;
-    } catch (error) {
-      if (ownsResolution()) {
-        this.loggerService.error(`${this.logName}: Failed to prepare the manual conflict resolution.`, error);
-      }
-      return false;
-    } finally {
-      if (ownsResolution()) {
-        this.manualConflictResolutionPending.set(false);
-        const unresolved = this.formConflictState();
-        if (unresolved?.status === 'retrying' || unresolved?.status === 'reviewing') {
-          const latestLocal = immutableFormMetadata(this.getPersistedFormValue());
-          const reviewingAgain = { ...unresolved, local: latestLocal, status: 'reviewing' } satisfies FormConflictState;
-          this.formConflictState.set(reviewingAgain);
-          this.formConflictReviewState.set(
-            this.conflictReviewService.project(reviewingAgain, latestLocal, this.componentDefArr)
-          );
-        }
-      }
-    }
+    return this.runSaveAttempt(undefined, { conflict: reviewing, candidate });
+  }
+
+  private refreshManualConflictReview(): void {
+    const conflict = this.formConflictState();
+    if (conflict?.status !== 'retrying' && conflict?.status !== 'reviewing') return;
+    if (conflict.status === 'retrying') this.formConflictState.set({ ...conflict, status: 'reviewing' });
+    const local = immutableFormMetadata(this.getPersistedFormValue());
+    const reviewing = { ...conflict, local, status: 'reviewing' } satisfies FormConflictState;
+    this.formConflictState.set(reviewing);
+    this.formConflictReviewState.set(this.conflictReviewService.project(reviewing, local, this.componentDefArr));
   }
 
   /**
@@ -2787,14 +2884,24 @@ export class FormComponent extends BaseComponent implements OnDestroy {
     return typeof translated === 'string' ? translated : '@form-conflict-navigation-warning';
   }
 
-  /** Native navigation warning for unresolved memory-only conflict work. */
+  @HostListener('window:hashchange')
+  @HostListener('window:popstate')
+  public clearDeleteNavigationBypass(): void {
+    this.deleteNavigationStarted = false;
+  }
+
+  /** Native navigation warning for unsaved edits and unresolved conflict work. */
   @HostListener('window:beforeunload', ['$event'])
   public protectUnresolvedConflictNavigation(event: BeforeUnloadEvent): string | undefined {
     if (this.allowConflictNavigationOnce) {
       this.allowConflictNavigationOnce = false;
       return undefined;
     }
-    if (!this.formConflictState()) {
+    if (this.deleteNavigationStarted) {
+      this.clearDeleteNavigationBypass();
+      return undefined;
+    }
+    if (!this.formConflictState() && !this.hasUnconfirmedSaveEdits && !this.hasChangesToSave()) {
       return undefined;
     }
     const warning = this.conflictNavigationWarning();
@@ -2900,6 +3007,7 @@ export class FormComponent extends BaseComponent implements OnDestroy {
     this.formDefMap.updateConcurrency(next);
     this.clearServerSaveProblems();
     if (resolution === 'discard') {
+      this.hasUnconfirmedSaveEdits = false;
       this.localDirtyRequestControls = new WeakSet<AbstractControl>();
       this.form.markAsPristine();
     }
@@ -2928,15 +3036,15 @@ export class FormComponent extends BaseComponent implements OnDestroy {
   }
 
   /**
-   * Apply only field-addressable server problems to controls.  Form-level and
-   * uncertain problems still make the form dirty, but never mark every field
-   * dirty as though each one had failed validation.
+   * Attach server validation errors without creating dirty state on a clean
+   * form. Preserve the dirty state needed to retry edits or review a conflict.
    */
   private applyServerSaveProblems(response: Partial<RecordSaveResult> | null | undefined): void {
     if (!this.form) {
       return;
     }
 
+    const keepDirty = this.hasUnconfirmedSaveEdits || this.hasChangesToSave() || !!this.formConflictState();
     const problems = Array.isArray(response?.problems) ? response.problems : [];
     let firstMappedCandidate: ServerControlCandidate | null = null;
     const formLevelErrors: Record<string, unknown> = {};
@@ -2962,12 +3070,15 @@ export class FormComponent extends BaseComponent implements OnDestroy {
           ...existingErrors,
           [`server#${issueIndex}`]: this.serverIssueError(issue),
         });
-        resolved.control.markAsDirty();
+        if (keepDirty) resolved.control.markAsDirty();
         resolved.control.markAsTouched();
         issueIndex++;
       }
     }
-    this.form.markAsDirty();
+    // The submitted controls are pristine. Keep a retry available even
+    // when the only dirty child is a related display control.
+    if (this.hasUnconfirmedSaveEdits) this.localDirtyRequestControls.add(this.form);
+    if (keepDirty) this.form.markAsDirty();
     if (Object.keys(formLevelErrors).length > 0) {
       this.form.setErrors({ ...(this.form.errors ?? {}), ...formLevelErrors }, { emitEvent: false });
     }
@@ -3230,6 +3341,7 @@ export class FormComponent extends BaseComponent implements OnDestroy {
     historyDelta?: number,
     redirectLocation?: string,
     redirectDelaySeconds?: number,
+    afterDelete?: boolean,
   }) {
     const historyDelta = options?.historyDelta;
     const redirectLocation = options?.redirectLocation;
@@ -3240,13 +3352,44 @@ export class FormComponent extends BaseComponent implements OnDestroy {
     if (!!historyDelta && !!redirectLocation) {
       throw new Error(`Can't redirect using both history delta '${historyDelta}' and location '${redirectLocation}'. Pick one.`);
     }
-    if (!historyDelta && !redirectLocation) {
+    const afterDelete = options?.afterDelete;
+    if (!historyDelta && !redirectLocation && !afterDelete) {
       throw new Error(`Can't redirect without one of history delta '${historyDelta}' or location '${redirectLocation}'. Pick one.`);
     }
 
+    const loadRevision = this.formLoadRevision;
     const canCompleteSaveRedirect = this.canCompleteSaveRedirect;
     this.window?.setTimeout(() => {
-      if (this.isDestroyed || canCompleteSaveRedirect?.() === false) return;
+      if (this.isDestroyed) return;
+      if (afterDelete) {
+        if (this.formLoadRevision !== loadRevision) return;
+        const navigation = (this.window as (Window & {
+          navigation?: {
+            canGoBack: boolean;
+            currentEntry: Pick<NavigationHistoryEntry, 'index'> | null;
+            entries(): ReadonlyArray<Pick<NavigationHistoryEntry, 'sameDocument'>>;
+          };
+        }) | null)?.navigation;
+        const currentEntry = navigation?.currentEntry;
+        const previousEntry = currentEntry && navigation?.entries()[currentEntry.index - 1];
+        const goBack = !redirectLocation && navigation?.canGoBack && previousEntry?.sameDocument === false;
+        if (goBack) {
+          this.deleteNavigationStarted = true;
+          this.locationService.historyGo(-1);
+        } else {
+          const currentUrl = this.window?.location.href;
+          const sameDocument = redirectLocation?.startsWith('#') || (
+            redirectLocation?.includes('#') && currentUrl &&
+            new URL(redirectLocation, this.document.baseURI).href.split('#')[0] === currentUrl.split('#')[0]
+          );
+          const recordType = encodeURIComponent(this.trimmedParams.recordType());
+          const dashboard = `${this.recordService.brandingAndPortalUrl}/dashboard/${recordType}`;
+          this.deleteNavigationStarted = true;
+          this.changeLocationHref(redirectLocation && !sameDocument ? redirectLocation : dashboard);
+        }
+        return;
+      }
+      if (canCompleteSaveRedirect?.() === false) return;
       if (historyDelta) {
         this.locationService.historyGo(historyDelta);
       } else if (redirectLocation) {
