@@ -1,6 +1,6 @@
 # syntax=docker/dockerfile:1@sha256:87999aa3d42bdc6bea60565083ee17e86d1f3339802f543c0d03998580f9cb89
 
-FROM node:26.13.1-bookworm@sha256:b7087bc4d973034b30854b378ba107f9fab622b47514cb7e2592e41b8bab8d49 AS base
+FROM node:26.13.1-bookworm@sha256:893ea48106e988a5f91e69629d6472600daa9d0494adf7db87eb0b886ce82255 AS base
 
 ENV DEBIAN_FRONTEND=noninteractive
 
@@ -144,7 +144,7 @@ FROM builder AS runtime-files
 RUN find packages -type d -name node_modules -prune -exec rm -rf '{}' +
 COPY --from=prod-deps /opt/redbox-portal/packages ./packages
 
-FROM node:26.13-bookworm-slim@sha256:5df79989ed685e09f0a98019db4cebfb22fb9df1a53c0161664a011f7ff6b0f1 AS runtime
+FROM node:26.13-bookworm-slim@sha256:0042e17d232a87a2cd485be1da7900fca4d10a4ad11b29e9285da1d2e54798c9 AS runtime
 
 ENV NODE_ENV=production
 ENV TZ=Australia/Brisbane
