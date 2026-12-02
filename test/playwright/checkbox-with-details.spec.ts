@@ -1,7 +1,7 @@
 import { chromium, type Page, type Request, type Route } from '@playwright/test';
 import { expect, test } from './fixtures/test';
 import type { BrowserDiagnostics } from './fixtures/diagnostics';
-import { waitForFormReload } from './helpers/forms';
+import { preloadSaveFeedbackFont, waitForFormReload } from './helpers/forms';
 import { MongoClient, ObjectId } from 'mongodb';
 import { writeFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
@@ -48,6 +48,7 @@ test('loads the demo vocabulary and saves, reopens, activates and prints selecte
   await description.fill('Instrument export bundles');
 
   const saveDraft = () => page.getByRole('button', { name: 'Save draft' }).click();
+  await preloadSaveFeedbackFont(page);
   const created = await captureSave(page, 'POST', demoType);
   const [createdResponse] = await Promise.all([created.response, waitForFormReload(page, title), saveDraft()]);
   const { body: saved, request: createRequest } = createdResponse;
@@ -229,6 +230,7 @@ const save = async (
     transformPayload?: (payload: SavePayload) => SavePayload;
   } = {}
 ) => {
+  if (waitForReload) await preloadSaveFeedbackFont(page);
   const { response } = await captureSave(page, method, id, transformPayload);
   const reload = waitForReload ? waitForFormReload(page, page.getByRole('textbox', { name: 'Project title' })) : undefined;
   const [data] = await Promise.all([

@@ -36,6 +36,15 @@ export async function saveForm(page: Page): Promise<void> {
   await expect(page.locator('redbox-form-save-status [role="status"]')).toContainText(/saved|success/i);
 }
 
+export async function preloadSaveFeedbackFont(page: Page): Promise<void> {
+  // A save can briefly render semibold feedback just before leaving the editor.
+  // Load the face before clicking so the browser can finish that request.
+  await page.evaluate(async () => {
+    const family = getComputedStyle(document.body).fontFamily;
+    await document.fonts.load(`600 1em ${family}`);
+  });
+}
+
 export async function waitForFormReload(page: Page, ready: Locator): Promise<void> {
   await page.waitForEvent('domcontentloaded');
   await page.waitForLoadState('load');
@@ -50,6 +59,7 @@ export async function saveAndReload(
   url: RegExp,
   ready: Locator,
 ) {
+  await preloadSaveFeedbackFont(page);
   const gate = new ResponseGate(page, { method, url });
   await gate.install();
   try {
