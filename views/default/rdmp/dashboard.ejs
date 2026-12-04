@@ -1,27 +1,27 @@
-<% const useAdminDashboard = (typeof adminDashboard !== 'undefined' && adminDashboard) || (typeof adminParties !== 'undefined' && adminParties); %>
+<% const useAdminDashboard = (typeof adminDashboard !== 'undefined' && adminDashboard); %>
 <% if (!useAdminDashboard && !BrandingService.hasActiveCustomTypeface(BrandingService.getBrandNameFromReq(req))) { %>
 <link href='https://fonts.googleapis.com/css?family=Open+Sans:400italic,600' rel='stylesheet' type='text/css'>
 <% } %>
 <% let appName='dashboard' ; %>
 <% if (useAdminDashboard) { %>
 <%
-  const lookupType = typeof recordType === 'undefined' ? 'party' : recordType;
-  const lookupTitleKey = typeof adminDashboardTitleKey === 'undefined' ? (lookupType === 'party' ? 'admin-nav-party' : lookupType + '-name-plural') : adminDashboardTitleKey;
-  const lookupDescriptionKey = typeof adminDashboardDescriptionKey === 'undefined' ? (lookupType === 'party' ? 'admin-parties-description' : 'admin-' + lookupType + '-description') : adminDashboardDescriptionKey;
-  const showAdd = lookupType === 'party' && (typeof dashboardShowAdd === 'undefined' || dashboardShowAdd);
-  const showImport = lookupType === 'party' && (typeof dashboardShowImport === 'undefined' || dashboardShowImport);
-  const importing = showImport && req.query.import === 'csv';
+  const lookupType = recordType;
+  const options = typeof adminDashboardOptions === 'undefined' ? {} : adminDashboardOptions;
+  const lookupTitleKey = typeof adminDashboardTitleKey === 'undefined' ? lookupType + '-name-plural' : adminDashboardTitleKey;
   const portalPath = BrandingService.getBrandAndPortalPath(req);
-  const actions = importing ? [{ labelKey: 'admin-parties-back', href: portalPath + '/admin/parties' }] : [];
-  if (!importing && showImport) actions.push({ labelKey: 'admin-parties-import-title', href: portalPath + '/admin/parties?import=csv' });
-  if (!importing && showAdd) actions.push({ labelKey: 'admin-parties-add', href: portalPath + '/record/party/edit?returnTo=parties', primary: true, icon: 'plus' });
+  const showAdd = options.showAdd !== false && options.addAction;
+  const showImport = options.showImport !== false && options.importAction;
+  const importing = showImport && req.query.import === 'csv';
+  const actions = importing ? [{ labelKey: options.importAction.backLabelKey, href: portalPath + options.importAction.backPath }] : [];
+  if (!importing && showImport) actions.push({ labelKey: options.importAction.labelKey, href: portalPath + options.importAction.path });
+  if (!importing && showAdd) actions.push({ labelKey: options.addAction.labelKey, href: portalPath + options.addAction.path, primary: true, icon: 'plus' });
 %>
 <%- include('../default/admin/layout/start.ejs') %>
 <%- include('../default/admin/layout/page-header.ejs', {
   breadcrumbs: [{ labelKey: 'menu-admin', href: portalPath + '/admin' }, { labelKey: 'admin-nav-lookups' }, { labelKey: lookupTitleKey }],
-  titleKey: importing ? 'admin-parties-import-title' : lookupTitleKey, descriptionKey: lookupDescriptionKey, actions
+  titleKey: importing ? options.importAction.labelKey : lookupTitleKey, descriptionKey: options.descriptionKey, actions
 }) %>
-<dashboard recordType="<%= lookupType %>" packageType="<%= lookupType %>" dashboardType="standard" adminDashboard="true" adminParties="<%= lookupType === 'party' %>" adminPartyImport="<%= importing %>" <% if (typeof contentSecurityPolicyNonce !== 'undefined' && contentSecurityPolicyNonce) { %>ngCspNonce="<%= contentSecurityPolicyNonce %>"<% } %>>
+<dashboard recordType="<%= lookupType %>" packageType="<%= lookupType %>" dashboardType="standard" adminDashboard="true" adminPresentation="<%= JSON.stringify(options.presentation || {}) %>" adminImportComponent="<%= importing ? options.importAction.component : '' %>" <% if (typeof contentSecurityPolicyNonce !== 'undefined' && contentSecurityPolicyNonce) { %>ngCspNonce="<%= contentSecurityPolicyNonce %>"<% } %>>
   <img class="center-block" src="<%= BrandingService.getRootContext() %>/images/loading.svg" alt="<%= TranslationService.t('loading-alt-text') %>">
 </dashboard>
 <%- include('../default/admin/layout/end.ejs') %>

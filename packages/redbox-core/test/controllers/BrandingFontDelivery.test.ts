@@ -426,7 +426,6 @@ describe('Branding public font delivery and layouts', function () {
       BrandingService: { hasActiveCustomTypeface: () => false, getBrandNameFromReq: () => 'default' },
     };
     expect(ejs.render(template, locals)).to.contain('fonts.googleapis.com');
-    expect(ejs.render(template, { ...locals, adminParties: true })).not.to.contain('fonts.googleapis.com');
     expect(ejs.render(template, { ...locals, adminDashboard: true })).not.to.contain('fonts.googleapis.com');
   });
 

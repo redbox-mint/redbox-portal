@@ -48,13 +48,18 @@ interface StepState {
 export class DashboardComponent extends BaseComponent {
   readonly adminDates = inject(AdminDateService);
   adminDashboard = false;
-  adminParties = false;
-  adminPartyImport = false;
-  readonly partyLookupFilters: FilterField[] = [
-    { name: 'admin-parties-all-fields', path: 'metadata.fullName,metadata.email' },
-    { name: 'admin-parties-name', path: 'metadata.fullName' },
-    { name: 'admin-parties-email', path: 'metadata.email' }
-  ];
+  adminImportComponent = '';
+  adminPresentation: {
+    recordsKey?: string;
+    countItem?: string;
+    searchPlaceholderKey?: string;
+    emptyTitleKey?: string;
+    emptyHelpKey?: string;
+    emptyIcon?: string;
+    recordLinkColumn?: string;
+    textFilters?: Array<FilterField & { mode?: string }>;
+    defaultSort?: { variable: string; direction: 'asc' | 'desc' };
+  } = {};
   config: any = {};
   branding: string = '';
   portal: string = '';
@@ -109,9 +114,9 @@ export class DashboardComponent extends BaseComponent {
     elementRef: ElementRef
   ) {
     super();
-    this.adminPartyImport = elementRef.nativeElement.getAttribute('adminPartyImport') === 'true';
-    this.adminParties = elementRef.nativeElement.getAttribute('adminParties') === 'true';
-    this.adminDashboard = this.adminParties || elementRef.nativeElement.getAttribute('adminDashboard') === 'true';
+    this.adminDashboard = elementRef.nativeElement.getAttribute('adminDashboard') === 'true';
+    this.adminPresentation = JSON.parse(elementRef.nativeElement.getAttribute('adminPresentation') || '{}');
+    this.adminImportComponent = elementRef.nativeElement.getAttribute('adminImportComponent') || '';
     this.recordType = _trim(elementRef.nativeElement.getAttribute('recordType'));
     this.packageType = _trim(elementRef.nativeElement.getAttribute('packageType'));
     this.dashboardView = _trim(elementRef.nativeElement.getAttribute('dashboardView'));
@@ -130,7 +135,7 @@ export class DashboardComponent extends BaseComponent {
   }
 
   protected override async initComponent(): Promise<void> {
-    if (this.adminPartyImport) return;
+    if (this.adminImportComponent) return;
     if (_indexOf(this.dashboardTypeOptions, this.dashboardTypeSelected) >= 0) {
       this.config = this.recordService.getConfig();
       this.brandingAndPortalUrl = this.recordService.brandingAndPortalUrl;
@@ -341,7 +346,7 @@ export class DashboardComponent extends BaseComponent {
       return {
         filterFields: this.getFilterFieldPath(stepKey),
         filterString: this.submittedSearch[stepKey],
-        filterMode: this.adminParties && this.getFilterFieldPath(stepKey) === this.partyLookupFilters[0].path ? 'any' : ''
+        filterMode: this.adminDashboard ? this.adminPresentation.textFilters?.find(field => field.path === this.getFilterFieldPath(stepKey))?.mode ?? '' : ''
       };
     }
     return this.getStepFilter(stepKey);
@@ -386,7 +391,7 @@ export class DashboardComponent extends BaseComponent {
       planTable = this.evaluatePlanTableColumns(stepKey, stagedRecords, recordType);
     }
 
-    if (!(this.adminDashboard || this.adminParties) || requestId === this.stepRequestIds[stepKey]) this.records[stepKey] = planTable;
+    if (!this.adminDashboard || requestId === this.stepRequestIds[stepKey]) this.records[stepKey] = planTable;
   }
 
   private async getAllItemsGroupedByRecordType(sortGroupBy: SortGroupBy[], stepName: string, startIndex: number, packageType: string, sortByString: string, filterFields: any, filterString: any, filterMode: any, rowsPerPage: number) {
@@ -474,11 +479,11 @@ export class DashboardComponent extends BaseComponent {
       // Standard dashboard templates refer to mapped imports (dateCreated),
       // while their output column can be a nested path (metaMetadata.createdOn).
       const dateTemplate = columnConfig.template?.match(/^\{\{\s*formatDateLocale\s+(dateCreated|dateModified|dateDeleted)\s+["']DATETIME_\w+["']\s*\}\}$/);
-      if (this.adminParties && columnConfig.variable === 'metadata.fullName') {
-        record[columnConfig.variable] = _escape(String(imports.metadata?.fullName ?? ''));
+      if (this.adminDashboard && columnConfig.variable === this.adminPresentation.recordLinkColumn) {
+        record[columnConfig.variable] = _escape(String(_get(imports, columnConfig.variable, '')));
         continue;
       }
-      record[columnConfig.variable] = (this.adminDashboard || this.adminParties) && dateTemplate
+      record[columnConfig.variable] = this.adminDashboard && dateTemplate
         ? this.adminDates.format(imports[dateTemplate[1]])
         : this.handlebarsTemplateService.compileAndRunTemplate(columnConfig.template, imports, this.templateKey(stepKey, kind, i.toString(), columnConfig.variable));
     }
@@ -520,7 +525,7 @@ export class DashboardComponent extends BaseComponent {
     } else {
       for (const stagedRecord of _get(stagedOrGroupedRecords, 'items') ?? []) {
         const row = this.renderRow(stepKey, stepRowConfig, 'rowConfig', this.buildRowImports(stepKey, recordType, stagedRecord));
-        if ((this.adminDashboard || this.adminParties) && stagedRecord.oid) row.adminRecordUrl = `${this.brandingAndPortalUrl}/record/view/${encodeURIComponent(stagedRecord.oid)}`;
+        if (this.adminDashboard && stagedRecord.oid) row.adminRecordUrl = `${this.brandingAndPortalUrl}/record/view/${encodeURIComponent(stagedRecord.oid)}`;
         recordRows.push(row);
       }
     }
@@ -610,9 +615,9 @@ export class DashboardComponent extends BaseComponent {
         };
       }
     }
-    if (this.adminParties) {
-      const name = stepRowConfig.find(column => column.variable === 'metadata.fullName');
-      if (name) this.sortMap[stepKey] = { [name.variable]: { sort: 'asc', secondarySort: '', defaultSort: true } };
+    const defaultSort = this.adminDashboard ? this.adminPresentation.defaultSort : undefined;
+    if (defaultSort && stepRowConfig.some(column => column.variable === defaultSort.variable)) {
+      this.sortMap[stepKey] = { [defaultSort.variable]: { sort: defaultSort.direction, secondarySort: '', defaultSort: true } };
     }
     this.enableSort = !this.isViewPage;
   }
@@ -748,7 +753,7 @@ export class DashboardComponent extends BaseComponent {
   }
 
   private getFirstTextFilter(step: string): FilterField {
-    if (this.adminParties) return this.partyLookupFilters[0];
+    if (this.adminDashboard && this.adminPresentation.textFilters?.length) return this.adminPresentation.textFilters[0];
     for (const queryFilter of this.getQueryFilters(step)) {
       if (queryFilter.filterType == 'text' && !_isEmpty(queryFilter.filterFields)) {
         return queryFilter.filterFields[0];
@@ -758,7 +763,7 @@ export class DashboardComponent extends BaseComponent {
   }
 
   public getTextFilters(step: string): FilterField[] {
-    if (this.adminParties) return this.partyLookupFilters;
+    if (this.adminDashboard && this.adminPresentation.textFilters) return this.adminPresentation.textFilters;
     const filterFields: FilterField[] = [];
     for (const queryFilter of this.getQueryFilters(step)) {
       if (queryFilter.filterType == 'text') {
@@ -832,7 +837,7 @@ export class DashboardComponent extends BaseComponent {
       return;
     }
     this.submittedSearch[step] = this.getFilterSearchString(step);
-    if (this.adminDashboard || this.adminParties) this.loadError = '';
+    if (this.adminDashboard) this.loadError = '';
     this.isSearching[step] = 'searching';
     this.isFilterSearchDisplayed[step] = 'filterDisplayed';
     const pending = this.reloadStep(step, 1);
@@ -840,10 +845,10 @@ export class DashboardComponent extends BaseComponent {
     try {
       await pending;
     } catch (error) {
-      if (!(this.adminDashboard || this.adminParties)) throw error;
+      if (!this.adminDashboard) throw error;
       if (requestId === this.stepRequestIds[step]) this.showLoadError(error, () => this.filterChanged(step));
     } finally {
-      if (!(this.adminDashboard || this.adminParties) || requestId === this.stepRequestIds[step]) this.isSearching[step] = '';
+      if (!this.adminDashboard || requestId === this.stepRequestIds[step]) this.isSearching[step] = '';
     }
   }
 
@@ -852,7 +857,7 @@ export class DashboardComponent extends BaseComponent {
       return;
     }
     this.setFilterField(step, this.getFirstTextFilter(step), e);
-    if (this.adminDashboard || this.adminParties) this.loadError = '';
+    if (this.adminDashboard) this.loadError = '';
     this.isSearching[step] = 'searching';
     this.filterSearchString[step] = '';
     // v5.0.1 reset submitted an empty search that replaced filterBy. Keep the
@@ -863,10 +868,10 @@ export class DashboardComponent extends BaseComponent {
     try {
       await pending;
     } catch (error) {
-      if (!(this.adminDashboard || this.adminParties)) throw error;
+      if (!this.adminDashboard) throw error;
       if (requestId === this.stepRequestIds[step]) this.showLoadError(error, () => this.filterChanged(step));
     } finally {
-      if (!(this.adminDashboard || this.adminParties) || requestId === this.stepRequestIds[step]) this.isSearching[step] = '';
+      if (!this.adminDashboard || requestId === this.stepRequestIds[step]) this.isSearching[step] = '';
     }
   }
 

@@ -1,3 +1,4 @@
+import type { RecordTypeDashboardOptions } from '../config/adminDashboard.config';
 import { RBValidationError } from '../model/RBValidationError';
 import { relatedHttpCandidate, RelatedHttpError } from '../related-records/http';
 import { withinRelatedResolutionDeadline } from '../related-records/resolver';
@@ -2844,20 +2845,16 @@ export namespace Controllers {
       return this.renderAdminDashboard(req, res, 'party');
     }
 
-    private async renderAdminDashboard(req: Sails.Req, res: Sails.Res, recordType: string) {
+    private async renderAdminDashboard(req: Sails.Req, res: Sails.Res, recordType: string, options?: RecordTypeDashboardOptions) {
       const locals = req.options?.locals as globalThis.Record<string, unknown> | undefined;
-      const dashboardConfig = await DashboardTypesService.getRecordTypeDashboardConfig(this.getReqBrand(req), recordType);
-      const titleKey = recordType === 'party' ? 'admin-nav-party' : `${recordType}-name-plural`;
+      const dashboardConfig = options ?? await DashboardTypesService.getRecordTypeDashboardConfig(this.getReqBrand(req), recordType);
+      const titleKey = dashboardConfig?.titleKey ?? `${recordType}-name-plural`;
       const titleLabel = this.translate(titleKey, locals);
       return this.sendView(req, res, 'dashboard', {
         recordType, packageType: recordType, dashboardType: 'standard', dashboardView: '',
-        adminDashboard: true, adminParties: recordType === 'party', showAdminSideBar: true,
+        adminDashboard: true, showAdminSideBar: true,
+        adminDashboardOptions: dashboardConfig ?? {},
         adminDashboardTitleKey: titleKey,
-        adminDashboardDescriptionKey: recordType === 'party' ? 'admin-parties-description' : `admin-${recordType}-description`,
-        // Only Party has creation and CSV-import workflows in core. These options
-        // control presentation; the existing routes retain their authorization.
-        dashboardShowAdd: recordType === 'party' && dashboardConfig?.showAdd !== false,
-        dashboardShowImport: recordType === 'party' && dashboardConfig?.showImport !== false,
         titleLabel, title: this.formatDocumentTitle(titleLabel, locals),
       });
     }
@@ -2866,10 +2863,12 @@ export namespace Controllers {
       const recordType = req.param('recordType') ? req.param('recordType') : '';
       // Keep lookup bookmarks in the admin shell for admins. Other users retain
       // the existing dashboard and its permissions.
-      if (['party', 'activity', 'funding'].includes(recordType) && req.user) {
+      const dashboardConfig = recordType
+        ? await DashboardTypesService.getRecordTypeDashboardConfig(this.getReqBrand(req), recordType) : null;
+      if (dashboardConfig?.adminDashboard && req.user) {
         const adminRole = RolesService.getRoleByName(this.getReqBrand(req), 'Admin');
         if (adminRole && UsersService.hasRole(req.user, adminRole)) {
-          return this.renderAdminDashboard(req, res, recordType);
+          return this.renderAdminDashboard(req, res, recordType, dashboardConfig);
         }
       }
       let packageType = req.param('packageType') ? req.param('packageType') : '';
@@ -2888,19 +2887,7 @@ export namespace Controllers {
         }
       }
 
-      // Get dashboard config for the record type to determine if admin sidebar should be shown
-      let showAdminSideBar = false;
-      if (recordType) {
-        try {
-          const brand = this.getReqBrand(req);
-          const dashboardConfig = await DashboardTypesService.getRecordTypeDashboardConfig(brand, recordType);
-          if (dashboardConfig && dashboardConfig.showAdminSideBar === true) {
-            showAdminSideBar = true;
-          }
-        } catch (error) {
-          sails.log.warn(`Error fetching dashboard config for record type ${recordType}:`, error);
-        }
-      }
+      const showAdminSideBar = dashboardConfig?.showAdminSideBar === true;
 
       return this.sendView(req, res, 'dashboard', {
         recordType: recordType,

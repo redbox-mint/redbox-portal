@@ -5,7 +5,7 @@
     <%# t() falls back to the key name when the bundle has no translation, so treat that as "unset" %>
     <% const hasLogoHeadingText = logoHeadingText && logoHeadingText !== logoHeadingKey && logoHeadingText.trim(); %>
     <% const adminPath = BrandingService.getBrandAndPortalPath(req) + '/admin'; %>
-    <% const adminLogo = req.path === adminPath || req.path.startsWith(adminPath + '/') || (typeof adminDashboard !== 'undefined' && adminDashboard) || (typeof adminParties !== 'undefined' && adminParties); %>
+    <% const adminLogo = req.path === adminPath || req.path.startsWith(adminPath + '/') || (typeof adminDashboard !== 'undefined' && adminDashboard); %>
     <% const logoBrand = BrandingService.getBrand(BrandingService.getBrandNameFromReq(req)); %>
     <% const defaultLogo = !logoBrand?.logo && ['logo.svg', 'logo.png'].includes(sails.config.static_assets.logoName); %>
     <% const inlineDefaultLogo = defaultLogo && sails.config.static_assets.logoName === 'logo.svg' && typeof adminInitialStyles !== 'undefined' && adminInitialStyles === true; %>

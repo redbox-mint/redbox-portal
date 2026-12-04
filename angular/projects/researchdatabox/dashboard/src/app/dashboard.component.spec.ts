@@ -72,13 +72,14 @@ describe('DashboardComponent', () => {
     }
   }
 
-  it('escapes admin party names before the template links them to the record view', () => {
+  it('escapes the configured linked column before linking it to the record view', () => {
     const component = create();
-    component.adminParties = true;
+    component.adminDashboard = true;
+    component.adminPresentation = { recordLinkColumn: 'metadata.fullName' };
     const rows = [{ title: 'Name', variable: 'metadata.fullName', template: '<a href="/record/view/r1">Name</a>' }];
     const result = (component as any).renderRow('draft', rows, 'rowConfig', { metadata: { fullName: 'A <B>' } });
     expect(result['metadata.fullName']).toBe('A &lt;B&gt;');
-    component.adminParties = false;
+    component.adminDashboard = false;
     (component as any).renderRow('draft', rows, 'rowConfig', {});
     expect(templates.compileAndRunTemplate).toHaveBeenCalled();
   });
@@ -91,11 +92,11 @@ describe('DashboardComponent', () => {
     ];
     const imports = { dateCreated: '2026-11-05T18:36:00' };
     templates.compileAndRunTemplate.and.returnValue('Configured template');
-    component.adminParties = true;
+    component.adminDashboard = true;
     const admin = (component as any).renderRow('draft', rows, 'rowConfig', imports);
     expect(admin['metaMetadata.createdOn']).toBe('05/11/2026 18:36');
     expect(admin.custom).toBe('Configured template');
-    component.adminParties = false;
+    component.adminDashboard = false;
     const ordinary = (component as any).renderRow('draft', rows, 'rowConfig', imports);
     expect(ordinary['metaMetadata.createdOn']).toBe('Configured template');
   });
@@ -222,7 +223,7 @@ describe('DashboardComponent', () => {
         fixture.detectChanges();
         await fixture.whenStable();
         expect(fixture.nativeElement.querySelector('.rb-dashboard-panel')).toBeTruthy();
-        expect(component.adminParties).toBeFalse();
+        expect(component.adminPresentation).toEqual({});
         expect(component.getTextFilters('draft')).toEqual([{ name: 'Lookup title', path: 'metadata.title' }]);
         expect(component.getFilterFieldPath('draft')).toBe('metadata.title');
         expect(component.sortMap['draft']['metadata.title'].sort).toBe('desc');
@@ -243,12 +244,13 @@ describe('DashboardComponent', () => {
       recordService.brandingAndPortalUrl = 'https://example.test/custom/portal';
       (TestBed.inject(UserService) as any).getInfo = jasmine.createSpy().and.resolveTo({});
       const fixture = TestBed.createComponent(DashboardComponent);
-      fixture.componentInstance.adminParties = true;
+      fixture.componentInstance.adminDashboard = true;
       fixture.componentInstance.recordType = 'rdmp';
       fixture.detectChanges();
       await fixture.componentInstance.waitForInit();
       expect(fixture.componentInstance.records.draft.items[0].adminRecordUrl).toBe('https://example.test/custom/portal/record/view/r1');
       const component = fixture.componentInstance;
+      component.adminPresentation = { recordLinkColumn: 'metadata.fullName' };
       component.tableConfig['draft'] = [{ variable: 'metadata.fullName', title: 'Name', template: '' }];
       component.records.draft.items[0]['metadata.fullName'] = 'Party name';
       fixture.detectChanges();
@@ -261,7 +263,7 @@ describe('DashboardComponent', () => {
 
     it('retains the latest party results when an older search finishes last and supplies record links', async () => {
       const component = create();
-      component.adminParties = true;
+      component.adminDashboard = true;
       (component as any).brandingAndPortalUrl = '/default/rdmp';
       await init(component);
       let older: (result: any) => void = () => {};
@@ -276,9 +278,14 @@ describe('DashboardComponent', () => {
       expect(component.records.draft.items[0].adminRecordUrl).toContain('new%2Fid');
     });
 
-    it('submits admin party name and email searches through the existing record query', async () => {
+    it('submits configured admin text filters and matching modes through the existing record query', async () => {
       const component = create();
-      component.adminParties = true;
+      component.adminDashboard = true;
+      component.adminPresentation = { textFilters: [
+        { name: 'All fields', path: 'metadata.fullName,metadata.email', mode: 'any' },
+        { name: 'Name', path: 'metadata.fullName' },
+        { name: 'Email', path: 'metadata.email' },
+      ] };
       recordService.getWorkflowSteps.and.resolveTo([{ name: 'draft', config: { workflow: { stage: 'draft', stageLabel: 'Draft' }, displayIndex: 1 } }]);
       recordService.getDashboardSettings.and.resolveTo({
         revision: 7,
@@ -543,17 +550,18 @@ describe('DashboardComponent', () => {
     expect(component.workflowSteps).toEqual([]);
     expect(recordService.getRecords).not.toHaveBeenCalled();
   });
-  it('starts admin Parties on Party Name ascending and preserves other dashboards defaults', () => {
+  it('applies configured admin sort overrides and preserves non-admin defaults', () => {
     const component = create();
     component.tableConfig['draft'] = [
       { variable: 'metadata.fullName', initialSort: 'desc' },
       { variable: 'metaMetadata.createdOn', initialSort: 'desc', defaultSort: true }
     ] as any;
     const step = { name: 'draft', config: { workflow: { stage: 'draft' } } };
-    component.adminParties = true;
+    component.adminDashboard = true;
+    component.adminPresentation = { defaultSort: { variable: 'metadata.fullName', direction: 'asc' } };
     (component as any).initSortMap(step);
     expect((component as any).getSortStringFromSortMap(component.sortMap['draft'], 'draft', true)).toBe('metadata.fullName:1');
-    component.adminParties = false;
+    component.adminDashboard = false;
     (component as any).initSortMap(step);
     expect((component as any).getSortStringFromSortMap(component.sortMap['draft'], 'draft', true)).toBe('metaMetadata.createdOn:-1');
   });

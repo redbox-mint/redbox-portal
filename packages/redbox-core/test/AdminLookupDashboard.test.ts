@@ -1,3 +1,4 @@
+import { adminDashboard as defaults } from '../src/config/adminDashboard.config';
 import * as fs from 'fs';
 import * as path from 'path';
 const ejs = require('ejs');
@@ -11,7 +12,7 @@ describe('Admin lookup dashboard template', () => {
   const translations = JSON.parse(fs.readFileSync(path.resolve(__dirname, '../../../language-defaults/en/translation.json'), 'utf8'));
   const TranslationService = { t: (key: string) => translations[key] || key };
   const render = (locals: object = {}, query: object = {}) => ejs.render(template, {
-    req: { query }, recordType: 'party', adminDashboard: true, TranslationService,
+    req: { query }, recordType: 'party', adminDashboard: true, adminDashboardOptions: defaults.party, adminDashboardTitleKey: defaults.party.titleKey, TranslationService,
     BrandingService: { getBrandAndPortalPath: () => '/custom/rdmp', getRootContext: () => '', hasActiveCustomTypeface: () => false, getBrandNameFromReq: () => 'custom' },
     CacheService: { getNgAppFileHash: () => '' },
     // Exercise the real shared header; the shell's navigation has separate tests.
@@ -21,22 +22,23 @@ describe('Admin lookup dashboard template', () => {
 
   for (const recordType of ['party', 'activity', 'funding']) {
     it(`renders ${recordType} in the shared shell without leaking Party actions`, () => {
-      const html = render({ recordType });
+      const options = defaults[recordType];
+      const html = render({ recordType, adminDashboardOptions: options, adminDashboardTitleKey: options.titleKey || `${recordType}-name-plural` });
       expect(html).to.contain('rb-admin-page-header').and.contain('rb-admin-crumbs');
       expect(html).to.contain(`recordType="${recordType}" packageType="${recordType}"`);
       expect(html).to.contain('adminDashboard="true"');
-      expect(html.includes('returnTo=parties')).to.equal(recordType === 'party');
-      expect(html.includes('/admin/parties?import=csv')).to.equal(recordType === 'party');
+      expect(html.includes('returnTo=parties')).to.equal(!!options.addAction);
+      expect(html.includes('/admin/parties?import=csv')).to.equal(!!options.importAction);
       expect(html).not.to.contain('fonts.googleapis.com');
-      expect(html).to.contain(`<h1>${recordType === 'party' ? 'Parties' : translations[recordType + '-name-plural']}</h1>`);
-      if (recordType !== 'party') expect(html).not.to.contain(translations['admin-parties-description']);
+      expect(html).to.contain(`<h1>${translations[options.titleKey || recordType + '-name-plural']}</h1>`);
+      if (!options.descriptionKey) expect(html).not.to.contain(translations['admin-parties-description']);
     });
   }
 
   for (const showAdd of [true, false]) {
     for (const showImport of [true, false]) {
       it(`renders independent actions Add=${showAdd}, Import=${showImport}`, () => {
-        const html = render({ dashboardShowAdd: showAdd, dashboardShowImport: showImport });
+        const html = render({ adminDashboardOptions: { ...defaults.party, showAdd, showImport } });
         expect(html.includes('/record/party/edit?returnTo=parties')).to.equal(showAdd);
         expect(html.includes('/admin/parties?import=csv')).to.equal(showImport);
       });
@@ -45,10 +47,20 @@ describe('Admin lookup dashboard template', () => {
 
   it('preserves the Party import view and back link only when Import is enabled', () => {
     const html = render({}, { import: 'csv' });
-    expect(html).to.contain('adminPartyImport="true"').and.contain('href="/custom/rdmp/admin/parties"');
+    expect(html).to.contain('adminImportComponent="party-csv-import"').and.contain('href="/custom/rdmp/admin/parties"');
     expect(html).not.to.contain('returnTo=parties');
-    expect(render({ dashboardShowImport: false }, { import: 'csv' })).to.contain('adminPartyImport="false"');
-    expect(render({ recordType: 'funding' }, { import: 'csv' })).to.contain('adminPartyImport="false"');
+    expect(render({ adminDashboardOptions: { ...defaults.party, showImport: false } }, { import: 'csv' })).to.contain('adminImportComponent=""');
+    expect(render({ recordType: 'funding', adminDashboardOptions: defaults.funding }, { import: 'csv' })).to.contain('adminImportComponent=""');
+  });
+
+  it('renders configured actions for an arbitrary record type without workflow assumptions', () => {
+    const html = render({ recordType: 'customLookup', adminDashboardTitleKey: 'Custom lookup', adminDashboardOptions: {
+      addAction: { labelKey: 'Create lookup', path: '/record/customLookup/edit' },
+      importAction: { labelKey: 'Import lookup', path: '/dashboard/customLookup?import=csv', component: 'party-csv-import', backLabelKey: 'Back', backPath: '/dashboard/customLookup' },
+    } });
+    expect(html).to.contain('href="/custom/rdmp/record/customLookup/edit"');
+    expect(html).to.contain('href="/custom/rdmp/dashboard/customLookup?import=csv"');
+    expect(html).not.to.contain('/admin/parties');
   });
 
   it('keeps the public dashboard outside the admin shell', () => {

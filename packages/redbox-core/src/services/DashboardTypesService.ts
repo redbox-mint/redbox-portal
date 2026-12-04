@@ -1,3 +1,4 @@
+import { adminDashboard, type RecordTypeDashboardOptions } from '../config/adminDashboard.config';
 import { Observable, firstValueFrom, from } from 'rxjs';
 import { Services as services } from '../CoreService';
 import { BrandingModel } from '../model/storage/BrandingModel';
@@ -42,13 +43,7 @@ export namespace Services {
 
   export type DashboardTableConfig = WorkflowDashboardTableConfig;
 
-  export interface RecordTypeDashboardConfig {
-    showAdminSideBar?: boolean;
-    /** Show the supported Add workflow (currently Party only). Defaults to true. */
-    showAdd?: boolean;
-    /** Show the supported CSV import (currently Party only). Defaults to true. */
-    showImport?: boolean;
-  }
+  export type RecordTypeDashboardConfig = RecordTypeDashboardOptions;
 
   export interface DashboardRule {
     renderItemTemplate?: string;
@@ -388,7 +383,10 @@ export namespace Services {
           return null;
         }
 
-        const dashboardConfig = _.get(recType, 'dashboard', {}) as RecordTypeDashboardConfig;
+        const dashboardConfig: RecordTypeDashboardConfig = _.mergeWith(
+          {}, adminDashboard[recordType], sails.config.adminDashboard?.[recordType], _.get(recType, 'dashboard', {}),
+          (_current, value) => Array.isArray(value) ? value : undefined,
+        );
         return dashboardConfig;
       } catch (error) {
         sails.log.error(`Error getting record type dashboard config for ${recordType}:`, error);

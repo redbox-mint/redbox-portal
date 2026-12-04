@@ -5670,5 +5670,8 @@
   "admin-activity-description": "Research activities available for forms to look up.",
   "admin-funding-description": "Funding bodies available for forms to look up.",
   "activity-name-plural": "Research Activities",
-  "funding-name-plural": "Funding Bodies"
+  "funding-name-plural": "Funding Bodies",
+  "admin-dashboard-retry": "Retry",
+  "admin-dashboard-search-in": "Search in",
+  "admin-dashboard-view": "View"
 }

@@ -9,9 +9,9 @@ describe('Portal logo heading scope', () => {
   before(async () => { expect = (await import('chai')).expect; });
   const filename = path.resolve(__dirname, '../../../views/default/default/layout/logo.ejs');
   const template = fs.readFileSync(filename, 'utf8');
-  const render = (route: string, heading = '', adminParties = false, portalPath = '/default/rdmp',
-    image: { logo?: object; logoName?: string } = {}, adminInitialStyles = false, adminDashboard = false) => ejs.render(template, {
-    req: { path: portalPath + route }, adminParties, adminInitialStyles, adminDashboard,
+  const render = (route: string, heading = '', adminDashboard = false, portalPath = '/default/rdmp',
+    image: { logo?: object; logoName?: string } = {}, adminInitialStyles = false) => ejs.render(template, {
+    req: { path: portalPath + route }, adminDashboard, adminInitialStyles,
     sails: { config: { static_assets: { logoName: image.logoName || static_assets.logoName } } },
     BrandingService: { getBrandAndPortalPath: () => portalPath,
       getBrandNameFromReq: () => 'default', getBrand: () => ({ logo: image.logo }) },
@@ -57,14 +57,14 @@ describe('Portal logo heading scope', () => {
     expect(fs.existsSync(path.resolve(__dirname, '../../../assets/images/logo.png'))).to.equal(true);
   });
 
-  it('leaves the single page H1 to admin content and legacy admin Parties', () => {
+  it('leaves the single page H1 to admin content and lookup dashboards', () => {
     for (const route of ['/admin', '/admin/branding', '/admin/roles']) {
       expect(render(route)).not.to.contain('<h1');
       expect(render(route)).to.contain('<div class="rb-admin-site-logo">');
     }
     expect(render('/dashboard/party', '', true)).not.to.contain('<h1');
     for (const type of ['party', 'activity', 'funding']) {
-      expect(render(`/dashboard/${type}`, '', false, '/default/rdmp', {}, false, true)).not.to.contain('<h1');
+      expect(render(`/dashboard/${type}`, '', true)).not.to.contain('<h1');
     }
   });
 
