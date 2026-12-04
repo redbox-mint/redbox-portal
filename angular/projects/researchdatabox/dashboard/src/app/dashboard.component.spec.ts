@@ -161,8 +161,8 @@ describe('DashboardComponent', () => {
       expect(recordService.getRecords.calls.mostRecent().args[2]).toBe(1);
       expect(recordService.getRecords.calls.mostRecent().args[9]).toBe(25);
       component.records.draft = { totalItems: 60, currentPage: 2, items: Array(25) };
-      expect(component.partyPageStart('draft')).toBe(26);
-      expect(component.partyPageEnd('draft')).toBe(50);
+      expect(component.pageStart('draft')).toBe(26);
+      expect(component.pageEnd('draft')).toBe(50);
     });
 
     it('submits typed dashboard search text through the native input binding', async () => {
@@ -303,6 +303,49 @@ describe('DashboardComponent', () => {
       expect(recordService.getRecords.calls.mostRecent().args.slice(5, 8)).toEqual(['metadata.email', 'zoe@example.edu', '']);
       await component.resetFilterAndSearch('draft', { preventDefault() {} });
       expect(component.getFilterFieldPath('draft')).toBe('metadata.fullName,metadata.email');
+    });
+
+    it('disables interactive search for explicitly empty admin filters and preserves the base API filter', async () => {
+      const fixture = TestBed.createComponent(DashboardComponent);
+      const component = fixture.componentInstance;
+      component.adminDashboard = true;
+      component.adminPresentation = { textFilters: [] };
+      component.recordType = 'rdmp';
+      (TestBed.inject(UserService) as any).getInfo = jasmine.createSpy().and.resolveTo({});
+      const snapshot = await recordService.getDashboardSettings();
+      snapshot.targets.draft.settings.tableConfig.formatRules.queryFilters = {
+        rdmp: [{ filterType: 'text', filterFields: [{ name: 'Workflow title', path: 'metadata.title' }] }]
+      };
+      fixture.detectChanges();
+      await component.waitForInit();
+      fixture.detectChanges();
+      expect(component.getTextFilters('draft')).toEqual([]);
+      expect(component.isSearchEnabled('draft')).toBeFalse();
+      expect(fixture.nativeElement.querySelector('.rb-admin-filter-bar')).toBeNull();
+      expect(recordService.getRecords.calls.argsFor(0).slice(5, 8)).toEqual(['metadata.owner', 'mine', 'equal']);
+      recordService.getRecords.calls.reset();
+      component.filterSearchString['draft'] = 'should not search';
+      await component.filterChanged('draft');
+      await component.resetFilterAndSearch('draft', { preventDefault() {} });
+      expect(recordService.getRecords).not.toHaveBeenCalled();
+      fixture.destroy();
+    });
+
+    it('does not apply an inherited workflow template to a replacement admin filter', async () => {
+      const component = create();
+      component.adminDashboard = true;
+      component.adminPresentation = { textFilters: [{ name: 'Literal title', path: 'metadata.title', mode: 'any' }] };
+      const snapshot = await recordService.getDashboardSettings();
+      snapshot.targets.draft.settings.tableConfig.formatRules.queryFilters = {
+        rdmp: [{ filterType: 'text', filterFields: [{ name: 'Workflow title', path: 'metadata.title', template: 'prefix-{{value}}' }] }]
+      };
+      await init(component);
+      templates.compileAndRunTemplate.calls.reset();
+      component.filterSearchString['draft'] = 'literal';
+      expect(component.getFilterSearchString('draft')).toBe('literal');
+      expect(templates.compileAndRunTemplate).not.toHaveBeenCalled();
+      await component.filterChanged('draft');
+      expect(recordService.getRecords.calls.mostRecent().args.slice(5, 8)).toEqual(['metadata.title', 'literal', 'any']);
     });
 
     it('retains its stage snapshot and resets the actual paginator after a failed page then retries', async () => {

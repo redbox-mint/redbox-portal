@@ -48,9 +48,17 @@ shown unless it is configured, regardless of `showAdd` or `showImport`.
 `presentation` can supply translated records/empty-state/search labels, a count
 noun, an icon, a `recordLinkColumn`, text filters (`name`, `path`, optional `mode`),
 and a default sort (`variable`, `direction`). Omitted filters and sort settings use
-the existing dashboard configuration. Filter arrays replace inherited defaults,
-so `textFilters: []` explicitly clears an inherited filter list.
+the existing dashboard configuration. Filter arrays replace inherited defaults. `textFilters: []` disables interactive
+text search while preserving configured base record filters. Admin text-filter
+overrides accept `name`, `path` and optional `mode`; they use the entered text
+literally and do not inherit workflow search templates. To use workflow filter
+templates, omit `presentation.textFilters` and configure the filters through the
+existing dashboard settings/template pipeline.
 
 An `importAction` selects a registered import component and supplies its label,
 path, back label and back path. The existing `party-csv-import` component retains
 its own Party CSV API handling; the shared dashboard only selects the component.
+
+The `/admin/parties` alias respects the same effective `adminDashboard` setting as
+`/dashboard/party`. Both preserve explicit `packageType`, `dashboardType` and
+`titleLabel` URL parameters. Admin presentation does not change the data context.

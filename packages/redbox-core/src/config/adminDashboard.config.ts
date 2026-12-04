@@ -21,7 +21,8 @@ export interface AdminDashboardPresentation {
   emptyIcon?: string;
   /** Render this column as escaped text linked to the record view. */
   recordLinkColumn?: string;
-  textFilters?: Array<DashboardFilterField & { mode?: string }>;
+  /** Plain-text overrides. [] disables interactive search; omit to use workflow filters and templates. */
+  textFilters?: Array<Pick<DashboardFilterField, 'name' | 'path'> & { mode?: string }>;
   defaultSort?: { variable: string; direction: 'asc' | 'desc' };
 }
 

@@ -12,7 +12,7 @@ describe('Admin lookup dashboard template', () => {
   const translations = JSON.parse(fs.readFileSync(path.resolve(__dirname, '../../../language-defaults/en/translation.json'), 'utf8'));
   const TranslationService = { t: (key: string) => translations[key] || key };
   const render = (locals: object = {}, query: object = {}) => ejs.render(template, {
-    req: { query }, recordType: 'party', adminDashboard: true, adminDashboardOptions: defaults.party, adminDashboardTitleKey: defaults.party.titleKey, TranslationService,
+    req: { query }, recordType: 'party', packageType: 'party', dashboardType: 'standard', adminDashboard: true, adminDashboardOptions: defaults.party, adminDashboardTitleKey: defaults.party.titleKey, TranslationService,
     BrandingService: { getBrandAndPortalPath: () => '/custom/rdmp', getRootContext: () => '', hasActiveCustomTypeface: () => false, getBrandNameFromReq: () => 'custom' },
     CacheService: { getNgAppFileHash: () => '' },
     // Exercise the real shared header; the shell's navigation has separate tests.
@@ -23,7 +23,7 @@ describe('Admin lookup dashboard template', () => {
   for (const recordType of ['party', 'activity', 'funding']) {
     it(`renders ${recordType} in the shared shell without leaking Party actions`, () => {
       const options = defaults[recordType];
-      const html = render({ recordType, adminDashboardOptions: options, adminDashboardTitleKey: options.titleKey || `${recordType}-name-plural` });
+      const html = render({ recordType, packageType: recordType, adminDashboardOptions: options, adminDashboardTitleKey: options.titleKey || `${recordType}-name-plural` });
       expect(html).to.contain('rb-admin-page-header').and.contain('rb-admin-crumbs');
       expect(html).to.contain(`recordType="${recordType}" packageType="${recordType}"`);
       expect(html).to.contain('adminDashboard="true"');
@@ -61,6 +61,13 @@ describe('Admin lookup dashboard template', () => {
     expect(html).to.contain('href="/custom/rdmp/record/customLookup/edit"');
     expect(html).to.contain('href="/custom/rdmp/dashboard/customLookup?import=csv"');
     expect(html).not.to.contain('/admin/parties');
+  });
+
+  it('preserves the resolved package, dashboard type and title in the admin view', () => {
+    const html = render({ recordType: 'activity', packageType: 'custom-package', dashboardType: 'workspace',
+      adminDashboardTitleKey: 'Custom title', adminDashboardOptions: defaults.activity });
+    expect(html).to.contain('recordType="activity" packageType="custom-package" dashboardType="workspace"');
+    expect(html).to.contain('<h1>Custom title</h1>');
   });
 
   it('keeps the public dashboard outside the admin shell', () => {

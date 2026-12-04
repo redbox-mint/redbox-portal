@@ -21,7 +21,7 @@
   breadcrumbs: [{ labelKey: 'menu-admin', href: portalPath + '/admin' }, { labelKey: 'admin-nav-lookups' }, { labelKey: lookupTitleKey }],
   titleKey: importing ? options.importAction.labelKey : lookupTitleKey, descriptionKey: options.descriptionKey, actions
 }) %>
-<dashboard recordType="<%= lookupType %>" packageType="<%= lookupType %>" dashboardType="standard" adminDashboard="true" adminPresentation="<%= JSON.stringify(options.presentation || {}) %>" adminImportComponent="<%= importing ? options.importAction.component : '' %>" <% if (typeof contentSecurityPolicyNonce !== 'undefined' && contentSecurityPolicyNonce) { %>ngCspNonce="<%= contentSecurityPolicyNonce %>"<% } %>>
+<dashboard recordType="<%= lookupType %>" packageType="<%= packageType %>" dashboardType="<%= dashboardType %>" adminDashboard="true" adminPresentation="<%= JSON.stringify(options.presentation || {}) %>" adminImportComponent="<%= importing ? options.importAction.component : '' %>" <% if (typeof contentSecurityPolicyNonce !== 'undefined' && contentSecurityPolicyNonce) { %>ngCspNonce="<%= contentSecurityPolicyNonce %>"<% } %>>
   <img class="center-block" src="<%= BrandingService.getRootContext() %>/images/loading.svg" alt="<%= TranslationService.t('loading-alt-text') %>">
 </dashboard>
 <%- include('../default/admin/layout/end.ejs') %>

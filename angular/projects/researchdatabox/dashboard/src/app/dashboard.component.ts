@@ -57,7 +57,7 @@ export class DashboardComponent extends BaseComponent {
     emptyHelpKey?: string;
     emptyIcon?: string;
     recordLinkColumn?: string;
-    textFilters?: Array<FilterField & { mode?: string }>;
+    textFilters?: Array<Pick<FilterField, 'name' | 'path'> & { mode?: string }>;
     defaultSort?: { variable: string; direction: 'asc' | 'desc' };
   } = {};
   config: any = {};
@@ -753,13 +753,7 @@ export class DashboardComponent extends BaseComponent {
   }
 
   private getFirstTextFilter(step: string): FilterField {
-    if (this.adminDashboard && this.adminPresentation.textFilters?.length) return this.adminPresentation.textFilters[0];
-    for (const queryFilter of this.getQueryFilters(step)) {
-      if (queryFilter.filterType == 'text' && !_isEmpty(queryFilter.filterFields)) {
-        return queryFilter.filterFields[0];
-      }
-    }
-    return this.defaultFilterField;
+    return this.getTextFilters(step)[0] ?? this.defaultFilterField;
   }
 
   public getTextFilters(step: string): FilterField[] {
@@ -785,6 +779,7 @@ export class DashboardComponent extends BaseComponent {
   public isSearchEnabled(step: string): boolean {
     return (this.dashboardTypeSelected == 'standard' || this.dashboardTypeSelected == 'workspace')
       && !this.isViewPage
+      && !(this.adminDashboard && this.adminPresentation.textFilters?.length === 0)
       && this.stepState[step]?.settings?.searchable === true;
   }
 
@@ -807,6 +802,9 @@ export class DashboardComponent extends BaseComponent {
     if (_isEmpty(filterString)) {
       return '';
     }
+    // Admin overrides are plain-text filters. They replace the workflow filter
+    // entirely, including any precompiled template registered for the same path.
+    if (this.adminDashboard && this.adminPresentation.textFilters) return filterString;
     const queryFilters = this.getQueryFilters(step);
     const filterFieldPath = this.getFilterFieldPath(step);
     for (let i = 0; i < queryFilters.length; i++) {
@@ -880,13 +878,13 @@ export class DashboardComponent extends BaseComponent {
     if (field) this.setFilterField(step, field, null);
   }
 
-  public partyPageStart(step: string): number {
+  public pageStart(step: string): number {
     const page = this.records[step];
     return page?.totalItems ? ((page.currentPage || 1) - 1) * this.getRowsPerPage(step) + 1 : 0;
   }
 
-  public partyPageEnd(step: string): number {
-    return this.records[step]?.totalItems ? this.partyPageStart(step) + this.records[step].items.length - 1 : 0;
+  public pageEnd(step: string): number {
+    return this.records[step]?.totalItems ? this.pageStart(step) + this.records[step].items.length - 1 : 0;
   }
 
   public setFilterField(step: string, filterField: FilterField, e: any) {
