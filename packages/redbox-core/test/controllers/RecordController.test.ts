@@ -1325,6 +1325,7 @@ describe('RecordController getWorkflowSteps', () => {
     (global as any).WorkflowStepsService.getAllForRecordTypeIncludingHidden = sinon.stub().callsFake((...args) => (global as any).WorkflowStepsService.getAllForRecordType(...args));
     (global as any).DashboardTypesService = {
       getDashboardView: sinon.stub(),
+      getDashboardTypeDefinition: sinon.stub().resolves({ name: 'standard', formatRules: {} }),
       getRecordTypeDashboardConfig: sinon.stub().callsFake((_brand: unknown, recordType: string) => Promise.resolve(adminDashboard[recordType] ?? {})),
     };
     (global as any).FormsService = {
@@ -1459,7 +1460,7 @@ describe('RecordController getWorkflowSteps', () => {
   });
 
   for (const recordType of ['activity', 'funding', 'customLookup']) {
-    it(`preserves explicit URL parameters in the admin ${recordType} dashboard`, async () => {
+    it(`preserves explicit URL parameters in the ordinary ${recordType} dashboard for a non-lookup mode`, async () => {
       const originalRoles = (global as any).RolesService;
       const originalUsers = (global as any).UsersService;
       (global as any).RolesService = { getRoleByName: sinon.stub().returns({ id: 'admin' }) };
@@ -1471,12 +1472,35 @@ describe('RecordController getWorkflowSteps', () => {
         const req = { options: { locals: {} }, session: { branding: 'default' }, user: { username: 'admin' },
           param: (name: string) => params[name] } as unknown as Sails.Req;
         await controller.render(req, {} as Sails.Res);
-        expect(sendView.firstCall.args[3]).to.include({ adminDashboard: true, recordType,
-          packageType: 'custom-package', dashboardType: 'workspace', titleLabel: 'Custom title', adminDashboardTitleKey: 'Custom title' });
+        expect(sendView.firstCall.args[3]).to.include({ recordType,
+          packageType: 'custom-package', dashboardType: 'workspace', titleLabel: 'Custom title' });
+        expect(sendView.firstCall.args[3].adminDashboard).not.to.equal(true);
       } finally {
         (global as any).RolesService = originalRoles;
         (global as any).UsersService = originalUsers;
       }
+    });
+  }
+
+  for (const scenario of [
+    { dashboardType: 'workspace', packageType: 'party', target: 'existing-locations' },
+    { dashboardType: 'standard', packageType: 'party', target: 'existing-locations' },
+    { dashboardType: 'standard', packageType: 'other-package', target: '' },
+  ]) {
+    it(`uses the ordinary presentation for incompatible lookup context ${JSON.stringify(scenario)}`, async () => {
+      (global as any).DashboardTypesService.getDashboardTypeDefinition = sinon.stub().resolves({
+        name: scenario.dashboardType, formatRules: { recordTypeFilterBy: scenario.target },
+      });
+      const sendView = sinon.stub(controller as any, 'sendView');
+      const params = { recordType: 'party', titleLabel: 'Explicit title', ...scenario };
+      const req = { options: { locals: {} }, session: { branding: 'default' }, user: { username: 'admin' },
+        param: (name: string) => params[name] } as unknown as Sails.Req;
+      await controller.render(req, {} as Sails.Res);
+      const locals = sendView.firstCall.args[3];
+      expect(locals.adminDashboard).not.to.equal(true);
+      expect(locals.adminDashboardOptions).to.equal(undefined);
+      expect(locals).to.include({ recordType: 'party', dashboardType: scenario.dashboardType,
+        packageType: scenario.packageType, titleLabel: 'Explicit title' });
     });
   }
 

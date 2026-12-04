@@ -5673,5 +5673,7 @@
   "funding-name-plural": "Funding Bodies",
   "admin-dashboard-retry": "Retry",
   "admin-dashboard-search-in": "Search in",
-  "admin-dashboard-view": "View"
+  "admin-dashboard-view": "View",
+  "admin-dashboard-stage-records": "{{stage}} {{recordType}} records",
+  "admin-dashboard-empty-help-no-search": "There are no records available in this stage."
 }

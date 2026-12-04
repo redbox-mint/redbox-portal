@@ -53,13 +53,12 @@ describe('Admin lookup dashboard template', () => {
     expect(render({ recordType: 'funding', adminDashboardOptions: defaults.funding }, { import: 'csv' })).to.contain('adminImportComponent=""');
   });
 
-  it('renders configured actions for an arbitrary record type without workflow assumptions', () => {
+  it('renders a configured Add action for an arbitrary record type', () => {
     const html = render({ recordType: 'customLookup', adminDashboardTitleKey: 'Custom lookup', adminDashboardOptions: {
       addAction: { labelKey: 'Create lookup', path: '/record/customLookup/edit' },
-      importAction: { labelKey: 'Import lookup', path: '/dashboard/customLookup?import=csv', component: 'party-csv-import', backLabelKey: 'Back', backPath: '/dashboard/customLookup' },
     } });
     expect(html).to.contain('href="/custom/rdmp/record/customLookup/edit"');
-    expect(html).to.contain('href="/custom/rdmp/dashboard/customLookup?import=csv"');
+    expect(html).not.to.contain('?import=csv');
     expect(html).not.to.contain('/admin/parties');
   });
 

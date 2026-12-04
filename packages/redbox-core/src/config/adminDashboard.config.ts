@@ -12,6 +12,11 @@ export interface AdminDashboardImportAction extends AdminDashboardAction {
   backPath: string;
 }
 
+// This registry describes implemented component capabilities, not hook-provided labels.
+export const adminDashboardImportComponents: Record<AdminDashboardImportAction['component'], readonly string[]> = {
+  'party-csv-import': ['party'],
+};
+
 export interface AdminDashboardPresentation {
   recordsKey?: string;
   countItem?: string;

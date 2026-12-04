@@ -240,6 +240,73 @@ describe('DashboardComponent', () => {
       });
     }
 
+    it('distinguishes admin workflow stage headings and respects hidden stage titles', async () => {
+      const snapshot = await recordService.getDashboardSettings();
+      snapshot.targets.review.settings.showStageTitle = true;
+      (TestBed.inject(TranslationService) as any).translationMap['admin-dashboard-stage-records'] = '{{stage}} {{recordTypeName}}';
+      const fixture = TestBed.createComponent(DashboardComponent);
+      const component = fixture.componentInstance;
+      component.adminDashboard = true;
+      component.recordType = 'activity';
+      (TestBed.inject(UserService) as any).getInfo = jasmine.createSpy().and.resolveTo({});
+      fixture.detectChanges();
+      await component.waitForInit();
+      fixture.detectChanges();
+      const headings = fixture.nativeElement.querySelectorAll('.rb-dashboard-panel .card-header h2');
+      expect(headings.length).toBe(2);
+      expect(headings[0].textContent).toContain('Draft');
+      expect(headings[1].textContent).toContain('Review');
+      component.stepState['review'].settings.showStageTitle = false;
+      fixture.detectChanges();
+      expect(fixture.nativeElement.querySelectorAll('.rb-dashboard-panel .card-header h2').length).toBe(1);
+      fixture.destroy();
+    });
+
+    it('reports missing columns separately from empty admin results', async () => {
+      const snapshot = await recordService.getDashboardSettings();
+      snapshot.targets.draft.settings.tableConfig.rowConfig = [];
+      const fixture = TestBed.createComponent(DashboardComponent);
+      const component = fixture.componentInstance;
+      component.adminDashboard = true;
+      component.recordType = 'activity';
+      (TestBed.inject(UserService) as any).getInfo = jasmine.createSpy().and.resolveTo({});
+      recordService.getRecords.and.resolveTo({ ...records, totalItems: 50 });
+      fixture.detectChanges();
+      await component.waitForInit();
+      fixture.detectChanges();
+      const panel = fixture.nativeElement.querySelector('.rb-dashboard-panel');
+      expect(panel.textContent).toContain('dashboard-no-columns');
+      expect(panel.querySelector('.rb-admin-empty h3')).toBeNull();
+      expect(panel.querySelector('.card-header [role="status"]').textContent).toBeTruthy();
+      component.records.draft = { ...records, items: [], totalItems: 0 };
+      fixture.detectChanges();
+      expect(panel.textContent).not.toContain('dashboard-no-columns');
+      expect(panel.querySelector('.rb-admin-empty h3')).toBeTruthy();
+      fixture.destroy();
+    });
+
+    it('keeps the default search clear control hidden until a search or field change', async () => {
+      const fixture = TestBed.createComponent(DashboardComponent);
+      const component = fixture.componentInstance;
+      component.adminDashboard = true;
+      component.recordType = 'activity';
+      (TestBed.inject(UserService) as any).getInfo = jasmine.createSpy().and.resolveTo({});
+      fixture.detectChanges();
+      await component.waitForInit();
+      fixture.detectChanges();
+      const form = fixture.nativeElement.querySelector('.rb-admin-filter-bar');
+      expect(form.querySelector('button')).toBeNull();
+      component.filterSearchString['draft'] = 'search';
+      fixture.detectChanges();
+      expect(form.querySelector('button')).toBeTruthy();
+      component.records.draft = { ...records, items: [], totalItems: 0 };
+      component.adminPresentation = { textFilters: [] };
+      fixture.detectChanges();
+      expect(fixture.nativeElement.textContent).toContain('admin-dashboard-empty-help-no-search');
+      expect(fixture.nativeElement.querySelector('.rb-admin-filter-bar')).toBeNull();
+      fixture.destroy();
+    });
+
     it('uses the active portal base for party View links after component initialization', async () => {
       recordService.brandingAndPortalUrl = 'https://example.test/custom/portal';
       (TestBed.inject(UserService) as any).getInfo = jasmine.createSpy().and.resolveTo({});

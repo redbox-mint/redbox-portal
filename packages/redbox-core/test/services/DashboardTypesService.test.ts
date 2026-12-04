@@ -43,6 +43,15 @@ describe('DashboardTypesService', function () {
     });
   }
 
+  it('rejects import components whose registered record types do not match the dashboard', async () => {
+    (global as any).RecordTypesService.get.returns(of({ name: 'funding', dashboard: {
+      importAction: { labelKey: 'Import funding', path: '/dashboard/funding?import=csv',
+        component: 'party-csv-import', backLabelKey: 'Back', backPath: '/dashboard/funding' },
+    } }));
+    const options = await service.getRecordTypeDashboardConfig({ id: 'brand-1' } as any, 'funding');
+    expect(options?.importAction).to.equal(undefined);
+  });
+
   beforeEach(function () {
     const mockSails = createMockSails();
     mockSails.config.dashboardtype = {

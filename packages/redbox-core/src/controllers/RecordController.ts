@@ -2851,13 +2851,19 @@ export namespace Controllers {
     private async renderDashboard(req: Sails.Req, res: Sails.Res, recordType: string) {
       const dashboardConfig = recordType
         ? await DashboardTypesService.getRecordTypeDashboardConfig(this.getReqBrand(req), recordType) : null;
-      let adminDashboard = false;
-      if (dashboardConfig?.adminDashboard && req.user) {
-        const adminRole = RolesService.getRoleByName(this.getReqBrand(req), 'Admin');
-        adminDashboard = !!adminRole && !!UsersService.hasRole(req.user, adminRole);
-      }
-      let packageType = req.param('packageType') || (adminDashboard ? recordType : '');
+      const requestedPackageType = req.param('packageType') || '';
       let dashboardType = req.param('dashboardType') || 'standard';
+      const lookupContext = dashboardType === 'standard' && (!requestedPackageType || requestedPackageType === recordType);
+      let adminDashboard = false;
+      if (dashboardConfig?.adminDashboard && lookupContext && req.user) {
+        const adminRole = RolesService.getRoleByName(this.getReqBrand(req), 'Admin');
+        if (adminRole && UsersService.hasRole(req.user, adminRole)) {
+          const mode = await DashboardTypesService.getDashboardTypeDefinition(this.getReqBrand(req), dashboardType);
+          const effectiveRecordType = mode?.formatRules?.recordTypeFilterBy;
+          adminDashboard = !!mode && (!effectiveRecordType || effectiveRecordType === recordType);
+        }
+      }
+      let packageType = requestedPackageType || (adminDashboard ? recordType : '');
       const locals = req.options?.locals as globalThis.Record<string, unknown> | undefined;
       const titleKey = req.param('titleLabel') || dashboardConfig?.titleKey || `${recordType}-name-plural`;
       let titleLabel = adminDashboard

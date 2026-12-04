@@ -57,8 +57,19 @@ existing dashboard settings/template pipeline.
 
 An `importAction` selects a registered import component and supplies its label,
 path, back label and back path. The existing `party-csv-import` component retains
-its own Party CSV API handling; the shared dashboard only selects the component.
+its own Party CSV API handling. Implemented import components are registered
+with their supported record types; incompatible or unknown components are removed
+from effective dashboard options before rendering. Hooks cannot relabel a Party
+import as an import for another record type.
 
 The `/admin/parties` alias respects the same effective `adminDashboard` setting as
 `/dashboard/party`. Both preserve explicit `packageType`, `dashboardType` and
-`titleLabel` URL parameters. Admin presentation does not change the data context.
+`titleLabel` URL parameters. Admin presentation does not change the data context. It applies only to standard
+dashboards whose effective record type matches the requested lookup and whose
+package type is omitted or matches it. Alternate modes, redirected record types
+and different packages keep their parameters and use the ordinary dashboard
+presentation, without lookup-specific actions or filters.
+
+Multi-stage admin dashboards show the workflow stage in each visible heading and
+respect per-stage heading visibility. Existing records without configured columns
+show the dashboard column-configuration message rather than an empty-records state.
