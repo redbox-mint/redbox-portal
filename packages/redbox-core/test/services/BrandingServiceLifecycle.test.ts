@@ -585,6 +585,32 @@ describe('BrandingService lifecycle', function () {
     expect(missing.code).to.equal('branding-conflict');
   });
 
+  it('previews and publishes the focus background and reloads the normalized stored value', async function () {
+    const key = 'main-menu-selected-item-background-color';
+    const declaration = '--rb-main-menu-selected-item-background-color:';
+    const legacyPreview = await service.preview('default', 'portal', 0);
+    expect((await service.fetchPreview(String(legacyPreview.token))).css).to.contain(`${declaration} #b1101a;`);
+    expect(adminStateOf(await service.getAdminState('default')).draft.variables).to.not.have.property(key);
+
+    await service.saveDraft({
+      branding: 'default',
+      variables: { 'main-menu-selected-item-background-colour': '#F1F3F4' },
+      expectedDraftRevision: 0,
+    });
+    const preview = await service.preview('default', 'portal', 1);
+    const snapshot = await service.fetchPreview(String(preview.token));
+    expect(snapshot.css).to.contain(`${declaration} #f1f3f4;`);
+    await service.publish('default', 'portal', {}, { expectedVersion: 0, expectedDraftRevision: 1 });
+    expect(brands[0].css).to.equal(snapshot.css);
+    expect(histories[0].variables).to.deep.equal({ [key]: '#f1f3f4' });
+    expect(histories[0].css).to.contain(`${declaration} #f1f3f4;`);
+    const reloaded = await service.getAdminState('default');
+    expect(reloaded.active)
+      .to.have.property('variables')
+      .that.deep.equals({ [key]: '#f1f3f4' });
+    expect(adminStateOf(reloaded).draft.variables).to.deep.equal({ [key]: '#f1f3f4' });
+  });
+
   it('saves, previews, publishes and restores contextual text colours and older drafts', async function () {
     const oldPreview = await service.preview('default', 'portal', 0);
     const oldSnapshot = await service.fetchPreview(String(oldPreview.token));

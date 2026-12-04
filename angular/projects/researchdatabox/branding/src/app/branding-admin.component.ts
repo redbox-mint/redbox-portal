@@ -483,6 +483,13 @@ export class BrandingAdminComponent extends BaseComponent {
           },
 
           {
+            key: 'main-menu-selected-item-background-color',
+            label: this.i18n.t('branding-main-menu-selected-item-background-color-label'),
+            default: '#b1101a',
+            help: this.i18n.t('branding-main-menu-selected-item-background-color-help'),
+          },
+
+          {
             key: 'main-menu-active-dropdown-item-color',
             label: this.i18n.t('branding-main-menu-active-dropdown-item-color-label'),
             default: '#ffffff',

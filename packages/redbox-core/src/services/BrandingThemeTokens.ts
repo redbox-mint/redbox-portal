@@ -36,7 +36,7 @@ export const brandingThemeTokens: BrandingThemeToken[] = [
   { key: 'main-menu-active-dropdown-item-background-color', cssVar: '--rb-main-menu-active-dropdown-item-background-color', defaultValue: '#b1101a', aliases: ['main-menu-active-dropdown-item-background-colour'], exposed: true },
   { key: 'main-menu-active-dropdown-item-background-color-hover', cssVar: '--rb-main-menu-active-dropdown-item-background-color-hover', defaultValue: '#ffffff', aliases: ['main-menu-active-dropdown-item-background-colour-hover'], exposed: true },
   { key: 'main-menu-selected-item-color', cssVar: '--rb-main-menu-selected-item-color', defaultValue: '#ffffff', aliases: ['main-menu-selected-item-colour'], exposed: false },
-  { key: 'main-menu-selected-item-background-color', cssVar: '--rb-main-menu-selected-item-background-color', defaultValue: '#b1101a', aliases: ['main-menu-selected-item-background-colour'], exposed: false },
+  { key: 'main-menu-selected-item-background-color', cssVar: '--rb-main-menu-selected-item-background-color', defaultValue: '#b1101a', aliases: ['main-menu-selected-item-background-colour'], exposed: true },
   { key: 'body-background-color', cssVar: '--rb-body-background-color', defaultValue: '#ffffff', aliases: ['body-background-colour'], exposed: true },
   { key: 'body-text-color', cssVar: '--rb-body-text-color', defaultValue: '#333333', aliases: ['body-text-colour'], exposed: true },
   { key: 'anchor-color', cssVar: '--rb-anchor-color', defaultValue: '#337ab7', aliases: ['anchor-colour'], exposed: true },
