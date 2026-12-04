@@ -47,6 +47,7 @@ interface StepState {
 })
 export class DashboardComponent extends BaseComponent {
   readonly adminDates = inject(AdminDateService);
+  adminDashboard = false;
   adminParties = false;
   adminPartyImport = false;
   readonly partyLookupFilters: FilterField[] = [
@@ -110,6 +111,7 @@ export class DashboardComponent extends BaseComponent {
     super();
     this.adminPartyImport = elementRef.nativeElement.getAttribute('adminPartyImport') === 'true';
     this.adminParties = elementRef.nativeElement.getAttribute('adminParties') === 'true';
+    this.adminDashboard = this.adminParties || elementRef.nativeElement.getAttribute('adminDashboard') === 'true';
     this.recordType = _trim(elementRef.nativeElement.getAttribute('recordType'));
     this.packageType = _trim(elementRef.nativeElement.getAttribute('packageType'));
     this.dashboardView = _trim(elementRef.nativeElement.getAttribute('dashboardView'));
@@ -384,7 +386,7 @@ export class DashboardComponent extends BaseComponent {
       planTable = this.evaluatePlanTableColumns(stepKey, stagedRecords, recordType);
     }
 
-    if (!this.adminParties || requestId === this.stepRequestIds[stepKey]) this.records[stepKey] = planTable;
+    if (!(this.adminDashboard || this.adminParties) || requestId === this.stepRequestIds[stepKey]) this.records[stepKey] = planTable;
   }
 
   private async getAllItemsGroupedByRecordType(sortGroupBy: SortGroupBy[], stepName: string, startIndex: number, packageType: string, sortByString: string, filterFields: any, filterString: any, filterMode: any, rowsPerPage: number) {
@@ -476,7 +478,7 @@ export class DashboardComponent extends BaseComponent {
         record[columnConfig.variable] = _escape(String(imports.metadata?.fullName ?? ''));
         continue;
       }
-      record[columnConfig.variable] = this.adminParties && dateTemplate
+      record[columnConfig.variable] = (this.adminDashboard || this.adminParties) && dateTemplate
         ? this.adminDates.format(imports[dateTemplate[1]])
         : this.handlebarsTemplateService.compileAndRunTemplate(columnConfig.template, imports, this.templateKey(stepKey, kind, i.toString(), columnConfig.variable));
     }
@@ -518,7 +520,7 @@ export class DashboardComponent extends BaseComponent {
     } else {
       for (const stagedRecord of _get(stagedOrGroupedRecords, 'items') ?? []) {
         const row = this.renderRow(stepKey, stepRowConfig, 'rowConfig', this.buildRowImports(stepKey, recordType, stagedRecord));
-        if (this.adminParties && stagedRecord.oid) row.adminRecordUrl = `${this.brandingAndPortalUrl}/record/view/${encodeURIComponent(stagedRecord.oid)}`;
+        if ((this.adminDashboard || this.adminParties) && stagedRecord.oid) row.adminRecordUrl = `${this.brandingAndPortalUrl}/record/view/${encodeURIComponent(stagedRecord.oid)}`;
         recordRows.push(row);
       }
     }
@@ -830,7 +832,7 @@ export class DashboardComponent extends BaseComponent {
       return;
     }
     this.submittedSearch[step] = this.getFilterSearchString(step);
-    if (this.adminParties) this.loadError = '';
+    if (this.adminDashboard || this.adminParties) this.loadError = '';
     this.isSearching[step] = 'searching';
     this.isFilterSearchDisplayed[step] = 'filterDisplayed';
     const pending = this.reloadStep(step, 1);
@@ -838,10 +840,10 @@ export class DashboardComponent extends BaseComponent {
     try {
       await pending;
     } catch (error) {
-      if (!this.adminParties) throw error;
+      if (!(this.adminDashboard || this.adminParties)) throw error;
       if (requestId === this.stepRequestIds[step]) this.showLoadError(error, () => this.filterChanged(step));
     } finally {
-      if (!this.adminParties || requestId === this.stepRequestIds[step]) this.isSearching[step] = '';
+      if (!(this.adminDashboard || this.adminParties) || requestId === this.stepRequestIds[step]) this.isSearching[step] = '';
     }
   }
 
@@ -850,7 +852,7 @@ export class DashboardComponent extends BaseComponent {
       return;
     }
     this.setFilterField(step, this.getFirstTextFilter(step), e);
-    if (this.adminParties) this.loadError = '';
+    if (this.adminDashboard || this.adminParties) this.loadError = '';
     this.isSearching[step] = 'searching';
     this.filterSearchString[step] = '';
     // v5.0.1 reset submitted an empty search that replaced filterBy. Keep the
@@ -861,10 +863,10 @@ export class DashboardComponent extends BaseComponent {
     try {
       await pending;
     } catch (error) {
-      if (!this.adminParties) throw error;
+      if (!(this.adminDashboard || this.adminParties)) throw error;
       if (requestId === this.stepRequestIds[step]) this.showLoadError(error, () => this.filterChanged(step));
     } finally {
-      if (!this.adminParties || requestId === this.stepRequestIds[step]) this.isSearching[step] = '';
+      if (!(this.adminDashboard || this.adminParties) || requestId === this.stepRequestIds[step]) this.isSearching[step] = '';
     }
   }
 

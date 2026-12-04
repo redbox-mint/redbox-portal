@@ -205,6 +205,40 @@ describe('DashboardComponent', () => {
       fixture.destroy();
     });
 
+    for (const recordType of ['activity', 'funding']) {
+      it(`renders ${recordType} with admin cards and retains configured search and sorting`, async () => {
+        const snapshot = await recordService.getDashboardSettings();
+        snapshot.targets.draft.settings.tableConfig.formatRules.queryFilters = {
+          [recordType]: [{ filterType: 'text', filterFields: [{ name: 'Lookup title', path: 'metadata.title' }] }]
+        };
+        const fixture = TestBed.createComponent(DashboardComponent);
+        const component = fixture.componentInstance;
+        component.adminDashboard = true;
+        component.recordType = recordType;
+        component.packageType = recordType;
+        (TestBed.inject(UserService) as any).getInfo = jasmine.createSpy().and.resolveTo({});
+        fixture.detectChanges();
+        await component.waitForInit();
+        fixture.detectChanges();
+        await fixture.whenStable();
+        expect(fixture.nativeElement.querySelector('.rb-dashboard-panel')).toBeTruthy();
+        expect(component.adminParties).toBeFalse();
+        expect(component.getTextFilters('draft')).toEqual([{ name: 'Lookup title', path: 'metadata.title' }]);
+        expect(component.getFilterFieldPath('draft')).toBe('metadata.title');
+        expect(component.sortMap['draft']['metadata.title'].sort).toBe('desc');
+        component.filterSearchString['draft'] = 'Research';
+        await component.filterChanged('draft');
+        const args = recordService.getRecords.calls.mostRecent().args;
+        expect(args[0]).toBe(recordType);
+        expect(args).toContain('Research');
+        expect(JSON.stringify(args)).not.toContain('metadata.fullName');
+        fixture.detectChanges();
+        expect(fixture.nativeElement.querySelector('a[href$="/record/view/r1"]')).toBeTruthy();
+        expect(fixture.nativeElement.querySelector('party-csv-import')).toBeNull();
+        fixture.destroy();
+      });
+    }
+
     it('uses the active portal base for party View links after component initialization', async () => {
       recordService.brandingAndPortalUrl = 'https://example.test/custom/portal';
       (TestBed.inject(UserService) as any).getInfo = jasmine.createSpy().and.resolveTo({});

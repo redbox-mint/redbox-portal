@@ -1318,6 +1318,7 @@ describe('RecordController getWorkflowSteps', () => {
     (global as any).WorkflowStepsService.getAllForRecordTypeIncludingHidden = sinon.stub().callsFake((...args) => (global as any).WorkflowStepsService.getAllForRecordType(...args));
     (global as any).DashboardTypesService = {
       getDashboardView: sinon.stub(),
+      getRecordTypeDashboardConfig: sinon.stub().resolves({}),
     };
     (global as any).FormsService = {
       getFormByStartingWorkflowStep: sinon.stub(),
@@ -1384,15 +1385,57 @@ describe('RecordController getWorkflowSteps', () => {
     expect(JSON.stringify(send.secondCall.args[2])).not.to.include('PRIVATE');
   });
 
-  it('renders the admin Parties route with the existing party dashboard', () => {
+  it('renders the admin Parties route with the existing party dashboard', async () => {
     const sendView = sinon.stub(controller as any, 'sendView');
     const req = { options: { locals: {} }, param: sinon.stub(), session: { branding: 'default' } } as unknown as Sails.Req;
     const res = {} as Sails.Res;
-    controller.renderParties(req, res);
+    await controller.renderParties(req, res);
     expect(routes['get /:branding/:portal/admin/parties']).to.equal('RecordController.renderParties');
     expect(sendView.firstCall.args[2]).to.equal('dashboard');
     expect(sendView.firstCall.args[3]).to.include({ recordType: 'party', packageType: 'party', adminParties: true, showAdminSideBar: true });
   });
+
+  for (const showAdd of [true, false]) {
+    for (const showImport of [true, false]) {
+      it(`honours independent Party actions: Add=${showAdd}, Import=${showImport}`, async () => {
+        (global as any).DashboardTypesService.getRecordTypeDashboardConfig.resolves({ showAdd, showImport });
+        const sendView = sinon.stub(controller as any, 'sendView');
+        const req = { options: { locals: {} }, session: { branding: 'default' } } as unknown as Sails.Req;
+        await controller.renderParties(req, {} as Sails.Res);
+        expect(sendView.firstCall.args[3]).to.include({ adminDashboard: true, dashboardShowAdd: showAdd, dashboardShowImport: showImport });
+      });
+    }
+  }
+
+  for (const recordType of ['party', 'activity', 'funding', 'rdmp']) {
+    for (const isAdmin of [true, false]) {
+      it(`preserves dashboard route ${recordType} for admin=${isAdmin}`, async () => {
+        const originalRoles = (global as any).RolesService;
+        const originalUsers = (global as any).UsersService;
+        (global as any).RolesService = { getRoleByName: sinon.stub().returns({ id: 'admin' }) };
+        (global as any).UsersService = { hasRole: sinon.stub().returns(isAdmin) };
+        try {
+          const sendView = sinon.stub(controller as any, 'sendView');
+          const req = {
+            options: { locals: {} }, session: { branding: 'default' }, user: { username: 'tester' },
+            param: (name: string) => name === 'recordType' ? recordType : undefined,
+          } as unknown as Sails.Req;
+          await controller.render(req, {} as Sails.Res);
+          const locals = sendView.firstCall.args[3];
+          expect(locals.recordType).to.equal(recordType);
+          if (isAdmin && recordType !== 'rdmp') {
+            expect(locals).to.include({ adminDashboard: true, showAdminSideBar: true, packageType: recordType,
+              dashboardShowAdd: recordType === 'party', dashboardShowImport: recordType === 'party' });
+          } else {
+            expect(locals.adminDashboard).to.equal(undefined);
+          }
+        } finally {
+          (global as any).RolesService = originalRoles;
+          (global as any).UsersService = originalUsers;
+        }
+      });
+    }
+  }
 
   describe('metadata update timestamps', () => {
     let originalZone: typeof Settings.defaultZone;

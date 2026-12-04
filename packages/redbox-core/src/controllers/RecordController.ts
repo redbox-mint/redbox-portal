@@ -2839,25 +2839,37 @@ export namespace Controllers {
       return res.redirect(url);
     }
 
-    /** The admin page uses the ordinary party dashboard and its existing data APIs. */
+    /** The admin alias shares configuration and data APIs with /dashboard/party. */
     public renderParties(req: Sails.Req, res: Sails.Res) {
+      return this.renderAdminDashboard(req, res, 'party');
+    }
+
+    private async renderAdminDashboard(req: Sails.Req, res: Sails.Res, recordType: string) {
       const locals = req.options?.locals as globalThis.Record<string, unknown> | undefined;
-      const titleLabel = this.translate('admin-nav-party', locals);
+      const dashboardConfig = await DashboardTypesService.getRecordTypeDashboardConfig(this.getReqBrand(req), recordType);
+      const titleKey = recordType === 'party' ? 'admin-nav-party' : `${recordType}-name-plural`;
+      const titleLabel = this.translate(titleKey, locals);
       return this.sendView(req, res, 'dashboard', {
-        recordType: 'party', packageType: 'party', dashboardType: 'standard', dashboardView: '',
-        adminParties: true, showAdminSideBar: true, titleLabel,
-        title: this.formatDocumentTitle(titleLabel, locals),
+        recordType, packageType: recordType, dashboardType: 'standard', dashboardView: '',
+        adminDashboard: true, adminParties: recordType === 'party', showAdminSideBar: true,
+        adminDashboardTitleKey: titleKey,
+        adminDashboardDescriptionKey: recordType === 'party' ? 'admin-parties-description' : `admin-${recordType}-description`,
+        // Only Party has creation and CSV-import workflows in core. These options
+        // control presentation; the existing routes retain their authorization.
+        dashboardShowAdd: recordType === 'party' && dashboardConfig?.showAdd !== false,
+        dashboardShowImport: recordType === 'party' && dashboardConfig?.showImport !== false,
+        titleLabel, title: this.formatDocumentTitle(titleLabel, locals),
       });
     }
 
     public async render(req: Sails.Req, res: Sails.Res) {
       const recordType = req.param('recordType') ? req.param('recordType') : '';
-      // Keep old bookmarks in the admin shell for admins; other dashboard users
-      // retain the existing page and its permissions.
-      if (recordType === 'party' && req.user) {
+      // Keep lookup bookmarks in the admin shell for admins. Other users retain
+      // the existing dashboard and its permissions.
+      if (['party', 'activity', 'funding'].includes(recordType) && req.user) {
         const adminRole = RolesService.getRoleByName(this.getReqBrand(req), 'Admin');
         if (adminRole && UsersService.hasRole(req.user, adminRole)) {
-          return this.renderParties(req, res);
+          return this.renderAdminDashboard(req, res, recordType);
         }
       }
       let packageType = req.param('packageType') ? req.param('packageType') : '';

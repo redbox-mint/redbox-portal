@@ -10,8 +10,8 @@ describe('Portal logo heading scope', () => {
   const filename = path.resolve(__dirname, '../../../views/default/default/layout/logo.ejs');
   const template = fs.readFileSync(filename, 'utf8');
   const render = (route: string, heading = '', adminParties = false, portalPath = '/default/rdmp',
-    image: { logo?: object; logoName?: string } = {}, adminInitialStyles = false) => ejs.render(template, {
-    req: { path: portalPath + route }, adminParties, adminInitialStyles,
+    image: { logo?: object; logoName?: string } = {}, adminInitialStyles = false, adminDashboard = false) => ejs.render(template, {
+    req: { path: portalPath + route }, adminParties, adminInitialStyles, adminDashboard,
     sails: { config: { static_assets: { logoName: image.logoName || static_assets.logoName } } },
     BrandingService: { getBrandAndPortalPath: () => portalPath,
       getBrandNameFromReq: () => 'default', getBrand: () => ({ logo: image.logo }) },
@@ -63,6 +63,9 @@ describe('Portal logo heading scope', () => {
       expect(render(route)).to.contain('<div class="rb-admin-site-logo">');
     }
     expect(render('/dashboard/party', '', true)).not.to.contain('<h1');
+    for (const type of ['party', 'activity', 'funding']) {
+      expect(render(`/dashboard/${type}`, '', false, '/default/rdmp', {}, false, true)).not.to.contain('<h1');
+    }
   });
 
   it('retains the original heading markup on ordinary portal pages', () => {

@@ -44,6 +44,10 @@ export namespace Services {
 
   export interface RecordTypeDashboardConfig {
     showAdminSideBar?: boolean;
+    /** Show the supported Add workflow (currently Party only). Defaults to true. */
+    showAdd?: boolean;
+    /** Show the supported CSV import (currently Party only). Defaults to true. */
+    showImport?: boolean;
   }
 
   export interface DashboardRule {
