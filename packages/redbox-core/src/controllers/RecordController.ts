@@ -2858,9 +2858,9 @@ export namespace Controllers {
       if (dashboardConfig?.adminDashboard && lookupContext && req.user) {
         const adminRole = RolesService.getRoleByName(this.getReqBrand(req), 'Admin');
         if (adminRole && UsersService.hasRole(req.user, adminRole)) {
-          const mode = await DashboardTypesService.getDashboardTypeDefinition(this.getReqBrand(req), dashboardType);
-          const effectiveRecordType = mode?.formatRules?.recordTypeFilterBy;
-          adminDashboard = !!mode && (!effectiveRecordType || effectiveRecordType === recordType);
+          const context = await DashboardConfigService.getDashboardContext(this.getReqBrand(req), dashboardType);
+          const effectiveRecordType = context.recordTypeFilterBy;
+          adminDashboard = _.isEmpty(effectiveRecordType) || String(effectiveRecordType) === recordType;
         }
       }
       let packageType = requestedPackageType || (adminDashboard ? recordType : '');

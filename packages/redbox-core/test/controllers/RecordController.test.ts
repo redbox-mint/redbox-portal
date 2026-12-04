@@ -1290,6 +1290,7 @@ describe('RecordController getWorkflowSteps', () => {
   let originalRecordTypesService: any;
   let originalWorkflowStepsService: any;
   let originalDashboardTypesService: any;
+  let originalDashboardConfigService: any;
   let originalFormsService: any;
   let originalFormRecordConsistencyService: any;
   let originalTranslationService: any;
@@ -1304,6 +1305,7 @@ describe('RecordController getWorkflowSteps', () => {
     originalRecordTypesService = (global as any).RecordTypesService;
     originalWorkflowStepsService = (global as any).WorkflowStepsService;
     originalDashboardTypesService = (global as any).DashboardTypesService;
+    originalDashboardConfigService = (global as any).DashboardConfigService;
     originalFormsService = (global as any).FormsService;
     originalFormRecordConsistencyService = (global as any).FormRecordConsistencyService;
     originalTranslationService = (global as any).TranslationService;
@@ -1328,6 +1330,7 @@ describe('RecordController getWorkflowSteps', () => {
       getDashboardTypeDefinition: sinon.stub().resolves({ name: 'standard', formatRules: {} }),
       getRecordTypeDashboardConfig: sinon.stub().callsFake((_brand: unknown, recordType: string) => Promise.resolve(adminDashboard[recordType] ?? {})),
     };
+    (global as any).DashboardConfigService = { getDashboardContext: sinon.stub().resolves({}) };
     (global as any).FormsService = {
       getFormByStartingWorkflowStep: sinon.stub(),
       getFormByName: sinon.stub(),
@@ -1371,6 +1374,7 @@ describe('RecordController getWorkflowSteps', () => {
     (global as any).RecordTypesService = originalRecordTypesService;
     (global as any).WorkflowStepsService = originalWorkflowStepsService;
     (global as any).DashboardTypesService = originalDashboardTypesService;
+    (global as any).DashboardConfigService = originalDashboardConfigService;
     (global as any).FormsService = originalFormsService;
     (global as any).FormRecordConsistencyService = originalFormRecordConsistencyService;
     (global as any).TranslationService = originalTranslationService;
@@ -1488,9 +1492,7 @@ describe('RecordController getWorkflowSteps', () => {
     { dashboardType: 'standard', packageType: 'other-package', target: '' },
   ]) {
     it(`uses the ordinary presentation for incompatible lookup context ${JSON.stringify(scenario)}`, async () => {
-      (global as any).DashboardTypesService.getDashboardTypeDefinition = sinon.stub().resolves({
-        name: scenario.dashboardType, formatRules: { recordTypeFilterBy: scenario.target },
-      });
+      (global as any).DashboardConfigService.getDashboardContext.resolves({ recordTypeFilterBy: scenario.target });
       const sendView = sinon.stub(controller as any, 'sendView');
       const params = { recordType: 'party', titleLabel: 'Explicit title', ...scenario };
       const req = { options: { locals: {} }, session: { branding: 'default' }, user: { username: 'admin' },
@@ -1501,6 +1503,34 @@ describe('RecordController getWorkflowSteps', () => {
       expect(locals.adminDashboardOptions).to.equal(undefined);
       expect(locals).to.include({ recordType: 'party', dashboardType: scenario.dashboardType,
         packageType: scenario.packageType, titleLabel: 'Explicit title' });
+    });
+  }
+
+  for (const scenario of [
+    { definitionTarget: '', savedTarget: 'existing-locations', adminDashboard: false },
+    { definitionTarget: 'existing-locations', savedTarget: '', adminDashboard: true },
+    { definitionTarget: 'existing-locations', savedTarget: 'party', adminDashboard: true },
+  ]) {
+    it(`uses the saved dashboard context when the definition disagrees ${JSON.stringify(scenario)}`, async () => {
+      (global as any).DashboardTypesService.getDashboardTypeDefinition.resolves({
+        name: 'standard', formatRules: { recordTypeFilterBy: scenario.definitionTarget },
+      });
+      const getContext = (global as any).DashboardConfigService.getDashboardContext;
+      getContext.resolves({ recordTypeFilterBy: scenario.savedTarget });
+      const sendView = sinon.stub(controller as any, 'sendView');
+      const params = { recordType: 'party', dashboardType: 'standard' };
+      const req = { options: { locals: {} }, session: { branding: 'default' }, user: { username: 'admin' },
+        param: (name: string) => params[name] } as unknown as Sails.Req;
+      await controller.render(req, {} as Sails.Res);
+      const locals = sendView.firstCall.args[3];
+      expect(locals.adminDashboard === true).to.equal(scenario.adminDashboard);
+      if (scenario.adminDashboard) {
+        expect(locals.adminDashboardOptions).to.deep.equal(adminDashboard.party);
+      } else {
+        expect(locals.adminDashboardOptions).to.equal(undefined);
+      }
+      expect(getContext.calledOnceWithExactly({ id: 'brand-1', name: 'default' }, 'standard')).to.equal(true);
+      expect((global as any).DashboardTypesService.getDashboardTypeDefinition.called).to.equal(false);
     });
   }
 
