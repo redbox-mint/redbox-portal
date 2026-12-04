@@ -8,6 +8,50 @@ import { setupServiceTestGlobals, cleanupServiceTestGlobals, createMockSails } f
 describe('DashboardTypesService', function () {
   let service: Services.DashboardTypes;
 
+  it('resolves default actions and presentation as configuration and honours brand record-type overrides', async () => {
+    const get = (global as any).RecordTypesService.get;
+    get.returns(of({ name: 'party', dashboard: { showAdd: false, presentation: { textFilters: [] } } }));
+    const options = await service.getRecordTypeDashboardConfig({ id: 'brand-1' } as any, 'party');
+    expect(options?.showAdd).to.equal(false);
+    expect(options?.importAction?.component).to.equal('party-csv-import');
+    expect(options?.presentation?.textFilters).to.deep.equal([]);
+    expect(options?.presentation?.defaultSort).to.deep.equal({ variable: 'metadata.fullName', direction: 'asc' });
+  });
+
+  it('supports custom record-type actions and replaces configured filter arrays without hardcoded types', async () => {
+    (global as any).sails.config.adminDashboard = {
+      customLookup: { adminDashboard: true, presentation: { textFilters: [{ name: 'Title', path: 'metadata.title' }, { name: 'Code', path: 'metadata.code' }] } },
+    };
+    (global as any).RecordTypesService.get.returns(of({ name: 'customLookup', dashboard: {
+      showImport: false,
+      addAction: { labelKey: 'Create lookup', path: '/record/customLookup/edit' },
+      presentation: { textFilters: [{ name: 'Code', path: 'metadata.code' }] },
+    } }));
+    const options = await service.getRecordTypeDashboardConfig({ id: 'brand-2' } as any, 'customLookup');
+    expect(options?.adminDashboard).to.equal(true);
+    expect(options?.showImport).to.equal(false);
+    expect(options?.addAction?.path).to.equal('/record/customLookup/edit');
+    expect(options?.presentation?.textFilters).to.deep.equal([{ name: 'Code', path: 'metadata.code' }]);
+  });
+
+  for (const recordType of ['activity', 'funding']) {
+    it(`leaves unconfigured actions off for ${recordType}`, async () => {
+      const options = await service.getRecordTypeDashboardConfig({ id: 'brand-1' } as any, recordType);
+      expect(options?.adminDashboard).to.equal(true);
+      expect(options?.addAction).to.equal(undefined);
+      expect(options?.importAction).to.equal(undefined);
+    });
+  }
+
+  it('rejects import components whose registered record types do not match the dashboard', async () => {
+    (global as any).RecordTypesService.get.returns(of({ name: 'funding', dashboard: {
+      importAction: { labelKey: 'Import funding', path: '/dashboard/funding?import=csv',
+        component: 'party-csv-import', backLabelKey: 'Back', backPath: '/dashboard/funding' },
+    } }));
+    const options = await service.getRecordTypeDashboardConfig({ id: 'brand-1' } as any, 'funding');
+    expect(options?.importAction).to.equal(undefined);
+  });
+
   beforeEach(function () {
     const mockSails = createMockSails();
     mockSails.config.dashboardtype = {

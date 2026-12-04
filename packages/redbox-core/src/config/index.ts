@@ -73,6 +73,7 @@ export * from './autoreload.config';
 export * from './custom.config';
 export * from './dynamicconfig.config';
 export * from './dashboardtype.config';
+export * from './adminDashboard.config';
 export * from './workspacetype.config';
 export * from './lognamespace.config';
 export * from './redboxToCkan.config';
@@ -152,6 +153,7 @@ import { DashboardViewConfig, dashboardview } from './dashboardview.config';
 import { autoreload, AutoreloadConfig } from './autoreload.config';
 import { custom, CustomConfig } from './custom.config';
 import { dynamicconfig, DynamicConfigConfig } from './dynamicconfig.config';
+import { adminDashboard, AdminDashboardConfig } from './adminDashboard.config';
 import { dashboardtype, DashboardTypeConfig } from './dashboardtype.config';
 import { workspacetype, WorkspaceTypeConfig } from './workspacetype.config';
 import { lognamespace, LogNamespaceConfig } from './lognamespace.config';
@@ -265,6 +267,7 @@ export interface SailsConfig {
     custom: CustomConfig;
     dynamicconfig: DynamicConfigConfig;
     dashboardtype: DashboardTypeConfig;
+    adminDashboard: AdminDashboardConfig;
     workspacetype: WorkspaceTypeConfig;
     lognamespace: LogNamespaceConfig;
     redboxToCkan: RedboxToCkanConfig;
@@ -357,6 +360,7 @@ export const Config = {
     custom,
     dynamicconfig,
     dashboardtype,
+    adminDashboard,
     workspacetype,
     lognamespace,
     redboxToCkan,

@@ -5663,5 +5663,17 @@
   "ai-profiles-problem-field-settings": "{{label}}: choose this field from the target form again to restore its format and review settings.",
   "ai-profiles-draft-saved-problem": "Draft saved. 1 problem to fix before publishing.",
   "ai-profiles-fix-problem": "Fix 1 problem before publishing",
-  "ai-profiles-draft-discarded-version": "Draft v{{version}} discarded."
+  "ai-profiles-draft-discarded-version": "Draft v{{version}} discarded.",
+  "admin-dashboard-records": "{{recordType}} records",
+  "admin-dashboard-empty-title": "No records found",
+  "admin-dashboard-empty-help": "Try another search or reset the filters to see all available records.",
+  "admin-activity-description": "Research activities available for forms to look up.",
+  "admin-funding-description": "Funding bodies available for forms to look up.",
+  "activity-name-plural": "Research Activities",
+  "funding-name-plural": "Funding Bodies",
+  "admin-dashboard-retry": "Retry",
+  "admin-dashboard-search-in": "Search in",
+  "admin-dashboard-view": "View",
+  "admin-dashboard-stage-records": "{{stage}} {{recordType}} records",
+  "admin-dashboard-empty-help-no-search": "There are no records available in this stage."
 }
