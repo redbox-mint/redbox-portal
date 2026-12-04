@@ -12,7 +12,7 @@ creation or CSV-import workflows. Setting either option to true does not create 
 workflow or grant access. The existing Party CSV import and record routes retain
 their authorization. With Import off, `?import=csv` displays the record list.
 
-An SCU hook can merge the following into its existing record-type configuration,
+An institutional hook can merge the following into its existing record-type configuration,
 using its normal `registerRedboxConfig()` registration:
 
 ```typescript

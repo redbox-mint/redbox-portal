@@ -12,7 +12,7 @@ describe('Admin lookup dashboard template', () => {
   const TranslationService = { t: (key: string) => translations[key] || key };
   const render = (locals: object = {}, query: object = {}) => ejs.render(template, {
     req: { query }, recordType: 'party', adminDashboard: true, TranslationService,
-    BrandingService: { getBrandAndPortalPath: () => '/scu/rdmp', getRootContext: () => '', hasActiveCustomTypeface: () => false, getBrandNameFromReq: () => 'scu' },
+    BrandingService: { getBrandAndPortalPath: () => '/custom/rdmp', getRootContext: () => '', hasActiveCustomTypeface: () => false, getBrandNameFromReq: () => 'custom' },
     CacheService: { getNgAppFileHash: () => '' },
     // Exercise the real shared header; the shell's navigation has separate tests.
     include: (name: string, data: object) => name.endsWith('page-header.ejs') ? ejs.render(header, { TranslationService, ...data }) : `<div data-shell="${name}"></div>`,
@@ -45,7 +45,7 @@ describe('Admin lookup dashboard template', () => {
 
   it('preserves the Party import view and back link only when Import is enabled', () => {
     const html = render({}, { import: 'csv' });
-    expect(html).to.contain('adminPartyImport="true"').and.contain('href="/scu/rdmp/admin/parties"');
+    expect(html).to.contain('adminPartyImport="true"').and.contain('href="/custom/rdmp/admin/parties"');
     expect(html).not.to.contain('returnTo=parties');
     expect(render({ dashboardShowImport: false }, { import: 'csv' })).to.contain('adminPartyImport="false"');
     expect(render({ recordType: 'funding' }, { import: 'csv' })).to.contain('adminPartyImport="false"');
