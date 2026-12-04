@@ -185,6 +185,7 @@ export class BrandingAdminComponent extends BaseComponent {
         ];
         break;
       case 2:
+        pairs.push(['main-menu-selected-item-color', 'main-menu-selected-item-background-color']);
         for (const item of ['active-item', 'inactive-item', 'active-dropdown-item', 'inactive-dropdown-item']) {
           for (const suffix of ['', '-hover'])
             pairs.push([`main-menu-${item}-color${suffix}`, `main-menu-${item}-background-color${suffix}`]);
@@ -486,6 +487,19 @@ export class BrandingAdminComponent extends BaseComponent {
             label: this.i18n.t('branding-main-menu-inactive-item-background-color-hover-label'),
             default: '#ffffff',
             help: this.i18n.t('branding-main-menu-inactive-item-background-color-hover-help'),
+          },
+
+          {
+            key: 'main-menu-selected-item-color',
+            label: this.i18n.t('branding-main-menu-selected-item-color-label'),
+            default: '#ffffff',
+            help: this.i18n.t('branding-main-menu-selected-item-color-help'),
+          },
+          {
+            key: 'main-menu-selected-item-background-color',
+            label: this.i18n.t('branding-main-menu-selected-item-background-color-label'),
+            default: '#b1101a',
+            help: this.i18n.t('branding-main-menu-selected-item-background-color-help'),
           },
 
           {

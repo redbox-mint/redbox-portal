@@ -188,6 +188,102 @@ describe('BrandingAdminComponent typography experience', () => {
     expect(publish).toHaveBeenCalledWith(1, 4);
   });
 
+  for (const [key, defaultValue] of [
+    ['main-menu-selected-item-background-color', '#b1101a'],
+    ['main-menu-selected-item-color', '#ffffff'],
+  ]) {
+    it(`shows the default ${key} for an existing theme and validates the Main Menu field`, async () => {
+      await initWith(adminState());
+      component.activeTab = 'colours';
+      component.selectedGroup = component.colourGroups.findIndex(group => group.name === 'admin-branding-group-menu');
+      fixture.detectChanges();
+      const field = component.colourGroups[component.selectedGroup].variables.find(variable => variable.key === key)!;
+      expect(field.label).toBe(`branding-${key}-label`);
+      expect(field.help).toBe(`branding-${key}-help`);
+      expect(field.default).toBe(defaultValue);
+      const input = fixture.nativeElement.querySelector(`#${key}-hex`) as HTMLInputElement;
+      expect(input.value).toBe(defaultValue);
+      expect(component.draftConfig[key]).toBeUndefined();
+      for (const value of ['red', '#12345', '#fff; color:red']) {
+        input.value = value;
+        input.dispatchEvent(new Event('input'));
+        fixture.detectChanges();
+        expect(component.invalidColours).toBeTrue();
+        expect(input.getAttribute('aria-invalid')).toBe('true');
+        expect(fixture.nativeElement.querySelector('.branding-generate').disabled).toBeTrue();
+        expect(fixture.nativeElement.querySelector('.branding-publish').disabled).toBeTrue();
+      }
+      for (const [value, normalized] of [
+        ['#ABC', '#aabbcc'],
+        ['#F1F3F4', '#f1f3f4'],
+      ]) {
+        input.value = value;
+        input.dispatchEvent(new Event('input'));
+        fixture.detectChanges();
+        expect(component.invalidColours).toBeFalse();
+        expect(component.colour(key)).toBe(normalized);
+        expect(input.getAttribute('aria-invalid')).toBe('false');
+      }
+    });
+  }
+
+  it('sends the focus colours through draft preview and publish and restores it on reload', async () => {
+    await initWith(adminState());
+    const key = 'main-menu-selected-item-background-color';
+    const textKey = 'main-menu-selected-item-color';
+    const colours = { [key]: '#f1f3f4', [textKey]: '#333333' };
+    Object.assign(component.draftConfig, colours);
+    let stored = adminState();
+    const save = spyOn(serviceStub, 'saveColourDraft').and.callFake(
+      async (variables: Record<string, string>, revision: number) => {
+        stored = { ...stored, draft: { ...stored.draft, variables: { ...variables }, revision: revision + 1 } };
+        return stored;
+      }
+    );
+    const preview = spyOn(serviceStub, 'createPreview').and.callThrough();
+    await component.createPreview();
+    expect(save).toHaveBeenCalledWith(jasmine.objectContaining(colours), 2);
+    expect(preview).toHaveBeenCalledWith(3);
+    expect(component.previewCssUrl).toContain('/preview/tok.css');
+    const publish = spyOn(serviceStub, 'publish').and.callFake(async () => {
+      stored = { ...stored, active: { ...stored.active, version: 2, variables: { ...stored.draft.variables } } };
+      return stored;
+    });
+    await component.publish();
+    expect(publish).toHaveBeenCalledWith(1, 4);
+    expect(component.state!.active.variables[key]).toBe('#f1f3f4');
+    serviceStub.loadConfig = () => Promise.resolve(stored);
+    component.draftConfig = {};
+    await component.reloadState();
+    expect(component.draftConfig[key]).toBe('#f1f3f4');
+    expect(component.colour(key)).toBe('#f1f3f4');
+    expect(component.colour(textKey)).toBe('#333333');
+    expect(component.state!.active.variables[textKey]).toBe('#333333');
+  });
+
+  it('warns about low contrast focus colours and accepts dark text on the SCU background', async () => {
+    await initWith(adminState());
+    component.activeTab = 'colours';
+    component.selectedGroup = 2;
+    fixture.detectChanges();
+    // The focus pair comes first, followed by the existing active/inactive and hover pairs.
+    expect(component.contrastChecks.length).toBe(9);
+    expect(component.contrastChecks[0].ratio!).toBeGreaterThan(7);
+    const key = 'main-menu-selected-item-background-color';
+    const input = fixture.nativeElement.querySelector(`#${key}-hex`) as HTMLInputElement;
+    input.value = '#f1f3f4';
+    input.dispatchEvent(new Event('input'));
+    fixture.detectChanges();
+    expect(component.contrastChecks[0].ratio!).toBeLessThan(1.2);
+    expect(fixture.nativeElement.querySelector('.branding-contrast-check .rb-admin-badge-warning')).toBeTruthy();
+    const text = fixture.nativeElement.querySelector('#main-menu-selected-item-color-hex') as HTMLInputElement;
+    text.value = '#333333';
+    text.dispatchEvent(new Event('input'));
+    fixture.detectChanges();
+    expect(component.contrastChecks[0].ratio!).toBeGreaterThan(11);
+    expect(fixture.nativeElement.querySelector('.branding-contrast-check .rb-admin-badge-success')).toBeTruthy();
+  });
+
   it('lists each contextual button text colour after its background and saves it before preview', async () => {
     await initWith(adminState());
     const contexts = ['primary', 'secondary', 'success', 'info', 'warning', 'danger', 'light', 'dark'];

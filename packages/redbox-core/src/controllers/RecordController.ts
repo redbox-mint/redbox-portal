@@ -2849,33 +2849,38 @@ export namespace Controllers {
       return res.redirect(url);
     }
 
-    /** The admin page uses the ordinary party dashboard and its existing data APIs. */
+    /** Resolve the alias through the same configuration and route context as the canonical dashboard. */
     public renderParties(req: Sails.Req, res: Sails.Res) {
-      const locals = req.options?.locals as globalThis.Record<string, unknown> | undefined;
-      const titleLabel = this.translate('admin-nav-party', locals);
-      return this.sendView(req, res, 'dashboard', {
-        recordType: 'party', packageType: 'party', dashboardType: 'standard', dashboardView: '',
-        adminParties: true, showAdminSideBar: true, titleLabel,
-        title: this.formatDocumentTitle(titleLabel, locals),
-      });
+      return this.renderDashboard(req, res, 'party');
     }
 
-    public async render(req: Sails.Req, res: Sails.Res) {
-      const recordType = req.param('recordType') ? req.param('recordType') : '';
-      // Keep old bookmarks in the admin shell for admins; other dashboard users
-      // retain the existing page and its permissions.
-      if (recordType === 'party' && req.user) {
+    public render(req: Sails.Req, res: Sails.Res) {
+      return this.renderDashboard(req, res, req.param('recordType') || '');
+    }
+
+    private async renderDashboard(req: Sails.Req, res: Sails.Res, recordType: string) {
+      const dashboardConfig = recordType
+        ? await DashboardTypesService.getRecordTypeDashboardConfig(this.getReqBrand(req), recordType) : null;
+      const requestedPackageType = req.param('packageType') || '';
+      let dashboardType = req.param('dashboardType') || 'standard';
+      const lookupContext = dashboardType === 'standard' && (!requestedPackageType || requestedPackageType === recordType);
+      let adminDashboard = false;
+      if (dashboardConfig?.adminDashboard && lookupContext && req.user) {
         const adminRole = RolesService.getRoleByName(this.getReqBrand(req), 'Admin');
         if (adminRole && UsersService.hasRole(req.user, adminRole)) {
-          return this.renderParties(req, res);
+          const context = await DashboardConfigService.getDashboardContext(this.getReqBrand(req), dashboardType);
+          const effectiveRecordType = context.recordTypeFilterBy;
+          adminDashboard = _.isEmpty(effectiveRecordType) || String(effectiveRecordType) === recordType;
         }
       }
-      let packageType = req.param('packageType') ? req.param('packageType') : '';
-      let dashboardType = req.param('dashboardType') ? req.param('dashboardType') : 'standard';
+      let packageType = requestedPackageType || (adminDashboard ? recordType : '');
       const locals = req.options?.locals as globalThis.Record<string, unknown> | undefined;
-      let titleLabel = req.param('titleLabel')
-        ? this.translate(req.param('titleLabel'), locals)
-        : `${this.translate('edit-dashboard', locals)} ${this.translate(recordType + '-title-label', locals)}`;
+      const titleKey = req.param('titleLabel') || dashboardConfig?.titleKey || `${recordType}-name-plural`;
+      let titleLabel = adminDashboard
+        ? this.translate(titleKey, locals)
+        : req.param('titleLabel')
+          ? this.translate(req.param('titleLabel'), locals)
+          : `${this.translate('edit-dashboard', locals)} ${this.translate(recordType + '-title-label', locals)}`;
       if (recordType == 'workspace') {
         if (packageType == '') {
           packageType = 'workspace';
@@ -2886,21 +2891,12 @@ export namespace Controllers {
         }
       }
 
-      // Get dashboard config for the record type to determine if admin sidebar should be shown
-      let showAdminSideBar = false;
-      if (recordType) {
-        try {
-          const brand = this.getReqBrand(req);
-          const dashboardConfig = await DashboardTypesService.getRecordTypeDashboardConfig(brand, recordType);
-          if (dashboardConfig && dashboardConfig.showAdminSideBar === true) {
-            showAdminSideBar = true;
-          }
-        } catch (error) {
-          sails.log.warn(`Error fetching dashboard config for record type ${recordType}:`, error);
-        }
-      }
+      const showAdminSideBar = adminDashboard || dashboardConfig?.showAdminSideBar === true;
 
       return this.sendView(req, res, 'dashboard', {
+        ...(adminDashboard ? {
+          adminDashboard: true, adminDashboardOptions: dashboardConfig, adminDashboardTitleKey: titleKey,
+        } : {}),
         recordType: recordType,
         packageType: packageType,
         dashboardType: dashboardType,

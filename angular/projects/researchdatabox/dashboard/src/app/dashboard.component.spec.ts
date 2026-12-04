@@ -72,13 +72,14 @@ describe('DashboardComponent', () => {
     }
   }
 
-  it('escapes admin party names before the template links them to the record view', () => {
+  it('escapes the configured linked column before linking it to the record view', () => {
     const component = create();
-    component.adminParties = true;
+    component.adminDashboard = true;
+    component.adminPresentation = { recordLinkColumn: 'metadata.fullName' };
     const rows = [{ title: 'Name', variable: 'metadata.fullName', template: '<a href="/record/view/r1">Name</a>' }];
     const result = (component as any).renderRow('draft', rows, 'rowConfig', { metadata: { fullName: 'A <B>' } });
     expect(result['metadata.fullName']).toBe('A &lt;B&gt;');
-    component.adminParties = false;
+    component.adminDashboard = false;
     (component as any).renderRow('draft', rows, 'rowConfig', {});
     expect(templates.compileAndRunTemplate).toHaveBeenCalled();
   });
@@ -91,11 +92,11 @@ describe('DashboardComponent', () => {
     ];
     const imports = { dateCreated: '2026-11-05T18:36:00' };
     templates.compileAndRunTemplate.and.returnValue('Configured template');
-    component.adminParties = true;
+    component.adminDashboard = true;
     const admin = (component as any).renderRow('draft', rows, 'rowConfig', imports);
     expect(admin['metaMetadata.createdOn']).toBe('05/11/2026 18:36');
     expect(admin.custom).toBe('Configured template');
-    component.adminParties = false;
+    component.adminDashboard = false;
     const ordinary = (component as any).renderRow('draft', rows, 'rowConfig', imports);
     expect(ordinary['metaMetadata.createdOn']).toBe('Configured template');
   });
@@ -184,8 +185,8 @@ describe('DashboardComponent', () => {
       expect(recordService.getRecords.calls.mostRecent().args[2]).toBe(1);
       expect(recordService.getRecords.calls.mostRecent().args[9]).toBe(25);
       component.records.draft = { totalItems: 60, currentPage: 2, items: Array(25) };
-      expect(component.partyPageStart('draft')).toBe(26);
-      expect(component.partyPageEnd('draft')).toBe(50);
+      expect(component.pageStart('draft')).toBe(26);
+      expect(component.pageEnd('draft')).toBe(50);
     });
 
     it('submits typed dashboard search text through the native input binding', async () => {
@@ -229,16 +230,118 @@ describe('DashboardComponent', () => {
       fixture.destroy();
     });
 
+    for (const recordType of ['activity', 'funding']) {
+      it(`renders ${recordType} with admin cards and retains configured search and sorting`, async () => {
+        const snapshot = await recordService.getDashboardSettings();
+        snapshot.targets.draft.settings.tableConfig.formatRules.queryFilters = {
+          [recordType]: [{ filterType: 'text', filterFields: [{ name: 'Lookup title', path: 'metadata.title' }] }]
+        };
+        const fixture = TestBed.createComponent(DashboardComponent);
+        const component = fixture.componentInstance;
+        component.adminDashboard = true;
+        component.recordType = recordType;
+        component.packageType = recordType;
+        (TestBed.inject(UserService) as any).getInfo = jasmine.createSpy().and.resolveTo({});
+        fixture.detectChanges();
+        await component.waitForInit();
+        fixture.detectChanges();
+        await fixture.whenStable();
+        expect(fixture.nativeElement.querySelector('.rb-dashboard-panel')).toBeTruthy();
+        expect(component.adminPresentation).toEqual({});
+        expect(component.getTextFilters('draft')).toEqual([{ name: 'Lookup title', path: 'metadata.title' }]);
+        expect(component.getFilterFieldPath('draft')).toBe('metadata.title');
+        expect(component.sortMap['draft']['metadata.title'].sort).toBe('desc');
+        component.filterSearchString['draft'] = 'Research';
+        await component.filterChanged('draft');
+        const args = recordService.getRecords.calls.mostRecent().args;
+        expect(args[0]).toBe(recordType);
+        expect(args).toContain('Research');
+        expect(JSON.stringify(args)).not.toContain('metadata.fullName');
+        fixture.detectChanges();
+        expect(fixture.nativeElement.querySelector('a[href$="/record/view/r1"]')).toBeTruthy();
+        expect(fixture.nativeElement.querySelector('party-csv-import')).toBeNull();
+        fixture.destroy();
+      });
+    }
+
+    it('distinguishes admin workflow stage headings and respects hidden stage titles', async () => {
+      const snapshot = await recordService.getDashboardSettings();
+      snapshot.targets.review.settings.showStageTitle = true;
+      (TestBed.inject(TranslationService) as any).translationMap['admin-dashboard-stage-records'] = '{{stage}} {{recordTypeName}}';
+      const fixture = TestBed.createComponent(DashboardComponent);
+      const component = fixture.componentInstance;
+      component.adminDashboard = true;
+      component.recordType = 'activity';
+      (TestBed.inject(UserService) as any).getInfo = jasmine.createSpy().and.resolveTo({});
+      fixture.detectChanges();
+      await component.waitForInit();
+      fixture.detectChanges();
+      const headings = fixture.nativeElement.querySelectorAll('.rb-dashboard-panel .card-header h2');
+      expect(headings.length).toBe(2);
+      expect(headings[0].textContent).toContain('Draft');
+      expect(headings[1].textContent).toContain('Review');
+      component.stepState['review'].settings.showStageTitle = false;
+      fixture.detectChanges();
+      expect(fixture.nativeElement.querySelectorAll('.rb-dashboard-panel .card-header h2').length).toBe(1);
+      fixture.destroy();
+    });
+
+    it('reports missing columns separately from empty admin results', async () => {
+      const snapshot = await recordService.getDashboardSettings();
+      snapshot.targets.draft.settings.tableConfig.rowConfig = [];
+      const fixture = TestBed.createComponent(DashboardComponent);
+      const component = fixture.componentInstance;
+      component.adminDashboard = true;
+      component.recordType = 'activity';
+      (TestBed.inject(UserService) as any).getInfo = jasmine.createSpy().and.resolveTo({});
+      recordService.getRecords.and.resolveTo({ ...records, totalItems: 50 });
+      fixture.detectChanges();
+      await component.waitForInit();
+      fixture.detectChanges();
+      const panel = fixture.nativeElement.querySelector('.rb-dashboard-panel');
+      expect(panel.textContent).toContain('dashboard-no-columns');
+      expect(panel.querySelector('.rb-admin-empty h3')).toBeNull();
+      expect(panel.querySelector('.card-header [role="status"]').textContent).toBeTruthy();
+      component.records.draft = { ...records, items: [], totalItems: 0 };
+      fixture.detectChanges();
+      expect(panel.textContent).not.toContain('dashboard-no-columns');
+      expect(panel.querySelector('.rb-admin-empty h3')).toBeTruthy();
+      fixture.destroy();
+    });
+
+    it('keeps the default search clear control hidden until a search or field change', async () => {
+      const fixture = TestBed.createComponent(DashboardComponent);
+      const component = fixture.componentInstance;
+      component.adminDashboard = true;
+      component.recordType = 'activity';
+      (TestBed.inject(UserService) as any).getInfo = jasmine.createSpy().and.resolveTo({});
+      fixture.detectChanges();
+      await component.waitForInit();
+      fixture.detectChanges();
+      const form = fixture.nativeElement.querySelector('.rb-admin-filter-bar');
+      expect(form.querySelector('button')).toBeNull();
+      component.filterSearchString['draft'] = 'search';
+      fixture.detectChanges();
+      expect(form.querySelector('button')).toBeTruthy();
+      component.records.draft = { ...records, items: [], totalItems: 0 };
+      component.adminPresentation = { textFilters: [] };
+      fixture.detectChanges();
+      expect(fixture.nativeElement.textContent).toContain('admin-dashboard-empty-help-no-search');
+      expect(fixture.nativeElement.querySelector('.rb-admin-filter-bar')).toBeNull();
+      fixture.destroy();
+    });
+
     it('uses the active portal base for party View links after component initialization', async () => {
       recordService.brandingAndPortalUrl = 'https://example.test/custom/portal';
       (TestBed.inject(UserService) as any).getInfo = jasmine.createSpy().and.resolveTo({});
       const fixture = TestBed.createComponent(DashboardComponent);
-      fixture.componentInstance.adminParties = true;
+      fixture.componentInstance.adminDashboard = true;
       fixture.componentInstance.recordType = 'rdmp';
       fixture.detectChanges();
       await fixture.componentInstance.waitForInit();
       expect(fixture.componentInstance.records.draft.items[0].adminRecordUrl).toBe('https://example.test/custom/portal/record/view/r1');
       const component = fixture.componentInstance;
+      component.adminPresentation = { recordLinkColumn: 'metadata.fullName' };
       component.tableConfig['draft'] = [{ variable: 'metadata.fullName', title: 'Name', template: '' }];
       component.records.draft.items[0]['metadata.fullName'] = 'Party name';
       fixture.detectChanges();
@@ -251,7 +354,7 @@ describe('DashboardComponent', () => {
 
     it('retains the latest party results when an older search finishes last and supplies record links', async () => {
       const component = create();
-      component.adminParties = true;
+      component.adminDashboard = true;
       (component as any).brandingAndPortalUrl = '/default/rdmp';
       await init(component);
       let older: (result: any) => void = () => {};
@@ -266,9 +369,14 @@ describe('DashboardComponent', () => {
       expect(component.records.draft.items[0].adminRecordUrl).toContain('new%2Fid');
     });
 
-    it('submits admin party name and email searches through the existing record query', async () => {
+    it('submits configured admin text filters and matching modes through the existing record query', async () => {
       const component = create();
-      component.adminParties = true;
+      component.adminDashboard = true;
+      component.adminPresentation = { textFilters: [
+        { name: 'All fields', path: 'metadata.fullName,metadata.email', mode: 'any' },
+        { name: 'Name', path: 'metadata.fullName' },
+        { name: 'Email', path: 'metadata.email' },
+      ] };
       recordService.getWorkflowSteps.and.resolveTo([{ name: 'draft', config: { workflow: { stage: 'draft', stageLabel: 'Draft' }, displayIndex: 1 } }]);
       recordService.getDashboardSettings.and.resolveTo({
         revision: 7,
@@ -286,6 +394,49 @@ describe('DashboardComponent', () => {
       expect(recordService.getRecords.calls.mostRecent().args.slice(5, 8)).toEqual(['metadata.email', 'zoe@example.edu', '']);
       await component.resetFilterAndSearch('draft', { preventDefault() {} });
       expect(component.getFilterFieldPath('draft')).toBe('metadata.fullName,metadata.email');
+    });
+
+    it('disables interactive search for explicitly empty admin filters and preserves the base API filter', async () => {
+      const fixture = TestBed.createComponent(DashboardComponent);
+      const component = fixture.componentInstance;
+      component.adminDashboard = true;
+      component.adminPresentation = { textFilters: [] };
+      component.recordType = 'rdmp';
+      (TestBed.inject(UserService) as any).getInfo = jasmine.createSpy().and.resolveTo({});
+      const snapshot = await recordService.getDashboardSettings();
+      snapshot.targets.draft.settings.tableConfig.formatRules.queryFilters = {
+        rdmp: [{ filterType: 'text', filterFields: [{ name: 'Workflow title', path: 'metadata.title' }] }]
+      };
+      fixture.detectChanges();
+      await component.waitForInit();
+      fixture.detectChanges();
+      expect(component.getTextFilters('draft')).toEqual([]);
+      expect(component.isSearchEnabled('draft')).toBeFalse();
+      expect(fixture.nativeElement.querySelector('.rb-admin-filter-bar')).toBeNull();
+      expect(recordService.getRecords.calls.argsFor(0).slice(5, 8)).toEqual(['metadata.owner', 'mine', 'equal']);
+      recordService.getRecords.calls.reset();
+      component.filterSearchString['draft'] = 'should not search';
+      await component.filterChanged('draft');
+      await component.resetFilterAndSearch('draft', { preventDefault() {} });
+      expect(recordService.getRecords).not.toHaveBeenCalled();
+      fixture.destroy();
+    });
+
+    it('does not apply an inherited workflow template to a replacement admin filter', async () => {
+      const component = create();
+      component.adminDashboard = true;
+      component.adminPresentation = { textFilters: [{ name: 'Literal title', path: 'metadata.title', mode: 'any' }] };
+      const snapshot = await recordService.getDashboardSettings();
+      snapshot.targets.draft.settings.tableConfig.formatRules.queryFilters = {
+        rdmp: [{ filterType: 'text', filterFields: [{ name: 'Workflow title', path: 'metadata.title', template: 'prefix-{{value}}' }] }]
+      };
+      await init(component);
+      templates.compileAndRunTemplate.calls.reset();
+      component.filterSearchString['draft'] = 'literal';
+      expect(component.getFilterSearchString('draft')).toBe('literal');
+      expect(templates.compileAndRunTemplate).not.toHaveBeenCalled();
+      await component.filterChanged('draft');
+      expect(recordService.getRecords.calls.mostRecent().args.slice(5, 8)).toEqual(['metadata.title', 'literal', 'any']);
     });
 
     it('retains its stage snapshot and resets the actual paginator after a failed page then retries', async () => {
@@ -533,17 +684,18 @@ describe('DashboardComponent', () => {
     expect(component.workflowSteps).toEqual([]);
     expect(recordService.getRecords).not.toHaveBeenCalled();
   });
-  it('starts admin Parties on Party Name ascending and preserves other dashboards defaults', () => {
+  it('applies configured admin sort overrides and preserves non-admin defaults', () => {
     const component = create();
     component.tableConfig['draft'] = [
       { variable: 'metadata.fullName', initialSort: 'desc' },
       { variable: 'metaMetadata.createdOn', initialSort: 'desc', defaultSort: true }
     ] as any;
     const step = { name: 'draft', config: { workflow: { stage: 'draft' } } };
-    component.adminParties = true;
+    component.adminDashboard = true;
+    component.adminPresentation = { defaultSort: { variable: 'metadata.fullName', direction: 'asc' } };
     (component as any).initSortMap(step);
     expect((component as any).getSortStringFromSortMap(component.sortMap['draft'], 'draft', true)).toBe('metadata.fullName:1');
-    component.adminParties = false;
+    component.adminDashboard = false;
     (component as any).initSortMap(step);
     expect((component as any).getSortStringFromSortMap(component.sortMap['draft'], 'draft', true)).toBe('metaMetadata.createdOn:-1');
   });
