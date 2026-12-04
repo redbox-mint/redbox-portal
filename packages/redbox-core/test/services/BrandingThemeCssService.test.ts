@@ -126,33 +126,36 @@ describe('BrandingThemeCssService', function () {
     });
   }
 
-  it('exposes the main menu focus background with its existing default and colour alias', function () {
-    const { Services } = require('../../src/services/BrandingThemeCssService');
-    const { brandingThemeAllowedVariableNames } = require('../../src/services/BrandingThemeTokens');
-    const { BrandingConfigWLDef } = require('../../src/waterline-models/BrandingConfig');
-    const service = new Services.BrandingThemeCss();
-    const key = 'main-menu-selected-item-background-color';
-    const alias = 'main-menu-selected-item-background-colour';
-    const declaration = '--rb-main-menu-selected-item-background-color:';
+  for (const [key, defaultValue, customValue] of [
+    ['main-menu-selected-item-background-color', '#b1101a', '#f1f3f4'],
+    ['main-menu-selected-item-color', '#ffffff', '#333333'],
+  ]) {
+    it(`exposes ${key} with its existing default and colour alias`, function () {
+      const { Services } = require('../../src/services/BrandingThemeCssService');
+      const { brandingThemeAllowedVariableNames } = require('../../src/services/BrandingThemeTokens');
+      const { BrandingConfigWLDef } = require('../../src/waterline-models/BrandingConfig');
+      const service = new Services.BrandingThemeCss();
+      const alias = key.replace('color', 'colour');
+      const declaration = `--rb-${key}:`;
 
-    expect(service.getAllowedVariableKeys()).to.include(key);
-    expect(service.getAllowedVariableKeys()).to.not.include('main-menu-selected-item-color');
-    expect(brandingThemeAllowedVariableNames).to.include(alias);
-    expect(service.generate({}).css).to.contain(`${declaration} #b1101a;`);
-    for (const name of [key, alias, `$${alias}`]) {
-      expect(BrandingConfigWLDef.attributes.variables.custom({ [name]: '#F1F3F4' })).to.equal(true);
-      const normalized = service.validateVariables({ [name]: '#F1F3F4' });
-      expect(normalized).to.deep.equal({ [key]: '#f1f3f4' });
-      const result = service.generate(normalized);
-      expect(result.css).to.contain(`${declaration} #f1f3f4;`);
-      expect(result.hash).to.not.equal(service.generate({}).hash);
-      expect(result.hash).to.equal(service.generate({ [key]: '#f1f3f4' }).hash);
-      expect(service.validateVariables({ [name]: '#ABC' })).to.deep.equal({ [key]: '#aabbcc' });
-      for (const value of ['red', 'rgb(241,243,244)', '#12345', '#fff; color:red']) {
-        expect(() => service.validateVariables({ [name]: value })).to.throw(/Invalid variable value/);
+      expect(service.getAllowedVariableKeys()).to.include(key);
+      expect(brandingThemeAllowedVariableNames).to.include(alias);
+      expect(service.generate({}).css).to.contain(`${declaration} ${defaultValue};`);
+      for (const name of [key, alias, `$${alias}`]) {
+        expect(BrandingConfigWLDef.attributes.variables.custom({ [name]: customValue.toUpperCase() })).to.equal(true);
+        const normalized = service.validateVariables({ [name]: customValue.toUpperCase() });
+        expect(normalized).to.deep.equal({ [key]: customValue });
+        const result = service.generate(normalized);
+        expect(result.css).to.contain(`${declaration} ${customValue};`);
+        expect(result.hash).to.not.equal(service.generate({}).hash);
+        expect(result.hash).to.equal(service.generate({ [key]: customValue }).hash);
+        expect(service.validateVariables({ [name]: '#ABC' })).to.deep.equal({ [key]: '#aabbcc' });
+        for (const value of ['red', 'rgb(241,243,244)', '#12345', '#fff; color:red']) {
+          expect(() => service.validateVariables({ [name]: value })).to.throw(/Invalid variable value/);
+        }
       }
-    }
-  });
+    });
+  }
 
   it('normalizes and validates hex values', function () {
     const { Services } = require('../../src/services/BrandingThemeCssService');
