@@ -14,6 +14,7 @@ import {
   recordRepresentationRevision,
   type RecordsService,
   claimRecordRenditionJob,
+  getRecordRenditionJob,
   recordRenditionJobKey,
   registerRecordRenditionJob,
   type QueueService,
@@ -42,6 +43,8 @@ import {
   PdfIntegrationAuditName,
   startPdfAudit
 } from './PDFAudit';
+
+type RenditionLease = NonNullable<Awaited<ReturnType<typeof claimRecordRenditionJob>>>;
 
 type PDFGenerationResult =
   | {
@@ -262,7 +265,8 @@ export namespace Services {
       brand: BrandingModel,
       attempt: number,
       parentAuditCtx?: IntegrationAuditContext | null,
-      savedVersion?: RecordRenditionJobKey
+      savedVersion?: RecordRenditionJobKey,
+      lease?: RenditionLease
     ): Effect.Effect<PDFGenerationResult, PDFError> {
       // Resolve URL / option metadata up-front so that the audit `requestSummary`
       // describes what we're about to attempt regardless of whether the browser
@@ -525,7 +529,7 @@ export namespace Services {
 
         const date = DateTime.now().toMillis();
         const suffix = savedVersion ? `${date}-${randomUUID()}` : String(date);
-        const fileId = `${pdfPrefix ? `${pdfPrefix}-` : ''}${oid}-${suffix}.pdf`;
+        const fileId = lease?.artifactId ?? `${pdfPrefix ? `${pdfPrefix}-` : ''}${oid}-${suffix}.pdf`;
 
         const rawPdfOptions = this.getOption<PdfgenRuntimePDFOptions>(brand, options, 'PDFOptions') || {};
         const { path: _ignoredPath, ...pdfOptions } = rawPdfOptions;
@@ -548,12 +552,21 @@ export namespace Services {
         if (typeof StorageManagerService === 'undefined' || StorageManagerService == null) {
           return yield* Effect.fail(new DatastreamSaveError(oid, new Error('StorageManagerService global is not available')));
         }
+        if (lease && !(yield* Effect.promise(() => lease.reserveArtifact(fileId)))) {
+          return { outcome: 'duplicateSuppressed' as const };
+        }
         const stagingDisk = StorageManagerService.stagingDisk();
         yield* Effect.tryPromise({
           try: () => stagingDisk.put(fileId, pdfBuffer),
           catch: (cause) => new DatastreamSaveError(oid, cause)
         }).pipe(Effect.withSpan('saveToDatastream', { attributes: { oid, attempt, fileId } }));
 
+        // The database reservation is stable across claims. A worker that lost
+        // its lease cannot begin promotion. A promotion already in flight
+        // targets the same datastream that the next owner will recover.
+        if (lease && !(yield* Effect.promise(() => lease.renew()))) {
+          return { outcome: 'duplicateSuppressed' as const };
+        }
         const datastream = new Datastream({ fileId: fileId, name: fileId });
         yield* Effect.tryPromise({
           try: async () => {
@@ -780,56 +793,78 @@ export namespace Services {
       }
     }
 
-    private async generateSavedVersion(
-      lease: NonNullable<Awaited<ReturnType<typeof claimRecordRenditionJob>>>,
-      options: PdfOptions
-    ): Promise<void> {
-      const job = lease.key;
-      const { oid } = job;
-      const work = Effect.gen(this, function* () {
-        const brand = yield* this.getBrandingEffect({ oid, metaMetadata: { brandId: job.brandId } });
-        const maxRetries = this.getOption(brand, options, 'maxRetries', 2);
-        const baseDelayMs = this.getOption(brand, options, 'retryDelayMs', 5000);
-        const multiplier = this.getOption(brand, options, 'retryBackoffMultiplier', 2);
-        const records = sails.services.recordsservice as unknown as RecordsService;
-
-        for (let attempt = 1; ; attempt++) {
-          const current = yield* Effect.promise(() => records.getMeta(oid));
-          if (!current || String(current.metaMetadata?.brandId) !== job.brandId ||
-              recordRepresentationRevision(current) !== job.revision) {
-            yield* Effect.promise(() => lease.update('superseded'));
-            return;
-          }
-          if (!(yield* Effect.promise(() => lease.update('running')))) return;
-          const result = yield* Effect.either(this.attemptPDFGeneration(oid, current as unknown as PdfRecord, options, brand, attempt, null, job));
-          if (result._tag === 'Right') {
-            if (result.right.outcome === 'generated') {
-              const fileId = result.right.fileId;
-              yield* Effect.promise(() => lease.update('ready', fileId));
-            }
-            return;
-          }
-          if (result.left instanceof SupersededPdfError) {
-            yield* Effect.promise(() => lease.update('superseded'));
-            return;
-          }
-          if (!this.isRetryable(result.left) || attempt > maxRetries) {
-            yield* this.logError(`PDFService::PDF generation failed for ${oid} revision ${job.revision}.`, result.left);
-            yield* Effect.promise(() => lease.update('failed'));
-            return;
-          }
-          yield* Effect.promise(() => lease.update('retrying'));
-          yield* Effect.sleep(Duration.millis(baseDelayMs * Math.pow(multiplier, attempt - 1)));
-        }
-      });
-      try {
-        await Effect.runPromise(work);
-      } catch (error) {
-        // An infrastructure error can interrupt a worker without exhausting
-        // its render retries. Leave the claim to expire so the dispatcher can resume it.
-        sails.log.error(`PDFService::Could not finish tracked job for ${oid} revision ${job.revision}.`, error);
-        throw error;
+    private async generateSavedVersion(lease: RenditionLease, options: PdfOptions): Promise<void> {
+      const { key: job, artifactId } = lease;
+      const { oid, brandId } = job;
+      const brandResult = await Effect.runPromise(Effect.either(this.getBrandingEffect({ oid, metaMetadata: { brandId } })));
+      if (brandResult._tag === 'Left') {
+        await this.finishUnpublishedRendition(lease, 'failed');
+        return;
       }
+      const brand = brandResult.right;
+      const records = sails.services.recordsservice as unknown as RecordsService;
+      const current = await records.getMeta(oid);
+      if (!current || String(current.metaMetadata?.brandId) !== brandId ||
+          recordRepresentationRevision(current) !== job.revision) {
+        await this.finishUnpublishedRendition(lease, 'superseded');
+        return;
+      }
+
+      // A worker may have promoted the PDF and stopped before recording
+      // readiness. Promotion is only attempted after verifying the rendered
+      // revision, so the recorded artifact can be adopted without re-rendering.
+      if (artifactId && (await this.DatastreamService.listDatastreams(oid, artifactId)).length) {
+        await this.publishRendition(lease, artifactId);
+        return;
+      }
+
+      const maxRetries = this.getOption(brand, options, 'maxRetries', 2);
+      const attempt = lease.attempts + 1;
+      if (attempt > maxRetries + 1) {
+        await this.finishUnpublishedRendition(lease, 'failed');
+        return;
+      }
+      if (!await lease.startAttempt()) return;
+
+      const result = await Effect.runPromise(Effect.either(
+        this.attemptPDFGeneration(oid, current as unknown as PdfRecord, options, brand, attempt, null, job, lease)
+      ));
+      if (result._tag === 'Right') {
+        if (result.right.outcome === 'generated') await this.publishRendition(lease, result.right.fileId);
+        return;
+      }
+      if (result.left instanceof SupersededPdfError) {
+        await this.finishUnpublishedRendition(lease, 'superseded');
+      } else if (!this.isRetryable(result.left) || attempt > maxRetries) {
+        sails.log.error(`PDF generation failed for ${oid} revision ${job.revision}.`, result.left);
+        await this.finishUnpublishedRendition(lease, 'failed');
+      } else {
+        const delay = this.getOption(brand, options, 'retryDelayMs', 5000);
+        const multiplier = this.getOption(brand, options, 'retryBackoffMultiplier', 2);
+        await lease.retryAt(Date.now() + delay * Math.pow(multiplier, attempt - 1));
+      }
+    }
+
+    private async publishRendition(lease: RenditionLease, fileId: string): Promise<void> {
+      if (!await lease.update('ready', fileId)) {
+        // Another worker can adopt this reservation. Remove a late promotion
+        // only after confirming that the job reached a terminal non-ready state.
+        const current = await getRecordRenditionJob(lease.key);
+        if (current?.status === 'failed' || current?.status === 'superseded') {
+          await this.DatastreamService.removeDatastream(lease.key.oid, new Datastream({ fileId }));
+        }
+        sails.log.info('PDF rendition lease expired before publication.', lease.key);
+      }
+    }
+
+    private async finishUnpublishedRendition(
+      lease: RenditionLease, status: 'failed' | 'superseded'
+    ): Promise<void> {
+      if (!await lease.renew()) return;
+      if (lease.artifactId) {
+        await this.DatastreamService.removeDatastream(lease.key.oid, new Datastream({ fileId: lease.artifactId }));
+      }
+      await lease.update(status);
     }
 
     public createPDF(oid: string, record: PdfRecord, options: PdfOptions, _user: unknown) {

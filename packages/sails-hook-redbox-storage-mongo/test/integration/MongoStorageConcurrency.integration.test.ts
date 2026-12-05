@@ -79,6 +79,42 @@ describeMongo('MongoStorageService shared Mongo integration', function () {
     };
   }
 
+  it('recovers a saved rendition intent across adapter instances and acknowledges only that revision', async function () {
+    const writer = new Services.MongoStorageService();
+    const restarted = new Services.MongoStorageService();
+    for (const adapter of [writer, restarted]) {
+      adapter.recordCol = records;
+      adapter.recordIdentityCol = identities;
+      adapter.getNativeRecordCollection = () => records;
+      adapter.getNativeTombstoneCollection = () => tombstones;
+    }
+    const oid = `rendition-${randomUUID()}`;
+    const initial = activeRecord(oid);
+    const token = randomUUID();
+    const intent = { token, modes: ['onCreate'], actor: { username: 'researcher' } };
+    const create = await writer.create({ id: 'brand-1' }, initial, { name: 'rdmp' }, {}, {
+      savedRevisionHookIntent: intent,
+    });
+    expect(create.success).to.equal(true);
+
+    // Use a separate adapter, with no reference to the original save or any queued work.
+    const [created] = (await restarted.pendingSavedRevisionHooks(50, '')).filter((row: any) => row.oid === oid);
+    expect(created).to.include({ oid, brandId: 'brand-1', revision: 0 });
+    expect(created.intent.token).to.equal(token);
+
+    const next = await restarted.updateMeta({ id: 'brand-1' }, oid, initial, {}, {
+      precondition: { expectedRevision: 0, requireRevision: true }, savedRevisionHookIntent: intent,
+    });
+    expect(next.success).to.equal(true);
+    await writer.acknowledgeSavedRevisionHooks(created);
+    const [updated] = (await writer.pendingSavedRevisionHooks(50, '')).filter((row: any) => row.oid === oid);
+    expect(updated).to.include({ oid, brandId: 'brand-1', revision: 1 });
+
+    await restarted.acknowledgeSavedRevisionHooks(updated);
+    expect(await records.findOne({ redboxOid: oid })).not.to.have.property('savedRevisionHookIntent');
+    await records.deleteOne({ redboxOid: oid });
+  });
+
   it('never stores root runtime enrichment through native create, update or batch', async function () {
     // Native collections are supplied directly; this focused suite does not lift Sails models.
     const runtimeService = new Services.MongoStorageService();
@@ -90,23 +126,27 @@ describeMongo('MongoStorageService shared Mongo integration', function () {
       ...activeRecord(oid),
       metadata: { relatedMetadata: { local: false }, title: 'Local' },
       relatedMetadata: { activities: { status: 'empty', records: [], issues: [] } },
+      savedRevisionHookIntent: { token: 'incoming-value' },
       integration: { doi: 'retained' },
     };
     expect((await runtimeService.create({ id: 'brand-1' }, candidate, { name: 'rdmp' })).success).to.equal(true);
     let stored = await records.findOne({ redboxOid: oid });
     expect(stored).not.to.have.property('relatedMetadata');
+    expect(stored).not.to.have.property('savedRevisionHookIntent');
     expect(stored.metadata).to.deep.equal(candidate.metadata);
     expect(stored.integration).to.deep.equal(candidate.integration);
     const updated = { ...candidate, metadata: { ...candidate.metadata, title: 'Local edit' } };
     expect((await runtimeService.updateMeta({ id: 'brand-1' }, oid, updated)).success).to.equal(true);
     stored = await records.findOne({ redboxOid: oid });
     expect(stored).not.to.have.property('relatedMetadata');
+    expect(stored).not.to.have.property('savedRevisionHookIntent');
     expect(stored.metadata).to.deep.equal(updated.metadata);
     expect(stored.integration).to.deep.equal(candidate.integration);
     const batch = { ...candidate, redboxOid: `batch-${randomUUID()}` };
     expect((await runtimeService.createBatch('rdmp', [batch], 'metadata.title')).success).to.equal(true);
     stored = await records.findOne({ redboxOid: batch.redboxOid });
     expect(stored).not.to.have.property('relatedMetadata');
+    expect(stored).not.to.have.property('savedRevisionHookIntent');
     expect(stored.metadata).to.deep.equal(candidate.metadata);
     expect(stored.integration).to.deep.equal(candidate.integration);
     expect(candidate).to.have.property('relatedMetadata');

@@ -70,17 +70,39 @@ export async function claimRecordRenditionJob(worker: string) {
   if (!job) return undefined;
   const { oid, brandId, revision, rendition } = job;
   const key = { oid, brandId, revision, rendition };
+  let artifactId = job.artifactId || undefined;
   const ownership = () => ({ ...key, leaseId, leaseUntil: { $gt: Date.now() } });
   return {
     key,
     renderOptions: job.renderOptions ?? {},
+    attempts: job.attempts ?? 0,
+    get artifactId() { return artifactId; },
+    async startAttempt() {
+      const result = await renditionJobs().updateOne(ownership(), { $inc: { attempts: 1 } });
+      return result.matchedCount === 1;
+    },
+    async reserveArtifact(fileId: string) {
+      const result = await renditionJobs().updateOne({
+        ...ownership(), $or: [{ artifactId: { $exists: false } }, { artifactId: { $in: ['', fileId] } }],
+      }, { $set: { artifactId: fileId } });
+      if (result.matchedCount === 1) artifactId = fileId;
+      return result.matchedCount === 1;
+    },
+    async retryAt(nextAttemptAt: number) {
+      // With no owner, leaseUntil is the earliest time a worker can claim the job.
+      await renditionJobs().updateOne(ownership(), {
+        $set: { status: 'retrying', leaseUntil: nextAttemptAt },
+        $unset: { leaseId: '' },
+      });
+    },
     async renew() {
-      await renditionJobs().updateOne(ownership(), { $set: { leaseUntil: Date.now() + leaseMs } });
+      const result = await renditionJobs().updateOne(ownership(), { $set: { leaseUntil: Date.now() + leaseMs } });
+      return result.matchedCount === 1;
     },
     async update(status: RecordRenditionJobState, fileId?: string) {
       const result = await renditionJobs().updateOne(ownership(), {
         $set: { status, ...(fileId ? { fileId } : {}) },
-        ...(!activeStatuses.includes(status) ? { $unset: { leaseId: '', leaseUntil: '', renderOptions: '' } } : {}),
+        ...(!activeStatuses.includes(status) ? { $unset: { leaseId: '', leaseUntil: '', renderOptions: '', artifactId: '' } } : {}),
       });
       return result.matchedCount === 1;
     },

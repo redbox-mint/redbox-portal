@@ -663,7 +663,11 @@ describe('MongoStorageService', function () {
 
     await service.performInit();
     await service.performInit();
-    expect(recordCollection.createIndex.calledTwice).to.be.true;
+    expect(recordCollection.createIndex.callCount).to.equal(3);
+    expect(recordCollection.createIndex.lastCall.args).to.deep.equal([
+      { redboxOid: 1, 'savedRevisionHookIntent.token': 1 },
+      { socketTimeoutMS: 0, maxTimeMS: 0, partialFilterExpression: { 'savedRevisionHookIntent.token': { $exists: true } } },
+    ]);
     expect(service.recordCol).to.equal(recordCollection);
     expect(service.gridFsBucket).to.be.ok;
     expect(mockSails.emit.getCalls().map(call => call.args[0])).to.deep.equal([

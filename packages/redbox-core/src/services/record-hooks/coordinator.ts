@@ -376,7 +376,9 @@ export class RecordHookCoordinator {
     const outcome = await Effect.runPromise(
       runSequentialActionPlan(actions, this.phaseContext(mode, 'post'), this.dependencies, () => {})
     );
-    if (outcome.terminalCause !== undefined) throw outcome.terminalCause;
+    if (outcome.report.status === 'failed') {
+      throw outcome.terminalCause ?? new Error('Saved revision hook failed.');
+    }
   }
 
   dispatchPost(
@@ -385,7 +387,8 @@ export class RecordHookCoordinator {
     recordType: unknown,
     mode: string,
     user: unknown,
-    savedRevision?: number
+    savedRevision?: number,
+    excludeSavedRevisionHooks = false
   ): RecordHookDispatchResult {
     const normalizedRecord = this.normalizeRecord(record);
     const actions = this.detachedActions(recordType, mode, hook => {
@@ -394,7 +397,7 @@ export class RecordHookCoordinator {
       return get(options, 'includeSavedRevision') === true
         ? fn(oid, normalizedRecord, options, user, savedRevision)
         : fn(oid, normalizedRecord, options, user);
-    });
+    }, hook => !excludeSavedRevisionHooks || hookOptions(hook).includeSavedRevision !== true);
     const context = this.phaseContext(mode, 'post');
     const operation = this.options.operation;
     operation.detachedPending = (operation.detachedPending ?? 0) + actions.length;

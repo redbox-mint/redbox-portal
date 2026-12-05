@@ -89,7 +89,8 @@ import { createHash, randomUUID } from 'node:crypto';
 import type { FormAttributes } from '../waterline-models';
 import { normalizeRecordRelations } from '../config/recordtype.config';
 import { isRecordSchemaEnabled } from '../config/recordSchema.config';
-import { RECORD_POST_COMMIT_RECONCILIATION_JOB_NAME } from '../config/agendaQueue.config';
+import type { SavedRevisionHookIntent } from '../RecordWriteOptions';
+import { RECORD_POST_COMMIT_RECONCILIATION_JOB_NAME, SAVED_REVISION_HOOK_DISPATCH_JOB } from '../config/agendaQueue.config';
 import {
   emitRecordConcurrencyEvent,
   type RecordConcurrencyPreconditionResult,
@@ -618,6 +619,7 @@ export namespace Services {
       object,
       { expression: string; fn: (...args: unknown[]) => unknown }
     >();
+    private readonly savedRevisionHookIntents = new WeakMap<RecordSaveContext, SavedRevisionHookIntent>();
     private readonly saveHookOperations = new WeakMap<RecordSaveTracker, ActionExecutionOperation>();
     private readonly submittedFormContracts = new WeakMap<RecordSaveTracker, {
       recordType: RecordTypeLike;
@@ -664,7 +666,9 @@ export namespace Services {
       return operation;
     }
 
-    private flushDeferredSavePostHooks(operation: ActionExecutionOperation, record: AnyRecord, savedRevision?: number): void {
+    private flushDeferredSavePostHooks(
+      operation: ActionExecutionOperation, record: AnyRecord, savedRevision?: number, intent?: SavedRevisionHookIntent
+    ): void {
       const dispatches = this.deferredSavePostHookDispatches.get(operation);
       this.deferredSavePostHookDispatches.delete(operation);
       if (!dispatches || dispatches.length === 0) return;
@@ -677,7 +681,8 @@ export namespace Services {
             dispatch.recordType,
             dispatch.mode,
             dispatch.user,
-            savedRevision
+            savedRevision,
+            ...(intent?.modes.some(mode => mode === dispatch.mode) ? [true] as const : [])
           );
         } catch (error) {
           sails.log.error(
@@ -1528,6 +1533,7 @@ export namespace Services {
       expectedRevision?: number,
       requireRevision = false
     ): RecordStorageMutationOptions {
+      const savedRevisionHookIntent = this.savedRevisionHookIntents.get(context);
       return {
         precondition: {
           requireRevision,
@@ -1535,6 +1541,7 @@ export namespace Services {
         },
         requestId: context.requestId,
         resolution: this.effectiveConcurrencyResolution(context),
+        ...(savedRevisionHookIntent ? { savedRevisionHookIntent } : {}),
       };
     }
 
@@ -2986,6 +2993,58 @@ export namespace Services {
       return actor;
     }
 
+    private prepareSavedRevisionHooks(
+      context: RecordSaveContext, recordType: unknown, modes: SavedRevisionHookIntent['modes'], user: AnyRecord
+    ): void {
+      if (!this.storageService.pendingSavedRevisionHooks || !this.storageService.acknowledgeSavedRevisionHooks) return;
+      const selected = modes.filter(mode => {
+        const hooks = _.get(recordType, ['hooks', mode, 'post']) as unknown;
+        return Array.isArray(hooks) && hooks.some(hook => _.get(hook, 'options.includeSavedRevision') === true);
+      });
+      if (selected.length) this.savedRevisionHookIntents.set(context, {
+        token: randomUUID(), modes: selected, actor: this.postCommitAuditActor(user),
+      });
+    }
+
+    public async dispatchSavedRevisionHooks(): Promise<void> {
+      const storage = this.storageService;
+      if (!storage?.pendingSavedRevisionHooks || !storage.acknowledgeSavedRevisionHooks) return;
+      // One bounded sweep, ordered by OID. Continue past a failing intent so
+      // an unavailable integration does not hold up the rest of the batch.
+      const batch = await storage.pendingSavedRevisionHooks(50, this.savedRevisionHookCursor);
+      this.savedRevisionHookCursor = batch.length === 50 ? batch[batch.length - 1].oid : '';
+      for (const work of batch) {
+        try {
+          const record = await this.getMeta(work.oid);
+          if (record && String(record.metaMetadata?.brandId ?? '') === work.brandId &&
+              this.recordRevision(record as unknown as AnyRecord) === work.revision) {
+            await this.recoverSavedRevisionHooks(work.oid, record, work.intent.modes, work.intent.actor, work.revision);
+          }
+          await storage.acknowledgeSavedRevisionHooks(work);
+        } catch (error) {
+          sails.log.warn('Could not hand off saved revision hooks; the intent remains pending.', {
+            oid: work.oid, error_type: safeExceptionType(error),
+          });
+        }
+      }
+    }
+
+    private savedRevisionHookCursor = '';
+
+    private async recoverSavedRevisionHooks(
+      oid: string, record: RecordModel, modes: SavedRevisionHookIntent['modes'], actor: AnyRecord, revision: number
+    ): Promise<void> {
+      const brand = BrandingService.getBrandById(String(record.metaMetadata?.brandId ?? ''));
+      if (!brand || !record.metaMetadata?.type) throw new Error('Committed record type is unavailable.');
+      const recordType = await firstValueFrom(RecordTypesService.get(brand, record.metaMetadata.type));
+      if (!recordType) throw new Error('Committed record type is unavailable.');
+      const snapshot = withoutRuntimeRecordProperties(record) as unknown as AnyRecord;
+      for (const mode of modes) {
+        const operation = this.createHookExecutionOperation(mode, undefined, oid);
+        await this.hookCoordinator(operation, true).recoverSavedRevisionPost(oid, snapshot, recordType, mode, actor, revision);
+      }
+    }
+
     private savedRevisionHookModes(tracker: RecordSaveTracker): ('onCreate' | 'onUpdate')[] {
       const operation = this.saveHookOperations.get(tracker);
       const dispatches = operation ? this.deferredSavePostHookDispatches.get(operation) ?? [] : [];
@@ -3009,7 +3068,8 @@ export namespace Services {
     ): RecordPostCommitReconciliationData | undefined {
       if (!oid || oid.length > RECORD_ENTITY_TAG_RECORD_ID_MAX_LENGTH) return undefined;
       const revision = tracker.result.concurrency?.revision ?? tracker.result.concurrency?.currentRevision;
-      const modes = this.savedRevisionHookModes(tracker);
+      const durableModes = this.savedRevisionHookIntents.get(tracker.context)?.modes ?? [];
+      const modes = this.savedRevisionHookModes(tracker).filter(mode => !durableModes.includes(mode));
       return {
         schemaVersion: RECORD_POST_COMMIT_RECONCILIATION_SCHEMA_VERSION,
         oid,
@@ -3092,16 +3152,7 @@ export namespace Services {
         const persistedRecord = withoutRuntimeRecordProperties(reloaded) as unknown as AnyRecord;
         if (data.savedRevisionHookModes?.length && data.committedRevision !== undefined &&
             this.recordRevision(persistedRecord) === data.committedRevision) {
-          const brand = BrandingService.getBrandById(String(reloaded.metaMetadata?.brandId ?? ''));
-          if (!brand || !reloaded.metaMetadata?.type) throw new Error('Committed record type is unavailable.');
-          const recordType = await firstValueFrom(RecordTypesService.get(brand, reloaded.metaMetadata.type));
-          if (!recordType) throw new Error('Committed record type is unavailable.');
-          for (const mode of data.savedRevisionHookModes) {
-            const operation = this.createHookExecutionOperation(mode, undefined, data.oid);
-            await this.hookCoordinator(operation, true).recoverSavedRevisionPost(
-              data.oid, persistedRecord, recordType, mode, data.actor, data.committedRevision
-            );
-          }
+          await this.recoverSavedRevisionHooks(data.oid, reloaded, data.savedRevisionHookModes, data.actor, data.committedRevision);
         }
         if (data.searchable) {
           if (!this.searchService || typeof this.searchService.index !== 'function') {
@@ -3220,6 +3271,14 @@ export namespace Services {
 
       const concurrency = tracker.result.concurrency;
       const savedRevision = concurrency?.revision;
+      const savedHooks = this.savedRevisionHookIntents.get(tracker.context);
+      if (savedHooks && this.queueService) {
+        void Promise.resolve().then(() => this.queueService.now(SAVED_REVISION_HOOK_DISPATCH_JOB, undefined)).catch(error => {
+          sails.log.warn('Saved revision hook wake-up failed; the dispatcher will recover.', {
+            error_type: safeExceptionType(error),
+          });
+        });
+      }
       const submittedForm = this.submittedFormContracts.get(tracker);
       let persistedRecord: AnyRecord;
       try {
@@ -3266,7 +3325,7 @@ export namespace Services {
       }
 
       if (operation) {
-        this.flushDeferredSavePostHooks(operation, persistedRecord, savedRevision);
+        this.flushDeferredSavePostHooks(operation, persistedRecord, savedRevision, savedHooks);
         if ((operation.detachedPending ?? 0) > 0) {
           this.dispatchHookOperation(operation);
         }
@@ -4295,6 +4354,7 @@ export namespace Services {
       'storeRecordAudit',
       'recoverRecordAudit',
       'reconcilePostCommitSave',
+      'dispatchSavedRevisionHooks',
       'exists',
       'transitionWorkflowStep',
       'setWorkflowStepRelatedMetadata',
@@ -4880,6 +4940,8 @@ export namespace Services {
       // save the record ...
 
       try {
+        this.prepareSavedRevisionHooks(tracker.context, recordTypeObj,
+          ['onCreate', ...(targetStepName ? ['onTransitionWorkflow' as const] : [])], userObj);
         createResponse = await this.createStorageCandidate(brandObj, createOid, recordObj, recordTypeObj, userObj, {
           ...this.recordMutationOptions(tracker.context),
           ...this.prepareFigshareSaveIntent(
@@ -6143,6 +6205,10 @@ export namespace Services {
       // Primary metadata is the commit boundary.  Physical attachment work
       // must not run until this mutation is explicitly confirmed applied.
       try {
+        if (!maintenance) {
+          this.prepareSavedRevisionHooks(tracker.context, recordType,
+            ['onUpdate', ...(transitionRequested ? ['onTransitionWorkflow' as const] : [])], userObj);
+        }
         const adapterResponse = await this.updateStorageCandidate(brandObj, oid, recordObj, userObj, {
           ...this.recordMutationOptions(tracker.context, expectedRevision, expectedRevision !== undefined),
           ...(maintenance

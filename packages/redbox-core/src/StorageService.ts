@@ -1,6 +1,6 @@
 import type { GridStorageRequest, GridStoragePage } from './record-graphql/grid-types';
 import type { RelatedRecordReadContext } from './related-records/types';
-import type { RecordFieldWriteResult } from './RecordWriteOptions';
+import type { RecordFieldWriteResult, SavedRevisionHookWork } from './RecordWriteOptions';
 import { Readable } from 'node:stream';
 import { DeletedRecordModel, RecordModel } from './model';
 import { StorageMutationResponse, StorageServiceResponse } from './StorageServiceResponse';
@@ -137,6 +137,10 @@ export interface StorageService {
     expectedVersion: number,
     allowedPaths: string[]
   ): Promise<RecordFieldWriteResult>;
+  /** Scan intents stamped by the same mutation that advanced the saved revision. */
+  pendingSavedRevisionHooks?(limit: number, afterOid: string): Promise<SavedRevisionHookWork[]>;
+  /** Acknowledge only the supplied save token and revision. */
+  acknowledgeSavedRevisionHooks?(work: SavedRevisionHookWork): Promise<void>;
   readyFigshareIntent?(oid: string, saveToken: string): Promise<boolean>;
   /** Ready pending records ordered by OID, strictly after the optional cursor. Skipped records remain pending. */
   pendingFigshareIntents?(limit: number, afterOid?: string): Promise<RecordModel[]>;

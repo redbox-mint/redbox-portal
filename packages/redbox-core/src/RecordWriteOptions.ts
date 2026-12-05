@@ -1,8 +1,22 @@
 import type { FigshareSourceRequest } from './model/storage/FigshareSyncModel';
 
+export interface SavedRevisionHookIntent {
+  token: string;
+  modes: readonly ('onCreate' | 'onUpdate' | 'onTransitionWorkflow')[];
+  actor: Readonly<Record<string, string>>;
+}
+
+export type SavedRevisionHookWork = {
+  oid: string;
+  brandId: string;
+  revision: number;
+  intent: SavedRevisionHookIntent;
+};
+
 /** Internal options: never populated from an incoming record or HTTP options. */
 export interface RecordWriteOptions {
   figshareIntent?: { intents: FigshareSourceRequest[]; requestedBy: string; saveToken: string; readiness: 'initialising' | 'ready' };
+  savedRevisionHookIntent?: SavedRevisionHookIntent;
   expectedVersion?: number;
   maintenance?: boolean;
 }

@@ -14642,6 +14642,46 @@ describe('RecordsService', function () {
       expect(versioned.calledOnce).to.equal(true);
     });
 
+    it('leaves a persisted saved-revision intent pending after registration fails and retries it on the next sweep', async function () {
+      const service = RecordsService as any;
+      const versioned = sinon.stub().onFirstCall().rejects(new Error('registration unavailable'));
+      versioned.resolves(undefined);
+      (global as any).sails.services.recovery = { versioned };
+      const recordType = { hooks: { onUpdate: { post: [
+        { function: 'sails.services.recovery.versioned', options: { includeSavedRevision: true } },
+      ] } } };
+      (global as any).RecordTypesService.get.returns(of(recordType));
+      const record = {
+        redboxOid: 'tracker-oid', revision: 8, metadata: { title: 'Saved' },
+        metaMetadata: { brandId: 'brand-1', type: 'rdmp' },
+      };
+      mockStorageService.getMeta.resolves(record);
+      const storage = service.storageService;
+      const pending = sinon.stub();
+      const acknowledge = sinon.stub().resolves();
+      storage.pendingSavedRevisionHooks = pending;
+      storage.acknowledgeSavedRevisionHooks = acknowledge;
+      const context = persistedTracker().context;
+      try {
+        service.prepareSavedRevisionHooks(context, recordType, ['onUpdate'], { username: 'researcher', password: 'secret' });
+        const intent = service.recordMutationOptions(context).savedRevisionHookIntent;
+        expect(intent.actor).to.deep.equal({ username: 'researcher' });
+        expect(intent.modes).to.deep.equal(['onUpdate']);
+        const work = { oid: 'tracker-oid', brandId: 'brand-1', revision: 8, intent };
+        pending.resolves([work]);
+
+        await RecordsService.dispatchSavedRevisionHooks();
+        expect(versioned.calledOnce).to.equal(true);
+        expect(acknowledge.notCalled).to.equal(true);
+        await RecordsService.dispatchSavedRevisionHooks();
+        expect(acknowledge.calledOnceWithExactly(work)).to.equal(true);
+        expect(versioned.lastCall.args).to.deep.equal(['tracker-oid', record, { includeSavedRevision: true }, intent.actor, 8]);
+      } finally {
+        delete storage.pendingSavedRevisionHooks;
+        delete storage.acknowledgeSavedRevisionHooks;
+      }
+    });
+
     it('discards save-owned detached hooks when the authoritative reload fails', async function () {
       const tracker = persistedTracker();
       const operation = (RecordsService as any).registerSaveHookOperation(
