@@ -25,7 +25,6 @@ import { RBValidationError } from '../model/RBValidationError';
 import { StorageServiceResponse } from '../StorageServiceResponse';
 import { momentShim as moment } from '../shims/momentShim';
 import numeral from 'numeral';
-import { recordPdfJobKey, registerRecordPdfJob, updateRecordPdfJob } from '../record-pdf-job';
 
 // removed duplicate isObservable import
 
@@ -426,7 +425,7 @@ export namespace Services {
       })).pipe(flatMap((users: unknown[]) => from(this.resolvePermissionUser(users))));
     }
 
-    public queueTriggerCall(oid: string, record: RecordWithMeta, options: unknown, user: unknown, savedRevision?: number) {
+    public queueTriggerCall(oid: string, record: RecordWithMeta, options: unknown, user: unknown) {
       const optionsObj = options as AnyRecord;
       const triggerCondition = _.get(optionsObj, "triggerCondition", "");
       if (_.isEmpty(triggerCondition) || this.metTriggerCondition(oid, record, optionsObj) === "true") {
@@ -445,22 +444,13 @@ export namespace Services {
         return defer(() => {
           submission ??= Promise.resolve().then(async () => {
             this.updateChronicle({ rdmpTriggerOid: oid, rdmpTriggerJobName: jobName, rdmpTriggerPhase: 'enqueueing' });
-            const pdfJob = _.get(triggerConfiguration, 'options.trackSavedVersion') === true
-              ? recordPdfJobKey(oid, record)
-              : undefined;
-            if (pdfJob && savedRevision !== undefined && pdfJob.revision !== savedRevision) return;
-            if (pdfJob && !await registerRecordPdfJob(pdfJob)) return;
-            try {
-              this.queueService ??= sails.services[sails.config.queue.serviceName] as unknown as QueueService;
-              if (!this.queueService || typeof this.queueService.now !== 'function') {
-                throw new Error(`RDMPService:: Queue service '${sails.config.queue.serviceName}' is unavailable.`);
-              }
-              await this.queueService.now(jobName, queueMessage);
-            } catch (error) {
-              if (pdfJob) await updateRecordPdfJob(pdfJob, 'failed');
-              throw error;
+            this.queueService ??= sails.services[sails.config.queue.serviceName] as unknown as QueueService;
+            if (!this.queueService || typeof this.queueService.now !== 'function') {
+              throw new Error(`RDMPService:: Queue service '${sails.config.queue.serviceName}' is unavailable.`);
             }
+            const queued = await this.queueService.now(jobName, queueMessage);
             this.updateChronicle({ rdmpTriggerOid: oid, rdmpTriggerJobName: jobName, rdmpTriggerPhase: 'enqueued' });
+            return queued;
           }).catch(error => {
             this.updateChronicle({ rdmpTriggerOid: oid, rdmpTriggerJobName: jobName, rdmpTriggerPhase: 'enqueue-failed' }, [error]);
             throw error;

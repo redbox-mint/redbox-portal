@@ -92,10 +92,14 @@ describe('Config exports', () => {
     expect(PDFGEN_CONFIG_SCHEMA.properties.sourceUrlBase).to.not.have.property('default');
   });
 
-  it('registerRedboxConfig only exports non-array config', () => {
+  it('registers the PDF status route and controller', () => {
     expect(hookFactory.registerRedboxConfig()).to.deep.equal({
       pdfgen,
+      routes: {
+        'get /:branding/:portal/record/pdfStatus/:oid': 'PdfStatusController.status',
+      },
     });
+    expect(hookFactory.registerRedboxControllers().PdfStatusController.status).to.be.a('function');
   });
 
   it('adds the PDF queue job during runtime initialization without replacing existing jobs', async () => {

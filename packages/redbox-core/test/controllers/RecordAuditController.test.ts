@@ -479,32 +479,6 @@ describe('RecordAuditController', () => {
     assert.equal(sendResp.firstCall.args[2]?.data?.summary?.pageSize, 10);
   });
 
-  it('does not read versioned PDF status or attachments without record and brand access', async () => {
-    const params = sinon.stub();
-    params.withArgs('oid').returns('oid-1');
-    params.withArgs('integrationName').returns('pdf');
-    params.withArgs('branding').returns('default');
-    const req = {
-      param: params,
-      query: { pdfRevision: '0', pdfPrefix: 'rdmp-pdf' },
-      session: { branding: 'default', portal: 'rdmp' },
-      user: { roles: [] },
-    } as unknown as Sails.Req;
-    const res = { setHeader: sinon.stub() } as unknown as Sails.Res;
-    const sendResp = sinon.stub(controller as any, 'sendResp');
-    const records = (global as any).sails.services.recordsservice;
-    records.getAttachments = sinon.stub().resolves([]);
-    records.hasViewAccess.returns(false);
-    await controller.getIntegrationStatusData(req, res);
-    assert.equal(sendResp.lastCall.args[2].status, 403);
-
-    records.hasViewAccess.returns(true);
-    records.getMeta.resolves({ redboxOid: 'oid-1', metaMetadata: { brandId: 'another-brand' } });
-    await controller.getIntegrationStatusData(req, res);
-    assert.equal(sendResp.lastCall.args[2].status, 404);
-    assert.equal(records.getAttachments.called, false);
-  });
-
   it('uses the brand-specific DOI write-back path when building integration status context', async () => {
     (global as any).sails.config.brandingAware = sinon.stub().callsFake(() => ({
       doiPublishing: {

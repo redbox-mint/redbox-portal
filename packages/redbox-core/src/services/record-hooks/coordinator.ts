@@ -376,7 +376,7 @@ export class RecordHookCoordinator {
     const actions = this.detachedActions(recordType, mode, hook => {
       const fn = this.options.resolveHook(hook, mode, 'post');
       const options = hookOptions(hook);
-      return get(options, 'triggerConfiguration.options.trackSavedVersion') === true
+      return get(options, 'includeSavedRevision') === true
         ? fn(oid, normalizedRecord, options, user, savedRevision)
         : fn(oid, normalizedRecord, options, user);
     });

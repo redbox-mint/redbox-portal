@@ -98,7 +98,7 @@ describe('PDFService Integration Audit', () => {
   function mockSavedVersion() {
     const record = { revision: 2, metaMetadata: { brandId: 1 } };
     const update = sinon.stub().resolves();
-    globalAny.RecordPdfJob = {
+    globalAny.RecordRenditionJob = {
       find: sinon.stub().resolves([{ status: 'queued' }]),
       update: sinon.stub().returns({ set: update }),
     };
@@ -106,6 +106,34 @@ describe('PDFService Integration Audit', () => {
     pdfService.DatastreamService.listDatastreams = sinon.stub().resolves([{ fileId: 'stored' }]);
     return { record, update, options: { trackSavedVersion: true, retryDelayMs: 1, maxRetries: 1 } };
   }
+
+  it('registers the saved rendition before handing it to the queue and skips a superseded snapshot', async () => {
+    const { of } = require('rxjs');
+    const { record } = mockSavedVersion();
+    const jobs = globalAny.RecordRenditionJob;
+    const manager = { collection: () => ({ createIndex: sinon.stub().resolves() }) };
+    jobs.getDatastore = () => ({ manager });
+    const register = sinon.stub().callsFake((_key, _row) => ({
+      exec: (done: (error: null, row: null, created: boolean) => void) => done(null, null, true),
+    }));
+    jobs.findOrCreate = register;
+    const queue = sinon.stub().returns(of(record));
+    globalAny.sails.services.rdmpservice = { queueTriggerCall: queue };
+    try {
+      await pdfService.queueSavedVersionPdf('oid', record, {}, {}, 1);
+      sinon.assert.notCalled(register);
+      sinon.assert.notCalled(queue);
+
+      const options = { jobName: 'PDFService-CreatePDF', triggerConfiguration: { options: { trackSavedVersion: true } } };
+      await pdfService.queueSavedVersionPdf('oid', record, options, {}, 2);
+      const key = { oid: 'oid', brandId: '1', revision: 2, rendition: 'pdf' };
+      sinon.assert.calledOnceWithExactly(register, key, { ...key, status: 'queued' });
+      sinon.assert.calledOnceWithExactly(queue, 'oid', record, options, {});
+      sinon.assert.callOrder(register, queue);
+    } finally {
+      delete globalAny.RecordRenditionJob;
+    }
+  });
 
   it('keeps the job retrying until the matching PDF is stored', async () => {
     const { firstValueFrom } = require('rxjs');
@@ -120,7 +148,7 @@ describe('PDFService Integration Audit', () => {
       expect(update.lastCall.args[0].fileId).to.equal(stored);
       expect(pdfService.DatastreamService.listDatastreams.calledWith('oid', stored)).to.equal(true);
     } finally {
-      delete globalAny.RecordPdfJob;
+      delete globalAny.RecordRenditionJob;
     }
   });
 
@@ -134,7 +162,7 @@ describe('PDFService Integration Audit', () => {
       expect(pdfService.DatastreamService.addDatastream.called).to.equal(false);
       expect(update.lastCall.args[0].status).to.equal('superseded');
     } finally {
-      delete globalAny.RecordPdfJob;
+      delete globalAny.RecordRenditionJob;
     }
   });
 

@@ -12,6 +12,7 @@
   "sails": {
     "isHook": true,
     "hasServices": true,
+    "hasControllers": true,
     "hasConfig": true
   },
   "scripts": {

@@ -1,4 +1,4 @@
-import { defer, of } from 'rxjs';
+import { defer, firstValueFrom, of } from 'rxjs';
 
 import { launch, type HTTPRequest, type Page, type PDFOptions as PuppeteerPDFOptions } from 'puppeteer';
 import { DateTime } from 'luxon';
@@ -11,13 +11,15 @@ import {
   Services as services,
   Datastream,
   DatastreamService,
-  getRecordPdfJob,
-  recordPdfJobKey,
   recordRepresentationRevision,
-  updateRecordPdfJob,
-  type RecordPdfJobKey,
-  type RecordsService
+  type RecordsService,
+  getRecordRenditionJob,
+  recordRenditionJobKey,
+  registerRecordRenditionJob,
+  updateRecordRenditionJob,
+  type RecordRenditionJobKey,
 } from '@researchdatabox/redbox-core';
+import { PDF_RENDITION } from './record-pdf-status';
 import type { BrandingModel } from '@researchdatabox/redbox-core';
 import { Cause, Duration, Effect, Fiber } from 'effect';
 import type { PdfgenConfig, PdfgenPDFOptions } from '../../config/pdfgen';
@@ -55,6 +57,10 @@ type PdfRecord = Record<string, unknown> & {
   metaMetadata?: {
     brandId?: string;
   };
+};
+
+type PdfQueueService = {
+  queueTriggerCall(oid: string, record: PdfRecord, options: unknown, user: unknown): import('rxjs').Observable<PdfRecord>;
 };
 
 type PdfOptions = Record<string, unknown> & {
@@ -99,6 +105,7 @@ export namespace Services {
     private shutdownCoordinatorInstalled = false;
     private DatastreamService!: DatastreamService;
     protected override _exportedMethods: string[] = [
+      'queueSavedVersionPdf',
       'createPDF',
       'init'
     ];
@@ -258,7 +265,7 @@ export namespace Services {
       brand: BrandingModel,
       attempt: number,
       parentAuditCtx?: IntegrationAuditContext | null,
-      savedVersion?: RecordPdfJobKey
+      savedVersion?: RecordRenditionJobKey
     ): Effect.Effect<PDFGenerationResult, PDFError> {
       // Resolve URL / option metadata up-front so that the audit `requestSummary`
       // describes what we're about to attempt regardless of whether the browser
@@ -725,7 +732,7 @@ export namespace Services {
         : `/${brand.name}/rdmp/record/view`;
     }
 
-    private async verifyRenderedVersion(page: Page, job: RecordPdfJobKey): Promise<void> {
+    private async verifyRenderedVersion(page: Page, job: RecordRenditionJobKey): Promise<void> {
       const rendered = await page.$eval('.rb-form-shell__main', element =>
         element.getAttribute('data-rb-record-revision')
       );
@@ -736,10 +743,32 @@ export namespace Services {
       throw new Error('The PDF source did not render the requested revision.');
     }
 
+    public async queueSavedVersionPdf(
+      oid: string,
+      record: PdfRecord,
+      options: Record<string, unknown>,
+      user: unknown,
+      savedRevision?: number
+    ) {
+      if (savedRevision === undefined || record.revision !== savedRevision) return record;
+      const { triggerCondition, ...queueOptions } = options;
+      if (triggerCondition && this.metTriggerCondition(oid, record, options) !== 'true') return record;
+
+      const job = recordRenditionJobKey(PDF_RENDITION, oid, record);
+      if (!await registerRecordRenditionJob(job)) return record;
+      const rdmp = sails.services.rdmpservice as unknown as PdfQueueService;
+      try {
+        return await firstValueFrom(rdmp.queueTriggerCall(oid, record, queueOptions, user));
+      } catch (error) {
+        await updateRecordRenditionJob(job, 'failed');
+        throw error;
+      }
+    }
+
     /** Keep the queue job active until its version reaches a terminal outcome. */
     private async generateSavedVersion(oid: string, record: PdfRecord, options: PdfOptions): Promise<PdfRecord> {
-      const job = recordPdfJobKey(oid, record);
-      const status = (await getRecordPdfJob(job))?.status;
+      const job = recordRenditionJobKey(PDF_RENDITION, oid, record);
+      const status = (await getRecordRenditionJob(job))?.status;
       if (status !== 'queued' && status !== 'running' && status !== 'retrying') return record;
 
       const work = Effect.gen(this, function* () {
@@ -753,28 +782,28 @@ export namespace Services {
           const current = yield* Effect.promise(() => records.getMeta(oid));
           if (!current || String(current.metaMetadata?.brandId) !== job.brandId ||
               recordRepresentationRevision(current) > job.revision) {
-            yield* Effect.promise(() => updateRecordPdfJob(job, 'superseded'));
+            yield* Effect.promise(() => updateRecordRenditionJob(job, 'superseded'));
             return;
           }
-          yield* Effect.promise(() => updateRecordPdfJob(job, 'running'));
+          yield* Effect.promise(() => updateRecordRenditionJob(job, 'running'));
           const result = yield* Effect.either(this.attemptPDFGeneration(oid, record, options, brand, attempt, null, job));
           if (result._tag === 'Right') {
             if (result.right.outcome === 'generated') {
               const fileId = result.right.fileId;
-              yield* Effect.promise(() => updateRecordPdfJob(job, 'ready', fileId));
+              yield* Effect.promise(() => updateRecordRenditionJob(job, 'ready', fileId));
             }
             return;
           }
           if (result.left instanceof SupersededPdfError) {
-            yield* Effect.promise(() => updateRecordPdfJob(job, 'superseded'));
+            yield* Effect.promise(() => updateRecordRenditionJob(job, 'superseded'));
             return;
           }
           if (!this.isRetryable(result.left) || attempt > maxRetries) {
             yield* this.logError(`PDFService::PDF generation failed for ${oid} revision ${job.revision}.`, result.left);
-            yield* Effect.promise(() => updateRecordPdfJob(job, 'failed'));
+            yield* Effect.promise(() => updateRecordRenditionJob(job, 'failed'));
             return;
           }
-          yield* Effect.promise(() => updateRecordPdfJob(job, 'retrying'));
+          yield* Effect.promise(() => updateRecordRenditionJob(job, 'retrying'));
           yield* Effect.sleep(Duration.millis(baseDelayMs * Math.pow(multiplier, attempt - 1)));
         }
       });
@@ -784,7 +813,7 @@ export namespace Services {
         // Infrastructure faults may leave the outcome unknown. Do not publish
         // a completed PDF without a successful render and storage confirmation.
         sails.log.error(`PDFService::Could not finish tracked job for ${oid} revision ${job.revision}.`, error);
-        await updateRecordPdfJob(job, 'failed');
+        await updateRecordRenditionJob(job, 'failed');
       }
       return record;
     }

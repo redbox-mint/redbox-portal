@@ -502,8 +502,8 @@ export class RecordService extends HttpClientService {
   }
 
   public getVersionedPdfStatus(oid: string, revision: number, prefix: string) {
-    const url = `${this.brandingAndPortalUrl}/record/integrationStatus/${encodeURIComponent(oid)}`;
-    const params = new HttpParams().set('integrationName', 'pdf').set('pdfRevision', revision).set('pdfPrefix', prefix);
+    const url = `${this.brandingAndPortalUrl}/record/pdfStatus/${encodeURIComponent(oid)}`;
+    const params = new HttpParams().set('revision', revision).set('prefix', prefix);
     return this.http.get<{ data?: { pdf?: RecordPdfStatus }; pdf?: RecordPdfStatus }>(url, {
       params, context: this.getHttpOptions()?.context
     }).pipe(map(response => {

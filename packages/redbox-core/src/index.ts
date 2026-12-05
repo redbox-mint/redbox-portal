@@ -11,8 +11,10 @@ export { Attachment } from './Attachment';
 export { Controllers } from './CoreController';
 export { Services } from './CoreService';
 export { Datastream } from './Datastream';
-export { getRecordPdfJob, recordPdfJobKey, updateRecordPdfJob } from './record-pdf-job';
-export type { RecordPdfJobKey } from './record-pdf-job';
+export {
+  getRecordRenditionJob, listRecordRenditionJobs, recordRenditionJobKey, registerRecordRenditionJob,
+  updateRecordRenditionJob, type RecordRenditionJobKey, type RecordRenditionJobRow, type RecordRenditionJobState
+} from './record-rendition-job';
 export { StorageServiceResponse, StorageMutationResponse } from './StorageServiceResponse';
 export {
   RecordSaveResponse,

@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { recordPdfJobKey, resolveRecordPdfStatus } from '../../src/record-pdf-job';
+import { resolveRecordPdfStatus } from '../../src/api/services/record-pdf-status';
 
 describe('Versioned record PDF status', () => {
   const oid = '00112233445566778899aabbccddeeff';
@@ -40,9 +40,4 @@ describe('Versioned record PDF status', () => {
     }
   });
 
-  it('requires an explicit committed revision, including a new record revision of zero', () => {
-    assert.deepEqual(recordPdfJobKey(oid, { revision: 0, metaMetadata: { brandId: 'brand' } }),
-      { ...base, revision: 0 });
-    assert.throws(() => recordPdfJobKey(oid, { metaMetadata: { brandId: 'brand' } }));
-  });
 });
