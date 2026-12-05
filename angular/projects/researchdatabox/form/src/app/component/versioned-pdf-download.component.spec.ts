@@ -4,6 +4,7 @@ import { RecordService, TranslationService, type RecordPdfStatus } from '@resear
 import { NEVER, Subject, of, throwError } from 'rxjs';
 import type { FormComponent } from '../form.component';
 import { createFormSaveSuccessEvent, FormComponentEventBus, FormStateFacade } from '../form-state';
+import { SaveButtonComponent } from './save-button.component';
 import { VersionedPdfDownloadComponent } from './versioned-pdf-download.component';
 
 describe('Versioned PDF download', () => {
@@ -18,13 +19,18 @@ describe('Versioned PDF download', () => {
     const createRevision = signal<number | undefined>(undefined);
     const saved = signal<ReturnType<typeof createFormSaveSuccessEvent> | null>(null);
     const scope = 'fixture-form';
+    const originalSave = jasmine.createSpy('save');
+    const saveDisabled = signal(false);
+    const saveAction = Object.assign(Object.create(SaveButtonComponent.prototype), {
+      save: originalSave, disabled: saveDisabled,
+    });
     TestBed.configureTestingModule({
       imports: [VersionedPdfDownloadComponent],
       providers: [
         { provide: RecordService, useValue: { getVersionedPdfStatus: read, brandingAndPortalUrl: '/default/rdmp' } },
         { provide: FormComponentEventBus, useValue: { selectSignal: () => saved } },
         { provide: FormStateFacade, useValue: { isSaving: signal(false) } },
-        { provide: TranslationService, useValue: { isInitializing: () => false, t: (key: string) => key, translationChanges$: NEVER } },
+        { provide: TranslationService, useValue: { isInitializing: () => false, t: (key: string) => key, getCurrentLanguage: () => 'en-AU', translationChanges$: NEVER } },
       ],
     });
     const fixture = TestBed.createComponent(VersionedPdfDownloadComponent);
@@ -32,8 +38,10 @@ describe('Versioned PDF download', () => {
       trimmedParams: { oid }, recordBaseline: baseline,
       reopenedCreateRevision: createRevision, eventScopeId: scope,
       formGroupStatus: () => ({ dirty: dirty() }),
+      componentsLoaded: signal(true),
+      getComponentDefByName: (name: string) => name === 'save-action' ? { component: saveAction } : undefined,
     } as unknown as FormComponent);
-    fixture.componentRef.setInput('config', { prefix: 'rdmp-pdf', downloadLabel: 'Download RDMP' });
+    fixture.componentRef.setInput('config', { prefix: 'rdmp-pdf', downloadLabel: 'Download RDMP', saveButton: 'save-action' });
     const save = (savedRevision: number, projectedRevision = savedRevision) => {
       oid.set('plan');
       baseline.set({ oid: 'plan', revision: projectedRevision });
@@ -43,7 +51,7 @@ describe('Versioned PDF download', () => {
       fixture.detectChanges();
     };
     const contents = () => fixture.nativeElement.textContent as string;
-    return { fixture, read, oid, dirty, baseline, createRevision, save, contents };
+    return { fixture, read, oid, dirty, baseline, createRevision, save, contents, originalSave, saveDisabled };
   }
 
   it('follows the revision committed on save from queued to ready and labels earlier files', fakeAsync(() => {
@@ -53,18 +61,46 @@ describe('Versioned PDF download', () => {
     expect(contents()).toContain('@record-pdf-save');
     save(0);
     expect(read).toHaveBeenCalledWith('plan', 0, 'rdmp-pdf');
-    expect(contents()).toContain('@record-pdf-preparing');
+    expect(contents()).toContain('@record-pdf-state-preparing');
     expect(fixture.nativeElement.querySelector('a').href).toContain('datastreamId=previous.pdf');
     tick(2000);
     fixture.detectChanges();
     expect(contents()).toContain('Download RDMP');
+    expect(fixture.nativeElement.querySelector('a')).toBeNull();
     dirty.set(true);
     fixture.detectChanges();
-    expect(contents()).toContain('@record-pdf-save');
+    expect(contents()).toContain('@record-pdf-state-dirty');
     expect(contents()).not.toContain('Download RDMP');
     expect(fixture.nativeElement.querySelector('a').href).toContain('datastreamId=version.pdf');
     fixture.destroy();
   }));
+
+  it('shows a dated previous PDF for a pristine legacy plan without presenting a disabled save action', fakeAsync(() => {
+    const { fixture, read, oid, baseline, contents } = setup();
+    read.and.returnValue(of({ status: 'untracked', previous }));
+    oid.set('plan');
+    baseline.set({ oid: 'plan', revision: 0 });
+    fixture.detectChanges();
+    expect(contents()).toContain('@record-pdf-state-legacy');
+    expect(fixture.nativeElement.querySelector('button')).toBeNull();
+    const link: HTMLAnchorElement = fixture.nativeElement.querySelector('a');
+    expect(link.href).toContain('datastreamId=previous.pdf');
+    expect(link.href).toMatch(/fileName=record-2026-12-0[45]-[0-9]{6}\.pdf$/);
+    fixture.destroy();
+  }));
+
+  it('uses the configured footer Save action and its disabled state', () => {
+    const { fixture, originalSave, saveDisabled } = setup();
+    fixture.detectChanges();
+    const button: HTMLButtonElement = fixture.nativeElement.querySelector('button');
+    expect(button.textContent).toContain('@record-pdf-save-plan');
+    button.click();
+    expect(originalSave).toHaveBeenCalledTimes(1);
+    saveDisabled.set(true);
+    fixture.detectChanges();
+    button.click();
+    expect(originalSave).toHaveBeenCalledTimes(1);
+  });
 
   it('ignores a previous request and does not offer a concurrently saved revision', fakeAsync(() => {
     const { fixture, read, save, contents } = setup();
@@ -75,7 +111,7 @@ describe('Versioned PDF download', () => {
     prior.next({ status: 'ready', file });
     fixture.detectChanges();
     expect(read).toHaveBeenCalledWith('plan', 1, 'rdmp-pdf');
-    expect(contents()).toContain('@record-pdf-superseded');
+    expect(contents()).toContain('@record-pdf-state-superseded');
     expect(contents()).not.toContain('Download RDMP');
     expect(prior.observed).toBeFalse();
     fixture.destroy();
@@ -85,11 +121,11 @@ describe('Versioned PDF download', () => {
     const { fixture, read, save, contents } = setup();
     read.and.returnValue(of({ status: 'retrying', previous }));
     save(0);
-    expect(contents()).toContain('@record-pdf-preparing');
+    expect(contents()).toContain('@record-pdf-state-preparing');
     tick(120000);
     fixture.detectChanges();
     const completedRequests = read.calls.count();
-    expect(contents()).toContain('@record-pdf-unavailable');
+    expect(contents()).toContain('@record-pdf-state-unavailable');
     expect(contents()).toContain('@record-pdf-check-again');
     expect(fixture.nativeElement.querySelector('a').href).toContain('datastreamId=previous.pdf');
     tick(15000);
@@ -105,7 +141,7 @@ describe('Versioned PDF download', () => {
     createRevision.set(1);
     fixture.detectChanges();
     expect(read).toHaveBeenCalledWith('plan', 1, 'rdmp-pdf');
-    expect(contents()).toContain('@record-pdf-unavailable');
+    expect(contents()).toContain('@record-pdf-state-unavailable');
     fixture.nativeElement.querySelector('button').click();
     fixture.detectChanges();
     expect(contents()).toContain('Download RDMP');
