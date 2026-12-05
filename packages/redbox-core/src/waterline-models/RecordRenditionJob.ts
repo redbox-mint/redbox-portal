@@ -12,9 +12,12 @@ export interface RecordRenditionJobKey {
 export interface RecordRenditionJobRow extends RecordRenditionJobKey {
   status: RecordRenditionJobState;
   fileId?: string;
+  renderOptions?: Record<string, unknown>;
+  leaseId?: string;
+  leaseUntil?: number;
 }
 
-@Entity('recordrenditionjob', { indexes: [{ attributes: { brandId: 1, oid: 1, revision: 1, rendition: 1 }, unique: true }] })
+@Entity('recordrenditionjob', { indexes: [{ attributes: { brandId: 1, oid: 1, rendition: 1, revision: 1 }, unique: true }] })
 class RecordRenditionJobClass {
   @Attr({ type: 'string', required: true }) public brandId!: string;
   @Attr({ type: 'string', required: true }) public oid!: string;
@@ -22,6 +25,9 @@ class RecordRenditionJobClass {
   @Attr({ type: 'string', required: true }) public rendition!: string;
   @Attr({ type: 'string', required: true }) public status!: RecordRenditionJobState;
   @Attr({ type: 'string' }) public fileId?: string;
+  @Attr({ type: 'json' }) public renderOptions?: Record<string, unknown>;
+  @Attr({ type: 'string' }) public leaseId?: string;
+  @Attr({ type: 'number' }) public leaseUntil?: number;
 }
 
 export const RecordRenditionJobWLDef = toWaterlineModelDef(RecordRenditionJobClass);
@@ -34,9 +40,6 @@ interface RecordRenditionJobModel {
     PromiseLike<RecordRenditionJobRow> & {
       exec(callback: (error: Error | null, row: RecordRenditionJobRow, created: boolean) => void): void;
     };
-  update(criteria: RecordRenditionJobKey & { status: RecordRenditionJobState[] }): {
-    set(values: Partial<RecordRenditionJobRow>): PromiseLike<unknown>;
-  };
 }
 
 declare global {

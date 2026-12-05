@@ -1,6 +1,10 @@
 import type { RecordRenditionJobRow, RecordRenditionJobState } from '@researchdatabox/redbox-core';
 
-export const PDF_RENDITION = 'pdf';
+export const PDF_RENDITION_WORKER = 'pdf';
+export const PDF_PREFIX_PATTERN = /^[a-zA-Z0-9_-]{1,64}$/;
+export function pdfRendition(prefix: string): string {
+  return `${PDF_RENDITION_WORKER}:${prefix}`;
+}
 
 type PdfFile = { fileId: string; generatedAt: string };
 type PdfStatus = {

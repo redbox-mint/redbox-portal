@@ -117,6 +117,41 @@ describe('Versioned PDF download', () => {
     fixture.destroy();
   }));
 
+  it('prefers a second save to the first save revision restored on create', fakeAsync(() => {
+    const { fixture, read, oid, baseline, createRevision, save, contents } = setup();
+    const first = new Subject<RecordPdfStatus>();
+    read.and.returnValues(first, of({ status: 'ready', file }));
+    oid.set('plan');
+    baseline.set({ oid: 'plan', revision: 0 });
+    createRevision.set(0);
+    fixture.detectChanges();
+    expect(read).toHaveBeenCalledWith('plan', 0, 'rdmp-pdf');
+
+    save(1);
+    first.next({ status: 'failed' });
+    fixture.detectChanges();
+    expect(read).toHaveBeenCalledWith('plan', 1, 'rdmp-pdf');
+    expect(contents()).toContain('Download RDMP');
+    expect(first.observed).toBeFalse();
+    fixture.destroy();
+  }));
+
+  it('ignores an older poll failure after a newer download check completes', fakeAsync(() => {
+    const { fixture, read, save, contents } = setup();
+    const poll = new Subject<RecordPdfStatus>();
+    const verification = new Subject<RecordPdfStatus>();
+    read.and.returnValues(of({ status: 'ready', file }), poll, verification);
+    save(1);
+    tick(10000);
+    fixture.nativeElement.querySelector('button').click();
+    verification.next({ status: 'failed', previous });
+    poll.error(new Error('old poll failure'));
+    fixture.detectChanges();
+    expect(contents()).toContain('@record-pdf-state-failed');
+    expect(contents()).not.toContain('@record-pdf-state-unavailable');
+    fixture.destroy();
+  }));
+
   it('stops retrying status checks at the polling deadline', fakeAsync(() => {
     const { fixture, read, save, contents } = setup();
     read.and.returnValue(of({ status: 'retrying', previous }));

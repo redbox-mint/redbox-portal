@@ -20,9 +20,14 @@ describe('Versioned PDF status authorization', () => {
       getAttachments: sinon.stub().resolves([]),
     };
     const find = sinon.stub().resolves([]);
-    globals.sails = { services: { recordsservice: records } };
+    const listDatastreams = sinon.stub().resolves([{ fileId: 'storage' }]);
+    globals.sails = {
+      config: { record: { datastreamService: 'datastream' } },
+      services: { recordsservice: records, datastream: { listDatastreams } },
+    };
     globals.BrandingService = { getBrand: sinon.stub().returns({ id: 'brand-id', name: 'default' }) };
     globals.RecordRenditionJob = { find };
+    const fileId = 'pdf-test-1733000000000-12345678-1234-1234-1234-123456789abc.pdf';
     const req = {
       param: (key: string) => ({ oid: 'test', branding: 'default' } as Record<string, string>)[key],
       query: { revision: '2', prefix: 'pdf' },
@@ -42,8 +47,12 @@ describe('Versioned PDF status authorization', () => {
     sinon.assert.notCalled(records.getAttachments);
 
     records.getMeta.resolves(record);
+    find.resolves([{ revision: 2, status: 'ready', fileId }]);
+    records.hasViewAccess.onCall(2).returns(false);
     await controller.status(req, res);
-    sinon.assert.calledOnceWithExactly(find, { oid: 'test', brandId: 'brand-id', rendition: 'pdf' });
-    assert.deepEqual(sendResp.lastCall.args[2].data, { pdf: { status: 'untracked' } });
+    assert.equal(sendResp.lastCall.args[2].status, 403);
+    sinon.assert.calledOnceWithExactly(find, { oid: 'test', brandId: 'brand-id', rendition: 'pdf:pdf', revision: 2 });
+    sinon.assert.calledOnceWithExactly(listDatastreams, 'test', fileId, { username: undefined });
+    sinon.assert.notCalled(records.getAttachments);
   });
 });

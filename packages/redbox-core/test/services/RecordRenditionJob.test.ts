@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import sinon from 'sinon';
-import { listRecordRenditionJobs, recordRenditionJobKey, registerRecordRenditionJob, updateRecordRenditionJob } from '../../src/record-rendition-job';
+import { claimRecordRenditionJob, recordRenditionJobKey, registerRecordRenditionJob } from '../../src/record-rendition-job';
 
 describe('Record rendition jobs', () => {
   const oid = '00112233445566778899aabbccddeeff';
@@ -14,35 +14,38 @@ describe('Record rendition jobs', () => {
     assert.throws(() => recordRenditionJobKey('', oid, record));
   });
 
-  it('registers and updates each rendition independently for the same revision', async () => {
+  it('registers each rendition independently and prevents an expired worker from publishing', async () => {
+    const xml = recordRenditionJobKey('xml:default', oid, record);
+    const docx = recordRenditionJobKey('docx:default', oid, record);
     const createIndex = sinon.stub().resolves();
     const findOrCreate = sinon.stub().returns({ exec: (done: (err: null, row: null, created: boolean) => void) => done(null, null, true) });
-    const find = sinon.stub().resolves([]);
-    const set = sinon.stub().resolves();
-    const update = sinon.stub().returns({ set });
-    const manager = { collection: () => ({ createIndex }) };
+    const findOneAndUpdate = sinon.stub().resolves({ ...xml, renderOptions: {} });
+    const updateOne = sinon.stub().onFirstCall().resolves({ matchedCount: 0 }).onSecondCall().resolves({ matchedCount: 1 });
+    const manager = { collection: () => ({ createIndex, findOneAndUpdate, updateOne }) };
     const previous = Object.getOwnPropertyDescriptor(globalThis, 'RecordRenditionJob');
     Object.assign(globalThis, {
       RecordRenditionJob: {
         tableName: 'recordrenditionjob',
         getDatastore: () => ({ manager }),
-        findOrCreate, find, update,
+        findOrCreate,
       },
     });
-
     try {
-      const xml = recordRenditionJobKey('xml', oid, record);
-      const docx = recordRenditionJobKey('docx', oid, record);
-      await registerRecordRenditionJob(xml);
-      await registerRecordRenditionJob(docx);
-      sinon.assert.calledOnceWithExactly(createIndex, { brandId: 1, oid: 1, revision: 1, rendition: 1 }, { unique: true });
-      sinon.assert.calledWithExactly(findOrCreate, xml, { ...xml, status: 'queued' });
-      sinon.assert.calledWithExactly(findOrCreate, docx, { ...docx, status: 'queued' });
-      await updateRecordRenditionJob(xml, 'ready', 'plan.xml');
-      sinon.assert.calledOnceWithExactly(update, { ...xml, status: ['queued', 'running', 'retrying'] });
-      sinon.assert.calledOnceWithExactly(set, { status: 'ready', fileId: 'plan.xml' });
-      await listRecordRenditionJobs({ oid, brandId: 'brand', rendition: 'docx' });
-      sinon.assert.calledOnceWithExactly(find, { oid, brandId: 'brand', rendition: 'docx' });
+      await registerRecordRenditionJob(xml, {});
+      await registerRecordRenditionJob(docx, {});
+      sinon.assert.calledWithExactly(createIndex, { brandId: 1, oid: 1, rendition: 1, revision: 1 }, { unique: true });
+      sinon.assert.calledWithExactly(findOrCreate, xml, { ...xml, status: 'queued', renderOptions: {}, leaseUntil: 0 });
+      sinon.assert.calledWithExactly(findOrCreate, docx, { ...docx, status: 'queued', renderOptions: {}, leaseUntil: 0 });
+
+      const beforeRestart = await claimRecordRenditionJob('xml');
+      const resumed = await claimRecordRenditionJob('xml');
+      assert.equal(await beforeRestart?.update('ready', 'expired.xml'), false);
+      assert.equal(await resumed?.update('ready', 'plan.xml'), true);
+      const claimCriteria = findOneAndUpdate.firstCall.args[0];
+      assert.deepEqual(claimCriteria.rendition, /^xml:/);
+      assert.ok(claimCriteria.leaseUntil.$lte <= Date.now());
+      assert.notEqual(updateOne.firstCall.args[0].leaseId, updateOne.secondCall.args[0].leaseId);
+      assert.deepEqual(updateOne.secondCall.args[1].$set, { status: 'ready', fileId: 'plan.xml' });
     } finally {
       if (previous) Object.defineProperty(globalThis, 'RecordRenditionJob', previous);
       else Reflect.deleteProperty(globalThis, 'RecordRenditionJob');

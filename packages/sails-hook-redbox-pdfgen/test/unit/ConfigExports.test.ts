@@ -8,6 +8,12 @@ const packageJson = require('../../package.json');
 describe('Config exports', () => {
   it('registers the PDF creation queue job', () => {
     expect(agendaQueue.jobs).to.deep.include({
+      'PDFService-ProcessSavedRenditions': {
+        fnName: 'pdfservice.processSavedVersionPdf',
+        backend: 'mongodb',
+        options: { lockLifetime: 120000, lockLimit: 1, concurrency: 1 },
+        schedule: { method: 'every', intervalOrSchedule: '15 seconds' },
+      },
       'PDFService-CreatePDF': {
         fnName: 'rdmpservice.queuedTriggerSubscriptionHandler',
         options: {
@@ -27,7 +33,7 @@ describe('Config exports', () => {
     };
     const mergedJobs = mergeAgendaQueueJobs(existingJobs, agendaQueue.jobs);
 
-    expect(Object.keys(mergedJobs)).to.deep.equal(['SolrSearchService-CreateOrUpdateIndex', 'PDFService-CreatePDF']);
+    expect(Object.keys(mergedJobs)).to.deep.equal(['SolrSearchService-CreateOrUpdateIndex', 'PDFService-ProcessSavedRenditions', 'PDFService-CreatePDF']);
   });
 
   it('merges duplicate agenda jobs without discarding application-only settings', () => {
@@ -133,6 +139,7 @@ describe('Config exports', () => {
 
     expect(Object.keys(sails.config.agendaQueue.jobs)).to.deep.equal([
       'SolrSearchService-CreateOrUpdateIndex',
+      'PDFService-ProcessSavedRenditions',
       'PDFService-CreatePDF',
     ]);
   });

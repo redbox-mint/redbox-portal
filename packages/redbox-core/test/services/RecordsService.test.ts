@@ -14570,6 +14570,7 @@ describe('RecordsService', function () {
 
     it('dispatches save-owned detached hooks only after reload and with the authoritative record', async function () {
       const tracker = persistedTracker();
+      tracker.setConcurrencyMetadata({ mode: 'strict', revision: 8, currentRevision: 8 });
       const operation = (RecordsService as any).registerSaveHookOperation(
         tracker,
         (RecordsService as any).createHookExecutionOperation('onUpdate', undefined, 'tracker-oid')
@@ -14599,9 +14600,46 @@ describe('RecordsService', function () {
 
       await (RecordsService as any).finishSave(tracker, user, 'updated', false);
 
-      expect(dispatchPost.calledOnceWithExactly('tracker-oid', authoritative, recordType, 'onUpdate', user)).to.equal(
+      expect(dispatchPost.calledOnceWithExactly('tracker-oid', authoritative, recordType, 'onUpdate', user, 8)).to.equal(
         true
       );
+    });
+
+    it('recovers only the opted-in saved-revision hooks after a transient committed reload failure', async function () {
+      const tracker = persistedTracker();
+      tracker.setConcurrencyMetadata({ mode: 'strict', revision: 8, currentRevision: 8 });
+      const service = RecordsService as any;
+      const operation = service.registerSaveHookOperation(
+        tracker, service.createHookExecutionOperation('onUpdate', undefined, 'tracker-oid')
+      );
+      const versioned = sinon.stub().resolves(undefined);
+      const ordinary = sinon.stub().resolves(undefined);
+      const recordType = { hooks: { onUpdate: { post: [
+        { function: 'sails.services.recovery.versioned', options: { includeSavedRevision: true } },
+        { function: 'sails.services.recovery.ordinary' },
+      ] } } };
+      (global as any).sails.services.recovery = { versioned, ordinary };
+      (global as any).RecordTypesService.get.returns(of(recordType));
+      const record = {
+        redboxOid: 'tracker-oid', revision: 8, metadata: { title: 'Saved' },
+        metaMetadata: { brandId: 'brand-1', type: 'rdmp' },
+      };
+      RecordsService.triggerPostSaveTriggers('tracker-oid', record, recordType, 'onUpdate', {}, operation);
+      mockStorageService.getMeta.onFirstCall().rejects(new Error('temporary reload failure'));
+      mockStorageService.getMeta.resolves(record);
+      const save = await service.finishSave(tracker, {}, 'updated', false);
+      expect(save.wasPersisted()).to.equal(true);
+      expect(versioned.notCalled).to.equal(true);
+
+      const payload = mockQueueService.now.firstCall.args[1];
+      expect(payload.savedRevisionHookModes).to.deep.equal(['onUpdate']);
+      await RecordsService.reconcilePostCommitSave({ attrs: { data: payload } });
+      expect(versioned.calledOnceWithExactly('tracker-oid', record, { includeSavedRevision: true }, {}, 8)).to.equal(true);
+      expect(ordinary.notCalled).to.equal(true);
+
+      mockStorageService.getMeta.resolves({ ...record, revision: 9 });
+      await RecordsService.reconcilePostCommitSave({ attrs: { data: payload } });
+      expect(versioned.calledOnce).to.equal(true);
     });
 
     it('discards save-owned detached hooks when the authoritative reload fails', async function () {

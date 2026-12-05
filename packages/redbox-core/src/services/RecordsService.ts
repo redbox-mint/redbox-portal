@@ -220,6 +220,7 @@ export interface RecordPostCommitReconciliationData {
   readonly actor: Readonly<Partial<Record<(typeof RECORD_POST_COMMIT_ACTOR_FIELDS)[number], string>>>;
   readonly resolution: RecordConcurrencyResolution;
   readonly committedRevision?: number;
+  readonly savedRevisionHookModes?: readonly ('onCreate' | 'onUpdate')[];
 }
 
 export interface RecordPostCommitReconciliationJob {
@@ -2985,6 +2986,20 @@ export namespace Services {
       return actor;
     }
 
+    private savedRevisionHookModes(tracker: RecordSaveTracker): ('onCreate' | 'onUpdate')[] {
+      const operation = this.saveHookOperations.get(tracker);
+      const dispatches = operation ? this.deferredSavePostHookDispatches.get(operation) ?? [] : [];
+      const modes = new Set<'onCreate' | 'onUpdate'>();
+      for (const { recordType, mode } of dispatches) {
+        if (mode !== 'onCreate' && mode !== 'onUpdate') continue;
+        const hooks = _.get(recordType, ['hooks', mode, 'post']) as unknown;
+        if (Array.isArray(hooks) && hooks.some(hook => _.get(hook, 'options.includeSavedRevision') === true)) {
+          modes.add(mode);
+        }
+      }
+      return [...modes];
+    }
+
     private postCommitReconciliationData(
       oid: string,
       searchable: boolean,
@@ -2994,6 +3009,7 @@ export namespace Services {
     ): RecordPostCommitReconciliationData | undefined {
       if (!oid || oid.length > RECORD_ENTITY_TAG_RECORD_ID_MAX_LENGTH) return undefined;
       const revision = tracker.result.concurrency?.revision ?? tracker.result.concurrency?.currentRevision;
+      const modes = this.savedRevisionHookModes(tracker);
       return {
         schemaVersion: RECORD_POST_COMMIT_RECONCILIATION_SCHEMA_VERSION,
         oid,
@@ -3002,6 +3018,7 @@ export namespace Services {
         actor: this.postCommitAuditActor(user),
         resolution: tracker.result.concurrency?.resolution ?? this.effectiveConcurrencyResolution(tracker.context),
         ...(isRecordRevision(revision) ? { committedRevision: revision } : {}),
+        ...(modes.length ? { savedRevisionHookModes: modes } : {}),
       };
     }
 
@@ -3028,6 +3045,9 @@ export namespace Services {
         data.actor && typeof data.actor === 'object' && !Array.isArray(data.actor)
           ? this.postCommitAuditActor(data.actor as AnyRecord)
           : {};
+      const modes = Array.isArray(data.savedRevisionHookModes)
+        ? [...new Set(data.savedRevisionHookModes.filter(mode => mode === 'onCreate' || mode === 'onUpdate'))]
+        : [];
       return {
         schemaVersion: RECORD_POST_COMMIT_RECONCILIATION_SCHEMA_VERSION,
         oid,
@@ -3036,6 +3056,7 @@ export namespace Services {
         actor,
         resolution: resolution as RecordConcurrencyResolution,
         ...(isRecordRevision(data.committedRevision) ? { committedRevision: data.committedRevision } : {}),
+        ...(modes.length ? { savedRevisionHookModes: modes } : {}),
       };
     }
 
@@ -3069,6 +3090,19 @@ export namespace Services {
           throw new Error('Committed record reload did not return a usable record.');
         }
         const persistedRecord = withoutRuntimeRecordProperties(reloaded) as unknown as AnyRecord;
+        if (data.savedRevisionHookModes?.length && data.committedRevision !== undefined &&
+            this.recordRevision(persistedRecord) === data.committedRevision) {
+          const brand = BrandingService.getBrandById(String(reloaded.metaMetadata?.brandId ?? ''));
+          if (!brand || !reloaded.metaMetadata?.type) throw new Error('Committed record type is unavailable.');
+          const recordType = await firstValueFrom(RecordTypesService.get(brand, reloaded.metaMetadata.type));
+          if (!recordType) throw new Error('Committed record type is unavailable.');
+          for (const mode of data.savedRevisionHookModes) {
+            const operation = this.createHookExecutionOperation(mode, undefined, data.oid);
+            await this.hookCoordinator(operation, true).recoverSavedRevisionPost(
+              data.oid, persistedRecord, recordType, mode, data.actor, data.committedRevision
+            );
+          }
+        }
         if (data.searchable) {
           if (!this.searchService || typeof this.searchService.index !== 'function') {
             throw new Error('Record search indexing is unavailable.');
@@ -3198,7 +3232,7 @@ export namespace Services {
         const handedOff = await this.enqueuePostCommitReconciliation(oid, searchable, action, user, tracker);
         // The submitted fingerprint cannot identify the committed form without a snapshot.
         if (submittedForm) {
-          tracker.setConcurrencyMetadata({ ...concurrency, formFingerprint: undefined, formReloadRequired: true });
+          tracker.setConcurrencyMetadata({ ...concurrency, savedRevision, formFingerprint: undefined, formReloadRequired: true });
         }
         // None of the adapter or hook projections can be trusted without the
         // authoritative reload. Retain only the confirmed persistence and

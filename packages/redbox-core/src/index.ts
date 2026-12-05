@@ -12,8 +12,9 @@ export { Controllers } from './CoreController';
 export { Services } from './CoreService';
 export { Datastream } from './Datastream';
 export {
-  getRecordRenditionJob, listRecordRenditionJobs, recordRenditionJobKey, registerRecordRenditionJob,
-  updateRecordRenditionJob, type RecordRenditionJobKey, type RecordRenditionJobRow, type RecordRenditionJobState
+  claimRecordRenditionJob, getRecordRenditionJob, listPreviousRecordRenditions,
+  recordRenditionJobKey, registerRecordRenditionJob,
+  type RecordRenditionJobKey, type RecordRenditionJobRow, type RecordRenditionJobState
 } from './record-rendition-job';
 export { StorageServiceResponse, StorageMutationResponse } from './StorageServiceResponse';
 export {

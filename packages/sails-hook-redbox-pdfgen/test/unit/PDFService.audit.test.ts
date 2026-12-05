@@ -97,55 +97,60 @@ describe('PDFService Integration Audit', () => {
 
   function mockSavedVersion() {
     const record = { revision: 2, metaMetadata: { brandId: 1 } };
-    const update = sinon.stub().resolves();
-    globalAny.RecordRenditionJob = {
-      find: sinon.stub().resolves([{ status: 'queued' }]),
-      update: sinon.stub().returns({ set: update }),
-    };
+    const options = { retryDelayMs: 1, maxRetries: 1 };
+    const key = { oid: 'oid', brandId: '1', revision: 2, rendition: 'pdf:pdf' };
+    const update = sinon.stub().resolves({ matchedCount: 1 });
+    const claim = sinon.stub().onFirstCall().resolves({ ...key, renderOptions: options }).onSecondCall().resolves(null);
+    const collection = { updateOne: update, findOneAndUpdate: claim, createIndex: sinon.stub().resolves() };
+    const manager = { collection: () => collection };
+    globalAny.RecordRenditionJob = { getDatastore: () => ({ manager }), tableName: 'renditions' };
     globalAny.sails.services.recordsservice = { getMeta: sinon.stub().resolves(record) };
     pdfService.DatastreamService.listDatastreams = sinon.stub().resolves([{ fileId: 'stored' }]);
-    return { record, update, options: { trackSavedVersion: true, retryDelayMs: 1, maxRetries: 1 } };
+    return { record, key, update, claim };
   }
 
-  it('registers the saved rendition before handing it to the queue and skips a superseded snapshot', async () => {
-    const { of } = require('rxjs');
-    const { record } = mockSavedVersion();
+  it('persists distinct prefix jobs before wake-up and recovers when wake-up fails', async () => {
+    const { record, claim } = mockSavedVersion();
     const jobs = globalAny.RecordRenditionJob;
-    const manager = { collection: () => ({ createIndex: sinon.stub().resolves() }) };
-    jobs.getDatastore = () => ({ manager });
     const register = sinon.stub().callsFake((_key, _row) => ({
       exec: (done: (error: null, row: null, created: boolean) => void) => done(null, null, true),
     }));
     jobs.findOrCreate = register;
-    const queue = sinon.stub().returns(of(record));
-    globalAny.sails.services.rdmpservice = { queueTriggerCall: queue };
+    const now = sinon.stub().rejects(new Error('queue unavailable'));
+    globalAny.sails.config.queue = { serviceName: 'queue' };
+    globalAny.sails.services.queue = { now };
     try {
       await pdfService.queueSavedVersionPdf('oid', record, {}, {}, 1);
       sinon.assert.notCalled(register);
-      sinon.assert.notCalled(queue);
+      sinon.assert.notCalled(now);
 
-      const options = { jobName: 'PDFService-CreatePDF', triggerConfiguration: { options: { trackSavedVersion: true } } };
-      await pdfService.queueSavedVersionPdf('oid', record, options, {}, 2);
-      const key = { oid: 'oid', brandId: '1', revision: 2, rendition: 'pdf' };
-      sinon.assert.calledOnceWithExactly(register, key, { ...key, status: 'queued' });
-      sinon.assert.calledOnceWithExactly(queue, 'oid', record, options, {});
-      sinon.assert.callOrder(register, queue);
+      for (const pdfPrefix of ['rdmp-pdf', 'archive-pdf']) {
+        await pdfService.queueSavedVersionPdf('oid', record, { pdfOptions: { pdfPrefix } }, {}, 2);
+        const key = { oid: 'oid', brandId: '1', revision: 2, rendition: `pdf:${pdfPrefix}` };
+        sinon.assert.calledWithExactly(register, key, { ...key, status: 'queued', renderOptions: { pdfPrefix }, leaseUntil: 0 });
+      }
+      sinon.assert.callOrder(register, now);
+      mockPage.$eval = sinon.stub().resolves('2');
+      claim.onFirstCall().resolves({ ...register.firstCall.args[1] });
+      await pdfService.processSavedVersionPdf();
+      expect(mockPage.pdf.calledOnce).to.equal(true);
+      expect(pdfService.DatastreamService.addDatastream.firstCall.args[1].fileId).to.match(/^rdmp-pdf-/);
     } finally {
       delete globalAny.RecordRenditionJob;
     }
   });
 
-  it('keeps the job retrying until the matching PDF is stored', async () => {
-    const { firstValueFrom } = require('rxjs');
-    const { record, update, options } = mockSavedVersion();
+  it('claims one worker and remains retrying until the matching PDF is stored', async () => {
+    const { update } = mockSavedVersion();
     try {
       mockPage.$eval = sinon.stub().resolves('2');
       mockPage.pdf.onFirstCall().rejects(new Error('temporary renderer failure'));
-      await firstValueFrom(pdfService.createPDF('oid', record, options, {}));
-      expect(update.args.map(([data]: [{ status: string }]) => data.status))
+      await Promise.all([pdfService.processSavedVersionPdf(), pdfService.processSavedVersionPdf()]);
+      expect(mockPage.pdf.callCount).to.equal(2);
+      expect(update.args.map(([, data]: [unknown, { $set: { status: string } }]) => data.$set.status))
         .to.deep.equal(['running', 'retrying', 'running', 'ready']);
       const stored = pdfService.DatastreamService.addDatastream.firstCall.args[1].fileId;
-      expect(update.lastCall.args[0].fileId).to.equal(stored);
+      expect(update.lastCall.args[1].$set.fileId).to.equal(stored);
       expect(pdfService.DatastreamService.listDatastreams.calledWith('oid', stored)).to.equal(true);
     } finally {
       delete globalAny.RecordRenditionJob;
@@ -153,14 +158,13 @@ describe('PDFService Integration Audit', () => {
   });
 
   it('discards PDF bytes if the page represents a newer save', async () => {
-    const { firstValueFrom } = require('rxjs');
-    const { record, update, options } = mockSavedVersion();
+    const { update } = mockSavedVersion();
     try {
       mockPage.$eval = sinon.stub().onFirstCall().resolves('2').onSecondCall().resolves('3');
-      await firstValueFrom(pdfService.createPDF('oid', record, options, {}));
+      await pdfService.processSavedVersionPdf();
       expect(mockPage.pdf.calledOnce).to.equal(true);
       expect(pdfService.DatastreamService.addDatastream.called).to.equal(false);
-      expect(update.lastCall.args[0].status).to.equal('superseded');
+      expect(update.lastCall.args[1].$set.status).to.equal('superseded');
     } finally {
       delete globalAny.RecordRenditionJob;
     }

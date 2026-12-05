@@ -159,6 +159,7 @@ export class VersionedPdfDownloadComponent {
   private readonly restart = signal(0);
   protected readonly checkingDownload = signal(false);
   private downloadCheck?: Subscription;
+  private statusRequestSequence = 0;
 
   private readonly request = computed<PdfRequest | null>(() => {
     const form = this.form();
@@ -239,12 +240,21 @@ export class VersionedPdfDownloadComponent {
         if (this.request() !== request) return;
         const remaining = deadline - Date.now();
         if (remaining <= 0) {
-          if (this.state()?.status !== 'ready') this.unavailable(request);
+          if (!this.checkingDownload() && this.state()?.status !== 'ready') this.unavailable(request);
           return;
         }
+        if (this.checkingDownload()) {
+          timer = setTimeout(poll, pollIntervalMs);
+          return;
+        }
+        const sequence = ++this.statusRequestSequence;
         subscription = this.recordService.getVersionedPdfStatus(request.oid, request.revision, request.prefix)
           .pipe(timeout(Math.min(remaining, requestTimeoutMs))).subscribe({
             next: status => {
+              if (sequence !== this.statusRequestSequence) {
+                timer = setTimeout(poll, pollIntervalMs);
+                return;
+              }
               if (!this.acceptStatus(request, status)) return;
               if (status.status === 'failed' || status.status === 'superseded') return;
               if (status.status === 'untracked' && !request.justSaved && Date.now() - started >= enqueueGraceMs) return;
@@ -252,7 +262,7 @@ export class VersionedPdfDownloadComponent {
             },
             error: () => {
               if (this.request() !== request) return;
-              this.unavailable(request);
+              if (sequence === this.statusRequestSequence) this.unavailable(request);
               timer = setTimeout(poll, pollIntervalMs);
             }
           });
@@ -281,6 +291,7 @@ export class VersionedPdfDownloadComponent {
     if (!request || !this.canDownload() || this.checkingDownload()) return;
     this.rememberActionFocus(event);
     this.checkingDownload.set(true);
+    ++this.statusRequestSequence;
     this.downloadCheck = this.recordService.getVersionedPdfStatus(request.oid, request.revision, request.prefix)
       .pipe(timeout(requestTimeoutMs)).subscribe({
         next: status => {

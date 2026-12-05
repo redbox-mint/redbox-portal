@@ -200,7 +200,8 @@ export const agendaQueue: AgendaQueueConfig = {
             options: {
                 lockLifetime: 30 * 1000,
                 lockLimit: 1,
-                concurrency: 1
+                concurrency: 1,
+                backoff: ({ attempt }) => attempt < 5 ? Math.min(1000 * 2 ** attempt, 30_000) : null
             }
         },
         'IntegrationAuditService-StoreIntegrationAudit': {
