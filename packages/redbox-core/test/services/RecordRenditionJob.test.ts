@@ -1,10 +1,73 @@
 import assert from 'node:assert/strict';
 import sinon from 'sinon';
-import { claimRecordRenditionJob, recordRenditionJobKey, registerRecordRenditionJob } from '../../src/record-rendition-job';
+import { claimRecordRenditionJob, getRecordRenditionJob, listPreviousRecordRenditions, recordRenditionJobKey, registerRecordRenditionJob } from '../../src/record-rendition-job';
 
 describe('Record rendition jobs', () => {
   const oid = '00112233445566778899aabbccddeeff';
   const record = { revision: 0, metaMetadata: { brandId: 'brand' } };
+
+  it('retries interrupted index setup and distinguishes duplicate inserts from storage failures', async () => {
+    const key = recordRenditionJobKey('pdf:plan', oid, record);
+    const createIndex = sinon.stub().resolves();
+    createIndex.onFirstCall().rejects(new Error('index unavailable'));
+    const findOrCreate = sinon.stub();
+    for (const [i, code] of ['E_UNIQUE', 'E_DB'].entries()) {
+      findOrCreate.onCall(i).returns({ exec: (done: (error: Error, row: null, created: boolean) => void) =>
+        done(Object.assign(new Error(code), { code }), null, false) });
+    }
+    const manager = { collection: () => ({ createIndex }) };
+    const previous = Object.getOwnPropertyDescriptor(globalThis, 'RecordRenditionJob');
+    Object.assign(globalThis, { RecordRenditionJob: { tableName: 'jobs', getDatastore: () => ({ manager }), findOrCreate } });
+    try {
+      await assert.rejects(registerRecordRenditionJob(key, {}), /index unavailable/);
+      assert.equal(await registerRecordRenditionJob(key, {}), false);
+      await assert.rejects(registerRecordRenditionJob(key, {}), /E_DB/);
+      assert.equal(createIndex.callCount, 4);
+    } finally {
+      if (previous) Object.defineProperty(globalThis, 'RecordRenditionJob', previous);
+      else Reflect.deleteProperty(globalThis, 'RecordRenditionJob');
+    }
+  });
+
+  it('persists attempt, artifact and retry eligibility and scopes previous reads to the same rendition', async () => {
+    const key = recordRenditionJobKey('pdf:plan', oid, { ...record, revision: 2 });
+    const prior = { ...key, revision: 1, status: 'ready', fileId: 'earlier.pdf' };
+    const current = { ...key, attempts: 2, artifactId: '', status: 'retrying' };
+    const findOneAndUpdate = sinon.stub().onFirstCall().resolves(null).onSecondCall().resolves(current);
+    const updateOne = sinon.stub().resolves({ matchedCount: 1 });
+    const cursor = { sort: sinon.stub().returnsThis(), batchSize: sinon.stub().returns([prior]) };
+    const find = sinon.stub().returns(cursor);
+    const findJob = sinon.stub().resolves([current]);
+    const manager = { collection: () => ({ findOneAndUpdate, updateOne, find }) };
+    const previous = Object.getOwnPropertyDescriptor(globalThis, 'RecordRenditionJob');
+    Object.assign(globalThis, { RecordRenditionJob: { tableName: 'jobs', getDatastore: () => ({ manager }), find: findJob } });
+    try {
+      await assert.rejects(claimRecordRenditionJob('pdf:invalid'), /Invalid rendition/);
+      assert.equal(await claimRecordRenditionJob('pdf'), undefined);
+      const lease = await claimRecordRenditionJob('pdf');
+      assert.ok(lease);
+      assert.equal(lease.attempts, 2);
+      assert.equal(lease.artifactId, undefined);
+      assert.equal(await lease.startAttempt(), true);
+      assert.equal(await lease.reserveArtifact('same.pdf'), true);
+      assert.equal(lease.artifactId, 'same.pdf');
+      assert.equal(await lease.renew(), true);
+      const eligibleAt = Date.now() + 1000;
+      await lease.retryAt(eligibleAt);
+      assert.deepEqual(updateOne.firstCall.args[1], { $inc: { attempts: 1 } });
+      assert.deepEqual(updateOne.lastCall.args[1], { $set: { status: 'retrying', leaseUntil: eligibleAt }, $unset: { leaseId: '' } });
+
+      assert.equal(await getRecordRenditionJob(key), current);
+      const previousJobs = [];
+      for await (const job of listPreviousRecordRenditions(key)) previousJobs.push(job);
+      assert.deepEqual(previousJobs, [prior]);
+      sinon.assert.calledOnceWithExactly(find, { brandId: 'brand', oid, rendition: 'pdf:plan', revision: { $lt: 2 }, status: 'ready' });
+      sinon.assert.calledOnceWithExactly(cursor.sort, { revision: -1 });
+    } finally {
+      if (previous) Object.defineProperty(globalThis, 'RecordRenditionJob', previous);
+      else Reflect.deleteProperty(globalThis, 'RecordRenditionJob');
+    }
+  });
 
   it('requires an explicit committed revision and rendition', () => {
     assert.deepEqual(recordRenditionJobKey('xml', oid, record), {
