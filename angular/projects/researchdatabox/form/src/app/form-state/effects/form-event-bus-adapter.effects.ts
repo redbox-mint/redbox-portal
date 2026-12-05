@@ -210,6 +210,7 @@ export class FormEventBusAdapterEffects {
           operation: event.operation,
           targetStep: event.targetStep,
           closeOnSave: event.closeOnSave,
+          ...(event.focusTabOnCreate ? { focusTabOnCreate: event.focusTabOnCreate } : {}),
           redirectLocation: event.redirectLocation,
           redirectDelaySeconds: event.redirectDelaySeconds,
         });

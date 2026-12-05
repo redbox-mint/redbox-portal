@@ -17,6 +17,7 @@ export type IntegrationStatusComponentNameType = typeof IntegrationStatusCompone
 
 export interface IntegrationStatusFieldComponentConfigFrame extends FieldComponentConfigFrame {
     integrationNames?: string[];
+    versionedPdf?: { prefix: string; downloadLabel?: string; fileName?: string };
     pollIntervalMs?: number;
     maxPollAttempts?: number;
     // Duration (ms) after a save during which the panel rapid-polls for status,

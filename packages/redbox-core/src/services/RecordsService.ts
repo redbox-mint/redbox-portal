@@ -663,7 +663,7 @@ export namespace Services {
       return operation;
     }
 
-    private flushDeferredSavePostHooks(operation: ActionExecutionOperation, record: AnyRecord): void {
+    private flushDeferredSavePostHooks(operation: ActionExecutionOperation, record: AnyRecord, savedRevision?: number): void {
       const dispatches = this.deferredSavePostHookDispatches.get(operation);
       this.deferredSavePostHookDispatches.delete(operation);
       if (!dispatches || dispatches.length === 0) return;
@@ -675,7 +675,8 @@ export namespace Services {
             record,
             dispatch.recordType,
             dispatch.mode,
-            dispatch.user
+            dispatch.user,
+            savedRevision
           );
         } catch (error) {
           sails.log.error(
@@ -3184,6 +3185,7 @@ export namespace Services {
       }
 
       const concurrency = tracker.result.concurrency;
+      const savedRevision = concurrency?.revision;
       const submittedForm = this.submittedFormContracts.get(tracker);
       let persistedRecord: AnyRecord;
       try {
@@ -3230,7 +3232,7 @@ export namespace Services {
       }
 
       if (operation) {
-        this.flushDeferredSavePostHooks(operation, persistedRecord);
+        this.flushDeferredSavePostHooks(operation, persistedRecord, savedRevision);
         if ((operation.detachedPending ?? 0) > 0) {
           this.dispatchHookOperation(operation);
         }
@@ -3261,6 +3263,7 @@ export namespace Services {
       if (concurrency || submittedForm) {
         tracker.setConcurrencyMetadata({
           ...concurrency,
+          ...(savedRevision !== undefined ? { savedRevision } : {}),
           formFingerprint,
           ...(formReloadRequired ? { formReloadRequired: true } : {}),
           ...(concurrency?.mode && finalRevision !== undefined

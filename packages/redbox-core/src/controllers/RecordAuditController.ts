@@ -4,6 +4,8 @@ import { RecordsService } from '../RecordsService';
 import { firstValueFrom, Observable, of } from 'rxjs';
 import { BrandingModel } from '../model/storage/BrandingModel';
 import { IntegrationAuditParams } from '../IntegrationAuditParams';
+import { recordRepresentationRevision } from '../RecordHttpConcurrency';
+import { resolveRecordPdfStatus } from '../record-pdf-job';
 import { getRecordAuditTimestamp, RecordAuditActionType } from '../model/storage/RecordAuditModel';
 import { IntegrationAuditStatus } from '../model/storage/IntegrationAuditModel';
 import type { IntegrationStatusRecordContext } from '../services/IntegrationAuditService';
@@ -474,6 +476,42 @@ export namespace Controllers {
       return of(this.recordsService.hasEditAccess(brand, currentUser, (currentUser['roles'] ?? []) as AnyRecord[], record));
     }
 
+    private async getVersionedPdfStatus(
+      req: Sails.Req, res: Sails.Res, brand: BrandingModel, record: AnyRecord, oid: string, rawRevision: unknown
+    ) {
+      res.setHeader('Cache-Control', 'no-store');
+      const prefix = req.query?.pdfPrefix;
+      if (typeof rawRevision !== 'string' || !/^\d+$/.test(rawRevision) ||
+          !Number.isSafeInteger(Number(rawRevision)) || typeof prefix !== 'string' || !/^[a-zA-Z0-9_-]{1,64}$/.test(prefix)) {
+        return this.sendResp(req, res, { status: 400, displayErrors: [{ detail: 'Invalid PDF revision or prefix.' }] });
+      }
+
+      // Do not let the legacy integration route's default-brand fallback
+      // authorize access to the requested revision or its files.
+      const requestedBrand = String(req.param('branding') ?? '');
+      const brandId = String(brand?.id ?? '');
+      if (!brandId || brand.name !== requestedBrand || String(_.get(record, 'metaMetadata.brandId')) !== brandId) {
+        return this.sendResp(req, res, { status: 404 });
+      }
+      const revision = Number(rawRevision);
+      const [jobs, attachments] = await Promise.all([
+        RecordPdfJob.find({ oid, brandId }),
+        this.recordsService.getAttachments(oid, undefined, { username: String(req.user?.['username'] ?? '') || undefined }),
+      ]);
+      // Re-read after storage I/O so a concurrent save cannot publish a new
+      // revision's PDF as the revision the form requested.
+      const latest = await this.recordsService.getMeta(oid);
+      if (!latest || String(latest.metaMetadata?.brandId) !== brandId) {
+        return this.sendResp(req, res, { status: 404 });
+      }
+      if (!await firstValueFrom(this.hasViewAccess(brand, req.user ?? {}, latest))) {
+        return this.sendResp(req, res, { status: 403 });
+      }
+      return this.sendResp(req, res, {
+        data: { pdf: resolveRecordPdfStatus(jobs, attachments, oid, prefix, revision, recordRepresentationRevision(latest)) },
+      });
+    }
+
     public async getIntegrationStatusData(req: Sails.Req, res: Sails.Res) {
       const oid = String(req.param('oid') ?? '').trim();
       if (_.isEmpty(oid)) {
@@ -497,6 +535,10 @@ export namespace Controllers {
         }
 
         const integrationName = String(req.param('integrationName') ?? '').trim();
+        const pdfRevision = req.query?.pdfRevision;
+        if (integrationName === 'pdf' && pdfRevision !== undefined) {
+          return await this.getVersionedPdfStatus(req, res, brand, record, oid, pdfRevision);
+        }
         const params = new IntegrationAuditParams();
         params.oid = oid;
         if (!_.isEmpty(integrationName)) {

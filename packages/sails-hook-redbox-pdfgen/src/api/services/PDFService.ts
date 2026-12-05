@@ -1,15 +1,22 @@
-import { of } from 'rxjs';
+import { defer, of } from 'rxjs';
 
 import { launch, type HTTPRequest, type Page, type PDFOptions as PuppeteerPDFOptions } from 'puppeteer';
 import { DateTime } from 'luxon';
 import * as fs from 'node:fs/promises';
+import { randomUUID } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'path';
 import {
   Services as services,
   Datastream,
-  DatastreamService
+  DatastreamService,
+  getRecordPdfJob,
+  recordPdfJobKey,
+  recordRepresentationRevision,
+  updateRecordPdfJob,
+  type RecordPdfJobKey,
+  type RecordsService
 } from '@researchdatabox/redbox-core';
 import type { BrandingModel } from '@researchdatabox/redbox-core';
 import { Cause, Duration, Effect, Fiber } from 'effect';
@@ -21,7 +28,8 @@ import {
   MissingBrandError,
   MissingTokenError,
   PDFError,
-  PDFRenderError
+  PDFRenderError,
+  SupersededPdfError
 } from './PDFErrors';
 import {
   completePdfAudit,
@@ -51,6 +59,7 @@ type PdfRecord = Record<string, unknown> & {
 
 type PdfOptions = Record<string, unknown> & {
   triggerSource?: string;
+  trackSavedVersion?: boolean;
 };
 
 type PdfgenRuntimePDFOptions = PdfgenPDFOptions & {
@@ -248,7 +257,8 @@ export namespace Services {
       options: PdfOptions,
       brand: BrandingModel,
       attempt: number,
-      parentAuditCtx?: IntegrationAuditContext | null
+      parentAuditCtx?: IntegrationAuditContext | null,
+      savedVersion?: RecordPdfJobKey
     ): Effect.Effect<PDFGenerationResult, PDFError> {
       // Resolve URL / option metadata up-front so that the audit `requestSummary`
       // describes what we're about to attempt regardless of whether the browser
@@ -257,6 +267,7 @@ export namespace Services {
       const pdfgenAppUrlOverride = this.getOption(brand, options, 'appUrlOverride');
       const baseUrl = pdfgenAppUrlOverride || sails.config.appUrl;
       const currentURL = `${baseUrl}${sourceUrlBase}/${oid}`;
+      const processKey = savedVersion ? `${currentURL}#revision=${savedVersion.revision}` : currentURL;
       const readinessStrategy = this.getOption<string>(brand, options, 'readinessStrategy', 'networkIdle');
       const pdfPrefix = this.getOption(brand, options, 'pdfPrefix', 'pdf');
 
@@ -285,15 +296,15 @@ export namespace Services {
 
         const claimedRequest = yield* Effect.acquireRelease(
           Effect.sync(() => {
-            if (this.processMap.has(currentURL)) {
+            if (this.processMap.has(processKey)) {
               return false;
             }
-            this.processMap.add(currentURL);
+            this.processMap.add(processKey);
             return true;
           }),
           (claimed) => claimed
             ? Effect.sync(() => {
-                this.processMap.delete(currentURL);
+                this.processMap.delete(processKey);
               })
             : Effect.void
         );
@@ -500,10 +511,17 @@ export namespace Services {
           catch: (cause) => new BrowserError(oid, currentURL, cause)
         });
 
+        const verifyRenderedVersion = Effect.tryPromise({
+          try: () => this.verifyRenderedVersion(page, savedVersion!),
+          catch: cause => cause instanceof SupersededPdfError ? cause : new BrowserError(oid, currentURL, cause)
+        });
+        if (savedVersion) yield* verifyRenderedVersion;
+
         yield* Effect.sync(() => sails.log.verbose(`PDFService::Page ready: ${currentURL}, generating PDF...`));
 
         const date = DateTime.now().toMillis();
-        const fileId = `${pdfPrefix ? `${pdfPrefix}-` : ''}${oid}-${date}.pdf`;
+        const suffix = savedVersion ? `${date}-${randomUUID()}` : String(date);
+        const fileId = `${pdfPrefix ? `${pdfPrefix}-` : ''}${oid}-${suffix}.pdf`;
 
         const rawPdfOptions = this.getOption<PdfgenRuntimePDFOptions>(brand, options, 'PDFOptions') || {};
         const { path: _ignoredPath, ...pdfOptions } = rawPdfOptions;
@@ -519,6 +537,7 @@ export namespace Services {
           catch: (cause) => new PDFRenderError(oid, cause)
         }).pipe(Effect.withSpan('renderPDFBuffer', { attributes: { oid, attempt } }));
 
+        if (savedVersion) yield* verifyRenderedVersion;
         yield* this.logDebug(`PDFService::Generated PDF buffer`);
         yield* Effect.sync(() => sails.log.verbose(`PDFService::Saving PDF: ${oid}`));
 
@@ -533,7 +552,12 @@ export namespace Services {
 
         const datastream = new Datastream({ fileId: fileId, name: fileId });
         yield* Effect.tryPromise({
-          try: () => this.DatastreamService.addDatastream(oid, datastream, stagingDisk),
+          try: async () => {
+            await this.DatastreamService.addDatastream(oid, datastream, stagingDisk);
+            if (savedVersion && !(await this.DatastreamService.listDatastreams(oid, fileId)).length) {
+              throw new Error('The generated PDF is not available in the record datastream.');
+            }
+          },
           catch: (cause) => new DatastreamSaveError(oid, cause)
         }).pipe(
           Effect.catchAll((error) =>
@@ -701,7 +725,72 @@ export namespace Services {
         : `/${brand.name}/rdmp/record/view`;
     }
 
+    private async verifyRenderedVersion(page: Page, job: RecordPdfJobKey): Promise<void> {
+      const rendered = await page.$eval('.rb-form-shell__main', element =>
+        element.getAttribute('data-rb-record-revision')
+      );
+      if (rendered === String(job.revision)) return;
+      if (rendered !== null && /^\d+$/.test(rendered) && Number(rendered) > job.revision) {
+        throw new SupersededPdfError(job.oid);
+      }
+      throw new Error('The PDF source did not render the requested revision.');
+    }
+
+    /** Keep the queue job active until its version reaches a terminal outcome. */
+    private async generateSavedVersion(oid: string, record: PdfRecord, options: PdfOptions): Promise<PdfRecord> {
+      const job = recordPdfJobKey(oid, record);
+      const status = (await getRecordPdfJob(job))?.status;
+      if (status !== 'queued' && status !== 'running' && status !== 'retrying') return record;
+
+      const work = Effect.gen(this, function* () {
+        const brand = yield* this.getBrandingEffect({ ...record, oid });
+        const maxRetries = this.getOption(brand, options, 'maxRetries', 2);
+        const baseDelayMs = this.getOption(brand, options, 'retryDelayMs', 5000);
+        const multiplier = this.getOption(brand, options, 'retryBackoffMultiplier', 2);
+        const records = sails.services.recordsservice as unknown as RecordsService;
+
+        for (let attempt = 1; ; attempt++) {
+          const current = yield* Effect.promise(() => records.getMeta(oid));
+          if (!current || String(current.metaMetadata?.brandId) !== job.brandId ||
+              recordRepresentationRevision(current) > job.revision) {
+            yield* Effect.promise(() => updateRecordPdfJob(job, 'superseded'));
+            return;
+          }
+          yield* Effect.promise(() => updateRecordPdfJob(job, 'running'));
+          const result = yield* Effect.either(this.attemptPDFGeneration(oid, record, options, brand, attempt, null, job));
+          if (result._tag === 'Right') {
+            if (result.right.outcome === 'generated') {
+              const fileId = result.right.fileId;
+              yield* Effect.promise(() => updateRecordPdfJob(job, 'ready', fileId));
+            }
+            return;
+          }
+          if (result.left instanceof SupersededPdfError) {
+            yield* Effect.promise(() => updateRecordPdfJob(job, 'superseded'));
+            return;
+          }
+          if (!this.isRetryable(result.left) || attempt > maxRetries) {
+            yield* this.logError(`PDFService::PDF generation failed for ${oid} revision ${job.revision}.`, result.left);
+            yield* Effect.promise(() => updateRecordPdfJob(job, 'failed'));
+            return;
+          }
+          yield* Effect.promise(() => updateRecordPdfJob(job, 'retrying'));
+          yield* Effect.sleep(Duration.millis(baseDelayMs * Math.pow(multiplier, attempt - 1)));
+        }
+      });
+      try {
+        await Effect.runPromise(work);
+      } catch (error) {
+        // Infrastructure faults may leave the outcome unknown. Do not publish
+        // a completed PDF without a successful render and storage confirmation.
+        sails.log.error(`PDFService::Could not finish tracked job for ${oid} revision ${job.revision}.`, error);
+        await updateRecordPdfJob(job, 'failed');
+      }
+      return record;
+    }
+
     public createPDF(oid: string, record: PdfRecord, options: PdfOptions, _user: unknown) {
+      if (options?.trackSavedVersion) return defer(() => this.generateSavedVersion(oid, record, options));
       const effect = Effect.gen(this, function* () {
         const brand = yield* this.getBrandingEffect({ ...record, oid });
         const maxRetries = this.getOption(brand, options, 'maxRetries', 2);

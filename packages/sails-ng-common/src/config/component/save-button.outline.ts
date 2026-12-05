@@ -59,6 +59,7 @@ export interface SaveButtonFieldComponentConfigFrame extends FieldComponentConfi
    * Whether to 'close' the form by redirecting on a successful save. Default false.
    */
   closeOnSave?: boolean;
+  keepTabOnCreate?: string;
   /**
    * The relative url to redirect to on a successful save if closeOnSave is true.
    * Leave empty to use the browser's location.back.

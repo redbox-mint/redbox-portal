@@ -252,7 +252,7 @@ export class PDFListComponent extends FormFieldBaseComponent<PDFListModelValueTy
     }
 
     private getGeneratedPdfLabelExpression(): RegExp {
-        return new RegExp(`^${_escapeRegExp(this.startsWith)}-[0-9a-fA-F]{32}-([0-9]+)\\.pdf$`);
+        return new RegExp(`^${_escapeRegExp(this.startsWith)}-[0-9a-fA-F]{32}-([0-9]+)(?:-[a-f0-9-]{36})?\\.pdf$`);
     }
 
     private toAttachmentView(attachment: RecordAttachment, matchingExpression: RegExp = this.getGeneratedPdfLabelExpression()): PDFListAttachmentView {

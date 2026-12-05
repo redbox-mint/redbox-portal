@@ -369,12 +369,16 @@ export class RecordHookCoordinator {
     record: AnyRecord,
     recordType: unknown,
     mode: string,
-    user: unknown
+    user: unknown,
+    savedRevision?: number
   ): RecordHookDispatchResult {
     const normalizedRecord = this.normalizeRecord(record);
     const actions = this.detachedActions(recordType, mode, hook => {
       const fn = this.options.resolveHook(hook, mode, 'post');
-      return fn(oid, normalizedRecord, hookOptions(hook), user);
+      const options = hookOptions(hook);
+      return get(options, 'triggerConfiguration.options.trackSavedVersion') === true
+        ? fn(oid, normalizedRecord, options, user, savedRevision)
+        : fn(oid, normalizedRecord, options, user);
     });
     const context = this.phaseContext(mode, 'post');
     const operation = this.options.operation;

@@ -46,10 +46,19 @@ export class MissingBrandError extends Error {
   }
 }
 
+export class SupersededPdfError extends Error {
+  readonly _tag = 'SupersededPdfError';
+
+  constructor(readonly oid: string) {
+    super(`PDF source has a newer revision for ${oid}`);
+  }
+}
+
 export type PDFError =
   | MissingTokenError
   | BrowserError
   | PDFRenderError
   | DatastreamSaveError
   | InvalidReadinessOptionError
-  | MissingBrandError;
+  | MissingBrandError
+  | SupersededPdfError;

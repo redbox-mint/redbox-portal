@@ -95,6 +95,49 @@ describe('PDFService Integration Audit', () => {
     clearPdfgenTestGlobals();
   });
 
+  function mockSavedVersion() {
+    const record = { revision: 2, metaMetadata: { brandId: 1 } };
+    const update = sinon.stub().resolves();
+    globalAny.RecordPdfJob = {
+      find: sinon.stub().resolves([{ status: 'queued' }]),
+      update: sinon.stub().returns({ set: update }),
+    };
+    globalAny.sails.services.recordsservice = { getMeta: sinon.stub().resolves(record) };
+    pdfService.DatastreamService.listDatastreams = sinon.stub().resolves([{ fileId: 'stored' }]);
+    return { record, update, options: { trackSavedVersion: true, retryDelayMs: 1, maxRetries: 1 } };
+  }
+
+  it('keeps the job retrying until the matching PDF is stored', async () => {
+    const { firstValueFrom } = require('rxjs');
+    const { record, update, options } = mockSavedVersion();
+    try {
+      mockPage.$eval = sinon.stub().resolves('2');
+      mockPage.pdf.onFirstCall().rejects(new Error('temporary renderer failure'));
+      await firstValueFrom(pdfService.createPDF('oid', record, options, {}));
+      expect(update.args.map(([data]: [{ status: string }]) => data.status))
+        .to.deep.equal(['running', 'retrying', 'running', 'ready']);
+      const stored = pdfService.DatastreamService.addDatastream.firstCall.args[1].fileId;
+      expect(update.lastCall.args[0].fileId).to.equal(stored);
+      expect(pdfService.DatastreamService.listDatastreams.calledWith('oid', stored)).to.equal(true);
+    } finally {
+      delete globalAny.RecordPdfJob;
+    }
+  });
+
+  it('discards PDF bytes if the page represents a newer save', async () => {
+    const { firstValueFrom } = require('rxjs');
+    const { record, update, options } = mockSavedVersion();
+    try {
+      mockPage.$eval = sinon.stub().onFirstCall().resolves('2').onSecondCall().resolves('3');
+      await firstValueFrom(pdfService.createPDF('oid', record, options, {}));
+      expect(mockPage.pdf.calledOnce).to.equal(true);
+      expect(pdfService.DatastreamService.addDatastream.called).to.equal(false);
+      expect(update.lastCall.args[0].status).to.equal('superseded');
+    } finally {
+      delete globalAny.RecordPdfJob;
+    }
+  });
+
   it('records a startAudit + completeAudit pair on successful PDF generation', async () => {
     const record = { metaMetadata: { brandId: 1 } };
     const options = {};

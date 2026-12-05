@@ -12,6 +12,7 @@ import {AvailableFieldLayoutDefinitionOutlines} from "../dictionary.outline";
 
 export class IntegrationStatusFieldComponentConfig extends FieldComponentConfig implements IntegrationStatusFieldComponentConfigOutline {
     integrationNames?: string[];
+    versionedPdf?: { prefix: string; downloadLabel?: string; fileName?: string };
     pollIntervalMs = 5000;
     maxPollAttempts = 60;
     rapidPollDurationMs = 3000;

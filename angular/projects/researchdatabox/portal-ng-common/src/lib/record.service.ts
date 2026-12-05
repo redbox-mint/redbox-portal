@@ -310,6 +310,12 @@ export interface IntegrationStatusItem {
   synthesized?: boolean;
 }
 
+export interface RecordPdfStatus {
+  status: 'queued' | 'running' | 'retrying' | 'ready' | 'failed' | 'superseded' | 'untracked' | 'unavailable';
+  file?: { fileId: string; generatedAt: string };
+  previous?: { fileId: string; generatedAt: string };
+}
+
 export interface IntegrationStatusResponse {
   integrations: IntegrationStatusItem[];
 }
@@ -493,6 +499,18 @@ export class RecordService extends HttpClientService {
         })
       );
     return await firstValueFrom(result$);
+  }
+
+  public getVersionedPdfStatus(oid: string, revision: number, prefix: string) {
+    const url = `${this.brandingAndPortalUrl}/record/integrationStatus/${encodeURIComponent(oid)}`;
+    const params = new HttpParams().set('integrationName', 'pdf').set('pdfRevision', revision).set('pdfPrefix', prefix);
+    return this.http.get<{ data?: { pdf?: RecordPdfStatus }; pdf?: RecordPdfStatus }>(url, {
+      params, context: this.getHttpOptions()?.context
+    }).pipe(map(response => {
+      const pdf = response?.data?.pdf ?? response?.pdf;
+      if (!pdf) throw new Error('Record PDF status is unavailable.');
+      return pdf;
+    }));
   }
 
   public async getRecordIntegrationStatus(

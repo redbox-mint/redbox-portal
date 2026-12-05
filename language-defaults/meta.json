@@ -1,4 +1,54 @@
 {
+  "@record-pdf-save": {
+    "category": "form",
+    "description": "Save your plan to prepare a PDF.",
+    "contentFormat": "plain"
+  },
+  "@record-pdf-preparing": {
+    "category": "form",
+    "description": "Preparing PDF…",
+    "contentFormat": "plain"
+  },
+  "@record-pdf-ready": {
+    "category": "form",
+    "description": "Your PDF is ready.",
+    "contentFormat": "plain"
+  },
+  "@record-pdf-failed": {
+    "category": "form",
+    "description": "Your plan was saved, but the PDF could not be generated.",
+    "contentFormat": "plain"
+  },
+  "@record-pdf-unavailable": {
+    "category": "form",
+    "description": "We couldn’t confirm the PDF status. Check again to refresh it.",
+    "contentFormat": "plain"
+  },
+  "@record-pdf-superseded": {
+    "category": "form",
+    "description": "A newer saved version exists. Reload the form to see its PDF.",
+    "contentFormat": "plain"
+  },
+  "@record-pdf-download": {
+    "category": "form",
+    "description": "Download PDF",
+    "contentFormat": "plain"
+  },
+  "@record-pdf-download-previous": {
+    "category": "form",
+    "description": "Download previous PDF",
+    "contentFormat": "plain"
+  },
+  "@record-pdf-reload": {
+    "category": "form",
+    "description": "Reload form",
+    "contentFormat": "plain"
+  },
+  "@record-pdf-check-again": {
+    "category": "form",
+    "description": "Check again",
+    "contentFormat": "plain"
+  },
   "mcp-brand": {
     "category": "mcp",
     "description": "Brand",
