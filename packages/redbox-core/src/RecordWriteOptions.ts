@@ -1,9 +1,14 @@
 import type { FigshareSourceRequest } from './model/storage/FigshareSyncModel';
 
+/** Durable trigger conditions receive this snapshot of the authenticated actor. */
+export type SavedRevisionHookActor = Readonly<Partial<Record<'id' | 'username' | 'name' | 'service' | 'email', string>>> & {
+  readonly roles?: readonly Readonly<{ id?: string; name?: string; branding?: string | Readonly<{ id: string }> }>[];
+};
+
 export interface SavedRevisionHookIntent {
   token: string;
   modes: readonly ('onCreate' | 'onUpdate' | 'onTransitionWorkflow')[];
-  actor: Readonly<Record<string, string>>;
+  actor: SavedRevisionHookActor;
 }
 
 export type SavedRevisionHookWork = {

@@ -988,13 +988,13 @@ describe('MongoStorageService', function () {
     const intent = { token: 'save-token', modes: ['onUpdate'] as const, actor: { username: 'researcher' } };
     const candidate = { redboxOid: 'oid-1', metaMetadata: { brandId: 'brand-1' }, metadata: { title: 'Saved' } };
     await service.create(null, candidate, null, undefined, { savedRevisionHookIntent: intent });
-    expect(recordCollection.insertOne.firstCall.args[0].savedRevisionHookIntent).to.deep.equal({ ...intent, revision: 0 });
+    expect(recordCollection.insertOne.firstCall.args[0].savedRevisionHookIntent).to.deep.include({ ...intent, revision: 0 });
 
     await service.updateMeta(null, 'oid-1', candidate, undefined, { savedRevisionHookIntent: intent });
     const [{ $set: update }] = recordCollection.findOneAndUpdate.firstCall.args[1];
-    expect(update.savedRevisionHookIntent).to.deep.equal({
-      $mergeObjects: [{ $literal: intent }, { revision: update.revision }],
-    });
+    expect(update.savedRevisionHookIntent.$mergeObjects[0]).to.deep.equal({ $literal: intent });
+    expect(update.savedRevisionHookIntent.$mergeObjects[1]).to.deep.include({ revision: update.revision });
+    expect(update.savedRevisionHookIntent.$mergeObjects[1].dispatchAfter).to.be.greaterThan(Date.now());
 
     const cursor = {
       sort: sandbox.stub().returnsThis(),
@@ -1005,10 +1005,18 @@ describe('MongoStorageService', function () {
     recordCollection.updateOne = sandbox.stub().resolves({ matchedCount: 1 });
     const [work] = await service.pendingSavedRevisionHooks(10, 'cursor');
     expect(work).to.include({ oid: 'oid-1', brandId: 'brand-1', revision: 1 });
-    expect(recordCollection.find.firstCall.args[0]).to.deep.equal({
+    expect(recordCollection.find.firstCall.args[0]).to.deep.include({
       redboxOid: { $gt: 'cursor' }, 'savedRevisionHookIntent.token': { $exists: true },
     });
+    expect(recordCollection.find.firstCall.args[0].$or[0]['savedRevisionHookIntent.dispatchAfter'].$lte)
+      .to.be.at.most(Date.now());
     expect(cursor.limit.calledOnceWithExactly(10)).to.be.true;
+    expect(await service.markSavedRevisionHooksReady('oid-1', intent.token, 1)).to.equal(true);
+    expect(recordCollection.updateOne.firstCall.args).to.deep.equal([
+      { redboxOid: 'oid-1', revision: 1, 'savedRevisionHookIntent.token': intent.token },
+      { $set: { 'savedRevisionHookIntent.revision': 1, 'savedRevisionHookIntent.dispatchAfter': 0 } },
+    ]);
+    recordCollection.updateOne.resetHistory();
     await service.acknowledgeSavedRevisionHooks(work);
     expect(recordCollection.updateOne.calledOnceWithExactly({
       redboxOid: 'oid-1',

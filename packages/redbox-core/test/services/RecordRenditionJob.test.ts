@@ -51,6 +51,11 @@ describe('Record rendition jobs', () => {
       assert.equal(await lease.startAttempt(), true);
       assert.equal(await lease.reserveArtifact('same.pdf'), true);
       assert.equal(lease.artifactId, 'same.pdf');
+      assert.equal(await lease.reserveArtifact('new-attempt.pdf'), true);
+      assert.deepEqual(lease.retiredArtifactIds, ['same.pdf']);
+      assert.deepEqual(updateOne.thirdCall.args[1], {
+        $set: { artifactId: 'new-attempt.pdf' }, $addToSet: { retiredArtifactIds: 'same.pdf' },
+      });
       assert.equal(await lease.renew(), true);
       const eligibleAt = Date.now() + 1000;
       await lease.retryAt(eligibleAt);
@@ -103,11 +108,13 @@ describe('Record rendition jobs', () => {
       const beforeRestart = await claimRecordRenditionJob('xml');
       const resumed = await claimRecordRenditionJob('xml');
       assert.equal(await beforeRestart?.update('ready', 'expired.xml'), false);
+      await assert.rejects(resumed!.update('ready'), /reserved artifact/);
       assert.equal(await resumed?.update('ready', 'plan.xml'), true);
       const claimCriteria = findOneAndUpdate.firstCall.args[0];
       assert.deepEqual(claimCriteria.rendition, /^xml:/);
       assert.ok(claimCriteria.leaseUntil.$lte <= Date.now());
       assert.notEqual(updateOne.firstCall.args[0].leaseId, updateOne.secondCall.args[0].leaseId);
+      assert.equal(updateOne.secondCall.args[0].artifactId, 'plan.xml');
       assert.deepEqual(updateOne.secondCall.args[1].$set, { status: 'ready', fileId: 'plan.xml' });
     } finally {
       if (previous) Object.defineProperty(globalThis, 'RecordRenditionJob', previous);

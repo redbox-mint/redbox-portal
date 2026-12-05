@@ -89,7 +89,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import type { FormAttributes } from '../waterline-models';
 import { normalizeRecordRelations } from '../config/recordtype.config';
 import { isRecordSchemaEnabled } from '../config/recordSchema.config';
-import type { SavedRevisionHookIntent } from '../RecordWriteOptions';
+import type { SavedRevisionHookActor, SavedRevisionHookIntent } from '../RecordWriteOptions';
 import { RECORD_POST_COMMIT_RECONCILIATION_JOB_NAME, SAVED_REVISION_HOOK_DISPATCH_JOB } from '../config/agendaQueue.config';
 import {
   emitRecordConcurrencyEvent,
@@ -2993,16 +2993,35 @@ export namespace Services {
       return actor;
     }
 
+    private savedRevisionHookActor(user: AnyRecord): SavedRevisionHookActor {
+      const value = (item: unknown) =>
+        typeof item === 'string' && item.trim() ? item.trim().slice(0, RECORD_POST_COMMIT_ACTOR_FIELD_MAX_LENGTH) : undefined;
+      const { email, roles } = user;
+      const actorEmail = value(email);
+      return {
+        ...this.postCommitAuditActor(user),
+        ...(actorEmail ? { email: actorEmail } : {}),
+        ...(Array.isArray(roles) ? { roles: roles.slice(0, 100).filter(isUnknownRecord).map(role => {
+          const id = value(role.id);
+          const name = value(role.name);
+          const brandId = value(isUnknownRecord(role.branding) ? role.branding.id : role.branding);
+          const branding = brandId && isUnknownRecord(role.branding) ? { id: brandId } : brandId;
+          return { ...(id ? { id } : {}), ...(name ? { name } : {}), ...(branding ? { branding } : {}) };
+        }) } : {}),
+      };
+    }
+
     private prepareSavedRevisionHooks(
       context: RecordSaveContext, recordType: unknown, modes: SavedRevisionHookIntent['modes'], user: AnyRecord
     ): void {
-      if (!this.storageService.pendingSavedRevisionHooks || !this.storageService.acknowledgeSavedRevisionHooks) return;
+      if (!this.storageService.pendingSavedRevisionHooks || !this.storageService.acknowledgeSavedRevisionHooks ||
+          !this.storageService.markSavedRevisionHooksReady) return;
       const selected = modes.filter(mode => {
         const hooks = _.get(recordType, ['hooks', mode, 'post']) as unknown;
         return Array.isArray(hooks) && hooks.some(hook => _.get(hook, 'options.includeSavedRevision') === true);
       });
       if (selected.length) this.savedRevisionHookIntents.set(context, {
-        token: randomUUID(), modes: selected, actor: this.postCommitAuditActor(user),
+        token: randomUUID(), modes: selected, actor: this.savedRevisionHookActor(user),
       });
     }
 
@@ -3272,12 +3291,21 @@ export namespace Services {
       const concurrency = tracker.result.concurrency;
       const savedRevision = concurrency?.revision;
       const savedHooks = this.savedRevisionHookIntents.get(tracker.context);
-      if (savedHooks && this.queueService) {
-        void Promise.resolve().then(() => this.queueService.now(SAVED_REVISION_HOOK_DISPATCH_JOB, undefined)).catch(error => {
-          sails.log.warn('Saved revision hook wake-up failed; the dispatcher will recover.', {
+      if (savedHooks && savedRevision !== undefined) {
+        try {
+          const ready = await this.storageService.markSavedRevisionHooksReady!(oid, savedHooks.token, savedRevision);
+          if (ready && this.queueService) {
+            void Promise.resolve().then(() => this.queueService.now(SAVED_REVISION_HOOK_DISPATCH_JOB, undefined)).catch(error => {
+              sails.log.warn('Saved revision hook wake-up failed; the dispatcher will recover.', {
+                error_type: safeExceptionType(error),
+              });
+            });
+          }
+        } catch (error) {
+          sails.log.warn('Saved revision hook release failed; the dispatcher will recover.', {
             error_type: safeExceptionType(error),
           });
-        });
+        }
       }
       const submittedForm = this.submittedFormContracts.get(tracker);
       let persistedRecord: AnyRecord;

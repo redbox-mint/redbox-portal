@@ -97,7 +97,8 @@ describeMongo('MongoStorageService shared Mongo integration', function () {
     });
     expect(create.success).to.equal(true);
 
-    // Use a separate adapter, with no reference to the original save or any queued work.
+    expect(await restarted.pendingSavedRevisionHooks(50, '')).to.deep.equal([]);
+    expect(await writer.markSavedRevisionHooksReady(oid, token, 0)).to.equal(true);
     const [created] = (await restarted.pendingSavedRevisionHooks(50, '')).filter((row: any) => row.oid === oid);
     expect(created).to.include({ oid, brandId: 'brand-1', revision: 0 });
     expect(created.intent.token).to.equal(token);
@@ -107,6 +108,12 @@ describeMongo('MongoStorageService shared Mongo integration', function () {
     });
     expect(next.success).to.equal(true);
     await writer.acknowledgeSavedRevisionHooks(created);
+    expect(await writer.pendingSavedRevisionHooks(50, '')).to.deep.equal([]);
+    expect(await writer.markSavedRevisionHooksReady(oid, token, 0)).to.equal(false);
+
+    // The last chained save write survives a crash and becomes recoverable
+    // when the initialising grace period expires.
+    await records.updateOne({ redboxOid: oid }, { $set: { 'savedRevisionHookIntent.dispatchAfter': Date.now() - 1 } });
     const [updated] = (await writer.pendingSavedRevisionHooks(50, '')).filter((row: any) => row.oid === oid);
     expect(updated).to.include({ oid, brandId: 'brand-1', revision: 1 });
 

@@ -529,7 +529,7 @@ export namespace Services {
 
         const date = DateTime.now().toMillis();
         const suffix = savedVersion ? `${date}-${randomUUID()}` : String(date);
-        const fileId = lease?.artifactId ?? `${pdfPrefix ? `${pdfPrefix}-` : ''}${oid}-${suffix}.pdf`;
+        const fileId = `${pdfPrefix ? `${pdfPrefix}-` : ''}${oid}-${suffix}.pdf`;
 
         const rawPdfOptions = this.getOption<PdfgenRuntimePDFOptions>(brand, options, 'PDFOptions') || {};
         const { path: _ignoredPath, ...pdfOptions } = rawPdfOptions;
@@ -556,34 +556,28 @@ export namespace Services {
           return { outcome: 'duplicateSuppressed' as const };
         }
         const stagingDisk = StorageManagerService.stagingDisk();
-        yield* Effect.tryPromise({
-          try: () => stagingDisk.put(fileId, pdfBuffer),
-          catch: (cause) => new DatastreamSaveError(oid, cause)
-        }).pipe(Effect.withSpan('saveToDatastream', { attributes: { oid, attempt, fileId } }));
-
-        // The database reservation is stable across claims. A worker that lost
-        // its lease cannot begin promotion. A promotion already in flight
-        // targets the same datastream that the next owner will recover.
-        if (lease && !(yield* Effect.promise(() => lease.renew()))) {
-          return { outcome: 'duplicateSuppressed' as const };
-        }
-        const datastream = new Datastream({ fileId: fileId, name: fileId });
-        yield* Effect.tryPromise({
+        const datastream = new Datastream({ fileId, name: fileId });
+        const promoted = yield* Effect.tryPromise({
           try: async () => {
-            await this.DatastreamService.addDatastream(oid, datastream, stagingDisk);
-            if (savedVersion && !(await this.DatastreamService.listDatastreams(oid, fileId)).length) {
-              throw new Error('The generated PDF is not available in the record datastream.');
+            let promoted = false;
+            try {
+              await stagingDisk.put(fileId, pdfBuffer);
+              if (lease && !await lease.renew()) return false;
+              await this.DatastreamService.addDatastream(oid, datastream, stagingDisk);
+              if (savedVersion && !(await this.DatastreamService.listDatastreams(oid, fileId)).length) {
+                throw new Error('The generated PDF is not available in the record datastream.');
+              }
+              promoted = true;
+              return true;
+            } finally {
+              // The UUID belongs to this attempt, so even a stale worker can
+              // clean up its own staging file without touching its successor.
+              if (!promoted) await stagingDisk.delete(fileId).catch(() => undefined);
             }
           },
-          catch: (cause) => new DatastreamSaveError(oid, cause)
-        }).pipe(
-          Effect.catchAll((error) =>
-            Effect.promise(() => stagingDisk.delete(fileId)).pipe(
-              Effect.catchAll(() => Effect.void),
-              Effect.zipRight(Effect.fail(error))
-            )
-          )
-        );
+          catch: cause => new DatastreamSaveError(oid, cause)
+        }).pipe(Effect.withSpan('saveToDatastream', { attributes: { oid, attempt, fileId } }));
+        if (!promoted) return { outcome: 'duplicateSuppressed' as const };
 
         yield* this.logDebug(`PDFService::Saved PDF to storage: ${oid}`);
 
@@ -804,8 +798,7 @@ export namespace Services {
       const brand = brandResult.right;
       const records = sails.services.recordsservice as unknown as RecordsService;
       const current = await records.getMeta(oid);
-      if (!current || String(current.metaMetadata?.brandId) !== brandId ||
-          recordRepresentationRevision(current) !== job.revision) {
+      if (!current || String(current.metaMetadata?.brandId) !== brandId) {
         await this.finishUnpublishedRendition(lease, 'superseded');
         return;
       }
@@ -815,6 +808,10 @@ export namespace Services {
       // revision, so the recorded artifact can be adopted without re-rendering.
       if (artifactId && (await this.DatastreamService.listDatastreams(oid, artifactId)).length) {
         await this.publishRendition(lease, artifactId);
+        return;
+      }
+      if (recordRepresentationRevision(current) !== job.revision) {
+        await this.finishUnpublishedRendition(lease, 'superseded');
         return;
       }
 
@@ -845,26 +842,30 @@ export namespace Services {
       }
     }
 
-    private async publishRendition(lease: RenditionLease, fileId: string): Promise<void> {
-      if (!await lease.update('ready', fileId)) {
-        // Another worker can adopt this reservation. Remove a late promotion
-        // only after confirming that the job reached a terminal non-ready state.
-        const current = await getRecordRenditionJob(lease.key);
-        if (current?.status === 'failed' || current?.status === 'superseded') {
-          await this.DatastreamService.removeDatastream(lease.key.oid, new Datastream({ fileId }));
-        }
-        sails.log.info('PDF rendition lease expired before publication.', lease.key);
+    private async removeRenditionArtifacts(oid: string, fileIds: readonly string[]): Promise<void> {
+      for (const fileId of fileIds) {
+        await this.DatastreamService.removeDatastream(oid, new Datastream({ fileId }));
       }
+    }
+
+    private async publishRendition(lease: RenditionLease, fileId: string): Promise<void> {
+      // All retired IDs are from earlier attempts. They can never be selected
+      // by another worker once the reservation has changed.
+      await this.removeRenditionArtifacts(lease.key.oid, lease.retiredArtifactIds);
+      if (await lease.update('ready', fileId)) return;
+      const current = await getRecordRenditionJob(lease.key);
+      if (current && current.fileId !== fileId && current.artifactId !== fileId) {
+        await this.removeRenditionArtifacts(lease.key.oid, [fileId]);
+      }
+      sails.log.info('PDF rendition lease expired before publication.', lease.key);
     }
 
     private async finishUnpublishedRendition(
       lease: RenditionLease, status: 'failed' | 'superseded'
     ): Promise<void> {
-      if (!await lease.renew()) return;
-      if (lease.artifactId) {
-        await this.DatastreamService.removeDatastream(lease.key.oid, new Datastream({ fileId: lease.artifactId }));
-      }
-      await lease.update(status);
+      if (!await lease.update(status)) return;
+      const artifacts = lease.artifactId ? [...lease.retiredArtifactIds, lease.artifactId] : lease.retiredArtifactIds;
+      await this.removeRenditionArtifacts(lease.key.oid, artifacts);
     }
 
     public createPDF(oid: string, record: PdfRecord, options: PdfOptions, _user: unknown) {

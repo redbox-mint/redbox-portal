@@ -13,6 +13,7 @@ export interface RecordRenditionJobRow extends RecordRenditionJobKey {
   status: RecordRenditionJobState;
   fileId?: string;
   artifactId?: string;
+  retiredArtifactIds?: string[];
   attempts?: number;
   renderOptions?: Record<string, unknown>;
   leaseId?: string;
@@ -28,6 +29,7 @@ class RecordRenditionJobClass {
   @Attr({ type: 'string', required: true }) public status!: RecordRenditionJobState;
   @Attr({ type: 'string' }) public fileId?: string;
   @Attr({ type: 'string' }) public artifactId?: string;
+  @Attr({ type: 'json' }) public retiredArtifactIds?: string[];
   @Attr({ type: 'number' }) public attempts?: number;
   @Attr({ type: 'json' }) public renderOptions?: Record<string, unknown>;
   @Attr({ type: 'string' }) public leaseId?: string;

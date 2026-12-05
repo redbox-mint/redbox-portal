@@ -125,7 +125,10 @@ describe('PDFService Integration Audit', () => {
       sinon.assert.notCalled(now);
 
       for (const pdfPrefix of ['rdmp-pdf', 'archive-pdf']) {
-        await pdfService.queueSavedVersionPdf('oid', record, { pdfOptions: { pdfPrefix } }, {}, 2);
+        await pdfService.queueSavedVersionPdf('oid', record, {
+          pdfOptions: { pdfPrefix },
+          triggerCondition: '<%= user.roles.some(role => role.name === "Researcher") %>',
+        }, { roles: [{ name: 'Researcher' }] }, 2);
         const key = { oid: 'oid', brandId: '1', revision: 2, rendition: `pdf:${pdfPrefix}` };
         sinon.assert.calledWithExactly(register, key, { ...key, status: 'queued', renderOptions: { pdfPrefix }, leaseUntil: 0 });
       }
@@ -197,15 +200,51 @@ describe('PDFService Integration Audit', () => {
     }
   });
 
-  it('does not promote an artifact when the worker loses its lease during rendering', async () => {
-    const { update } = mockSavedVersion();
+  it('does not share staging or promotion across workers when ownership expires during a write', async () => {
+    const { update, claim, key } = mockSavedVersion();
+    mockPage.$eval = sinon.stub().resolves('2');
+    const staging = { put: sinon.stub().resolves(), delete: sinon.stub().resolves() };
+    globalAny.StorageManagerService.stagingDisk = () => staging;
+    let resumeWrite!: () => void;
+    staging.put.onFirstCall().returns(new Promise<void>(resolve => { resumeWrite = resolve; }));
+    const replacement = new pdfService.constructor();
+    replacement.DatastreamService = pdfService.DatastreamService;
+    sinon.stub(replacement, 'launchBrowser').resolves(mockBrowser);
     try {
-      mockPage.$eval = sinon.stub().resolves('2');
-      update.withArgs(sinon.match.any, sinon.match.has('$set', sinon.match.has('leaseUntil')))
+      const first = pdfService.processSavedVersionPdf();
+      await waitForAssertion(() => sinon.assert.calledOnce(staging.put));
+      const abandoned = staging.put.firstCall.args[0];
+      const oldLeaseId = update.firstCall.args[0].leaseId;
+      update.withArgs(sinon.match({ leaseId: oldLeaseId }), sinon.match.has('$set', sinon.match.has('leaseUntil')))
         .resolves({ matchedCount: 0 });
+      replacement.DatastreamService.listDatastreams.withArgs('oid', abandoned).resolves([]);
+      replacement.DatastreamService.removeDatastream = sinon.stub().resolves();
+      claim.onSecondCall().resolves({ ...key, attempts: 1, artifactId: abandoned });
+      await replacement.processSavedVersionPdf();
+      const published = staging.put.secondCall.args[0];
+      expect(published).not.to.equal(abandoned);
+      resumeWrite();
+      await first;
+
+      expect(replacement.DatastreamService.addDatastream.calledOnce).to.equal(true);
+      expect(replacement.DatastreamService.addDatastream.firstCall.args[1].fileId).to.equal(published);
+      sinon.assert.calledOnceWithExactly(staging.delete, abandoned);
+      expect(replacement.DatastreamService.removeDatastream.firstCall.args[1].fileId).to.equal(abandoned);
+    } finally {
+      delete globalAny.RecordRenditionJob;
+    }
+  });
+
+  it('publishes a recovered verified artifact as history after the record advances', async () => {
+    const { claim, key, update, record } = mockSavedVersion();
+    const fileId = 'plan-pdf-oid-1733000000000-12345678-1234-1234-1234-123456789abc.pdf';
+    claim.onFirstCall().resolves({ ...key, artifactId: fileId, attempts: 1 });
+    globalAny.sails.services.recordsservice.getMeta.resolves({ ...record, revision: 3 });
+    try {
       await pdfService.processSavedVersionPdf();
-      expect(mockPage.pdf.calledOnce).to.equal(true);
+      expect(mockPage.pdf.called).to.equal(false);
       expect(pdfService.DatastreamService.addDatastream.called).to.equal(false);
+      expect(update.lastCall.args[1].$set).to.deep.equal({ status: 'ready', fileId });
     } finally {
       delete globalAny.RecordRenditionJob;
     }

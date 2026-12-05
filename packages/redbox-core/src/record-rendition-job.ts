@@ -71,22 +71,28 @@ export async function claimRecordRenditionJob(worker: string) {
   const { oid, brandId, revision, rendition } = job;
   const key = { oid, brandId, revision, rendition };
   let artifactId = job.artifactId || undefined;
+  const retiredArtifactIds = [...(job.retiredArtifactIds ?? [])];
   const ownership = () => ({ ...key, leaseId, leaseUntil: { $gt: Date.now() } });
   return {
     key,
     renderOptions: job.renderOptions ?? {},
     attempts: job.attempts ?? 0,
     get artifactId() { return artifactId; },
+    retiredArtifactIds,
     async startAttempt() {
       const result = await renditionJobs().updateOne(ownership(), { $inc: { attempts: 1 } });
       return result.matchedCount === 1;
     },
     async reserveArtifact(fileId: string) {
-      const result = await renditionJobs().updateOne({
-        ...ownership(), $or: [{ artifactId: { $exists: false } }, { artifactId: { $in: ['', fileId] } }],
-      }, { $set: { artifactId: fileId } });
-      if (result.matchedCount === 1) artifactId = fileId;
-      return result.matchedCount === 1;
+      const retired = artifactId && artifactId !== fileId ? artifactId : undefined;
+      const result = await renditionJobs().updateOne(ownership(), {
+        $set: { artifactId: fileId },
+        ...(retired ? { $addToSet: { retiredArtifactIds: retired } } : {}),
+      });
+      if (!result.matchedCount) return false;
+      if (retired) retiredArtifactIds.push(retired);
+      artifactId = fileId;
+      return true;
     },
     async retryAt(nextAttemptAt: number) {
       // With no owner, leaseUntil is the earliest time a worker can claim the job.
@@ -100,9 +106,12 @@ export async function claimRecordRenditionJob(worker: string) {
       return result.matchedCount === 1;
     },
     async update(status: RecordRenditionJobState, fileId?: string) {
-      const result = await renditionJobs().updateOne(ownership(), {
+      if (status === 'ready' && !fileId) throw new Error('A ready rendition must identify its reserved artifact.');
+      const result = await renditionJobs().updateOne({
+        ...ownership(), ...(status === 'ready' ? { artifactId: fileId } : {}),
+      }, {
         $set: { status, ...(fileId ? { fileId } : {}) },
-        ...(!activeStatuses.includes(status) ? { $unset: { leaseId: '', leaseUntil: '', renderOptions: '', artifactId: '' } } : {}),
+        ...(!activeStatuses.includes(status) ? { $unset: { leaseId: '', leaseUntil: '', renderOptions: '', artifactId: '', retiredArtifactIds: '' } } : {}),
       });
       return result.matchedCount === 1;
     },

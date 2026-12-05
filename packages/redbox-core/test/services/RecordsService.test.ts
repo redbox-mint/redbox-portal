@@ -14661,11 +14661,18 @@ describe('RecordsService', function () {
       const acknowledge = sinon.stub().resolves();
       storage.pendingSavedRevisionHooks = pending;
       storage.acknowledgeSavedRevisionHooks = acknowledge;
+      storage.markSavedRevisionHooksReady = sinon.stub().resolves(true);
       const context = persistedTracker().context;
       try {
-        service.prepareSavedRevisionHooks(context, recordType, ['onUpdate'], { username: 'researcher', password: 'secret' });
+        service.prepareSavedRevisionHooks(context, recordType, ['onUpdate'], {
+          username: 'researcher', email: 'researcher@example.test', password: 'secret',
+          roles: [{ id: 'role-1', name: 'Researcher', branding: { id: 'brand-1', token: 'secret' }, token: 'secret' }],
+        });
         const intent = service.recordMutationOptions(context).savedRevisionHookIntent;
-        expect(intent.actor).to.deep.equal({ username: 'researcher' });
+        expect(intent.actor).to.deep.equal({
+          username: 'researcher', email: 'researcher@example.test',
+          roles: [{ id: 'role-1', name: 'Researcher', branding: { id: 'brand-1' } }],
+        });
         expect(intent.modes).to.deep.equal(['onUpdate']);
         const work = { oid: 'tracker-oid', brandId: 'brand-1', revision: 8, intent };
         pending.resolves([work]);
@@ -14679,6 +14686,7 @@ describe('RecordsService', function () {
       } finally {
         delete storage.pendingSavedRevisionHooks;
         delete storage.acknowledgeSavedRevisionHooks;
+        delete storage.markSavedRevisionHooksReady;
       }
     });
 

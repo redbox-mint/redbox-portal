@@ -101,6 +101,7 @@ import {
 const { flatten } = transforms;
 const UTF8_BOM = '\uFEFF';
 // Index builds can legitimately be silent for minutes. Mongo drivers 6/7 pass this command override to the socket.
+const SAVED_REVISION_HOOK_RECOVERY_GRACE_MS = 5 * 60_000;
 const indexBuildOptions = { socketTimeoutMS: 0, maxTimeMS: 0 };
 
 const CSV_DANGEROUS_PREFIX = /^[=+\-@\t\r\n]/;
@@ -396,6 +397,7 @@ export namespace Services {
       'scanFigshareRecords',
       'findFigshareArticleRecords',
       'pendingSavedRevisionHooks',
+      'markSavedRevisionHooksReady',
       'acknowledgeSavedRevisionHooks',
       'readyFigshareIntent',
       'pendingFigshareIntents',
@@ -1636,6 +1638,7 @@ export namespace Services {
         serverRecord.savedRevisionHookIntent = {
           ...options.savedRevisionHookIntent,
           revision: INITIAL_RECORD_REVISION,
+          dispatchAfter: Date.now() + SAVED_REVISION_HOOK_RECOVERY_GRACE_MS,
         };
       }
       if (options?.figshareIntent) {
@@ -1794,7 +1797,7 @@ export namespace Services {
               assignments.savedRevisionHookIntent = {
                 $mergeObjects: [
                   { $literal: options.savedRevisionHookIntent },
-                  { revision: assignments.revision },
+                  { revision: assignments.revision, dispatchAfter: Date.now() + SAVED_REVISION_HOOK_RECOVERY_GRACE_MS },
                 ],
               };
             }
@@ -2363,6 +2366,12 @@ export namespace Services {
       const rows = await this.recordCol.find({
         redboxOid: { $gt: afterOid },
         'savedRevisionHookIntent.token': { $exists: true },
+        // Old intents had no initialising window. An abandoned save becomes
+        // eligible after the grace period so a restart cannot lose its work.
+        $or: [
+          { 'savedRevisionHookIntent.dispatchAfter': { $lte: Date.now() } },
+          { 'savedRevisionHookIntent.dispatchAfter': { $exists: false } },
+        ],
       }, { projection: { redboxOid: 1, 'metaMetadata.brandId': 1, savedRevisionHookIntent: 1 } })
         .sort({ redboxOid: 1 }).limit(limit).toArray();
       return rows.map(row => ({
@@ -2371,6 +2380,13 @@ export namespace Services {
         revision: row.savedRevisionHookIntent.revision,
         intent: row.savedRevisionHookIntent,
       }));
+    }
+
+    public async markSavedRevisionHooksReady(oid: string, token: string, revision: number): Promise<boolean> {
+      const result = await this.recordCol.updateOne({
+        redboxOid: oid, revision, 'savedRevisionHookIntent.token': token,
+      }, { $set: { 'savedRevisionHookIntent.revision': revision, 'savedRevisionHookIntent.dispatchAfter': 0 } });
+      return result.matchedCount === 1;
     }
 
     public async acknowledgeSavedRevisionHooks(work: SavedRevisionHookWork): Promise<void> {
