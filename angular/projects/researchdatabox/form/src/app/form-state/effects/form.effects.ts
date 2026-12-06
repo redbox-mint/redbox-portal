@@ -209,6 +209,7 @@ export class FormEffects {
               operation: action.operation,
               targetStep: action.targetStep,
               closeOnSave: action.closeOnSave,
+              ...(action.focusTabOnCreate ? { focusTabOnCreate: action.focusTabOnCreate } : {}),
               redirectLocation: action.redirectLocation,
               redirectDelaySeconds: action.redirectDelaySeconds,
             })

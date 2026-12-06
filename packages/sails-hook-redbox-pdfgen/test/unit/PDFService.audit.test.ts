@@ -95,6 +95,186 @@ describe('PDFService Integration Audit', () => {
     clearPdfgenTestGlobals();
   });
 
+  function mockSavedVersion() {
+    const record = { revision: 2, metaMetadata: { brandId: 1 } };
+    const options = { retryDelayMs: 1, maxRetries: 1 };
+    const key = { oid: 'oid', brandId: '1', revision: 2, rendition: 'pdf:pdf' };
+    const update = sinon.stub().resolves({ matchedCount: 1 });
+    const claim = sinon.stub().onFirstCall().resolves({ ...key, renderOptions: options }).onSecondCall().resolves(null);
+    const collection = { updateOne: update, findOneAndUpdate: claim, createIndex: sinon.stub().resolves() };
+    const manager = { collection: () => collection };
+    globalAny.RecordRenditionJob = { getDatastore: () => ({ manager }), tableName: 'renditions', find: sinon.stub().resolves([]) };
+    globalAny.sails.services.recordsservice = { getMeta: sinon.stub().resolves(record) };
+    pdfService.DatastreamService.listDatastreams = sinon.stub().resolves([{ fileId: 'stored' }]);
+    return { record, key, update, claim };
+  }
+
+  it('persists distinct prefix jobs before wake-up and recovers when wake-up fails', async () => {
+    const { record, claim } = mockSavedVersion();
+    const jobs = globalAny.RecordRenditionJob;
+    const register = sinon.stub().callsFake((_key, _row) => ({
+      exec: (done: (error: null, row: null, created: boolean) => void) => done(null, null, true),
+    }));
+    jobs.findOrCreate = register;
+    const now = sinon.stub().rejects(new Error('queue unavailable'));
+    globalAny.sails.config.queue = { serviceName: 'queue' };
+    globalAny.sails.services.queue = { now };
+    try {
+      await pdfService.queueSavedVersionPdf('oid', record, {}, {}, 1);
+      sinon.assert.notCalled(register);
+      sinon.assert.notCalled(now);
+
+      for (const pdfPrefix of ['rdmp-pdf', 'archive-pdf']) {
+        await pdfService.queueSavedVersionPdf('oid', record, {
+          pdfOptions: { pdfPrefix },
+          triggerCondition: '<%= user.roles.some(role => role.name === "Researcher") %>',
+        }, { roles: [{ name: 'Researcher' }] }, 2);
+        const key = { oid: 'oid', brandId: '1', revision: 2, rendition: `pdf:${pdfPrefix}` };
+        sinon.assert.calledWithExactly(register, key, { ...key, status: 'queued', renderOptions: { pdfPrefix }, leaseUntil: 0 });
+      }
+      sinon.assert.callOrder(register, now);
+      mockPage.$eval = sinon.stub().resolves('2');
+      claim.onFirstCall().resolves({ ...register.firstCall.args[1], artifactId: '' });
+      await pdfService.processSavedVersionPdf();
+      expect(mockPage.pdf.calledOnce).to.equal(true);
+      expect(pdfService.DatastreamService.addDatastream.firstCall.args[1].fileId).to.match(/^rdmp-pdf-/);
+    } finally {
+      delete globalAny.RecordRenditionJob;
+    }
+  });
+
+  it('persists the failed attempt and releases the claim during retry backoff', async () => {
+    const { claim, key, update } = mockSavedVersion();
+    try {
+      mockPage.$eval = sinon.stub().resolves('2');
+      mockPage.pdf.onFirstCall().rejects(new Error('temporary renderer failure'));
+      await Promise.all([pdfService.processSavedVersionPdf(), pdfService.processSavedVersionPdf()]);
+      expect(mockPage.pdf.callCount).to.equal(1);
+      expect(update.firstCall.args[1].$inc).to.deep.equal({ attempts: 1 });
+      expect(update.lastCall.args[1].$set.status).to.equal('retrying');
+      expect(update.lastCall.args[1].$unset).to.deep.equal({ leaseId: '' });
+
+      claim.resolves({ ...key, attempts: 1, renderOptions: { maxRetries: 1 } });
+      mockPage.pdf.onSecondCall().rejects(new Error('renderer failure after restart'));
+      await pdfService.processSavedVersionPdf();
+      expect(mockPage.pdf.callCount).to.equal(2);
+      expect(update.lastCall.args[1].$set.status).to.equal('failed');
+    } finally {
+      delete globalAny.RecordRenditionJob;
+    }
+  });
+
+  it('adopts an already stored artifact after losing its publication lease', async () => {
+    const { claim, key, update } = mockSavedVersion();
+    try {
+      mockPage.$eval = sinon.stub().resolves('2');
+      update.withArgs(sinon.match.any, sinon.match.has('$set', sinon.match.has('status', 'ready')))
+        .onFirstCall().resolves({ matchedCount: 0 }).onSecondCall().resolves({ matchedCount: 1 });
+
+      await pdfService.processSavedVersionPdf();
+      const fileId = pdfService.DatastreamService.addDatastream.firstCall.args[1].fileId;
+      expect(update.args.some(([, mutation]: [unknown, any]) => mutation.$set?.artifactId === fileId)).to.equal(true);
+      claim.onSecondCall().resolves({ ...key, artifactId: fileId, attempts: 1 });
+      await pdfService.processSavedVersionPdf();
+      expect(mockPage.pdf.calledOnce).to.equal(true);
+      expect(pdfService.DatastreamService.addDatastream.calledOnce).to.equal(true);
+      expect(update.lastCall.args[1].$set).to.deep.equal({ status: 'ready', fileId });
+    } finally {
+      delete globalAny.RecordRenditionJob;
+    }
+  });
+
+  it('removes a late promotion after confirming the job was superseded', async () => {
+    const { update } = mockSavedVersion();
+    globalAny.RecordRenditionJob.find.resolves([{ status: 'superseded' }]);
+    pdfService.DatastreamService.removeDatastream = sinon.stub().resolves();
+    mockPage.$eval = sinon.stub().resolves('2');
+    update.withArgs(sinon.match.any, sinon.match.has('$set', sinon.match.has('status', 'ready')))
+      .resolves({ matchedCount: 0 });
+    try {
+      await pdfService.processSavedVersionPdf();
+      const datastream = pdfService.DatastreamService.addDatastream.firstCall.args[1];
+      sinon.assert.calledOnceWithExactly(pdfService.DatastreamService.removeDatastream, 'oid', sinon.match.has('fileId', datastream.fileId));
+    } finally {
+      delete globalAny.RecordRenditionJob;
+    }
+  });
+
+  it('does not share staging or promotion across workers when ownership expires during a write', async () => {
+    const { update, claim, key } = mockSavedVersion();
+    mockPage.$eval = sinon.stub().resolves('2');
+    const staging = { put: sinon.stub().resolves(), delete: sinon.stub().resolves() };
+    globalAny.StorageManagerService.stagingDisk = () => staging;
+    let resumeWrite!: () => void;
+    staging.put.onFirstCall().returns(new Promise<void>(resolve => { resumeWrite = resolve; }));
+    const replacement = new pdfService.constructor();
+    replacement.DatastreamService = pdfService.DatastreamService;
+    sinon.stub(replacement, 'launchBrowser').resolves(mockBrowser);
+    try {
+      const first = pdfService.processSavedVersionPdf();
+      await waitForAssertion(() => sinon.assert.calledOnce(staging.put));
+      const abandoned = staging.put.firstCall.args[0];
+      const oldLeaseId = update.firstCall.args[0].leaseId;
+      update.withArgs(sinon.match({ leaseId: oldLeaseId }), sinon.match.has('$set', sinon.match.has('leaseUntil')))
+        .resolves({ matchedCount: 0 });
+      replacement.DatastreamService.listDatastreams.withArgs('oid', abandoned).resolves([]);
+      replacement.DatastreamService.removeDatastream = sinon.stub().resolves();
+      claim.onSecondCall().resolves({ ...key, attempts: 1, artifactId: abandoned });
+      await replacement.processSavedVersionPdf();
+      const published = staging.put.secondCall.args[0];
+      expect(published).not.to.equal(abandoned);
+      resumeWrite();
+      await first;
+
+      expect(replacement.DatastreamService.addDatastream.calledOnce).to.equal(true);
+      expect(replacement.DatastreamService.addDatastream.firstCall.args[1].fileId).to.equal(published);
+      sinon.assert.calledOnceWithExactly(staging.delete, abandoned);
+      expect(replacement.DatastreamService.removeDatastream.firstCall.args[1].fileId).to.equal(abandoned);
+    } finally {
+      delete globalAny.RecordRenditionJob;
+    }
+  });
+
+  it('publishes a recovered verified artifact as history after the record advances', async () => {
+    const { claim, key, update, record } = mockSavedVersion();
+    const fileId = 'plan-pdf-oid-1733000000000-12345678-1234-1234-1234-123456789abc.pdf';
+    claim.onFirstCall().resolves({ ...key, artifactId: fileId, attempts: 1 });
+    globalAny.sails.services.recordsservice.getMeta.resolves({ ...record, revision: 3 });
+    try {
+      await pdfService.processSavedVersionPdf();
+      expect(mockPage.pdf.called).to.equal(false);
+      expect(pdfService.DatastreamService.addDatastream.called).to.equal(false);
+      expect(update.lastCall.args[1].$set).to.deep.equal({ status: 'ready', fileId });
+    } finally {
+      delete globalAny.RecordRenditionJob;
+    }
+  });
+
+  it('marks a job for a removed brand terminal', async () => {
+    const { update } = mockSavedVersion();
+    globalAny.BrandingService.getBrandById = sinon.stub().returns(undefined);
+    try {
+      await pdfService.processSavedVersionPdf();
+      expect(update.lastCall.args[1].$set.status).to.equal('failed');
+      expect(mockPage.pdf.called).to.equal(false);
+    } finally {
+      delete globalAny.RecordRenditionJob;
+    }
+  });
+
+  it('discards PDF bytes if the page represents a newer save', async () => {
+    const { update } = mockSavedVersion();
+    try {
+      mockPage.$eval = sinon.stub().onFirstCall().resolves('2').onSecondCall().resolves('3');
+      await pdfService.processSavedVersionPdf();
+      expect(mockPage.pdf.calledOnce).to.equal(true);
+      expect(pdfService.DatastreamService.addDatastream.called).to.equal(false);
+      expect(update.lastCall.args[1].$set.status).to.equal('superseded');
+    } finally {
+      delete globalAny.RecordRenditionJob;
+    }
+  });
+
   it('records a startAudit + completeAudit pair on successful PDF generation', async () => {
     const record = { metaMetadata: { brandId: 1 } };
     const options = {};

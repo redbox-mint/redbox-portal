@@ -11,6 +11,11 @@ export { Attachment } from './Attachment';
 export { Controllers } from './CoreController';
 export { Services } from './CoreService';
 export { Datastream } from './Datastream';
+export {
+  claimRecordRenditionJob, getRecordRenditionJob, listPreviousRecordRenditions,
+  recordRenditionJobKey, registerRecordRenditionJob,
+  type RecordRenditionJobKey, type RecordRenditionJobRow, type RecordRenditionJobState
+} from './record-rendition-job';
 export { StorageServiceResponse, StorageMutationResponse } from './StorageServiceResponse';
 export {
   RecordSaveResponse,

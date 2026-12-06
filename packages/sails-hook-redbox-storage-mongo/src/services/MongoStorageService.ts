@@ -28,6 +28,7 @@ import {
   assertRelatedDisplayBatchAllowed,
   normalizeRelatedReferences,
   withoutRuntimeRecordProperties,
+  type SavedRevisionHookWork,
   Services as services,
   StorageManagerService as StorageManagerServiceTypes,
   DatastreamService,
@@ -100,6 +101,7 @@ import {
 const { flatten } = transforms;
 const UTF8_BOM = '\uFEFF';
 // Index builds can legitimately be silent for minutes. Mongo drivers 6/7 pass this command override to the socket.
+const SAVED_REVISION_HOOK_RECOVERY_GRACE_MS = 5 * 60_000;
 const indexBuildOptions = { socketTimeoutMS: 0, maxTimeMS: 0 };
 
 const CSV_DANGEROUS_PREFIX = /^[=+\-@\t\r\n]/;
@@ -394,6 +396,9 @@ export namespace Services {
       'setRecordFields',
       'scanFigshareRecords',
       'findFigshareArticleRecords',
+      'pendingSavedRevisionHooks',
+      'markSavedRevisionHooksReady',
+      'acknowledgeSavedRevisionHooks',
       'readyFigshareIntent',
       'pendingFigshareIntents',
       'recoverStaleFigshareIntents',
@@ -1003,6 +1008,10 @@ export namespace Services {
           'figshareSyncIntent.requestedAt': 1,
         },
         indexBuildOptions
+      );
+      await recordCol.createIndex(
+        { redboxOid: 1, 'savedRevisionHookIntent.token': 1 },
+        { ...indexBuildOptions, partialFilterExpression: { 'savedRevisionHookIntent.token': { $exists: true } } }
       );
       await this.createIndices(this.db);
       this.gridFsBucket = new GridFSBucket(this.db);
@@ -1625,6 +1634,13 @@ export namespace Services {
       serverRecord.revision = INITIAL_RECORD_REVISION;
       serverRecord.recordVersion = 1;
       delete serverRecord.figshareSyncIntent;
+      if (options?.savedRevisionHookIntent) {
+        serverRecord.savedRevisionHookIntent = {
+          ...options.savedRevisionHookIntent,
+          revision: INITIAL_RECORD_REVISION,
+          dispatchAfter: Date.now() + SAVED_REVISION_HOOK_RECOVERY_GRACE_MS,
+        };
+      }
       if (options?.figshareIntent) {
         const { saveToken, readiness, intents } = options.figshareIntent;
         const requestedAt = new Date().toISOString();
@@ -1752,11 +1768,11 @@ export namespace Services {
         return this.notApplied(response, 'brand-mismatch', 'Record was not found');
       }
 
-      const update: JsonMap | JsonMap[] = options?.figshareIntent
+      const update: JsonMap | JsonMap[] = options?.figshareIntent || options?.savedRevisionHookIntent
         ? (() => {
             const intent = options.figshareIntent;
             const requestedAt = new Date().toISOString();
-            const save = {
+            const save = intent && {
               saveToken: intent.saveToken,
               readiness: intent.readiness,
               requestedAt,
@@ -1768,7 +1784,7 @@ export namespace Services {
             assignments.lastSaveDate = { $literal: requestedAt };
             assignments.revision = { $add: [{ $ifNull: ['$revision', INITIAL_RECORD_REVISION] }, 1] };
             assignments.recordVersion = { $add: [{ $ifNull: ['$recordVersion', 0] }, 1] };
-            assignments.figshareSyncIntent = {
+            if (intent) assignments.figshareSyncIntent = {
               $mergeObjects: [
                 { $literal: { ...intent, pending: true, requestedAt } },
                 {
@@ -1777,7 +1793,15 @@ export namespace Services {
                 },
               ],
             };
-            return [{ $set: assignments }, deriveFigshareIntent];
+            if (options.savedRevisionHookIntent) {
+              assignments.savedRevisionHookIntent = {
+                $mergeObjects: [
+                  { $literal: options.savedRevisionHookIntent },
+                  { revision: assignments.revision, dispatchAfter: Date.now() + SAVED_REVISION_HOOK_RECOVERY_GRACE_MS },
+                ],
+              };
+            }
+            return [{ $set: assignments }, ...(intent ? [deriveFigshareIntent] : [])];
           })()
         : {
             $set: { ...candidate, lastSaveDate: new Date().toISOString() },
@@ -2338,6 +2362,42 @@ export namespace Services {
       );
       return { updated: result != null, recordVersion: result?.recordVersion };
     }
+    public async pendingSavedRevisionHooks(limit: number, afterOid: string): Promise<SavedRevisionHookWork[]> {
+      const rows = await this.recordCol.find({
+        redboxOid: { $gt: afterOid },
+        'savedRevisionHookIntent.token': { $exists: true },
+        // Old intents had no initialising window. An abandoned save becomes
+        // eligible after the grace period so a restart cannot lose its work.
+        $or: [
+          { 'savedRevisionHookIntent.dispatchAfter': { $lte: Date.now() } },
+          { 'savedRevisionHookIntent.dispatchAfter': { $exists: false } },
+        ],
+      }, { projection: { redboxOid: 1, 'metaMetadata.brandId': 1, savedRevisionHookIntent: 1 } })
+        .sort({ redboxOid: 1 }).limit(limit).toArray();
+      return rows.map(row => ({
+        oid: String(row.redboxOid),
+        brandId: String(row.metaMetadata?.brandId ?? ''),
+        revision: row.savedRevisionHookIntent.revision,
+        intent: row.savedRevisionHookIntent,
+      }));
+    }
+
+    public async markSavedRevisionHooksReady(oid: string, token: string, revision: number): Promise<boolean> {
+      const result = await this.recordCol.updateOne({
+        redboxOid: oid, revision, 'savedRevisionHookIntent.token': token,
+      }, { $set: { 'savedRevisionHookIntent.revision': revision, 'savedRevisionHookIntent.dispatchAfter': 0 } });
+      return result.matchedCount === 1;
+    }
+
+    public async acknowledgeSavedRevisionHooks(work: SavedRevisionHookWork): Promise<void> {
+      await this.recordCol.updateOne({
+        redboxOid: work.oid,
+        'metaMetadata.brandId': work.brandId,
+        'savedRevisionHookIntent.token': work.intent.token,
+        'savedRevisionHookIntent.revision': work.revision,
+      }, { $unset: { savedRevisionHookIntent: '' } });
+    }
+
     public async readyFigshareIntent(oid: string, saveToken: string): Promise<boolean> {
       const result = await this.recordCol.updateOne({ redboxOid: oid, ...figshareSaveFilter(saveToken) }, [
         {

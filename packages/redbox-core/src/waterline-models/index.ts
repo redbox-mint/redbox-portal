@@ -1,5 +1,6 @@
 export * from './SavedGrid';
 import { SavedGridWLDef } from './SavedGrid';
+import { RecordRenditionJobWLDef } from './RecordRenditionJob';
 export * from './AttachmentAccessAudit';
 export * from './AttachmentMetadata';
 export * from './AppConfig';
@@ -116,6 +117,7 @@ import { GenerationFieldProvenanceWLDef } from './GenerationFieldProvenance';
 // and registered via the core-loader's registerModels() mechanism
 export const WaterlineModels = {
   SavedGrid: SavedGridWLDef,
+  RecordRenditionJob: RecordRenditionJobWLDef,
   AttachmentAccessAudit: AttachmentAccessAuditWLDef,
   AttachmentMetadata: AttachmentMetadataWLDef,
   AppConfig: AppConfigWLDef,

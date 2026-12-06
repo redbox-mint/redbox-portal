@@ -663,7 +663,11 @@ describe('MongoStorageService', function () {
 
     await service.performInit();
     await service.performInit();
-    expect(recordCollection.createIndex.calledTwice).to.be.true;
+    expect(recordCollection.createIndex.callCount).to.equal(3);
+    expect(recordCollection.createIndex.lastCall.args).to.deep.equal([
+      { redboxOid: 1, 'savedRevisionHookIntent.token': 1 },
+      { socketTimeoutMS: 0, maxTimeMS: 0, partialFilterExpression: { 'savedRevisionHookIntent.token': { $exists: true } } },
+    ]);
     expect(service.recordCol).to.equal(recordCollection);
     expect(service.gridFsBucket).to.be.ok;
     expect(mockSails.emit.getCalls().map(call => call.args[0])).to.deep.equal([
@@ -978,6 +982,48 @@ describe('MongoStorageService', function () {
 
     expect(mockSails.log.error.calledWith('Failed to create record audit index:')).to.be.true;
     expect(recordCollection.createIndexes.calledOnce).to.be.true;
+  });
+
+  it('stamps saved-revision work atomically and clears only its matching acknowledgement', async function () {
+    const intent = { token: 'save-token', modes: ['onUpdate'] as const, actor: { username: 'researcher' } };
+    const candidate = { redboxOid: 'oid-1', metaMetadata: { brandId: 'brand-1' }, metadata: { title: 'Saved' } };
+    await service.create(null, candidate, null, undefined, { savedRevisionHookIntent: intent });
+    expect(recordCollection.insertOne.firstCall.args[0].savedRevisionHookIntent).to.deep.include({ ...intent, revision: 0 });
+
+    await service.updateMeta(null, 'oid-1', candidate, undefined, { savedRevisionHookIntent: intent });
+    const [{ $set: update }] = recordCollection.findOneAndUpdate.firstCall.args[1];
+    expect(update.savedRevisionHookIntent.$mergeObjects[0]).to.deep.equal({ $literal: intent });
+    expect(update.savedRevisionHookIntent.$mergeObjects[1]).to.deep.include({ revision: update.revision });
+    expect(update.savedRevisionHookIntent.$mergeObjects[1].dispatchAfter).to.be.greaterThan(Date.now());
+
+    const cursor = {
+      sort: sandbox.stub().returnsThis(),
+      limit: sandbox.stub().returnsThis(),
+      toArray: sandbox.stub().resolves([{ ...candidate, savedRevisionHookIntent: { ...intent, revision: 1 } }]),
+    };
+    recordCollection.find = sandbox.stub().returns(cursor);
+    recordCollection.updateOne = sandbox.stub().resolves({ matchedCount: 1 });
+    const [work] = await service.pendingSavedRevisionHooks(10, 'cursor');
+    expect(work).to.include({ oid: 'oid-1', brandId: 'brand-1', revision: 1 });
+    expect(recordCollection.find.firstCall.args[0]).to.deep.include({
+      redboxOid: { $gt: 'cursor' }, 'savedRevisionHookIntent.token': { $exists: true },
+    });
+    expect(recordCollection.find.firstCall.args[0].$or[0]['savedRevisionHookIntent.dispatchAfter'].$lte)
+      .to.be.at.most(Date.now());
+    expect(cursor.limit.calledOnceWithExactly(10)).to.be.true;
+    expect(await service.markSavedRevisionHooksReady('oid-1', intent.token, 1)).to.equal(true);
+    expect(recordCollection.updateOne.firstCall.args).to.deep.equal([
+      { redboxOid: 'oid-1', revision: 1, 'savedRevisionHookIntent.token': intent.token },
+      { $set: { 'savedRevisionHookIntent.revision': 1, 'savedRevisionHookIntent.dispatchAfter': 0 } },
+    ]);
+    recordCollection.updateOne.resetHistory();
+    await service.acknowledgeSavedRevisionHooks(work);
+    expect(recordCollection.updateOne.calledOnceWithExactly({
+      redboxOid: 'oid-1',
+      'metaMetadata.brandId': 'brand-1',
+      'savedRevisionHookIntent.token': intent.token,
+      'savedRevisionHookIntent.revision': 1,
+    }, { $unset: { savedRevisionHookIntent: '' } })).to.be.true;
   });
 
   it('strips runtime enrichment from native create, update and batch payloads only at the root', async function () {
