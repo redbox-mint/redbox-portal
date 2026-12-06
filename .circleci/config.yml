@@ -26,7 +26,7 @@ jobs:
           name: Run lint
           command: npm run lint
       - run:
-          name: Test npm publish version handling
+          name: Check npm publish versions and Agenda peers
           command: bash support/build/npm-publish-backend-packages.test.sh
       - run:
           name: Test Docker tag handling
