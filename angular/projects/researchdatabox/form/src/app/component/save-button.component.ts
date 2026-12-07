@@ -2,6 +2,7 @@ import {Component, computed, DestroyRef, effect, inject, signal, ChangeDetection
 import {SaveButtonComponentName, SaveButtonFieldComponentDefinitionOutline} from '@researchdatabox/sails-ng-common';
 import {FormFieldCompMapEntry, ModifyOptions} from '@researchdatabox/portal-ng-common';
 import {createFormSaveRequestedEvent} from '../form-state';
+import {TabComponent} from './tab.component';
 import {ButtonBaseComponent} from "./button-base.component";
 
 @Component({
@@ -96,8 +97,11 @@ export class SaveButtonComponent extends ButtonBaseComponent {
       // Redirect template resolution yields even without a configured redirect.
       // Recheck the action boundary before publishing into the save pipeline.
       if (!stillCurrent() || this.disabled()) return;
+      const tabContainer = this.componentDefinition?.config?.keepTabOnCreate;
+      const tab = tabContainer && !oid ? this.getFormComponent.getComponentDefByName(tabContainer)?.component : null;
       this.eventBus.publish(
         createFormSaveRequestedEvent({
+          ...(tab instanceof TabComponent && tab.activeTabId ? { focusTabOnCreate: tab.activeTabId } : {}),
           force: this.componentDefinition?.config?.forceSave || this.hasTargetStep(),
           operation: this.componentDefinition?.config?.operation,
           targetStep: this.componentDefinition?.config?.targetStep,

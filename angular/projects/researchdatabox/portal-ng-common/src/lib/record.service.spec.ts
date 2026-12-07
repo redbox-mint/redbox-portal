@@ -1,5 +1,6 @@
 import { APP_BASE_HREF } from '@angular/common';
 import { HttpClientTestingModule, HttpTestingController } from '@angular/common/http/testing';
+import { firstValueFrom } from 'rxjs';
 import { fakeAsync, tick, flushMicrotasks, TestBed } from '@angular/core/testing';
 import { ConfigService } from './config.service';
 import { getStubConfigService } from './helper.spec';
@@ -38,6 +39,26 @@ describe('RecordService', () => {
 
   afterEach(() => {
     httpTestingController.verify();
+  });
+
+  it('requests PDF status for the exact encoded record, revision and prefix', async () => {
+    for (const wrap of [false, true]) {
+      const result = firstValueFrom(recordService.getVersionedPdfStatus('record/1', 0, 'plan-pdf'));
+      const request = httpTestingController.expectOne(req => req.url.endsWith('/record/pdfStatus/record%2F1'));
+      expect(request.request.method).toBe('GET');
+      expect(request.request.params.get('revision')).toBe('0');
+      expect(request.request.params.get('prefix')).toBe('plan-pdf');
+      const pdf = { status: 'retrying' } as const;
+      request.flush(wrap ? { data: { pdf } } : { pdf });
+      await expectAsync(result).toBeResolvedTo(pdf);
+    }
+  });
+
+  it('treats an absent PDF outcome as an unavailable status response', async () => {
+    const result = firstValueFrom(recordService.getVersionedPdfStatus('record', 2, 'plan-pdf'));
+    const rejection = expectAsync(result).toBeRejectedWithError('Record PDF status is unavailable.');
+    httpTestingController.expectOne(req => req.url.endsWith('/record/pdfStatus/record')).flush({ data: {} });
+    await rejection;
   });
 
   it('refreshes unsaved references through the CSRF-enabled session endpoint', async () => {

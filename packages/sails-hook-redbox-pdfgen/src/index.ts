@@ -2,6 +2,7 @@ import '@researchdatabox/redbox-core';
 import { defineRedboxHook, type HookRegistrationMap } from '@researchdatabox/redbox-core';
 import * as path from 'path';
 import { PDFGEN_CONFIG_MODEL } from './api/configmodels/PDFGenConfig';
+import { PdfStatusController } from './api/controllers/PdfStatusController';
 import { ServiceExports } from './api/services';
 import { agendaQueue, mergeAgendaQueueJobs } from './config/agendaQueue.js';
 import { pdfgen } from './config/pdfgen.js';
@@ -69,8 +70,12 @@ const hook = defineRedboxHook({
   registerRedboxConfig(): HookRegistrationMap {
     return {
       pdfgen,
+      routes: {
+        'get /:branding/:portal/record/pdfStatus/:oid': 'PdfStatusController.status',
+      },
     };
   },
+  registerRedboxControllers: () => ({ PdfStatusController: new PdfStatusController().exports() }),
   registerRedboxServices(): HookRegistrationMap {
     return ServiceExports;
   },

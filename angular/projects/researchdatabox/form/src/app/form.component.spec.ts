@@ -2199,6 +2199,35 @@ describe('FormComponent', () => {
     }
   }
 
+  for (const reloadFails of [false, true]) {
+    it(`preserves the encoded tab on first save when the in-place reload ${reloadFails ? 'fails' : 'succeeds'}`, async () => {
+      const { fixture, formComponent } = await createConcurrencyTestForm(false, undefined, '');
+      formComponent.formDefMap!.formConfigMeta = { editableRowPaths: [] };
+      const location = fixture.debugElement.injector.get(Location);
+      const replaceState = spyOn(location, 'replaceState');
+      const navigate = spyOn<any>(formComponent, 'changeLocationHref');
+      const reload = spyOn(formComponent, 'downloadAndCreateFormComponents').and.callFake(async () => {
+        expect(formComponent.oid()).toBe('oid-created');
+        if (reloadFails) throw new Error('reload failed');
+      });
+      const http = TestBed.inject(HttpTestingController);
+      const url = formComponent.recordService.brandingAndPortalUrl;
+      formComponent.form!.get('title')!.markAsDirty();
+
+      const saving = formComponent.saveForm({ focusTabOnCreate: 'Final review' });
+      http.expectOne({ method: 'POST', url: `${url}/recordmeta/rdmp` }).flush({
+        meta: { outcome: 'saved', oid: 'oid-created', concurrency: { revision: 1, savedRevision: 0 } },
+      });
+      await saving;
+
+      const path = '/default/rdmp/record/edit/oid-created?focusTabId=Final%20review';
+      expect(replaceState).toHaveBeenCalledWith(path);
+      expect(reload).toHaveBeenCalledOnceWith(undefined, 0);
+      if (reloadFails) expect(navigate).toHaveBeenCalledOnceWith(path, true);
+      else expect(navigate).not.toHaveBeenCalled();
+    });
+  }
+
   it('keeps an edit made during create when the saved record needs to reopen', async () => {
     const { fixture, formComponent } = await createConcurrencyTestForm(false, undefined, '');
     formComponent.formDefMap!.formConfigMeta = { editableRowPaths: [] };

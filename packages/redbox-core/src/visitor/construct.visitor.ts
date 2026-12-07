@@ -898,6 +898,7 @@ export class ConstructFormConfigVisitor extends FormConfigVisitor {
     this.sharedProps.sharedPopulateFieldComponentConfig(item.config, config);
 
     this.sharedProps.setPropOverride('integrationNames', item.config, config);
+    this.sharedProps.setPropOverride('versionedPdf', item.config, config);
     this.sharedProps.setPropOverride('pollIntervalMs', item.config, config);
     this.sharedProps.setPropOverride('maxPollAttempts', item.config, config);
     this.sharedProps.setPropOverride('heading', item.config, config);
@@ -1308,6 +1309,7 @@ export class ConstructFormConfigVisitor extends FormConfigVisitor {
     this.sharedProps.setPropOverride('disableWhenInvalid', item.config, config);
     this.sharedProps.setPropOverride('disableWhenPristine', item.config, config);
     this.sharedProps.setPropOverride('closeOnSave', item.config, config);
+    this.sharedProps.setPropOverride('keepTabOnCreate', item.config, config);
     this.sharedProps.setPropOverride('redirectLocation', item.config, config);
     this.sharedProps.setPropOverride('redirectDelaySeconds', item.config, config);
   }

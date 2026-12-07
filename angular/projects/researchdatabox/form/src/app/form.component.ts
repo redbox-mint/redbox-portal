@@ -345,6 +345,8 @@ export class FormComponent extends BaseComponent implements OnDestroy {
   private readonly serverSyncService = inject(FormServerSyncService);
   private readonly recordBaselineState = signal<FormRecordBaselineState | null>(null);
   public readonly recordBaseline = this.recordBaselineState.asReadonly();
+  private readonly firstSaveRevision = signal<number | undefined>(undefined);
+  public readonly reopenedCreateRevision = this.firstSaveRevision.asReadonly();
   private readonly formConflictState = signal<FormConflictState | null>(null);
   public readonly conflictState = this.formConflictState.asReadonly();
   public readonly saveNavigationPending = signal(false);
@@ -569,11 +571,12 @@ export class FormComponent extends BaseComponent implements OnDestroy {
     }
   }
 
-  public async downloadAndCreateFormComponents(formConfig?: FormConfigFrame): Promise<void> {
+  public async downloadAndCreateFormComponents(formConfig?: FormConfigFrame, createRevision?: number): Promise<void> {
     if (this.isDestroyed) return;
     const revision = ++this.formLoadRevision;
     const isCurrentLoad = () => !this.isDestroyed && revision === this.formLoadRevision;
     this.clearLoadedForm();
+    this.firstSaveRevision.set(createRevision);
     this.store.dispatch(GenerationActions.reset());
     this.generationProvenance.clear();
     try {
@@ -802,6 +805,7 @@ export class FormComponent extends BaseComponent implements OnDestroy {
           closeOnSave,
           redirectLocation,
           redirectDelaySeconds,
+          ...(evt.focusTabOnCreate ? { focusTabOnCreate: evt.focusTabOnCreate } : {}),
         });
       });
     this.subMaps['saveSuccessRedirectSub'] = this.eventBus
@@ -2136,6 +2140,7 @@ export class FormComponent extends BaseComponent implements OnDestroy {
           // open only when required save work remains incomplete.
           const isComplete = response.isComplete();
           if (response.wasPersisted()) {
+            this.firstSaveRevision.set(undefined);
             this.hasUnconfirmedSaveEdits = false;
             this.loggerService.info(`${this.logName}: Form submitted successfully:`, response);
             if (!resolutionRetryAttempted) submitted?.markSaved(response.savedRowProofs, response.confirmedListPaths);
@@ -2293,8 +2298,15 @@ export class FormComponent extends BaseComponent implements OnDestroy {
               })
             );
             if (reopenCreated) {
-              leavingCreatedRecord = true;
-              this.finishCreateNavigation(this.buildRecordPath('edit', oid));
+              const editPath = this.buildRecordPath('edit', oid);
+              if (options?.focusTabOnCreate && !options.closeOnSave) {
+                await this.openCreatedRecordInTab(
+                  editPath, options.focusTabOnCreate, response.concurrency?.savedRevision
+                );
+              } else {
+                leavingCreatedRecord = true;
+                this.finishCreateNavigation(editPath);
+              }
             } else if (reloadChangedForm) {
               this.reloadSavedRecordForm(oid);
             }
@@ -3553,6 +3565,21 @@ export class FormComponent extends BaseComponent implements OnDestroy {
     const oid = this.trimmedParams.oid();
     if (event.persisted && this.creatingRecord() && oid) {
       this.finishCreateNavigation(this.buildRecordPath('edit', oid));
+    }
+  }
+
+  private async openCreatedRecordInTab(editPath: string, tab: string, savedRevision?: number): Promise<void> {
+    const path = `${editPath}?focusTabId=${encodeURIComponent(tab)}`;
+    try {
+      // Load the authoritative edit configuration and row proofs without
+      // replacing the document or losing the active tab after the first save.
+      this.locationService.replaceState(path);
+      this.refreshRequestParamsFromUrl(path);
+      this.formName.set('');
+      await this.downloadAndCreateFormComponents(undefined, savedRevision);
+    } catch (error) {
+      this.loggerService.error(`${this.logName}: Could not open the saved record in its tab`, error);
+      this.finishCreateNavigation(path);
     }
   }
 

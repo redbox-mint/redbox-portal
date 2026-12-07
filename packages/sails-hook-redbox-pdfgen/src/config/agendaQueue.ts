@@ -42,8 +42,16 @@ export function mergeAgendaQueueJobs(
   return mergedJobs;
 }
 
+export const PDF_RENDITION_DISPATCH_JOB = 'PDFService-ProcessSavedRenditions';
+
 export const agendaQueue: AgendaQueueConfig = {
   jobs: {
+    [PDF_RENDITION_DISPATCH_JOB]: {
+      fnName: 'pdfservice.processSavedVersionPdf',
+      backend: 'mongodb',
+      options: { lockLifetime: 120_000, lockLimit: 1, concurrency: 1 },
+      schedule: { method: 'every', intervalOrSchedule: '15 seconds' },
+    },
     'PDFService-CreatePDF': {
       fnName: 'rdmpservice.queuedTriggerSubscriptionHandler',
       options: {
