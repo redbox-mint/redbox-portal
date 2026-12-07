@@ -169,7 +169,11 @@ async function convertLegacyRecordOidIndex(db: Db, collection: Collection): Prom
       { collMod, index: { name, ...index }, writeConcern: { w: 'majority', wtimeout: MAJORITY_TIMEOUT_MS } },
       { ...indexBuildOptions, ...primary }
     );
-    if (result.ok !== 1 || result.writeConcernError) throw new Error('MongoDB did not acknowledge collMod.');
+    if (result.ok !== 1 || result.writeConcernError) {
+      // Keep only the numeric code. The server message is not needed for diagnosis.
+      const code = result.writeConcernError?.code;
+      throw Object.assign(new Error('MongoDB did not acknowledge collMod.'), typeof code === 'number' ? { code } : {});
+    }
     return result;
   };
   const readState = async () => {

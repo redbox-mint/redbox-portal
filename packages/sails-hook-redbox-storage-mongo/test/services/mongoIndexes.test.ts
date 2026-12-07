@@ -347,9 +347,22 @@ describe('Mongo storage index reconciliation', function () {
     command.onSecondCall().resolves({ ok: 1, writeConcernError: { code: 64, errmsg: privateOid } });
     indexes.onSecondCall().resolves([{ ...nonUniqueOid, prepareUnique: true }]);
 
-    await assert.rejects(reconcile, (error: Error) => assertRecovery(error, 'prepared', privateOid));
+    await assert.rejects(reconcile, (error: Error) => {
+      assert.match(error.message, /MongoDB code 64/);
+      return assertRecovery(error, 'prepared', privateOid);
+    });
 
     sinon.assert.calledTwice(command);
+  });
+
+  it('completes the conversion from an index left prepared by an earlier attempt', async function () {
+    const { command, onUpgrade, createIndexes, reconcile } = setup([{ ...nonUniqueOid, prepareUnique: true }]);
+    await reconcile();
+
+    sinon.assert.calledTwice(command);
+    assert.deepEqual(command.secondCall.args[0].index, { name: 'redboxOid_1', unique: true });
+    sinon.assert.calledOnce(onUpgrade);
+    assert.equal(createIndexes.firstCall.thisValue, majority);
   });
 
   it('reports an unprepared index after an unknown conversion error', async function () {
