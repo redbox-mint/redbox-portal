@@ -2,7 +2,7 @@
   "dependencies": {
     "@usebruno/cli": "4.4.0",
     "cheerio": "1.2.0",
-    "ws": "8.23.0"
+    "ws": "8.23.1"
   },
   "overrides": {
     "@types/node": "25.6.0",
