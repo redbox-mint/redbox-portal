@@ -170,19 +170,14 @@ async function convertLegacyRecordOidIndex(
     return current.prepareUnique ? 'prepared' : 'not prepared';
   };
 
-  let preparedHere = false;
   let upgraded: boolean;
   try {
-    const prepared = await modify({ prepareUnique: true });
-    // A successful no-op can mean another initializer prepared the index.
-    preparedHere = prepared.prepareUnique_new === true;
+    // Leave prepareUnique set on failure. Another initializer may be converting the same index.
+    await modify({ prepareUnique: true });
     upgraded = (await modify({ unique: true })).unique_new === true;
   } catch (error) {
-    let state = await readState();
+    const state = await readState();
     const cannotConvert = error instanceof Error && 'code' in error && error.code === 359;
-    if (preparedHere && cannotConvert && state === 'prepared') {
-      state = await modify(reset).then(() => 'not prepared' as const, readState);
-    }
     if (state === 'unique') {
       onUpgrade(upgradeMessage);
       return;

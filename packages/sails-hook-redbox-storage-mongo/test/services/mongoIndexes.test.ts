@@ -217,7 +217,7 @@ describe('Mongo storage index reconciliation', function () {
     sinon.assert.notCalled(onUpgrade);
   });
 
-  it('clears its acknowledged prepare after a definite conversion failure and reports counts only', async function () {
+  it('leaves prepareUnique set after a definite conversion failure and reports counts only', async function () {
     const { indexes, command, onUpgrade, reconcile } = setup();
     indexes.onSecondCall().resolves([{ ...nonUniqueOid, prepareUnique: true }]);
     const privateOid = 'private-oid';
@@ -225,26 +225,10 @@ describe('Mongo storage index reconciliation', function () {
 
     await assert.rejects(reconcile, (error: Error) => {
       assert.match(error.message, /MongoDB code 359.*MongoDB reported 1 duplicated value\(s\)/);
-      return assertRecovery(error, 'not prepared', privateOid);
+      return assertRecovery(error, 'prepared', privateOid);
     });
-    sinon.assert.calledThrice(command);
-    assert.deepEqual(command.thirdCall.args, [
-      { collMod: 'record', index: { name: 'redboxOid_1', prepareUnique: false } },
-      options,
-    ]);
-    sinon.assert.notCalled(onUpgrade);
-  });
-
-  it('keeps an existing prepare after a definite conversion failure', async function () {
-    const { indexes, command, reconcile } = setup();
-    const privateOid = 'private-oid';
-    command.onFirstCall().resolves({ ok: 1 });
-    command.onSecondCall().rejects(invalidConversion(privateOid));
-    indexes.onSecondCall().resolves([{ ...nonUniqueOid, prepareUnique: true }]);
-
-    await assert.rejects(reconcile, (error: Error) => assertRecovery(error, 'prepared', privateOid));
-
     sinon.assert.calledTwice(command);
+    sinon.assert.notCalled(onUpgrade);
   });
 
   it('leaves prepareUnique active when the conversion reply is lost', async function () {
@@ -280,19 +264,6 @@ describe('Mongo storage index reconciliation', function () {
     });
     sinon.assert.calledTwice(command);
     assert.deepEqual(indexes.secondCall.args, [{ readPreference: 'primary' }]);
-  });
-
-  it('reports the observed state when a reset reply is lost', async function () {
-    const { indexes, command, reconcile } = setup();
-    const privateOid = 'private-oid';
-    indexes.resolves([{ ...nonUniqueOid, prepareUnique: true }]);
-    command.onSecondCall().rejects(invalidConversion(privateOid));
-    command.onThirdCall().rejects(new MongoNetworkError(privateOid));
-
-    await assert.rejects(reconcile, (error: Error) => assertRecovery(error, 'prepared', privateOid));
-
-    sinon.assert.calledThrice(command);
-    sinon.assert.calledThrice(indexes);
   });
 
   it('provides recovery commands when the index state cannot be read', async function () {

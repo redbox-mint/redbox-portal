@@ -190,7 +190,7 @@ describeMongo('Mongo storage initialization with a legacy record OID index', fun
     assert.equal(current.prepareUnique, undefined);
   });
 
-  it('clears prepareUnique when MongoDB finds duplicates inserted after the pre-check', async function () {
+  it('leaves prepareUnique set when MongoDB finds duplicates inserted after the pre-check', async function () {
     const oid = 'private-oid';
     const db = adapter.datastores[identity].manager;
     const runCommand = db.command.bind(db);
@@ -204,6 +204,7 @@ describeMongo('Mongo storage initialization with a legacy record OID index', fun
     try {
       await assert.rejects(new Services.MongoStorageService().init(), (error: Error) => {
         assert.match(error.message, /MongoDB code 359.*MongoDB reported 1 duplicated value\(s\)/);
+        assert.match(error.message, /observed index state on the primary is prepared/);
         assert.ok(!error.stack?.includes(oid));
         return true;
       });
@@ -213,7 +214,7 @@ describeMongo('Mongo storage initialization with a legacy record OID index', fun
 
     const current = await oidIndex();
     assert.equal(current.unique, undefined);
-    assert.equal(current.prepareUnique, undefined);
+    assert.equal(current.prepareUnique, true);
     assert.ok(!JSON.stringify(Object.values(log).flatMap(spy => spy.args)).includes(oid));
   });
 

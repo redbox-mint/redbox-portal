@@ -76,10 +76,16 @@ indexes directly and cannot reconcile a legacy index.
 
 Converting the legacy non-unique `record.redboxOid_1` index requires
 MongoDB 6.0 or later, feature compatibility version 6.0 or later, and
-`collMod` privileges on the storage database. Upgrade MongoDB and its
-feature compatibility version before lifting v5 if you are running an
-older version. Pause writes from v4 during the upgrade. Storage only converts
-the full, non-sparse `record.redboxOid_1` index with simple collation.
+`collMod` privileges on the storage database. When the configured OID index
+leaves collation unset, storage also reads the collection's default collation,
+which needs the database-level `listCollections` privilege. Upgrade MongoDB and
+its feature compatibility version before lifting v5 if you are running an
+older version. Pause every writer to the record collection, including v4,
+imports and maintenance jobs, until startup reports the upgrade. A record
+written after the preflight count is checked only for duplicate index keys,
+not for its OID type. Storage only converts
+the full, non-sparse `record.redboxOid_1` index with simple collation, and
+only when the required index also uses simple collation.
 It counts duplicate string OIDs and records with missing, null or non-string
 OIDs before attempting conversion. MongoDB checks the index keys again when
 making the index unique.
@@ -100,11 +106,10 @@ db.record.aggregate(
 db.record.find({ $expr: { $ne: [{ $type: '$redboxOid' }, 'string'] } });
 ```
 
-Storage attempts to clear `prepareUnique` only if its own prepare command
-changed the index and MongoDB then rejected conversion with code 359.
-After an ambiguous error, storage re-reads the index on the primary.
-An already unique index counts as success. Otherwise startup reports
-the observed state and prints the inspection and reset commands.
+Storage never clears `prepareUnique` itself, because another initializer may
+be converting the same index. After a failed conversion, storage re-reads the
+index on the primary. An already unique index counts as success. Otherwise
+startup reports the observed state and prints the inspection and reset commands.
 
 Use the primary and run `db.runCommand({ listIndexes: 'record' })` to inspect
 `redboxOid_1`. If `prepareUnique: true` is present, MongoDB blocks new duplicate
@@ -124,7 +129,7 @@ record writes, then replace the index with the non-unique v4 definition.
 
 ```javascript
 db.record.dropIndex('redboxOid_1');
-db.record.createIndex({ redboxOid: 1 }, { name: 'redboxOid_1' });
+db.record.createIndex({ redboxOid: 1 }, { name: 'redboxOid_1', collation: { locale: 'simple' } });
 ```
 
 Lookups by OID scan the collection until the new index finishes building.
