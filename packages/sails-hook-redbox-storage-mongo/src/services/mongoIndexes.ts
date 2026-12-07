@@ -1,10 +1,19 @@
 import { isDeepStrictEqual } from 'node:util';
-import type { Collection, CreateIndexesOptions, Db, Document, IndexDescription, IndexDescriptionInfo } from 'mongodb';
+import type {
+  CollationOptions,
+  Collection,
+  CreateIndexesOptions,
+  Db,
+  Document,
+  IndexDescription,
+  IndexDescriptionInfo,
+} from 'mongodb';
 
 // Index builds and conversions can legitimately be silent for minutes.
 export const indexBuildOptions = { socketTimeoutMS: 0, maxTimeMS: 0 };
 
 const BOOLEAN_OPTIONS = ['unique', 'sparse', 'hidden'] as const;
+const SIMPLE_COLLATION = { locale: 'simple' };
 const VALUE_OPTIONS = [
   'partialFilterExpression',
   'expireAfterSeconds',
@@ -29,14 +38,25 @@ function indexName(index: IndexDescription): string {
   return index.name ?? keyEntries(index.key).flat().join('_');
 }
 
-function optionsEqual(existing: IndexDescriptionInfo, required: IndexDescription): boolean {
+function optionsEqual(
+  existing: IndexDescriptionInfo,
+  required: IndexDescription,
+  collationsEqual: (existing: CollationOptions, required: CollationOptions) => boolean = isDeepStrictEqual
+): boolean {
   // MongoDB 9 reports the default simple collation explicitly.
-  const simpleCollation = { locale: 'simple' };
   return (
     BOOLEAN_OPTIONS.every(option => Boolean(existing[option]) === Boolean(required[option])) &&
     VALUE_OPTIONS.every(option => isDeepStrictEqual(existing[option], required[option])) &&
     (required.version === undefined || required.version === existing.v) &&
-    isDeepStrictEqual(existing.collation ?? simpleCollation, required.collation ?? simpleCollation)
+    collationsEqual(existing.collation ?? SIMPLE_COLLATION, required.collation ?? SIMPLE_COLLATION)
+  );
+}
+
+function collationsMatchForConversion(existing: CollationOptions, required: CollationOptions): boolean {
+  // MongoDB returns resolved defaults and an ICU version for non-simple collations.
+  if (required.locale === 'simple') return existing.locale === 'simple';
+  return Object.entries(required).every(
+    ([option, value]) => option === 'version' || isDeepStrictEqual(existing[option as keyof CollationOptions], value)
   );
 }
 
@@ -47,7 +67,7 @@ function hasMongoErrorCode(error: unknown, code: number, codeName: string): bool
   );
 }
 
-function mongoErrorCode(error: unknown): string {
+export function mongoErrorCode(error: unknown): string {
   return error instanceof Error && 'code' in error && typeof error.code === 'number'
     ? ` (MongoDB code ${error.code})`
     : '';
@@ -61,43 +81,22 @@ type EnsureIndexesOptions = {
   requiredFields?: readonly string[];
 };
 
-type KeyCounts = { duplicatedValues: number; missingRecords: number };
-
-async function countDuplicateAndMissingKeys(
-  collection: Collection,
-  index: IndexDescription,
-  requiredFields: readonly string[]
-): Promise<KeyCounts> {
-  const fields = keyEntries(index.key).map(([field]) => field);
-  const normalizedValue = (field: string) => ({ $ifNull: [`$${field}`, null] });
+async function countDuplicateKeys(collection: Collection, index: IndexDescription, field: string): Promise<number> {
   const pipeline: Document[] = [
-    {
-      $group: {
-        _id: fields.map(normalizedValue),
-        count: { $sum: 1 },
-        missingRecords: { $sum: { $cond: [{ $in: [null, requiredFields.map(normalizedValue)] }, 1, 0] } },
-      },
-    },
-    {
-      $group: {
-        _id: null,
-        duplicatedValues: { $sum: { $cond: [{ $gt: ['$count', 1] }, 1, 0] } },
-        missingRecords: { $sum: '$missingRecords' },
-      },
-    },
-    { $project: { _id: 0, duplicatedValues: 1, missingRecords: 1 } },
+    { $group: { _id: { $ifNull: [`$${field}`, null] }, count: { $sum: 1 } } },
+    { $match: { count: { $gt: 1 } } },
+    { $count: 'duplicatedValues' },
   ];
   if (index.partialFilterExpression) pipeline.unshift({ $match: index.partialFilterExpression });
-  return (
-    (await collection
-      .aggregate<KeyCounts>(pipeline, {
-        ...indexBuildOptions,
-        allowDiskUse: true,
-        collation: index.collation ?? { locale: 'simple' },
-        readPreference: 'primary',
-      })
-      .next()) ?? { duplicatedValues: 0, missingRecords: 0 }
-  );
+  const counts = await collection
+    .aggregate<{ duplicatedValues: number }>(pipeline, {
+      ...indexBuildOptions,
+      allowDiskUse: true,
+      collation: index.collation ?? SIMPLE_COLLATION,
+      readPreference: 'primary',
+    })
+    .next();
+  return counts?.duplicatedValues ?? 0;
 }
 
 async function upgradeIndex(
@@ -114,14 +113,31 @@ async function upgradeIndex(
 
   // For sparse indexes, let MongoDB check the keys that are actually indexed.
   if (!required.sparse) {
-    let counts: KeyCounts;
+    let duplicatedValues = 0;
+    let missingRecords = 0;
     try {
-      counts = await countDuplicateAndMissingKeys(collection, required, mustBePresent);
+      // Grouping compound keys can lose the correspondence between array elements.
+      if (fields.length === 1) duplicatedValues = await countDuplicateKeys(collection, required, fields[0]);
+      if (mustBePresent.length) {
+        const missing = { $or: mustBePresent.map(field => ({ [field]: null })) };
+        const filter = required.partialFilterExpression
+          ? { $and: [required.partialFilterExpression, missing] }
+          : missing;
+        missingRecords = await collection.countDocuments(filter, {
+          ...indexBuildOptions,
+          collation: required.collation ?? SIMPLE_COLLATION,
+          readPreference: 'primary',
+        });
+      }
     } catch (error) {
       throw new Error(`Cannot check ${target} for duplicate or missing keys${mongoErrorCode(error)}.`);
     }
-    const { duplicatedValues, missingRecords } = counts;
     if (duplicatedValues || missingRecords) {
+      if (fields.length !== 1) {
+        throw new Error(
+          `Cannot make ${target} unique. Found ${missingRecords} record(s) with null or missing required fields. Check for null or missing values in ${mustBePresent.join(', ')}.`
+        );
+      }
       const remediation = `In that collection, group records by the indexed fields (${fields.join(', ')}) and look for counts greater than 1.`;
       const missingSummary = mustBePresent.length
         ? ` and ${missingRecords} record(s) with null or missing required fields`
@@ -137,22 +153,35 @@ async function upgradeIndex(
 
   const collMod = collection.collectionName;
   const commandOptions = { ...indexBuildOptions, readPreference: 'primary' as const };
-  let prepared = false;
+  const upgradeMessage = `Upgraded ${target} to unique.`;
   let converted: Document;
   try {
     await db.command({ collMod, index: { name, prepareUnique: true } }, commandOptions);
-    prepared = true;
     // The primary rejects new duplicate keys after prepareUnique. MongoDB also
     // checks sparse keys, multikey entries and conflicts that appeared during the pre-check.
     converted = await db.command({ collMod, index: { name, unique: true } }, commandOptions);
   } catch (error) {
+    const reset = { collMod, index: { name, prepareUnique: false } };
+    const inspect = { listIndexes: collMod };
+    const recoveryCommands = `In "${db.databaseName}", inspect the index with db.runCommand(${JSON.stringify(inspect)}) and, if it is still prepared and non-unique, clear prepareUnique with db.runCommand(${JSON.stringify(reset)}).`;
+    let current: IndexDescriptionInfo | undefined;
+    try {
+      current = (await collection.indexes({ readPreference: 'primary' })).find(index => index.name === name);
+    } catch (readError) {
+      throw new Error(
+        `Cannot make ${target} unique with collMod${mongoErrorCode(error)}. The index state could not be verified on the primary${mongoErrorCode(readError)} and prepareUnique may be active. ${recoveryCommands}`
+      );
+    }
+    if (current?.unique) {
+      onUpgrade(upgradeMessage);
+      return;
+    }
     let rollbackFailure = '';
-    if (prepared) {
-      const reset = { collMod, index: { name, prepareUnique: false } };
+    if (current?.prepareUnique) {
       try {
         await db.command(reset, commandOptions);
       } catch {
-        rollbackFailure = ` The index is left with prepareUnique enabled. To clear it, run db.runCommand(${JSON.stringify(reset)}) in "${db.databaseName}".`;
+        rollbackFailure = ` The reset could not be confirmed and prepareUnique may be active. ${recoveryCommands}`;
       }
     }
     // MongoDB can include record identifiers in its error response.
@@ -168,7 +197,7 @@ async function upgradeIndex(
       `Cannot make ${target} unique with collMod${mongoErrorCode(error)}. In-place conversion requires MongoDB 6.0 or later, featureCompatibilityVersion 6.0 or later, and collMod privileges. Upgrade the server or feature compatibility version if needed, and verify the storage user's privileges.${rollbackFailure}`
     );
   }
-  if (converted.unique_new === true) onUpgrade(`Upgraded ${target} to unique.`);
+  if (converted.unique_new === true) onUpgrade(upgradeMessage);
 }
 
 export async function ensureIndexes(
@@ -210,10 +239,9 @@ export async function ensureIndexes(
       sameName &&
       required.unique &&
       sameKeys(sameName) &&
-      optionsEqual(sameName, { ...required, unique: false })
+      optionsEqual(sameName, { ...required, unique: false }, collationsMatchForConversion)
     ) {
       await upgradeIndex(db, collection, required, onUpgrade, requiredFields);
-      continue;
     }
 
     indexesToCreate.push(required);

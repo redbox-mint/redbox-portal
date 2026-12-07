@@ -122,6 +122,48 @@ describeMongo('Mongo storage initialization with a legacy record OID index', fun
     sinon.assert.calledTwice(emit.withArgs('hook:redbox:storage:ready'));
   });
 
+  it('converts a legacy non-simple collation index and accepts it on the next startup', async function () {
+    const key = { 'metadata.owner': 1 };
+    const name = 'record_owner_collation';
+    const collation = { locale: 'en', strength: 2 };
+    await records.createIndex(key, { name, collation });
+    recordIndexes.push({ key, name, unique: true, collation });
+    await records.insertMany([
+      { redboxOid: 'first', metadata: { owner: 'Alice' } },
+      { redboxOid: 'second', metadata: { owner: 'Bob' } },
+    ]);
+
+    await new Services.MongoStorageService().init();
+    const converted = (await records.indexes()).find(index => index.name === name);
+    assert.equal(converted?.unique, true);
+    assert.equal(converted.collation?.strength, 2);
+    await assert.rejects(records.insertOne({ redboxOid: 'third', metadata: { owner: 'alice' } }), { code: 11000 });
+
+    await new Services.MongoStorageService().init();
+
+    assert.deepEqual(
+      (await records.indexes()).find(index => index.name === name),
+      converted
+    );
+    sinon.assert.calledOnce(
+      log.info.withArgs(`MongoStorageService:: Upgraded index "${name}" on "${identity}.record" to unique.`)
+    );
+    sinon.assert.calledTwice(emit.withArgs('hook:redbox:storage:ready'));
+  });
+
+  it('logs an equivalent audit index under another name and still initializes storage', async function () {
+    const audit = adapter.datastores[identity].manager.collection('recordaudit');
+    await audit.createIndex({ redboxOid: 1, createdAt: 1 }, { name: 'legacy_audit_index' });
+
+    await new Services.MongoStorageService().init();
+
+    sinon.assert.calledOnceWithExactly(
+      log.error,
+      `Failed to create record audit index on "${identity}.recordaudit" (MongoDB code 85).`
+    );
+    sinon.assert.calledOnce(emit.withArgs('hook:redbox:storage:ready'));
+  });
+
   it('creates a configured full index alongside a differently named partial index with the same keys', async function () {
     const key = { 'metadata.project': 1 };
     const partialFilterExpression = { 'metadata.active': { $eq: true } };
@@ -173,6 +215,27 @@ describeMongo('Mongo storage initialization with a legacy record OID index', fun
     await new Services.MongoStorageService().init();
 
     assert.equal((await records.indexes()).find(index => index.name === 'metadata.project_1')?.unique, true);
+  });
+
+  it('converts a compound multikey index whose indexed pairs are distinct', async function () {
+    const key = { 'items.a': 1, 'items.b': 1 };
+    const name = await records.createIndex(key);
+    recordIndexes.push({ key, name, unique: true });
+    // Both documents project to the same values for each subfield but produce different indexed pairs.
+    await records.insertMany([
+      {
+        redboxOid: 'first',
+        items: [
+          { a: 1, b: 2 },
+          { a: 3, b: 4 },
+        ],
+      },
+      { redboxOid: 'second', items: [{ a: 1 }, { a: 3, b: 2 }, { b: 4 }] },
+    ]);
+
+    await new Services.MongoStorageService().init();
+
+    assert.equal((await records.indexes()).find(index => index.name === name)?.unique, true);
   });
 
   it('clears prepareUnique after MongoDB finds duplicate sparse index keys', async function () {

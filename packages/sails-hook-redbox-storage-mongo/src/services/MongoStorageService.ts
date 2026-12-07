@@ -81,7 +81,7 @@ import type {
 import { ExportJSONTransformer } from '@researchdatabox/redbox-core';
 import { normalizeRecordRelations, NormalizedRecordRelation } from '@researchdatabox/redbox-core';
 import { RECORD_SCHEMA_REFERENCE_KEY_PATTERN } from '../models/RecordSchemaReference';
-import { ensureIndexes, indexBuildOptions, MongoIndexConflictError } from './mongoIndexes';
+import { ensureIndexes, indexBuildOptions, mongoErrorCode } from './mongoIndexes';
 import {
   RECORD_SCHEMA_REFERENCE_QUERY_LIMIT_MAX,
   RECORD_SCHEMA_STORAGE_CODES,
@@ -980,16 +980,13 @@ export namespace Services {
       });
 
       try {
-        await ensureIndexes(
-          db,
-          db.collection(RecordAudit.tableName),
-          [{ key: { redboxOid: 1, createdAt: 1 } }],
-          onUpgrade,
-          { buildOptions: indexBuildOptions }
-        );
+        await db
+          .collection(RecordAudit.tableName)
+          .createIndexes([{ key: { redboxOid: 1, createdAt: 1 } }], indexBuildOptions);
       } catch (error) {
-        if (error instanceof MongoIndexConflictError) throw error;
-        sails.log.error('Failed to create record audit index:', error);
+        sails.log.error(
+          `Failed to create record audit index on "${db.databaseName}.${RecordAudit.tableName}"${mongoErrorCode(error)}.`
+        );
       }
 
       const deletedRecordIndices = storageConfig.mongodb?.deletedRecordIndices ?? [];

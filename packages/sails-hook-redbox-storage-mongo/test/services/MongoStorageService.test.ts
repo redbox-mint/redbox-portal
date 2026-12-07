@@ -988,14 +988,13 @@ describe('MongoStorageService', function () {
     await service.createIndices(mockDb);
 
     expect(mockSails.log.error.calledOnce).to.be.true;
-    expect(mockSails.log.error.firstCall.args[0]).to.equal('Failed to create record audit index:');
-    expect(mockSails.log.error.firstCall.args[1].message).to.equal(
-      'Cannot create indexes on "storage-test.recordaudit" (MongoDB code 123).'
-    );
+    expect(mockSails.log.error.firstCall.args).to.deep.equal([
+      'Failed to create record audit index on "storage-test.recordaudit" (MongoDB code 123).',
+    ]);
     expect(recordCollection.createIndexes.calledOnce).to.be.true;
   });
 
-  it('fails initialization when the audit index name has a conflicting definition', async function () {
+  it('continues initialization when the audit index name has a conflicting definition', async function () {
     const auditCollection = {
       collectionName: 'recordaudit',
       indexes: sandbox.stub().resolves([{ name: 'redboxOid_1_createdAt_1', key: { redboxOid: -1, createdAt: 1 } }]),
@@ -1003,11 +1002,15 @@ describe('MongoStorageService', function () {
     };
     mockDb.collection.withArgs('record').returns(recordIdentityCollection);
     mockDb.collection.withArgs('recordaudit').returns(auditCollection);
+    mockDb.collection.withArgs('deletedrecord').returns(recordIdentityCollection);
 
-    await expectRejects(() => service.init(), 'Conflicting index on "storage-test.recordaudit" (MongoDB code 86)');
+    await service.init();
 
     expect(auditCollection.createIndexes.calledOnce).to.equal(true);
-    expect(mockSails.emit.called).to.equal(false);
+    expect(mockSails.log.error.firstCall.args).to.deep.equal([
+      'Failed to create record audit index on "storage-test.recordaudit" (MongoDB code 86).',
+    ]);
+    expect(mockSails.emit.calledWith('hook:redbox:storage:ready')).to.equal(true);
   });
 
   it('stamps saved-revision work atomically and clears only its matching acknowledgement', async function () {
