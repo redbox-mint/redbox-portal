@@ -8,6 +8,7 @@ const BOOLEAN_OPTIONS = ['unique', 'sparse', 'hidden'] as const;
 const SIMPLE_COLLATION = { locale: 'simple' };
 const LEGACY_OID_NAME = 'redboxOid_1';
 const LEGACY_OID_KEY = { redboxOid: 1 };
+const MAJORITY = { w: 'majority' } as const;
 const VALUE_OPTIONS = [
   'partialFilterExpression',
   'expireAfterSeconds',
@@ -126,11 +127,7 @@ async function usesSimpleCollation(db: Db, collection: Collection, required: Ind
   return isSimpleCollation((info as { options?: { collation?: unknown } } | undefined)?.options?.collation);
 }
 
-async function convertLegacyRecordOidIndex(
-  db: Db,
-  collection: Collection,
-  onUpgrade: (message: string) => void
-): Promise<void> {
+async function convertLegacyRecordOidIndex(db: Db, collection: Collection): Promise<boolean> {
   const collMod = collection.collectionName;
   const target = `index "${LEGACY_OID_NAME}" on "${db.databaseName}.${collMod}"`;
   const primary = { readPreference: 'primary' as const };
@@ -165,10 +162,12 @@ async function convertLegacyRecordOidIndex(
   }
 
   const name = LEGACY_OID_NAME;
-  const upgradeMessage = `Upgraded ${target} to unique.`;
   const reset = { prepareUnique: false };
   const modify = async (index: { prepareUnique: boolean } | { unique: true }) => {
-    const result = await db.command({ collMod, index: { name, ...index } }, { ...indexBuildOptions, ...primary });
+    const result = await db.command(
+      { collMod, index: { name, ...index }, writeConcern: MAJORITY },
+      { ...indexBuildOptions, ...primary }
+    );
     if (result.ok !== 1 || result.writeConcernError) throw new Error('MongoDB did not acknowledge collMod.');
     return result;
   };
@@ -180,18 +179,15 @@ async function convertLegacyRecordOidIndex(
     return current.prepareUnique ? 'prepared' : 'not prepared';
   };
 
-  let upgraded: boolean;
   try {
     // Leave prepareUnique set on failure. Another initializer may be converting the same index.
     await modify({ prepareUnique: true });
-    upgraded = (await modify({ unique: true })).unique_new === true;
+    return (await modify({ unique: true })).unique_new === true;
   } catch (error) {
     const state = await readState();
     const cannotConvert = error instanceof Error && 'code' in error && error.code === 359;
-    if (state === 'unique') {
-      onUpgrade(upgradeMessage);
-      return;
-    }
+    // The caller confirms this state with a majority-acknowledged createIndexes.
+    if (state === 'unique') return true;
 
     // The server's violations include record identifiers. Report only their count.
     const conflicts = cannotConvert
@@ -205,7 +201,39 @@ async function convertLegacyRecordOidIndex(
       `Cannot make ${target} unique with collMod${mongoErrorCode(error)}.${conflicts} The observed index state on the primary is ${state}. After other initializers have stopped, inspect the index with db.runCommand(${inspectCommand}) in "${db.databaseName}". To abandon conversion, clear prepareUnique only if the index is still prepared and non-unique using db.runCommand(${resetCommand}).`
     );
   }
-  if (upgraded) onUpgrade(upgradeMessage);
+}
+
+async function createIndexes(
+  collection: Collection,
+  namespace: string,
+  indexes: readonly IndexDescription[],
+  options: CreateIndexesOptions | undefined
+): Promise<void> {
+  try {
+    await collection.createIndexes([...indexes], options);
+  } catch (error) {
+    if (hasMongoErrorCode(error, 85, 'IndexOptionsConflict') || hasMongoErrorCode(error, 86, 'IndexKeySpecsConflict')) {
+      const names = indexes.map(indexName).join(', ');
+      throw new MongoIndexConflictError(
+        `Conflicting index on "${namespace}"${mongoErrorCode(error)}. Requested indexes: ${names}. Inspect the existing indexes with db.runCommand({ listIndexes: "${collection.collectionName}" }).`
+      );
+    }
+    if (hasMongoErrorCode(error, 11000, 'DuplicateKey')) {
+      const names = indexes
+        .filter(index => index.unique)
+        .map(indexName)
+        .join(', ');
+      throw new Error(
+        `Cannot create unique indexes (${names}) on "${namespace}". MongoDB found duplicate keys. Group records by the indexed fields to locate the duplicates.`
+      );
+    }
+    // Server errors from index builds can include document values. The
+    // datastore may use a different copy of the MongoDB driver.
+    if (error instanceof Error && ('errorResponse' in error || 'code' in error)) {
+      throw new Error(`Cannot create indexes on "${namespace}"${mongoErrorCode(error)}.`);
+    }
+    throw error;
+  }
 }
 
 export async function ensureIndexes(
@@ -229,13 +257,10 @@ export async function ensureIndexes(
     }
   }
 
-  if (
-    legacyOidTarget &&
+  const convertOid =
+    legacyOidTarget !== undefined &&
     existingIndexes.some(isLegacyRecordOid) &&
-    (await usesSimpleCollation(db, collection, legacyOidTarget))
-  ) {
-    await convertLegacyRecordOidIndex(db, collection, onUpgrade);
-  }
+    (await usesSimpleCollation(db, collection, legacyOidTarget));
 
   const indexesToCreate = strict
     ? requiredIndexes.filter(required => {
@@ -256,30 +281,17 @@ export async function ensureIndexes(
       })
     : requiredIndexes;
 
-  if (indexesToCreate.length === 0) return;
-  try {
-    await collection.createIndexes([...indexesToCreate], buildOptions);
-  } catch (error) {
-    if (hasMongoErrorCode(error, 85, 'IndexOptionsConflict') || hasMongoErrorCode(error, 86, 'IndexKeySpecsConflict')) {
-      const names = indexesToCreate.map(indexName).join(', ');
-      throw new MongoIndexConflictError(
-        `Conflicting index on "${namespace}"${mongoErrorCode(error)}. Requested indexes: ${names}.`
-      );
-    }
-    if (hasMongoErrorCode(error, 11000, 'DuplicateKey')) {
-      const names = indexesToCreate
-        .filter(index => index.unique)
-        .map(indexName)
-        .join(', ');
-      throw new Error(
-        `Cannot create unique indexes (${names}) on "${namespace}". MongoDB found duplicate keys. Group records by the indexed fields to locate the duplicates.`
-      );
-    }
-    // Server errors from index builds can include document values. The
-    // datastore may use a different copy of the MongoDB driver.
-    if (error instanceof Error && ('errorResponse' in error || 'code' in error)) {
-      throw new Error(`Cannot create indexes on "${namespace}"${mongoErrorCode(error)}.`);
-    }
-    throw error;
+  if (!convertOid) {
+    if (indexesToCreate.length > 0) await createIndexes(collection, namespace, indexesToCreate, buildOptions);
+    return;
   }
+
+  // Build the other indexes first so an unrelated conflict stops startup before the v4 index changes.
+  const otherIndexes = indexesToCreate.filter(index => index !== legacyOidTarget);
+  if (otherIndexes.length > 0) await createIndexes(collection, namespace, otherIndexes, buildOptions);
+  const upgraded = await convertLegacyRecordOidIndex(db, collection);
+  // A majority-acknowledged no-op waits until the conversion is majority committed.
+  const majorityCollection = db.collection(collection.collectionName, { writeConcern: MAJORITY });
+  await createIndexes(majorityCollection, namespace, [legacyOidTarget], buildOptions);
+  if (upgraded) onUpgrade(`Upgraded index "${LEGACY_OID_NAME}" on "${namespace}" to unique.`);
 }

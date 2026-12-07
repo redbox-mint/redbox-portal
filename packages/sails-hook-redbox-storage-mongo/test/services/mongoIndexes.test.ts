@@ -28,6 +28,7 @@ describe('Mongo storage index reconciliation', function () {
       .stub(db, 'listCollections')
       .returns({ toArray: async () => [{ name: 'record', type: 'collection', options: collectionOptions }] } as never);
     const createIndexes = sandbox.stub(collection, 'createIndexes').resolves([]);
+    const majorityCollection = sandbox.stub(db, 'collection').returns(collection);
     const cursor = collection.aggregate();
     const stats = sandbox.stub(cursor, 'next').resolves(null);
     const aggregate = sandbox.stub(collection, 'aggregate').returns(cursor);
@@ -41,7 +42,17 @@ describe('Mongo storage index reconciliation', function () {
         convertLegacyRecordOid: true,
         strict,
       });
-    return { indexes, listCollections, createIndexes, stats, aggregate, command, onUpgrade, reconcile };
+    return {
+      indexes,
+      listCollections,
+      createIndexes,
+      majorityCollection,
+      stats,
+      aggregate,
+      command,
+      onUpgrade,
+      reconcile,
+    };
   }
 
   afterEach(() => sandbox.restore());
@@ -121,26 +132,54 @@ describe('Mongo storage index reconciliation', function () {
 
   it('checks for invalid data and converts a matching index in place', async function () {
     const required = { ...oidIndex, name: 'redboxOid_1' };
-    const { indexes, createIndexes, aggregate, command, onUpgrade, reconcile } = setup(
+    const { indexes, createIndexes, majorityCollection, aggregate, command, onUpgrade, reconcile } = setup(
       [{ ...nonUniqueOid, collation: { locale: 'simple' } }],
       false,
       required
     );
     await reconcile();
 
-    sinon.assert.callOrder(indexes, aggregate, command, onUpgrade, createIndexes);
+    sinon.assert.callOrder(indexes, aggregate, command, createIndexes, onUpgrade);
+    sinon.assert.calledOnceWithExactly(majorityCollection, 'record', { writeConcern: { w: 'majority' } });
     sinon.assert.calledTwice(command);
     assert.deepEqual(command.firstCall.args, [
-      { collMod: 'record', index: { name: 'redboxOid_1', prepareUnique: true } },
+      { collMod: 'record', index: { name: 'redboxOid_1', prepareUnique: true }, writeConcern: { w: 'majority' } },
       options,
     ]);
     assert.deepEqual(command.secondCall.args, [
-      { collMod: 'record', index: { name: 'redboxOid_1', unique: true } },
+      { collMod: 'record', index: { name: 'redboxOid_1', unique: true }, writeConcern: { w: 'majority' } },
       options,
     ]);
     sinon.assert.calledOnceWithExactly(onUpgrade, 'Upgraded index "redboxOid_1" on "storage_test.record" to unique.');
     sinon.assert.calledOnce(createIndexes);
     assert.deepEqual(createIndexes.firstCall.args, [[required], indexBuildOptions]);
+  });
+
+  it('builds the other required indexes before converting the legacy index', async function () {
+    const other = { key: { 'metaMetadata.brandId': 1 } };
+    const { createIndexes, command, onUpgrade } = setup([nonUniqueOid], false, oidIndex);
+    const required = [other, oidIndex];
+    await ensureIndexes(db, collection, required, onUpgrade, {
+      buildOptions: indexBuildOptions,
+      convertLegacyRecordOid: true,
+    });
+
+    sinon.assert.callOrder(createIndexes, command, createIndexes, onUpgrade);
+    assert.deepEqual(createIndexes.firstCall.args, [[other], indexBuildOptions]);
+    assert.deepEqual(createIndexes.secondCall.args, [[oidIndex], indexBuildOptions]);
+  });
+
+  it('leaves the legacy index unchanged when another required index conflicts', async function () {
+    const other = { key: { 'metaMetadata.brandId': 1 } };
+    const { createIndexes, command, onUpgrade } = setup([nonUniqueOid], false, oidIndex);
+    createIndexes.onFirstCall().rejects(new MongoServerError({ errmsg: 'private', code: 85 }));
+
+    await assert.rejects(
+      ensureIndexes(db, collection, [other, oidIndex], onUpgrade, { convertLegacyRecordOid: true }),
+      MongoIndexConflictError
+    );
+    sinon.assert.notCalled(command);
+    sinon.assert.notCalled(onUpgrade);
   });
 
   it('rejects before modifying an index when the preflight finds duplicated values', async function () {

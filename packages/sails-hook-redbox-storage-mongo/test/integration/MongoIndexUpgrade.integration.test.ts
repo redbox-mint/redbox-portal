@@ -172,6 +172,9 @@ describeMongo('Mongo storage initialization with a legacy record OID index', fun
     assert.ok(current);
     assert.equal(current.unique, undefined);
     assert.equal(current.prepareUnique, undefined);
+    const oid = await oidIndex();
+    assert.equal(oid.unique, undefined);
+    assert.equal(oid.prepareUnique, undefined);
   });
 
   it('reports a MongoDB conflict for a legacy OID index outside the record collection', async function () {
@@ -187,7 +190,9 @@ describeMongo('Mongo storage initialization with a legacy record OID index', fun
     const current = (await deletedRecords.indexes()).find(index => index.name === 'redboxOid_1');
     assert.ok(current);
     assert.equal(current.unique, undefined);
-    assert.equal(current.prepareUnique, undefined);
+    assert.equal(current.prepareUnique, undefined);    const oid = await oidIndex();
+    assert.equal(oid.unique, undefined);
+    assert.equal(oid.prepareUnique, undefined);
   });
 
   it('leaves prepareUnique set when MongoDB finds duplicates inserted after the pre-check, then converts after repair', async function () {

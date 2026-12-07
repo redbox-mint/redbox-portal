@@ -974,11 +974,6 @@ export namespace Services {
         },
         ...(storageConfig.mongodb?.indices ?? []),
       ];
-      await ensureIndexes(db, db.collection(Record.tableName), indices, onUpgrade, {
-        buildOptions: indexBuildOptions,
-        convertLegacyRecordOid: true,
-      });
-
       try {
         await db
           .collection(RecordAudit.tableName)
@@ -1009,6 +1004,11 @@ export namespace Services {
         onUpgrade,
         { strict: true }
       );
+      // Last, so a conflict elsewhere stops startup before the legacy record OID index changes.
+      await ensureIndexes(db, db.collection(Record.tableName), indices, onUpgrade, {
+        buildOptions: indexBuildOptions,
+        convertLegacyRecordOid: true,
+      });
     }
 
     private recordSchemaSuccess<TData>(data: TData): StorageServiceResponse<TData> {
