@@ -227,15 +227,17 @@ describe('Mongo storage index reconciliation', function () {
     sinon.assert.notCalled(onUpgrade);
   });
 
-  it('confirms an index another initializer converted with majority write concern', async function () {
+  it('uses the datastore write concern when the OID index is already unique', async function () {
     const { createIndexes, majorityCollection, command, onUpgrade, reconcile } = setup([
       { ...nonUniqueOid, unique: true },
     ]);
     await reconcile();
 
     sinon.assert.notCalled(command);
-    sinon.assert.calledOnceWithExactly(majorityCollection, 'record', majorityConcern);
+    sinon.assert.notCalled(majorityCollection);
+    sinon.assert.calledOnce(createIndexes);
     assert.deepEqual(createIndexes.firstCall.args, [[oidIndex], indexBuildOptions]);
+    assert.equal(createIndexes.firstCall.thisValue, collection);
     sinon.assert.notCalled(onUpgrade);
   });
 
@@ -263,8 +265,8 @@ describe('Mongo storage index reconciliation', function () {
   }
 
   for (const attempt of [0, 1]) {
-    it(`logs the upgrade if the index is unique after a collMod error on command ${attempt + 1}`, async function () {
-      const { indexes, command, onUpgrade, createIndexes, reconcile } = setup();
+    it(`confirms without logging if the index is unique after a collMod error on command ${attempt + 1}`, async function () {
+      const { indexes, command, onUpgrade, createIndexes, majorityCollection, reconcile } = setup();
       command.onCall(attempt).rejects(new MongoNetworkError('Connection lost'));
       indexes.onSecondCall().resolves([{ ...nonUniqueOid, unique: true }]);
 
@@ -272,9 +274,11 @@ describe('Mongo storage index reconciliation', function () {
 
       assert.equal(command.callCount, attempt + 1);
       assert.deepEqual(indexes.secondCall.args, [{ readPreference: 'primary' }]);
-      sinon.assert.calledOnceWithExactly(onUpgrade, 'Upgraded index "redboxOid_1" on "storage_test.record" to unique.');
+      sinon.assert.notCalled(onUpgrade);
+      sinon.assert.calledOnceWithExactly(majorityCollection, 'record', majorityConcern);
       sinon.assert.calledOnce(createIndexes);
       assert.deepEqual(createIndexes.firstCall.args, [[oidIndex], indexBuildOptions]);
+      assert.equal(createIndexes.firstCall.thisValue, majority);
     });
   }
 

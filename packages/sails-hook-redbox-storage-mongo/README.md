@@ -82,8 +82,8 @@ which needs the database-level `listCollections` privilege. Upgrade MongoDB and
 its feature compatibility version before lifting v5 if you are running an
 older version. Pause every writer to the record collection, including v4,
 imports and maintenance jobs, until v5 starts successfully and `listIndexes`
-reports `unique: true` for `redboxOid_1`. Startup logs the upgrade only from
-the process that converted the index. A record
+reports `unique: true` for `redboxOid_1`. Startup logs the upgrade only when
+MongoDB acknowledged its own conversion command. A record
 written after the preflight count is checked only for duplicate index keys,
 not for its OID type. Storage only converts
 the full, non-sparse `record.redboxOid_1` index with simple collation, and

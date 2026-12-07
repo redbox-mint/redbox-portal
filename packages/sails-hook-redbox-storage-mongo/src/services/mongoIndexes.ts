@@ -187,8 +187,8 @@ async function convertLegacyRecordOidIndex(db: Db, collection: Collection): Prom
   } catch (error) {
     const state = await readState();
     const cannotConvert = error instanceof Error && 'code' in error && error.code === 359;
-    // The caller confirms this state with a majority-acknowledged createIndexes.
-    if (state === 'unique') return true;
+    // Another initializer may have converted it. The caller confirms it with majority acknowledgement.
+    if (state === 'unique') return false;
 
     // The server's violations include record identifiers. Report only their count.
     const conflicts = cannotConvert
@@ -288,7 +288,7 @@ export async function ensureIndexes(
       })
     : requiredIndexes;
 
-  if (!legacyOidTarget) {
+  if (!convertOid || !legacyOidTarget) {
     if (indexesToCreate.length > 0) await createIndexes(collection, namespace, indexesToCreate, buildOptions);
     return;
   }
@@ -296,8 +296,8 @@ export async function ensureIndexes(
   // Build the other indexes first so an unrelated conflict stops startup before the v4 index changes.
   const otherIndexes = indexesToCreate.filter(index => index !== legacyOidTarget);
   if (otherIndexes.length > 0) await createIndexes(collection, namespace, otherIndexes, buildOptions);
-  const upgraded = convertOid && (await convertLegacyRecordOidIndex(db, collection));
-  // A majority-acknowledged no-op waits until a conversion by this or a concurrent initializer is majority committed.
+  const upgraded = await convertLegacyRecordOidIndex(db, collection);
+  // A majority-acknowledged no-op waits until the conversion is majority committed, whoever finished it.
   const majorityCollection = db.collection(collection.collectionName, {
     writeConcern: { w: 'majority', wtimeoutMS: MAJORITY_TIMEOUT_MS },
   });
