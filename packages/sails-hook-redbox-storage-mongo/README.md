@@ -86,14 +86,25 @@ against the database named in the error. The first query lists duplicate
 values and their counts. The second finds records with null or missing OIDs.
 
 ```javascript
-db.record.aggregate([
-  { $group: { _id: '$redboxOid', count: { $sum: 1 } } },
-  { $match: { count: { $gt: 1 } } }
-], { allowDiskUse: true })
-db.record.find({ redboxOid: null })
+db.record.aggregate([{ $group: { _id: '$redboxOid', count: { $sum: 1 } } }, { $match: { count: { $gt: 1 } } }], {
+  allowDiskUse: true,
+});
+db.record.find({ redboxOid: null });
 ```
 
-Correct the affected records before retrying startup.
+After a failed conversion, run `db.record.getIndexes()` to check the
+`redboxOid_1` index. If it shows `prepareUnique: true`, MongoDB rejects new
+duplicate OIDs while the index is prepared. Correct the affected records
+and restart v5 to retry the conversion. Startup can retry a prepared index.
+
+If you are returning to v4 and the conversion did not finish, clear
+`prepareUnique` before resuming v4 writes. If `db.record.getIndexes()` shows
+that the index is still prepared, run the following command in the record
+database.
+
+```javascript
+db.runCommand({ collMod: 'record', index: { name: 'redboxOid_1', prepareUnique: false } });
+```
 
 ## Pagination regression tests
 

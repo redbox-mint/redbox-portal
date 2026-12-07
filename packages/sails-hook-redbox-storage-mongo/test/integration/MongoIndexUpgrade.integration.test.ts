@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
-import type { Collection, Db, Document } from 'mongodb';
+import type { Collection, Db, Document, IndexDescription } from 'mongodb';
 import sinon from 'sinon';
 import { storage } from '../../src/config/storage';
 import { Services } from '../../src/services/MongoStorageService';
@@ -19,6 +19,7 @@ describeMongo('Mongo storage initialization with a legacy record OID index', fun
 
   let identity: string;
   let records: Collection;
+  let recordIndexes: IndexDescription[];
   let previous: Array<readonly [string, PropertyDescriptor | undefined]>;
   const log = {
     verbose: sinon.spy(),
@@ -41,13 +42,14 @@ describeMongo('Mongo storage initialization with a legacy record OID index', fun
     const datastore = adapter.datastores[identity];
     records = datastore.manager.collection('record');
     await records.createIndex({ redboxOid: 1 });
+    recordIndexes = [...storage.mongodb.indices];
 
     Object.values(log).forEach(spy => spy.resetHistory());
     emit.resetHistory();
     const globals = {
       sails: {
         config: {
-          storage,
+          storage: { ...storage, mongodb: { ...storage.mongodb, indices: recordIndexes } },
           log: { createNamespaceLogger: () => log, customLogger: log },
         },
         log,
@@ -103,6 +105,94 @@ describeMongo('Mongo storage initialization with a legacy record OID index', fun
       log.info,
       `MongoStorageService:: Upgraded index "redboxOid_1" on "${identity}.record" to unique.`
     );
+  });
+
+  it('starts twice with configured text and non-simple collation indexes', async function () {
+    recordIndexes.push(
+      { key: { 'metadata.title': 'text' }, name: 'record_title_text' },
+      { key: { 'metadata.owner': 1 }, name: 'record_owner_collation', collation: { locale: 'en', strength: 2 } }
+    );
+
+    await new Services.MongoStorageService().init();
+    await new Services.MongoStorageService().init();
+
+    const indexes = await records.indexes();
+    assert.deepEqual(indexes.find(index => index.name === 'record_title_text')?.weights, { 'metadata.title': 1 });
+    assert.equal(indexes.find(index => index.name === 'record_owner_collation')?.collation?.locale, 'en');
+    sinon.assert.calledTwice(emit.withArgs('hook:redbox:storage:ready'));
+  });
+
+  it('creates a configured full index alongside a differently named partial index with the same keys', async function () {
+    const key = { 'metadata.project': 1 };
+    const partialFilterExpression = { 'metadata.active': { $eq: true } };
+    await records.createIndex(key, { name: 'partial_project', partialFilterExpression });
+    recordIndexes.push({ key, name: 'full_project' });
+
+    await new Services.MongoStorageService().init();
+
+    const indexes = await records.indexes();
+    assert.deepEqual(
+      indexes.find(index => index.name === 'partial_project')?.partialFilterExpression,
+      partialFilterExpression
+    );
+    assert.equal(indexes.find(index => index.name === 'full_project')?.partialFilterExpression, undefined);
+    assert.deepEqual(indexes.find(index => index.name === 'full_project')?.key, key);
+  });
+
+  it('converts the deleted record OID index with a single missing value', async function () {
+    const deletedRecords = adapter.datastores[identity].manager.collection('deletedrecord');
+    await deletedRecords.createIndex({ redboxOid: 1 });
+    await deletedRecords.insertOne({});
+
+    await new Services.MongoStorageService().init();
+
+    assert.equal((await deletedRecords.indexes()).find(index => index.name === 'redboxOid_1')?.unique, true);
+  });
+
+  it('checks duplicate keys inside the partial filter when converting an index', async function () {
+    const key = { 'metadata.project': 1 };
+    const partialFilterExpression = { 'metadata.active': { $eq: true } };
+    await records.createIndex(key, { partialFilterExpression });
+    recordIndexes.push({ key, unique: true, partialFilterExpression });
+    await records.insertMany([
+      { redboxOid: 'active', metadata: { project: 'shared', active: true } },
+      { redboxOid: 'inactive', metadata: { project: 'shared', active: false } },
+    ]);
+
+    await new Services.MongoStorageService().init();
+
+    assert.equal((await records.indexes()).find(index => index.name === 'metadata.project_1')?.unique, true);
+  });
+
+  it('converts a sparse index despite multiple unindexed records', async function () {
+    const key = { 'metadata.project': 1 };
+    await records.createIndex(key, { sparse: true });
+    recordIndexes.push({ key, unique: true, sparse: true });
+    await records.insertMany([{ redboxOid: 'first' }, { redboxOid: 'second' }]);
+
+    await new Services.MongoStorageService().init();
+
+    assert.equal((await records.indexes()).find(index => index.name === 'metadata.project_1')?.unique, true);
+  });
+
+  it('clears prepareUnique after MongoDB finds duplicate sparse index keys', async function () {
+    const key = { 'metadata.project': 1 };
+    await records.createIndex(key, { sparse: true });
+    recordIndexes.push({ key, unique: true, sparse: true });
+    await records.insertMany([
+      { redboxOid: 'first', metadata: { project: 'private-example' } },
+      { redboxOid: 'second', metadata: { project: 'private-example' } },
+    ]);
+
+    await assert.rejects(new Services.MongoStorageService().init(), (error: Error) => {
+      assert.match(error.message, /MongoDB found 1 duplicated value\(s\)/);
+      assert.ok(!error.stack?.includes('private-example'));
+      return true;
+    });
+    const index = (await records.indexes()).find(index => index.name === 'metadata.project_1');
+    assert.ok(index);
+    assert.equal(index.unique, undefined);
+    assert.equal(index.prepareUnique, undefined);
   });
 
   for (const { description, data, summary } of [

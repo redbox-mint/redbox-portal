@@ -974,7 +974,10 @@ export namespace Services {
         },
         ...(storageConfig.mongodb?.indices ?? []),
       ];
-      await ensureIndexes(db, db.collection(Record.tableName), indices, onUpgrade, indexBuildOptions);
+      await ensureIndexes(db, db.collection(Record.tableName), indices, onUpgrade, {
+        buildOptions: indexBuildOptions,
+        requiredFields: ['redboxOid'],
+      });
 
       try {
         await ensureIndexes(
@@ -982,7 +985,7 @@ export namespace Services {
           db.collection(RecordAudit.tableName),
           [{ key: { redboxOid: 1, createdAt: 1 } }],
           onUpgrade,
-          indexBuildOptions
+          { buildOptions: indexBuildOptions }
         );
       } catch (error) {
         if (error instanceof MongoIndexConflictError) throw error;
@@ -995,8 +998,20 @@ export namespace Services {
         { key: { redboxOid: 1 }, unique: true },
       ];
       await ensureIndexes(db, db.collection(RECORD_IDENTITY_COLLECTION), recordIdentityIndices, onUpgrade);
-      await ensureIndexes(db, db.collection(RecordSchemaArtifact.tableName), RECORD_SCHEMA_ARTIFACT_INDEXES, onUpgrade);
-      await ensureIndexes(db, db.collection(RecordSchemaReference.tableName), RECORD_SCHEMA_REFERENCE_INDEXES, onUpgrade);
+      await ensureIndexes(
+        db,
+        db.collection(RecordSchemaArtifact.tableName),
+        RECORD_SCHEMA_ARTIFACT_INDEXES,
+        onUpgrade,
+        { strict: true }
+      );
+      await ensureIndexes(
+        db,
+        db.collection(RecordSchemaReference.tableName),
+        RECORD_SCHEMA_REFERENCE_INDEXES,
+        onUpgrade,
+        { strict: true }
+      );
     }
 
     private recordSchemaSuccess<TData>(data: TData): StorageServiceResponse<TData> {

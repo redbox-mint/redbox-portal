@@ -323,7 +323,8 @@ describe('MongoStorageService record-schema persistence', function () {
       [artifacts, RECORD_SCHEMA_ARTIFACT_INDEXES],
       [references, RECORD_SCHEMA_REFERENCE_INDEXES],
     ] as const) {
-      const reconcile = () => ensureIndexes(db, collection as unknown as Collection, indexes, () => {});
+      const reconcile = () =>
+        ensureIndexes(db, collection as unknown as Collection, indexes, () => {}, { strict: true });
       await reconcile();
       await reconcile();
     }

@@ -11,7 +11,7 @@ describe('Mongo storage index reconciliation', function () {
   const options = { ...indexBuildOptions, readPreference: 'primary' };
   const sandbox = sinon.createSandbox();
 
-  function setup(existing = [nonUniqueOid]) {
+  function setup(existing = [nonUniqueOid], strict = false) {
     const indexes = sandbox.stub(collection, 'indexes').resolves(existing);
     const createIndexes = sandbox.stub(collection, 'createIndexes').resolves([]);
     const cursor = collection.aggregate();
@@ -19,19 +19,25 @@ describe('Mongo storage index reconciliation', function () {
     const aggregate = sandbox.stub(collection, 'aggregate').returns(cursor);
     const command = sandbox.stub(db, 'command').resolves({ ok: 1 });
     const onUpgrade = sandbox.spy();
-    const reconcile = () => ensureIndexes(db, collection, [oidIndex], onUpgrade, indexBuildOptions);
+    const reconcile = () =>
+      ensureIndexes(db, collection, [oidIndex], onUpgrade, {
+        buildOptions: indexBuildOptions,
+        requiredFields: ['redboxOid'],
+        strict,
+      });
     return { indexes, createIndexes, stats, aggregate, command, onUpgrade, reconcile };
   }
 
   afterEach(() => sandbox.restore());
 
-  it('reads existing indexes once and skips an equivalent index', async function () {
+  it('leaves an equivalent index to MongoDB in non-strict mode', async function () {
     const current = { ...nonUniqueOid, unique: true, collation: { locale: 'simple' } };
     const { indexes, createIndexes, aggregate, command, reconcile } = setup([current]);
     await reconcile();
 
     sinon.assert.calledOnce(indexes);
-    sinon.assert.notCalled(createIndexes);
+    sinon.assert.calledOnce(createIndexes);
+    assert.deepEqual(createIndexes.firstCall.args, [[oidIndex], indexBuildOptions]);
     sinon.assert.notCalled(aggregate);
     sinon.assert.notCalled(command);
   });
@@ -67,7 +73,7 @@ describe('Mongo storage index reconciliation', function () {
     sinon.assert.notCalled(onUpgrade);
   });
 
-  it('redacts record identifiers if MongoDB finds a conflict during conversion', async function () {
+  it('clears prepareUnique and redacts record identifiers when final conversion fails', async function () {
     const { command, onUpgrade, reconcile } = setup();
     const privateOid = 'private-oid';
     command
@@ -81,6 +87,33 @@ describe('Mongo storage index reconciliation', function () {
       assert.equal(error.cause, undefined);
       return true;
     });
+    sinon.assert.calledThrice(command);
+    assert.deepEqual(command.thirdCall.args, [
+      { collMod: 'record', index: { name: 'redboxOid_1', prepareUnique: false } },
+      options,
+    ]);
+    sinon.assert.notCalled(onUpgrade);
+  });
+
+  it('reports how to clear prepareUnique when rollback also fails', async function () {
+    const { command, onUpgrade, reconcile } = setup();
+    const privateOid = 'private-oid';
+    command.onSecondCall().rejects(Object.assign(new Error(privateOid), { code: 123 }));
+    command.onThirdCall().rejects(new Error(privateOid));
+
+    await assert.rejects(reconcile, (error: Error) => {
+      assert.match(error.message, /MongoDB code 123/);
+      assert.match(error.message, /left with prepareUnique enabled/);
+      assert.ok(
+        error.message.includes(
+          'db.runCommand({"collMod":"record","index":{"name":"redboxOid_1","prepareUnique":false}}) in "storage_test"'
+        )
+      );
+      assert.ok(!error.stack?.includes(privateOid));
+      assert.equal(error.cause, undefined);
+      return true;
+    });
+    sinon.assert.calledThrice(command);
     sinon.assert.notCalled(onUpgrade);
   });
 
@@ -97,8 +130,8 @@ describe('Mongo storage index reconciliation', function () {
     sinon.assert.notCalled(createIndexes);
   });
 
-  it('reports both definitions when the same name has a different key', async function () {
-    const { createIndexes, command, reconcile } = setup([{ ...nonUniqueOid, key: { redboxOid: -1 } }]);
+  it('reports both definitions when a strict index has a different key', async function () {
+    const { createIndexes, command, reconcile } = setup([{ ...nonUniqueOid, key: { redboxOid: -1 } }], true);
 
     await assert.rejects(reconcile, error => {
       assert.ok(error instanceof MongoIndexConflictError);
@@ -110,6 +143,25 @@ describe('Mongo storage index reconciliation', function () {
     sinon.assert.notCalled(createIndexes);
     sinon.assert.notCalled(command);
   });
+
+  for (const code of [85, 86]) {
+    it(`maps MongoDB index conflict code ${code} without leaking the server response`, async function () {
+      const { createIndexes, command, reconcile } = setup([{ ...nonUniqueOid, key: { redboxOid: -1 } }]);
+      const privateOid = 'private-oid';
+      createIndexes.rejects(Object.assign(new Error(privateOid), { code, keyValue: { redboxOid: privateOid } }));
+
+      await assert.rejects(reconcile, error => {
+        assert.ok(error instanceof MongoIndexConflictError);
+        assert.ok(error.message.includes(`MongoDB code ${code}`));
+        assert.ok(error.message.includes('redboxOid_1'));
+        assert.ok(!error.stack?.includes(privateOid));
+        return true;
+      });
+      sinon.assert.calledOnce(createIndexes);
+      assert.deepEqual(createIndexes.firstCall.args, [[oidIndex], indexBuildOptions]);
+      sinon.assert.notCalled(command);
+    });
+  }
 
   it('creates a missing index using the build options', async function () {
     const { indexes, createIndexes, aggregate, command, reconcile } = setup([]);
