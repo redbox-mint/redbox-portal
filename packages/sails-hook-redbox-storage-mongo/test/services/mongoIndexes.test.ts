@@ -12,6 +12,9 @@ import { ensureIndexes, indexBuildOptions, MongoIndexConflictError } from '../..
 describe('Mongo storage index reconciliation', function () {
   const db = new MongoClient('mongodb://127.0.0.1').db('storage_test');
   const collection = db.collection('record');
+  const majority = db.collection('record');
+  const majorityConcern = { writeConcern: { w: 'majority' as const, wtimeoutMS: 60_000 } };
+  const commandConcern = { w: 'majority', wtimeout: 60_000 };
   const oidIndex = { key: { redboxOid: 1 }, unique: true };
   const nonUniqueOid = { name: 'redboxOid_1', key: { redboxOid: 1 }, v: 2 };
   const options = { ...indexBuildOptions, readPreference: 'primary' as const };
@@ -28,7 +31,8 @@ describe('Mongo storage index reconciliation', function () {
       .stub(db, 'listCollections')
       .returns({ toArray: async () => [{ name: 'record', type: 'collection', options: collectionOptions }] } as never);
     const createIndexes = sandbox.stub(collection, 'createIndexes').resolves([]);
-    const majorityCollection = sandbox.stub(db, 'collection').returns(collection);
+    sandbox.replace(majority, 'createIndexes', createIndexes as unknown as typeof majority.createIndexes);
+    const majorityCollection = sandbox.stub(db, 'collection').returns(majority);
     const cursor = collection.aggregate();
     const stats = sandbox.stub(cursor, 'next').resolves(null);
     const aggregate = sandbox.stub(collection, 'aggregate').returns(cursor);
@@ -140,14 +144,15 @@ describe('Mongo storage index reconciliation', function () {
     await reconcile();
 
     sinon.assert.callOrder(indexes, aggregate, command, createIndexes, onUpgrade);
-    sinon.assert.calledOnceWithExactly(majorityCollection, 'record', { writeConcern: { w: 'majority' } });
+    assert.equal(createIndexes.lastCall.thisValue, majority);
+    sinon.assert.calledOnceWithExactly(majorityCollection, 'record', majorityConcern);
     sinon.assert.calledTwice(command);
     assert.deepEqual(command.firstCall.args, [
-      { collMod: 'record', index: { name: 'redboxOid_1', prepareUnique: true }, writeConcern: { w: 'majority' } },
+      { collMod: 'record', index: { name: 'redboxOid_1', prepareUnique: true }, writeConcern: commandConcern },
       options,
     ]);
     assert.deepEqual(command.secondCall.args, [
-      { collMod: 'record', index: { name: 'redboxOid_1', unique: true }, writeConcern: { w: 'majority' } },
+      { collMod: 'record', index: { name: 'redboxOid_1', unique: true }, writeConcern: commandConcern },
       options,
     ]);
     sinon.assert.calledOnceWithExactly(onUpgrade, 'Upgraded index "redboxOid_1" on "storage_test.record" to unique.');
@@ -170,6 +175,8 @@ describe('Mongo storage index reconciliation', function () {
     assert.ok(command.secondCall.calledBefore(createIndexes.secondCall));
     assert.ok(createIndexes.secondCall.calledBefore(onUpgrade.firstCall));
     assert.deepEqual(createIndexes.firstCall.args, [[other], indexBuildOptions]);
+    assert.equal(createIndexes.firstCall.thisValue, collection);
+    assert.equal(createIndexes.secondCall.thisValue, majority);
     assert.deepEqual(createIndexes.secondCall.args, [[oidIndex], indexBuildOptions]);
   });
 
@@ -197,6 +204,18 @@ describe('Mongo storage index reconciliation', function () {
     sinon.assert.notCalled(onUpgrade);
   });
 
+  it('rejects a second configured definition named like the record OID index', async function () {
+    const { indexes, createIndexes, command, onUpgrade } = setup();
+
+    await assert.rejects(
+      ensureIndexes(db, collection, [{ key: { redboxOid: 1 } }, oidIndex], onUpgrade, { convertLegacyRecordOid: true }),
+      /Index "redboxOid_1" on "storage_test.record" is configured more than once/
+    );
+    sinon.assert.notCalled(indexes);
+    sinon.assert.notCalled(createIndexes);
+    sinon.assert.notCalled(command);
+  });
+
   it('rejects before modifying an index when the preflight finds only invalid records', async function () {
     const { stats, command, createIndexes, onUpgrade, reconcile } = setup();
     stats.resolves({ duplicatedValues: 0, invalidRecords: 3 });
@@ -215,7 +234,7 @@ describe('Mongo storage index reconciliation', function () {
     await reconcile();
 
     sinon.assert.notCalled(command);
-    sinon.assert.calledOnceWithExactly(majorityCollection, 'record', { writeConcern: { w: 'majority' } });
+    sinon.assert.calledOnceWithExactly(majorityCollection, 'record', majorityConcern);
     assert.deepEqual(createIndexes.firstCall.args, [[oidIndex], indexBuildOptions]);
     sinon.assert.notCalled(onUpgrade);
   });

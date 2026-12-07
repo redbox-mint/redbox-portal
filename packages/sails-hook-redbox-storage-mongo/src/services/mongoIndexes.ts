@@ -8,7 +8,8 @@ const BOOLEAN_OPTIONS = ['unique', 'sparse', 'hidden'] as const;
 const SIMPLE_COLLATION = { locale: 'simple' };
 const LEGACY_OID_NAME = 'redboxOid_1';
 const LEGACY_OID_KEY = { redboxOid: 1 };
-const MAJORITY = { w: 'majority' } as const;
+// Bound the wait for replica acknowledgement. Index build time is not limited by this.
+const MAJORITY_TIMEOUT_MS = 60_000;
 const VALUE_OPTIONS = [
   'partialFilterExpression',
   'expireAfterSeconds',
@@ -165,7 +166,7 @@ async function convertLegacyRecordOidIndex(db: Db, collection: Collection): Prom
   const reset = { prepareUnique: false };
   const modify = async (index: { prepareUnique: boolean } | { unique: true }) => {
     const result = await db.command(
-      { collMod, index: { name, ...index }, writeConcern: MAJORITY },
+      { collMod, index: { name, ...index }, writeConcern: { w: 'majority', wtimeout: MAJORITY_TIMEOUT_MS } },
       { ...indexBuildOptions, ...primary }
     );
     if (result.ok !== 1 || result.writeConcernError) throw new Error('MongoDB did not acknowledge collMod.');
@@ -248,6 +249,12 @@ export async function ensureIndexes(
   const namespace = `${db.databaseName}.${collection.collectionName}`;
   const legacyOidTarget = strict || !convertLegacyRecordOid ? undefined : requiredIndexes.find(requiresUniqueRecordOid);
   const checkLegacyOid = legacyOidTarget !== undefined;
+  if (
+    legacyOidTarget &&
+    requiredIndexes.some(index => index !== legacyOidTarget && indexName(index) === LEGACY_OID_NAME)
+  ) {
+    throw new MongoIndexConflictError(`Index "${LEGACY_OID_NAME}" on "${namespace}" is configured more than once.`);
+  }
   let existingIndexes: IndexDescriptionInfo[] = [];
   if (strict || checkLegacyOid) {
     try {
@@ -291,7 +298,9 @@ export async function ensureIndexes(
   if (otherIndexes.length > 0) await createIndexes(collection, namespace, otherIndexes, buildOptions);
   const upgraded = convertOid && (await convertLegacyRecordOidIndex(db, collection));
   // A majority-acknowledged no-op waits until a conversion by this or a concurrent initializer is majority committed.
-  const majorityCollection = db.collection(collection.collectionName, { writeConcern: MAJORITY });
+  const majorityCollection = db.collection(collection.collectionName, {
+    writeConcern: { w: 'majority', wtimeoutMS: MAJORITY_TIMEOUT_MS },
+  });
   await createIndexes(majorityCollection, namespace, [legacyOidTarget], buildOptions);
   if (upgraded) onUpgrade(`Upgraded index "${LEGACY_OID_NAME}" on "${namespace}" to unique.`);
 }
