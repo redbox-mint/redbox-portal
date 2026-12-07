@@ -190,7 +190,7 @@ describeMongo('Mongo storage initialization with a legacy record OID index', fun
     assert.equal(current.prepareUnique, undefined);
   });
 
-  it('leaves prepareUnique set when MongoDB finds duplicates inserted after the pre-check', async function () {
+  it('leaves prepareUnique set when MongoDB finds duplicates inserted after the pre-check, then converts after repair', async function () {
     const oid = 'private-oid';
     const db = adapter.datastores[identity].manager;
     const runCommand = db.command.bind(db);
@@ -216,6 +216,20 @@ describeMongo('Mongo storage initialization with a legacy record OID index', fun
     assert.equal(current.unique, undefined);
     assert.equal(current.prepareUnique, true);
     assert.ok(!JSON.stringify(Object.values(log).flatMap(spy => spy.args)).includes(oid));
+
+    await assert.rejects(
+      records.insertOne({ redboxOid: 'private-other' }).then(() => records.insertOne({ redboxOid: 'private-other' })),
+      {
+        code: 11000,
+      }
+    );
+    await records.deleteOne({ redboxOid: oid });
+    await new Services.MongoStorageService().init();
+
+    const repaired = await oidIndex();
+    assert.equal(repaired.unique, true);
+    assert.equal(repaired.prepareUnique, undefined);
+    sinon.assert.calledOnce(emit.withArgs('hook:redbox:storage:ready'));
   });
 
   for (const { description, data, summary } of [

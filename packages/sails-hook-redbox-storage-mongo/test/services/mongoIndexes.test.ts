@@ -68,6 +68,16 @@ describe('Mongo storage index reconciliation', function () {
     assert.deepEqual(createIndexes.firstCall.args, [[required], indexBuildOptions]);
   });
 
+  it('converts the legacy index when the configuration sets background', async function () {
+    const required = { ...oidIndex, background: true };
+    const { command, onUpgrade, createIndexes, reconcile } = setup([nonUniqueOid], false, required);
+    await reconcile();
+
+    sinon.assert.calledTwice(command);
+    sinon.assert.calledOnce(onUpgrade);
+    assert.deepEqual(createIndexes.firstCall.args, [[required], indexBuildOptions]);
+  });
+
   for (const option of ['sparse', 'hidden'] as const) {
     it(`converts the legacy index when the configuration sets ${option} to false`, async function () {
       const required = { ...oidIndex, [option]: false };

@@ -95,7 +95,17 @@ function isSimpleCollation(collation: unknown): boolean {
 }
 
 function requiresUniqueRecordOid(required: IndexDescription): boolean {
-  const { name = LEGACY_OID_NAME, key, unique, collation, sparse, hidden, ...options } = required;
+  // MongoDB 4.2+ ignores background, so it does not change the stored definition.
+  const {
+    name = LEGACY_OID_NAME,
+    key,
+    unique,
+    collation,
+    sparse,
+    hidden,
+    background: _background,
+    ...options
+  } = required;
   return (
     name === LEGACY_OID_NAME &&
     hasLegacyOidKey(key) &&
