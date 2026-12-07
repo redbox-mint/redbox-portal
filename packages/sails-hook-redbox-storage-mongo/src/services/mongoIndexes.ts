@@ -281,7 +281,7 @@ export async function ensureIndexes(
       })
     : requiredIndexes;
 
-  if (!convertOid) {
+  if (!legacyOidTarget) {
     if (indexesToCreate.length > 0) await createIndexes(collection, namespace, indexesToCreate, buildOptions);
     return;
   }
@@ -289,8 +289,8 @@ export async function ensureIndexes(
   // Build the other indexes first so an unrelated conflict stops startup before the v4 index changes.
   const otherIndexes = indexesToCreate.filter(index => index !== legacyOidTarget);
   if (otherIndexes.length > 0) await createIndexes(collection, namespace, otherIndexes, buildOptions);
-  const upgraded = await convertLegacyRecordOidIndex(db, collection);
-  // A majority-acknowledged no-op waits until the conversion is majority committed.
+  const upgraded = convertOid && (await convertLegacyRecordOidIndex(db, collection));
+  // A majority-acknowledged no-op waits until a conversion by this or a concurrent initializer is majority committed.
   const majorityCollection = db.collection(collection.collectionName, { writeConcern: MAJORITY });
   await createIndexes(majorityCollection, namespace, [legacyOidTarget], buildOptions);
   if (upgraded) onUpgrade(`Upgraded index "${LEGACY_OID_NAME}" on "${namespace}" to unique.`);

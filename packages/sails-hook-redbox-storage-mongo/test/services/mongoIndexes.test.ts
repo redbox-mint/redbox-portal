@@ -164,7 +164,11 @@ describe('Mongo storage index reconciliation', function () {
       convertLegacyRecordOid: true,
     });
 
-    sinon.assert.callOrder(createIndexes, command, createIndexes, onUpgrade);
+    sinon.assert.calledTwice(command);
+    sinon.assert.calledTwice(createIndexes);
+    assert.ok(createIndexes.firstCall.calledBefore(command.firstCall));
+    assert.ok(command.secondCall.calledBefore(createIndexes.secondCall));
+    assert.ok(createIndexes.secondCall.calledBefore(onUpgrade.firstCall));
     assert.deepEqual(createIndexes.firstCall.args, [[other], indexBuildOptions]);
     assert.deepEqual(createIndexes.secondCall.args, [[oidIndex], indexBuildOptions]);
   });
@@ -190,6 +194,29 @@ describe('Mongo storage index reconciliation', function () {
 
     sinon.assert.notCalled(command);
     sinon.assert.notCalled(createIndexes);
+    sinon.assert.notCalled(onUpgrade);
+  });
+
+  it('rejects before modifying an index when the preflight finds only invalid records', async function () {
+    const { stats, command, createIndexes, onUpgrade, reconcile } = setup();
+    stats.resolves({ duplicatedValues: 0, invalidRecords: 3 });
+
+    await assert.rejects(reconcile, /0 duplicated value\(s\) and 3 record\(s\) with missing, null or non-string/);
+
+    sinon.assert.notCalled(command);
+    sinon.assert.notCalled(createIndexes);
+    sinon.assert.notCalled(onUpgrade);
+  });
+
+  it('confirms an index another initializer converted with majority write concern', async function () {
+    const { createIndexes, majorityCollection, command, onUpgrade, reconcile } = setup([
+      { ...nonUniqueOid, unique: true },
+    ]);
+    await reconcile();
+
+    sinon.assert.notCalled(command);
+    sinon.assert.calledOnceWithExactly(majorityCollection, 'record', { writeConcern: { w: 'majority' } });
+    assert.deepEqual(createIndexes.firstCall.args, [[oidIndex], indexBuildOptions]);
     sinon.assert.notCalled(onUpgrade);
   });
 
@@ -353,6 +380,8 @@ describe('Mongo storage index reconciliation', function () {
         assert.ok(error.message.includes(`MongoDB code ${code}`));
         assert.ok(error.message.includes('redboxOid_1'));
         assert.ok(!error.stack?.includes(privateOid));
+        assert.equal(error.cause, undefined);
+        assert.ok(!JSON.stringify({ ...error }).includes(privateOid));
         return true;
       });
       sinon.assert.calledOnce(createIndexes);

@@ -111,6 +111,34 @@ describeMongo('Mongo storage initialization with a legacy record OID index', fun
     );
   });
 
+  describe('with a non-simple collection default collation', function () {
+    beforeEach(async function () {
+      await records.drop();
+      const db = adapter.datastores[identity].manager;
+      await db.createCollection('record', { collation: { locale: 'en', strength: 2 } });
+      await records.createIndex({ redboxOid: 1 }, { name: 'redboxOid_1', collation: { locale: 'simple' } });
+    });
+
+    it('leaves the legacy index unchanged when the OID index inherits the collection collation', async function () {
+      await assert.rejects(new Services.MongoStorageService().init(), MongoIndexConflictError);
+
+      const current = await oidIndex();
+      assert.equal(current.unique, undefined);
+      assert.equal(current.prepareUnique, undefined);
+    });
+
+    it('converts the legacy index when the OID index requests simple collation', async function () {
+      const position = recordIndexes.findIndex(index => index.unique && 'redboxOid' in index.key);
+      recordIndexes[position] = { ...recordIndexes[position], collation: { locale: 'simple' } };
+      await new Services.MongoStorageService().init();
+
+      const current = await oidIndex();
+      assert.equal(current.unique, true);
+      assert.equal(current.collation?.locale ?? 'simple', 'simple');
+      sinon.assert.calledOnce(emit.withArgs('hook:redbox:storage:ready'));
+    });
+  });
+
   it('starts twice with configured text and non-simple collation indexes', async function () {
     recordIndexes.push(
       { key: { 'metadata.title': 'text' }, name: 'record_title_text' },
@@ -190,7 +218,8 @@ describeMongo('Mongo storage initialization with a legacy record OID index', fun
     const current = (await deletedRecords.indexes()).find(index => index.name === 'redboxOid_1');
     assert.ok(current);
     assert.equal(current.unique, undefined);
-    assert.equal(current.prepareUnique, undefined);    const oid = await oidIndex();
+    assert.equal(current.prepareUnique, undefined);
+    const oid = await oidIndex();
     assert.equal(oid.unique, undefined);
     assert.equal(oid.prepareUnique, undefined);
   });
