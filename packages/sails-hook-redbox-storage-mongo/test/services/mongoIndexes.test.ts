@@ -1,5 +1,11 @@
 import assert from 'node:assert/strict';
-import { type IndexDescription, type IndexDescriptionInfo, MongoClient } from 'mongodb';
+import {
+  type IndexDescription,
+  type IndexDescriptionInfo,
+  MongoClient,
+  MongoNetworkError,
+  MongoServerError,
+} from 'mongodb';
 import sinon from 'sinon';
 import { ensureIndexes, indexBuildOptions, MongoIndexConflictError } from '../../src/services/mongoIndexes';
 
@@ -21,16 +27,17 @@ describe('Mongo storage index reconciliation', function () {
     const cursor = collection.aggregate();
     const stats = sandbox.stub(cursor, 'next').resolves(null);
     const aggregate = sandbox.stub(collection, 'aggregate').returns(cursor);
-    const countDocuments = sandbox.stub(collection, 'countDocuments').resolves(0);
     const command = sandbox.stub(db, 'command').resolves({ ok: 1 });
+    command.onFirstCall().resolves({ ok: 1, prepareUnique_old: false, prepareUnique_new: true });
+    command.onSecondCall().resolves({ ok: 1, unique_new: true });
     const onUpgrade = sandbox.spy();
     const reconcile = () =>
       ensureIndexes(db, collection, [required], onUpgrade, {
         buildOptions: indexBuildOptions,
-        requiredFields: ['redboxOid'],
+        convertLegacyRecordOid: true,
         strict,
       });
-    return { indexes, createIndexes, stats, aggregate, countDocuments, command, onUpgrade, reconcile };
+    return { indexes, createIndexes, stats, aggregate, command, onUpgrade, reconcile };
   }
 
   afterEach(() => sandbox.restore());
@@ -48,12 +55,15 @@ describe('Mongo storage index reconciliation', function () {
   });
 
   it('checks for invalid data and converts a matching index in place', async function () {
-    const { indexes, createIndexes, aggregate, countDocuments, command, onUpgrade, reconcile } = setup();
-    command.onSecondCall().resolves({ ok: 1, unique_new: true });
-
+    const required = { ...oidIndex, name: 'redboxOid_1' };
+    const { indexes, createIndexes, aggregate, command, onUpgrade, reconcile } = setup(
+      [{ ...nonUniqueOid, collation: { locale: 'simple' } }],
+      false,
+      required
+    );
     await reconcile();
 
-    sinon.assert.callOrder(indexes, aggregate, countDocuments, command, onUpgrade, createIndexes);
+    sinon.assert.callOrder(indexes, aggregate, command, onUpgrade, createIndexes);
     sinon.assert.calledTwice(command);
     assert.deepEqual(command.firstCall.args, [
       { collMod: 'record', index: { name: 'redboxOid_1', prepareUnique: true } },
@@ -65,46 +75,47 @@ describe('Mongo storage index reconciliation', function () {
     ]);
     sinon.assert.calledOnceWithExactly(onUpgrade, 'Upgraded index "redboxOid_1" on "storage_test.record" to unique.');
     sinon.assert.calledOnce(createIndexes);
-    assert.deepEqual(createIndexes.firstCall.args, [[oidIndex], indexBuildOptions]);
+    assert.deepEqual(createIndexes.firstCall.args, [[required], indexBuildOptions]);
   });
 
   it('rejects before modifying an index when the preflight finds duplicated values', async function () {
     const { stats, command, createIndexes, onUpgrade, reconcile } = setup();
-    stats.resolves({ duplicatedValues: 2 });
+    stats.resolves({ duplicatedValues: 2, invalidRecords: 0 });
 
-    await assert.rejects(reconcile, /"redboxOid_1" on "storage_test.record".*2 duplicated value\(s\).*group records/);
+    await assert.rejects(reconcile, /"redboxOid_1" on "storage_test.record".*2 duplicated value\(s\).*0 record\(s\)/);
 
     sinon.assert.notCalled(command);
     sinon.assert.notCalled(createIndexes);
     sinon.assert.notCalled(onUpgrade);
   });
 
-  it('checks required fields within the partial filter without grouping compound keys', async function () {
-    const key = { redboxOid: 1, active: 1 };
-    const partialFilterExpression = { active: true };
-    const existing = { name: 'redboxOid_1_active_1', key, v: 2, partialFilterExpression };
-    const { aggregate, countDocuments, command, reconcile } = setup([existing], false, {
-      key,
-      unique: true,
-      partialFilterExpression,
+  for (const [description, existing, required] of [
+    ['another name', { ...nonUniqueOid, name: 'custom_oid' }, oidIndex],
+    ['compound keys', { ...nonUniqueOid, key: { redboxOid: 1, brand: 1 } }, oidIndex],
+    ['a descending key', { ...nonUniqueOid, key: { redboxOid: -1 } }, oidIndex],
+    ['a sparse legacy index', { ...nonUniqueOid, sparse: true }, oidIndex],
+    ['a partial legacy index', { ...nonUniqueOid, partialFilterExpression: { active: true } }, oidIndex],
+    ['a non-simple legacy collation', { ...nonUniqueOid, collation: { locale: 'en' } }, oidIndex],
+    ['a configured alternate name', nonUniqueOid, { ...oidIndex, name: 'custom_oid' }],
+    ['a configured collation', nonUniqueOid, { ...oidIndex, collation: { locale: 'simple' } }],
+    ['a configured sparse index', nonUniqueOid, { ...oidIndex, sparse: true }],
+    ['a configured partial index', nonUniqueOid, { ...oidIndex, partialFilterExpression: { active: true } }],
+  ] satisfies [string, IndexDescriptionInfo, IndexDescription][]) {
+    it(`passes ${description} to createIndexes without conversion`, async function () {
+      const { createIndexes, aggregate, command, reconcile } = setup([existing], false, required);
+      await reconcile();
+
+      sinon.assert.calledOnce(createIndexes);
+      assert.deepEqual(createIndexes.firstCall.args, [[required], indexBuildOptions]);
+      sinon.assert.notCalled(aggregate);
+      sinon.assert.notCalled(command);
     });
-    countDocuments.resolves(1);
-
-    await assert.rejects(reconcile, /1 record\(s\) with null or missing required fields/);
-
-    sinon.assert.notCalled(aggregate);
-    sinon.assert.calledOnceWithExactly(
-      countDocuments,
-      { $and: [partialFilterExpression, { $or: [{ redboxOid: null }] }] },
-      { ...options, collation: { locale: 'simple' } }
-    );
-    sinon.assert.notCalled(command);
-  });
+  }
 
   for (const attempt of [0, 1]) {
     it(`logs the upgrade if the index is unique after a collMod error on command ${attempt + 1}`, async function () {
       const { indexes, command, onUpgrade, createIndexes, reconcile } = setup();
-      command.onCall(attempt).rejects(new Error('Connection lost'));
+      command.onCall(attempt).rejects(new MongoNetworkError('Connection lost'));
       indexes.onSecondCall().resolves([{ ...nonUniqueOid, unique: true }]);
 
       await reconcile();
@@ -117,36 +128,49 @@ describe('Mongo storage index reconciliation', function () {
     });
   }
 
-  it('clears prepareUnique when the prepare command is applied but its reply is lost', async function () {
+  function invalidConversion(privateOid: string) {
+    return new MongoServerError({
+      errmsg: privateOid,
+      code: 359,
+      codeName: 'CannotConvertIndexToUnique',
+      violations: [{ ids: [privateOid] }],
+    });
+  }
+
+  function assertRecovery(error: Error, state: string, privateOid: string) {
+    assert.ok(error.message.includes(`observed index state on the primary is ${state}.`));
+    assert.ok(error.message.includes('db.runCommand({"listIndexes":"record"})'));
+    assert.ok(
+      error.message.includes('db.runCommand({"collMod":"record","index":{"name":"redboxOid_1","prepareUnique":false}})')
+    );
+    assert.ok(!JSON.stringify(error).includes(privateOid));
+    assert.ok(!error.stack?.includes(privateOid));
+    assert.equal(error.cause, undefined);
+    return true;
+  }
+
+  it('leaves prepareUnique active when the prepare reply is lost', async function () {
     const { indexes, command, onUpgrade, reconcile } = setup();
-    command.onFirstCall().rejects(new Error('Connection lost'));
+    const privateOid = 'private-oid';
+    command.onFirstCall().rejects(new MongoNetworkError(privateOid));
     indexes.onSecondCall().resolves([{ ...nonUniqueOid, prepareUnique: true }]);
 
-    await assert.rejects(reconcile, /Cannot make .* unique with collMod/);
+    await assert.rejects(reconcile, (error: Error) => assertRecovery(error, 'prepared', privateOid));
 
-    sinon.assert.calledTwice(command);
+    sinon.assert.calledOnce(command);
     assert.deepEqual(indexes.secondCall.args, [{ readPreference: 'primary' }]);
-    assert.deepEqual(command.secondCall.args, [
-      { collMod: 'record', index: { name: 'redboxOid_1', prepareUnique: false } },
-      options,
-    ]);
     sinon.assert.notCalled(onUpgrade);
   });
 
-  it('clears prepareUnique and redacts record identifiers when final conversion fails', async function () {
+  it('clears its acknowledged prepare after a definite conversion failure and reports counts only', async function () {
     const { indexes, command, onUpgrade, reconcile } = setup();
     indexes.onSecondCall().resolves([{ ...nonUniqueOid, prepareUnique: true }]);
     const privateOid = 'private-oid';
-    command
-      .onSecondCall()
-      .rejects(Object.assign(new Error(privateOid), { code: 359, violations: [{ ids: [privateOid] }] }));
+    command.onSecondCall().rejects(invalidConversion(privateOid));
 
     await assert.rejects(reconcile, (error: Error) => {
-      assert.match(error.message, /1 duplicated value\(s\).*dryRun/);
-      assert.ok(!JSON.stringify(error).includes(privateOid));
-      assert.ok(!error.stack?.includes(privateOid));
-      assert.equal(error.cause, undefined);
-      return true;
+      assert.match(error.message, /MongoDB code 359.*MongoDB reported 1 duplicated value\(s\)/);
+      return assertRecovery(error, 'not prepared', privateOid);
     });
     sinon.assert.calledThrice(command);
     assert.deepEqual(command.thirdCall.args, [
@@ -156,65 +180,78 @@ describe('Mongo storage index reconciliation', function () {
     sinon.assert.notCalled(onUpgrade);
   });
 
-  it('reports how to clear prepareUnique when rollback also fails', async function () {
-    const { indexes, command, onUpgrade, reconcile } = setup();
-    indexes.onSecondCall().resolves([{ ...nonUniqueOid, prepareUnique: true }]);
+  it('keeps an existing prepare after a definite conversion failure', async function () {
+    const { indexes, command, reconcile } = setup();
     const privateOid = 'private-oid';
-    command.onSecondCall().rejects(Object.assign(new Error(privateOid), { code: 123 }));
-    command.onThirdCall().rejects(new Error(privateOid));
+    command.onFirstCall().resolves({ ok: 1 });
+    command.onSecondCall().rejects(invalidConversion(privateOid));
+    indexes.onSecondCall().resolves([{ ...nonUniqueOid, prepareUnique: true }]);
+
+    await assert.rejects(reconcile, (error: Error) => assertRecovery(error, 'prepared', privateOid));
+
+    sinon.assert.calledTwice(command);
+  });
+
+  it('leaves prepareUnique active when the conversion reply is lost', async function () {
+    const { indexes, command, reconcile } = setup();
+    const privateOid = 'private-oid';
+    command.onSecondCall().rejects(new MongoNetworkError(privateOid));
+    indexes.onSecondCall().resolves([{ ...nonUniqueOid, prepareUnique: true }]);
+
+    await assert.rejects(reconcile, (error: Error) => assertRecovery(error, 'prepared', privateOid));
+
+    sinon.assert.calledTwice(command);
+  });
+
+  it('leaves a prepared index in place after a write concern error', async function () {
+    const { indexes, command, reconcile } = setup();
+    const privateOid = 'private-oid';
+    command.onSecondCall().resolves({ ok: 1, writeConcernError: { code: 64, errmsg: privateOid } });
+    indexes.onSecondCall().resolves([{ ...nonUniqueOid, prepareUnique: true }]);
+
+    await assert.rejects(reconcile, (error: Error) => assertRecovery(error, 'prepared', privateOid));
+
+    sinon.assert.calledTwice(command);
+  });
+
+  it('reports an unprepared index after an unknown conversion error', async function () {
+    const { indexes, command, reconcile } = setup();
+    const privateOid = 'private-oid';
+    command.onSecondCall().rejects(new MongoServerError({ errmsg: privateOid, code: 123 }));
 
     await assert.rejects(reconcile, (error: Error) => {
       assert.match(error.message, /MongoDB code 123/);
-      assert.match(error.message, /reset could not be confirmed and prepareUnique may be active/);
-      assert.ok(error.message.includes('db.runCommand({"listIndexes":"record"})'));
-      assert.ok(
-        error.message.includes(
-          'db.runCommand({"collMod":"record","index":{"name":"redboxOid_1","prepareUnique":false}})'
-        )
-      );
-      assert.ok(!error.stack?.includes(privateOid));
-      assert.equal(error.cause, undefined);
-      return true;
+      return assertRecovery(error, 'not prepared', privateOid);
     });
-    sinon.assert.calledThrice(command);
-    sinon.assert.notCalled(onUpgrade);
+    sinon.assert.calledTwice(command);
+    assert.deepEqual(indexes.secondCall.args, [{ readPreference: 'primary' }]);
   });
 
-  it('provides inspection and reset commands when the index state cannot be read', async function () {
+  it('reports the observed state when a reset reply is lost', async function () {
+    const { indexes, command, reconcile } = setup();
+    const privateOid = 'private-oid';
+    indexes.resolves([{ ...nonUniqueOid, prepareUnique: true }]);
+    command.onSecondCall().rejects(invalidConversion(privateOid));
+    command.onThirdCall().rejects(new MongoNetworkError(privateOid));
+
+    await assert.rejects(reconcile, (error: Error) => assertRecovery(error, 'prepared', privateOid));
+
+    sinon.assert.calledThrice(command);
+    sinon.assert.calledThrice(indexes);
+  });
+
+  it('provides recovery commands when the index state cannot be read', async function () {
     const { indexes, command, createIndexes, onUpgrade, reconcile } = setup();
     const privateOid = 'private-oid';
-    command.onSecondCall().rejects(new Error(privateOid));
-    indexes.onSecondCall().rejects(new Error(privateOid));
+    command.onSecondCall().rejects(new MongoNetworkError(privateOid));
+    indexes.onSecondCall().rejects(new MongoNetworkError(privateOid));
 
-    await assert.rejects(reconcile, (error: Error) => {
-      assert.match(error.message, /index state could not be verified on the primary and prepareUnique may be active/);
-      assert.ok(error.message.includes('db.runCommand({"listIndexes":"record"})'));
-      assert.ok(
-        error.message.includes(
-          'db.runCommand({"collMod":"record","index":{"name":"redboxOid_1","prepareUnique":false}})'
-        )
-      );
-      assert.ok(!error.stack?.includes(privateOid));
-      assert.equal(error.cause, undefined);
-      return true;
-    });
+    await assert.rejects(reconcile, (error: Error) => assertRecovery(error, 'unverifiable', privateOid));
+
     sinon.assert.calledTwice(command);
     assert.deepEqual(indexes.secondCall.args, [{ readPreference: 'primary' }]);
     sinon.assert.notCalled(createIndexes);
     sinon.assert.notCalled(onUpgrade);
-  });
-
-  it('reports the minimum server version and FCV if the server rejects prepareUnique', async function () {
-    const { command, createIndexes, reconcile } = setup();
-    command.rejects(Object.assign(new Error('Unknown field prepareUnique'), { code: 40415 }));
-
-    await assert.rejects(
-      reconcile,
-      /storage_test\.record.*MongoDB 6\.0 or later, featureCompatibilityVersion 6\.0 or later/
-    );
-
-    sinon.assert.calledOnce(command);
-    sinon.assert.notCalled(createIndexes);
   });
 
   it('reports both definitions when a strict index has a different key', async function () {

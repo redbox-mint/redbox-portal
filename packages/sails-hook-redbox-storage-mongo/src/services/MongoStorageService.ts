@@ -976,7 +976,7 @@ export namespace Services {
       ];
       await ensureIndexes(db, db.collection(Record.tableName), indices, onUpgrade, {
         buildOptions: indexBuildOptions,
-        requiredFields: ['redboxOid'],
+        convertLegacyRecordOid: true,
       });
 
       try {

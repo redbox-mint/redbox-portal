@@ -1,19 +1,13 @@
 import { isDeepStrictEqual } from 'node:util';
-import type {
-  CollationOptions,
-  Collection,
-  CreateIndexesOptions,
-  Db,
-  Document,
-  IndexDescription,
-  IndexDescriptionInfo,
-} from 'mongodb';
+import type { Collection, CreateIndexesOptions, Db, IndexDescription, IndexDescriptionInfo } from 'mongodb';
 
 // Index builds and conversions can legitimately be silent for minutes.
 export const indexBuildOptions = { socketTimeoutMS: 0, maxTimeMS: 0 };
 
 const BOOLEAN_OPTIONS = ['unique', 'sparse', 'hidden'] as const;
 const SIMPLE_COLLATION = { locale: 'simple' };
+const LEGACY_OID_NAME = 'redboxOid_1';
+const LEGACY_OID_KEY = { redboxOid: 1 };
 const VALUE_OPTIONS = [
   'partialFilterExpression',
   'expireAfterSeconds',
@@ -38,25 +32,13 @@ function indexName(index: IndexDescription): string {
   return index.name ?? keyEntries(index.key).flat().join('_');
 }
 
-function optionsEqual(
-  existing: IndexDescriptionInfo,
-  required: IndexDescription,
-  collationsEqual: (existing: CollationOptions, required: CollationOptions) => boolean = isDeepStrictEqual
-): boolean {
+function optionsEqual(existing: IndexDescriptionInfo, required: IndexDescription): boolean {
   // MongoDB 9 reports the default simple collation explicitly.
   return (
     BOOLEAN_OPTIONS.every(option => Boolean(existing[option]) === Boolean(required[option])) &&
     VALUE_OPTIONS.every(option => isDeepStrictEqual(existing[option], required[option])) &&
     (required.version === undefined || required.version === existing.v) &&
-    collationsEqual(existing.collation ?? SIMPLE_COLLATION, required.collation ?? SIMPLE_COLLATION)
-  );
-}
-
-function collationsMatchForConversion(existing: CollationOptions, required: CollationOptions): boolean {
-  // MongoDB returns resolved defaults and an ICU version for non-simple collations.
-  if (required.locale === 'simple') return existing.locale === 'simple';
-  return Object.entries(required).every(
-    ([option, value]) => option === 'version' || isDeepStrictEqual(existing[option as keyof CollationOptions], value)
+    isDeepStrictEqual(existing.collation ?? SIMPLE_COLLATION, required.collation ?? SIMPLE_COLLATION)
   );
 }
 
@@ -78,126 +60,112 @@ export class MongoIndexConflictError extends Error {}
 type EnsureIndexesOptions = {
   buildOptions?: CreateIndexesOptions;
   strict?: boolean;
-  requiredFields?: readonly string[];
+  convertLegacyRecordOid?: boolean;
 };
 
-async function countDuplicateKeys(collection: Collection, index: IndexDescription, field: string): Promise<number> {
-  const pipeline: Document[] = [
-    { $group: { _id: { $ifNull: [`$${field}`, null] }, count: { $sum: 1 } } },
-    { $match: { count: { $gt: 1 } } },
-    { $count: 'duplicatedValues' },
-  ];
-  if (index.partialFilterExpression) pipeline.unshift({ $match: index.partialFilterExpression });
-  const counts = await collection
-    .aggregate<{ duplicatedValues: number }>(pipeline, {
-      ...indexBuildOptions,
-      allowDiskUse: true,
-      collation: index.collation ?? SIMPLE_COLLATION,
-      readPreference: 'primary',
-    })
-    .next();
-  return counts?.duplicatedValues ?? 0;
+function hasLegacyOidKey(key: IndexDescription['key']): boolean {
+  return isDeepStrictEqual(keyEntries(key), Object.entries(LEGACY_OID_KEY));
 }
 
-async function upgradeIndex(
+function isLegacyRecordOid(index: IndexDescriptionInfo): boolean {
+  return index.name === LEGACY_OID_NAME && hasLegacyOidKey(index.key) && optionsEqual(index, { key: LEGACY_OID_KEY });
+}
+
+function requiresUniqueRecordOid(required: IndexDescription): boolean {
+  const { name = LEGACY_OID_NAME, key, unique, ...options } = required;
+  return (
+    name === LEGACY_OID_NAME &&
+    hasLegacyOidKey(key) &&
+    unique === true &&
+    Object.values(options).every(value => value === undefined)
+  );
+}
+
+async function convertLegacyRecordOidIndex(
   db: Db,
   collection: Collection,
-  required: IndexDescription,
-  onUpgrade: (message: string) => void,
-  requiredFields: readonly string[]
+  onUpgrade: (message: string) => void
 ): Promise<void> {
-  const name = indexName(required);
-  const target = `index "${name}" on "${db.databaseName}.${collection.collectionName}"`;
-  const fields = keyEntries(required.key).map(([field]) => field);
-  const mustBePresent = fields.filter(field => requiredFields.includes(field));
+  const collMod = collection.collectionName;
+  const target = `index "${LEGACY_OID_NAME}" on "${db.databaseName}.${collMod}"`;
+  const primary = { readPreference: 'primary' as const };
+  const counts = await collection
+    .aggregate<{ duplicatedValues: number; invalidRecords: number }>(
+      [
+        {
+          $group: {
+            _id: { $cond: [{ $eq: [{ $type: '$redboxOid' }, 'string'] }, '$redboxOid', null] },
+            count: { $sum: 1 },
+          },
+        },
+        {
+          $group: {
+            _id: null,
+            duplicatedValues: { $sum: { $cond: [{ $and: [{ $ne: ['$_id', null] }, { $gt: ['$count', 1] }] }, 1, 0] } },
+            invalidRecords: { $sum: { $cond: [{ $eq: ['$_id', null] }, '$count', 0] } },
+          },
+        },
+      ],
+      { ...indexBuildOptions, ...primary, allowDiskUse: true, collation: SIMPLE_COLLATION }
+    )
+    .next()
+    .catch(error => {
+      throw new Error(`Cannot check ${target} for duplicate or invalid redboxOid values${mongoErrorCode(error)}.`);
+    });
 
-  // For sparse indexes, let MongoDB check the keys that are actually indexed.
-  if (!required.sparse) {
-    let duplicatedValues = 0;
-    let missingRecords = 0;
-    try {
-      // Grouping compound keys can lose the correspondence between array elements.
-      if (fields.length === 1) duplicatedValues = await countDuplicateKeys(collection, required, fields[0]);
-      if (mustBePresent.length) {
-        const missing = { $or: mustBePresent.map(field => ({ [field]: null })) };
-        const filter = required.partialFilterExpression
-          ? { $and: [required.partialFilterExpression, missing] }
-          : missing;
-        missingRecords = await collection.countDocuments(filter, {
-          ...indexBuildOptions,
-          collation: required.collation ?? SIMPLE_COLLATION,
-          readPreference: 'primary',
-        });
-      }
-    } catch (error) {
-      throw new Error(`Cannot check ${target} for duplicate or missing keys${mongoErrorCode(error)}.`);
-    }
-    if (duplicatedValues || missingRecords) {
-      if (fields.length !== 1) {
-        throw new Error(
-          `Cannot make ${target} unique. Found ${missingRecords} record(s) with null or missing required fields. Check for null or missing values in ${mustBePresent.join(', ')}.`
-        );
-      }
-      const remediation = `In that collection, group records by the indexed fields (${fields.join(', ')}) and look for counts greater than 1.`;
-      const missingSummary = mustBePresent.length
-        ? ` and ${missingRecords} record(s) with null or missing required fields`
-        : '';
-      const missingRemediation = mustBePresent.length
-        ? ` Check for null or missing values in ${mustBePresent.join(', ')}.`
-        : '';
-      throw new Error(
-        `Cannot make ${target} unique. Found ${duplicatedValues} duplicated value(s)${missingSummary}. ${remediation}${missingRemediation}`
-      );
-    }
+  if (counts && (counts.duplicatedValues || counts.invalidRecords)) {
+    throw new Error(
+      `Cannot make ${target} unique. Found ${counts.duplicatedValues} duplicated value(s) and ${counts.invalidRecords} record(s) with missing, null or non-string redboxOid. See the storage-mongo README for diagnostic queries.`
+    );
   }
 
-  const collMod = collection.collectionName;
-  const commandOptions = { ...indexBuildOptions, readPreference: 'primary' as const };
+  const name = LEGACY_OID_NAME;
   const upgradeMessage = `Upgraded ${target} to unique.`;
-  let converted: Document;
+  const reset = { prepareUnique: false };
+  const modify = async (index: { prepareUnique: boolean } | { unique: true }) => {
+    const result = await db.command({ collMod, index: { name, ...index } }, { ...indexBuildOptions, ...primary });
+    if (result.ok !== 1 || result.writeConcernError) throw new Error('MongoDB did not acknowledge collMod.');
+    return result;
+  };
+  const readState = async () => {
+    const indexes = await collection.indexes(primary).catch(() => []);
+    const current = indexes.find(index => index.name === name);
+    if (current?.unique) return 'unique';
+    if (!current || !isLegacyRecordOid(current)) return 'unverifiable';
+    return current.prepareUnique ? 'prepared' : 'not prepared';
+  };
+
+  let preparedHere = false;
+  let upgraded: boolean;
   try {
-    await db.command({ collMod, index: { name, prepareUnique: true } }, commandOptions);
-    // The primary rejects new duplicate keys after prepareUnique. MongoDB also
-    // checks sparse keys, multikey entries and conflicts that appeared during the pre-check.
-    converted = await db.command({ collMod, index: { name, unique: true } }, commandOptions);
+    const prepared = await modify({ prepareUnique: true });
+    // A successful no-op can mean another initializer prepared the index.
+    preparedHere = prepared.prepareUnique_new === true;
+    upgraded = (await modify({ unique: true })).unique_new === true;
   } catch (error) {
-    const reset = { collMod, index: { name, prepareUnique: false } };
-    const inspect = { listIndexes: collMod };
-    const recoveryCommands = `In "${db.databaseName}", inspect the index with db.runCommand(${JSON.stringify(inspect)}) and, if it is still prepared and non-unique, clear prepareUnique with db.runCommand(${JSON.stringify(reset)}).`;
-    let current: IndexDescriptionInfo | undefined;
-    try {
-      current = (await collection.indexes({ readPreference: 'primary' })).find(index => index.name === name);
-    } catch (readError) {
-      throw new Error(
-        `Cannot make ${target} unique with collMod${mongoErrorCode(error)}. The index state could not be verified on the primary${mongoErrorCode(readError)} and prepareUnique may be active. ${recoveryCommands}`
-      );
+    let state = await readState();
+    const cannotConvert = error instanceof Error && 'code' in error && error.code === 359;
+    if (preparedHere && cannotConvert && state === 'prepared') {
+      state = await modify(reset).then(() => 'not prepared' as const, readState);
     }
-    if (current?.unique) {
+    if (state === 'unique') {
       onUpgrade(upgradeMessage);
       return;
     }
-    let rollbackFailure = '';
-    if (current?.prepareUnique) {
-      try {
-        await db.command(reset, commandOptions);
-      } catch {
-        rollbackFailure = ` The reset could not be confirmed and prepareUnique may be active. ${recoveryCommands}`;
-      }
-    }
-    // MongoDB can include record identifiers in its error response.
-    if (error instanceof Error && hasMongoErrorCode(error, 359, 'CannotConvertIndexToUnique')) {
-      const count = 'violations' in error && Array.isArray(error.violations) ? error.violations.length : undefined;
-      const conflicts =
-        count === undefined ? 'MongoDB found duplicate index keys.' : `MongoDB found ${count} duplicated value(s).`;
-      throw new Error(
-        `Cannot make ${target} unique. ${conflicts} To locate the conflicting records privately, set prepareUnique to true, then run collMod with index.unique and dryRun set to true.${rollbackFailure}`
-      );
-    }
+
+    // The server's violations include record identifiers. Report only their count.
+    const conflicts = cannotConvert
+      ? 'violations' in error && Array.isArray(error.violations)
+        ? ` MongoDB reported ${error.violations.length} duplicated value(s).`
+        : ' MongoDB reported duplicate keys.'
+      : '';
+    const inspectCommand = JSON.stringify({ listIndexes: collMod });
+    const resetCommand = JSON.stringify({ collMod, index: { name, ...reset } });
     throw new Error(
-      `Cannot make ${target} unique with collMod${mongoErrorCode(error)}. In-place conversion requires MongoDB 6.0 or later, featureCompatibilityVersion 6.0 or later, and collMod privileges. Upgrade the server or feature compatibility version if needed, and verify the storage user's privileges.${rollbackFailure}`
+      `Cannot make ${target} unique with collMod${mongoErrorCode(error)}.${conflicts} The observed index state on the primary is ${state}. After other initializers have stopped, inspect the index with db.runCommand(${inspectCommand}) in "${db.databaseName}". To abandon conversion, clear prepareUnique only if the index is still prepared and non-unique using db.runCommand(${resetCommand}).`
     );
   }
-  if (converted.unique_new === true) onUpgrade(upgradeMessage);
+  if (upgraded) onUpgrade(upgradeMessage);
 }
 
 export async function ensureIndexes(
@@ -205,51 +173,47 @@ export async function ensureIndexes(
   collection: Collection,
   requiredIndexes: readonly IndexDescription[],
   onUpgrade: (message: string) => void,
-  { buildOptions, strict = false, requiredFields = [] }: EnsureIndexesOptions = {}
+  { buildOptions, strict = false, convertLegacyRecordOid = false }: EnsureIndexesOptions = {}
 ): Promise<void> {
   if (requiredIndexes.length === 0) return;
 
   const namespace = `${db.databaseName}.${collection.collectionName}`;
-  let existingIndexes: IndexDescriptionInfo[];
-  try {
-    existingIndexes = await collection.indexes({ readPreference: 'primary' });
-  } catch (error) {
-    if (!hasMongoErrorCode(error, 26, 'NamespaceNotFound')) throw error;
-    existingIndexes = [];
-  }
-
-  const indexesToCreate: IndexDescription[] = [];
-  for (const required of requiredIndexes) {
-    const name = indexName(required);
-    const sameName = existingIndexes.find(index => index.name === name);
-    const sameKeys = (index: IndexDescriptionInfo) =>
-      isDeepStrictEqual(keyEntries(index.key), keyEntries(required.key));
-    if (strict) {
-      // Older schema indexes can have a different name but must match the required definition.
-      const matchingKeys = existingIndexes.filter(sameKeys);
-      if (matchingKeys.some(index => optionsEqual(index, required) && !index.prepareUnique)) continue;
-      const conflict = matchingKeys[0] ?? sameName;
-      if (conflict) {
-        const definition = { ...required, name, key: Object.fromEntries(keyEntries(required.key)) };
-        throw new MongoIndexConflictError(
-          `Conflicting index "${name}" on "${namespace}". Existing definition ${JSON.stringify(conflict)}. Required definition ${JSON.stringify(definition)}.`
-        );
-      }
-    } else if (
-      sameName &&
-      required.unique &&
-      sameKeys(sameName) &&
-      optionsEqual(sameName, { ...required, unique: false }, collationsMatchForConversion)
-    ) {
-      await upgradeIndex(db, collection, required, onUpgrade, requiredFields);
+  const checkLegacyOid = !strict && convertLegacyRecordOid && requiredIndexes.some(requiresUniqueRecordOid);
+  let existingIndexes: IndexDescriptionInfo[] = [];
+  if (strict || checkLegacyOid) {
+    try {
+      existingIndexes = await collection.indexes({ readPreference: 'primary' });
+    } catch (error) {
+      if (!hasMongoErrorCode(error, 26, 'NamespaceNotFound')) throw error;
     }
-
-    indexesToCreate.push(required);
   }
+
+  if (checkLegacyOid && existingIndexes.some(isLegacyRecordOid)) {
+    await convertLegacyRecordOidIndex(db, collection, onUpgrade);
+  }
+
+  const indexesToCreate = strict
+    ? requiredIndexes.filter(required => {
+        const matchingKeys = existingIndexes.filter(index =>
+          isDeepStrictEqual(keyEntries(index.key), keyEntries(required.key))
+        );
+        // Older schema indexes can have a different name but must match the required definition.
+        if (matchingKeys.some(index => optionsEqual(index, required) && !index.prepareUnique)) return false;
+        const name = indexName(required);
+        const conflict = matchingKeys[0] ?? existingIndexes.find(index => index.name === name);
+        if (conflict) {
+          const definition = { ...required, name, key: Object.fromEntries(keyEntries(required.key)) };
+          throw new MongoIndexConflictError(
+            `Conflicting index "${name}" on "${namespace}". Existing definition ${JSON.stringify(conflict)}. Required definition ${JSON.stringify(definition)}.`
+          );
+        }
+        return true;
+      })
+    : requiredIndexes;
 
   if (indexesToCreate.length === 0) return;
   try {
-    await collection.createIndexes(indexesToCreate, buildOptions);
+    await collection.createIndexes([...indexesToCreate], buildOptions);
   } catch (error) {
     if (hasMongoErrorCode(error, 85, 'IndexOptionsConflict') || hasMongoErrorCode(error, 86, 'IndexKeySpecsConflict')) {
       const names = indexesToCreate.map(indexName).join(', ');

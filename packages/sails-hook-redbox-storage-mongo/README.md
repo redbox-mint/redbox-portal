@@ -78,29 +78,41 @@ Converting the legacy non-unique `record.redboxOid_1` index requires
 MongoDB 6.0 or later, feature compatibility version 6.0 or later, and
 `collMod` privileges on the storage database. Upgrade MongoDB and its
 feature compatibility version before lifting v5 if you are running an
-older version. Pause writes from v4 during the upgrade. Storage checks for
-duplicate and missing OIDs before converting the existing index in place.
+older version. Pause writes from v4 during the upgrade. Storage only converts
+the full, non-sparse `record.redboxOid_1` index with simple collation.
+It counts duplicate string OIDs and records with missing, null or non-string
+OIDs before attempting conversion. MongoDB checks the index keys again when
+making the index unique.
 
-If startup reports invalid OIDs, run these queries privately in `mongosh`
-against the database named in the error. The first query lists duplicate
-values and their counts. The second finds records with null or missing OIDs.
+If startup reports invalid OIDs, run these queries privately in `mongosh` against
+the database named in the error. The first lists duplicated string values and
+their counts. The second finds records whose OID is missing, null or another type.
 
 ```javascript
-db.record.aggregate([{ $group: { _id: '$redboxOid', count: { $sum: 1 } } }, { $match: { count: { $gt: 1 } } }], {
-  allowDiskUse: true,
-});
-db.record.find({ redboxOid: null });
+db.record.aggregate(
+  [
+    { $match: { $expr: { $eq: [{ $type: '$redboxOid' }, 'string'] } } },
+    { $group: { _id: '$redboxOid', count: { $sum: 1 } } },
+    { $match: { count: { $gt: 1 } } },
+  ],
+  { allowDiskUse: true, collation: { locale: 'simple' } }
+);
+db.record.find({ $expr: { $ne: [{ $type: '$redboxOid' }, 'string'] } });
 ```
 
-After a failed conversion, run `db.record.getIndexes()` to check the
-`redboxOid_1` index. If it shows `prepareUnique: true`, MongoDB rejects new
-duplicate OIDs while the index is prepared. Correct the affected records
-and restart v5 to retry the conversion. Startup can retry a prepared index.
+Storage attempts to clear `prepareUnique` only if its own prepare command
+changed the index and MongoDB then rejected conversion with code 359.
+After an ambiguous error, storage re-reads the index on the primary.
+An already unique index counts as success. Otherwise startup reports
+the observed state and prints the inspection and reset commands.
 
-If you are returning to v4 and the conversion did not finish, clear
-`prepareUnique` before resuming v4 writes. If `db.record.getIndexes()` shows
-that the index is still prepared, run the following command in the record
-database.
+Use the primary and run `db.runCommand({ listIndexes: 'record' })` to inspect
+`redboxOid_1`. If `prepareUnique: true` is present, MongoDB blocks new duplicate
+index keys. Correct the affected records and restart v5 to retry the conversion.
+
+To abandon the upgrade and resume v4 writes, stop the v5 initializers first.
+If the index is still prepared and non-unique, clear `prepareUnique` in the
+record database.
 
 ```javascript
 db.runCommand({ collMod: 'record', index: { name: 'redboxOid_1', prepareUnique: false } });

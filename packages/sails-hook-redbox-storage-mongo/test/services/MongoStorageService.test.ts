@@ -393,7 +393,7 @@ describe('MongoStorageService', function () {
         { socketTimeoutMS: 0, maxTimeMS: 0 }
       )
     ).to.be.true;
-    expect(recordCollection.indexes.calledOnce).to.be.true;
+    expect(recordCollection.indexes.called).to.be.false;
     expect(recordCollection.createIndexes.calledOnce).to.be.true;
     expect(recordCollection.createIndexes.firstCall.args[0]).to.deep.include.members(
       mockSails.config.storage.mongodb.indices
