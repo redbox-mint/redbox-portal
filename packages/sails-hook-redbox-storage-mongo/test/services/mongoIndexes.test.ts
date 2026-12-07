@@ -20,9 +20,13 @@ describe('Mongo storage index reconciliation', function () {
   function setup(
     existing: IndexDescriptionInfo[] = [nonUniqueOid],
     strict = false,
-    required: IndexDescription = oidIndex
+    required: IndexDescription = oidIndex,
+    collectionOptions: Record<string, unknown> = {}
   ) {
     const indexes = sandbox.stub(collection, 'indexes').resolves(existing);
+    const listCollections = sandbox
+      .stub(db, 'listCollections')
+      .returns({ toArray: async () => [{ name: 'record', type: 'collection', options: collectionOptions }] } as never);
     const createIndexes = sandbox.stub(collection, 'createIndexes').resolves([]);
     const cursor = collection.aggregate();
     const stats = sandbox.stub(cursor, 'next').resolves(null);
@@ -37,7 +41,7 @@ describe('Mongo storage index reconciliation', function () {
         convertLegacyRecordOid: true,
         strict,
       });
-    return { indexes, createIndexes, stats, aggregate, command, onUpgrade, reconcile };
+    return { indexes, listCollections, createIndexes, stats, aggregate, command, onUpgrade, reconcile };
   }
 
   afterEach(() => sandbox.restore());
@@ -62,6 +66,30 @@ describe('Mongo storage index reconciliation', function () {
     sinon.assert.calledTwice(command);
     sinon.assert.calledOnce(onUpgrade);
     assert.deepEqual(createIndexes.firstCall.args, [[required], indexBuildOptions]);
+  });
+
+  for (const option of ['sparse', 'hidden'] as const) {
+    it(`converts the legacy index when the configuration sets ${option} to false`, async function () {
+      const required = { ...oidIndex, [option]: false };
+      const { command, onUpgrade, reconcile } = setup([nonUniqueOid], false, required);
+      await reconcile();
+
+      sinon.assert.calledTwice(command);
+      sinon.assert.calledOnce(onUpgrade);
+    });
+  }
+
+  it('leaves the legacy index alone when the collection default collation is not simple', async function () {
+    const legacy = { ...nonUniqueOid, collation: { locale: 'simple' } };
+    const { listCollections, createIndexes, aggregate, command, reconcile } = setup([legacy], false, oidIndex, {
+      collation: { locale: 'en', strength: 2 },
+    });
+    await reconcile();
+
+    sinon.assert.calledOnce(listCollections);
+    sinon.assert.notCalled(aggregate);
+    sinon.assert.notCalled(command);
+    assert.deepEqual(createIndexes.firstCall.args, [[oidIndex], indexBuildOptions]);
   });
 
   it('does not copy partial filter values into strict conflict errors', async function () {

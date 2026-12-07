@@ -90,15 +90,30 @@ function isLegacyRecordOid(index: IndexDescriptionInfo): boolean {
   return index.name === LEGACY_OID_NAME && hasLegacyOidKey(index.key) && optionsEqual(index, { key: LEGACY_OID_KEY });
 }
 
+function isSimpleCollation(collation: unknown): boolean {
+  return collation === undefined || isDeepStrictEqual(collation, SIMPLE_COLLATION);
+}
+
 function requiresUniqueRecordOid(required: IndexDescription): boolean {
-  const { name = LEGACY_OID_NAME, key, unique, collation, ...options } = required;
+  const { name = LEGACY_OID_NAME, key, unique, collation, sparse, hidden, ...options } = required;
   return (
     name === LEGACY_OID_NAME &&
     hasLegacyOidKey(key) &&
     unique === true &&
-    (collation === undefined || isDeepStrictEqual(collation, SIMPLE_COLLATION)) &&
+    !sparse &&
+    !hidden &&
+    isSimpleCollation(collation) &&
     Object.values(options).every(value => value === undefined)
   );
+}
+
+// An index without a collation inherits the collection default, which the legacy index may not share.
+async function usesSimpleCollation(db: Db, collection: Collection, required: IndexDescription): Promise<boolean> {
+  if (required.collation !== undefined) return true;
+  const [info] = await db
+    .listCollections({ name: collection.collectionName }, { nameOnly: false, readPreference: 'primary' })
+    .toArray();
+  return isSimpleCollation((info as { options?: { collation?: unknown } } | undefined)?.options?.collation);
 }
 
 async function convertLegacyRecordOidIndex(
@@ -198,7 +213,8 @@ export async function ensureIndexes(
   if (requiredIndexes.length === 0) return;
 
   const namespace = `${db.databaseName}.${collection.collectionName}`;
-  const checkLegacyOid = !strict && convertLegacyRecordOid && requiredIndexes.some(requiresUniqueRecordOid);
+  const legacyOidTarget = strict || !convertLegacyRecordOid ? undefined : requiredIndexes.find(requiresUniqueRecordOid);
+  const checkLegacyOid = legacyOidTarget !== undefined;
   let existingIndexes: IndexDescriptionInfo[] = [];
   if (strict || checkLegacyOid) {
     try {
@@ -208,7 +224,11 @@ export async function ensureIndexes(
     }
   }
 
-  if (checkLegacyOid && existingIndexes.some(isLegacyRecordOid)) {
+  if (
+    legacyOidTarget &&
+    existingIndexes.some(isLegacyRecordOid) &&
+    (await usesSimpleCollation(db, collection, legacyOidTarget))
+  ) {
     await convertLegacyRecordOidIndex(db, collection, onUpgrade);
   }
 
