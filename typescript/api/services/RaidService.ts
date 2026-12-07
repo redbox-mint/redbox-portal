@@ -129,15 +129,17 @@ export module Services {
       
       try {
         sails.log.verbose(`${this.logHeader} getToken() -> Getting new access token...`);
-        const oauthConfig = {
-          url: oauthUrl,
+        const response = await axios.post(oauthUrl, new URLSearchParams({
           grant_type: 'password',
-          username: username,
-          password: password,
-          client_id: oauthClientId
-        };
-        
-        const auth1 = await this.fetchAuthToken(oauthConfig);
+          client_id: oauthClientId,
+          username,
+          password
+        }), {
+          headers: {
+            'Content-Type': 'application/x-www-form-urlencoded'
+          }
+        });
+        const auth1 = response.data;
         sails.log.verbose(`${this.logHeader} getToken() -> Got new token!`);
         if(auth1) {
          this.oauthTokenData.responseData = auth1;
@@ -145,37 +147,13 @@ export module Services {
           this.oauthTokenData.accessToken = auth1.access_token;
         }
       } catch (err) {
-        sails.log.error(`${this.logHeader} getToken() -> Failed to get token!`);
-        sails.log.error(err);
+        const status = axios.isAxiosError(err) ? err.response?.status : undefined;
+        sails.log.error(`${this.logHeader} getToken() -> Failed to get token${status ? ` (HTTP ${status})` : ''}`);
         let errorMessage = TranslationService.t('raid-mint-transform-validation-error');
         throw new RBValidationError(errorMessage);
       }
       return this.oauthTokenData.accessToken;
     }
-
-    private async fetchAuthToken(oauthConfig): Promise<any> {
-      
-      try {
-          const response = await axios.post(oauthConfig.url,
-              new URLSearchParams({
-                  'grant_type': oauthConfig.grantType,
-                  'client_id': oauthConfig.clientId,
-                  'username': oauthConfig.username,
-                  'password': oauthConfig.password
-              }), {
-              headers: {
-                  'Content-Type': 'application/x-www-form-urlencoded'
-              }
-          });
-
-          const tokenData = response.data;
-          return tokenData;
-
-      } catch (error) {
-          console.error('Error fetching the token:', error);
-          throw error;
-      }
-  }
 
     private async mintRaid(oid, record, options, attemptCount:number = 0): Promise<any> {
       const basePath = sails.config.raid.basePath;
