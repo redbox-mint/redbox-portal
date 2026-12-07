@@ -3,7 +3,6 @@ import { MongoReportingProvider, runtimeReportingRegistry, type ReportingPrincip
 import { firstValueFrom, Observable, of } from 'rxjs';
 import { mergeMap } from 'rxjs';
 import { randomUUID } from 'crypto';
-import { isDeepStrictEqual } from 'node:util';
 
 import type { Model } from 'sails';
 import { DateTime } from 'luxon';
@@ -17,8 +16,6 @@ import type {
   FindCursor,
   FindOptions,
   GridFSFile,
-  IndexDescriptionInfo,
-  IndexDirection,
   SortDirection,
 } from 'mongodb';
 import stream = require('node:stream');
@@ -84,6 +81,7 @@ import type {
 import { ExportJSONTransformer } from '@researchdatabox/redbox-core';
 import { normalizeRecordRelations, NormalizedRecordRelation } from '@researchdatabox/redbox-core';
 import { RECORD_SCHEMA_REFERENCE_KEY_PATTERN } from '../models/RecordSchemaReference';
+import { ensureIndexes, indexBuildOptions, MongoIndexConflictError } from './mongoIndexes';
 import {
   RECORD_SCHEMA_REFERENCE_QUERY_LIMIT_MAX,
   RECORD_SCHEMA_STORAGE_CODES,
@@ -100,9 +98,7 @@ import {
 
 const { flatten } = transforms;
 const UTF8_BOM = '\uFEFF';
-// Index builds can legitimately be silent for minutes. Mongo drivers 6/7 pass this command override to the socket.
 const SAVED_REVISION_HOOK_RECOVERY_GRACE_MS = 5 * 60_000;
-const indexBuildOptions = { socketTimeoutMS: 0, maxTimeMS: 0 };
 
 const CSV_DANGEROUS_PREFIX = /^[=+\-@\t\r\n]/;
 function sanitizeCsvCell(value: unknown): unknown {
@@ -220,74 +216,6 @@ export const RECORD_SCHEMA_REFERENCE_INDEXES: mongodb.IndexDescription[] = [
  * a result cap: a query that cannot complete is never reported as a denial.
  */
 export const RECORD_SCHEMA_AUTHORIZATION_LOOKUP_MAX_TIME_MS = 1_000;
-
-type PersistentIndexBooleanOption = 'unique' | 'sparse' | 'hidden';
-type PersistentIndexValueOption =
-  | 'partialFilterExpression'
-  | 'expireAfterSeconds'
-  | 'storageEngine'
-  | 'weights'
-  | 'default_language'
-  | 'language_override'
-  | 'textIndexVersion'
-  | '2dsphereIndexVersion'
-  | 'bits'
-  | 'min'
-  | 'max'
-  | 'bucketSize'
-  | 'wildcardProjection'
-  | 'collation';
-
-const PERSISTENT_INDEX_BOOLEAN_OPTIONS: readonly PersistentIndexBooleanOption[] = ['unique', 'sparse', 'hidden'];
-const PERSISTENT_INDEX_VALUE_OPTIONS: readonly PersistentIndexValueOption[] = [
-  'partialFilterExpression',
-  'expireAfterSeconds',
-  'storageEngine',
-  'weights',
-  'default_language',
-  'language_override',
-  'textIndexVersion',
-  '2dsphereIndexVersion',
-  'bits',
-  'min',
-  'max',
-  'bucketSize',
-  'wildcardProjection',
-  'collation',
-];
-
-function indexKeyEntries(
-  key: mongodb.IndexDescription['key'] | IndexDescriptionInfo['key']
-): readonly (readonly [string, IndexDirection])[] {
-  if (key instanceof Map) return [...key.entries()];
-  return Object.keys(key).map(name => [name, key[name]] as const);
-}
-
-function indexKeysEqual(existing: IndexDescriptionInfo, required: mongodb.IndexDescription): boolean {
-  return isDeepStrictEqual(indexKeyEntries(existing.key), indexKeyEntries(required.key));
-}
-
-function indexOptionsEqual(existing: IndexDescriptionInfo, required: mongodb.IndexDescription): boolean {
-  for (const option of PERSISTENT_INDEX_BOOLEAN_OPTIONS) {
-    if (Boolean(existing[option]) !== Boolean(required[option])) return false;
-  }
-  return PERSISTENT_INDEX_VALUE_OPTIONS.every(option => {
-    if (option === 'collation') {
-      // MongoDB 9 reports the default simple collation explicitly; earlier versions omit it.
-      return isDeepStrictEqual(existing.collation ?? { locale: 'simple' }, required.collation ?? { locale: 'simple' });
-    }
-    return isDeepStrictEqual(existing[option], required[option]);
-  });
-}
-
-function indexDisplayName(index: mongodb.IndexDescription | IndexDescriptionInfo): string {
-  return typeof index.name === 'string' && index.name.trim() !== '' ? index.name : '<unnamed>';
-}
-
-function isMongoNamespaceNotFoundError(error: unknown): boolean {
-  if (!(error instanceof Error)) return false;
-  return ('code' in error && error.code === 26) || ('codeName' in error && error.codeName === 'NamespaceNotFound');
-}
 
 type RelatedRecordsContext = {
   rootOid: string;
@@ -1000,27 +928,13 @@ export namespace Services {
         await Record.create(initRec);
         await Record.destroyOne({ redboxOid: uuid });
       }
-      const recordCol = this.db.collection<MongoRecordDocument>(Record.tableName);
-      await recordCol.createIndex(
-        {
-          'figshareSyncIntent.pending': 1,
-          'figshareSyncIntent.readiness': 1,
-          'figshareSyncIntent.requestedAt': 1,
-        },
-        indexBuildOptions
-      );
-      await recordCol.createIndex(
-        { redboxOid: 1, 'savedRevisionHookIntent.token': 1 },
-        { ...indexBuildOptions, partialFilterExpression: { 'savedRevisionHookIntent.token': { $exists: true } } }
-      );
       await this.createIndices(this.db);
       this.gridFsBucket = new GridFSBucket(this.db);
-      this.recordCol = recordCol;
+      this.recordCol = this.db.collection<MongoRecordDocument>(Record.tableName);
       this.deletedRecordCol = this.db.collection<MongoRecordDocument>(DeletedRecord.tableName);
       this.recordIdentityCol = this.db.collection<MongoRecordDocument>(RECORD_IDENTITY_COLLECTION);
       this.recordSchemaArtifactCol = this.db.collection<MongoRecordDocument>(RecordSchemaArtifact.tableName);
       this.recordSchemaReferenceCol = this.db.collection<MongoRecordDocument>(RecordSchemaReference.tableName);
-      await this.createRecordSchemaIndices();
       this._requiredIndicesReady = true;
       sails.emit('hook:redbox:storage:ready');
       sails.emit('hook:redbox:datastream:ready');
@@ -1038,9 +952,6 @@ export namespace Services {
     }
 
     private async createIndices(db: Db): Promise<void> {
-      sails.log.verbose(`${this.logHeader} Existing indices:`);
-      const currentIndices = await db.collection<MongoRecordDocument>(Record.tableName).indexes();
-      sails.log.verbose(JSON.stringify(currentIndices));
       const storageConfig = sails.config.storage as {
         mongodb?: {
           indices?: mongodb.IndexDescription[];
@@ -1048,68 +959,44 @@ export namespace Services {
           recordIdentityIndices?: mongodb.IndexDescription[];
         };
       };
-      const indices = storageConfig.mongodb?.indices ?? [];
-      if (_.size(indices) > 0) {
-        await db.collection<MongoRecordDocument>(Record.tableName).createIndexes(indices, indexBuildOptions);
-      }
+      const onUpgrade = (message: string) => sails.log.info(`${this.logHeader} ${message}`);
+      const indices: mongodb.IndexDescription[] = [
+        {
+          key: {
+            'figshareSyncIntent.pending': 1,
+            'figshareSyncIntent.readiness': 1,
+            'figshareSyncIntent.requestedAt': 1,
+          },
+        },
+        {
+          key: { redboxOid: 1, 'savedRevisionHookIntent.token': 1 },
+          partialFilterExpression: { 'savedRevisionHookIntent.token': { $exists: true } },
+        },
+        ...(storageConfig.mongodb?.indices ?? []),
+      ];
+      await ensureIndexes(db, db.collection(Record.tableName), indices, onUpgrade, indexBuildOptions);
+
       try {
-        await db.collection(RecordAudit.tableName).createIndex({ redboxOid: 1, createdAt: 1 }, indexBuildOptions);
-      } catch (err) {
-        sails.log.error(`Failed to create record audit index:`);
-        sails.log.error(JSON.stringify(err));
+        await ensureIndexes(
+          db,
+          db.collection(RecordAudit.tableName),
+          [{ key: { redboxOid: 1, createdAt: 1 } }],
+          onUpgrade,
+          indexBuildOptions
+        );
+      } catch (error) {
+        if (error instanceof MongoIndexConflictError) throw error;
+        sails.log.error('Failed to create record audit index:', error);
       }
+
       const deletedRecordIndices = storageConfig.mongodb?.deletedRecordIndices ?? [];
-      if (_.size(deletedRecordIndices) > 0) {
-        await db.collection<MongoRecordDocument>(DeletedRecord.tableName).createIndexes(deletedRecordIndices);
-      }
+      await ensureIndexes(db, db.collection(DeletedRecord.tableName), deletedRecordIndices, onUpgrade);
       const recordIdentityIndices = storageConfig.mongodb?.recordIdentityIndices ?? [
         { key: { redboxOid: 1 }, unique: true },
       ];
-      await db.collection<MongoRecordDocument>(RECORD_IDENTITY_COLLECTION).createIndexes(recordIdentityIndices);
-    }
-
-    private async createRecordSchemaIndices(): Promise<void> {
-      await this.createRequiredIndexes(this.recordSchemaArtifactCol, RECORD_SCHEMA_ARTIFACT_INDEXES);
-      await this.createRequiredIndexes(this.recordSchemaReferenceCol, RECORD_SCHEMA_REFERENCE_INDEXES);
-    }
-
-    private async createRequiredIndexes(
-      collection: Collection<MongoRecordDocument>,
-      requiredIndexes: readonly mongodb.IndexDescription[]
-    ): Promise<void> {
-      let existingIndexes: IndexDescriptionInfo[];
-      try {
-        existingIndexes = await collection.indexes();
-      } catch (error) {
-        if (!isMongoNamespaceNotFoundError(error)) {
-          throw error;
-        }
-        existingIndexes = [];
-      }
-      const missingIndexes: mongodb.IndexDescription[] = [];
-
-      for (const required of requiredIndexes) {
-        const matchingKeys = existingIndexes.filter(existing => indexKeysEqual(existing, required));
-        if (matchingKeys.some(existing => indexOptionsEqual(existing, required))) continue;
-
-        if (matchingKeys.length > 0) {
-          throw new Error(
-            `Existing index ${indexDisplayName(matchingKeys[0])} has options that do not match required index ${indexDisplayName(required)}.`
-          );
-        }
-
-        const matchingName = existingIndexes.find(existing => existing.name === required.name);
-        if (matchingName) {
-          throw new Error(
-            `Existing index ${indexDisplayName(matchingName)} has keys that do not match the required definition.`
-          );
-        }
-        missingIndexes.push(required);
-      }
-
-      if (missingIndexes.length > 0) {
-        await collection.createIndexes(missingIndexes);
-      }
+      await ensureIndexes(db, db.collection(RECORD_IDENTITY_COLLECTION), recordIdentityIndices, onUpgrade);
+      await ensureIndexes(db, db.collection(RecordSchemaArtifact.tableName), RECORD_SCHEMA_ARTIFACT_INDEXES, onUpgrade);
+      await ensureIndexes(db, db.collection(RecordSchemaReference.tableName), RECORD_SCHEMA_REFERENCE_INDEXES, onUpgrade);
     }
 
     private recordSchemaSuccess<TData>(data: TData): StorageServiceResponse<TData> {

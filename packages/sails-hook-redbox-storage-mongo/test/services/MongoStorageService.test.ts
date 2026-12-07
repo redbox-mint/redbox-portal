@@ -81,10 +81,10 @@ describe('MongoStorageService', function () {
 
     mockDb = {
       collection: sandbox.stub(),
+      databaseName: 'storage-test',
     };
 
     recordCollection = {
-      createIndex: sandbox.stub().resolves('figshareSyncIntent_pending_readiness_requestedAt'),
       findOneAndUpdate: sandbox.stub().resolves({ redboxOid: 'oid-1', revision: 1 }),
       findOneAndDelete: sandbox.stub().resolves({ redboxOid: 'oid-1', revision: 0 }),
       findOne: sandbox.stub().resolves(null),
@@ -101,6 +101,7 @@ describe('MongoStorageService', function () {
       insertOne: sandbox.stub().resolves({ acknowledged: true }),
     };
     recordIdentityCollection = {
+      indexes: sandbox.stub().resolves([]),
       findOne: sandbox.stub().resolves(null),
       insertOne: sandbox.stub().resolves({ acknowledged: true }),
       deleteOne: sandbox.stub().resolves({ acknowledged: true, deletedCount: 1 }),
@@ -338,17 +339,19 @@ describe('MongoStorageService', function () {
 
   it('initializes collections and indices when they already exist', async function () {
     const recordCollection = {
-      indexes: sandbox.stub().resolves([{ name: '_id_' }]),
-      createIndex: sandbox.stub().resolves(),
+      indexes: sandbox.stub().resolves([{ name: '_id_', key: { _id: 1 } }]),
       createIndexes: sandbox.stub().resolves([]),
     };
     const deletedCollection = {
+      indexes: sandbox.stub().resolves([]),
       createIndexes: sandbox.stub().resolves([]),
     };
     const identityCollection = {
+      indexes: sandbox.stub().resolves([]),
       createIndexes: sandbox.stub().resolves([]),
     };
     const artifactCollection = {
+      collectionName: 'recordschemaartifact',
       indexes: sandbox.stub().resolves([{ name: '_id_', key: { _id: 1 } }]),
       createIndexes: sandbox.stub().resolves([]),
     };
@@ -356,7 +359,7 @@ describe('MongoStorageService', function () {
       indexes: sandbox.stub().resolves([{ name: '_id_', key: { _id: 1 } }]),
       createIndexes: sandbox.stub().resolves([]),
     };
-    const auditCollection = { createIndex: sandbox.stub().resolves('redboxOid_1_createdAt_1') };
+    const auditCollection = { indexes: sandbox.stub().resolves([]), createIndexes: sandbox.stub().resolves([]) };
     mockDb.collection.callsFake((name: string, options?: any) => {
       if (options?.strict) {
         return { ok: 1 };
@@ -385,12 +388,17 @@ describe('MongoStorageService', function () {
     expect(service.deletedRecordCol).to.equal(deletedCollection);
     expect(service.recordIdentityCol).to.equal(identityCollection);
     expect(
-      auditCollection.createIndex.calledOnceWithExactly(
-        { redboxOid: 1, createdAt: 1 },
+      auditCollection.createIndexes.calledOnceWithExactly(
+        [{ key: { redboxOid: 1, createdAt: 1 } }],
         { socketTimeoutMS: 0, maxTimeMS: 0 }
       )
     ).to.be.true;
-    expect(recordCollection.createIndexes.calledOnceWith(mockSails.config.storage.mongodb.indices)).to.be.true;
+    expect(recordCollection.indexes.calledOnce).to.be.true;
+    expect(recordCollection.createIndexes.calledOnce).to.be.true;
+    expect(recordCollection.createIndexes.firstCall.args[0]).to.deep.include.members(
+      mockSails.config.storage.mongodb.indices
+    );
+    expect(recordCollection.createIndexes.firstCall.args[1]).to.deep.equal({ socketTimeoutMS: 0, maxTimeMS: 0 });
     expect(deletedCollection.createIndexes.calledOnceWith(mockSails.config.storage.mongodb.deletedRecordIndices)).to.be
       .true;
     expect(artifactCollection.createIndexes.calledOnce).to.be.true;
@@ -407,11 +415,11 @@ describe('MongoStorageService', function () {
       codeName: 'NamespaceNotFound',
     });
     const standardCollection = {
-      createIndex: sandbox.stub().resolves(),
       indexes: sandbox.stub().resolves([{ name: '_id_', key: { _id: 1 } }]),
       createIndexes: sandbox.stub().resolves([]),
     };
     const artifactCollection = {
+      collectionName: 'recordschemaartifact',
       indexes: sandbox.stub().rejects(namespaceNotFoundByCode),
       createIndexes: sandbox.stub().resolves([]),
     };
@@ -432,8 +440,8 @@ describe('MongoStorageService', function () {
 
     await service.performInit();
 
-    expect(artifactCollection.createIndexes.calledOnceWithExactly(RECORD_SCHEMA_ARTIFACT_INDEXES)).to.equal(true);
-    expect(referenceCollection.createIndexes.calledOnceWithExactly(RECORD_SCHEMA_REFERENCE_INDEXES)).to.equal(true);
+    expect(artifactCollection.createIndexes.calledOnceWith(RECORD_SCHEMA_ARTIFACT_INDEXES)).to.equal(true);
+    expect(referenceCollection.createIndexes.calledOnceWith(RECORD_SCHEMA_REFERENCE_INDEXES)).to.equal(true);
     expect(mockSails.emit.calledWith('hook:redbox:storage:ready')).to.equal(true);
   });
 
@@ -571,11 +579,11 @@ describe('MongoStorageService', function () {
   it('propagates a plain error from record-schema index discovery without creating indexes', async function () {
     const failure = new Error('schema index discovery failed');
     const standardCollection = {
-      createIndex: sandbox.stub().resolves(),
       indexes: sandbox.stub().resolves([{ name: '_id_', key: { _id: 1 } }]),
       createIndexes: sandbox.stub().resolves([]),
     };
     const artifactCollection = {
+      collectionName: 'recordschemaartifact',
       indexes: sandbox.stub().rejects(failure),
       createIndexes: sandbox.stub().resolves([]),
     };
@@ -606,12 +614,12 @@ describe('MongoStorageService', function () {
       codeName: 'Unauthorized',
     });
     const standardCollection = {
-      createIndex: sandbox.stub().resolves(),
       indexes: sandbox.stub().resolves([{ name: '_id_', key: { _id: 1 } }]),
       createIndexes: sandbox.stub().resolves([]),
     };
     const { RECORD_SCHEMA_ARTIFACT_INDEXES } = require('../../src/services/MongoStorageService');
     const artifactCollection = {
+      collectionName: 'recordschemaartifact',
       indexes: sandbox.stub().resolves(RECORD_SCHEMA_ARTIFACT_INDEXES),
       createIndexes: sandbox.stub().resolves([]),
     };
@@ -642,14 +650,12 @@ describe('MongoStorageService', function () {
     mockSails.config.recordSchema = { enabled: false };
     const recordCollection = {
       indexes: sandbox.stub().resolves([]),
-      createIndex: sandbox.stub().onFirstCall().rejects(new Error('index interrupted')).onSecondCall().resolves(),
-      createIndexes: sandbox.stub().resolves([]),
+      createIndexes: sandbox.stub().onFirstCall().rejects(new Error('index interrupted')).onSecondCall().resolves([]),
     };
     mockDb.collection.callsFake((name: string) =>
       name === 'record'
         ? recordCollection
         : {
-            createIndex: sandbox.stub().resolves(),
             createIndexes: sandbox.stub().resolves(),
             indexes: sandbox.stub().resolves([]),
           }
@@ -663,11 +669,11 @@ describe('MongoStorageService', function () {
 
     await service.performInit();
     await service.performInit();
-    expect(recordCollection.createIndex.callCount).to.equal(3);
-    expect(recordCollection.createIndex.lastCall.args).to.deep.equal([
-      { redboxOid: 1, 'savedRevisionHookIntent.token': 1 },
-      { socketTimeoutMS: 0, maxTimeMS: 0, partialFilterExpression: { 'savedRevisionHookIntent.token': { $exists: true } } },
-    ]);
+    expect(recordCollection.createIndexes.callCount).to.equal(2);
+    expect(recordCollection.createIndexes.lastCall.args[0]).to.deep.include({
+      key: { redboxOid: 1, 'savedRevisionHookIntent.token': 1 },
+      partialFilterExpression: { 'savedRevisionHookIntent.token': { $exists: true } },
+    });
     expect(service.recordCol).to.equal(recordCollection);
     expect(service.gridFsBucket).to.be.ok;
     expect(mockSails.emit.getCalls().map(call => call.args[0])).to.deep.equal([
@@ -679,10 +685,10 @@ describe('MongoStorageService', function () {
   it('creates the collection through a seed record when strict lookup fails', async function () {
     const recordCollection = {
       indexes: sandbox.stub().resolves([]),
-      createIndex: sandbox.stub().resolves(),
       createIndexes: sandbox.stub().resolves([]),
     };
     const artifactCollection = {
+      collectionName: 'recordschemaartifact',
       indexes: sandbox.stub().resolves([{ name: '_id_', key: { _id: 1 } }]),
       createIndexes: sandbox.stub().resolves([]),
     };
@@ -698,7 +704,7 @@ describe('MongoStorageService', function () {
         return recordCollection;
       }
       if (name === 'recordidentity') {
-        return { createIndex: sandbox.stub().resolves(), createIndexes: sandbox.stub().resolves([]) };
+        return { indexes: sandbox.stub().resolves([]), createIndexes: sandbox.stub().resolves([]) };
       }
       if (name === 'recordschemaartifact') {
         return artifactCollection;
@@ -706,7 +712,7 @@ describe('MongoStorageService', function () {
       if (name === 'recordschemareference') {
         return referenceCollection;
       }
-      return { createIndex: sandbox.stub().resolves(), createIndexes: sandbox.stub().resolves([]) };
+      return { indexes: sandbox.stub().resolves([]), createIndexes: sandbox.stub().resolves([]) };
     });
 
     await service.performInit();
@@ -718,7 +724,6 @@ describe('MongoStorageService', function () {
   it('fails closed without advertising readiness or capability when a required index cannot be created', async function () {
     const recordCollection = {
       indexes: sandbox.stub().resolves([]),
-      createIndex: sandbox.stub().resolves(),
       createIndexes: sandbox.stub().rejects(new Error('boom')),
       findOneAndUpdate: sandbox.stub(),
       findOneAndDelete: sandbox.stub(),
@@ -735,11 +740,11 @@ describe('MongoStorageService', function () {
 
   it('accepts equivalent record-schema indexes with legacy names without recreating them', async function () {
     const standardCollection = {
-      createIndex: sandbox.stub().resolves(),
       indexes: sandbox.stub().resolves([{ name: '_id_', key: { _id: 1 } }]),
       createIndexes: sandbox.stub().resolves([]),
     };
     const artifactCollection = {
+      collectionName: 'recordschemaartifact',
       indexes: sandbox.stub().resolves([
         { name: '_id_', key: { _id: 1 } },
         {
@@ -820,11 +825,11 @@ describe('MongoStorageService', function () {
 
   it('accepts an equivalent Waterline digest_1 index definition', async function () {
     const standardCollection = {
-      createIndex: sandbox.stub().resolves(),
       indexes: sandbox.stub().resolves([{ name: '_id_', key: { _id: 1 } }]),
       createIndexes: sandbox.stub().resolves([]),
     };
     const artifactCollection = {
+      collectionName: 'recordschemaartifact',
       indexes: sandbox.stub().resolves([
         { name: '_id_', key: { _id: 1 } },
         { name: 'digest_1', key: { digest: 1 }, unique: true },
@@ -843,11 +848,11 @@ describe('MongoStorageService', function () {
   it('accepts the explicit simple collation reported by MongoDB 9 without recreating schema indexes', async function () {
     const { RECORD_SCHEMA_REFERENCE_INDEXES } = require('../../src/services/MongoStorageService');
     const standardCollection = {
-      createIndex: sandbox.stub().resolves(),
       indexes: sandbox.stub().resolves([{ name: '_id_', key: { _id: 1 } }]),
       createIndexes: sandbox.stub().resolves([]),
     };
     const artifactCollection = {
+      collectionName: 'recordschemaartifact',
       indexes: sandbox.stub().resolves([
         { name: '_id_', key: { _id: 1 }, v: 2, collation: { locale: 'simple' } },
         { name: 'digest_1', key: { digest: 1 }, unique: true, v: 2, collation: { locale: 'simple' } },
@@ -875,18 +880,15 @@ describe('MongoStorageService', function () {
 
   for (const { description, options } of [
     { description: 'a non-default collation', options: { unique: true, collation: { locale: 'en', strength: 2 } } },
-    {
-      description: 'a non-unique index with simple collation',
-      options: { unique: false, collation: { locale: 'simple' } },
-    },
+    { description: 'a sparse index', options: { unique: true, sparse: true } },
   ]) {
     it(`fails initialization when an existing record-schema index has ${description}`, async function () {
       const standardCollection = {
-        createIndex: sandbox.stub().resolves(),
         indexes: sandbox.stub().resolves([{ name: '_id_', key: { _id: 1 } }]),
         createIndexes: sandbox.stub().resolves([]),
       };
       const artifactCollection = {
+        collectionName: 'recordschemaartifact',
         indexes: sandbox.stub().resolves([{ name: 'digest_1', key: { digest: 1 }, ...options }]),
         createIndexes: sandbox.stub().resolves([]),
       };
@@ -896,7 +898,7 @@ describe('MongoStorageService', function () {
 
       await expectRejects(
         () => service.performInit(),
-        'Existing index digest_1 has options that do not match required index digest_1'
+        'Conflicting index "digest_1" on "storage-test.recordschemaartifact"'
       );
 
       expect(artifactCollection.createIndexes.called).to.equal(false);
@@ -918,11 +920,11 @@ describe('MongoStorageService', function () {
 
   it('fails initialization when an existing record-schema index has mismatched options', async function () {
     const standardCollection = {
-      createIndex: sandbox.stub().resolves(),
       indexes: sandbox.stub().resolves([{ name: '_id_', key: { _id: 1 } }]),
       createIndexes: sandbox.stub().resolves([]),
     };
     const artifactCollection = {
+      collectionName: 'recordschemaartifact',
       indexes: sandbox.stub().resolves([
         { name: '_id_', key: { _id: 1 } },
         {
@@ -939,7 +941,7 @@ describe('MongoStorageService', function () {
 
     await expectRejects(
       () => service.performInit(),
-      'Existing index record_schema_artifact_digest_unique has options that do not match required index digest_1'
+      'Existing definition {"name":"record_schema_artifact_digest_unique","key":{"digest":1},"unique":false}'
     );
 
     expect(artifactCollection.createIndexes.called).to.equal(false);
@@ -952,17 +954,17 @@ describe('MongoStorageService', function () {
       indexes: sandbox.stub().resolves([]),
       createIndexes: sandbox.stub().resolves([]),
     };
-    const auditCollection = { createIndex: sandbox.stub().resolves('redboxOid_1_createdAt_1') };
+    const auditCollection = { indexes: sandbox.stub().resolves([]), createIndexes: sandbox.stub().resolves([]) };
     mockDb.collection.withArgs('record').returns(recordCollection);
     mockDb.collection.withArgs('recordaudit').returns(auditCollection);
-    mockDb.collection.withArgs('deletedrecord').returns({ createIndexes: sandbox.stub().resolves([]) });
+    mockDb.collection.withArgs('deletedrecord').returns(recordIdentityCollection);
 
     await service.createIndices(mockDb);
 
-    expect(recordCollection.createIndexes.called).to.be.false;
+    expect(recordCollection.createIndexes.firstCall.args[0]).to.have.length(2);
     expect(
-      auditCollection.createIndex.calledOnceWithExactly(
-        { redboxOid: 1, createdAt: 1 },
+      auditCollection.createIndexes.calledOnceWithExactly(
+        [{ key: { redboxOid: 1, createdAt: 1 } }],
         { socketTimeoutMS: 0, maxTimeMS: 0 }
       )
     ).to.be.true;
@@ -973,15 +975,34 @@ describe('MongoStorageService', function () {
       indexes: sandbox.stub().resolves([]),
       createIndexes: sandbox.stub().resolves([]),
     };
-    const auditCollection = { createIndex: sandbox.stub().rejects(new Error('audit index failed')) };
+    const auditFailure = new Error('audit index failed');
+    const auditCollection = {
+      indexes: sandbox.stub().resolves([]),
+      createIndexes: sandbox.stub().rejects(auditFailure),
+    };
     mockDb.collection.withArgs('record').returns(recordCollection);
     mockDb.collection.withArgs('recordaudit').returns(auditCollection);
-    mockDb.collection.withArgs('deletedrecord').returns({ createIndexes: sandbox.stub().resolves([]) });
+    mockDb.collection.withArgs('deletedrecord').returns(recordIdentityCollection);
 
     await service.createIndices(mockDb);
 
-    expect(mockSails.log.error.calledWith('Failed to create record audit index:')).to.be.true;
+    expect(mockSails.log.error.calledWith('Failed to create record audit index:', auditFailure)).to.be.true;
     expect(recordCollection.createIndexes.calledOnce).to.be.true;
+  });
+
+  it('fails initialization when the audit index name has a conflicting definition', async function () {
+    const auditCollection = {
+      collectionName: 'recordaudit',
+      indexes: sandbox.stub().resolves([{ name: 'redboxOid_1_createdAt_1', key: { redboxOid: -1, createdAt: 1 } }]),
+      createIndexes: sandbox.stub().resolves([]),
+    };
+    mockDb.collection.withArgs('record').returns(recordIdentityCollection);
+    mockDb.collection.withArgs('recordaudit').returns(auditCollection);
+
+    await expectRejects(() => service.init(), 'Conflicting index "redboxOid_1_createdAt_1" on "storage-test.recordaudit"');
+
+    expect(auditCollection.createIndexes.called).to.equal(false);
+    expect(mockSails.emit.called).to.equal(false);
   });
 
   it('stamps saved-revision work atomically and clears only its matching acknowledgement', async function () {

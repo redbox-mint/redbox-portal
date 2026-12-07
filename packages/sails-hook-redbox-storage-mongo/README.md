@@ -65,6 +65,36 @@ Hook-provided adapters must verify these guarantees against their real
 datastore/dialect before declaring capability. The bundled Mongo adapter does
 so in `test/integration/MongoStorageConcurrency.integration.test.ts`.
 
+## Upgrading a v4 record database
+
+Keep the ReDBox default `models.migrate: 'safe'` when lifting v5 against
+existing data. Waterline skips schema changes in this mode, and the storage
+service reconciles the indexes during initialization. With `alter` or
+`drop`, Waterline can change the schema before storage initializes.
+The sails-mongo adapter's model definition path creates unique attribute
+indexes directly and cannot reconcile a legacy index.
+
+Converting the legacy non-unique `record.redboxOid_1` index requires
+MongoDB 6.0 or later, feature compatibility version 6.0 or later, and
+`collMod` privileges on the storage database. Upgrade MongoDB and its
+feature compatibility version before lifting v5 if you are running an
+older version. Pause writes from v4 during the upgrade. Storage checks for
+duplicate and missing OIDs before converting the existing index in place.
+
+If startup reports invalid OIDs, run these queries privately in `mongosh`
+against the database named in the error. The first query lists duplicate
+values and their counts. The second finds records with null or missing OIDs.
+
+```javascript
+db.record.aggregate([
+  { $group: { _id: '$redboxOid', count: { $sum: 1 } } },
+  { $match: { count: { $gt: 1 } } }
+], { allowDiskUse: true })
+db.record.find({ redboxOid: null })
+```
+
+Correct the affected records before retrying startup.
+
 ## Pagination regression tests
 
 Record and deleted-record lists append `_id` to the requested sort so equal

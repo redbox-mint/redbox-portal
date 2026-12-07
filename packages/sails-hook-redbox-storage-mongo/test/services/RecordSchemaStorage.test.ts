@@ -1,3 +1,6 @@
+import type { Collection, Db } from 'mongodb';
+import { ensureIndexes } from '../../src/services/mongoIndexes';
+
 const { expect } = require('chai');
 const sinon = require('sinon');
 const { RECORD_CONTRACT_FORMAT_V1, RECORD_SCHEMA_PROBLEM_CODES } = require('@researchdatabox/redbox-core');
@@ -315,10 +318,15 @@ describe('MongoStorageService record-schema persistence', function () {
   });
 
   it('creates required indexes idempotently with stable names and keys', async function () {
-    const initializeIndexes = Reflect.get(service, 'createRecordSchemaIndices').bind(service);
-
-    await initializeIndexes();
-    await initializeIndexes();
+    const db = { databaseName: 'test' } as Db;
+    for (const [collection, indexes] of [
+      [artifacts, RECORD_SCHEMA_ARTIFACT_INDEXES],
+      [references, RECORD_SCHEMA_REFERENCE_INDEXES],
+    ] as const) {
+      const reconcile = () => ensureIndexes(db, collection as unknown as Collection, indexes, () => {});
+      await reconcile();
+      await reconcile();
+    }
 
     expect(artifacts.createIndexes.calledOnceWith(RECORD_SCHEMA_ARTIFACT_INDEXES)).to.equal(true);
     expect(references.createIndexes.calledOnceWith(RECORD_SCHEMA_REFERENCE_INDEXES)).to.equal(true);
