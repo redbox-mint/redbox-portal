@@ -388,10 +388,10 @@ describe('MongoStorageService', function () {
     expect(service.deletedRecordCol).to.equal(deletedCollection);
     expect(service.recordIdentityCol).to.equal(identityCollection);
     expect(
-      auditCollection.createIndexes.calledOnceWithExactly(
-        [{ key: { redboxOid: 1, createdAt: 1 } }],
-        { socketTimeoutMS: 0, maxTimeMS: 0 }
-      )
+      auditCollection.createIndexes.calledOnceWithExactly([{ key: { redboxOid: 1, createdAt: 1 } }], {
+        socketTimeoutMS: 0,
+        maxTimeMS: 0,
+      })
     ).to.be.true;
     expect(recordCollection.indexes.called).to.be.false;
     expect(recordCollection.createIndexes.calledOnce).to.be.true;

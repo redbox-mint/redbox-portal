@@ -297,6 +297,7 @@ describe('Mongo storage index reconciliation', function () {
     assert.ok(
       error.message.includes('db.runCommand({"collMod":"record","index":{"name":"redboxOid_1","prepareUnique":false}})')
     );
+    assert.ok(!error.message.includes(privateOid));
     assert.ok(!JSON.stringify(error).includes(privateOid));
     assert.ok(!error.stack?.includes(privateOid));
     assert.equal(error.cause, undefined);
@@ -415,6 +416,7 @@ describe('Mongo storage index reconciliation', function () {
         assert.ok(error instanceof MongoIndexConflictError);
         assert.ok(error.message.includes(`MongoDB code ${code}`));
         assert.ok(error.message.includes('redboxOid_1'));
+        assert.ok(!error.message.includes(privateOid));
         assert.ok(!error.stack?.includes(privateOid));
         assert.equal(error.cause, undefined);
         assert.ok(!JSON.stringify({ ...error }).includes(privateOid));
