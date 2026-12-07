@@ -25,11 +25,12 @@ import {
   Sails,
   Model
 } from "sails";
-import { RaidApi, RaidCreateRequest, Title, ModelDate, Description, Access, AlternateUrl, Contributor, ContributorRoleCreditNisoOrgType, ContributorRoleSchemeType, Organisation } from '@researchdatabox/raido-openapi-generated-node';
+import { RaidApi, RaidCreateRequest, RaidDto } from '@researchdatabox/raido-openapi-generated-node';
+import { Configuration } from '@researchdatabox/raido-openapi-generated-node/dist/configuration';
 
 import moment = require('moment');
 import numeral from 'numeral';
-import axios from 'axios';
+import axios, { AxiosResponse } from 'axios';
 
 
 
@@ -157,10 +158,9 @@ export module Services {
 
     private async mintRaid(oid, record, options, attemptCount:number = 0): Promise<any> {
       const basePath = sails.config.raid.basePath;
-      const apiToken = await this.getToken(); 
-      const api = new RaidApi(basePath, null, basePath);
-      api.accessToken = apiToken;
-      const request = new RaidCreateRequest();
+      const accessToken = await this.getToken();
+      const api = new RaidApi(new Configuration({ basePath, accessToken }));
+      let request: RaidCreateRequest;
       try {
         let srcRecord = record;
         const srcRecField = _.get(options, 'request.sourceOidField');
@@ -192,14 +192,16 @@ export module Services {
           mintRequestFields = _.get(sails.config, mintRequestFields);
         }
         const mappedData = this.getMappedData(srcRecord, mintRequestFields, options);
-        request.title = _.get(mappedData, 'title') as Title[];
-        request.date = _.get(mappedData, 'date') as ModelDate;
-        request.description = _.get(mappedData, 'description') as Description[];
-        request.access = _.get(mappedData, 'access') as Access;
-        request.alternateUrl = _.get(mappedData, 'alternateUrl') as AlternateUrl[];
-        request.contributor = _.get(mappedData, 'contributor') as Contributor[];
-        request.organisation = _.get(mappedData, 'organisation') as Organisation[];
-        request.subject = _.get(mappedData, 'subject');
+        request = {
+          title: mappedData.title,
+          date: mappedData.date,
+          description: mappedData.description,
+          access: mappedData.access,
+          alternateUrl: mappedData.alternateUrl,
+          contributor: mappedData.contributor,
+          organisation: mappedData.organisation,
+          subject: mappedData.subject
+        };
       } catch (error) {
         sails.log.error(error);
         let customError: RBValidationError;
@@ -212,60 +214,27 @@ export module Services {
         }
         throw customError;
       }
-      let raid = undefined;
-      let metaMetadataInfo = undefined;
-      let response = undefined;
-      let body = undefined;
-      let apiResp = undefined
+      let response: AxiosResponse<RaidDto>;
+      let failedAttempt: { statusCode?: number; body?: unknown };
       try {
-        sails.log.verbose(`${this.logHeader} mintRaid() ${oid} -> Sending data::`);
-        sails.log.verbose(JSON.stringify(request));
-        const apiResp = await api.mintRaid(request);
-        _.set(apiResp, 'request.headers.Authorization', '-redacted-');
-        response = apiResp.response;
-        body = apiResp.body;
-        sails.log.verbose(JSON.stringify(response));
-        sails.log.verbose(`${this.logHeader} mintRaid() ${oid} -> Body::`);
-        sails.log.verbose(JSON.stringify(body));
-        if (response.statusCode == 201) {
-          raid = _.get(body, 'identifier');
-          if (sails.config.raid.saveBodyInMeta) {
-            metaMetadataInfo = body;
-          }
-        } else {
-          sails.log.error(`${this.logHeader} mintRaid() ${oid} -> Failed to mint RAiD, statusCode: ${response?.statusCode}`);
-          sails.log.error(JSON.stringify(response?.body));
-          let errorMessage = TranslationService.t('raid-mint-server-error');
-          // Note: if there's any 'notSet' validation errors, these will have to be hashed out during development, with the specific fields set to 'required' and not treat these as runtime errors
-          let customError:RBValidationError = new RBValidationError(errorMessage);
-          sails.log.error(errorMessage);
-          throw customError;
-        }
+        sails.log.verbose(`${this.logHeader} mintRaid() ${oid} -> Sending mint request`);
+        response = await api.mintRaid(request);
       } catch (error) {
-        _.set(error, 'response.request.headers.Authorization', '-redacted-');
-        const statusCode = _.get(error, 'statusCode');
-        if (statusCode == 401 || statusCode == 403 || statusCode == 400) {
-          let errLogMsg = `${this.logHeader} mintRaid() ${oid} -> Authentication failed, check if the auth token is properly configured.`;
-          if (statusCode == 400 ) {
-            errLogMsg = `${this.logHeader} mintRaid() ${oid} -> Possible validation issues!`;
-          }
-          sails.log.error(errLogMsg);
-          sails.log.error(`${this.logHeader} mintRaid() ${oid} -> Error: ${JSON.stringify(error)}`);
-          let errorMessage = TranslationService.t('raid-mint-server-error');
-          let customError:RBValidationError = new RBValidationError(errorMessage);
-          throw customError;
+        const axiosError = axios.isAxiosError(error) ? error : undefined;
+        const statusCode = axiosError?.response?.status;
+        sails.log.error(`${this.logHeader} mintRaid() ${oid} -> API error (${statusCode ?? axiosError?.code ?? 'unknown'})`);
+        if (statusCode === 400 || statusCode === 401 || statusCode === 403) {
+          throw new RBValidationError(TranslationService.t('raid-mint-server-error'));
         }
-        // This is the generic handler for when the API call itself throws an exception, e.g. 404, 5xx status code that can possibly be resolved by retrying the request
-        sails.log.error(`${this.logHeader} mintRaid() ${oid} -> API error, Status Code: '${error.statusCode}'`);
-        sails.log.error(`${this.logHeader} mintRaid() ${oid} -> Error: ${JSON.stringify(error)}`);
-        // set response as the error so it can be saved in the retry block
-        response = error;
-        // saving as much info by setting the body to either the actual return value or the entire error object 
-        response.body = !_.isEmpty(response.body) ?  response.body : JSON.stringify(error);
-        // swallow as this will be handled after this block
+        failedAttempt = { statusCode, body: axiosError?.response?.data };
       }
-      if (!_.isEmpty(raid)) {
-        await this.saveRaid(raid, record, options, metaMetadataInfo);
+      if (response) {
+        const raid = response.data?.identifier;
+        if (response.status !== 201 || !raid?.id) {
+          sails.log.error(`${this.logHeader} mintRaid() ${oid} -> Unexpected mint response (HTTP ${response.status})`);
+          throw new RBValidationError(TranslationService.t('raid-mint-server-error'));
+        }
+        await this.saveRaid(raid, record, options, response.data);
       } else {
         sails.log.error(`${this.logHeader} mintRaid() ${oid} -> Failed to mint raid!`);
         let errorMessage = TranslationService.t('raid-mint-server-error');
@@ -278,7 +247,7 @@ export module Services {
             // set the flag for post-save processor to add the job
             _.set(record.metaMetadata, 'raid.attemptCount', attemptCount);
             _.set(record.metaMetadata, 'raid.options', options);
-            _.set(record.metaMetadata, 'raid.attemptResponse', { statusCode: response.statusCode, body: response.body })
+            _.set(record.metaMetadata, 'raid.attemptResponse', failedAttempt);
             if (!_.isEmpty(oid)) {
               // same as above but directly schedule as we know the oid
               this.scheduleMintRetry({oid: oid, options: options, attemptCount: attemptCount });
