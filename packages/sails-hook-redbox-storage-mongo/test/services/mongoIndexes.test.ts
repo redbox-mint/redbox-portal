@@ -54,6 +54,33 @@ describe('Mongo storage index reconciliation', function () {
     sinon.assert.notCalled(command);
   });
 
+  it('converts the legacy index when the configuration names the simple collation', async function () {
+    const required = { ...oidIndex, collation: { locale: 'simple' } };
+    const { command, createIndexes, onUpgrade, reconcile } = setup([nonUniqueOid], false, required);
+    await reconcile();
+
+    sinon.assert.calledTwice(command);
+    sinon.assert.calledOnce(onUpgrade);
+    assert.deepEqual(createIndexes.firstCall.args, [[required], indexBuildOptions]);
+  });
+
+  it('does not copy partial filter values into strict conflict errors', async function () {
+    const existing = {
+      name: 'redboxOid_1',
+      key: { redboxOid: 1 },
+      v: 2,
+      partialFilterExpression: { tenant: 'tenant-secret' },
+    };
+    const { reconcile } = setup([existing], true);
+
+    await assert.rejects(reconcile, error => {
+      assert.ok(error instanceof MongoIndexConflictError);
+      assert.match(error.message, /differs in: unique, partialFilterExpression\./);
+      assert.doesNotMatch(error.message, /tenant-secret/);
+      return true;
+    });
+  });
+
   it('checks for invalid data and converts a matching index in place', async function () {
     const required = { ...oidIndex, name: 'redboxOid_1' };
     const { indexes, createIndexes, aggregate, command, onUpgrade, reconcile } = setup(
@@ -97,7 +124,7 @@ describe('Mongo storage index reconciliation', function () {
     ['a partial legacy index', { ...nonUniqueOid, partialFilterExpression: { active: true } }, oidIndex],
     ['a non-simple legacy collation', { ...nonUniqueOid, collation: { locale: 'en' } }, oidIndex],
     ['a configured alternate name', nonUniqueOid, { ...oidIndex, name: 'custom_oid' }],
-    ['a configured collation', nonUniqueOid, { ...oidIndex, collation: { locale: 'simple' } }],
+    ['a configured non-simple collation', nonUniqueOid, { ...oidIndex, collation: { locale: 'en' } }],
     ['a configured sparse index', nonUniqueOid, { ...oidIndex, sparse: true }],
     ['a configured partial index', nonUniqueOid, { ...oidIndex, partialFilterExpression: { active: true } }],
   ] satisfies [string, IndexDescriptionInfo, IndexDescription][]) {
@@ -254,14 +281,13 @@ describe('Mongo storage index reconciliation', function () {
     sinon.assert.notCalled(onUpgrade);
   });
 
-  it('reports both definitions when a strict index has a different key', async function () {
+  it('names the differing properties when a strict index has a different key', async function () {
     const { createIndexes, command, reconcile } = setup([{ ...nonUniqueOid, key: { redboxOid: -1 } }], true);
 
     await assert.rejects(reconcile, error => {
       assert.ok(error instanceof MongoIndexConflictError);
       assert.match(error.message, /"redboxOid_1" on "storage_test.record"/);
-      assert.match(error.message, /Existing definition .*"redboxOid":-1/);
-      assert.match(error.message, /Required definition .*"redboxOid":1.*"unique":true/);
+      assert.match(error.message, /Existing index "redboxOid_1" differs in: key, unique\./);
       return true;
     });
     sinon.assert.notCalled(createIndexes);

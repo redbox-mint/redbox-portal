@@ -49,6 +49,25 @@ function hasMongoErrorCode(error: unknown, code: number, codeName: string): bool
   );
 }
 
+// Name the differing properties only. Index options such as partial filters can contain literal data values.
+function indexDifferences(existing: IndexDescriptionInfo, required: IndexDescription, name: string): string[] {
+  const differences: string[] = [];
+  if (existing.name !== name) differences.push('name');
+  if (!isDeepStrictEqual(keyEntries(existing.key), keyEntries(required.key))) differences.push('key');
+  for (const option of BOOLEAN_OPTIONS) {
+    if (Boolean(existing[option]) !== Boolean(required[option])) differences.push(option);
+  }
+  for (const option of VALUE_OPTIONS) {
+    if (!isDeepStrictEqual(existing[option], required[option])) differences.push(option);
+  }
+  if (required.version !== undefined && required.version !== existing.v) differences.push('version');
+  if (!isDeepStrictEqual(existing.collation ?? SIMPLE_COLLATION, required.collation ?? SIMPLE_COLLATION)) {
+    differences.push('collation');
+  }
+  if (existing.prepareUnique) differences.push('prepareUnique');
+  return differences;
+}
+
 export function mongoErrorCode(error: unknown): string {
   return error instanceof Error && 'code' in error && typeof error.code === 'number'
     ? ` (MongoDB code ${error.code})`
@@ -72,11 +91,12 @@ function isLegacyRecordOid(index: IndexDescriptionInfo): boolean {
 }
 
 function requiresUniqueRecordOid(required: IndexDescription): boolean {
-  const { name = LEGACY_OID_NAME, key, unique, ...options } = required;
+  const { name = LEGACY_OID_NAME, key, unique, collation, ...options } = required;
   return (
     name === LEGACY_OID_NAME &&
     hasLegacyOidKey(key) &&
     unique === true &&
+    (collation === undefined || isDeepStrictEqual(collation, SIMPLE_COLLATION)) &&
     Object.values(options).every(value => value === undefined)
   );
 }
@@ -202,9 +222,9 @@ export async function ensureIndexes(
         const name = indexName(required);
         const conflict = matchingKeys[0] ?? existingIndexes.find(index => index.name === name);
         if (conflict) {
-          const definition = { ...required, name, key: Object.fromEntries(keyEntries(required.key)) };
+          const differences = indexDifferences(conflict, required, name).join(', ') || 'definition';
           throw new MongoIndexConflictError(
-            `Conflicting index "${name}" on "${namespace}". Existing definition ${JSON.stringify(conflict)}. Required definition ${JSON.stringify(definition)}.`
+            `Conflicting index "${name}" on "${namespace}". Existing index "${conflict.name}" differs in: ${differences}. Inspect it with db.runCommand({ listIndexes: "${collection.collectionName}" }).`
           );
         }
         return true;

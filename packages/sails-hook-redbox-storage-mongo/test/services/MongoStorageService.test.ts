@@ -941,7 +941,7 @@ describe('MongoStorageService', function () {
 
     await expectRejects(
       () => service.performInit(),
-      'Existing definition {"name":"record_schema_artifact_digest_unique","key":{"digest":1},"unique":false}'
+      'Existing index "record_schema_artifact_digest_unique" differs in: name, unique.'
     );
 
     expect(artifactCollection.createIndexes.called).to.equal(false);

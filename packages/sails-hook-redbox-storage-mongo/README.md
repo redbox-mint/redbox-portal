@@ -118,6 +118,17 @@ record database.
 db.runCommand({ collMod: 'record', index: { name: 'redboxOid_1', prepareUnique: false } });
 ```
 
+If `listIndexes` reports `unique: true` for `redboxOid_1`, the conversion
+finished. Clearing `prepareUnique` does not reverse it. To return to v4, pause
+record writes, then replace the index with the non-unique v4 definition.
+
+```javascript
+db.record.dropIndex('redboxOid_1');
+db.record.createIndex({ redboxOid: 1 }, { name: 'redboxOid_1' });
+```
+
+Lookups by OID scan the collection until the new index finishes building.
+
 ## Pagination regression tests
 
 Record and deleted-record lists append `_id` to the requested sort so equal
