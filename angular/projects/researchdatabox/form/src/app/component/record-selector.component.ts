@@ -481,6 +481,9 @@ export class RecordSelectorComponent extends FormFieldBaseComponent<RecordSelect
     if (!mode || mode === 'default') {
       return 'default';
     }
+    if (mode === 'any') {
+      return 'any';
+    }
     if (mode === 'equal' || mode === 'exact') {
       return 'equal';
     }

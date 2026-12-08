@@ -13,5 +13,6 @@ export function withoutRuntimeRecordProperties<T extends object>(record: T): T {
  */
 export function stripRuntimeRecordProperties<T extends object>(record: T): T {
   delete (record as T & { relatedMetadata?: unknown }).relatedMetadata;
+  Reflect.deleteProperty(record, 'savedRevisionHookIntent');
   return record;
 }

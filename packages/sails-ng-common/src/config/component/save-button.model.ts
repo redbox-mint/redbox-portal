@@ -26,6 +26,7 @@ export class SaveButtonFieldComponentConfig extends FieldComponentConfig impleme
     disableWhenInvalid?: boolean;
     disableWhenPristine?: boolean;
     closeOnSave?: boolean;
+    keepTabOnCreate?: string;
     redirectLocation?: string;
     redirectDelaySeconds?: number;
     confirmationMessage?: string;

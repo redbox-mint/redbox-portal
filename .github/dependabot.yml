@@ -103,6 +103,36 @@ updates:
       - dependency-name: 'jasmine-core'
         update-types:
           - 'version-update:semver-major'
+      # Update Agenda and both backends together to keep their exact peers aligned.
+      - dependency-name: 'agenda'
+        update-types: ['version-update:semver-major', 'version-update:semver-minor', 'version-update:semver-patch']
+      - dependency-name: '@agendajs/mongo-backend'
+        update-types: ['version-update:semver-major', 'version-update:semver-minor', 'version-update:semver-patch']
+
+  # Keep AI SDK model providers with the SDK that consumes their types.
+  - package-ecosystem: 'npm'
+    directory: '/packages/redbox-core'
+    schedule:
+      interval: 'daily'
+    target-branch: 'develop'
+    groups:
+      ai-sdk:
+        applies-to: 'version-updates'
+        patterns:
+          - 'ai'
+          - '@ai-sdk/*'
+      uppy:
+        applies-to: 'version-updates'
+        patterns:
+          - '@uppy/*'
+    ignore:
+      # Update Agenda and both backends together to keep their exact peers aligned.
+      - dependency-name: 'agenda'
+        update-types: ['version-update:semver-major', 'version-update:semver-minor', 'version-update:semver-patch']
+      - dependency-name: '@agendajs/mongo-backend'
+        update-types: ['version-update:semver-major', 'version-update:semver-minor', 'version-update:semver-patch']
+    cooldown:
+      default-days: 7
 
   # Keep AI SDK model providers with the SDK that consumes their types.
   - package-ecosystem: 'npm'
@@ -140,6 +170,9 @@ updates:
     groups:
       agenda-sqs-backend-dev:
         dependency-type: 'development'
+    ignore:
+      - dependency-name: 'agenda'
+        update-types: ['version-update:semver-major', 'version-update:semver-minor', 'version-update:semver-patch']
     cooldown:
       default-days: 7
 

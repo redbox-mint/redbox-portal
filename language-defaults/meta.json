@@ -1,4 +1,174 @@
 {
+  "@record-pdf-heading": {
+    "category": "form",
+    "description": "Plan PDF",
+    "contentFormat": "plain"
+  },
+  "@record-pdf-state-legacy": {
+    "category": "form",
+    "description": "No PDF for this saved version",
+    "contentFormat": "plain"
+  },
+  "@record-pdf-next-save": {
+    "category": "form",
+    "description": "A new PDF will be prepared the next time you save changes to this plan.",
+    "contentFormat": "plain"
+  },
+  "@record-pdf-state-empty": {
+    "category": "form",
+    "description": "No PDF yet",
+    "contentFormat": "plain"
+  },
+  "@record-pdf-state-dirty": {
+    "category": "form",
+    "description": "You have unsaved changes",
+    "contentFormat": "plain"
+  },
+  "@record-pdf-dirty-help": {
+    "category": "form",
+    "description": "Save your plan to include these changes in the PDF.",
+    "contentFormat": "plain"
+  },
+  "@record-pdf-save-plan": {
+    "category": "form",
+    "description": "Save plan",
+    "contentFormat": "plain"
+  },
+  "@record-pdf-required-fields": {
+    "category": "form",
+    "description": "Complete all required fields before saving.",
+    "contentFormat": "plain"
+  },
+  "@record-pdf-state-saving": {
+    "category": "form",
+    "description": "Saving your plan…",
+    "contentFormat": "plain"
+  },
+  "@record-pdf-preparing-help": {
+    "category": "form",
+    "description": "Your plan is saved. You can keep working while the PDF is prepared.",
+    "contentFormat": "plain"
+  },
+  "@record-pdf-created": {
+    "category": "form",
+    "description": "Created",
+    "contentFormat": "plain"
+  },
+  "@record-pdf-failed-help": {
+    "category": "form",
+    "description": "Your plan is saved. Contact support if you need help getting your PDF.",
+    "contentFormat": "plain"
+  },
+  "@record-pdf-unavailable-help": {
+    "category": "form",
+    "description": "This may be a connection problem. You can check the status again.",
+    "contentFormat": "plain"
+  },
+  "@record-pdf-superseded-help": {
+    "category": "form",
+    "description": "Reload to see the latest plan and its PDF.",
+    "contentFormat": "plain"
+  },
+  "@record-pdf-reload-discard": {
+    "category": "form",
+    "description": "Reloading will discard your unsaved changes.",
+    "contentFormat": "plain"
+  },
+  "@record-pdf-checking": {
+    "category": "form",
+    "description": "Checking PDF…",
+    "contentFormat": "plain"
+  },
+  "@record-pdf-contact-support": {
+    "category": "form",
+    "description": "Contact support",
+    "contentFormat": "plain"
+  },
+  "@record-pdf-previous-excludes-edits": {
+    "category": "form",
+    "description": "Doesn’t include your unsaved changes",
+    "contentFormat": "plain"
+  },
+  "@record-pdf-save": {
+    "category": "form",
+    "description": "Save your plan to prepare a PDF.",
+    "contentFormat": "plain"
+  },
+  "@record-pdf-preparing": {
+    "category": "form",
+    "description": "Preparing PDF…",
+    "contentFormat": "plain"
+  },
+  "@record-pdf-state-preparing": {
+    "category": "form",
+    "description": "Creating your PDF…",
+    "contentFormat": "plain"
+  },
+  "@record-pdf-ready": {
+    "category": "form",
+    "description": "Your PDF is ready.",
+    "contentFormat": "plain"
+  },
+  "@record-pdf-state-ready": {
+    "category": "form",
+    "description": "Your PDF is ready",
+    "contentFormat": "plain"
+  },
+  "@record-pdf-failed": {
+    "category": "form",
+    "description": "Your plan was saved, but the PDF could not be generated.",
+    "contentFormat": "plain"
+  },
+  "@record-pdf-state-failed": {
+    "category": "form",
+    "description": "We couldn’t create the PDF",
+    "contentFormat": "plain"
+  },
+  "@record-pdf-unavailable": {
+    "category": "form",
+    "description": "We couldn’t confirm the PDF status. Check again to refresh it.",
+    "contentFormat": "plain"
+  },
+  "@record-pdf-state-unavailable": {
+    "category": "form",
+    "description": "We can’t check your PDF right now",
+    "contentFormat": "plain"
+  },
+  "@record-pdf-superseded": {
+    "category": "form",
+    "description": "A newer saved version exists. Reload the form to see its PDF.",
+    "contentFormat": "plain"
+  },
+  "@record-pdf-state-superseded": {
+    "category": "form",
+    "description": "A newer version of this plan was saved",
+    "contentFormat": "plain"
+  },
+  "@record-pdf-download": {
+    "category": "form",
+    "description": "Download PDF",
+    "contentFormat": "plain"
+  },
+  "@record-pdf-download-previous": {
+    "category": "form",
+    "description": "Download previous PDF",
+    "contentFormat": "plain"
+  },
+  "@record-pdf-reload": {
+    "category": "form",
+    "description": "Reload form",
+    "contentFormat": "plain"
+  },
+  "@record-pdf-reload-plan": {
+    "category": "form",
+    "description": "Reload plan",
+    "contentFormat": "plain"
+  },
+  "@record-pdf-check-again": {
+    "category": "form",
+    "description": "Check again",
+    "contentFormat": "plain"
+  },
   "mcp-brand": {
     "category": "mcp",
     "description": "Brand",

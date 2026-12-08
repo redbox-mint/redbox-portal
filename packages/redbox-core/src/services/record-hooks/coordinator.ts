@@ -228,7 +228,8 @@ export class RecordHookCoordinator {
   private detachedActions(
     recordType: unknown,
     mode: string,
-    invoke: (hook: RecordHookDefinition, index: number) => unknown
+    invoke: (hook: RecordHookDefinition, index: number) => unknown,
+    include: (hook: RecordHookDefinition) => boolean = () => true
   ): ActionExecutionAction[] {
     const configured = get(recordType, `hooks.${mode}.post`) as unknown;
     if (!Array.isArray(configured)) {
@@ -237,6 +238,7 @@ export class RecordHookCoordinator {
     const seenIds = new Set<string>();
     const actions: ActionExecutionAction[] = [];
     configured.forEach((hook, index) => {
+      if (!include(hook)) return;
       try {
         const parsed = parseHookDefinition(
           hook as RecordHookDefinition,
@@ -364,18 +366,38 @@ export class RecordHookCoordinator {
     };
   }
 
+  async recoverSavedRevisionPost(
+    oid: string, record: AnyRecord, recordType: unknown, mode: string, user: unknown, revision: number
+  ): Promise<void> {
+    const actions = this.detachedActions(recordType, mode, hook =>
+      this.options.resolveHook(hook, mode, 'post')(oid, this.normalizeRecord(record), hookOptions(hook), user, revision),
+      hook => hookOptions(hook).includeSavedRevision === true
+    );
+    const outcome = await Effect.runPromise(
+      runSequentialActionPlan(actions, this.phaseContext(mode, 'post'), this.dependencies, () => {})
+    );
+    if (outcome.report.status === 'failed') {
+      throw outcome.terminalCause ?? new Error('Saved revision hook failed.');
+    }
+  }
+
   dispatchPost(
     oid: string | null,
     record: AnyRecord,
     recordType: unknown,
     mode: string,
-    user: unknown
+    user: unknown,
+    savedRevision?: number,
+    excludeSavedRevisionHooks = false
   ): RecordHookDispatchResult {
     const normalizedRecord = this.normalizeRecord(record);
     const actions = this.detachedActions(recordType, mode, hook => {
       const fn = this.options.resolveHook(hook, mode, 'post');
-      return fn(oid, normalizedRecord, hookOptions(hook), user);
-    });
+      const options = hookOptions(hook);
+      return get(options, 'includeSavedRevision') === true
+        ? fn(oid, normalizedRecord, options, user, savedRevision)
+        : fn(oid, normalizedRecord, options, user);
+    }, hook => !excludeSavedRevisionHooks || hookOptions(hook).includeSavedRevision !== true);
     const context = this.phaseContext(mode, 'post');
     const operation = this.options.operation;
     operation.detachedPending = (operation.detachedPending ?? 0) + actions.length;
