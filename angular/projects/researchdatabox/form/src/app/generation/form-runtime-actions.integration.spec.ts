@@ -26,6 +26,7 @@ class FormShell {
   readonly manualConflictResolutionPending = signal(false);
   readonly manualConflictMergeAllowed = false;
   readonly saveResponse = signal<{ concurrency?: { resolution?: string } } | null>(null);
+  readonly recordBaseline = signal(null);
   readonly componentsLoaded = signal(true);
   readonly creatingRecord = signal(false);
   readonly hasFailedInitialImport = false;

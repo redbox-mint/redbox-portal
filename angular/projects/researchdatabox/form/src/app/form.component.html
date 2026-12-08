@@ -12,7 +12,9 @@
     (resolutionRequested)="submitManualConflictResolution($event)"
   ></redbox-form-conflict-presenter>
 
-  <div class="rb-form-shell__main" [class.rb-form-shell__main--loading]="!componentsLoaded() && !error()">
+  <div class="rb-form-shell__main"
+    [class.rb-form-shell__main--loading]="!componentsLoaded() && !error()"
+    [attr.data-rb-record-revision]="componentsLoaded() && !error() ? recordBaseline()?.revision : null">
     @if (!componentsLoaded() && error()) {
       <div class="alert alert-danger" role="alert">{{ error() | i18next }}</div>
     } @else if (!componentsLoaded()) {

@@ -5,13 +5,15 @@ import {
     IntegrationStatusComponentName,
     IntegrationStatusFieldComponentConfigOutline,
     IntegrationStatusFieldComponentDefinitionOutline,
-    IntegrationStatusFormComponentDefinitionOutline
+    IntegrationStatusFormComponentDefinitionOutline,
+    VersionedPdfConfig
 } from "./integration-status.outline";
 import {FormComponentDefinition} from "../form-component.model";
 import {AvailableFieldLayoutDefinitionOutlines} from "../dictionary.outline";
 
 export class IntegrationStatusFieldComponentConfig extends FieldComponentConfig implements IntegrationStatusFieldComponentConfigOutline {
     integrationNames?: string[];
+    versionedPdf?: VersionedPdfConfig;
     pollIntervalMs = 5000;
     maxPollAttempts = 60;
     rapidPollDurationMs = 3000;

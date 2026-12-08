@@ -190,6 +190,7 @@ export interface FormStatusDirtyRequestEvent extends FormComponentEventBase {
 
 export interface SaveRedirectEventConfig extends RedirectLocationEventBase {
   readonly closeOnSave?: boolean;
+  readonly focusTabOnCreate?: string;
 }
 
 export interface SaveOperationEventConfig {
