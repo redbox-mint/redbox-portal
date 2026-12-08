@@ -1,4 +1,5 @@
 import { ComponentFixture, TestBed, fakeAsync, tick } from '@angular/core/testing';
+import { TranslationService } from '@researchdatabox/portal-ng-common';
 import { RecordPickerComponent } from './record-picker.component';
 import { commonProviders, serviceStub } from './email-templates.testing';
 
@@ -36,9 +37,24 @@ describe('RecordPickerComponent', () => {
     fixture.detectChanges();
     expect(api['searchRecords']).toHaveBeenCalledOnceWith('soil', 1);
     expect(fixture.nativeElement.textContent).toContain('Record soil 1');
+    expect(fixture.nativeElement.querySelector('.et-picker-details').textContent.trim()).toBe('oid-soil-1');
   }));
 
-  it('loads more pages and emits the chosen record', fakeAsync(() => {
+  it('loads more pages and translates the type before and after choosing a record', fakeAsync(() => {
+    const translate = spyOn(TestBed.inject(TranslationService), 't').and.callThrough();
+    translate.withArgs('@friendly-dataset', jasmine.objectContaining({ defaultValue: 'dataset' })).and.returnValue('Dataset');
+    api['searchRecords'].and.callFake(async (_query: string, page: number) => ({
+      records: page === 1
+        ? [{ oid: 'oid-all-1', title: 'Soil carbon survey', recordTypeLabel: 'Plan' }]
+        : [{
+            oid: 'oid-all-2',
+            title: 'Soil carbon survey',
+            recordTypeLabel: 'dataset',
+            recordTypeLabelKey: '@friendly-dataset',
+          }],
+      page,
+      hasMore: page === 1,
+    }));
     component.runSearch(1);
     tick();
     fixture.detectChanges();
@@ -47,15 +63,34 @@ describe('RecordPickerComponent', () => {
     fixture.detectChanges();
     expect(component.results.length).toBe(2);
     const chosen: string[] = [];
-    component.choose.subscribe(record => chosen.push(record.oid));
-    (fixture.nativeElement.querySelectorAll('.et-picker-option')[1] as HTMLButtonElement).click();
+    component.choose.subscribe(record => {
+      chosen.push(record.oid);
+      fixture.componentRef.setInput('selected', record);
+    });
+    const options = fixture.nativeElement.querySelectorAll('.et-picker-option') as NodeListOf<HTMLButtonElement>;
+    expect(options[0].textContent).toContain('Soil carbon survey');
+    expect(options[1].textContent).toContain('Soil carbon survey');
+    expect(options[0].querySelector('.et-picker-details')?.firstElementChild?.textContent).toBe('Plan');
+    expect(options[1].querySelector('.et-picker-details')?.firstElementChild?.textContent).toBe('Dataset');
+    expect(options[0].querySelector('.et-mono')?.textContent).toBe('oid-all-1');
+    expect(options[1].querySelector('.et-mono')?.textContent).toBe('oid-all-2');
+    options[1].click();
     expect(chosen).toEqual(['oid-all-2']);
+    fixture.detectChanges();
+    expect(fixture.nativeElement.querySelector('.et-picker-selected .et-picker-details').firstElementChild.textContent)
+      .toBe('Dataset');
   }));
 
   it('shows the selection with a Change button that reopens search', fakeAsync(() => {
-    fixture.componentRef.setInput('selected', { oid: 'rec-1', title: 'Soil carbon survey 2024' });
+    fixture.componentRef.setInput('selected', {
+      oid: 'rec-1',
+      title: 'Soil carbon survey 2024',
+      recordTypeLabel: 'Dataset',
+    });
     fixture.detectChanges();
     expect(fixture.nativeElement.textContent).toContain('Soil carbon survey 2024');
+    expect(fixture.nativeElement.querySelector('.et-picker-details').firstElementChild.textContent).toBe('Dataset');
+    expect(fixture.nativeElement.querySelector('.et-mono').textContent).toBe('rec-1');
     expect(fixture.nativeElement.querySelector('#et-record-search')).toBeNull();
     (fixture.nativeElement.querySelector('.btn-outline-secondary') as HTMLButtonElement).click();
     tick();
@@ -70,7 +105,10 @@ describe('RecordPickerComponent', () => {
     let resolve!: (value: any) => void;
     api['searchRecords'].and.returnValue(new Promise(done => resolve = done));
     component.runSearch(1); // An outstanding request for the old query.
-    component.query = 'Alpha'; component.onQueryChange(); fixture.detectChanges();
+    const input = fixture.nativeElement.querySelector('#et-record-search') as HTMLInputElement;
+    input.value = 'Alpha';
+    input.dispatchEvent(new Event('input'));
+    fixture.detectChanges();
     expect(component.canPick).toBeFalse();
     expect((fixture.nativeElement.querySelector('.et-picker-option') as HTMLButtonElement).disabled).toBeTrue();
     component.pick(beta); expect(choose).not.toHaveBeenCalled();

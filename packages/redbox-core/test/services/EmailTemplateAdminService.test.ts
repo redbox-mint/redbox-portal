@@ -6,6 +6,7 @@ import * as sinon from 'sinon';
 import * as nodemailer from 'nodemailer';
 import { firstValueFrom, of } from 'rxjs';
 import { handlebarsInstance } from '@researchdatabox/sails-ng-common';
+import { UserModel } from '../../src/model/storage/UserModel';
 import { emailContextSchema, integrationEmailContextSchema } from '../../src/utilities/EmailContextSchema';
 import { emailTemplateContextKind, integrationEmailTemplateIds } from '../../src/utilities/EmailTemplateContextKind';
 import { lintEmailTemplateSchema } from '../../src/utilities/EmailTemplateSchemaLint';
@@ -1186,6 +1187,28 @@ describe('Email template administration', () => {
       { field: 'redboxOid', value: 'title:foo OR *:*', match: 'exact' },
     ]);
     assert.ok(search.getCalls().every(call => call.args[3] === 100 && call.args[14].count === false));
+  });
+
+  it('returns configured record type labels, translation keys and stored type fallbacks', async () => {
+    mock.config.recordtype = {
+      rdmp: { labels: { name: 'Data Management Plan' } },
+      dataset: { labels: { name: '@friendly-dataset' } },
+    };
+    const items = [
+      { redboxOid: 'oid-1', metaMetadata: { brandId: 'a', type: 'rdmp' } },
+      { redboxOid: 'oid-2', metaMetadata: { brandId: 'a', type: 'legacyType' } },
+      { redboxOid: 'oid-3', metaMetadata: { brandId: 'a' } },
+      { redboxOid: 'oid-4', metaMetadata: { brandId: 'a', type: 'dataset' } },
+    ].map(record => ({ ...record, metadata: { title: 'Shared title' } }));
+    mock.services.storage = { getRecords: sinon.stub().resolves({ success: true, items }) };
+
+    const result = await admin.searchPreviewRecords('a', new UserModel(), 'Shared title');
+    assert.deepEqual(result.records.map(({ recordTypeLabel, recordTypeLabelKey }) => [recordTypeLabel, recordTypeLabelKey]), [
+      ['Data Management Plan', undefined],
+      ['legacyType', undefined],
+      [undefined, undefined],
+      ['dataset', '@friendly-dataset'],
+    ]);
   });
 
   it('does not reveal denied trailing candidates through hasMore or an inaccessible exact OID', async () => {

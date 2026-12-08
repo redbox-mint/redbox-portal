@@ -63,6 +63,7 @@ describeMongo('Email preview record search with real Mongo storage', function ()
         ...(globals.get('sails') as any).config,
         storage: { serviceName: 'storage' },
         search: { serviceName: 'solr' },
+        recordtype: { rdmp: { labels: { name: 'Data Management Plan' } } },
       },
       services: {
         storage,
@@ -97,21 +98,20 @@ describeMongo('Email preview record search with real Mongo storage', function ()
 
   it('finds title substrings containing spaces and punctuation without relying on available or fresh Solr', async () => {
     const wanted = row('title-oid', 'SCU research: water, land & people (2026).');
+    const expected = { oid: wanted.redboxOid, title: wanted.metadata.title, recordTypeLabel: 'Data Management Plan' };
     await collection.insertMany([wanted, row('other', 'Unrelated')]);
     const solr = sandbox.spy((global as any).sails.services.solr, 'searchFuzzy');
-    assert.deepEqual((await search('research: water, land & people')).records, [
-      { oid: wanted.redboxOid, title: wanted.metadata.title },
-    ]);
+    assert.deepEqual((await search('research: water, land & people')).records, [expected]);
     assert.equal(solr.callCount, 0);
     solr.restore();
     const stale = sandbox.stub((global as any).sails.services.solr, 'searchFuzzy').resolves({
       records: [{ storage_id: 'stale-phantom', metadata_title: 'PRIVATE' }],
       totalItems: 999,
     });
-    assert.deepEqual((await search('WATER, LAND')).records, [{ oid: wanted.redboxOid, title: wanted.metadata.title }]);
+    assert.deepEqual((await search('WATER, LAND')).records, [expected]);
     assert.equal(stale.callCount, 0);
     await collection.updateOne({ redboxOid: wanted.redboxOid }, { $set: { 'metadata.title': 'Fresh Mongo title' } });
-    assert.deepEqual((await search('Fresh Mongo')).records, [{ oid: wanted.redboxOid, title: 'Fresh Mongo title' }]);
+    assert.deepEqual((await search('Fresh Mongo')).records, [{ ...expected, title: 'Fresh Mongo title' }]);
     assert.deepEqual((await search('water, land')).records, []);
   });
 
@@ -120,7 +120,7 @@ describeMongo('Email preview record search with real Mongo storage', function ()
     await collection.insertMany([wanted, row('prefix-custom oid:/[42]-suffix', 'Other')]);
     const result = await search(wanted.redboxOid);
     assert.deepEqual(result, {
-      records: [{ oid: wanted.redboxOid, title: wanted.metadata.title }],
+      records: [{ oid: wanted.redboxOid, title: wanted.metadata.title, recordTypeLabel: 'Data Management Plan' }],
       page: 1,
       hasMore: false,
     });
