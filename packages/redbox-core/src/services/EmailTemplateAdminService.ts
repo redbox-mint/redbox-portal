@@ -636,7 +636,7 @@ export namespace Services {
       }
       const brand = BrandingService.getBrandById(brandId) as BrandingModel;
       const storage = sails.services[sails.config.storage.serviceName] as unknown as StorageService;
-      const records: Array<{ oid: string; title: string }> = [];
+      const records: EmailAdminRecordSearch['records'] = [];
       const offset = (page - 1) * 10;
       let visible = 0;
       let afterOid: string | null = null;
@@ -692,7 +692,16 @@ export namespace Services {
           if (!this.canViewRecord(brand, brandId, record, user)) continue;
           if (visible++ < offset) continue;
           const title = (record.metadata as Record<string, unknown>)?.title;
-          records.push({ oid: record.redboxOid, title: typeof title === 'string' ? title : record.redboxOid });
+          const type = record.metaMetadata.type;
+          const recordType = typeof type === 'string' && type ? type : undefined;
+          const label = recordType ? sails.config.recordtype?.[recordType]?.labels?.name : undefined;
+          const recordTypeLabelKey = label?.startsWith('@') ? label : undefined;
+          records.push({
+            oid: record.redboxOid,
+            title: typeof title === 'string' ? title : record.redboxOid,
+            recordTypeLabel: recordTypeLabelKey ? recordType : label || recordType,
+            ...(recordTypeLabelKey ? { recordTypeLabelKey } : {}),
+          });
           if (records.length === 11) break;
         }
         if (records.length === 11 || candidates.length < batchSize) break;

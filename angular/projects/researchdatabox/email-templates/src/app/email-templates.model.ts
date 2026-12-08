@@ -1,4 +1,9 @@
-import type { EmailAdminContent, EmailAdminCurrent, EmailAdminDiagnostic } from '@researchdatabox/sails-ng-common';
+import type {
+  EmailAdminContent,
+  EmailAdminCurrent,
+  EmailAdminDiagnostic,
+  EmailAdminRecordSearch,
+} from '@researchdatabox/sails-ng-common';
 
 export type {
   EmailAdminCatalogueEntry,
@@ -16,10 +21,7 @@ export type {
 export type EmailTemplateFormat = EmailAdminContent['format'];
 
 /** A preview record as returned by the search endpoint. */
-export interface EmailPreviewRecord {
-  oid: string;
-  title: string;
-}
+export type EmailPreviewRecord = EmailAdminRecordSearch['records'][number];
 
 /** Page-lifetime preview workspace. Never part of draft requests or browser storage. */
 export interface EmailPreviewWorkspace {
