@@ -247,6 +247,54 @@ describe('RecordSelectorComponent', () => {
     expect(compiled.textContent).toContain('Filtered result');
   });
 
+  for (const search of ['RDMP001302', 'Menopause']) {
+    it(`preserves any-field search mode when searching for ${search}`, async () => {
+      recordService.getRecords.and.resolveTo({
+        records: [{ oid: 'rec-9', title: 'Menopause study' }],
+      });
+      const formConfig: FormConfigFrame = {
+        name: 'testing',
+        componentDefinitions: [
+          {
+            name: 'related_record',
+            component: {
+              class: 'RecordSelectorComponent',
+              config: {
+                recordType: 'rdmp',
+                workflowState: 'draft',
+                filterMode: ' ANY ',
+                filterFields: ['metadata.title', 'metadata.rdmp-id'],
+              },
+            },
+            model: { class: 'RecordSelectorModel', config: { value: null } },
+          },
+        ],
+      };
+      const { fixture, formComponent } = await createFormAndWaitForReady(formConfig, { editMode: true });
+      const compiled = fixture.nativeElement as HTMLElement;
+      const input = compiled.querySelector('input') as HTMLInputElement;
+      input.value = search;
+      input.dispatchEvent(new Event('input'));
+      await fixture.whenStable();
+
+      expect(recordService.getRecords).toHaveBeenCalledWith(
+        'rdmp',
+        'draft',
+        1,
+        '',
+        '',
+        'metadata.title,metadata.rdmp-id',
+        search,
+        'any'
+      );
+      const option = compiled.querySelector('.rb-record-selector-option') as HTMLButtonElement;
+      expect(option.textContent).toContain('Menopause study');
+      option.click();
+      await fixture.whenStable();
+      expect(formComponent.form?.value.related_record).toEqual({ oid: 'rec-9', title: 'Menopause study' });
+    });
+  }
+
   it('supports keyboard navigation and selection', async () => {
     const formConfig: FormConfigFrame = {
       name: 'testing',

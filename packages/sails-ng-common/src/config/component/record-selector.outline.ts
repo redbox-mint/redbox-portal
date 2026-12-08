@@ -33,6 +33,7 @@ export interface RecordSelectorFieldComponentConfigFrame extends FieldComponentC
   relationshipId?: string;
   recordType?: string;
   workflowState?: string;
+  /** Use `any` to search across filterFields with OR; `regex` requires all fields to match. */
   filterMode?: string;
   filterFields?: string[];
 }
