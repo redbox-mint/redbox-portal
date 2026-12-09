@@ -4,7 +4,14 @@
       <i class="fa-regular fa-file-lines et-picker-icon" aria-hidden="true"></i>
       <div class="et-picker-record">
         <div class="et-picker-title">{{ selected.title || ('email-templates-record-untitled' | i18next) }}</div>
-        <div class="et-sub et-mono">{{ selected.oid }}</div>
+        <div class="et-sub et-picker-details">
+          @if (selected.recordTypeLabel) {
+            <span>{{ selected.recordTypeLabelKey
+              ? (selected.recordTypeLabelKey | i18next: { defaultValue: selected.recordTypeLabel })
+              : selected.recordTypeLabel }}</span>
+          }
+          <span class="et-mono">{{ selected.oid }}</span>
+        </div>
       </div>
       @if (loadingContext) {
         <span class="spinner-border spinner-border-sm text-secondary" role="status">
@@ -66,7 +73,14 @@
                   <span class="et-picker-title">{{
                     record.title || ('email-templates-record-untitled' | i18next)
                   }}</span>
-                  <span class="et-sub et-mono">{{ record.oid }}</span>
+                  <span class="et-sub et-picker-details">
+                    @if (record.recordTypeLabel) {
+                      <span>{{ record.recordTypeLabelKey
+                        ? (record.recordTypeLabelKey | i18next: { defaultValue: record.recordTypeLabel })
+                        : record.recordTypeLabel }}</span>
+                    }
+                    <span class="et-mono">{{ record.oid }}</span>
+                  </span>
                 </button>
               </li>
             }

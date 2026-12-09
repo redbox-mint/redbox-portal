@@ -107,13 +107,15 @@ Paths below are relative to `/:branding/:portal/app/email-templates`. All succes
 | POST `/templates/:templateId/draft/from-default` | `{expectedDraftRevision: number or null}` | `{draft, diagnostics}` |
 | POST `/templates/:templateId/validate` | `{content}` | `{diagnostics: []}`; invalid content returns 400 |
 | POST `/templates/:templateId/preview` | `{content, context: JSON string}` | `{subject, html or text, sanitiserRemovals, diagnostics: []}` |
-| GET `/preview-records` | `q` (0–200 chars), `page` (1–1000, default 1) | `{records: [{oid, title}], page, hasMore}` |
+| GET `/preview-records` | `q` (0–200 chars), `page` (1–1000, default 1) | `{records: [{oid, title, recordTypeLabel?, recordTypeLabelKey?}], page, hasMore}` |
 | GET `/preview-records/:oid/context` | optional `templateId` query | `{context: object}` |
 | POST `/templates/:templateId/publish` | `{expectedDraftRevision: number, expectedLiveToken: {id, revision} or null}` | `{state: EmailAdminEditorState, draftRetained: boolean}` |
 | POST `/templates/:templateId/reset` | `{expectedLiveToken: {id, revision}}` | `{state: EmailAdminEditorState, draftRetained: false}` |
 | GET `/templates/:templateId/history` | none | `{versions: EmailAdminHistory[]}` newest first |
 | GET `/templates/:templateId/history/:version` | positive integer version | `EmailAdminHistory` |
 | POST `/templates/:templateId/history/:version/restore` | `{expectedDraftRevision: number or null}` | `{draft, diagnostics}` |
+
+Preview record results use `recordTypeLabelKey` for configured translation references. `recordTypeLabel` provides the configured display name or the stored record type as a fallback.
 
 Service/controller errors have `{error: {code, message}, diagnostics: [{code, field, reason, line, column}], current?: {live, draft, latestVersion, lastChange}}`. Diagnostics contain no template text; line/column are one-based. Conflicts include `current` with safe counters and actor ID/name/time, including the latest reset/reservation actor when no live override remains. Validation/preview failures return 400, authorization/record-unavailable 403, unknown templates/versions or unavailable defaults 404, conflicts 409, limits 413, and storage/sanitizer availability failures 500. Standard Sails CSRF failures occur before the controller: with JSON negotiation they return 403 with `"CSRF mismatch"` outside production, or an empty body in production unless `keepResponseErrors` is enabled.
 

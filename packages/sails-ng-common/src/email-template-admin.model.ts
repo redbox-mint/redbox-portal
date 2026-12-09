@@ -145,7 +145,7 @@ export interface EmailAdminMutationResponse {
   draftRetained: boolean;
 }
 export interface EmailAdminRecordSearch {
-  records: Array<{ oid: string; title: string }>;
+  records: Array<{ oid: string; title: string; recordTypeLabel?: string; recordTypeLabelKey?: string }>;
   page: number;
   hasMore: boolean;
 }
