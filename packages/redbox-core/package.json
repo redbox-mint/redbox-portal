@@ -137,7 +137,7 @@
     "@ai-sdk/amazon-bedrock": "5.0.151",
     "@ai-sdk/openai-compatible": "3.0.97",
     "@aws-sdk/credential-provider-node": "3.972.99",
-    "ai": "7.0.186",
+    "ai": "7.0.187",
     "mammoth": "1.13.0",
     "pdfjs-dist": "6.5.438"
   },
