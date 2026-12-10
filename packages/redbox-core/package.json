@@ -60,7 +60,7 @@
     "agenda": "6.2.8",
     "ajv": "8.20.0",
     "async": "3.2.6",
-    "axios": "1.21.1",
+    "axios": "1.22.0",
     "bcryptjs": "3.0.3",
     "case-anything": "3.1.7",
     "check-disk-space": "4.0.0",
@@ -132,7 +132,7 @@
     "mobx": "7.1.7",
     "react": "19.3.1",
     "react-dom": "19.3.1",
-    "redoc": "3.2.0",
+    "redoc": "3.3.0",
     "react-router": "8.5.3",
     "@ai-sdk/amazon-bedrock": "5.0.151",
     "@ai-sdk/openai-compatible": "3.0.97",
@@ -142,7 +142,7 @@
     "pdfjs-dist": "6.5.438"
   },
   "overrides": {
-    "axios": "1.21.1",
+    "axios": "1.22.0",
     "fast-xml-parser": "5.12.0",
     "immutable": "5.1.8",
     "sails-mongo": {
@@ -206,7 +206,7 @@
     "mocha": "12.0.3",
     "nyc": "18.0.0",
     "oxlint": "1.96.0",
-    "prettier": "3.10.1",
+    "prettier": "3.10.2",
     "serialize-javascript": "7.1.4",
     "sinon": "22.1.0",
     "ts-node": "10.9.2"
