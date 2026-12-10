@@ -698,6 +698,142 @@ describe('Reporting runtime form and identity boundaries', () => {
     expect(fields.has('customTabChild')).to.equal(false);
   });
 
+  it('excludes SimpleInputComponent fields with type hidden from reporting schemas and record reads', async () => {
+    const asRecord = (result: unknown) => result as import('../../src/reporting/types').ReportingRecord;
+    const hiddenDefault: SimpleInputFormComponentDefinitionFrame = {
+      name: 'hiddenDefault',
+      component: { class: 'SimpleInputComponent', config: { type: 'hidden' } },
+      model: { class: 'SimpleInputModel', config: { defaultValue: '' } },
+    };
+    const hiddenViewMode: SimpleInputFormComponentDefinitionFrame = {
+      name: 'hiddenViewMode',
+      constraints: { allowModes: ['view'] },
+      component: { class: 'SimpleInputComponent', config: { type: 'hidden' } },
+      model: { class: 'SimpleInputModel', config: { defaultValue: '' } },
+    };
+    const hiddenRepeatable: FormConfigFrame['componentDefinitions'][number] = {
+      name: 'hiddenList',
+      component: {
+        class: 'RepeatableComponent',
+        config: {
+          elementTemplate: {
+            name: '',
+            component: { class: 'SimpleInputComponent', config: { type: 'hidden' } },
+            model: { class: 'SimpleInputModel', config: { newEntryValue: '' } },
+          },
+        },
+      },
+      model: { class: 'RepeatableModel', config: {} },
+    };
+    useForms({
+      'rdmp-view': {
+        ...outline,
+        componentDefinitions: [text('regular'), hiddenDefault, hiddenViewMode, hiddenRepeatable],
+      },
+    });
+    useCatalogue();
+    const registry = await runtimeReportingRegistry(principal, 'rdmp');
+    expect(registry.fields.has('regular')).to.equal(true);
+    expect(registry.fields.has('hiddenDefault')).to.equal(false);
+    expect(registry.fields.has('hiddenViewMode')).to.equal(false);
+    expect(registry.fields.has('hiddenList')).to.equal(false);
+
+    const record = storedRecord('hidden-input', {
+      metadata: {
+        regular: 'Visible',
+        hiddenDefault: 'Secret1',
+        hiddenViewMode: 'Secret2',
+        hiddenList: ['Secret3'],
+      },
+    });
+    const service = new ReportingServices.Reporting({
+      registry: runtimeReportingRegistry,
+      provider: () => {
+        throw new Error('Unexpected storage query');
+      },
+      records: { getMeta: async () => record, hasViewAccess: () => true },
+      project: projectReportingMetadata,
+      search: async () => [],
+    });
+    const result = asRecord(await service.getRecord(principal, { recordType: 'rdmp', oid: 'hidden-input' }));
+    expect(result.fields.regular).to.equal('Visible');
+    expect(result.fields).not.to.have.property('hiddenDefault');
+    expect(result.fields).not.to.have.property('hiddenViewMode');
+    expect(result.fields).not.to.have.property('hiddenList');
+    expect(await projectReportingMetadata(principal, record)).to.deep.equal({ regular: 'Visible' });
+  });
+
+  it('retains authored-visible hideWhenZeroRows scalar repeatables while excluding authored-hidden ones', async () => {
+    const asRecord = (result: unknown) => result as import('../../src/reporting/types').ReportingRecord;
+    const scalarRepeatable = (
+      name: string,
+      extraConfig: Record<string, unknown> = {},
+      layoutVisible?: boolean
+    ): FormConfigFrame['componentDefinitions'][number] => ({
+      name,
+      component: {
+        class: 'RepeatableComponent',
+        config: {
+          hideWhenZeroRows: true,
+          ...extraConfig,
+          elementTemplate: {
+            name: '',
+            component: {
+              class: 'DropdownInputComponent',
+              config: {
+                options: [
+                  { value: 'ai', label: 'AI' },
+                  { value: 'ml', label: 'ML' },
+                ],
+              },
+            },
+            model: { class: 'DropdownInputModel', config: { newEntryValue: '' } },
+          },
+        },
+      },
+      ...(layoutVisible !== undefined ? { layout: { class: 'DefaultLayout', config: { visible: layoutVisible } } } : {}),
+      model: { class: 'RepeatableModel', config: { defaultValue: [] } },
+    });
+    useForms({
+      'rdmp-view': {
+        ...outline,
+        componentDefinitions: [
+          scalarRepeatable('tags'),
+          scalarRepeatable('authoredHidden', { visible: false }),
+          scalarRepeatable('layoutHidden', {}, false),
+        ],
+      },
+    });
+    useCatalogue();
+    const registry = await runtimeReportingRegistry(principal, 'rdmp');
+    expect(registry.fields.get('tags')).to.include({ type: 'category', array: true });
+    expect(registry.fields.get('tags')?.operations).to.deep.equal(['filter', 'group', 'read']);
+    expect(registry.fields.has('authoredHidden')).to.equal(false);
+    expect(registry.fields.has('layoutHidden')).to.equal(false);
+
+    let current = storedRecord('populated-list', {
+      metadata: { tags: ['ai', 'ml'], authoredHidden: ['ai'], layoutHidden: ['ml'] },
+    });
+    const service = new ReportingServices.Reporting({
+      registry: runtimeReportingRegistry,
+      provider: () => {
+        throw new Error('Unexpected storage query');
+      },
+      records: { getMeta: async () => current, hasViewAccess: () => true },
+      project: projectReportingMetadata,
+      search: async () => [],
+    });
+    const populated = asRecord(await service.getRecord(principal, { recordType: 'rdmp', oid: 'populated-list' }));
+    expect(populated.fields.tags).to.deep.equal(['ai', 'ml']);
+    expect(populated.fields).not.to.have.property('authoredHidden');
+    expect(populated.fields).not.to.have.property('layoutHidden');
+    expect(await projectReportingMetadata(principal, current)).to.deep.equal({ tags: ['ai', 'ml'] });
+
+    current = storedRecord('empty-list', { metadata: { tags: [] } });
+    const empty = asRecord(await service.getRecord(principal, { recordType: 'rdmp', oid: 'empty-list' }));
+    expect(empty.fields.tags).to.equal(null);
+  });
+
   it('fails closed when a configured form is missing instead of exposing raw metadata', async () => {
     sinon.restore();
     sinon.stub(FormsService, 'getFormByName').returns(of(null));

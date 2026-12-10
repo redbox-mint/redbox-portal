@@ -24,6 +24,8 @@ export function mergeVisibility(current: ViewVisibility | undefined, next: ViewV
   return 'unconditional';
 }
 
+const authoredVisibleZeroRowRepeatable = Symbol('authoredVisibleZeroRowRepeatable');
+
 interface ViewNode {
   name?: string | null;
   model?: unknown;
@@ -32,6 +34,7 @@ interface ViewNode {
   overrides?: { formModeClasses?: { view?: { component?: string; template?: string } } };
   [explicitViewComponentTransform]?: boolean;
   [viewMetadataSource]?: ViewNode;
+  [authoredVisibleZeroRowRepeatable]?: boolean;
   component?: { class?: string; config?: object };
 }
 interface ViewConfig {
@@ -41,6 +44,8 @@ interface ViewConfig {
   elementTemplate?: ViewNode;
   questions?: QuestionTreeQuestion[];
   visible?: boolean;
+  type?: string;
+  hideWhenZeroRows?: boolean;
 }
 interface ViewVariant {
   variant: CatalogueVariant;
@@ -55,6 +60,18 @@ function sourceOf(node: ViewNode): ViewNode {
 }
 function configOf(node: ViewNode): ViewConfig {
   return (node.component?.config ?? {}) as ViewConfig;
+}
+function isNodeHidden(node: ViewNode, source = sourceOf(node)): boolean {
+  const nodeConfig = configOf(node);
+  const sourceConfig = configOf(source);
+  return (
+    nodeConfig.visible === false ||
+    node.layout?.config?.visible === false ||
+    sourceConfig.visible === false ||
+    source.layout?.config?.visible === false ||
+    nodeConfig.type === 'hidden' ||
+    sourceConfig.type === 'hidden'
+  );
 }
 function isObject(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === 'object' && !Array.isArray(value);
@@ -155,6 +172,21 @@ async function visiblePaths(
     Boolean(constructed.expressions?.length) || visibilityBehaviour(constructed)
       ? 'unverified-conditional'
       : 'unconditional';
+  // Mark authored-visible repeatables with a non-serialized Symbol before ClientFormConfigVisitor
+  // hides empty zero-row lists so the marker survives internal view-transform clones.
+  const markZeroRowRepeatables = (node: ViewNode): void => {
+    const config = configOf(node);
+    if (
+      node.component?.class === 'RepeatableComponent' &&
+      config.hideWhenZeroRows === true &&
+      !isNodeHidden(node, node)
+    ) {
+      node[authoredVisibleZeroRowRepeatable] = true;
+    }
+    for (const child of nodes(config)) markZeroRowRepeatables(child);
+    if (config.elementTemplate) markZeroRowRepeatables(config.elementTemplate);
+  };
+  for (const node of constructed.componentDefinitions ?? []) markZeroRowRepeatables(node);
   const client = await new ClientFormConfigVisitor(sails.log).start({
     form: constructed,
     formMode: 'view',
@@ -176,8 +208,11 @@ async function visiblePaths(
     const source = sourceOf(node);
     const config = configOf(source);
     if (source.component?.class === 'ContentComponent') return;
-    // A generated question's visibility is evaluated with no answers in this visitor.
-    if (!conditionalQuestion && (config.visible === false || source.layout?.config?.visible === false)) return;
+    if (config.type === 'hidden' || configOf(node).type === 'hidden') return;
+    // A generated question's visibility is evaluated with no answers in this visitor,
+    // and an authored-visible hideWhenZeroRows repeatable is only hidden here because no record rows exist.
+    const hiddenOnlyByZeroRows = Boolean(source[authoredVisibleZeroRowRepeatable]);
+    if (!conditionalQuestion && !hiddenOnlyByZeroRows && isNodeHidden(node, source)) return;
     const visibility = mergeVisibility(
       inherited,
       node.expressions?.length || source.expressions?.length ? 'unverified-conditional' : 'unconditional'
@@ -197,8 +232,7 @@ async function visiblePaths(
           element.component?.class !== 'ContentComponent' &&
           !elementConfig.componentDefinitions &&
           !elementConfig.elementTemplate &&
-          elementConfig.visible !== false &&
-          element.layout?.config?.visible !== false
+          !isNodeHidden(config.elementTemplate, element)
         ) {
           register(
             tokens,
@@ -342,8 +376,12 @@ export function stripInactiveQuestionAnswers(
     const source = sourceOf(node);
     const config = configOf(source);
     const children = nodes(config);
+    const hidden =
+      isNodeHidden(node, source) ||
+      Boolean(config.elementTemplate && isNodeHidden(config.elementTemplate, sourceOf(config.elementTemplate)));
     const unverified =
       inheritedUnverified ||
+      hidden ||
       Boolean(
         node.expressions?.length ||
         source.expressions?.length ||
@@ -367,8 +405,7 @@ export function stripInactiveQuestionAnswers(
             Object.hasOwn(childValue, child.name) &&
             (unverified ||
               Boolean(child.expressions?.length || childSource.expressions?.length) ||
-              configOf(childSource).visible === false ||
-              childSource.layout?.config?.visible === false ||
+              isNodeHidden(child, childSource) ||
               !isSupportedQuestionTreeRule(child.name, questions) ||
               !isQuestionTreeQuestionActivated(child.name, questions, childStored))
           ) {
