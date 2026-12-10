@@ -582,9 +582,6 @@ export class FormOverride {
     // Apply the transform.
     const hasTransform = !!transformComponentClassName && !!transformFunc;
     const result = hasTransform ? transformFunc.call(this, original, formMode) : original;
-    if (hasTransform && original.expressions?.length && !result.expressions?.length) {
-      result.expressions = original.expressions;
-    }
     if (original.readShape !== undefined) result.readShape = original.readShape;
     if (original.relatedDisplay !== undefined) {
       result.relatedDisplay = { ...original.relatedDisplay };
@@ -1959,6 +1956,10 @@ export class FormOverride {
       throw new Error(
         `Could not create class for form component class name '${AccordionComponentName}': ${JSON.stringify(target)}.`
       );
+    }
+
+    if (source.expressions?.length) {
+      target.expressions = source.expressions;
     }
 
     target.component.config = new AccordionFieldComponentConfig();
