@@ -278,7 +278,7 @@
     "pino-test": "2.0.0",
     "prettier": "3.10.2",
     "redbox-hook-dev": "file:packages/redbox-hook-dev",
-    "redoc": "3.2.0",
+    "redoc": "3.3.0",
     "sass": "1.108.2",
     "sass-loader": "17.1.1",
     "serialize-javascript": "7.1.4",
