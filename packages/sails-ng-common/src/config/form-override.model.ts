@@ -94,6 +94,8 @@ import {QuestionTreeHelper} from "./component/question-tree.helper";
  * Symbol properties survive the internal deep clones but are never serialized.
  */
 export const viewMetadataSource = Symbol('viewMetadataSource');
+/** An authored component change can affect which children a view presents. */
+export const explicitViewComponentTransform = Symbol('explicitViewComponentTransform');
 
 export class FormOverride {
     private logName = "FormOverride";
@@ -586,6 +588,9 @@ export class FormOverride {
     }
     if (formMode === 'view' && hasTransform && result.component?.class === ContentComponentName) {
       Object.assign(result, { [viewMetadataSource]: original });
+    }
+    if (formMode === 'view' && hasTransform && original.overrides?.formModeClasses?.view?.component) {
+      Object.assign(result, { [explicitViewComponentTransform]: true });
     }
     if (
       formMode === 'view' &&
@@ -1953,6 +1958,10 @@ export class FormOverride {
       );
     }
 
+    if (source.expressions?.length) {
+      target.expressions = source.expressions;
+    }
+
     target.component.config = new AccordionFieldComponentConfig();
     if (!target.layout) {
       throw new Error(`Could not create layout class for '${AccordionComponentName}'.`);
@@ -2024,6 +2033,9 @@ export class FormOverride {
         []) as typeof panel.component.config.componentDefinitions;
       this.propertiesHelper.sharedPopulateFieldLayoutConfig(panel.layout.config, panelFrame.layout?.config);
       this.propertiesHelper.setPropOverride('buttonLabel', panel.layout.config, panelFrame.layout?.config);
+      if (tab.expressions?.length) {
+        panel.expressions = tab.expressions;
+      }
 
       target.component.config?.panels.push(panel);
     });

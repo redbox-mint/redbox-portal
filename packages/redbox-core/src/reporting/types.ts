@@ -16,21 +16,34 @@ export interface ReportingFieldDefinition {
   description?: string;
   /** Trusted configuration only. Never included in public schema/results. */
   path: string;
+  tokens?: readonly string[];
+  catalogueId?: string;
   type: 'category' | 'date' | 'boolean' | 'number' | 'text';
   operations: ReportingOperation[];
   array?: boolean;
   enabled?: boolean;
   allowedRoles?: string[];
 }
+export type ReportingFieldOverride = Partial<
+  Pick<ReportingFieldDefinition, 'id' | 'label' | 'description' | 'type' | 'operations' | 'enabled' | 'allowedRoles'>
+>;
 export interface RecordTypeReportingConfig {
   enabled: boolean;
   allowedRoles: string[];
+  source?: 'explicit' | 'catalogue';
+  /** Catalogue mode defaults to allowlist; an empty list exposes no fields. */
+  exposure?: 'all-safe' | 'allowlist';
+  workflowStages?: string[];
+  include?: string[];
+  exclude?: string[];
+  overrides?: Record<string, ReportingFieldOverride>;
+  includeConditionalReadFields?: boolean;
   /** Explicit authoritative forms covered by metadata analytics. */
   forms?: string[];
   searchCore?: string;
   /** Opt in only after verifying every indexed field is visible to all allowed reporting roles. */
   searchFullTextVisibleToAllReportingRoles?: boolean;
-  fields: ReportingFieldDefinition[];
+  fields?: ReportingFieldDefinition[];
 }
 export interface ReportingLimits {
   maxPageSize: number;
@@ -45,10 +58,12 @@ export interface ReportingLimits {
 }
 export interface ReportingSchema {
   recordType: string;
-  fields: Array<Omit<ReportingFieldDefinition, 'path' | 'allowedRoles' | 'enabled'>>;
+  fields: Array<Omit<ReportingFieldDefinition, 'path' | 'tokens' | 'catalogueId' | 'allowedRoles' | 'enabled'>>;
   limits: ReportingLimits;
   dateSemantics: string;
   metadataFormCoverage: string[];
+  schemaRevision?: string;
+  workflowStageCoverage?: string[];
 }
 export type ReportingValue = string | number | boolean | null | ReportingValue[];
 export interface ReportingRecord {
@@ -69,10 +84,7 @@ export interface ReportingGroup {
   metrics: Record<string, number | null>;
 }
 export type ReportingResult =
-  | { count: number }
-  | ReportingPage<ReportingGroup>
-  | ReportingPage<ReportingRecord>
-  | ReportingRecord;
+  { count: number } | ReportingPage<ReportingGroup> | ReportingPage<ReportingRecord> | ReportingRecord;
 export interface ReportingProvider {
   /** Provider must independently validate the principal, registry, query and authorization. */
   executeReporting(
@@ -106,12 +118,7 @@ export interface ReportingAuditContext {
 export class ReportingError extends Error {
   constructor(
     public readonly code:
-      | 'INVALID_QUERY'
-      | 'AUTHENTICATION_REQUIRED'
-      | 'FORBIDDEN'
-      | 'NOT_FOUND'
-      | 'UNAVAILABLE'
-      | 'LIMIT_EXCEEDED'
+      'INVALID_QUERY' | 'AUTHENTICATION_REQUIRED' | 'FORBIDDEN' | 'NOT_FOUND' | 'UNAVAILABLE' | 'LIMIT_EXCEEDED'
   ) {
     super(code);
     this.name = 'ReportingError';

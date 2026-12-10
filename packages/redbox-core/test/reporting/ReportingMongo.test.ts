@@ -1,11 +1,13 @@
 import { expect } from 'chai';
 import { MongoClient, type Collection } from 'mongodb';
 import { randomUUID } from 'node:crypto';
-import { MongoReportingProvider } from '../../src/reporting/mongo';
+import { reportingMongoAuthorization } from '../../src/reporting/authorization';
+import { compileReportingPipeline, MongoReportingProvider } from '../../src/reporting/mongo';
 import type { MongoReportingQuery } from '../../src/reporting/query';
 import { ReportingError } from '../../src/reporting/types';
 import { validateReportingQuery } from '../../src/reporting/registry';
-import { principal, registry, storedRecord } from './fixtures';
+import { Services as ReportingServices } from '../../src/services/ReportingService';
+import { installReportingTestSails, principal, registry, storedRecord } from './fixtures';
 
 // Use an isolated real database. This suite never touches portal records or existing test databases.
 (process.env.REDBOX_REPORTING_MONGO_URL ? describe : describe.skip)(
@@ -83,6 +85,92 @@ import { principal, registry, storedRecord } from './fixtures';
     });
     const run = (query: Omit<MongoReportingQuery, 'recordType'>) =>
       provider.executeReporting(principal, { ...query, recordType: 'rdmp' } as MongoReportingQuery);
+    it('filters and groups exact colon, hyphen and dot keys only in configured workflow/form pairs', async () => {
+      const isolated = client.db(dbName).collection('variant_exact_keys');
+      const metadata = { 'dc:access-rights': { 'dot.key[0]': ['shared', '$literal'] } };
+      const records = [
+        storedRecord('matched', { metadata }),
+        storedRecord('different-stage', { metadata, workflow: { stage: 'published', stageLabel: 'Published' } }),
+        storedRecord('wrong-shape', { metadata: { 'dc:access-rights': [{ 'dot.key[0]': ['shared'] }] } }),
+        storedRecord('wrong-key', { metadata: { 'dc:access-rights': { dot: { key: ['shared'] } } } }),
+        storedRecord('hidden', { metadata }),
+        storedRecord('other-brand', { metadata }),
+      ];
+      records[4].authorization.view = ['bob'];
+      records[5].metaMetadata.brandId = 'brand-b';
+      await isolated.insertMany(records);
+      const provider = new MongoReportingProvider(isolated, async () => {
+        const resolved = await registry();
+        resolved.variants = [
+          { workflowStage: 'draft', form: 'rdmp-view' },
+          { workflowStage: 'published', form: 'publish-view' },
+        ];
+        const tokens = ['metadata', 'dc:access-rights', 'dot.key[0]'];
+        resolved.fields.set('tags', { ...resolved.fields.get('tags')!, tokens, path: tokens.join('.') });
+        return resolved;
+      });
+      const filters = [{ field: 'tags', operator: 'eq' as const, value: '$literal' }];
+      expect(
+        await provider.executeReporting(principal, { operation: 'count', recordType: 'rdmp', filters })
+      ).to.deep.equal({ count: 1 });
+      const grouped = await provider.executeReporting(principal, {
+        operation: 'group',
+        recordType: 'rdmp',
+        groupBy: ['tags'],
+      });
+      expect(grouped)
+        .to.have.property('items')
+        .deep.include({ dimensions: { tags: 'shared' }, metrics: { count: 1 } });
+    });
+
+    it('returns the same unfiltered population for count and drilldown, with null metadata outside coverage', async () => {
+      const isolated = client.db(dbName).collection('variant_drilldown');
+      const covered = storedRecord('covered');
+      const historical = storedRecord('historical');
+      historical.metaMetadata.form = 'old-form';
+      const excluded = storedRecord('excluded', { workflow: { stage: 'published', stageLabel: 'Published' } });
+      await isolated.insertMany([covered, historical, excluded]);
+      const loadRegistry = async () => ({
+        ...(await registry()),
+        variants: [{ workflowStage: 'draft', form: 'rdmp-view' }],
+      });
+      const provider = new MongoReportingProvider(isolated, loadRegistry);
+      const records = new Map([covered, historical, excluded].map(record => [record.redboxOid, record]));
+      const restoreSails = installReportingTestSails();
+      try {
+        const service = new ReportingServices.Reporting({
+          registry: loadRegistry,
+          provider: () => provider,
+          records: { getMeta: async oid => records.get(oid)!, hasViewAccess: () => true },
+          project: async (_principal, record) => {
+            expect(record.redboxOid).to.equal('covered');
+            return record.metadata;
+          },
+          search: async () => [],
+        });
+        const recordType = 'rdmp';
+        expect(await service.execute(principal, { recordType, operation: 'count' })).to.deep.equal({ count: 3 });
+        const listed = await service.execute(principal, { recordType, operation: 'records' });
+        expect(listed).to.include({ total: 3, returned: 3 });
+        expect(listed).to.have.nested.property('items[0].oid', 'covered');
+        expect(listed).to.have.nested.property('items[0].fields.faculty', 'A');
+        expect(listed).to.have.nested.property('items[1].oid', 'excluded');
+        expect(listed).to.have.nested.property('items[1].fields.faculty', null);
+        expect(listed).to.have.nested.property('items[2].oid', 'historical');
+        expect(listed).to.have.nested.property('items[2].fields.faculty', null);
+
+        const filters = [{ field: 'faculty', operator: 'eq' as const, value: 'A' }];
+        expect(await service.execute(principal, { recordType, filters, operation: 'count' })).to.deep.equal({
+          count: 1,
+        });
+        expect(await service.execute(principal, { recordType, filters, operation: 'records' }))
+          .to.include({ total: 1, returned: 1 })
+          .and.to.have.nested.property('items[0].oid', 'covered');
+      } finally {
+        restoreSails();
+      }
+    });
+
     it('counts only username/role view/edit records in the active brand/type', async () => {
       expect(await run({ operation: 'count' })).to.deep.equal({ count: 17 });
       const dateFilter = { field: 'created', operator: 'between' as const, start: '2026-01-01', end: '2027-01-01' };
@@ -485,5 +573,109 @@ import { principal, registry, storedRecord } from './fixtures';
         })
       ).to.deep.equal({ count: 1 });
     });
+    it('treats missing metaMetadata.createdOn as missing in explicit mode even when dateCreated exists', async () => {
+      const isolated = client.db(dbName).collection('explicit_created_on');
+      const fallbackOnly = storedRecord('fallback-only', { dateCreated: '2026-06-15T00:00:00Z' });
+      delete (fallbackOnly.metaMetadata as { createdOn?: string }).createdOn;
+      const withCreatedOn = storedRecord('with-created', { dateCreated: '2026-01-01T00:00:00Z' });
+      withCreatedOn.metaMetadata.createdOn = '2026-06-15T00:00:00Z';
+      await isolated.insertMany([fallbackOnly, withCreatedOn]);
+
+      const explicitProvider = new MongoReportingProvider(isolated, registry);
+      const rangeFilter = { field: 'created', operator: 'between' as const, start: '2026-06-01', end: '2026-07-01' };
+      expect(
+        await explicitProvider.executeReporting(principal, {
+          operation: 'count',
+          recordType: 'rdmp',
+          filters: [rangeFilter],
+        })
+      ).to.deep.equal({ count: 1 });
+      expect(
+        await explicitProvider.executeReporting(principal, {
+          operation: 'count',
+          recordType: 'rdmp',
+          filters: [{ field: 'created', operator: 'missing', value: true }],
+        })
+      ).to.deep.equal({ count: 1 });
+      expect(
+        await explicitProvider.executeReporting(principal, {
+          operation: 'time_series',
+          recordType: 'rdmp',
+          dateHistogram: { field: 'created', interval: 'month', start: '2026-06-01', end: '2026-07-01' },
+        })
+      )
+        .to.have.property('items')
+        .deep.equal([{ dimensions: { bucket: '2026-06' }, metrics: { count: 1 } }]);
+
+      const catalogueProvider = new MongoReportingProvider(isolated, async () => {
+        const resolved = await registry();
+        const created = resolved.fields.get('created')!;
+        resolved.fields.set('created', { ...created, catalogueId: 'record:createdOn' });
+        return resolved;
+      });
+      expect(
+        await catalogueProvider.executeReporting(principal, {
+          operation: 'count',
+          recordType: 'rdmp',
+          filters: [rangeFilter],
+        })
+      ).to.deep.equal({ count: 2 });
+    });
   }
 );
+
+describe('Reporting Mongo token and variant plans', () => {
+  it('uses exact object keys for literal category array filters and preserves ACL/type ordering', async () => {
+    const resolved = await registry();
+    resolved.variants = [
+      { workflowStage: 'draft', form: 'rdmp-view' },
+      { workflowStage: 'published', form: 'publish-view' },
+    ];
+    const tokens = ['metadata', 'dc:access-rights', 'dot.key[0]'];
+    const tags = resolved.fields.get('tags')!;
+    resolved.fields.set('tags', { ...tags, path: tokens.join('.'), tokens });
+    const pipeline = compileReportingPipeline(
+      principal,
+      {
+        operation: 'group',
+        recordType: 'rdmp',
+        groupBy: ['tags'],
+        filters: [{ field: 'tags', operator: 'in', values: ['literal', '$not-an-expression'] }],
+      },
+      resolved
+    );
+    const matches = pipeline[0].$match.$and;
+    expect(matches[0]).to.deep.equal(reportingMongoAuthorization(principal));
+    expect(matches[1]).to.deep.equal({ 'metaMetadata.type': 'rdmp' });
+    expect(matches[2]).to.deep.equal({
+      $or: [
+        { 'workflow.stage': 'draft', 'metaMetadata.form': 'rdmp-view' },
+        { 'workflow.stage': 'published', 'metaMetadata.form': 'publish-view' },
+      ],
+    });
+    expect(matches[3]).to.have.property('$expr');
+    const source = JSON.stringify(pipeline);
+    for (const token of tokens)
+      expect(source).to.include(JSON.stringify({ $getField: { input: '$$parent', field: { $literal: token } } }));
+    expect(source).to.include(JSON.stringify({ $eq: [{ $type: '$$parent' }, 'object'] }));
+    expect(source).to.include(JSON.stringify({ $literal: ['literal', '$not-an-expression'] }));
+  });
+
+  it('applies the dateCreated fallback only for catalogue record:createdOn fields and not explicit mode', async () => {
+    const query: MongoReportingQuery = {
+      operation: 'count',
+      recordType: 'rdmp',
+      filters: [{ field: 'created', operator: 'between', start: '2026-01-01', end: '2026-02-01' }],
+    };
+    const explicit = await registry();
+    const explicitPipeline = JSON.stringify(compileReportingPipeline(principal, query, explicit));
+    expect(explicitPipeline).not.to.include('$dateCreated');
+    expect(explicitPipeline).to.include(JSON.stringify({ $literal: 'createdOn' }));
+
+    const catalogue = await registry();
+    const created = catalogue.fields.get('created')!;
+    catalogue.fields.set('created', { ...created, catalogueId: 'record:createdOn' });
+    const cataloguePipeline = JSON.stringify(compileReportingPipeline(principal, query, catalogue));
+    expect(cataloguePipeline).to.include(JSON.stringify({ $ifNull: ['$metaMetadata.createdOn', '$dateCreated'] }));
+  });
+});

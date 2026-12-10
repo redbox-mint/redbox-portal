@@ -33,3 +33,41 @@ npm --prefix packages/redbox-mcp run example:client
 ```
 
 [Example configuration](examples/reporting-config.ts) must be adapted to the customer's existing forms, paths and workflow. It does not automatically change records or enable reporting.
+
+### Form-derived reporting fields
+
+Set `source: 'catalogue'` in a record type's `reporting` configuration to derive
+fields from its configured workflow forms. The default, `exposure: 'allowlist'`,
+exposes only the canonical IDs or metadata pointer prefixes listed in `include`.
+An empty allowlist exposes no fields. Use `exposure: 'all-safe'` to opt in to all
+eligible fields, and use `exclude` to remove individual fields or prefixes.
+
+For example, include `record:createdOn` to retain the semantic reporting ID
+`created`. Include `metadata:/title` to expose a read-only title. Use an override
+keyed by canonical ID to retain an existing semantic ID or explicitly enable
+supported analytics operations. `workflowStages` can narrow coverage, which
+otherwise includes all configured workflow steps. The reporting schema includes
+the covered stage names and a revision. Unfiltered counts and lists include all
+authorized records of the type. Records outside the covered forms and stages
+return null for catalogue metadata fields.
+
+A metadata field must be visible to the caller in every covered form that declares
+it. Partial-variant fields and related display targets are read-only.
+`includeConditionalReadFields: true` opts in to read-only conditional fields whose
+visibility rules the server can evaluate (supported `QuestionTreeComponent` rules);
+records with inactive question-tree branches return null for those answers. Fields
+governed by client-side visibility expressions, visibility behaviours, or `runTemplate`
+actions with `applyResults: true` fail closed and are excluded from reporting.
+
+Direct top-level metadata fields keep their literal name when valid and not reserved
+by an envelope alias; nested, escaped, or envelope-colliding metadata fields receive
+stable canonical-path-hashed IDs so adding fields or enabling envelope aliases never
+changes the meaning of an existing reporting ID. Use `overrides` to assign custom
+semantic IDs.
+
+Existing `source: 'explicit'` configurations and configs that omit `source`
+continue to use configured `fields` and `forms` and preserve `metaMetadata.createdOn`
+without falling back to `dateCreated` (while sharing static view visibility checks
+for unconditional fields on question-tree forms and failing closed on client-side
+visibility expressions/behaviours). Full-text search in either mode requires a
+configured `searchCore` and `searchFullTextVisibleToAllReportingRoles: true`.

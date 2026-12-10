@@ -3,12 +3,10 @@ import { firstValueFrom } from 'rxjs';
 import type { GridPorts, RecordCollectionStorage } from '../record-graphql/grid-types';
 import { Services as services } from '../CoreService';
 import { recordGraphql, validateRecordGraphqlConfig, type RecordGraphqlConfig } from '../config/recordGraphql.config';
-import { recordSchema } from '../config/recordSchema.config';
+import { compileReadContracts } from '../record-catalogue/compiler-cache';
 import { formatRecordFormCatalogueFingerprint } from '../RecordFormFingerprint';
 import {
-  RecordContractCompiler,
   type ContractJsonObject,
-  type RecordContract,
   type RecordContractContributorRegistry,
   type RecordContractRegistrationIssue,
 } from '../record-contract';
@@ -279,35 +277,14 @@ export namespace Services {
       registry: RecordContractContributorRegistry,
       fingerprint: string
     ): Promise<ReadSchema> {
-      const compiler = new RecordContractCompiler(registry, recordSchema.limits);
-      const deadline = Date.now() + QUERY_LIMITS.timeoutMs;
-      const contracts: RecordContract[] = [];
-      for (const candidate of candidates) {
-        if (Date.now() > deadline) throw new Error('Read compilation timed out.');
-        const result = await compiler.compile({
-          form: candidate.configuration,
-          reusableFormDefinitions,
-          fieldMode: 'read',
-          context: {
-            brand: caller.brand.name,
-            portal: caller.portal,
-            recordType: candidate.recordType,
-            workflowStep: candidate.workflowStep,
-            form: candidate.form,
-            // The shared compiler's context describes validation vocabulary.
-            // No write resolver, edit filtering, validator or enforcement is used.
-            kind: 'update',
-            operation: 'strict-all',
-            unknownProperties: 'allow',
-            enforcement: 'shadow',
-          },
-        });
-        if (result.kind !== 'compiled') throw new Error('Read contract compilation failed.');
-        contracts.push(result.contract);
-      }
-      if (formatRecordFormCatalogueFingerprint(candidates, reusableFormDefinitions) !== fingerprint) {
-        throw new Error('Read configuration changed during compilation.');
-      }
+      const contracts = await compileReadContracts(
+        candidates,
+        reusableFormDefinitions,
+        registry,
+        { brand: caller.brand.name, portal: caller.portal },
+        fingerprint,
+        Date.now() + QUERY_LIMITS.timeoutMs
+      );
       return createRecordYoga(contracts, this.dependencies, this.dependencies);
     }
   }

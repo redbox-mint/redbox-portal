@@ -160,7 +160,7 @@ describe('Reporting authorization and validation', () => {
     );
     expect([...fields.fields.keys()]).to.deep.equal(['created', 'faculty', 'workflowStage']);
     const unsafe = structuredClone(recordTypes);
-    unsafe.rdmp.reporting!.fields[0].path = 'authorization.view';
+    unsafe.rdmp.reporting!.fields![0].path = 'authorization.view';
     await bad(
       () => resolveReportingRegistry(principal, 'rdmp', configuration, unsafe, async () => new Set()),
       'FORBIDDEN'

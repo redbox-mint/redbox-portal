@@ -1,9 +1,23 @@
-import { ConstructFormConfigVisitor } from '../visitor/construct.visitor';
 import { firstValueFrom } from 'rxjs';
-import { ClientFormConfigVisitor } from '../visitor/client.visitor';
 import type { FormConfigFrame } from '@researchdatabox/sails-ng-common';
 import { reportingPrincipal, recordRoleNames } from './authorization';
 import { resolveReportingRegistry, type ReportingRegistry } from './registry';
+import {
+  configuredReadContractsForType,
+  isFormInBrand,
+  UnknownReadWorkflowStageError,
+} from '../record-catalogue/candidates';
+import { SharedReadCatalogueCache } from '../record-catalogue/compiler-cache';
+import { configuredRecordSchemaContributorRegistry } from '../record-catalogue/contributor-state';
+import { formatRecordFormCatalogueFingerprint, formatRecordFormFingerprint } from '../RecordFormFingerprint';
+import { variantKey } from './field-path';
+import { deriveReportingFieldsFromCatalogue } from './catalogue';
+import {
+  mergeVisibility,
+  StaticViewVisibilityCache,
+  stripInactiveQuestionAnswers,
+  type ViewVisibility,
+} from './visibility';
 import { ReportingError, type ReportingPrincipal } from './types';
 
 /** Refreshed persisted identity, including linked-account and disabled-account rules. */
@@ -25,73 +39,102 @@ export async function resolveReportingPrincipal(
   if (!brand || !user) throw new ReportingError('AUTHENTICATION_REQUIRED');
   return reportingPrincipal(brand, user);
 }
-function leafPaths(schema: Record<string, unknown>, parents: string[] = []): string[] {
-  const result: string[] = [];
-  const properties =
-    'properties' in schema || 'optionalProperties' in schema
-      ? { ...object(schema.properties), ...object(schema.optionalProperties) }
-      : schema;
-  for (const [name, raw] of Object.entries(properties)) {
-    const child = object(raw);
-    const path = [...parents, name];
-    if (typeof child.type === 'string' || Array.isArray(child.enum)) result.push(`metadata.${path.join('.')}`);
-    const elements = object(child.elements);
-    if (typeof elements.type === 'string' || Array.isArray(elements.enum)) result.push(`metadata.${path.join('.')}`);
-    result.push(...leafPaths(child, path));
-  }
-  return result;
-}
-function object(value: unknown): Record<string, unknown> {
-  return value !== null && typeof value === 'object' && !Array.isArray(value) ? (value as Record<string, unknown>) : {};
-}
-/** Record-dependent question branches cannot safely authorize a bulk metadata aggregate. */
-function hasQuestionTree(value: unknown): boolean {
-  if (!value || typeof value !== 'object') return false;
-  if (object(value).class === 'QuestionTreeComponent') return true;
-  return Object.values(value).some(hasQuestionTree);
-}
-/** Static view contracts only: templates/overrides cannot broaden aggregate access using record data. */
+const catalogueCache = new SharedReadCatalogueCache();
+const visibilityCache = new StaticViewVisibilityCache();
+
+/** Resolve the live catalogue independently for service and storage callers. */
 export async function runtimeReportingRegistry(
   principal: ReportingPrincipal,
   recordType: string
 ): Promise<ReportingRegistry> {
-  return resolveReportingRegistry(
-    principal,
-    recordType,
-    sails.config.reporting,
-    sails.config.recordtype,
-    async (actor, forms) => {
-      let intersection: Set<string> | undefined;
-      for (const name of forms) {
-        const form = await firstValueFrom(FormsService.getFormByName(name, false, actor.brand.id));
-        if (!form?.configuration || hasQuestionTree(form.configuration)) return new Set();
-        // Work on the stored, static outline. Unsupported template forms simply yield no usable paths.
-        const visitor = new ClientFormConfigVisitor(sails.log);
-        const constructor = new ConstructFormConfigVisitor(sails.log);
-        const constructed = await constructor.start({
-          data: structuredClone(form.configuration),
-          formMode: 'view',
-          reusableFormDefs: sails.config.reusableFormDefinitions,
-        });
-        if (hasQuestionTree(constructed)) return new Set();
-        const clientForm = await visitor.start({
-          form: constructed,
-          formMode: 'view',
-          userRoles: recordRoleNames(actor.brand, actor.roles),
-          reusableFormDefs: sails.config.reusableFormDefinitions,
-        });
-        if (!clientForm) return new Set();
-        const schema = await FormRecordConsistencyService.buildSchemaForClientFormConfig(
-          clientForm,
-          'view',
-          sails.config.reusableFormDefinitions
+  try {
+    return await resolveReportingRegistry(
+      principal,
+      recordType,
+      sails.config.reporting,
+      sails.config.recordtype,
+      async (actor, forms) => {
+        const reusableFormDefs = sails.config.reusableFormDefinitions;
+        const variants = [];
+        for (const name of forms) {
+          const form = await firstValueFrom(FormsService.getFormByName(name, false, actor.brand.id));
+          if (!form?.configuration || !isFormInBrand(form, actor.brand)) return new Map();
+          variants.push({ variant: { workflowStage: '', form: name }, configuration: form.configuration });
+        }
+        const fingerprint = formatRecordFormCatalogueFingerprint(variants, reusableFormDefs);
+        if (!fingerprint) return new Map();
+        const visibility = await visibilityCache.get(
+          actor.brand.id,
+          recordType,
+          fingerprint,
+          recordRoleNames(actor.brand, actor.roles),
+          variants,
+          reusableFormDefs
         );
-        const paths = new Set(leafPaths(schema));
-        intersection = intersection ? new Set([...intersection].filter(path => paths.has(path))) : paths;
+        let intersection: Map<string, ViewVisibility> | undefined;
+        for (const paths of visibility.values()) {
+          if (!intersection) {
+            intersection = new Map(paths);
+            continue;
+          }
+          for (const [path, status] of intersection) {
+            const visible = paths.get(path);
+            if (!visible) intersection.delete(path);
+            else intersection.set(path, mergeVisibility(status, visible));
+          }
+        }
+        return intersection ?? new Map();
+      },
+      async (config, roleNames) => {
+        const registry = configuredRecordSchemaContributorRegistry();
+        if (!registry) throw new ReportingError('UNAVAILABLE');
+        const candidates = await configuredReadContractsForType(principal.brand, recordType, config.workflowStages);
+        const variants = candidates.map(candidate => ({ workflowStage: candidate.workflowStep, form: candidate.form }));
+        if (!variants.length || new Set(variants.map(variantKey)).size !== variants.length)
+          throw new ReportingError('UNAVAILABLE');
+        const reusableFormDefinitions = sails.config.reusableFormDefinitions;
+        const { fingerprint, catalogue } = catalogueCache.get({
+          brand: principal.brand,
+          portal: sails.config.auth?.defaultPortal ?? 'default',
+          recordType,
+          candidates,
+          reusableFormDefinitions,
+          registry,
+          recordTypeLabel: sails.config.recordtype[recordType]?.labels?.name,
+        });
+        const shared = await catalogue;
+        const visibility = await visibilityCache.get(
+          principal.brand.id,
+          recordType,
+          fingerprint,
+          roleNames,
+          candidates.map((candidate, index) => ({ variant: variants[index], configuration: candidate.configuration })),
+          reusableFormDefinitions
+        );
+        const fields = deriveReportingFieldsFromCatalogue(shared, visibility, config, roleNames);
+        const publicIds = new Map(fields.map(field => [field.catalogueId, field.id]));
+        const readVariants = new Map<string, ReadonlySet<string>>();
+        for (const field of shared.fields) {
+          const id = publicIds.get(field.canonicalId);
+          if (id && !field.availableInAllVariants)
+            readVariants.set(id, new Set(field.presentInVariants.map(variantKey)));
+        }
+        const schemaRevision = formatRecordFormFingerprint([shared.revision, fields]);
+        if (!schemaRevision) throw new ReportingError('LIMIT_EXCEEDED');
+        return {
+          fields: new Map(fields.map(field => [field.id, field])),
+          forms: [...new Set(variants.map(variant => variant.form))],
+          variants,
+          schemaRevision,
+          readVariants,
+        };
       }
-      return intersection ?? new Set();
-    }
-  );
+    );
+  } catch (error) {
+    if (error instanceof ReportingError) throw error;
+    if (error instanceof UnknownReadWorkflowStageError) throw new ReportingError('FORBIDDEN');
+    throw new ReportingError('UNAVAILABLE');
+  }
 }
 /** Returns the same caller-effective view projection, never a raw fallback. */
 export async function projectReportingMetadata(
@@ -99,7 +142,7 @@ export async function projectReportingMetadata(
   record: { metadata: Record<string, unknown>; metaMetadata: { form: string } }
 ): Promise<Record<string, unknown>> {
   const form = await firstValueFrom(FormsService.getFormByName(record.metaMetadata.form, false, principal.brand.id));
-  if (!form?.configuration) throw new ReportingError('UNAVAILABLE');
+  if (!form?.configuration || !isFormInBrand(form, principal.brand)) throw new ReportingError('UNAVAILABLE');
   const client: FormConfigFrame = await FormsService.buildClientFormConfig(
     form.configuration,
     'view',
@@ -110,10 +153,7 @@ export async function projectReportingMetadata(
     {},
     { user: principal.user as import('../model').UserModel, brand: principal.brand }
   );
-  return FormRecordConsistencyService.projectMetadataClientFormConfig(
-    record.metadata,
-    client,
-    'view',
-    sails.config.reusableFormDefinitions
-  );
+  const projected = FormRecordConsistencyService.metadataForViewForm(record.metadata, client);
+  stripInactiveQuestionAnswers(projected, record.metadata, client);
+  return projected;
 }
