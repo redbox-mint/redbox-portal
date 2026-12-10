@@ -1,56 +1,120 @@
 import { z } from 'zod';
 import { DateTime } from 'luxon';
+import { validReportingOperations } from './catalogue';
+import { fieldTokens, isMetadataField, isReportingFieldPath, reportingTokensSchema, viewPath } from './field-path';
+import type { VisibilityByPath } from './visibility';
+import type { CatalogueVariant } from '../record-catalogue/types';
 import { reportingLimitsSchema, type ReportingConfig } from '../config/reporting.config';
 import type { RecordTypeConfig } from '../config/recordtype.config';
 import { assertReportingPrincipal, recordRoleNames } from './authorization';
 import { reportingIdSchema, reportingQuerySchema, type ReportingQuery, type ReportingFilter } from './query';
-import { ReportingError, type ReportingFieldDefinition, type ReportingPrincipal, type ReportingLimits } from './types';
+import {
+  ReportingError,
+  type ReportingFieldDefinition,
+  type ReportingPrincipal,
+  type ReportingLimits,
+  type RecordTypeReportingConfig,
+} from './types';
 
+const label = z.string().min(1).max(200);
+const description = z.string().max(1000);
+const type = z.enum(['category', 'date', 'boolean', 'number', 'text']);
+const operations = z
+  .array(z.enum(['filter', 'group', 'histogram', 'sum', 'average', 'read']))
+  .min(1)
+  .max(6);
+const allowedRoles = z.array(z.string().min(1)).max(100);
 const fieldSchema = z
   .strictObject({
     id: reportingIdSchema,
-    label: z.string().min(1).max(200),
-    description: z.string().max(1000).optional(),
-    path: z
-      .string()
-      .regex(
-        /^(?:metadata\.[A-Za-z][A-Za-z0-9_]*(?:\.[A-Za-z][A-Za-z0-9_]*)*|metaMetadata\.createdOn|workflow\.stage)$/
-      )
-      .refine(path => !path.split('.').some(part => ['constructor', 'prototype', '__proto__'].includes(part))),
-    type: z.enum(['category', 'date', 'boolean', 'number', 'text']),
-    operations: z
-      .array(z.enum(['filter', 'group', 'histogram', 'sum', 'average', 'read']))
-      .min(1)
-      .max(6),
+    label,
+    description: description.optional(),
+    path: z.string().min(1).max(8192),
+    tokens: reportingTokensSchema.optional(),
+    type,
+    operations,
     array: z.boolean().optional(),
     enabled: z.boolean().optional(),
-    allowedRoles: z.array(z.string().min(1)).max(100).optional(),
+    allowedRoles: allowedRoles.optional(),
   })
-  .refine(
-    field =>
-      (!field.array || field.type === 'category') &&
-      (!field.operations.includes('histogram') || field.type === 'date') &&
-      (!field.operations.some(op => op === 'sum' || op === 'average') || field.type === 'number') &&
-      (!field.operations.includes('group') || ['category', 'boolean', 'number'].includes(field.type))
-  );
+  .refine(isReportingFieldPath)
+  .refine(validReportingOperations);
+
+const selector = z
+  .string()
+  .max(8192)
+  .regex(/^(?:metadata:\/[\s\S]*|record:[A-Za-z][A-Za-z0-9]*)$/)
+  .refine(value => !value.includes('\0') && !/~(?![01])/u.test(value));
+const fieldOverrideSchema = z.strictObject({
+  id: reportingIdSchema.optional(),
+  label: label.optional(),
+  description: description.optional(),
+  type: type.optional(),
+  operations: operations.optional(),
+  enabled: z.boolean().optional(),
+  allowedRoles: allowedRoles.optional(),
+});
 const configSchema = z
   .strictObject({
     enabled: z.boolean(),
-    allowedRoles: z.array(z.string().min(1)).min(1).max(100),
+    allowedRoles: allowedRoles.min(1),
     forms: z.array(z.string().min(1).max(128)).max(50).optional(),
     searchCore: reportingIdSchema.optional(),
     searchFullTextVisibleToAllReportingRoles: z.boolean().optional(),
-    fields: z.array(fieldSchema).max(100),
+    source: z.enum(['explicit', 'catalogue']).default('explicit'),
+    exposure: z.enum(['all-safe', 'allowlist']).optional(),
+    workflowStages: z
+      .array(z.string().min(1).max(200))
+      .min(1)
+      .max(100)
+      .refine(stages => new Set(stages).size === stages.length)
+      .optional(),
+    include: z.array(selector).max(1000).optional(),
+    exclude: z.array(selector).max(1000).optional(),
+    overrides: z
+      .record(selector, fieldOverrideSchema)
+      .refine(value => Object.keys(value).length <= 200)
+      .optional(),
+    includeConditionalReadFields: z.boolean().optional(),
+    fields: z.array(fieldSchema).max(100).optional(),
   })
-  .refine(config => new Set(config.fields.map(field => field.id)).size === config.fields.length);
+  .refine(config => {
+    if (config.source === 'catalogue') {
+      return (
+        !config.fields?.length &&
+        !config.forms?.length &&
+        !config.searchCore &&
+        config.searchFullTextVisibleToAllReportingRoles !== true
+      );
+    }
+    return (
+      config.fields &&
+      new Set(config.fields.map(field => field.id)).size === config.fields.length &&
+      config.exposure === undefined &&
+      config.workflowStages === undefined &&
+      !config.include &&
+      !config.exclude &&
+      !config.overrides
+    );
+  });
 
 export interface ReportingRegistry {
   fields: Map<string, ReportingFieldDefinition>;
   forms: string[];
+  variants?: readonly CatalogueVariant[];
+  schemaRevision?: string;
+  readVariants?: ReadonlyMap<string, ReadonlySet<string>>;
   searchCore?: string;
   limits: ReportingLimits;
 }
-export type VisibleReportingPaths = (principal: ReportingPrincipal, forms: string[]) => Promise<Set<string>>;
+export type VisibleReportingPaths = (
+  principal: ReportingPrincipal,
+  forms: string[]
+) => Promise<Set<string> | VisibilityByPath>;
+type LoadCatalogue = (
+  config: RecordTypeReportingConfig,
+  roleNames: string[]
+) => Promise<Pick<ReportingRegistry, 'fields' | 'forms' | 'variants' | 'schemaRevision' | 'readVariants'>>;
 
 /** Fail closed: metadata paths must exist in every covered caller-effective view form. */
 export async function resolveReportingRegistry(
@@ -58,7 +122,8 @@ export async function resolveReportingRegistry(
   recordType: string,
   config: ReportingConfig,
   recordTypes: RecordTypeConfig,
-  visiblePaths: VisibleReportingPaths
+  visiblePaths: VisibleReportingPaths,
+  loadCatalogue?: LoadCatalogue
 ): Promise<ReportingRegistry> {
   assertReportingPrincipal(principal);
   if (!config?.enabled) throw new ReportingError('UNAVAILABLE');
@@ -70,20 +135,35 @@ export async function resolveReportingRegistry(
   if (!parsed.success || !parsed.data.enabled) throw new ReportingError('FORBIDDEN');
   const names = recordRoleNames(principal.brand, principal.roles);
   if (!parsed.data.allowedRoles.some(name => names.includes(name))) throw new ReportingError('FORBIDDEN');
+  if (parsed.data.source === 'catalogue') {
+    if (!loadCatalogue) throw new ReportingError('UNAVAILABLE');
+    return { ...(await loadCatalogue(parsed.data, names)), limits: limitResult.data };
+  }
   const forms = parsed.data.forms ?? [];
-  const candidates = parsed.data.fields.filter(
+  const candidates = (parsed.data.fields ?? []).filter(
     field => field.enabled !== false && (!field.allowedRoles || field.allowedRoles.some(name => names.includes(name)))
   );
   const paths =
-    forms.length && candidates.some(field => field.path.startsWith('metadata.'))
-      ? await visiblePaths(principal, forms)
-      : new Set<string>();
+    forms.length && candidates.some(isMetadataField) ? await visiblePaths(principal, forms) : new Set<string>();
+  const fields = new Map<string, ReportingFieldDefinition>();
+  for (const field of candidates) {
+    const tokens = fieldTokens(field);
+    if (!isMetadataField(field)) {
+      fields.set(field.id, { ...field, tokens });
+      continue;
+    }
+    const visibility =
+      'get' in paths ? paths.get(viewPath(tokens)) : paths.has(field.path) ? 'unconditional' : undefined;
+    if (visibility === 'unconditional') fields.set(field.id, { ...field, tokens });
+    if (
+      visibility === 'record-conditional' &&
+      parsed.data.includeConditionalReadFields &&
+      field.operations.includes('read')
+    )
+      fields.set(field.id, { ...field, tokens, operations: ['read'] });
+  }
   return {
-    fields: new Map(
-      candidates
-        .filter(field => !field.path.startsWith('metadata.') || paths.has(field.path))
-        .map(field => [field.id, field])
-    ),
+    fields,
     forms,
     searchCore: parsed.data.searchFullTextVisibleToAllReportingRoles === true ? parsed.data.searchCore : undefined,
     limits: limitResult.data,

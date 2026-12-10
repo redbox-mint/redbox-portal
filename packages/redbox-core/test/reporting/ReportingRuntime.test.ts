@@ -7,13 +7,15 @@ import {
   projectReportingMetadata,
   resolveReportingPrincipal,
 } from '../../src/reporting/runtime';
+import { reusableFormDefinitions } from '../../src/config/reusableFormDefinitions.config';
+import { createCoreRecordContractContributors } from '../../src/record-contract';
+import { Services as ReportingServices } from '../../src/services/ReportingService';
 import { Services as FormServices } from '../../src/services/FormsService';
 import { Services as ProjectionServices } from '../../src/services/FormRecordConsistencyService';
 import { configuration, recordTypes, principal, storedRecord, installReportingTestSails } from './fixtures';
 
 const text = (name: string): FormConfigFrame['componentDefinitions'][number] => ({
   name,
-  constraints: { allowModes: ['view', 'edit'] },
   component: { class: 'SimpleInputComponent' },
   model: { class: 'SimpleInputModel', config: { defaultValue: '' } },
 });
@@ -26,8 +28,25 @@ const outline: FormConfigFrame = {
     { ...text('amount'), constraints: { allowModes: ['edit'] } },
   ],
 };
+async function expectFailure(promise: Promise<unknown>, code: string): Promise<void> {
+  try {
+    await promise;
+    throw new Error('Expected reporting failure');
+  } catch (error) {
+    expect(error).to.have.property('code', code);
+  }
+}
+
 describe('Reporting runtime form and identity boundaries', () => {
-  const names = ['FormsService', 'FormRecordConsistencyService', 'User', 'UsersService', 'BrandingService'];
+  const names = [
+    'FormsService',
+    'FormRecordConsistencyService',
+    'User',
+    'UsersService',
+    'BrandingService',
+    'RecordTypesService',
+    'WorkflowStepsService',
+  ];
   let originals: Map<string, unknown>;
   let restoreSails: () => void;
   beforeEach(() => {
@@ -38,13 +57,19 @@ describe('Reporting runtime form and identity boundaries', () => {
       auth: { ...sails.config.auth, defaultPortal: 'default' },
       reporting: configuration,
       recordtype: recordTypes,
-      reusableFormDefinitions: {},
+      reusableFormDefinitions,
+      recordContractContributorState: {
+        registrations: createCoreRecordContractContributors().map(contributor => ({ contributor, source: 'core' })),
+        registrationIssues: [],
+        componentTypes: [],
+      },
       validators: { definitions: [] },
     };
     const forms = new FormServices.Forms();
     sinon.stub(forms, 'getFormByName').callsFake(() =>
       of({
         name: 'rdmp-view',
+        branding: principal.brand.id,
         configuration: structuredClone(outline),
       } as import('../../src/waterline-models').FormAttributes)
     );
@@ -65,23 +90,281 @@ describe('Reporting runtime form and identity boundaries', () => {
     const metadata = await projectReportingMetadata(principal, storedRecord());
     expect(metadata).to.deep.equal({ faculty: 'A' });
   });
-  it('does not expose aggregate metadata from record-dependent question-tree forms', async () => {
-    const conditional: FormConfigFrame = {
-      ...outline,
-      componentDefinitions: [
-        ...outline.componentDefinitions,
-        { name: 'branch', component: { class: 'QuestionTreeComponent' } },
-      ],
-    };
+  const questionTree: FormConfigFrame['componentDefinitions'][number] = {
+    name: 'branch',
+    component: {
+      class: 'QuestionTreeComponent',
+      config: {
+        availableOutcomes: [{ value: 'ok', label: 'OK' }],
+        componentDefinitions: [],
+        questions: [
+          {
+            id: 'first',
+            label: 'Sensitive?',
+            answersMin: 1,
+            answersMax: 1,
+            answers: [
+              { value: 'yes', label: 'Yes', outcome: 'ok' },
+              { value: 'no', label: 'No', outcome: 'ok' },
+            ],
+            rules: { op: 'true' },
+          },
+          {
+            id: 'followup',
+            label: 'Consent?',
+            answersMin: 1,
+            answersMax: 1,
+            answers: [
+              { value: 'yes', label: 'Yes', outcome: 'ok' },
+              { value: 'no', label: 'No', outcome: 'ok' },
+            ],
+            rules: { op: 'in', q: 'first', a: ['yes'] },
+          },
+        ],
+      },
+    },
+    model: { class: 'QuestionTreeModel', config: {} },
+  };
+  function useForms(forms: Record<string, FormConfigFrame>): void {
     sinon.restore();
     sinon
       .stub(FormsService, 'getFormByName')
-      .returns(
-        of({ name: 'rdmp-view', configuration: conditional } as import('../../src/waterline-models').FormAttributes)
+      .callsFake((name, _edit, branding) =>
+        of(forms[name] ? { id: name, name, branding: branding!, configuration: structuredClone(forms[name]) } : null)
       );
-    const fields = await runtimeReportingRegistry(principal, 'rdmp');
-    expect([...fields.fields.keys()]).to.deep.equal(['created', 'workflowStage']);
+  }
+  function useCatalogue(
+    overrides: import('../../src/reporting/types').RecordTypeReportingConfig['overrides'] = {}
+  ): void {
+    sails.config.recordtype = {
+      rdmp: {
+        ...recordTypes.rdmp,
+        reporting: {
+          source: 'catalogue',
+          exposure: 'all-safe',
+          enabled: true,
+          allowedRoles: ['Reporter'],
+          includeConditionalReadFields: true,
+          overrides,
+        },
+      },
+    };
+    Reflect.set(globalThis, 'RecordTypesService', {
+      get: (brand: { id: string }, name: string) => of({ id: 'type-id', name, branding: brand.id }),
+    });
+    Reflect.set(globalThis, 'WorkflowStepsService', {
+      getAllForRecordTypeIncludingHidden: () =>
+        of([{ name: 'draft', config: { form: 'rdmp-view', workflow: { stage: 'draft' } } }]),
+    });
+  }
+
+  it('keeps unconditional fields in forms with a question tree and strips inactive per-record answers', async () => {
+    const form = { ...outline, componentDefinitions: [...outline.componentDefinitions, questionTree] };
+    useForms({ 'rdmp-view': form });
+    const explicit = await runtimeReportingRegistry(principal, 'rdmp');
+    expect([...explicit.fields.keys()]).to.deep.equal(['created', 'faculty', 'workflowStage']);
+    useCatalogue({ 'metadata:/faculty': { type: 'category', operations: ['filter', 'group', 'read'] } });
+    const catalogue = await runtimeReportingRegistry(principal, 'rdmp');
+    expect(catalogue.fields.get('faculty')?.operations).to.include('group');
+    expect(catalogue.fields.get('branch__first')?.operations).to.include('group');
+    expect(catalogue.fields.get('branch__followup')?.operations).to.deep.equal(['read']);
+    let record = storedRecord('rdmp-record', { metadata: { branch: { first: 'yes', followup: 'yes' }, faculty: 'A' } });
+    const service = new ReportingServices.Reporting({
+      registry: runtimeReportingRegistry,
+      provider: () => ({
+        executeReporting: async () => ({
+          total: 1,
+          returned: 1,
+          truncated: false,
+          offset: 0,
+          items: ['rdmp-record'],
+        }),
+      }),
+      records: { getMeta: async () => record, hasViewAccess: () => true },
+      project: projectReportingMetadata,
+      search: async () => [],
+    });
+    const query = { operation: 'get_record' as const, recordType: 'rdmp', oid: 'rdmp-record' };
+    const discovered = await service.getReportingSchema(principal, { recordType: 'rdmp' });
+    expect(discovered.workflowStageCoverage).to.deep.equal(['draft']);
+    expect(discovered.schemaRevision).to.equal(catalogue.schemaRevision);
+    for (const field of discovered.fields) expect(field).not.to.have.any.keys('path', 'tokens', 'catalogueId');
+    await expectFailure(
+      service.execute(principal, { operation: 'group', recordType: 'rdmp', groupBy: ['branch__followup'] }),
+      'INVALID_QUERY'
+    );
+    expect(await service.execute(principal, query)).to.have.nested.property('fields.branch__followup', 'yes');
+    record = storedRecord('rdmp-record', { metadata: { branch: { first: 'no', followup: 'yes' }, faculty: 'A' } });
+    expect(await service.execute(principal, query)).to.have.nested.property('fields.branch__followup', null);
+    expect(await service.execute(principal, { operation: 'records', recordType: 'rdmp' })).to.have.nested.property(
+      'items[0].fields.branch__followup',
+      null
+    );
   });
+
+  it('intersects default view fields across roles, denied ancestors and disjoint variants', async () => {
+    const restricted = {
+      ...text('faculty'),
+      constraints: { authorization: { allowRoles: ['Admin'] } },
+    };
+    const group: FormConfigFrame['componentDefinitions'][number] = {
+      name: 'group',
+      component: { class: 'GroupComponent', config: { componentDefinitions: [text('child')] } },
+      model: { class: 'GroupModel', config: {} },
+      constraints: { authorization: { denyRoles: ['Reporter'] } },
+    };
+    const staticContent: FormConfigFrame['componentDefinitions'][number] = {
+      name: 'faculty',
+      component: { class: 'ContentComponent', config: { content: 'Static' } },
+    };
+    useForms({
+      'rdmp-view': outline,
+      restricted: { ...outline, componentDefinitions: [restricted, group, staticContent] },
+    });
+    sails.config.recordtype = {
+      rdmp: {
+        ...recordTypes.rdmp,
+        reporting: {
+          ...recordTypes.rdmp.reporting!,
+          forms: ['rdmp-view', 'restricted'],
+        },
+      },
+    };
+    expect([...(await runtimeReportingRegistry(principal, 'rdmp')).fields.keys()]).to.deep.equal([
+      'created',
+      'workflowStage',
+    ]);
+    useCatalogue();
+    Reflect.set(globalThis, 'WorkflowStepsService', {
+      getAllForRecordTypeIncludingHidden: () =>
+        of([
+          { name: 'draft', config: { form: 'rdmp-view' } },
+          { name: 'hidden', hidden: true, config: { form: 'restricted' } },
+        ]),
+    });
+    const fields = (await runtimeReportingRegistry(principal, 'rdmp')).fields;
+    expect(fields.has('faculty')).to.equal(false);
+    expect(fields.has('group__child')).to.equal(false);
+    expect(fields.has('sensitiveData')).to.equal(false);
+    expect(fields.has('amount')).to.equal(false);
+    const reporting = sails.config.recordtype.rdmp.reporting!;
+    reporting.workflowStages = ['draft'];
+    const narrowed = await runtimeReportingRegistry(principal, 'rdmp');
+    expect(narrowed.variants).to.deep.equal([{ workflowStage: 'draft', form: 'rdmp-view' }]);
+    expect(narrowed.fields.has('faculty')).to.equal(true);
+    reporting.workflowStages = ['unknown'];
+    await expectFailure(runtimeReportingRegistry(principal, 'rdmp'), 'FORBIDDEN');
+  });
+
+  it('keeps exact field names for projected records and ignores custom view container keys', async () => {
+    const exact = 'dc:access-rights.v2[0]';
+    const group: FormConfigFrame['componentDefinitions'][number] = {
+      name: 'custom',
+      component: { class: 'GroupComponent', config: { componentDefinitions: [text('omitted')] } },
+      model: { class: 'GroupModel', config: {} },
+      overrides: { formModeClasses: { view: { component: 'ContentComponent', template: 'custom-template' } } },
+    };
+    useForms({ 'rdmp-view': { ...outline, componentDefinitions: [text(exact), group] } });
+    useCatalogue();
+    const registry = await runtimeReportingRegistry(principal, 'rdmp');
+    expect(registry.fields.has('custom__omitted')).to.equal(false);
+    const field = [...registry.fields.values()].find(item => item.tokens?.[1] === exact);
+    expect(field?.tokens).to.deep.equal(['metadata', exact]);
+    const record = storedRecord('exact', {
+      metadata: { [exact]: 'literal', 'dc:access-rights': { v2: ['wrong'] }, custom: { omitted: 'private' } },
+    });
+    const service = new ReportingServices.Reporting({
+      registry: runtimeReportingRegistry,
+      provider: () => {
+        throw new Error('Unexpected storage query');
+      },
+      records: { getMeta: async () => record, hasViewAccess: () => true },
+      project: projectReportingMetadata,
+      search: async () => [],
+    });
+    const result = await service.getRecord(principal, { recordType: 'rdmp', oid: 'exact' });
+    expect(result).to.have.nested.property(`fields.${field?.id}`, 'literal');
+  });
+
+  it('keeps declared nested values in authorized modeled fields', async () => {
+    const contributor: FormConfigFrame['componentDefinitions'][number] = {
+      name: 'contributor_ci',
+      component: {
+        class: 'TypeaheadInputComponent',
+        config: {
+          sourceType: 'static',
+          valueMode: 'optionObject',
+          optionObjectFields: { name: 'label' },
+          staticOptions: [],
+        },
+      },
+      model: { class: 'TypeaheadInputModel', config: {} },
+    };
+    useForms({ 'rdmp-view': { ...outline, componentDefinitions: [contributor] } });
+    sails.config.recordtype = {
+      rdmp: {
+        ...recordTypes.rdmp,
+        reporting: {
+          ...recordTypes.rdmp.reporting!,
+          fields: [
+            {
+              id: 'historical',
+              path: 'metadata.contributor_ci.historical',
+              label: 'Historical',
+              type: 'boolean',
+              operations: ['group', 'read'],
+            },
+          ],
+        },
+      },
+    };
+    const legacy = await runtimeReportingRegistry(principal, 'rdmp');
+    expect(legacy.fields.get('historical')?.operations).to.deep.equal(['group', 'read']);
+
+    useCatalogue();
+    const catalogue = await runtimeReportingRegistry(principal, 'rdmp');
+    expect(catalogue.fields.get('contributor_ci__name')?.tokens).to.deep.equal(['metadata', 'contributor_ci', 'name']);
+    const metadata = await projectReportingMetadata(
+      principal,
+      storedRecord('contributor', {
+        metadata: { contributor_ci: { name: 'A' } },
+      })
+    );
+    expect(metadata).to.deep.equal({ contributor_ci: { name: 'A' } });
+  });
+
+  it('gates fields with expressions and visibility behaviours from bulk analytics', async () => {
+    const expression: FormConfigFrame['componentDefinitions'][number] = {
+      ...text('faculty'),
+      expressions: [{ name: 'show-faculty', config: { template: 'false', target: 'field.visible' } }],
+    };
+    useForms({ 'rdmp-view': { ...outline, componentDefinitions: [expression, text('regular')] } });
+    useCatalogue();
+    expect((await runtimeReportingRegistry(principal, 'rdmp')).fields.get('faculty')?.operations).to.deep.equal([
+      'read',
+    ]);
+    useCatalogue({ 'metadata:/faculty': { type: 'category', operations: ['group'] } });
+    await expectFailure(runtimeReportingRegistry(principal, 'rdmp'), 'FORBIDDEN');
+
+    const form: FormConfigFrame = {
+      ...outline,
+      behaviours: [
+        {
+          name: 'hide',
+          condition: 'true',
+          actions: [
+            {
+              type: 'setUIProperties',
+              config: { properties: [{ target: 'field.visible', fieldPath: 'faculty', value: false }] },
+            },
+          ],
+        },
+      ],
+    };
+    useForms({ 'rdmp-view': form });
+    await expectFailure(runtimeReportingRegistry(principal, 'rdmp'), 'FORBIDDEN');
+  });
+
   it('fails closed when a configured form is missing instead of exposing raw metadata', async () => {
     sinon.restore();
     sinon.stub(FormsService, 'getFormByName').returns(of(null));

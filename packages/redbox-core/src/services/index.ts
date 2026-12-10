@@ -68,7 +68,10 @@ import * as WorkspaceTypesServiceModule from './WorkspaceTypesService';
 import * as RvaImportServiceModule from './RvaImportService';
 import * as StorageManagerServiceModule from './StorageManagerService';
 import * as StandardDatastreamServiceModule from './StandardDatastreamService';
-import { RecordContractContributorRegistry, type RecordContractContributorDiscoveryState } from '../record-contract';
+import {
+  configuredRecordSchemaContributorRegistry,
+  configuredRecordSchemaContributorState,
+} from '../record-catalogue/contributor-state';
 import * as GenerationBindingServiceModule from './GenerationBindingService';
 import * as GenerationBootstrapServiceModule from './GenerationBootstrapService';
 import * as GenerationContextServiceModule from './GenerationContextService';
@@ -175,30 +178,6 @@ export { GenerationWorkerServiceModule as GenerationWorkerService };
  */
 const serviceCache: Record<string, unknown> = {};
 
-const UNBOUND_RECORD_SCHEMA_CONTRIBUTOR_STATE: RecordContractContributorDiscoveryState = Object.freeze({
-  registrations: Object.freeze([]),
-  registrationIssues: Object.freeze([]),
-  componentTypes: Object.freeze([]),
-});
-let resolvedRecordSchemaContributorState: RecordContractContributorDiscoveryState | undefined;
-let resolvedRecordSchemaContributorRegistry: RecordContractContributorRegistry | undefined;
-
-function configuredRecordSchemaContributorState(): RecordContractContributorDiscoveryState {
-  return sails.config.recordContractContributorState ?? UNBOUND_RECORD_SCHEMA_CONTRIBUTOR_STATE;
-}
-
-function configuredRecordSchemaContributorRegistry(): RecordContractContributorRegistry | undefined {
-  const state = configuredRecordSchemaContributorState();
-  if (state !== resolvedRecordSchemaContributorState) {
-    resolvedRecordSchemaContributorState = state;
-    resolvedRecordSchemaContributorRegistry =
-      state.registrationIssues.length === 0 && state.registrations.length > 0
-        ? new RecordContractContributorRegistry(state.registrations)
-        : undefined;
-  }
-  return resolvedRecordSchemaContributorRegistry;
-}
-
 const recordSchemaContributorDependencies: Pick<
   RecordSchemaServiceModule.RecordSchemaServiceDependencies,
   'getContributorRegistry' | 'getContributorRegistrationIssues' | 'getContributorComponentTypes'
@@ -216,6 +195,10 @@ function getOrCreateService(name: string, factory: () => unknown): unknown {
 }
 
 export { ReportingServiceModule as ReportingService };
+export {
+  configuredRecordSchemaContributorRegistry,
+  configuredRecordSchemaContributorState,
+} from '../record-catalogue/contributor-state';
 
 export const ServiceExports = {
   get ReportingService() {

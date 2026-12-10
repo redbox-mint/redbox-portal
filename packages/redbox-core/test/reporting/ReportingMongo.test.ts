@@ -1,7 +1,8 @@
 import { expect } from 'chai';
 import { MongoClient, type Collection } from 'mongodb';
 import { randomUUID } from 'node:crypto';
-import { MongoReportingProvider } from '../../src/reporting/mongo';
+import { reportingMongoAuthorization } from '../../src/reporting/authorization';
+import { compileReportingPipeline, MongoReportingProvider } from '../../src/reporting/mongo';
 import type { MongoReportingQuery } from '../../src/reporting/query';
 import { ReportingError } from '../../src/reporting/types';
 import { validateReportingQuery } from '../../src/reporting/registry';
@@ -83,6 +84,44 @@ import { principal, registry, storedRecord } from './fixtures';
     });
     const run = (query: Omit<MongoReportingQuery, 'recordType'>) =>
       provider.executeReporting(principal, { ...query, recordType: 'rdmp' } as MongoReportingQuery);
+    it('filters and groups exact colon, hyphen and dot keys only in configured workflow/form pairs', async () => {
+      const isolated = client.db(dbName).collection('variant_exact_keys');
+      const metadata = { 'dc:access-rights': { 'dot.key[0]': ['shared', '$literal'] } };
+      const records = [
+        storedRecord('matched', { metadata }),
+        storedRecord('different-stage', { metadata, workflow: { stage: 'published', stageLabel: 'Published' } }),
+        storedRecord('wrong-shape', { metadata: { 'dc:access-rights': [{ 'dot.key[0]': ['shared'] }] } }),
+        storedRecord('wrong-key', { metadata: { 'dc:access-rights': { dot: { key: ['shared'] } } } }),
+        storedRecord('hidden', { metadata }),
+        storedRecord('other-brand', { metadata }),
+      ];
+      records[4].authorization.view = ['bob'];
+      records[5].metaMetadata.brandId = 'brand-b';
+      await isolated.insertMany(records);
+      const provider = new MongoReportingProvider(isolated, async () => {
+        const resolved = await registry();
+        resolved.variants = [
+          { workflowStage: 'draft', form: 'rdmp-view' },
+          { workflowStage: 'published', form: 'publish-view' },
+        ];
+        const tokens = ['metadata', 'dc:access-rights', 'dot.key[0]'];
+        resolved.fields.set('tags', { ...resolved.fields.get('tags')!, tokens, path: tokens.join('.') });
+        return resolved;
+      });
+      const filters = [{ field: 'tags', operator: 'eq' as const, value: '$literal' }];
+      expect(
+        await provider.executeReporting(principal, { operation: 'count', recordType: 'rdmp', filters })
+      ).to.deep.equal({ count: 1 });
+      const grouped = await provider.executeReporting(principal, {
+        operation: 'group',
+        recordType: 'rdmp',
+        groupBy: ['tags'],
+      });
+      expect(grouped)
+        .to.have.property('items')
+        .deep.include({ dimensions: { tags: 'shared' }, metrics: { count: 1 } });
+    });
+
     it('counts only username/role view/edit records in the active brand/type', async () => {
       expect(await run({ operation: 'count' })).to.deep.equal({ count: 17 });
       const dateFilter = { field: 'created', operator: 'between' as const, start: '2026-01-01', end: '2027-01-01' };
@@ -487,3 +526,41 @@ import { principal, registry, storedRecord } from './fixtures';
     });
   }
 );
+
+describe('Reporting Mongo token and variant plans', () => {
+  it('uses exact object keys for literal category array filters and preserves ACL/type ordering', async () => {
+    const resolved = await registry();
+    resolved.variants = [
+      { workflowStage: 'draft', form: 'rdmp-view' },
+      { workflowStage: 'published', form: 'publish-view' },
+    ];
+    const tokens = ['metadata', 'dc:access-rights', 'dot.key[0]'];
+    const tags = resolved.fields.get('tags')!;
+    resolved.fields.set('tags', { ...tags, path: tokens.join('.'), tokens });
+    const pipeline = compileReportingPipeline(
+      principal,
+      {
+        operation: 'group',
+        recordType: 'rdmp',
+        groupBy: ['tags'],
+        filters: [{ field: 'tags', operator: 'in', values: ['literal', '$not-an-expression'] }],
+      },
+      resolved
+    );
+    const matches = pipeline[0].$match.$and;
+    expect(matches[0]).to.deep.equal(reportingMongoAuthorization(principal));
+    expect(matches[1]).to.deep.equal({ 'metaMetadata.type': 'rdmp' });
+    expect(matches[2]).to.deep.equal({
+      $or: [
+        { 'workflow.stage': 'draft', 'metaMetadata.form': 'rdmp-view' },
+        { 'workflow.stage': 'published', 'metaMetadata.form': 'publish-view' },
+      ],
+    });
+    expect(matches[3]).to.have.property('$expr');
+    const source = JSON.stringify(pipeline);
+    for (const token of tokens)
+      expect(source).to.include(JSON.stringify({ $getField: { input: '$$parent', field: { $literal: token } } }));
+    expect(source).to.include(JSON.stringify({ $eq: [{ $type: '$$parent' }, 'object'] }));
+    expect(source).to.include(JSON.stringify({ $literal: ['literal', '$not-an-expression'] }));
+  });
+});

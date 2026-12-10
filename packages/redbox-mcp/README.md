@@ -33,3 +33,27 @@ npm --prefix packages/redbox-mcp run example:client
 ```
 
 [Example configuration](examples/reporting-config.ts) must be adapted to the customer's existing forms, paths and workflow. It does not automatically change records or enable reporting.
+
+### Form-derived reporting fields
+
+Set `source: 'catalogue'` in a record type's `reporting` configuration to derive
+fields from its configured workflow forms. The default, `exposure: 'allowlist'`,
+exposes only the canonical IDs or metadata pointer prefixes listed in `include`.
+An empty allowlist exposes no fields. Use `exposure: 'all-safe'` to opt in to all
+eligible fields, and use `exclude` to remove individual fields or prefixes.
+
+For example, include `record:createdOn` to retain the semantic reporting ID
+`created`. Include `metadata:/title` to expose a read-only title. Use an override
+keyed by canonical ID to retain an existing semantic ID or explicitly enable
+supported analytics operations. `workflowStages` can narrow coverage, which
+otherwise includes all configured workflow steps. The reporting schema includes
+the covered stage names and a revision.
+
+A metadata field must be visible to the caller in every covered form that declares
+it. Partial-variant fields and related display targets are read-only.
+`includeConditionalReadFields: true` opts in to read-only conditional fields.
+Records with inactive question-tree branches return null for those answers.
+
+Existing `source: 'explicit'` configurations and configs that omit `source`
+continue to use configured `fields` and `forms`. Full-text search remains an
+explicit configuration option.

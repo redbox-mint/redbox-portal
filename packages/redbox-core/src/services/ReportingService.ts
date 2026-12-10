@@ -1,4 +1,4 @@
-import { get } from 'lodash';
+import { fieldTokens, isMetadataField, readByTokens, variantKey } from '../reporting/field-path';
 import { Services as services } from '../CoreService';
 import type { RecordModel } from '../model';
 import { assertReportingPrincipal } from '../reporting/authorization';
@@ -115,6 +115,12 @@ export namespace Services {
             limits: registry.limits,
             dateSemantics: 'UTC; ranges include start and exclude end. Histograms return occupied buckets.',
             metadataFormCoverage: registry.forms,
+            ...(registry.schemaRevision ? { schemaRevision: registry.schemaRevision } : {}),
+            ...(registry.variants
+              ? {
+                  workflowStageCoverage: [...new Set(registry.variants.map(variant => variant.workflowStage))],
+                }
+              : {}),
           },
           registry
         );
@@ -210,14 +216,23 @@ export namespace Services {
       )
         throw new ReportingError('NOT_FOUND');
       const readable = [...registry.fields.values()].filter(field => field.operations.includes('read'));
-      const needsMetadata = readable.some(field => field.path.startsWith('metadata.'));
+      const variant = variantKey({ workflowStage: record.workflow?.stage, form: record.metaMetadata.form });
+      const covered = !registry.variants || registry.variants.some(entry => variantKey(entry) === variant);
+      const canReadMetadata = (field: ReportingFieldDefinition): boolean =>
+        covered && (registry.readVariants?.get(field.id)?.has(variant) ?? true);
+      const needsMetadata = readable.some(field => isMetadataField(field) && canReadMetadata(field));
       const projected = needsMetadata ? await this.deps.project(principal, record) : {};
       const fields: ReportingRecord['fields'] = {};
       for (const field of readable) {
-        fields[field.id] = scalarValue(
-          field.path.startsWith('metadata.') ? get(projected, field.path.slice(9)) : get(record, field.path),
-          field
-        );
+        const tokens = fieldTokens(field);
+        const value = isMetadataField(field)
+          ? canReadMetadata(field)
+            ? readByTokens(projected, tokens.slice(1))
+            : undefined
+          : readByTokens(record, tokens);
+        const created =
+          field.path === 'metaMetadata.createdOn' ? (value ?? readByTokens(record, ['dateCreated'])) : value;
+        fields[field.id] = scalarValue(created, field);
       }
       return { oid: record.redboxOid, recordType, fields };
     }

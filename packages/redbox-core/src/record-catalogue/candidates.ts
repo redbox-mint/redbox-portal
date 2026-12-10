@@ -1,0 +1,92 @@
+import type { FormConfigFrame } from '@researchdatabox/sails-ng-common';
+import { firstValueFrom } from 'rxjs';
+import type { BrandingModel } from '../model/storage/BrandingModel';
+import type { RecordTypeModel } from '../model/storage/RecordTypeModel';
+import type { FormAttributes } from '../waterline-models';
+import type { ReadContractCandidate } from './types';
+
+interface ConfiguredReadContractCandidate extends ReadContractCandidate {
+  readonly configuration: FormConfigFrame;
+}
+
+function isObject(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === 'object' && !Array.isArray(value);
+}
+
+export function isFormInBrand(form: FormAttributes, brand: BrandingModel): boolean {
+  const formBrand = isObject(form.branding) ? form.branding.id : form.branding;
+  return String(formBrand) === String(brand.id);
+}
+
+/** Read configured forms directly: UI edit filtering is not a metadata read ACL.
+ * The catalogue scan is bounded by types, forms and steps. The compilation limit
+ * applies after the editor scope selects its variants.
+ */
+export async function configuredReadContracts(
+  brand: BrandingModel
+): Promise<readonly ConfiguredReadContractCandidate[]> {
+  const [forms, types] = await Promise.all([
+    firstValueFrom(FormsService.listForms(brand.id)),
+    firstValueFrom(RecordTypesService.getAll(brand)),
+  ]);
+  if (types.length > 100 || forms.length > 1_000) throw new Error('Read catalogue exceeds its bound.');
+  const byName = new Map(forms.map(form => [form.name, form]));
+  if (byName.size !== forms.length) throw new Error('Ambiguous read form names.');
+  return loadCandidates(types, brand, async name => byName.get(name));
+}
+
+/** Reporting covers one configured type, including workflow steps hidden from dashboards. */
+export async function configuredReadContractsForType(
+  brand: BrandingModel,
+  recordType: string
+): Promise<readonly ConfiguredReadContractCandidate[]> {
+  const type = await firstValueFrom(RecordTypesService.get(brand, recordType));
+  if (!type || Reflect.get(type, 'name') !== recordType) return [];
+  const forms = new Map<string, Promise<FormAttributes | null>>();
+  return loadCandidates(
+    [type],
+    brand,
+    name => {
+      const form = forms.get(name) ?? firstValueFrom(FormsService.getFormByName(name, false, brand.id));
+      forms.set(name, form);
+      return form;
+    },
+    true
+  );
+}
+
+async function loadCandidates(
+  types: readonly RecordTypeModel[],
+  brand: BrandingModel,
+  getForm: (name: string) => Promise<FormAttributes | undefined | null>,
+  requireForms = false
+): Promise<readonly ConfiguredReadContractCandidate[]> {
+  const candidates: ConfiguredReadContractCandidate[] = [];
+  for (const type of types) {
+    const name: unknown = Reflect.get(type, 'name');
+    if (typeof name !== 'string' || !name) throw new Error('Invalid configured record type.');
+    const steps = await firstValueFrom(WorkflowStepsService.getAllForRecordTypeIncludingHidden(type));
+    if (steps.length > 100) throw new Error('Read workflows exceed their bound.');
+    for (const step of steps) {
+      const config = step.config;
+      if (!isObject(config) || typeof config.form !== 'string' || !config.form) {
+        if (requireForms) throw new Error('Configured workflow has no read form.');
+        continue;
+      }
+      const form = await getForm(config.form);
+      if (!form?.configuration) {
+        if (requireForms) throw new Error('Configured read form is unavailable.');
+        continue;
+      }
+      if (form.name !== config.form || !isFormInBrand(form, brand)) throw new Error('Read form scope mismatch.');
+      const stage = isObject(config.workflow) ? config.workflow.stage : undefined;
+      candidates.push({
+        recordType: name,
+        workflowStep: typeof stage === 'string' && stage ? stage : step.name,
+        form: form.name,
+        configuration: form.configuration,
+      });
+    }
+  }
+  return candidates;
+}
