@@ -53,9 +53,21 @@ return null for catalogue metadata fields.
 
 A metadata field must be visible to the caller in every covered form that declares
 it. Partial-variant fields and related display targets are read-only.
-`includeConditionalReadFields: true` opts in to read-only conditional fields.
-Records with inactive question-tree branches return null for those answers.
+`includeConditionalReadFields: true` opts in to read-only conditional fields whose
+visibility rules the server can evaluate (supported `QuestionTreeComponent` rules);
+records with inactive question-tree branches return null for those answers. Fields
+governed by client-side visibility expressions, visibility behaviours, or `runTemplate`
+actions with `applyResults: true` fail closed and are excluded from reporting.
+
+Direct top-level metadata fields keep their literal name when valid and not reserved
+by an envelope alias; nested, escaped, or envelope-colliding metadata fields receive
+stable canonical-path-hashed IDs so adding fields or enabling envelope aliases never
+changes the meaning of an existing reporting ID. Use `overrides` to assign custom
+semantic IDs.
 
 Existing `source: 'explicit'` configurations and configs that omit `source`
-continue to use configured `fields` and `forms`. Full-text search in either mode
-requires a configured `searchCore` and `searchFullTextVisibleToAllReportingRoles: true`.
+continue to use configured `fields` and `forms` and preserve `metaMetadata.createdOn`
+without falling back to `dateCreated` (while sharing static view visibility checks
+for unconditional fields on question-tree forms and failing closed on client-side
+visibility expressions/behaviours). Full-text search in either mode requires a
+configured `searchCore` and `searchFullTextVisibleToAllReportingRoles: true`.

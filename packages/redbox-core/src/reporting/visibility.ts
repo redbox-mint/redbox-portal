@@ -15,8 +15,14 @@ import { formatRecordFormCatalogueFingerprint } from '../RecordFormFingerprint';
 import { variantKey, viewPath } from './field-path';
 import type { CatalogueVariant } from '../record-catalogue/types';
 
-export type ViewVisibility = 'unconditional' | 'record-conditional';
+export type ViewVisibility = 'unconditional' | 'record-conditional' | 'unverified-conditional';
 export type VisibilityByPath = ReadonlyMap<string, ViewVisibility>;
+
+export function mergeVisibility(current: ViewVisibility | undefined, next: ViewVisibility): ViewVisibility {
+  if (current === 'unverified-conditional' || next === 'unverified-conditional') return 'unverified-conditional';
+  if (current === 'record-conditional' || next === 'record-conditional') return 'record-conditional';
+  return 'unconditional';
+}
 
 interface ViewNode {
   name?: string | null;
@@ -81,6 +87,48 @@ function visibilityBehaviour(form: FormConfigFrame): boolean {
   );
 }
 
+function isSupportedQuestionTreeRule(questionId: string, questions: readonly QuestionTreeQuestion[]): boolean {
+  const visiting = new Set<string>();
+  const validated = new Set<string>();
+  const checkQuestion = (id: string): boolean => {
+    if (validated.has(id)) return true;
+    if (visiting.has(id)) return false;
+    const question = questions.find(item => item.id === id);
+    if (!question?.rules || !isObject(question.rules)) return false;
+    visiting.add(id);
+    const rules: unknown[] = [question.rules];
+    while (rules.length > 0) {
+      const rule = rules.shift();
+      if (!isObject(rule) || typeof rule.op !== 'string') {
+        visiting.delete(id);
+        return false;
+      }
+      if (rule.op === 'true') continue;
+      if (rule.op === 'and' || rule.op === 'or') {
+        if (!Array.isArray(rule.args)) {
+          visiting.delete(id);
+          return false;
+        }
+        rules.push(...rule.args);
+        continue;
+      }
+      if (rule.op === 'in' || rule.op === 'notin' || rule.op === 'only') {
+        if (typeof rule.q !== 'string' || !rule.q || !checkQuestion(rule.q)) {
+          visiting.delete(id);
+          return false;
+        }
+        continue;
+      }
+      visiting.delete(id);
+      return false;
+    }
+    visiting.delete(id);
+    validated.add(id);
+    return true;
+  };
+  return checkQuestion(questionId);
+}
+
 /** The legacy explicit registry accepts the typed children of a modeled value. */
 function schemaLeaves(schema: unknown, tokens: readonly string[]): string[][] {
   if (!isObject(schema)) return [];
@@ -103,7 +151,10 @@ async function visiblePaths(
     formMode: 'view',
     reusableFormDefs,
   });
-  const formConditional = Boolean(constructed.expressions?.length) || visibilityBehaviour(constructed);
+  const formVisibility: ViewVisibility =
+    Boolean(constructed.expressions?.length) || visibilityBehaviour(constructed)
+      ? 'unverified-conditional'
+      : 'unconditional';
   const client = await new ClientFormConfigVisitor(sails.log).start({
     form: constructed,
     formMode: 'view',
@@ -111,19 +162,26 @@ async function visiblePaths(
     reusableFormDefs,
   });
   const paths = new Map<string, ViewVisibility>();
-  const modeledObjects: Array<{ source: ViewNode; parents: readonly string[]; conditional: boolean }> = [];
-  const register = (tokens: readonly string[], conditional: boolean): void => {
+  const modeledObjects: Array<{ source: ViewNode; parents: readonly string[]; visibility: ViewVisibility }> = [];
+  const register = (tokens: readonly string[], visibility: ViewVisibility): void => {
     const path = viewPath(tokens);
-    paths.set(path, conditional || paths.get(path) === 'record-conditional' ? 'record-conditional' : 'unconditional');
+    paths.set(path, mergeVisibility(paths.get(path), visibility));
   };
-  const visit = (node: ViewNode, parents: readonly string[], inherited: boolean, conditionalQuestion = false): void => {
+  const visit = (
+    node: ViewNode,
+    parents: readonly string[],
+    inherited: ViewVisibility,
+    conditionalQuestion = false
+  ): void => {
     const source = sourceOf(node);
     const config = configOf(source);
     if (source.component?.class === 'ContentComponent') return;
     // A generated question's visibility is evaluated with no answers in this visitor.
     if (!conditionalQuestion && (config.visible === false || source.layout?.config?.visible === false)) return;
-    const conditional =
-      inherited || conditionalQuestion || Boolean(node.expressions?.length || source.expressions?.length);
+    const visibility = mergeVisibility(
+      inherited,
+      node.expressions?.length || source.expressions?.length ? 'unverified-conditional' : 'unconditional'
+    );
     const tokens = source.name && source.model ? [...parents, source.name] : parents;
     const children = nodes(config);
     if (children.length || config.elementTemplate || config.componentDefinitions || config.panels || config.tabs) {
@@ -142,38 +200,57 @@ async function visiblePaths(
           elementConfig.visible !== false &&
           element.layout?.config?.visible !== false
         ) {
-          register(tokens, conditional || Boolean(element.expressions?.length));
+          register(
+            tokens,
+            mergeVisibility(
+              visibility,
+              config.elementTemplate.expressions?.length || element.expressions?.length
+                ? 'unverified-conditional'
+                : 'unconditional'
+            )
+          );
         }
         return;
       }
       if (source.component?.class === 'QuestionTreeComponent') {
+        const questions = config.questions ?? [];
         for (const child of children) {
           if (child.name === 'questiontree-outcome-info') continue;
-          const question = config.questions?.find(item => item.id === child.name);
-          visit(child, tokens, conditional || !question, Boolean(question && question.rules?.op !== 'true'));
+          const question = questions.find(item => item.id === child.name);
+          if (!question) {
+            visit(child, tokens, 'unverified-conditional', false);
+            continue;
+          }
+          const supported = Boolean(child.name) && isSupportedQuestionTreeRule(child.name!, questions);
+          const isConditionalQuestion = question.rules?.op !== 'true';
+          const childVisibility = mergeVisibility(
+            visibility,
+            !supported ? 'unverified-conditional' : isConditionalQuestion ? 'record-conditional' : 'unconditional'
+          );
+          visit(child, tokens, childVisibility, supported && isConditionalQuestion);
         }
       } else {
-        for (const child of children) visit(child, tokens, conditional);
+        for (const child of children) visit(child, tokens, visibility);
       }
       return;
     }
     if (tokens === parents) return;
-    register(tokens, conditional);
+    register(tokens, visibility);
     if (
       source.component?.class === 'RecordSelectorComponent' ||
       source.component?.class === 'TypeaheadInputComponent'
     ) {
-      modeledObjects.push({ source, parents, conditional });
+      modeledObjects.push({ source, parents, visibility });
     }
   };
-  for (const node of client.componentDefinitions ?? []) visit(node, ['metadata'], formConditional);
+  for (const node of client.componentDefinitions ?? []) visit(node, ['metadata'], formVisibility);
   const schemaVisitor = new JsonTypeDefSchemaFormConfigVisitor(sails.log);
-  for (const { source, parents, conditional } of modeledObjects) {
+  for (const { source, parents, visibility } of modeledObjects) {
     const leafForm = new FormConfig();
     // These sources are constructed outlines whose own component/model visitors describe their declared keys.
     leafForm.componentDefinitions = [source as AvailableFormComponentDefinitionOutlines];
     const schema = await schemaVisitor.start({ form: leafForm });
-    for (const tokens of schemaLeaves(schema, parents)) register(tokens, conditional);
+    for (const tokens of schemaLeaves(schema, parents)) register(tokens, visibility);
   }
   return paths;
 }
@@ -246,33 +323,60 @@ export async function computeStaticViewVisibility(
   return result;
 }
 
-/** Remove persisted answers that the caller-effective view regards as inactive. */
+/** Remove persisted answers that are inactive or governed by unverified client-side visibility. */
 export function stripInactiveQuestionAnswers(
   projected: Record<string, unknown>,
   metadata: Record<string, unknown>,
   form: FormConfigFrame
 ): void {
-  const visit = (node: ViewNode, value: Record<string, unknown>, stored: Record<string, unknown>): void => {
+  if (Boolean(form.expressions?.length) || visibilityBehaviour(form)) {
+    for (const key of Object.keys(projected)) delete projected[key];
+    return;
+  }
+  const visit = (
+    node: ViewNode,
+    value: Record<string, unknown>,
+    stored: Record<string, unknown>,
+    inheritedUnverified = false
+  ): void => {
     const source = sourceOf(node);
     const config = configOf(source);
     const children = nodes(config);
+    const unverified =
+      inheritedUnverified ||
+      Boolean(
+        node.expressions?.length ||
+        source.expressions?.length ||
+        (config.elementTemplate &&
+          (config.elementTemplate.expressions?.length || sourceOf(config.elementTemplate).expressions?.length))
+      );
     const name = source.model ? source.name : undefined;
+    if (unverified && name) {
+      if (Object.hasOwn(value, name)) delete value[name];
+      return;
+    }
     const childValue = name ? (Object.hasOwn(value, name) ? value[name] : undefined) : value;
     const childStored = name ? (Object.hasOwn(stored, name) ? stored[name] : undefined) : stored;
     if (isObject(childValue) && isObject(childStored)) {
       if (source.component?.class === 'QuestionTreeComponent') {
+        const questions = config.questions ?? [];
         for (const child of children) {
+          const childSource = sourceOf(child);
           if (
             child.name &&
             Object.hasOwn(childValue, child.name) &&
-            (configOf(sourceOf(child)).visible === false ||
-              !isQuestionTreeQuestionActivated(child.name, config.questions ?? [], childStored))
+            (unverified ||
+              Boolean(child.expressions?.length || childSource.expressions?.length) ||
+              configOf(childSource).visible === false ||
+              childSource.layout?.config?.visible === false ||
+              !isSupportedQuestionTreeRule(child.name, questions) ||
+              !isQuestionTreeQuestionActivated(child.name, questions, childStored))
           ) {
             delete childValue[child.name];
           }
         }
       } else {
-        for (const child of children) visit(child, childValue, childStored);
+        for (const child of children) visit(child, childValue, childStored, unverified);
       }
     }
   };

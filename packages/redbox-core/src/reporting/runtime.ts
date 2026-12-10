@@ -12,7 +12,12 @@ import { configuredRecordSchemaContributorRegistry } from '../record-catalogue/c
 import { formatRecordFormCatalogueFingerprint, formatRecordFormFingerprint } from '../RecordFormFingerprint';
 import { variantKey } from './field-path';
 import { deriveReportingFieldsFromCatalogue } from './catalogue';
-import { StaticViewVisibilityCache, stripInactiveQuestionAnswers, type ViewVisibility } from './visibility';
+import {
+  mergeVisibility,
+  StaticViewVisibilityCache,
+  stripInactiveQuestionAnswers,
+  type ViewVisibility,
+} from './visibility';
 import { ReportingError, type ReportingPrincipal } from './types';
 
 /** Refreshed persisted identity, including linked-account and disabled-account rules. */
@@ -75,8 +80,7 @@ export async function runtimeReportingRegistry(
           for (const [path, status] of intersection) {
             const visible = paths.get(path);
             if (!visible) intersection.delete(path);
-            else if (visible === 'record-conditional' || status === 'record-conditional')
-              intersection.set(path, 'record-conditional');
+            else intersection.set(path, mergeVisibility(status, visible));
           }
         }
         return intersection ?? new Map();

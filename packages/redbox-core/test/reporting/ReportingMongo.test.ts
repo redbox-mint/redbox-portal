@@ -573,6 +573,54 @@ import { installReportingTestSails, principal, registry, storedRecord } from './
         })
       ).to.deep.equal({ count: 1 });
     });
+    it('treats missing metaMetadata.createdOn as missing in explicit mode even when dateCreated exists', async () => {
+      const isolated = client.db(dbName).collection('explicit_created_on');
+      const fallbackOnly = storedRecord('fallback-only', { dateCreated: '2026-06-15T00:00:00Z' });
+      delete (fallbackOnly.metaMetadata as { createdOn?: string }).createdOn;
+      const withCreatedOn = storedRecord('with-created', { dateCreated: '2026-01-01T00:00:00Z' });
+      withCreatedOn.metaMetadata.createdOn = '2026-06-15T00:00:00Z';
+      await isolated.insertMany([fallbackOnly, withCreatedOn]);
+
+      const explicitProvider = new MongoReportingProvider(isolated, registry);
+      const rangeFilter = { field: 'created', operator: 'between' as const, start: '2026-06-01', end: '2026-07-01' };
+      expect(
+        await explicitProvider.executeReporting(principal, {
+          operation: 'count',
+          recordType: 'rdmp',
+          filters: [rangeFilter],
+        })
+      ).to.deep.equal({ count: 1 });
+      expect(
+        await explicitProvider.executeReporting(principal, {
+          operation: 'count',
+          recordType: 'rdmp',
+          filters: [{ field: 'created', operator: 'missing', value: true }],
+        })
+      ).to.deep.equal({ count: 1 });
+      expect(
+        await explicitProvider.executeReporting(principal, {
+          operation: 'time_series',
+          recordType: 'rdmp',
+          dateHistogram: { field: 'created', interval: 'month', start: '2026-06-01', end: '2026-07-01' },
+        })
+      )
+        .to.have.property('items')
+        .deep.equal([{ dimensions: { bucket: '2026-06' }, metrics: { count: 1 } }]);
+
+      const catalogueProvider = new MongoReportingProvider(isolated, async () => {
+        const resolved = await registry();
+        const created = resolved.fields.get('created')!;
+        resolved.fields.set('created', { ...created, catalogueId: 'record:createdOn' });
+        return resolved;
+      });
+      expect(
+        await catalogueProvider.executeReporting(principal, {
+          operation: 'count',
+          recordType: 'rdmp',
+          filters: [rangeFilter],
+        })
+      ).to.deep.equal({ count: 2 });
+    });
   }
 );
 
@@ -611,5 +659,23 @@ describe('Reporting Mongo token and variant plans', () => {
       expect(source).to.include(JSON.stringify({ $getField: { input: '$$parent', field: { $literal: token } } }));
     expect(source).to.include(JSON.stringify({ $eq: [{ $type: '$$parent' }, 'object'] }));
     expect(source).to.include(JSON.stringify({ $literal: ['literal', '$not-an-expression'] }));
+  });
+
+  it('applies the dateCreated fallback only for catalogue record:createdOn fields and not explicit mode', async () => {
+    const query: MongoReportingQuery = {
+      operation: 'count',
+      recordType: 'rdmp',
+      filters: [{ field: 'created', operator: 'between', start: '2026-01-01', end: '2026-02-01' }],
+    };
+    const explicit = await registry();
+    const explicitPipeline = JSON.stringify(compileReportingPipeline(principal, query, explicit));
+    expect(explicitPipeline).not.to.include('$dateCreated');
+    expect(explicitPipeline).to.include(JSON.stringify({ $literal: 'createdOn' }));
+
+    const catalogue = await registry();
+    const created = catalogue.fields.get('created')!;
+    catalogue.fields.set('created', { ...created, catalogueId: 'record:createdOn' });
+    const cataloguePipeline = JSON.stringify(compileReportingPipeline(principal, query, catalogue));
+    expect(cataloguePipeline).to.include(JSON.stringify({ $ifNull: ['$metaMetadata.createdOn', '$dateCreated'] }));
   });
 });

@@ -28,7 +28,7 @@ import {
 } from './types';
 
 function fieldValue(field: ReportingFieldDefinition): unknown {
-  return field.path === 'metaMetadata.createdOn'
+  return field.catalogueId === 'record:createdOn'
     ? { $ifNull: ['$metaMetadata.createdOn', '$dateCreated'] }
     : storedValue(fieldTokens(field));
 }

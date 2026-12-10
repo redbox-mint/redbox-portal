@@ -194,10 +194,17 @@ describe('Shared reporting catalogue', () => {
     expect(field('notes/dot.key[0]')?.presentInVariants).to.deep.equal([
       { workflowStage: 'draft', form: 'form-draft' },
     ]);
-    expect(derive(shared).has('tree__consent')).to.equal(false);
-    expect(
-      derive(shared, { ...base, includeConditionalReadFields: true }).get('tree__consent')?.operations
-    ).to.deep.equal(['read']);
+    const idFor = (fields: Map<string, { id: string; catalogueId?: string }>, canonicalId: string) =>
+      [...fields.values()].find(item => item.catalogueId === canonicalId)?.id;
+    expect(idFor(derive(shared), 'metadata:/tree/consent')).to.equal(undefined);
+    const withConditional = derive(shared, { ...base, includeConditionalReadFields: true });
+    const consentId = idFor(withConditional, 'metadata:/tree/consent');
+    expect(consentId).to.match(/^tree__consent_[a-f0-9]{8}$/);
+    expect(withConditional.get(consentId!)?.operations).to.deep.equal(['read']);
+    // Unverifiable conditional provenance fails closed even when includeConditionalReadFields is enabled.
+    expect(idFor(withConditional, 'metadata:/tree/reason~1a~0b')).to.equal(undefined);
+    expect(idFor(withConditional, 'metadata:/tree/unknown')).to.equal(undefined);
+    expect(idFor(withConditional, 'metadata:/notes/dot.key[0]')).to.equal(undefined);
   });
 
   it('allows an explicit date override for a plain string without granting analytics to a partial field', () => {
@@ -238,42 +245,96 @@ describe('Shared reporting catalogue', () => {
     }
   });
 
-  it('generates deterministic IDs for escaping, nesting, collisions and long keys', () => {
+  it('generates stable canonical-path-derived IDs that do not shift when colliding or envelope fields are added', () => {
     const long = 'long'.repeat(25);
-    const properties = {
+    const initial = buildSharedCatalogue(
+      [
+        contract(
+          {
+            'dc:accessRights': text,
+            project: object({ status: text }),
+            contributor_ci: object({ name: text, 'dot.key[0]': text }),
+            form: text,
+            created: text,
+            [long]: text,
+          },
+          'draft'
+        ),
+      ],
+      'rdmp',
+      []
+    );
+    const idFor = (fields: Map<string, { id: string; catalogueId?: string }>, key: string) =>
+      [...fields.values()].find(field => field.catalogueId === key)?.id;
+
+    // Without envelope fields enabled, metadata:/form and metadata:/created still keep hashed IDs.
+    const withoutEnvelope = derive(initial, { ...base, exclude: ['record:form', 'record:createdOn'] });
+    const initialProjectStatus = idFor(withoutEnvelope, 'metadata:/project/status');
+    const initialAccessRights = idFor(withoutEnvelope, 'metadata:/dc:accessRights');
+    const initialContributorName = idFor(withoutEnvelope, 'metadata:/contributor_ci/name');
+    const initialDotKey = idFor(withoutEnvelope, 'metadata:/contributor_ci/dot.key[0]');
+    const initialMetaForm = idFor(withoutEnvelope, 'metadata:/form');
+    const initialMetaCreated = idFor(withoutEnvelope, 'metadata:/created');
+
+    expect(initialProjectStatus).to.match(/^project__status_[a-f0-9]{8}$/);
+    expect(initialAccessRights).to.match(/^dc_accessRights_[a-f0-9]{8}$/);
+    expect(initialContributorName).to.match(/^contributor_ci__name_[a-f0-9]{8}$/);
+    expect(initialDotKey).to.match(/^contributor_ci__dot_key_0__[a-f0-9]{8}$/);
+    expect(initialMetaForm).to.match(/^form_[a-f0-9]{8}$/);
+    expect(initialMetaCreated).to.match(/^created_[a-f0-9]{8}$/);
+    expect(idFor(withoutEnvelope, `metadata:/${long}`)).to.have.length(80);
+    expect(withoutEnvelope.get(initialDotKey!)?.tokens).to.deep.equal(['metadata', 'contributor_ci', 'dot.key[0]']);
+
+    // Enabling envelope fields must not shift metadata:/form or metadata:/created.
+    const withEnvelope = derive(initial);
+    expect(idFor(withEnvelope, 'record:form')).to.equal('form');
+    expect(idFor(withEnvelope, 'record:createdOn')).to.equal('created');
+    expect(idFor(withEnvelope, 'metadata:/form')).to.equal(initialMetaForm);
+    expect(idFor(withEnvelope, 'metadata:/created')).to.equal(initialMetaCreated);
+
+    // Adding literal top-level fields with colliding stems must not shift existing nested or escaped IDs.
+    const expanded = {
       'dc:accessRights': text,
       dc_accessRights: text,
+      project__status: text,
       contributor_ci__name: text,
-      [long]: text,
+      project: object({ status: text }),
       contributor_ci: object({ name: text, 'dot.key[0]': text }),
+      form: text,
       created: text,
+      [long]: text,
     };
-    const shared = buildSharedCatalogue([contract(properties, 'draft')], 'rdmp', []);
-    const fields = derive(shared);
-    const idFor = (key: string) => [...fields.values()].find(field => field.catalogueId === key)?.id;
-    expect(idFor('metadata:/dc_accessRights')).to.equal('dc_accessRights');
-    expect(idFor('metadata:/dc:accessRights')).to.match(/^dc_accessRights_[a-f0-9]{8}$/);
-    expect(idFor('metadata:/contributor_ci__name')).to.equal('contributor_ci__name');
-    expect(idFor('metadata:/contributor_ci/name')).to.match(/^contributor_ci__name_[a-f0-9]{8}$/);
-    expect(fields.get('contributor_ci__dot_key_0_')?.tokens).to.deep.equal([
-      'metadata',
-      'contributor_ci',
-      'dot.key[0]',
-    ]);
-    expect(idFor(`metadata:/${long}`)).to.have.length(80);
-    expect(idFor('metadata:/created')).to.match(/^created_[a-f0-9]{8}$/);
-    const reversed = Object.fromEntries(Object.entries(properties).reverse());
+    const afterAddingCollisions = derive(buildSharedCatalogue([contract(expanded, 'draft')], 'rdmp', []));
+    expect(idFor(afterAddingCollisions, 'metadata:/dc_accessRights')).to.equal('dc_accessRights');
+    expect(idFor(afterAddingCollisions, 'metadata:/project__status')).to.equal('project__status');
+    expect(idFor(afterAddingCollisions, 'metadata:/contributor_ci__name')).to.equal('contributor_ci__name');
+    expect(idFor(afterAddingCollisions, 'metadata:/project/status')).to.equal(initialProjectStatus);
+    expect(idFor(afterAddingCollisions, 'metadata:/dc:accessRights')).to.equal(initialAccessRights);
+    expect(idFor(afterAddingCollisions, 'metadata:/contributor_ci/name')).to.equal(initialContributorName);
+    expect(idFor(afterAddingCollisions, 'metadata:/contributor_ci/dot.key[0]')).to.equal(initialDotKey);
+    expect(idFor(afterAddingCollisions, 'metadata:/form')).to.equal(initialMetaForm);
+    expect(idFor(afterAddingCollisions, 'metadata:/created')).to.equal(initialMetaCreated);
+
+    // An explicit override cannot silently relocate another active field's default ID.
+    expect(() =>
+      derive(buildSharedCatalogue([contract(expanded, 'draft')], 'rdmp', []), {
+        ...base,
+        overrides: { 'metadata:/project/status': { id: 'project__status' } },
+      })
+    ).to.throw('FORBIDDEN');
+
+    const reversed = Object.fromEntries(Object.entries(expanded).reverse());
     expect([...derive(buildSharedCatalogue([contract(reversed, 'draft')], 'rdmp', [])).keys()]).to.deep.equal([
-      ...fields.keys(),
+      ...afterAddingCollisions.keys(),
     ]);
-    expect(derive(shared, { ...base, exposure: undefined }).size).to.equal(0);
+    expect(derive(initial, { ...base, exposure: undefined }).size).to.equal(0);
     expect([
-      ...derive(shared, {
+      ...derive(initial, {
         ...base,
         exposure: 'allowlist',
         include: ['metadata:/contributor_ci'],
         exclude: ['metadata:/contributor_ci/name'],
       }).keys(),
-    ]).to.deep.equal(['contributor_ci__dot_key_0_']);
+    ]).to.deep.equal([initialDotKey]);
   });
 });

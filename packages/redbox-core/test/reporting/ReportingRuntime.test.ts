@@ -253,9 +253,17 @@ describe('Reporting runtime form and identity boundaries', () => {
     expect([...explicit.fields.keys()]).to.deep.equal(['created', 'faculty', 'workflowStage']);
     useCatalogue({ 'metadata:/faculty': { type: 'category', operations: ['filter', 'group', 'read'] } });
     const catalogue = await runtimeReportingRegistry(principal, 'rdmp');
+    const fieldByCatalogueId = (
+      registry: Awaited<ReturnType<typeof runtimeReportingRegistry>>,
+      catalogueId: string
+    ) => [...registry.fields.values()].find(field => field.catalogueId === catalogueId);
     expect(catalogue.fields.get('faculty')?.operations).to.include('group');
-    expect(catalogue.fields.get('branch__first')?.operations).to.include('group');
-    expect(catalogue.fields.get('branch__followup')?.operations).to.deep.equal(['read']);
+    const firstField = fieldByCatalogueId(catalogue, 'metadata:/branch/first');
+    const followupField = fieldByCatalogueId(catalogue, 'metadata:/branch/followup');
+    expect(firstField?.id).to.match(/^branch__first_[a-f0-9]{8}$/);
+    expect(followupField?.id).to.match(/^branch__followup_[a-f0-9]{8}$/);
+    expect(firstField?.operations).to.include('group');
+    expect(followupField?.operations).to.deep.equal(['read']);
     let record = storedRecord('rdmp-record', { metadata: { branch: { first: 'yes', followup: 'yes' }, faculty: 'A' } });
     const service = new ReportingServices.Reporting({
       registry: runtimeReportingRegistry,
@@ -278,14 +286,14 @@ describe('Reporting runtime form and identity boundaries', () => {
     expect(discovered.schemaRevision).to.equal(catalogue.schemaRevision);
     for (const field of discovered.fields) expect(field).not.to.have.any.keys('path', 'tokens', 'catalogueId');
     await expectFailure(
-      service.execute(principal, { operation: 'group', recordType: 'rdmp', groupBy: ['branch__followup'] }),
+      service.execute(principal, { operation: 'group', recordType: 'rdmp', groupBy: [followupField!.id] }),
       'INVALID_QUERY'
     );
-    expect(await service.execute(principal, query)).to.have.nested.property('fields.branch__followup', 'yes');
+    expect(await service.execute(principal, query)).to.have.nested.property(`fields.${followupField!.id}`, 'yes');
     record = storedRecord('rdmp-record', { metadata: { branch: { first: 'no', followup: 'yes' }, faculty: 'A' } });
-    expect(await service.execute(principal, query)).to.have.nested.property('fields.branch__followup', null);
+    expect(await service.execute(principal, query)).to.have.nested.property(`fields.${followupField!.id}`, null);
     expect(await service.execute(principal, { operation: 'records', recordType: 'rdmp' })).to.have.nested.property(
-      'items[0].fields.branch__followup',
+      `items[0].fields.${followupField!.id}`,
       null
     );
   });
@@ -332,7 +340,7 @@ describe('Reporting runtime form and identity boundaries', () => {
     });
     const fields = (await runtimeReportingRegistry(principal, 'rdmp')).fields;
     expect(fields.has('faculty')).to.equal(false);
-    expect(fields.has('group__child')).to.equal(false);
+    expect([...fields.values()].some(field => field.catalogueId === 'metadata:/group/child')).to.equal(false);
     expect(fields.has('sensitiveData')).to.equal(false);
     expect(fields.has('amount')).to.equal(false);
     const reporting = sails.config.recordtype.rdmp.reporting!;
@@ -355,7 +363,7 @@ describe('Reporting runtime form and identity boundaries', () => {
     useForms({ 'rdmp-view': { ...outline, componentDefinitions: [text(exact), group] } });
     useCatalogue();
     const registry = await runtimeReportingRegistry(principal, 'rdmp');
-    expect(registry.fields.has('custom__omitted')).to.equal(false);
+    expect([...registry.fields.values()].some(item => item.catalogueId === 'metadata:/custom/omitted')).to.equal(false);
     const field = [...registry.fields.values()].find(item => item.tokens?.[1] === exact);
     expect(field?.tokens).to.deep.equal(['metadata', exact]);
     const record = storedRecord('exact', {
@@ -411,7 +419,9 @@ describe('Reporting runtime form and identity boundaries', () => {
 
     useCatalogue();
     const catalogue = await runtimeReportingRegistry(principal, 'rdmp');
-    expect(catalogue.fields.get('contributor_ci__name')?.tokens).to.deep.equal(['metadata', 'contributor_ci', 'name']);
+    const ciName = [...catalogue.fields.values()].find(field => field.catalogueId === 'metadata:/contributor_ci/name');
+    expect(ciName?.id).to.match(/^contributor_ci__name_[a-f0-9]{8}$/);
+    expect(ciName?.tokens).to.deep.equal(['metadata', 'contributor_ci', 'name']);
     const metadata = await projectReportingMetadata(
       principal,
       storedRecord('contributor', {
@@ -421,59 +431,185 @@ describe('Reporting runtime form and identity boundaries', () => {
     expect(metadata).to.deep.equal({ contributor_ci: { name: 'A' } });
   });
 
-  it('gates fields with expressions and visibility behaviours from bulk analytics', async () => {
+  it('fails closed on record retrieval and analytics for expressions, behaviours, runTemplate, and parent-container expressions', async () => {
+    const asRecord = (result: unknown) => result as import('../../src/reporting/types').ReportingRecord;
+    const createService = (record: ReturnType<typeof storedRecord>) =>
+      new ReportingServices.Reporting({
+        registry: runtimeReportingRegistry,
+        provider: () => ({
+          executeReporting: async () => ({
+            total: 1,
+            returned: 1,
+            truncated: false,
+            offset: 0,
+            items: [record.redboxOid],
+          }),
+        }),
+        records: { getMeta: async () => record, hasViewAccess: () => true },
+        project: projectReportingMetadata,
+        search: async () => [record.redboxOid],
+      });
+
+    // 1. False visibility expression on a leaf field.
     const expression: FormConfigFrame['componentDefinitions'][number] = {
       ...text('faculty'),
-      expressions: [{ name: 'show-faculty', config: { template: 'false', target: 'field.visible' } }],
+      expressions: [{ name: 'hide-sensitive-field', config: { template: 'false', target: 'field.visible' } }],
     };
     useForms({ 'rdmp-view': { ...outline, componentDefinitions: [expression, text('regular')] } });
     useCatalogue();
-    expect((await runtimeReportingRegistry(principal, 'rdmp')).fields.get('faculty')?.operations).to.deep.equal([
-      'read',
-    ]);
+    sails.config.recordtype.rdmp.reporting!.searchCore = 'safe_core';
+    sails.config.recordtype.rdmp.reporting!.searchFullTextVisibleToAllReportingRoles = true;
+    const exprRecord = storedRecord('expr-1', { metadata: { faculty: 'Secret Faculty', regular: 'Visible' } });
+    const exprService = createService(exprRecord);
+    const exprRegistry = await runtimeReportingRegistry(principal, 'rdmp');
+    expect(exprRegistry.fields.has('faculty')).to.equal(false);
+    expect(exprRegistry.fields.get('regular')?.operations).to.deep.equal(['read']);
+    const exprGet = asRecord(await exprService.getRecord(principal, { recordType: 'rdmp', oid: 'expr-1' }));
+    expect(exprGet.fields).not.to.have.property('faculty');
+    expect(exprGet.fields.regular).to.equal('Visible');
+    const exprList = await exprService.execute(principal, { operation: 'records', recordType: 'rdmp' });
+    expect(exprList).to.have.nested.property('items[0].fields.regular', 'Visible');
+    expect((exprList as { items: Array<{ fields: Record<string, unknown> }> }).items[0].fields).not.to.have.property(
+      'faculty'
+    );
+    const exprSearch = await exprService.execute(principal, { operation: 'search', recordType: 'rdmp', text: 'Visible' });
+    expect((exprSearch as { items: Array<{ fields: Record<string, unknown> }> }).items[0].fields).not.to.have.property(
+      'faculty'
+    );
+    expect(await projectReportingMetadata(principal, exprRecord)).to.deep.equal({ regular: 'Visible' });
+
+    // Explicit mode also fails closed for expression-controlled fields even with includeConditionalReadFields: true.
+    sails.config.recordtype = {
+      rdmp: {
+        ...recordTypes.rdmp,
+        reporting: { ...recordTypes.rdmp.reporting!, includeConditionalReadFields: true },
+      },
+    };
+    expect((await runtimeReportingRegistry(principal, 'rdmp')).fields.has('faculty')).to.equal(false);
+
     useCatalogue({ 'metadata:/faculty': { type: 'category', operations: ['group'] } });
     await expectFailure(runtimeReportingRegistry(principal, 'rdmp'), 'FORBIDDEN');
 
-    const form: FormConfigFrame = {
-      ...outline,
-      behaviours: [
-        {
-          name: 'hide',
-          condition: 'true',
-          actions: [
-            {
-              type: 'setUIProperties',
-              config: { properties: [{ target: 'field.visible', fieldPath: 'faculty', value: false }] },
-            },
-          ],
-        },
-      ],
-    };
-    useForms({ 'rdmp-view': form });
-    await expectFailure(runtimeReportingRegistry(principal, 'rdmp'), 'FORBIDDEN');
-  });
+    // 2. Behaviour setting field.visible to false (setUIProperties and setUIProperty).
+    const actions: NonNullable<FormConfigFrame['behaviours']>[number]['actions'] = [
+      {
+        type: 'setUIProperties',
+        config: { properties: [{ target: 'field.visible', fieldPath: 'faculty', value: false }] },
+      },
+      {
+        type: 'setUIProperty',
+        config: { target: 'field.visible', fieldPath: 'faculty', value: false },
+      },
+    ];
+    for (const action of actions) {
+      const behaviourForm: FormConfigFrame = {
+        ...outline,
+        behaviours: [{ name: 'hide', condition: 'true', actions: [action] }],
+      };
+      useForms({ 'rdmp-view': behaviourForm });
+      useCatalogue();
+      const behaviourRecord = storedRecord('beh-1', { metadata: { faculty: 'Hidden By Behaviour' } });
+      const behaviourService = createService(behaviourRecord);
+      expect((await runtimeReportingRegistry(principal, 'rdmp')).fields.has('faculty')).to.equal(false);
+      expect(
+        asRecord(await behaviourService.getRecord(principal, { recordType: 'rdmp', oid: 'beh-1' })).fields
+      ).not.to.have.property('faculty');
+      expect(await projectReportingMetadata(principal, behaviourRecord)).to.deep.equal({});
+      useCatalogue({ 'metadata:/faculty': { type: 'category', operations: ['group'] } });
+      await expectFailure(runtimeReportingRegistry(principal, 'rdmp'), 'FORBIDDEN');
+    }
 
-  it('treats template-applied field assignments as conditional visibility', async () => {
-    const config = {
+    // 3. Visibility controlled by runTemplate with applyResults: true.
+    const templateConfig = {
       template: '{"fieldPath": "/faculty", "target": "field.visible", "value": false}',
       applyResults: true,
     };
-    const form: FormConfigFrame = {
+    const templateForm: FormConfigFrame = {
       ...outline,
-      behaviours: [{ name: 'hide', condition: 'true', actions: [{ type: 'runTemplate', config }] }],
+      behaviours: [{ name: 'hide-template', condition: 'true', actions: [{ type: 'runTemplate', config: templateConfig }] }],
     };
-    useForms({ 'rdmp-view': form });
+    useForms({ 'rdmp-view': templateForm });
     useCatalogue();
-    expect((await runtimeReportingRegistry(principal, 'rdmp')).fields.get('faculty')?.operations).to.deep.equal([
-      'read',
-    ]);
+    const templateRecord = storedRecord('tpl-1', { metadata: { faculty: 'Hidden By Template' } });
+    const templateService = createService(templateRecord);
+    expect((await runtimeReportingRegistry(principal, 'rdmp')).fields.has('faculty')).to.equal(false);
+    expect(
+      asRecord(await templateService.getRecord(principal, { recordType: 'rdmp', oid: 'tpl-1' })).fields
+    ).not.to.have.property('faculty');
+    expect(await projectReportingMetadata(principal, templateRecord)).to.deep.equal({});
     useCatalogue({ 'metadata:/faculty': { type: 'category', operations: ['group', 'read'] } });
     await expectFailure(runtimeReportingRegistry(principal, 'rdmp'), 'FORBIDDEN');
-    config.applyResults = false;
+    templateConfig.applyResults = false;
     expect((await runtimeReportingRegistry(principal, 'rdmp')).fields.get('faculty')?.operations).to.deep.equal([
       'group',
       'read',
     ]);
+    expect(
+      asRecord(await templateService.getRecord(principal, { recordType: 'rdmp', oid: 'tpl-1' })).fields.faculty
+    ).to.equal('Hidden By Template');
+
+    // 4. Conditional visibility inherited from a parent container (modeled group and transparent tab container).
+    const hiddenGroup: FormConfigFrame['componentDefinitions'][number] = {
+      name: 'restrictedGroup',
+      component: { class: 'GroupComponent', config: { componentDefinitions: [text('nestedSecret')] } },
+      model: { class: 'GroupModel', config: {} },
+      expressions: [{ name: 'hide-group', config: { template: 'false', target: 'component.visible' } }],
+    };
+    const hiddenTabs: FormConfigFrame['componentDefinitions'][number] = {
+      name: 'restrictedTabs',
+      component: {
+        class: 'TabComponent',
+        config: {
+          tabs: [
+            {
+              name: 'page',
+              component: { class: 'TabContentComponent', config: { componentDefinitions: [text('tabSecret')] } },
+            },
+          ],
+        },
+      },
+      expressions: [{ name: 'hide-tabs', config: { template: 'false', target: 'component.visible' } }],
+    };
+    useForms({
+      'rdmp-view': { ...outline, componentDefinitions: [text('regular'), hiddenGroup, hiddenTabs] },
+    });
+    useCatalogue();
+    const parentRecord = storedRecord('parent-1', {
+      metadata: { regular: 'Visible', restrictedGroup: { nestedSecret: 'Top Secret' }, tabSecret: 'Hidden Tab' },
+    });
+    const parentService = createService(parentRecord);
+    const parentRegistry = await runtimeReportingRegistry(principal, 'rdmp');
+    expect(parentRegistry.fields.has('regular')).to.equal(true);
+    expect(
+      [...parentRegistry.fields.values()].some(field => field.catalogueId === 'metadata:/restrictedGroup/nestedSecret')
+    ).to.equal(false);
+    expect(parentRegistry.fields.has('tabSecret')).to.equal(false);
+    const parentGet = asRecord(await parentService.getRecord(principal, { recordType: 'rdmp', oid: 'parent-1' }));
+    expect(parentGet.fields.regular).to.equal('Visible');
+    expect(parentGet.fields).not.to.have.property('tabSecret');
+    expect(Object.values(parentGet.fields)).not.to.include('Top Secret');
+    expect(await projectReportingMetadata(principal, parentRecord)).to.deep.equal({ regular: 'Visible' });
+  });
+
+  it('preserves explicit-mode createdOn semantics without falling back to dateCreated', async () => {
+    const asRecord = (result: unknown) => result as import('../../src/reporting/types').ReportingRecord;
+    const withoutCreatedOn = storedRecord('no-created', { dateCreated: '2026-05-01T00:00:00Z' });
+    delete (withoutCreatedOn.metaMetadata as { createdOn?: string }).createdOn;
+    const service = new ReportingServices.Reporting({
+      registry: runtimeReportingRegistry,
+      provider: () => {
+        throw new Error('Unexpected storage query');
+      },
+      records: { getMeta: async () => withoutCreatedOn, hasViewAccess: () => true },
+      project: projectReportingMetadata,
+      search: async () => [],
+    });
+    const explicitResult = asRecord(await service.getRecord(principal, { recordType: 'rdmp', oid: 'no-created' }));
+    expect(explicitResult.fields.created).to.equal(null);
+
+    useCatalogue();
+    const catalogueResult = asRecord(await service.getRecord(principal, { recordType: 'rdmp', oid: 'no-created' }));
+    expect(catalogueResult.fields.created).to.equal('2026-05-01T00:00:00Z');
   });
 
   it('prunes hidden non-question controls without pruning generated conditional questions', async () => {
@@ -518,7 +654,7 @@ describe('Reporting runtime form and identity boundaries', () => {
     const path = (name: string) => viewPath(['metadata', 'branch', name]);
     expect(paths?.get(path('first'))).to.equal('unconditional');
     expect(paths?.get(path('followup'))).to.equal('record-conditional');
-    expect(paths?.get(path('visibleControl'))).to.equal('record-conditional');
+    expect(paths?.get(path('visibleControl'))).to.equal('unverified-conditional');
     expect(paths?.has(path('hiddenComponent'))).to.equal(false);
     expect(paths?.has(path('hiddenLayout'))).to.equal(false);
   });
@@ -556,9 +692,9 @@ describe('Reporting runtime form and identity boundaries', () => {
     });
     useCatalogue();
     const fields = (await runtimeReportingRegistry(principal, 'rdmp')).fields;
-    expect(fields.has('defaultGroup__child')).to.equal(true);
+    expect([...fields.values()].some(field => field.catalogueId === 'metadata:/defaultGroup/child')).to.equal(true);
     expect(fields.has('defaultTabChild')).to.equal(true);
-    expect(fields.has('customGroup__child')).to.equal(false);
+    expect([...fields.values()].some(field => field.catalogueId === 'metadata:/customGroup/child')).to.equal(false);
     expect(fields.has('customTabChild')).to.equal(false);
   });
 

@@ -582,6 +582,9 @@ export class FormOverride {
     // Apply the transform.
     const hasTransform = !!transformComponentClassName && !!transformFunc;
     const result = hasTransform ? transformFunc.call(this, original, formMode) : original;
+    if (hasTransform && original.expressions?.length && !result.expressions?.length) {
+      result.expressions = original.expressions;
+    }
     if (original.readShape !== undefined) result.readShape = original.readShape;
     if (original.relatedDisplay !== undefined) {
       result.relatedDisplay = { ...original.relatedDisplay };
@@ -2029,6 +2032,9 @@ export class FormOverride {
         []) as typeof panel.component.config.componentDefinitions;
       this.propertiesHelper.sharedPopulateFieldLayoutConfig(panel.layout.config, panelFrame.layout?.config);
       this.propertiesHelper.setPropOverride('buttonLabel', panel.layout.config, panelFrame.layout?.config);
+      if (tab.expressions?.length) {
+        panel.expressions = tab.expressions;
+      }
 
       target.component.config?.panels.push(panel);
     });

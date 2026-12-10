@@ -16,6 +16,7 @@ const envelope = new Map([
   ['record:lastModified', 'lastModified'],
   ['record:form', 'form'],
 ]);
+const envelopeAliases = new Set(envelope.values());
 
 type FieldSemantics = Pick<ReportingFieldDefinition, 'type' | 'operations' | 'array'>;
 
@@ -49,6 +50,25 @@ export function validReportingOperations(field: FieldSemantics): boolean {
   );
 }
 
+function defaultFieldId(field: SharedCatalogueField): string {
+  const alias = envelope.get(field.canonicalId);
+  if (alias !== undefined) return alias;
+  const key = field.tokens[1];
+  if (
+    field.canonicalId.startsWith('metadata:') &&
+    field.tokens.length === 2 &&
+    !envelopeAliases.has(key) &&
+    reportingIdSchema.safeParse(key).success
+  )
+    return key;
+  const base = field.tokens
+    .slice(1)
+    .map(token => token.replace(/[^A-Za-z0-9_-]/g, '_'))
+    .join('__');
+  const stem = /^[A-Za-z]/.test(base) ? base : `field_${base}`;
+  return `${stem.slice(0, 71)}_${createHash('sha256').update(field.canonicalId).digest('hex').slice(0, 8)}`;
+}
+
 function allocateIds(
   fields: readonly { field: SharedCatalogueField; override?: ReportingFieldOverride }[]
 ): Map<string, string> {
@@ -63,33 +83,7 @@ function allocateIds(
     if (override?.id !== undefined) reserve(field.canonicalId, override.id);
   }
   for (const { field } of fields) {
-    const id = envelope.get(field.canonicalId);
-    if (id !== undefined && !ids.has(field.canonicalId)) reserve(field.canonicalId, id);
-  }
-  // Keep literal top-level names stable when a sanitized or nested name produces the same stem.
-  for (const { field } of fields) {
-    const key = field.tokens[1];
-    if (
-      field.canonicalId.startsWith('metadata:') &&
-      field.tokens.length === 2 &&
-      !ids.has(field.canonicalId) &&
-      !taken.has(key) &&
-      reportingIdSchema.safeParse(key).success
-    )
-      reserve(field.canonicalId, key);
-  }
-  for (const { field } of fields) {
-    if (ids.has(field.canonicalId)) continue;
-    const base = field.tokens
-      .slice(1)
-      .map(token => token.replace(/[^A-Za-z0-9_-]/g, '_'))
-      .join('__');
-    const stem = /^[A-Za-z]/.test(base) ? base : `field_${base}`;
-    const id =
-      !taken.has(stem) && reportingIdSchema.safeParse(stem).success
-        ? stem
-        : `${stem.slice(0, 71)}_${createHash('sha256').update(field.canonicalId).digest('hex').slice(0, 8)}`;
-    reserve(field.canonicalId, id);
+    if (!ids.has(field.canonicalId)) reserve(field.canonicalId, defaultFieldId(field));
   }
   return ids;
 }
@@ -142,6 +136,13 @@ export function deriveReportingFieldsFromCatalogue(
         )
       : [];
     if (visibility.includes(undefined)) continue;
+    const unverified =
+      visibility.includes('unverified-conditional') ||
+      field.conditional.reasons.some(reason => reason !== 'question-tree-rule');
+    if (unverified) {
+      if (override?.operations?.some(operation => operation !== 'read')) throw new ReportingError('FORBIDDEN');
+      continue;
+    }
     const conditional = field.conditional.isConditional || visibility.includes('record-conditional');
     const readOnly = conditional || !field.availableInAllVariants || field.isRelatedDisplayTarget;
     if (readOnly && override?.operations?.some(operation => operation !== 'read'))

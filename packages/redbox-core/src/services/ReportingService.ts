@@ -231,7 +231,7 @@ export namespace Services {
             : undefined
           : readByTokens(record, tokens);
         const created =
-          field.path === 'metaMetadata.createdOn' ? (value ?? readByTokens(record, ['dateCreated'])) : value;
+          field.catalogueId === 'record:createdOn' ? (value ?? readByTokens(record, ['dateCreated'])) : value;
         fields[field.id] = scalarValue(created, field);
       }
       return { oid: record.redboxOid, recordType, fields };
