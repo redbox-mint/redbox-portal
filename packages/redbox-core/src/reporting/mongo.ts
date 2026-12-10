@@ -1,3 +1,5 @@
+import { storedValue } from '../record-catalogue/mongo-value';
+import { fieldTokens, isMetadataField } from './field-path';
 import type { Document } from 'mongodb';
 /** Minimal driver contract keeps storage hooks compatible across pinned Mongo driver versions. */
 export interface ReportingMongoCollection {
@@ -22,48 +24,69 @@ import {
   type ReportingProvider,
   type ReportingPage,
   type ReportingGroup,
+  type ReportingFieldDefinition,
 } from './types';
 
-const dateValue = (path: string): Document => ({
-  $convert: { input: `$${path}`, to: 'date', onError: null, onNull: null },
+function fieldValue(field: ReportingFieldDefinition): unknown {
+  return field.catalogueId === 'record:createdOn'
+    ? { $ifNull: ['$metaMetadata.createdOn', '$dateCreated'] }
+    : storedValue(fieldTokens(field));
+}
+const dateValue = (field: ReportingFieldDefinition): Document => ({
+  $convert: { input: fieldValue(field), to: 'date', onError: null, onNull: null },
 });
-function typedValue(path: string, type: string): Document {
-  const ref = `$${path}`;
+function typedValue(field: ReportingFieldDefinition, type = field.type): Document {
   return {
-    $cond: [
-      type === 'number'
-        ? { $and: [{ $isNumber: ref }, { $gte: [ref, -Number.MAX_VALUE] }, { $lte: [ref, Number.MAX_VALUE] }] }
-        : { $eq: [{ $type: ref }, type === 'boolean' ? 'bool' : 'string'] },
-      ref,
-      null,
-    ],
+    $let: {
+      vars: { value: fieldValue(field) },
+      in: {
+        $cond: [
+          type === 'number'
+            ? {
+                $and: [
+                  { $isNumber: '$$value' },
+                  { $gte: ['$$value', -Number.MAX_VALUE] },
+                  { $lte: ['$$value', Number.MAX_VALUE] },
+                ],
+              }
+            : { $eq: [{ $type: '$$value' }, type === 'boolean' ? 'bool' : 'string'] },
+          '$$value',
+          null,
+        ],
+      },
+    },
   };
 }
 /** One normalized array contract for grouping and null-bucket drilldown. */
-function categoryArrayValues(path: string): Document {
+function categoryArrayValues(field: ReportingFieldDefinition): Document {
   return {
     $let: {
-      vars: {
-        values: {
-          $setUnion: [
-            {
-              $cond: [
-                { $isArray: `$${path}` },
+      vars: { value: fieldValue(field) },
+      in: {
+        $let: {
+          vars: {
+            values: {
+              $setUnion: [
                 {
-                  $filter: {
-                    input: `$${path}`,
-                    as: 'item',
-                    cond: { $eq: [{ $type: '$$item' }, 'string'] },
-                  },
+                  $cond: [
+                    { $isArray: '$$value' },
+                    {
+                      $filter: {
+                        input: '$$value',
+                        as: 'item',
+                        cond: { $eq: [{ $type: '$$item' }, 'string'] },
+                      },
+                    },
+                    [{ $cond: [{ $eq: [{ $type: '$$value' }, 'string'] }, '$$value', null] }],
+                  ],
                 },
-                [typedValue(path, 'category')],
+                [],
               ],
             },
-            [],
-          ],
+          },
+          in: { $cond: [{ $eq: [{ $size: '$$values' }, 0] }, [null], '$$values'] },
         },
       },
-      in: { $cond: [{ $eq: [{ $size: '$$values' }, 0] }, [null], '$$values'] },
     },
   };
 }
@@ -71,13 +94,13 @@ function filterMatch(filter: ReportingFilter, registry: ReportingRegistry): Docu
   const field = requireReportingField(registry, filter.field, 'filter');
   if (filter.operator === 'missing') {
     if (field.array) {
-      return { $expr: { [filter.value ? '$eq' : '$ne']: [categoryArrayValues(field.path), [null]] } };
+      return { $expr: { [filter.value ? '$eq' : '$ne']: [categoryArrayValues(field), [null]] } };
     }
-    const value = field.type === 'date' ? dateValue(field.path) : typedValue(field.path, field.type);
+    const value = field.type === 'date' ? dateValue(field) : typedValue(field);
     return { $expr: { [filter.value ? '$eq' : '$ne']: [value, null] } };
   }
   if (field.type === 'date') {
-    const value = dateValue(field.path);
+    const value = dateValue(field);
     if (filter.operator === 'between') {
       const range = reportingRange(filter.start, filter.end, registry.limits);
       return { $expr: { $and: [{ $ne: [value, null] }, { $gte: [value, range.start] }, { $lt: [value, range.end] }] } };
@@ -86,10 +109,13 @@ function filterMatch(filter: ReportingFilter, registry: ReportingRegistry): Docu
     return { $expr: { $in: [value, inputs.map(input => reportingDate(String(input)))] } };
   }
   if (filter.operator === 'between') throw new ReportingError('INVALID_QUERY');
-  if (field.array) return { [field.path]: filter.operator === 'eq' ? { $eq: filter.value } : { $in: filter.values } };
+  if (field.array) {
+    const values = filter.operator === 'eq' ? [filter.value] : filter.values;
+    return { $expr: { $gt: [{ $size: { $setIntersection: [categoryArrayValues(field), { $literal: values }] } }, 0] } };
+  }
   // Scalar drilldowns share grouping's type contract. Treat caller strings as
   // literals, including values beginning with Mongo's expression prefix "$".
-  const value = typedValue(field.path, field.type);
+  const value = typedValue(field);
   return {
     $expr:
       filter.operator === 'eq'
@@ -106,8 +132,21 @@ export function compileReportingPipeline(
   const query = validateReportingQuery(input, registry);
   if (query.operation === 'search' || query.operation === 'get_record') throw new ReportingError('INVALID_QUERY');
   const matches: Document[] = [reportingMongoAuthorization(principal), { 'metaMetadata.type': query.recordType }];
-  if (reportingFieldsUsed(query).some(id => registry.fields.get(id)?.path.startsWith('metadata.'))) {
-    matches.push({ 'metaMetadata.form': { $in: registry.forms } });
+  const usesMetadata = reportingFieldsUsed(query).some(id => {
+    const field = registry.fields.get(id);
+    return field && isMetadataField(field);
+  });
+  if (usesMetadata) {
+    matches.push(
+      registry.variants
+        ? {
+            $or: registry.variants.map(variant => ({
+              'workflow.stage': variant.workflowStage,
+              'metaMetadata.form': variant.form,
+            })),
+          }
+        : { 'metaMetadata.form': { $in: registry.forms } }
+    );
   }
   matches.push(...(query.filters ?? []).map(filter => filterMatch(filter, registry)));
   const pipeline: Document[] = [{ $match: { $and: matches } }];
@@ -143,7 +182,7 @@ export function compileReportingPipeline(
     const histogram = query.dateHistogram;
     const field = requireReportingField(registry, histogram.field, 'histogram');
     const range = reportingRange(histogram.start, histogram.end, registry.limits);
-    const date = dateValue(field.path);
+    const date = dateValue(field);
     pipeline.push({
       $match: { $expr: { $and: [{ $ne: [date, null] }, { $gte: [date, range.start] }, { $lt: [date, range.end] }] } },
     });
@@ -164,9 +203,9 @@ export function compileReportingPipeline(
       const key = `d${index}`;
       if (field.array) {
         // Count a record once per distinct array value, retaining a null bucket for empty/missing arrays.
-        project[key] = categoryArrayValues(field.path);
+        project[key] = categoryArrayValues(field);
         arrayDimension = key;
-      } else project[key] = typedValue(field.path, field.type);
+      } else project[key] = typedValue(field);
       groupId[key] = `$${key}`;
       dimensions[id] = `$_id.${key}`;
     });
@@ -177,7 +216,7 @@ export function compileReportingPipeline(
         metrics.count = `$${key}`;
       } else {
         const field = requireReportingField(registry, metric.field, metric.operation);
-        project[key] = typedValue(field.path, 'number');
+        project[key] = typedValue(field, 'number');
         group[key] = { [metric.operation === 'sum' ? '$sum' : '$avg']: `$${key}` };
         metrics[metric.id] = `$${key}`;
       }

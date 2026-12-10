@@ -1,3 +1,4 @@
+import { storedValue } from '../record-catalogue/mongo-value';
 import type { Document } from 'mongodb';
 import { recordRoleNames } from '../reporting/authorization';
 import { buildCatalogue, gridError } from './catalogue';
@@ -28,24 +29,7 @@ export interface CollectionMongoSource {
   ): { toArray(): Promise<Document[]>; close(): Promise<void> };
 }
 const literal = (value: unknown): Document => ({ $literal: value });
-/** Exact object keys, never Mongo's implicit traversal/flattening through stored arrays. */
-function storedValue(tokens: readonly string[]): unknown {
-  return tokens.reduce<unknown>(
-    (input, field) => ({
-      $let: {
-        vars: { parent: input },
-        in: {
-          $cond: [
-            { $eq: [{ $type: '$$parent' }, 'object'] },
-            { $getField: { input: '$$parent', field: literal(field) } },
-            null,
-          ],
-        },
-      },
-    }),
-    '$$ROOT'
-  );
-}
+
 function normalizedValue(input: unknown, type: GridScalar): Document {
   const ref = '$$value';
   let expression: Document;

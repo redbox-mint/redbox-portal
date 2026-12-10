@@ -38,6 +38,8 @@ const schema = z.object({
   limits: z.record(z.string(), z.number()),
   dateSemantics: z.string(),
   metadataFormCoverage: z.array(z.string()),
+  schemaRevision: z.string().optional(),
+  workflowStageCoverage: z.array(z.string()).optional(),
 });
 export const reportingApiRoutes = [
   apiRoute(
