@@ -47,7 +47,9 @@ For example, include `record:createdOn` to retain the semantic reporting ID
 keyed by canonical ID to retain an existing semantic ID or explicitly enable
 supported analytics operations. `workflowStages` can narrow coverage, which
 otherwise includes all configured workflow steps. The reporting schema includes
-the covered stage names and a revision.
+the covered stage names and a revision. Unfiltered counts and lists include all
+authorized records of the type. Records outside the covered forms and stages
+return null for catalogue metadata fields.
 
 A metadata field must be visible to the caller in every covered form that declares
 it. Partial-variant fields and related display targets are read-only.
@@ -55,5 +57,5 @@ it. Partial-variant fields and related display targets are read-only.
 Records with inactive question-tree branches return null for those answers.
 
 Existing `source: 'explicit'` configurations and configs that omit `source`
-continue to use configured `fields` and `forms`. Full-text search remains an
-explicit configuration option.
+continue to use configured `fields` and `forms`. Full-text search in either mode
+requires a configured `searchCore` and `searchFullTextVisibleToAllReportingRoles: true`.

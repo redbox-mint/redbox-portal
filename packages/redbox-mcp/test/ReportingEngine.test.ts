@@ -21,7 +21,7 @@ import { createReportingMcpServer } from '../src/server';
   'MCP over the real ReportingService and Mongo provider',
   function () {
     this.timeout(15000);
-    it('demonstrates direct, count, group, time series and permission-safe record drilldown with the standard client', async () => {
+    it('demonstrates count, group, time series, drilldown and opt-in search with the standard client', async () => {
       const connection = await MongoClient.connect(process.env.REDBOX_REPORTING_MONGO_URL!);
       const database = connection.db(`redbox_mcp_test_${randomUUID().replaceAll('-', '')}`);
       const collection = database.collection<RecordModel>('record');
@@ -65,13 +65,19 @@ import { createReportingMcpServer } from '../src/server';
           },
         },
       };
+      const catalogueFields = new Map(types.rdmp.reporting!.fields!.map(field => [field.id, field]));
       const registry = (actor: typeof principal, recordType: string) =>
         resolveReportingRegistry(
           actor,
           recordType,
           { ...reporting, enabled: true },
           types,
-          async () => new Set(['metadata.faculty'])
+          async () => new Set(['metadata.faculty']),
+          async () => ({
+            fields: catalogueFields,
+            forms: ['rdmp-view'],
+            variants: [{ workflowStage: 'draft', form: 'rdmp-view' }],
+          })
         );
       const provider = new MongoReportingProvider(collection, registry);
       const service = new ReportingService.Services.Reporting({
@@ -163,12 +169,27 @@ import { createReportingMcpServer } from '../src/server';
         assert.ok(!JSON.stringify(record).includes('private-value'));
         const denied = await client.callTool({ name: 'get_record', arguments: { recordType: 'rdmp', oid: 'hidden' } });
         assert.equal(denied.isError, true);
-        const search = await client.callTool({
+        const searchRequest = {
           name: 'search_records',
           arguments: { recordType: 'rdmp', text: 'machine learning' },
-        });
+        };
+        const search = await client.callTool(searchRequest);
         assert.equal(Reflect.get(search.structuredContent as object, 'returned'), 1);
         assert.equal(Reflect.get(search.structuredContent as object, 'truncated'), null);
+
+        const catalogue = {
+          source: 'catalogue' as const,
+          enabled: true,
+          allowedRoles: ['Researcher'],
+          searchCore: 'default',
+        };
+        types.rdmp.reporting = catalogue;
+        const forbidden = await client.callTool(searchRequest);
+        assert.equal(forbidden.isError, true);
+        assert.deepEqual(forbidden.structuredContent, { error: { code: 'FORBIDDEN' } });
+        types.rdmp.reporting = { ...catalogue, searchFullTextVisibleToAllReportingRoles: true };
+        const catalogueSearch = await client.callTool(searchRequest);
+        assert.deepEqual(catalogueSearch.structuredContent, search.structuredContent);
       } finally {
         await client.close();
         await server.close();

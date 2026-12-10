@@ -2,7 +2,12 @@ import { createHash } from 'node:crypto';
 import type { SharedCatalogueField, SharedFieldCatalogue } from '../record-catalogue/types';
 import { isReportingFieldPath, variantKey, viewPath } from './field-path';
 import { reportingIdSchema } from './query';
-import { ReportingError, type RecordTypeReportingConfig, type ReportingFieldDefinition } from './types';
+import {
+  ReportingError,
+  type RecordTypeReportingConfig,
+  type ReportingFieldDefinition,
+  type ReportingFieldOverride,
+} from './types';
 import type { VisibilityByPath } from './visibility';
 
 const envelope = new Map([
@@ -45,8 +50,7 @@ export function validReportingOperations(field: FieldSemantics): boolean {
 }
 
 function allocateIds(
-  fields: readonly SharedCatalogueField[],
-  overrides: NonNullable<RecordTypeReportingConfig['overrides']>
+  fields: readonly { field: SharedCatalogueField; override?: ReportingFieldOverride }[]
 ): Map<string, string> {
   const ids = new Map<string, string>();
   const taken = new Set<string>();
@@ -55,9 +59,26 @@ function allocateIds(
     taken.add(id);
     ids.set(key, id);
   };
-  for (const [key, override] of Object.entries(overrides)) if (override.id !== undefined) reserve(key, override.id);
-  for (const [key, id] of envelope) if (!ids.has(key)) reserve(key, id);
-  for (const field of fields) {
+  for (const { field, override } of fields) {
+    if (override?.id !== undefined) reserve(field.canonicalId, override.id);
+  }
+  for (const { field } of fields) {
+    const id = envelope.get(field.canonicalId);
+    if (id !== undefined && !ids.has(field.canonicalId)) reserve(field.canonicalId, id);
+  }
+  // Keep literal top-level names stable when a sanitized or nested name produces the same stem.
+  for (const { field } of fields) {
+    const key = field.tokens[1];
+    if (
+      field.canonicalId.startsWith('metadata:') &&
+      field.tokens.length === 2 &&
+      !ids.has(field.canonicalId) &&
+      !taken.has(key) &&
+      reportingIdSchema.safeParse(key).success
+    )
+      reserve(field.canonicalId, key);
+  }
+  for (const { field } of fields) {
     if (ids.has(field.canonicalId)) continue;
     const base = field.tokens
       .slice(1)
@@ -91,30 +112,30 @@ export function deriveReportingFieldsFromCatalogue(
   callerRoleNames: readonly string[]
 ): ReportingFieldDefinition[] {
   const overrides = config.overrides ?? {};
-  // Allocate against the same field set for every role and exposure mode.
+  // Resolve the configured ID namespace before applying caller-specific visibility.
   const supported = catalogue.fields
     .flatMap(field => {
-      if (!field.canonicalId.startsWith('metadata:') && !envelope.has(field.canonicalId)) return [];
+      const id = field.canonicalId;
+      if (!id.startsWith('metadata:') && !envelope.has(id)) return [];
+      if (
+        (config.exposure !== 'all-safe' && !matchesSelector(id, config.include)) ||
+        matchesSelector(id, config.exclude)
+      )
+        return [];
+      const override = Object.hasOwn(overrides, id) ? overrides[id] : undefined;
+      if (override?.enabled === false) return [];
       const semantics = infer(field);
       const path = field.tokens.join('.');
-      return semantics && isReportingFieldPath({ path, tokens: field.tokens }) ? [{ field, semantics, path }] : [];
+      return semantics && isReportingFieldPath({ path, tokens: field.tokens })
+        ? [{ field, semantics, path, override }]
+        : [];
     })
     .sort((left, right) => (left.field.canonicalId < right.field.canonicalId ? -1 : 1));
-  const ids = allocateIds(
-    supported.map(item => item.field),
-    overrides
-  );
+  const ids = allocateIds(supported);
   const result: ReportingFieldDefinition[] = [];
-  for (const { field, semantics, path } of supported) {
+  for (const { field, semantics, path, override } of supported) {
     const id = field.canonicalId;
-    if ((config.exposure !== 'all-safe' && !matchesSelector(id, config.include)) || matchesSelector(id, config.exclude))
-      continue;
-    const override = Object.hasOwn(overrides, id) ? overrides[id] : undefined;
-    if (
-      override?.enabled === false ||
-      (override?.allowedRoles && !override.allowedRoles.some(role => callerRoleNames.includes(role)))
-    )
-      continue;
+    if (override?.allowedRoles && !override.allowedRoles.some(role => callerRoleNames.includes(role))) continue;
     const visibility = id.startsWith('metadata:')
       ? field.presentInVariants.map(variant =>
           declaredFieldVisibility(visibilityByVariant.get(variantKey(variant)), field.tokens)
@@ -143,7 +164,7 @@ export function deriveReportingFieldsFromCatalogue(
     if (
       !validReportingOperations(reported) ||
       (type !== semantics.type &&
-        !(!semantics.array && field.scalarType === 'STRING' && ['text', 'category'].includes(type)))
+        !(!semantics.array && field.scalarType === 'STRING' && ['text', 'category', 'date'].includes(type)))
     )
       throw new ReportingError('FORBIDDEN');
     result.push(reported);

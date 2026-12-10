@@ -2,7 +2,11 @@ import { firstValueFrom } from 'rxjs';
 import type { FormConfigFrame } from '@researchdatabox/sails-ng-common';
 import { reportingPrincipal, recordRoleNames } from './authorization';
 import { resolveReportingRegistry, type ReportingRegistry } from './registry';
-import { configuredReadContractsForType, isFormInBrand } from '../record-catalogue/candidates';
+import {
+  configuredReadContractsForType,
+  isFormInBrand,
+  UnknownReadWorkflowStageError,
+} from '../record-catalogue/candidates';
 import { SharedReadCatalogueCache } from '../record-catalogue/compiler-cache';
 import { configuredRecordSchemaContributorRegistry } from '../record-catalogue/contributor-state';
 import { formatRecordFormCatalogueFingerprint, formatRecordFormFingerprint } from '../RecordFormFingerprint';
@@ -80,18 +84,14 @@ export async function runtimeReportingRegistry(
       async (config, roleNames) => {
         const registry = configuredRecordSchemaContributorRegistry();
         if (!registry) throw new ReportingError('UNAVAILABLE');
-        const allCandidates = await configuredReadContractsForType(principal.brand, recordType);
-        const stages = config.workflowStages;
-        if (stages?.some(stage => !allCandidates.some(candidate => candidate.workflowStep === stage)))
-          throw new ReportingError('FORBIDDEN');
-        const candidates = allCandidates.filter(candidate => !stages || stages.includes(candidate.workflowStep));
+        const candidates = await configuredReadContractsForType(principal.brand, recordType, config.workflowStages);
         const variants = candidates.map(candidate => ({ workflowStage: candidate.workflowStep, form: candidate.form }));
         if (!variants.length || new Set(variants.map(variantKey)).size !== variants.length)
           throw new ReportingError('UNAVAILABLE');
         const reusableFormDefinitions = sails.config.reusableFormDefinitions;
         const { fingerprint, catalogue } = catalogueCache.get({
           brand: principal.brand,
-          portal: sails.config.auth.defaultPortal,
+          portal: sails.config.auth?.defaultPortal ?? 'default',
           recordType,
           candidates,
           reusableFormDefinitions,
@@ -128,6 +128,7 @@ export async function runtimeReportingRegistry(
     );
   } catch (error) {
     if (error instanceof ReportingError) throw error;
+    if (error instanceof UnknownReadWorkflowStageError) throw new ReportingError('FORBIDDEN');
     throw new ReportingError('UNAVAILABLE');
   }
 }

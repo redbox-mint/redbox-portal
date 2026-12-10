@@ -200,11 +200,50 @@ describe('Shared reporting catalogue', () => {
     ).to.deep.equal(['read']);
   });
 
+  it('allows an explicit date override for a plain string without granting analytics to a partial field', () => {
+    const properties = { embargoUntil: text, partialDate: text };
+    const shared = buildSharedCatalogue(
+      [contract(properties, 'draft'), contract({ embargoUntil: text }, 'published')],
+      'rdmp',
+      []
+    );
+    expect(derive(shared).get('embargoUntil')).to.include({ type: 'text' });
+    const dateOverride = { type: 'date', operations: ['filter', 'histogram', 'read'] } as const;
+    const fields = derive(shared, {
+      ...base,
+      overrides: { 'metadata:/embargoUntil': { ...dateOverride, operations: [...dateOverride.operations] } },
+    });
+    expect(fields.get('embargoUntil')).to.include({ type: 'date' });
+    expect(fields.get('embargoUntil')?.operations).to.deep.equal(dateOverride.operations);
+    expect(() =>
+      derive(shared, {
+        ...base,
+        overrides: { 'metadata:/partialDate': { ...dateOverride, operations: [...dateOverride.operations] } },
+      })
+    ).to.throw('FORBIDDEN');
+  });
+
+  it('frees envelope aliases only when their fields are excluded or disabled by configuration', () => {
+    const shared = buildSharedCatalogue([contract({ title: text }, 'draft')], 'rdmp', []);
+    const overrides = { 'metadata:/title': { id: 'form' } };
+    expect(() => derive(shared, { ...base, overrides })).to.throw('FORBIDDEN');
+    expect(() =>
+      derive(shared, { ...base, overrides: { ...overrides, 'record:form': { allowedRoles: ['Admin'] } } })
+    ).to.throw('FORBIDDEN');
+    const allowlisted = derive(shared, { ...base, exposure: 'allowlist', include: ['metadata:/title'], overrides });
+    const excluded = derive(shared, { ...base, exclude: ['record:form'], overrides });
+    const disabled = derive(shared, { ...base, overrides: { ...overrides, 'record:form': { enabled: false } } });
+    for (const fields of [allowlisted, excluded, disabled]) {
+      expect(fields.get('form')?.catalogueId).to.equal('metadata:/title');
+    }
+  });
+
   it('generates deterministic IDs for escaping, nesting, collisions and long keys', () => {
     const long = 'long'.repeat(25);
     const properties = {
       'dc:accessRights': text,
       dc_accessRights: text,
+      contributor_ci__name: text,
       [long]: text,
       contributor_ci: object({ name: text, 'dot.key[0]': text }),
       created: text,
@@ -212,9 +251,10 @@ describe('Shared reporting catalogue', () => {
     const shared = buildSharedCatalogue([contract(properties, 'draft')], 'rdmp', []);
     const fields = derive(shared);
     const idFor = (key: string) => [...fields.values()].find(field => field.catalogueId === key)?.id;
-    expect(idFor('metadata:/dc:accessRights')).to.equal('dc_accessRights');
-    expect(idFor('metadata:/dc_accessRights')).to.match(/^dc_accessRights_[a-f0-9]{8}$/);
-    expect(idFor('metadata:/contributor_ci/name')).to.equal('contributor_ci__name');
+    expect(idFor('metadata:/dc_accessRights')).to.equal('dc_accessRights');
+    expect(idFor('metadata:/dc:accessRights')).to.match(/^dc_accessRights_[a-f0-9]{8}$/);
+    expect(idFor('metadata:/contributor_ci__name')).to.equal('contributor_ci__name');
+    expect(idFor('metadata:/contributor_ci/name')).to.match(/^contributor_ci__name_[a-f0-9]{8}$/);
     expect(fields.get('contributor_ci__dot_key_0_')?.tokens).to.deep.equal([
       'metadata',
       'contributor_ci',

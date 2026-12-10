@@ -94,6 +94,8 @@ import {QuestionTreeHelper} from "./component/question-tree.helper";
  * Symbol properties survive the internal deep clones but are never serialized.
  */
 export const viewMetadataSource = Symbol('viewMetadataSource');
+/** An authored component change can affect which children a view presents. */
+export const explicitViewComponentTransform = Symbol('explicitViewComponentTransform');
 
 export class FormOverride {
     private logName = "FormOverride";
@@ -586,6 +588,9 @@ export class FormOverride {
     }
     if (formMode === 'view' && hasTransform && result.component?.class === ContentComponentName) {
       Object.assign(result, { [viewMetadataSource]: original });
+    }
+    if (formMode === 'view' && hasTransform && original.overrides?.formModeClasses?.view?.component) {
+      Object.assign(result, { [explicitViewComponentTransform]: true });
     }
     if (
       formMode === 'view' &&

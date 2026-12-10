@@ -1,4 +1,5 @@
 import {
+  explicitViewComponentTransform,
   FormConfig,
   isQuestionTreeQuestionActivated,
   type AvailableFormComponentDefinitionOutlines,
@@ -22,7 +23,8 @@ interface ViewNode {
   model?: unknown;
   expressions?: readonly unknown[];
   layout?: { config?: { visible?: boolean } };
-  overrides?: { formModeClasses?: { view?: { template?: string } } };
+  overrides?: { formModeClasses?: { view?: { component?: string; template?: string } } };
+  [explicitViewComponentTransform]?: boolean;
   [viewMetadataSource]?: ViewNode;
   component?: { class?: string; config?: object };
 }
@@ -51,6 +53,14 @@ function configOf(node: ViewNode): ViewConfig {
 function isObject(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === 'object' && !Array.isArray(value);
 }
+function hasCustomView(node: ViewNode): boolean {
+  const override = node.overrides?.formModeClasses?.view;
+  return Boolean(
+    node[explicitViewComponentTransform] ||
+    override?.template?.trim() ||
+    (override?.component && override.component !== node.component?.class)
+  );
+}
 function visibilityBehaviour(form: FormConfigFrame): boolean {
   const affectsVisibility = (entry: unknown) =>
     isObject(entry) && ['field.visible', 'component.visible', 'layout.visible'].some(target => target === entry.target);
@@ -59,9 +69,14 @@ function visibilityBehaviour(form: FormConfigFrame): boolean {
       behaviour.enabled !== false &&
       [...(behaviour.actions ?? []), ...(behaviour.onError ?? [])].some(action => {
         if (action.type === 'setUIProperty') return affectsVisibility(action.config);
-        if (action.type !== 'setUIProperties') return false;
         const config: unknown = action.config;
-        return isObject(config) && Array.isArray(config.properties) && config.properties.some(affectsVisibility);
+        if (!isObject(config)) return false;
+        if (action.type === 'runTemplate') return config.applyResults === true;
+        return (
+          action.type === 'setUIProperties' &&
+          Array.isArray(config.properties) &&
+          config.properties.some(affectsVisibility)
+        );
       })
   );
 }
@@ -101,24 +116,19 @@ async function visiblePaths(
     const path = viewPath(tokens);
     paths.set(path, conditional || paths.get(path) === 'record-conditional' ? 'record-conditional' : 'unconditional');
   };
-  const visit = (node: ViewNode, parents: readonly string[], inherited: boolean, question?: ViewVisibility): void => {
+  const visit = (node: ViewNode, parents: readonly string[], inherited: boolean, conditionalQuestion = false): void => {
     const source = sourceOf(node);
     const config = configOf(source);
     if (source.component?.class === 'ContentComponent') return;
     // A generated question's visibility is evaluated with no answers in this visitor.
-    if (question !== 'record-conditional' && (config.visible === false || source.layout?.config?.visible === false))
-      return;
+    if (!conditionalQuestion && (config.visible === false || source.layout?.config?.visible === false)) return;
     const conditional =
-      inherited || question === 'record-conditional' || Boolean(node.expressions?.length || source.expressions?.length);
+      inherited || conditionalQuestion || Boolean(node.expressions?.length || source.expressions?.length);
     const tokens = source.name && source.model ? [...parents, source.name] : parents;
     const children = nodes(config);
     if (children.length || config.elementTemplate || config.componentDefinitions || config.panels || config.tabs) {
       // A custom renderer may omit keys from otherwise visible container children.
-      if (
-        source.overrides?.formModeClasses?.view?.template?.trim() ||
-        node.overrides?.formModeClasses?.view?.template?.trim()
-      )
-        return;
+      if (hasCustomView(node) || hasCustomView(source)) return;
       if (config.elementTemplate) {
         // A homogeneous scalar repeatable owns one stored array, independent of its editor's element name.
         const element = sourceOf(config.elementTemplate);
@@ -138,9 +148,9 @@ async function visiblePaths(
       }
       if (source.component?.class === 'QuestionTreeComponent') {
         for (const child of children) {
-          const rule = config.questions?.find(item => item.id === child.name)?.rules;
-          if (child.name !== 'questiontree-outcome-info')
-            visit(child, tokens, conditional, rule?.op === 'true' ? 'unconditional' : 'record-conditional');
+          if (child.name === 'questiontree-outcome-info') continue;
+          const question = config.questions?.find(item => item.id === child.name);
+          visit(child, tokens, conditional || !question, Boolean(question && question.rules?.op !== 'true'));
         }
       } else {
         for (const child of children) visit(child, tokens, conditional);

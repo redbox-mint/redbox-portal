@@ -1,7 +1,7 @@
 import { expect } from 'chai';
 import { of } from 'rxjs';
 import * as sinon from 'sinon';
-import type { FormConfigFrame } from '@researchdatabox/sails-ng-common';
+import type { FormConfigFrame, SimpleInputFormComponentDefinitionFrame } from '@researchdatabox/sails-ng-common';
 import {
   runtimeReportingRegistry,
   projectReportingMetadata,
@@ -9,12 +9,15 @@ import {
 } from '../../src/reporting/runtime';
 import { reusableFormDefinitions } from '../../src/config/reusableFormDefinitions.config';
 import { createCoreRecordContractContributors } from '../../src/record-contract';
+import { variantKey, viewPath } from '../../src/reporting/field-path';
+import { computeStaticViewVisibility } from '../../src/reporting/visibility';
 import { Services as ReportingServices } from '../../src/services/ReportingService';
 import { Services as FormServices } from '../../src/services/FormsService';
 import { Services as ProjectionServices } from '../../src/services/FormRecordConsistencyService';
+import { ClientFormConfigVisitor } from '../../src/visitor/client.visitor';
 import { configuration, recordTypes, principal, storedRecord, installReportingTestSails } from './fixtures';
 
-const text = (name: string): FormConfigFrame['componentDefinitions'][number] => ({
+const text = (name: string): SimpleInputFormComponentDefinitionFrame => ({
   name,
   component: { class: 'SimpleInputComponent' },
   model: { class: 'SimpleInputModel', config: { defaultValue: '' } },
@@ -125,9 +128,9 @@ describe('Reporting runtime form and identity boundaries', () => {
     },
     model: { class: 'QuestionTreeModel', config: {} },
   };
-  function useForms(forms: Record<string, FormConfigFrame>): void {
+  function useForms(forms: Record<string, FormConfigFrame>) {
     sinon.restore();
-    sinon
+    return sinon
       .stub(FormsService, 'getFormByName')
       .callsFake((name, _edit, branding) =>
         of(forms[name] ? { id: name, name, branding: branding!, configuration: structuredClone(forms[name]) } : null)
@@ -157,6 +160,91 @@ describe('Reporting runtime form and identity boundaries', () => {
         of([{ name: 'draft', config: { form: 'rdmp-view', workflow: { stage: 'draft' } } }]),
     });
   }
+
+  it('allows catalogue full-text search only when the core and visibility opt-in are configured', async () => {
+    useCatalogue();
+    const search = sinon.stub().resolves(['record-1']);
+    const service = new ReportingServices.Reporting({
+      registry: runtimeReportingRegistry,
+      provider: () => {
+        throw new Error('Unexpected storage query');
+      },
+      records: { getMeta: async () => storedRecord(), hasViewAccess: () => true },
+      project: projectReportingMetadata,
+      search,
+    });
+    const query = { operation: 'search' as const, recordType: 'rdmp', text: 'research' };
+    const config = sails.config.recordtype.rdmp.reporting!;
+    await expectFailure(service.execute(principal, query), 'FORBIDDEN');
+    config.searchFullTextVisibleToAllReportingRoles = true;
+    await expectFailure(service.execute(principal, query), 'FORBIDDEN');
+    config.searchCore = 'catalogue_core';
+    config.searchFullTextVisibleToAllReportingRoles = false;
+    await expectFailure(service.execute(principal, query), 'FORBIDDEN');
+    expect(search.callCount).to.equal(0);
+
+    config.searchFullTextVisibleToAllReportingRoles = true;
+    expect(await service.execute(principal, query)).to.have.nested.property('items[0].fields.faculty', 'A');
+    expect(search.firstCall.args.slice(1, 4)).to.deep.equal(['catalogue_core', 'rdmp', 'research']);
+    for (const patch of [{ fields: [] }, { forms: [] }]) {
+      sails.config.recordtype.rdmp.reporting = { ...config, ...patch };
+      await expectFailure(service.execute(principal, query), 'FORBIDDEN');
+    }
+    expect(search.callCount).to.equal(1);
+  });
+
+  it('keeps coverage and schema revisions stable when workflow steps arrive in reverse order', async () => {
+    useForms({ 'rdmp-view': outline, 'archived-form': { ...outline, name: 'archived-form' } });
+    useCatalogue();
+    const steps = [
+      { name: 'archived', config: { form: 'archived-form', workflow: { stage: 'published' } } },
+      { name: 'draft', config: { form: 'rdmp-view' } },
+    ];
+    Reflect.set(globalThis, 'WorkflowStepsService', { getAllForRecordTypeIncludingHidden: () => of(steps) });
+    const first = await runtimeReportingRegistry(principal, 'rdmp');
+    steps.reverse();
+    const next = await runtimeReportingRegistry(principal, 'rdmp');
+    const variants = [
+      { workflowStage: 'draft', form: 'rdmp-view' },
+      { workflowStage: 'published', form: 'archived-form' },
+    ];
+    expect(first.variants).to.deep.equal(variants);
+    expect(next.variants).to.deep.equal(variants);
+    expect(first.forms).to.deep.equal(['rdmp-view', 'archived-form']);
+    expect(next.forms).to.deep.equal(first.forms);
+    expect(next.schemaRevision).to.equal(first.schemaRevision);
+  });
+
+  it('narrows workflow stages before requiring forms and rejects unconfigured stages', async () => {
+    const getForm = useForms({ 'rdmp-view': outline });
+    useCatalogue();
+    Reflect.set(globalThis, 'WorkflowStepsService', {
+      getAllForRecordTypeIncludingHidden: () =>
+        of([
+          { name: 'obsolete', hidden: true, config: {} },
+          { name: 'legacy', hidden: true, config: { form: 'missing-form' } },
+          { name: 'initial', config: { form: 'rdmp-view', workflow: { stage: 'draft' } } },
+        ]),
+    });
+    const config = sails.config.recordtype.rdmp.reporting!;
+    config.workflowStages = ['draft'];
+    const narrowed = await runtimeReportingRegistry(principal, 'rdmp');
+    expect(narrowed.variants).to.deep.equal([{ workflowStage: 'draft', form: 'rdmp-view' }]);
+    expect(getForm.getCalls().map(call => call.args[0])).to.deep.equal(['rdmp-view']);
+    config.workflowStages = ['obsolete'];
+    await expectFailure(runtimeReportingRegistry(principal, 'rdmp'), 'UNAVAILABLE');
+    config.workflowStages = ['unknown'];
+    await expectFailure(runtimeReportingRegistry(principal, 'rdmp'), 'FORBIDDEN');
+  });
+
+  it('uses the default portal when authentication configuration is absent', async () => {
+    useCatalogue();
+    const configured = await runtimeReportingRegistry(principal, 'rdmp');
+    Reflect.deleteProperty(sails.config, 'auth');
+    const fallback = await runtimeReportingRegistry(principal, 'rdmp');
+    expect(fallback.schemaRevision).to.equal(configured.schemaRevision);
+    expect(fallback.fields.has('faculty')).to.equal(true);
+  });
 
   it('keeps unconditional fields in forms with a question tree and strips inactive per-record answers', async () => {
     const form = { ...outline, componentDefinitions: [...outline.componentDefinitions, questionTree] };
@@ -363,6 +451,115 @@ describe('Reporting runtime form and identity boundaries', () => {
     };
     useForms({ 'rdmp-view': form });
     await expectFailure(runtimeReportingRegistry(principal, 'rdmp'), 'FORBIDDEN');
+  });
+
+  it('treats template-applied field assignments as conditional visibility', async () => {
+    const config = {
+      template: '{"fieldPath": "/faculty", "target": "field.visible", "value": false}',
+      applyResults: true,
+    };
+    const form: FormConfigFrame = {
+      ...outline,
+      behaviours: [{ name: 'hide', condition: 'true', actions: [{ type: 'runTemplate', config }] }],
+    };
+    useForms({ 'rdmp-view': form });
+    useCatalogue();
+    expect((await runtimeReportingRegistry(principal, 'rdmp')).fields.get('faculty')?.operations).to.deep.equal([
+      'read',
+    ]);
+    useCatalogue({ 'metadata:/faculty': { type: 'category', operations: ['group', 'read'] } });
+    await expectFailure(runtimeReportingRegistry(principal, 'rdmp'), 'FORBIDDEN');
+    config.applyResults = false;
+    expect((await runtimeReportingRegistry(principal, 'rdmp')).fields.get('faculty')?.operations).to.deep.equal([
+      'group',
+      'read',
+    ]);
+  });
+
+  it('prunes hidden non-question controls without pruning generated conditional questions', async () => {
+    const form: FormConfigFrame = {
+      ...outline,
+      componentDefinitions: [
+        { ...questionTree, constraints: { allowModes: ['view'] } },
+        { ...text('visibleControl'), constraints: { allowModes: ['view'] } },
+        {
+          ...text('hiddenComponent'),
+          constraints: { allowModes: ['view'] },
+          component: { class: 'SimpleInputComponent', config: { visible: false } },
+        },
+        {
+          ...text('hiddenLayout'),
+          constraints: { allowModes: ['view'] },
+          layout: { class: 'DefaultLayout', config: { visible: false } },
+        },
+      ],
+    };
+    const start = ClientFormConfigVisitor.prototype.start;
+    sinon.stub(ClientFormConfigVisitor.prototype, 'start').callsFake(async function (
+      this: ClientFormConfigVisitor,
+      options
+    ) {
+      const client = await start.call(this, options);
+      const [tree, ...children] = client.componentDefinitions;
+      if (tree.component.class !== 'QuestionTreeComponent' || !tree.component.config?.componentDefinitions)
+        throw new Error('Expected a retained question tree');
+      // Represent additional controls supplied alongside the generated questions by a view hook.
+      tree.component.config.componentDefinitions.push(...children);
+      client.componentDefinitions = [tree];
+      return client;
+    });
+    const variant = { form: form.name, workflowStage: 'draft' };
+    const result = await computeStaticViewVisibility(
+      [{ variant, configuration: form }],
+      ['Reporter'],
+      reusableFormDefinitions
+    );
+    const paths = result.get(variantKey(variant));
+    const path = (name: string) => viewPath(['metadata', 'branch', name]);
+    expect(paths?.get(path('first'))).to.equal('unconditional');
+    expect(paths?.get(path('followup'))).to.equal('record-conditional');
+    expect(paths?.get(path('visibleControl'))).to.equal('record-conditional');
+    expect(paths?.has(path('hiddenComponent'))).to.equal(false);
+    expect(paths?.has(path('hiddenLayout'))).to.equal(false);
+  });
+
+  it('omits container children for explicit component transforms without inline templates', async () => {
+    const group = (name: string): FormConfigFrame['componentDefinitions'][number] => ({
+      name,
+      component: { class: 'GroupComponent', config: { componentDefinitions: [text('child')] } },
+      model: { class: 'GroupModel', config: {} },
+    });
+    const tabs = (name: string): FormConfigFrame['componentDefinitions'][number] => ({
+      name,
+      component: {
+        class: 'TabComponent',
+        config: {
+          tabs: [
+            {
+              name: 'page',
+              component: { class: 'TabContentComponent', config: { componentDefinitions: [text(`${name}Child`)] } },
+            },
+          ],
+        },
+      },
+    });
+    useForms({
+      'rdmp-view': {
+        ...outline,
+        componentDefinitions: [
+          group('defaultGroup'),
+          { ...group('customGroup'), overrides: { formModeClasses: { view: { component: 'ContentComponent' } } } },
+          tabs('defaultTab'),
+          { ...tabs('customTab'), overrides: { formModeClasses: { view: { component: 'AccordionComponent' } } } },
+        ],
+      },
+    });
+    useCatalogue();
+    const fields = (await runtimeReportingRegistry(principal, 'rdmp')).fields;
+    expect(fields.has('defaultGroup__child')).to.equal(true);
+    expect(fields.has('defaultTabChild')).to.equal(true);
+    expect(fields.has('customGroup__child')).to.equal(false);
+    expect(fields.has('customTabChild')).to.equal(false);
   });
 
   it('fails closed when a configured form is missing instead of exposing raw metadata', async () => {

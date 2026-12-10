@@ -1,4 +1,5 @@
 import type { FormConfigFrame } from '@researchdatabox/sails-ng-common';
+import { sortBy } from 'lodash';
 import { firstValueFrom } from 'rxjs';
 import type { BrandingModel } from '../model/storage/BrandingModel';
 import type { RecordTypeModel } from '../model/storage/RecordTypeModel';
@@ -8,6 +9,8 @@ import type { ReadContractCandidate } from './types';
 interface ConfiguredReadContractCandidate extends ReadContractCandidate {
   readonly configuration: FormConfigFrame;
 }
+
+export class UnknownReadWorkflowStageError extends Error {}
 
 function isObject(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === 'object' && !Array.isArray(value);
@@ -38,12 +41,16 @@ export async function configuredReadContracts(
 /** Reporting covers one configured type, including workflow steps hidden from dashboards. */
 export async function configuredReadContractsForType(
   brand: BrandingModel,
-  recordType: string
+  recordType: string,
+  workflowStages?: readonly string[]
 ): Promise<readonly ConfiguredReadContractCandidate[]> {
   const type = await firstValueFrom(RecordTypesService.get(brand, recordType));
-  if (!type || Reflect.get(type, 'name') !== recordType) return [];
+  if (!type || Reflect.get(type, 'name') !== recordType) {
+    if (workflowStages?.length) throw new UnknownReadWorkflowStageError();
+    return [];
+  }
   const forms = new Map<string, Promise<FormAttributes | null>>();
-  return loadCandidates(
+  const candidates = await loadCandidates(
     [type],
     brand,
     name => {
@@ -51,15 +58,16 @@ export async function configuredReadContractsForType(
       forms.set(name, form);
       return form;
     },
-    true
+    { requireForms: true, workflowStages }
   );
+  return sortBy(candidates, ['recordType', 'workflowStep', 'form']);
 }
 
 async function loadCandidates(
   types: readonly RecordTypeModel[],
   brand: BrandingModel,
   getForm: (name: string) => Promise<FormAttributes | undefined | null>,
-  requireForms = false
+  { requireForms = false, workflowStages }: { requireForms?: boolean; workflowStages?: readonly string[] } = {}
 ): Promise<readonly ConfiguredReadContractCandidate[]> {
   const candidates: ConfiguredReadContractCandidate[] = [];
   for (const type of types) {
@@ -67,22 +75,28 @@ async function loadCandidates(
     if (typeof name !== 'string' || !name) throw new Error('Invalid configured record type.');
     const steps = await firstValueFrom(WorkflowStepsService.getAllForRecordTypeIncludingHidden(type));
     if (steps.length > 100) throw new Error('Read workflows exceed their bound.');
-    for (const step of steps) {
-      const config = step.config;
-      if (!isObject(config) || typeof config.form !== 'string' || !config.form) {
+    const variants = steps.map(step => {
+      const config = isObject(step.config) ? step.config : {};
+      const stage = isObject(config.workflow) ? config.workflow.stage : undefined;
+      return { workflowStep: typeof stage === 'string' && stage ? stage : step.name, formName: config.form };
+    });
+    if (workflowStages?.some(stage => !variants.some(variant => variant.workflowStep === stage)))
+      throw new UnknownReadWorkflowStageError();
+    for (const { workflowStep, formName } of variants) {
+      if (workflowStages && !workflowStages.includes(workflowStep)) continue;
+      if (typeof formName !== 'string' || !formName) {
         if (requireForms) throw new Error('Configured workflow has no read form.');
         continue;
       }
-      const form = await getForm(config.form);
+      const form = await getForm(formName);
       if (!form?.configuration) {
         if (requireForms) throw new Error('Configured read form is unavailable.');
         continue;
       }
-      if (form.name !== config.form || !isFormInBrand(form, brand)) throw new Error('Read form scope mismatch.');
-      const stage = isObject(config.workflow) ? config.workflow.stage : undefined;
+      if (form.name !== formName || !isFormInBrand(form, brand)) throw new Error('Read form scope mismatch.');
       candidates.push({
         recordType: name,
-        workflowStep: typeof stage === 'string' && stage ? stage : step.name,
+        workflowStep,
         form: form.name,
         configuration: form.configuration,
       });

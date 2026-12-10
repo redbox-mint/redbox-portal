@@ -136,12 +136,7 @@ export function compileReportingPipeline(
     const field = registry.fields.get(id);
     return field && isMetadataField(field);
   });
-  if (
-    usesMetadata ||
-    (registry.variants &&
-      query.operation === 'records' &&
-      [...registry.fields.values()].some(field => isMetadataField(field) && field.operations.includes('read')))
-  ) {
+  if (usesMetadata) {
     matches.push(
       registry.variants
         ? {

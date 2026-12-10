@@ -79,14 +79,7 @@ const configSchema = z
     fields: z.array(fieldSchema).max(100).optional(),
   })
   .refine(config => {
-    if (config.source === 'catalogue') {
-      return (
-        !config.fields?.length &&
-        !config.forms?.length &&
-        !config.searchCore &&
-        config.searchFullTextVisibleToAllReportingRoles !== true
-      );
-    }
+    if (config.source === 'catalogue') return config.fields === undefined && config.forms === undefined;
     return (
       config.fields &&
       new Set(config.fields.map(field => field.id)).size === config.fields.length &&
@@ -135,9 +128,10 @@ export async function resolveReportingRegistry(
   if (!parsed.success || !parsed.data.enabled) throw new ReportingError('FORBIDDEN');
   const names = recordRoleNames(principal.brand, principal.roles);
   if (!parsed.data.allowedRoles.some(name => names.includes(name))) throw new ReportingError('FORBIDDEN');
+  const searchCore = parsed.data.searchFullTextVisibleToAllReportingRoles === true ? parsed.data.searchCore : undefined;
   if (parsed.data.source === 'catalogue') {
     if (!loadCatalogue) throw new ReportingError('UNAVAILABLE');
-    return { ...(await loadCatalogue(parsed.data, names)), limits: limitResult.data };
+    return { ...(await loadCatalogue(parsed.data, names)), searchCore, limits: limitResult.data };
   }
   const forms = parsed.data.forms ?? [];
   const candidates = (parsed.data.fields ?? []).filter(
@@ -165,7 +159,7 @@ export async function resolveReportingRegistry(
   return {
     fields,
     forms,
-    searchCore: parsed.data.searchFullTextVisibleToAllReportingRoles === true ? parsed.data.searchCore : undefined,
+    searchCore,
     limits: limitResult.data,
   };
 }
