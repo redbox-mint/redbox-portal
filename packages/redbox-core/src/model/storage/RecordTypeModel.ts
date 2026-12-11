@@ -1,4 +1,4 @@
-import type { RecordTypeValidationConfig } from '../../config/recordtype.config';
+import type { RecordTypeValidationConfig, RecordTypeIntegrationStatusConfig, RecordTypeWorkflowGuards } from '../../config/recordtype.config';
 import type { RecordConcurrentModificationConfig } from '@researchdatabox/sails-ng-common';
 import type { RecordTypeRecordSchemaConfig } from '../../config/recordSchema.config';
 
@@ -13,6 +13,9 @@ export class RecordTypeModel {
   recordValidation?: RecordTypeValidationConfig;
   concurrentModification?: RecordConcurrentModificationConfig;
   recordSchema?: RecordTypeRecordSchemaConfig;
+  deleteRoles?: string[];
+  integrationStatus?: RecordTypeIntegrationStatusConfig;
+  workflowGuards?: RecordTypeWorkflowGuards;
 }
 
 export class SearchFilter {

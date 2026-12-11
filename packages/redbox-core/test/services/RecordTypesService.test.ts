@@ -194,7 +194,12 @@ describe('RecordTypesService', function () {
   describe('create', function () {
     it('should create record type', async function () {
       const brand = { id: 'brand1' };
-      const config = { packageType: 'pt' };
+      const config = {
+        packageType: 'pt',
+        deleteRoles: ['Admin'],
+        integrationStatus: { roles: ['Reviewer'], action: 'export' },
+        workflowGuards: { initialStages: ['draft'], transitions: { draft: { review: true } } },
+      };
       const expected = { name: 'newType', packageType: 'pt' };
 
       const execStub = sinon.stub().yields(null, expected);
@@ -207,6 +212,7 @@ describe('RecordTypesService', function () {
       });
 
       expect(result).to.deep.equal(expected);
+      expect((global as any).RecordType.create.firstCall.args[0]).to.deep.include(config);
       expect((global as any).RecordType.create.firstCall.args[0].concurrentModification).to.deep.equal({
         mode: 'last-write-wins',
       });

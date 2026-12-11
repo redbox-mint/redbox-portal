@@ -19,6 +19,7 @@
 
 import { Observable, of, from } from 'rxjs';
 import { concatMap, last } from 'rxjs/operators';
+import { normalizeCalendarDate } from '../CalendarDate';
 import { RBValidationError, type RBValidationProblemKind } from '../model/RBValidationError';
 import { IntegrationAuditAction, IntegrationAuditName } from '../model/storage/IntegrationAuditModel';
 import { BrandingModel } from '../model/storage/BrandingModel';
@@ -1292,6 +1293,59 @@ export namespace Services {
         ],
       });
     }
+
+    /** Accept date-only values and legacy ISO timestamps, then persist calendar dates. */
+    public normalizeDateOnlyFields(_oid: string, record: RecordLike, options: {
+      fields: string[];
+      errorCode: string;
+    }) {
+      for (const path of options.fields) {
+        const value: unknown = _.get(record, path);
+        if (value == null || value === '') continue;
+        const day = normalizeCalendarDate(value);
+        if (!day) throw this.fieldGuardError(options.errorCode, path);
+        _.set(record, path, day);
+      }
+      return record;
+    }
+
+    private fieldGuardError(code: string, path: string, problemKind: 'validation' | 'authorization' = 'validation') {
+      const pointer = '/' + _.toPath(path).map(part => part.replace(/~/g, '~0').replace(/\//g, '~1')).join('/');
+      return new RBValidationError({
+        problemKind,
+        displayErrors: [{ detail: code, code: code.replace(/^@/, ''), source: { pointer } }],
+      });
+    }
+
+    /** Require a linked record of the configured type to be visible in the same brand. */
+    public async validateRelatedRecordAccess(oid: string, record: RecordLike, options: {
+      field: string;
+      recordType: string;
+      requiredErrorCode: string;
+      errorCode: string;
+      skipIfUnchanged?: boolean;
+    }, user: UserLike) {
+      const readOid = (source: unknown): string => {
+        const value: unknown = _.get(source, options.field);
+        const candidate = _.isPlainObject(value) ? _.get(value, 'oid') ?? _.get(value, 'redboxOid') : value;
+        return typeof candidate === 'string' ? candidate.trim() : '';
+      };
+      const relatedOid = readOid(record);
+      if (!relatedOid) throw this.fieldGuardError(options.requiredErrorCode, options.field);
+      const original = options.skipIfUnchanged && oid ? await RecordsService.getMeta(oid) : undefined;
+      if (original && relatedOid === readOid(original)) return record;
+
+      const brandId = _.get(original ?? record, 'metaMetadata.brandId');
+      const brand = typeof brandId === 'string' ? BrandingService.getBrandById(brandId) : undefined;
+      const related = await RecordsService.getMeta(relatedOid);
+      if (!brand || !related || related.metaMetadata?.brandId !== brand.id ||
+          related.metaMetadata.type !== options.recordType ||
+          !RecordsService.hasViewAccess(brand, user, user?.roles ?? [], related)) {
+        throw this.fieldGuardError(options.errorCode, options.field, 'authorization');
+      }
+      return record;
+    }
+
   }
 }
 

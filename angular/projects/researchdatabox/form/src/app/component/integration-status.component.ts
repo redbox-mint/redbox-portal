@@ -2,7 +2,7 @@ import { Component, computed, effect, inject, signal, OnDestroy } from '@angular
 import { FormFieldBaseComponent } from '@researchdatabox/portal-ng-common';
 import { IntegrationStatusComponentName, IntegrationStatusFieldComponentConfigOutline } from '@researchdatabox/sails-ng-common';
 import { FormComponentEventBus, FormComponentEventType } from '../form-state';
-import { RecordService, IntegrationStatusItem, IntegrationOutcome, TranslationService, UserService } from '@researchdatabox/portal-ng-common';
+import { RecordService, IntegrationStatusItem, IntegrationOutcome, TranslationService } from '@researchdatabox/portal-ng-common';
 
 @Component({
   selector: 'redbox-form-integration-status',
@@ -159,6 +159,19 @@ import { RecordService, IntegrationStatusItem, IntegrationOutcome, TranslationSe
                         <div>
                           <span class="fw-semibold d-block">{{ integrationLabel(item.integrationName) | i18next }}</span>
                           <span class="text-muted rb-int-meta d-block">{{ timestampText(item) }}</span>
+                          @if (item.updatedAt) {
+                            @if (item.completedAt) {
+                              <span class="text-muted rb-int-meta d-block">
+                                {{ '@asynch-dateStarted' | i18next }} · {{ item.startedAt | date:'medium' }}
+                              </span>
+                            }
+                            <span class="text-muted rb-int-meta d-block">
+                              {{ '@asynch-lastUpdate' | i18next }} · {{ item.updatedAt | date:'medium' }}
+                            </span>
+                          }
+                          @if (item.startedBy) {
+                            <span class="text-muted rb-int-meta d-block">{{ '@asynch-startedBy' | i18next }} · {{ item.startedBy }}</span>
+                          }
                         </div>
                       </div>
                       @if (getKeyResult(item, 'doi'); as doi) {
@@ -198,10 +211,19 @@ export class IntegrationStatusComponent extends FormFieldBaseComponent<undefined
   private readonly eventBus = inject(FormComponentEventBus);
   private readonly recordService = inject(RecordService);
   private readonly translationService = inject(TranslationService);
-  private readonly userService = inject(UserService);
 
   protected readonly oid = signal<string | null>(null);
   protected readonly integrations = signal<IntegrationStatusItem[]>([]);
+  // Action-scoped responses include recent attempts, newest first. Keep the full
+  // list for technical details and use one current attempt per integration elsewhere.
+  private readonly currentIntegrations = computed(() => {
+    const latest = new Map<string, IntegrationStatusItem>();
+    for (const item of this.integrations()) {
+      const name = item.integrationName.toLowerCase();
+      if (!latest.has(name)) latest.set(name, item);
+    }
+    return Array.from(latest.values());
+  });
   protected readonly isPolling = signal(false);
   protected readonly hasError = signal(false);
   protected readonly gracePollActive = signal(false);
@@ -209,7 +231,7 @@ export class IntegrationStatusComponent extends FormFieldBaseComponent<undefined
   protected readonly technicalOpen = signal(false);
   protected readonly collapsed = signal(false);
   protected readonly waitingForStatus = signal(false);
-  // Integration names observed in-progress during this session (not persisted, so a
+  // Trace IDs observed in-progress during this session (not persisted, so a
   // reload starts empty). Drives the researcher "show success only if it was live" rule.
   protected readonly seenInProgress = signal<Set<string>>(new Set<string>());
   private pollTimerId: number | null = null;
@@ -266,12 +288,12 @@ export class IntegrationStatusComponent extends FormFieldBaseComponent<undefined
   // in-progress, failures, or integrations that went in-progress during this
   // session so completed background work is not shown on a fresh load.
   protected readonly displayIntegrations = computed<IntegrationStatusItem[]>(() => {
-    const all = this.integrations();
+    const all = this.currentIntegrations();
     if (this.canSeeTechnicalDetails() && !this.hideWhenInactive) {
       return all;
     }
     const seen = this.seenInProgress();
-    return all.filter(item => this.isInProgress(item) || this.isError(item) || (item.integrationName === 'figshare' && item.outcome?.severity === 'pending') || seen.has(item.integrationName));
+    return all.filter(item => this.isInProgress(item) || this.isError(item) || (item.integrationName === 'figshare' && item.outcome?.severity === 'pending') || seen.has(item.traceId));
   });
 
   // Privileged roles can see the panel empty state; researchers only render
@@ -294,7 +316,7 @@ export class IntegrationStatusComponent extends FormFieldBaseComponent<undefined
     effect(() => {
       readySignal();
       if (this.versionedPdf) return;
-      void this.initRoleResolution();
+      this.initRoleResolution();
       this.resolveOidAndFetch();
     });
 
@@ -321,14 +343,11 @@ export class IntegrationStatusComponent extends FormFieldBaseComponent<undefined
     });
   }
 
-  private async initRoleResolution(): Promise<void> {
+  private initRoleResolution(): void {
     try {
-      await this.userService.waitForInit();
-      const res = await this.userService.getInfo();
-      const user = (res as any)?.user ?? res;
-      const userRoles = (user?.roles ?? []) as Array<{ name?: string }>;
-      const allowed = this.technicalDetailRoles;
-      this.canSeeTechnicalDetails.set(userRoles.some(r => r.name && allowed.includes(r.name)));
+      // RecordController supplies only roles belonging to the active brand.
+      const roles = this.formComponent.getExpressionRuntimeContext()?.user?.roles;
+      this.canSeeTechnicalDetails.set(Array.isArray(roles) && roles.some(role => this.technicalDetailRoles.includes(role)));
     } catch {
       this.canSeeTechnicalDetails.set(false);
     }
@@ -360,25 +379,10 @@ export class IntegrationStatusComponent extends FormFieldBaseComponent<undefined
       });
       this.integrations.set(response.integrations);
       this.hasError.set(false);
-      this.recordSeenInProgress(response.integrations);
+      const current = this.currentIntegrations();
+      this.recordSeenInProgress(current);
 
-      if (this.waitingForStatus()) {
-        const visibleAfterSave = response.integrations
-          .filter(integration => !integration.synthesized)
-          .map(integration => integration.integrationName);
-        if (visibleAfterSave.length > 0) {
-          this.seenInProgress.update(prev => {
-            const next = new Set(prev);
-            for (const name of visibleAfterSave) {
-              next.add(name);
-            }
-            return next;
-          });
-        }
-      }
-
-      // Stop waiting once we have something to show
-      if (response.integrations.length > 0) {
+      if (current.length > 0) {
         this.waitingForStatus.set(false);
       }
 
@@ -392,7 +396,7 @@ export class IntegrationStatusComponent extends FormFieldBaseComponent<undefined
         this.rapidPollUntil = null;
       }
 
-      const hasInFlight = response.integrations.some(i => !i.synthesized && (i.status === 'started' || (i.integrationName === 'figshare' && i.outcome?.severity === 'pending')));
+      const hasInFlight = current.some(i => !i.synthesized && (i.status === 'started' || (i.integrationName === 'figshare' && i.outcome?.severity === 'pending')));
       if (hasInFlight) {
         this.graceRemaining = 0;
         this.gracePollActive.set(false);
@@ -445,17 +449,13 @@ export class IntegrationStatusComponent extends FormFieldBaseComponent<undefined
   }
 
   private recordSeenInProgress(items: IntegrationStatusItem[]): void {
-    const names = items.filter(i => this.isInProgress(i) || (i.integrationName === 'figshare' && i.outcome?.severity === 'pending')).map(i => i.integrationName);
-    if (names.length === 0) {
-      return;
+    const afterSave = this.waitingForStatus();
+    const visible = items.filter(item => !item.synthesized && (
+      afterSave || this.isInProgress(item) || (item.integrationName === 'figshare' && item.outcome?.severity === 'pending')
+    ));
+    if (visible.length) {
+      this.seenInProgress.update(previous => new Set([...previous, ...visible.map(item => item.traceId)]));
     }
-    this.seenInProgress.update(prev => {
-      const next = new Set(prev);
-      for (const name of names) {
-        next.add(name);
-      }
-      return next;
-    });
   }
 
   protected severityBadgeClass(severity: string): string {

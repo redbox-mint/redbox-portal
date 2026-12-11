@@ -1,5 +1,5 @@
 import type { OniRecordModel, OniRunContext } from './types';
-import { getBrandName } from './config';
+import { getBrandName, resolveBrandId } from './config';
 
 export function createRunContext(
   record: OniRecordModel,
@@ -8,11 +8,9 @@ export function createRunContext(
   jobId?: string,
   triggerSource: string = 'exportDataset'
 ): OniRunContext {
-  const rawBrandId = String(record.metaMetadata?.brandId ?? record.branding ?? '').trim();
-  const brandId = rawBrandId === '' ? 'default' : rawBrandId;
   return {
     recordOid: oid,
-    brandId,
+    brandId: resolveBrandId(record),
     brandName: getBrandName(record),
     siteName,
     correlationId: jobId ?? `${oid}:${siteName}`,

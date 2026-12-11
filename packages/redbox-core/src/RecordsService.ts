@@ -4,7 +4,7 @@ import type { RecordFieldWriteResult } from './RecordWriteOptions';
 import StorageServiceResponse from './StorageServiceResponse';
 import { cloneDeep, isEqual } from 'lodash';
 import { DatastreamRequestContext } from './DatastreamService';
-import { DeletedRecordModel, RecordModel, UserModel } from './model';
+import { BrandingModel, DeletedRecordModel, RecordModel, UserModel } from './model';
 import type { FormAttributes } from './waterline-models';
 import { NormalizedRecordRelation } from './config/recordtype.config';
 import type { RecordSaveContext, RecordSaveResponse } from './RecordSaveResponse';
@@ -36,6 +36,8 @@ export interface InternalRecordSnapshotSaveOptions {
   readonly targetStep?: unknown;
   /** Internal integration write-back must not schedule a fresh source intent. */
   readonly maintenance?: boolean;
+  /** Apply record-type `workflowGuards.saves` to a service write made on behalf of `user`, such as an API harvest. */
+  readonly enforceWorkflowGuards?: boolean;
   readonly metadata?: AnyRecord;
   readonly metadataMode?: 'merge' | 'replace' | 'pre-applied';
   readonly operation?: 'update' | 'transition';
@@ -233,7 +235,7 @@ export interface RecordsService {
     workflowStepName: string
   ): Promise<boolean>;
   hasEditAccess(brand: unknown, user: UserInput, roles: AnyRecord[], record: RecordInput): boolean;
-  hasTransitionRoleAuthorization(step: unknown, user: UserInput): boolean;
+  hasTransitionRoleAuthorization(step: unknown, user: UserInput, brand: BrandingModel): boolean;
   hasViewAccess(brand: unknown, user: UserInput, roles: object[], record: RecordInput): boolean;
   appendToRecord(
     targetRecordOid: string,

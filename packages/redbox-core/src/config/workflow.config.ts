@@ -10,6 +10,18 @@ import type { ValidationOperationPolicyOverride } from '@researchdatabox/sails-n
 export interface WorkflowStageAuthorization {
     viewRoles: string[];
     editRoles: string[];
+    /** Allowed roles in the active brand. Omitted and empty lists leave the transition unrestricted. */
+    transitionRoles?: string[];
+}
+
+export interface WorkflowTransitionRule {
+    /** Optional brand-scoped role names allowed to perform this transition. */
+    roles?: string[];
+    /** Lodash template receiving { record, metadata, user, today }. Return 'true' or a validation translation key. */
+    condition?: string;
+    /** Optional error or translation code reported when the condition fails. */
+    errorCode?: string;
+    pointer?: string;
 }
 
 export interface DashboardRowConfig {

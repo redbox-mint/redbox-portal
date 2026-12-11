@@ -302,6 +302,8 @@ export interface IntegrationStatusItem {
   integrationAction?: string;
   startedAt: string;
   completedAt?: string;
+  updatedAt?: string;
+  startedBy?: string;
   durationMs?: number;
   message?: string;
   keyResult?: Record<string, unknown>;

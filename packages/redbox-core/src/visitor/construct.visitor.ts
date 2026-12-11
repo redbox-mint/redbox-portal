@@ -1,3 +1,4 @@
+import { normalizeCalendarDate } from '../CalendarDate';
 import {
   CheckboxWithDetailsFormComponentDefinitionOutline,
   CheckboxWithDetailsFieldComponentDefinitionOutline,
@@ -2294,6 +2295,9 @@ export class ConstructFormConfigVisitor extends FormConfigVisitor {
     this.sharedProps.setPropOverride('dateOnly', item.config, currentData?.config);
 
     this.setModelValue(item, currentData?.config);
+    if (item.config.dateOnly) {
+      item.config.value = normalizeCalendarDate(item.config.value) ?? item.config.value;
+    }
   }
 
   async visitDateInputFormComponentDefinition(item: DateInputFormComponentDefinitionOutline): Promise<void> {

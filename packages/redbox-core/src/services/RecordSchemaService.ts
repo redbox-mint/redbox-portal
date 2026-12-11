@@ -79,6 +79,7 @@ import type { StorageServiceResponse } from '../StorageServiceResponse';
 import type { ConfiguredRecordContractFormCandidate, FormRecordAccessContext } from './FormsService';
 import type { ILogger } from '@researchdatabox/sails-ng-common';
 import { isInternalRecordSchemaAuthorizationCapability } from './internal-record-schema-authorization';
+import { brandRoleNames } from '../BrandRoleAuthorization';
 
 declare const RedboxJavaStorageService: unknown;
 
@@ -1969,10 +1970,9 @@ function updateContextWithPublicBrand(
 
 function callerActor(caller: FormRecordAccessContext): RecordContractContextActor {
   const username = typeof caller.user?.username === 'string' ? caller.user.username.trim() : '';
-  const rawRoles = Array.isArray(caller.user?.roles) ? caller.user.roles : [];
   const roles = [
     ...new Set(
-      rawRoles.map(role => (typeof role?.name === 'string' ? role.name.trim() : '')).filter(role => role.length > 0)
+      brandRoleNames(caller.brand, caller.user).map(role => role.trim()).filter(role => role.length > 0)
     ),
   ].sort(compareText);
   return Object.freeze({

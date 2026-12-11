@@ -1,7 +1,7 @@
 /// <reference path="../sails.ts" />
 import { Entity, Attr, BelongsTo, HasMany, BeforeCreate, toWaterlineModelDef } from '../decorators';
 import { BrandingConfigAttributes } from './BrandingConfig';
-import type { RecordTypeValidationConfig } from '../config/recordtype.config';
+import type { RecordTypeValidationConfig, RecordTypeIntegrationStatusConfig, RecordTypeWorkflowGuards } from '../config/recordtype.config';
 import type { RecordConcurrentModificationConfig } from '@researchdatabox/sails-ng-common';
 import type { RecordTypeRecordSchemaConfig } from '../config/recordSchema.config';
 
@@ -57,6 +57,15 @@ export class RecordTypeClass {
 
   @Attr({ type: 'json' })
   public recordSchema?: RecordTypeRecordSchemaConfig;
+
+  @Attr({ type: 'json' })
+  public deleteRoles?: string[];
+
+  @Attr({ type: 'json' })
+  public integrationStatus?: RecordTypeIntegrationStatusConfig;
+
+  @Attr({ type: 'json' })
+  public workflowGuards?: RecordTypeWorkflowGuards;
 }
 
 // Export the Waterline model definition for runtime use
@@ -74,6 +83,9 @@ export interface RecordTypeAttributes extends Sails.WaterlineAttributes {
   recordValidation?: RecordTypeValidationConfig;
   concurrentModification?: RecordConcurrentModificationConfig;
   recordSchema?: RecordTypeRecordSchemaConfig;
+  deleteRoles?: string[];
+  integrationStatus?: RecordTypeIntegrationStatusConfig;
+  workflowGuards?: RecordTypeWorkflowGuards;
   searchable?: boolean;
   searchCore?: string;
   searchFilters?: Record<string, unknown>;
