@@ -1,46 +1,11 @@
-import { readFileSync } from 'node:fs';
-import { createRequire } from 'node:module';
+import { ONI_PREVIEW_TEMPLATE } from './previewTemplate';
 import domPurify = require('dompurify');
-import type { OniMetadataConfig } from '../../configmodels/OniPublishing';
+import { CANONICAL_JSONLD_FILENAME, type OniOutputPlan } from './outputPaths';
 import type { AnyRecord, OniCrateBuildResult, OniPublishInput } from './types';
-
-export const CANONICAL_JSONLD_FILENAME = 'ro-crate-metadata.json';
-export const LEGACY_JSONLD_FILENAME = 'ro-crate-metadata.jsonld';
-
-const PREVIEW_NAVIGATION = `
-    {%- macro propertyValue(value, label) -%}
-      {%- if label === 'url' and (value.startsWith('https://') or value.startsWith('http://')) -%}
-        <a href="{{ value }}">{{ value }}</a>
-      {%- else -%}
-        {{ value }}
-      {%- endif -%}
-    {%- endmacro -%}
-
-    {%- macro fileHref(id) -%}
-      {%- if id.startsWith('https://') or id.startsWith('http://') -%}
-        {{ id }}
-      {%- else -%}
-        {%- for segment in id.split('/') -%}
-          {{ '/' if not loop.first }}{{ segment | urlencode }}
-        {%- endfor -%}
-      {%- endif -%}
-    {%- endmacro -%}
-
-    {%- macro crateNav() %}
-      <nav class="nav" aria-label="Browse by type of entity">
-        <p>Browse by type of entity</p>
-        <ul>
-          {%- for type, list in data.types %}
-            <li><a href="#types_{{ type | urlencode }}">{{ type }}</a></li>
-          {%- endfor %}
-        </ul>
-      </nav>
-    {%- endmacro %}`;
 
 type PreviewRenderer = {
   ROCrate: new (data: AnyRecord, options?: AnyRecord) => unknown;
   renderTemplate: (options: { crate: unknown; template: string; layout: unknown[] }) => Promise<string>;
-  template: string;
 };
 
 let cachedRenderer: PreviewRenderer | undefined;
@@ -48,20 +13,10 @@ let cachedPurifier: ReturnType<typeof domPurify> | undefined;
 
 function getPreviewRenderer(): PreviewRenderer {
   if (!cachedRenderer) {
-    const fromVocabs = createRequire(require.resolve('language-data-commons-vocabs'));
-    const fromRenderer = createRequire(fromVocabs.resolve('ro-crate-html-lite'));
-    const { ROCrate } = fromRenderer('ro-crate') as { ROCrate: PreviewRenderer['ROCrate'] };
-    const { renderTemplate } = fromRenderer('./lib/preview.js') as {
-      renderTemplate: PreviewRenderer['renderTemplate'];
-    };
-    // Render metadata through autoescaping and link only HTTP(S) URL properties.
-    const template = readFileSync(fromRenderer.resolve('./template.html'), 'utf8')
-      .replaceAll(/\{\{\s*(val(?:\.value)?)\s*\|\s*urlize\s*\|\s*safe\s*\}\}/g, '{{ propertyValue($1, propData.label) }}')
-      // Keep navigation functional after sanitization removes scripts and inline handlers.
-      .replace(/{%- macro typeNav\(\) %}[\s\S]*?{%- macro crateNav\(\) %}[\s\S]*?{%- endmacro %}/, PREVIEW_NAVIGATION)
-      .replaceAll(/{%- if isLong %}[\s\S]*?{%- endif %}/g, '')
-      .replaceAll('href="{{ item.id | urlencode }}"', 'href="{{ fileHref(item.id) }}"');
-    cachedRenderer = { ROCrate, renderTemplate, template };
+    // The package's top-level renderSinglePage always uses its built-in template.
+    const { ROCrate } = require('ro-crate') as Pick<PreviewRenderer, 'ROCrate'>;
+    const { renderTemplate } = require('ro-crate-html-lite/lib/preview.js') as Pick<PreviewRenderer, 'renderTemplate'>;
+    cachedRenderer = { ROCrate, renderTemplate };
   }
   return cachedRenderer;
 }
@@ -93,7 +48,7 @@ export function rewriteDescriptorReferences(crate: AnyRecord, aliases: Set<strin
 }
 
 export async function renderOniPreviewHtml(crate: AnyRecord): Promise<string> {
-  const { ROCrate, renderTemplate, template } = getPreviewRenderer();
+  const { ROCrate, renderTemplate } = getPreviewRenderer();
   const graph = new ROCrate(
     {
       ...crate,
@@ -101,7 +56,7 @@ export async function renderOniPreviewHtml(crate: AnyRecord): Promise<string> {
     },
     { array: true, link: true, merge: true }
   );
-  const html = await renderTemplate({ crate: graph, template, layout: [] });
+  const html = await renderTemplate({ crate: graph, template: ONI_PREVIEW_TEMPLATE, layout: [] });
   const sanitized = getPurifier().sanitize(html, {
     WHOLE_DOCUMENT: true,
     FORBID_TAGS: ['script', 'iframe', 'object', 'embed'],
@@ -182,27 +137,20 @@ export function buildDatapubSnapshot(
 export async function writeCrateMetadataArtifacts(
   write: (filename: string, contents: string) => Promise<void>,
   crate: AnyRecord,
-  metadataConfig: OniMetadataConfig
+  plan: OniOutputPlan,
+  existing = new Set<string>(),
+  sourceFilename?: string
 ): Promise<void> {
-  const primaryFilename = metadataConfig.jsonldFilename;
-  const filenames = new Set<string>([primaryFilename]);
-  if (metadataConfig.writeLegacyJsonld === true) {
-    filenames.add(CANONICAL_JSONLD_FILENAME);
-    filenames.add(LEGACY_JSONLD_FILENAME);
+  const aliases = new Set(plan.descriptors);
+  if (sourceFilename) aliases.add(sourceFilename);
+  const previewTarget = plan.descriptors.has(CANONICAL_JSONLD_FILENAME)
+    ? CANONICAL_JSONLD_FILENAME
+    : [...plan.descriptors][0];
+  const descriptor = (name: string) => aliases.size > 1 ? rewriteDescriptorReferences(crate, aliases, name) : crate;
+  for (const name of plan.descriptors) {
+    if (!existing.has(name)) await write(name, JSON.stringify(descriptor(name), null, 2));
   }
-
-  const previewTarget = filenames.has(CANONICAL_JSONLD_FILENAME) ? CANONICAL_JSONLD_FILENAME : primaryFilename;
-  const needsRewrite = filenames.size > 1;
-  const previewCrate = needsRewrite ? rewriteDescriptorReferences(crate, filenames, previewTarget) : crate;
-
-  for (const name of filenames) {
-    const content =
-      !needsRewrite ? crate : name === previewTarget ? previewCrate : rewriteDescriptorReferences(crate, filenames, name);
-    await write(name, JSON.stringify(content, null, 2));
-  }
-
-  const previewFilename = typeof metadataConfig.htmlPreviewFilename === 'string' ? metadataConfig.htmlPreviewFilename.trim() : '';
-  if (previewFilename !== '') {
-    await write(previewFilename, await renderOniPreviewHtml(previewCrate));
+  if (plan.preview && !existing.has(plan.preview)) {
+    await write(plan.preview, await renderOniPreviewHtml(descriptor(previewTarget)));
   }
 }

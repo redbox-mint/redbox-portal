@@ -118,6 +118,8 @@ export interface OniSelectionConfig {
   metadataOnlyPath: string;
   selectedFlagPath: string;
   attachmentMode: 'selectedOnly' | 'all';
+  /** Opt in only for forms that do not collect information security classifications. */
+  allowUnclassified?: boolean;
   logicalPathTemplate: string;
 }
 
@@ -217,6 +219,7 @@ export class OniPublishing extends AppConfig implements OniPublishingConfigData 
     metadataOnlyPath: 'metadata.accessRightsToggle',
     selectedFlagPath: 'selected',
     attachmentMode: 'selectedOnly',
+    allowUnclassified: false,
     logicalPathTemplate: 'files/{{fileId}}/{{name}}',
   };
   writeBack: OniWriteBackConfig = {
@@ -238,7 +241,7 @@ export class OniPublishing extends AppConfig implements OniPublishingConfigData 
         rootPath: '/ocfl/staged',
         workspacePath: '/ocfl-work/staged',
         tempDir: '/tmp/oni/staged',
-        keyEncoding: 'raw',
+        keyEncoding: 'flydrive',
       },
       ingestion: {
         enabled: false,
@@ -262,7 +265,7 @@ export class OniPublishing extends AppConfig implements OniPublishingConfigData 
         rootPath: '/ocfl/public',
         workspacePath: '/ocfl-work/public',
         tempDir: '/tmp/oni/public',
-        keyEncoding: 'raw',
+        keyEncoding: 'flydrive',
       },
       ingestion: {
         enabled: false,
@@ -496,6 +499,7 @@ export const ONI_PUBLISHING_SCHEMA = object('oni-publishing', {
   selection: object('attachment-selection', {
     dataRecordOidPath: text('data-record-oid-path'), dataLocationsPath: text('data-locations-path'),
     metadataOnlyPath: text('metadata-only-path'), selectedFlagPath: text('selected-flag-path'),
+    allowUnclassified: flag('allow-unclassified'),
     attachmentMode: text('attachment-mode', ['selectedOnly', 'all']), logicalPathTemplate: text('logical-path-template'),
   }),
   writeBack: object('record-write-back', {

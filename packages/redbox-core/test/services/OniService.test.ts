@@ -110,8 +110,8 @@ describe('OniService', function () {
         },
         license_identifier: 'https://creativecommons.org/licenses/by/4.0/',
         dataLocations: [
-          { type: 'attachment', selected: true, fileId: 'file-1', name: 'data.csv' },
-          { type: 'attachment', selected: false, fileId: 'file-2', name: 'skip.csv' },
+          { type: 'attachment', isc: 'public', selected: true, fileId: 'file-1', name: 'data.csv' },
+          { type: 'attachment', isc: 'public', selected: false, fileId: 'file-2', name: 'skip.csv' },
         ],
         related_publications: [
           {
@@ -153,19 +153,28 @@ describe('OniService', function () {
     expect(config?.sites['test-site'].storage.driver).to.equal('flydrive');
   });
 
+  it('permits unclassified locations only for explicit configuration opt-ins', function () {
+    for (const [value, allowed] of [['true', true], ['false', false], ['invalid', false]] as const) {
+      (sails.config.brandingAware as sinon.SinonStub).withArgs('default').returns({
+        oniPublishing: { selection: { allowUnclassified: value } },
+      });
+      expect(resolveOniPublishingConfig(publicationRecord())?.selection.allowUnclassified).to.equal(allowed);
+    }
+  });
+
   it('defaults Oni ingestion to non-forced index rebuilds', function () {
     const defaults = new OniPublishing();
     expect(defaults.sites.staging.ingestion?.forceReindex).to.equal(false);
     expect(defaults.sites.public.ingestion?.forceReindex).to.equal(false);
-    expect(defaults.sites.staging.storage.keyEncoding).to.equal('raw');
-    expect(defaults.sites.public.storage.keyEncoding).to.equal('raw');
+    expect(defaults.sites.staging.storage.keyEncoding).to.equal('flydrive');
+    expect(defaults.sites.public.storage.keyEncoding).to.equal('flydrive');
   });
 
   it('exports brandingConfigurationDefaults.oniPublishing as a plain object so Sails env overrides deep-merge', function () {
     const oniDefaults = brandingConfigurationDefaults.oniPublishing;
     expect(oniDefaults).to.be.an('object');
     expect(Object.getPrototypeOf(oniDefaults)).to.equal(Object.prototype);
-    expect(oniDefaults?.sites.public.storage.keyEncoding).to.equal('raw');
+    expect(oniDefaults?.sites.public.storage.keyEncoding).to.equal('flydrive');
 
     const envOverride = {
       sites: {
@@ -203,7 +212,7 @@ describe('OniService', function () {
     expect(resolved.rootCollection.targetRepoColName).to.equal('Custom Portal');
     expect(resolved.sites.public.publicUrl).to.equal('https://data.example.edu/publication');
     expect(resolved.sites.public.useCleanUrl).to.equal(false);
-    expect(resolved.sites.public.storage.keyEncoding).to.equal('raw');
+    expect(resolved.sites.public.storage.keyEncoding).to.equal('flydrive');
     expect(resolved.sites.public.ingestion?.enabled).to.equal(false);
     expect(resolved.sites.public.ingestion?.pollIntervalMs).to.equal(250);
     expect(resolved.sites.staged.useCleanUrl).to.equal(true);
@@ -250,6 +259,7 @@ describe('OniService', function () {
     const presentKeys = Symbol.for('redbox.appConfig.presentKeys');
     sails.config.appUrl = 'https://portal.example.edu/';
     sails.config.brandingConfigurationDefaults = {
+      ...sails.config.brandingConfigurationDefaults,
       oniPublishing: {
         ...new OniPublishing(),
         metadata: {
@@ -278,7 +288,7 @@ describe('OniService', function () {
           },
         },
       },
-    } as typeof sails.config.brandingConfigurationDefaults;
+    };
 
     // Stored default-brand row strips publicUrl, useCleanUrl and ingestion (like the UTS migration).
     const storedDefault = {
@@ -791,9 +801,9 @@ describe('OniService', function () {
   it('accepts legacy truthy selected attachment flags', function () {
     const record = publicationRecord();
     record.metadata.dataLocations = [
-      { type: 'attachment', selected: 'on', fileId: 'file-1', name: 'data.csv' },
-      { type: 'attachment', selected: '1', fileId: 'file-2', name: 'other.csv' },
-      { type: 'attachment', selected: 'no', fileId: 'file-3', name: 'skip.csv' },
+      { type: 'attachment', isc: 'public', selected: 'on', fileId: 'file-1', name: 'data.csv' },
+      { type: 'attachment', isc: 'public', selected: '1', fileId: 'file-2', name: 'other.csv' },
+      { type: 'attachment', isc: 'public', selected: 'no', fileId: 'file-3', name: 'skip.csv' },
     ];
 
     expect(getSelectedAttachments(record, oniPublishing).map(attachment => attachment.fileId)).to.deep.equal([
@@ -1305,20 +1315,20 @@ describe('OniService', function () {
     expect(store.keyFor('/ocfl/object/v1/content/file.txt')).to.equal('ocfl/test/object/v1/content/file.txt');
   });
 
-  it('escapes equals characters in Flydrive keys when flydrive key encoding is configured and preserves them by default', function () {
+  it('escapes equals characters by default and preserves them with explicit raw encoding', function () {
     const Store = createStorageManagerOcflStoreClass(class {});
     const flydriveStore = new Store({
       disk: {} as any,
       root: '/ocfl',
       workspace: '/ocfl-work',
       prefix: 'ocfl/test',
-      keyEncoding: 'flydrive',
     });
     const rawStore = new Store({
       disk: {} as any,
       root: '/ocfl',
       workspace: '/ocfl-work',
       prefix: 'ocfl/test',
+      keyEncoding: 'raw',
     });
 
     expect(flydriveStore.keyFor('/ocfl/object/v1/inventory.json.sha512=')).to.equal(
@@ -1405,7 +1415,7 @@ describe('OniService', function () {
       await primitiveStore.readFile('/ocfl/missing.txt');
       throw new Error('Expected primitiveStore.readFile to throw');
     } catch (error) {
-      expect((error as NodeJS.ErrnoException).code).to.equal('ENOENT');
+      expect(error).to.equal('Object was not found');
     }
 
     let thrown: unknown = undefined;

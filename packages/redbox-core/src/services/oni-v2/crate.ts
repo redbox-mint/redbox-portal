@@ -11,6 +11,7 @@ import type {
   OniUserModel,
 } from './types';
 import type { OniPublishingConfigData } from '../../configmodels/OniPublishing';
+import { planOniOutputs, validateOutputPath } from './outputPaths';
 import { RBValidationError } from '../../model/RBValidationError';
 import {
   applyDatasetLink,
@@ -103,21 +104,13 @@ function sanitizePathSegment(value: string): string {
     .replace(/[.\s]+$/, '');
 }
 
-function safeLogicalPath(value: string): string {
-  const normalized = pathPosix.normalize(value.replace(/\\/g, '/')).replace(/^\/+/, '');
-  if (normalized === '' || normalized === '.' || normalized.startsWith('../') || normalized === '..') {
-    throw new Error(`Invalid Oni attachment logical path '${value}'`);
-  }
-  return normalized;
-}
-
 function validateAttachmentFileId(fileId: string): string {
   const trimmed = fileId.trim();
   if (
     trimmed === '' ||
     trimmed === '.' ||
     trimmed === '..' ||
-    /[/\\\u0000-\u001f\u007f]/.test(trimmed)
+    /[/\\\p{Cc}]/u.test(fileId)
   ) {
     const message = `Invalid Oni attachment file ID '${fileId}'`;
     throw new RBValidationError({
@@ -135,21 +128,18 @@ function validateAttachmentFileId(fileId: string): string {
   return trimmed;
 }
 
-function renderLogicalPath(template: string, entry: AnyRecord): string {
+function renderLogicalPath(template: string, entry: AnyRecord & { fileId: string; name: string }): string {
   const compiled = Handlebars.compile(template || 'files/{{fileId}}/{{name}}', { noEscape: true });
-  const rawFileId = validateAttachmentFileId(String(entry.fileId ?? ''));
-  const rawName = pathPosix.basename(String(entry.name ?? entry.originalFileName ?? 'attachment'));
-  const sanitizedName = sanitizePathSegment(rawName) || sanitizePathSegment(rawFileId) || 'attachment';
-  const rendered = compiled({
-    ...entry,
-    fileId: rawFileId,
-    name: sanitizedName,
-  });
-  return safeLogicalPath(rendered);
+  const rawName = pathPosix.basename(entry.name);
+  const sanitizedName = sanitizePathSegment(rawName) || sanitizePathSegment(entry.fileId) || 'attachment';
+  const path = compiled({ ...entry, name: sanitizedName });
+  validateOutputPath(path);
+  return path;
 }
 
-function isPublicDataLocation(entry: AnyRecord): boolean {
-  return entry.isc === undefined || entry.isc === null || String(entry.isc).trim().toLowerCase() === 'public';
+function isPublicDataLocation(entry: AnyRecord, config: OniPublishingConfigData): boolean {
+  if (entry.isc == null) return config.selection.allowUnclassified === true;
+  return typeof entry.isc === 'string' && entry.isc.trim().toLowerCase() === 'public';
 }
 
 function isSelectedDataLocation(entry: AnyRecord, config: OniPublishingConfigData): boolean {
@@ -168,14 +158,17 @@ export function getSelectedAttachments(record: OniRecordModel, config: OniPublis
   for (const entry of entries) {
     if (entry == null || typeof entry !== 'object') continue;
     if (String(entry.type ?? '') !== 'attachment') continue;
-    if (!isSelectedDataLocation(entry, config) || !isPublicDataLocation(entry)) continue;
+    if (!isSelectedDataLocation(entry, config) || !isPublicDataLocation(entry, config)) continue;
 
-    const rawFileId = String(entry.fileId ?? '').trim();
+    const fileId = validateAttachmentFileId(String(entry.fileId ?? ''));
     const name = String(entry.name ?? entry.originalFileName ?? '').trim();
-    if (rawFileId === '' || name === '') {
-      throw new Error('Selected Oni attachment is missing fileId or name');
+    if (!name) {
+      const message = 'Selected Oni attachment is missing a filename';
+      throw new RBValidationError({
+        message,
+        displayErrors: [{ code: 'oni-attachment-name-invalid', title: message, detail: message, meta: { fileId } }],
+      });
     }
-    const fileId = validateAttachmentFileId(rawFileId);
     const logicalPath = renderLogicalPath(config.selection.logicalPathTemplate, { ...entry, fileId, name });
 
     const existing = byLogicalPath.get(logicalPath);
@@ -228,7 +221,7 @@ export function getSelectedUrls(record: OniRecordModel, config: OniPublishingCon
   for (const entry of entries) {
     if (entry == null || typeof entry !== 'object') continue;
     if (String(entry.type ?? '') !== 'url') continue;
-    if (!isSelectedDataLocation(entry, config) || !isPublicDataLocation(entry)) continue;
+    if (!isSelectedDataLocation(entry, config) || !isPublicDataLocation(entry, config)) continue;
     const location = typeof entry.location === 'string' ? entry.location.trim() : '';
     if (!/^https?:\/\//i.test(location) || seen.has(location)) continue;
     seen.add(location);
@@ -577,6 +570,8 @@ export async function buildOniRoCrate(input: OniCrateBuildInput): Promise<OniCra
   const rootId = generateArcpId(input.config.rootCollection.targetRepoNamespace, input.oid);
   const extraContext: AnyRecord = {};
   const attachments = getSelectedAttachments(input.record, input.config);
+  // Check the complete dataset before even the root collection can be changed.
+  planOniOutputs(input.config.metadata, attachments);
   const selectedUrls = getSelectedUrls(input.record, input.config);
   const fileEntities = createFileEntities(attachments);
   const graph: AnyRecord[] = [

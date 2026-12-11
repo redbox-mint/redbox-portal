@@ -1,5 +1,8 @@
 let expect: Chai.ExpectStatic;
 import('chai').then(mod => expect = mod.expect);
+import { strict as assert } from 'node:assert';
+import { RBValidationError } from '../../../src/model/RBValidationError';
+import { OniPublishing } from '../../../src/configmodels/OniPublishing';
 import { Readable } from 'node:stream';
 import * as sinon from 'sinon';
 import type { OniPublishingSiteConfig } from '../../../src/configmodels/OniPublishing';
@@ -25,13 +28,15 @@ describe('Oni v2 OCFL repository', () => {
       rootPath: 'objects',
       workspacePath: 'workspace',
       prefix: 'prefix',
-      keyEncoding: 'uri',
+      keyEncoding: 'flydrive',
     },
   } as unknown as OniPublishingSiteConfig;
 
-  function makeHarness(useImplementationFactory = false) {
+  function makeHarness(useImplementationFactory = false, publishing = config) {
     const transaction = { write: sinon.stub().resolves() };
     const rootObject = {
+      inventory: undefined as { files(): { logicalPath: string }[] } | undefined,
+      getFile: sinon.stub(),
       load: sinon.stub().rejects(Object.assign(new Error('not found'), { code: 'ENOENT' })),
       update: sinon.stub().callsFake(async (updater: (tx: typeof transaction) => Promise<void>) => updater(transaction)),
     };
@@ -67,7 +72,7 @@ describe('Oni v2 OCFL repository', () => {
       getDatastream: sinon.stub(),
     } as unknown as DatastreamService;
     const loadOcflModule = sinon.stub().resolves(ocflModule);
-    const repository = createOniRepository(config, site, datastreamService, storageManager, loadOcflModule);
+    const repository = createOniRepository(publishing, site, datastreamService, storageManager, loadOcflModule);
     return {
       repository,
       storage,
@@ -156,6 +161,7 @@ describe('Oni v2 OCFL repository', () => {
     expect(harness.rootObject.update.firstCall.args[1]).to.equal('REPLACE');
 
     harness.rootObject.load.resolves();
+    harness.rootObject.inventory = { files: () => [{ logicalPath: 'ro-crate-metadata.json' }] };
     harness.rootObject.update.resetHistory();
     await harness.repository.ensureRootCollection(config);
     expect(harness.rootObject.update.called).to.be.false;
@@ -168,6 +174,65 @@ describe('Oni v2 OCFL repository', () => {
     await harness.repository.ensureRootCollection(config, site);
 
     expect(harness.rootObject.update.calledOnce).to.be.true;
+  });
+
+  it('merges missing descriptors without rewriting published metadata or unrelated root content', async () => {
+    const publishing = new OniPublishing();
+    publishing.rootCollection.rootCollectionId = 'root-collection';
+    publishing.metadata.writeLegacyJsonld = true;
+    const harness = makeHarness(false, publishing);
+    const { rootObject, transaction } = harness;
+    rootObject.load.resolves();
+    rootObject.inventory = { files: () => [{ logicalPath: 'ro-crate-metadata.json' }, { logicalPath: 'README' }] };
+    rootObject.getFile.returns({ text: async () => JSON.stringify({
+      '@graph': [{ '@id': 'ro-crate-metadata.json' }, { name: 'Published' }],
+    }) });
+    await harness.repository.ensureRootCollection(publishing);
+    expect(rootObject.update.firstCall.args[1]).to.equal('MERGE');
+    expect(transaction.write.calledOnce).to.be.true;
+    expect(transaction.write.firstCall.args[0]).to.equal('ro-crate-metadata.jsonld');
+    expect(JSON.parse(transaction.write.firstCall.args[1])['@graph']).to.deep.equal([
+      { '@id': 'ro-crate-metadata.jsonld' }, { name: 'Published' },
+    ]);
+  });
+
+  it('does not replace a root on an ambiguous or bucket-level load failure', async () => {
+    for (const failure of [
+      new Error('bucket does not exist'),
+      Object.assign(new Error('not found'), { status: 404 }),
+      Object.assign(new Error('not found'), { cause: { name: 'NoSuchBucket', $metadata: { httpStatusCode: 404 } } }),
+    ]) {
+      const { repository, rootObject } = makeHarness();
+      rootObject.load.rejects(failure);
+      await assert.rejects(repository.ensureRootCollection(config), error => error === failure);
+      expect(rootObject.update.called).to.be.false;
+    }
+  });
+
+  it('rejects invalid or conflicting outputs before opening any dataset transaction', async () => {
+    const crate = {
+      rootId: 'dataset', dataRecordOid: 'data', rootCollectionId: 'root-collection', datasetUrl: '', crateJson: {},
+      attachments: [{ fileId: 'id', name: 'file', logicalPath: 'files/file', source: {} }],
+    };
+    const input = { oid: 'record', record: { metadata: {} }, user: {}, creator: {}, options: {} };
+    for (const metadata of [
+      { htmlPreviewFilename: 'ro-crate-metadata.json' },
+      { writeLegacyJsonld: true, datapubFilename: 'ro-crate-metadata.jsonld' },
+      { htmlPreviewFilename: 'preview', datapubFilename: 'preview' },
+      { jsonldFilename: 'files/file' }, { datapubFilename: 'files' }, { htmlPreviewFilename: 'files/file/index.html' },
+      { jsonldFilename: '' }, { htmlPreviewFilename: '/outside' }, { datapubFilename: '../outside' },
+      { jsonldFilename: 'a#b' }, { datapubFilename: 'a\\b' }, { htmlPreviewFilename: 123 },
+      { jsonldFilename: 'a//b' }, { datapubFilename: 'a/./b' }, { htmlPreviewFilename: 'a/../b' },
+    ]) {
+      const publishing = new OniPublishing();
+      Object.assign(publishing.metadata, metadata);
+      const { repository, datasetObject, loadOcflModule } = makeHarness(false, publishing);
+      await assert.rejects(repository.writeDatasetObject(crate, input), error =>
+        error instanceof RBValidationError && error.displayErrors[0].code?.startsWith('oni-output-path-') === true
+      );
+      expect(datasetObject.update.called).to.be.false;
+      expect(loadOcflModule.called).to.be.false;
+    }
   });
 
   it('writes crate metadata and both streamed and buffered attachments in source order', async () => {

@@ -93,6 +93,7 @@ function mergeOniPublishingConfig(
   ) as ResolvedOniPublishingConfigData;
 
   merged.enabled = parseOptionalBoolean(merged.enabled, true);
+  merged.selection.allowUnclassified = parseOptionalBoolean(merged.selection.allowUnclassified, false);
   if (merged.metadata.writeLegacyJsonld !== undefined) {
     merged.metadata.writeLegacyJsonld = parseOptionalBoolean(merged.metadata.writeLegacyJsonld, false);
   }

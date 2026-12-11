@@ -103,68 +103,51 @@ function getEntryKey(value: unknown): string {
   return String(value.key ?? value.prefix ?? '');
 }
 
-const MISSING_FILE_CODES = new Set(['ENOENT', 'NOSUCHKEY', 'NOTFOUND', 'FILENOTFOUND', 'E_FILE_NOT_FOUND']);
+const MISSING_FILE_CODES = new Set([
+  'ENOENT', 'NOSUCHKEY', 'NOTFOUND', 'FILENOTFOUND', 'E_FILE_NOT_FOUND', 'E_OBJECT_NOT_FOUND',
+]);
 const FLYDRIVE_WRAPPER_CODES = new Set([
-  'E_CANNOT_READ_FILE',
-  'CANNOT_READ_FILE',
-  'E_CANNOT_GET_METADATA',
-  'E_CANNOT_CHECK_FILE_EXISTENCE',
+  'E_CANNOT_READ_FILE', 'CANNOT_READ_FILE', 'E_CANNOT_GET_METADATA', 'E_CANNOT_CHECK_FILE_EXISTENCE',
 ]);
 
-function isMissingDiskError(error: unknown): boolean {
-  if (typeof error === 'string') {
-    const message = error.toLowerCase();
-    return message.includes('no such file') || message.includes('not found') || message.includes('does not exist');
-  }
+// A 404 alone can also mean that the bucket or endpoint is missing. Only
+// driver-specific object errors authorize creation, even under a FlyDrive wrapper.
+export function isMissingObjectError(error: unknown): boolean {
   const seen = new Set<object>();
-  let current: unknown = error;
+  let current = error;
+  let missing = false;
   while (current != null && typeof current === 'object' && !seen.has(current)) {
     seen.add(current);
     const err = current as {
       code?: unknown;
+      Code?: unknown;
       name?: unknown;
-      message?: unknown;
       cause?: unknown;
       status?: unknown;
       statusCode?: unknown;
       response?: { status?: unknown };
       $metadata?: { httpStatusCode?: unknown };
     };
-    const code = String(err.code ?? '').toUpperCase();
+    const code = String(err.Code ?? err.code ?? '').toUpperCase();
     const name = String(err.name ?? '').toUpperCase();
-    // FlyDrive wraps all read/metadata failures (including permission/5xx errors)
-    // in E_CANNOT_READ_FILE; inspect the underlying cause rather than assuming ENOENT.
-    if (FLYDRIVE_WRAPPER_CODES.has(code)) {
-      current = err.cause;
-      continue;
-    }
-    const rawStatus = err.status ?? err.statusCode ?? err.response?.status ?? err.$metadata?.httpStatusCode;
-    const httpStatus = rawStatus === undefined || rawStatus === null ? NaN : Number(rawStatus);
-    if (Number.isFinite(httpStatus) && httpStatus >= 500) {
-      return false;
-    }
-    if (code === 'ETIMEDOUT' || code === 'ECONNRESET' || code === 'EACCES' || code === 'EPERM') {
-      return false;
-    }
-    if (
-      httpStatus === 404 ||
-      MISSING_FILE_CODES.has(code) ||
-      MISSING_FILE_CODES.has(name) ||
-      code.includes('NOSUCHKEY') ||
-      code.includes('NOT_FOUND')
-    ) {
-      return true;
-    }
-    const message = typeof err.message === 'string' ? err.message.toLowerCase() : '';
-    if (message.includes('no such file') || message.includes('not found') || message.includes('does not exist')) {
-      return true;
-    }
+    const wrapper = FLYDRIVE_WRAPPER_CODES.has(code);
+    // FlyDrive's Exception sets status=500 even for an underlying ENOENT.
+    const status = Number(err.$metadata?.httpStatusCode ?? err.response?.status ?? err.statusCode ?? err.status);
+    const defaultWrapperStatus = wrapper && name === 'EXCEPTION' && status === 500 && err.status === 500;
+    if (status >= 400 && status !== 404 && !defaultWrapperStatus) return false;
+    if (!wrapper && code && !MISSING_FILE_CODES.has(code)) return false;
+    if (name && name !== 'ERROR' && name !== 'EXCEPTION' && !MISSING_FILE_CODES.has(name) &&
+        !FLYDRIVE_WRAPPER_CODES.has(name)) return false;
+    if (MISSING_FILE_CODES.has(code) || MISSING_FILE_CODES.has(name)) missing = true;
     current = err.cause;
   }
-  return false;
+  return missing;
 }
 
-export function createStorageManagerOcflStoreClass(OcflStore: OcflStoreConstructor) {
+export function createStorageManagerOcflStoreClass(
+  OcflStore: OcflStoreConstructor,
+  onReadFailure?: (error: unknown) => void
+) {
   return class StorageManagerOcflStore extends OcflStore {
     readonly prefix: string;
     readonly disk: StorageManagerServices.IDisk;
@@ -177,9 +160,10 @@ export function createStorageManagerOcflStoreClass(OcflStore: OcflStoreConstruct
       super(options as unknown as Record<string, unknown>);
       this.prefix = normalizePrefix(options.prefix);
       this.disk = options.disk;
-      const keyEncoding = options.keyEncoding ?? 'raw';
+      const keyEncoding = options.keyEncoding ?? 'flydrive';
       const underlyingDriver = (options.disk as DiskWithDriver).driver;
-      this.ioDisk = keyEncoding === 'raw' && underlyingDriver != null ? underlyingDriver : options.disk;
+      // FlyDrive's normalizer rejects both '%' (encoded markers) and '=' (raw markers).
+      this.ioDisk = underlyingDriver ?? options.disk;
       this.root = options.root;
       this.workspace = options.workspace;
       this.keyEncoding = keyEncoding;
@@ -229,7 +213,7 @@ export function createStorageManagerOcflStoreClass(OcflStore: OcflStoreConstruct
           isDirectory: () => false,
         };
       } catch (error) {
-        if (!isMissingDiskError(error)) {
+        if (!isMissingObjectError(error)) {
           throw error;
         }
       }
@@ -296,9 +280,10 @@ export function createStorageManagerOcflStoreClass(OcflStore: OcflStoreConstruct
         }
         return await this.ioDisk.getBytes(key);
       } catch (error) {
-        if (isMissingDiskError(error)) {
+        if (isMissingObjectError(error)) {
           throw toError('ENOENT', filePath);
         }
+        onReadFailure?.(error);
         throw error;
       }
     }

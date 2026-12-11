@@ -1,3 +1,4 @@
+import { strict as assert } from 'node:assert';
 import { expect } from 'chai';
 import { OniPublishing } from '../../../src/configmodels/OniPublishing';
 import { RBValidationError } from '../../../src/model/RBValidationError';
@@ -253,8 +254,8 @@ describe('Oni crate helpers', () => {
     const record: any = {
       metadata: {
         dataLocations: [
-          { type: 'attachment', selected: 'yes', fileId: 'file-1', name: 'report.pdf' },
-          { type: 'attachment', selected: false, fileId: 'file-2', name: 'skip.txt' },
+          { type: 'attachment', isc: 'public', selected: 'yes', fileId: 'file-1', name: 'report.pdf' },
+          { type: 'attachment', isc: 'public', selected: false, fileId: 'file-2', name: 'skip.txt' },
           { type: 'url', selected: true, location: 'https://example.test' },
         ],
       },
@@ -270,6 +271,54 @@ describe('Oni crate helpers', () => {
     });
     record.metadata.metadataOnly = 1;
     expect(getSelectedAttachments(record, config)).to.deep.equal([]);
+  });
+
+  for (const mode of ['selectedOnly', 'all'] as const) {
+    it('requires explicit opt-in for unclassified locations in ' + mode + ' mode', () => {
+      const publishing = new OniPublishing();
+      publishing.selection.attachmentMode = mode;
+      const selected = mode === 'selectedOnly';
+      const dataLocations = [undefined, null, 'restricted', ' Public ', '', ['public']].flatMap((isc, i) => [
+        { type: 'attachment', selected, isc, name: 'report.pdf', fileId: String(i) },
+        { type: 'url', selected, isc, location: 'https://example.org/' + i },
+      ]);
+      const record = { metadata: { dataLocations } };
+      const files = () => getSelectedAttachments(record, publishing).map(item => item.fileId);
+      expect(files()).to.deep.equal(['3']);
+      expect(getSelectedUrls(record, publishing)).to.deep.equal(['https://example.org/3']);
+      publishing.selection.allowUnclassified = true;
+      expect(files()).to.deep.equal(['0', '1', '3']);
+      expect(getSelectedUrls(record, publishing)).to.deep.equal([
+        'https://example.org/0', 'https://example.org/1', 'https://example.org/3',
+      ]);
+    });
+  }
+
+  it('reports a structured error for a missing attachment name', () => {
+    const entry = { type: 'attachment', selected: true, isc: 'public', fileId: 'file', name: '  ' };
+    assert.throws(() => getSelectedAttachments({ metadata: { dataLocations: [entry] } }, config), error =>
+      error instanceof RBValidationError && error.displayErrors[0].code === 'oni-attachment-name-invalid'
+    );
+  });
+
+  it('rejects unsafe or conflicting custom attachment templates while building the crate', async () => {
+    const publishing = new OniPublishing();
+    const record = {
+      metadata: {
+        dataRecord: { oid: 'data' },
+        dataLocations: [{ type: 'attachment', selected: true, isc: 'public', fileId: 'id', name: 'datapub.json' }],
+      },
+    };
+    publishing.metadata.datapubFilename = 'datapub.json';
+    for (const [template, code] of [
+      ['{{name}}', 'oni-output-path-collision'],
+      ['files/../{{name}}', 'oni-output-path-invalid'],
+    ]) {
+      publishing.selection.logicalPathTemplate = template;
+      await assert.rejects(buildOniRoCrate({
+        config: publishing, site: publishing.sites.public, siteName: 'public', oid: 'pub', record, creator: {}, approver: {},
+      }), error => error instanceof RBValidationError && error.displayErrors[0].code === code);
+    }
   });
 
   it('maps people and license variants', () => {
@@ -413,8 +462,8 @@ describe('Oni crate helpers', () => {
     const duplicateRecord: any = {
       metadata: {
         dataLocations: [
-          { type: 'attachment', selected: true, fileId: 'file-1', name: 'figure(2).csv' },
-          { type: 'attachment', selected: true, fileId: 'file-1', name: 'figure(2).csv' },
+          { type: 'attachment', isc: 'public', selected: true, fileId: 'file-1', name: 'figure(2).csv' },
+          { type: 'attachment', isc: 'public', selected: true, fileId: 'file-1', name: 'figure(2).csv' },
         ],
       },
     };
@@ -429,8 +478,8 @@ describe('Oni crate helpers', () => {
     const collidingRecord: any = {
       metadata: {
         dataLocations: [
-          { type: 'attachment', selected: true, fileId: 'file-1', name: 'figure(2).csv' },
-          { type: 'attachment', selected: true, fileId: 'file-1', name: 'figure_2_.csv' },
+          { type: 'attachment', isc: 'public', selected: true, fileId: 'file-1', name: 'figure(2).csv' },
+          { type: 'attachment', isc: 'public', selected: true, fileId: 'file-1', name: 'figure_2_.csv' },
         ],
       },
     };
@@ -449,8 +498,8 @@ describe('Oni crate helpers', () => {
     const localRecord: any = {
       metadata: {
         dataLocations: [
-          { type: 'attachment', selected: true, fileId: 'first', name: '../..' },
-          { type: 'attachment', selected: true, fileId: 'second', name: '..\\folder\\report.csv' },
+          { type: 'attachment', isc: 'public', selected: true, fileId: 'first', name: '../..' },
+          { type: 'attachment', isc: 'public', selected: true, fileId: 'second', name: '..\\folder\\report.csv' },
         ],
       },
     };
@@ -459,10 +508,10 @@ describe('Oni crate helpers', () => {
       'files/second/.._folder_report.csv',
     ]);
 
-    for (const badFileId of ['../invalid', '..', '.', 'sub/file', 'sub\\file']) {
+    for (const badFileId of ['', '  ', '../invalid', '..', '.', 'sub/file', 'sub\\file']) {
       const traversalRecord: any = {
         metadata: {
-          dataLocations: [{ type: 'attachment', selected: true, fileId: badFileId, name: 'data.csv' }],
+          dataLocations: [{ type: 'attachment', isc: 'public', selected: true, fileId: badFileId, name: 'data.csv' }],
         },
       };
       let caught: unknown;

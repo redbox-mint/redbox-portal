@@ -70,17 +70,48 @@ normal operator action with `forceRun: true`; the OCFL object is written using
 `REPLACE`, so retrying safely replaces the incomplete version before ingestion
 runs again.
 
+## Publication safety
+
+Oni publishes attachments and URLs only when their information security
+classification (`isc`) is `public`. This applies even when
+`selection.attachmentMode` is `all`. Keep `selection.allowUnclassified` at
+its default of `false` for forms that use classification. Sites whose forms
+do not collect classifications can explicitly set it to `true` to include
+locations with an absent or null `isc`. Restricted locations remain excluded.
+
 ## Migration
 
+Keep the encoding used by the existing repository. The default
+`storage.keyEncoding` is `flydrive` for repositories with a
+`0%3Docfl_1.1` marker. Set it to `raw` for a `0=ocfl_1.1` marker.
+Changing this option does not migrate stored objects.
+
+To enable the optional legacy outputs, merge these fields into
+`oniPublishing.metadata`.
+
+```js
+{
+  writeLegacyJsonld: true,
+  htmlPreviewFilename: 'ro-crate-preview.html',
+  datapubFilename: 'datapub.json'
+}
+```
+
+The next publication adds missing descriptors and previews to the existing
+root collection, preserving its published metadata and unrelated files.
+The snapshot applies only to datasets. Use distinct relative paths for each
+output and attachment. A file cannot also serve as a directory.
+
 Move existing `datapubs.rootCollection`, `datapubs.metadata`, and `datapubs.sites`
-values into `oniPublishing`. The renamed fields are:
+values into `oniPublishing` and update the following field names.
 
 - `sites.<name>.url` -> `sites.<name>.publicUrl`
 - `sites.<name>.dir` -> `sites.<name>.storage` when using Flydrive. `storage` is an object, not the old path string: set `driver`, `diskName`, `rootPath`, `workspacePath`, optional `prefix`, and optional `keyEncoding`; see the full Flydrive example above.
 - `metadata.jsonld_filename` -> `metadata.jsonldFilename`
 - `metadata.DEFAULT_IRI_PREFS` -> `metadata.defaultIriPrefs`
+- `metadata.html_filename` -> `metadata.htmlPreviewFilename`
+- `metadata.datapub_json` -> `metadata.datapubFilename`
 
-Legacy `metadata.html_filename`, `metadata.datapub_json`,
-`metadata.identifier_namespace`, `metadata.render_script`, and
-`metadata.related_works` are not part of `oniPublishing`; related works,
-funders, and subjects are configured through `mapping.graphEntities`.
+Legacy `metadata.identifier_namespace`, `metadata.render_script`, and
+`metadata.related_works` are no longer used. Configure related works,
+funders, and subjects through `mapping.graphEntities`.
