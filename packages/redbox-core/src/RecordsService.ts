@@ -43,6 +43,8 @@ export interface InternalRecordSnapshotSaveOptions {
   readonly operation?: 'update' | 'transition';
   /** Trusted transport schema facts to retain while concurrency remains internal and revision-based. */
   readonly context?: RecordSaveContext;
+  /** An authorized transfer may amend only the protected paths configured for this role. */
+  readonly transferResponsibilityRole?: string;
   /** Diagnostic causation only; never an idempotency key. */
   readonly causedByRequestId?: string;
 }

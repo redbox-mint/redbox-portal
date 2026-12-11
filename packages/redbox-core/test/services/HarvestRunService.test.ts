@@ -11,6 +11,7 @@ import * as sinon from 'sinon';
 
 import { createRecordSaveContext, isRecordSaveContext, type RecordSaveContext } from '../../src/RecordSaveResponse';
 import { RECORD_STORAGE_CONCURRENCY_CAPABILITY_VERSION } from '../../src/RecordStorageConcurrency';
+import type { APIHarvestResponse } from '../../src/model/APIHarvestResponse';
 import { serializeRedboxCanonicalJsonV1 } from '../../src/record-contract/canonical-json';
 import type {
   PersistRecordSchemaSaveUsageRequest,
@@ -606,6 +607,109 @@ describe('HarvestRunService', function () {
     });
     expect(enabledContext.validationRequestParameters).to.deep.equal({ recordType: 'dataset', merge: true });
     expect(enabledContext.validationRuntimeContext).to.deep.equal({ transport: 'harvest' });
+  });
+
+  for (const route of ['legacy', 'compatibility'] as const) {
+    it(`rejects ${route} harvest for a form-write-policy record type before accessing records`, async function () {
+      const brand = { id: 'brand-1', name: 'default' };
+      const recordType = { name: 'dataset', definitionSettings: { enforceFormWritePolicy: true } };
+      const user = { username: 'harvester' };
+      const ids = ['source-1', 'source-2'];
+      const response: APIHarvestResponse[] = route === 'legacy'
+        ? await service.submitLegacyRecords(
+            brand, recordType, { records: ids.map(harvest_id => ({ harvest_id })) }, false, user, harvestSaveContext()
+          )
+        : await service.submitCompatibilityRecords(
+            brand, recordType, { records: ids.map(harvestId => ({ harvestId })) }, 'override', user, harvestSaveContext()
+          );
+
+      expect(response.map(({ harvestId, oid, status, message }) => ({ harvestId, oid, status, message }))).to.deep.equal(
+        ids.map(harvestId => ({
+          harvestId,
+          oid: '',
+          status: false,
+          message: 'Harvest is not supported for record types that enforce form write policy.',
+        }))
+      );
+      sinon.assert.notCalled((global as any).Record.find);
+      sinon.assert.notCalled(recordsService.getMeta);
+      sinon.assert.notCalled(recordsService.create);
+      sinon.assert.notCalled(recordsService.updateMetaInternal);
+    });
+  }
+
+  it('records tracked failures for a form-write-policy record type before accessing records', async function () {
+    configureTrackedCreateChunk();
+    const operations = ['create', 'update', 'upsert', 'delete'];
+    const response = await service.submitChunk(
+      { id: 'brand-1', name: 'default' },
+      { name: 'dataset', definitionSettings: { enforceFormWritePolicy: true } },
+      {
+        sourceRunId: 'source-run-1',
+        sourceName: 'source-a',
+        finalChunk: true,
+        chunk: { index: 1 },
+        records: operations.map(operation => ({ harvestId: `source-${operation}`, operation })),
+      },
+      { username: 'harvester' },
+      harvestSaveContext()
+    );
+
+    expect(response.chunk.responseSummary).to.deep.include({ totalProcessed: operations.length, failed: operations.length });
+    expect(response.run.status).to.equal('completed_with_errors');
+    const events = (global as any).HarvestRecordEvent.createEach.getCalls().flatMap((call: sinon.SinonSpyCall) => call.args[0]);
+    expect(events).to.have.lengthOf(operations.length);
+    for (const [index, operation] of operations.entries()) {
+      expect(events[index]).to.include({
+        harvestId: `source-${operation}`,
+        operation,
+        outcome: 'failed',
+        status: false,
+        errorCode: 'form-write-policy-unsupported',
+        message: 'Harvest is not supported for record types that enforce form write policy.',
+      });
+    }
+    sinon.assert.notCalled((global as any).Record.find);
+    sinon.assert.notCalled(recordsService.getMeta);
+    sinon.assert.notCalled(recordsService.create);
+    sinon.assert.notCalled(recordsService.updateMetaInternal);
+    sinon.assert.notCalled(recordsService.delete);
+  });
+
+  it('rejects a tracked chunk replay after its record type opts into form write policy', async function () {
+    configureTrackedCreateChunk();
+    const chunkModel = (global as any).HarvestRunChunk;
+    const recordModel = (global as any).Record;
+    recordModel.find.returns({ meta: sinon.stub().resolves([]) });
+    recordsService.create.resolves({ oid: 'record-1', wasPersisted: () => true });
+    const brand = { id: 'brand-1', name: 'default' };
+    const recordType = { name: 'dataset', definitionSettings: { enforceFormWritePolicy: false } };
+    const request = {
+      sourceRunId: 'source-run-1',
+      sourceName: 'source-a',
+      chunk: { index: 1 },
+      records: [{ harvestId: 'source-1', recordRequest: { metadata: { title: 'Test' } } }],
+    };
+    const user = { username: 'harvester' };
+    const context = harvestSaveContext();
+    const first = await service.submitChunk(brand, recordType, request, user, context);
+    expect(first.chunk.responseSummary).to.deep.include({ created: 1, failed: 0 });
+    sinon.assert.calledOnce(recordModel.find);
+    sinon.assert.calledOnce(recordsService.create);
+
+    const originalHash = chunkModel.find.firstCall.args[0].contentHash;
+    chunkModel.find.callsFake(({ contentHash }: { contentHash: string }) =>
+      createChainableQuery(contentHash === originalHash ? [first.chunk] : [])
+    );
+    recordType.definitionSettings.enforceFormWritePolicy = true;
+
+    const replay = await service.submitChunk(brand, recordType, request, user, context);
+
+    expect(replay.chunk.duplicate).to.equal(false);
+    expect(replay.chunk.responseSummary).to.deep.include({ created: 0, failed: 1 });
+    sinon.assert.calledOnce(recordModel.find);
+    sinon.assert.calledOnce(recordsService.create);
+    sinon.assert.notCalled(recordsService.updateMetaInternal);
   });
 
   it('preserves disabled compatibility and legacy harvest create ACL semantics through real RecordsService', async function () {

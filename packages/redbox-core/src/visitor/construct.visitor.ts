@@ -589,6 +589,7 @@ export class ConstructFormConfigVisitor extends FormConfigVisitor {
     this.sharedProps.sharedPopulateFieldComponentConfig(item.config, config);
 
     this.sharedProps.setPropOverride('type', item.config, config);
+    this.sharedProps.setPropOverride('hiddenValueTypes', item.config, config);
     this.sharedProps.setPropOverride('placeholder', item.config, config);
     this.sharedProps.setPropOverride('maxLength', item.config, config);
   }
@@ -2151,6 +2152,8 @@ export class ConstructFormConfigVisitor extends FormConfigVisitor {
     this.sharedProps.setPropOverride('valueMode', itemConfig, config);
     // Required for configured optionObject storage such as dc_title/grant_number.
     this.sharedProps.setPropOverride('optionObjectFields', itemConfig, config);
+    this.sharedProps.setPropOverride('freeTextValueMode', itemConfig, config);
+    this.sharedProps.setPropOverride('optionObjectPropertyTypes', itemConfig, config);
     this.sharedProps.setPropOverride('cacheResults', itemConfig, config);
     this.sharedProps.setPropOverride('multiSelect', itemConfig, config);
     this.sharedProps.setPropOverride('placeholder', itemConfig, config);

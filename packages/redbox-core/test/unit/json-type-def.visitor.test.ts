@@ -1,9 +1,10 @@
 import { FormConfigFrame, consoleLogger} from "@researchdatabox/sails-ng-common";
-import { ConstructFormConfigVisitor,
+import { ClientFormConfigVisitor, ConstructFormConfigVisitor,
   JsonTypeDefSchemaFormConfigVisitor ,
   reusableFormDefinitions,
 } from "../../src";
 
+import {FormSaveInputError, mergeFormSaveMetadata} from "../../src/utilities/FormSaveMetadata";
 import {formConfigExample1} from "./example-data";
 
 
@@ -408,6 +409,70 @@ describe("JSON Type Def Schema Visitor", async () => {
             expected: {}
         }
     ];
+    it("includes declared typeahead property types in the save schema and edit projection", async () => {
+        const grantNumberTypes = ["string", "null", {items: ["string"]}] as const;
+        const config: FormConfigFrame = {
+            name: "grant-form",
+            componentDefinitions: [{
+                name: "grant",
+                component: {
+                    class: "TypeaheadInputComponent",
+                    config: {
+                        sourceType: "namedQuery",
+                        queryId: "grants",
+                        valueMode: "optionObject",
+                        freeTextValueMode: "string",
+                        optionObjectFields: {title: "title", dc_title: "dc_title"},
+                        optionObjectPropertyTypes: {
+                            grant_number: grantNumberTypes, dc_title: ["string"], name: [{items: ["string"]}]
+                        }
+                    }
+                },
+                model: {class: "TypeaheadInputModel"}
+            }]
+        };
+        const form = await new ConstructFormConfigVisitor(consoleLogger).start({data: config, formMode: "edit"});
+        const visitor = new JsonTypeDefSchemaFormConfigVisitor(consoleLogger);
+        const expected = {
+            properties: {
+                grant: {
+                    selection: "typeahead",
+                    metadata: {freeTextValueMode: "string"},
+                    properties: { title: {}, dc_title: {metadata: {valueTypes: ["string"]}} },
+                    optionalProperties: {
+                        sourceType: {type: "string"},
+                        historical: {type: "boolean"},
+                        grant_number: {metadata: {valueTypes: grantNumberTypes}},
+                        name: {metadata: {valueTypes: [{items: ["string"]}]}}
+                    }
+                }
+            }
+        };
+        const saveSchema = await visitor.start({form, forFormSave: true});
+        expect(saveSchema).to.eql(expected);
+        for (const grant_number of ["G-1", ["G-1", "G-2"], null, []]) {
+            const metadata = {grant: {dc_title: "Synthetic grant", grant_number}};
+            expect(mergeFormSaveMetadata(undefined, metadata, saveSchema)).to.eql(metadata);
+        }
+        const stored = {grant: {dc_title: "Synthetic grant", grant_number: [42]}};
+        expect(mergeFormSaveMetadata(stored, stored, saveSchema)).to.eql(stored);
+        for (const grant_number of [42, ["G-1", 42], [null], [["G-1"]]]) {
+            expect(() => mergeFormSaveMetadata(stored, {grant: {grant_number}}, saveSchema))
+                .to.throw(FormSaveInputError, "grant.grant_number");
+        }
+
+        const schema = await visitor.start({form, forEditProjection: true});
+        expect(schema).to.eql(expected);
+        const client = new ClientFormConfigVisitor(consoleLogger);
+        for (const grant_number of ["G-1", ["G-1", "G-2"], null]) {
+            const grant = {
+                dc_title: "Synthetic grant", grant_number, name: ["Stored name"], label: "Grant", value: "G-1"
+            };
+            expect(client.buildDataMatchingSchema(schema, [], {grant: {...grant, extra: "ignored"}}, []))
+                .to.eql({grant});
+        }
+    });
+
     cases.forEach(({title, args, expected}) => {
         it(`should ${title}`, async function () {
             const constructor = new ConstructFormConfigVisitor(consoleLogger);

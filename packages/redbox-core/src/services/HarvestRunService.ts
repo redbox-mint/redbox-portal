@@ -96,6 +96,7 @@ type TrackedUpdateStrategy = 'replace' | 'merge' | 'ignoreIfExists';
 type ProcessingContext = {
   existingByHarvestId: Map<string, AnyRecord[]>;
   duplicateHarvestIds: Set<string>;
+  writePolicyError?: string;
   events: HarvestRecordEventCreateInput[];
 };
 type ProcessTrackedRecordResult = {
@@ -169,6 +170,13 @@ export namespace Services {
 
     private resolveRecordTypeName(recordTypeModel: RecordTypeWithName | Partial<RecordTypeWithName>): string {
       return String((recordTypeModel as RecordTypeWithName | undefined)?.name ?? '').trim();
+    }
+
+    private harvestWritePolicyError(recordTypeModel: RecordTypeModel): string | undefined {
+      if (recordTypeModel.definitionSettings?.enforceFormWritePolicy === true) {
+        return 'Harvest is not supported for record types that enforce form write policy.';
+      }
+      return undefined;
     }
 
     private authoritativeHarvestContext(context: RecordSaveContext | undefined): RecordSaveContext | undefined {
@@ -1087,10 +1095,12 @@ export namespace Services {
     private buildChunkContentHash(
       brandId: string,
       recordTypeName: string,
-      request: HarvestTrackedChunkRequest
+      request: HarvestTrackedChunkRequest,
+      writePolicyBlocked: boolean
     ): string {
       const payload = {
         algorithm: 'redbox-harvest-chunk-v1',
+        ...(writePolicyBlocked ? { writePolicyBlocked } : {}),
         brandId,
         recordType: recordTypeName,
         sourceName: request.sourceName,
@@ -1297,6 +1307,12 @@ export namespace Services {
           'Invalid record operation supplied.'
         );
         this.bufferTrackedEvent(context, run, chunk, recordTypeName, request, response, 'invalid-operation');
+        return { response };
+      }
+
+      if (context.writePolicyError) {
+        const response = this.buildTrackedFailureResponse(harvestId, operation, context.writePolicyError);
+        this.bufferTrackedEvent(context, run, chunk, recordTypeName, request, response, 'form-write-policy-unsupported');
         return { response };
       }
 
@@ -1624,10 +1640,15 @@ export namespace Services {
       const recordType = this.resolveRecordTypeName(recordTypeModel);
       const records = body['records'] as AnyRecord[];
       const recordResponses: APIHarvestResponse[] = [];
+      const writePolicyError = this.harvestWritePolicyError(recordTypeModel);
       for (const record of records) {
         const harvestId = String(record['harvestId'] ?? '');
         if (_.isEmpty(harvestId)) {
           recordResponses.push(new APIHarvestResponse(harvestId, '', false, 'HarvestId was not specified'));
+          continue;
+        }
+        if (writePolicyError) {
+          recordResponses.push(new APIHarvestResponse(harvestId, '', false, writePolicyError));
           continue;
         }
 
@@ -1699,10 +1720,15 @@ export namespace Services {
       const recordType = this.resolveRecordTypeName(recordTypeModel);
       const records = body['records'] as AnyRecord[];
       const responses: APIHarvestResponse[] = [];
+      const writePolicyError = this.harvestWritePolicyError(recordTypeModel);
       for (const record of records) {
         const harvestId = String(record['harvest_id'] ?? '');
         if (_.isEmpty(harvestId)) {
           responses.push(new APIHarvestResponse(harvestId, '', false, 'HarvestId was not specified'));
+          continue;
+        }
+        if (writePolicyError) {
+          responses.push(new APIHarvestResponse(harvestId, '', false, writePolicyError));
           continue;
         }
 
@@ -1899,7 +1925,9 @@ export namespace Services {
       brandId: string,
       recordTypeName: string
     ): Promise<HarvestTrackedChunkResponse> {
-      const contentHash = this.buildChunkContentHash(brandId, recordTypeName, request);
+      const writePolicyError = this.harvestWritePolicyError(recordTypeModel);
+      // A chunk processed before the type opted in cannot satisfy this submission.
+      const contentHash = this.buildChunkContentHash(brandId, recordTypeName, request, Boolean(writePolicyError));
 
       const existingChunks = await this.findMatchingChunks(run.id, contentHash);
       const processedChunk = existingChunks.find(chunk => chunk.status === HarvestChunkStatus.processed);
@@ -1964,14 +1992,17 @@ export namespace Services {
       const counters = this.buildCountersFromTrackedEvents(checkpointedEvents);
       try {
         const duplicateHarvestIds = this.getDuplicateHarvestIds(request.records);
-        const existingByHarvestId = await this.findExistingTrackedHarvestRecordsBatch(
-          brandId,
-          request.records.map(record => String(record.harvestId ?? '').trim()),
-          recordTypeName
-        );
+        const existingByHarvestId = writePolicyError
+          ? new Map<string, AnyRecord[]>()
+          : await this.findExistingTrackedHarvestRecordsBatch(
+              brandId,
+              request.records.map(record => String(record.harvestId ?? '').trim()),
+              recordTypeName
+            );
         const context: ProcessingContext = {
           duplicateHarvestIds,
           existingByHarvestId,
+          writePolicyError,
           events: [],
         };
         for (const record of request.records.slice(checkpointedEvents.length)) {

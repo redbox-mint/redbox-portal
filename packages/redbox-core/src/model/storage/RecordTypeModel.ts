@@ -3,13 +3,15 @@ import type { RecordConcurrentModificationConfig } from '@researchdatabox/sails-
 import type { RecordTypeRecordSchemaConfig } from '../../config/recordSchema.config';
 
 export class RecordTypeModel {
+  definitionSettings?: { enforceFormWritePolicy?: boolean; [key: string]: unknown };
+  packageName?: string;
   packageType: string = '';
   searchCore?: string = '';
   hooks?: RecordTypeHooks = new RecordTypeHooks();
   relatedTo: RelatedTo[] = [];
   searchFilters: SearchFilter[] = [];
   transferResponsibility: unknown = null; //Legacy to be removed in a future version
-  searchable = false as const;
+  searchable: boolean = false;
   recordValidation?: RecordTypeValidationConfig;
   concurrentModification?: RecordConcurrentModificationConfig;
   recordSchema?: RecordTypeRecordSchemaConfig;

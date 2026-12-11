@@ -662,6 +662,170 @@ describe('RecordController update', () => {
     expect(reloaded.fundingBody).to.be.null;
   });
 
+  it('saves a copied legacy funding body in a new or replacement Publication row', async () => {
+    const legacy = { label: 'Example funding body', value: 'legacy-id' };
+    const fundingPath = JSON.stringify([fundingField]);
+    const configuration: FormConfigFrame = {
+      ...formConfig,
+      componentDefinitions: [{
+        ...repeatable(fundingField),
+        component: { class: 'RepeatableComponent', config: { elementTemplate: {
+          name: '',
+          model: { class: 'TypeaheadInputModel' },
+          component: { class: 'TypeaheadInputComponent', config: {
+            sourceType: 'namedQuery',
+            queryId: 'funding',
+            labelField: 'title',
+            valueField: 'title',
+            valueMode: 'optionObject',
+            freeTextValueMode: 'string',
+            optionObjectFields: { title: 'title', ID: 'ID', description: 'description' },
+          } },
+        } } },
+      }],
+    };
+    (FormsService.getFormByName as sinon.SinonStub).returns(of({
+      id: 'form-1', name: formConfig.name, branding: 'brand-1', configuration,
+    }));
+    const read = controller.recordsService.getMeta as sinon.SinonStub;
+    read.resolves({ ...currentRecord, metadata: { [fundingField]: [] } });
+    await controller.update(await rowSaveRequest(
+      { [fundingField]: [legacy] }, { [fundingPath]: [null] }
+    ), makeResponse().res);
+    sinon.assert.calledOnce(updateMeta);
+    expect(updateMeta.firstCall.args[7]).to.deep.equal({ [fundingField]: [legacy] });
+
+    read.resolves({ ...currentRecord, metadata: { [fundingField]: [{ title: 'Previous funding body', ID: 'previous-id' }] } });
+    await controller.update(await rowSaveRequest(
+      { [fundingField]: [legacy] }, { [fundingPath]: [0] }
+    ), makeResponse().res);
+    sinon.assert.calledTwice(updateMeta);
+    expect(updateMeta.secondCall.args[7]).to.deep.equal({ [fundingField]: [legacy] });
+  });
+
+  // Data Record and Publication share the hook's grant lookup with legacy label
+  // and string support. RDMP uses the base option-object lookup.
+  const grantField = 'foaf:fundedBy_vivo:Grant';
+  const grantPath = JSON.stringify([grantField]);
+  function useGrantForm(type: 'dataRecord' | 'dataPublication' | 'rdmp', grants: unknown[]) {
+    const name = type === 'dataPublication' ? 'publication-draft' : `${type}-draft`;
+    const historicalText = ['string', 'null', { items: ['string'] }] as const;
+    const configuration: FormConfigFrame = {
+      ...formConfig,
+      name,
+      type,
+      componentDefinitions: [{
+        ...repeatable(grantField),
+        component: { class: 'RepeatableComponent', config: { elementTemplate: {
+          name: '',
+          model: { class: 'TypeaheadInputModel' },
+          component: { class: 'TypeaheadInputComponent', config: {
+            sourceType: 'namedQuery',
+            queryId: 'activity_title',
+            labelField: 'title',
+            valueField: 'dc_title',
+            requireSelection: false,
+            valueMode: 'optionObject',
+            optionObjectFields: {
+              title: 'title', folio: 'folio', description: 'description', summary: 'summary', refId: 'refId',
+              keyword: 'keyword', startDate: 'startDate', endDate: 'endDate', organization: 'organization',
+              fundingSource: 'fundingSource', rmId: 'rmId', dc_title: 'dc_title',
+            },
+            optionObjectPropertyTypes: {
+              grant_number: historicalText, foaf_name: historicalText, dc_identifier: historicalText,
+              known_ids: historicalText, repository_name: historicalText,
+              ...(type === 'rdmp' ? {} : { label: historicalText }),
+            },
+            ...(type === 'rdmp' ? {} : { freeTextValueMode: 'string' }),
+          } },
+        } } },
+      }],
+    };
+    (FormsService.getFormByName as sinon.SinonStub).returns(of({
+      id: 'form-1', name, branding: 'brand-1', configuration,
+    }));
+    (RecordTypesService.get as sinon.SinonStub).returns(of({ name: type }));
+    (controller.recordsService.getMeta as sinon.SinonStub).resolves({
+      ...currentRecord, metaMetadata: { ...currentRecord.metaMetadata, type, form: name },
+      metadata: { [grantField]: grants },
+    });
+  }
+
+  it('persists historical Data Record grants copied into an empty Publication grant field', async () => {
+    useGrantForm('dataPublication', []);
+    const copiedGrants = [
+      { title: 'Stored title', label: 'Legacy label' },
+      { dc_title: 'Synthetic Mint grant', grant_number: ['G-1', 'G-2'], label: null },
+      'Free-text grant',
+    ];
+
+    await controller.update(await rowSaveRequest(
+      { [grantField]: copiedGrants }, { [grantPath]: [null, null, null] }
+    ), makeResponse().res);
+
+    sinon.assert.calledOnce(updateMeta);
+    expect(updateMeta.firstCall.args[7]).to.deep.equal({ [grantField]: copiedGrants });
+  });
+
+  for (const type of ['dataRecord', 'dataPublication'] as const) {
+    it(`rejects wrong grant number types in new and replacement ${type} rows`, async () => {
+      useGrantForm(type, []);
+      const added = makeResponse();
+      await controller.update(await rowSaveRequest({
+        [grantField]: [{ dc_title: 'Synthetic grant', grant_number: [42] }],
+      }, { [grantPath]: [null] }), added.res);
+      sinon.assert.calledOnceWithExactly(added.status, 400);
+
+      useGrantForm(type, [{ dc_title: 'Synthetic grant', grant_number: ['G-1'] }]);
+      const replaced = makeResponse();
+      await controller.update(await rowSaveRequest({
+        [grantField]: [{ dc_title: 'Synthetic grant', grant_number: ['G-1', 42] }],
+      }, { [grantPath]: [0] }), replaced.res);
+      sinon.assert.calledOnceWithExactly(replaced.status, 400);
+      sinon.assert.notCalled(updateMeta);
+    });
+
+    it(`keeps unchanged ${type} grant numbers that predate the type declaration`, async () => {
+      const stored = { dc_title: 'Synthetic grant', grant_number: [42] };
+      useGrantForm(type, [stored]);
+      const form = await loadFormForRowEdits();
+      const grants = form.config.componentDefinitions?.find(field => field.name === grantField)?.model?.config?.value;
+      expect(grants).to.deep.equal([stored]);
+
+      await controller.update(await rowSaveRequest(
+        { [grantField]: grants }, { [grantPath]: [0] }, form
+      ), makeResponse().res);
+      await controller.update(makeRequest({ [grantField]: grants }, { formSave: 'true' }), makeResponse().res);
+
+      sinon.assert.calledTwice(updateMeta);
+      for (const call of updateMeta.getCalls()) expect(call.args[7]).to.deep.equal({ [grantField]: [stored] });
+    });
+  }
+
+  for (const type of ['dataRecord', 'dataPublication', 'rdmp'] as const) {
+    it(`applies the ${type} grant field declarations to new and replacement legacy-shaped rows`, async () => {
+      const legacy = { label: 'Legacy', value: 'legacy-id' };
+      useGrantForm(type, []);
+      await controller.update(await rowSaveRequest({
+        [grantField]: [{ label: 'Legacy', value: 'fresh' }],
+      }, { [grantPath]: [null] }), makeResponse().res);
+
+      useGrantForm(type, [legacy]);
+      const form = await loadFormForRowEdits();
+      await controller.update(await rowSaveRequest(
+        { [grantField]: [legacy] }, { [grantPath]: [0] }, form
+      ), makeResponse().res);
+      await controller.update(await rowSaveRequest({
+        [grantField]: [{ label: 'Replacement', value: 'fresh' }],
+      }, { [grantPath]: [0] }, form), makeResponse().res);
+
+      sinon.assert.calledThrice(updateMeta);
+      expect(updateMeta.firstCall.args[7][grantField]).to.deep.equal([type === 'rdmp' ? {} : { label: 'Legacy' }]);
+      expect(updateMeta.secondCall.args[7][grantField]).to.deep.equal([legacy]);
+      expect(updateMeta.thirdCall.args[7][grantField]).to.deep.equal([type === 'rdmp' ? {} : { label: 'Replacement' }]);
+    });
+  }
+
   it('preserves a disabled loaded row without sending its metadata, and removes it when omitted from the row edits', async () => {
     const contributors = [{ name: 'Disabled', internalCode: 'Private' }, { name: 'Editable' }];
     const read = controller.recordsService.getMeta as sinon.SinonStub;

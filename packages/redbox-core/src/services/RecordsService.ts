@@ -36,7 +36,7 @@ import { assertRecordFieldPaths } from '../RecordWriteOptions';
 // with this program; if not, write to the Free Software Foundation, Inc.,
 // 51 Franklin Street, Fifth Floor, Boston, MA 02110-1301 USA.
 
-import { recordHasAccess } from '../reporting/authorization';
+import { recordHasAccess, recordRoleNames } from '../reporting/authorization';
 import { of, from, mergeMap as flatMap, firstValueFrom, throwError } from 'rxjs';
 import { concatMap, last, catchError } from 'rxjs/operators';
 
@@ -87,7 +87,7 @@ import { DateTime } from 'luxon';
 import { Readable } from 'node:stream';
 import { createHash, randomUUID } from 'node:crypto';
 import type { FormAttributes } from '../waterline-models';
-import { normalizeRecordRelations } from '../config/recordtype.config';
+import { normalizeRecordRelations, type TransferResponsibilityConfig } from '../config/recordtype.config';
 import { hasBrandRole } from '../BrandRoleAuthorization';
 import { isRecordSchemaEnabled } from '../config/recordSchema.config';
 import type { SavedRevisionHookActor, SavedRevisionHookIntent } from '../RecordWriteOptions';
@@ -193,7 +193,10 @@ import type {
   PersistRecordSchemaSaveUsageResult,
   ValidateResolvedRecordSchemaResult,
 } from './RecordSchemaService';
-import { issueInternalRecordSchemaAuthorizationCapability } from './internal-record-schema-authorization';
+import {
+  isInternalRecordSchemaAuthorizationCapability,
+  issueInternalRecordSchemaAuthorizationCapability,
+} from './internal-record-schema-authorization';
 import {
   issueRouteFormContract,
   routeFormAllowed,
@@ -486,6 +489,7 @@ export namespace Services {
     readonly candidate: AnyRecord;
     readonly expectedRevision: number;
     readonly revisionVerificationFailed?: boolean;
+    readonly primaryTransientFields?: ReadonlySet<string>;
   };
   type PostSyncPersistenceResult =
     | {
@@ -2044,6 +2048,88 @@ export namespace Services {
       if (!operation.forms.has(key))
         operation.forms.set(key, firstValueFrom(FormsService.getFormByName(formName, true, brandId)));
       return operation.forms.get(key)!;
+    }
+
+    private async formWriteRestrictions(
+      operation: RelatedDisplayWriteContext,
+      brand: BrandingModel,
+      formNames: readonly string[],
+      user: AnyRecord,
+      enforceLocks: boolean
+    ) {
+      const locked = new Set<string>();
+      const transient = new Set<string>();
+      const names = [...new Set(formNames)].filter(name => name && name !== 'generated-view-only');
+      const forms = await Promise.all(names.map(name => this.loadDisplayWriteForm(operation, name, String(brand.id))));
+      const roles = enforceLocks ? recordRoleNames(brand, (Array.isArray(user.roles) ? user.roles : []).filter(role =>
+        role && typeof role === 'object' && typeof Reflect.get(role, 'id') === 'string'
+      ) as { id: string }[]) : [];
+      for (const form of forms) {
+        if (!form?.configuration) throw new Error('The authoritative form is unavailable.');
+        for (const [key, rule] of Object.entries(form.configuration.metadataWritePolicy ?? {})) {
+          if (rule.transient === true) transient.add(key);
+          if (!enforceLocks) continue;
+          if (rule.readOnly === true || (rule.editRoles && !rule.editRoles.some(role => roles.includes(role)))) {
+            locked.add(key);
+          }
+        }
+      }
+      return { locked, transient };
+    }
+
+    private transferResponsibilityPaths(recordType: RecordTypeLike, role: string): Map<string, string[][]> {
+      const config = recordType.transferResponsibility as TransferResponsibilityConfig | undefined;
+      const paths = new Map<string, string[][]>();
+      const visited = new Set<string>();
+      const collect = (name: string) => {
+        if (visited.has(name)) return;
+        visited.add(name);
+        const field = config?.fields && Object.hasOwn(config.fields, name) ? config.fields[name] : undefined;
+        if (!field) throw new Error('The transfer responsibility role is not configured.');
+        for (const path of [field.updateField, ...Object.values(field.fieldNames ?? {})]) {
+          if (!path) continue;
+          const [root, ...nested] = path.split('.');
+          const allowed = paths.get(root) ?? [];
+          allowed.push(nested);
+          paths.set(root, allowed);
+        }
+        for (const related of field.updateAlso ?? []) collect(related);
+      };
+      collect(role);
+      return paths;
+    }
+
+    private restrictMetadataFields(
+      value: unknown,
+      baseline: unknown,
+      locked: Iterable<string>,
+      transferPaths: ReadonlyMap<string, string[][]>
+    ): void {
+      const metadata = this.recordObject(value);
+      const saved = this.recordObject(baseline);
+      for (const key of locked) {
+        const paths = transferPaths.get(key) ?? [];
+        if (paths.some(path => path.length === 0)) continue;
+        const submitted = metadata[key];
+        if (Object.hasOwn(saved, key)) {
+          Object.defineProperty(metadata, key, {
+            value: _.cloneDeep(saved[key]), enumerable: true, configurable: true, writable: true,
+          });
+        } else {
+          delete metadata[key];
+        }
+        for (const path of paths) {
+          if (_.has(submitted, path)) {
+            if (!_.isPlainObject(metadata[key])) metadata[key] = {};
+            _.set(metadata[key] as AnyRecord, path, _.get(submitted, path));
+          }
+        }
+      }
+    }
+
+    private omitMetadataKeys(value: unknown, keys: Iterable<string>): void {
+      const metadata = this.recordObject(value);
+      for (const key of keys) delete metadata[key];
     }
 
     /** Authoritative form declarations apply to every write, including internal bypasses. */
@@ -4100,6 +4186,24 @@ export namespace Services {
       const displayProblem = await this.normalizeCandidateDisplay(authoritativeCandidate, beforeCandidate, recordType,
         brand, undefined, 'post-save', targetStep, undefined, false, displayContext);
       if (displayProblem) return { status: 'validation-failed', problem: displayProblem };
+      const transientFields = new Set(options.primaryTransientFields);
+      if (recordType?.definitionSettings?.enforceFormWritePolicy === true) {
+        const sourceForm = _.get(beforeCandidate, 'metaMetadata.form');
+        const destinationForm = writeKind === 'transition' ? _.get(targetStep, 'config.form') : undefined;
+        const formNames = [sourceForm, destinationForm]
+          .filter((form): form is string => typeof form === 'string')
+          .map(form => form.trim());
+        try {
+          const restrictions = await this.formWriteRestrictions(displayContext, brand, formNames, user, false);
+          for (const field of restrictions.transient) transientFields.add(field);
+        } catch {
+          return {
+            status: 'validation-failed',
+            problem: this.validationProblem('system', 'post-save', RECORD_VALIDATION_SAVE_CODES.formResolution),
+          };
+        }
+      }
+      this.omitMetadataKeys(authoritativeCandidate.metadata, transientFields);
       const classification = classifyRecordWrite(beforeCandidate, authoritativeCandidate);
       // Retain validation of hook changes and also catch a change that would
       // reverse a verified commit, even when it matches the pre-hook record.
@@ -4130,6 +4234,7 @@ export namespace Services {
         });
         if (!validation.allowed) return { status: 'validation-failed', problem: validation.problem };
         authoritativeCandidate = validation.candidate;
+        this.omitMetadataKeys(authoritativeCandidate.metadata, transientFields);
         warnings = validation.warnings;
       }
 
@@ -4785,6 +4890,22 @@ export namespace Services {
         return tracker.toResponse();
       }
       recordObj.metadata = createDisplayCandidate.metadata;
+      let transientFields: Set<string> | undefined;
+      if (recordTypeObj.definitionSettings?.enforceFormWritePolicy === true) {
+        try {
+          const restrictions = await this.formWriteRestrictions(displayContext, brandObj, [
+            String(_.get(startingWfStep, 'config.form', '')),
+            String(_.get(wfStep, 'config.form', '')),
+          ], userObj, false);
+          transientFields = restrictions.transient;
+          this.omitMetadataKeys(rawSubmittedMetadata, transientFields);
+          this.omitMetadataKeys(recordObj.metadata, transientFields);
+        } catch (error) {
+          tracker.recordPrimaryNotApplied(this.validationProblem('system', 'pre-save', RECORD_VALIDATION_SAVE_CODES.formResolution));
+          this.logSaveOutcome(tracker, 'pre-save', error);
+          return tracker.toResponse();
+        }
+      }
 
       const schemaEnabled = this.recordSchemaEnabled();
       if (schemaEnabled) {
@@ -5027,6 +5148,7 @@ export namespace Services {
       }
       for (const warning of validation.warnings) tracker.recordWarning(warning);
       recordObj = validation.candidate;
+      if (transientFields) this.omitMetadataKeys(recordObj.metadata, transientFields);
 
       const createAttachmentFields = (recordObj.metaMetadata?.attachmentFields ?? []) as unknown[];
       try {
@@ -5248,6 +5370,7 @@ export namespace Services {
                 brand: brandObj,
                 oid,
                 beforeCandidate: beforePostSync,
+                primaryTransientFields: transientFields,
                 previousCandidate,
                 candidate: postSyncCandidate,
                 revisionVerificationFailed,
@@ -5352,6 +5475,7 @@ export namespace Services {
                     brand: brandObj,
                     oid,
                     beforeCandidate: beforeTransitionPostSync,
+                    primaryTransientFields: transientFields,
                     previousCandidate,
                     candidate: transitionCandidate,
                     revisionVerificationFailed,
@@ -5588,7 +5712,8 @@ export namespace Services {
         }),
         authorization === 'service' ? issueInternalRecordSchemaAuthorizationCapability() : undefined,
         options.maintenance === true,
-        options.enforceWorkflowGuards === true
+        options.enforceWorkflowGuards === true,
+        authorization === 'service' ? options.transferResponsibilityRole : undefined
       );
     }
 
@@ -5738,7 +5863,8 @@ export namespace Services {
       context?: RecordSaveContext,
       internalAuthorizationCapability?: unknown,
       maintenance = false,
-      enforceWorkflowGuards = false
+      enforceWorkflowGuards = false,
+      transferResponsibilityRole?: string
     ): Promise<RecordSaveResponse> {
       const suppliedContext = requireRecordSaveContext(context);
       const transitionRequested =
@@ -6061,6 +6187,44 @@ export namespace Services {
         return tracker.toResponse();
       }
 
+      let fieldRestrictions: Awaited<ReturnType<Records['formWriteRestrictions']>> | undefined;
+      let transferPaths = new Map<string, string[][]>();
+      let storageExpectedRevision = writeRevision;
+      if (recordType?.definitionSettings?.enforceFormWritePolicy === true) {
+        try {
+          const names = [
+            ...Object.values(sails.config.workflow?.[recordTypeName] ?? {}).map(step => step.config.form),
+            String(_.get(originalRecord, 'metaMetadata.form', '')),
+          ];
+          if (routeForm) names.push(routeForm.formName);
+          // A historical destination stage resolves from storage, not configuration.
+          const destinationForm = transitionRequested ? _.get(nextStepObj, 'config.form') : undefined;
+          if (typeof destinationForm === 'string' && destinationForm.trim()) names.push(destinationForm.trim());
+          const serviceAuthorization = isInternalRecordSchemaAuthorizationCapability(internalAuthorizationCapability);
+          const scopedTransfer = serviceAuthorization && transferResponsibilityRole !== undefined;
+          if (scopedTransfer) transferPaths = this.transferResponsibilityPaths(recordType, transferResponsibilityRole);
+          fieldRestrictions = await this.formWriteRestrictions(
+            displayContext, brandObj, names, userObj, !serviceAuthorization || enforceWorkflowGuards || scopedTransfer
+          );
+          // The full candidate carries the restored values even if the submission
+          // never touched them. They must still describe the revision we replace.
+          if (fieldRestrictions.locked.size && storageExpectedRevision === undefined) {
+            if (!originalRecord || !hasFullRecordStorageConcurrencyCapability(this.storageService)) {
+              tracker.recordPrimaryNotApplied(
+                this.concurrencyProblem('pre-save', 'record-concurrency-capability-unavailable')
+              );
+              this.logSaveOutcome(tracker, 'pre-save');
+              return tracker.toResponse();
+            }
+            storageExpectedRevision = currentRevision;
+          }
+        } catch (error) {
+          tracker.recordPrimaryNotApplied(this.validationProblem('system', 'pre-save', RECORD_VALIDATION_SAVE_CODES.formResolution));
+          this.logSaveOutcome(tracker, 'pre-save', error);
+          return tracker.toResponse();
+        }
+      }
+
       // Preview the existing replace/merge semantics, then normalize before validating the delta.
       // Keep protected echoes out of structural submission validation.
       const displayConfigured = recordType?.relatedTo?.some(relation => relation.resolution);
@@ -6119,6 +6283,11 @@ export namespace Services {
               ? {}
               : undefined);
       }
+      if (structuralMetadata !== undefined && fieldRestrictions) {
+        structuralMetadata = _.cloneDeep(structuralMetadata);
+        this.restrictMetadataFields(structuralMetadata, undefined, fieldRestrictions.locked, transferPaths);
+        this.omitMetadataKeys(structuralMetadata, fieldRestrictions.transient);
+      }
       if (structuralMetadata !== undefined && (!schemaEnabled || structuralBypass === undefined)) {
         if (schemaEnabled) {
           const structuralValidation = await this.validateUpdateRecordSchema({
@@ -6151,6 +6320,11 @@ export namespace Services {
       }
       if (submission !== undefined) this.applySubmittedMetadata(recordObj, submission);
       if (displayConfigured) recordObj.metadata = displayCandidate.metadata;
+      if (fieldRestrictions) {
+        const metadata = this.recordObject(recordObj.metadata);
+        this.restrictMetadataFields(metadata, storedMetadataSnapshot, fieldRestrictions.locked, transferPaths);
+        this.omitMetadataKeys(metadata, fieldRestrictions.transient);
+      }
 
       if (transitionRequested) {
         if (!_.isEmpty(recordType)) {
@@ -6213,6 +6387,7 @@ export namespace Services {
       await this.refreshAttachmentFields(recordObj, originalRecord, brandObj, displayContext);
 
       let authoritativeCandidate = this.mergeValidationCandidate(originalRecord, recordObj);
+      if (fieldRestrictions) this.omitMetadataKeys(authoritativeCandidate.metadata, fieldRestrictions.transient);
       const hookDisplayProblem = await this.normalizeCandidateDisplay(
         authoritativeCandidate, originalRecord, recordType, brandObj, undefined,
         'pre-save', transitionRequested ? nextStepObj : undefined, displayInput, false, displayContext
@@ -6280,6 +6455,7 @@ export namespace Services {
       // From this point onward timestamps, attachment preparation, persistence,
       // and post-save hooks all use the exact candidate returned by validation.
       recordObj = authoritativeCandidate;
+      if (fieldRestrictions) this.omitMetadataKeys(recordObj.metadata, fieldRestrictions.transient);
       const recordMeta = (recordObj.metaMetadata ?? {}) as AnyRecord;
       recordObj.metaMetadata = recordMeta;
 
@@ -6346,7 +6522,7 @@ export namespace Services {
             ['onUpdate', ...(transitionRequested ? ['onTransitionWorkflow' as const] : [])], userObj);
         }
         const adapterResponse = await this.updateStorageCandidate(brandObj, oid, recordObj, userObj, {
-          ...this.recordMutationOptions(tracker.context, writeRevision, writeRevision !== undefined),
+          ...this.recordMutationOptions(tracker.context, storageExpectedRevision, storageExpectedRevision !== undefined),
           ...(maintenance
             ? {}
             : this.prepareFigshareSaveIntent(
@@ -6647,6 +6823,7 @@ export namespace Services {
                 brand: brandObj,
                 oid,
                 beforeCandidate: beforePostSyncCandidate,
+                primaryTransientFields: fieldRestrictions?.transient,
                 previousCandidate,
                 candidate: postSyncCandidate,
                 revisionVerificationFailed,
@@ -6761,6 +6938,7 @@ export namespace Services {
                     brand: brandObj,
                     oid,
                     beforeCandidate: beforeTransitionCandidate,
+                    primaryTransientFields: fieldRestrictions?.transient,
                     previousCandidate,
                     candidate: transitionCandidate,
                     revisionVerificationFailed,

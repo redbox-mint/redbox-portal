@@ -89,6 +89,7 @@ export interface WorkflowStageValidationConfig {
 export interface WorkflowStageDefinition {
     config: WorkflowStageConfig;
     starting?: boolean;
+    hidden?: boolean;
 }
 
 export interface WorkflowRecordType {

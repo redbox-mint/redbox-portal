@@ -1,14 +1,17 @@
 import { TestBed } from "@angular/core/testing";
 import { TypeaheadModule } from "ngx-bootstrap/typeahead";
 import { By } from "@angular/platform-browser";
+import { RecordActionResult } from "@researchdatabox/portal-ng-common";
 import { firstValueFrom } from "rxjs";
 import {
   FormConfigFrame,
   TypeaheadInputDefaultNoResultsMessageKey,
   TypeaheadInputModelOptionValue,
-  TypeaheadOption
+  TypeaheadOption,
+  jsonataCompileAndEvaluate
 } from "@researchdatabox/sails-ng-common";
 import {createFormAndWaitForReady, createTestbedModule, DynamicAssetOptions} from "../helpers.spec";
+import { FormComponentEventBus, createFieldValueChangedEvent } from "../form-state";
 import { TypeaheadDataService } from "../service/typeahead-data.service";
 import { TypeaheadInputComponent } from "./typeahead-input.component";
 import type { TypeaheadMatch } from "ngx-bootstrap/typeahead";
@@ -191,6 +194,200 @@ describe("TypeaheadInputComponent", () => {
             });
         }
     }
+
+    it("renders and stores free text as a string alongside projected selections", async () => {
+        const config: FormConfigFrame = {
+            name: "testing",
+            componentDefinitions: [{
+                name: "lookup",
+                component: {
+                    class: "TypeaheadInputComponent",
+                    config: {
+                        sourceType: "static",
+                        valueMode: "optionObject",
+                        freeTextValueMode: "string",
+                        optionObjectFields: { id: "value" }
+                    }
+                },
+                model: { class: "TypeaheadInputModel", config: { value: "Historical text" } }
+            }]
+        };
+        const { fixture } = await createFormAndWaitForReady(config);
+        const component = fixture.debugElement.query(By.directive(TypeaheadInputComponent)).componentInstance as TypeaheadInputComponent;
+        const input = fixture.nativeElement.querySelector("input") as HTMLInputElement;
+        expect(input.value).toBe("Historical text");
+        input.value = "New free text";
+        input.dispatchEvent(new Event("input"));
+        input.dispatchEvent(new Event("blur"));
+        expect(component.model!.getValue()).toBe("New free text");
+        component.onSelect({ item: { label: "Selected", value: "selected" } } as TypeaheadMatch);
+        expect(component.model!.getValue()).toEqual({ id: "selected" });
+    });
+
+    it("displays and keeps declared historical fields on an incoming option object", async () => {
+        const value = { label: "Legacy label", grant_number: ["G-1", "G-2"], known_ids: null };
+        const config: FormConfigFrame = {
+            name: "testing",
+            componentDefinitions: [{
+                name: "grant",
+                component: {
+                    class: "TypeaheadInputComponent",
+                    config: {
+                        valueMode: "optionObject",
+                        freeTextValueMode: "string",
+                        optionObjectFields: { title: "label" },
+                        optionObjectPropertyTypes: {
+                            label: ["string"],
+                            grant_number: ["string", "null", { items: ["string"] }],
+                            known_ids: ["string", "null"]
+                        }
+                    }
+                },
+                model: { class: "TypeaheadInputModel" }
+            }]
+        };
+        const { fixture } = await createFormAndWaitForReady(config);
+        const component = fixture.debugElement.query(By.directive(TypeaheadInputComponent)).componentInstance as TypeaheadInputComponent;
+        component.model!.setValue(value);
+        fixture.detectChanges();
+        expect(component.displayControl.value).toBe(value.label);
+        component.onBlur();
+        expect(component.model!.getValue()).toEqual(value);
+
+        component.onSelect({
+            item: { label: "Selected", value: "G-3", raw: { label: "Selected", grant_number: "G-3" } }
+        } as TypeaheadMatch);
+        expect(component.model!.getValue()).toEqual({ title: "Selected" });
+    });
+
+    it("keeps Mint grants when the user leaves an unchanged display and still supports clearing", async () => {
+        const { fixture } = await createFormAndWaitForReady({
+            name: "testing",
+            componentDefinitions: [{
+                name: "grant",
+                component: {
+                    class: "TypeaheadInputComponent",
+                    config: {
+                        sourceType: "namedQuery",
+                        queryId: "activity_title",
+                        labelField: "title",
+                        valueField: "dc_title",
+                        valueMode: "optionObject",
+                        freeTextValueMode: "string",
+                        optionObjectFields: { title: "title", dc_title: "dc_title" },
+                        optionObjectPropertyTypes: {
+                            label: ["string", "null", { items: ["string"] }],
+                            grant_number: ["string", "null", { items: ["string"] }]
+                        }
+                    }
+                },
+                model: { class: "TypeaheadInputModel" }
+            }]
+        });
+        const component = fixture.debugElement.query(By.directive(TypeaheadInputComponent)).componentInstance as TypeaheadInputComponent;
+        const input = fixture.nativeElement.querySelector("input") as HTMLInputElement;
+        const mint = { label: [], grant_number: ["G-123"] } as unknown as TypeaheadInputModelOptionValue;
+        for (const { grant, display } of [
+            { grant: { ...mint, dc_title: "Mint grant" }, display: "Mint grant" },
+            { grant: { ...mint, title: "Activity title" }, display: "Activity title" },
+            { grant: mint, display: "" }
+        ]) {
+            component.model!.setValue(grant);
+            fixture.detectChanges();
+            component.formControl.markAsPristine();
+            expect(input.value).toBe(display);
+            input.dispatchEvent(new Event("focus"));
+            input.dispatchEvent(new Event("blur"));
+            expect(component.model!.getValue()).toEqual(grant);
+            expect(component.formControl.pristine).toBeTrue();
+        }
+
+        component.model!.setValue({ ...mint, dc_title: "Mint grant" });
+        fixture.detectChanges();
+        input.value = "";
+        input.dispatchEvent(new Event("input"));
+        input.dispatchEvent(new Event("blur"));
+        expect(component.model!.getValue()).toBeNull();
+        expect(component.formControl.dirty).toBeTrue();
+    });
+
+    it("submits historical grants copied from a Data Record into an empty Publication form", async () => {
+        const grantField = "foaf:fundedBy_vivo:Grant";
+        const template = 'event.value.`foaf:fundedBy_vivo:Grant`';
+        const config: FormConfigFrame = {
+            name: "publication",
+            componentDefinitions: [{
+                name: grantField,
+                expressions: [{
+                    name: "copy-grants",
+                    config: {
+                        conditionKind: "jsonpointer",
+                        condition: "/dataRecordGetter::field.value.changed",
+                        runOnFormReady: false,
+                        target: "model.value",
+                        hasTemplate: true,
+                        template,
+                    }
+                }],
+                component: {
+                    class: "RepeatableComponent",
+                    config: {
+                        allowZeroRows: false,
+                        elementTemplate: {
+                            name: "",
+                            component: {
+                                class: "TypeaheadInputComponent",
+                                config: {
+                                    sourceType: "namedQuery",
+                                    queryId: "grants",
+                                    labelField: "title",
+                                    valueField: "dc_title",
+                                    requireSelection: false,
+                                    valueMode: "optionObject",
+                                    optionObjectFields: { title: "title", dc_title: "dc_title" },
+                                    optionObjectPropertyTypes: {
+                                        label: ["string", "null"],
+                                        grant_number: ["string", "null", { items: ["string"] }]
+                                    },
+                                    freeTextValueMode: "string"
+                                }
+                            },
+                            model: { class: "TypeaheadInputModel" },
+                            layout: { class: "RepeatableElementLayout" }
+                        }
+                    }
+                },
+                model: { class: "RepeatableModel", config: { value: [] } }
+            }]
+        };
+        const grants = [
+            { title: "Stored title", label: "Legacy label" },
+            { dc_title: "Synthetic Mint grant", grant_number: ["G-1", "G-2"], label: null }
+        ];
+        const { fixture, formComponent } = await createFormAndWaitForReady(config, {
+            oid: "publication", recordType: "dataPublication", editMode: true
+        }, undefined, {
+            entries: [{
+                urlKeyStart: "http://localhost/default/rdmp/dynamicAsset/formCompiledItems/",
+                callable: (_key, _path, context) => jsonataCompileAndEvaluate(template, context)
+            }]
+        });
+        const update = spyOn(formComponent.recordService, "update").and.resolveTo(RecordActionResult.fromResponse({
+            success: true, oid: "publication", message: "", data: null,
+        }));
+        const eventBus = TestBed.inject(FormComponentEventBus);
+        fixture.ngZone!.run(() => eventBus.publish(createFieldValueChangedEvent({
+            fieldId: "/dataRecordGetter",
+            sourceId: "/dataRecordGetter",
+            formScopeId: formComponent.eventScopeId,
+            value: { oid: "data-record", [grantField]: grants },
+        })));
+        await fixture.whenStable();
+
+        await formComponent.saveForm({ force: true });
+        expect(update).toHaveBeenCalledTimes(1);
+        expect(update.calls.mostRecent().args[1]).toEqual({ [grantField]: grants });
+    });
 
     it("renders pre-populated optionObject label", async () => {
         const formConfig: FormConfigFrame = {
