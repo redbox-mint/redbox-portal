@@ -45,6 +45,16 @@ module.exports.workflow = {
 - Set access controls according to your institution's security policies.
 - Select forms that match the data collection requirements for each stage.
 
+## Record-type workflow guards
+
+Configure `workflowGuards` on the record type. The service checks `initialStages` on creation. When a `transitions` map is present, a move must be declared under its source and target stages. Creating directly in a different stage also requires the transition from the starting stage. Ordinary edits use the current stage's `saves` rule when one is configured.
+
+The service checks stage permissions and brand-scoped roles before running pre-save hooks. It evaluates each rule's metadata condition after those hooks enrich the record. A condition can still reject the save at that point. Keep external side effects out of pre-save hooks if they depend on the save succeeding.
+
+When `managedRoles` is configured, creation establishes the complete starting stage's view and edit roles. Each subsequent transition, including a target selected during creation, replaces only the listed roles using the target stage's grants. Other role grants and individual permissions persist. Create access discovery uses the same role calculation.
+
+A synchronous `postSync` hook that writes metadata in the same stage continues the authorised save. The service does not reapply `saves` to this follow-up write. If the hook requests a different stage, the service checks the target's transition roles and the configured transition rule before persisting the change.
+
 ## Example: Data Publication Workflow
 
 Here is an example workflow configuration for 'dataPublication', encompassing stages like 'Draft', 'Queued for Review', and 'Published':

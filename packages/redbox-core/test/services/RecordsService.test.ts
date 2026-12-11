@@ -6391,6 +6391,167 @@ describe('RecordsService', function () {
       expect(mockDatastreamService.addDatastream?.notCalled ?? true).to.equal(true);
     });
 
+    describe('workflow guard ordering and create ACLs', function () {
+      const brand = { id: 'brand-1' };
+      const actor = (name: string) => ({ username: 'user-1', roles: [{ id: `role-${name}`, name }] });
+      const target = {
+        name: 'published',
+        config: {
+          form: 'published-form',
+          workflow: { stage: 'published' },
+          authorization: { viewRoles: ['Reviewer', 'Other'], editRoles: ['Reviewer', 'Other'] },
+        },
+      };
+
+      beforeEach(function () {
+        (global as any).RolesService.getRole.callsFake((_brand: unknown, name: string) => ({ id: `role-${name}`, name }));
+        (global as any).WorkflowStepsService.getFirst.returns(of({
+          name: 'draft',
+          config: {
+            form: 'default-form',
+            workflow: { stage: 'draft' },
+            authorization: { viewRoles: ['Admin', 'Researcher', 'Librarians'], editRoles: ['Researcher', 'Librarians'] },
+          },
+        }));
+        (global as any).WorkflowStepsService.get.returns(of(target));
+        mockRecordValidationService.resolve.resolves(allowResult());
+      });
+
+      for (const denied of ['undeclared', 'role-denied', 'same-stage', 'save'] as const) {
+        it(`runs no pre-save hooks for a ${denied} request`, async function () {
+          const recordType = {
+            name: 'rdmp',
+            workflowGuards: {
+              transitions: { draft: denied === 'undeclared' ? {} : { published: { roles: ['Reviewer'] } } },
+              saves: { draft: { roles: ['Reviewer'] } },
+            },
+          };
+          const user = actor('Researcher');
+          (global as any).RecordTypesService.get.returns(of(recordType));
+          const transitionHook = sinon.spy(RecordsService, 'triggerPreSaveTransitionWorkflowTriggers');
+          const saveHook = sinon.spy(RecordsService, 'triggerPreSaveTriggers');
+          if (denied === 'undeclared' || denied === 'role-denied') {
+            expect(await RecordsService.hasCreateAccess(brand, user, user.roles, 'rdmp', 'published')).to.equal(false);
+            const created = await RecordsService.create(
+              brand, { metadata: {} }, recordType, user, true, false, 'published',
+              recordSchemaContext({ routeFamily: 'api', operation: 'create' })
+            );
+            expect(created.problems[0]?.issues[0]?.code).to.equal('record-validation-transition-unauthorized');
+            expect(mockStorageService.create.notCalled).to.equal(true);
+          }
+
+          enableInternalRecordMutationStorage();
+          const stored = { ...baseRecord(), revision: 1 };
+          if (denied === 'same-stage') stored.workflow.stage = 'published';
+          installAuthoritativeStorage(stored);
+          const updated = await RecordsService.updateMeta(
+            brand, stored.redboxOid, stored, user, true, false, denied === 'save' ? {} : target,
+            { metadata: { title: 'Edited' }, mode: 'merge' },
+            recordSchemaContext({ routeFamily: 'api', operation: denied === 'save' ? 'update' : 'transition' })
+          );
+          expect(updated.problems[0]?.issues[0]?.code).to.equal(
+            denied === 'same-stage' ? 'record-revision-stale' : 'record-validation-transition-unauthorized'
+          );
+          expect(transitionHook.notCalled).to.equal(true);
+          expect(saveHook.notCalled).to.equal(true);
+          expect(mockStorageService.updateMeta.notCalled).to.equal(true);
+        });
+      }
+
+      for (const schemaEnabled of [false, true]) {
+        it(`uses the same initial and targeted grants for discovery and creation with schema enabled=${schemaEnabled}`, async function () {
+          if (schemaEnabled) {
+            enableRecordSchema();
+            mockSails.services.recordschemaservice = {
+              resolveCreate: sinon.stub().resolves(createSchemaResolution('resolved')),
+              validateResolvedArtifact: sinon.stub().returns({ kind: 'validated', valid: true, issues: [], truncated: false }),
+              persistSaveUsageReference: recordedSchemaUsage(),
+            };
+          }
+          installAuthoritativeStorage();
+          const recordType = {
+            name: 'rdmp',
+            searchable: false,
+            workflowGuards: {
+              managedRoles: ['Librarians', 'Reviewer'],
+              transitions: { draft: { published: { condition: "<%= metadata.ready ? 'true' : '@not-ready' %>" } } },
+            },
+            hooks: {
+              onCreate: { pre: [{ function: '(_oid, record) => ({ ...record, metadata: { ready: true } })' }] },
+            },
+          };
+          (global as any).RecordTypesService.get.returns(of(recordType));
+          const create = async (name: string, step: string, allowed: boolean) => {
+            const user = actor(name);
+            expect(await RecordsService.hasCreateAccess(brand, user, user.roles, 'rdmp', step)).to.equal(allowed);
+            const result = await RecordsService.create(
+              brand, { metadata: {}, authorization: { viewRoles: [], editRoles: [] } }, recordType, user, true, false,
+              step === 'draft' ? undefined : step, recordSchemaContext({ routeFamily: 'api', operation: 'create' })
+            );
+            expect(result.wasPersisted(), JSON.stringify(result.problems)).to.equal(allowed);
+            if (!allowed) expect(result.problems[0]?.issues[0]?.code).to.equal('record-validation-edit-unauthorized');
+          };
+
+          await create('Researcher', 'draft', true);
+          expect(mockStorageService.create.firstCall.args[1].authorization).to.deep.include({
+            viewRoles: ['Admin', 'Researcher', 'Librarians'],
+            editRoles: ['Researcher', 'Librarians'],
+          });
+          await create('Reviewer', 'published', true);
+          expect(mockStorageService.create.secondCall.args[1].authorization).to.deep.include({
+            viewRoles: ['Reviewer', 'Admin', 'Researcher'],
+            editRoles: ['Reviewer', 'Researcher'],
+          });
+          await create('Librarians', 'published', false);
+          await create('Other', 'published', false);
+          expect(mockStorageService.create.calledTwice).to.equal(true);
+        });
+      }
+
+      it('treats a same-stage postSync write as a continuation of an authorised save', async function () {
+        enableInternalRecordMutationStorage();
+        const stored = { ...baseRecord(), revision: 1 };
+        const { commit } = installAuthoritativeStorage(stored);
+        (global as any).RecordTypesService.get.returns(of({
+          name: 'rdmp',
+          workflowGuards: { saves: { draft: { condition: "<%= metadata.ready ? 'true' : '@not-ready' %>" } } },
+          hooks: { onUpdate: { postSync: [{ function: '(_oid, record) => ({ ...record, metadata: { ready: false } })' }] } },
+        }));
+        mockStorageService.updateMeta.callsFake(
+          async (_brand: unknown, oid: string, candidate: object, _user: unknown, options: { precondition: { expectedRevision: number } }) => {
+            const committedRevision = options.precondition.expectedRevision + 1;
+            commit(oid, { ...candidate, revision: committedRevision });
+            return { success: true, applicationState: 'applied', committedRevision };
+          }
+        );
+        const result = await RecordsService.updateMeta(
+          brand, stored.redboxOid, stored, actor('Researcher'), true, true, {},
+          { metadata: { ready: true }, mode: 'merge' }, recordSchemaContext({ routeFamily: 'api', operation: 'update' })
+        );
+        expect(result.outcome, JSON.stringify(result.problems)).to.equal('saved');
+        expect(mockStorageService.updateMeta.calledTwice).to.equal(true);
+        expect((await mockStorageService.getMeta(stored.redboxOid)).metadata.ready).to.equal(false);
+      });
+
+      it('checks ordinary save conditions after the update hook enriches the candidate', async function () {
+        enableInternalRecordMutationStorage();
+        const stored = { ...baseRecord(), revision: 1 };
+        installAuthoritativeStorage(stored);
+        (global as any).RecordTypesService.get.returns(of({
+          name: 'rdmp',
+          workflowGuards: { saves: { draft: { condition: "<%= metadata.ready ? 'true' : '@not-ready' %>" } } },
+          hooks: { onUpdate: { pre: [{ function: '(_oid, record) => ({ ...record, metadata: { ready: true } })' }] } },
+        }));
+        mockStorageService.updateMeta.resolves({ success: true, applicationState: 'applied', committedRevision: 2 });
+        const result = await RecordsService.updateMeta(
+          brand, stored.redboxOid, stored, actor('Researcher'), true, false, {},
+          { metadata: { ready: false }, mode: 'merge' }, recordSchemaContext({ routeFamily: 'api', operation: 'update' })
+        );
+        expect(result.wasPersisted(), JSON.stringify(result.problems)).to.equal(true);
+        expect(mockStorageService.updateMeta.firstCall.args[2].metadata.ready).to.equal(true);
+      });
+    });
+
     it('runs create structural validation on the normalized operation and raw metadata in the exact save order', async function () {
       enableRecordSchema();
       const researcherRole = authorizeCreateFromStartingStep();
