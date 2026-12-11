@@ -1,7 +1,7 @@
 import { expect } from 'chai';
 import { Readable } from 'node:stream';
 import * as sinon from 'sinon';
-import { createStorageManagerOcflStoreClass } from '../../../src/services/oni-v2/flydriveOcflStore';
+import { createStorageManagerOcflStoreClass, isMissingObjectError } from '../../../src/services/oni-v2/flydriveOcflStore';
 
 class BaseStore {
   constructor(_options: Record<string, unknown>) {}
@@ -110,12 +110,89 @@ describe('Oni Flydrive OCFL store', () => {
     expect(readable).to.be.instanceOf(ReadableStream);
     expect(await new Response(readable).text()).to.equal('streamed');
 
-    disk.get.rejects(Object.assign(new Error('cannot read file'), { code: 'CANNOT_READ_FILE' }));
+    disk.get.rejects(
+      Object.assign(new Error('cannot read file'), {
+        code: 'E_CANNOT_READ_FILE',
+        cause: Object.assign(new Error('no such file'), { code: 'ENOENT' }),
+      })
+    );
     try {
       await store.readFile('/repo/missing', 'utf8');
       expect.fail('Expected ENOENT');
     } catch (error: any) {
       expect(error.code).to.equal('ENOENT');
+    }
+  });
+
+  it('keeps encoded OCFL keys by default through the underlying FlyDrive driver', async () => {
+    const driver = {
+      get: sinon.stub().resolves('ocfl_1.1\n'),
+      put: sinon.stub().resolves(),
+    };
+    const disk: any = {
+      driver,
+      get: sinon.stub().rejects(new Error('should not call KeyNormalizer disk')),
+      put: sinon.stub().rejects(new Error('should not call KeyNormalizer disk')),
+    };
+    const Store = createStorageManagerOcflStoreClass(BaseStore);
+    const store: any = new Store({
+      disk,
+      root: '/repo',
+      workspace: '/work',
+      prefix: 'ocfl/public',
+    });
+
+    expect(store.keyEncoding).to.equal('flydrive');
+    expect(store.keyFor('/repo/0=ocfl_1.1')).to.equal('ocfl/public/0%3Docfl_1.1');
+    await store.writeFile('/repo/0=ocfl_1.1', 'ocfl_1.1\n');
+    expect(await store.readFile('/repo/0=ocfl_1.1', 'utf8')).to.equal('ocfl_1.1\n');
+    expect(driver.put.calledOnceWith('ocfl/public/0%3Docfl_1.1', 'ocfl_1.1\n')).to.equal(true);
+    expect(driver.get.calledOnceWithExactly('ocfl/public/0%3Docfl_1.1')).to.equal(true);
+    expect(disk.put.called).to.equal(false);
+    expect(disk.get.called).to.equal(false);
+  });
+
+  it('unwraps real FlyDrive exceptions but rejects ambiguous and non-object storage errors', async () => {
+    const { errors } = await import('flydrive');
+    const wrap = (cause: Error) => new errors.E_CANNOT_READ_FILE(['key'], { cause });
+    const missing = Object.assign(new Error('missing'), { name: 'NoSuchKey', $metadata: { httpStatusCode: 404 } });
+    expect(isMissingObjectError(wrap(wrap(missing)))).to.be.true;
+    const cyclic = new Error('not found');
+    cyclic.cause = cyclic;
+    for (const failure of [
+      cyclic, new Error('not found'), { statusCode: 404 }, { code: 'BUCKET_NOT_FOUND' },
+      { code: 'NoSuchBucket', name: 'NotFound', status: 404 },
+      { name: 'AccessDenied', cause: missing }, { name: 'NoSuchKey', statusCode: 403 },
+      { code: 'InvalidAccessKeyId', statusCode: 404 }, { status: 401, cause: missing },
+      wrap(Object.assign(new Error('not found'), { name: 'NoSuchBucket', $metadata: { httpStatusCode: 404 } })),
+      wrap(Object.assign(new Error('not found'), { name: 'NotFound', $metadata: { httpStatusCode: 503 } })),
+    ]) {
+      expect(isMissingObjectError(failure)).to.be.false;
+    }
+  });
+
+  it('propagates non-missing E_CANNOT_READ_FILE failures instead of converting them to ENOENT', async () => {
+    const { disk, store } = harness('raw');
+    for (const err of [
+      Object.assign(new Error('cannot read file'), {
+        code: 'E_CANNOT_READ_FILE',
+        cause: Object.assign(new Error('permission denied'), { code: 'EACCES' }),
+      }),
+      Object.assign(new Error('cannot read file'), {
+        code: 'E_CANNOT_READ_FILE',
+        cause: Object.assign(new Error('internal error'), { statusCode: 500 }),
+      }),
+      Object.assign(new Error('cannot read file'), { code: 'E_CANNOT_READ_FILE' }),
+    ]) {
+      disk.get.rejects(err);
+      let caught: any;
+      try {
+        await store.readFile('/repo/protected', 'utf8');
+      } catch (error) {
+        caught = error;
+      }
+      expect(caught).to.equal(err);
+      expect(caught.code).to.equal('E_CANNOT_READ_FILE');
     }
   });
 
