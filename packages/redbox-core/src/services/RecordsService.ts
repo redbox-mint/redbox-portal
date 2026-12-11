@@ -88,9 +88,9 @@ import { Readable } from 'node:stream';
 import { createHash, randomUUID } from 'node:crypto';
 import type { FormAttributes } from '../waterline-models';
 import { normalizeRecordRelations } from '../config/recordtype.config';
+import { hasBrandRole } from '../BrandRoleAuthorization';
 import { consumeTrackedCreateRollback } from './tracked-harvest-rollback';
 import type { WorkflowTransitionRule } from '../config/workflow.config';
-import { hasBrandRole } from '../BrandRoleAuthorization';
 import { isRecordSchemaEnabled } from '../config/recordSchema.config';
 import type { SavedRevisionHookActor, SavedRevisionHookIntent } from '../RecordWriteOptions';
 import { RECORD_POST_COMMIT_RECONCILIATION_JOB_NAME, SAVED_REVISION_HOOK_DISPATCH_JOB } from '../config/agendaQueue.config';
@@ -4039,6 +4039,7 @@ export namespace Services {
       // Primary saves have already rejected caller-supplied workflow changes.
       // A configured postSync hook may request a subsequent transition, but
       // its target and form must come from this record type's workflow config.
+      let transitionRule: WorkflowTransitionRule | undefined;
       const hookTarget = this.candidateWorkflowStep(authoritativeCandidate);
       if (hookTarget && hookTarget !== this.candidateWorkflowStep(beforeCandidate)) {
         const parsed = this.parseRequestedWorkflowTarget(undefined, hookTarget, true);
@@ -4070,14 +4071,8 @@ export namespace Services {
         const guard = this.authorizeWorkflowTransition(
           recordType, this.candidateWorkflowStep(beforeCandidate), hookTarget, brand, user, 'post-save'
         );
-        const postSyncTransitionProblem = guard.problem ??
-          this.workflowConditionProblem(guard.rule, authoritativeCandidate, user, 'post-save');
-        if (postSyncTransitionProblem) {
-          return {
-            status: 'validation-failed',
-            problem: postSyncTransitionProblem,
-          };
-        }
+        if (guard.problem) return { status: 'validation-failed', problem: guard.problem };
+        transitionRule = guard.rule;
         const previousWorkflow = _.cloneDeep(beforeCandidate.workflow);
         this.transitionWorkflowStepMetadata(authoritativeCandidate, resolved, recordType);
         authoritativeCandidate.previousWorkflow = previousWorkflow;
@@ -4161,6 +4156,9 @@ export namespace Services {
         authoritativeCandidate = validation.candidate;
         warnings = validation.warnings;
       }
+
+      const conditionProblem = this.workflowConditionProblem(transitionRule, authoritativeCandidate, user, 'post-save');
+      if (conditionProblem) return { status: 'validation-failed', problem: conditionProblem };
 
       // Persist the same complete, normalized candidate that crossed the
       // post-sync authorization and validation boundary. A partial hook
@@ -5024,13 +5022,6 @@ export namespace Services {
       }
       await this.refreshAttachmentFields(recordObj, undefined, brandObj, displayContext);
 
-      const conditionProblem = this.workflowConditionProblem(createGuard.rule, recordObj, userObj, 'pre-save');
-      if (conditionProblem) {
-        tracker.recordPrimaryNotApplied(conditionProblem);
-        this.logSaveOutcome(tracker, 'pre-save');
-        return tracker.toResponse();
-      }
-
       const validation = await this.validateCandidate({
         displayContext,
         candidate: recordObj,
@@ -5068,6 +5059,13 @@ export namespace Services {
         createGeneration
       );
       this.markPlannedAttachmentReferencesPending(recordObj, createAttachmentPlan);
+      const conditionProblem = this.workflowConditionProblem(createGuard.rule, recordObj, userObj, 'pre-save');
+      if (conditionProblem) {
+        tracker.recordPrimaryNotApplied(conditionProblem);
+        this.logSaveOutcome(tracker, 'pre-save');
+        return tracker.toResponse();
+      }
+
       try {
         await this.prepareAttachmentJournal(createOid, createAttachmentPlan);
       } catch (error) {
@@ -6260,12 +6258,6 @@ export namespace Services {
         this.logSaveOutcome(tracker, 'pre-save');
         return tracker.toResponse();
       }
-      const guardProblem = this.workflowConditionProblem(guard.rule, authoritativeCandidate, userObj, 'pre-save');
-      if (guardProblem) {
-        tracker.recordPrimaryNotApplied(guardProblem);
-        this.logSaveOutcome(tracker, 'pre-save');
-        return tracker.toResponse();
-      }
       const classification = originalRecord
         ? classifyRecordWrite(originalRecord, authoritativeCandidate)
         : 'record-metadata';
@@ -6358,6 +6350,13 @@ export namespace Services {
         unresolvedAttachmentRows
       );
       this.markPlannedAttachmentReferencesPending(recordObj, updateAttachmentPlan);
+      const guardProblem = this.workflowConditionProblem(guard.rule, recordObj, userObj, 'pre-save');
+      if (guardProblem) {
+        tracker.recordPrimaryNotApplied(guardProblem);
+        this.logSaveOutcome(tracker, 'pre-save');
+        return tracker.toResponse();
+      }
+
       try {
         await this.prepareAttachmentJournal(oid, updateAttachmentPlan);
       } catch (error) {

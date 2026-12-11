@@ -678,9 +678,9 @@ export namespace Services {
       unset?: string[];
       patch?: string;
       readSavedRecord?: boolean;
-    }) {
+    }, user?: UserLike) {
       if (typeof options.triggerCondition === 'string' && options.triggerCondition.trim() &&
-        this.metTriggerCondition(oid, record as Record<string, unknown>, options) !== 'true') {
+        this.metTriggerCondition(oid, record as Record<string, unknown>, options, user) !== 'true') {
         return record;
       }
       const original = options.readSavedRecord && oid ? await RecordsService.getMeta(oid) : undefined;

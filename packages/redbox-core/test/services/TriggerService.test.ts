@@ -70,6 +70,15 @@ describe('TriggerService', function () {
     expect(record.metadata).to.deep.equal({ share_type: 'NFS' });
   });
 
+  it('evaluates patch conditions with the user acting on the record', async function () {
+    const options = { triggerCondition: "<%= user.username === 'reviewer' %>", unset: ['metadata.pending'] };
+    const record = { metadata: { pending: true } };
+    await TriggerService.patchRecordFields('fixture', record, options, { username: 'author' });
+    expect(record.metadata.pending).to.equal(true);
+    await TriggerService.patchRecordFields('fixture', record, options, { username: 'reviewer' });
+    expect(record.metadata).not.to.have.property('pending');
+  });
+
   it('allows unchanged links and checks new links for same-brand view access', async function () {
     const options = { field: 'metadata.source', recordType: 'dataset', requiredErrorCode: '@source-required',
       errorCode: '@source-unavailable', skipIfUnchanged: true };

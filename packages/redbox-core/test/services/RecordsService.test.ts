@@ -6508,6 +6508,54 @@ describe('RecordsService', function () {
         });
       }
 
+      for (const operation of ['create', 'update', 'transition', 'postSync'] as const) {
+        it(`checks the ${operation} guard against metadata after validation cleanup`, async function () {
+          enableInternalRecordMutationStorage();
+          const stored = { ...baseRecord(), revision: 1 };
+          const { commit } = installAuthoritativeStorage(operation === 'create' ? undefined : stored);
+          const rule = { condition: "<%= metadata.description ? 'true' : '@description-required' %>" };
+          const postSync = operation === 'postSync';
+          const recordType = {
+            name: 'rdmp',
+            searchable: false,
+            workflowGuards: {
+              transitions: { draft: { published: rule } },
+              saves: operation === 'update' ? { draft: rule } : {},
+            },
+            hooks: postSync ? {
+              onUpdate: { postSync: [{ function: '(_oid, record) => ({ ...record, workflow: { stage: "published" } })' }] },
+            } : {},
+          };
+          (global as any).RecordTypesService.get.returns(of(recordType));
+          mockRecordValidationService.resolve.callsFake(async ({ candidate, phase }: RecordValidationRequest) => {
+            if (postSync && phase === 'pre-save') return allowResult();
+            return resolvedAllowResult({ ...candidate, metadata: { ...candidate.metadata, description: '' } });
+          });
+          mockStorageService.updateMeta.callsFake(async (_brand: unknown, oid: string, candidate: object) => {
+            commit(oid, { ...candidate, revision: 2 });
+            return { success: true, applicationState: 'applied', committedRevision: 2 };
+          });
+
+          const metadata = { description: '<script>ignored()</script>' };
+          const user = actor('Reviewer');
+          const result = operation === 'create'
+            ? await RecordsService.create(
+                brand, { metadata, authorization: stored.authorization }, recordType, user, true, false, 'published',
+                recordSchemaContext({ routeFamily: 'api', operation: 'create' })
+              )
+            : await RecordsService.updateMeta(
+                brand, stored.redboxOid, stored, user, true, postSync, operation === 'transition' ? target : {},
+                { metadata, mode: 'merge' },
+                recordSchemaContext({ routeFamily: 'api', operation: operation === 'transition' ? 'transition' : 'update' })
+              );
+          expect(result.outcome, JSON.stringify(result.problems)).to.equal(postSync ? 'saved-with-warnings' : 'not-saved');
+          expect(result.problems[0]?.issues[0]?.message).to.equal('@description-required');
+          expect(mockStorageService.create.notCalled).to.equal(true);
+          expect(mockStorageService.updateMeta.callCount).to.equal(postSync ? 1 : 0);
+          if (postSync) expect((await mockStorageService.getMeta(stored.redboxOid)).workflow.stage).to.equal('draft');
+        });
+      }
+
       it('treats a same-stage postSync write as a continuation of an authorised save', async function () {
         enableInternalRecordMutationStorage();
         const stored = { ...baseRecord(), revision: 1 };
