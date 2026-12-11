@@ -63,6 +63,7 @@ export interface OniCrateBuildResult {
   dataRecordOid: string;
   attachments: OniAttachment[];
   excludedByClassification?: number;
+  invalidUrlCount?: number;
   crateJson: AnyRecord;
 }
 

@@ -93,6 +93,10 @@ function mergeOniPublishingConfig(
   ) as ResolvedOniPublishingConfigData;
 
   merged.enabled = parseOptionalBoolean(merged.enabled, true);
+  merged.rootCollection.enableDatasetToUseDefaultLicense = parseOptionalBoolean(
+    merged.rootCollection.enableDatasetToUseDefaultLicense,
+    true
+  );
   merged.selection.allowUnclassified = parseOptionalBoolean(merged.selection.allowUnclassified, false);
   if (merged.metadata.writeLegacyJsonld !== undefined) {
     merged.metadata.writeLegacyJsonld = parseOptionalBoolean(merged.metadata.writeLegacyJsonld, false);
@@ -163,7 +167,7 @@ function hasStoredAppConfigKey(config: BrandConfigRecord | undefined, key: strin
   return presentKeys instanceof Set ? presentKeys.has(key) : true;
 }
 
-function resolveBrandId(record?: OniRecordModel): string {
+export function resolveBrandId(record?: OniRecordModel): string {
   const raw = String(record?.metaMetadata?.brandId ?? record?.branding ?? '').trim();
   return raw === '' ? 'default' : raw;
 }

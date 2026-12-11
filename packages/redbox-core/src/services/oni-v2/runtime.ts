@@ -13,7 +13,8 @@ import type {
   OniRunContext,
   ResolvedOniPublishingConfigData,
 } from './types';
-import { buildOniRoCrate } from './crate';
+import { buildOniRoCrate, validateSourceAttachments } from './crate';
+import { RBValidationError } from '../../model/RBValidationError';
 import { makeOniAuditLayer, OniAuditService, OniAuditServiceTag } from './audit';
 import { runEffectProgram } from '../integration-v2/runtime';
 
@@ -119,12 +120,18 @@ export async function runPublishDatasetProgram(
       },
     });
     const excluded = crate.excludedByClassification ?? 0;
+    const invalid = crate.invalidUrlCount ?? 0;
+    const warnings: string[] = [];
+    if (excluded) {
+      warnings.push(`Classification policy excluded ${excluded} selected data location${excluded === 1 ? '' : 's'} from the Oni RO-Crate.`);
+    }
+    if (invalid) warnings.push(`Oni excluded ${invalid} invalid URL${invalid === 1 ? '' : 's'}.`);
     audit.complete(buildAudit, {
-      message: excluded
-        ? `Classification policy excluded ${excluded} selected data location${excluded === 1 ? '' : 's'} from the Oni RO-Crate.`
-        : 'Oni RO-Crate build completed.',
+      message: warnings.join(' ') || 'Oni RO-Crate build completed.',
       responseSummary: {
         ...(excluded ? { warning: 'oni-locations-excluded-by-classification', excludedByClassification: excluded } : {}),
+        ...(invalid ? { invalidUrlCount: invalid } : {}),
+        ...(invalid && !excluded ? { warning: 'oni-invalid-urls-excluded' } : {}),
         site: resolvedRunContext.siteName,
         rootId: crate.rootId,
         attachmentCount: crate.attachments.length,
@@ -144,6 +151,11 @@ export async function runPublishDatasetProgram(
     );
     const writeOperation = Effect.tryPromise({
       try: async () => {
+        // Recheck on every attempt, before creating a repository or writing any artifacts.
+        if (crate.attachments.length) {
+          const source = await RecordsService.getMeta(crate.dataRecordOid);
+          validateSourceAttachments(crate, source, resolvedRunContext.brandId, resolvedConfig);
+        }
         await resolvedRepository.ensureStorageRoot();
         await resolvedRepository.ensureRootCollection(
           resolvedConfig,
@@ -156,14 +168,18 @@ export async function runPublishDatasetProgram(
       },
     }).pipe(
       Effect.timeout(`${options.operationTimeoutMs ?? 120_000} millis`),
-      Effect.retry(Schedule.max([Schedule.exponential('100 millis'), Schedule.recurs(2)])),
+      Effect.retry({
+        schedule: Schedule.exponential('100 millis'),
+        times: 2,
+        while: error => !(error instanceof RBValidationError),
+      }),
       Effect.tapError(error =>
         Effect.sync(() => {
           audit.fail(writeAudit, error, {
             message: 'Oni OCFL write failed.',
             responseSummary: { phase: 'write-ocfl', site: resolvedRunContext.siteName, rootId: crate.rootId },
           });
-        }).pipe(Effect.andThen(Effect.logError('Oni OCFL write failed after retries', error)))
+        }).pipe(Effect.andThen(Effect.logError('Oni OCFL write failed', error)))
       )
     );
     yield* writeOperation;

@@ -1,5 +1,6 @@
 let expect: Chai.ExpectStatic;
 import * as sinon from 'sinon';
+import { strict as assert } from 'node:assert';
 import axios from 'axios';
 import { of } from 'rxjs';
 import { finished } from 'node:stream/promises';
@@ -7,7 +8,7 @@ import { Services } from '../../src/services/OniService';
 import { OniPublishing } from '../../src/configmodels/OniPublishing';
 import { brandingConfigurationDefaults } from '../../src/config/brandingConfigurationDefaults.config';
 import { IntegrationAuditAction, IntegrationAuditName } from '../../src/model/storage/IntegrationAuditModel';
-import { buildOniRoCrate, getPerson, getSelectedAttachments } from '../../src/services/oni-v2/crate';
+import { buildOniRoCrate, getLicense, getPerson, getSelectedAttachments } from '../../src/services/oni-v2/crate';
 import { validateHandlebarsTemplate } from '../../src/services/oni-v2/bindings';
 import { mapDatasetFields, mapGraphEntities, validateMappedDataset } from '../../src/services/oni-v2/mapping';
 import { getBrandName, resolveOniPublishingConfig, resolveOniSite } from '../../src/services/oni-v2/config';
@@ -60,6 +61,7 @@ describe('OniService', function () {
       getUserWithUsername: sinon.stub().returns(of({ email: 'creator@example.edu', text_full_name: 'Creator User' })),
     };
     (global as unknown as { RecordsService: unknown }).RecordsService = {
+      getMeta: sinon.stub(),
       updateMetaInternal: sinon.stub().resolves({ success: true, wasPersisted: () => true, isComplete: () => true }),
     };
     (global as unknown as { IntegrationAuditService: unknown }).IntegrationAuditService = {
@@ -159,6 +161,20 @@ describe('OniService', function () {
         oniPublishing: { selection: { allowUnclassified: value } },
       });
       expect(resolveOniPublishingConfig(publicationRecord())?.selection.allowUnclassified).to.equal(allowed);
+    }
+  });
+
+  it('honours the environment default licence switch when no licence was supplied', function () {
+    (sails.config.brandingAware as sinon.SinonStub).withArgs('default').returns({});
+    for (const value of ['false', '0', 'no', 'true', '']) {
+      Object.assign(sails.config.brandingConfigurationDefaults, {
+        oniPublishing: { rootCollection: { enableDatasetToUseDefaultLicense: value } },
+      });
+      const config = resolveOniPublishingConfig(publicationRecord())!;
+      const enabled = value === 'true' || value === '';
+      expect(config.rootCollection.enableDatasetToUseDefaultLicense).to.equal(enabled);
+      expect(getLicense({}, config)).to.deep.equal(enabled ? [config.rootCollection.defaultLicense] : []);
+      expect(getLicense({ license_identifier: 'specified' }, config)[0]['@id']).to.equal('specified');
     }
   });
 
@@ -914,6 +930,100 @@ describe('OniService', function () {
     expect(completeAudit.firstCall.args[1].responseSummary).to.include({
       structuralObjects: 2,
       searchItems: 1,
+    });
+  });
+
+  describe('publication location checks', function () {
+    function setupPublication() {
+      const repository = {
+        ensureStorageRoot: sinon.stub().resolves(),
+        ensureRootCollection: sinon.stub().resolves(),
+        writeDatasetObject: sinon.stub().resolves(),
+      };
+      const internals = service as unknown as Record<string, (...args: unknown[]) => unknown>;
+      sinon.stub(internals, 'createRepository').returns(repository);
+      const record = publicationRecord();
+      const publish = () => service.exportDataset(
+        'pub-1', record, { site: 'test-site', forceRun: true }, { email: 'approver@example.edu' }
+      );
+      return { record, repository, publish, lookup: RecordsService.getMeta as sinon.SinonStub };
+    }
+
+    const file = { type: 'attachment', fileId: 'file-1', isc: 'public' };
+    const source = (...dataLocations: unknown[]) => ({
+      redboxOid: 'data-1', metaMetadata: { brandId: 'brand-1' }, metadata: { dataLocations },
+    });
+    const blocked = (error: unknown) =>
+      error instanceof RBValidationError && error.displayErrors[0].code === 'oni-source-attachment-unavailable';
+
+    for (const [reason, current] of [
+      ['reclassified', source({ ...file, isc: 'protected' })],
+      ['unclassified', source({ ...file, isc: null })],
+      ['missing', source({ ...file, fileId: 'other' })],
+      ['wrong type', source({ ...file, type: 'url' })],
+      ['ambiguous', source(file, { ...file, isc: 'restricted' })],
+      ['missing record', undefined],
+      ['wrong record', { ...source(file), redboxOid: 'other' }],
+      ['another brand', { ...source(file), metaMetadata: { brandId: 'other' } }],
+    ] as const) {
+      it(`blocks a stale public selection before OCFL access when the source is ${reason}`, async function () {
+        const { repository, publish, lookup } = setupPublication();
+        lookup.resolves(current);
+        await assert.rejects(publish(), blocked);
+        sinon.assert.calledOnceWithExactly(lookup, 'data-1');
+        sinon.assert.notCalled(repository.ensureStorageRoot);
+        sinon.assert.notCalled(repository.writeDatasetObject);
+      });
+    }
+
+    it('checks all files again before retrying a failed write', async function () {
+      const { repository, publish, lookup } = setupPublication();
+      oniPublishing.selection.attachmentMode = 'all';
+      const second = { ...file, fileId: 'file-2' };
+      lookup.onFirstCall().resolves(source(file, second));
+      lookup.onSecondCall().resolves(source(file, { ...second, isc: 'protected' }));
+      repository.writeDatasetObject.onFirstCall().rejects(new Error('temporary failure'));
+      await assert.rejects(publish(), blocked);
+      sinon.assert.calledTwice(lookup);
+      sinon.assert.calledOnce(repository.writeDatasetObject);
+    });
+
+    it('allows unclassified source files only by opt-in and still denies protected files', async function () {
+      const { repository, publish, lookup } = setupPublication();
+      oniPublishing.selection.allowUnclassified = true;
+      lookup.onFirstCall().resolves(source({ ...file, isc: undefined }));
+      lookup.onSecondCall().resolves(source({ ...file, isc: 'protected' }));
+      await publish();
+      await assert.rejects(publish(), blocked);
+      sinon.assert.calledOnce(repository.writeDatasetObject);
+    });
+
+    it('warns when the only selected URL is invalid', async function () {
+      const { publish, record } = setupPublication();
+      record.metadata.dataLocations = [{ type: 'url', selected: true, isc: 'public', location: 'http://' }];
+      await publish();
+      const details = (IntegrationAuditService.completeAudit as sinon.SinonStub).firstCall.args[1];
+      expect(details.responseSummary).to.include({ warning: 'oni-invalid-urls-excluded', invalidUrlCount: 1 });
+      expect(details.message).to.include('1 invalid URL.');
+    });
+
+    it('audits invalid public URLs without exposing values or counting duplicates and excluded URLs', async function () {
+      const { repository, publish, lookup, record } = setupPublication();
+      const url = { type: 'url', selected: true, isc: 'public', location: 'https://example.edu/data' };
+      record.metadata.dataLocations = [
+        url, url, { ...url, location: 'https://' }, { ...url, location: 'ftp://private.example.org' },
+        { ...url, location: 'https://bad host' }, { ...url, location: '', selected: false },
+        { ...url, location: '', isc: 'protected' },
+      ];
+      await publish();
+      sinon.assert.notCalled(lookup);
+      const details = (IntegrationAuditService.completeAudit as sinon.SinonStub).firstCall.args[1];
+      expect(details.responseSummary).to.include({ invalidUrlCount: 3, excludedByClassification: 1 });
+      expect(details.message).to.include('3 invalid URLs');
+      expect(JSON.stringify(details)).not.to.include('private.example.org');
+      const crate = repository.writeDatasetObject.firstCall.args[0];
+      const root = crate.crateJson['@graph'].find((entity: Record<string, unknown>) => entity['@id'] === crate.rootId);
+      expect(root.hasPart).to.deep.equal([{ '@id': url.location }]);
     });
   });
 

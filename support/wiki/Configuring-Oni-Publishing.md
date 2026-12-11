@@ -88,10 +88,29 @@ classification (`isc`) is `public`. This applies even when
 its default of `false` for forms that use classification. Sites whose forms
 do not collect classifications can explicitly set it to `true` to include
 locations with an absent or null `isc`. Restricted locations remain excluded.
+
+Before each OCFL write attempt that includes files, Oni reloads the linked
+data record. Each planned attachment must have a unique matching `fileId`
+on that record, under the same `selection.dataLocationsPath` and brand.
+Oni applies the classification policy to both records. If a selected file
+is missing, ambiguous or no longer eligible on the source, publication
+stops with `oni-source-attachment-unavailable`. Review the current source
+classifications and refresh the publication selection before trying again.
+
 When classification excludes selected locations, the RO-Crate build audit
 records a warning and the count in `responseSummary.excludedByClassification`.
-Check that count when republishing older records. A publication can succeed
-with metadata alone if all selected locations are excluded.
+Invalid selected HTTP(S) URLs and unsupported schemes are skipped and counted
+in `responseSummary.invalidUrlCount`. Duplicate valid URLs count once in the
+crate. Check both audit counts when republishing older records. A publication
+can succeed with metadata alone if all locations are filtered out.
+
+Republishing does not remove files from historical OCFL versions. If a
+previously published file needs to be withdrawn, review access to all
+versions and follow your repository's withdrawal procedure.
+
+Set `rootCollection.enableDatasetToUseDefaultLicense` to `false` to disable
+the fallback licence, including when setting it through the environment.
+An explicit dataset licence still applies.
 
 ## Migration
 
@@ -139,3 +158,6 @@ values into `oniPublishing` and update the following field names.
 Legacy `metadata.identifier_namespace`, `metadata.render_script`, and
 `metadata.related_works` are no longer used. Configure related works,
 funders, and subjects through `mapping.graphEntities`.
+Stored `mapping.graphEntities` arrays replace the defaults. Review the funder
+identifier binding in any saved array to pick up the handling of scalar,
+array and missing identifiers.
