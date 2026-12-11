@@ -2,6 +2,7 @@ import { fakeAsync, TestBed, tick } from '@angular/core/testing';
 import { FormConfigFrame } from '@researchdatabox/sails-ng-common';
 import { createFormAndWaitForReady, createTestbedModule } from '../helpers.spec';
 import { IntegrationStatusComponent } from './integration-status.component';
+import { FormService } from '../form.service';
 import { SimpleInputComponent } from './simple-input.component';
 import { RecordService, UserService } from '@researchdatabox/portal-ng-common';
 import { FormComponentEventBus, createFormSaveSuccessEvent } from '../form-state';
@@ -16,34 +17,16 @@ const componentConfig = {
 
 let formConfig: FormConfigFrame;
 
-function createMockUserService(getInfoResult?: any) {
-  return {
-    waitForInit: () => Promise.resolve(),
-    // Default to a privileged (admin) viewer so the render-focused tests below exercise the
-    // template regardless of the new researcher visibility filter; researcher-specific tests
-    // spy getInfo explicitly with a 'Researcher' role.
-    getInfo: () => Promise.resolve(getInfoResult ?? { user: { roles: [{ name: 'Admin' }] } }),
-    getInfoUrl: () => '',
-    loginLocal: () => Promise.resolve({}),
-    getUsers: () => Promise.resolve([]),
-    updateUserDetails: () => Promise.resolve({ status: 'OK' }),
-    addLocalUser: () => Promise.resolve({ status: 'OK' }),
-    updateUserRoles: () => Promise.resolve({ status: 'OK' }),
-    genKey: () => Promise.resolve({ status: true, message: 'generated-token' }),
-    revokeKey: () => Promise.resolve({ status: true, message: 'revoked' }),
-    searchLinkCandidates: () => Promise.resolve([]),
-    getUserLinks: () => Promise.resolve({ primary: null, linkedAccounts: [] }),
-    getUserAudit: () => Promise.resolve({ user: null, records: [], summary: { returnedCount: 0, truncated: false } }),
-    linkAccounts: () => Promise.resolve({ primary: null, linkedAccounts: [], impact: { recordsRewritten: 0, rolesMerged: 0 } }),
-    disableUser: () => Promise.resolve({ status: true, message: 'disabled' }),
-    enableUser: () => Promise.resolve({ status: true, message: 'enabled' }),
-  };
-}
-
 describe('IntegrationStatusComponent', () => {
+  let formHost: jasmine.Spy;
+  let activeBrandRoles: string[] | undefined;
   let mockRecordService: jasmine.SpyObj<RecordService>;
 
   beforeEach(async () => {
+    activeBrandRoles = ['Admin'];
+    formHost = spyOnProperty(IntegrationStatusComponent.prototype as any, 'formComponent', 'get').and.returnValue({
+      getExpressionRuntimeContext: () => ({ user: { roles: activeBrandRoles } }),
+    });
     mockRecordService = jasmine.createSpyObj('RecordService', ['getRecordIntegrationStatus']);
     mockRecordService.getRecordIntegrationStatus.and.returnValue(Promise.resolve({ integrations: [] }));
 
@@ -54,7 +37,13 @@ describe('IntegrationStatusComponent', () => {
       },
       providers: [
         { provide: RecordService, useValue: mockRecordService },
-        { provide: UserService, useValue: createMockUserService() }
+        {
+          provide: UserService,
+          useValue: {
+            waitForInit: () => Promise.resolve(),
+            getInfo: () => Promise.resolve({ user: { roles: [{ name: 'Admin', branding: 'other-brand' }] } }),
+          },
+        }
       ]
     });
     formConfig = {
@@ -80,8 +69,82 @@ describe('IntegrationStatusComponent', () => {
     };
   });
 
+  it('shows the starter and update time in technical details for an integration task', async () => {
+    const fixture = TestBed.createComponent(IntegrationStatusComponent);
+    const component = fixture.componentInstance;
+    component.componentDefinition = componentConfig.component;
+    component['oid'].set('record-1');
+    fixture.detectChanges();
+    await fixture.whenStable();
+    component['integrations'].set([{
+      integrationName: 'oni',
+      integrationAction: 'publishOniDataset',
+      traceId: 'fixture',
+      status: 'success',
+      startedAt: '2026-06-01T12:00:00Z',
+      completedAt: '2026-06-01T12:01:00Z',
+      updatedAt: '2026-06-01T12:01:00Z',
+      startedBy: 'fixture-reviewer',
+      message: 'Fixture published',
+    }]);
+    component['technicalOpen'].set(true);
+    fixture.detectChanges();
+    const text = fixture.nativeElement.querySelector('#integration-technical-details').textContent;
+    expect(text).toContain('fixture-reviewer');
+    expect(text).toContain('@asynch-lastUpdate');
+    expect(text).toContain('Fixture published');
+    fixture.destroy();
+  });
+
+  it('uses the latest retry for status and polling and retains old attempts in technical details', async () => {
+    const fixture = TestBed.createComponent(IntegrationStatusComponent);
+    const component = fixture.componentInstance;
+    component.componentDefinition = componentConfig.component;
+    component['oid'].set('record-1');
+    fixture.detectChanges();
+    mockRecordService.getRecordIntegrationStatus.and.resolveTo({ integrations: [
+      { integrationName: 'doi', traceId: 'retry', status: 'success', startedAt: '2026-06-03T12:00:00Z' },
+      { integrationName: 'doi', traceId: 'failed', status: 'failed', startedAt: '2026-06-02T12:00:00Z', message: 'Old failure' },
+      { integrationName: 'doi', traceId: 'abandoned', status: 'started', startedAt: '2026-06-01T12:00:00Z' },
+    ] });
+    await component['fetchStatus']();
+    fixture.detectChanges();
+    expect(component['displayIntegrations']().map(item => item.traceId)).toEqual(['retry']);
+    expect(component['isPolling']()).toBeFalse();
+    expect(component['seenInProgress']().size).toBe(0);
+    expect(fixture.nativeElement.textContent).not.toContain('Old failure');
+    component['technicalOpen'].set(true);
+    fixture.detectChanges();
+    const details = fixture.nativeElement.querySelector('#integration-technical-details');
+    expect(details.querySelectorAll('li').length).toBe(3);
+    expect(details.textContent).toContain('Old failure');
+    fixture.destroy();
+  });
+
+  it('does not transfer researcher visibility to another trace of the same integration', async () => {
+    activeBrandRoles = ['Researcher'];
+    const fixture = TestBed.createComponent(IntegrationStatusComponent);
+    const component = fixture.componentInstance;
+    component.componentDefinition = componentConfig.component;
+    component['oid'].set('record-1');
+    fixture.detectChanges();
+    const started = { integrationName: 'doi', traceId: 'old', status: 'started', startedAt: '2026-06-01T12:00:00Z' };
+    mockRecordService.getRecordIntegrationStatus.and.resolveTo({ integrations: [started] });
+    await component['fetchStatus']();
+    expect(component['isPolling']()).toBeTrue();
+    mockRecordService.getRecordIntegrationStatus.and.resolveTo({ integrations: [
+      { ...started, traceId: 'retry', status: 'success', startedAt: '2026-06-02T12:00:00Z' },
+      started,
+      { ...started, integrationName: 'storage', traceId: 'storage', status: 'failed' },
+    ] });
+    await component['fetchStatus']();
+    expect(component['isPolling']()).toBeFalse();
+    expect(component['displayIntegrations']().map(item => item.traceId)).toEqual(['storage']);
+    fixture.destroy();
+  });
+
   it('keeps pending Figshare visible to researchers after reload without changing other integrations', async () => {
-    Reflect.set(TestBed.inject(UserService), 'getInfo', () => Promise.resolve({ user: { roles: [{ name: 'Researcher' }] } }));
+    activeBrandRoles = ['Researcher'];
     const fixture = TestBed.createComponent(IntegrationStatusComponent);
     const component = fixture.componentInstance;
     component.componentDefinition = componentConfig.component;
@@ -99,7 +162,7 @@ describe('IntegrationStatusComponent', () => {
   });
 
   it('keeps Figshare completion visible after observing pending status without a started poll', fakeAsync(() => {
-    spyOn(TestBed.inject(UserService), 'getInfo').and.returnValue(Promise.resolve({ user: { roles: [{ name: 'Researcher' }] } } as any));
+    activeBrandRoles = ['Researcher'];
     const fixture = TestBed.createComponent(IntegrationStatusComponent);
     const component = fixture.componentInstance as any;
     component.componentDefinition = componentConfig.component;
@@ -116,8 +179,8 @@ describe('IntegrationStatusComponent', () => {
       { integrationName: 'doi', status: 'success', startedAt: '', traceId: 'other', outcome: { state: 'published', severity: 'success', labelKey: 'published' } }
     ] }));
     component.fetchStatus(); tick(0);
-    expect(component.seenInProgress().has('figshare')).toBeTrue();
-    expect(component.seenInProgress().has('doi')).toBeFalse();
+    expect(component.seenInProgress().has('live')).toBeTrue();
+    expect(component.seenInProgress().has('other')).toBeFalse();
     expect(component.displayIntegrations().map((item: any) => item.integrationName)).toEqual(['figshare']);
     component.stopPolling(); fixture.destroy();
   }));
@@ -134,8 +197,17 @@ describe('IntegrationStatusComponent', () => {
     expect(mockRecordService.getRecordIntegrationStatus).not.toHaveBeenCalled();
   });
 
+  async function loadFormWithBrandRoles(roles: string[]) {
+    formHost.and.callThrough();
+    const service = TestBed.inject(FormService);
+    const createMap = service.createFormComponentsMap.bind(service);
+    spyOn(service, 'createFormComponentsMap').and.callFake((config, paths, meta, mode, concurrency) =>
+      createMap(config, paths, { ...meta, runtimeContext: { user: { roles } } }, mode, concurrency));
+    return createFormAndWaitForReady(formConfig);
+  }
+
   it('should show empty state when no integrations are returned', async () => {
-    const { fixture } = await createFormAndWaitForReady(formConfig);
+    const { fixture } = await loadFormWithBrandRoles(['Admin']);
     fixture.detectChanges();
     await fixture.whenStable();
     fixture.detectChanges();
@@ -305,54 +377,37 @@ describe('IntegrationStatusComponent', () => {
     expect(helpIcons.length).toBeGreaterThan(0);
   }));
 
-  it('technical toggle hidden for Researcher role', fakeAsync(async () => {
-    const userService = TestBed.inject(UserService);
-    spyOn(userService, 'getInfo').and.returnValue(Promise.resolve({ user: { roles: [{ name: 'Researcher' }] } } as any));
+  it('hides technical details for a researcher who is an admin only in another brand', async () => {
+    mockRecordService.getRecordIntegrationStatus.and.resolveTo({ integrations: [
+      { integrationName: 'doi', traceId: 'failed', status: 'failed', startedAt: '2026-06-02T12:00:00Z' },
+    ] });
+    const { fixture } = await loadFormWithBrandRoles(['Researcher']);
+    fixture.detectChanges();
+    expect(fixture.nativeElement.querySelector('.rb-integration-status')).toBeTruthy();
+    expect(fixture.nativeElement.querySelector('button[aria-controls="integration-technical-details"]')).toBeNull();
+  });
 
+  it('technical toggle shown for Admin role', fakeAsync(() => {
     const fixture = TestBed.createComponent(IntegrationStatusComponent);
     const component = fixture.componentInstance as any;
     component.componentDefinition = componentConfig.component;
-    fixture.detectChanges();
-    await component.initRoleResolution();
-    fixture.detectChanges();
-
-    expect(component.canSeeTechnicalDetails()).toBe(false);
-    const toggle = fixture.nativeElement.querySelector('button[aria-controls="integration-technical-details"]');
-    expect(toggle).toBeFalsy();
-  }));
-
-  it('technical toggle shown for Admin role', fakeAsync(async () => {
-    const userService = TestBed.inject(UserService);
-    spyOn(userService, 'getInfo').and.returnValue(Promise.resolve({ user: { roles: [{ name: 'Admin' }] } } as any));
-
-    const fixture = TestBed.createComponent(IntegrationStatusComponent);
-    const component = fixture.componentInstance as any;
-    component.componentDefinition = componentConfig.component;
-    fixture.detectChanges();
-    await component.initRoleResolution();
     fixture.detectChanges();
 
     expect(component.canSeeTechnicalDetails()).toBe(true);
   }));
 
-  it('getInfo rejection falls back to researcher view', fakeAsync(async () => {
-    const userService = TestBed.inject(UserService);
-    spyOn(userService, 'getInfo').and.rejectWith(new Error('fail'));
+  it('hides technical details when the brand role context is missing', fakeAsync(() => {
+    activeBrandRoles = undefined;
 
     const fixture = TestBed.createComponent(IntegrationStatusComponent);
     const component = fixture.componentInstance as any;
     component.componentDefinition = componentConfig.component;
-    fixture.detectChanges();
-    await component.initRoleResolution();
     fixture.detectChanges();
 
     expect(component.canSeeTechnicalDetails()).toBe(false);
   }));
 
   it('reveals technical rows when toggle is clicked', fakeAsync(() => {
-    const userService = TestBed.inject(UserService);
-    spyOn(userService, 'getInfo').and.returnValue(Promise.resolve({ user: { roles: [{ name: 'Admin' }] } } as any));
-
     mockRecordService.getRecordIntegrationStatus.and.returnValue(Promise.resolve({
       integrations: [{
         integrationName: 'doi', status: 'success', startedAt: new Date().toISOString(), completedAt: new Date().toISOString(), durationMs: 100, traceId: 't1', message: 'completed ok'
@@ -385,9 +440,6 @@ describe('IntegrationStatusComponent', () => {
   }));
 
   it('synthesized rows excluded from technical details section', fakeAsync(() => {
-    const userService = TestBed.inject(UserService);
-    spyOn(userService, 'getInfo').and.returnValue(Promise.resolve({ user: { roles: [{ name: 'Admin' }] } } as any));
-
     mockRecordService.getRecordIntegrationStatus.and.returnValue(Promise.resolve({
       integrations: [
         { integrationName: 'doi', status: 'none', startedAt: '', traceId: 'synthetic:doi', synthesized: true, outcome: { state: 'none', severity: 'none', labelKey: '@integration-status-outcome-doi-none' } },
@@ -433,9 +485,8 @@ describe('IntegrationStatusComponent', () => {
     expect(component.isPolling()).toBe(false);
   }));
 
-  it('custom technicalDetailRoles respected', fakeAsync(async () => {
-    const userService = TestBed.inject(UserService);
-    spyOn(userService, 'getInfo').and.returnValue(Promise.resolve({ user: { roles: [{ name: 'Manager' }] } } as any));
+  it('custom technicalDetailRoles respected', fakeAsync(() => {
+    activeBrandRoles = ['Manager'];
 
     const customConfig = {
       name: 'integration_status',
@@ -449,35 +500,16 @@ describe('IntegrationStatusComponent', () => {
     const component = fixture.componentInstance as any;
     component.componentDefinition = customConfig.component;
     fixture.detectChanges();
-    await component.initRoleResolution();
-    fixture.detectChanges();
 
     expect(component.canSeeTechnicalDetails()).toBe(true);
   }));
 
-  it('bare shape getInfo response is handled correctly', fakeAsync(async () => {
-    const userService = TestBed.inject(UserService);
-    spyOn(userService, 'getInfo').and.returnValue(Promise.resolve({ id: 'u1', roles: [{ name: 'Admin' }] } as any));
+  it('default Librarians role sees technical details', fakeAsync(() => {
+    activeBrandRoles = ['Librarians'];
 
     const fixture = TestBed.createComponent(IntegrationStatusComponent);
     const component = fixture.componentInstance as any;
     component.componentDefinition = componentConfig.component;
-    fixture.detectChanges();
-    await component.initRoleResolution();
-    fixture.detectChanges();
-
-    expect(component.canSeeTechnicalDetails()).toBe(true);
-  }));
-
-  it('default Librarians role sees technical details', fakeAsync(async () => {
-    const userService = TestBed.inject(UserService);
-    spyOn(userService, 'getInfo').and.returnValue(Promise.resolve({ user: { roles: [{ name: 'Librarians' }] } } as any));
-
-    const fixture = TestBed.createComponent(IntegrationStatusComponent);
-    const component = fixture.componentInstance as any;
-    component.componentDefinition = componentConfig.component;
-    fixture.detectChanges();
-    await component.initRoleResolution();
     fixture.detectChanges();
 
     expect(component.canSeeTechnicalDetails()).toBe(true);
@@ -516,8 +548,7 @@ describe('IntegrationStatusComponent', () => {
   }));
 
   it('researcher does not see an already-successful integration on fresh load', fakeAsync(() => {
-    const userService = TestBed.inject(UserService);
-    spyOn(userService, 'getInfo').and.returnValue(Promise.resolve({ user: { roles: [{ name: 'Researcher' }] } } as any));
+    activeBrandRoles = ['Researcher'];
     mockRecordService.getRecordIntegrationStatus.and.returnValue(Promise.resolve({
       integrations: [{
         integrationName: 'doi', status: 'success', startedAt: '', traceId: 't1',
@@ -541,8 +572,7 @@ describe('IntegrationStatusComponent', () => {
   }));
 
   it('researcher always sees an in-progress integration', fakeAsync(() => {
-    const userService = TestBed.inject(UserService);
-    spyOn(userService, 'getInfo').and.returnValue(Promise.resolve({ user: { roles: [{ name: 'Researcher' }] } } as any));
+    activeBrandRoles = ['Researcher'];
     mockRecordService.getRecordIntegrationStatus.and.returnValue(Promise.resolve({
       integrations: [{
         integrationName: 'doi', status: 'started', startedAt: new Date().toISOString(), traceId: 't1',
@@ -567,8 +597,7 @@ describe('IntegrationStatusComponent', () => {
   }));
 
   it('researcher always sees a failed integration', fakeAsync(() => {
-    const userService = TestBed.inject(UserService);
-    spyOn(userService, 'getInfo').and.returnValue(Promise.resolve({ user: { roles: [{ name: 'Researcher' }] } } as any));
+    activeBrandRoles = ['Researcher'];
     mockRecordService.getRecordIntegrationStatus.and.returnValue(Promise.resolve({
       integrations: [{
         integrationName: 'doi', status: 'failed', startedAt: new Date().toISOString(), traceId: 't1', message: 'boom',
@@ -590,8 +619,6 @@ describe('IntegrationStatusComponent', () => {
   }));
 
   it('hideWhenInactive hides the idle synthesized panel for privileged roles', fakeAsync(() => {
-    const userService = TestBed.inject(UserService);
-    spyOn(userService, 'getInfo').and.returnValue(Promise.resolve({ user: { roles: [{ name: 'Admin' }] } } as any));
     mockRecordService.getRecordIntegrationStatus.and.returnValue(Promise.resolve({
       integrations: [{
         integrationName: 'doi', status: 'none', startedAt: '', traceId: 'synthetic:doi', synthesized: true,
@@ -625,8 +652,6 @@ describe('IntegrationStatusComponent', () => {
   }));
 
   it('hideWhenInactive still shows in-progress and failed integrations for privileged roles', fakeAsync(() => {
-    const userService = TestBed.inject(UserService);
-    spyOn(userService, 'getInfo').and.returnValue(Promise.resolve({ user: { roles: [{ name: 'Admin' }] } } as any));
     mockRecordService.getRecordIntegrationStatus.and.returnValue(Promise.resolve({
       integrations: [{
         integrationName: 'doi', status: 'failed', startedAt: new Date().toISOString(), traceId: 't1', message: 'boom',
@@ -660,8 +685,7 @@ describe('IntegrationStatusComponent', () => {
   }));
 
   it('researcher sees success only after watching it go in-progress', fakeAsync(() => {
-    const userService = TestBed.inject(UserService);
-    spyOn(userService, 'getInfo').and.returnValue(Promise.resolve({ user: { roles: [{ name: 'Researcher' }] } } as any));
+    activeBrandRoles = ['Researcher'];
     let call = 0;
     mockRecordService.getRecordIntegrationStatus.and.callFake(() => {
       call++;
@@ -691,7 +715,7 @@ describe('IntegrationStatusComponent', () => {
     component.fetchStatus();
     tick(0);
     fixture.detectChanges();
-    expect(component.seenInProgress().has('doi')).toBe(true);
+    expect(component.seenInProgress().has('t1')).toBe(true);
     expect(component.displayIntegrations().length).toBe(1); // success still shown because it was watched live
 
     component.stopPolling();

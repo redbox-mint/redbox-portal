@@ -50,6 +50,7 @@ export type HarvestTrackedRecordResponse = {
   status: boolean;
   message: string;
   details: string;
+  errorCode?: string;
 };
 
 export type HarvestTrackedChunkResponse = {

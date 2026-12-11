@@ -3,6 +3,7 @@ import { relatedHttpCandidate, RelatedHttpError } from '../related-records/http'
 import { withinRelatedResolutionDeadline } from '../related-records/resolver';
 import { relatedRefreshBodySchema, relatedMetadataSchema } from '../api-routes/groups/related-records';
 import { getEffectiveRelatedClientForm } from '../related-records/effective-form';
+import { brandRoleNames } from '../BrandRoleAuthorization';
 // Copyright (c) 2017 Queensland Cyber Infrastructure Foundation (http://www.qcif.edu.au/)
 //
 // GNU GENERAL PUBLIC LICENSE
@@ -958,7 +959,7 @@ export namespace Controllers {
               !req.sessionID ||
               !req.sessionStore ||
               !(await routeFormAllowed(existingRecord, extFormName, step =>
-                this.recordsService.hasTransitionRoleAuthorization(step, req.user ?? {})
+                this.recordsService.hasTransitionRoleAuthorization(step, req.user ?? {}, brand)
               ))
             ) {
               return this.sendResp(req, res, {
@@ -1170,7 +1171,7 @@ export namespace Controllers {
               routeForm.brandId !== String(brand.id) ||
               !routeFormMatches(currentRec, routeForm) ||
               !(await routeFormAllowed(currentRec, requestedFormName, step =>
-                this.recordsService.hasTransitionRoleAuthorization(step, req.user ?? {})
+                this.recordsService.hasTransitionRoleAuthorization(step, req.user ?? {}, brand)
               ))
             ) {
               return this.sendResp(req, res, {
@@ -1203,9 +1204,8 @@ export namespace Controllers {
 
         // process the form config to provide only the fields accessible by the current user
         const formMode = editMode ? 'edit' : 'view';
-        const userRoles = ((req.user?.['roles'] ?? []) as AnyRecord[])
-          .map((role: AnyRecord) => String(role['name'] ?? ''))
-          .filter((name: string) => !!name);
+        // Roles held only in another brand must not unlock reviewer or admin form fields here.
+        const userRoles = brandRoleNames(brand, req.user as { roles?: unknown } | undefined);
         const recordData = currentRec;
         const reusableFormDefs = sails.config.reusableFormDefinitions;
         const contextVariablesMap = ContextVariableUtils.evaluateContextVariables(req, currentRec);
@@ -1824,7 +1824,7 @@ export namespace Controllers {
         throw new Error(`Form configuration not found for record: ${record.redboxOid}`);
       }
       this.assertNamedEditFormType(formName, record, form);
-      const userRoles = ((req.user?.['roles'] ?? []) as RoleModel[]).map(role => role.name);
+      const userRoles = brandRoleNames(brand, req.user as { roles?: unknown } | undefined);
       const reusableFormDefs = sails.config.reusableFormDefinitions;
       const contextVariables = ContextVariableUtils.evaluateContextVariables(req, record);
       const clientFormConfig = await FormsService.buildClientFormConfig(

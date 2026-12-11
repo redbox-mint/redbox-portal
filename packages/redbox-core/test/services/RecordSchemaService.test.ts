@@ -257,6 +257,7 @@ function updateCaller(username = 'alice', roleName = 'Researcher', brandId = 'br
   brand.id = brandId;
   brand.name = brandId;
   brand.roles = [role];
+  role.branding = brand;
   const user = new UserModel();
   user.id = `user-${username}`;
   user.username = username;

@@ -1586,6 +1586,64 @@ describe('FormsService', function () {
       expect(unconfigured.model.config).not.to.have.property('defaultValue');
     });
 
+    it('omits a role-restricted tab that the caller cannot see instead of failing', async function () {
+      const tab = (name: string, allowRoles: string[]) => ({
+        name,
+        constraints: { authorization: { allowRoles }, allowModes: [] },
+        component: {
+          class: 'TabContentComponent',
+          config: {
+            componentDefinitions: [
+              {
+                name: `${name}Field`,
+                component: { class: 'SimpleInputComponent', config: {} },
+                model: { class: 'SimpleInputModel', config: {} },
+              },
+            ],
+          },
+        },
+        layout: { class: 'TabContentLayout', config: {} },
+      });
+      const context: RecordContractContext = {
+        publicContext: {
+          brand: 'default',
+          portal: 'portal-1',
+          kind: 'create',
+          recordType: 'dataset',
+          workflowStep: 'draft',
+          form: 'restricted-tab-form',
+          operation: 'create',
+          unknownProperties: 'allow',
+          enforcement: 'enforce',
+        },
+        resolution: {
+          sourceFormFingerprint: 'fingerprint',
+          sourceForm: {
+            name: 'restricted-tab-form',
+            componentDefinitions: [
+              {
+                name: 'mainTab',
+                component: { class: 'TabComponent', config: { tabs: [tab('open', []), tab('reviewer', ['Admin'])] } },
+                layout: { class: 'TabLayout', config: {} },
+              },
+            ],
+          },
+          reusableFormDefinitions: {},
+          actor: { authenticated: true, roles: ['Researcher'] },
+          formMode: 'edit',
+          contextVariables: {},
+        },
+      };
+
+      const result = await FormsService.buildContractFormConfig(context);
+
+      expect(result.ok).to.equal(true);
+      if (!result.ok) throw new Error(result.reason);
+      const fields = JSON.stringify(result.effectiveForm.componentDefinitions);
+      expect(fields).to.include('"openField"');
+      expect(fields).not.to.include('reviewerField');
+    });
+
     it('uses metadata from the complete stored update record when resolving question-tree visibility', async function () {
       const context: RecordContractContext = {
         publicContext: {

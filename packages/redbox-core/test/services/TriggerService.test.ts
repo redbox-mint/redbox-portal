@@ -42,6 +42,67 @@ describe('TriggerService', function () {
     sinon.restore();
   });
 
+  it('patches fields using the saved record and normalizes legacy timestamps to calendar dates', async function () {
+    mockSails.config.record = { calendarTimeZone: 'Australia/Sydney' };
+    const record = { metadata: { embargoUntil: null, citation: 'submitted' } };
+    (RecordsService.getMeta as sinon.SinonStub).resolves({ metadata: { date: '2026-11-26T13:00:00Z' } });
+    await TriggerService.patchRecordFields('fixture', record, {
+      readSavedRecord: true,
+      patch: '<%= JSON.stringify({ "metadata.embargoUntil": original.metadata.date }) %>',
+      unset: ['metadata.citation'],
+    });
+    const options = { fields: ['metadata.embargoUntil'], errorCode: '@invalid-calendar-date' };
+    TriggerService.normalizeDateOnlyFields('fixture', record, options);
+    expect(record.metadata).to.deep.equal({ embargoUntil: '2026-11-27' });
+    record.metadata.embargoUntil = '2026-02-30';
+    expect(() => TriggerService.normalizeDateOnlyFields('fixture', record, options)).to.throw(RBValidationError);
+  });
+
+  it('applies patchRecordFields only when its triggerCondition evaluates to true', async function () {
+    const record: any = { metadata: { share_type: 'NFS', access_offsite: 'Yes' } };
+    await TriggerService.patchRecordFields('fixture', record, {
+      unset: ['metadata.access_offsite'], triggerCondition: "<%= record.metadata.share_type === 'SMB' %>",
+    });
+    expect(record.metadata.access_offsite).to.equal('Yes');
+    await TriggerService.patchRecordFields('fixture', record, {
+      unset: ['metadata.access_offsite'], triggerCondition: "<%= record.metadata.share_type === 'NFS' %>",
+    });
+    expect(record.metadata).to.deep.equal({ share_type: 'NFS' });
+  });
+
+  it('evaluates patch conditions with the user acting on the record', async function () {
+    const options = { triggerCondition: "<%= user.username === 'reviewer' %>", unset: ['metadata.pending'] };
+    const record = { metadata: { pending: true } };
+    await TriggerService.patchRecordFields('fixture', record, options, { username: 'author' });
+    expect(record.metadata.pending).to.equal(true);
+    await TriggerService.patchRecordFields('fixture', record, options, { username: 'reviewer' });
+    expect(record.metadata).not.to.have.property('pending');
+  });
+
+  it('allows unchanged links and checks new links for same-brand view access', async function () {
+    const options = { field: 'metadata.source', recordType: 'dataset', requiredErrorCode: '@source-required',
+      errorCode: '@source-unavailable', skipIfUnchanged: true };
+    const makeRecord = (source: unknown) => ({ metadata: { source }, metaMetadata: { brandId: 'brand-1' } });
+    (BrandingService.getBrandById as sinon.SinonStub).returns({ id: 'brand-1' });
+    const getMeta = RecordsService.getMeta as sinon.SinonStub;
+    getMeta.withArgs('fixture').resolves(makeRecord({ oid: 'existing' }));
+    getMeta.withArgs('viewable').resolves({ metaMetadata: { brandId: 'brand-1', type: 'dataset' } });
+    getMeta.withArgs('foreign').resolves({ metaMetadata: { brandId: 'other', type: 'dataset' } });
+    const view = sinon.stub().returns(true);
+    Object.assign(RecordsService, { hasViewAccess: view });
+    await TriggerService.validateRelatedRecordAccess('fixture', makeRecord('existing'), options, {});
+    expect(getMeta.calledWith('existing')).to.equal(false);
+    await TriggerService.validateRelatedRecordAccess('fixture', makeRecord({ redboxOid: 'viewable' }), options, {});
+    expect(view.calledOnce).to.equal(true);
+    await rejects(TriggerService.validateRelatedRecordAccess('fixture', makeRecord('foreign'), options, {}),
+      (error: RBValidationError) => RBValidationError.classify(error) === 'authorization');
+    getMeta.withArgs('empty').resolves(makeRecord(null));
+    await rejects(TriggerService.validateRelatedRecordAccess('empty', makeRecord('  '), options, {}),
+      (error: RBValidationError) => error.displayErrors[0]?.code === 'source-required');
+    await rejects(TriggerService.validateRelatedRecordAccess('fixture', makeRecord(null), options, {}),
+      (error: RBValidationError) => RBValidationError.classify(error) === 'validation');
+  });
+
   describe('transitionWorkflow', function () {
     it('should transition workflow if condition met', async function () {
       const record = {

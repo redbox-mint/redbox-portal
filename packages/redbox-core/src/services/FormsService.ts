@@ -481,7 +481,7 @@ export namespace Services {
           if (!contextFormName || contextFormName !== formName) return [];
         }
         const authorizedTargetSteps = (workflowSteps ?? [])
-          .filter(step => recordsService.hasTransitionRoleAuthorization(step, user))
+          .filter(step => recordsService.hasTransitionRoleAuthorization(step, user, options.brand))
           .map(step => String(step?.name ?? '').trim())
           .filter(step => RECORD_VALIDATION_REFERENCE_PATTERN.test(step))
           .sort(compareRecordValidationIdentifiers);
@@ -1088,6 +1088,8 @@ export namespace Services {
     ): AvailableFormComponentDefinitionOutlines[] {
       const nestedKeys = ['componentDefinitions', 'tabs', 'panels', 'headerActions'] as const;
       return componentDefinitions.filter(componentDefinition => {
+        // The client visitor empties role- or mode-restricted entries in place (e.g. a reviewer-only tab); they hold no fields.
+        if (!componentDefinition?.component) return false;
         const componentType = componentDefinition.component.class;
         const classification = Object.prototype.hasOwnProperty.call(
           CORE_RECORD_CONTRACT_COMPONENT_INVENTORY,
