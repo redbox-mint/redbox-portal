@@ -637,16 +637,18 @@ jobs:
       - checkout
       - run: *usePatchedNode
       - run: *testRegistryMirror
-      - run:
-          name: Start MongoDB for core integration tests
+      - run: &startTestMongo
+          name: Start MongoDB for integration tests
           command: |
-            docker run -d --name figshare-test-mongo -p 127.0.0.1:27028:27017 mongo:9.0.4@sha256:452bdaf2127b8ff851e31410a267809b9829eded219979f2210e7c7efb85a058
+            docker run -d --name redbox-test-mongo -p 127.0.0.1:27028:27017 mongo:9.0.4@sha256:452bdaf2127b8ff851e31410a267809b9829eded219979f2210e7c7efb85a058
             for attempt in $(seq 1 30); do
-              if docker exec figshare-test-mongo mongosh --quiet --eval 'quit(db.adminCommand({ ping: 1 }).ok ? 0 : 1)'; then
+              if docker exec redbox-test-mongo mongosh --quiet --eval 'quit(db.adminCommand({ ping: 1 }).ok ? 0 : 1)'; then
                 exit 0
               fi
+              [ "$(docker inspect -f '{{.State.Running}}' redbox-test-mongo)" = true ] || break
               sleep 2
             done
+            docker logs redbox-test-mongo
             exit 1
       - run:
           <<: *installCodecov
@@ -820,14 +822,17 @@ jobs:
       - store_test_results:
           path: packages/redbox-dev-tools/support/junit
   test-storage-mongo:
-    docker:
-      - image: 'cimg/node:24.22.1@sha256:af46387c805de6dc3bc101a66de590daf4d01d5565ea66a99cf438fba323a055'
-      - image: mongo:9.0.4@sha256:452bdaf2127b8ff851e31410a267809b9829eded219979f2210e7c7efb85a058
+    # MongoDB 9.0.4 refuses to start on some Docker executor kernels (SERVER-121912).
+    machine:
+      image: ubuntu-2404:current
     resource_class: medium
     environment:
-      MONGO_TEST_URL: mongodb://127.0.0.1:27017
+      MONGO_TEST_URL: mongodb://127.0.0.1:27028
     steps:
       - checkout
+      - run: *usePatchedNode
+      - run: *testRegistryMirror
+      - run: *startTestMongo
       - restore_cache:
           keys:
             - v1-npm-cache-{{ arch }}-{{ .Branch }}-{{ checksum "package-lock.json" }}
