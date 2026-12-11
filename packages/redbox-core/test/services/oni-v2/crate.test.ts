@@ -1,5 +1,6 @@
 import { expect } from 'chai';
 import { OniPublishing } from '../../../src/configmodels/OniPublishing';
+import { RBValidationError } from '../../../src/model/RBValidationError';
 import type { AnyRecord } from '../../../src/services/oni-v2/types';
 import {
   applyCitationWriteBack,
@@ -11,6 +12,7 @@ import {
   getLicense,
   getPerson,
   getSelectedAttachments,
+  getSelectedUrls,
 } from '../../../src/services/oni-v2/crate';
 
 describe('Oni default creator mapping', () => {
@@ -220,6 +222,9 @@ describe('Oni crate helpers', () => {
     expect(buildDatasetUrl(config, 'https://site.example/', true, 'oid 1')).to.equal(
       'https://site.example/oid%201'
     );
+    expect(buildDatasetUrl(config, 'https://site.example/', true, 'oid 1', true)).to.equal(
+      'https://site.example/oid%201/'
+    );
     const legacy = buildDatasetUrl(config, 'https://site.example/', false, 'oid 1');
     expect(legacy).to.include('/object?id=arcp%3A%2F%2Fname%2Crepo.example%2Foid%201');
     expect(legacy).to.include('_crateId=');
@@ -279,5 +284,196 @@ describe('Oni crate helpers', () => {
       accessRights_url: 'https://rights.example',
     }, config)).to.have.length(3);
     expect(getLicense({}, config)).to.deep.equal([config.rootCollection.defaultLicense]);
+  });
+
+  it('maps scalar and array funder identifiers consistently in both bindings', async () => {
+    const publishing = new OniPublishing();
+    const result = await buildOniRoCrate({
+      config: publishing,
+      site: publishing.sites.public,
+      siteName: 'public',
+      oid: 'mixed-grant-identifiers',
+      record: {
+        metadata: {
+          title: 'Publication with historical grants',
+          dataRecord: { oid: 'data-1' },
+          'foaf:fundedBy_foaf:Agent': [
+            { dc_title: 'Scalar funder', dc_identifier: ' ABC123 ' },
+            { dc_title: 'Array funder', dc_identifier: ['ABC456', 'ignored'] },
+          ],
+          'foaf:fundedBy_vivo:Grant': [
+            { dc_title: 'Scalar grant', dc_identifier: 'DEF123' },
+            { dc_title: 'Array grant', dc_identifier: [' DEF456 ', 'ignored'] },
+            { title: 'Title-only historical grant' },
+            'Plain-string historical grant',
+          ],
+        },
+      },
+      creator: {},
+      approver: {},
+    });
+    const graph: AnyRecord[] = JSON.parse(JSON.stringify(result.crateJson))['@graph'];
+    const root = graph.find(entity => entity['@id'] === result.rootId)!;
+    const prefix = publishing.metadata.defaultIriPrefs.funder;
+    const identifiers = ['ABC123', 'ABC456', 'DEF123', 'DEF456'].map(id => prefix + id);
+    expect(root.funder).to.deep.equal(identifiers.map(id => ({ '@id': id })));
+    expect(identifiers.map(id => graph.find(entity => entity['@id'] === id)?.identifier)).to.deep.equal(identifiers);
+    expect(graph.map(entity => entity.name)).not.to.include('Title-only historical grant');
+    expect(graph.map(entity => entity.name)).not.to.include('Plain-string historical grant');
+  });
+
+  it('selects public URLs, sanitizes attachment filenames, maps access/rights, and marks metadata-only crates', async () => {
+    const publishing = new OniPublishing();
+    publishing.sites.staging.useCleanUrl = true;
+    publishing.sites.staging.trailingSlash = true;
+    publishing.sites.staging.publicUrl = 'https://data.example.edu/staged';
+
+    const record: AnyRecord = {
+      metadata: {
+        title: 'Mixed publication',
+        dataRecord: { oid: 'dr-1' },
+        accessRights_text: 'Contact the data manager',
+        license_statement: 'Copyright Example University',
+        license_statement_url: 'https://rights.example.edu/terms',
+        dataLocations: [
+          { type: 'attachment', selected: true, isc: 'public', fileId: 'file-1', name: 'my (final), #1  report.csv.' },
+          { type: 'attachment', selected: true, isc: 'restricted', fileId: 'file-2', name: 'secret.csv' },
+          { type: 'url', selected: true, isc: 'public', location: 'https://repo.example.edu/dataset' },
+          { type: 'url', selected: true, isc: 'restricted', location: 'https://private.example.edu/dataset' },
+          { type: 'url', selected: false, isc: 'public', location: 'https://unselected.example.edu/dataset' },
+          { type: 'url', selected: true, isc: 'public', location: 'javascript:alert(1)' },
+        ],
+      },
+    };
+
+    expect(getSelectedUrls(record as any, publishing)).to.deep.equal(['https://repo.example.edu/dataset']);
+    const result = await buildOniRoCrate({
+      config: publishing,
+      site: publishing.sites.staging,
+      siteName: 'staging',
+      oid: 'pub-42',
+      record: record as any,
+      creator: {},
+      approver: {},
+    });
+
+    expect(result.datasetUrl).to.equal('https://data.example.edu/staged/pub-42/');
+    expect(result.attachments).to.have.length(1);
+    expect(result.attachments[0].logicalPath).to.equal('files/file-1/my _final_ _1 report.csv');
+    const graph = result.crateJson['@graph'] as AnyRecord[];
+    const root = graph.find(entity => entity['@id'] === result.rootId)!;
+    expect(root.hasPart).to.deep.equal([
+      { '@id': 'files/file-1/my _final_ _1 report.csv' },
+      { '@id': 'https://repo.example.edu/dataset' },
+    ]);
+    expect(graph.find(entity => entity['@id'] === 'https://repo.example.edu/dataset')).to.deep.equal({
+      '@id': 'https://repo.example.edu/dataset',
+      '@type': ['File'],
+      name: 'https://repo.example.edu/dataset',
+    });
+    expect(root.conditionsOfAccess).to.equal('Contact the data manager');
+    expect(root.usageInfo).to.deep.equal({ '@id': '#rights-statement' });
+    expect(graph.find(entity => entity['@id'] === '#rights-statement')).to.deep.equal({
+      '@id': '#rights-statement',
+      '@type': 'CreativeWork',
+      name: 'Rights statement',
+      description: 'Copyright Example University',
+      url: 'https://rights.example.edu/terms',
+    });
+    expect(graph.find(entity => entity['@id'] === '#publication-contents')).to.equal(undefined);
+
+    const metadataOnlyResult = await buildOniRoCrate({
+      config: publishing,
+      site: publishing.sites.staging,
+      siteName: 'staging',
+      oid: 'pub-meta-only',
+      record: {
+        metadata: {
+          title: 'Metadata only publication',
+          dataRecord: { oid: 'dr-1' },
+          dataLocations: [],
+        },
+      } as any,
+      creator: {},
+      approver: {},
+    });
+    const metaGraph = metadataOnlyResult.crateJson['@graph'] as AnyRecord[];
+    const metaRoot = metaGraph.find(entity => entity['@id'] === metadataOnlyResult.rootId)!;
+    expect(metaRoot.hasPart).to.deep.equal([]);
+    expect(metaRoot.additionalProperty).to.deep.equal([{ '@id': '#publication-contents' }]);
+    expect(metaGraph.find(entity => entity['@id'] === '#publication-contents')).to.deep.equal({
+      '@id': '#publication-contents',
+      '@type': 'PropertyValue',
+      name: 'Publication contents',
+      value: 'Metadata only',
+    });
+  });
+
+  it('de-duplicates identical (fileId, name) attachments and rejects colliding distinct attachment paths', () => {
+    const duplicateRecord: any = {
+      metadata: {
+        dataLocations: [
+          { type: 'attachment', selected: true, fileId: 'file-1', name: 'figure(2).csv' },
+          { type: 'attachment', selected: true, fileId: 'file-1', name: 'figure(2).csv' },
+        ],
+      },
+    };
+    const deduped = getSelectedAttachments(duplicateRecord, config);
+    expect(deduped).to.have.length(1);
+    expect(deduped[0]).to.deep.include({
+      fileId: 'file-1',
+      name: 'figure(2).csv',
+      logicalPath: 'files/file-1/figure_2_.csv',
+    });
+
+    const collidingRecord: any = {
+      metadata: {
+        dataLocations: [
+          { type: 'attachment', selected: true, fileId: 'file-1', name: 'figure(2).csv' },
+          { type: 'attachment', selected: true, fileId: 'file-1', name: 'figure_2_.csv' },
+        ],
+      },
+    };
+    let caught: unknown;
+    try {
+      getSelectedAttachments(collidingRecord, config);
+    } catch (error) {
+      caught = error;
+    }
+    expect(caught).to.be.instanceOf(RBValidationError);
+    expect((caught as RBValidationError).message).to.match(/"figure\(2\)\.csv" and "figure_2_\.csv" resolve to the same path/);
+    expect((caught as RBValidationError).displayErrors[0].code).to.equal('oni-attachment-path-collision');
+  });
+
+  it('keeps dot-only filenames local and rejects path traversal through fileId', () => {
+    const localRecord: any = {
+      metadata: {
+        dataLocations: [
+          { type: 'attachment', selected: true, fileId: 'first', name: '../..' },
+          { type: 'attachment', selected: true, fileId: 'second', name: '..\\folder\\report.csv' },
+        ],
+      },
+    };
+    expect(getSelectedAttachments(localRecord, config).map(entry => entry.logicalPath)).to.deep.equal([
+      'files/first/first',
+      'files/second/.._folder_report.csv',
+    ]);
+
+    for (const badFileId of ['../invalid', '..', '.', 'sub/file', 'sub\\file']) {
+      const traversalRecord: any = {
+        metadata: {
+          dataLocations: [{ type: 'attachment', selected: true, fileId: badFileId, name: 'data.csv' }],
+        },
+      };
+      let caught: unknown;
+      try {
+        getSelectedAttachments(traversalRecord, config);
+      } catch (error) {
+        caught = error;
+      }
+      expect(caught, badFileId).to.be.instanceOf(RBValidationError);
+      expect((caught as RBValidationError).message, badFileId).to.match(/Invalid Oni attachment file ID/);
+      expect((caught as RBValidationError).displayErrors[0].code, badFileId).to.equal('oni-attachment-file-id-invalid');
+    }
   });
 });

@@ -13,16 +13,126 @@ type BrandConfigRecord = Record<string, unknown> & {
 };
 const APP_CONFIG_PRESENT_KEYS_SYMBOL = Symbol.for('redbox.appConfig.presentKeys');
 
+function parseOptionalBoolean(value: unknown, fallback: boolean): boolean {
+  if (typeof value === 'boolean') return value;
+  if (typeof value === 'string') {
+    const trimmed = value.trim().toLowerCase();
+    if (trimmed === 'true' || trimmed === '1' || trimmed === 'yes') return true;
+    if (trimmed === 'false' || trimmed === '0' || trimmed === 'no') return false;
+  }
+  return fallback;
+}
+
+function parsePositiveNumber(value: unknown, fallback: number): number {
+  if (typeof value === 'number' && Number.isFinite(value) && value > 0) return value;
+  if (typeof value === 'string' && value.trim() !== '') {
+    const parsed = Number(value.trim());
+    if (Number.isFinite(parsed) && parsed > 0) return parsed;
+  }
+  return fallback;
+}
+
+function resolveAppUrl(): string {
+  const raw = typeof sails !== 'undefined' && typeof sails.config?.appUrl === 'string'
+    ? sails.config.appUrl.trim()
+    : '';
+  return (raw || 'http://localhost:1500').replace(/\/+$/, '');
+}
+
+function defaultSitePublicPath(siteName: string): string {
+  return siteName === 'public' ? '/publication' : `/${siteName}`;
+}
+
+function stripBlankDeploymentStrings(value: unknown): unknown {
+  if (typeof value === 'string') {
+    return value.trim() === '' ? undefined : value;
+  }
+  if (Array.isArray(value)) {
+    return _.cloneDeep(value);
+  }
+  if (value == null || typeof value !== 'object') {
+    return value;
+  }
+  const result: Record<string, unknown> = {};
+  for (const [key, entry] of Object.entries(value as Record<string, unknown>)) {
+    const cleaned = stripBlankDeploymentStrings(entry);
+    if (cleaned !== undefined) {
+      result[key] = cleaned;
+    }
+  }
+  return result;
+}
+
 function mergeOniPublishingConfig(
-  defaultConfig?: Partial<OniPublishingConfigData>,
+  deploymentConfig?: Partial<OniPublishingConfigData>,
+  defaultBrandConfig?: Partial<OniPublishingConfigData>,
   brandConfig?: Partial<OniPublishingConfigData>
 ): ResolvedOniPublishingConfigData {
-  return _.mergeWith(
+  // Blank strings in deployment/env overrides (e.g. exported empty sails_brandingConfigurationDefaults__oniPublishing__* vars)
+  // are treated as unset everywhere in the deployment layer, including nested custom sites.
+  const sanitizedDeployment = (stripBlankDeploymentStrings(deploymentConfig ?? {}) ?? {}) as Partial<OniPublishingConfigData>;
+  const withDeployment = _.mergeWith(
     new OniPublishing(),
-    _.cloneDeep(defaultConfig ?? {}),
+    sanitizedDeployment,
+    (_targetValue, sourceValue) => {
+      if (Array.isArray(sourceValue)) return sourceValue;
+      return undefined;
+    }
+  );
+
+  // Brand AppConfig overrides (default brand and secondary brand) may deliberately clear
+  // optional strings such as htmlPreviewFilename, datapubFilename, or adminToken.
+  const merged = _.mergeWith(
+    withDeployment,
+    _.cloneDeep(defaultBrandConfig ?? {}),
     _.cloneDeep(brandConfig ?? {}),
-    (_value, sourceValue) => (Array.isArray(sourceValue) ? sourceValue : undefined)
+    (_targetValue, sourceValue) => {
+      if (Array.isArray(sourceValue)) return sourceValue;
+      return undefined;
+    }
   ) as ResolvedOniPublishingConfigData;
+
+  merged.enabled = parseOptionalBoolean(merged.enabled, true);
+  if (merged.metadata.writeLegacyJsonld !== undefined) {
+    merged.metadata.writeLegacyJsonld = parseOptionalBoolean(merged.metadata.writeLegacyJsonld, false);
+  }
+  const appUrl = resolveAppUrl();
+  for (const [siteName, site] of Object.entries(merged.sites ?? {})) {
+    if (site == null || typeof site !== 'object') continue;
+    site.enabled = parseOptionalBoolean(site.enabled, true);
+    site.useCleanUrl = parseOptionalBoolean(site.useCleanUrl, false);
+    if (site.trailingSlash !== undefined) {
+      site.trailingSlash = parseOptionalBoolean(site.trailingSlash, false);
+    }
+    const trimmedUrl = typeof site.publicUrl === 'string' ? site.publicUrl.trim() : '';
+    if (trimmedUrl === '') {
+      site.publicUrl = `${appUrl}${defaultSitePublicPath(siteName)}`;
+    } else if (trimmedUrl.startsWith('/') && !trimmedUrl.startsWith('//')) {
+      site.publicUrl = `${appUrl}${trimmedUrl}`;
+    } else {
+      site.publicUrl = trimmedUrl;
+    }
+    if (site.ingestion != null && typeof site.ingestion === 'object') {
+      site.ingestion.enabled = parseOptionalBoolean(site.ingestion.enabled, false);
+      // Built-in sites inherit their apiUrl from OniPublishing; a custom site without one fails validation.
+      site.ingestion.apiUrl = typeof site.ingestion.apiUrl === 'string' ? site.ingestion.apiUrl.trim() : '';
+      site.ingestion.adminToken = typeof site.ingestion.adminToken === 'string'
+        ? site.ingestion.adminToken
+        : '';
+      site.ingestion.forceReindex = parseOptionalBoolean(site.ingestion.forceReindex, false);
+      site.ingestion.pollIntervalMs = parsePositiveNumber(site.ingestion.pollIntervalMs, 500);
+      site.ingestion.timeoutMs = parsePositiveNumber(site.ingestion.timeoutMs, 120_000);
+    }
+  }
+  return merged;
+}
+
+function getDeploymentOniPublishingConfig(): Partial<OniPublishingConfigData> | undefined {
+  const defaults = typeof sails === 'undefined' ? undefined : sails.config?.brandingConfigurationDefaults;
+  const oni = defaults != null && typeof defaults === 'object'
+    ? (defaults as unknown as BrandConfigRecord).oniPublishing
+    : undefined;
+  return oni != null && typeof oni === 'object' ? oni : undefined;
 }
 
 function getAppConfigurationForBrand(brandName: string): BrandConfigRecord | undefined {
@@ -88,23 +198,36 @@ export function getBrand(record?: OniRecordModel): BrandingModel {
 
 export function resolveOniPublishingConfig(record?: OniRecordModel): ResolvedOniPublishingConfigData | null {
   const brandName = getBrandName(record);
+  const deploymentRawConfig = getDeploymentOniPublishingConfig();
   const defaultAppConfig = getAppConfigurationForBrand('default');
   const brandAppConfig = brandName === 'default' ? undefined : getAppConfigurationForBrand(brandName);
-  const defaultRawConfig = defaultAppConfig?.oniPublishing;
-  const brandRawConfig =
+  const defaultCandidate =
+    defaultAppConfig != null && hasStoredAppConfigKey(defaultAppConfig, 'oniPublishing')
+      ? defaultAppConfig.oniPublishing
+      : undefined;
+  const defaultRawConfig =
+    defaultCandidate != null && typeof defaultCandidate === 'object' && defaultCandidate !== deploymentRawConfig
+      ? defaultCandidate
+      : undefined;
+  const brandCandidate =
     brandAppConfig != null && hasStoredAppConfigKey(brandAppConfig, 'oniPublishing')
       ? brandAppConfig.oniPublishing
       : undefined;
+  const brandRawConfig =
+    brandCandidate != null && typeof brandCandidate === 'object' && brandCandidate !== deploymentRawConfig
+      ? brandCandidate
+      : undefined;
   if (
-    (defaultRawConfig == null || typeof defaultRawConfig !== 'object') &&
-    (brandRawConfig == null || typeof brandRawConfig !== 'object')
+    deploymentRawConfig == null &&
+    defaultRawConfig == null &&
+    brandRawConfig == null
   ) {
     throw new Error(
       `Cannot resolve Oni publishing config for brand '${brandName}': oniPublishing app-config is missing`
     );
   }
 
-  const resolved = mergeOniPublishingConfig(defaultRawConfig, brandRawConfig);
+  const resolved = mergeOniPublishingConfig(deploymentRawConfig, defaultRawConfig, brandRawConfig);
   if (resolved.enabled !== true) {
     return null;
   }

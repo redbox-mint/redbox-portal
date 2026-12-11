@@ -41,11 +41,12 @@ export function buildDatasetUrl(
   config: OniPublishingConfigData,
   siteUrl: string,
   useCleanUrl: boolean,
-  oid: string
+  oid: string,
+  trailingSlash = false
 ): string {
   const baseUrl = siteUrl.replace(/\/+$/, '');
   if (useCleanUrl) {
-    return `${baseUrl}/${encodeURIComponent(oid)}`;
+    return `${baseUrl}/${encodeURIComponent(oid)}${trailingSlash ? '/' : ''}`;
   }
   const recUrlOid = encodeURIComponent(generateArcpId(config.rootCollection.targetRepoNamespace, oid));
   return `${baseUrl}/object?id=${recUrlOid}&_crateId=${recUrlOid}`;
@@ -93,6 +94,15 @@ function normalizeBoolean(value: unknown): boolean {
   return ['true', '1', 'yes', 'y', 'on'].includes(normalized);
 }
 
+function sanitizePathSegment(value: string): string {
+  // Keep FlyDrive KeyNormalizer-safe characters (ASCII alphanumerics, -_!., whitespace)
+  // and match its whitespace/trailing-dot normalization so keys round-trip.
+  return value
+    .replace(/[^A-Za-z0-9_!.\s-]+/g, '_')
+    .replace(/\s{2,}/g, ' ')
+    .replace(/[.\s]+$/, '');
+}
+
 function safeLogicalPath(value: string): string {
   const normalized = pathPosix.normalize(value.replace(/\\/g, '/')).replace(/^\/+/, '');
   if (normalized === '' || normalized === '.' || normalized.startsWith('../') || normalized === '..') {
@@ -101,14 +111,49 @@ function safeLogicalPath(value: string): string {
   return normalized;
 }
 
+function validateAttachmentFileId(fileId: string): string {
+  const trimmed = fileId.trim();
+  if (
+    trimmed === '' ||
+    trimmed === '.' ||
+    trimmed === '..' ||
+    /[/\\\u0000-\u001f\u007f]/.test(trimmed)
+  ) {
+    const message = `Invalid Oni attachment file ID '${fileId}'`;
+    throw new RBValidationError({
+      message,
+      displayErrors: [
+        {
+          code: 'oni-attachment-file-id-invalid',
+          title: 'Invalid Oni attachment file ID',
+          detail: message,
+          meta: { fileId },
+        },
+      ],
+    });
+  }
+  return trimmed;
+}
+
 function renderLogicalPath(template: string, entry: AnyRecord): string {
   const compiled = Handlebars.compile(template || 'files/{{fileId}}/{{name}}', { noEscape: true });
+  const rawFileId = validateAttachmentFileId(String(entry.fileId ?? ''));
+  const rawName = pathPosix.basename(String(entry.name ?? entry.originalFileName ?? 'attachment'));
+  const sanitizedName = sanitizePathSegment(rawName) || sanitizePathSegment(rawFileId) || 'attachment';
   const rendered = compiled({
     ...entry,
-    fileId: String(entry.fileId ?? ''),
-    name: pathPosix.basename(String(entry.name ?? entry.originalFileName ?? 'attachment')),
+    fileId: rawFileId,
+    name: sanitizedName,
   });
   return safeLogicalPath(rendered);
+}
+
+function isPublicDataLocation(entry: AnyRecord): boolean {
+  return entry.isc === undefined || entry.isc === null || String(entry.isc).trim().toLowerCase() === 'public';
+}
+
+function isSelectedDataLocation(entry: AnyRecord, config: OniPublishingConfigData): boolean {
+  return config.selection.attachmentMode === 'all' || normalizeBoolean(_.get(entry, config.selection.selectedFlagPath));
 }
 
 export function getSelectedAttachments(record: OniRecordModel, config: OniPublishingConfigData): OniAttachment[] {
@@ -117,26 +162,79 @@ export function getSelectedAttachments(record: OniRecordModel, config: OniPublis
   }
   const dataLocations = _.get(record, config.selection.dataLocationsPath);
   const entries = Array.isArray(dataLocations) ? (dataLocations as AnyRecord[]) : [];
-  return entries
-    .filter(entry => String(entry.type ?? '') === 'attachment')
-    .filter(
-      entry =>
-        config.selection.attachmentMode === 'all' || normalizeBoolean(_.get(entry, config.selection.selectedFlagPath))
-    )
-    .map(entry => {
-      const fileId = String(entry.fileId ?? '').trim();
-      const name = String(entry.name ?? entry.originalFileName ?? '').trim();
-      if (fileId === '' || name === '') {
-        throw new Error('Selected Oni attachment is missing fileId or name');
+  const attachments: OniAttachment[] = [];
+  const byLogicalPath = new Map<string, OniAttachment>();
+
+  for (const entry of entries) {
+    if (entry == null || typeof entry !== 'object') continue;
+    if (String(entry.type ?? '') !== 'attachment') continue;
+    if (!isSelectedDataLocation(entry, config) || !isPublicDataLocation(entry)) continue;
+
+    const rawFileId = String(entry.fileId ?? '').trim();
+    const name = String(entry.name ?? entry.originalFileName ?? '').trim();
+    if (rawFileId === '' || name === '') {
+      throw new Error('Selected Oni attachment is missing fileId or name');
+    }
+    const fileId = validateAttachmentFileId(rawFileId);
+    const logicalPath = renderLogicalPath(config.selection.logicalPathTemplate, { ...entry, fileId, name });
+
+    const existing = byLogicalPath.get(logicalPath);
+    if (existing) {
+      if (existing.fileId === fileId && existing.name === name) {
+        continue;
       }
-      return {
-        fileId,
-        name,
-        logicalPath: renderLogicalPath(config.selection.logicalPathTemplate, entry),
-        source: entry,
-        encodingFormat: mime.lookup(name),
-      };
-    });
+      const message = `Selected Oni attachments "${existing.name}" and "${name}" resolve to the same path '${logicalPath}'`;
+      throw new RBValidationError({
+        message,
+        displayErrors: [
+          {
+            code: 'oni-attachment-path-collision',
+            title: 'Duplicate Oni attachment path',
+            detail: message,
+            meta: {
+              logicalPath,
+              firstFileId: existing.fileId,
+              firstName: existing.name,
+              secondFileId: fileId,
+              secondName: name,
+            },
+          },
+        ],
+      });
+    }
+
+    const attachment: OniAttachment = {
+      fileId,
+      name,
+      logicalPath,
+      source: entry,
+      encodingFormat: mime.lookup(name),
+    };
+    byLogicalPath.set(logicalPath, attachment);
+    attachments.push(attachment);
+  }
+
+  return attachments;
+}
+
+export function getSelectedUrls(record: OniRecordModel, config: OniPublishingConfigData): string[] {
+  if (normalizeBoolean(_.get(record, config.selection.metadataOnlyPath))) {
+    return [];
+  }
+  const dataLocations = _.get(record, config.selection.dataLocationsPath);
+  const entries = Array.isArray(dataLocations) ? (dataLocations as AnyRecord[]) : [];
+  const seen = new Set<string>();
+  const urls: string[] = [];
+  for (const entry of entries) {
+    if (entry == null || typeof entry !== 'object') continue;
+    if (String(entry.type ?? '') !== 'url') continue;
+    if (!isSelectedDataLocation(entry, config) || !isPublicDataLocation(entry)) continue;
+    const location = typeof entry.location === 'string' ? entry.location.trim() : '';
+    if (!/^https?:\/\//i.test(location) || seen.has(location)) continue;
+    seen.add(location);
+    urls.push(location);
+  }
+  return urls;
 }
 
 export function getPerson(rbPerson: AnyRecord, type: string): AnyRecord | undefined {
@@ -467,12 +565,19 @@ export async function buildOniRoCrate(input: OniCrateBuildInput): Promise<OniCra
     });
   }
 
-  const datasetUrl = buildDatasetUrl(input.config, input.site.publicUrl, input.site.useCleanUrl, input.oid);
+  const datasetUrl = buildDatasetUrl(
+    input.config,
+    input.site.publicUrl,
+    input.site.useCleanUrl,
+    input.oid,
+    input.site.trailingSlash === true
+  );
 
   const now = new Date().toISOString();
   const rootId = generateArcpId(input.config.rootCollection.targetRepoNamespace, input.oid);
   const extraContext: AnyRecord = {};
   const attachments = getSelectedAttachments(input.record, input.config);
+  const selectedUrls = getSelectedUrls(input.record, input.config);
   const fileEntities = createFileEntities(attachments);
   const graph: AnyRecord[] = [
     {
@@ -497,6 +602,10 @@ export async function buildOniRoCrate(input: OniCrateBuildInput): Promise<OniCra
     upsertGraphEntity(graph, supportingEntity as unknown as AnyRecord);
   }
 
+  const hasPart: AnyRecord[] = [
+    ...fileEntities.map(entry => ({ '@id': entry['@id'] })),
+    ...selectedUrls.map(url => ({ '@id': url })),
+  ];
   const systemRootDatasetFields: AnyRecord = {
     '@id': rootId,
     '@type': ['Dataset', 'RepositoryObject'],
@@ -505,7 +614,7 @@ export async function buildOniRoCrate(input: OniCrateBuildInput): Promise<OniCra
     datePublished: now,
     yearPublished: getYearFromDate(now),
     memberOf: { '@id': input.config.rootCollection.rootCollectionId },
-    hasPart: fileEntities.map(entry => ({ '@id': entry['@id'] })),
+    hasPart,
   };
   const mappingContext = buildMappingContext(input, {
     datasetUrl,
@@ -521,6 +630,42 @@ export async function buildOniRoCrate(input: OniCrateBuildInput): Promise<OniCra
     ...mappedRootDataset,
     ...systemRootDatasetFields,
   };
+
+  const accessRightsText = typeof metadata.accessRights_text === 'string' ? metadata.accessRights_text.trim() : '';
+  if (accessRightsText !== '' && rootDataset.conditionsOfAccess === undefined) {
+    rootDataset.conditionsOfAccess = accessRightsText;
+  }
+
+  const rightsText = typeof metadata.license_statement === 'string' ? metadata.license_statement.trim() : '';
+  const rightsUrl = typeof metadata.license_statement_url === 'string' ? metadata.license_statement_url.trim() : '';
+  if ((rightsText !== '' || rightsUrl !== '') && rootDataset.usageInfo === undefined) {
+    const rightsId = '#rights-statement';
+    rootDataset.usageInfo = { '@id': rightsId };
+    upsertGraphEntity(graph, {
+      '@id': rightsId,
+      '@type': 'CreativeWork',
+      name: 'Rights statement',
+      ...(rightsText !== '' ? { description: rightsText } : {}),
+      ...(rightsUrl !== '' ? { url: rightsUrl } : {}),
+    });
+  }
+
+  if (hasPart.length === 0) {
+    const metadataOnlyId = '#publication-contents';
+    const existingProps = Array.isArray(rootDataset.additionalProperty)
+      ? rootDataset.additionalProperty
+      : rootDataset.additionalProperty != null
+        ? [rootDataset.additionalProperty]
+        : [];
+    rootDataset.additionalProperty = [...existingProps, { '@id': metadataOnlyId }];
+    upsertGraphEntity(graph, {
+      '@id': metadataOnlyId,
+      '@type': 'PropertyValue',
+      name: 'Publication contents',
+      value: 'Metadata only',
+    });
+  }
+
   const mappedGraphEntities = await mapGraphEntities(
     input.config.mapping?.graphEntities ?? [],
     mappingContext,
@@ -533,6 +678,19 @@ export async function buildOniRoCrate(input: OniCrateBuildInput): Promise<OniCra
   }
 
   graph.push(...mappedGraphEntities, rootDataset, ...fileEntities);
+  for (const url of selectedUrls) {
+    const existing = findGraphEntity(graph, url);
+    if (existing) {
+      const existingTypes = Array.isArray(existing['@type'])
+        ? existing['@type']
+        : existing['@type'] != null
+          ? [existing['@type']]
+          : [];
+      existing['@type'] = [...new Set([...existingTypes, 'File'])];
+    } else {
+      graph.push({ '@id': url, '@type': ['File'], name: url });
+    }
+  }
   validateMappedDataset(rootDataset, input.config.mapping?.validation);
   addHistory(graph, rootDataset, input.creator, input.approver);
 

@@ -103,22 +103,65 @@ function getEntryKey(value: unknown): string {
   return String(value.key ?? value.prefix ?? '');
 }
 
+const MISSING_FILE_CODES = new Set(['ENOENT', 'NOSUCHKEY', 'NOTFOUND', 'FILENOTFOUND', 'E_FILE_NOT_FOUND']);
+const FLYDRIVE_WRAPPER_CODES = new Set([
+  'E_CANNOT_READ_FILE',
+  'CANNOT_READ_FILE',
+  'E_CANNOT_GET_METADATA',
+  'E_CANNOT_CHECK_FILE_EXISTENCE',
+]);
+
 function isMissingDiskError(error: unknown): boolean {
-  const code =
-    error != null && typeof error === 'object'
-      ? String((error as NodeJS.ErrnoException).code ?? (error as Error).name ?? '').toUpperCase()
-      : '';
-  const message = error instanceof Error ? error.message.toLowerCase() : String(error).toLowerCase();
-  return (
-    code === 'ENOENT' ||
-    code.includes('NOSUCHKEY') ||
-    code.includes('CANNOT_READ_FILE') ||
-    code.includes('NOT_FOUND') ||
-    message.includes('no such file') ||
-    message.includes('not found') ||
-    message.includes('cannot read file') ||
-    message.includes('does not exist')
-  );
+  if (typeof error === 'string') {
+    const message = error.toLowerCase();
+    return message.includes('no such file') || message.includes('not found') || message.includes('does not exist');
+  }
+  const seen = new Set<object>();
+  let current: unknown = error;
+  while (current != null && typeof current === 'object' && !seen.has(current)) {
+    seen.add(current);
+    const err = current as {
+      code?: unknown;
+      name?: unknown;
+      message?: unknown;
+      cause?: unknown;
+      status?: unknown;
+      statusCode?: unknown;
+      response?: { status?: unknown };
+      $metadata?: { httpStatusCode?: unknown };
+    };
+    const code = String(err.code ?? '').toUpperCase();
+    const name = String(err.name ?? '').toUpperCase();
+    // FlyDrive wraps all read/metadata failures (including permission/5xx errors)
+    // in E_CANNOT_READ_FILE; inspect the underlying cause rather than assuming ENOENT.
+    if (FLYDRIVE_WRAPPER_CODES.has(code)) {
+      current = err.cause;
+      continue;
+    }
+    const rawStatus = err.status ?? err.statusCode ?? err.response?.status ?? err.$metadata?.httpStatusCode;
+    const httpStatus = rawStatus === undefined || rawStatus === null ? NaN : Number(rawStatus);
+    if (Number.isFinite(httpStatus) && httpStatus >= 500) {
+      return false;
+    }
+    if (code === 'ETIMEDOUT' || code === 'ECONNRESET' || code === 'EACCES' || code === 'EPERM') {
+      return false;
+    }
+    if (
+      httpStatus === 404 ||
+      MISSING_FILE_CODES.has(code) ||
+      MISSING_FILE_CODES.has(name) ||
+      code.includes('NOSUCHKEY') ||
+      code.includes('NOT_FOUND')
+    ) {
+      return true;
+    }
+    const message = typeof err.message === 'string' ? err.message.toLowerCase() : '';
+    if (message.includes('no such file') || message.includes('not found') || message.includes('does not exist')) {
+      return true;
+    }
+    current = err.cause;
+  }
+  return false;
 }
 
 export function createStorageManagerOcflStoreClass(OcflStore: OcflStoreConstructor) {
@@ -134,11 +177,12 @@ export function createStorageManagerOcflStoreClass(OcflStore: OcflStoreConstruct
       super(options as unknown as Record<string, unknown>);
       this.prefix = normalizePrefix(options.prefix);
       this.disk = options.disk;
+      const keyEncoding = options.keyEncoding ?? 'raw';
       const underlyingDriver = (options.disk as DiskWithDriver).driver;
-      this.ioDisk = options.keyEncoding === 'raw' && underlyingDriver != null ? underlyingDriver : options.disk;
+      this.ioDisk = keyEncoding === 'raw' && underlyingDriver != null ? underlyingDriver : options.disk;
       this.root = options.root;
       this.workspace = options.workspace;
-      this.keyEncoding = options.keyEncoding ?? 'flydrive';
+      this.keyEncoding = keyEncoding;
     }
 
     keyFor(filePath: string): string {

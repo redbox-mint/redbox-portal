@@ -232,4 +232,149 @@ describe('Oni v2 OCFL repository', () => {
       expect(content).to.equal('streamed');
     });
   }
+
+  it('writes optional legacy jsonld, sanitized preview html, and datapub snapshot when configured', async () => {
+    const richConfig = {
+      rootCollection: {
+        rootCollectionId: 'arcp://name,uts_public_data_repo/uts_root_collection',
+        dsType: ['Dataset', 'RepositoryCollection'],
+        targetRepoColId: 'uts_root_collection',
+        targetRepoColName: 'UTS Research Data Portal',
+        targetRepoColDescription: 'Portal description',
+        defaultLicense: { '@id': 'http://creativecommons.org/licenses/by/4.0', '@type': 'OrganizationReuseLicense', name: 'CC BY 4.0' },
+      },
+      metadata: {
+        jsonldFilename: 'ro-crate-metadata.json',
+        writeLegacyJsonld: true,
+        htmlPreviewFilename: 'ro-crate-preview.html',
+        datapubFilename: 'datapub.json',
+      },
+      writeBack: {
+        doiUrlPlaceholder: '{ID_WILL_BE_HERE}',
+      },
+    } as unknown as ResolvedOniPublishingConfigData;
+
+    const transaction = { write: sinon.stub().resolves() };
+    const rootObject = {
+      load: sinon.stub().rejects(Object.assign(new Error('not found'), { code: 'ENOENT' })),
+      update: sinon.stub().callsFake(async (updater: (tx: typeof transaction) => Promise<void>) => updater(transaction)),
+    };
+    const datasetObject = {
+      load: sinon.stub().resolves(),
+      update: sinon.stub().callsFake(async (updater: (tx: typeof transaction) => Promise<void>) => updater(transaction)),
+    };
+    const storage = {
+      load: sinon.stub().resolves(),
+      create: sinon.stub().resolves(),
+      object: sinon.stub().callsFake((id: string) =>
+        id === richConfig.rootCollection.rootCollectionId ? rootObject : datasetObject
+      ),
+    };
+    class FakeOcfl {
+      storage = sinon.stub().returns(storage);
+    }
+    class FakeOcflStore {}
+    const ocflModule = { Ocfl: FakeOcfl, OcflStore: FakeOcflStore } as unknown as OcflModuleAdapter;
+    const storageManager = {
+      isBootstrapped: sinon.stub().returns(true),
+      disk: sinon.stub().returns({}),
+    } as unknown as StorageManagerServices.StorageManager;
+    const datastreamService = {
+      getDatastream: sinon.stub().resolves({ body: 'hello' }),
+    } as unknown as DatastreamService;
+    const repository = createOniRepository(
+      richConfig,
+      site,
+      datastreamService,
+      storageManager,
+      sinon.stub().resolves(ocflModule)
+    );
+
+    await repository.ensureRootCollection(richConfig);
+    const rootWrites = new Map<string, string>(
+      transaction.write.getCalls().map(call => [String(call.args[0]), String(call.args[1])])
+    );
+    expect([...rootWrites.keys()]).to.deep.equal([
+      'ro-crate-metadata.json',
+      'ro-crate-metadata.jsonld',
+      'ro-crate-preview.html',
+    ]);
+    expect(JSON.parse(rootWrites.get('ro-crate-metadata.jsonld')!)['@graph'][0]['@id']).to.equal(
+      'ro-crate-metadata.jsonld'
+    );
+    expect(rootWrites.get('ro-crate-preview.html')).to.include('UTS Research Data Portal');
+    expect(rootWrites.get('ro-crate-preview.html')).not.to.include('<script');
+
+    transaction.write.resetHistory();
+    const crate = {
+      rootId: 'arcp://name,uts_public_data_repo/pub-1',
+      rootCollectionId: richConfig.rootCollection.rootCollectionId,
+      dataRecordOid: 'record-1',
+      datasetUrl: 'https://data.example.edu/staged/pub-1/',
+      attachments: [{ fileId: 'file-1', name: 'one.txt', logicalPath: 'files/file-1/one.txt', source: {} }],
+      crateJson: {
+        '@context': 'https://w3id.org/ro/crate/1.1/context',
+        '@graph': [
+          {
+            '@id': 'ro-crate-metadata.json',
+            '@type': 'CreativeWork',
+            about: { '@id': 'arcp://name,uts_public_data_repo/pub-1' },
+            conformsTo: { '@id': 'https://w3id.org/ro/crate/1.1' },
+          },
+          {
+            '@id': 'arcp://name,uts_public_data_repo/pub-1',
+            '@type': ['Dataset', 'RepositoryObject'],
+            name: 'Synthetic <script>alert(1)</script> Dataset',
+            hasPart: [{ '@id': 'files/file-1/one.txt' }, { '@id': 'https://external.example.edu/data' }],
+          },
+          { '@id': 'files/file-1/one.txt', '@type': ['File'], name: 'one.txt' },
+          { '@id': 'https://external.example.edu/data', '@type': ['File'], name: 'https://external.example.edu/data' },
+        ],
+      },
+    } as unknown as OniCrateBuildResult;
+    const publishInput = {
+      oid: 'pub-1',
+      record: {
+        metadata: {
+          citation_doi: 'Cite at {ID_WILL_BE_HERE}',
+          citation_publication_date: '2026-11-28',
+          accessRights_text: 'Contact data manager',
+          license_statement: 'Copyright UTS',
+        },
+      },
+    } as unknown as OniPublishInput;
+
+    await repository.writeDatasetObject(crate, publishInput);
+    const datasetWrites = new Map<string, unknown>(
+      transaction.write.getCalls().map(call => [String(call.args[0]), call.args[1]])
+    );
+    expect([...datasetWrites.keys()]).to.deep.equal([
+      'ro-crate-metadata.json',
+      'ro-crate-metadata.jsonld',
+      'ro-crate-preview.html',
+      'datapub.json',
+      'files/file-1/one.txt',
+    ]);
+    const legacyCrate = JSON.parse(String(datasetWrites.get('ro-crate-metadata.jsonld')));
+    expect(legacyCrate['@graph'][0]['@id']).to.equal('ro-crate-metadata.jsonld');
+    const previewHtml = String(datasetWrites.get('ro-crate-preview.html'));
+    expect(previewHtml).to.match(/^<!doctype html>/i);
+    expect(previewHtml).not.to.include('<script');
+    expect(previewHtml).not.to.include('<iframe');
+    expect(previewHtml).to.include('Synthetic');
+    const datapub = JSON.parse(String(datasetWrites.get('datapub.json')));
+    expect(datapub).to.include({
+      oid: 'pub-1',
+      datasetUrl: 'https://data.example.edu/staged/pub-1/',
+      citation_doi: 'Cite at https://data.example.edu/staged/pub-1/',
+      citation_publication_date: '2026-11-28',
+      accessRights_text: 'Contact data manager',
+      license_statement: 'Copyright UTS',
+      metadataOnly: false,
+    });
+    expect(datapub.dataLocations).to.deep.equal([
+      { type: 'attachment', location: 'files/file-1/one.txt' },
+      { type: 'url', location: 'https://external.example.edu/data' },
+    ]);
+  });
 });

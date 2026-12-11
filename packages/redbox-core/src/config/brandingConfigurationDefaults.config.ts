@@ -351,5 +351,5 @@ export const brandingConfigurationDefaults: Partial<BrandingConfigurationDefault
     adminSidebar: defaultAdminSidebarConfig,
     doiPublishing: defaultDoiPublishingConfig,
     raidPublishing: defaultRaidPublishingConfig,
-    oniPublishing: new OniPublishing()
+    oniPublishing: { ...new OniPublishing() }
 };

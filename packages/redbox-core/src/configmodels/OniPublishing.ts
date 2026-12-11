@@ -64,6 +64,16 @@ function defaultCreatorNameBinding(value: string): OniValueBinding {
   };
 }
 
+const funderIdentifierBinding: OniValueBinding = {
+  kind: 'jsonata',
+  expression: `(
+    $raw := item.dc_identifier;
+    $first := $type($raw) = "array" ? $raw[0] : $raw;
+    $id := $type($first) = "string" ? $trim($first) : "";
+    $id ? context.funderIriPrefix & $id : ""
+  )`,
+};
+
 export interface OniDatasetFieldMapping {
   property: string;
   value: OniValueBinding;
@@ -95,6 +105,9 @@ export interface OniDatasetMappingConfig {
 
 export interface OniMetadataConfig {
   jsonldFilename: string;
+  writeLegacyJsonld?: boolean;
+  htmlPreviewFilename?: string;
+  datapubFilename?: string;
   organization: OniOrganizationConfig;
   defaultIriPrefs: OniDefaultIriPrefs;
 }
@@ -141,6 +154,7 @@ export interface OniPublishingSiteConfig {
   label: string;
   publicUrl: string;
   useCleanUrl: boolean;
+  trailingSlash?: boolean;
   storage: OniSiteStorageConfig;
   ingestion?: OniIngestionConfig;
 }
@@ -224,7 +238,7 @@ export class OniPublishing extends AppConfig implements OniPublishingConfigData 
         rootPath: '/ocfl/staged',
         workspacePath: '/ocfl-work/staged',
         tempDir: '/tmp/oni/staged',
-        keyEncoding: 'flydrive',
+        keyEncoding: 'raw',
       },
       ingestion: {
         enabled: false,
@@ -248,7 +262,7 @@ export class OniPublishing extends AppConfig implements OniPublishingConfigData 
         rootPath: '/ocfl/public',
         workspacePath: '/ocfl-work/public',
         tempDir: '/tmp/oni/public',
-        keyEncoding: 'flydrive',
+        keyEncoding: 'raw',
       },
       ingestion: {
         enabled: false,
@@ -362,34 +376,22 @@ export class OniPublishing extends AppConfig implements OniPublishingConfigData 
       {
         sourcePath: 'metadata.foaf:fundedBy_foaf:Agent',
         itemMode: 'array',
-        id: {
-          kind: 'jsonata',
-          expression: '($id := $trim($string(item.dc_identifier[0])); $id ? context.funderIriPrefix & $id : "")',
-        },
+        id: funderIdentifierBinding,
         type: { kind: 'path', path: 'context.organizationType', defaultValue: 'Organization' },
         fields: [
           { property: 'name', value: { kind: 'path', path: 'item.dc_title' } },
-          {
-            property: 'identifier',
-            value: { kind: 'handlebars', template: '{{context.funderIriPrefix}}{{item.dc_identifier.[0]}}' },
-          },
+          { property: 'identifier', value: funderIdentifierBinding },
         ],
         linkToDataset: { property: 'funder' },
       },
       {
         sourcePath: 'metadata.foaf:fundedBy_vivo:Grant',
         itemMode: 'array',
-        id: {
-          kind: 'jsonata',
-          expression: '($id := $trim($string(item.dc_identifier[0])); $id ? context.funderIriPrefix & $id : "")',
-        },
+        id: funderIdentifierBinding,
         type: { kind: 'path', path: 'context.organizationType', defaultValue: 'Organization' },
         fields: [
           { property: 'name', value: { kind: 'path', path: 'item.dc_title' } },
-          {
-            property: 'identifier',
-            value: { kind: 'handlebars', template: '{{context.funderIriPrefix}}{{item.dc_identifier.[0]}}' },
-          },
+          { property: 'identifier', value: funderIdentifierBinding },
         ],
         linkToDataset: { property: 'funder' },
       },
@@ -468,6 +470,9 @@ export const ONI_PUBLISHING_SCHEMA = object('oni-publishing', {
   }),
   metadata: object('ro-crate-metadata-mapping', {
     jsonldFilename: text('jsonld-filename'),
+    writeLegacyJsonld: flag('write-legacy-jsonld'),
+    htmlPreviewFilename: text('html-preview-filename'),
+    datapubFilename: text('datapub-filename'),
     organization: object('organization', {
       '@id': text('id'), '@type': text('type'), identifier: text('identifier'), name: text('name'),
     }),
@@ -499,6 +504,7 @@ export const ONI_PUBLISHING_SCHEMA = object('oni-publishing', {
   }),
   sites: dictionary('publishing-sites', object('publishing-site', {
     enabled: flag('enabled'), label: text('label'), publicUrl: text('public-url'), useCleanUrl: flag('use-clean-url'),
+    trailingSlash: flag('trailing-slash'),
     storage: object('storage', {
       driver: text('driver', ['flydrive']), diskName: text('disk-name'), prefix: text('prefix'),
       rootPath: text('root-path'), workspacePath: text('workspace-path'), tempDir: text('temp-dir'),

@@ -15,6 +15,7 @@ import {
 } from './types';
 import { createStorageManagerOcflStoreClass } from './flydriveOcflStore';
 import { createRootCollectionCrate } from './crate';
+import { buildDatapubSnapshot, writeCrateMetadataArtifacts } from './artifacts';
 import { runEffectProgram } from '../integration-v2/runtime';
 
 export const OniDatastreamServiceTag = Context.Service<DatastreamService>('redbox/OniDatastreamService');
@@ -168,18 +169,34 @@ class FlydriveOniRepository implements OniOcflRepository {
         throw error;
       }
     }
-    const crateJson = JSON.stringify(createRootCollectionCrate(config), null, 2);
+    const rootCrate = createRootCollectionCrate(config);
     await rootCollectionObject.update(async transaction => {
-      await transaction.write(config.metadata.jsonldFilename, crateJson, 'utf8');
+      await writeCrateMetadataArtifacts(
+        (filename, contents) => transaction.write(filename, contents, 'utf8'),
+        rootCrate,
+        config.metadata
+      );
     }, 'REPLACE');
   }
 
   async writeDatasetObject(crate: OniCrateBuildResult, input: OniPublishInput): Promise<void> {
     const storage = await this.getStorage();
     const object = storage.object(crate.rootId);
-    const crateJson = JSON.stringify(crate.crateJson, null, 2);
+    const datapubFilename =
+      typeof this.config.metadata.datapubFilename === 'string' ? this.config.metadata.datapubFilename.trim() : '';
+    const datapubJson =
+      datapubFilename !== ''
+        ? buildDatapubSnapshot(crate, input, this.config.writeBack?.doiUrlPlaceholder ?? '')
+        : undefined;
     await object.update(async transaction => {
-      await transaction.write(this.config.metadata.jsonldFilename, crateJson, 'utf8');
+      await writeCrateMetadataArtifacts(
+        (filename, contents) => transaction.write(filename, contents, 'utf8'),
+        crate.crateJson,
+        this.config.metadata
+      );
+      if (datapubJson !== undefined) {
+        await transaction.write(datapubFilename, datapubJson, 'utf8');
+      }
       for (const attachment of crate.attachments) {
         const datastream = await runEffectProgram(
           Effect.gen(function* () {
