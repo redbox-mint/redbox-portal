@@ -54,7 +54,7 @@
     "@tus/s3-store": "2.1.0",
     "@tus/server": "2.4.7",
     "@types/express": "5.0.6",
-    "@types/lodash": "4.17.27",
+    "@types/lodash": "4.17.28",
     "@types/node": "26.6.11",
     "@uppy/companion": "7.2.4",
     "agenda": "6.2.8",
@@ -89,7 +89,7 @@
     "i18next": "27.1.1",
     "js-yaml": "5.5.0",
     "jsdom": "31.0.1",
-    "jsonata": "2.3.0",
+    "jsonata": "2.3.1",
     "language-data-commons-vocabs": "1.0.1",
     "lodash": "4.18.1",
     "lucene-escape-query": "1.0.1",
@@ -97,7 +97,7 @@
     "mime-types": "3.0.2",
     "mini-css-extract-plugin": "2.10.2",
     "moment": "2.31.0",
-    "mongodb": "7.9.1",
+    "mongodb": "7.10.0",
     "node-cache": "5.1.2",
     "node-schedule": "2.1.2",
     "nodemailer": "10.6.1",
@@ -136,7 +136,7 @@
     "react-router": "8.5.3",
     "@ai-sdk/amazon-bedrock": "5.0.151",
     "@ai-sdk/openai-compatible": "3.0.97",
-    "@aws-sdk/credential-provider-node": "3.972.99",
+    "@aws-sdk/credential-provider-node": "3.972.100",
     "ai": "7.0.187",
     "mammoth": "1.13.0",
     "pdfjs-dist": "6.5.438"
@@ -147,7 +147,7 @@
     "immutable": "5.1.8",
     "sails-mongo": {
       "qs": "6.17.1",
-      "mongodb": "7.9.1"
+      "mongodb": "7.10.0"
     },
     "srvx": "0.11.13",
     "serialize-javascript": "7.1.4",
@@ -198,7 +198,7 @@
     "@types/nodemailer": "8.0.2",
     "@types/numeral": "2.0.5",
     "@types/passport-http-bearer": "1.0.42",
-    "@types/passport-jwt": "4.0.1",
+    "@types/passport-jwt": "4.0.2",
     "@types/passport-local": "1.0.38",
     "@types/sinon": "22.0.2",
     "chai": "6.3.0",
