@@ -481,7 +481,7 @@ export namespace Services {
           if (!contextFormName || contextFormName !== formName) return [];
         }
         const authorizedTargetSteps = (workflowSteps ?? [])
-          .filter(step => recordsService.hasTransitionRoleAuthorization(step, user))
+          .filter(step => recordsService.hasTransitionRoleAuthorization(step, user, options.brand))
           .map(step => String(step?.name ?? '').trim())
           .filter(step => RECORD_VALIDATION_REFERENCE_PATTERN.test(step))
           .sort(compareRecordValidationIdentifiers);

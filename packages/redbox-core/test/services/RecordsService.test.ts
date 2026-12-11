@@ -272,7 +272,11 @@ describe('RecordsService', function () {
     Object.assign(globalThis, { FormsService: mockFormsService });
     (global as any).RolesService = {
       getAdminFromBrand: sinon.stub().returns({ id: 'role-admin', name: 'Admin' }),
-      getRole: sinon.stub().returns(null),
+      getRole: sinon.stub().callsFake((brand: any, name: string) =>
+        brand?.id === 'brand-1' && ['Publisher', 'Archivist', 'Approver'].includes(name)
+          ? { id: `role-${name.toLowerCase()}`, name }
+          : null
+      ),
     };
     (global as any).UsersService = {
       hasRole: sinon.stub().returns(true),
@@ -3467,6 +3471,31 @@ describe('RecordsService', function () {
           resolution: 'direct',
         });
       }
+    });
+
+    it('rejects a tokenless draft edit racing publication when only save guards are configured', async function () {
+      installMode('last-write-wins');
+      (global as any).RecordTypesService.get.returns(of({
+        name: 'rdmp',
+        workflowGuards: { saves: { published: { roles: ['Publisher'] } } },
+      }));
+      mockStorageService.getMeta.onFirstCall().resolves(record(4));
+      mockStorageService.getMeta.onSecondCall().resolves({ ...record(5), workflow: { stage: 'published' } });
+      mockStorageService.updateMeta.resolves({
+        success: false,
+        applicationState: 'not-applied',
+        nonApplicationReason: 'stale-revision',
+      });
+
+      const result = await update(record(4, 'Draft edit'), {});
+
+      expect(mockStorageService.updateMeta.firstCall.args[4].precondition).to.deep.equal({
+        requireRevision: true,
+        expectedRevision: 4,
+      });
+      expect(result.wasPersisted()).to.equal(false);
+      expect(result.problems[0].issues[0].code).to.equal('record-revision-stale');
+      expect(result.concurrency.currentRevision).to.equal(5);
     });
 
     it('orders authorization before revision disclosure and all candidate work', async function () {
@@ -7590,7 +7619,7 @@ describe('RecordsService', function () {
         { id: 'brand-1' },
         'record-123',
         stored,
-        { username: 'user-1', roles: [{ name: 'Publisher' }] },
+        { username: 'user-1', roles: [{ id: 'role-publisher', name: 'Publisher' }] },
         true,
         false,
         { name: 'published' },
@@ -7923,7 +7952,7 @@ describe('RecordsService', function () {
           },
           searchable: false,
         },
-        { username: 'publisher', roles: [{ name: 'Publisher' }] },
+        { username: 'publisher', roles: [{ id: 'role-publisher', name: 'Publisher' }] },
         true,
         true,
         'published',
@@ -8643,7 +8672,7 @@ describe('RecordsService', function () {
         { id: 'brand-1' },
         'record-123',
         stored,
-        { username: 'publisher', roles: [{ name: 'Publisher' }] },
+        { username: 'publisher', roles: [{ id: 'role-publisher', name: 'Publisher' }] },
         true,
         false,
         nextStep
@@ -8657,17 +8686,25 @@ describe('RecordsService', function () {
     });
 
     it('rejects unauthorized targeted creates and does not broaden object-form transition roles', async function () {
-      const configuredObjectRole = { name: 'Publisher' };
+      const configuredObjectRole = { id: 'role-publisher', name: 'Publisher' };
       const cases = [
         {
           transitionRoles: ['Publisher'],
           actorRoles: [{ name: 'Researcher' }],
         },
         {
+          transitionRoles: ['Publisher'],
+          actorRoles: [{ id: 'other-publisher', name: 'Publisher', branding: 'brand-2' }],
+        },
+        {
+          transitionRoles: ['Publisher'],
+          actorRoles: ['Publisher'],
+        },
+        {
           transitionRoles: [configuredObjectRole],
           // Historical matching does not authorize distinct role objects just
           // because their `name` properties happen to be equal.
-          actorRoles: [{ name: 'Publisher' }],
+          actorRoles: [{ id: 'role-publisher', name: 'Publisher' }],
         },
       ];
 
@@ -9460,7 +9497,7 @@ describe('RecordsService', function () {
         (global as any).RecordTypesService.get.resetHistory();
 
         const rawDelta = { title: `${testCase.saveOperation} title` };
-        const user = { username: 'user-1', roles: [{ name: 'Publisher' }] };
+        const user = { username: 'user-1', roles: [{ id: 'role-publisher', name: 'Publisher' }] };
         const brand = { id: 'brand-1' };
         const result = await RecordsService.updateMeta(
           brand,
@@ -9583,7 +9620,7 @@ describe('RecordsService', function () {
           { id: 'brand-1' },
           'record-123',
           structuredClone(stored),
-          { username: 'user-1', roles: [{ name: 'Publisher' }] },
+          { username: 'user-1', roles: [{ id: 'role-publisher', name: 'Publisher' }] },
           true,
           true,
           publishedStep,
@@ -11143,7 +11180,7 @@ describe('RecordsService', function () {
         { id: 'brand-1' },
         'record-123',
         stored,
-        { username: 'publisher', roles: [{ name: 'Publisher' }] },
+        { username: 'publisher', roles: [{ id: 'role-publisher', name: 'Publisher' }] },
         true,
         true,
         nextStep
@@ -11183,7 +11220,7 @@ describe('RecordsService', function () {
         { id: 'brand-1' },
         'record-123',
         stored,
-        { username: 'researcher', roles: [{ name: 'Researcher' }] },
+        { username: 'researcher', roles: [{ id: 'other-publisher', name: 'Publisher' }] },
         true,
         true,
         fabricatedStep
@@ -11280,7 +11317,7 @@ describe('RecordsService', function () {
         { id: 'brand-1' },
         'record-123',
         stored,
-        { username: 'publisher', roles: [{ name: 'Publisher' }] },
+        { username: 'publisher', roles: [{ id: 'role-publisher', name: 'Publisher' }] },
         true,
         false,
         nextStep
@@ -11399,7 +11436,10 @@ describe('RecordsService', function () {
           { id: 'brand-1' },
           'record-123',
           baseRecord('Primary metadata update'),
-          { username: 'user-1', roles: [{ name: scenario.permitted ? 'Publisher' : 'Researcher' }] },
+          {
+            username: 'user-1',
+            roles: [{ id: scenario.permitted ? 'role-publisher' : 'other-publisher', name: 'Publisher' }],
+          },
           true,
           true
         );
@@ -11555,7 +11595,7 @@ describe('RecordsService', function () {
           );
           const actor = {
             username: 'user-1',
-            roles: [{ name: outcome === 'unauthorized' ? 'Researcher' : 'Publisher' }],
+            roles: [{ id: outcome === 'unauthorized' ? 'other-publisher' : 'role-publisher', name: 'Publisher' }],
           };
           try {
             const result =
@@ -11673,7 +11713,7 @@ describe('RecordsService', function () {
           mockRecordValidationService.resolve.resolves(allowResult());
           const actor = {
             username: 'user-1',
-            roles: [{ name: 'Publisher' }, ...(target !== 'unauthorized' ? [{ name: 'Archivist' }] : [])],
+            roles: [{ id: 'role-publisher', name: 'Publisher' }, ...(target !== 'unauthorized' ? [{ id: 'role-archivist', name: 'Archivist' }] : [])],
           };
           const result =
             operation === 'create'
@@ -11818,7 +11858,7 @@ describe('RecordsService', function () {
             systemMarker: { retained: true },
           },
           recordType,
-          { username: 'publisher', roles: [{ name: 'Publisher' }] },
+          { username: 'publisher', roles: [{ id: 'role-publisher', name: 'Publisher' }] },
           true,
           true,
           'published'
@@ -12151,7 +12191,7 @@ describe('RecordsService', function () {
           { id: 'brand-1' },
           'record-123',
           stored,
-          { username: 'publisher', roles: [{ name: 'Publisher' }] },
+          { username: 'publisher', roles: [{ id: 'role-publisher', name: 'Publisher' }] },
           true,
           true,
           nextStep
@@ -12227,7 +12267,7 @@ describe('RecordsService', function () {
           authorization: { transitionRoles: ['Publisher'], editRoles: [], viewRoles: [] },
         },
       };
-      const actor = { username: 'user-1', roles: [{ name: 'Publisher' }] };
+      const actor = { username: 'user-1', roles: [{ id: 'role-publisher', name: 'Publisher' }] };
 
       for (const operation of ['create', 'update'] as const) {
         for (const phase of [
@@ -12896,7 +12936,7 @@ describe('RecordsService', function () {
           })
         );
         mockRecordValidationService.resolve.resolves(allowResult());
-        const actor = { username: 'user-1', roles: [{ name: 'Approver' }] };
+        const actor = { username: 'user-1', roles: [{ id: 'role-approver', name: 'Approver' }] };
         const result = await RecordsService.updateMeta(
           { id: 'brand-1' },
           'record-123',
@@ -13042,7 +13082,7 @@ describe('RecordsService', function () {
           { id: 'brand-1' },
           'record-123',
           baseRecord('Submitted title'),
-          { username: 'user-1', roles: [{ name: 'Publisher' }] },
+          { username: 'user-1', roles: [{ id: 'role-publisher', name: 'Publisher' }] },
           true,
           true,
           nextStep
@@ -13107,7 +13147,7 @@ describe('RecordsService', function () {
         { id: 'brand-1' },
         'record-123',
         stored,
-        { username: 'publisher', roles: [{ name: 'Publisher' }] },
+        { username: 'publisher', roles: [{ id: 'role-publisher', name: 'Publisher' }] },
         true,
         true,
         nextStep
@@ -14531,6 +14571,7 @@ describe('RecordsService', function () {
       expect(result.concurrency).to.deep.include({
         mode: 'strict',
         revision: 8,
+        savedRevision: 8,
         currentRevision: 8,
         entityTag: formatRecordEntityTag('tracker-oid', 8),
       });
@@ -15904,7 +15945,7 @@ describe('RecordsService', function () {
         name: 'reviewing',
         config: {
           workflow: { stage: 'reviewing', stageLabel: 'Reviewing' },
-          authorization: { viewRoles: ['Admin', 'Librarians'], editRoles: ['Admin'] },
+          authorization: { viewRoles: ['Admin', 'Librarians', 'Unmanaged'], editRoles: ['Admin', 'Unmanaged'] },
         },
       };
       RecordsService.transitionWorkflowStepMetadata(record, reviewingStep, {

@@ -3405,6 +3405,7 @@ describe('RecordController getWorkflowSteps', () => {
       (controller.recordsService.getMeta as sinon.SinonStub).resolves(record);
       (global as any).RecordTypesService.get.returns(of({ id: 'rt-1', name: 'rdmp' }));
       (global as any).BrandingService.getBrandById = sinon.stub().returns({ id: 'brand-1' });
+      (global as any).RolesService.getRole = sinon.stub().returns({ id: 'brand-1-admin' });
       const service = new RecordServices.Records();
       controller.recordsService.hasTransitionRoleAuthorization = service.hasTransitionRoleAuthorization;
       controller.recordsService.getRecordFormFingerprint = service.getRecordFormFingerprint.bind(service);

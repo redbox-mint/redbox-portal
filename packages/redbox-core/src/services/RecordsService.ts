@@ -88,6 +88,7 @@ import { Readable } from 'node:stream';
 import { createHash, randomUUID } from 'node:crypto';
 import type { FormAttributes } from '../waterline-models';
 import { normalizeRecordRelations } from '../config/recordtype.config';
+import { consumeTrackedCreateRollback } from './tracked-harvest-rollback';
 import { hasBrandRole } from '../BrandRoleAuthorization';
 import { isRecordSchemaEnabled } from '../config/recordSchema.config';
 import type { SavedRevisionHookActor, SavedRevisionHookIntent } from '../RecordWriteOptions';
@@ -2528,7 +2529,7 @@ export namespace Services {
           WorkflowStepsService.get(recordType, normalizedWorkflowStep)
         )) as WorkflowStepLike | null;
         if (this.resolvedWorkflowTargetDiagnostic(targetStep, normalizedWorkflowStep)) return false;
-        if (!this.hasTransitionRoleAuthorization(targetStep, user)) return false;
+        if (!this.hasTransitionRoleAuthorization(targetStep, user, brandObj)) return false;
         workflowSteps.push(targetStep as WorkflowStepLike);
       }
       return this.hasEditAccess(
@@ -2539,21 +2540,12 @@ export namespace Services {
       );
     }
 
-    public hasTransitionRoleAuthorization(step: unknown, user: AnyRecord | null | undefined): boolean {
+    public hasTransitionRoleAuthorization(step: unknown, user: AnyRecord | null | undefined, brand: BrandingModel): boolean {
       const configured = _.get(step, 'config.authorization.transitionRoles') as unknown;
-      if (!Array.isArray(configured) || configured.length === 0) return true;
-      const actorRoles = Array.isArray(user?.roles) ? user.roles : [];
-      // Compatibility: historically a configured string matched either a
-      // string actor role or an actor role object's name. Configured role
-      // objects only matched by identity; matching two objects by `.name`
-      // would silently broaden transition authorization.
-      return configured.some(configuredRole =>
-        actorRoles.some(
-          actorRole =>
-            configuredRole === actorRole ||
-            (!!actorRole && typeof actorRole === 'object' && configuredRole === (actorRole as AnyRecord).name)
-        )
-      );
+      // An empty transition list historically means unrestricted. A role name
+      // alone on the actor cannot establish membership in the active brand.
+      if (configured == null || (Array.isArray(configured) && configured.length === 0)) return true;
+      return Array.isArray(configured) && hasBrandRole(brand, user, configured.filter(role => typeof role === 'string'));
     }
 
     private workflowGuardProblem(
@@ -2828,7 +2820,7 @@ export namespace Services {
           problem: this.validationProblem('authorization', phase, RECORD_VALIDATION_SAVE_CODES.editUnauthorized),
         };
       }
-      if (requiresTransitionAuthorization && targetStep && !this.hasTransitionRoleAuthorization(targetStep, user)) {
+      if (requiresTransitionAuthorization && targetStep && !this.hasTransitionRoleAuthorization(targetStep, user, brand)) {
         return {
           allowed: false,
           problem: this.validationProblem('authorization', phase, RECORD_VALIDATION_SAVE_CODES.transitionUnauthorized),
@@ -3365,9 +3357,13 @@ export namespace Services {
         persistedRecord = withoutRuntimeRecordProperties(reloaded) as unknown as AnyRecord;
       } catch (error) {
         const handedOff = await this.enqueuePostCommitReconciliation(oid, searchable, action, user, tracker);
-        // The submitted fingerprint cannot identify the committed form without a snapshot.
-        if (submittedForm) {
-          tracker.setConcurrencyMetadata({ ...concurrency, savedRevision, formFingerprint: undefined, formReloadRequired: true });
+        // Retain the committed revision for compensation even when the response reload failed.
+        if (concurrency || submittedForm) {
+          tracker.setConcurrencyMetadata({
+            ...concurrency,
+            savedRevision,
+            ...(submittedForm ? { formFingerprint: undefined, formReloadRequired: true } : {}),
+          });
         }
         // None of the adapter or hook projections can be trusted without the
         // authoritative reload. Retain only the confirmed persistence and
@@ -4024,7 +4020,7 @@ export namespace Services {
             problem: this.validationProblem('system', 'post-save', RECORD_VALIDATION_SAVE_CODES.authorityDivergence),
           };
         }
-        if (!this.hasTransitionRoleAuthorization(resolved, user)) {
+        if (!this.hasTransitionRoleAuthorization(resolved, user, brand)) {
           return {
             status: 'validation-failed',
             problem: this.validationProblem(
@@ -4085,7 +4081,7 @@ export namespace Services {
           problem: this.validationProblem('authorization', 'post-save', RECORD_VALIDATION_SAVE_CODES.editUnauthorized),
         };
       }
-      if (requiresTransitionAuthorization && targetStep && !this.hasTransitionRoleAuthorization(targetStep, user)) {
+      if (requiresTransitionAuthorization && targetStep && !this.hasTransitionRoleAuthorization(targetStep, user, brand)) {
         return {
           status: 'validation-failed',
           problem: this.validationProblem(
@@ -4809,7 +4805,7 @@ export namespace Services {
           this.logSaveOutcome(tracker, 'pre-save');
           return tracker.toResponse();
         }
-        if (targetStepName && !this.hasTransitionRoleAuthorization(wfStep, userObj)) {
+        if (targetStepName && !this.hasTransitionRoleAuthorization(wfStep, userObj, brandObj)) {
           tracker.recordPrimaryNotApplied(
             this.validationProblem('authorization', 'pre-save', RECORD_VALIDATION_SAVE_CODES.transitionUnauthorized)
           );
@@ -4931,7 +4927,7 @@ export namespace Services {
       }
 
       if (targetStepName) {
-        if (!schemaEnabled && !this.hasTransitionRoleAuthorization(wfStep, userObj)) {
+        if (!schemaEnabled && !this.hasTransitionRoleAuthorization(wfStep, userObj, brandObj)) {
           tracker.recordPrimaryNotApplied(
             this.validationProblem('authorization', 'pre-save', RECORD_VALIDATION_SAVE_CODES.transitionUnauthorized)
           );
@@ -5869,7 +5865,7 @@ export namespace Services {
         transitionRequested &&
         requestedTargetName &&
         !targetDiagnostic &&
-        !this.hasTransitionRoleAuthorization(nextStepObj, userObj)
+        !this.hasTransitionRoleAuthorization(nextStepObj, userObj, brandObj)
       ) {
         tracker.recordPrimaryNotApplied(
           this.validationProblem('authorization', 'pre-save', RECORD_VALIDATION_SAVE_CODES.transitionUnauthorized)
@@ -5909,8 +5905,9 @@ export namespace Services {
       const publicRoute = tracker.context.routeFamily === 'api' || tracker.context.routeFamily === 'browser';
       const suppliedUnusableEntityTag =
         publicRoute && tracker.context.concurrency?.entityTagSupplied === true && expectedRevision === undefined;
-      const writeRevision = expectedRevision ??
-        (originalRecord && recordType?.workflowGuards?.transitions ? currentRevision : undefined);
+      const guards = recordType?.workflowGuards;
+      const stageDependent = guards?.transitions !== undefined || guards?.saves !== undefined;
+      const writeRevision = expectedRevision ?? (originalRecord && stageDependent ? currentRevision : undefined);
       const strongConcurrencyRequired = concurrencyMode === 'strict' || writeRevision !== undefined;
       if (strongConcurrencyRequired && !hasFullRecordStorageConcurrencyCapability(this.storageService)) {
         this.setConcurrencyMetadata(tracker, oid, concurrencyMode, currentRevision);
@@ -5944,7 +5941,7 @@ export namespace Services {
           (await routeFormAllowed(
             originalRecord as unknown as RecordModel,
             routeForm.formName,
-            step => this.hasTransitionRoleAuthorization(step, userObj),
+            step => this.hasTransitionRoleAuthorization(step, userObj, brandObj),
             requestedTargetName
           )));
       let currentFormFingerprint: string | undefined;
@@ -6223,7 +6220,6 @@ export namespace Services {
         return tracker.toResponse();
       }
       const sourceStage = originalRecord && this.candidateWorkflowStep(originalRecord);
-      const guards = recordType?.workflowGuards;
       const saveRule = (!internalAuthorizationCapability || enforceWorkflowGuards) && sourceStage && guards?.saves && Object.hasOwn(guards.saves, sourceStage)
         ? guards.saves[sourceStage] : undefined;
       const guardProblem = transitionRequested
@@ -6401,7 +6397,7 @@ export namespace Services {
                   !routeForm ||
                   (routeFormMatches(latestRecord as unknown as RecordModel, routeForm) &&
                     (await routeFormAllowed(latestRecord as unknown as RecordModel, routeForm.formName, step =>
-                      this.hasTransitionRoleAuthorization(step, userObj)
+                      this.hasTransitionRoleAuthorization(step, userObj, brandObj)
                     )));
                 currentFormFingerprint = latestRouteFormAllowed
                   ? await this.getRecordFormFingerprint(
@@ -7394,6 +7390,7 @@ export namespace Services {
         user = this.recordObject(permanentlyDelete);
         permanentlyDelete = false;
       }
+      const rollback = consumeTrackedCreateRollback(context);
       const tracker = new RecordSaveTracker(this.lifecycleContext(permanentlyDelete ? 'purge' : 'delete', context));
       tracker.result.oid = oid;
       const userObj = this.recordObject(user);
@@ -7462,9 +7459,12 @@ export namespace Services {
         );
         return tracker.toResponse();
       }
-      if (
-        !hasBrandRole(authority.brand, userObj, authority.recordType.deleteRoles)
-      ) {
+      // The staged lifecycle CAS below also enforces the revision bound to this one-use context.
+      const authorized = rollback
+        ? !permanentlyDelete && rollback.oid === oid && rollback.brandId === authoritativeBrandId &&
+          rollback.harvestId === authoritative.harvestId
+        : hasBrandRole(authority.brand, userObj, authority.recordType.deleteRoles);
+      if (!authorized) {
         tracker.recordPrimaryNotApplied(
           this.validationProblem('authorization', 'pre-save', RECORD_VALIDATION_SAVE_CODES.deleteUnauthorized)
         );
@@ -9167,7 +9167,8 @@ export namespace Services {
           if (managedRoles && Array.isArray(configAuth?.[key])) {
             const existing = currentRecObj.authorization[key];
             currentRecObj.authorization[key] = _.union(
-              configAuth[key], Array.isArray(existing) ? existing.filter(role => !managedRoles.includes(role)) : []
+              configAuth[key].filter(role => managedRoles.includes(role)),
+              Array.isArray(existing) ? existing.filter(role => !managedRoles.includes(role)) : []
             );
           } else {
             currentRecObj.authorization[key] ??= configAuth?.[key];

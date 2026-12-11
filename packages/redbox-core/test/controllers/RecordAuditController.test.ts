@@ -441,6 +441,24 @@ describe('RecordAuditController', () => {
     assert.equal(sendResp.firstCall.args[2]?.status, 403);
   });
 
+  it('denies raw integration audits for foreign and unbranded records before querying traces', async () => {
+    const param = sinon.stub();
+    param.withArgs('oid').returns('oid-1');
+    const req = {
+      param,
+      options: { locals: {} },
+      session: { branding: 'default' },
+      user: { roles: [{ name: 'Admin', branding: 'brand-1' }] },
+    } as unknown as Sails.Req;
+    const sendResp = sinon.stub(controller as any, 'sendResp');
+    for (const brandId of ['brand-2', undefined]) {
+      sails.services.recordsservice.getMeta.resolves({ redboxOid: 'oid-1', metaMetadata: { brandId } });
+      await controller.getIntegrationAuditData(req, {} as Sails.Res);
+      assert.equal(sendResp.lastCall.args[2]?.status, 403);
+    }
+    assert.equal((global as any).IntegrationAuditService.getTraceAuditLog.called, false);
+  });
+
   it('returns paginated integration audit data for admins', async () => {
     const param = sinon.stub();
     param.withArgs('oid').returns('oid-1');

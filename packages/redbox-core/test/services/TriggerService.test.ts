@@ -87,6 +87,9 @@ describe('TriggerService', function () {
     expect(view.calledOnce).to.equal(true);
     await rejects(TriggerService.validateRelatedRecordAccess('fixture', makeRecord('foreign'), options, {}),
       (error: RBValidationError) => RBValidationError.classify(error) === 'authorization');
+    getMeta.withArgs('empty').resolves(makeRecord(null));
+    await rejects(TriggerService.validateRelatedRecordAccess('empty', makeRecord('  '), options, {}),
+      (error: RBValidationError) => error.displayErrors[0]?.code === 'source-required');
     await rejects(TriggerService.validateRelatedRecordAccess('fixture', makeRecord(null), options, {}),
       (error: RBValidationError) => RBValidationError.classify(error) === 'validation');
   });

@@ -6,6 +6,7 @@ import {
   type HarvestHistoryRetentionResult,
 } from '../utilities/HarvestHistoryRetention';
 import { harvestRuns as defaultHarvestRuns } from '../config/harvestRuns.config';
+import { trackedCreateRollbackContext } from './tracked-harvest-rollback';
 import { ensureHarvestRunIndexes } from '../utilities/HarvestRunIndexes';
 import { createHash } from 'node:crypto';
 import { firstValueFrom, Observable } from 'rxjs';
@@ -63,7 +64,7 @@ declare const RecordsService: RecordsServiceContract;
 
 type AnyRecord = Record<string, unknown>;
 type LegacyHarvestSource = {
-  algorithm: 'redbox-legacy-harvest-source-v1';
+  algorithm: 'redbox-legacy-harvest-source-v2';
   metadataHash: string;
   actorHash: string;
   mode: 'merge' | 'replace';
@@ -318,7 +319,7 @@ export namespace Services {
         const roles = recordRoleNames(brand, userRoles).sort();
         const actor = { id: user?.id ?? '', username: user?.username ?? '', roles };
         return {
-          algorithm: 'redbox-legacy-harvest-source-v1',
+          algorithm: 'redbox-legacy-harvest-source-v2',
           metadataHash: createHash('sha256').update(serializeRedboxCanonicalJsonV1(metadata), 'utf8').digest('hex'),
           actorHash: createHash('sha256').update(serializeRedboxCanonicalJsonV1(actor), 'utf8').digest('hex'),
           mode: merge ? 'merge' : 'replace',
@@ -754,7 +755,7 @@ export namespace Services {
       harvestId: string,
       user: UserModel,
       context: RecordSaveContext | undefined
-    ): Promise<HarvestTrackedRecordResponse> {
+    ): Promise<ProcessTrackedRecordResult> {
       const request: AnyRecord = {
         harvestId,
         metadata: this.normalizeMetadata(recordRequest),
@@ -772,25 +773,38 @@ export namespace Services {
           this.recordSaveContext(context, 'create')
         );
         if (response.wasPersisted()) {
+          const oid = String(response.oid ?? '');
+          const brandId = this.resolveBrandId(brand);
           return {
-            harvestId,
-            oid: String(response.oid ?? ''),
-            operation: HarvestOperation.create,
-            outcome: HarvestOutcome.created,
-            status: true,
-            message: String(response.message || response.outcome),
-            details: '',
+            response: {
+              harvestId,
+              oid,
+              operation: HarvestOperation.create,
+              outcome: HarvestOutcome.created,
+              status: true,
+              message: String(response.message || response.outcome),
+              details: '',
+            },
+            rollback: async () => {
+              const rollbackContext = trackedCreateRollbackContext(response, brandId, harvestId);
+              const result = await RecordsService.delete(oid, false, request, recordTypeModel, user, rollbackContext);
+              if (!result.isSuccessful()) {
+                throw new Error(String(result.message ?? `Failed to roll back created record ${oid}.`));
+              }
+            },
           };
         }
 
-        return this.buildTrackedFailureResponse(
-          harvestId,
-          HarvestOperation.create,
-          String(response.message ?? 'Record creation failed'),
-          typeof response.details === 'string' ? response.details : ''
-        );
+        return {
+          response: this.buildTrackedFailureResponse(
+            harvestId,
+            HarvestOperation.create,
+            String(response.message ?? 'Record creation failed'),
+            typeof response.details === 'string' ? response.details : ''
+          ),
+        };
       } catch (error) {
-        return this.buildTrackedFailureResponse(harvestId, HarvestOperation.create, this.asError(error).message);
+        return { response: this.buildTrackedFailureResponse(harvestId, HarvestOperation.create, this.asError(error).message) };
       }
     }
 
@@ -865,18 +879,6 @@ export namespace Services {
           message: this.asError(error).message,
           details: '',
         };
-      }
-    }
-
-    private async rollbackCreatedTrackedRecord(
-      oid: string,
-      recordTypeModel: RecordTypeModel,
-      user: UserModel
-    ): Promise<void> {
-      const currentRecord = await RecordsService.getMeta(oid);
-      const response = await RecordsService.delete(oid, false, currentRecord, recordTypeModel, user);
-      if (!response.isSuccessful()) {
-        throw new Error(String(response.message ?? `Failed to rollback created record ${oid}.`));
       }
     }
 
@@ -1346,7 +1348,7 @@ export namespace Services {
             this.bufferTrackedEvent(context, run, chunk, recordTypeName, request, response, 'record-exists');
             return { response };
           }
-          const response = await this.createTrackedRecord(
+          const { response, rollback } = await this.createTrackedRecord(
             brand,
             recordTypeModel,
             recordRequest,
@@ -1363,13 +1365,7 @@ export namespace Services {
             response,
             response.status ? undefined : 'create-failed'
           );
-          return {
-            response,
-            rollback:
-              response.status && !_.isEmpty(response.oid)
-                ? async () => await this.rollbackCreatedTrackedRecord(response.oid, recordTypeModel, user)
-                : undefined,
-          };
+          return { response, rollback };
         }
 
         case HarvestOperation.update: {
@@ -1503,7 +1499,7 @@ export namespace Services {
         case HarvestOperation.upsert:
         default: {
           if (existingRecords.length === 0) {
-            const response = await this.createTrackedRecord(
+            const { response, rollback } = await this.createTrackedRecord(
               brand,
               recordTypeModel,
               recordRequest,
@@ -1521,13 +1517,7 @@ export namespace Services {
               response,
               response.status ? undefined : 'create-failed'
             );
-            return {
-              response,
-              rollback:
-                response.status && !_.isEmpty(response.oid)
-                  ? async () => await this.rollbackCreatedTrackedRecord(response.oid, recordTypeModel, user)
-                  : undefined,
-            };
+            return { response, rollback };
           }
 
           const existingRecord = existingRecords[0] as AnyRecord;

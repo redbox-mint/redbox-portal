@@ -345,7 +345,7 @@ describe('HarvestRunService', function () {
     const recordsModule = require('../../src/services/RecordsService');
     const realRecordsService = new recordsModule.Services.Records();
     realRecordsService.storageService = storageService;
-    realRecordsService.searchService = { index: sinon.stub() };
+    realRecordsService.searchService = { index: sinon.stub(), remove: sinon.stub() };
     realRecordsService.queueService = { now: sinon.stub() };
     realRecordsService.datastreamService = {};
     (global as any).RecordsService = realRecordsService;
@@ -1809,6 +1809,71 @@ describe('HarvestRunService', function () {
     }
   });
 
+  for (const [operation, concurrentEdit] of [
+    ['create', false],
+    ['upsert', false],
+    ['create', true],
+    ['upsert', true],
+  ] as const) {
+    const outcome = concurrentEdit ? 'preserves a newer edit' : 'rolls back the created record';
+    it(`tracked ${operation} without delete roles ${outcome} when event persistence fails`, async function () {
+      const { persistedRecords, storageService, realRecordsService } = useRealRecordsService(false);
+      const deletes = sinon.spy(realRecordsService, 'delete');
+      const recordType = { name: 'dataset', hooks: {}, searchable: false, deleteRoles: ['Admin'] };
+      const user = { username: 'harvester', roles: [{ id: 'role-HarvestEditor', name: 'HarvestEditor' }] };
+      (global as any).RecordTypesService = { get: sinon.stub().returns(of(recordType)) };
+      configureTrackedCreateChunk();
+      (global as any).Record.find.returns({ meta: sinon.stub().resolves([]) });
+      const applied = { success: true, applicationState: 'applied' };
+      const removeActiveRecord = sinon.stub().callsFake(async (_brand, oid) => {
+        const removedRecord = persistedRecords.get(oid);
+        persistedRecords.delete(oid);
+        return { ...applied, removedRecord };
+      });
+      const createTombstone = sinon.stub().resolves(applied);
+      Object.assign(storageService, {
+        createTombstone,
+        removeActiveRecord,
+        updateTombstone: sinon.stub().resolves({ ...applied, committedRevision: 2 }),
+        removeTombstone: sinon.stub(),
+        createActiveRecordFromTombstone: sinon.stub(),
+        getTombstone: sinon.stub(),
+        getLifecycleTombstones: sinon.stub(),
+      });
+      (global as any).HarvestRecordEvent.createEach.callsFake(async () => {
+        const [stored] = persistedRecords.values();
+        const denied = await realRecordsService.delete(stored.redboxOid, false, stored, recordType, user);
+        expect(denied.problems[0].issues[0].code).to.equal('record-validation-delete-unauthorized');
+        if (concurrentEdit) stored.revision++;
+        throw new Error('event write failed');
+      });
+
+      await assert.rejects(service.submitChunk(
+        { id: 'brand-1', name: 'default' },
+        recordType,
+        {
+          sourceRunId: 'source-run-1',
+          sourceName: 'source-a',
+          chunk: { index: 1 },
+          records: [{ harvestId: 'harvest-1', operation, recordRequest: { metadata: { title: 'Test' } } }],
+        },
+        user,
+        harvestSaveContext()
+      ), concurrentEdit ? /event write failed.*rollback also failed/ : /^Error: event write failed$/);
+
+      const rollback = await deletes.secondCall.returnValue;
+      if (concurrentEdit) {
+        expect(rollback.problems[0].issues[0].code).to.equal('record-revision-stale');
+        expect(createTombstone.notCalled).to.equal(true);
+        expect(persistedRecords.size).to.equal(1);
+      } else {
+        expect(rollback.isSuccessful()).to.equal(true);
+        expect(removeActiveRecord.firstCall.args[2].precondition.expectedRevision).to.equal(0);
+        expect(persistedRecords.size).to.equal(0);
+      }
+    });
+  }
+
   it('rolls back created records when event persistence fails before checkpointing', async function () {
     (global as any).HarvestRun.findOne.resolves(null);
     (global as any).HarvestRun.create.returns({
@@ -1851,17 +1916,13 @@ describe('HarvestRunService', function () {
     (global as any).HarvestRecordEvent.createEach.rejects(new Error('event write failed'));
     (global as any).Record.find.callsFake(() => ({ meta: sinon.stub().resolves([]) }));
     recordsService.create.resolves({
+      concurrency: { savedRevision: 0, revision: 1 },
       oid: 'record-1',
       message: 'Created',
       details: '',
       isSuccessful: () => true,
       isComplete: () => true,
       wasPersisted: () => true,
-    });
-    recordsService.getMeta.resolves({
-      redboxOid: 'record-1',
-      metadata: { title: 'Test' },
-      metaMetadata: { brandId: 'brand-1', type: 'dataset' },
     });
     recordsService.delete.resolves({
       message: 'Deleted',
@@ -1889,6 +1950,7 @@ describe('HarvestRunService', function () {
 
     expect(recordsService.create.calledOnce).to.equal(true);
     expect(recordsService.delete.calledOnce).to.equal(true);
+    expect(recordsService.delete.firstCall.args[5].concurrency.expectedRevision).to.equal(0);
     expect((global as any).HarvestRun.updateOne.called).to.equal(false);
   });
 
@@ -2500,6 +2562,24 @@ describe('HarvestRunService', function () {
     });
   }
 
+  it('reprocesses enriched v1 sources once and then recognises the actor-bound v2 signature', async function () {
+    const runtime = configureLegacyReplay();
+    const raw = { title: 'Activity', status: 'Completed' };
+    const [created] = await runtime.submit(raw);
+    const stored = runtime.persistedRecords.get(created.oid);
+    stored.harvestSource.algorithm = 'redbox-legacy-harvest-source-v1';
+    delete stored.harvestSource.actorHash;
+
+    await runtime.submit(structuredClone(stored.metadata));
+    expect(runtime.storageService.updateMeta.notCalled).to.equal(true);
+    await runtime.submit(raw);
+    const upgraded = runtime.persistedRecords.get(created.oid);
+    expect(upgraded.harvestSource.algorithm).to.equal('redbox-legacy-harvest-source-v2');
+    expect(upgraded.harvestSource.actorHash).to.match(/^[a-f0-9]{64}$/);
+    await runtime.submit(raw);
+    expect(runtime.storageService.updateMeta.calledOnce).to.equal(true);
+  });
+
   it('skips unchanged raw legacy sources and exact normalized snapshots without writes, audits or timestamp changes', async function () {
     const runtime = configureLegacyReplay();
     const clock = sinon.useFakeTimers({ now: Date.parse('2026-10-23T00:00:00Z'), toFake: ['Date'] });
@@ -2508,7 +2588,7 @@ describe('HarvestRunService', function () {
     expect(created[0].status).to.equal(true);
     const before = structuredClone(runtime.persistedRecords.get(created[0].oid));
     expect(before.metadata.normalised_status).to.equal('approved');
-    expect(before.harvestSource).to.include({ algorithm: 'redbox-legacy-harvest-source-v1', mode: 'replace' });
+    expect(before.harvestSource).to.include({ algorithm: 'redbox-legacy-harvest-source-v2', mode: 'replace' });
     expect(before.harvestSource.metadataHash).to.match(/^[a-f0-9]{64}$/);
     const auditCount = runtime.storageService.createRecordAudit.callCount;
     expect(auditCount).to.be.greaterThan(0);
