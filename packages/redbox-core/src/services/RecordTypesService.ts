@@ -144,6 +144,9 @@ export namespace Services {
           recordValidation: config.recordValidation,
           concurrentModification,
           recordSchema: config.recordSchema,
+          deleteRoles: config.deleteRoles,
+          integrationStatus: config.integrationStatus,
+          workflowGuards: config.workflowGuards,
         }).fetch()
       );
     }

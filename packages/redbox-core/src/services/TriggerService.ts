@@ -19,6 +19,7 @@
 
 import { Observable, of, from } from 'rxjs';
 import { concatMap, last } from 'rxjs/operators';
+import { normalizeCalendarDate } from '../CalendarDate';
 import { RBValidationError } from '../model/RBValidationError';
 import { BrandingModel } from '../model/storage/BrandingModel';
 import { RecordModel } from '../model/storage/RecordModel';
@@ -666,6 +667,83 @@ export namespace Services {
       }
       return relatedRecord;
     }
+
+    /**
+     * Apply configured field changes before validation, optionally only when `triggerCondition` evaluates to 'true'.
+     * `patch` is a lodash template yielding a JSON object of path → value; it receives the candidate and, with
+     * `readSavedRecord`, its saved record. `unset` removes the listed paths.
+     */
+    public async patchRecordFields(oid: string, record: RecordLike, options: {
+      triggerCondition?: string;
+      unset?: string[];
+      patch?: string;
+      readSavedRecord?: boolean;
+    }) {
+      if (typeof options.triggerCondition === 'string' && options.triggerCondition.trim() &&
+        this.metTriggerCondition(oid, record as Record<string, unknown>, options) !== 'true') {
+        return record;
+      }
+      const original = options.readSavedRecord && oid ? await RecordsService.getMeta(oid) : undefined;
+      if (options.patch) {
+        const patch = JSON.parse(_.template(options.patch)({ record, original }));
+        for (const [path, value] of Object.entries(patch)) _.set(record, path, value);
+      }
+      for (const path of options.unset ?? []) _.unset(record, path);
+      return record;
+    }
+
+    /** Accept date-only values and legacy ISO timestamps, then persist calendar dates. */
+    public normalizeDateOnlyFields(_oid: string, record: RecordLike, options: {
+      fields: string[];
+      errorCode: string;
+    }) {
+      for (const path of options.fields) {
+        const value: unknown = _.get(record, path);
+        if (value == null || value === '') continue;
+        const day = normalizeCalendarDate(value);
+        if (!day) throw this.fieldGuardError(options.errorCode, path);
+        _.set(record, path, day);
+      }
+      return record;
+    }
+
+    private fieldGuardError(code: string, path: string, problemKind: 'validation' | 'authorization' = 'validation') {
+      const pointer = '/' + _.toPath(path).map(part => part.replace(/~/g, '~0').replace(/\//g, '~1')).join('/');
+      return new RBValidationError({
+        problemKind,
+        displayErrors: [{ detail: code, code: code.replace(/^@/, ''), source: { pointer } }],
+      });
+    }
+
+    /** Require a linked record of the configured type to be visible in the same brand. */
+    public async validateRelatedRecordAccess(oid: string, record: RecordLike, options: {
+      field: string;
+      recordType: string;
+      requiredErrorCode: string;
+      errorCode: string;
+      skipIfUnchanged?: boolean;
+    }, user: UserLike) {
+      const readOid = (source: unknown): string => {
+        const value: unknown = _.get(source, options.field);
+        const candidate = _.isPlainObject(value) ? _.get(value, 'oid') ?? _.get(value, 'redboxOid') : value;
+        return typeof candidate === 'string' ? candidate.trim() : '';
+      };
+      const relatedOid = readOid(record);
+      const original = options.skipIfUnchanged && oid ? await RecordsService.getMeta(oid) : undefined;
+      if (original && relatedOid === readOid(original)) return record;
+      if (!relatedOid) throw this.fieldGuardError(options.requiredErrorCode, options.field);
+
+      const brandId = _.get(original ?? record, 'metaMetadata.brandId');
+      const brand = typeof brandId === 'string' ? BrandingService.getBrandById(brandId) : undefined;
+      const related = await RecordsService.getMeta(relatedOid);
+      if (!brand || !related || related.metaMetadata?.brandId !== brand.id ||
+          related.metaMetadata.type !== options.recordType ||
+          !RecordsService.hasViewAccess(brand, user, user?.roles ?? [], related)) {
+        throw this.fieldGuardError(options.errorCode, options.field, 'authorization');
+      }
+      return record;
+    }
+
   }
 }
 

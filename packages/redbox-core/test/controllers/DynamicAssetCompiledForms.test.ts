@@ -60,7 +60,7 @@ describe('compiled form template endpoint', () => {
     controller.sendResp = sinon.stub().callsFake((_req: any, response: any, body: any) => response.status(body.status).json(body));
     req = { session: { branding: 'default' }, query: {}, path: '/default/rdmp/dynamicAsset/formCompiledItems/related-plan/P',
       headers: { 'content-type': 'application/json' }, isAuthenticated: () => true,
-      user: { username: 'related-admin', roles: [{ name: 'Admin' }] },
+      user: { username: 'related-admin', roles: [{ name: 'Admin', branding: brand.id }] },
       param: (name: string) => ({ recordType: 'related-plan', oid: 'P' })[name] };
     headers = {};
     res = { setHeader: (name: string, value: string) => { headers[name] = value; },

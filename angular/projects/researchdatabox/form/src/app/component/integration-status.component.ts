@@ -159,6 +159,19 @@ import { RecordService, IntegrationStatusItem, IntegrationOutcome, TranslationSe
                         <div>
                           <span class="fw-semibold d-block">{{ integrationLabel(item.integrationName) | i18next }}</span>
                           <span class="text-muted rb-int-meta d-block">{{ timestampText(item) }}</span>
+                          @if (item.updatedAt) {
+                            @if (item.completedAt) {
+                              <span class="text-muted rb-int-meta d-block">
+                                {{ '@asynch-dateStarted' | i18next }} · {{ item.startedAt | date:'medium' }}
+                              </span>
+                            }
+                            <span class="text-muted rb-int-meta d-block">
+                              {{ '@asynch-lastUpdate' | i18next }} · {{ item.updatedAt | date:'medium' }}
+                            </span>
+                          }
+                          @if (item.startedBy) {
+                            <span class="text-muted rb-int-meta d-block">{{ '@asynch-startedBy' | i18next }} · {{ item.startedBy }}</span>
+                          }
                         </div>
                       </div>
                       @if (getKeyResult(item, 'doi'); as doi) {

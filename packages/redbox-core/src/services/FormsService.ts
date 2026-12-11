@@ -1088,6 +1088,8 @@ export namespace Services {
     ): AvailableFormComponentDefinitionOutlines[] {
       const nestedKeys = ['componentDefinitions', 'tabs', 'panels', 'headerActions'] as const;
       return componentDefinitions.filter(componentDefinition => {
+        // The client visitor empties role- or mode-restricted entries in place (e.g. a reviewer-only tab); they hold no fields.
+        if (!componentDefinition?.component) return false;
         const componentType = componentDefinition.component.class;
         const classification = Object.prototype.hasOwnProperty.call(
           CORE_RECORD_CONTRACT_COMPONENT_INVENTORY,

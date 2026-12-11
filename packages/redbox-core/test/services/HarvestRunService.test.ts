@@ -1744,6 +1744,8 @@ describe('HarvestRunService', function () {
         },
         authorization: { kind: 'service' },
         mutationClass: 'full-record',
+        enforceWorkflowGuards: true,
+        user: { username: 'harvester', roles: [] },
         metadata: rawDelta,
         metadataMode: 'merge',
       });
@@ -2431,6 +2433,72 @@ describe('HarvestRunService', function () {
     expect(runtime.storageService.updateMeta.notCalled).to.equal(true);
     expect(runtime.persistedRecords.get(foreign[0].oid)).to.deep.equal(foreignBefore);
   });
+
+  it('rechecks an identical legacy submission when the actor gains permission to change a field', async function () {
+    const runtime = configureLegacyReplay();
+    Object.assign(runtime.brand, {
+      roles: [{ id: 'role-Researcher', name: 'Researcher' }, { id: 'role-Admin', name: 'Admin' }],
+    });
+    const initial = { title: 'Original', status: 'Draft' };
+    const [created] = await runtime.submit(initial);
+    expect(created.status).to.equal(true);
+    runtime.recordValidationService.resolve.callsFake(async request => {
+      const result = recordValidationResult(request);
+      if (request.actor.roles.includes('Admin')) return result;
+      return {
+        ...result,
+        transformedCandidate: {
+          ...request.candidate,
+          metadata: { ...request.candidate.metadata, title: request.previousMetadata?.title },
+        },
+      };
+    });
+
+    const changed = { title: 'Updated', status: 'Completed' };
+    const [restricted] = await runtime.submit(changed);
+    expect(restricted.status).to.equal(true);
+    expect(runtime.persistedRecords.get(created.oid).metadata).to.include({ title: 'Original', status: 'Completed' });
+
+    runtime.user.roles = [{ id: 'role-Admin', name: 'Admin' }];
+    const [authorized] = await runtime.submit(changed);
+    expect(authorized.status).to.equal(true);
+    expect(runtime.storageService.updateMeta.callCount).to.equal(2);
+    expect(runtime.persistedRecords.get(created.oid).metadata.title).to.equal('Updated');
+    expect((await runtime.submit(changed))[0].message).to.include('skip update');
+  });
+
+  for (const operation of ['update', 'upsert']) {
+    it(`preserves the safe revision conflict in a legacy result and a tracked ${operation} event`, async function () {
+      const runtime = configureLegacyReplay();
+      configureTrackedCreateChunk(runtime.recordType.name);
+      const [created] = await runtime.submit({ title: 'Original' });
+      runtime.storageService.updateMeta.resolves({
+        success: false,
+        applicationState: 'not-applied',
+        nonApplicationReason: 'stale-revision',
+      });
+
+      const changed = { title: 'Updated' };
+      const [legacy] = await runtime.submit(changed);
+      expect(legacy).to.include({ status: false, errorCode: 'record-revision-stale' });
+      const tracked = await service.submitChunk(
+        runtime.brand,
+        runtime.recordType,
+        {
+          sourceRunId: 'source-run-1',
+          sourceName: 'source-a',
+          chunk: { index: 1 },
+          records: [{ harvestId: 'source-1', operation, recordRequest: { metadata: changed } }],
+        },
+        runtime.user
+      );
+
+      expect(tracked.chunk.responseSummary).to.deep.include({ failed: 1, updated: 0 });
+      const event = (global as any).HarvestRecordEvent.createEach.firstCall.args[0][0];
+      expect(event).to.include({ operation, status: false, errorCode: 'record-revision-stale' });
+      expect(runtime.persistedRecords.get(created.oid).metadata.title).to.equal('Original');
+    });
+  }
 
   it('skips unchanged raw legacy sources and exact normalized snapshots without writes, audits or timestamp changes', async function () {
     const runtime = configureLegacyReplay();

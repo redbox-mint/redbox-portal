@@ -95,6 +95,8 @@ export interface RecordFormConfig {
 }
 
 export interface RecordConfig {
+  /** Time zone used when converting timestamps to calendar dates. */
+  calendarTimeZone?: string;
   auditing: RecordAuditingConfig;
   baseUrl: RecordBaseUrlConfig;
   maxUploadSize: number;

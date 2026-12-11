@@ -691,6 +691,29 @@ describe('IntegrationAuditService', function () {
     expect(result.rows[0].traceId).to.equal('trace-2');
   });
 
+  it('returns only the selected brand and task action with one entry per trace', async function () {
+    const root = {
+      redboxOid: 'oid-1', brandId: 'brand-1', integrationName: 'storage', integrationAction: 'export',
+      traceId: 'first', spanId: 'root', startedAt: '2026-03-01T00:00:00Z', status: 'started',
+      requestSummary: { startedBy: 'editor' },
+    };
+    mockStorageService.countIntegrationAudit.resolves(5);
+    mockStorageService.getIntegrationAudit.resolves([
+      { ...root, status: 'success', message: 'Export finished', completedAt: '2026-03-01T00:02:00Z' },
+      root,
+      { ...root, traceId: 'second', startedAt: '2026-03-02T00:00:00Z' },
+      { ...root, traceId: 'foreign', brandId: 'brand-2' },
+      { ...root, spanId: 'child', parentSpanId: 'root', integrationAction: 'upload', status: 'failed' },
+    ]);
+    const result = await service.getStatusSummaryWithOutcomes({
+      oid: 'oid-1', brandId: 'brand-1', integrationName: 'storage', integrationAction: 'export',
+    }, {});
+    expect(result.map(row => row.traceId)).to.deep.equal(['second', 'first']);
+    expect(result[1]).to.include({
+      status: 'success', startedBy: 'editor', updatedAt: '2026-03-01T00:02:00Z', message: 'Export finished',
+    });
+  });
+
   it('getStatusSummary filters by integrationName (single)', async function () {
     mockStorageService.countIntegrationAudit.resolves(4);
     mockStorageService.getIntegrationAudit.resolves([

@@ -80,6 +80,33 @@ describe('IntegrationStatusComponent', () => {
     };
   });
 
+  it('shows the starter and update time in technical details for an integration task', async () => {
+    const fixture = TestBed.createComponent(IntegrationStatusComponent);
+    const component = fixture.componentInstance;
+    component.componentDefinition = componentConfig.component;
+    component['oid'].set('record-1');
+    fixture.detectChanges();
+    await fixture.whenStable();
+    component['integrations'].set([{
+      integrationName: 'oni',
+      integrationAction: 'publishOniDataset',
+      traceId: 'fixture',
+      status: 'success',
+      startedAt: '2026-06-01T12:00:00Z',
+      completedAt: '2026-06-01T12:01:00Z',
+      updatedAt: '2026-06-01T12:01:00Z',
+      startedBy: 'fixture-reviewer',
+      message: 'Fixture published',
+    }]);
+    component['technicalOpen'].set(true);
+    fixture.detectChanges();
+    const text = fixture.nativeElement.querySelector('#integration-technical-details').textContent;
+    expect(text).toContain('fixture-reviewer');
+    expect(text).toContain('@asynch-lastUpdate');
+    expect(text).toContain('Fixture published');
+    fixture.destroy();
+  });
+
   it('keeps pending Figshare visible to researchers after reload without changing other integrations', async () => {
     Reflect.set(TestBed.inject(UserService), 'getInfo', () => Promise.resolve({ user: { roles: [{ name: 'Researcher' }] } }));
     const fixture = TestBed.createComponent(IntegrationStatusComponent);

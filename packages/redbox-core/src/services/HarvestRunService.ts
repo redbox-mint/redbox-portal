@@ -45,12 +45,14 @@ import {
 } from '../model/storage/HarvestRunModel';
 import { HarvestRunsConfig } from '../config/harvestRuns.config';
 import { serializeRedboxCanonicalJsonV1 } from '../record-contract/canonical-json';
+import { recordRoleNames } from '../reporting/authorization';
 import { isRecordSchemaEnabled } from '../config/recordSchema.config';
 import {
   createRecordSaveContext,
   isRecordSaveContext,
   type RecordSaveContext,
   type RecordSaveOperation,
+  type RecordSaveResponse,
 } from '../RecordSaveResponse';
 import { HarvestRecordEventAttributes } from '../waterline-models/HarvestRecordEvent';
 import { HarvestRunChunkAttributes } from '../waterline-models/HarvestRunChunk';
@@ -63,8 +65,10 @@ type AnyRecord = Record<string, unknown>;
 type LegacyHarvestSource = {
   algorithm: 'redbox-legacy-harvest-source-v1';
   metadataHash: string;
+  actorHash: string;
   mode: 'merge' | 'replace';
 };
+const staleRevisionCode = 'record-revision-stale';
 type RecordTypeWithName = RecordTypeModel & { name?: string };
 type HarvestRunRow = HarvestRunAttributes & { id?: string };
 type HarvestRunChunkRow = HarvestRunChunkAttributes & { id?: string };
@@ -302,11 +306,21 @@ export namespace Services {
       return _.isEqual(meta1, meta2);
     }
 
-    private legacyHarvestSource(metadata: AnyRecord, merge: boolean): LegacyHarvestSource | undefined {
+    private legacyHarvestSource(
+      metadata: AnyRecord,
+      merge: boolean,
+      brand: BrandingModel,
+      user: UserModel
+    ): LegacyHarvestSource | undefined {
       try {
+        // Field policy can retain a stored value based on the actor's effective roles in this brand.
+        const userRoles = Array.isArray(user?.roles) ? user.roles.filter(role => typeof role?.id === 'string') : [];
+        const roles = recordRoleNames(brand, userRoles).sort();
+        const actor = { id: user?.id ?? '', username: user?.username ?? '', roles };
         return {
           algorithm: 'redbox-legacy-harvest-source-v1',
           metadataHash: createHash('sha256').update(serializeRedboxCanonicalJsonV1(metadata), 'utf8').digest('hex'),
+          actorHash: createHash('sha256').update(serializeRedboxCanonicalJsonV1(actor), 'utf8').digest('hex'),
           mode: merge ? 'merge' : 'replace',
         };
       } catch {
@@ -583,6 +597,13 @@ export namespace Services {
       return byHarvestId;
     }
 
+    private revisionConflictCode(response: RecordSaveResponse): typeof staleRevisionCode | undefined {
+      if (response.problems?.some(problem =>
+        problem.kind === 'conflict' && problem.issues.some(issue => issue.code === staleRevisionCode)
+      )) return staleRevisionCode;
+      return undefined;
+    }
+
     private async legacyUpdateHarvestRecord(
       brand: BrandingModel,
       recordTypeModel: RecordTypeModel,
@@ -621,6 +642,7 @@ export namespace Services {
           actor: { kind: 'service', id: 'HarvestRunService.legacyUpdateHarvestRecord' },
           authorization: { kind: 'service' },
           mutationClass: 'full-record',
+          enforceWorkflowGuards: true,
           brand,
           oid,
           record,
@@ -630,12 +652,15 @@ export namespace Services {
           context: this.recordSaveContext(context, 'update'),
         });
         if (!response.wasPersisted()) {
-          return new APIHarvestResponse(
+          const result = new APIHarvestResponse(
             harvestId,
             oid,
             false,
             `Record update was not fully completed: ${response.outcome}`
           );
+          const errorCode = this.revisionConflictCode(response);
+          if (errorCode) result.errorCode = errorCode;
+          return result;
         }
         return new APIHarvestResponse(harvestId, oid, true, String(response.message || response.outcome));
       } catch (error) {
@@ -781,6 +806,7 @@ export namespace Services {
       success: boolean;
       message: string;
       details: string;
+      errorCode?: string;
       previousRecord?: RecordModel;
       committedRevision?: number;
     }> {
@@ -808,6 +834,7 @@ export namespace Services {
           actor: { kind: 'service', id: 'HarvestRunService.updateTrackedRecord' },
           authorization: { kind: 'service' },
           mutationClass: 'full-record',
+          enforceWorkflowGuards: true,
           brand,
           oid,
           record,
@@ -821,6 +848,7 @@ export namespace Services {
             success: false,
             message: String(response.message ?? 'Failed to update meta'),
             details: typeof response.details === 'string' ? response.details : '',
+            errorCode: this.revisionConflictCode(response),
           };
         }
 
@@ -939,7 +967,7 @@ export namespace Services {
         status: response.status,
         message: response.message || undefined,
         details: response.details || undefined,
-        errorCode,
+        errorCode: response.errorCode ?? errorCode,
         recordSnapshot: response.status ? undefined : this.captureRecordSnapshot(request),
         createdAt: this.nowIso(),
       };
@@ -1389,6 +1417,7 @@ export namespace Services {
             status: updateResult.success,
             message: updateResult.message,
             details: updateResult.details,
+            errorCode: updateResult.errorCode,
           };
           this.bufferTrackedEvent(
             context,
@@ -1549,6 +1578,7 @@ export namespace Services {
             status: updateResult.success,
             message: updateResult.message,
             details: updateResult.details,
+            errorCode: updateResult.errorCode,
           };
           this.bufferTrackedEvent(
             context,
@@ -1680,7 +1710,7 @@ export namespace Services {
           | AnyRecord
           | undefined;
         const newMetadata = (metadata?.data ?? {}) as AnyRecord;
-        const harvestSource = this.legacyHarvestSource(newMetadata, merge);
+        const harvestSource = this.legacyHarvestSource(newMetadata, merge, brand, user);
         const existingRecord = await this.findExistingHarvestRecord(this.resolveBrandId(brand), harvestId, recordType);
         if (existingRecord.length === 0) {
           responses.push(

@@ -15820,6 +15820,230 @@ describe('RecordsService', function () {
     });
   });
 
+  describe('record type workflowGuards and deleteRoles', function () {
+    it('denies hasCreateAccess when target workflow step is outside workflowGuards.initialStages', async function () {
+      const brand = { id: 'brand-1', name: 'default' };
+      const adminRole = { id: 'brand-1-admin', name: 'Admin' };
+      const user = { username: 'admin', roles: [adminRole] };
+      (global as any).RolesService.getRole = sinon.stub().returns(adminRole);
+      (global as any).RecordTypesService.get = sinon.stub().returns(
+        of({
+          name: 'guardedType',
+          packageType: 'guardedType',
+          workflowGuards: { initialStages: ['draft', 'reviewing'] },
+        })
+      );
+      (global as any).WorkflowStepsService.getFirst = sinon.stub().returns(
+        of({ name: 'draft', starting: true, config: { authorization: { viewRoles: ['Admin'], editRoles: ['Admin'] } } })
+      );
+      (global as any).WorkflowStepsService.get = sinon.stub().returns(
+        of({ name: 'published', config: { authorization: { viewRoles: ['Admin'], editRoles: ['Admin'], transitionRoles: ['Admin'] } } })
+      );
+
+      expect(await RecordsService.hasCreateAccess(brand, user, [adminRole], 'guardedType', 'published')).to.equal(false);
+      expect(await RecordsService.hasCreateAccess(brand, user, [adminRole], 'guardedType', 'draft')).to.equal(true);
+    });
+
+    it('enforces brand-scoped deleteRoles in RecordsService.delete', async function () {
+      const brand = { id: 'brand-1', name: 'default' };
+      const adminRole = { id: 'brand-1-admin', name: 'Admin' };
+      const librarianRole = { id: 'brand-1-librarian', name: 'Librarians' };
+      (global as any).BrandingService.getBrandById = sinon.stub().withArgs('brand-1').returns(brand);
+      (global as any).RolesService.getRole = sinon
+        .stub()
+        .callsFake((_b: unknown, name: string) => (name === 'Admin' ? adminRole : librarianRole));
+      const recordType = { name: 'guardedType', packageType: 'guardedType', deleteRoles: ['Admin'] };
+      (global as any).RecordTypesService.get = sinon.stub().returns(of(recordType));
+      const stored = {
+        redboxOid: 'oid-del-1',
+        revision: 1,
+        metaMetadata: { brandId: 'brand-1', type: 'guardedType' },
+        workflow: { stage: 'draft' },
+        authorization: { edit: ['librarian', 'foreign-admin', 'admin'] },
+        metadata: {},
+      };
+      enableLifecycleStorage();
+      mockStorageService.getMeta.resolves(stored);
+      mockStorageService.removeActiveRecord = sinon.stub().resolves({
+        success: true,
+        applicationState: 'applied',
+        removedRecord: stored,
+      });
+      mockStorageService.writeTombstone = sinon.stub().resolves({ success: true, applicationState: 'applied', committedRevision: 2 });
+      mockStorageService.restoreTombstone = sinon.stub().resolves({ success: true, applicationState: 'applied', committedRevision: 2 });
+      mockStorageService.removeTombstone = sinon.stub().resolves({ success: true, applicationState: 'applied', committedRevision: 2 });
+      mockStorageService.updateTombstone = sinon.stub().resolves({ success: true, applicationState: 'applied', committedRevision: 2 });
+
+      const asLibrarian = await RecordsService.delete(
+        'oid-del-1', false, stored, recordType, { username: 'librarian', roles: [librarianRole] },
+        createRecordSaveContext({ routeFamily: 'api', portal: 'rdmp', operation: 'delete' })
+      );
+      expect(asLibrarian.wasPersisted()).to.equal(false);
+      expect(asLibrarian.problems[0]?.issues[0]?.code).to.equal('record-validation-delete-unauthorized');
+
+      const asForeignAdmin = await RecordsService.delete(
+        'oid-del-1', false, stored, recordType, { username: 'foreign-admin', roles: [{ id: 'other-admin', name: 'Admin' }] },
+        createRecordSaveContext({ routeFamily: 'api', portal: 'rdmp', operation: 'delete' })
+      );
+      expect(asForeignAdmin.wasPersisted()).to.equal(false);
+      expect(asForeignAdmin.problems[0]?.issues[0]?.code).to.equal('record-validation-delete-unauthorized');
+
+      const asBrandAdmin = await RecordsService.delete(
+        'oid-del-1', false, stored, recordType, { username: 'admin', roles: [adminRole] },
+        createRecordSaveContext({ routeFamily: 'api', portal: 'rdmp', operation: 'delete' })
+      );
+      expect(asBrandAdmin.wasPersisted()).to.equal(true);
+    });
+
+    it('replaces only workflowGuards.managedRoles while preserving other roles on transition', function () {
+      const record: any = {
+        workflow: { stage: 'draft' },
+        authorization: { viewRoles: ['Admin', 'Librarians', 'CustomRole'], editRoles: ['Admin', 'Librarians', 'CustomRole'] },
+      };
+      const reviewingStep = {
+        name: 'reviewing',
+        config: {
+          workflow: { stage: 'reviewing', stageLabel: 'Reviewing' },
+          authorization: { viewRoles: ['Admin', 'Librarians'], editRoles: ['Admin'] },
+        },
+      };
+      RecordsService.transitionWorkflowStepMetadata(record, reviewingStep, {
+        workflowGuards: { managedRoles: ['Admin', 'Librarians'] },
+      });
+      expect(record.authorization.viewRoles).to.deep.equal(['Admin', 'Librarians', 'CustomRole']);
+      expect(record.authorization.editRoles).to.deep.equal(['Admin', 'CustomRole']);
+    });
+
+    it('evaluates workflowGuards.transitions and allows service-authorized saves to bypass saves rules', async function () {
+      const brand = { id: 'brand-1', name: 'default' };
+      const adminRole = { id: 'brand-1-admin', name: 'Admin' };
+      (global as any).BrandingService.getBrandById = sinon.stub().withArgs('brand-1').returns(brand);
+      (global as any).RolesService.getRole = sinon.stub().withArgs(brand, 'Admin').returns(adminRole);
+      const recordType = {
+        name: 'guardedType',
+        packageType: 'guardedType',
+        workflowGuards: {
+          transitions: {
+            draft: {
+              published: {
+                roles: ['Admin'],
+                condition: "<%= metadata.ready === true ? 'true' : '@not-ready' %>",
+                pointer: '/metadata/ready',
+              },
+            },
+          },
+          saves: {
+            published: { roles: ['Admin'] },
+          },
+        },
+      };
+      const baseRecord = {
+        redboxOid: 'oid-guard-1',
+        revision: 1,
+        metaMetadata: { brandId: 'brand-1', type: 'guardedType', form: '' },
+        workflow: { stage: 'draft' },
+        authorization: { edit: ['researcher', 'admin'] },
+        metadata: { ready: false },
+      };
+      let current = { ...baseRecord };
+      mockStorageService.getMeta.callsFake(async () => JSON.parse(JSON.stringify(current)));
+      mockStorageService.getCapabilities = sinon
+        .stub()
+        .returns({ recordConcurrency: RECORD_STORAGE_CONCURRENCY_CAPABILITY_VERSION });
+      mockStorageService.updateMeta.callsFake(async (_b: unknown, _id: unknown, rec: any) => {
+        current = { ...JSON.parse(JSON.stringify(rec)), revision: current.revision + 1 };
+        return { success: true, applicationState: 'applied', committedRevision: current.revision };
+      });
+      (global as any).RecordTypesService.get = sinon.stub().returns(of(recordType));
+      (global as any).FormsService = {
+        getForm: sinon.stub().resolves({ name: 'form-1', configuration: { componentDefinitions: [] } }),
+        getFormByName: sinon.stub().returns(of({ name: 'form-1', configuration: { componentDefinitions: [] } })),
+      };
+      const publishedStep = { name: 'published', config: { form: 'form-1', workflow: { stage: 'published' }, authorization: { viewRoles: ['Admin'], editRoles: ['Admin'] } } };
+      (global as any).WorkflowStepsService.get = sinon.stub().returns(of(publishedStep));
+
+      // Condition fails for Admin when ready is false
+      const failedCondition = await RecordsService.updateMeta(
+        brand, 'oid-guard-1', JSON.parse(JSON.stringify(current)), { username: 'admin', roles: [adminRole] },
+        false, false, publishedStep, { metadata: { ready: false }, mode: 'merge' },
+        createRecordSaveContext({ routeFamily: 'api', portal: 'rdmp', operation: 'transition', targetStep: 'published' })
+      );
+      expect(failedCondition.wasPersisted()).to.equal(false);
+      expect(failedCondition.problems[0]?.issues[0]?.message).to.equal('@not-ready');
+
+      // Transition succeeds when ready is true for Admin
+      const ok = await RecordsService.updateMeta(
+        brand, 'oid-guard-1', JSON.parse(JSON.stringify(current)), { username: 'admin', roles: [adminRole] },
+        false, false, publishedStep, { metadata: { ready: true }, mode: 'merge' },
+        createRecordSaveContext({ routeFamily: 'api', portal: 'rdmp', operation: 'transition', targetStep: 'published' })
+      );
+      expect(ok.wasPersisted()).to.equal(true);
+      expect(current.workflow.stage).to.equal('published');
+
+      // Same-stage transition is rejected as stale
+      const stale = await RecordsService.updateMeta(
+        brand, 'oid-guard-1', JSON.parse(JSON.stringify(current)), { username: 'admin', roles: [adminRole] },
+        false, false, publishedStep, { metadata: { ready: true }, mode: 'merge' },
+        createRecordSaveContext({ routeFamily: 'api', portal: 'rdmp', operation: 'transition', targetStep: 'published' })
+      );
+      expect(stale.wasPersisted()).to.equal(false);
+      expect(stale.problems[0]?.issues[0]?.code).to.equal('record-revision-stale');
+
+      // Ordinary edit by non-Admin in published stage is rejected by saves rule
+      const blockedSave = await RecordsService.updateMeta(
+        brand, 'oid-guard-1', JSON.parse(JSON.stringify(current)), { username: 'researcher', roles: [] },
+        false, false, {}, { metadata: { ready: true }, mode: 'merge' },
+        createRecordSaveContext({ routeFamily: 'api', portal: 'rdmp', operation: 'update' })
+      );
+      expect(blockedSave.wasPersisted()).to.equal(false);
+      expect(blockedSave.problems[0]?.issues[0]?.code).to.equal('record-validation-transition-unauthorized');
+
+      // Service-authorized internal mutation (e.g., updateNotificationLog) succeeds in published stage
+      const internal = await RecordsService.mutateMetaInternal({
+        actor: { kind: 'service', id: 'RecordsService.updateNotificationLog' },
+        authorization: { kind: 'service' },
+        oid: 'oid-guard-1',
+        triggerPreSaveTriggers: false,
+        triggerPostSaveTriggers: false,
+        mutate: (snapshot: any) => ({ ...snapshot, notification: { state: 'emailed-published' } }),
+      });
+      expect(internal.wasPersisted()).to.equal(true);
+      expect((current as any).notification.state).to.equal('emailed-published');
+
+      // A service write on behalf of an API user (harvest) opts back into the saves rule
+      const harvestCandidate = { ...JSON.parse(JSON.stringify(current)), metadata: { ready: false } };
+      const harvestBlocked = await RecordsService.updateMetaInternal({
+        actor: { kind: 'service', id: 'HarvestRunService.legacyUpdateHarvestRecord' },
+        authorization: { kind: 'service' },
+        mutationClass: 'full-record',
+        enforceWorkflowGuards: true,
+        brand,
+        oid: 'oid-guard-1',
+        record: harvestCandidate,
+        user: { username: 'harvester', roles: [] },
+        triggerPreSaveTriggers: false,
+        triggerPostSaveTriggers: false,
+      });
+      expect(harvestBlocked.wasPersisted()).to.equal(false);
+      expect(harvestBlocked.problems[0]?.issues[0]?.code).to.equal('record-validation-transition-unauthorized');
+      expect((current as any).metadata.ready).to.equal(true);
+
+      const harvestAdmin = await RecordsService.updateMetaInternal({
+        actor: { kind: 'service', id: 'HarvestRunService.legacyUpdateHarvestRecord' },
+        authorization: { kind: 'service' },
+        mutationClass: 'full-record',
+        enforceWorkflowGuards: true,
+        brand,
+        oid: 'oid-guard-1',
+        record: { ...JSON.parse(JSON.stringify(current)), metadata: { ready: false } },
+        user: { username: 'harvest-admin', roles: [adminRole] },
+        triggerPreSaveTriggers: false,
+        triggerPostSaveTriggers: false,
+      });
+      expect(harvestAdmin.wasPersisted()).to.equal(true);
+    });
+  });
+
   describe('getRelatedRecords', function () {
     it('should call storage service getRelatedRecords', async function () {
       await RecordsService.getRelatedRecords('oid-1', 'relatedTo');

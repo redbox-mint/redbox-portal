@@ -36,6 +36,8 @@ export interface InternalRecordSnapshotSaveOptions {
   readonly targetStep?: unknown;
   /** Internal integration write-back must not schedule a fresh source intent. */
   readonly maintenance?: boolean;
+  /** Apply record-type `workflowGuards.saves` to a service write made on behalf of `user`, such as an API harvest. */
+  readonly enforceWorkflowGuards?: boolean;
   readonly metadata?: AnyRecord;
   readonly metadataMode?: 'merge' | 'replace' | 'pre-applied';
   readonly operation?: 'update' | 'transition';

@@ -3017,7 +3017,8 @@ describe('RecordController getWorkflowSteps', () => {
         .callsFake((name: string) => (name === 'name' ? 'dataset' : name === 'formName' ? 'dataset-draft' : undefined)),
       query: { edit: 'true', roles: ['Superuser'], hasEditAccess: true, recordType: 'spoofed' },
       session: { branding: 'default' },
-      user: { username: 'alice', roles: [{ name: 'Researcher' }, { name: 'Admin' }] },
+      // A role held only in another brand must not reach the form's runtime context.
+      user: { username: 'alice', roles: [{ name: 'Researcher', branding: 'brand-1' }, { name: 'Admin', branding: { id: 'brand-1' } }, { name: 'Librarians', branding: 'brand-2' }] },
     } as unknown as Sails.Req;
     const sendResp = sinon.stub(controller as any, 'sendResp');
 
@@ -3218,7 +3219,7 @@ describe('RecordController getWorkflowSteps', () => {
               ? undefined
               : Object.assign(new UserModel(), {
                   username: 'reader-or-owner',
-                  roles: roleNames.map(name => Object.assign(new RoleModel(), { id: `role-${name}`, name })),
+                  roles: roleNames.map(name => Object.assign(new RoleModel(), { id: `role-${name}`, name, branding: 'brand-1' })),
                 });
           const req = {
             param: sinon
