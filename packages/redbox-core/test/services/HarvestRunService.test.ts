@@ -170,7 +170,7 @@ describe('HarvestRunService', function () {
     const now = '2026-11-06T12:00:00.000Z';
     const boundary = '2026-10-30T12:00:00.000Z';
     function fixture(rows: Array<Record<string, any>>) {
-      const matches = (row: Record<string, any>, where: Record<string, any>) => Object.entries(where).every(([key, value]) =>
+      const matches = (row: Record<string, any>, where: Record<string, string | Record<string, string>>) => Object.entries(where).every(([key, value]) =>
         typeof value === 'object'
           ? Object.entries(value).every(([operator, bound]) => row[key] != null && (operator === '>=' ? row[key] >= bound : operator === '>' ? row[key] > bound : row[key] <= bound))
           : row[key] === value
@@ -2041,6 +2041,53 @@ describe('HarvestRunService', function () {
     });
   }
 
+  for (const operation of ['update', 'upsert'] as const) {
+    it(`preserves a concurrent edit reloaded before tracked ${operation} compensation`, async function () {
+      const { persistedRecords, storageService, realRecordsService } = useRealRecordsService(false);
+      const original = {
+        redboxOid: 'record-1', revision: 10, harvestId: 'harvest-1',
+        metadata: { title: 'Original' },
+        metaMetadata: { brandId: 'brand-1', type: 'dataset', form: 'default-form', attachmentFields: [] },
+        workflow: { stage: 'draft' },
+        authorization: { edit: ['harvester'], view: ['harvester'], editRoles: [], viewRoles: [] },
+      };
+      persistedRecords.set(original.redboxOid, original);
+      const recordType = { name: 'dataset', hooks: {}, searchable: false };
+      (global as any).RecordTypesService = { get: sinon.stub().returns(of(recordType)) };
+      configureTrackedCreateChunk();
+      (global as any).Record.find.returns({ meta: sinon.stub().resolves([structuredClone(original)]) });
+      (global as any).HarvestRecordEvent.createEach.rejects(new Error('event write failed'));
+
+      // Another writer commits between the harvest write and finishSave's response reload.
+      storageService.getMeta.callsFake(async (oid: string) => {
+        const current = persistedRecords.get(oid);
+        if (current.revision === 11) {
+          persistedRecords.set(oid, { ...current, revision: 12, metadata: { title: 'Concurrent edit' } });
+        }
+        return structuredClone(persistedRecords.get(oid));
+      });
+      const updates = sinon.spy(realRecordsService, 'updateMetaInternal');
+      let caught: unknown;
+      try {
+        await service.submitChunk(
+          { id: 'brand-1', name: 'default' }, recordType,
+          {
+            sourceRunId: 'source-run-1', sourceName: 'source-a', chunk: { index: 1 },
+            records: [{ harvestId: 'harvest-1', operation, recordRequest: { metadata: { title: 'Harvest' } } }],
+          },
+          { username: 'harvester', roles: [] }, harvestSaveContext()
+        );
+      } catch (error) {
+        caught = error;
+      }
+      expect((await updates.firstCall.returnValue).concurrency).to.include({ savedRevision: 11, revision: 12 });
+      expect(updates.secondCall.args[0].record.revision).to.equal(11);
+      expect((caught as Error).message).to.include('event write failed. Record rollback also failed');
+      expect(storageService.updateMeta.calledOnce).to.equal(true);
+      expect(persistedRecords.get(original.redboxOid).metadata.title).to.equal('Concurrent edit');
+    });
+  }
+
   it('uses baseline validation for schema-disabled tracked update rollback without audit storage', async function () {
     const { persistedRecords, storageService } = useRealRecordsService(false);
     Reflect.deleteProperty(storageService, 'createRecordAudit');
@@ -2506,7 +2553,7 @@ describe('HarvestRunService', function () {
     expect(created.status).to.equal(true);
     runtime.recordValidationService.resolve.callsFake(async request => {
       const result = recordValidationResult(request);
-      if (request.actor.roles.includes('Admin')) return result;
+      if (request.actor.roles?.includes('Admin')) return result;
       return {
         ...result,
         transformedCandidate: {

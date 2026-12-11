@@ -868,9 +868,17 @@ export namespace Services {
       }
 
       if (params.integrationAction) {
+        // The form uses the first trace per integration as current. Keep the
+        // ten most recent attempts without dropping a less active integration.
+        const seen = new Set<string>();
         return filteredTraces
-          .sort((left, right) => right.startedAt.localeCompare(left.startedAt))
-          .slice(0, 10);
+          .sort((left, right) => this.getRowSortTimestamp(right) - this.getRowSortTimestamp(left))
+          .filter((trace, index) => {
+            const name = trace.integrationName.toLowerCase();
+            const current = !seen.has(name);
+            seen.add(name);
+            return current || index < 10;
+          });
       }
 
       const grouped = new Map<string, IntegrationStatusSummary>();

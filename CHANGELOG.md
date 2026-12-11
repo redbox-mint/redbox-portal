@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **Deployment required for existing record types.** Rebootstrap record types when adding or changing `workflowGuards`, `deleteRoles` or `integrationStatus`. With `appmode.bootstrapAlways` disabled, a restart reuses stored definitions and leaves new restrictions inactive. Follow the [workflow deployment steps](support/wiki/Configuring-Record-Workflows.md#deploying-guards-to-existing-record-types).
 - Legacy harvest source signatures now use `redbox-legacy-harvest-source-v2` and include the caller's identity and roles in the active brand. No migration is needed. If normalisation or enrichment changed the stored metadata, replaying the original payload against a v1 signature causes one update. Plan for a new revision, audit entry and any configured save hooks or integrations. Subsequent identical submissions by the same actor with the same roles and merge mode are skipped. Exact matches to the stored metadata still skip the write.
 - Workflow `transitionRoles` now require role IDs for the active brand. Custom callers of `hasTransitionRoleAuthorization(step, user, brand)` must pass the active brand as the third argument and supply user role objects with IDs. Omitted and empty transition role lists remain unrestricted.
 - Add optional AWS Secrets Manager storage for registered branding-aware AppConfig credentials.

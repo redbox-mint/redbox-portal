@@ -55,6 +55,21 @@ When `managedRoles` is configured, creation establishes the complete starting st
 
 A synchronous `postSync` hook that writes metadata in the same stage continues the authorised save. The service does not reapply `saves` to this follow-up write. If the hook requests a different stage, the service checks the target's transition roles and the configured transition rule before persisting the change.
 
+### Integration status
+
+Use `integrationStatus.roles` on the record type to restrict access to the status endpoint by brand. The form's `technicalDetailRoles` setting only controls the technical panel. Anyone with endpoint access can read the returned details, including the starter when an action is configured.
+
+With `integrationStatus.action` configured, the panel uses the latest attempt for each integration to decide what to display and when to poll. Technical details include the ten most recent attempts for the selected action plus the current attempt of any other matching integration.
+
+### Deploying guards to existing record types
+
+Rebootstrap record types whenever you add, change or remove `workflowGuards`, `deleteRoles` or `integrationStatus`. With `appmode.bootstrapAlways` disabled, startup reuses existing definitions for the brand. Changing the configuration files alone leaves the previous permissions in force.
+
+1. Back up the database and reconcile local changes with the configuration for each affected brand. Bootstrap replaces the brand's record-type definitions and can also rebuild workflow steps, forms and dashboard definitions.
+2. During a maintenance window, start one instance with the updated configuration and `appmode.bootstrapAlways` set to `true`. Wait for bootstrap to complete before starting other instances.
+3. Verify the stored settings for each affected record type and brand. Test an allowed operation and a denied operation with accounts in that brand before reopening access.
+4. Restore the deployment's usual `appmode.bootstrapAlways` setting for subsequent starts.
+
 ## Example: Data Publication Workflow
 
 Here is an example workflow configuration for 'dataPublication', encompassing stages like 'Draft', 'Queued for Review', and 'Published':

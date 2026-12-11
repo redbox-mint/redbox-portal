@@ -871,7 +871,8 @@ export namespace Services {
           message: String(response.message || response.outcome),
           details: typeof response.details === 'string' ? response.details : '',
           previousRecord,
-          committedRevision: response.concurrency?.revision,
+          // The response reload may already contain another writer's revision.
+          committedRevision: response.concurrency?.savedRevision,
         };
       } catch (error) {
         return {
