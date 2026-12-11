@@ -102,7 +102,7 @@ function sanitizePathSegment(value: string): string {
   // and match its whitespace/trailing-dot normalization so keys round-trip.
   return value
     .replace(/[^A-Za-z0-9_!.\s-]+/g, '_')
-    .replace(/\s{2,}/g, ' ')
+    .replace(/\s+/g, ' ')
     .replace(/[.\s]+$/, '');
 }
 

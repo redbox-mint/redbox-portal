@@ -458,6 +458,16 @@ describe('Oni crate helpers', () => {
     });
   });
 
+  it('normalizes filename whitespace to ASCII spaces only in the attachment path', () => {
+    for (const separator of ['\t', '\n', '\u00a0', ' \t\u00a0 ']) {
+      const name = 'my' + separator + 'report.csv';
+      const entry = { type: 'attachment', isc: 'public', selected: true, fileId: 'file-1', name };
+      const [attachment] = getSelectedAttachments({ metadata: { dataLocations: [entry] } }, config);
+      expect(attachment.name).to.equal(name);
+      expect(attachment.logicalPath).to.equal('files/file-1/my report.csv');
+    }
+  });
+
   it('de-duplicates identical (fileId, name) attachments and rejects colliding distinct attachment paths', () => {
     const duplicateRecord: any = {
       metadata: {
