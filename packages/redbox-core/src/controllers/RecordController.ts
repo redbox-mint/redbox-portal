@@ -959,7 +959,7 @@ export namespace Controllers {
               !req.sessionID ||
               !req.sessionStore ||
               !(await routeFormAllowed(existingRecord, extFormName, step =>
-                this.recordsService.hasTransitionRoleAuthorization(step, req.user ?? {})
+                this.recordsService.hasTransitionRoleAuthorization(step, req.user ?? {}, brand)
               ))
             ) {
               return this.sendResp(req, res, {
@@ -1171,7 +1171,7 @@ export namespace Controllers {
               routeForm.brandId !== String(brand.id) ||
               !routeFormMatches(currentRec, routeForm) ||
               !(await routeFormAllowed(currentRec, requestedFormName, step =>
-                this.recordsService.hasTransitionRoleAuthorization(step, req.user ?? {})
+                this.recordsService.hasTransitionRoleAuthorization(step, req.user ?? {}, brand)
               ))
             ) {
               return this.sendResp(req, res, {

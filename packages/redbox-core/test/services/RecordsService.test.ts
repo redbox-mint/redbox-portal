@@ -272,7 +272,11 @@ describe('RecordsService', function () {
     Object.assign(globalThis, { FormsService: mockFormsService });
     (global as any).RolesService = {
       getAdminFromBrand: sinon.stub().returns({ id: 'role-admin', name: 'Admin' }),
-      getRole: sinon.stub().returns(null),
+      getRole: sinon.stub().callsFake((brand: any, name: string) =>
+        brand?.id === 'brand-1' && ['Publisher', 'Archivist', 'Approver'].includes(name)
+          ? { id: `role-${name.toLowerCase()}`, name }
+          : null
+      ),
     };
     (global as any).UsersService = {
       hasRole: sinon.stub().returns(true),
@@ -3469,6 +3473,31 @@ describe('RecordsService', function () {
       }
     });
 
+    it('rejects a tokenless draft edit racing publication when only save guards are configured', async function () {
+      installMode('last-write-wins');
+      (global as any).RecordTypesService.get.returns(of({
+        name: 'rdmp',
+        workflowGuards: { saves: { published: { roles: ['Publisher'] } } },
+      }));
+      mockStorageService.getMeta.onFirstCall().resolves(record(4));
+      mockStorageService.getMeta.onSecondCall().resolves({ ...record(5), workflow: { stage: 'published' } });
+      mockStorageService.updateMeta.resolves({
+        success: false,
+        applicationState: 'not-applied',
+        nonApplicationReason: 'stale-revision',
+      });
+
+      const result = await update(record(4, 'Draft edit'), {});
+
+      expect(mockStorageService.updateMeta.firstCall.args[4].precondition).to.deep.equal({
+        requireRevision: true,
+        expectedRevision: 4,
+      });
+      expect(result.wasPersisted()).to.equal(false);
+      expect(result.problems[0].issues[0].code).to.equal('record-revision-stale');
+      expect(result.concurrency.currentRevision).to.equal(5);
+    });
+
     it('orders authorization before revision disclosure and all candidate work', async function () {
       installMode('strict');
       mockStorageService.getMeta.resolves(record(9, 'Private', false));
@@ -6581,6 +6610,215 @@ describe('RecordsService', function () {
       expect(mockDatastreamService.addDatastream?.notCalled ?? true).to.equal(true);
     });
 
+    describe('workflow guard ordering and create ACLs', function () {
+      const brand = { id: 'brand-1' };
+      const actor = (name: string) => ({ username: 'user-1', roles: [{ id: `role-${name}`, name }] });
+      const target = {
+        name: 'published',
+        config: {
+          form: 'published-form',
+          workflow: { stage: 'published' },
+          authorization: { viewRoles: ['Reviewer', 'Other'], editRoles: ['Reviewer', 'Other'] },
+        },
+      };
+
+      beforeEach(function () {
+        (global as any).RolesService.getRole.callsFake((_brand: unknown, name: string) => ({ id: `role-${name}`, name }));
+        (global as any).WorkflowStepsService.getFirst.returns(of({
+          name: 'draft',
+          config: {
+            form: 'default-form',
+            workflow: { stage: 'draft' },
+            authorization: { viewRoles: ['Admin', 'Researcher', 'Librarians'], editRoles: ['Researcher', 'Librarians'] },
+          },
+        }));
+        (global as any).WorkflowStepsService.get.returns(of(target));
+        mockRecordValidationService.resolve.resolves(allowResult());
+      });
+
+      for (const denied of ['undeclared', 'role-denied', 'same-stage', 'save'] as const) {
+        it(`runs no pre-save hooks for a ${denied} request`, async function () {
+          const recordType = {
+            name: 'rdmp',
+            workflowGuards: {
+              transitions: { draft: denied === 'undeclared' ? {} : { published: { roles: ['Reviewer'] } } },
+              saves: { draft: { roles: ['Reviewer'] } },
+            },
+          };
+          const user = actor('Researcher');
+          (global as any).RecordTypesService.get.returns(of(recordType));
+          const transitionHook = sinon.spy(RecordsService, 'triggerPreSaveTransitionWorkflowTriggers');
+          const saveHook = sinon.spy(RecordsService, 'triggerPreSaveTriggers');
+          if (denied === 'undeclared' || denied === 'role-denied') {
+            expect(await RecordsService.hasCreateAccess(brand, user, user.roles, 'rdmp', 'published')).to.equal(false);
+            const created = await RecordsService.create(
+              brand, { metadata: {} }, recordType, user, true, false, 'published',
+              recordSchemaContext({ routeFamily: 'api', operation: 'create' })
+            );
+            expect(created.problems[0]?.issues[0]?.code).to.equal('record-validation-transition-unauthorized');
+            expect(mockStorageService.create.notCalled).to.equal(true);
+          }
+
+          enableInternalRecordMutationStorage();
+          const stored = { ...baseRecord(), revision: 1 };
+          if (denied === 'same-stage') stored.workflow.stage = 'published';
+          installAuthoritativeStorage(stored);
+          const updated = await RecordsService.updateMeta(
+            brand, stored.redboxOid, stored, user, true, false, denied === 'save' ? {} : target,
+            { metadata: { title: 'Edited' }, mode: 'merge' },
+            recordSchemaContext({ routeFamily: 'api', operation: denied === 'save' ? 'update' : 'transition' })
+          );
+          expect(updated.problems[0]?.issues[0]?.code).to.equal(
+            denied === 'same-stage' ? 'record-revision-stale' : 'record-validation-transition-unauthorized'
+          );
+          expect(transitionHook.notCalled).to.equal(true);
+          expect(saveHook.notCalled).to.equal(true);
+          expect(mockStorageService.updateMeta.notCalled).to.equal(true);
+        });
+      }
+
+      for (const schemaEnabled of [false, true]) {
+        it(`uses the same initial and targeted grants for discovery and creation with schema enabled=${schemaEnabled}`, async function () {
+          if (schemaEnabled) {
+            enableRecordSchema();
+            mockSails.services.recordschemaservice = {
+              resolveCreate: sinon.stub().resolves(createSchemaResolution('resolved')),
+              validateResolvedArtifact: sinon.stub().returns({ kind: 'validated', valid: true, issues: [], truncated: false }),
+              persistSaveUsageReference: recordedSchemaUsage(),
+            };
+          }
+          installAuthoritativeStorage();
+          const recordType = {
+            name: 'rdmp',
+            searchable: false,
+            workflowGuards: {
+              managedRoles: ['Librarians', 'Reviewer'],
+              transitions: { draft: { published: { condition: "<%= metadata.ready ? 'true' : '@not-ready' %>" } } },
+            },
+            hooks: {
+              onCreate: { pre: [{ function: '(_oid, record) => ({ ...record, metadata: { ready: true } })' }] },
+            },
+          };
+          (global as any).RecordTypesService.get.returns(of(recordType));
+          const create = async (name: string, step: string, allowed: boolean) => {
+            const user = actor(name);
+            expect(await RecordsService.hasCreateAccess(brand, user, user.roles, 'rdmp', step)).to.equal(allowed);
+            const result = await RecordsService.create(
+              brand, { metadata: {}, authorization: { viewRoles: [], editRoles: [] } }, recordType, user, true, false,
+              step === 'draft' ? undefined : step, recordSchemaContext({ routeFamily: 'api', operation: 'create' })
+            );
+            expect(result.wasPersisted(), JSON.stringify(result.problems)).to.equal(allowed);
+            if (!allowed) expect(result.problems[0]?.issues[0]?.code).to.equal('record-validation-edit-unauthorized');
+          };
+
+          await create('Researcher', 'draft', true);
+          expect(mockStorageService.create.firstCall.args[1].authorization).to.deep.include({
+            viewRoles: ['Admin', 'Researcher', 'Librarians'],
+            editRoles: ['Researcher', 'Librarians'],
+          });
+          await create('Reviewer', 'published', true);
+          expect(mockStorageService.create.secondCall.args[1].authorization).to.deep.include({
+            viewRoles: ['Reviewer', 'Admin', 'Researcher'],
+            editRoles: ['Reviewer', 'Researcher'],
+          });
+          await create('Librarians', 'published', false);
+          await create('Other', 'published', false);
+          expect(mockStorageService.create.calledTwice).to.equal(true);
+        });
+      }
+
+      for (const operation of ['create', 'update', 'transition', 'postSync'] as const) {
+        it(`checks the ${operation} guard against metadata after validation cleanup`, async function () {
+          enableInternalRecordMutationStorage();
+          const stored = { ...baseRecord(), revision: 1 };
+          const { commit } = installAuthoritativeStorage(operation === 'create' ? undefined : stored);
+          const rule = { condition: "<%= metadata.description ? 'true' : '@description-required' %>" };
+          const postSync = operation === 'postSync';
+          const recordType = {
+            name: 'rdmp',
+            searchable: false,
+            workflowGuards: {
+              transitions: { draft: { published: rule } },
+              saves: operation === 'update' ? { draft: rule } : {},
+            },
+            hooks: postSync ? {
+              onUpdate: { postSync: [{ function: '(_oid, record) => ({ ...record, workflow: { stage: "published" } })' }] },
+            } : {},
+          };
+          (global as any).RecordTypesService.get.returns(of(recordType));
+          mockRecordValidationService.resolve.callsFake(async ({ candidate, phase }: RecordValidationRequest) => {
+            if (postSync && phase === 'pre-save') return allowResult();
+            return resolvedAllowResult({ ...candidate, metadata: { ...candidate.metadata, description: '' } });
+          });
+          mockStorageService.updateMeta.callsFake(async (_brand: unknown, oid: string, candidate: object) => {
+            commit(oid, { ...candidate, revision: 2 });
+            return { success: true, applicationState: 'applied', committedRevision: 2 };
+          });
+
+          const metadata = { description: '<script>ignored()</script>' };
+          const user = actor('Reviewer');
+          const result = operation === 'create'
+            ? await RecordsService.create(
+                brand, { metadata, authorization: stored.authorization }, recordType, user, true, false, 'published',
+                recordSchemaContext({ routeFamily: 'api', operation: 'create' })
+              )
+            : await RecordsService.updateMeta(
+                brand, stored.redboxOid, stored, user, true, postSync, operation === 'transition' ? target : {},
+                { metadata, mode: 'merge' },
+                recordSchemaContext({ routeFamily: 'api', operation: operation === 'transition' ? 'transition' : 'update' })
+              );
+          expect(result.outcome, JSON.stringify(result.problems)).to.equal(postSync ? 'saved-with-warnings' : 'not-saved');
+          expect(result.problems[0]?.issues[0]?.message).to.equal('@description-required');
+          expect(mockStorageService.create.notCalled).to.equal(true);
+          expect(mockStorageService.updateMeta.callCount).to.equal(postSync ? 1 : 0);
+          if (postSync) expect((await mockStorageService.getMeta(stored.redboxOid)).workflow.stage).to.equal('draft');
+        });
+      }
+
+      it('treats a same-stage postSync write as a continuation of an authorised save', async function () {
+        enableInternalRecordMutationStorage();
+        const stored = { ...baseRecord(), revision: 1 };
+        const { commit } = installAuthoritativeStorage(stored);
+        (global as any).RecordTypesService.get.returns(of({
+          name: 'rdmp',
+          workflowGuards: { saves: { draft: { condition: "<%= metadata.ready ? 'true' : '@not-ready' %>" } } },
+          hooks: { onUpdate: { postSync: [{ function: '(_oid, record) => ({ ...record, metadata: { ready: false } })' }] } },
+        }));
+        mockStorageService.updateMeta.callsFake(
+          async (_brand: unknown, oid: string, candidate: object, _user: unknown, options: { precondition: { expectedRevision: number } }) => {
+            const committedRevision = options.precondition.expectedRevision + 1;
+            commit(oid, { ...candidate, revision: committedRevision });
+            return { success: true, applicationState: 'applied', committedRevision };
+          }
+        );
+        const result = await RecordsService.updateMeta(
+          brand, stored.redboxOid, stored, actor('Researcher'), true, true, {},
+          { metadata: { ready: true }, mode: 'merge' }, recordSchemaContext({ routeFamily: 'api', operation: 'update' })
+        );
+        expect(result.outcome, JSON.stringify(result.problems)).to.equal('saved');
+        expect(mockStorageService.updateMeta.calledTwice).to.equal(true);
+        expect((await mockStorageService.getMeta(stored.redboxOid)).metadata.ready).to.equal(false);
+      });
+
+      it('checks ordinary save conditions after the update hook enriches the candidate', async function () {
+        enableInternalRecordMutationStorage();
+        const stored = { ...baseRecord(), revision: 1 };
+        installAuthoritativeStorage(stored);
+        (global as any).RecordTypesService.get.returns(of({
+          name: 'rdmp',
+          workflowGuards: { saves: { draft: { condition: "<%= metadata.ready ? 'true' : '@not-ready' %>" } } },
+          hooks: { onUpdate: { pre: [{ function: '(_oid, record) => ({ ...record, metadata: { ready: true } })' }] } },
+        }));
+        mockStorageService.updateMeta.resolves({ success: true, applicationState: 'applied', committedRevision: 2 });
+        const result = await RecordsService.updateMeta(
+          brand, stored.redboxOid, stored, actor('Researcher'), true, false, {},
+          { metadata: { ready: false }, mode: 'merge' }, recordSchemaContext({ routeFamily: 'api', operation: 'update' })
+        );
+        expect(result.wasPersisted(), JSON.stringify(result.problems)).to.equal(true);
+        expect(mockStorageService.updateMeta.firstCall.args[2].metadata.ready).to.equal(true);
+      });
+    });
+
     it('runs create structural validation on the normalized operation and raw metadata in the exact save order', async function () {
       enableRecordSchema();
       const researcherRole = authorizeCreateFromStartingStep();
@@ -7809,7 +8047,7 @@ describe('RecordsService', function () {
         { id: 'brand-1' },
         'record-123',
         stored,
-        { username: 'user-1', roles: [{ name: 'Publisher' }] },
+        { username: 'user-1', roles: [{ id: 'role-publisher', name: 'Publisher' }] },
         true,
         false,
         { name: 'published' },
@@ -8142,7 +8380,7 @@ describe('RecordsService', function () {
           },
           searchable: false,
         },
-        { username: 'publisher', roles: [{ name: 'Publisher' }] },
+        { username: 'publisher', roles: [{ id: 'role-publisher', name: 'Publisher' }] },
         true,
         true,
         'published',
@@ -8862,7 +9100,7 @@ describe('RecordsService', function () {
         { id: 'brand-1' },
         'record-123',
         stored,
-        { username: 'publisher', roles: [{ name: 'Publisher' }] },
+        { username: 'publisher', roles: [{ id: 'role-publisher', name: 'Publisher' }] },
         true,
         false,
         nextStep
@@ -8876,17 +9114,25 @@ describe('RecordsService', function () {
     });
 
     it('rejects unauthorized targeted creates and does not broaden object-form transition roles', async function () {
-      const configuredObjectRole = { name: 'Publisher' };
+      const configuredObjectRole = { id: 'role-publisher', name: 'Publisher' };
       const cases = [
         {
           transitionRoles: ['Publisher'],
           actorRoles: [{ name: 'Researcher' }],
         },
         {
+          transitionRoles: ['Publisher'],
+          actorRoles: [{ id: 'other-publisher', name: 'Publisher', branding: 'brand-2' }],
+        },
+        {
+          transitionRoles: ['Publisher'],
+          actorRoles: ['Publisher'],
+        },
+        {
           transitionRoles: [configuredObjectRole],
           // Historical matching does not authorize distinct role objects just
           // because their `name` properties happen to be equal.
-          actorRoles: [{ name: 'Publisher' }],
+          actorRoles: [{ id: 'role-publisher', name: 'Publisher' }],
         },
       ];
 
@@ -9679,7 +9925,7 @@ describe('RecordsService', function () {
         (global as any).RecordTypesService.get.resetHistory();
 
         const rawDelta = { title: `${testCase.saveOperation} title` };
-        const user = { username: 'user-1', roles: [{ name: 'Publisher' }] };
+        const user = { username: 'user-1', roles: [{ id: 'role-publisher', name: 'Publisher' }] };
         const brand = { id: 'brand-1' };
         const result = await RecordsService.updateMeta(
           brand,
@@ -9802,7 +10048,7 @@ describe('RecordsService', function () {
           { id: 'brand-1' },
           'record-123',
           structuredClone(stored),
-          { username: 'user-1', roles: [{ name: 'Publisher' }] },
+          { username: 'user-1', roles: [{ id: 'role-publisher', name: 'Publisher' }] },
           true,
           true,
           publishedStep,
@@ -11362,7 +11608,7 @@ describe('RecordsService', function () {
         { id: 'brand-1' },
         'record-123',
         stored,
-        { username: 'publisher', roles: [{ name: 'Publisher' }] },
+        { username: 'publisher', roles: [{ id: 'role-publisher', name: 'Publisher' }] },
         true,
         true,
         nextStep
@@ -11402,7 +11648,7 @@ describe('RecordsService', function () {
         { id: 'brand-1' },
         'record-123',
         stored,
-        { username: 'researcher', roles: [{ name: 'Researcher' }] },
+        { username: 'researcher', roles: [{ id: 'other-publisher', name: 'Publisher' }] },
         true,
         true,
         fabricatedStep
@@ -11499,7 +11745,7 @@ describe('RecordsService', function () {
         { id: 'brand-1' },
         'record-123',
         stored,
-        { username: 'publisher', roles: [{ name: 'Publisher' }] },
+        { username: 'publisher', roles: [{ id: 'role-publisher', name: 'Publisher' }] },
         true,
         false,
         nextStep
@@ -11753,7 +11999,10 @@ describe('RecordsService', function () {
           { id: 'brand-1' },
           'record-123',
           baseRecord('Primary metadata update'),
-          { username: 'user-1', roles: [{ name: scenario.permitted ? 'Publisher' : 'Researcher' }] },
+          {
+            username: 'user-1',
+            roles: [{ id: scenario.permitted ? 'role-publisher' : 'other-publisher', name: 'Publisher' }],
+          },
           true,
           true
         );
@@ -11919,7 +12168,7 @@ describe('RecordsService', function () {
           );
           const actor = {
             username: 'user-1',
-            roles: [{ name: outcome === 'unauthorized' ? 'Researcher' : 'Publisher' }],
+            roles: [{ id: outcome === 'unauthorized' ? 'other-publisher' : 'role-publisher', name: 'Publisher' }],
           };
           try {
             const result =
@@ -12037,7 +12286,7 @@ describe('RecordsService', function () {
           mockRecordValidationService.resolve.resolves(allowResult());
           const actor = {
             username: 'user-1',
-            roles: [{ name: 'Publisher' }, ...(target !== 'unauthorized' ? [{ name: 'Archivist' }] : [])],
+            roles: [{ id: 'role-publisher', name: 'Publisher' }, ...(target !== 'unauthorized' ? [{ id: 'role-archivist', name: 'Archivist' }] : [])],
           };
           const result =
             operation === 'create'
@@ -12182,7 +12431,7 @@ describe('RecordsService', function () {
             systemMarker: { retained: true },
           },
           recordType,
-          { username: 'publisher', roles: [{ name: 'Publisher' }] },
+          { username: 'publisher', roles: [{ id: 'role-publisher', name: 'Publisher' }] },
           true,
           true,
           'published'
@@ -12515,7 +12764,7 @@ describe('RecordsService', function () {
           { id: 'brand-1' },
           'record-123',
           stored,
-          { username: 'publisher', roles: [{ name: 'Publisher' }] },
+          { username: 'publisher', roles: [{ id: 'role-publisher', name: 'Publisher' }] },
           true,
           true,
           nextStep
@@ -12591,7 +12840,7 @@ describe('RecordsService', function () {
           authorization: { transitionRoles: ['Publisher'], editRoles: [], viewRoles: [] },
         },
       };
-      const actor = { username: 'user-1', roles: [{ name: 'Publisher' }] };
+      const actor = { username: 'user-1', roles: [{ id: 'role-publisher', name: 'Publisher' }] };
 
       for (const operation of ['create', 'update'] as const) {
         for (const phase of [
@@ -13260,7 +13509,7 @@ describe('RecordsService', function () {
           })
         );
         mockRecordValidationService.resolve.resolves(allowResult());
-        const actor = { username: 'user-1', roles: [{ name: 'Approver' }] };
+        const actor = { username: 'user-1', roles: [{ id: 'role-approver', name: 'Approver' }] };
         const result = await RecordsService.updateMeta(
           { id: 'brand-1' },
           'record-123',
@@ -13406,7 +13655,7 @@ describe('RecordsService', function () {
           { id: 'brand-1' },
           'record-123',
           baseRecord('Submitted title'),
-          { username: 'user-1', roles: [{ name: 'Publisher' }] },
+          { username: 'user-1', roles: [{ id: 'role-publisher', name: 'Publisher' }] },
           true,
           true,
           nextStep
@@ -13471,7 +13720,7 @@ describe('RecordsService', function () {
         { id: 'brand-1' },
         'record-123',
         stored,
-        { username: 'publisher', roles: [{ name: 'Publisher' }] },
+        { username: 'publisher', roles: [{ id: 'role-publisher', name: 'Publisher' }] },
         true,
         true,
         nextStep
@@ -14895,6 +15144,7 @@ describe('RecordsService', function () {
       expect(result.concurrency).to.deep.include({
         mode: 'strict',
         revision: 8,
+        savedRevision: 8,
         currentRevision: 8,
         entityTag: formatRecordEntityTag('tracker-oid', 8),
       });
@@ -16268,7 +16518,7 @@ describe('RecordsService', function () {
         name: 'reviewing',
         config: {
           workflow: { stage: 'reviewing', stageLabel: 'Reviewing' },
-          authorization: { viewRoles: ['Admin', 'Librarians'], editRoles: ['Admin'] },
+          authorization: { viewRoles: ['Admin', 'Librarians', 'Unmanaged'], editRoles: ['Admin', 'Unmanaged'] },
         },
       };
       RecordsService.transitionWorkflowStepMetadata(record, reviewingStep, {

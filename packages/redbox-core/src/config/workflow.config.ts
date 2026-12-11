@@ -10,6 +10,7 @@ import type { ValidationOperationPolicyOverride } from '@researchdatabox/sails-n
 export interface WorkflowStageAuthorization {
     viewRoles: string[];
     editRoles: string[];
+    /** Allowed roles in the active brand. Omitted and empty lists leave the transition unrestricted. */
     transitionRoles?: string[];
 }
 

@@ -1,10 +1,14 @@
 let expect: Chai.ExpectStatic;
 import('chai').then(mod => expect = mod.expect);
+import { strict as assert } from 'node:assert';
+import { RBValidationError } from '../../../src/model/RBValidationError';
+import { OniPublishing } from '../../../src/configmodels/OniPublishing';
 import { Readable } from 'node:stream';
 import * as sinon from 'sinon';
 import type { OniPublishingSiteConfig } from '../../../src/configmodels/OniPublishing';
 import type { DatastreamService } from '../../../src/DatastreamService';
 import type { Services as StorageManagerServices } from '../../../src/services/StorageManagerService';
+import { createRootCollectionCrate } from '../../../src/services/oni-v2/crate';
 import { createOniRepository } from '../../../src/services/oni-v2/repository';
 import type {
   OcflModuleAdapter,
@@ -14,10 +18,8 @@ import type {
 } from '../../../src/services/oni-v2/types';
 
 describe('Oni v2 OCFL repository', () => {
-  const config = {
-    rootCollection: { rootCollectionId: 'root-collection' },
-    metadata: { jsonldFilename: 'ro-crate-metadata.json' },
-  } as unknown as ResolvedOniPublishingConfigData;
+  const config = new OniPublishing();
+  config.rootCollection.rootCollectionId = 'root-collection';
   const site = {
     storage: {
       driver: 'flydrive',
@@ -25,13 +27,15 @@ describe('Oni v2 OCFL repository', () => {
       rootPath: 'objects',
       workspacePath: 'workspace',
       prefix: 'prefix',
-      keyEncoding: 'uri',
+      keyEncoding: 'flydrive',
     },
   } as unknown as OniPublishingSiteConfig;
 
-  function makeHarness(useImplementationFactory = false) {
+  function makeHarness(useImplementationFactory = false, publishing = config) {
     const transaction = { write: sinon.stub().resolves() };
     const rootObject = {
+      inventory: undefined as { files(): { logicalPath: string }[] } | undefined,
+      getFile: sinon.stub(),
       load: sinon.stub().rejects(Object.assign(new Error('not found'), { code: 'ENOENT' })),
       update: sinon.stub().callsFake(async (updater: (tx: typeof transaction) => Promise<void>) => updater(transaction)),
     };
@@ -67,7 +71,7 @@ describe('Oni v2 OCFL repository', () => {
       getDatastream: sinon.stub(),
     } as unknown as DatastreamService;
     const loadOcflModule = sinon.stub().resolves(ocflModule);
-    const repository = createOniRepository(config, site, datastreamService, storageManager, loadOcflModule);
+    const repository = createOniRepository(publishing, site, datastreamService, storageManager, loadOcflModule);
     return {
       repository,
       storage,
@@ -156,6 +160,9 @@ describe('Oni v2 OCFL repository', () => {
     expect(harness.rootObject.update.firstCall.args[1]).to.equal('REPLACE');
 
     harness.rootObject.load.resolves();
+    harness.rootObject.inventory = { files: () => [{ logicalPath: 'ro-crate-metadata.json' }] };
+    const descriptor = harness.transaction.write.firstCall.args[1];
+    harness.rootObject.getFile.returns({ text: async () => descriptor });
     harness.rootObject.update.resetHistory();
     await harness.repository.ensureRootCollection(config);
     expect(harness.rootObject.update.called).to.be.false;
@@ -168,6 +175,106 @@ describe('Oni v2 OCFL repository', () => {
     await harness.repository.ensureRootCollection(config, site);
 
     expect(harness.rootObject.update.calledOnce).to.be.true;
+  });
+
+  it('merges missing descriptors without rewriting published metadata or unrelated root content', async () => {
+    const publishing = new OniPublishing();
+    publishing.rootCollection.rootCollectionId = 'root-collection';
+    publishing.metadata.writeLegacyJsonld = true;
+    const harness = makeHarness(false, publishing);
+    const { rootObject, transaction } = harness;
+    rootObject.load.resolves();
+    rootObject.inventory = { files: () => [{ logicalPath: 'ro-crate-metadata.json' }, { logicalPath: 'README' }] };
+    const published = new OniPublishing();
+    published.rootCollection.rootCollectionId = 'root-collection';
+    published.rootCollection.targetRepoColName = 'Published';
+    const original = JSON.stringify(createRootCollectionCrate(published));
+    rootObject.getFile.returns({ text: async () => original });
+    await harness.repository.ensureRootCollection(publishing);
+    expect(rootObject.update.firstCall.args[1]).to.equal('MERGE');
+    expect(transaction.write.calledOnce).to.be.true;
+    expect(transaction.write.firstCall.args[0]).to.equal('ro-crate-metadata.jsonld');
+    published.metadata.jsonldFilename = 'ro-crate-metadata.jsonld';
+    expect(JSON.parse(transaction.write.firstCall.args[1])).to.deep.equal(createRootCollectionCrate(published));
+  });
+
+  it('rejects unrelated root artifacts even when all configured paths exist', async () => {
+    const canonical = 'ro-crate-metadata.json';
+    const legacy = 'ro-crate-metadata.jsonld';
+    const other = new OniPublishing();
+    other.rootCollection.rootCollectionId = 'another-collection';
+    const valid = JSON.stringify(createRootCollectionCrate(config));
+    for (const [path, contents] of [
+      [canonical, 'not JSON'], [canonical, '{}'], [canonical, JSON.stringify(createRootCollectionCrate(other))],
+      [legacy, valid], [legacy, JSON.stringify({ '@graph': [] })],
+      ['preview.html', '<main>Unrelated page</main>'],
+      ['preview.html', '<main data-oni-preview="another-collection"></main>'],
+    ]) {
+      const publishing = new OniPublishing();
+      publishing.rootCollection.rootCollectionId = 'root-collection';
+      publishing.metadata.writeLegacyJsonld = path === legacy;
+      if (path === 'preview.html') publishing.metadata.htmlPreviewFilename = path;
+      const { repository, rootObject } = makeHarness(false, publishing);
+      rootObject.load.resolves();
+      rootObject.inventory = { files: () => [...new Set([canonical, path])].map(logicalPath => ({ logicalPath })) };
+      rootObject.getFile.callsFake((name: string) => ({ text: async () => name === path ? contents : valid }));
+      await assert.rejects(repository.ensureRootCollection(publishing), error =>
+        error instanceof RBValidationError && error.displayErrors[0].code === 'oni-root-artifact-conflict'
+      );
+      expect(rootObject.update.called).to.be.false;
+    }
+  });
+
+  it('propagates a descriptor read failure before adding missing legacy files', async () => {
+    const publishing = new OniPublishing();
+    publishing.rootCollection.rootCollectionId = 'root-collection';
+    publishing.metadata.writeLegacyJsonld = true;
+    const { repository, rootObject } = makeHarness(false, publishing);
+    rootObject.load.resolves();
+    rootObject.inventory = { files: () => [{ logicalPath: publishing.metadata.jsonldFilename }] };
+    const denied = Object.assign(new Error('access denied'), { statusCode: 403 });
+    rootObject.getFile.returns({ text: sinon.stub().rejects(denied) });
+    await assert.rejects(repository.ensureRootCollection(publishing), error => error === denied);
+    expect(rootObject.update.called).to.be.false;
+  });
+
+  it('does not replace a root on an ambiguous or bucket-level load failure', async () => {
+    for (const failure of [
+      new Error('bucket does not exist'),
+      Object.assign(new Error('not found'), { status: 404 }),
+      Object.assign(new Error('not found'), { cause: { name: 'NoSuchBucket', $metadata: { httpStatusCode: 404 } } }),
+    ]) {
+      const { repository, rootObject } = makeHarness();
+      rootObject.load.rejects(failure);
+      await assert.rejects(repository.ensureRootCollection(config), error => error === failure);
+      expect(rootObject.update.called).to.be.false;
+    }
+  });
+
+  it('rejects invalid or conflicting outputs before opening any dataset transaction', async () => {
+    const crate = {
+      rootId: 'dataset', dataRecordOid: 'data', rootCollectionId: 'root-collection', datasetUrl: '', crateJson: {},
+      attachments: [{ fileId: 'id', name: 'file', logicalPath: 'files/file', source: {} }],
+    };
+    const input = { oid: 'record', record: { metadata: {} }, user: {}, creator: {}, options: {} };
+    for (const metadata of [
+      { htmlPreviewFilename: 'ro-crate-metadata.json' },
+      { writeLegacyJsonld: true, datapubFilename: 'ro-crate-metadata.jsonld' },
+      { htmlPreviewFilename: 'preview', datapubFilename: 'preview' },
+      { jsonldFilename: 'files/file' }, { datapubFilename: 'files' }, { htmlPreviewFilename: 'files/file/index.html' },
+      { jsonldFilename: '' }, { htmlPreviewFilename: '/outside' }, { datapubFilename: '../outside' },
+      { jsonldFilename: 'a#b' }, { datapubFilename: 'a\\b' }, { htmlPreviewFilename: 123 },
+      { jsonldFilename: 'a//b' }, { datapubFilename: 'a/./b' }, { htmlPreviewFilename: 'a/../b' },
+    ]) {
+      const publishing = new OniPublishing();
+      Object.assign(publishing.metadata, metadata);
+      const { repository, datasetObject, loadOcflModule } = makeHarness(false, publishing);
+      await assert.rejects(repository.writeDatasetObject(crate, input), error =>
+        error instanceof RBValidationError && error.displayErrors[0].code?.startsWith('oni-output-path-') === true
+      );
+      expect(datasetObject.update.called).to.be.false;
+      expect(loadOcflModule.called).to.be.false;
+    }
   });
 
   it('writes crate metadata and both streamed and buffered attachments in source order', async () => {
@@ -232,4 +339,149 @@ describe('Oni v2 OCFL repository', () => {
       expect(content).to.equal('streamed');
     });
   }
+
+  it('writes optional legacy jsonld, sanitized preview html, and datapub snapshot when configured', async () => {
+    const richConfig = {
+      rootCollection: {
+        rootCollectionId: 'arcp://name,uts_public_data_repo/uts_root_collection',
+        dsType: ['Dataset', 'RepositoryCollection'],
+        targetRepoColId: 'uts_root_collection',
+        targetRepoColName: 'UTS Research Data Portal',
+        targetRepoColDescription: 'Portal description',
+        defaultLicense: { '@id': 'http://creativecommons.org/licenses/by/4.0', '@type': 'OrganizationReuseLicense', name: 'CC BY 4.0' },
+      },
+      metadata: {
+        jsonldFilename: 'ro-crate-metadata.json',
+        writeLegacyJsonld: true,
+        htmlPreviewFilename: 'ro-crate-preview.html',
+        datapubFilename: 'datapub.json',
+      },
+      writeBack: {
+        doiUrlPlaceholder: '{ID_WILL_BE_HERE}',
+      },
+    } as unknown as ResolvedOniPublishingConfigData;
+
+    const transaction = { write: sinon.stub().resolves() };
+    const rootObject = {
+      load: sinon.stub().rejects(Object.assign(new Error('not found'), { code: 'ENOENT' })),
+      update: sinon.stub().callsFake(async (updater: (tx: typeof transaction) => Promise<void>) => updater(transaction)),
+    };
+    const datasetObject = {
+      load: sinon.stub().resolves(),
+      update: sinon.stub().callsFake(async (updater: (tx: typeof transaction) => Promise<void>) => updater(transaction)),
+    };
+    const storage = {
+      load: sinon.stub().resolves(),
+      create: sinon.stub().resolves(),
+      object: sinon.stub().callsFake((id: string) =>
+        id === richConfig.rootCollection.rootCollectionId ? rootObject : datasetObject
+      ),
+    };
+    class FakeOcfl {
+      storage = sinon.stub().returns(storage);
+    }
+    class FakeOcflStore {}
+    const ocflModule = { Ocfl: FakeOcfl, OcflStore: FakeOcflStore } as unknown as OcflModuleAdapter;
+    const storageManager = {
+      isBootstrapped: sinon.stub().returns(true),
+      disk: sinon.stub().returns({}),
+    } as unknown as StorageManagerServices.StorageManager;
+    const datastreamService = {
+      getDatastream: sinon.stub().resolves({ body: 'hello' }),
+    } as unknown as DatastreamService;
+    const repository = createOniRepository(
+      richConfig,
+      site,
+      datastreamService,
+      storageManager,
+      sinon.stub().resolves(ocflModule)
+    );
+
+    await repository.ensureRootCollection(richConfig);
+    const rootWrites = new Map<string, string>(
+      transaction.write.getCalls().map(call => [String(call.args[0]), String(call.args[1])])
+    );
+    expect([...rootWrites.keys()]).to.deep.equal([
+      'ro-crate-metadata.json',
+      'ro-crate-metadata.jsonld',
+      'ro-crate-preview.html',
+    ]);
+    expect(JSON.parse(rootWrites.get('ro-crate-metadata.jsonld')!)['@graph'][0]['@id']).to.equal(
+      'ro-crate-metadata.jsonld'
+    );
+    expect(rootWrites.get('ro-crate-preview.html')).to.include('UTS Research Data Portal');
+    expect(rootWrites.get('ro-crate-preview.html')).not.to.include('<script');
+
+    transaction.write.resetHistory();
+    const crate = {
+      rootId: 'arcp://name,uts_public_data_repo/pub-1',
+      rootCollectionId: richConfig.rootCollection.rootCollectionId,
+      dataRecordOid: 'record-1',
+      datasetUrl: 'https://data.example.edu/staged/pub-1/',
+      attachments: [{ fileId: 'file-1', name: 'one.txt', logicalPath: 'files/file-1/one.txt', source: {} }],
+      crateJson: {
+        '@context': 'https://w3id.org/ro/crate/1.1/context',
+        '@graph': [
+          {
+            '@id': 'ro-crate-metadata.json',
+            '@type': 'CreativeWork',
+            about: { '@id': 'arcp://name,uts_public_data_repo/pub-1' },
+            conformsTo: { '@id': 'https://w3id.org/ro/crate/1.1' },
+          },
+          {
+            '@id': 'arcp://name,uts_public_data_repo/pub-1',
+            '@type': ['Dataset', 'RepositoryObject'],
+            name: 'Synthetic <script>alert(1)</script> Dataset',
+            hasPart: [{ '@id': 'files/file-1/one.txt' }, { '@id': 'https://external.example.edu/data' }],
+          },
+          { '@id': 'files/file-1/one.txt', '@type': ['File'], name: 'one.txt' },
+          { '@id': 'https://external.example.edu/data', '@type': ['File'], name: 'https://external.example.edu/data' },
+        ],
+      },
+    } as unknown as OniCrateBuildResult;
+    const publishInput = {
+      oid: 'pub-1',
+      record: {
+        metadata: {
+          citation_doi: 'Cite at {ID_WILL_BE_HERE}',
+          citation_publication_date: '2026-11-28',
+          accessRights_text: 'Contact data manager',
+          license_statement: 'Copyright UTS',
+        },
+      },
+    } as unknown as OniPublishInput;
+
+    await repository.writeDatasetObject(crate, publishInput);
+    const datasetWrites = new Map<string, unknown>(
+      transaction.write.getCalls().map(call => [String(call.args[0]), call.args[1]])
+    );
+    expect([...datasetWrites.keys()]).to.deep.equal([
+      'ro-crate-metadata.json',
+      'ro-crate-metadata.jsonld',
+      'ro-crate-preview.html',
+      'datapub.json',
+      'files/file-1/one.txt',
+    ]);
+    const legacyCrate = JSON.parse(String(datasetWrites.get('ro-crate-metadata.jsonld')));
+    expect(legacyCrate['@graph'][0]['@id']).to.equal('ro-crate-metadata.jsonld');
+    const previewHtml = String(datasetWrites.get('ro-crate-preview.html'));
+    expect(previewHtml).to.match(/^<!doctype html>/i);
+    expect(previewHtml).not.to.include('<script');
+    expect(previewHtml).not.to.include('<iframe');
+    expect(previewHtml).to.include('Synthetic');
+    const datapub = JSON.parse(String(datasetWrites.get('datapub.json')));
+    expect(datapub).to.include({
+      oid: 'pub-1',
+      datasetUrl: 'https://data.example.edu/staged/pub-1/',
+      citation_doi: 'Cite at https://data.example.edu/staged/pub-1/',
+      citation_publication_date: '2026-11-28',
+      accessRights_text: 'Contact data manager',
+      license_statement: 'Copyright UTS',
+      metadataOnly: false,
+    });
+    expect(datapub.dataLocations).to.deep.equal([
+      { type: 'attachment', location: 'files/file-1/one.txt' },
+      { type: 'url', location: 'https://external.example.edu/data' },
+    ]);
+  });
 });

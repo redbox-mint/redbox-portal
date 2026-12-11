@@ -4,7 +4,7 @@ import type { RecordFieldWriteResult } from './RecordWriteOptions';
 import StorageServiceResponse from './StorageServiceResponse';
 import { cloneDeep, isEqual } from 'lodash';
 import { DatastreamRequestContext } from './DatastreamService';
-import { DeletedRecordModel, RecordModel, UserModel } from './model';
+import { BrandingModel, DeletedRecordModel, RecordModel, UserModel } from './model';
 import type { FormAttributes } from './waterline-models';
 import { NormalizedRecordRelation } from './config/recordtype.config';
 import type { RecordSaveContext, RecordSaveResponse } from './RecordSaveResponse';
@@ -237,7 +237,7 @@ export interface RecordsService {
     workflowStepName: string
   ): Promise<boolean>;
   hasEditAccess(brand: unknown, user: UserInput, roles: AnyRecord[], record: RecordInput): boolean;
-  hasTransitionRoleAuthorization(step: unknown, user: UserInput): boolean;
+  hasTransitionRoleAuthorization(step: unknown, user: UserInput, brand: BrandingModel): boolean;
   hasViewAccess(brand: unknown, user: UserInput, roles: object[], record: RecordInput): boolean;
   appendToRecord(
     targetRecordOid: string,

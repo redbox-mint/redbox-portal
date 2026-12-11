@@ -558,6 +558,11 @@ export namespace Controllers {
           return;
         }
 
+        const recordBrandId = String(_.get(record, 'metaMetadata.brandId') ?? '').trim();
+        if (!recordBrandId || recordBrandId !== String(this.getReqBrand(req).id)) {
+          return this.sendResp(req, res, { status: 403, displayErrors: [{ code: 'view-error-no-permissions' }] });
+        }
+
         const page = this.parsePositiveInt(req.param('page'), 1);
         const pageSize = Math.min(this.parsePositiveInt(req.param('pageSize'), 20), 100);
         const status = String(req.param('status') ?? '').trim();

@@ -714,6 +714,22 @@ describe('IntegrationAuditService', function () {
     });
   });
 
+  it('orders attempts by instant and retains the latest status of less active integrations', async function () {
+    const common = { redboxOid: 'oid-1', integrationAction: 'export', status: 'failed' };
+    const rows = [
+      { ...common, integrationName: 'archive', traceId: 'archive', startedAt: '2026-03-01T00:00:00Z' },
+      ...Array.from({ length: 10 }, (_, i) => ({
+        ...common, integrationName: 'storage', traceId: `attempt-${i}`, startedAt: `2026-03-02T10:0${i}:00+10:00`,
+      })),
+      { ...common, integrationName: 'storage', traceId: 'retry', status: 'success', startedAt: '2026-03-02T01:00:00Z' },
+    ];
+    mockStorageService.countIntegrationAudit.resolves(rows.length);
+    mockStorageService.getIntegrationAudit.resolves(rows);
+    const result = await service.getStatusSummaryWithOutcomes({ oid: 'oid-1', integrationAction: 'export' }, {});
+    expect(result[0]).to.include({ traceId: 'retry', status: 'success' });
+    expect(result.map(row => row.traceId)).to.include('archive').and.not.include('attempt-0');
+  });
+
   it('getStatusSummary filters by integrationName (single)', async function () {
     mockStorageService.countIntegrationAudit.resolves(4);
     mockStorageService.getIntegrationAudit.resolves([

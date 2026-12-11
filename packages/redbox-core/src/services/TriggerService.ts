@@ -678,9 +678,9 @@ export namespace Services {
       unset?: string[];
       patch?: string;
       readSavedRecord?: boolean;
-    }) {
+    }, user?: UserLike) {
       if (typeof options.triggerCondition === 'string' && options.triggerCondition.trim() &&
-        this.metTriggerCondition(oid, record as Record<string, unknown>, options) !== 'true') {
+        this.metTriggerCondition(oid, record as Record<string, unknown>, options, user) !== 'true') {
         return record;
       }
       const original = options.readSavedRecord && oid ? await RecordsService.getMeta(oid) : undefined;
@@ -729,9 +729,9 @@ export namespace Services {
         return typeof candidate === 'string' ? candidate.trim() : '';
       };
       const relatedOid = readOid(record);
+      if (!relatedOid) throw this.fieldGuardError(options.requiredErrorCode, options.field);
       const original = options.skipIfUnchanged && oid ? await RecordsService.getMeta(oid) : undefined;
       if (original && relatedOid === readOid(original)) return record;
-      if (!relatedOid) throw this.fieldGuardError(options.requiredErrorCode, options.field);
 
       const brandId = _.get(original ?? record, 'metaMetadata.brandId');
       const brand = typeof brandId === 'string' ? BrandingService.getBrandById(brandId) : undefined;
