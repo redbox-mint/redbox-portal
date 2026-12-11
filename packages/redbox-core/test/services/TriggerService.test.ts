@@ -6,6 +6,7 @@ import * as sinon from 'sinon';
 import { of, from } from 'rxjs';
 import { setupServiceTestGlobals, cleanupServiceTestGlobals, createMockSails } from './testHelper';
 import { rejects } from 'node:assert/strict';
+import { Services as AuditServices } from '../../src/services/IntegrationAuditService';
 import { RBValidationError } from '../../src/model/RBValidationError';
 
 describe('TriggerService', function () {
@@ -74,6 +75,28 @@ describe('TriggerService', function () {
       const result = await TriggerService.transitionWorkflow('oid', record, options).toPromise();
 
       expect(result.workflow.stage).to.equal('draft');
+    });
+  });
+
+  describe('user-dependent trigger conditions', function () {
+    const admin = { username: 'admin' };
+    const researcher = { username: 'researcher' };
+    const triggerCondition = "<%= user.username !== 'admin' %>";
+
+    it('only applies conditional patches to the initiating user who matches', async function () {
+      const options = { triggerCondition, patch: '{"metadata.status":"pending"}' };
+      const record = { metadata: { status: 'approved' } };
+      await TriggerService.patchRecordFields('oid', record, options, admin);
+      expect(record.metadata.status).to.equal('approved');
+      await TriggerService.patchRecordFields('oid', record, options, researcher);
+      expect(record.metadata.status).to.equal('pending');
+    });
+
+    it('only validates the field for the initiating user who matches', async function () {
+      const options = { triggerCondition, fieldDBName: 'metadata.title', regexPattern: '^Valid$' };
+      const record = { metadata: { title: 'Invalid' } };
+      expect(await TriggerService.validateFieldUsingRegex('oid', record, options, admin)).to.equal(record);
+      await rejects(TriggerService.validateFieldUsingRegex('oid', record, options, researcher), RBValidationError);
     });
   });
 
@@ -562,7 +585,7 @@ describe('TriggerService', function () {
         .to.deep.equal([{ oid: 'ws-legacy', title: 'Legacy', id: 'ws-legacy' }]);
     });
 
-    it('logs and audits failure when user lacks edit access or persistence fails', async function () {
+    it('audits failure when the initiating user lacks edit access', async function () {
       const auditFailures: any[] = [];
       mockSails.services = {
         integrationauditservice: {
@@ -595,7 +618,36 @@ describe('TriggerService', function () {
       expect((global as any).RecordsService.mutateMetaInternal.called).to.be.false;
       expect(auditFailures).to.have.length(1);
       expect(auditFailures[0].ctx.oid).to.equal('ws-unauth');
-      expect(auditFailures[0].details.parentOid).to.equal('parent-1');
+      expect(auditFailures[0].details.responseSummary.parentOid).to.equal('parent-1');
+    });
+
+    it('persists the mutation outcome and problems through IntegrationAuditService', async function () {
+      const createIntegrationAudit = sinon.stub().resolves({ success: true });
+      mockSails.config.environment = 'integrationtest';
+      mockSails.config.storage = { serviceName: 'storage' };
+      mockSails.services.storage = { createIntegrationAudit };
+      const audit = new AuditServices.IntegrationAuditService();
+      audit.getStorageService();
+      mockSails.services.integrationauditservice = audit;
+      const problems = [{ kind: 'conflict', issues: [{ code: 'record-revision-stale' }] }];
+      const branding = Reflect.get(globalThis, 'BrandingService');
+      branding.getBrandById.returns(brand);
+      Object.assign(Reflect.get(globalThis, 'RecordsService'), {
+        getMeta: sinon.stub().resolves({ metaMetadata: { brandId: brand.id }, metadata: {} }),
+        hasEditAccess: sinon.stub().returns(true),
+        mutateMetaInternal: sinon.stub().resolves({ outcome: 'not-saved', problems, wasPersisted: () => false }),
+      });
+      const child = { metaMetadata: { brandId: brand.id }, metadata: { parentOid: 'parent-1' } };
+
+      expect(await TriggerService.linkChildToParentRecord('child-1', child, {}, user)).to.equal(child);
+
+      const entry = createIntegrationAudit.lastCall.args[0];
+      expect(entry.status).to.equal('failed');
+      expect(entry.integrationName).to.equal('trigger-service');
+      expect(entry.integrationAction).to.equal('related-record-link');
+      expect(entry.responseSummary).to.deep.equal({
+        parentOid: 'parent-1', childOid: 'child-1', brandId: brand.id, outcome: 'not-saved', problems,
+      });
     });
   });
 
@@ -707,6 +759,30 @@ describe('TriggerService', function () {
         .stub()
         .callsFake((_b: any, u: any) => u?.username === 'editor');
       mockSails.config = { auth: { defaultPortal: 'rdmp' } };
+    });
+
+    it('rejects invalid requiredAccess values before looking up a parent', async function () {
+      const record = { metaMetadata: { brandId: brand.id }, metadata: { rdmpOid: 'rdmp-1' } };
+      for (const requiredAccess of ['write', 'Edit', 'editor', '', ' edit ', null, false, undefined]) {
+        await rejects(
+          TriggerService.hydrateFromRelatedRecord('ws-1', record, { ...baseOptions, requiredAccess }, viewer),
+          (error: unknown) => RBValidationError.isRBValidationError(error) &&
+            RBValidationError.classify(error) === 'processing' &&
+            error.displayErrors[0].code === 'invalid-hook-configuration'
+        );
+      }
+      expect(Reflect.get(globalThis, 'RecordsService').getMeta.notCalled).to.equal(true);
+    });
+
+    it('prevents hydration from a different brand even when view access would pass', async function () {
+      const record = { metaMetadata: { brandId: 'other-brand' }, metadata: { rdmpOid: 'rdmp-1' } };
+      Reflect.get(globalThis, 'BrandingService').getBrandById.withArgs('other-brand').returns({ id: 'other-brand' });
+      await rejects(
+        TriggerService.hydrateFromRelatedRecord('ws-1', record, { ...baseOptions, requiredAccess: 'view' }, viewer),
+        (error: unknown) => RBValidationError.isRBValidationError(error) &&
+          RBValidationError.classify(error) === 'authorization'
+      );
+      expect(record.metadata).to.deep.equal({ rdmpOid: 'rdmp-1' });
     });
 
     it('hydrates mapped fields, static values, and templates when caller has view access (default)', async function () {

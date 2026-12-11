@@ -85,23 +85,42 @@ Common use-cases:
 - Notify external indexing or metadata services and optionally update storage metadata (postSync).
 - Fire non-critical notifications and analytics (post).
 
-Example (pseudo-config):
+#### Linking a workspace to its parent
+
+On the workspace record type, check the caller's edit access in `hooks.onCreate.pre`.
+Configure `TriggerService.linkChildToParentRecord` in **`hooks.onCreate.post`**.
+The child already has an OID during `pre`, even if storage later rejects the
+create. The link trigger rejects pre-save use before changing the parent.
 
 ```json
-"hooks": {
-  "onCreate": {
-    "pre": [
-      
-    ],
-    "postSync": [
-      
-    ],
-    "post": [
-
-    ]
+{
+  "hooks": {
+    "onCreate": {
+      "pre": [
+        {
+          "function": "TriggerService.requireRelatedRecordEditAccess",
+          "options": { "parentRecordType": "rdmp" }
+        }
+      ],
+      "post": [
+        {
+          "function": "TriggerService.linkChildToParentRecord",
+          "options": { "parentRecordType": "rdmp" }
+        }
+      ]
+    }
   }
 }
 ```
+
+Both hooks read `metadata.parentOid` by default. The link trigger checks edit
+access again on every attempt to add the child to `metadata.workspaces` on the
+parent. If the write fails, the child stays saved. Check the integration audit
+for the `related-record-link` action. If the caller must wait for the attempt,
+`postSync` accepts the unchanged child returned by the trigger.
+
+For `TriggerService.hydrateFromRelatedRecord`, set `requiredAccess` to `"edit"`
+or `"view"`. Omitting it selects `"view"`. Any other value is a configuration error.
 
 ### onUpdate
 

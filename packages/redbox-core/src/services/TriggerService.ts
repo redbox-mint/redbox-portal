@@ -20,6 +20,7 @@
 import { Observable, of, from } from 'rxjs';
 import { concatMap, last } from 'rxjs/operators';
 import { RBValidationError, type RBValidationProblemKind } from '../model/RBValidationError';
+import { IntegrationAuditAction, IntegrationAuditName } from '../model/storage/IntegrationAuditModel';
 import { BrandingModel } from '../model/storage/BrandingModel';
 import { RecordModel } from '../model/storage/RecordModel';
 import { Services as services } from '../CoreService';
@@ -27,6 +28,7 @@ import { PopulateExportedMethods } from '../decorator/PopulateExportedMethods.de
 import { momentShim as moment } from '../shims/momentShim';
 import numeral from 'numeral';
 import { createRecordMetadataDelta } from '../RecordsService';
+import type { RecordHookPreContext } from './record-hooks/coordinator';
 
 function toJsonPointer(fieldPath: string): string {
   return (
@@ -57,6 +59,18 @@ function translateKey(key: string): string {
     return TranslationService.t(key);
   }
   return key;
+}
+
+function isLinkAuditService(value: unknown): value is Pick<typeof IntegrationAuditService, 'startAudit' | 'failAudit'> {
+  return typeof _.get(value, 'startAudit') === 'function' && typeof _.get(value, 'failAudit') === 'function';
+}
+
+function invalidHookConfiguration(message: string): RBValidationError {
+  return new RBValidationError({
+    message,
+    problemKind: 'processing',
+    displayErrors: [{ title: '@record-save-invalid-hook-configuration', code: 'invalid-hook-configuration' }],
+  });
 }
 
 function extractRelatedOid(record: unknown, paths: string[]): { oid: string; path: string } | undefined {
@@ -128,8 +142,10 @@ export namespace Services {
     oid: string,
     record: RecordLike,
     options: Record<string, unknown>,
-    user: UserLike
-  ) => Observable<unknown>;
+    user: UserLike,
+    response?: unknown,
+    context?: RecordHookPreContext
+  ) => Observable<unknown> | Promise<unknown>;
   /**
    * Trigger related functions...
    *
@@ -191,7 +207,14 @@ export namespace Services {
      *   "hooks" - array, same structure as that of hook option's "pre" and "post" fields
      * @return
      */
-    public runHooksSync(oid: string, record: RecordLike, options: Record<string, unknown>, user: UserLike) {
+    public runHooksSync(
+      oid: string,
+      record: RecordLike,
+      options: Record<string, unknown>,
+      user: UserLike,
+      response?: unknown,
+      context?: RecordHookPreContext
+    ) {
       const hookFnArray = (_.get(options, 'hooks', []) ?? []) as Array<HookConfig>;
       this.updateChronicle({ triggerRecordOid: oid, triggerHookCount: hookFnArray.length });
       const hookFnDefArray: Array<{ hookFn: HookFn; hookOpt: Record<string, unknown> | undefined }> = [];
@@ -216,7 +239,7 @@ export namespace Services {
       if (!_.isEmpty(hookFnDefArray)) {
         return from(hookFnDefArray).pipe(
           concatMap(hookDef => {
-            return hookDef.hookFn(oid, record, hookDef.hookOpt ?? {}, user);
+            return hookDef.hookFn(oid, record, hookDef.hookOpt ?? {}, user, response, context);
           }),
           last()
         );
@@ -261,9 +284,14 @@ export namespace Services {
       return false;
     }
 
-    public async validateFieldUsingRegex(oid: string, record: RecordLike, options: Record<string, unknown>) {
+    public async validateFieldUsingRegex(
+      oid: string,
+      record: RecordLike,
+      options: Record<string, unknown>,
+      user?: UserLike
+    ) {
       const triggerCondition = nonBlankString(_.get(options, 'triggerCondition'));
-      if (triggerCondition && this.metTriggerCondition(oid, record as Record<string, unknown>, options) !== 'true') {
+      if (triggerCondition && this.metTriggerCondition(oid, record as Record<string, unknown>, options, user) !== 'true') {
         return record;
       }
 
@@ -873,23 +901,29 @@ export namespace Services {
     }
 
     /**
-     * Post-save trigger that idempotently appends a child record reference to a
-     * same-brand parent record's array field using `RecordsService.mutateMetaInternal`
-     * with pre/post save triggers disabled.
+     * Configure in `hooks.onCreate.post` so the child is persisted before the
+     * parent is updated. The parent mutation skips save triggers. Return the
+     * unchanged child for callers using `postSync` after primary persistence.
      */
     public async linkChildToParentRecord(
       oid: string,
       record: RecordLike,
       options: Record<string, unknown>,
-      user?: UserLike
-    ): Promise<void> {
+      user?: UserLike,
+      _response?: unknown,
+      context?: RecordHookPreContext
+    ): Promise<RecordLike> {
+      // Only pre hooks receive the coordinator's operation context, even when an OID is already allocated.
+      if (context) {
+        throw invalidHookConfiguration('Use TriggerService.linkChildToParentRecord in hooks.onCreate.post.');
+      }
       const childOid = nonBlankString(oid);
       const parentOidPaths = normalizeStringList(_.get(options, 'parentOidPaths'));
       const paths = parentOidPaths.length > 0 ? parentOidPaths : ['metadata.parentOid'];
       const found = extractRelatedOid(record, paths);
       const brandId = nonBlankString(_.get(record, 'metaMetadata.brandId'));
       if (!childOid || !found || !brandId) {
-        return;
+        return record;
       }
 
       const parentOid = found.oid;
@@ -902,20 +936,17 @@ export namespace Services {
           details ?? reason
         );
         const auditService =
-          (globalThis as Record<string, any>).sails?.services?.integrationauditservice ??
-          (globalThis as Record<string, any>).IntegrationAuditService;
-        if (typeof auditService?.startAudit === 'function' && typeof auditService?.failAudit === 'function') {
+          sails.services?.integrationauditservice ??
+          (typeof IntegrationAuditService === 'undefined' ? undefined : IntegrationAuditService);
+        if (isLinkAuditService(auditService)) {
           try {
-            const ctx = auditService.startAudit(childOid, 'related-record-link', {
+            const ctx = auditService.startAudit(childOid, IntegrationAuditAction.relatedRecordLink, {
               brandId,
-              integrationName: 'trigger-service',
+              integrationName: IntegrationAuditName.triggerService,
               requestSummary: { parentOid, childOid, brandId },
             });
             auditService.failAudit(ctx, reason instanceof Error ? reason : new Error(String(reason)), {
-              parentOid,
-              childOid,
-              brandId,
-              ...(details ?? {}),
+              responseSummary: { parentOid, childOid, brandId, ...details },
             });
           } catch (auditError) {
             sails?.log?.warn?.(
@@ -929,7 +960,7 @@ export namespace Services {
       const brand = BrandingService.getBrandById(brandId);
       if (!brand) {
         recordLinkFailure('Brand not found for parent reverse link');
-        return;
+        return record;
       }
 
       const isValidParent = (candidate: unknown): boolean => {
@@ -947,21 +978,21 @@ export namespace Services {
         const parent = await RecordsService.getMeta(parentOid);
         if (!isValidParent(parent)) {
           recordLinkFailure('Parent record unavailable for reverse link');
-          return;
+          return record;
         }
         if (!user || !RecordsService.hasEditAccess(brand, user, roles, parent)) {
           recordLinkFailure('Initiating user no longer has edit access on parent record');
-          return;
+          return record;
         }
 
         const preCheck = ensureChildLinkEntry(_.get(parent, parentArrayPath), childOid);
         if (!preCheck.changed) {
-          return;
+          return record;
         }
 
         if (typeof RecordsService.mutateMetaInternal !== 'function') {
           recordLinkFailure('RecordsService.mutateMetaInternal is unavailable');
-          return;
+          return record;
         }
 
         let abortReason: 'noop' | 'unauthorized' | 'invalid-parent' | undefined;
@@ -994,14 +1025,14 @@ export namespace Services {
           triggerPostSaveTriggers: false,
         });
 
-        if (abortReason === 'noop') return;
+        if (abortReason === 'noop') return record;
         if (abortReason === 'unauthorized') {
           recordLinkFailure('Initiating user no longer has edit access on parent record');
-          return;
+          return record;
         }
         if (abortReason === 'invalid-parent') {
           recordLinkFailure('Parent record unavailable on retry');
-          return;
+          return record;
         }
         if (!wasInternalMutationPersisted(response)) {
           recordLinkFailure(
@@ -1015,6 +1046,7 @@ export namespace Services {
       } catch (error) {
         recordLinkFailure(error);
       }
+      return record;
     }
 
     /**
@@ -1027,7 +1059,7 @@ export namespace Services {
       options: Record<string, unknown>,
       _user?: UserLike,
       _response?: unknown,
-      context?: { operation?: string }
+      context?: RecordHookPreContext
     ) {
       if (context?.operation === 'create' || !oid) {
         return record;
@@ -1073,7 +1105,8 @@ export namespace Services {
 
     /**
      * Pre-save trigger that hydrates configured fields from a same-brand related
-     * record after verifying the caller has view (or edit) access on it.
+     * record after verifying the caller's access. Omit `requiredAccess` for
+     * view access, or specify exactly `view` or `edit`.
      */
     public async hydrateFromRelatedRecord(
       oid: string,
@@ -1084,7 +1117,10 @@ export namespace Services {
       const parentOidPaths = normalizeStringList(_.get(options, 'parentOidPaths'));
       const paths = parentOidPaths.length > 0 ? parentOidPaths : ['metadata.parentOid'];
       const allowedTypes = normalizeStringList(_.get(options, 'parentRecordType'));
-      const requiredAccess = nonBlankString(_.get(options, 'requiredAccess')) === 'edit' ? 'edit' : 'view';
+      const requiredAccess = Object.hasOwn(options, 'requiredAccess') ? options.requiredAccess : 'view';
+      if (requiredAccess !== 'view' && requiredAccess !== 'edit') {
+        throw invalidHookConfiguration('hydrateFromRelatedRecord: requiredAccess must be "view" or "edit".');
+      }
       const requireParent = String(_.get(options, 'requireParent', true)) !== 'false';
       const errorLanguageCode =
         nonBlankString(_.get(options, 'errorLanguageCode')) ?? '@related-record-access-denied';
@@ -1196,14 +1232,19 @@ export namespace Services {
      * `patch` is a lodash template yielding a JSON object of path → value; it receives the candidate and, with
      * `readSavedRecord`, its saved record. `unset` removes the listed paths.
      */
-    public async patchRecordFields(oid: string, record: RecordLike, options: {
-      triggerCondition?: string;
-      unset?: string[];
-      patch?: string;
-      readSavedRecord?: boolean;
-    }) {
+    public async patchRecordFields(
+      oid: string,
+      record: RecordLike,
+      options: {
+        triggerCondition?: string;
+        unset?: string[];
+        patch?: string;
+        readSavedRecord?: boolean;
+      },
+      user?: UserLike
+    ) {
       if (typeof options.triggerCondition === 'string' && options.triggerCondition.trim() &&
-        this.metTriggerCondition(oid, record as Record<string, unknown>, options) !== 'true') {
+        this.metTriggerCondition(oid, record as Record<string, unknown>, options, user) !== 'true') {
         return record;
       }
       const original = options.readSavedRecord && oid ? await RecordsService.getMeta(oid) : undefined;
@@ -1220,9 +1261,14 @@ export namespace Services {
      * with an `RBValidationError` when `options.triggerCondition` is met (or
      * unconditionally when omitted).
      */
-    public async rejectOperation(oid: string, record: RecordLike, options: Record<string, unknown>) {
+    public async rejectOperation(
+      oid: string,
+      record: RecordLike,
+      options: Record<string, unknown>,
+      user?: UserLike
+    ) {
       const triggerCondition = nonBlankString(_.get(options, 'triggerCondition'));
-      if (triggerCondition && this.metTriggerCondition(oid, record as Record<string, unknown>, options) !== 'true') {
+      if (triggerCondition && this.metTriggerCondition(oid, record as Record<string, unknown>, options, user) !== 'true') {
         return record;
       }
 
