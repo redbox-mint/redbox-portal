@@ -118,9 +118,13 @@ export async function runPublishDatasetProgram(
         return error;
       },
     });
+    const excluded = crate.excludedByClassification ?? 0;
     audit.complete(buildAudit, {
-      message: 'Oni RO-Crate build completed.',
+      message: excluded
+        ? `Classification policy excluded ${excluded} selected data location${excluded === 1 ? '' : 's'} from the Oni RO-Crate.`
+        : 'Oni RO-Crate build completed.',
       responseSummary: {
+        ...(excluded ? { warning: 'oni-locations-excluded-by-classification', excludedByClassification: excluded } : {}),
         site: resolvedRunContext.siteName,
         rootId: crate.rootId,
         attachmentCount: crate.attachments.length,

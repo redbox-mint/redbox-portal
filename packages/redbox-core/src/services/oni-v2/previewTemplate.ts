@@ -2,7 +2,7 @@
 // Nunjucks environment. All metadata stays in escaped text or quoted attributes.
 export const ONI_PREVIEW_TEMPLATE = `
 {% macro link(value) %}
-  {% if value is string and (value.startsWith('https://') or value.startsWith('http://')) %}
+  {% if layout.isHttpUrl(value) %}
     <a href="{{ value }}">{{ value }}</a>
   {% else %}
     {{ value }}
@@ -16,11 +16,8 @@ export const ONI_PREVIEW_TEMPLATE = `
     <h2>{{ label(item) }}</h2>
     <p>{{ item.type | join(", ") }} · {{ item.id }}</p>
     {% if item.type.includes("File") %}
-      {% if item.id.startsWith("https://") or item.id.startsWith("http://") %}
-        {{ link(item.id) }}
-      {% elif not item.id.startsWith("/") and not item.id.includes(":") and not item.id.split("/").includes("..") %}
-        <a href="{% for segment in item.id.split('/') %}{{ '/' if not loop.first }}{{ segment | urlencode }}{% endfor %}">Open file location</a>
-      {% endif %}
+      {% set href = layout.fileHref(item.id) %}
+      {% if href %}<a href="{{ href }}">Open file location</a>{% endif %}
     {% endif %}
     <dl>
       {% for uri, prop in item.props %}
@@ -63,7 +60,7 @@ export const ONI_PREVIEW_TEMPLATE = `
       <a href="#types_{{ type | urlencode }}">{{ type }} ({{ ids.length }})</a>
     {% endfor %}
   </nav>
-  <main>
+  <main data-oni-preview="{{ data.entryPoint }}">
     {{ entity(data.ids[data.entryPoint]) }}
     {% for type, ids in data.types %}
       <h2 id="types_{{ type }}">{{ type }}</h2>

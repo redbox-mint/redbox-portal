@@ -8,6 +8,7 @@ import * as sinon from 'sinon';
 import type { OniPublishingSiteConfig } from '../../../src/configmodels/OniPublishing';
 import type { DatastreamService } from '../../../src/DatastreamService';
 import type { Services as StorageManagerServices } from '../../../src/services/StorageManagerService';
+import { createRootCollectionCrate } from '../../../src/services/oni-v2/crate';
 import { createOniRepository } from '../../../src/services/oni-v2/repository';
 import type {
   OcflModuleAdapter,
@@ -17,10 +18,8 @@ import type {
 } from '../../../src/services/oni-v2/types';
 
 describe('Oni v2 OCFL repository', () => {
-  const config = {
-    rootCollection: { rootCollectionId: 'root-collection' },
-    metadata: { jsonldFilename: 'ro-crate-metadata.json' },
-  } as unknown as ResolvedOniPublishingConfigData;
+  const config = new OniPublishing();
+  config.rootCollection.rootCollectionId = 'root-collection';
   const site = {
     storage: {
       driver: 'flydrive',
@@ -162,6 +161,8 @@ describe('Oni v2 OCFL repository', () => {
 
     harness.rootObject.load.resolves();
     harness.rootObject.inventory = { files: () => [{ logicalPath: 'ro-crate-metadata.json' }] };
+    const descriptor = harness.transaction.write.firstCall.args[1];
+    harness.rootObject.getFile.returns({ text: async () => descriptor });
     harness.rootObject.update.resetHistory();
     await harness.repository.ensureRootCollection(config);
     expect(harness.rootObject.update.called).to.be.false;
@@ -184,16 +185,57 @@ describe('Oni v2 OCFL repository', () => {
     const { rootObject, transaction } = harness;
     rootObject.load.resolves();
     rootObject.inventory = { files: () => [{ logicalPath: 'ro-crate-metadata.json' }, { logicalPath: 'README' }] };
-    rootObject.getFile.returns({ text: async () => JSON.stringify({
-      '@graph': [{ '@id': 'ro-crate-metadata.json' }, { name: 'Published' }],
-    }) });
+    const published = new OniPublishing();
+    published.rootCollection.rootCollectionId = 'root-collection';
+    published.rootCollection.targetRepoColName = 'Published';
+    const original = JSON.stringify(createRootCollectionCrate(published));
+    rootObject.getFile.returns({ text: async () => original });
     await harness.repository.ensureRootCollection(publishing);
     expect(rootObject.update.firstCall.args[1]).to.equal('MERGE');
     expect(transaction.write.calledOnce).to.be.true;
     expect(transaction.write.firstCall.args[0]).to.equal('ro-crate-metadata.jsonld');
-    expect(JSON.parse(transaction.write.firstCall.args[1])['@graph']).to.deep.equal([
-      { '@id': 'ro-crate-metadata.jsonld' }, { name: 'Published' },
-    ]);
+    published.metadata.jsonldFilename = 'ro-crate-metadata.jsonld';
+    expect(JSON.parse(transaction.write.firstCall.args[1])).to.deep.equal(createRootCollectionCrate(published));
+  });
+
+  it('rejects unrelated root artifacts even when all configured paths exist', async () => {
+    const canonical = 'ro-crate-metadata.json';
+    const legacy = 'ro-crate-metadata.jsonld';
+    const other = new OniPublishing();
+    other.rootCollection.rootCollectionId = 'another-collection';
+    const valid = JSON.stringify(createRootCollectionCrate(config));
+    for (const [path, contents] of [
+      [canonical, 'not JSON'], [canonical, '{}'], [canonical, JSON.stringify(createRootCollectionCrate(other))],
+      [legacy, valid], [legacy, JSON.stringify({ '@graph': [] })],
+      ['preview.html', '<main>Unrelated page</main>'],
+      ['preview.html', '<main data-oni-preview="another-collection"></main>'],
+    ]) {
+      const publishing = new OniPublishing();
+      publishing.rootCollection.rootCollectionId = 'root-collection';
+      publishing.metadata.writeLegacyJsonld = path === legacy;
+      if (path === 'preview.html') publishing.metadata.htmlPreviewFilename = path;
+      const { repository, rootObject } = makeHarness(false, publishing);
+      rootObject.load.resolves();
+      rootObject.inventory = { files: () => [...new Set([canonical, path])].map(logicalPath => ({ logicalPath })) };
+      rootObject.getFile.callsFake((name: string) => ({ text: async () => name === path ? contents : valid }));
+      await assert.rejects(repository.ensureRootCollection(publishing), error =>
+        error instanceof RBValidationError && error.displayErrors[0].code === 'oni-root-artifact-conflict'
+      );
+      expect(rootObject.update.called).to.be.false;
+    }
+  });
+
+  it('propagates a descriptor read failure before adding missing legacy files', async () => {
+    const publishing = new OniPublishing();
+    publishing.rootCollection.rootCollectionId = 'root-collection';
+    publishing.metadata.writeLegacyJsonld = true;
+    const { repository, rootObject } = makeHarness(false, publishing);
+    rootObject.load.resolves();
+    rootObject.inventory = { files: () => [{ logicalPath: publishing.metadata.jsonldFilename }] };
+    const denied = Object.assign(new Error('access denied'), { statusCode: 403 });
+    rootObject.getFile.returns({ text: sinon.stub().rejects(denied) });
+    await assert.rejects(repository.ensureRootCollection(publishing), error => error === denied);
+    expect(rootObject.update.called).to.be.false;
   });
 
   it('does not replace a root on an ambiguous or bucket-level load failure', async () => {

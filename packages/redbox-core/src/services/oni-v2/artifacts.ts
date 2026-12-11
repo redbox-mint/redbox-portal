@@ -1,3 +1,5 @@
+import { RBValidationError } from '../../model/RBValidationError';
+import { isHttpUrl, previewFileHref } from './links';
 import { ONI_PREVIEW_TEMPLATE } from './previewTemplate';
 import domPurify = require('dompurify');
 import { CANONICAL_JSONLD_FILENAME, type OniOutputPlan } from './outputPaths';
@@ -5,7 +7,11 @@ import type { AnyRecord, OniCrateBuildResult, OniPublishInput } from './types';
 
 type PreviewRenderer = {
   ROCrate: new (data: AnyRecord, options?: AnyRecord) => unknown;
-  renderTemplate: (options: { crate: unknown; template: string; layout: unknown[] }) => Promise<string>;
+  renderTemplate: (options: {
+    crate: unknown;
+    template: string;
+    layout: { isHttpUrl: typeof isHttpUrl; fileHref(id: string): string | undefined };
+  }) => Promise<string>;
 };
 
 let cachedRenderer: PreviewRenderer | undefined;
@@ -29,6 +35,49 @@ function getPurifier(): ReturnType<typeof domPurify> {
   return cachedPurifier;
 }
 
+function artifactConflict(path: string, expected: string): never {
+  const message = `Expected ${expected} at '${path}'. Choose another path or migrate the existing root file.`;
+  throw new RBValidationError({
+    message,
+    displayErrors: [{
+      code: 'oni-root-artifact-conflict',
+      title: 'Conflicting Oni root artifact',
+      detail: message,
+      meta: { path },
+    }],
+  });
+}
+
+export function parseRootDescriptor(text: string, path: string, rootId: string): AnyRecord {
+  const expected = 'an RO-Crate descriptor for this collection';
+  let crate: AnyRecord;
+  try {
+    crate = JSON.parse(text);
+  } catch {
+    artifactConflict(path, expected);
+  }
+  const graph = crate?.['@graph'];
+  if (!crate?.['@context'] || !Array.isArray(graph)) artifactConflict(path, expected);
+  const descriptor = graph.find(entity => entity?.['@id'] === path || entity?.['@id'] === './' + path);
+  const root = graph.find(entity => entity?.['@id'] === rootId);
+  if (
+    ![descriptor?.['@type']].flat().includes('CreativeWork') ||
+    ![descriptor?.about].flat().some(reference => reference?.['@id'] === rootId) ||
+    ![root?.['@type']].flat().includes('Dataset')
+  ) {
+    artifactConflict(path, expected);
+  }
+  return crate;
+}
+
+export function validateRootPreview(html: string, path: string, rootId: string): void {
+  const { JSDOM } = require('jsdom') as typeof import('jsdom');
+  const main = JSDOM.fragment(html).querySelector('main[data-oni-preview]');
+  if (main?.getAttribute('data-oni-preview') !== rootId) {
+    artifactConflict(path, 'an Oni preview for this collection');
+  }
+}
+
 export function rewriteDescriptorReferences(crate: AnyRecord, aliases: Set<string>, filename: string): AnyRecord {
   const rewrite = (value: unknown, reference = false): unknown => {
     if (typeof value === 'string') {
@@ -47,7 +96,7 @@ export function rewriteDescriptorReferences(crate: AnyRecord, aliases: Set<strin
   return rewrite(crate) as AnyRecord;
 }
 
-export async function renderOniPreviewHtml(crate: AnyRecord): Promise<string> {
+export async function renderOniPreviewHtml(crate: AnyRecord, filename = 'ro-crate-preview.html'): Promise<string> {
   const { ROCrate, renderTemplate } = getPreviewRenderer();
   const graph = new ROCrate(
     {
@@ -56,7 +105,11 @@ export async function renderOniPreviewHtml(crate: AnyRecord): Promise<string> {
     },
     { array: true, link: true, merge: true }
   );
-  const html = await renderTemplate({ crate: graph, template: ONI_PREVIEW_TEMPLATE, layout: [] });
+  const html = await renderTemplate({
+    crate: graph,
+    template: ONI_PREVIEW_TEMPLATE,
+    layout: { isHttpUrl, fileHref: id => previewFileHref(filename, id) },
+  });
   const sanitized = getPurifier().sanitize(html, {
     WHOLE_DOCUMENT: true,
     FORBID_TAGS: ['script', 'iframe', 'object', 'embed'],
@@ -151,6 +204,6 @@ export async function writeCrateMetadataArtifacts(
     if (!existing.has(name)) await write(name, JSON.stringify(descriptor(name), null, 2));
   }
   if (plan.preview && !existing.has(plan.preview)) {
-    await write(plan.preview, await renderOniPreviewHtml(descriptor(previewTarget)));
+    await write(plan.preview, await renderOniPreviewHtml(descriptor(previewTarget), plan.preview));
   }
 }

@@ -11,6 +11,7 @@ import type {
   OniUserModel,
 } from './types';
 import type { OniPublishingConfigData } from '../../configmodels/OniPublishing';
+import { isHttpUrl } from './links';
 import { planOniOutputs, validateOutputPath } from './outputPaths';
 import { RBValidationError } from '../../model/RBValidationError';
 import {
@@ -146,20 +147,34 @@ function isSelectedDataLocation(entry: AnyRecord, config: OniPublishingConfigDat
   return config.selection.attachmentMode === 'all' || normalizeBoolean(_.get(entry, config.selection.selectedFlagPath));
 }
 
-export function getSelectedAttachments(record: OniRecordModel, config: OniPublishingConfigData): OniAttachment[] {
-  if (normalizeBoolean(_.get(record, config.selection.metadataOnlyPath))) {
-    return [];
+function selectDataLocations(record: OniRecordModel, config: OniPublishingConfigData) {
+  const selected = { attachments: [] as AnyRecord[], urls: [] as AnyRecord[], excludedByClassification: 0 };
+  if (normalizeBoolean(_.get(record, config.selection.metadataOnlyPath))) return selected;
+  const locations = _.get(record, config.selection.dataLocationsPath);
+  if (!Array.isArray(locations)) return selected;
+  for (const entry of locations) {
+    if (!isRecordValue(entry) || (entry.type !== 'attachment' && entry.type !== 'url')) continue;
+    if (!isSelectedDataLocation(entry, config)) continue;
+    if (!isPublicDataLocation(entry, config)) {
+      selected.excludedByClassification++;
+    } else if (entry.type === 'attachment') {
+      selected.attachments.push(entry);
+    } else {
+      selected.urls.push(entry);
+    }
   }
-  const dataLocations = _.get(record, config.selection.dataLocationsPath);
-  const entries = Array.isArray(dataLocations) ? (dataLocations as AnyRecord[]) : [];
+  return selected;
+}
+
+export function getSelectedAttachments(record: OniRecordModel, config: OniPublishingConfigData): OniAttachment[] {
+  return buildAttachments(selectDataLocations(record, config).attachments, config);
+}
+
+function buildAttachments(entries: AnyRecord[], config: OniPublishingConfigData): OniAttachment[] {
   const attachments: OniAttachment[] = [];
   const byLogicalPath = new Map<string, OniAttachment>();
 
   for (const entry of entries) {
-    if (entry == null || typeof entry !== 'object') continue;
-    if (String(entry.type ?? '') !== 'attachment') continue;
-    if (!isSelectedDataLocation(entry, config) || !isPublicDataLocation(entry, config)) continue;
-
     const fileId = validateAttachmentFileId(String(entry.fileId ?? ''));
     const name = String(entry.name ?? entry.originalFileName ?? '').trim();
     if (!name) {
@@ -211,19 +226,15 @@ export function getSelectedAttachments(record: OniRecordModel, config: OniPublis
 }
 
 export function getSelectedUrls(record: OniRecordModel, config: OniPublishingConfigData): string[] {
-  if (normalizeBoolean(_.get(record, config.selection.metadataOnlyPath))) {
-    return [];
-  }
-  const dataLocations = _.get(record, config.selection.dataLocationsPath);
-  const entries = Array.isArray(dataLocations) ? (dataLocations as AnyRecord[]) : [];
+  return collectUrls(selectDataLocations(record, config).urls);
+}
+
+function collectUrls(entries: AnyRecord[]): string[] {
   const seen = new Set<string>();
   const urls: string[] = [];
   for (const entry of entries) {
-    if (entry == null || typeof entry !== 'object') continue;
-    if (String(entry.type ?? '') !== 'url') continue;
-    if (!isSelectedDataLocation(entry, config) || !isPublicDataLocation(entry, config)) continue;
     const location = typeof entry.location === 'string' ? entry.location.trim() : '';
-    if (!/^https?:\/\//i.test(location) || seen.has(location)) continue;
+    if (!isHttpUrl(location) || seen.has(location)) continue;
     seen.add(location);
     urls.push(location);
   }
@@ -569,10 +580,11 @@ export async function buildOniRoCrate(input: OniCrateBuildInput): Promise<OniCra
   const now = new Date().toISOString();
   const rootId = generateArcpId(input.config.rootCollection.targetRepoNamespace, input.oid);
   const extraContext: AnyRecord = {};
-  const attachments = getSelectedAttachments(input.record, input.config);
+  const locations = selectDataLocations(input.record, input.config);
+  const attachments = buildAttachments(locations.attachments, input.config);
   // Check the complete dataset before even the root collection can be changed.
   planOniOutputs(input.config.metadata, attachments);
-  const selectedUrls = getSelectedUrls(input.record, input.config);
+  const selectedUrls = collectUrls(locations.urls);
   const fileEntities = createFileEntities(attachments);
   const graph: AnyRecord[] = [
     {
@@ -695,6 +707,7 @@ export async function buildOniRoCrate(input: OniCrateBuildInput): Promise<OniCra
     rootCollectionId: input.config.rootCollection.rootCollectionId,
     dataRecordOid,
     attachments,
+    excludedByClassification: locations.excludedByClassification,
     crateJson: {
       '@context': _.isEmpty(extraContext) ? RO_CRATE_CONTEXT : [RO_CRATE_CONTEXT, extraContext],
       '@graph': graph,

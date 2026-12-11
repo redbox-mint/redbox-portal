@@ -70,6 +70,16 @@ normal operator action with `forceRun: true`; the OCFL object is written using
 `REPLACE`, so retrying safely replaces the incomplete version before ingestion
 runs again.
 
+## Publication URLs
+
+Set each production site's `publicUrl` explicitly because Oni uses this URL
+in citations. Blank deployment values are ignored during configuration
+merging. Without another override, the built-in `public` site keeps
+`http://localhost:11000/publication` and `staging` keeps
+`http://localhost:11000`. A root-relative value such as `/datasets` uses
+`sails.config.appUrl` as its base. A custom site with no URL uses that base
+and the site name as its path.
+
 ## Publication safety
 
 Oni publishes attachments and URLs only when their information security
@@ -78,6 +88,10 @@ classification (`isc`) is `public`. This applies even when
 its default of `false` for forms that use classification. Sites whose forms
 do not collect classifications can explicitly set it to `true` to include
 locations with an absent or null `isc`. Restricted locations remain excluded.
+When classification excludes selected locations, the RO-Crate build audit
+records a warning and the count in `responseSummary.excludedByClassification`.
+Check that count when republishing older records. A publication can succeed
+with metadata alone if all selected locations are excluded.
 
 ## Migration
 
@@ -99,8 +113,18 @@ To enable the optional legacy outputs, merge these fields into
 
 The next publication adds missing descriptors and previews to the existing
 root collection, preserving its published metadata and unrelated files.
-The snapshot applies only to datasets. Use distinct relative paths for each
-output and attachment. A file cannot also serve as a directory.
+Use distinct relative paths for each output and attachment. Nested previews
+such as `preview/index.html` link to attachments from the preview directory.
+
+Before writing, Oni checks that existing root descriptors identify the
+collection and that the preview's `main` element has a matching
+`data-oni-preview` marker. An unrelated file or an older unmarked preview
+causes `oni-root-artifact-conflict`. Select a free filename or migrate the
+existing file through OCFL. Oni leaves the conflicting file untouched.
+
+The dataset-only `datapub.json` contains public fields and selected
+locations. Client-specific v4 exports may use a different structure. Check
+which fields the portal reads before switching consumers to this snapshot.
 
 Move existing `datapubs.rootCollection`, `datapubs.metadata`, and `datapubs.sites`
 values into `oniPublishing` and update the following field names.

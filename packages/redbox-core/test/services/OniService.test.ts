@@ -400,6 +400,21 @@ describe('OniService', function () {
     expect(resolved.sites.public.ingestion?.apiUrl).to.equal('http://localhost:8080');
   });
 
+  it('uses deployment-only site settings when the brand has no stored Oni configuration', function () {
+    sails.config.appUrl = 'https://portal.example.edu/';
+    const defaults = new OniPublishing();
+    defaults.sites.public.publicUrl = '/datasets';
+    defaults.sites.staging.publicUrl = '  ';
+    sails.config.brandingConfigurationDefaults = {
+      ...sails.config.brandingConfigurationDefaults,
+      oniPublishing: defaults,
+    };
+    (sails.config.brandingAware as sinon.SinonStub).withArgs('default').returns({});
+    const resolved = resolveOniPublishingConfig(publicationRecord())!;
+    expect(resolved.sites.public.publicUrl).to.equal('https://portal.example.edu/datasets');
+    expect(resolved.sites.staging.publicUrl).to.equal('http://localhost:11000');
+  });
+
   it('keeps protocol-relative site URLs instead of prefixing appUrl', function () {
     const defaults = sails.config.brandingConfigurationDefaults as unknown as { oniPublishing: { sites: Record<string, { publicUrl?: string }> } };
     sails.config.brandingConfigurationDefaults = {
@@ -900,6 +915,31 @@ describe('OniService', function () {
       structuralObjects: 2,
       searchItems: 1,
     });
+  });
+
+  it('audits only the number of selected locations excluded on republication', async function () {
+    const record = publicationRecord();
+    record.metadata.citation_url = 'https://data.example.edu/pub-1';
+    record.metadata.dataLocations = [
+      { type: 'attachment', selected: true, fileId: 'previous', name: 'private.csv' },
+      { type: 'url', selected: true, isc: 'restricted', location: 'https://internal.example.edu/private' },
+      { type: 'attachment', selected: false, fileId: 'unselected', name: 'other.csv' },
+    ];
+    const repository = {
+      ensureStorageRoot: sinon.stub().resolves(),
+      ensureRootCollection: sinon.stub().resolves(),
+      writeDatasetObject: sinon.stub().resolves(),
+    };
+    const internals = service as unknown as Record<string, (...args: unknown[]) => unknown>;
+    sinon.stub(internals, 'createRepository').returns(repository);
+    await service.exportDataset('pub-1', record, { site: 'test-site', forceRun: true }, { email: 'approver@example.edu' });
+    expect(repository.writeDatasetObject.firstCall.args[0].attachments).to.deep.equal([]);
+    const complete = IntegrationAuditService.completeAudit as sinon.SinonStub;
+    const details = complete.firstCall.args[1];
+    expect(details.responseSummary).to.include({
+      attachmentCount: 0, excludedByClassification: 2, warning: 'oni-locations-excluded-by-classification',
+    });
+    expect(JSON.stringify(details)).not.to.include('private');
   });
 
   it('publishes snake_case creators through the real metadata-only crate workflow without DOI or files', async function () {

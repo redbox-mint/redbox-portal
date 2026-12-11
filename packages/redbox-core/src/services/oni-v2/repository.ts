@@ -6,6 +6,7 @@ import * as Context from 'effect/Context';
 import * as Effect from 'effect/Effect';
 import * as Layer from 'effect/Layer';
 import {
+  AnyRecord,
   OcflModuleAdapter,
   OcflStorageAdapter,
   OniCrateBuildResult,
@@ -16,7 +17,12 @@ import {
 import { createStorageManagerOcflStoreClass, isMissingObjectError } from './flydriveOcflStore';
 import { CANONICAL_JSONLD_FILENAME, LEGACY_JSONLD_FILENAME, planOniOutputs, validateOutputPaths } from './outputPaths';
 import { createRootCollectionCrate } from './crate';
-import { buildDatapubSnapshot, writeCrateMetadataArtifacts } from './artifacts';
+import {
+  buildDatapubSnapshot,
+  parseRootDescriptor,
+  validateRootPreview,
+  writeCrateMetadataArtifacts,
+} from './artifacts';
 import { runEffectProgram } from '../integration-v2/runtime';
 
 export const OniDatastreamServiceTag = Context.Service<DatastreamService>('redbox/OniDatastreamService');
@@ -157,15 +163,35 @@ class FlydriveOniRepository implements OniOcflRepository {
     // @ocfl/ocfl 0.4 also resolves load() with no inventory for a new object.
     const existing = new Set(Array.from(root.inventory?.files() ?? [], file => file.logicalPath));
     const missing = plan.cratePaths.filter(path => !existing.has(path));
-    if (!missing.length) return;
     validateOutputPaths(missing, existing);
 
-    // Derive additions from the published descriptor so local edits survive an upgrade.
-    const source = [...plan.descriptors, CANONICAL_JSONLD_FILENAME, LEGACY_JSONLD_FILENAME]
-      .find(path => existing.has(path));
-    const rootCrate = source
-      ? JSON.parse(await root.getFile(source)!.text())
-      : createRootCollectionCrate(config);
+    // Verify every configured artifact, even if no additions are needed. Read
+    // failures must propagate separately from malformed or unrelated content.
+    const rootId = config.rootCollection.rootCollectionId;
+    const read = async (path: string) => {
+      const file = root.getFile(path);
+      if (!file) throw new Error(`Missing OCFL inventory entry for '${path}'`);
+      return file.text();
+    };
+    let source: string | undefined;
+    let published: AnyRecord | undefined;
+    for (const path of plan.descriptors) {
+      if (!existing.has(path)) continue;
+      const descriptor = parseRootDescriptor(await read(path), path, rootId);
+      source ??= path;
+      published ??= descriptor;
+    }
+    if (plan.preview && existing.has(plan.preview)) {
+      validateRootPreview(await read(plan.preview), plan.preview, rootId);
+    }
+    if (!missing.length) return;
+
+    // A renamed descriptor can still inherit edits from the previous standard name.
+    if (!source) {
+      source = [CANONICAL_JSONLD_FILENAME, LEGACY_JSONLD_FILENAME].find(path => existing.has(path));
+      if (source) published = parseRootDescriptor(await read(source), source, rootId);
+    }
+    const rootCrate = published ?? createRootCollectionCrate(config);
     await root.update(async transaction => {
       await writeCrateMetadataArtifacts(
         (filename, contents) => transaction.write(filename, contents, 'utf8'),

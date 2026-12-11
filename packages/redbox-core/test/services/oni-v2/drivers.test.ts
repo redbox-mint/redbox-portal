@@ -31,7 +31,7 @@ describe('Oni OCFL upgrades with FlyDrive', function () {
 
     delete site.storage.keyEncoding;
     config.metadata.writeLegacyJsonld = true;
-    config.metadata.htmlPreviewFilename = 'preview.html';
+    config.metadata.htmlPreviewFilename = 'preview/index.html';
     config.rootCollection.targetRepoColName = 'Changed default';
     const upgraded = open();
     await upgraded.ensureStorageRoot();
@@ -42,9 +42,9 @@ describe('Oni OCFL upgrades with FlyDrive', function () {
     const inventory = JSON.parse(await disk.driver.get(root + 'inventory.json'));
     expect(inventory.head).to.equal('v2');
     expect(Object.values(inventory.versions.v2.state).flat()).to.have.members([
-      'ro-crate-metadata.json', 'ro-crate-metadata.jsonld', 'preview.html',
+      'ro-crate-metadata.json', 'ro-crate-metadata.jsonld', 'preview/index.html',
     ]);
-    expect(await disk.driver.get(root + 'v2/content/preview.html')).to.include('Published collection');
+    expect(await disk.driver.get(root + 'v2/content/preview/index.html')).to.include('Published collection');
     const descriptor = JSON.parse(await disk.driver.get(root + 'v2/content/ro-crate-metadata.jsonld'));
     expect(descriptor['@graph'][0]['@id']).to.equal('ro-crate-metadata.jsonld');
 
@@ -65,7 +65,9 @@ describe('Oni OCFL upgrades with FlyDrive', function () {
     await upgraded.writeDatasetObject(crate, input);
     const content = prefix + 'arcp_name_repo/dataset/__object__/v1/content/';
     expect(await disk.driver.get(content + 'files/file/data.txt')).to.equal('payload');
-    expect(await disk.driver.get(content + 'preview.html')).to.include('Published dataset');
+    const preview = await disk.driver.get(content + 'preview/index.html');
+    expect(preview).to.include('Published dataset');
+    expect(preview).to.include('href="../files/file/data.txt"');
     const snapshot = JSON.parse(await disk.driver.get(content + 'datapub.json'));
     expect(snapshot.dataLocations).to.deep.equal([{ type: 'attachment', location: 'files/file/data.txt' }]);
     expect(await disk.driver.exists(content + 'files/other/unclassified.txt')).to.equal(false);

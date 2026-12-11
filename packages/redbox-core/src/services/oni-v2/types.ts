@@ -62,6 +62,7 @@ export interface OniCrateBuildResult {
   rootCollectionId: string;
   dataRecordOid: string;
   attachments: OniAttachment[];
+  excludedByClassification?: number;
   crateJson: AnyRecord;
 }
 
