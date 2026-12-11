@@ -3,6 +3,7 @@ import { createSinonStubLogger } from '../logger.test';
 let expect: Chai.ExpectStatic;
 import('chai').then(mod => (expect = mod.expect));
 import * as sinon from 'sinon';
+import i18next from 'i18next';
 import { of, from } from 'rxjs';
 import { setupServiceTestGlobals, cleanupServiceTestGlobals, createMockSails } from './testHelper';
 import { rejects } from 'node:assert/strict';
@@ -41,6 +42,43 @@ describe('TriggerService', function () {
     delete (global as any).TranslationService;
     delete (global as any).BrandingService;
     sinon.restore();
+  });
+
+  it('renders readable English errors for workspace triggers without custom language codes', async function () {
+    const english = require('../../../../language-defaults/en/translation.json');
+    const metadata = require('../../../../language-defaults/meta.json');
+    const translator = i18next.createInstance();
+    await translator.init({ lng: 'en', resources: { en: { translation: english } } });
+    (TranslationService.t as sinon.SinonStub).callsFake((key: string) => translator.t(key));
+
+    for (const [method, key] of [
+      ['rejectOperation', '@record-operation-rejected'],
+      ['requireRelatedRecordEditAccess', '@related-record-edit-access-denied'],
+      ['hydrateFromRelatedRecord', '@related-record-access-denied'],
+      ['preserveSavedFields', '@record-unavailable'],
+    ]) {
+      await rejects(TriggerService[method]('ws-1', {}, {}, {}), (error: unknown) => {
+        if (!RBValidationError.isRBValidationError(error)) return false;
+        const { title, detail } = error.displayErrors[0];
+        expect(title).to.equal(key);
+        expect(detail).to.be.a('string').and.match(/^[^@\s]/);
+        expect(detail).to.equal(english[key]);
+        expect(metadata[key].contentFormat).to.equal('plain');
+        return true;
+      });
+    }
+
+    await rejects(
+      TriggerService.requireRelatedRecordEditAccess('ws-1', {}, { errorLanguageCode: 'Select a plan.' }, {}),
+      (error: unknown) => {
+        if (!RBValidationError.isRBValidationError(error)) return false;
+        const { title, detail } = error.displayErrors[0];
+        expect(title).to.equal('@record-save-authorization-failed');
+        expect(translator.t(title ?? '')).to.match(/^[^@\s]/);
+        expect(detail).to.equal('Select a plan.');
+        return true;
+      }
+    );
   });
 
   it('patches fields using the saved record and normalizes legacy timestamps to calendar dates', async function () {
