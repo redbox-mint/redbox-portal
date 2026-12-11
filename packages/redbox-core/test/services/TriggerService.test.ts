@@ -45,8 +45,11 @@ describe('TriggerService', function () {
 
   it('patches fields using the saved record and normalizes legacy timestamps to calendar dates', async function () {
     mockSails.config.record = { calendarTimeZone: 'Australia/Sydney' };
-    const record = { metadata: { embargoUntil: null, citation: 'submitted' } };
-    (RecordsService.getMeta as sinon.SinonStub).resolves({ metadata: { date: '2026-11-26T13:00:00Z' } });
+    const metaMetadata = { brandId: 'brand-1', type: 'publication' };
+    const record = { metaMetadata, metadata: { embargoUntil: null as string | null, citation: 'submitted' } };
+    (RecordsService.getMeta as sinon.SinonStub).resolves({
+      redboxOid: 'fixture', metaMetadata, metadata: { date: '2026-11-26T13:00:00Z' },
+    });
     await TriggerService.patchRecordFields('fixture', record, {
       readSavedRecord: true,
       patch: '<%= JSON.stringify({ "metadata.embargoUntil": original.metadata.date }) %>',
@@ -142,7 +145,21 @@ describe('TriggerService', function () {
   describe('user-dependent trigger conditions', function () {
     const admin = { username: 'admin' };
     const researcher = { username: 'researcher' };
-    const triggerCondition = "<%= user.username !== 'admin' %>";
+    const triggerCondition = "  <%= user.username !== 'admin' %>  ";
+
+    for (const method of ['rejectOperation', 'patchRecordFields', 'validateFieldUsingRegex']) {
+      it(`rejects invalid conditions in ${method} before changing the candidate`, async function () {
+        const record = { metadata: { title: 'untouched' } };
+        for (const triggerCondition of ['yes', '   ', '<%= null %>', '<%= missing.value %>', false]) {
+          await rejects(
+            TriggerService[method]('oid', record, { triggerCondition, unset: ['metadata.title'] }, researcher),
+            (error: unknown) => RBValidationError.isRBValidationError(error) &&
+              error.displayErrors[0].code === 'invalid-hook-configuration'
+          );
+        }
+        expect(record.metadata.title).to.equal('untouched');
+      });
+    }
 
     it('only applies conditional patches to the initiating user who matches', async function () {
       const options = { triggerCondition, patch: '{"metadata.status":"pending"}' };
@@ -307,6 +324,19 @@ describe('TriggerService', function () {
         TriggerService.validateFieldUsingRegex('oid', { metadata: { list: 'test1' } }, options),
         (error: unknown) => RBValidationError.isRBValidationError(error)
       );
+    });
+
+    it('preserves allowed null and blank positions when trimming without stripping entries', async function () {
+      const record = { metadata: { list: [' valid ', null, '  ', undefined, 'another'] } };
+      await TriggerService.validateFieldUsingRegex('oid', record, {
+        fieldDBName: 'metadata.list',
+        arrayOfStrings: true,
+        regexPattern: '^[a-z]+$',
+        allowNulls: true,
+        stripBlankEntries: false,
+        trimLeadingAndTrailingSpacesBeforeValidation: true,
+      });
+      expect(record.metadata.list).to.deep.equal(['valid', null, '', undefined, 'another']);
     });
 
     it('should validate raw array of strings when arrayOfStrings is enabled with stripBlankEntries', async function () {
@@ -606,7 +636,7 @@ describe('TriggerService', function () {
 
       (global as any).BrandingService.getBrandById.withArgs('brand-1').returns(brand);
       (global as any).RecordsService.getMeta.callsFake(async (oid: string) =>
-        oid === 'parent-1' ? structuredClone(storedParent) : undefined
+        oid === 'parent-1' ? structuredClone(storedParent) : { ...child, redboxOid: oid }
       );
       (global as any).RecordsService.hasEditAccess = sinon.stub().returns(true);
       (global as any).RecordsService.mutateMetaInternal = sinon.stub().callsFake(async (opts: any) => {
@@ -694,7 +724,9 @@ describe('TriggerService', function () {
       const branding = Reflect.get(globalThis, 'BrandingService');
       branding.getBrandById.returns(brand);
       Object.assign(Reflect.get(globalThis, 'RecordsService'), {
-        getMeta: sinon.stub().resolves({ metaMetadata: { brandId: brand.id }, metadata: {} }),
+        getMeta: sinon.stub().callsFake(async (oid: string) => ({
+          redboxOid: oid, metaMetadata: { brandId: brand.id }, metadata: { parentOid: 'parent-1' },
+        })),
         hasEditAccess: sinon.stub().returns(true),
         mutateMetaInternal: sinon.stub().resolves({ outcome: 'not-saved', problems, wasPersisted: () => false }),
       });
@@ -715,6 +747,7 @@ describe('TriggerService', function () {
   describe('preserveSavedFields', function () {
     it('restores present fields and unsets absent fields on update, and skips on create', async function () {
       (global as any).RecordsService.getMeta.withArgs('ws-1').resolves({
+        redboxOid: 'ws-1',
         metaMetadata: { brandId: 'brand-1', type: 'genericWorkspace' },
         metadata: { rdmpOid: 'rdmp-1', rdmpTitle: 'Plan 1' },
       });
@@ -739,7 +772,7 @@ describe('TriggerService', function () {
     });
 
     it('rejects when the saved record and candidate both lack brand or type', async function () {
-      (global as any).RecordsService.getMeta.withArgs('ws-blank').resolves({ metaMetadata: {}, metadata: {} });
+      (global as any).RecordsService.getMeta.withArgs('ws-blank').resolves({ redboxOid: 'ws-blank', metaMetadata: {}, metadata: {} });
       await rejects(
         TriggerService.preserveSavedFields(
           'ws-blank',
@@ -755,6 +788,7 @@ describe('TriggerService', function () {
 
     it('rejects with processing error when saved record brand or type mismatches', async function () {
       (global as any).RecordsService.getMeta.withArgs('ws-1').resolves({
+        redboxOid: 'ws-1',
         metaMetadata: { brandId: 'brand-other', type: 'genericWorkspace' },
         metadata: {},
       });
@@ -932,9 +966,36 @@ describe('TriggerService', function () {
       expect(record.metadata.keep).to.equal('ok');
     });
 
+    it('withholds missing or mismatched saved records from patch templates', async function () {
+      const metaMetadata = { brandId: 'brand-1', type: 'publication' };
+      const record = { redboxOid: 'pub-1', metaMetadata, metadata: { title: 'T' } };
+      for (const saved of [
+        undefined,
+        { redboxOid: 'other', metaMetadata },
+        { redboxOid: 'pub-1', metaMetadata: { ...metaMetadata, brandId: 'other' } },
+        { redboxOid: 'pub-1', metaMetadata: { ...metaMetadata, type: 'other' } },
+        { redboxOid: 'pub-1', metaMetadata: {} },
+      ]) {
+        (RecordsService.getMeta as sinon.SinonStub).resolves(saved);
+        await rejects(
+          TriggerService.patchRecordFields('pub-1', record, {
+            readSavedRecord: true,
+            patch: '<%= JSON.stringify({ "metadata.copy": original }) %>',
+            unset: ['metadata.title'],
+          }, {}, undefined, { operation: 'update' }),
+          (error: unknown) => RBValidationError.isRBValidationError(error) &&
+            error.displayErrors[0].code === 'record-unavailable'
+        );
+        expect(record.metadata).to.deep.equal({ title: 'T' });
+      }
+    });
+
     it('applies a templated patch using the saved record when readSavedRecord is set', async function () {
-      (global as any).RecordsService.getMeta.withArgs('pub-1').resolves({ metadata: { embargoUntil: '2027-01-01' } });
-      const record: any = { metadata: { title: 'T' } };
+      const metaMetadata = { brandId: 'brand-1', type: 'publication' };
+      (RecordsService.getMeta as sinon.SinonStub).withArgs('pub-1').resolves({
+        redboxOid: 'pub-1', metaMetadata, metadata: { embargoUntil: '2027-01-01' },
+      });
+      const record = { metaMetadata, metadata: { title: 'T' } };
       await TriggerService.patchRecordFields('pub-1', record, {
         readSavedRecord: true,
         patch: '<%= JSON.stringify({ "metadata.embargoUntil": original.metadata.embargoUntil }) %>',

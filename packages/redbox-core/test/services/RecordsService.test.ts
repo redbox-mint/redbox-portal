@@ -15157,10 +15157,11 @@ describe('RecordsService', function () {
       type StoredRecord = {
         redboxOid: string;
         revision: number;
-        metadata: { title?: string; workspaces?: { id: string }[] };
+        metadata: { title?: string; parentOid?: string; workspaces?: unknown };
         authorization: { edit: string[] };
       };
       let parent: StoredRecord;
+      let failAudit: sinon.SinonStub;
       let previousRecords: unknown;
       let beforeWrite: (() => Promise<void>) | undefined;
       const children = new Map<string, StoredRecord>();
@@ -15170,6 +15171,8 @@ describe('RecordsService', function () {
         previousRecords = Reflect.get(globalThis, 'RecordsService');
         Object.assign(globalThis, { RecordsService });
         mockSails.services.triggerservice = new TriggerServices.Trigger().exports();
+        failAudit = sinon.stub();
+        mockSails.services.integrationauditservice = { startAudit: sinon.stub().returns({}), failAudit };
         parent = internalRecord(1);
         beforeWrite = undefined;
         children.clear();
@@ -15222,7 +15225,7 @@ describe('RecordsService', function () {
       it('applies authorization guards to the initiating user before storage', async function () {
         const guard = {
           function: 'sails.services.triggerservice.rejectOperation',
-          options: { triggerCondition: "<%= user && user.username !== 'admin' %>", problemKind: 'authorization' },
+          options: { triggerCondition: "  <%= user && user.username !== 'admin' %>  ", problemKind: 'authorization' },
         };
         const denied = await createChild({ pre: [guard] });
         expect(denied.outcome).to.equal('not-saved');
@@ -15243,6 +15246,49 @@ describe('RecordsService', function () {
         expect(result.outcome).to.equal('saved');
         expect(mockStorageService.create.firstCall.args[1].redboxOid).to.equal(result.oid);
         expect(mockStorageService.create.firstCall.args[1].metadata.parentOid).to.equal(parent.redboxOid);
+      });
+
+      it('does not read the allocated child OID when patching a create', async function () {
+        const lookup = sinon.spy(RecordsService, 'getMeta');
+        const result = await createChild({
+          pre: [{
+            function: 'sails.services.triggerservice.patchRecordFields',
+            options: {
+              readSavedRecord: true,
+              patch: '<%= JSON.stringify({ "metadata.title": original === undefined ? "new" : "existing" }) %>',
+            },
+          }],
+        });
+        expect(result.outcome).to.equal('saved');
+        expect(children.get(result.oid)?.metadata.title).to.equal('new');
+        expect(lookup.calledBefore(mockStorageService.create)).to.equal(false);
+      });
+
+      it('persists removals by preserveSavedFields and patchRecordFields through the update pipeline', async function () {
+        const pre = [
+          { function: 'sails.services.triggerservice.preserveSavedFields', options: { fields: ['metadata.injected'] } },
+          {
+            function: 'sails.services.triggerservice.patchRecordFields',
+            options: {
+              readSavedRecord: true,
+              patch: '<%= JSON.stringify({ "metadata.title": original.metadata.title + " edited" }) %>',
+              unset: ['metadata.secret'],
+            },
+          },
+        ];
+        (RecordTypesService.get as sinon.SinonStub).returns(of({
+          name: 'rdmp', hooks: { onUpdate: { pre } }, concurrentModification: { mode: 'strict' },
+        }));
+        const candidate = internalRecord(1);
+        Object.assign(candidate.metadata, { injected: 'forged' });
+        const result = await RecordsService.updateMeta(
+          { id: 'brand-1' }, parent.redboxOid, candidate, { username: 'editor', roles: [] }, true, false, {}, undefined,
+          createRecordSaveContext({
+            routeFamily: 'browser', operation: 'update', concurrency: { expectedRevision: 1, entityTagSupplied: false },
+          })
+        );
+        expect(result.outcome, JSON.stringify(result.problems)).to.equal('saved');
+        expect(parent.metadata).to.deep.equal({ title: 'baseline edited' });
       });
 
       it('rejects a misplaced pre-save link before it can change the parent', async function () {
@@ -15268,6 +15314,57 @@ describe('RecordsService', function () {
           expect(children.has(result.oid)).to.equal(true);
           expect(mockStorageService.create.calledBefore(mockStorageService.updateMeta)).to.equal(true);
           expect(parent.metadata.workspaces).to.deep.equal([{ id: result.oid }]);
+        });
+      }
+
+      for (const value of [{ id: 'old', reference: 'RDS-123' }, 'legacy', null, false]) {
+        it(`leaves an existing ${JSON.stringify(value)} link target intact and audits the failure`, async function () {
+          parent.metadata.workspaces = value;
+          const result = await createChild();
+          expect(result.outcome).to.equal('saved');
+          expect(parent.metadata.workspaces).to.deep.equal(value);
+          expect(mockStorageService.updateMeta.notCalled).to.equal(true);
+          expect(failAudit.calledOnce).to.equal(true);
+          expect(failAudit.firstCall.args[1].message).to.contain('not an array');
+        });
+      }
+
+      it('rejects a nested target that would overwrite a scalar ancestor', async function () {
+        await createChild({ post: [{ ...link, options: { parentArrayPath: 'metadata.title.workspaces' } }] });
+        expect(parent.metadata.title).to.equal('baseline');
+        expect(mockStorageService.updateMeta.notCalled).to.equal(true);
+        expect(failAudit.calledOnce).to.equal(true);
+      });
+
+      it('preserves a non-array target introduced between attempts', async function () {
+        mockStorageService.updateMeta.onFirstCall().callsFake(async (_brand: unknown, oid: string) => {
+          parent.revision++;
+          parent.metadata.workspaces = { id: 'concurrent' };
+          return { success: false, oid, applicationState: 'not-applied', nonApplicationReason: 'stale-revision' };
+        });
+        const result = await createChild();
+        expect(result.outcome).to.equal('saved');
+        expect(parent.metadata.workspaces).to.deep.equal({ id: 'concurrent' });
+        expect(mockStorageService.updateMeta.calledOnce).to.equal(true);
+        expect(failAudit.firstCall.args[1].message).to.contain('not an array');
+      });
+
+      for (const change of ['deleted', 'reassigned', 'moved to another brand']) {
+        it(`skips the detached link if the child was ${change} after creation`, async function () {
+          // The detached hook has its original snapshot when it starts reading the parent.
+          mockStorageService.getMeta.withArgs(parent.redboxOid).callsFake(async () => {
+            for (const [oid, child] of children) {
+              if (change === 'deleted') children.delete(oid);
+              else if (change === 'reassigned') child.metadata.parentOid = 'another-parent';
+              else Object.assign(child, { metaMetadata: { brandId: 'another-brand' } });
+            }
+            return structuredClone(parent);
+          });
+          const result = await createChild();
+          expect(result.outcome).to.equal('saved');
+          expect(mockStorageService.updateMeta.notCalled).to.equal(true);
+          expect(failAudit.calledOnce).to.equal(true);
+          expect(failAudit.firstCall.args[1].message).to.contain('Child record unavailable');
         });
       }
 
