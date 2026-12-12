@@ -47,6 +47,8 @@ function visitContractNode(node: ContractNode): string {
       return `object:${Object.keys(node.properties).length}`;
     case 'array':
       return `array:${visitContractNode(node.items)}`;
+    case 'union':
+      return `union:${node.alternatives.map(visitContractNode).join('|')}`;
     case 'any':
       return `any:${node.reason ?? 'unspecified'}`;
     case 'conditional':

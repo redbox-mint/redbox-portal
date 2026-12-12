@@ -57,15 +57,18 @@ describe('RecordTypesService', function () {
       find: sinon.stub().returns(mockDeferred([])),
       create: sinon.stub().returns(mockDeferred({})),
       destroy: sinon.stub().returns(mockDeferred([])),
+      updateOne: sinon.stub(),
       findOne: sinon.stub().returns(mockDeferred({})),
     };
 
+    (global as any).WorkflowStep = { destroy: sinon.stub().resolves([]) };
     service = new Services.RecordTypes();
   });
 
   afterEach(function () {
     cleanupServiceTestGlobals();
     delete (global as any).RecordType;
+    delete (global as any).WorkflowStep;
     sinon.restore();
   });
 
@@ -116,24 +119,31 @@ describe('RecordTypesService', function () {
       });
     });
 
-    it('should destroy and recreate if bootstrapAlways is true', async function () {
-      mockSails.config.appmode.bootstrapAlways = true;
+    it('refreshes current definitions and retains a removed type even with bootstrapAlways', async function () {
       const brand = { id: 'brand1' };
+      const current = { id: 'dataset-id', name: 'dataset', key: 'brand1_dataset', branding: brand.id, recordSchema: null, definitionSettings: { removedOption: true } };
+      const removed = { id: 'old-id', name: 'old', key: 'brand1_old', branding: brand.id };
+      const types = (global as any).RecordType;
+      types.find.resolves([current, removed]);
+      const set = sinon.stub().callsFake(values => Promise.resolve({ ...current, ...values }));
+      types.updateOne.returns({ set });
+      types.destroy.resolves([]);
+      mockSails.config.recordSchema = { enabled: true };
+      mockSails.config.recordtype.dataset.extensionSetting = { enabled: true };
+      mockSails.config.appmode.refreshConfiguredDefinitions = true;
 
-      (global as any).RecordType.find.resolves([{ name: 'old' }]);
-      (global as any).RecordType.destroy.resolves([]);
+      const refreshed = await service.bootstrap(brand as any);
+      expect(refreshed).to.have.length(2);
+      expect(refreshed[0]).to.include({ id: current.id });
+      expect(refreshed[0].definitionSettings).to.deep.equal({ extensionSetting: { enabled: true } });
+      expect(service.getAllCache()).to.deep.equal(refreshed);
+      expect(types.updateOne.calledWithExactly({ id: current.id })).to.equal(true);
+      expect(types.destroy.called).to.equal(false);
 
-      const createDeferred = (data: unknown) => {
-        const deferred = { exec: sinon.stub().yields(null, data), fetch: () => deferred };
-        return deferred;
-      };
-      (global as any).RecordType.create.callsFake((data: unknown) => createDeferred(data));
-
-      const result = await service.bootstrap(brand as any);
-
-      expect((global as any).RecordType.destroy.called).to.be.true;
-      expect((global as any).RecordType.create.called).to.be.true;
-      expect(result).to.have.length(1);
+      mockSails.config.appmode.bootstrapAlways = true;
+      expect(await service.bootstrap(brand as any)).to.have.length(2);
+      expect(types.destroy.called).to.equal(false);
+      expect(types.create.called).to.equal(false);
     });
 
     it('rejects an unsupported configured record-schema override before persistence when enabled', async function () {
@@ -295,7 +305,6 @@ describe('RecordTypesService', function () {
         (global as any).RecordType.findOne.alwaysCalledWith(
           sinon.match({
             where: { branding: 'brand1', name: 'dataset' },
-            select: ['concurrentModification'],
           })
         )
       ).to.equal(true);
@@ -362,6 +371,19 @@ describe('RecordTypesService', function () {
       const types = [{ name: 'dataset', concurrentModification: { mode: 'strict' } }];
       (global as any).RecordType.find.resolves(types);
       expect(await service.bootstrap({ id: 'brand1' } as any)).to.deep.equal(types);
+    });
+  });
+
+  describe('field projection', function () {
+    it('returns full rows for a wildcard selection and projects named fields', async function () {
+      const brand = { id: 'brand1' };
+      const row = { id: 'rt1', name: 'type1', packageType: 'rdmp', hooks: { onCreate: {} } };
+      (global as any).RecordType.find.returns({ exec: sinon.stub().yields(null, [row]) });
+      const all = await new Promise((resolve, reject) => service.getAll(brand as any, ['*']).subscribe(resolve, reject));
+      expect(all).to.deep.equal([row]);
+      (global as any).RecordType.find.returns({ exec: sinon.stub().yields(null, [row]) });
+      const named = await new Promise((resolve, reject) => service.getAll(brand as any, ['name']).subscribe(resolve, reject));
+      expect(named).to.deep.equal([{ id: 'rt1', name: 'type1' }]);
     });
   });
 

@@ -234,6 +234,14 @@ function nodeMetrics(node: ContractNode, depth = 0): NodeMetrics {
       const child = nodeMetrics(node.items, depth + 1);
       return { depth: Math.max(depth, child.depth), properties: child.properties };
     }
+    case 'union':
+      return node.alternatives.reduce(
+        (metrics, alternative) => {
+          const child = nodeMetrics(alternative, depth + 1);
+          return { depth: Math.max(metrics.depth, child.depth), properties: metrics.properties + child.properties };
+        },
+        { depth, properties: node.alternatives.length }
+      );
     case 'object': {
       let deepest = depth;
       let properties = Object.keys(node.properties).length;

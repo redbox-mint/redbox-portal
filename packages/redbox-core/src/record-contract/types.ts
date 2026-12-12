@@ -59,6 +59,11 @@ export interface ContractArrayNode extends ContractNodeBase {
   readonly items: ContractNode;
 }
 
+export interface ContractUnionNode extends ContractNodeBase {
+  readonly kind: 'union';
+  readonly alternatives: readonly ContractNode[];
+}
+
 export interface ContractAnyNode extends ContractNodeBase {
   readonly kind: 'any';
   readonly reason?: 'unsupported-component' | 'unrepresentable-condition' | 'incompatible-read-variants';
@@ -99,6 +104,7 @@ export type ContractNode =
   | ContractScalarNode
   | ContractObjectNode
   | ContractArrayNode
+  | ContractUnionNode
   | ContractAnyNode
   | ContractConditionalNode;
 

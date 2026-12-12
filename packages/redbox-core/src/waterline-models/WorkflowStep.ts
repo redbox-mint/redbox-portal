@@ -4,6 +4,9 @@ import { FormAttributes } from './Form';
 
 @Entity('workflowstep')
 export class WorkflowStepClass {
+  @Attr({ type: 'boolean' })
+  public refreshManaged?: boolean;
+
   @Attr({ type: 'string', required: true })
   public name!: string;
 
@@ -28,6 +31,7 @@ export const WorkflowStepWLDef = toWaterlineModelDef(WorkflowStepClass);
 
 // Type interface for backwards compatibility
 export interface WorkflowStepAttributes extends Sails.WaterlineAttributes {
+  refreshManaged?: boolean;
   config: Record<string, unknown>;
   form?: string | number | FormAttributes;
   hidden?: boolean;

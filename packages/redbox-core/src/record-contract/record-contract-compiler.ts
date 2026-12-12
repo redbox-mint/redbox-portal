@@ -376,6 +376,16 @@ function validateContractNode(node: ContractNode, baseDepth: number, maxDepth: n
       case 'array':
         pending.push({ node: currentNode.items, depth: current.depth + 1 });
         break;
+      case 'union':
+        if (!Array.isArray(currentNode.alternatives) || !currentNode.alternatives.length) {
+          throw new Error('Union nodes require alternatives.');
+        }
+        propertyCount += currentNode.alternatives.length;
+        if (propertyCount > maxProperties) throw new ContractNodeLimitError('properties');
+        for (const alternative of currentNode.alternatives) {
+          pending.push({ node: alternative, depth: current.depth + 1 });
+        }
+        break;
       case 'any':
         break;
       case 'conditional':
@@ -1268,6 +1278,8 @@ export class RecordContractCompiler {
 
 function containsPermissiveNode(node: ContractNode): boolean {
   switch (node.kind) {
+    case 'union':
+      return node.alternatives.some(containsPermissiveNode);
     case 'any':
       return node.reason !== undefined;
     case 'array':

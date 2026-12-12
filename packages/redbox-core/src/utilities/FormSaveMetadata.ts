@@ -1,5 +1,5 @@
 import { createHmac, randomBytes } from 'node:crypto';
-import type { FormRowProofs } from '@researchdatabox/sails-ng-common';
+import type { FormRowProofs, MetadataValueType, MetadataValueTypes } from '@researchdatabox/sails-ng-common';
 import { hydratedName, selectionPropertyNames } from './FormEditProjection';
 
 type Metadata = Record<string, unknown>;
@@ -8,6 +8,7 @@ interface FieldSchema {
   properties?: Record<string, FieldSchema>;
   optionalProperties?: Record<string, FieldSchema>;
   elements?: FieldSchema;
+  metadata?: { valueTypes?: MetadataValueTypes };
   selection?: 'record' | 'typeahead';
   defaultBlankRow?: boolean;
   retainExistingRowsOnly?: boolean;
@@ -115,39 +116,65 @@ function fields(schema: FieldSchema) {
   return { ...schema.properties, ...schema.optionalProperties };
 }
 
+function legacyTypeaheadPair(value: Metadata, schema: FieldSchema, permitted: Record<string, FieldSchema>) {
+  // The save schema carries optionObjectPropertyTypes on the declared fields.
+  if (schema.selection === 'typeahead' && typeof value.label === 'string' && typeof value.value === 'string' &&
+      !Object.values(permitted).some(field => field.metadata?.valueTypes !== undefined)) {
+    return { label: value.label, value: value.value };
+  }
+  return undefined;
+}
+
+function matchesValueType(value: unknown, type: MetadataValueType): boolean {
+  switch (type) {
+    case 'null': return value === null;
+    case 'object': return _.isPlainObject(value);
+    case 'integer': return Number.isInteger(value);
+    case 'number': return typeof value === 'number' && Number.isFinite(value);
+    default: return typeof value === type;
+  }
+}
+
 function selectionIsUnchanged(previous: unknown, submitted: unknown, schema: FieldSchema): boolean {
   if (_.isEqual(previous, submitted)) return true;
   if (!_.isPlainObject(previous) || !_.isPlainObject(submitted)) return false;
   const stored = previous as Metadata;
-  const fieldsInForm = Object.keys(fields(schema));
+  const formFields = fields(schema);
+  const fieldsInForm = Object.keys(formFields);
   const permitted = schema.selection === 'typeahead' ? selectionPropertyNames(stored, fieldsInForm) : fieldsInForm;
   const projected = Object.fromEntries(permitted.filter(key => Object.hasOwn(stored, key)).map(key => [key, stored[key]]));
-  if (permitted.includes('name')) {
+  if (permitted.includes('name') && formFields.name?.metadata?.valueTypes === undefined) {
     const name = hydratedName(stored);
     if (name !== undefined) projected.name = name;
   }
   return _.isEqual(projected, submitted);
 }
 
-function hasStoredOnlyValue(value: unknown, schema: FieldSchema, submitted?: unknown): boolean {
+function hasStoredOnlyValue(value: unknown, schema: FieldSchema, submitted?: unknown, allowVisibleSelections = false): boolean {
   if (schema.retainExistingRowsOnly) return Array.isArray(value) && value.length > 0;
   if (schema.selection) {
-    return submitted !== undefined && selectionIsUnchanged(value, submitted, schema) && !_.isEqual(value, mergeValue(undefined, submitted, schema));
+    if (!_.isPlainObject(value) || !selectionIsUnchanged(value, submitted, schema)) return false;
+    if (!_.isEqual(value, submitted)) return true;
+    if (allowVisibleSelections) return false;
+    const stored = value as Metadata;
+    const permitted = fields(schema);
+    const legacyPair = legacyTypeaheadPair(stored, schema, permitted) ?? {};
+    return Object.keys(stored).some(key => !Object.hasOwn(permitted, key) && !Object.hasOwn(legacyPair, key));
   }
   if (schema.elements && Array.isArray(value)) {
     const element = schema.elements;
     if (Array.isArray(submitted) && value.length === submitted.length && matchesSubmittedFields(value, submitted, schema)) {
-      return value.some((row, index) => hasStoredOnlyValue(row, element, submitted[index]));
+      return value.some((row, index) => hasStoredOnlyValue(row, element, submitted[index], allowVisibleSelections));
     }
     return value.some(row => hasStoredOnlyValue(row, element) ||
-      (Array.isArray(submitted) && submitted.some(candidate => hasStoredOnlyValue(row, element, candidate))));
+      (Array.isArray(submitted) && submitted.some(candidate => hasStoredOnlyValue(row, element, candidate, allowVisibleSelections))));
   }
   if (_.isPlainObject(value) && (schema.properties || schema.optionalProperties)) {
     const permitted = fields(schema);
     const input = _.isPlainObject(submitted) ? submitted as Metadata : undefined;
     return Object.entries(value as Metadata).some(([key, child]) =>
       !Object.hasOwn(permitted, key) || (input !== undefined && !Object.hasOwn(input, key)) ||
-      hasStoredOnlyValue(child, permitted[key], input?.[key])
+      hasStoredOnlyValue(child, permitted[key], input?.[key], allowVisibleSelections)
     );
   }
   return false;
@@ -199,9 +226,10 @@ function hasIdentityField(value: unknown, schema: FieldSchema): boolean {
 }
 
 function mergeRows(previous: unknown[], changed: unknown[], element: FieldSchema, path: Path): unknown[] {
-  const submitted = changed.map(row => mergeValue(undefined, row, element));
-  if (!submitted.length || !previous.length || !(element.properties || element.optionalProperties || element.elements)) {
-    return submitted;
+  // An exactly unchanged list keeps its stored values, including ones predating declared types.
+  if (_.isEqual(previous, changed)) return previous;
+  if (!changed.length || !previous.length || !(element.properties || element.optionalProperties || element.elements)) {
+    return changed.map((row, index) => mergeValue(undefined, row, element, undefined, [...path, index]));
   }
 
   // An unchanged visible list keeps its stored order, including duplicate rows.
@@ -224,6 +252,12 @@ function mergeRows(previous: unknown[], changed: unknown[], element: FieldSchema
     'The submitted repeatable rows cannot be safely matched to their stored values.'
   );
   const singleRowEdit = previous.length === 1 && changed.length === 1;
+  // A rename can leave the sole row without an identity match. An unchanged,
+  // fully submitted selection can carry through if the row has no hidden values.
+  if (singleRowEdit && !element.selection && !candidates[0].length &&
+      !hasStoredOnlyValue(previous[0], element, changed[0], true)) {
+    return [mergeValue(previous[0], changed[0], element, undefined, [...path, 0])];
+  }
   const merged = changed.map((row, index) => {
     const matches = candidates[index];
     const needsPreservation = matches.some(candidate => hasStoredOnlyValue(previous[candidate], element, row));
@@ -232,12 +266,10 @@ function mergeRows(previous: unknown[], changed: unknown[], element: FieldSchema
       if (!identifiable || matches.length !== 1 || matchCounts[matches[0]] !== 1) throw ambiguous();
     }
     const match = matches.find(candidate => !used.has(candidate));
-    if (match === undefined) {
-      unmatched.push(row);
-      return submitted[index];
-    }
-    used.add(match);
-    return matches.length === 1 ? mergeValue(previous[match], row, element, undefined, [...path, index]) : submitted[index];
+    if (match === undefined) unmatched.push(row);
+    else used.add(match);
+    const stored = match !== undefined && matches.length === 1 ? previous[match] : undefined;
+    return mergeValue(stored, row, element, undefined, [...path, index]);
   });
 
   if (unmatched.some(row => previous.some((value, index) => !used.has(index) && hasStoredOnlyValue(value, element, row)))) {
@@ -280,14 +312,8 @@ function mergeValue(previous: unknown, changed: unknown, schema: FieldSchema, ro
   if (schema.properties || schema.optionalProperties) {
     if (schema.selection && selectionIsUnchanged(previous, changed, schema)) return previous;
     if (_.isPlainObject(changed)) {
-      const input = changed as Metadata;
-      const existing = !schema.selection && _.isPlainObject(previous) ? previous as Metadata : undefined;
-      const merged = mergeFormSaveMetadata(existing, input, schema, schema.selection ? undefined : rows, path);
-      // Option-object fields can also hold the label/value shape written by earlier forms.
-      if (schema.selection === 'typeahead' && typeof input.label === 'string' && typeof input.value === 'string') {
-        return { label: input.label, value: input.value, ...merged };
-      }
-      return merged;
+      const existing = _.isPlainObject(previous) ? previous as Metadata : undefined;
+      return mergeFormSaveMetadata(existing, changed as Metadata, schema, schema.selection ? undefined : rows, path);
     }
     if (schema.selection && typeof changed === 'string') {
       return changed;
@@ -297,16 +323,24 @@ function mergeValue(previous: unknown, changed: unknown, schema: FieldSchema, ro
     }
     throw new FormSaveInputError('Clear editable fields individually when a group contains fields outside the editable form.');
   }
+  const valueTypes = schema.metadata?.valueTypes;
+  if (valueTypes && !_.isEqual(previous, changed) && !valueTypes.some(type =>
+    typeof type === 'string'
+      ? matchesValueType(changed, type)
+      : Array.isArray(changed) && changed.every(item => type.items.some(itemType => matchesValueType(item, itemType)))
+  )) {
+    throw new FormSaveInputError(`Invalid value type for ${path.join('.')}.`);
+  }
   return changed;
 }
 
 export function mergeFormSaveMetadata(previous: Metadata | undefined, submitted: Metadata, schema: FieldSchema, rows?: FormRowSave, path: Path = []): Metadata {
   const permitted = fields(schema);
-  const merged = { ...previous };
+  const merged: Metadata = schema.selection ? legacyTypeaheadPair(submitted, schema, permitted) ?? {} : { ...previous };
   for (const [key, value] of Object.entries(submitted)) {
     if (!Object.hasOwn(permitted, key)) continue;
     const stored = previous && Object.hasOwn(previous, key);
-    if (previous && path.some(part => typeof part === 'number') && key === 'name') {
+    if (!schema.selection && previous && path.some(part => typeof part === 'number') && key === 'name') {
       const legacyName = hydratedName(previous);
       if (legacyName !== previous.name) {
         if (value === legacyName) continue;
@@ -317,7 +351,7 @@ export function mergeFormSaveMetadata(previous: Metadata | undefined, submitted:
     }
     // A missing value can appear as an empty control or a default blank row in the form.
     const childPath = [...path, key];
-    if (previous && !stored && isBlankInput(value, permitted[key])) {
+    if (!schema.selection && previous && !stored && isBlankInput(value, permitted[key])) {
       if (rows) mergeValue(undefined, value, permitted[key], rows, childPath);
       continue;
     }

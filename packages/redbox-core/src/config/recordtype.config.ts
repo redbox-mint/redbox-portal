@@ -232,6 +232,8 @@ export interface RecordTypeIntegrationStatusConfig {
 }
 
 export interface RecordTypeDefinition {
+  /** Apply the authoritative forms' metadataWritePolicy at save time. */
+  enforceFormWritePolicy?: boolean;
   reporting?: RecordTypeReportingConfig;
   packageType: string;
   packageName?: string;

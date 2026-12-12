@@ -124,7 +124,9 @@ export class TypeaheadInputComponent extends FormFieldBaseComponent<TypeaheadInp
   private labelField = 'label';
   private valueField = 'value';
   private valueMode: TypeaheadValueMode = 'value';
+  private storeFreeTextAsString = false;
   private optionObjectFields: Record<string, string> = {};
+  private storedOptionObjectFields = new Set<string>();
   private cacheResults = true;
   private historicalVocabMode: HistoricalVocabMode = 'hide';
   private hasHistoricalOrUnknownModelValue = false;
@@ -191,11 +193,16 @@ export class TypeaheadInputComponent extends FormFieldBaseComponent<TypeaheadInp
     // optionObjectFields is meaningful only for valueMode: 'optionObject'; it
     // maps persisted field names to paths on the selected option/raw lookup row.
     this.optionObjectFields = this.normalizeOptionObjectFields(cfg.optionObjectFields);
+    this.storedOptionObjectFields = new Set([
+      ...Object.keys(this.optionObjectFields),
+      ...Object.keys(cfg.optionObjectPropertyTypes ?? {}),
+    ]);
     this.minChars = Number.isInteger(cfg.minChars) && (cfg.minChars ?? 0) >= 0 ? Number(cfg.minChars) : 2;
     this.debounceMs = Number.isInteger(cfg.debounceMs) && (cfg.debounceMs ?? 0) >= 0 ? Number(cfg.debounceMs) : 250;
     this.maxResults = Number.isInteger(cfg.maxResults) && (cfg.maxResults ?? 0) > 0 ? Number(cfg.maxResults) : 25;
     this.graphqlLookup = false;
     this.valueMode = cfg.valueMode === 'optionObject' ? 'optionObject' : 'value';
+    this.storeFreeTextAsString = cfg.freeTextValueMode === 'string';
     this.allowFreeText = cfg.requireSelection !== true && this.canStoreFreeTextValue();
     this.cacheResults = cfg.cacheResults ?? (this.sourceType !== 'namedQuery' && this.sourceType !== 'service');
     this.historicalVocabMode = cfg.historicalVocabMode === 'disable' ? 'disable' : 'hide';
@@ -279,26 +286,15 @@ export class TypeaheadInputComponent extends FormFieldBaseComponent<TypeaheadInp
       this.statusMessage = '';
     }
     const text = String(this.displayControl.value ?? '').trim();
-    if (text && !this.allowFreeText) {
-      // requireSelection: free text is not permitted. Discard whatever was typed
-      // and restore the last confirmed lookup selection, clearing the model when
-      // no selection has ever been made.
-      this.setDisplayValue(this.lastConfirmedDisplayValue);
-      if (!this.lastConfirmedDisplayValue) {
-        this.setModelValue(null);
-      } else {
-        this.formControl.markAsTouched();
-      }
-      return;
-    }
-    // A confirmed display can consist entirely of spaces. Explicitly clearing the
-    // input already resets the confirmation in onInputTextChanged.
-    if (this.lastConfirmedDisplayValue && text === this.lastConfirmedDisplayValue.trim()) {
+    // Input changes already handle explicit clears. A stored value can display
+    // as empty even when the user has made no edit.
+    if (!text || text === this.lastConfirmedDisplayValue.trim()) {
       this.formControl.markAsTouched();
       return;
     }
-    if (!text) {
-      this.setModelValue(null);
+    if (!this.allowFreeText) {
+      this.setDisplayValue(this.lastConfirmedDisplayValue);
+      this.formControl.markAsTouched();
       return;
     }
     this.setModelFromFreeText(text);
@@ -573,7 +569,7 @@ export class TypeaheadInputComponent extends FormFieldBaseComponent<TypeaheadInp
 
   private setModelFromFreeText(text: string): void {
     this.setHistoricalLookupState(this.sourceType === 'vocabulary');
-    if (this.valueMode === 'optionObject') {
+    if (this.valueMode === 'optionObject' && !this.storeFreeTextAsString) {
       const freeTextValue: TypeaheadInputModelOptionValue = {
         label: text,
         value: text,
@@ -712,7 +708,7 @@ export class TypeaheadInputComponent extends FormFieldBaseComponent<TypeaheadInp
     if (typeof value['label'] === 'string' && typeof value['value'] === 'string') {
       return true;
     }
-    return this.hasOptionObjectFields() && Object.keys(this.optionObjectFields).some(fieldName => fieldName in value);
+    return Object.keys(value).some(fieldName => this.storedOptionObjectFields.has(fieldName));
   }
 
   private normalizeOptionObjectFields(value: unknown): Record<string, string> {
@@ -786,7 +782,7 @@ export class TypeaheadInputComponent extends FormFieldBaseComponent<TypeaheadInp
   }
 
   private canStoreFreeTextValue(): boolean {
-    if (this.valueMode !== 'optionObject' || !this.hasOptionObjectFields()) {
+    if (this.storeFreeTextAsString || this.valueMode !== 'optionObject' || !this.hasOptionObjectFields()) {
       return true;
     }
     return Object.entries(this.optionObjectFields).some(([fieldName, sourcePath]) =>
@@ -823,15 +819,21 @@ export class TypeaheadInputComponent extends FormFieldBaseComponent<TypeaheadInp
 
   // Display helpers accept both legacy label/value objects and configured objects.
   private getOptionObjectLabel(value: Record<string, unknown>): string {
-    return String(
-      value['label'] ??
-      this.getConfiguredStoredValue(value, this.labelField, this.isConfiguredLabelField.bind(this)) ??
-      value[this.labelField] ??
-      this.getConfiguredStoredValue(value, this.valueField, this.isConfiguredValueField.bind(this)) ??
-      value[this.valueField] ??
-      value['value'] ??
-      ''
-    );
+    const candidates = [
+      value['label'],
+      this.getConfiguredStoredValue(value, this.labelField, this.isConfiguredLabelField.bind(this)),
+      value[this.labelField],
+      this.getConfiguredStoredValue(value, this.valueField, this.isConfiguredValueField.bind(this)),
+      value[this.valueField],
+      value['value'],
+      value['dc_title'],
+      value['title'],
+    ];
+    for (const candidate of candidates) {
+      const label = String(candidate ?? '');
+      if (label) return label;
+    }
+    return '';
   }
 
   private getOptionObjectValue(value: Record<string, unknown>): string {

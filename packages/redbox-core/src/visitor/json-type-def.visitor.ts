@@ -186,9 +186,10 @@ export class JsonTypeDefSchemaFormConfigVisitor extends FormConfigVisitor {
 
   private jsonTypeDefPath: LineagePath;
   private jsonTypeDef: Record<string, unknown>;
-  private typeaheadValueModesByJsonPath: Map<string, 'value' | 'optionObject'>;
-  // Typeahead schema needs component config later when the paired model is visited.
-  private typeaheadOptionObjectFieldsByJsonPath: Map<string, Record<string, string>>;
+  // The paired model visitor uses this config to emit the selection schema.
+  private readonly typeaheadOptionObjectsByJsonPath = new Map<
+    string, NonNullable<TypeaheadInputFieldComponentDefinitionOutline['config']>
+  >();
   private formPathHelper: FormPathHelper;
   private forFormSave = false;
   private forEditProjection = false;
@@ -197,8 +198,6 @@ export class JsonTypeDefSchemaFormConfigVisitor extends FormConfigVisitor {
     super(logger);
     this.jsonTypeDefPath = [];
     this.jsonTypeDef = {};
-    this.typeaheadValueModesByJsonPath = new Map<string, 'value' | 'optionObject'>();
-    this.typeaheadOptionObjectFieldsByJsonPath = new Map<string, Record<string, string>>();
     this.formPathHelper = new FormPathHelper(logger, this);
   }
 
@@ -212,8 +211,7 @@ export class JsonTypeDefSchemaFormConfigVisitor extends FormConfigVisitor {
     this.forEditProjection = options.forEditProjection ?? false;
     this.jsonTypeDefPath = [];
     this.jsonTypeDef = {};
-    this.typeaheadValueModesByJsonPath = new Map<string, 'value' | 'optionObject'>();
-    this.typeaheadOptionObjectFieldsByJsonPath = new Map<string, Record<string, string>>();
+    this.typeaheadOptionObjectsByJsonPath.clear();
     this.formPathHelper.reset();
 
     await options.form.accept(this);
@@ -242,7 +240,11 @@ export class JsonTypeDefSchemaFormConfigVisitor extends FormConfigVisitor {
   }
 
   async visitSimpleInputFormComponentDefinition(item: SimpleInputFormComponentDefinitionOutline): Promise<void> {
-    await this.acceptFormComponentDefinition(item);
+    const config = item.component?.config;
+    const schema = config?.type === 'hidden' && config.hiddenValueTypes !== undefined
+      ? { metadata: { valueTypes: config.hiddenValueTypes } }
+      : undefined;
+    await this.acceptFormComponentDefinition(item, schema);
   }
 
   /* Content */
@@ -563,39 +565,44 @@ export class JsonTypeDefSchemaFormConfigVisitor extends FormConfigVisitor {
     item: TypeaheadInputFieldComponentDefinitionOutline
   ): Promise<void> {
     const jsonPathKey = this.jsonTypeDefPath.join('/');
-    this.typeaheadValueModesByJsonPath.set(
-      jsonPathKey,
-      item.config?.valueMode === 'optionObject' ? 'optionObject' : 'value'
-    );
-    // Store custom object fields by JSON path until the model visitor emits schema.
-    this.typeaheadOptionObjectFieldsByJsonPath.set(jsonPathKey, item.config?.optionObjectFields ?? {});
+    if (item.config?.valueMode === 'optionObject') {
+      this.typeaheadOptionObjectsByJsonPath.set(jsonPathKey, item.config);
+    } else {
+      this.typeaheadOptionObjectsByJsonPath.delete(jsonPathKey);
+    }
   }
 
   async visitTypeaheadInputFieldModelDefinition(item: TypeaheadInputFieldModelDefinitionOutline): Promise<void> {
     const jsonPathKey = this.jsonTypeDefPath.join('/');
-    const valueMode = this.typeaheadValueModesByJsonPath.get(jsonPathKey) ?? 'value';
-    if (valueMode === 'optionObject') {
-      const optionObjectFields = this.typeaheadOptionObjectFieldsByJsonPath.get(jsonPathKey) ?? {};
-      const properties =
-        Object.keys(optionObjectFields).length > 0
-          ? Object.keys(optionObjectFields).reduce<Record<string, Record<string, unknown>>>((schema, fieldName) => {
-              // Configured fields persist raw lookup values; an empty JTD schema accepts any JSON value.
-              schema[fieldName] = {};
-              return schema;
-            }, {})
-          : {
-              label: { type: 'string' as const },
-              value: { type: 'string' as const },
-            };
+    const config = this.typeaheadOptionObjectsByJsonPath.get(jsonPathKey);
+    if (config) {
+      const mappedFields = Object.keys(config.optionObjectFields ?? {});
+      const properties = new Map<string, Record<string, unknown>>(mappedFields.length > 0
+        ? mappedFields.map(name => [name, {}])
+        : [['label', { type: 'string' }], ['value', { type: 'string' }]]);
+      const optionalProperties = new Map<string, Record<string, unknown>>([
+        ['sourceType', { type: 'string' }],
+        // Vocabulary sources persist a historical marker alongside the stored fields.
+        ['historical', { type: 'boolean' }],
+      ]);
+
+      // JTD has no general union form. Form projection preserves stored values
+      // verbatim, and form saves use the declared types to validate changes.
+      for (const [name, valueTypes] of Object.entries(config.optionObjectPropertyTypes ?? {})) {
+        const schema = { metadata: { valueTypes } };
+        if (properties.has(name)) {
+          properties.set(name, schema);
+          optionalProperties.delete(name);
+        } else {
+          optionalProperties.set(name, schema);
+        }
+      }
 
       _set(this.jsonTypeDef, this.jsonTypeDefPath, {
         ...(this.forFormSave || this.forEditProjection ? { selection: 'typeahead' } : {}),
-        properties,
-        optionalProperties: {
-          sourceType: { type: 'string' },
-          // Vocabulary sources persist a historical marker alongside the stored fields.
-          historical: { type: 'boolean' },
-        },
+        ...(config.freeTextValueMode === 'string' ? { metadata: { freeTextValueMode: 'string' } } : {}),
+        properties: Object.fromEntries(properties),
+        optionalProperties: Object.fromEntries(optionalProperties),
       });
       return;
     }
@@ -792,16 +799,22 @@ export class JsonTypeDefSchemaFormConfigVisitor extends FormConfigVisitor {
   /**
    * Call accept on the properties of the form component definition outline that can be visited.
    * @param item The form component definition outline.
+   * @param modelSchema The declared schema for a model whose type cannot be inferred from its value.
    * @protected
    */
-  protected async acceptFormComponentDefinition(item: FormComponentDefinitionOutline) {
+  protected async acceptFormComponentDefinition(
+    item: FormComponentDefinitionOutline,
+    modelSchema?: Record<string, unknown>
+  ) {
     if (this.forFormSave && isStaticallyDisabledFormField(item)) {
       return;
     }
     const jsonTypeDefPathKeys = item.model && item.name ? [item.name] : [];
 
     await this.acceptJsonTypeDefPath(item.component, { formConfig: ['component'] }, jsonTypeDefPathKeys);
-    if (item.model) {
+    if (item.model && modelSchema) {
+      _set(this.jsonTypeDef, [...this.jsonTypeDefPath, ...jsonTypeDefPathKeys], modelSchema);
+    } else if (item.model) {
       await this.acceptJsonTypeDefPath(item.model, { formConfig: ['model'] }, jsonTypeDefPathKeys);
     }
     if (item.layout) {

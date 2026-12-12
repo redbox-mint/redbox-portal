@@ -7,6 +7,20 @@ import { FormBehaviourConfigFrame } from './form-behaviour.outline';
 import { ValidationOperationDefinition } from '../validation/record-validation.model';
 import type { RelatedFormDescriptors } from '../related-records.model';
 
+/** Closed vocabulary for stored values that may have multiple historical representations. */
+export type MetadataValueType = 'string' | 'number' | 'integer' | 'boolean' | 'object' | 'null';
+export type MetadataValueTypes = readonly (MetadataValueType | { readonly items: readonly MetadataValueType[] })[];
+
+/** Server-side policy for a top-level stored metadata key. */
+export interface MetadataFieldWritePolicy {
+  /** Always discard this UI-only value before persistence. */
+  transient?: boolean;
+  /** Keep the stored value on updates. Creation can initialise it. */
+  readOnly?: boolean;
+  /** On update, permit changes only for these roles in the record's brand. */
+  editRoles?: readonly string[];
+}
+
 /**
  * The top-level form config interface that provides typing for the object literal and schema.
  *
@@ -15,6 +29,8 @@ import type { RelatedFormDescriptors } from '../related-records.model';
  * @see https://github.com/redbox-mint/redbox-portal/wiki/Configuring-Record-Forms
  */
 export interface FormConfigFrame {
+  /** Explicit, server-enforced policies for this form’s top-level stored metadata keys. */
+  metadataWritePolicy?: Readonly<Record<string, MetadataFieldWritePolicy>>;
   /** Explicit read metadata by exact record type, including generated view-only forms. */
   readMetadata?: Record<string, MetadataReadConfiguration>;
   /** Derived server data; never trusted as authoritative write configuration. */

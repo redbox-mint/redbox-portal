@@ -5,8 +5,10 @@ import type { RecordTypeValidationConfig, RecordTypeIntegrationStatusConfig, Rec
 import type { RecordConcurrentModificationConfig } from '@researchdatabox/sails-ng-common';
 import type { RecordTypeRecordSchemaConfig } from '../config/recordSchema.config';
 
+export const recordTypeKey = (branding: unknown, name: unknown): string => `${branding}_${name}`;
+
 const assignKey = (recordType: Record<string, unknown>, cb: (err?: Error) => void) => {
-  recordType.key = `${recordType.branding}_${recordType.name}`;
+  recordType.key = recordTypeKey(recordType.branding, recordType.name);
   cb();
 };
 
@@ -27,6 +29,15 @@ export class RecordTypeClass {
 
   @Attr({ type: 'string', defaultsTo: 'default' })
   public searchCore?: string;
+
+  @Attr({ type: 'string' })
+  public packageName?: string;
+
+  @Attr({ type: 'json' })
+  public definitionSettings?: Record<string, unknown>;
+
+  @Attr({ type: 'boolean' })
+  public refreshManaged?: boolean;
 
   @HasMany('workflowStep', 'recordType')
   public workflowSteps?: unknown[];
@@ -79,6 +90,9 @@ export interface RecordTypeAttributes extends Sails.WaterlineAttributes {
   key?: string;
   name: string;
   packageType?: string;
+  packageName?: string;
+  definitionSettings?: Record<string, unknown>;
+  refreshManaged?: boolean;
   relatedTo?: Record<string, unknown>;
   recordValidation?: RecordTypeValidationConfig;
   concurrentModification?: RecordConcurrentModificationConfig;

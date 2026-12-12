@@ -466,7 +466,7 @@ describe('FormsService', function () {
         'default-form': { type: 'rdmp', fields: [], messages: {}, attachmentFields: [] },
       });
       mockForm.find.resolves([]); // not found initially
-      mockForm.create.resolves({ id: 'form-1' });
+      mockForm.create.returns({ fetch: async () => ({ id: 'form-1' }) });
 
       await FormsService.bootstrap(workflowStep, 'brand-1');
 
@@ -503,7 +503,7 @@ describe('FormsService', function () {
         },
       });
       mockForm.find.resolves([]);
-      mockForm.create.resolves({ id: 'form-1' });
+      mockForm.create.returns({ fetch: async () => ({ id: 'form-1' }) });
 
       await FormsService.bootstrap(workflowStep, 'brand-1');
 
@@ -549,7 +549,7 @@ describe('FormsService', function () {
         },
       });
       mockForm.find.resolves([]);
-      mockForm.create.resolves({ id: 'form-1' });
+      mockForm.create.returns({ fetch: async () => ({ id: 'form-1' }) });
 
       await FormsService.bootstrap(workflowStep, 'brand-1');
 
@@ -563,7 +563,7 @@ describe('FormsService', function () {
       });
       const workflowStep = { id: 'step-1', config: { form: 'default-form' } };
       mockForm.find.resolves([]);
-      mockForm.create.resolves({ id: 'form-1' });
+      mockForm.create.returns({ fetch: async () => ({ id: 'form-1' }) });
 
       await FormsService.bootstrap(workflowStep, 'brand-1');
 
@@ -583,36 +583,152 @@ describe('FormsService', function () {
       expect(mockForm.create.called).to.be.false;
     });
 
-    it('should destroy and recreate if bootstrapAlways is true', async function () {
-      mockSails.config.appmode.bootstrapAlways = true;
+    it('refreshes configured standalone forms without touching linked forms a second time', async function () {
+      mockSails.config.appmode.refreshConfiguredDefinitions = true;
       sinon.stub(FormsService, 'getFormConfigRegistry').returns({
-        'default-form': { type: 'rdmp', fields: [], messages: {}, attachmentFields: [] },
+        linked: { type: 'dataset', componentDefinitions: [] },
+        standalone: { type: 'dataset', componentDefinitions: [], expressions: [{ name: 'standalone-expression' }] },
       });
-      const workflowStep = { id: 'step-1', config: { form: 'default-form' } };
+      mockForm.getDatastore = () => ({ manager: { collection: () => ({ createIndex: async () => undefined }) } });
+      mockForm.create.returns({ fetch: async () => ({ id: 'new-form' }) });
 
-      // first find returns something (existing linked form)
-      mockForm.find.onFirstCall().resolves([{ id: 'existing-linked' }]);
-      // second find (for formName) should return empty so we create new one?
-      // Wait, logic says:
-      // if bootstrapAlways: destroyOne. form = null.
-      // then if !form (true), find formName from config.
-      // then check existingFormDef.
+      await FormsService.bootstrapConfiguredForms('brand-1', ['linked']);
 
-      // so find calls:
-      // 1. find linked form (returns something) -> destroy called. form set to null.
-      // 2. find existing form def (by name).
+      expect(mockForm.find.args).to.deep.equal([
+        [{ branding: 'brand-1' }],
+        [{ name: 'standalone', branding: 'brand-1' }],
+      ]);
+      expect(mockForm.create.firstCall.args[0].configuration.expressions).to.deep.equal([{ name: 'standalone-expression' }]);
+      expect(mockWorkflowStep.update.called).to.equal(false);
+    });
 
-      mockForm.find.resolves([]); // default
-      mockForm.find.onFirstCall().resolves([{ id: 'existing-linked' }]);
-      mockForm.find.onSecondCall().resolves([]); // not found by name after destroy (so we create)
+    it('fails configured refresh when the form registry cannot be loaded or is malformed', async function () {
+      mockSails.config.appmode.refreshConfiguredDefinitions = true;
+      // '/app' has no api/form-config, so the require fails.
+      try {
+        await FormsService.bootstrapConfiguredForms('brand-1', []);
+        expect.fail('Refresh accepted a missing form registry');
+      } catch (error) {
+        expect(error.message).to.include('Unable to load form-config registry for definition refresh');
+      }
+      const fs = require('node:fs');
+      const os = require('node:os');
+      const path = require('node:path');
+      const appPath = fs.mkdtempSync(path.join(os.tmpdir(), 'form-registry-'));
+      fs.mkdirSync(path.join(appPath, 'api', 'form-config'), { recursive: true });
+      const registryFile = path.join(appPath, 'api', 'form-config', 'index.js');
+      mockSails.config.appPath = appPath;
+      try {
+        // A non-object export, and a hook module mounted directly (no `forms` key).
+        for (const source of ['module.exports = { forms: [] };', 'module.exports = { FormConfigExports: { a: {} } };']) {
+          fs.writeFileSync(registryFile, source);
+          delete require.cache[require.resolve(path.join(appPath, 'api', 'form-config'))];
+          expect(() => FormsService.listConfiguredRecordContractForms()).to.throw('must export a `forms` object');
+        }
+      } finally {
+        fs.rmSync(appPath, { recursive: true, force: true });
+      }
+    });
 
-      mockForm.destroyOne.resolves({});
-      mockForm.create.resolves({ id: 'form-1' });
+    it('requires a registry definition for every configured workflow form during refresh', async function () {
+      mockSails.config.appmode.refreshConfiguredDefinitions = true;
+      mockSails.config.recordtype = { rdmp: {} };
+      mockSails.config.workflow = { rdmp: { draft: { config: { form: 'default-1.0-draft' } }, queued: { config: {} } } };
+      mockForm.find = sinon.stub().resolves([]);
+      sinon.stub(FormsService, 'getFormConfigRegistry').returns({ 'generated-view-only': { type: 'rdmp', componentDefinitions: [] } });
+      try {
+        await FormsService.bootstrapConfiguredForms('brand-1', []);
+        expect.fail('Refresh accepted a configured stage without a registry form');
+      } catch (error) {
+        expect(error.message).to.equal('Configured workflow forms are missing or invalid in the form-config registry: default-1.0-draft.');
+      }
+      // An entry that is not a form definition must not keep or blank the stored form.
+      for (const invalid of [undefined, 'default-1.0-draft', [], {}, { type: 'rdmp' }]) {
+        (FormsService.getFormConfigRegistry as sinon.SinonStub).returns({
+          'generated-view-only': { type: 'rdmp', componentDefinitions: [] }, 'default-1.0-draft': invalid,
+        });
+        try {
+          await FormsService.bootstrapConfiguredForms('brand-1', []);
+          expect.fail(`Refresh accepted ${JSON.stringify(invalid)} as a configured form`);
+        } catch (error) {
+          expect(error.message).to.include('missing or invalid in the form-config registry: default-1.0-draft');
+        }
+      }
+      expect(mockForm.find.called).to.equal(false);
+    });
 
-      await FormsService.bootstrap(workflowStep, 'brand-1');
+    it('keeps a stored historical form when its registry entry is malformed', async function () {
+      mockSails.config.appmode.refreshConfiguredDefinitions = true;
+      mockSails.config.recordtype = {};
+      mockSails.config.workflow = {};
+      const stored = { id: 'historical-id', name: 'historical', configuration: { componentDefinitions: [{ name: 'kept' }] } };
+      mockForm.find = sinon.stub().callsFake(async (criteria: { name?: string }) => criteria.name ? [stored] : []);
+      mockForm.updateOne = sinon.stub();
+      mockForm.create = sinon.stub();
+      for (const malformed of ['historical', {}, { type: 'rdmp' }]) {
+        (FormsService.getFormConfigRegistry as sinon.SinonStub | undefined)?.restore?.();
+        sinon.stub(FormsService, 'getFormConfigRegistry').returns({ historical: malformed });
+        await FormsService.bootstrapConfiguredForms('brand-1', []);
+      }
+      expect(mockForm.updateOne.called).to.equal(false);
+      expect(mockForm.create.called).to.equal(false);
+    });
 
-      expect(mockForm.destroyOne.called).to.be.true;
-      expect(mockForm.create.called).to.be.true;
+    it('keeps tolerating a missing form registry when configured refresh is off', function () {
+      mockSails.config.appmode.refreshConfiguredDefinitions = false;
+      expect(FormsService.listConfiguredRecordContractForms()).to.deep.equal([]);
+    });
+
+    it('rejects an unresolved configured workflow form in configured refresh mode', async function () {
+      mockSails.config.appmode.refreshConfiguredDefinitions = true;
+      mockSails.config.recordtype = { rdmp: {} };
+      mockSails.config.workflow = { rdmp: { draft: { config: { form: 'missing' } } } };
+      sinon.stub(FormsService, 'getFormConfigRegistry').returns({});
+      try {
+        await FormsService.bootstrap({ id: 'step-1', config: { form: 'missing' } }, 'brand-1');
+        expect.fail('Bootstrap accepted a missing workflow form');
+      } catch (error) {
+        expect(error.message).to.include("Form 'missing' is unavailable");
+      }
+    });
+
+    it('warns instead of failing for a historical stage whose form cannot be recovered', async function () {
+      mockSails.config.appmode.refreshConfiguredDefinitions = true;
+      mockSails.config.recordtype = { rdmp: {} };
+      mockSails.config.workflow = { rdmp: { draft: { config: { form: 'current-form' } } } };
+      sinon.stub(FormsService, 'getFormConfigRegistry').returns({});
+      mockForm.find = sinon.stub().resolves([]);
+      const warn = (FormsService as any).logger.warn as sinon.SinonStub;
+
+      const result = await FormsService.bootstrap({ id: 'retired-step', config: { form: 'retired-form' } }, 'brand-1');
+
+      expect(result).to.equal(null);
+      expect(warn.calledWithMatch("Form 'retired-form' is unavailable for historical workflow step 'retired-step'")).to.equal(true);
+    });
+
+    it('refreshes an existing form and reuses its ID for every workflow link', async function () {
+      mockSails.config.appmode = { bootstrapAlways: true, refreshConfiguredDefinitions: true };
+      const policy = { fixed: { readOnly: true } };
+      sinon.stub(FormsService, 'getFormConfigRegistry').returns({
+        'default-form': { type: 'rdmp', componentDefinitions: [], metadataWritePolicy: policy },
+      });
+      const existing = { id: 'existing-form', configuration: { type: 'old' } };
+      mockForm.find.resolves([existing]);
+      const set = sinon.stub().callsFake(async values => {
+        Object.assign(existing, values);
+        return existing;
+      });
+      mockForm.updateOne = sinon.stub().returns({ set });
+
+      await FormsService.bootstrap({ id: 'step-1', config: { form: 'default-form' } }, 'brand-1');
+      await FormsService.bootstrap({ id: 'step-2', config: { form: 'default-form' } }, 'brand-1');
+
+      expect(mockForm.updateOne.calledOnceWithExactly({ id: existing.id })).to.equal(true);
+      expect(existing.configuration).to.have.deep.property('metadataWritePolicy', policy);
+      expect(mockForm.create.called).to.equal(false);
+      expect(mockForm.destroyOne.called).to.equal(false);
+      expect(mockWorkflowStep.update.getCalls().map(call => call.args[0].id)).to.deep.equal(['step-1', 'step-2']);
+      expect(mockWorkflowStep.update.returnValues[0].set.args).to.deep.equal([[{ form: existing.id }], [{ form: existing.id }]]);
     });
   });
 

@@ -3,8 +3,9 @@ let expect: Chai.ExpectStatic;
 import('chai').then(mod => (expect = mod.expect));
 import * as sinon from 'sinon';
 import { of } from 'rxjs';
+import { rejects } from 'node:assert/strict';
 
-import { bootstrapRecordSchema, coreBootstrap, preLiftSetup } from '../src/bootstrap';
+import { bootstrapRecordSchema, coreBootstrap, normalizeRefreshConfiguredDefinitions, preLiftSetup } from '../src/bootstrap';
 import * as domSanitizerService from '../src/services/DomSanitizerService';
 import { ApiRouteDefinition, resetResolvedApiRouteCache, resolveApiRouteForRequest } from '../src/api-routes';
 import {
@@ -168,6 +169,8 @@ describe('record schema bootstrap lifecycle', function () {
   let originalSails: unknown;
   let originalLodash: unknown;
   let originalAppConfigService: unknown;
+  const definitionModels = ['RecordType', 'WorkflowStep', 'Form'];
+  const originalDefinitionModels = new Map<string, PropertyDescriptor | undefined>();
 
   before(async function () {
     const chai = await import('chai');
@@ -178,6 +181,9 @@ describe('record schema bootstrap lifecycle', function () {
     originalSails = (global as Record<string, unknown>).sails;
     originalLodash = (global as Record<string, unknown>)._;
     originalAppConfigService = (global as Record<string, unknown>).AppConfigService;
+    for (const name of definitionModels) {
+      originalDefinitionModels.set(name, Object.getOwnPropertyDescriptor(globalThis, name));
+    }
   });
 
   afterEach(function () {
@@ -185,6 +191,10 @@ describe('record schema bootstrap lifecycle', function () {
     (global as Record<string, unknown>).sails = originalSails;
     (global as Record<string, unknown>)._ = originalLodash;
     (global as Record<string, unknown>).AppConfigService = originalAppConfigService;
+    for (const [name, descriptor] of originalDefinitionModels) {
+      if (descriptor) Object.defineProperty(globalThis, name, descriptor);
+      else Reflect.deleteProperty(globalThis, name);
+    }
   });
 
   function enabledRecordSchemaConfig(overrides: Record<string, unknown> = {}): Record<string, unknown> {
@@ -472,7 +482,78 @@ describe('record schema bootstrap lifecycle', function () {
     expect(first.message).to.equal(second.message);
   });
 
+  function setDefinitionDatastores(formAdapter = 'sails-mongo') {
+    for (const name of definitionModels) {
+      Reflect.set(globalThis, name, {
+        tableName: name.toLowerCase(),
+        getDatastore: () => ({
+          config: { adapter: name === 'Form' ? formAdapter : 'sails-mongo' },
+          manager: { collection: () => ({ createIndex: sinon.stub() }) },
+        }),
+      });
+    }
+  }
+
+  it('rejects definition refresh on a non-Mongo datastore before running service bootstraps', async function () {
+    setDefinitionDatastores('sails-disk');
+    const bootstrap = sinon.stub().resolves();
+    Reflect.set(globalThis, 'sails', {
+      config: { appmode: { refreshConfiguredDefinitions: true } },
+      services: { emailtemplateservice: { bootstrap }, recordtypesservice: { bootstrap } },
+    });
+
+    await rejects(coreBootstrap(), {
+      message: "appmode.refreshConfiguredDefinitions requires a MongoDB datastore for 'form'.",
+    });
+    expect(bootstrap.called).to.equal(false);
+  });
+
+  it('treats string environment values for the refresh switch as booleans', function () {
+    for (const value of [true, 'true', ' TRUE ', '1', 'yes']) expect(normalizeRefreshConfiguredDefinitions(value)).to.equal(true);
+    for (const value of [false, 'false', '0', 'no', '', undefined, null, 1]) expect(normalizeRefreshConfiguredDefinitions(value)).to.equal(false);
+  });
+
+  it('does not take the Mongo-only refresh path when the switch is the string "false"', async function () {
+    setDefinitionDatastores('sails-disk');
+    const { createGeneratedBootstrap } = require('../src/loader/bootstrapShimRuntime');
+    const appmode: Record<string, unknown> = { refreshConfiguredDefinitions: 'false' };
+    const core = sinon.stub().resolves();
+    Reflect.set(globalThis, 'sails', {
+      config: { appmode },
+      log: { verbose: sinon.stub(), error: sinon.stub(), warn: sinon.stub(), debug: sinon.stub(), info: sinon.stub() },
+    });
+    const failure = await new Promise<unknown>(resolve => createGeneratedBootstrap(async () => {
+      try { await preLiftSetup(); } catch (error) {
+        // Later pre-lift steps need a fuller sails mock; only the refresh check matters here.
+        if (String((error as Error)?.message).includes('MongoDB datastore')) throw error;
+      }
+    }, core, [], [])(resolve));
+    expect(failure).to.equal(undefined);
+    expect(appmode.refreshConfiguredDefinitions).to.equal(false);
+    expect(core.calledOnce).to.equal(true);
+  });
+
+  it('rejects definition refresh on a non-Mongo datastore in pre-lift setup, before data migrations run', async function () {
+    setDefinitionDatastores('sails-disk');
+    const { createGeneratedBootstrap } = require('../src/loader/bootstrapShimRuntime');
+    const migration = { name: 'test:never-runs', up: sinon.stub().resolves() };
+    const core = sinon.stub().resolves();
+    const error = sinon.stub();
+    Reflect.set(globalThis, 'sails', {
+      config: { appmode: { refreshConfiguredDefinitions: true } },
+      log: { verbose: sinon.stub(), error, warn: sinon.stub(), debug: sinon.stub(), info: sinon.stub() },
+    });
+
+    const failure = await new Promise<unknown>(resolve => createGeneratedBootstrap(preLiftSetup, core, [], [migration])(resolve));
+    expect(String((failure as Error)?.message)).to.equal(
+      "appmode.refreshConfiguredDefinitions requires a MongoDB datastore for 'form'."
+    );
+    expect(migration.up.called).to.equal(false);
+    expect(core.called).to.equal(false);
+  });
+
   it('keeps the real core bootstrap pending until record-schema startup finishes after storage readiness', async function () {
+    setDefinitionDatastores();
     const events: string[] = [];
     let finishPins: (() => void) | undefined;
     const pinWrite = new Promise<void>(resolve => {
@@ -496,7 +577,7 @@ describe('record schema bootstrap lifecycle', function () {
       getAppConfigurationForBrand: sinon.stub(),
     };
     (global as Record<string, unknown>).sails = {
-      config: { crontab: { enabled: false } },
+      config: { crontab: { enabled: false }, appmode: { refreshConfiguredDefinitions: true } },
       log,
       services: {
         emailtemplateservice: { bootstrap: immediate },
@@ -504,13 +585,20 @@ describe('record schema bootstrap lifecycle', function () {
         brandingservice,
         rolesservice: { bootstrap: () => of([]), getRolesWithBrand: () => of([]) },
         reportsservice: { bootstrapData: immediate },
-        namedqueryservice: { bootstrapData: immediate },
+        namedqueryservice: { bootstrapData: async () => { events.push('named-queries'); } },
         usersservice: { bootstrap: () => of({ defUser: {}, defRoles: [] }) },
         pathrulesservice: { bootstrap: () => of(undefined) },
         recordtypesservice: { bootstrap: async () => [] },
         dashboardtypesservice: { bootstrap: immediate },
-        workflowstepsservice: { bootstrap: async () => [] },
-        formsservice: { bootstrap: immediate },
+        workflowstepsservice: { bootstrap: async () => [{ config: { form: 'linked-form' } }] },
+        formsservice: {
+          bootstrap: async () => { events.push('linked-forms'); },
+          bootstrapConfiguredForms: async (brandId: string, linked: string[]) => {
+            expect(brandId).to.equal('default');
+            expect(linked).to.deep.equal(['linked-form']);
+            events.push('standalone-forms');
+          },
+        },
         recordsservice: {
           auditRecordValidationRollout: immediate,
           bootstrapData: immediate,
@@ -544,10 +632,13 @@ describe('record schema bootstrap lifecycle', function () {
       settled = true;
     });
     await new Promise<void>(resolve => setImmediate(resolve));
-    expect(events).to.deep.equal(['storage-ready', 'record-schema-started']);
+    expect(events).to.deep.equal(['standalone-forms', 'linked-forms', 'named-queries', 'storage-ready', 'record-schema-started']);
     expect(settled).to.equal(false);
     finishPins?.();
     await startup;
-    expect(events).to.deep.equal(['storage-ready', 'record-schema-started', 'record-schema-finished', 'ready']);
+    expect(events).to.deep.equal([
+      'standalone-forms', 'linked-forms', 'named-queries', 'storage-ready',
+      'record-schema-started', 'record-schema-finished', 'ready',
+    ]);
   });
 });
