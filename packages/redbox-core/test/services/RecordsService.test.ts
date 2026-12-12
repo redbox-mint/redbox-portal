@@ -15152,6 +15152,252 @@ describe('RecordsService', function () {
       );
     };
 
+    describe('workspace provisioning', function () {
+      const link = { function: 'sails.services.triggerservice.linkChildToParentRecord' };
+      type StoredRecord = {
+        redboxOid: string;
+        revision: number;
+        metadata: { title?: string; parentOid?: string; workspaces?: unknown };
+        authorization: { edit: string[] };
+      };
+      let parent: StoredRecord;
+      let failAudit: sinon.SinonStub;
+      let previousRecords: unknown;
+      let beforeWrite: (() => Promise<void>) | undefined;
+      const children = new Map<string, StoredRecord>();
+
+      beforeEach(function () {
+        enableConcurrency('strict');
+        previousRecords = Reflect.get(globalThis, 'RecordsService');
+        Object.assign(globalThis, { RecordsService });
+        mockSails.services.triggerservice = new TriggerServices.Trigger().exports();
+        failAudit = sinon.stub();
+        mockSails.services.integrationauditservice = { startAudit: sinon.stub().returns({}), failAudit };
+        parent = internalRecord(1);
+        beforeWrite = undefined;
+        children.clear();
+        mockStorageService.getMeta.callsFake(async (oid: string) =>
+          structuredClone(oid === parent.redboxOid ? parent : children.get(oid))
+        );
+        mockStorageService.create.callsFake(async (_brand: unknown, candidate: StoredRecord) => {
+          const oid = candidate.redboxOid;
+          children.set(oid, { ...structuredClone(candidate), revision: 0 });
+          return { success: true, oid, applicationState: 'applied', committedRevision: 0 };
+        });
+        mockStorageService.updateMeta.callsFake(async (
+          _brand: unknown,
+          oid: string,
+          candidate: StoredRecord,
+          _user: unknown,
+          options: { precondition: { expectedRevision: number } }
+        ) => {
+          if (beforeWrite) await beforeWrite();
+          const current = oid === parent.redboxOid ? parent : children.get(oid);
+          if (!current || current.revision !== options.precondition.expectedRevision) {
+            return { success: false, oid, applicationState: 'not-applied', nonApplicationReason: 'stale-revision' };
+          }
+          const stored = { ...structuredClone(candidate), revision: current.revision + 1 };
+          if (oid === parent.redboxOid) parent = stored;
+          else children.set(oid, stored);
+          return {
+            success: true, oid, applicationState: 'applied', committedRevision: stored.revision, committedRecord: stored,
+          };
+        });
+      });
+
+      afterEach(function () {
+        if (previousRecords === undefined) Reflect.deleteProperty(globalThis, 'RecordsService');
+        else Object.assign(globalThis, { RecordsService: previousRecords });
+      });
+
+      async function createChild(onCreate: Record<string, unknown> = { post: [link] }, username = 'editor') {
+        const result = await RecordsService.create(
+          { id: 'brand-1' },
+          { metadata: { parentOid: parent.redboxOid } },
+          { name: 'workspace', searchable: false, hooks: { onCreate } },
+          { username, roles: [] }
+        );
+        // Drain the detached hook, whose storage operations resolve via microtasks.
+        await new Promise(resolve => setImmediate(resolve));
+        return result;
+      }
+
+      it('applies authorization guards to the initiating user before storage', async function () {
+        const guard = {
+          function: 'sails.services.triggerservice.rejectOperation',
+          options: { triggerCondition: "  <%= user && user.username !== 'admin' %>  ", problemKind: 'authorization' },
+        };
+        const denied = await createChild({ pre: [guard] });
+        expect(denied.outcome).to.equal('not-saved');
+        expect(denied.problems[0].kind).to.equal('authorization');
+        expect(mockStorageService.create.notCalled).to.equal(true);
+        const allowed = await createChild({ pre: [guard] }, 'admin');
+        expect(allowed.outcome).to.equal('saved');
+      });
+
+      it('passes create context to preserveSavedFields nested in runHooksSync with an allocated OID', async function () {
+        const preserve = {
+          function: 'sails.services.triggerservice.preserveSavedFields',
+          options: { fields: ['metadata.parentOid'] },
+        };
+        const result = await createChild({
+          pre: [{ function: 'sails.services.triggerservice.runHooksSync', options: { hooks: [preserve] } }],
+        });
+        expect(result.outcome).to.equal('saved');
+        expect(mockStorageService.create.firstCall.args[1].redboxOid).to.equal(result.oid);
+        expect(mockStorageService.create.firstCall.args[1].metadata.parentOid).to.equal(parent.redboxOid);
+      });
+
+      it('does not read the allocated child OID when patching a create', async function () {
+        const lookup = sinon.spy(RecordsService, 'getMeta');
+        const result = await createChild({
+          pre: [{
+            function: 'sails.services.triggerservice.patchRecordFields',
+            options: {
+              readSavedRecord: true,
+              patch: '<%= JSON.stringify({ "metadata.title": original === undefined ? "new" : "existing" }) %>',
+            },
+          }],
+        });
+        expect(result.outcome).to.equal('saved');
+        expect(children.get(result.oid)?.metadata.title).to.equal('new');
+        expect(lookup.calledBefore(mockStorageService.create)).to.equal(false);
+      });
+
+      it('persists removals by preserveSavedFields and patchRecordFields through the update pipeline', async function () {
+        const pre = [
+          { function: 'sails.services.triggerservice.preserveSavedFields', options: { fields: ['metadata.injected'] } },
+          {
+            function: 'sails.services.triggerservice.patchRecordFields',
+            options: {
+              readSavedRecord: true,
+              patch: '<%= JSON.stringify({ "metadata.title": original.metadata.title + " edited" }) %>',
+              unset: ['metadata.secret'],
+            },
+          },
+        ];
+        (RecordTypesService.get as sinon.SinonStub).returns(of({
+          name: 'rdmp', hooks: { onUpdate: { pre } }, concurrentModification: { mode: 'strict' },
+        }));
+        const candidate = internalRecord(1);
+        Object.assign(candidate.metadata, { injected: 'forged' });
+        const result = await RecordsService.updateMeta(
+          { id: 'brand-1' }, parent.redboxOid, candidate, { username: 'editor', roles: [] }, true, false, {}, undefined,
+          createRecordSaveContext({
+            routeFamily: 'browser', operation: 'update', concurrency: { expectedRevision: 1, entityTagSupplied: false },
+          })
+        );
+        expect(result.outcome, JSON.stringify(result.problems)).to.equal('saved');
+        expect(parent.metadata).to.deep.equal({ title: 'baseline edited' });
+      });
+
+      it('rejects a misplaced pre-save link before it can change the parent', async function () {
+        const result = await createChild({ pre: [link] });
+        expect(result.outcome).to.equal('not-saved');
+        expect(result.problems[0].issues[0].code).to.equal('invalid-hook-configuration');
+        expect(mockStorageService.create.notCalled).to.equal(true);
+        expect(mockStorageService.updateMeta.notCalled).to.equal(true);
+      });
+
+      it('does not link a child rejected by storage', async function () {
+        mockStorageService.create.resolves({ success: false, applicationState: 'not-applied' });
+        const result = await createChild();
+        expect(result.outcome).to.equal('not-saved');
+        expect(mockStorageService.create.calledOnce).to.equal(true);
+        expect(mockStorageService.updateMeta.notCalled).to.equal(true);
+      });
+
+      for (const phase of ['post', 'postSync']) {
+        it(`links the persisted child in ${phase} without failing its save`, async function () {
+          const result = await createChild({ [phase]: [link] });
+          expect(result.outcome).to.equal('saved');
+          expect(children.has(result.oid)).to.equal(true);
+          expect(mockStorageService.create.calledBefore(mockStorageService.updateMeta)).to.equal(true);
+          expect(parent.metadata.workspaces).to.deep.equal([{ id: result.oid }]);
+        });
+      }
+
+      for (const value of [{ id: 'old', reference: 'RDS-123' }, 'legacy', null, false]) {
+        it(`leaves an existing ${JSON.stringify(value)} link target intact and audits the failure`, async function () {
+          parent.metadata.workspaces = value;
+          const result = await createChild();
+          expect(result.outcome).to.equal('saved');
+          expect(parent.metadata.workspaces).to.deep.equal(value);
+          expect(mockStorageService.updateMeta.notCalled).to.equal(true);
+          expect(failAudit.calledOnce).to.equal(true);
+          expect(failAudit.firstCall.args[1].message).to.contain('not an array');
+        });
+      }
+
+      it('rejects a nested target that would overwrite a scalar ancestor', async function () {
+        await createChild({ post: [{ ...link, options: { parentArrayPath: 'metadata.title.workspaces' } }] });
+        expect(parent.metadata.title).to.equal('baseline');
+        expect(mockStorageService.updateMeta.notCalled).to.equal(true);
+        expect(failAudit.calledOnce).to.equal(true);
+      });
+
+      it('preserves a non-array target introduced between attempts', async function () {
+        mockStorageService.updateMeta.onFirstCall().callsFake(async (_brand: unknown, oid: string) => {
+          parent.revision++;
+          parent.metadata.workspaces = { id: 'concurrent' };
+          return { success: false, oid, applicationState: 'not-applied', nonApplicationReason: 'stale-revision' };
+        });
+        const result = await createChild();
+        expect(result.outcome).to.equal('saved');
+        expect(parent.metadata.workspaces).to.deep.equal({ id: 'concurrent' });
+        expect(mockStorageService.updateMeta.calledOnce).to.equal(true);
+        expect(failAudit.firstCall.args[1].message).to.contain('not an array');
+      });
+
+      for (const change of ['deleted', 'reassigned', 'moved to another brand']) {
+        it(`skips the detached link if the child was ${change} after creation`, async function () {
+          // The detached hook has its original snapshot when it starts reading the parent.
+          mockStorageService.getMeta.withArgs(parent.redboxOid).callsFake(async () => {
+            for (const [oid, child] of children) {
+              if (change === 'deleted') children.delete(oid);
+              else if (change === 'reassigned') child.metadata.parentOid = 'another-parent';
+              else Object.assign(child, { metaMetadata: { brandId: 'another-brand' } });
+            }
+            return structuredClone(parent);
+          });
+          const result = await createChild();
+          expect(result.outcome).to.equal('saved');
+          expect(mockStorageService.updateMeta.notCalled).to.equal(true);
+          expect(failAudit.calledOnce).to.equal(true);
+          expect(failAudit.firstCall.args[1].message).to.contain('Child record unavailable');
+        });
+      }
+
+      it('preserves both children when concurrent parent updates race on the same revision', async function () {
+        const update = mockStorageService.updateMeta;
+        const bothReady = Promise.withResolvers<void>();
+        // Hold the first write until both mutations have read revision 1.
+        beforeWrite = () => {
+          if (update.callCount === 2) bothReady.resolve();
+          return bothReady.promise;
+        };
+        const results = await Promise.all([createChild(), createChild()]);
+        expect(results.map(result => result.outcome)).to.deep.equal(['saved', 'saved']);
+        expect(update.callCount).to.equal(3);
+        expect(parent.metadata.workspaces).to.have.deep.members(results.map(result => ({ id: result.oid })));
+      });
+
+      it('stops a retry when the initiating user loses edit access', async function () {
+        mockStorageService.updateMeta.onFirstCall().callsFake(async (_brand: unknown, oid: string) => {
+          parent.revision++;
+          parent.authorization.edit = [];
+          return { success: false, oid, applicationState: 'not-applied', nonApplicationReason: 'stale-revision' };
+        });
+        const result = await createChild();
+        expect(result.outcome).to.equal('saved');
+        expect(mockStorageService.updateMeta.calledOnce).to.equal(true);
+        expect(parent.metadata.workspaces).to.equal(undefined);
+        expect(mockSails.log.warn.calledWithMatch(
+          sinon.match.string, sinon.match(/no longer has edit access/)
+        )).to.equal(true);
+      });
+    });
+
     describe('appendToRecord array normalization', function () {
       const firstWorkspace = { id: 'workspace-first', reference: 'RDS-FIRST' };
       const secondWorkspace = { id: 'workspace-second', reference: 'RDS-SECOND' };

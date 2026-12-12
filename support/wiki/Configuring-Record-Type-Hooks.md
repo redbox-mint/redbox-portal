@@ -85,23 +85,64 @@ Common use-cases:
 - Notify external indexing or metadata services and optionally update storage metadata (postSync).
 - Fire non-critical notifications and analytics (post).
 
-Example (pseudo-config):
+#### Linking a workspace to its parent
+
+On the workspace record type, check the caller's edit access in `hooks.onCreate.pre`.
+Configure `TriggerService.linkChildToParentRecord` in **`hooks.onCreate.post`**.
+The child already has an OID during `pre`, even if storage later rejects the
+create. The link trigger rejects pre-save use before changing the parent.
 
 ```json
-"hooks": {
-  "onCreate": {
-    "pre": [
-      
-    ],
-    "postSync": [
-      
-    ],
-    "post": [
-
-    ]
+{
+  "hooks": {
+    "onCreate": {
+      "pre": [
+        {
+          "function": "TriggerService.requireRelatedRecordEditAccess",
+          "options": { "parentRecordType": "rdmp" }
+        }
+      ],
+      "post": [
+        {
+          "function": "TriggerService.linkChildToParentRecord",
+          "options": { "parentRecordType": "rdmp" }
+        }
+      ]
+    }
   }
 }
 ```
+
+Both hooks read `metadata.parentOid` by default. Before updating the parent,
+the link trigger reloads the child and verifies its OID, brand and parent
+reference. It checks parent edit access and the target field on each attempt.
+The target (`metadata.workspaces` by default) must be absent or an array.
+An existing object, scalar or `null` stays untouched. If linking fails, the
+child stays saved. Check the integration audit for the `related-record-link`
+action. Use `postSync` if the caller must wait for the attempt.
+
+The child read and parent write are separate operations. A later reassignment
+or deletion can still leave an outdated link. Workflows that allow either
+operation should remove the old link as part of that operation.
+
+For `TriggerService.hydrateFromRelatedRecord`, set `requiredAccess` to `"edit"`
+or `"view"`. Omitting it selects `"view"`. Any other value is a configuration error.
+
+#### Conditional field changes and guards
+
+For `rejectOperation`, `patchRecordFields` and `validateFieldUsingRegex`, omit
+`triggerCondition` to run unconditionally. A configured template must render
+`true` or `false` after surrounding whitespace is trimmed. Any other result or
+a template evaluation failure stops the save with `invalid-hook-configuration`.
+
+With `readSavedRecord: true`, a `patchRecordFields` template receives `original`
+as `undefined` during creation, even when the child already has an OID. During
+updates, both `patchRecordFields` and `preserveSavedFields` check the saved
+record's OID, brand and type before using its fields.
+
+For string arrays, `trimLeadingAndTrailingSpacesBeforeValidation` trims each
+string and keeps allowed null entries in their original positions. Set
+`stripBlankEntries: true` to remove blank and null entries.
 
 ### onUpdate
 
