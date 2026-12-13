@@ -27,7 +27,8 @@ It is typically wired into a record type's `onCreate`/`onUpdate` post-save trigg
 
 | Requirement | Version / notes |
 | --- | --- |
-| Node.js | `24.22.1` (see `.nvmrc`) |
+| Node.js | `26.14.0` (root and hook `.nvmrc`) |
+| npm | `11.20.0` |
 | ReDBox portal | v5 architecture; `@researchdatabox/redbox-core` is a peer dependency and runtime compatibility anchor |
 | Chromium | Provided by the runtime image, or bundled by Puppeteer `25.0.4` |
 | Docker | Only needed for the dev stack and Bruno API tests |
@@ -57,7 +58,7 @@ Sails loads it automatically as a hook (`sails.isHook` is set in `package.json`)
 - exposes `sails.services.pdfservice`
 - registers the `pdfgen` config model with `AppConfigService` so it is editable from the portal admin UI
 
-Local installs intentionally allow lifecycle scripts so Puppeteer and other native postinstall steps can run. Use `npm install --ignore-scripts` only in controlled CI or container contexts where a Chromium binary is provided separately.
+The portal build uses `--ignore-scripts`, so Puppeteer does not download Chromium during that install. Provide a browser using one of the options above for PDF generation.
 
 ## Configuration
 
@@ -231,12 +232,18 @@ Audit calls degrade gracefully: when the global `IntegrationAuditService` is una
 
 ## Development
 
+Start in the portal repository root. The first build installs dependencies and compiles the sibling core and dev-tools packages before the PDF hook.
+
 ```bash
-nvm use          # Node 24.22.1
-npm install
-npm run compile
+nvm install
+nvm use
+npm install --global npm@11.20.0 --ignore-scripts --no-audit
+npm run compile:server
+cd packages/sails-hook-redbox-pdfgen
 npm run test:unit
 ```
+
+For later hook-only changes, run `npm run compile` in this package. The portal's Angular build uses its own Node.js 24.22.1 selector in `angular/.nvmrc`.
 
 ### Scripts
 
@@ -281,7 +288,7 @@ The dev stack sets `NODE_TLS_REJECT_UNAUTHORIZED=0` and seeds a fixed `pdfgen.to
 
 ### CI
 
-CircleCI (`.circleci/config.yml`) runs compile, unit tests and the Bruno suite on Node 24.22.1. Beta/next/alpha releases to npm are published through the `npm_publish_mode` pipeline parameters.
+The [portal CircleCI configuration](../../.circleci/config.yml) compiles this hook and builds the `runtime_pdfgen` image. Run the hook unit and Bruno suites explicitly using the package scripts above.
 
 ## Project structure
 
@@ -308,9 +315,9 @@ This hook keeps its dependency declarations intentionally small:
 
 - `@researchdatabox/redbox-core` is the ReDBox runtime compatibility anchor.
 - `@researchdatabox/redbox-dev-tools` provides the shared compile and unit-test toolchain.
-- Direct `dependencies` are reserved for hook-owned runtime libraries only (currently `effect` and `puppeteer`).
-- Shared runtime/toolchain packages (`axios`, `rxjs`, `lodash`, `typescript`, `ts-node`, `mocha`, `chai`, `@researchdatabox/sails-ng-common`) come from the portal and must not be added here.
-- Versions assume `redbox-core` and `redbox-dev-tools` are installed from npm, not from a sibling `redbox-portal` checkout.
+- The hook declares `effect`, `luxon` and `puppeteer` as runtime dependencies.
+- Shared runtime/toolchain packages (`axios`, `rxjs`, `lodash`, `ts-node`, `mocha`, `chai`, `@researchdatabox/sails-ng-common`) come from the portal and must not be added here.
+- Development uses local `file:` links to the sibling `redbox-core` and `redbox-dev-tools` packages and a pinned TypeScript dev dependency.
 
 The Docker compose files set `NODE_PATH` so a mounted hook resolves host-provided runtime dependencies from the portal's dependency tree — don't remove that unless the install model changes deliberately.
 

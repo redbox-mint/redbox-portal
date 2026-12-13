@@ -54,3 +54,10 @@ fs.appendFileSync('builds.log', name + '\\n');
     }
   }
 });
+
+test('first-use development builds the server, Angular and webpack before starting the mount', () => {
+  const { scripts } = require('../../package.json');
+  assert.equal(scripts['dev:all'], 'npm run compile:all && npm run dev:run');
+  assert.equal(scripts['compile:all'], scripts['compile:server'] + ' && npm run compile:ng && npm run webpack');
+  assert.match(scripts['dev:run'], /docker compose --profile mount .* up .*rbportal-mount$/);
+});

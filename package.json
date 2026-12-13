@@ -109,7 +109,7 @@
     "dev:run:bedrock": "bash ./support/development/runBedrockDev.sh",
     "dev:run:build": "docker compose --profile build -f ./support/development/docker-compose.yml up --build --menu=false --abort-on-container-exit --exit-code-from rbportal-build",
     "dev:run:clean": "docker compose --profile '*' -f ./support/development/docker-compose.yml down",
-    "dev:all": "npm run compile:server && npm run compile:ng && npm run dev:run",
+    "dev:all": "npm run compile:all && npm run dev:run",
     "webpack": "NODE_ENV=docker WEBPACK_CSS_MINI=true node packages/redbox-dev-tools/bin/wrapper-webpack.js",
     "dev:prepare": "./support/development/prepareLocalDev.sh",
     "compile:jsonSchema": "./support/development/compileJsonSchema.sh",
