@@ -5,7 +5,7 @@ export interface CacheEntryRecord {
   id: string;
   name: string;
   data?: JsonValue;
-  /** Numeric epoch seconds, independent of the storage numeric subtype. */
+  /** Epoch seconds for cached data and branding previews. Lookup claims retain epoch milliseconds. */
   ts_added: number;
   createdAt?: string;
   updatedAt?: string;

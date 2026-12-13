@@ -4,13 +4,13 @@
 module.exports = {
   name: '20261106T120000-party-record-form',
   up: async ({ context: sails }) => {
-    const { recordtype: RecordType, workflowstep: WorkflowStep } = sails.models;
-    for (const type of await RecordType.find({ name: 'party' })) {
-      for (const step of await WorkflowStep.find({ recordType: type.id, starting: true })) {
-        if (step.config.form !== 'generated-view-only') continue;
+    const { recordTypes, workflows } = require('@researchdatabox/redbox-core').getReferenceRepositories(sails);
+    for (const type of await recordTypes.listPartyTypes()) {
+      for (const step of await workflows.listForRecordType(type.id)) {
+        if (!step.starting || step.config.form !== 'generated-view-only') continue;
         const config = { ...step.config, form: 'party-1.0-draft' };
         await sails.services.formsservice.bootstrap({ ...step, config }, String(type.branding));
-        await WorkflowStep.updateOne({ id: step.id }).set({ config });
+        if (!await workflows.setStartingConfig(step.id, type.id, config)) throw new Error('Party workflow changed during migration');
       }
     }
   },
