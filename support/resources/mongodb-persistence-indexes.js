@@ -26,82 +26,25 @@ for (const collection of ['i18nbundle', 'i18ntranslation']) {
     .createIndex({ uid: 1 }, { unique: true, name: `${collection}_uid_unique`, collation: { locale: 'simple' } });
 }
 
-// J2 lineage/query indexes, including dimensions and hash/attempt uniqueness.
-application
-  .getCollection('harvestrun')
-  .createIndex(
-    { brandId: 1, recordType: 1, sourceName: 1, sourceRunId: 1 },
-    { name: 'brandId_1_recordType_1_sourceName_1_sourceRunId_1', unique: true, collation: { locale: 'simple' } }
-  );
-application
-  .getCollection('harvestrun')
-  .createIndex(
-    { brandId: 1, startedAt: 1 },
-    { name: 'brandId_1_startedAt_1', unique: false, collation: { locale: 'simple' } }
-  );
-application
-  .getCollection('harvestrun')
-  .createIndex({ status: 1 }, { name: 'status_1', unique: false, collation: { locale: 'simple' } });
-application
-  .getCollection('harvestrun')
-  .createIndex({ recordType: 1 }, { name: 'recordType_1', unique: false, collation: { locale: 'simple' } });
-application
-  .getCollection('harvestrunchunk')
-  .createIndex(
-    { runId: 1, contentHash: 1, attempt: 1 },
-    { name: 'runId_1_contentHash_1_attempt_1', unique: true, collation: { locale: 'simple' } }
-  );
-application
-  .getCollection('harvestrunchunk')
-  .createIndex(
-    { runId: 1, contentHash: 1, status: 1 },
-    { name: 'runId_1_contentHash_1_status_1', unique: false, collation: { locale: 'simple' } }
-  );
-application
-  .getCollection('harvestrunchunk')
-  .createIndex(
-    { runId: 1, chunkIndex: 1 },
-    { name: 'runId_1_chunkIndex_1', unique: false, collation: { locale: 'simple' } }
-  );
-application
-  .getCollection('harvestrunchunk')
-  .createIndex(
-    { runId: 1, submittedAt: 1 },
-    { name: 'runId_1_submittedAt_1', unique: false, collation: { locale: 'simple' } }
-  );
-application
-  .getCollection('harvestrecordevent')
-  .createIndex(
-    { runId: 1, brandId: 1, createdAt: -1 },
-    { name: 'runId_1_brandId_1_createdAt_-1', unique: false, collation: { locale: 'simple' } }
-  );
-application
-  .getCollection('harvestrecordevent')
-  .createIndex(
-    { runId: 1, brandId: 1, outcome: 1, createdAt: -1 },
-    { name: 'runId_1_brandId_1_outcome_1_createdAt_-1', unique: false, collation: { locale: 'simple' } }
-  );
-application
-  .getCollection('harvestrecordevent')
-  .createIndex(
-    { runId: 1, brandId: 1, operation: 1, createdAt: -1 },
-    { name: 'runId_1_brandId_1_operation_1_createdAt_-1', unique: false, collation: { locale: 'simple' } }
-  );
-application
-  .getCollection('harvestrecordevent')
-  .createIndex(
-    { runId: 1, brandId: 1, chunkId: 1, createdAt: 1 },
-    { name: 'runId_1_brandId_1_chunkId_1_createdAt_1', unique: false, collation: { locale: 'simple' } }
-  );
-application
-  .getCollection('harvestrecordevent')
-  .createIndex(
-    { harvestId: 1, recordType: 1, brandId: 1 },
-    { name: 'harvestId_1_recordType_1_brandId_1', unique: false, collation: { locale: 'simple' } }
-  );
-application
-  .getCollection('harvestrecordevent')
-  .createIndex({ oid: 1 }, { name: 'oid_1', unique: false, collation: { locale: 'simple' } });
+// Harvest lineage, investigation and retention indexes.
+application.getCollection('harvestrun').createIndex({ status: 1, completedAt: 1, _id: 1 }, { collation: { locale: 'simple' } });
+application.getCollection('harvestrun').createIndex({ brandId: 1, recordType: 1, sourceName: 1, sourceRunId: 1 }, { unique: true, collation: { locale: 'simple' } });
+application.getCollection('harvestrun').createIndex({ brandId: 1, startedAt: -1, _id: -1 }, { collation: { locale: 'simple' } });
+application.getCollection('harvestrun').createIndex({ brandId: 1, status: 1, startedAt: -1 }, { collation: { locale: 'simple' } });
+application.getCollection('harvestrun').createIndex({ brandId: 1, status: 1, completedAt: -1, _id: -1 }, { collation: { locale: 'simple' } });
+application.getCollection('harvestrun').createIndex({ status: 1 }, { collation: { locale: 'simple' } });
+application.getCollection('harvestrun').createIndex({ recordType: 1 }, { collation: { locale: 'simple' } });
+application.getCollection('harvestrunchunk').createIndex({ runId: 1, contentHash: 1, attempt: 1 }, { unique: true, collation: { locale: 'simple' } });
+application.getCollection('harvestrunchunk').createIndex({ runId: 1, contentHash: 1, status: 1 }, { collation: { locale: 'simple' } });
+application.getCollection('harvestrunchunk').createIndex({ runId: 1, chunkIndex: 1 }, { collation: { locale: 'simple' } });
+application.getCollection('harvestrunchunk').createIndex({ runId: 1, brandId: 1, submittedAt: 1, _id: 1 }, { collation: { locale: 'simple' } });
+application.getCollection('harvestrecordevent').createIndex({ runId: 1, brandId: 1, createdAt: -1, _id: -1 }, { collation: { locale: 'simple' } });
+application.getCollection('harvestrecordevent').createIndex({ runId: 1, brandId: 1, outcome: 1, createdAt: -1, _id: -1 }, { collation: { locale: 'simple' } });
+application.getCollection('harvestrecordevent').createIndex({ runId: 1, brandId: 1, operation: 1, createdAt: -1, _id: -1 }, { collation: { locale: 'simple' } });
+application.getCollection('harvestrecordevent').createIndex({ runId: 1, brandId: 1, chunkId: 1, createdAt: 1, _id: 1 }, { collation: { locale: 'simple' } });
+application.getCollection('harvestrecordevent').createIndex({ runId: 1, brandId: 1, harvestId: 1, createdAt: -1, _id: -1 }, { collation: { locale: 'simple' } });
+application.getCollection('harvestrecordevent').createIndex({ harvestId: 1, recordType: 1, brandId: 1 }, { collation: { locale: 'simple' } });
+application.getCollection('harvestrecordevent').createIndex({ oid: 1 }, { collation: { locale: 'simple' } });
 
 // J3 capture uniqueness, polling/recovery/retention and history. No TTL deletion.
 application.getCollection("securityevent").createIndex({"eventId": 1},{"name": "eventId_1", "unique": true, "collation": {"locale": "simple"}});
@@ -184,4 +127,63 @@ stagedStorage.getCollection("deletedrecord").createIndex({"lifecycleState": 1, "
 stagedStorage.getCollection("deletedrecord").createIndex({"deletedRecordMetadata.metaMetadata.brandId": 1, "redboxOid": 1},{"name": "deletedRecordMetadata.metaMetadata.brandId_1_redboxOid_1", "collation": {"locale": "simple"}});
 stagedStorage.getCollection("deletedrecord").createIndex({"brandId": 1, "redboxOid": 1},{"name": "brandId_1_redboxOid_1", "collation": {"locale": "simple"}});
 stagedStorage.getCollection("recordidentity").createIndex({"redboxOid": 1},{"unique": true, "name": "redboxOid_1", "collation": {"locale": "simple"}});
+stagedStorage.getCollection("record").createIndex({"metaMetadata.brandId": 1, "metaMetadata.type": 1, "metaMetadata.createdOn": 1}, {name: "reporting_brand_type_created", collation: {locale: "simple"}});
+stagedStorage.getCollection("record").createIndex({"metaMetadata.brandId": 1, redboxOid: 1}, {collation: {locale: "simple"}});
+stagedStorage.getCollection("deletedrecord").createIndex({"deletedRecordMetadata.metaMetadata.brandId": 1, dateDeleted: -1}, {collation: {locale: "simple"}});
+stagedStorage.getCollection("deletedrecord").createIndex({"deletedRecordMetadata.metaMetadata.brandId": 1, "deletedBy.brandId": 1, "deletedBy.username": 1, dateDeleted: -1}, {collation: {locale: "simple"}});
+stagedStorage.getCollection("record").createIndex({redboxOid: 1, "savedRevisionHookIntent.token": 1}, {partialFilterExpression: {"savedRevisionHookIntent.token": {$exists: true}}, collation: {locale: "simple"}});
 stagedStorage.getCollection("record").createIndex({"figshareSyncIntent.pending": 1, "figshareSyncIntent.readiness": 1, "figshareSyncIntent.requestedAt": 1},{"name": "figshareSyncIntent.pending_1_figshareSyncIntent.readiness_1_figshareSyncIntent.requestedAt_1", "collation": {"locale": "simple"}});
+application.getCollection('emailtemplate').createIndex({ brandId: 1, templateId: 1 }, { unique: true, name: 'brandId_1_templateId_1' });
+application.getCollection('emailtemplatedraft').createIndex({ brandId: 1, templateId: 1 }, { unique: true, name: 'brandId_1_templateId_1' });
+application.getCollection('emailtemplatehistory').createIndex({ brandId: 1, templateId: 1, version: 1 }, { unique: true, name: 'brandId_1_templateId_1_version_1' });
+application.getCollection('emailtemplatelifecyclehead').createIndex({ brandId: 1, templateId: 1 }, { unique: true, name: 'brandId_1_templateId_1' });
+application.getCollection('emailtemplatereconciliation').createIndex({ brandId: 1, templateId: 1, version: 1 }, { unique: true, name: 'brandId_1_templateId_1_version_1' });
+
+// Background CSV exports retain their original names and ordered keys.
+application.getCollection('exportjob').createIndex({ jobId: 1 }, { unique: true });
+application.getCollection('exportjob').createIndex({ brandId: 1, portal: 1, requestedByUserId: 1, createdAt: -1 });
+application.getCollection('exportjob').createIndex({ status: 1, heartbeatAt: 1 });
+application.getCollection('exportjob').createIndex({ status: 1, expiresAt: 1 });
+application.getCollection('exportjob').createIndex({ status: 1, createdAt: 1, enqueuedAt: 1 });
+application.getCollection('exportjob').createIndex({ status: 1, enqueuedAt: 1 });
+application.getCollection('exportjob').createIndex({ diskName: 1, objectKey: 1 });
+
+// Versioned renditions use numeric lease deadlines for scheduling, never TTL.
+application.getCollection('recordrenditionjob').createIndex({ brandId: 1, oid: 1, rendition: 1, revision: 1 }, { unique: true });
+application.getCollection('recordrenditionjob').createIndex({ leaseUntil: 1, rendition: 1 }, { partialFilterExpression: { leaseUntil: { $exists: true } } });
+
+application.getCollection('generationmodelconnection').createIndex({ brandId: 1, key: 1 }, { unique: true });
+application.getCollection('generationmodelconnection').createIndex({ brandId: 1, adapterId: 1, enabled: 1 });
+application.getCollection('generationmodeldeployment').createIndex({ brandId: 1, key: 1, version: 1 }, { unique: true });
+application.getCollection('generationmodeldeployment').createIndex({ brandId: 1, key: 1, status: 1 });
+application.getCollection('generationmodeldeployment').createIndex({ brandId: 1, connectionId: 1 });
+
+application.getCollection('knowledgechunk').createIndex({ brandId: 1, collectionVersionId: 1, chunkKey: 1 }, { unique: true });
+application.getCollection('knowledgechunk').createIndex({ brandId: 1, collectionVersionId: 1, tags: 1 });
+application.getCollection('knowledgechunk').createIndex({ brandId: 1, collectionVersionId: 1, documentId: 1, ordinal: 1 });
+application.getCollection('knowledgecollection').createIndex({ brandId: 1, key: 1 }, { unique: true });
+application.getCollection('knowledgecollectionversion').createIndex({ brandId: 1, collectionId: 1, version: 1 }, { unique: true });
+application.getCollection('knowledgecollectionversion').createIndex({ brandId: 1, collectionId: 1, contentHash: 1 }, { unique: true });
+application.getCollection('knowledgedocument').createIndex({ brandId: 1, collectionVersionId: 1, documentKey: 1 }, { unique: true });
+application.getCollection('knowledgedocument').createIndex({ brandId: 1, collectionVersionId: 1, ordinal: 1 });
+
+application.getCollection('generationbinding').createIndex({ brandId: 1, key: 1 }, { unique: true });
+application.getCollection('generationbinding').createIndex({ brandId: 1, sourceRecordType: 1, enabled: 1 });
+application.getCollection('generationbinding').createIndex({ brandId: 1, targetRecordType: 1, enabled: 1 });
+application.getCollection('generationprofile').createIndex({ brandId: 1, key: 1 }, { unique: true });
+application.getCollection('generationprofile').createIndex({ brandId: 1, nameLower: 1 }, { unique: true });
+application.getCollection('generationprofile').createIndex({ brandId: 1, enabled: 1 });
+application.getCollection('generationprofileversion').createIndex({ brandId: 1, profileId: 1, version: 1 }, { unique: true });
+application.getCollection('generationprofileversion').createIndex({ brandId: 1, profileId: 1, status: 1 });
+application.getCollection('generationprofileversion').createIndex({ brandId: 1, contentHash: 1 });
+application.getCollection('generationrun').createIndex({ brandId: 1, status: 1, createdAt: 1 }, { name: 'generation_run_status_created' });
+application.getCollection('generationrun').createIndex({ brandId: 1, initiatedByUserId: 1, createdAt: -1 }, { name: 'generation_run_actor_created' });
+application.getCollection('generationrun').createIndex({ brandId: 1, bindingId: 1, createdAt: -1 }, { name: 'generation_run_binding_created' });
+application.getCollection('generationrun').createIndex({ brandId: 1, 'targetDescriptor.targetOid': 1 }, { name: 'generation_run_target' });
+application.getCollection('generationrun').createIndex({ brandId: 1, profileVersionId: 1 }, { name: 'generation_run_profile' });
+application.getCollection('generationrun').createIndex({ artifactExpiresAt: 1 }, { name: 'generation_run_expiry' });
+application.getCollection('generationrunartifact').createIndex({ brandId: 1, runId: 1 }, { name: 'generation_artifact_brand_run', unique: true });
+application.getCollection('generationrunartifact').createIndex({ expiresAtDate: 1 }, { name: 'generation_artifact_expiry_date_ttl', expireAfterSeconds: 0 });
+application.getCollection('generationfieldprovenance').createIndex({ brandId: 1, runId: 1, profileFieldId: 1 }, { name: 'generation_provenance_run_field', unique: true });
+application.getCollection('generationfieldprovenance').createIndex({ brandId: 1, targetRecordOid: 1 }, { name: 'generation_provenance_target' });
+application.getCollection('generationfieldprovenance').createIndex({ brandId: 1, targetRecordOid: 1, metadataPointer: 1 }, { name: 'generation_provenance_target_pointer' });

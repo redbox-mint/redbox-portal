@@ -151,6 +151,7 @@ export interface RecordSchemaRolloutEvidenceOptions {
 // fixtures are added to the development hook's form registry.
 const DEFAULT_FORMS: readonly RecordSchemaRolloutEvidenceForm[] = Object.freeze(
   [
+    'checkbox-details-1.0',
     'dataPublication-1.0-draft',
     'dataPublication-1.0-embargoed',
     'dataPublication-1.0-published',
@@ -159,6 +160,10 @@ const DEFAULT_FORMS: readonly RecordSchemaRolloutEvidenceForm[] = Object.freeze(
     'dataRecord-1.0-draft',
     'default-1.0-draft',
     'existing-locations-1.0-draft',
+    'related-activity-1.0-draft',
+    'related-plan-1.0-draft',
+    'researchActivity-1.0-draft',
+    'demoRdmp-1.0-draft',
   ].map(id =>
     Object.freeze({
       id: `dev-hook/${id}`,

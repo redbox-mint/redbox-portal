@@ -23,7 +23,7 @@ function trackReport(api: PortalApi, resources: ResourceLedger, name: string): v
   } });
 }
 
-test('A02 selects dates and record type and downloads real JSON and CSV exports', async ({ adminPage, records, resources }) => {
+test('A02 selects dates and record type and downloads real JSON and CSV exports', async ({ adminPage, adminCsrfToken, records, resources }) => {
   const type = 'e2e-initialisation-modes';
   const title = resources.name('A02', 'export');
   const record = await records.create(type, { title, translated: 'Owned export content' });
@@ -34,18 +34,44 @@ test('A02 selects dates and record type and downloads real JSON and CSV exports'
   await app.locator('#after').press('Tab');
   await app.locator('#before').fill('31/12/2099');
   await app.locator('#before').press('Tab');
-  await app.getByRole('button', { name: 'Toggle Dropdown', exact: true }).click();
-  await app.locator('.dropdown-menu a').filter({ hasText: type }).click();
+  await app.getByLabel('Record type', { exact: true }).selectOption(type);
   for (const format of ['json', 'csv'] as const) {
-    await app.getByLabel(format.toUpperCase(), { exact: true }).check();
-    const pending = adminPage.waitForEvent('download');
-    await app.locator('button').filter({ hasText: type }).click();
-    const download = await pending;
+    await app.locator(`label[for="format-${format}"]`).click();
+    await expect(app.locator(`#format-${format}`)).toBeChecked();
+    let download: Download;
+    if (format === 'json') {
+      const pending = adminPage.waitForEvent('download');
+      await app.getByRole('button', { name: 'Download JSON', exact: true }).click();
+      download = await pending;
+      const url = new URL(download.url());
+      expect(url.searchParams.get('recType')).toBe(type);
+      expect(url.searchParams.get('after')).toContain('2019-12-31T14:00:00');
+      expect(url.searchParams.get('before')).toContain('2099-12-31T13:59:59');
+    } else {
+      const created = adminPage.waitForResponse(response => response.request().method() === 'POST'
+        && new URL(response.url()).pathname === '/default/rdmp/export/jobs');
+      await app.getByRole('button', { name: 'Prepare export', exact: true }).click();
+      const response = await created;
+      const job = await apiData<{ id: string; recordType: string; modifiedAfter: string; modifiedBefore: string }>(response);
+      const api = new PortalApi(adminPage.request, adminCsrfToken);
+      resources.track({ kind: 'export-job', id: job.id, cleanup: async () => {
+        const removed = await api.mutate('delete', `export/jobs/${encodeURIComponent(job.id)}`, undefined,
+          { 'X-ReDBox-Api-Version': '2.0' });
+        expect(removed.ok()).toBeTruthy();
+      } });
+      expect(response.status()).toBe(202);
+      expect(job.recordType).toBe(type);
+      expect(job.modifiedAfter).toContain('2019-12-31T14:00:00');
+      expect(job.modifiedBefore).toContain('2099-12-31T13:59:59');
+      const link = app.getByRole('link', { name: 'Download', exact: true })
+        .and(app.locator(`a[href$="/export/jobs/${job.id}/download"]`));
+      await expect(link).toBeVisible();
+      const pending = adminPage.waitForEvent('download');
+      await link.click();
+      download = await pending;
+      expect(new URL(download.url()).pathname).toBe(`/default/rdmp/export/jobs/${job.id}/download`);
+    }
     expect(download.suggestedFilename()).toMatch(new RegExp(`\\.${format}$`));
-    const url = new URL(download.url());
-    expect(url.searchParams.get('recType')).toBe(type);
-    expect(url.searchParams.get('after')).toContain('2019-12-31T14:00:00');
-    expect(url.searchParams.get('before')).toContain('2099-12-31T13:59:59');
     const text = await downloadText(download);
     expect(text).not.toContain(excluded.oid);
     expect(text).not.toContain(excluded.metadata.title as string);
@@ -67,14 +93,14 @@ test('A04 filters a real report to owned records, changes its result set and dow
   const second = await records.create('rdmp', { title: `${prefix} Beta` });
   await adminPage.goto('/default/rdmp/admin/report/rdmpRecords');
   const app = adminPage.locator('report');
-  const titleFilter = app.getByLabel('Filter by title', { exact: true });
+  const titleFilter = app.getByRole('textbox', { name: 'Title contains', exact: true });
   await titleFilter.fill(prefix);
-  await app.locator('a.btn').filter({ hasText: /^\s*Filter\s*$/ }).click();
+  await titleFilter.press('Enter');
   const table = app.locator('record-table');
   await expect(table.getByRole('link', { name: first.metadata.title as string, exact: true })).toHaveAttribute('href', new RegExp(`/record/view/${first.oid}$`));
   await expect(table.getByRole('link', { name: second.metadata.title as string, exact: true })).toBeVisible();
   await titleFilter.fill(`${prefix} Alpha`);
-  await app.locator('a.btn').filter({ hasText: /^\s*Filter\s*$/ }).click();
+  await titleFilter.press('Enter');
   await expect(table.getByRole('link', { name: second.metadata.title as string, exact: true })).toHaveCount(0);
   await expect(table.getByRole('link', { name: first.metadata.title as string, exact: true })).toBeVisible();
   const pending = adminPage.waitForEvent('download');
@@ -88,7 +114,7 @@ test('A04 filters a real report to owned records, changes its result set and dow
   expect(csv).toContain(`${prefix} Alpha`);
   expect(csv).not.toContain(`${prefix} Beta`);
   await titleFilter.fill(`${prefix} no match`);
-  await app.locator('a.btn').filter({ hasText: /^\s*Filter\s*$/ }).click();
+  await titleFilter.press('Enter');
   await expect(table.locator('tbody tr')).toHaveCount(0);
 });
 
@@ -100,24 +126,21 @@ test('A05 creates a report with filters and columns, previews real data, reopens
   await adminPage.goto('/default/rdmp/admin/reports');
   const app = adminPage.locator('report-config');
   await app.getByRole('button', { name: /Create report/i }).click();
-  const modal = app.getByRole('dialog');
+  const modal = app;
   await modal.locator('#report-name').fill(name);
   await modal.locator('#report-title').fill(name);
   await modal.locator('#report-named-query').selectOption('listRDMPRecords');
   await modal.getByRole('button', { name: /Add filter/i }).click();
-  const filters = modal.locator('fieldset').filter({ has: adminPage.locator('legend', { hasText: /^Filters$/ }) });
-  const filterInputs = filters.locator('tbody input');
-  await filterInputs.nth(0).fill('title');
-  await filterInputs.nth(1).fill('title');
-  await filterInputs.nth(2).fill('Owned title');
-  await modal.getByRole('button', { name: /Add column/i }).click();
-  const columns = modal.locator('fieldset').filter({ has: adminPage.locator('legend', { hasText: /^Columns$/ }) });
-  await columns.locator('tbody input').nth(0).fill('Title');
-  await columns.locator('tbody input').nth(1).fill('title');
-  const previewFilters = modal.locator('fieldset').filter({ has: adminPage.locator('legend', { hasText: /Preview filters/i }) });
-  await previewFilters.getByRole('textbox').fill(title);
-  await modal.getByRole('button', { name: /Preview$/ }).click();
-  await expect(modal.locator('.alert-info')).toContainText(/1/);
+  await modal.locator('#filter-param--1').fill('title');
+  await modal.locator('#filter-label--1').fill('Owned title');
+  await modal.locator('rb-admin-side-panel').getByRole('button', { name: 'Done', exact: true }).click();
+  await modal.locator('#report-columns-open').click();
+  await modal.locator('rb-explorer-columns .grid-field').filter({ has: adminPage.locator('code').filter({ hasText: /^title$/ }) }).getByRole('checkbox').check();
+  await modal.locator('rb-explorer-columns').getByRole('button', { name: 'Apply', exact: true }).click();
+  await modal.locator('#column-label-0').fill('Title');
+  await modal.locator('#preview-text-0').fill(title);
+  await modal.locator('#report-preview-refresh').click();
+  await expect(modal.locator('.report-display-preview tbody tr')).toHaveCount(1);
   const pending = adminPage.waitForResponse(response => response.request().method() === 'POST' && response.url().endsWith('/admin/report-config'));
   await modal.getByRole('button', { name: /Save/i }).click();
   const created = await pending;
@@ -125,20 +148,21 @@ test('A05 creates a report with filters and columns, previews real data, reopens
   if (body.name) trackReport(api, resources, body.name);
   expect(created.ok()).toBeTruthy();
   expect(body.name).toBe(name);
-  await expect(modal).toHaveCount(0);
+  await expect(modal.locator('#report-name')).toHaveCount(0);
   await adminPage.reload();
   await app.getByRole('searchbox').fill(name);
   const row = app.getByRole('row').filter({ hasText: name });
   await row.getByRole('button', { name: /Edit/i }).click();
-  await expect(modal.locator('#report-name')).toBeDisabled();
-  await expect(filterInputs.nth(2)).toHaveValue('Owned title');
-  await expect(columns.locator('tbody input').nth(1)).toHaveValue('title');
+  await expect(modal.locator('#report-name')).toHaveAttribute('readonly', '');
+  await expect(modal.locator('#report-section-filters')).toContainText('Owned title');
+  await expect(modal.locator('[data-column="0"] code')).toHaveText('title');
   await modal.locator('#report-title').fill(`${name} edited`);
   await modal.getByRole('button', { name: /Save/i }).click();
-  await expect(modal).toHaveCount(0);
+  await expect(modal.locator('#report-name')).toHaveCount(0);
   await adminPage.reload();
   await app.getByRole('searchbox').fill(name);
   await expect(row).toContainText(`${name} edited`);
+  await row.locator('summary').click();
   adminPage.once('dialog', dialog => dialog.accept());
   await row.getByRole('button', { name: /Delete/i }).click();
   await expect(row).toHaveCount(0);

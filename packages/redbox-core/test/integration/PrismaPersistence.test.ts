@@ -314,6 +314,23 @@ const url = process.env.PERSISTENCE_TEST_MONGO_URL;
     assert.equal(row.token, undefined);
     assert.equal((await users.one('user', { id: row.id }))!.password, undefined);
   });
+  it('updates descriptions only within the brand and conditionally replaces one membership', async () => {
+    const repo = persistence.getIdentityRepositories(app);
+    const tenant = new ObjectId().toHexString();
+    const user = new ObjectId().toHexString();
+    const role = await repo.create('role', { name: 'editor', branding: tenant });
+    const guest = await repo.create('role', { name: 'guest', branding: tenant });
+    assert.deepEqual(await repo.update('role', { id: role.id, branding: brand }, { description: 'foreign' }), []);
+    await repo.update('role', { id: role.id, branding: tenant }, { description: 'Editorial access' });
+    assert.equal((await repo.one('role', { id: role.id }))?.description, 'Editorial access');
+    await repo.addMemberships('user', user, [role.id!]);
+    assert.equal(await repo.changeMembership(user, String(role.id), String(guest.id)), true);
+    assert.equal(await repo.changeMembership(user, String(role.id)), false);
+    assert.deepEqual(await repo.memberships('role_users', [guest.id!]), [{user_roles: user, role_users: guest.id}]);
+    assert.equal(await repo.changeMembership(user, String(guest.id)), true);
+    assert.deepEqual(await repo.memberships('user_roles', [user]), []);
+  });
+
   it('executes tenant-scoped user, role and path-rule named queries on string timestamps', async () => {
     const repo = persistence.getIdentityRepositories(app);
     const createdAt = '2026-01-01T00:00:00.000Z',

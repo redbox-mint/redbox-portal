@@ -99,6 +99,13 @@
                   "kind": "scalar"
                 }
               },
+              "images": {
+                "nullable": true,
+                "type": {
+                  "codecId": "mongo/json@1",
+                  "kind": "scalar"
+                }
+              },
               "restoredFromVersion": {
                 "nullable": true,
                 "type": {
@@ -163,6 +170,9 @@
                 "hash": {
                   "field": "hash"
                 },
+                "images": {
+                  "field": "images"
+                },
                 "restoredFromVersion": {
                   "field": "restoredFromVersion"
                 },
@@ -208,6 +218,13 @@
                 "nullable": true,
                 "type": {
                   "codecId": "mongo/string@1",
+                  "kind": "scalar"
+                }
+              },
+              "deletedBy": {
+                "nullable": true,
+                "type": {
+                  "codecId": "mongo/json@1",
                   "kind": "scalar"
                 }
               },
@@ -276,6 +293,9 @@
                 },
                 "dateDeleted": {
                   "field": "dateDeleted"
+                },
+                "deletedBy": {
+                  "field": "deletedBy"
                 },
                 "deletedRecordMetadata": {
                   "field": "deletedRecordMetadata"
@@ -614,6 +634,13 @@
                   "kind": "scalar"
                 }
               },
+              "integration": {
+                "nullable": true,
+                "type": {
+                  "codecId": "mongo/json@1",
+                  "kind": "scalar"
+                }
+              },
               "lastSaveDate": {
                 "nullable": true,
                 "type": {
@@ -677,6 +704,13 @@
                   "kind": "scalar"
                 }
               },
+              "savedRevisionHookIntent": {
+                "nullable": true,
+                "type": {
+                  "codecId": "mongo/json@1",
+                  "kind": "scalar"
+                }
+              },
               "updatedAt": {
                 "nullable": true,
                 "type": {
@@ -735,6 +769,9 @@
                 "incarnationId": {
                   "field": "incarnationId"
                 },
+                "integration": {
+                  "field": "integration"
+                },
                 "lastSaveDate": {
                   "field": "lastSaveDate"
                 },
@@ -761,6 +798,9 @@
                 },
                 "revision": {
                   "field": "revision"
+                },
+                "savedRevisionHookIntent": {
+                  "field": "savedRevisionHookIntent"
                 },
                 "updatedAt": {
                   "field": "updatedAt"
@@ -1262,6 +1302,18 @@
                         "string"
                       ]
                     },
+                    "images": {
+                      "bsonType": [
+                        "object",
+                        "array",
+                        "string",
+                        "double",
+                        "int",
+                        "long",
+                        "bool",
+                        "null"
+                      ]
+                    },
                     "restoredFromVersion": {
                       "bsonType": [
                         "null",
@@ -1340,6 +1392,18 @@
                       "bsonType": [
                         "null",
                         "string"
+                      ]
+                    },
+                    "deletedBy": {
+                      "bsonType": [
+                        "object",
+                        "array",
+                        "string",
+                        "double",
+                        "int",
+                        "long",
+                        "bool",
+                        "null"
                       ]
                     },
                     "deletedRecordMetadata": {
@@ -1688,6 +1752,18 @@
                         "string"
                       ]
                     },
+                    "integration": {
+                      "bsonType": [
+                        "object",
+                        "array",
+                        "string",
+                        "double",
+                        "int",
+                        "long",
+                        "bool",
+                        "null"
+                      ]
+                    },
                     "lastSaveDate": {
                       "bsonType": [
                         "null",
@@ -1764,6 +1840,18 @@
                       "bsonType": [
                         "null",
                         "double"
+                      ]
+                    },
+                    "savedRevisionHookIntent": {
+                      "bsonType": [
+                        "object",
+                        "array",
+                        "string",
+                        "double",
+                        "int",
+                        "long",
+                        "bool",
+                        "null"
                       ]
                     },
                     "updatedAt": {
@@ -2120,7 +2208,7 @@
         "kind": "mongo-database"
       }
     },
-    "storageHash": "71a91406db5dafbba548fd5de9947ef7153268fa6fb13db0440ff8790265f395"
+    "storageHash": "8acf97e23ce12a6592f859299f64a2a0de5d0aa4aae453cc3783e7fcd3ccf612"
   },
   "capabilities": {},
   "extensions": {},

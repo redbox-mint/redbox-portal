@@ -22,17 +22,19 @@ import { identityCallback } from '../persistence/identity/IdentityRepositories';
 // with this program; if not, write to the Free Software Foundation, Inc.,
 // 51 Franklin Street, Fifth Floor, Boston, MA 02110-1301 USA.
 
-import { Observable, of, from, throwError, firstValueFrom } from 'rxjs';
+import { Observable, defer, of, from, throwError, firstValueFrom, Subscription } from 'rxjs';
 import { mergeMap as flatMap, map, last } from 'rxjs/operators';
 
 import { isObservable } from 'rxjs';
 
 import { BrandingModel } from '../model/storage/BrandingModel';
 import { AuthorizedDomainsEmails } from '../configmodels/AuthorizedDomainsEmails';
+import { evaluateAuthorizedEmail } from '../utilities/AuthorizedEmailAccess';
 import { RoleModel } from '../model/storage/RoleModel';
 import { SearchService } from '../SearchService';
 import { UserModel } from '../model/storage/UserModel';
-import { UserAttributes } from '../persistence/rows';
+import { UserAttributes } from '../waterline-models/User';
+import { UserLinkAttributes } from '../waterline-models/UserLink';
 import { Services as services } from '../CoreService';
 
 import * as crypto from 'crypto';
@@ -44,6 +46,9 @@ export namespace Services {
   type DoneCallback = (err: unknown, user?: unknown, info?: unknown) => void;
   const DEFAULT_AAF_ATTRIBUTES_FIELD = 'https://aaf.edu.au/attributes';
   const DEFAULT_AAF_USERNAME_FIELD = 'sub';
+  const ID_BATCH_SIZE = 5000;
+  type ModelId = string | number;
+  type UserPrimary = Pick<UserAttributes, 'id' | 'username' | 'loginDisabled'>;
   type BcryptLike = {
     compare: (password: string, hash: string, cb: (err: unknown, res: boolean) => void) => void;
     hash: (password: string, saltRounds: number, cb: (err: unknown, hash: string) => void) => void;
@@ -164,6 +169,9 @@ export namespace Services {
     protected override _exportedMethods: string[] = [
       'bootstrap',
       'updateUserRoles',
+      'recordSuccessfulLogin',
+      'removeRoleForBrand',
+      'updateUserRolesForBrand',
       'updateUserDetails',
       'getUserWithId',
       'getUserWithUsername',
@@ -237,12 +245,16 @@ export namespace Services {
       };
     }
 
+    private readonly signInIdentities = new WeakMap<object, string>();
+
     private async resolveLinkedUserCandidate(user: unknown): Promise<AnyRecord | null> {
       if (_.isEmpty(user)) {
         return null;
       }
       const resolved = await firstValueFrom(this.getEffectiveUser(user));
-      return (resolved as AnyRecord | null) ?? (user as AnyRecord);
+      const candidate = (resolved as AnyRecord | null) ?? (user as AnyRecord);
+      this.signInIdentities.set(candidate, String((user as AnyRecord).id));
+      return candidate;
     }
 
     private rewriteLinkedAuthorization(
@@ -360,18 +372,21 @@ export namespace Services {
       }
     }
 
-    public async enrichUsersWithEffectiveDisabledState<T extends UserAttributes>(users: T[]): Promise<T[]> {
-      const primaryIds = _.uniq(
-        _.compact(_.map(users, (u: T) => (!_.isEmpty(u.linkedPrimaryUserId) ? String(u.linkedPrimaryUserId) : null)))
-      );
-      const primaryUsers = _.isEmpty(primaryIds) ? [] : await getIdentityRepositories().list('user', { id: primaryIds });
-      const primaryUsersById = _.keyBy(primaryUsers as AnyRecord[], (u: AnyRecord) => String(u.id ?? ''));
+    public async enrichUsersWithEffectiveDisabledState<T extends UserAttributes>(
+      users: T[],
+      primaryUsersById?: ReadonlyMap<string, UserPrimary>
+    ): Promise<T[]> {
+      if (!primaryUsersById) {
+        const primaryIds = this.uniqueModelIds(users.map(user => user.linkedPrimaryUserId));
+        const primaryUsers = await this.findInIdBatches([...primaryIds.values()], async id => (await getIdentityRepositories().list('user', { id })) as UserPrimary[]);
+        primaryUsersById = new Map(primaryUsers.map(user => [String(user.id), user]));
+      }
 
       return _.map(users, (user: T) => {
         if (user.loginDisabled === true) {
           user.effectiveLoginDisabled = true;
-        } else if (!_.isEmpty(user.linkedPrimaryUserId)) {
-          const primary = primaryUsersById[String(user.linkedPrimaryUserId)];
+        } else if (String(user.linkedPrimaryUserId ?? '') !== '') {
+          const primary = primaryUsersById.get(String(user.linkedPrimaryUserId));
           if (primary != null && primary.loginDisabled === true) {
             user.effectiveLoginDisabled = true;
             user.disabledByPrimaryUserId = String(primary.id ?? '');
@@ -726,7 +741,7 @@ export namespace Services {
       passport.deserializeUser(function (id: string, done: DoneCallback) {
         identityCallback(getIdentityRepositories().one('user', {
           id: id,
-        }, {populate: ['roles']}), function (err: unknown, user: unknown) {
+        }, {populate: ['roles']}), async function (err: unknown, user: unknown) {
             if (err != null || _.isEmpty(user)) {
               done(err, user as AnyRecord);
               return;
@@ -751,7 +766,7 @@ export namespace Services {
           function (username: string, password: string, done: DoneCallback) {
             identityCallback(getIdentityRepositories().one('user', {
               username: username,
-            }, {populate: ['roles']}), function (err: unknown, foundUser: unknown) {
+            }, {populate: ['roles']}), async function (err: unknown, foundUser: unknown) {
                 if (err) {
                   return done(err);
                 }
@@ -762,7 +777,7 @@ export namespace Services {
                 }
 
                 const foundUserObj = foundUser as UserAttributes & AnyRecord;
-                identityCallback(getIdentityRepositories().verifyPassword(String(foundUserObj.id), password), function (err: unknown, res: boolean) {
+                identityCallback(getIdentityRepositories().verifyPassword(String(foundUserObj.id), password), async function (err: unknown, res: boolean) {
                   if (!res) {
                     return done(null, false, {
                       message: 'Incorrect username/password',
@@ -772,78 +787,21 @@ export namespace Services {
                   // Gate disabled users
                   that
                     .assertAuthenticationAllowed(foundUserObj as UserAttributes)
-                    .then(() => {
-                      // foundUser.lastLogin = new Date();
+                    .then(async () => {
 
                       const configLocal = _.get(defAuthConfig, 'local', {});
                       if (that.hasPreSaveTriggerConfigured(configLocal, 'onUpdate')) {
-                        that.triggerPreSaveTriggers(foundUserObj, configLocal).then((userAdditionalInfo: AnyRecord) => {
-                          const success = that.checkAllTriggersSuccessOrFailure(userAdditionalInfo);
-                          if (success) {
-                            identityCallback(getIdentityRepositories().update('user', {
-                              username: username,
-                            }, {
-                                lastLogin: new Date(),
-                                additionalAttributes: _.get(userAdditionalInfo, 'additionalAttributes'),
-                              }), function (err: unknown, user: unknown) {
-                                if (err) {
-                                  that.updateChronicle({ usersOperation: 'localAuthInit', usersOutcome: 'failed' }, [
-                                    err,
-                                  ]);
-                                  return;
-                                }
-                                if (_.isEmpty(user)) {
-                                  that.updateChronicle({ usersOperation: 'localAuthInit', usersOutcome: 'failed' }, [
-                                    'No user found',
-                                  ]);
-                                  return;
-                                }
-
-                                return;
-                              });
-
-                            if (that.hasPostSaveTriggerConfigured(configLocal, 'onUpdate')) {
-                              that.triggerPostSaveTriggers(foundUserObj, configLocal);
-                            }
-
-                            if (that.hasPostSaveSyncTriggerConfigured(configLocal, 'onUpdate')) {
-                              that.triggerPostSaveSyncTriggers(foundUserObj, configLocal);
-                            }
-
-                            return done(null, userAdditionalInfo, {
-                              message: 'Logged In Successfully',
-                            });
-                          } else {
-                            return done(null, false, {
-                              message: 'All required conditions for login not met',
-                            });
-                          }
+                        const info = await that.triggerPreSaveTriggers(foundUserObj, configLocal);
+                        if (!that.checkAllTriggersSuccessOrFailure(info)) {
+                          return done(null, false, { message: 'All required conditions for login not met' });
+                        }
+                        await getIdentityRepositories().update('user', { username }, {
+                          additionalAttributes: _.get(info, 'additionalAttributes'),
                         });
+                        await that.runLoginPostSaveTriggers(foundUserObj, configLocal, 'onUpdate');
+                        return done(null, info, { message: 'Logged In Successfully' });
                       } else {
-                        identityCallback(getIdentityRepositories().update('user', {
-                          username: username,
-                        }, { lastLogin: new Date() }), function (err: unknown, user: unknown) {
-                            if (err) {
-                              that.updateChronicle({ usersOperation: 'localAuthInit', usersOutcome: 'failed' }, [err]);
-                              return;
-                            }
-                            if (_.isEmpty(user)) {
-                              that.updateChronicle({ usersOperation: 'localAuthInit', usersOutcome: 'failed' }, [
-                                'No user found',
-                              ]);
-                              return;
-                            }
-
-                            return;
-                          });
-
-                        if (that.hasPostSaveTriggerConfigured(configLocal, 'onUpdate')) {
-                          that.triggerPostSaveTriggers(foundUserObj, configLocal);
-                        }
-
-                        if (that.hasPostSaveSyncTriggerConfigured(configLocal, 'onUpdate')) {
-                          that.triggerPostSaveSyncTriggers(foundUserObj, configLocal);
-                        }
+                        await that.runLoginPostSaveTriggers(foundUserObj, configLocal, 'onUpdate');
 
                         return done(null, foundUserObj, {
                           message: 'Logged In Successfully',
@@ -988,35 +946,97 @@ export namespace Services {
       return response;
     }
 
-    //Post login and post update/create user
-    public triggerPostSaveTriggers(user: AnyRecord, config: AnyRecord, mode: string = 'onUpdate'): void {
-      const postSaveCreateHooks = _.get(config, `hooks.${mode}.post`, null);
+    /**
+     * Run configured user post-save hooks concurrently and return their outcomes in
+     * configuration order. Failures are logged and returned as rejected entries;
+     * they do not reject the aggregate promise or prevent other hooks from running.
+     * Entries without a function are skipped. Observables settle on completion,
+     * yielding their last value (undefined for an empty Observable).
+     * Each hook has an absolute deadline (postHookTimeoutMs, default 30000ms).
+     * Timeout is a rejected outcome; Observable subscriptions are disposed.
+     * Unlike postSync hooks, these hooks do not form a sequential response chain.
+     */
+    public triggerPostSaveTriggers(
+      user: AnyRecord,
+      config: AnyRecord,
+      mode: string = 'onUpdate'
+    ): Promise<PromiseSettledResult<unknown>[]> {
+      const hooks = _.get(config, `hooks.${mode}.post`, null);
       this.updateChronicle({
         usersPostSaveMode: mode,
-        usersPostSaveHookCount: Array.isArray(postSaveCreateHooks) ? postSaveCreateHooks.length : 0,
+        usersPostSaveHookCount: Array.isArray(hooks) ? hooks.length : 0,
       });
-      if (_.isArray(postSaveCreateHooks)) {
-        _.each(postSaveCreateHooks, (postSaveCreateHook: unknown) => {
-          const postSaveCreateHookFunctionString = _.get(postSaveCreateHook, 'function', null);
-          if (postSaveCreateHookFunctionString != null) {
-            const postSaveCreateHookFunction = eval(postSaveCreateHookFunctionString);
-            const options = _.get(postSaveCreateHook, 'options', {});
-            if (_.isFunction(postSaveCreateHookFunction)) {
-              const hookResponse = postSaveCreateHookFunction(user, options);
-              this.resolveHookResponse(hookResponse)
-                .then(() => {
-                  this.updateChronicle({ usersPostSaveOutcome: 'success' });
-                })
-                .catch(error => {
-                  this.updateChronicle({ usersOperation: 'triggerPostSaveTriggers', usersOutcome: 'failed' }, [error]);
-                });
-            } else {
-              this.updateChronicle({ usersPostSaveOutcome: 'invalid-hook' }, [
-                new Error('Invalid user post-save hook.'),
-              ]);
+      if (!Array.isArray(hooks)) {
+        return Promise.resolve([]);
+      }
+      const configuredTimeout = config.postHookTimeoutMs;
+      const timeoutMs =
+        typeof configuredTimeout === 'number' &&
+        Number.isInteger(configuredTimeout) &&
+        configuredTimeout > 0 &&
+        configuredTimeout <= 2147483647
+          ? configuredTimeout
+          : 30000;
+      const responses = hooks
+        .filter(hook => _.get(hook, 'function', null) != null)
+        .map(async hook => {
+          const functionString = _.get(hook, 'function');
+          try {
+            const hookFunction = eval(functionString);
+            if (!_.isFunction(hookFunction)) {
+              throw new TypeError(`Post save function: '${functionString}' did not resolve to a valid function`);
             }
+            const hookResponse = hookFunction(user, _.get(hook, 'options', {}));
+            const result = await this.resolvePostHookResponse(hookResponse, timeoutMs);
+            this.updateChronicle({ usersPostSaveOutcome: 'success' });
+            return result;
+          } catch (error) {
+            this.updateChronicle({ usersOperation: 'triggerPostSaveTriggers', usersOutcome: 'failed' }, [error]);
+            throw error;
           }
         });
+      return Promise.allSettled(responses);
+    }
+
+    // Start both groups before awaiting regular hooks. postSync retains its
+    // sequential response chain and background login timing.
+    private async runLoginPostSaveTriggers(user: AnyRecord, config: AnyRecord, mode: string): Promise<void> {
+      const completion = this.triggerPostSaveTriggers(user, config, mode);
+      if (this.hasPostSaveSyncTriggerConfigured(config, mode)) {
+        void this.triggerPostSaveSyncTriggers(user, config, mode).catch(error => {
+          sails.log.error('Login postSync hooks failed to complete');
+          sails.log.error(error);
+        });
+      }
+      await completion;
+    }
+
+    private async resolvePostHookResponse(response: unknown, timeoutMs: number): Promise<unknown> {
+      const subscription = new Subscription();
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      try {
+        const deadline = new Promise<never>((_resolve, reject) => {
+          timer = setTimeout(() => reject(new Error(`User post-save hook timed out after ${timeoutMs}ms`)), timeoutMs);
+        });
+        const completion = isObservable(response)
+          ? new Promise<unknown>((resolve, reject) => {
+              let value: unknown;
+              subscription.add(
+                response.subscribe({
+                  next: next => {
+                    value = next;
+                  },
+                  error: reject,
+                  complete: () => resolve(value),
+                })
+              );
+            })
+          : Promise.resolve(response);
+        // race attaches rejection handlers even when a Promise rejects after timeout.
+        return await Promise.race([completion, deadline]);
+      } finally {
+        clearTimeout(timer);
+        subscription.unsubscribe();
       }
     }
 
@@ -1078,7 +1098,7 @@ export namespace Services {
               const userName = Buffer.from(aafUsername).toString('base64');
               identityCallback(getIdentityRepositories().one('user', {
                   username: userName,
-                }), function (err: unknown, user: unknown) {
+                }), async function (err: unknown, user: unknown) {
                   if (err) {
                     return done(err, false);
                   }
@@ -1088,9 +1108,8 @@ export namespace Services {
                     // Gate disabled users
                     that
                       .assertAuthenticationAllowed(userObj)
-                      .then(() => {
+                      .then(async () => {
                         const attrs = (jwt_payload[aafAttributes] ?? {}) as AnyRecord;
-                        userObj.lastLogin = new Date();
                         userObj.name = String(attrs.cn ?? '');
                         userObj.email = String(attrs.mail ?? '').toLowerCase();
                         userObj.displayname = _.isNil(attrs.displayname) ? undefined : String(attrs.displayname);
@@ -1114,7 +1133,7 @@ export namespace Services {
                             if (success) {
                               identityCallback(getIdentityRepositories().update('user', {
                                 username: _.get(userAdditionalInfo, 'username'),
-                              }, identityProfilePatch(userAdditionalInfo, originalProfile)), function (err: unknown, user: unknown) {
+                              }, identityProfilePatch(userAdditionalInfo, originalProfile)), async function (err: unknown, user: unknown) {
                                   if (err) {
                                     that.updateChronicle({ usersOperation: 'aafAuthInit', usersOutcome: 'failed' }, [
                                       err,
@@ -1126,35 +1145,33 @@ export namespace Services {
                                     return done('No user found', false, { message: 'No user found' });
                                   }
 
-                                  if (that.hasPostSaveTriggerConfigured(configAAF, 'onUpdate')) {
-                                    that.triggerPostSaveTriggers(user as unknown as AnyRecord, configAAF);
-                                  }
+                                    await that.runLoginPostSaveTriggers(
+                                      user as unknown as AnyRecord,
+                                      configAAF,
+                                      'onUpdate'
+                                    );
 
-                                  if (that.hasPostSaveSyncTriggerConfigured(configAAF, 'onUpdate')) {
-                                    that.triggerPostSaveSyncTriggers(user as unknown as AnyRecord, configAAF);
-                                  }
-
-                                  const updatedUsers = user as AnyRecord[];
-                                  that
-                                    .resolveLinkedUserCandidate(updatedUsers[0])
-                                    .then(resolvedUser =>
-                                      done(null, resolvedUser as AnyRecord, {
-                                        message: 'Logged In Successfully',
-                                      })
-                                    )
-                                    .catch((resolveErr: unknown) => done(resolveErr, false));
-                                  return;
+                                    const updatedUsers = user as AnyRecord[];
+                                    that
+                                      .resolveLinkedUserCandidate(updatedUsers[0])
+                                      .then(resolvedUser =>
+                                        done(null, resolvedUser as AnyRecord, {
+                                          message: 'Logged In Successfully',
+                                        })
+                                      )
+                                      .catch((resolveErr: unknown) => done(resolveErr, false));
+                                    return;
+                                  });
+                              } else {
+                                return done('All required conditions for login not met', false, {
+                                  message: 'All required conditions for login not met',
                                 });
-                            } else {
-                              return done('All required conditions for login not met', false, {
-                                message: 'All required conditions for login not met',
-                              });
-                            }
-                          });
+                              }
+                            });
                         } else {
                           identityCallback(getIdentityRepositories().update('user', {
                             username: userObj.username,
-                          }, identityProfilePatch(userObj, originalProfile)), function (err: unknown, user: unknown) {
+                          }, identityProfilePatch(userObj, originalProfile)), async function (err: unknown, user: unknown) {
                               if (err) {
                                 that.updateChronicle({ usersOperation: 'aafAuthInit', usersOutcome: 'failed' }, [err]);
                                 return done(err, false, { message: 'Error updating user' });
@@ -1164,13 +1181,7 @@ export namespace Services {
                                 return done('No user found', false, { message: 'No user found' });
                               }
 
-                              if (that.hasPostSaveTriggerConfigured(configAAF, 'onUpdate')) {
-                                that.triggerPostSaveTriggers(user as unknown as AnyRecord, configAAF);
-                              }
-
-                              if (that.hasPostSaveSyncTriggerConfigured(configAAF, 'onUpdate')) {
-                                that.triggerPostSaveSyncTriggers(user as unknown as AnyRecord, configAAF);
-                              }
+                              await that.runLoginPostSaveTriggers(user as unknown as AnyRecord, configAAF, 'onUpdate');
 
                               const updatedUsers = user as AnyRecord[];
                               that
@@ -1230,7 +1241,6 @@ export namespace Services {
                       surname: normalizedSurname,
                       type: 'aaf',
                       roles: aafDefRoles,
-                      lastLogin: new Date(),
                     };
 
                     const emailAuthorizedCheck = that.checkAuthorizedEmail(
@@ -1246,23 +1256,17 @@ export namespace Services {
                     if (that.hasPreSaveTriggerConfigured(configAAF, 'onCreate')) {
                       that
                         .triggerPreSaveTriggers(userToCreate, configAAF, 'onCreate')
-                        .then((userAdditionalInfo: AnyRecord) => {
+                        .then(async (userAdditionalInfo: AnyRecord) => {
                           const success = that.checkAllTriggersSuccessOrFailure(userAdditionalInfo);
                           if (success) {
                             userToCreate = userAdditionalInfo;
-                            identityCallback(getIdentityRepositories().create('user', userToCreate), function (err: unknown, newUser: unknown) {
+                            identityCallback(getIdentityRepositories().create('user', userToCreate), async function (err: unknown, newUser: unknown) {
                               if (err) {
                                 that.updateChronicle({ usersOperation: 'aafAuthInit', usersOutcome: 'failed' }, [err]);
                                 return done(err, false);
                               }
 
-                              if (that.hasPostSaveTriggerConfigured(configAAF, 'onCreate')) {
-                                that.triggerPostSaveTriggers(newUser as AnyRecord, configAAF, 'onCreate');
-                              }
-
-                              if (that.hasPostSaveSyncTriggerConfigured(configAAF, 'onCreate')) {
-                                that.triggerPostSaveSyncTriggers(newUser as AnyRecord, configAAF, 'onCreate');
-                              }
+                              await that.runLoginPostSaveTriggers(newUser as AnyRecord, configAAF, 'onCreate');
 
                               that
                                 .resolveLinkedUserCandidate(newUser)
@@ -1275,19 +1279,13 @@ export namespace Services {
                           }
                         });
                     } else {
-                      identityCallback(getIdentityRepositories().create('user', userToCreate), function (err: unknown, newUser: unknown) {
+                      identityCallback(getIdentityRepositories().create('user', userToCreate), async function (err: unknown, newUser: unknown) {
                         if (err) {
                           that.updateChronicle({ usersOperation: 'aafAuthInit', usersOutcome: 'failed' }, [err]);
                           return done(err, false);
                         }
 
-                        if (that.hasPostSaveTriggerConfigured(configAAF, 'onCreate')) {
-                          that.triggerPostSaveTriggers(newUser as AnyRecord, configAAF, 'onCreate');
-                        }
-
-                        if (that.hasPostSaveSyncTriggerConfigured(configAAF, 'onCreate')) {
-                          that.triggerPostSaveSyncTriggers(newUser as AnyRecord, configAAF, 'onCreate');
-                        }
+                        await that.runLoginPostSaveTriggers(newUser as AnyRecord, configAAF, 'onCreate');
 
                         that
                           .resolveLinkedUserCandidate(newUser)
@@ -1508,7 +1506,7 @@ export namespace Services {
 
       identityCallback(getIdentityRepositories().one('user', {
           username: userName,
-        }), function (err: unknown, user: unknown) {
+        }), async function (err: unknown, user: unknown) {
           if (err) {
             return done(err, false);
           }
@@ -1518,9 +1516,8 @@ export namespace Services {
             // Gate disabled users
             that
               .assertAuthenticationAllowed(userObj)
-              .then(() => {
+              .then(async () => {
                 that.updateChronicle({ usersUserUpdate: 'processing' });
-                userObj.lastLogin = new Date();
                 const additionalAttributesMapping = claimsMappings['additionalAttributes'];
                 userObj.additionalAttributes = that.mapAdditionalAttributes(
                   userinfo,
@@ -1542,12 +1539,12 @@ export namespace Services {
                 if (that.hasPreSaveTriggerConfigured(oidcConfig, 'onUpdate')) {
                   that
                     .triggerPreSaveTriggers(userObj, oidcConfig as AnyRecord)
-                    .then((userAdditionalInfo: AnyRecord) => {
+                    .then(async (userAdditionalInfo: AnyRecord) => {
                       const success = that.checkAllTriggersSuccessOrFailure(userAdditionalInfo);
                       if (success) {
                         identityCallback(getIdentityRepositories().update('user', {
                           username: _.get(userAdditionalInfo, 'username'),
-                        }, identityProfilePatch(userAdditionalInfo, originalProfile)), function (err: unknown, user: unknown) {
+                        }, identityProfilePatch(userAdditionalInfo, originalProfile)), async function (err: unknown, user: unknown) {
                             if (err) {
                               that.updateChronicle(
                                 { usersOperation: 'openIdConnectAuthVerifyCallback', usersOutcome: 'failed' },
@@ -1563,13 +1560,11 @@ export namespace Services {
                               return done('No user found', false);
                             }
 
-                            if (that.hasPostSaveTriggerConfigured(oidcConfig, 'onUpdate')) {
-                              that.triggerPostSaveTriggers(user as unknown as AnyRecord, oidcConfig as AnyRecord);
-                            }
-
-                            if (that.hasPostSaveSyncTriggerConfigured(oidcConfig, 'onUpdate')) {
-                              that.triggerPostSaveSyncTriggers(user as unknown as AnyRecord, oidcConfig as AnyRecord);
-                            }
+                            await that.runLoginPostSaveTriggers(
+                              user as unknown as AnyRecord,
+                              oidcConfig as AnyRecord,
+                              'onUpdate'
+                            );
 
                             const updatedUsers = user as AnyRecord[];
 
@@ -1586,7 +1581,7 @@ export namespace Services {
                 } else {
                   identityCallback(getIdentityRepositories().update('user', {
                     username: userObj.username,
-                  }, identityProfilePatch(userObj, originalProfile)), function (err: unknown, user: unknown) {
+                  }, identityProfilePatch(userObj, originalProfile)), async function (err: unknown, user: unknown) {
                       if (err) {
                         that.updateChronicle(
                           { usersOperation: 'openIdConnectAuthVerifyCallback', usersOutcome: 'failed' },
@@ -1602,13 +1597,11 @@ export namespace Services {
                         return done('No user found', false);
                       }
 
-                      if (that.hasPostSaveTriggerConfigured(oidcConfig, 'onUpdate')) {
-                        that.triggerPostSaveTriggers(user as unknown as AnyRecord, oidcConfig as AnyRecord);
-                      }
-
-                      if (that.hasPostSaveSyncTriggerConfigured(oidcConfig, 'onUpdate')) {
-                        that.triggerPostSaveSyncTriggers(user as unknown as AnyRecord, oidcConfig as AnyRecord);
-                      }
+                      await that.runLoginPostSaveTriggers(
+                        user as unknown as AnyRecord,
+                        oidcConfig as AnyRecord,
+                        'onUpdate'
+                      );
 
                       const updatedUsers = user as AnyRecord[];
                       that
@@ -1647,7 +1640,6 @@ export namespace Services {
                 type: 'oidc',
                 roles: openIdConnectDefRoles,
                 additionalAttributes: additionalAttributes,
-                lastLogin: new Date(),
               };
             } catch (e) {
               that.updateChronicle({ usersOperation: 'openIdConnectAuthVerifyCallback', usersOutcome: 'failed' }, [e]);
@@ -1662,10 +1654,10 @@ export namespace Services {
             if (that.hasPreSaveTriggerConfigured(oidcConfig, 'onCreate')) {
               that
                 .triggerPreSaveTriggers(userToCreate, oidcConfig as AnyRecord)
-                .then((userAdditionalInfo: AnyRecord) => {
+                .then(async (userAdditionalInfo: AnyRecord) => {
                   const success = that.checkAllTriggersSuccessOrFailure(userAdditionalInfo);
                   if (success) {
-                    identityCallback(getIdentityRepositories().create('user', userAdditionalInfo), function (err: unknown, newUser: unknown) {
+                    identityCallback(getIdentityRepositories().create('user', userAdditionalInfo), async function (err: unknown, newUser: unknown) {
                       if (err) {
                         that.updateChronicle(
                           { usersOperation: 'openIdConnectAuthVerifyCallback', usersOutcome: 'failed' },
@@ -1674,13 +1666,7 @@ export namespace Services {
                         return done(err, false);
                       }
 
-                      if (that.hasPostSaveTriggerConfigured(oidcConfig, 'onCreate')) {
-                        that.triggerPostSaveTriggers(newUser as AnyRecord, oidcConfig as AnyRecord);
-                      }
-
-                      if (that.hasPostSaveSyncTriggerConfigured(oidcConfig, 'onCreate')) {
-                        that.triggerPostSaveSyncTriggers(newUser as AnyRecord, oidcConfig as AnyRecord);
-                      }
+                      await that.runLoginPostSaveTriggers(newUser as AnyRecord, oidcConfig as AnyRecord, 'onCreate');
 
                       that
                         .resolveLinkedUserCandidate(newUser)
@@ -1693,7 +1679,7 @@ export namespace Services {
                   }
                 });
             } else {
-              identityCallback(getIdentityRepositories().create('user', userToCreate), function (err: unknown, newUser: unknown) {
+              identityCallback(getIdentityRepositories().create('user', userToCreate), async function (err: unknown, newUser: unknown) {
                 if (err) {
                   that.updateChronicle({ usersOperation: 'openIdConnectAuthVerifyCallback', usersOutcome: 'failed' }, [
                     err,
@@ -1701,13 +1687,7 @@ export namespace Services {
                   return done(err, false);
                 }
 
-                if (that.hasPostSaveTriggerConfigured(oidcConfig, 'onCreate')) {
-                  that.triggerPostSaveTriggers(newUser as AnyRecord, oidcConfig as AnyRecord);
-                }
-
-                if (that.hasPostSaveSyncTriggerConfigured(oidcConfig, 'onCreate')) {
-                  that.triggerPostSaveSyncTriggers(newUser as AnyRecord, oidcConfig as AnyRecord);
-                }
+                await that.runLoginPostSaveTriggers(newUser as AnyRecord, oidcConfig as AnyRecord, 'onCreate');
 
                 that
                   .resolveLinkedUserCandidate(newUser)
@@ -1728,7 +1708,7 @@ export namespace Services {
         new BearerStrategy(function (token: string, done: DoneCallback) {
           if (!_.isEmpty(token) && !_.isUndefined(token)) {
             const tokenHash = crypto.createHash('sha256').update(token).digest('base64');
-            identityCallback(getIdentityRepositories().findByApiTokenHash(tokenHash, {populate: ['roles']}), function (err: unknown, user: unknown) {
+            identityCallback(getIdentityRepositories().findByApiTokenHash(tokenHash, {populate: ['roles']}), async function (err: unknown, user: unknown) {
                 if (err) {
                   return done(err);
                 }
@@ -1738,7 +1718,7 @@ export namespace Services {
                 // Gate disabled users
                 that
                   .assertAuthenticationAllowed(user as UserAttributes)
-                  .then(() => {
+                  .then(async () => {
                     that
                       .resolveLinkedUserCandidate(user)
                       .then(resolvedUser =>
@@ -1974,28 +1954,100 @@ export namespace Services {
       return super.getObservable<UserModel[]>(() => getIdentityRepositories().list('user', {}, {populate: ['roles']}));
     };
 
-    /**
-     * Retrieve all users that hold at least one role for the supplied brand.
-     * @param brand The brand or brand id to scope the search to.
-     */
-    public getUsersForBrand = (brand: BrandingModel | string): Observable<UserModel[]> => {
+    private async findInIdBatches<T>(
+      ids: readonly ModelId[],
+      find: (batch: ModelId[]) => PromiseLike<T[]>
+    ): Promise<T[]> {
+      const results: T[] = [];
+      for (const batch of _.chunk(ids, ID_BATCH_SIZE)) {
+        for (const row of await find(batch)) results.push(row);
+      }
+      return results;
+    }
+
+    private uniqueModelIds(ids: readonly (ModelId | null | undefined)[]): Map<string, ModelId> {
+      const uniqueIds = new Map<string, ModelId>();
+      for (const id of ids) {
+        if (id != null && id !== '') uniqueIds.set(String(id), id);
+      }
+      return uniqueIds;
+    }
+
+    private async attachRolesToUsers<T extends UserAttributes>(users: T[]): Promise<void> {
+      if (users.length === 0) return;
+
+      const userKey = 'user_roles', roleKey = 'role_users';
+      const usersById = new Map<string, T>();
+      for (const user of users) {
+        if (user.id != null && user.id !== '') usersById.set(String(user.id), user);
+        user.roles = [];
+      }
+      const memberships = await this.findInIdBatches([...usersById.values()].map(user => user.id), ids =>
+        getIdentityRepositories().memberships('user_roles', ids)
+      );
+      const usersByRoleId = new Map<string, { id: ModelId; users: Set<T> }>();
+      for (const row of memberships) {
+        const user = usersById.get(String(row[userKey] ?? ''));
+        const roleId = row[roleKey];
+        if (!user || roleId == null || roleId === '') continue;
+        const key = String(roleId);
+        const members = usersByRoleId.get(key) ?? { id: roleId, users: new Set<T>() };
+        members.users.add(user);
+        usersByRoleId.set(key, members);
+      }
+
+      const roleIds = [...usersByRoleId.values()].map(members => members.id);
+      const roles = await this.findInIdBatches(roleIds, async id => (await getIdentityRepositories().list('role', { id })) as RoleModel[]);
+      // Mongo's populate uses an unsorted role lookup. Use the role IDs to keep
+      // the order consistent across users and batches.
+      roles.sort((a, b) => String(a.id).localeCompare(String(b.id)));
+      for (const role of roles) {
+        for (const user of usersByRoleId.get(String(role.id ?? ''))?.users ?? []) {
+          user.roles!.push(role);
+        }
+      }
+    }
+
+    /** Retrieve brand role members and active linked secondaries. */
+    public getUsersForBrand = (
+      brand: BrandingModel | string,
+      signIn?: string,
+      activeLinks?: readonly UserLinkAttributes[]
+    ): Observable<UserModel[]> => {
       const brandId = typeof brand === 'string' ? brand : _.get(brand, 'id');
       if (_.isEmpty(brandId)) {
         return of([]);
       }
 
-      return super.getObservable<UserModel[]>(() => getIdentityRepositories().list('user', {}, {populate: ['roles']})).pipe(
-        flatMap(async (users: UserModel[]) => {
-          const activeLinks =
-            await getIdentityRepositories().list('userlink', { brandId: brandId, status: 'active' });
-          const linkedSecondaryIds = new Set(
-            _.map(activeLinks as AnyRecord[], (link: unknown) => String((link as AnyRecord).secondaryUserId ?? ''))
+      return defer(async () => {
+        const [usersForSignIn, roles, links] = await Promise.all([
+          signIn ? getIdentityRepositories().list('user', { type: signIn }) as PromiseLike<UserModel[]> : null,
+          signIn ? [] : getIdentityRepositories().list('role', { branding: brandId }) as PromiseLike<RoleModel[]>,
+          activeLinks ?? getIdentityRepositories().list('userlink', { brandId, status: 'active' }),
+        ]);
+        const linkedSecondaryIds = this.uniqueModelIds(links.map(link => link.secondaryUserId));
+        let users = usersForSignIn;
+        if (users === null) {
+          const brandRoleIds = this.uniqueModelIds(roles.map(role => role.id));
+          let memberIds = new Map<string, ModelId>();
+          if (brandRoleIds.size > 0) {
+            const userKey = 'user_roles';
+            const memberships = await this.findInIdBatches([...brandRoleIds.values()], ids =>
+              getIdentityRepositories().memberships('role_users', ids)
+            );
+            memberIds = this.uniqueModelIds(memberships.map(row => row[userKey]));
+          }
+          for (const [key, id] of linkedSecondaryIds) {
+            if (!memberIds.has(key)) memberIds.set(key, id);
+          }
+          users = await this.findInIdBatches([...memberIds.values()], async id =>
+            (await getIdentityRepositories().list('user', { id })) as UserModel[]
           );
-          return _.filter(users, (user: UserModel) => {
-            return this.hasRoleInBrand(user, String(brandId)) || linkedSecondaryIds.has(String(user.id ?? ''));
-          });
-        })
-      );
+        }
+        await this.attachRolesToUsers(users);
+        // A role or membership can change between the two junction reads.
+        return users.filter(user => linkedSecondaryIds.has(String(user.id ?? '')) || this.hasRoleInBrand(user, brandId));
+      });
     };
 
     public getEffectiveUser = (userOrId: unknown): Observable<UserModel | null> => {
@@ -2100,18 +2152,16 @@ export namespace Services {
             ];
           }
 
-          const users = await getIdentityRepositories().list('user', userWhere, {populate: ['roles']});
-          const enrichedUsers = await this.enrichUsersWithEffectiveDisabledState(users as UserAttributes[]);
+          const users = (await getIdentityRepositories().list('user', userWhere)) as UserAttributes[];
+          await this.attachRolesToUsers(users);
+          const enrichedUsers = await this.enrichUsersWithEffectiveDisabledState(users);
           let primaryUserIdsWithLinkedAccounts = new Set<string>();
           if (!_.isEmpty(enrichedUsers)) {
             const candidateUserIds = _.map(enrichedUsers, (user: UserAttributes) => String(user.id ?? ''));
-            const activeLinks = await getIdentityRepositories().list('userlink', {
-              status: 'active',
-              primaryUserId: candidateUserIds,
-            });
-            primaryUserIdsWithLinkedAccounts = new Set(
-              _.map(activeLinks as AnyRecord[], (link: unknown) => String((link as AnyRecord).primaryUserId ?? ''))
+            const activeLinks = await this.findInIdBatches(candidateUserIds, async primaryUserId =>
+              (await getIdentityRepositories().list('userlink', { status: 'active', primaryUserId })) as UserLinkAttributes[]
             );
+            primaryUserIdsWithLinkedAccounts = new Set(activeLinks.map(link => String(link.primaryUserId ?? '')));
           }
 
           return _.chain(enrichedUsers)
@@ -2348,25 +2398,80 @@ export namespace Services {
       );
     };
 
+    /** Only called after Passport has established an interactive sign-in session. */
+    public async recordSuccessfulLogin(user: { id?: unknown }): Promise<void> {
+      if (!user?.id) throw new Error('Missing sign-in user');
+      await getIdentityRepositories().update('user', { id: this.signInIdentities.get(user) ?? String(user.id) }, { lastLogin: new Date().toISOString() });
+    }
+
+    private async assertAdminRoleRetained(user: UserModel, newRoleIds: Array<string | number>): Promise<void> {
+      for (const role of user.roles ?? []) {
+        if (role.name !== 'Admin' || newRoleIds.map(String).includes(String(role.id))) continue;
+        const brandId = String((role.branding as unknown as AnyRecord)?.id ?? role.branding);
+        const members = await firstValueFrom(this.getUsersForBrand(brandId));
+        const enriched = await this.enrichUsersWithEffectiveDisabledState(members);
+        if (!enriched.some(member => String(member.id) !== String(user.id) &&
+          member.accountLinkState !== 'linked-alias' && !member.effectiveLoginDisabled &&
+          (member.roles as RoleModel[]).some(item => String(item.id) === String(role.id)))) {
+          throw new Error('The last active Admin cannot be removed');
+        }
+      }
+    }
+
+    public async updateUserRolesForBrand(brand: BrandingModel, userId: string, names: string[]): Promise<void> {
+      const user = await firstValueFrom(this.getUserWithId(userId));
+      if (!user || !this.hasRoleInBrand(user, brand.id) || user.accountLinkState === 'linked-alias') {
+        throw new Error('User not found in this brand or is a linked account');
+      }
+      const roles = await firstValueFrom(RolesService.getRolesWithBrand(brand));
+      if (!Array.isArray(names) || !names.length || names.some(name => !roles.some(role => role.name === name))) {
+        throw new Error('Please assign at least one valid role for this brand');
+      }
+      const foreignIds = (user.roles ?? []).filter(role => !this.getRolesForBrand(user as unknown as UserAttributes, brand.id).some(item => item.id === role.id)).map(role => role.id);
+      await firstValueFrom(this.updateUserRoles(userId, [...foreignIds, ...roles.filter(role => names.includes(role.name)).map(role => role.id)]));
+    }
+
+    /** Replace a sole brand membership by updating its junction row in one database write.
+     * Waterline replaceCollection deletes then inserts, so cannot provide this guarantee.
+     */
+    public async removeRoleForBrand(brand: BrandingModel, userId: string, roleId: string): Promise<RoleModel[]> {
+      const user = await firstValueFrom(this.getUserWithId(userId));
+      const current = this.getRolesForBrand(user as unknown as UserAttributes, brand.id);
+      if (!user || user.accountLinkState === 'linked-alias' || !current.some(role => String(role.id) === roleId)) {
+        throw new Error('User membership not found in this brand');
+      }
+      const remaining = current.filter(role => String(role.id) !== roleId);
+      const roles = await firstValueFrom(RolesService.getRolesWithBrand(brand));
+      if (!remaining.length) {
+        const defaultRole = RolesService.getDefUnathenticatedRole({ ...brand, roles });
+        if (!defaultRole || String(defaultRole.id) === roleId) {
+          throw new Error('Assign another role first; the only role is already the default role or the default is unavailable');
+        }
+        remaining.push(defaultRole as unknown as AnyRecord);
+      }
+      const newIds = [...(user.roles ?? []).filter(role => String(role.id) !== roleId).map(role => role.id), ...remaining.map(role => String(role.id))];
+      await this.assertAdminRoleRetained(user, newIds);
+      const changed = await getIdentityRepositories().changeMembership(userId, roleId,
+        current.length === 1 ? String(remaining[0].id) : undefined);
+      if (!changed) throw new Error('Membership changed; reload before retrying');
+      return roles.filter(role => remaining.some(item => String(item.id) === String(role.id)));
+    }
+
     public updateUserRoles = (userid: string | number, newRoleIds: Array<string | number>): Observable<UserModel> => {
       return this.getUserWithId(userid).pipe(
-        flatMap(user => {
+        flatMap(async user => {
           if (user) {
             if (_.isEmpty(newRoleIds) || newRoleIds.length == 0) {
-              return throwError(new Error('Please assign at least one role'));
+              throw new Error('Please assign at least one role');
             }
+            await this.assertAdminRoleRetained(user, newRoleIds);
             // START Sails 1.0 upgrade
             const q = () => getIdentityRepositories().replaceMemberships('user', user.id, newRoleIds);
             // END Sails 1.0 upgrade
-            return this.getObservable<void>(q).pipe(
-              flatMap(() => this.getUserWithId(userid)),
-              map(updated => {
-                if (!updated) throw new Error('No such user with id:' + userid);
-                return updated;
-              })
-            );
+            await q();
+            return (await firstValueFrom(this.getUserWithId(userid)))!;
           } else {
-            return throwError(new Error('No such user with id:' + userid));
+            throw new Error('No such user with id:' + userid);
           }
         })
       );
@@ -2489,68 +2594,13 @@ export namespace Services {
      * @private
      */
     public checkAuthorizedEmail(email: string, branding: string, authType: string): boolean {
-      // Must pass email.
-      if (!email) {
-        this.updateChronicle({ usersEmailAccessOutcome: 'missing-email' }, [], 'warn');
-        return false;
-      }
-
-      // Assess email address.
-      const emailParts = email.includes('@') ? email.split('@') : [];
-      if (emailParts.length !== 2) {
-        this.updateChronicle({ usersEmailAccessOutcome: 'invalid-address' }, [], 'warn');
-        return false;
-      }
-
-      // Get the configuration data.
-      const brandingAwareData = sails.config.brandingAware(branding);
-      const authorizedDomainsEmails = _.get(
-        brandingAwareData,
-        'authorizedDomainsEmails',
-        {}
-      ) as AuthorizedDomainsEmails;
-
-      if (authorizedDomainsEmails.enabled?.toString() !== 'true') {
-        this.updateChronicle({ usersEmailAccessOutcome: 'disabled' }, [], 'warn');
-        return true;
-      }
-
-      const domains = [];
-      const emails = [];
-      if (authType === 'aaf') {
-        domains.push(...(authorizedDomainsEmails.domainsAaf || []));
-        emails.push(...(authorizedDomainsEmails.emailsAaf || []));
-      } else if (authType === 'oidc') {
-        domains.push(...(authorizedDomainsEmails.domainsOidc || []));
-        emails.push(...(authorizedDomainsEmails.emailsOidc || []));
-      } else {
-        this.updateChronicle({ usersEmailAccessOutcome: 'unsupported-provider' }, [], 'warn');
-        return false;
-      }
-
-      // Check configuration.
-      if (domains.length === 0 && emails.length === 0) {
-        this.updateChronicle({ usersEmailAccessOutcome: 'unrestricted' });
-        return true;
-      }
-
-      // Assess domains and exceptions.
-      const emailDomain = emailParts[1];
-      const isAllowedDomain = domains.indexOf(emailDomain) !== -1;
-      if (isAllowedDomain) {
-        this.updateChronicle({ usersEmailAccessOutcome: 'allowed-domain' });
-        return true;
-      }
-
-      const isAllowedException = emails.indexOf(email) !== -1;
-      if (isAllowedException) {
-        this.updateChronicle({ usersEmailAccessOutcome: 'allowed-exception' });
-        return true;
-      }
-
-      // Checks did not pass, so email is not allowed.
-      this.updateChronicle({ usersEmailAccessOutcome: 'denied', usersAuthProvider: authType }, [], 'warn');
-      return false;
+      const config = _.get(sails.config.brandingAware(branding), 'authorizedDomainsEmails', {}) as AuthorizedDomainsEmails;
+      const result = evaluateAuthorizedEmail(email, config, authType);
+      const details = result.reason === 'denied' ? { usersAuthProvider: authType } : {};
+      // Retain sign-in outcome logging; never log an address or the matched rule.
+      const level = result.reason === 'disabled' || !result.allowed ? 'warn' : 'debug';
+      this.updateChronicle({ usersEmailAccessOutcome: result.reason, ...details }, [], level);
+      return result.allowed;
     }
   }
 }

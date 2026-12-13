@@ -273,6 +273,14 @@ export function prismaIdentityRepositories(
         const found = await one('workspaceapp', criteria);
         return found ?? repository.create('workspaceapp', values);
       }),
+    memberships: (key, ids) => identityOperation(async () => ids.length ?
+      client.orm.role_users__user_roles.where(MongoFieldFilter.in(key, ids.map(value => id(String(value))))).all().toArray().then(rows => rows.map(row => ({ user_roles: id(row.user_roles), role_users: id(row.role_users) }))) : []),
+    changeMembership: (user, role, replacement) => identityOperation(async () => {
+      const edge = client.orm.role_users__user_roles.where(MongoAndExpr.of([
+        MongoFieldFilter.eq('user_roles', id(user)), MongoFieldFilter.eq('role_users', id(role)),
+      ]));
+      return Boolean(replacement ? await edge.update({role_users: id(replacement)}) : await edge.delete());
+    }),
     addMemberships: (side, identity, members) => identityOperation(() => add(side, identity, members)),
     removeMemberships: (side, identity, members) => identityOperation(() => remove(side, identity, members)),
     replaceMemberships: (side, identity, members) => identityOperation(() => replace(side, identity, members)),

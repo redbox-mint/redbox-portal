@@ -3,7 +3,7 @@ import { createSecureContext } from 'node:tls';
 import { definePersistenceGroup } from '../../src/persistence/groupRuntime';
 import * as sinon from 'sinon';
 import { resolveDatastore } from '../../src/persistence/mongodb/configuration';
-import { assertPersistenceConfiguration, groupBackends } from '../../src/persistence/selection';
+import { assertPersistenceConfiguration, groupBackends, persistenceGroups } from '../../src/persistence/selection';
 import {
   initializePersistence,
   cleanupPersistence,
@@ -23,6 +23,22 @@ describe('driver persistence foundation', function () {
     assert.equal(backends.identity, 'prisma');
     assert.equal(backends.storage, 'prisma');
     assert.equal(backends.reference, 'prisma');
+    assert.ok(persistenceGroups.includes('generation-profile'));
+    assert.ok(persistenceGroups.includes('generation-run'));
+    assert.ok(persistenceGroups.includes('generation-provenance'));
+    assert.ok(persistenceGroups.includes('knowledge'));
+    assert.ok(persistenceGroups.includes('generation-model'));
+    assert.ok(persistenceGroups.includes('rendition-job'));
+    assert.ok(persistenceGroups.includes('export-job'));
+    assert.ok(persistenceGroups.includes('saved-grid'));
+    assert.equal(backends['generation-profile'], 'prisma');
+    assert.equal(backends['generation-run'], 'prisma');
+    assert.equal(backends['generation-provenance'], 'prisma');
+    assert.equal(backends['knowledge'], 'prisma');
+    assert.equal(backends['generation-model'], 'prisma');
+    assert.equal(backends['rendition-job'], 'prisma');
+    assert.equal(backends['export-job'], 'prisma');
+    assert.equal(backends['saved-grid'], 'prisma');
     const resolved = resolveDatastore({ adapter: 'sails-mongo', url: 'mongodb://host/fixture', migrate: 'safe' });
     assert.equal(resolved.database, 'fixture');
   });
@@ -262,9 +278,8 @@ describe('app-scoped non-model resource ownership', function () {
     const close = sinon.stub(MongoClient.prototype, 'close').resolves();
     const bucket = () => ({
       find: () => ({ toArray: async () => [] }),
-      openUploadStream: sinon.stub(),
+      openUploadStreamWithId: sinon.stub(),
       openDownloadStreamByName: sinon.stub(),
-      delete: async () => {},
     });
     Object.assign(globalThis, { sails: a });
     await new GridFSDriver({}, bucket).exists('missing');
@@ -313,9 +328,8 @@ describe('app-scoped non-model resource ownership', function () {
             return [];
           },
         }),
-        openUploadStream: sinon.stub(),
+        openUploadStreamWithId: sinon.stub(),
         openDownloadStreamByName: sinon.stub(),
-        delete: async () => {},
       }),
       undefined,
       application
@@ -347,9 +361,8 @@ describe('app-scoped non-model resource ownership', function () {
     const connect = sinon.stub(MongoClient.prototype, 'connect').resolvesThis();
     const bucket = () => ({
       find: () => ({ toArray: async () => [] }),
-      openUploadStream: sinon.stub(),
+      openUploadStreamWithId: sinon.stub(),
       openDownloadStreamByName: sinon.stub(),
-      delete: async () => {},
     });
     await new GridFSDriver({}, bucket).exists('missing');
     connect.firstCall.thisValue.emit('error', new Error('injected client error'));

@@ -10,8 +10,8 @@ import { basename, posix } from 'node:path';
 import { Readable, type Writable } from 'node:stream';
 import { writeGridFSStream } from './writeGridFSStream';
 import { ownGridFSDownload } from './ownGridFSDownload';
-import type { Db, Document, GridFSBucketWriteStreamOptions, GridFSFile, ObjectId } from 'mongodb';
-import { GridFSBucket } from 'mongodb';
+import type { Collection, Db, Document, GridFSBucketWriteStreamOptions, GridFSFile } from 'mongodb';
+import { GridFSBucket, ObjectId } from 'mongodb';
 import type { GridFSDriverOptions, Visibility } from '../config/storage.config';
 
 type GridFSMetadata = {
@@ -44,20 +44,23 @@ type ListedObject = {
   contentType?: string;
 };
 
+/** Persisted before the first chunk so deletion by key survives a process crash. */
+type PendingUpload = {
+  _id: ObjectId;
+  filename: string;
+  startedAt: Date;
+  metadata: GridFSMetadata;
+};
+
 type GridFSBucketLike = {
   find: (filter?: Document) => { toArray: () => Promise<GridFSFile[]> };
-  openUploadStream: (
-    filename: string,
-    options?: GridFSBucketWriteStreamOptions
-  ) => NodeJS.WritableStream & {
-    id?: { toHexString?: () => string; toString: () => string };
-  };
+  openUploadStreamWithId: (id: ObjectId, filename: string, options?: GridFSBucketWriteStreamOptions) => Writable;
   openDownloadStreamByName: (filename: string, options?: { revision?: number }) => NodeJS.ReadableStream;
-  delete: (id: ObjectId) => Promise<void>;
 };
 
 type GridFSBucketFactory = (db: Db, options: { bucketName: string }) => GridFSBucketLike;
 type MongoDbFactory = (options: Required<GridFSDriverOptions>) => Promise<Db>;
+const UPLOAD_CHUNK_BYTES = 255 * 1024;
 const gridfsCacheKey: unique symbol = Symbol.for('@researchdatabox/redbox-core/gridfs/v1');
 interface GridFSCache {
   connections: Map<string, Promise<Db>>;
@@ -105,6 +108,7 @@ export class GridFSDriver {
 
   private readonly bucketFactory: GridFSBucketFactory;
   private readonly dbFactory: MongoDbFactory;
+  private cachedDb?: Promise<Db>;
   private cachedBucket: GridFSBucketLike | null = null;
 
   public constructor(
@@ -210,24 +214,29 @@ export class GridFSDriver {
     return this.operation(() => this.writeStream(key, contents, options));
   }
   private async writeStream(key: string, contents: Readable, options?: GridFSWriteOptions): Promise<void> {
-    await this.deleteMatchingFiles(key);
+    // Snapshot completed versions before writing. Keep them readable until the
+    // replacement succeeds, and leave concurrent writers' uploads intact.
+    const previous = await this.findFilesByFilename(key);
     const bucket = await this.getBucket();
-    const upload = bucket.openUploadStream(key, {
-      metadata: this.buildMetadata(options),
-    }) as Writable & { chunkSizeBytes?: number };
+    const uploadId = new ObjectId();
+    const metadata = this.buildMetadata(options);
+    // GridFS writes its files document only after the upload finishes. Without this durable
+    // mapping, a process crash can leave chunks whose key cannot be recovered for cleanup.
+    await (await this.pendingUploads()).insertOne({ _id: uploadId, filename: key, startedAt: new Date(), metadata });
     try {
-      await writeGridFSStream(contents, upload, upload.chunkSizeBytes ?? 255 * 1024);
+      const upload = bucket.openUploadStreamWithId(uploadId, key, { metadata, chunkSizeBytes: UPLOAD_CHUNK_BYTES });
+      await writeGridFSStream(contents, upload, UPLOAD_CHUNK_BYTES);
+      await (await this.pendingUploads()).deleteOne({ _id: uploadId });
     } catch (error) {
-      const uploadId = (upload as { id?: ObjectId }).id;
-      if (uploadId) {
-        try {
-          await bucket.delete(uploadId);
-        } catch {
-          // Best effort cleanup for partial uploads.
-        }
+      try {
+        await this.deleteUpload(uploadId);
+      } catch {
+        // Retain the mapping if deletion fails so normal disk cleanup can retry by key.
       }
       throw error;
     }
+    // Retiring old versions must not roll back an already committed replacement.
+    await Promise.all(previous.map(file => this.track(this.deleteUpload(file._id))));
   }
 
   public async copy(source: string, destination: string, options?: GridFSWriteOptions): Promise<void> {
@@ -272,8 +281,8 @@ export class GridFSDriver {
   public async deleteAll(prefix: string): Promise<void> {
     return this.operation(async () => {
       const files = await this.findFilesByPrefix(prefix);
-      const bucket = await this.getBucket();
-      await Promise.all(files.map(file => this.track(bucket.delete(file._id))));
+      const pending = await this.findPendingUploads(this.prefixFilter(prefix));
+      await Promise.all([...files, ...pending].map(file => this.track(this.deleteUpload(file._id))));
     });
   }
 
@@ -299,6 +308,16 @@ export class GridFSDriver {
         objects,
       };
     });
+  }
+
+  /** Incomplete uploads are visible only to cleanup operations. */
+  public async listIncompleteUploads(prefix: string): Promise<{ key: string; lastModified: Date }[]> {
+    return this.operation(async () =>
+      (await this.findPendingUploads(this.prefixFilter(prefix))).map(upload => ({
+        key: upload.filename,
+        lastModified: upload.startedAt,
+      }))
+    );
   }
 
   public bucket(bucketName: string): GridFSDriver {
@@ -361,10 +380,35 @@ export class GridFSDriver {
       return this.cachedBucket;
     }
 
-    const db = await this.dbFactory(this.options);
+    const db = await this.getDb();
 
     this.cachedBucket = this.bucketFactory(db, { bucketName: this.options.bucketName });
     return this.cachedBucket;
+  }
+
+  private getDb(): Promise<Db> {
+    this.cachedDb ??= this.dbFactory(this.options).catch(error => {
+      this.cachedDb = undefined;
+      throw error;
+    });
+    return this.cachedDb;
+  }
+
+  private async pendingUploads(): Promise<Collection<PendingUpload>> {
+    return (await this.getDb()).collection<PendingUpload>(`${this.options.bucketName}.uploads`);
+  }
+
+  private async findPendingUploads(filter: Document): Promise<PendingUpload[]> {
+    return (await this.pendingUploads()).find(filter).toArray();
+  }
+
+  private async deleteUpload(uploadId: ObjectId): Promise<void> {
+    const db = await this.getDb();
+    // GridFSBucket.delete() rejects for a chunk-only upload with no files document. These
+    // idempotent deletes deliberately handle that state and keep the marker until both succeed.
+    await db.collection(`${this.options.bucketName}.chunks`).deleteMany({ files_id: uploadId });
+    await db.collection(`${this.options.bucketName}.files`).deleteOne({ _id: uploadId });
+    await (await this.pendingUploads()).deleteOne({ _id: uploadId });
   }
 
   private static async connectDb(
@@ -411,15 +455,19 @@ export class GridFSDriver {
   }
 
   private async findFilesByPrefix(prefix: string): Promise<GridFSFile[]> {
+    return (await this.getBucket()).find(this.prefixFilter(prefix)).toArray();
+  }
+
+  private prefixFilter(prefix: string): Document {
     const normalizedPrefix = this.normalizePrefix(prefix);
     const filter = normalizedPrefix ? { filename: { $regex: `^${this.escapeRegExp(normalizedPrefix)}` } } : {};
-    return (await this.getBucket()).find(filter).toArray();
+    return filter;
   }
 
   private async deleteMatchingFiles(key: string): Promise<void> {
     const files = await this.findFilesByFilename(key);
-    const bucket = await this.getBucket();
-    await Promise.all(files.map(file => this.track(bucket.delete(file._id))));
+    const pending = await this.findPendingUploads({ filename: key });
+    await Promise.all([...files, ...pending].map(file => this.track(this.deleteUpload(file._id))));
   }
 
   private fileToMetaData(file: GridFSFile): {

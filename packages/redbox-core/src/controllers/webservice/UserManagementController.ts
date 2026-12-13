@@ -26,7 +26,8 @@ import {
   listSystemRolesRoute,
   createSystemRoleRoute,
 } from '../../index';
-import { UserAttributes } from '../../persistence/rows';
+import { UserAttributes } from '../../waterline-models/User';
+import { UserLinkAttributes } from '../../waterline-models/UserLink';
 import { v4 as uuidv4 } from 'uuid';
 import { firstValueFrom } from 'rxjs';
 
@@ -57,18 +58,12 @@ export namespace Controllers {
       'enableUser',
     ];
 
-    private async enrichUsersWithLinkMetadata(users: UserAttributes[], brandId?: string): Promise<UserAttributes[]> {
-      const links =
-        await getIdentityRepositories().list('userlink', _.isEmpty(brandId) ? { status: 'active' } : { brandId: brandId, status: 'active' });
-      const linkCountByPrimary = _.countBy(
-        links as globalThis.Record<string, unknown>[],
-        (link: globalThis.Record<string, unknown>) => String(link.primaryUserId ?? '')
-      );
-      const primaryIds = _.uniq(
-        _.map(links as globalThis.Record<string, unknown>[], (link: globalThis.Record<string, unknown>) =>
-          String(link.primaryUserId ?? '')
-        )
-      );
+    private async enrichUsersWithLinkMetadata(
+      users: UserAttributes[],
+      links: UserLinkAttributes[]
+    ): Promise<UserAttributes[]> {
+      const linkCountByPrimary = _.countBy(links, (link: UserLinkAttributes) => String(link.primaryUserId ?? ''));
+      const primaryIds = _.uniq(_.map(links, (link: UserLinkAttributes) => String(link.primaryUserId ?? '')));
       const primaryUsers =
         _.isEmpty(primaryIds) ? [] : await getIdentityRepositories().list('user', { id: primaryIds });
       const primaryUsernamesById = _.reduce(
@@ -106,10 +101,17 @@ export namespace Controllers {
       brandId: string | undefined,
       includeDisabled: boolean
     ): Promise<UserAttributes[]> {
+      // Match getUsersForBrand: a brand role or an active secondary link grants
+      // membership. Apply search to the associations, never to a global user list.
+      if (_.isEmpty(brandId)) return [];
       const dbQuery = includeDisabled ? queryObject : { ...queryObject, loginDisabled: { '!=': true } };
-
-      const users = await getIdentityRepositories().list('user', { where: dbQuery });
-      let userRecords = await this.enrichUsersWithLinkMetadata(users as UserAttributes[], brandId);
+      const repository = getIdentityRepositories();
+      const roles = await repository.list('role', { branding: brandId });
+      const links = await repository.list('userlink', { brandId, status: 'active' });
+      const edges = await repository.memberships('role_users', roles.map(role => role.id));
+      const ids = _.uniq([...edges.map(edge => edge.user_roles), ...links.map(link => link.secondaryUserId)]);
+      const users = ids.length ? await repository.list('user', { and: [dbQuery, { id: ids }] }) : [];
+      let userRecords = await this.enrichUsersWithLinkMetadata(users, links);
       userRecords = await UsersService.enrichUsersWithEffectiveDisabledState(userRecords);
 
       if (!includeDisabled) {
@@ -184,7 +186,7 @@ export namespace Controllers {
       const response: ListAPIResponse<UserAttributes> = new ListAPIResponse<UserAttributes>();
 
       try {
-        const includeDisabled = query.includeDisabled === 'true';
+        const includeDisabled = query.includeDisabled === true;
         const brandId = _.get(BrandingService.getBrand(req.session.branding as string), 'id');
         const userRecords = await this.getFilteredUserRecords(queryObject, brandId, includeDisabled);
         const count = userRecords.length;
@@ -258,7 +260,7 @@ export namespace Controllers {
         userResponse.name = response.name;
         userResponse.email = response.email;
         userResponse.type = response.type;
-        userResponse.lastLogin = response.lastLogin;
+        userResponse.lastLogin = response.lastLogin ? new Date(response.lastLogin) : null;
         return this.apiRespond(req, res, userResponse, 201);
       };
 

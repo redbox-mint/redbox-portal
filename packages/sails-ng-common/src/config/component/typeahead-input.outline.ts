@@ -1,3 +1,4 @@
+import type { EditorDiagnostic } from "../../schema-assist.model";
 import {
     FieldComponentConfigFrameKindType,
     FieldComponentConfigKindType,
@@ -70,6 +71,8 @@ export interface TypeaheadInputFieldComponentConfigCommonFrame extends FieldComp
     labelField?: string;
     labelTemplate?: string;
     valueField?: string;
+    /** In scalar value mode, display the option value in the input after selection. */
+    displayValueOnSelect?: boolean;
     minChars?: number;
     debounceMs?: number;
     maxResults?: number;
@@ -92,6 +95,8 @@ export interface TypeaheadInputFieldComponentConfigCommonFrame extends FieldComp
     noResultsMessageKey?: string;
     readOnlyAfterSelect?: boolean;
     historicalVocabMode?: HistoricalVocabMode;
+    /** Server inspection output. Recomputed from the scoped alias, never trusted for execution. */
+    lookupDiagnostics?: EditorDiagnostic[];
 }
 
 export interface TypeaheadStaticSourceConfigFrame extends TypeaheadInputFieldComponentConfigCommonFrame {

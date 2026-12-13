@@ -11,6 +11,8 @@ export interface BrandRow {
   version?: number;
   draftRevision?: number;
   typeface?: BrandingTypefaceState | null;
+  draftImages?: import('../../model/BrandingImages').BrandingImages | null;
+  imageCleanup?: string[];
   draftTypeface?: BrandingTypefaceState | null;
   logo?: Record<string, unknown>;
   favicon?: Record<string, unknown>;
@@ -27,6 +29,7 @@ export interface BrandingHistoryRow {
   variables?: Record<string, string>;
   typeface?: BrandingTypefaceState | null;
   dateCreated?: string;
+  images?: import('../../model/BrandingImages').BrandingImages;
   actorId?: string;
   actorDisplayName?: string;
   restoredFromVersion?: number;
@@ -52,6 +55,7 @@ export interface BrandingRepository {
   ): Promise<BrandRow | null>;
   getHistory(lookup: { id: string } | { branding: string; version: number }): Promise<BrandingHistoryRow | null>;
   listHistories(branding?: string, order?: 'ASC' | 'DESC'): Promise<BrandingHistoryRow[]>;
+  backfillHistoryImages(id: string, images: import('../../model/BrandingImages').BrandingImages): Promise<void>;
   insertHistory(values: BrandingValues): Promise<BrandingHistoryRow>;
   removeHistory(id: string): Promise<void>;
   /** Frozen historical allowlist bypass; no arbitrary native patch API. */
