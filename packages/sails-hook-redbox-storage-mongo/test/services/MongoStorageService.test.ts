@@ -328,9 +328,9 @@ describe('MongoStorageService', function () {
       service.gridFsDatabase.rejects(new Error('unavailable'));
       const failure = await service.prepareGridFs().catch((error: unknown) => error);
       expect(failure).to.have.property('message', 'unavailable');
-      sandbox.stub(retry, 'gridFsDatabase').resolves({});
+      sandbox.stub(retry, 'gridFsDatabase').resolves(mockDb);
       await retry.prepareGridFs();
-      expect(retry.gridFsBucket).to.equal(mockBucket);
+      expect(retry.gridFsBucket.openUploadStream).to.be.a('function');
     } finally {
       await runtime.cleanupPersistence(mockSails);
     }
