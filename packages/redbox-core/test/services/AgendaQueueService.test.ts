@@ -1687,6 +1687,21 @@ describe('AgendaQueueService', function () {
       expect(saved.calledOnce).to.equal(true);
     });
 
+    it('retains a failed backend disconnect for cleanup without retaining its unused claims', async function () {
+      create.restore();
+      const { MongoBackend } = await import('@agendajs/mongo-backend');
+      sinon.stub(MongoBackend.prototype, 'connect').rejects(new Error('connection failed'));
+      const disconnect = sinon.stub(MongoBackend.prototype, 'disconnect').rejects(new Error('disconnect failed'));
+      await assert.rejects(service.now('pdf', {}), /connection failed/);
+      await new Promise(resolve => setImmediate(resolve));
+      assert.equal(Reflect.get(service, 'backendResources').size, 1);
+      assert.equal(Reflect.get(service, 'claimReleases').size, 0);
+      disconnect.resolves();
+      await persistenceRuntime.cleanupPersistence(sails);
+      assert.equal(disconnect.callCount, 2);
+      assert.equal(Reflect.get(service, 'backendResources').size, 0);
+    });
+
     it('recovers a real connection failure at ready before persisting later work', async function () {
       create.restore();
       const { MongoBackend } = await import('@agendajs/mongo-backend');

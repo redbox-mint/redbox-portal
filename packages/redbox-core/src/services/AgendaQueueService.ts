@@ -113,7 +113,7 @@ export namespace Services {
     private workers = new Set<Promise<void>>();
     private jobCompletions = new Map<Job, { promise: Promise<void>; resolve: () => void }>();
     private backendOperations = new Set<Promise<unknown>>();
-    private claimReleases = new Set<() => Promise<void>>();
+    private claimReleases = new Map<JobRepository, () => Promise<void>>();
     private workerDrain?: Promise<void>;
     private startedAgendas = new Set<Agenda>();
     private agendaDrains = new Map<Agenda, Promise<void>>();
@@ -183,7 +183,7 @@ export namespace Services {
             while (this.workers.size || this.pending.size || this.jobCompletions.size || this.backendOperations.size)
               await Promise.allSettled([...this.workers, ...this.pending,
                 ...Array.from(this.jobCompletions.values(), completion => completion.promise), ...this.backendOperations]);
-            for (const release of this.claimReleases) await release();
+            for (const release of this.claimReleases.values()) await release();
           } while (this.workers.size || this.pending.size || this.jobCompletions.size || this.backendOperations.size);
           this.completionAdmission = false;
           clearTimeout(this.completionDeadline);
@@ -267,7 +267,7 @@ export namespace Services {
         void releasing.then(() => { claim.releasing = undefined; }, () => { claim.releasing = undefined; });
         return releasing;
       };
-      this.claimReleases.add(async () => {
+      this.claimReleases.set(repository, async () => {
         for (const key of claims.keys()) await releaseClaim(key);
       });
       return new Proxy(repository, {
@@ -741,7 +741,14 @@ export namespace Services {
           connect: async () => {},
           disconnect: async () => {},
         } satisfies AgendaBackend;
-        return this.createConnectedAgenda(backend, { ...agendaOptions, backend: ownedBackend }, options);
+        try {
+          return await this.createConnectedAgenda(backend, { ...agendaOptions, backend: ownedBackend }, options);
+        } catch (error) {
+          // No processor has started. Disconnect ownership stays with createConnectedAgenda
+          // until cleanup succeeds, but there can be no claims for this failed attempt.
+          this.claimReleases.delete(backend.repository);
+          throw error;
+        }
       };
 
       if (backendName === 'mongodb') {
@@ -762,11 +769,19 @@ export namespace Services {
               },
             })
           : dbManager as Db;
-        const backend = new MongoBackend({ mongo: queueDb, collection: options.collection });
+        // Use the same borrowed database and collection as the backend. A failed DDL
+        // attempt must not allocate an Agenda instance or retain a release callback.
+        const collectionName = options.collection || 'agendaJobs';
+        await queueDb.collection(collectionName).createIndex({ name: 1, 'data.deliveryKey': 1 }, {
+          name: 'agenda_pending_delivery', unique: true,
+          timeoutMS: 0, maxTimeMS: 0,
+          partialFilterExpression: { 'data.deliveryKey': { $type: 'string' }, nextRunAt: { $type: 'date' } }
+        });
+        const backend = new MongoBackend({ mongo: queueDb, collection: collectionName });
         const repository = backend.repository;
         if (!(repository instanceof MongoJobRepository)) throw new AgendaQueueUnsupportedFeatureError('AgendaQueue:: Pending delivery uniqueness requires MongoJobRepository.');
         const lostClaim = () => Object.assign(new Error('AgendaQueue Mongo claim is no longer owned.'), { name: 'AgendaClaimLostError' });
-        const collection = () => repository.getDb().collection(options.collection || 'agendaJobs');
+        const collection = () => repository.getDb().collection(collectionName);
         const owned = (claim: JobParameters) => ({
           _id: new ObjectId(String(claim._id)), name: claim.name,
           lastModifiedBy: claim.lastModifiedBy, lockedAt: { $type: 'date' },
@@ -806,21 +821,48 @@ export namespace Services {
           if (!saved) throw lostClaim();
           return { ...claim, nextRunAt: saved.nextRunAt, debounceStartedAt: saved.debounceStartedAt };
         };
-        const mongoAgenda = await own(backend, async claim => {
-          // The unique delivery owner covers every acknowledged or ambiguous
-          // heartbeat without retaining timestamp candidates. An applied final
-          // save has no lock and must never be resurrected by release retry.
-          await collection().updateOne(owned(claim), [
-            { $set: { nextRunAt: { $ifNull: ['$nextRunAt', new Date()] } } },
-            { $unset: 'lockedAt' },
-          ]);
+        return own(backend, async claim => {
+          const jobs = collection();
+          const owner = owned(claim);
+          const recoveryAt = new Date();
+          for (;;) {
+            try {
+              // An applied final save (including a lost acknowledgement) no longer
+              // has our lock. Never revive it or overwrite a subsequent claim.
+              const restored = await jobs.updateOne(owner, [
+                { $set: { nextRunAt: { $ifNull: ['$nextRunAt', recoveryAt] } } },
+                { $unset: 'lockedAt' },
+              ]);
+              if (!restored.acknowledged) throw new Error('AgendaQueue Mongo release was not acknowledged.');
+              return;
+            } catch (error) {
+              if (!(error instanceof Error && 'code' in error && error.code === 11000 &&
+                error.message.match(/\bindex: (\S+) dup key:/)?.[1] === 'agenda_pending_delivery')) throw error;
+
+              // Claims deliberately retain no payload. Recover the exact key from
+              // the still-owned document, never from the duplicate-key message.
+              const original = await jobs.findOne(owner, {
+                projection: { 'data.deliveryKey': 1 }, readPreference: 'primary',
+              });
+              if (!original) return;
+              const key = original.data?.deliveryKey;
+              if (typeof key !== 'string') throw error;
+              const successor = await jobs.updateOne({
+                _id: { $ne: owner._id }, name: claim.name, 'data.deliveryKey': key,
+                nextRunAt: { $type: 'date' },
+              }, { $min: { nextRunAt: recoveryAt } });
+              if (!successor.acknowledged) throw new Error('AgendaQueue Mongo recovery was not acknowledged.');
+              // A successor that already started cannot cover the recovery. Retry
+              // the fenced restore against the current partial-index membership.
+              if (!successor.matchedCount) continue;
+
+              // Only retire this lock once a pending wake-up has been confirmed.
+              const retired = await jobs.updateOne(owner, { $unset: { lockedAt: '' } });
+              if (!retired.acknowledged) throw new Error('AgendaQueue Mongo unlock was not acknowledged.');
+              return;
+            }
+          }
         }, undefined, error => error instanceof Error && error.name === 'AgendaClaimLostError');
-        await repository.collection.createIndex({ name: 1, 'data.deliveryKey': 1 }, {
-          name: 'agenda_pending_delivery', unique: true,
-          timeoutMS: 0, maxTimeMS: 0,
-          partialFilterExpression: { 'data.deliveryKey': { $type: 'string' }, nextRunAt: { $type: 'date' } }
-        });
-        return mongoAgenda;
       }
 
       const sqsOptions = options.sqs;

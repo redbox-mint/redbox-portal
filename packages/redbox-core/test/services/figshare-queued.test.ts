@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import * as sinon from 'sinon';
 import { createRequire } from 'node:module';
 import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
@@ -91,7 +92,7 @@ mongoDescribe('Figshare durable worker against Mongo and controlled HTTP', funct
   let db: Db;
   let store: InstanceType<typeof FigshareSyncStore>;
   let server: Server;
-  let config: FigsharePublishingConfigData;
+  let config: FigsharePublishingConfigData & Required<Pick<FigsharePublishingConfigData, 'impersonation'>>;
   let service: InstanceType<typeof Services.FigshareService>;
   let articles: Array<Record<string, unknown>>;
   let requests: Array<{ method: string; path: string; body: Record<string, unknown>; query: URLSearchParams; authorization?: string }>;
@@ -118,9 +119,8 @@ mongoDescribe('Figshare durable worker against Mongo and controlled HTTP', funct
   }
   const job = { attrs: { data: { oid: 'record-1', brandId: 'brand-1' } } };
   async function run() { await runFigshareWorker(service, job, store); }
-  async function useMongoQueue(): Promise<Agenda> {
-    const { Services: { AgendaQueue } } = requireTest('../../src/services/AgendaQueueService');
-    const queue = new AgendaQueue();
+  const { Services: { AgendaQueue } } = requireTest('../../src/services/AgendaQueueService');
+  async function useMongoQueue(queue = new AgendaQueue()): Promise<Agenda> {
     assignGlobals({ _: requireTest('lodash') });
     const agenda: Agenda = await Reflect.get(queue, 'createAgendaForBackend').call(queue, 'mongodb', { collection: 'agendaJobs' }, db);
     await agenda.ready;
@@ -138,7 +138,7 @@ mongoDescribe('Figshare durable worker against Mongo and controlled HTTP', funct
     // Acquire through the queue so state saves carry the actual delivery owner.
     const claim = await agenda.db.lockJob({
       name: 'Figshare-SyncRecord', type: 'normal', _id: toJobId(document._id.toHexString()),
-      data: document.data, nextRunAt: document.nextRunAt,
+      data: document.data, nextRunAt: document.nextRunAt, priority: document.priority,
     }, undefined);
     assert.ok(claim);
     return new Job(agenda, claim);
@@ -410,12 +410,100 @@ mongoDescribe('Figshare durable worker against Mongo and controlled HTTP', funct
     assert.deepEqual(pendingIndex.key, { name: 1, 'data.deliveryKey': 1 });
     assert.deepEqual(pendingIndex.partialFilterExpression, { 'data.deliveryKey': { $type: 'string' }, nextRunAt: { $type: 'date' } });
   });
-  it('fails Mongo queue initialisation when existing keyed pending deliveries conflict', async () => {
-    await db.collection('agendaJobs').insertMany(Array.from({ length: 2 }, () => ({ name: 'Figshare-SyncRecord', type: 'normal',
+  it('releases failed pending-index attempts and retries on the same queue after repair', async () => {
+    const queue = new AgendaQueue();
+    const jobs = db.collection('agendaJobs');
+    await jobs.insertMany(Array.from({ length: 2 }, () => ({ name: 'Figshare-SyncRecord', type: 'normal',
       data: { oid: 'record-1', brandId: 'brand-1', deliveryKey: JSON.stringify(['brand-1', 'record-1']) }, nextRunAt: new Date() })));
-    await assert.rejects(useMongoQueue(), (error: unknown) => error instanceof Error && 'code' in error && error.code === 11000);
-    assert.equal(await db.collection('agendaJobs').countDocuments({}), 2);
+    for (let i = 0; i < 3; i++) {
+      await assert.rejects(useMongoQueue(queue), { code: 11000, message: /agenda_pending_delivery/ });
+      assert.equal(queue.backendResources.size, 0);
+      assert.equal(queue.claimReleases.size, 0);
+    }
+    assert.equal(await jobs.countDocuments({}), 2);
+    await jobs.deleteOne({});
+    await useMongoQueue(queue);
+    assert.equal(queue.backendResources.size, 1);
+    assert.equal(queue.claimReleases.size, 1);
+    await queue.drainWorkers();
   });
+
+  for (const race of ['pending', 'earlier', 'started', 'reclaimed', 'applied', 'unrelated'] as const) {
+    it(`drains an ambiguous final Figshare write with a same-key successor (${race})`, async () => {
+      const queue = new AgendaQueue();
+      const agenda = await useMongoQueue(queue);
+      queue.registerAgendaEvents(agenda, 'mongodb');
+      const jobs = db.collection('agendaJobs');
+      const name = 'Figshare-SyncRecord';
+      const key = JSON.stringify(['brand-1', 'record-1']);
+      const data = { brandId: 'brand-1', oid: 'record-1' };
+      const scheduled = new Date(Date.now() + (race === 'earlier' ? -60000 : 600000));
+      const lockedAt = new Date();
+      agenda.define(name, async () => {
+        await queue.scheduleUnique(name, scheduled, { ...data, successor: true }, key);
+        await jobs.updateOne({ 'data.successor': true }, { $set: { lockedAt, lastModifiedBy: 'other-worker' } });
+      });
+      await queue.scheduleUnique(name, new Date(), data, key);
+      const delivery = await pendingDelivery(agenda);
+      const original = await jobs.findOne({});
+      assert.ok(original);
+
+      // Inject faults only at the write boundary. The real partial index, Job.run,
+      // repository claim, enqueue and drain all use the same Mongo collection.
+      const sandbox = sinon.createSandbox();
+      const update = jobs.updateOne.bind(jobs);
+      let finalWrites = 0;
+      let unrelated = race === 'unrelated';
+      try {
+        sandbox.stub(db, 'collection').returns(jobs);
+        sandbox.stub(jobs, 'updateOne').callsFake(async (filter, change, options) => {
+          if (!Array.isArray(change) && change.$set?.lockedAt === null) {
+            finalWrites++;
+            if (race === 'applied') await update(filter, change, options);
+            throw new Error('lost final acknowledgement');
+          }
+          if (Array.isArray(change) && unrelated) {
+            unrelated = false;
+            throw Object.assign(new Error('index: another_unique_index dup key: { value: "index: agenda_pending_delivery dup key:" }'), { code: 11000 });
+          }
+          if (!Array.isArray(change) && change.$min && filter._id) {
+            if (race === 'started') await update({ 'data.successor': true }, { $set: { nextRunAt: null } });
+            if (race === 'reclaimed') await update({ _id: original._id }, { $set: { lastModifiedBy: 'new-owner' } });
+          }
+          return update(filter, change, options);
+        });
+        await delivery.run();
+        assert.equal(finalWrites, 1);
+        const successor = await jobs.findOne({ 'data.successor': true });
+        assert.ok(successor);
+        if (race === 'unrelated') await assert.rejects(queue.drainWorkers(), /another_unique_index/);
+        await queue.drainWorkers();
+        const old = await jobs.findOne({ _id: original._id });
+        const next = await jobs.findOne({ _id: successor._id });
+        assert.ok(old && next);
+        assert.deepEqual(next.data, successor.data);
+        assert.deepEqual(next.lockedAt, lockedAt);
+        assert.equal(next.lastModifiedBy, 'other-worker');
+        assert.equal(await jobs.countDocuments({ nextRunAt: { $type: 'date' } }), 1);
+        if (race === 'reclaimed') {
+          assert.equal(old.lastModifiedBy, 'new-owner');
+          assert.deepEqual(old.lockedAt, original.lockedAt);
+        } else {
+          assert.ok(old.lockedAt == null);
+        }
+        if (race === 'started') {
+          assert.equal(next.nextRunAt, null);
+          assert.ok(old.nextRunAt instanceof Date && old.nextRunAt.getTime() <= Date.now());
+        } else {
+          assert.equal(old.nextRunAt, null);
+          if (race === 'applied' || race === 'earlier') assert.deepEqual(next.nextRunAt, scheduled);
+          else assert.ok(next.nextRunAt instanceof Date && next.nextRunAt.getTime() <= Date.now());
+        }
+      } finally {
+        sandbox.restore();
+      }
+    });
+  }
   it('retains newer work when an older delivery runs between dispatch claim and enqueue', async () => {
     const agenda = await useMongoQueue();
     const recordsService = Reflect.get(globalThis, 'RecordsService');
