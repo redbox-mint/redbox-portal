@@ -1,12 +1,14 @@
 let expect: Chai.ExpectStatic;
 import * as sinon from 'sinon';
+import { strict as assert } from 'node:assert';
 import axios from 'axios';
 import { of } from 'rxjs';
 import { finished } from 'node:stream/promises';
 import { Services } from '../../src/services/OniService';
 import { OniPublishing } from '../../src/configmodels/OniPublishing';
+import { brandingConfigurationDefaults } from '../../src/config/brandingConfigurationDefaults.config';
 import { IntegrationAuditAction, IntegrationAuditName } from '../../src/model/storage/IntegrationAuditModel';
-import { buildOniRoCrate, getPerson, getSelectedAttachments } from '../../src/services/oni-v2/crate';
+import { buildOniRoCrate, getLicense, getPerson, getSelectedAttachments } from '../../src/services/oni-v2/crate';
 import { validateHandlebarsTemplate } from '../../src/services/oni-v2/bindings';
 import { mapDatasetFields, mapGraphEntities, validateMappedDataset } from '../../src/services/oni-v2/mapping';
 import { getBrandName, resolveOniPublishingConfig, resolveOniSite } from '../../src/services/oni-v2/config';
@@ -59,6 +61,7 @@ describe('OniService', function () {
       getUserWithUsername: sinon.stub().returns(of({ email: 'creator@example.edu', text_full_name: 'Creator User' })),
     };
     (global as unknown as { RecordsService: unknown }).RecordsService = {
+      getMeta: sinon.stub(),
       updateMetaInternal: sinon.stub().resolves({ success: true, wasPersisted: () => true, isComplete: () => true }),
     };
     (global as unknown as { IntegrationAuditService: unknown }).IntegrationAuditService = {
@@ -109,8 +112,8 @@ describe('OniService', function () {
         },
         license_identifier: 'https://creativecommons.org/licenses/by/4.0/',
         dataLocations: [
-          { type: 'attachment', selected: true, fileId: 'file-1', name: 'data.csv' },
-          { type: 'attachment', selected: false, fileId: 'file-2', name: 'skip.csv' },
+          { type: 'attachment', isc: 'public', selected: true, fileId: 'file-1', name: 'data.csv' },
+          { type: 'attachment', isc: 'public', selected: false, fileId: 'file-2', name: 'skip.csv' },
         ],
         related_publications: [
           {
@@ -152,10 +155,84 @@ describe('OniService', function () {
     expect(config?.sites['test-site'].storage.driver).to.equal('flydrive');
   });
 
+  it('permits unclassified locations only for explicit configuration opt-ins', function () {
+    for (const [value, allowed] of [['true', true], ['false', false], ['invalid', false]] as const) {
+      (sails.config.brandingAware as sinon.SinonStub).withArgs('default').returns({
+        oniPublishing: { selection: { allowUnclassified: value } },
+      });
+      expect(resolveOniPublishingConfig(publicationRecord())?.selection.allowUnclassified).to.equal(allowed);
+    }
+  });
+
+  it('honours the environment default licence switch when no licence was supplied', function () {
+    (sails.config.brandingAware as sinon.SinonStub).withArgs('default').returns({});
+    for (const value of ['false', '0', 'no', 'true', '']) {
+      Object.assign(sails.config.brandingConfigurationDefaults, {
+        oniPublishing: { rootCollection: { enableDatasetToUseDefaultLicense: value } },
+      });
+      const config = resolveOniPublishingConfig(publicationRecord())!;
+      const enabled = value === 'true' || value === '';
+      expect(config.rootCollection.enableDatasetToUseDefaultLicense).to.equal(enabled);
+      expect(getLicense({}, config)).to.deep.equal(enabled ? [config.rootCollection.defaultLicense] : []);
+      expect(getLicense({ license_identifier: 'specified' }, config)[0]['@id']).to.equal('specified');
+    }
+  });
+
   it('defaults Oni ingestion to non-forced index rebuilds', function () {
     const defaults = new OniPublishing();
     expect(defaults.sites.staging.ingestion?.forceReindex).to.equal(false);
     expect(defaults.sites.public.ingestion?.forceReindex).to.equal(false);
+    expect(defaults.sites.staging.storage.keyEncoding).to.equal('flydrive');
+    expect(defaults.sites.public.storage.keyEncoding).to.equal('flydrive');
+  });
+
+  it('exports brandingConfigurationDefaults.oniPublishing as a plain object so Sails env overrides deep-merge', function () {
+    const oniDefaults = brandingConfigurationDefaults.oniPublishing;
+    expect(oniDefaults).to.be.an('object');
+    expect(Object.getPrototypeOf(oniDefaults)).to.equal(Object.prototype);
+    expect(oniDefaults?.sites.public.storage.keyEncoding).to.equal('flydrive');
+
+    const envOverride = {
+      sites: {
+        public: {
+          publicUrl: 'https://data.example.edu/publication',
+          useCleanUrl: 'false',
+          ingestion: { enabled: 'false', pollIntervalMs: '250', timeoutMs: '10000' },
+        },
+        staged: {
+          enabled: 'true',
+          publicUrl: '   ',
+          useCleanUrl: 'true',
+          trailingSlash: 'true',
+        },
+      },
+    };
+    const merged = resolveOniPublishingConfig({
+      ...publicationRecord(),
+      metaMetadata: { brandId: 'brand-1' },
+    });
+    expect(merged).to.not.equal(null);
+
+    (sails.config.brandingAware as sinon.SinonStub).withArgs('default').returns({
+      oniPublishing: {
+        ...oniDefaults,
+        rootCollection: { ...oniDefaults!.rootCollection, targetRepoColName: 'Custom Portal' },
+        sites: {
+          ...oniDefaults!.sites,
+          public: { ...oniDefaults!.sites.public, ...(envOverride.sites.public as any) },
+          staged: { ...oniDefaults!.sites.staging, publicUrl: 'https://data.example.edu/staged', ...(envOverride.sites.staged as any) },
+        },
+      },
+    });
+    const resolved = resolveOniPublishingConfig(publicationRecord())!;
+    expect(resolved.rootCollection.targetRepoColName).to.equal('Custom Portal');
+    expect(resolved.sites.public.publicUrl).to.equal('https://data.example.edu/publication');
+    expect(resolved.sites.public.useCleanUrl).to.equal(false);
+    expect(resolved.sites.public.storage.keyEncoding).to.equal('flydrive');
+    expect(resolved.sites.public.ingestion?.enabled).to.equal(false);
+    expect(resolved.sites.public.ingestion?.pollIntervalMs).to.equal(250);
+    expect(resolved.sites.staged.useCleanUrl).to.equal(true);
+    expect(resolved.sites.staged.trailingSlash).to.equal(true);
   });
 
   it('ignores synthesized non-default oniPublishing config when merging default-brand overrides', function () {
@@ -192,6 +269,179 @@ describe('OniService', function () {
     (sails.config.brandingAware as sinon.SinonStub).withArgs('default').returns({});
     sails.config.brandingConfigurationDefaults = {} as typeof sails.config.brandingConfigurationDefaults;
     expect(() => resolveOniPublishingConfig(publicationRecord())).to.throw('oniPublishing app-config is missing');
+  });
+
+  it('layers built-in defaults, deployment config, stored default brand, and secondary brand', function () {
+    const presentKeys = Symbol.for('redbox.appConfig.presentKeys');
+    sails.config.appUrl = 'https://portal.example.edu/';
+    sails.config.brandingConfigurationDefaults = {
+      ...sails.config.brandingConfigurationDefaults,
+      oniPublishing: {
+        ...new OniPublishing(),
+        metadata: {
+          ...new OniPublishing().metadata,
+          htmlPreviewFilename: 'ro-crate-preview.html',
+          datapubFilename: 'datapub.json',
+        },
+        sites: {
+          staged: {
+            ...new OniPublishing().sites.staging,
+            enabled: true,
+            label: 'Staged OCFL',
+            publicUrl: '/staged',
+            useCleanUrl: true,
+            trailingSlash: true,
+          },
+          public: {
+            ...new OniPublishing().sites.public,
+            publicUrl: '/publication',
+            useCleanUrl: false,
+            ingestion: {
+              ...new OniPublishing().sites.public.ingestion!,
+              apiUrl: 'https://oni.example.edu/api',
+              adminToken: 'deployment-token',
+            },
+          },
+        },
+      },
+    };
+
+    // Stored default-brand row strips publicUrl, useCleanUrl and ingestion (like the UTS migration).
+    const storedDefault = {
+      oniPublishing: {
+        rootCollection: { targetRepoColName: 'Default Brand Portal' },
+        sites: {
+          staged: { enabled: true, label: 'Staged Stored' },
+          public: { enabled: true, label: 'Public Stored' },
+        },
+      },
+    };
+    Object.defineProperty(storedDefault, presentKeys, { value: new Set(['oniPublishing']), enumerable: false });
+
+    // Secondary brand overrides label and deliberately clears optional strings.
+    const storedSecondary = {
+      oniPublishing: {
+        metadata: { htmlPreviewFilename: '', datapubFilename: '' },
+        sites: {
+          public: {
+            label: 'Faculty Portal',
+            publicUrl: 'https://faculty.example.edu/publication',
+            ingestion: { adminToken: '' },
+          },
+        },
+      },
+    };
+    Object.defineProperty(storedSecondary, presentKeys, { value: new Set(['oniPublishing']), enumerable: false });
+
+    (global as unknown as { BrandingService: unknown }).BrandingService = {
+      getBrandById: sinon.stub().callsFake((id: string) =>
+        id === 'brand-2' ? { id: 'brand-2', name: 'faculty' } : { id: 'brand-1', name: 'default' }
+      ),
+      getBrand: sinon.stub().callsFake((name: string) =>
+        name === 'faculty' ? { id: 'brand-2', name: 'faculty' } : { id: 'brand-1', name: 'default' }
+      ),
+    };
+    (global as unknown as { AppConfigService: unknown }).AppConfigService = {
+      getAppConfigurationForBrand: sinon.stub().callsFake((name: string) => {
+        if (name === 'default') return storedDefault;
+        if (name === 'faculty') return storedSecondary;
+        return undefined;
+      }),
+    };
+
+    const defaultResolved = resolveOniPublishingConfig(publicationRecord())!;
+    expect(defaultResolved.rootCollection.targetRepoColName).to.equal('Default Brand Portal');
+    expect(defaultResolved.metadata.htmlPreviewFilename).to.equal('ro-crate-preview.html');
+    expect(defaultResolved.metadata.datapubFilename).to.equal('datapub.json');
+    expect(defaultResolved.sites.staged.label).to.equal('Staged Stored');
+    expect(defaultResolved.sites.staged.publicUrl).to.equal('https://portal.example.edu/staged');
+    expect(defaultResolved.sites.staged.useCleanUrl).to.equal(true);
+    expect(defaultResolved.sites.staged.trailingSlash).to.equal(true);
+    expect(defaultResolved.sites.public.label).to.equal('Public Stored');
+    expect(defaultResolved.sites.public.publicUrl).to.equal('https://portal.example.edu/publication');
+    expect(defaultResolved.sites.public.ingestion?.apiUrl).to.equal('https://oni.example.edu/api');
+    expect(defaultResolved.sites.public.ingestion?.adminToken).to.equal('deployment-token');
+
+    const facultyRecord = publicationRecord();
+    facultyRecord.metaMetadata.brandId = 'brand-2';
+    const facultyResolved = resolveOniPublishingConfig(facultyRecord)!;
+    expect(facultyResolved.rootCollection.targetRepoColName).to.equal('Default Brand Portal');
+    expect(facultyResolved.metadata.htmlPreviewFilename).to.equal('');
+    expect(facultyResolved.metadata.datapubFilename).to.equal('');
+    expect(facultyResolved.sites.staged.publicUrl).to.equal('https://portal.example.edu/staged');
+    expect(facultyResolved.sites.public.label).to.equal('Faculty Portal');
+    expect(facultyResolved.sites.public.publicUrl).to.equal('https://faculty.example.edu/publication');
+    expect(facultyResolved.sites.public.ingestion?.apiUrl).to.equal('https://oni.example.edu/api');
+    expect(facultyResolved.sites.public.ingestion?.adminToken).to.equal('');
+  });
+
+  it('ignores blank env-sourced strings in deployment defaults and derives missing site URLs from appUrl', function () {
+    sails.config.appUrl = 'https://uat.example.edu/';
+    sails.config.brandingConfigurationDefaults = {
+      oniPublishing: {
+        sites: {
+          staged: {
+            enabled: true,
+            label: 'Staged',
+            publicUrl: '   ',
+            useCleanUrl: true,
+            storage: { ...new OniPublishing().sites.staging.storage },
+            ingestion: {
+              ...new OniPublishing().sites.staging.ingestion!,
+              apiUrl: '',
+              adminToken: '',
+            },
+          },
+          public: {
+            ...new OniPublishing().sites.public,
+            publicUrl: '',
+            ingestion: {
+              ...new OniPublishing().sites.public.ingestion!,
+              apiUrl: '   ',
+            },
+          },
+        },
+      },
+    } as unknown as typeof sails.config.brandingConfigurationDefaults;
+    (sails.config.brandingAware as sinon.SinonStub).withArgs('default').returns(
+      sails.config.brandingConfigurationDefaults
+    );
+
+    const resolved = resolveOniPublishingConfig(publicationRecord())!;
+    expect(resolved.sites.staged.publicUrl).to.equal('https://uat.example.edu/staged');
+    // A custom site gets no default ingestion endpoint, so enabling ingestion without one fails validation.
+    expect(resolved.sites.staged.ingestion?.apiUrl).to.equal('');
+    expect(resolved.sites.staged.ingestion?.adminToken).to.equal('');
+    expect(resolved.sites.public.publicUrl).to.equal('http://localhost:11000/publication');
+    expect(resolved.sites.public.ingestion?.apiUrl).to.equal('http://localhost:8080');
+  });
+
+  it('uses deployment-only site settings when the brand has no stored Oni configuration', function () {
+    sails.config.appUrl = 'https://portal.example.edu/';
+    const defaults = new OniPublishing();
+    defaults.sites.public.publicUrl = '/datasets';
+    defaults.sites.staging.publicUrl = '  ';
+    sails.config.brandingConfigurationDefaults = {
+      ...sails.config.brandingConfigurationDefaults,
+      oniPublishing: defaults,
+    };
+    (sails.config.brandingAware as sinon.SinonStub).withArgs('default').returns({});
+    const resolved = resolveOniPublishingConfig(publicationRecord())!;
+    expect(resolved.sites.public.publicUrl).to.equal('https://portal.example.edu/datasets');
+    expect(resolved.sites.staging.publicUrl).to.equal('http://localhost:11000');
+  });
+
+  it('keeps protocol-relative site URLs instead of prefixing appUrl', function () {
+    const defaults = sails.config.brandingConfigurationDefaults as unknown as { oniPublishing: { sites: Record<string, { publicUrl?: string }> } };
+    sails.config.brandingConfigurationDefaults = {
+      ...sails.config.brandingConfigurationDefaults,
+      oniPublishing: {
+        ...defaults.oniPublishing,
+        sites: { ...defaults.oniPublishing.sites, public: { ...new OniPublishing().sites.public, publicUrl: '//data.example.edu/publication' } },
+      },
+    } as unknown as typeof sails.config.brandingConfigurationDefaults;
+    (sails.config.brandingAware as sinon.SinonStub).withArgs('default').returns(sails.config.brandingConfigurationDefaults);
+    expect(resolveOniPublishingConfig(publicationRecord())!.sites.public.publicUrl).to.equal('//data.example.edu/publication');
   });
 
   it('resolves and validates the configured publishing site', function () {
@@ -582,9 +832,9 @@ describe('OniService', function () {
   it('accepts legacy truthy selected attachment flags', function () {
     const record = publicationRecord();
     record.metadata.dataLocations = [
-      { type: 'attachment', selected: 'on', fileId: 'file-1', name: 'data.csv' },
-      { type: 'attachment', selected: '1', fileId: 'file-2', name: 'other.csv' },
-      { type: 'attachment', selected: 'no', fileId: 'file-3', name: 'skip.csv' },
+      { type: 'attachment', isc: 'public', selected: 'on', fileId: 'file-1', name: 'data.csv' },
+      { type: 'attachment', isc: 'public', selected: '1', fileId: 'file-2', name: 'other.csv' },
+      { type: 'attachment', isc: 'public', selected: 'no', fileId: 'file-3', name: 'skip.csv' },
     ];
 
     expect(getSelectedAttachments(record, oniPublishing).map(attachment => attachment.fileId)).to.deep.equal([
@@ -651,7 +901,7 @@ describe('OniService', function () {
       'pub-1',
       record,
       { site: 'test-site', forceRun: true },
-      { email: 'approver@example.edu' }
+      { email: 'approver@example.edu', username: 'approver' }
     );
 
     expect(
@@ -660,7 +910,7 @@ describe('OniService', function () {
       ).IntegrationAuditService.startAudit.calledWith(
         'pub-1',
         IntegrationAuditAction.publishOniDataset,
-        sinon.match({ integrationName: IntegrationAuditName.oni })
+        sinon.match({ integrationName: IntegrationAuditName.oni, requestSummary: sinon.match({ startedBy: 'approver' }) })
       )
     ).to.equal(true);
     const updateMeta = (global as unknown as { RecordsService: { updateMetaInternal: sinon.SinonStub } }).RecordsService
@@ -681,6 +931,125 @@ describe('OniService', function () {
       structuralObjects: 2,
       searchItems: 1,
     });
+  });
+
+  describe('publication location checks', function () {
+    function setupPublication() {
+      const repository = {
+        ensureStorageRoot: sinon.stub().resolves(),
+        ensureRootCollection: sinon.stub().resolves(),
+        writeDatasetObject: sinon.stub().resolves(),
+      };
+      const internals = service as unknown as Record<string, (...args: unknown[]) => unknown>;
+      sinon.stub(internals, 'createRepository').returns(repository);
+      const record = publicationRecord();
+      const publish = () => service.exportDataset(
+        'pub-1', record, { site: 'test-site', forceRun: true }, { email: 'approver@example.edu' }
+      );
+      return { record, repository, publish, lookup: RecordsService.getMeta as sinon.SinonStub };
+    }
+
+    const file = { type: 'attachment', fileId: 'file-1', isc: 'public' };
+    const source = (...dataLocations: unknown[]) => ({
+      redboxOid: 'data-1', metaMetadata: { brandId: 'brand-1' }, metadata: { dataLocations },
+    });
+    const blocked = (error: unknown) =>
+      error instanceof RBValidationError && error.displayErrors[0].code === 'oni-source-attachment-unavailable';
+
+    for (const [reason, current] of [
+      ['reclassified', source({ ...file, isc: 'protected' })],
+      ['unclassified', source({ ...file, isc: null })],
+      ['missing', source({ ...file, fileId: 'other' })],
+      ['wrong type', source({ ...file, type: 'url' })],
+      ['ambiguous', source(file, { ...file, isc: 'restricted' })],
+      ['missing record', undefined],
+      ['wrong record', { ...source(file), redboxOid: 'other' }],
+      ['another brand', { ...source(file), metaMetadata: { brandId: 'other' } }],
+    ] as const) {
+      it(`blocks a stale public selection before OCFL access when the source is ${reason}`, async function () {
+        const { repository, publish, lookup } = setupPublication();
+        lookup.resolves(current);
+        await assert.rejects(publish(), blocked);
+        sinon.assert.calledOnceWithExactly(lookup, 'data-1');
+        sinon.assert.notCalled(repository.ensureStorageRoot);
+        sinon.assert.notCalled(repository.writeDatasetObject);
+      });
+    }
+
+    it('checks all files again before retrying a failed write', async function () {
+      const { repository, publish, lookup } = setupPublication();
+      oniPublishing.selection.attachmentMode = 'all';
+      const second = { ...file, fileId: 'file-2' };
+      lookup.onFirstCall().resolves(source(file, second));
+      lookup.onSecondCall().resolves(source(file, { ...second, isc: 'protected' }));
+      repository.writeDatasetObject.onFirstCall().rejects(new Error('temporary failure'));
+      await assert.rejects(publish(), blocked);
+      sinon.assert.calledTwice(lookup);
+      sinon.assert.calledOnce(repository.writeDatasetObject);
+    });
+
+    it('allows unclassified source files only by opt-in and still denies protected files', async function () {
+      const { repository, publish, lookup } = setupPublication();
+      oniPublishing.selection.allowUnclassified = true;
+      lookup.onFirstCall().resolves(source({ ...file, isc: undefined }));
+      lookup.onSecondCall().resolves(source({ ...file, isc: 'protected' }));
+      await publish();
+      await assert.rejects(publish(), blocked);
+      sinon.assert.calledOnce(repository.writeDatasetObject);
+    });
+
+    it('warns when the only selected URL is invalid', async function () {
+      const { publish, record } = setupPublication();
+      record.metadata.dataLocations = [{ type: 'url', selected: true, isc: 'public', location: 'http://' }];
+      await publish();
+      const details = (IntegrationAuditService.completeAudit as sinon.SinonStub).firstCall.args[1];
+      expect(details.responseSummary).to.include({ warning: 'oni-invalid-urls-excluded', invalidUrlCount: 1 });
+      expect(details.message).to.include('1 invalid URL.');
+    });
+
+    it('audits invalid public URLs without exposing values or counting duplicates and excluded URLs', async function () {
+      const { repository, publish, lookup, record } = setupPublication();
+      const url = { type: 'url', selected: true, isc: 'public', location: 'https://example.edu/data' };
+      record.metadata.dataLocations = [
+        url, url, { ...url, location: 'https://' }, { ...url, location: 'ftp://private.example.org' },
+        { ...url, location: 'https://bad host' }, { ...url, location: '', selected: false },
+        { ...url, location: '', isc: 'protected' },
+      ];
+      await publish();
+      sinon.assert.notCalled(lookup);
+      const details = (IntegrationAuditService.completeAudit as sinon.SinonStub).firstCall.args[1];
+      expect(details.responseSummary).to.include({ invalidUrlCount: 3, excludedByClassification: 1 });
+      expect(details.message).to.include('3 invalid URLs');
+      expect(JSON.stringify(details)).not.to.include('private.example.org');
+      const crate = repository.writeDatasetObject.firstCall.args[0];
+      const root = crate.crateJson['@graph'].find((entity: Record<string, unknown>) => entity['@id'] === crate.rootId);
+      expect(root.hasPart).to.deep.equal([{ '@id': url.location }]);
+    });
+  });
+
+  it('audits only the number of selected locations excluded on republication', async function () {
+    const record = publicationRecord();
+    record.metadata.citation_url = 'https://data.example.edu/pub-1';
+    record.metadata.dataLocations = [
+      { type: 'attachment', selected: true, fileId: 'previous', name: 'private.csv' },
+      { type: 'url', selected: true, isc: 'restricted', location: 'https://internal.example.edu/private' },
+      { type: 'attachment', selected: false, fileId: 'unselected', name: 'other.csv' },
+    ];
+    const repository = {
+      ensureStorageRoot: sinon.stub().resolves(),
+      ensureRootCollection: sinon.stub().resolves(),
+      writeDatasetObject: sinon.stub().resolves(),
+    };
+    const internals = service as unknown as Record<string, (...args: unknown[]) => unknown>;
+    sinon.stub(internals, 'createRepository').returns(repository);
+    await service.exportDataset('pub-1', record, { site: 'test-site', forceRun: true }, { email: 'approver@example.edu' });
+    expect(repository.writeDatasetObject.firstCall.args[0].attachments).to.deep.equal([]);
+    const complete = IntegrationAuditService.completeAudit as sinon.SinonStub;
+    const details = complete.firstCall.args[1];
+    expect(details.responseSummary).to.include({
+      attachmentCount: 0, excludedByClassification: 2, warning: 'oni-locations-excluded-by-classification',
+    });
+    expect(JSON.stringify(details)).not.to.include('private');
   });
 
   it('publishes snake_case creators through the real metadata-only crate workflow without DOI or files', async function () {
@@ -1096,7 +1465,7 @@ describe('OniService', function () {
     expect(store.keyFor('/ocfl/object/v1/content/file.txt')).to.equal('ocfl/test/object/v1/content/file.txt');
   });
 
-  it('escapes equals characters in Flydrive keys unless raw key encoding is configured', function () {
+  it('escapes equals characters by default and preserves them with explicit raw encoding', function () {
     const Store = createStorageManagerOcflStoreClass(class {});
     const flydriveStore = new Store({
       disk: {} as any,
@@ -1138,6 +1507,7 @@ describe('OniService', function () {
       root: '/ocfl',
       workspace: '/ocfl-work',
       prefix: 'ocfl/test',
+      keyEncoding: 'flydrive',
     });
 
     expect(await store.readdir('/ocfl/object/v1')).to.deep.equal([
@@ -1195,7 +1565,7 @@ describe('OniService', function () {
       await primitiveStore.readFile('/ocfl/missing.txt');
       throw new Error('Expected primitiveStore.readFile to throw');
     } catch (error) {
-      expect((error as NodeJS.ErrnoException).code).to.equal('ENOENT');
+      expect(error).to.equal('Object was not found');
     }
 
     let thrown: unknown = undefined;
@@ -1221,6 +1591,7 @@ describe('OniService', function () {
       root: '/ocfl',
       workspace: '/ocfl-work',
       prefix: 'ocfl/test',
+      keyEncoding: 'flydrive',
     });
 
     const stat = await store.stat('/ocfl/object/file.txt');
@@ -1244,6 +1615,7 @@ describe('OniService', function () {
       root: '/ocfl',
       workspace: '/ocfl-work',
       prefix: 'ocfl/test',
+      keyEncoding: 'flydrive',
     });
 
     const dir = await store.opendir('/ocfl/object');
@@ -1276,6 +1648,7 @@ describe('OniService', function () {
       root: '/ocfl',
       workspace: '/ocfl-work',
       prefix: 'ocfl/test',
+      keyEncoding: 'flydrive',
     });
 
     store
@@ -1309,6 +1682,7 @@ describe('OniService', function () {
       root: '/ocfl',
       workspace: '/ocfl-work',
       prefix: 'ocfl/test',
+      keyEncoding: 'flydrive',
     });
     const stream = await store.createWriteStream('/ocfl/object/file.txt');
     let finishedStream = false;
@@ -1338,6 +1712,7 @@ describe('OniService', function () {
       root: '/ocfl',
       workspace: '/ocfl-work',
       prefix: 'ocfl/test',
+      keyEncoding: 'flydrive',
     });
 
     await store.move('/ocfl/object', '/ocfl/new-object');

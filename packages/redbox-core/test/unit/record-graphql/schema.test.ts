@@ -61,20 +61,32 @@ describe('GraphQL renderer and query bounds', () => {
   });
   it('supports an empty configured form without creating an invalid empty object type', async () => {
     const { type } = renderMetadata(fromTree(object({})), 'EmptyMetadata');
+    let stored: unknown = { stored: 'legacy' };
     const schema = new GraphQLSchema({
       query: new GraphQLObjectType({
         name: 'Query',
-        fields: { metadata: { type, resolve: () => ({ stored: 'legacy' }) } },
+        fields: { metadata: { type, resolve: () => stored } },
       }),
     });
     const result = await graphql({ schema, source: '{ metadata { value } }', contextValue: budget });
     assert.equal(result.errors, undefined);
     assert.deepEqual(JSON.parse(JSON.stringify(result.data)), { metadata: { value: { stored: 'legacy' } } });
+
+    stored = 42;
+    const invalid = await graphql({ schema, source: '{ metadata { value } }', contextValue: budget });
+    assert.equal(invalid.errors?.length, 1);
+    assert.equal(invalid.errors?.[0].extensions.code, 'HISTORICAL_VALUE_TYPE');
+    assert.deepEqual(invalid.errors?.[0].path, ['metadata', 'value']);
+    assert.deepEqual(JSON.parse(JSON.stringify(invalid.data)), { metadata: { value: null } });
   });
   it('retains nullable list siblings and indexed historical errors', async () => {
     const list = (items: ContractNode): ContractNode => ({ kind: 'array', nullable: true, items });
     const { type } = renderMetadata(
-      fromTree(object({ tags: list(scalar), rows: list(object({ title: scalar })), matrix: list(list(scalar)) })),
+      fromTree(object({
+        tags: list(scalar),
+        rows: list(object({ title: scalar, details: object({}) })),
+        matrix: list(list(scalar)),
+      })),
       'HistoricalLists'
     );
     const schema = new GraphQLSchema({
@@ -85,7 +97,7 @@ describe('GraphQL renderer and query bounds', () => {
             type,
             resolve: () => ({
               tags: ['valid', 17, 'still-valid'],
-              rows: [{ title: 'first' }, 17, { title: 'last' }],
+              rows: [{ title: 'first', details: 42 }, 17, { title: 'last', details: { active: true } }],
               matrix: [['yes', 17], 42, ['last']],
             }),
           },
@@ -94,13 +106,13 @@ describe('GraphQL renderer and query bounds', () => {
     });
     const result = await graphql({
       schema,
-      source: '{ metadata { tags rows { title } matrix } }',
+      source: '{ metadata { tags rows { title details } matrix } }',
       contextValue: budget,
     });
     assert.deepEqual(JSON.parse(JSON.stringify(result.data)), {
       metadata: {
         tags: ['valid', null, 'still-valid'],
-        rows: [{ title: 'first' }, null, { title: 'last' }],
+        rows: [{ title: 'first', details: null }, null, { title: 'last', details: { active: true } }],
         matrix: [['yes', null], null, ['last']],
       },
     });
@@ -108,6 +120,7 @@ describe('GraphQL renderer and query bounds', () => {
       result.errors?.map(error => error.path).sort(),
       [
         ['metadata', 'tags', 1],
+        ['metadata', 'rows', 0, 'details'],
         ['metadata', 'rows', 1],
         ['metadata', 'matrix', 0, 1],
         ['metadata', 'matrix', 1],
@@ -115,6 +128,41 @@ describe('GraphQL renderer and query bounds', () => {
     );
     assert.ok(result.errors?.every(error => error.extensions.code === 'HISTORICAL_VALUE_TYPE'));
     assert.ok(result.errors?.every(error => error.message === 'Stored value does not match the current field type.'));
+  });
+  it('projects nested array items through the matching object alternative', async () => {
+    const list = (items: ContractNode): ContractNode => ({ kind: 'array', nullable: false, items });
+    const { type } = renderMetadata(
+      fromTree(object({
+        matrix: {
+          kind: 'union',
+          nullable: false,
+          alternatives: [
+            list(list(object({ key: scalar, label: scalar }))),
+            list(list(object({ key: { kind: 'scalar', nullable: false, scalarType: 'number' }, other: scalar }))),
+          ],
+        },
+      })),
+      'NestedArrayAlternatives'
+    );
+    const schema = new GraphQLSchema({
+      query: new GraphQLObjectType({
+        name: 'Query',
+        fields: {
+          metadata: {
+            type,
+            resolve: () => ({
+              matrix: [[{ key: 'a', label: 'Example', other: 'Other variant', extra: 'Undeclared' }]],
+            }),
+          },
+        },
+      }),
+    });
+
+    const result = await graphql({ schema, source: '{ metadata { matrix } }', contextValue: budget });
+    assert.equal(result.errors, undefined);
+    assert.deepEqual(JSON.parse(JSON.stringify(result.data)), {
+      metadata: { matrix: [[{ key: 'a', label: 'Example' }]] },
+    });
   });
   it('bounds field-free cyclic and acyclic fragment graphs under an external timeout', async function () {
     this.timeout(8_000);

@@ -561,12 +561,25 @@ export namespace Services {
         // get the new viewer list...
         viewContributorEmails = this.populateContribList(viewContributorProperties as unknown[], record, emailProperty, viewContributorEmails);
 
-        return this.assignContributorRecordPermissions(
+        const preserveSubmitted = _.get(optionsObj, 'preserveSubmittedGrants') === true;
+        const submitted = preserveSubmitted ? { ...record.authorization } : undefined;
+        const assigned = this.assignContributorRecordPermissions(
           oid, record, recordCreatorPermissions,
           editContributorEmails, editContributorObs,
           viewContributorEmails, viewContributorObs,
           user
         );
+        if (!submitted) return assigned;
+
+        const grantList = (value: unknown): unknown[] =>
+          Array.isArray(value) ? value : typeof value === 'string' ? [value] : [];
+        return assigned.pipe(map(result => {
+          const authorization = result.authorization ??= {};
+          for (const key of ['view', 'edit', 'viewPending', 'editPending']) {
+            authorization[key] = [...new Set([...grantList(submitted[key]), ...grantList(authorization[key])])];
+          }
+          return result;
+        }));
       }
       return of(record);
     }

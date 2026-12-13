@@ -867,6 +867,34 @@ describe('RDMPService', function () {
   });
 
   describe('assignPermissions', function () {
+    it('keeps submitted grants alongside creator, resolved and pending contributor permissions when requested', async function () {
+      sinon.stub(RDMPService, 'findPermissionUser').callsFake((email: string) =>
+        of(email === 'known@example.test' ? { username: 'known', email } : null)
+      );
+      const record = {
+        metaMetadata: { createdBy: 'creator' },
+        metadata: { contributors: [{ email: 'known@example.test' }, { email: 'pending@example.test' }] },
+        authorization: {
+          edit: ['known', 'explicit-editor'], view: 'explicit-viewer',
+          editPending: ['explicit-editor@example.test'], viewPending: ['pending@example.test'],
+        },
+      };
+      const options = {
+        emailProperty: 'email', recordCreatorPermissions: 'view&edit',
+        editContributorProperties: ['metadata.contributors'], viewContributorProperties: ['metadata.contributors'],
+      };
+      const enabled = await firstValueFrom(RDMPService.assignPermissions('example', structuredClone(record), {
+        ...options, preserveSubmittedGrants: true,
+      }));
+      expect(enabled.authorization.edit).to.have.members(['explicit-editor', 'known', 'creator']);
+      expect(enabled.authorization.view).to.have.members(['explicit-viewer', 'known', 'creator']);
+      expect(enabled.authorization.editPending).to.have.members(['explicit-editor@example.test', 'pending@example.test']);
+      expect(enabled.authorization.viewPending).to.deep.equal(['pending@example.test']);
+      const disabled = await firstValueFrom(RDMPService.assignPermissions('example', structuredClone(record), options));
+      expect(disabled.authorization.edit).to.have.members(['known', 'creator']);
+      expect(disabled.authorization.view).to.have.members(['known', 'creator']);
+    });
+
     it('should return record when trigger condition not met', async function () {
       const record = {
         metadata: {},

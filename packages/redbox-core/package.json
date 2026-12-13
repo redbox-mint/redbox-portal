@@ -81,7 +81,7 @@
     "flydrive": "2.2.0",
     "fs-extra": "11.4.1",
     "genson-js": "0.0.8",
-    "glob": "14.0.4",
+    "glob": "14.0.9",
     "graceful-fs": "4.2.12",
     "graphql": "16.14.2",
     "graphql-yoga": "6.1.1",
@@ -112,6 +112,7 @@
     "reflect-metadata": "0.2.2",
     "resolve-url-loader": "5.0.0",
     "ro-crate": "3.7.2",
+    "ro-crate-html-lite": "0.0.7",
     "rxjs": "7.8.2",
     "sails": "1.5.18",
     "sails-mongo": "2.1.2",
@@ -143,7 +144,7 @@
   },
   "overrides": {
     "axios": "1.22.0",
-    "fast-xml-parser": "5.12.0",
+    "fast-xml-parser": "5.12.1",
     "immutable": "5.1.8",
     "sails-mongo": {
       "qs": "6.17.1",
@@ -180,8 +181,11 @@
     "redoc": {
       "@opentelemetry/api": "1.9.1"
     },
-    "glob@>=9 <14": "14.0.3",
-    "minimatch@>=7 <11": "11.0.4"
+    "glob@>=9 <14": "14.0.9",
+    "minimatch@>=7 <11": "11.0.9",
+    "unzipper": "0.12.5",
+    "cross-spawn": "7.1.2",
+    "ws": "8.23.1"
   },
   "devDependencies": {
     "@tsconfig/node24": "24.0.6",

@@ -36,7 +36,7 @@ import { assertRecordFieldPaths } from '../RecordWriteOptions';
 // with this program; if not, write to the Free Software Foundation, Inc.,
 // 51 Franklin Street, Fifth Floor, Boston, MA 02110-1301 USA.
 
-import { recordHasAccess } from '../reporting/authorization';
+import { recordHasAccess, recordRoleNames } from '../reporting/authorization';
 import { of, from, mergeMap as flatMap, firstValueFrom, throwError } from 'rxjs';
 import { concatMap, last, catchError } from 'rxjs/operators';
 
@@ -87,7 +87,10 @@ import { DateTime } from 'luxon';
 import { Readable } from 'node:stream';
 import { createHash, randomUUID } from 'node:crypto';
 import type { FormAttributes } from '../waterline-models';
-import { normalizeRecordRelations } from '../config/recordtype.config';
+import { normalizeRecordRelations, type TransferResponsibilityConfig } from '../config/recordtype.config';
+import { hasBrandRole } from '../BrandRoleAuthorization';
+import { consumeTrackedCreateRollback } from './tracked-harvest-rollback';
+import type { WorkflowTransitionRule } from '../config/workflow.config';
 import { isRecordSchemaEnabled } from '../config/recordSchema.config';
 import type { SavedRevisionHookActor, SavedRevisionHookIntent } from '../RecordWriteOptions';
 import { RECORD_POST_COMMIT_RECONCILIATION_JOB_NAME, SAVED_REVISION_HOOK_DISPATCH_JOB } from '../config/agendaQueue.config';
@@ -192,7 +195,10 @@ import type {
   PersistRecordSchemaSaveUsageResult,
   ValidateResolvedRecordSchemaResult,
 } from './RecordSchemaService';
-import { issueInternalRecordSchemaAuthorizationCapability } from './internal-record-schema-authorization';
+import {
+  isInternalRecordSchemaAuthorizationCapability,
+  issueInternalRecordSchemaAuthorizationCapability,
+} from './internal-record-schema-authorization';
 import {
   issueRouteFormContract,
   routeFormAllowed,
@@ -364,6 +370,8 @@ const RECORD_VALIDATION_SAVE_CODES = {
   operationInvalid: 'record-validation-operation-invalid',
   operationUnauthorized: 'record-validation-operation-unauthorized',
   transitionUnauthorized: 'record-validation-transition-unauthorized',
+  transitionConditionFailed: 'record-validation-transition-condition-failed',
+  deleteUnauthorized: 'record-validation-delete-unauthorized',
   editUnauthorized: 'record-validation-edit-unauthorized',
   snapshotUnavailable: 'record-validation-snapshot-unavailable',
   authorityDivergence: 'record-validation-authority-context-divergence',
@@ -381,6 +389,29 @@ export namespace Services {
     readonly name?: string;
     readonly config?: AnyRecord;
   } & AnyRecord;
+  type WorkflowGuardDecision = { problem?: RecordSaveProblem; rule?: WorkflowTransitionRule };
+
+  function workflowRoleGrants(
+    current: AnyRecord,
+    configured: AnyRecord,
+    managedRoles: readonly string[] | undefined,
+    phase: 'initial' | 'transition'
+  ) {
+    const grants = (key: 'viewRoles' | 'editRoles') => {
+      const existing = current[key];
+      const roles = configured[key];
+      // Preserve the legacy precedence of explicit record grants on unconfigured types.
+      if (!managedRoles) return existing ?? _.cloneDeep(roles);
+      if (phase === 'initial') return _.cloneDeep(roles);
+      if (!Array.isArray(roles)) return existing;
+      return _.union(
+        roles.filter(role => managedRoles.includes(role)),
+        Array.isArray(existing) ? existing.filter(role => !managedRoles.includes(role)) : []
+      );
+    };
+    return { viewRoles: grants('viewRoles'), editRoles: grants('editRoles') };
+  }
+
   type WorkflowTargetDiagnosticCode =
     | typeof RECORD_VALIDATION_DIAGNOSTIC_CODES.workflowStepReferenceMalformed
     | typeof RECORD_VALIDATION_DIAGNOSTIC_CODES.workflowStepNotFound
@@ -483,6 +514,7 @@ export namespace Services {
     readonly candidate: AnyRecord;
     readonly expectedRevision: number;
     readonly revisionVerificationFailed?: boolean;
+    readonly primaryTransientFields?: ReadonlySet<string>;
   };
   type PostSyncPersistenceResult =
     | {
@@ -2045,6 +2077,88 @@ export namespace Services {
       return operation.forms.get(key)!;
     }
 
+    private async formWriteRestrictions(
+      operation: RelatedDisplayWriteContext,
+      brand: BrandingModel,
+      formNames: readonly string[],
+      user: AnyRecord,
+      enforceLocks: boolean
+    ) {
+      const locked = new Set<string>();
+      const transient = new Set<string>();
+      const names = [...new Set(formNames)].filter(name => name && name !== 'generated-view-only');
+      const forms = await Promise.all(names.map(name => this.loadDisplayWriteForm(operation, name, String(brand.id))));
+      const roles = enforceLocks ? recordRoleNames(brand, (Array.isArray(user.roles) ? user.roles : []).filter(role =>
+        role && typeof role === 'object' && typeof Reflect.get(role, 'id') === 'string'
+      ) as { id: string }[]) : [];
+      for (const form of forms) {
+        if (!form?.configuration) throw new Error('The authoritative form is unavailable.');
+        for (const [key, rule] of Object.entries(form.configuration.metadataWritePolicy ?? {})) {
+          if (rule.transient === true) transient.add(key);
+          if (!enforceLocks) continue;
+          if (rule.readOnly === true || (rule.editRoles && !rule.editRoles.some(role => roles.includes(role)))) {
+            locked.add(key);
+          }
+        }
+      }
+      return { locked, transient };
+    }
+
+    private transferResponsibilityPaths(recordType: RecordTypeLike, role: string): Map<string, string[][]> {
+      const config = recordType.transferResponsibility as TransferResponsibilityConfig | undefined;
+      const paths = new Map<string, string[][]>();
+      const visited = new Set<string>();
+      const collect = (name: string) => {
+        if (visited.has(name)) return;
+        visited.add(name);
+        const field = config?.fields && Object.hasOwn(config.fields, name) ? config.fields[name] : undefined;
+        if (!field) throw new Error('The transfer responsibility role is not configured.');
+        for (const path of [field.updateField, ...Object.values(field.fieldNames ?? {})]) {
+          if (!path) continue;
+          const [root, ...nested] = path.split('.');
+          const allowed = paths.get(root) ?? [];
+          allowed.push(nested);
+          paths.set(root, allowed);
+        }
+        for (const related of field.updateAlso ?? []) collect(related);
+      };
+      collect(role);
+      return paths;
+    }
+
+    private restrictMetadataFields(
+      value: unknown,
+      baseline: unknown,
+      locked: Iterable<string>,
+      transferPaths: ReadonlyMap<string, string[][]>
+    ): void {
+      const metadata = this.recordObject(value);
+      const saved = this.recordObject(baseline);
+      for (const key of locked) {
+        const paths = transferPaths.get(key) ?? [];
+        if (paths.some(path => path.length === 0)) continue;
+        const submitted = metadata[key];
+        if (Object.hasOwn(saved, key)) {
+          Object.defineProperty(metadata, key, {
+            value: _.cloneDeep(saved[key]), enumerable: true, configurable: true, writable: true,
+          });
+        } else {
+          delete metadata[key];
+        }
+        for (const path of paths) {
+          if (_.has(submitted, path)) {
+            if (!_.isPlainObject(metadata[key])) metadata[key] = {};
+            _.set(metadata[key] as AnyRecord, path, _.get(submitted, path));
+          }
+        }
+      }
+    }
+
+    private omitMetadataKeys(value: unknown, keys: Iterable<string>): void {
+      const metadata = this.recordObject(value);
+      for (const key of keys) delete metadata[key];
+    }
+
     /** Authoritative form declarations apply to every write, including internal bypasses. */
     private async normalizeCandidateDisplay(
       candidate: AnyRecord,
@@ -2488,10 +2602,11 @@ export namespace Services {
     ): AnyRecord {
       const projection = { authorization: {} } as AnyRecord;
       const authorization = projection.authorization as AnyRecord;
-      for (const workflowStep of workflowSteps) {
-        const configured = this.recordObject(_.get(workflowStep, 'config.authorization'));
-        authorization.viewRoles = authorization.viewRoles ?? _.cloneDeep(configured.viewRoles);
-        authorization.editRoles = authorization.editRoles ?? _.cloneDeep(configured.editRoles);
+      for (const [index, workflowStep] of workflowSteps.entries()) {
+        const configured = this.recordObject(workflowStep.config?.authorization);
+        Object.assign(authorization, workflowRoleGrants(
+          authorization, configured, recordType?.workflowGuards?.managedRoles, index === 0 ? 'initial' : 'transition'
+        ));
       }
       if (recordType && user && this.hasConfiguredRecordCreatorEditPermission(recordType)) {
         const username = String(user.username ?? '').trim();
@@ -2517,15 +2632,21 @@ export namespace Services {
         RecordTypesService.get(brandObj, normalizedRecordType)
       )) as RecordTypeLike | null;
       if (!recordType) return false;
+      const initialStages = recordType.workflowGuards?.initialStages;
+      if (initialStages && !initialStages.includes(normalizedWorkflowStep)) return false;
       const startingStep = (await firstValueFrom(WorkflowStepsService.getFirst(recordType))) as WorkflowStepLike | null;
       if (!startingStep) return false;
       const workflowSteps: WorkflowStepLike[] = [startingStep];
-      if (normalizedWorkflowStep !== String(startingStep.name ?? '').trim()) {
+      const startStage = this.workflowStepName(startingStep);
+      if (normalizedWorkflowStep !== startStage) {
         const targetStep = (await firstValueFrom(
           WorkflowStepsService.get(recordType, normalizedWorkflowStep)
         )) as WorkflowStepLike | null;
         if (this.resolvedWorkflowTargetDiagnostic(targetStep, normalizedWorkflowStep)) return false;
-        if (!this.hasTransitionRoleAuthorization(targetStep, user)) return false;
+        if (!this.hasTransitionRoleAuthorization(targetStep, user, brandObj)) return false;
+        if (this.authorizeWorkflowTransition(recordType, startStage, normalizedWorkflowStep, brandObj, user, 'pre-save').problem) {
+          return false;
+        }
         workflowSteps.push(targetStep as WorkflowStepLike);
       }
       return this.hasEditAccess(
@@ -2536,21 +2657,63 @@ export namespace Services {
       );
     }
 
-    public hasTransitionRoleAuthorization(step: unknown, user: AnyRecord | null | undefined): boolean {
+    public hasTransitionRoleAuthorization(step: unknown, user: AnyRecord | null | undefined, brand: BrandingModel): boolean {
       const configured = _.get(step, 'config.authorization.transitionRoles') as unknown;
-      if (!Array.isArray(configured) || configured.length === 0) return true;
-      const actorRoles = Array.isArray(user?.roles) ? user.roles : [];
-      // Compatibility: historically a configured string matched either a
-      // string actor role or an actor role object's name. Configured role
-      // objects only matched by identity; matching two objects by `.name`
-      // would silently broaden transition authorization.
-      return configured.some(configuredRole =>
-        actorRoles.some(
-          actorRole =>
-            configuredRole === actorRole ||
-            (!!actorRole && typeof actorRole === 'object' && configuredRole === (actorRole as AnyRecord).name)
-        )
-      );
+      // An empty transition list historically means unrestricted. A role name
+      // alone on the actor cannot establish membership in the active brand.
+      if (configured == null || (Array.isArray(configured) && configured.length === 0)) return true;
+      return Array.isArray(configured) && hasBrandRole(brand, user, configured.filter(role => typeof role === 'string'));
+    }
+
+    private authorizeWorkflowGuard(
+      rule: WorkflowTransitionRule | true | undefined,
+      brand: BrandingModel,
+      user: AnyRecord,
+      phase: 'pre-save' | 'post-save'
+    ): WorkflowGuardDecision {
+      if (rule === true) return {};
+      if (!rule || !hasBrandRole(brand, user, rule.roles)) {
+        return { problem: this.validationProblem('authorization', phase, RECORD_VALIDATION_SAVE_CODES.transitionUnauthorized) };
+      }
+      return { rule };
+    }
+
+    private workflowConditionProblem(
+      rule: WorkflowTransitionRule | undefined,
+      candidate: AnyRecord,
+      user: AnyRecord,
+      phase: 'pre-save' | 'post-save'
+    ): RecordSaveProblem | undefined {
+      if (!rule?.condition) return undefined;
+      try {
+        const timeZone = sails.config.record?.calendarTimeZone;
+        const today = (timeZone ? DateTime.now().setZone(timeZone) : DateTime.now()).toISODate();
+        if (!today) throw new Error('Invalid workflow time zone');
+        const result = _.template(rule.condition)({ record: candidate, metadata: candidate.metadata ?? {}, user, today }).trim();
+        if (result === 'true') return undefined;
+        const message = result.startsWith('@') ? result : rule.errorCode;
+        return message
+          ? recordSaveProblem('validation', phase, message.startsWith('@') ? message : `@record-save-${message}`, message.replace(/^@/, ''), { pointer: rule.pointer })
+          : this.validationProblem('validation', phase, RECORD_VALIDATION_SAVE_CODES.transitionConditionFailed);
+      } catch {
+        return this.validationProblem('system', phase, RECORD_VALIDATION_SAVE_CODES.configuration);
+      }
+    }
+
+    private authorizeWorkflowTransition(
+      recordType: RecordTypeLike | null | undefined,
+      source: string | undefined,
+      target: string | undefined,
+      brand: BrandingModel,
+      user: AnyRecord,
+      phase: 'pre-save' | 'post-save'
+    ): WorkflowGuardDecision {
+      const guards = recordType?.workflowGuards;
+      if (!guards?.transitions) return {};
+      if (source && source === target) return { problem: this.concurrencyProblem(phase, 'record-revision-stale') };
+      const rules = source && Object.hasOwn(guards.transitions, source) ? guards.transitions[source] : undefined;
+      const rule = rules && target && Object.hasOwn(rules, target) ? rules[target] : undefined;
+      return this.authorizeWorkflowGuard(rule, brand, user, phase);
     }
 
     private workflowStepName(step: WorkflowStepLike | undefined): string | undefined {
@@ -2782,7 +2945,7 @@ export namespace Services {
           problem: this.validationProblem('authorization', phase, RECORD_VALIDATION_SAVE_CODES.editUnauthorized),
         };
       }
-      if (requiresTransitionAuthorization && targetStep && !this.hasTransitionRoleAuthorization(targetStep, user)) {
+      if (requiresTransitionAuthorization && targetStep && !this.hasTransitionRoleAuthorization(targetStep, user, brand)) {
         return {
           allowed: false,
           problem: this.validationProblem('authorization', phase, RECORD_VALIDATION_SAVE_CODES.transitionUnauthorized),
@@ -3319,9 +3482,13 @@ export namespace Services {
         persistedRecord = withoutRuntimeRecordProperties(reloaded) as unknown as AnyRecord;
       } catch (error) {
         const handedOff = await this.enqueuePostCommitReconciliation(oid, searchable, action, user, tracker);
-        // The submitted fingerprint cannot identify the committed form without a snapshot.
-        if (submittedForm) {
-          tracker.setConcurrencyMetadata({ ...concurrency, savedRevision, formFingerprint: undefined, formReloadRequired: true });
+        // Retain the committed revision for compensation even when the response reload failed.
+        if (concurrency || submittedForm) {
+          tracker.setConcurrencyMetadata({
+            ...concurrency,
+            savedRevision,
+            ...(submittedForm ? { formFingerprint: undefined, formReloadRequired: true } : {}),
+          });
         }
         // None of the adapter or hook projections can be trusted without the
         // authoritative reload. Retain only the confirmed persistence and
@@ -3960,6 +4127,7 @@ export namespace Services {
       // Primary saves have already rejected caller-supplied workflow changes.
       // A configured postSync hook may request a subsequent transition, but
       // its target and form must come from this record type's workflow config.
+      let transitionRule: WorkflowTransitionRule | undefined;
       const hookTarget = this.candidateWorkflowStep(authoritativeCandidate);
       if (hookTarget && hookTarget !== this.candidateWorkflowStep(beforeCandidate)) {
         const parsed = this.parseRequestedWorkflowTarget(undefined, hookTarget, true);
@@ -3978,7 +4146,7 @@ export namespace Services {
             problem: this.validationProblem('system', 'post-save', RECORD_VALIDATION_SAVE_CODES.authorityDivergence),
           };
         }
-        if (!this.hasTransitionRoleAuthorization(resolved, user)) {
+        if (!this.hasTransitionRoleAuthorization(resolved, user, brand)) {
           return {
             status: 'validation-failed',
             problem: this.validationProblem(
@@ -3988,8 +4156,13 @@ export namespace Services {
             ),
           };
         }
+        const guard = this.authorizeWorkflowTransition(
+          recordType, this.candidateWorkflowStep(beforeCandidate), hookTarget, brand, user, 'post-save'
+        );
+        if (guard.problem) return { status: 'validation-failed', problem: guard.problem };
+        transitionRule = guard.rule;
         const previousWorkflow = _.cloneDeep(beforeCandidate.workflow);
-        this.transitionWorkflowStepMetadata(authoritativeCandidate, resolved);
+        this.transitionWorkflowStepMetadata(authoritativeCandidate, resolved, recordType);
         authoritativeCandidate.previousWorkflow = previousWorkflow;
         writeKind = 'transition';
         targetStep = resolved ?? undefined;
@@ -4024,7 +4197,7 @@ export namespace Services {
           problem: this.validationProblem('authorization', 'post-save', RECORD_VALIDATION_SAVE_CODES.editUnauthorized),
         };
       }
-      if (requiresTransitionAuthorization && targetStep && !this.hasTransitionRoleAuthorization(targetStep, user)) {
+      if (requiresTransitionAuthorization && targetStep && !this.hasTransitionRoleAuthorization(targetStep, user, brand)) {
         return {
           status: 'validation-failed',
           problem: this.validationProblem(
@@ -4039,6 +4212,24 @@ export namespace Services {
       const displayProblem = await this.normalizeCandidateDisplay(authoritativeCandidate, beforeCandidate, recordType,
         brand, undefined, 'post-save', targetStep, undefined, false, displayContext);
       if (displayProblem) return { status: 'validation-failed', problem: displayProblem };
+      const transientFields = new Set(options.primaryTransientFields);
+      if (recordType?.definitionSettings?.enforceFormWritePolicy === true) {
+        const sourceForm = _.get(beforeCandidate, 'metaMetadata.form');
+        const destinationForm = writeKind === 'transition' ? _.get(targetStep, 'config.form') : undefined;
+        const formNames = [sourceForm, destinationForm]
+          .filter((form): form is string => typeof form === 'string')
+          .map(form => form.trim());
+        try {
+          const restrictions = await this.formWriteRestrictions(displayContext, brand, formNames, user, false);
+          for (const field of restrictions.transient) transientFields.add(field);
+        } catch {
+          return {
+            status: 'validation-failed',
+            problem: this.validationProblem('system', 'post-save', RECORD_VALIDATION_SAVE_CODES.formResolution),
+          };
+        }
+      }
+      this.omitMetadataKeys(authoritativeCandidate.metadata, transientFields);
       const classification = classifyRecordWrite(beforeCandidate, authoritativeCandidate);
       // Retain validation of hook changes and also catch a change that would
       // reverse a verified commit, even when it matches the pre-hook record.
@@ -4069,8 +4260,12 @@ export namespace Services {
         });
         if (!validation.allowed) return { status: 'validation-failed', problem: validation.problem };
         authoritativeCandidate = validation.candidate;
+        this.omitMetadataKeys(authoritativeCandidate.metadata, transientFields);
         warnings = validation.warnings;
       }
+
+      const conditionProblem = this.workflowConditionProblem(transitionRule, authoritativeCandidate, user, 'post-save');
+      if (conditionProblem) return { status: 'validation-failed', problem: conditionProblem };
 
       // Persist the same complete, normalized candidate that crossed the
       // post-sync authorization and validation boundary. A partial hook
@@ -4695,6 +4890,26 @@ export namespace Services {
           return tracker.toResponse();
         }
       }
+      const initialStages = recordTypeObj.workflowGuards?.initialStages;
+      const initialStage = this.workflowStepName(wfStep);
+      if (initialStages && (!initialStage || !initialStages.includes(initialStage))) {
+        tracker.recordPrimaryNotApplied(
+          this.validationProblem('authorization', 'pre-save', RECORD_VALIDATION_SAVE_CODES.transitionUnauthorized)
+        );
+        this.logSaveOutcome(tracker, 'pre-save');
+        return tracker.toResponse();
+      }
+
+      const startStage = this.workflowStepName(startingWfStep);
+      const createGuard: WorkflowGuardDecision = targetStepName && targetStepName !== startStage
+        ? this.authorizeWorkflowTransition(recordTypeObj, startStage, targetStepName, brandObj, userObj, 'pre-save')
+        : {};
+      if (createGuard.problem) {
+        tracker.recordPrimaryNotApplied(createGuard.problem);
+        this.logSaveOutcome(tracker, 'pre-save');
+        return tracker.toResponse();
+      }
+
       // Preserve the starting-form contract before applying target-step metadata.
       const createFormFingerprintRecord: AnyRecord = {
         metaMetadata: { brandId: String(brandObj.id ?? ''), form: String(_.get(startingWfStep, 'config.form', '')) },
@@ -4714,6 +4929,22 @@ export namespace Services {
         return tracker.toResponse();
       }
       recordObj.metadata = createDisplayCandidate.metadata;
+      let transientFields: Set<string> | undefined;
+      if (recordTypeObj.definitionSettings?.enforceFormWritePolicy === true) {
+        try {
+          const restrictions = await this.formWriteRestrictions(displayContext, brandObj, [
+            String(_.get(startingWfStep, 'config.form', '')),
+            String(_.get(wfStep, 'config.form', '')),
+          ], userObj, false);
+          transientFields = restrictions.transient;
+          this.omitMetadataKeys(rawSubmittedMetadata, transientFields);
+          this.omitMetadataKeys(recordObj.metadata, transientFields);
+        } catch (error) {
+          tracker.recordPrimaryNotApplied(this.validationProblem('system', 'pre-save', RECORD_VALIDATION_SAVE_CODES.formResolution));
+          this.logSaveOutcome(tracker, 'pre-save', error);
+          return tracker.toResponse();
+        }
+      }
 
       const schemaEnabled = this.recordSchemaEnabled();
       if (schemaEnabled) {
@@ -4738,7 +4969,7 @@ export namespace Services {
           this.logSaveOutcome(tracker, 'pre-save');
           return tracker.toResponse();
         }
-        if (targetStepName && !this.hasTransitionRoleAuthorization(wfStep, userObj)) {
+        if (targetStepName && !this.hasTransitionRoleAuthorization(wfStep, userObj, brandObj)) {
           tracker.recordPrimaryNotApplied(
             this.validationProblem('authorization', 'pre-save', RECORD_VALIDATION_SAVE_CODES.transitionUnauthorized)
           );
@@ -4770,9 +5001,9 @@ export namespace Services {
         }
       }
 
+      this.transitionWorkflowStepMetadata(recordObj, startingWfStep, recordTypeObj, 'initial');
+      if (targetStepName) this.transitionWorkflowStepMetadata(recordObj, wfStep, recordTypeObj);
       if (!schemaEnabled) {
-        this.transitionWorkflowStepMetadata(recordObj, startingWfStep);
-        if (targetStepName) this.transitionWorkflowStepMetadata(recordObj, wfStep);
         if (tracker.context.validationBypass !== undefined && tracker.context.routeFamily !== 'internal') {
           tracker.recordPrimaryNotApplied(
             this.validationProblem('system', 'pre-save', RECORD_VALIDATION_SAVE_CODES.bypassForbidden)
@@ -4787,11 +5018,6 @@ export namespace Services {
           this.logSaveOutcome(tracker, 'pre-save');
           return tracker.toResponse();
         }
-      }
-
-      if (schemaEnabled) {
-        this.transitionWorkflowStepMetadata(recordObj, startingWfStep);
-        if (targetStepName) this.transitionWorkflowStepMetadata(recordObj, wfStep);
       }
 
       const formName = String(_.get(wfStep, 'config.form', ''));
@@ -4860,7 +5086,7 @@ export namespace Services {
       }
 
       if (targetStepName) {
-        if (!schemaEnabled && !this.hasTransitionRoleAuthorization(wfStep, userObj)) {
+        if (!schemaEnabled && !this.hasTransitionRoleAuthorization(wfStep, userObj, brandObj)) {
           tracker.recordPrimaryNotApplied(
             this.validationProblem('authorization', 'pre-save', RECORD_VALIDATION_SAVE_CODES.transitionUnauthorized)
           );
@@ -4938,6 +5164,7 @@ export namespace Services {
       }
       for (const warning of validation.warnings) tracker.recordWarning(warning);
       recordObj = validation.candidate;
+      if (transientFields) this.omitMetadataKeys(recordObj.metadata, transientFields);
 
       const createAttachmentFields = (recordObj.metaMetadata?.attachmentFields ?? []) as unknown[];
       try {
@@ -4956,6 +5183,13 @@ export namespace Services {
         createGeneration
       );
       this.markPlannedAttachmentReferencesPending(recordObj, createAttachmentPlan);
+      const conditionProblem = this.workflowConditionProblem(createGuard.rule, recordObj, userObj, 'pre-save');
+      if (conditionProblem) {
+        tracker.recordPrimaryNotApplied(conditionProblem);
+        this.logSaveOutcome(tracker, 'pre-save');
+        return tracker.toResponse();
+      }
+
       try {
         await this.prepareAttachmentJournal(createOid, createAttachmentPlan);
       } catch (error) {
@@ -5159,6 +5393,7 @@ export namespace Services {
                 brand: brandObj,
                 oid,
                 beforeCandidate: beforePostSync,
+                primaryTransientFields: transientFields,
                 previousCandidate,
                 candidate: postSyncCandidate,
                 revisionVerificationFailed,
@@ -5263,6 +5498,7 @@ export namespace Services {
                     brand: brandObj,
                     oid,
                     beforeCandidate: beforeTransitionPostSync,
+                    primaryTransientFields: transientFields,
                     previousCandidate,
                     candidate: transitionCandidate,
                     revisionVerificationFailed,
@@ -5498,7 +5734,9 @@ export namespace Services {
           },
         }),
         authorization === 'service' ? issueInternalRecordSchemaAuthorizationCapability() : undefined,
-        options.maintenance === true
+        options.maintenance === true,
+        options.enforceWorkflowGuards === true,
+        authorization === 'service' ? options.transferResponsibilityRole : undefined
       );
     }
 
@@ -5647,7 +5885,9 @@ export namespace Services {
       submission?: RecordMetadataSubmission,
       context?: RecordSaveContext,
       internalAuthorizationCapability?: unknown,
-      maintenance = false
+      maintenance = false,
+      enforceWorkflowGuards = false,
+      transferResponsibilityRole?: string
     ): Promise<RecordSaveResponse> {
       const suppliedContext = requireRecordSaveContext(context);
       const transitionRequested =
@@ -5778,7 +6018,7 @@ export namespace Services {
         transitionRequested &&
         requestedTargetName &&
         !targetDiagnostic &&
-        !this.hasTransitionRoleAuthorization(nextStepObj, userObj)
+        !this.hasTransitionRoleAuthorization(nextStepObj, userObj, brandObj)
       ) {
         tracker.recordPrimaryNotApplied(
           this.validationProblem('authorization', 'pre-save', RECORD_VALIDATION_SAVE_CODES.transitionUnauthorized)
@@ -5818,7 +6058,10 @@ export namespace Services {
       const publicRoute = tracker.context.routeFamily === 'api' || tracker.context.routeFamily === 'browser';
       const suppliedUnusableEntityTag =
         publicRoute && tracker.context.concurrency?.entityTagSupplied === true && expectedRevision === undefined;
-      const strongConcurrencyRequired = concurrencyMode === 'strict' || expectedRevision !== undefined;
+      const guards = recordType?.workflowGuards;
+      const stageDependent = guards?.transitions !== undefined || guards?.saves !== undefined;
+      const writeRevision = expectedRevision ?? (originalRecord && stageDependent ? currentRevision : undefined);
+      const strongConcurrencyRequired = concurrencyMode === 'strict' || writeRevision !== undefined;
       if (strongConcurrencyRequired && !hasFullRecordStorageConcurrencyCapability(this.storageService)) {
         this.setConcurrencyMetadata(tracker, oid, concurrencyMode, currentRevision);
         tracker.recordPrimaryNotApplied(
@@ -5851,7 +6094,7 @@ export namespace Services {
           (await routeFormAllowed(
             originalRecord as unknown as RecordModel,
             routeForm.formName,
-            step => this.hasTransitionRoleAuthorization(step, userObj),
+            step => this.hasTransitionRoleAuthorization(step, userObj, brandObj),
             requestedTargetName
           )));
       let currentFormFingerprint: string | undefined;
@@ -5958,6 +6201,20 @@ export namespace Services {
         return tracker.toResponse();
       }
 
+      // Only metadata conditions need the hook-enriched candidate. Check authority before any hook can write.
+      const sourceStage = originalRecord && this.candidateWorkflowStep(originalRecord);
+      const saveRule = (!internalAuthorizationCapability || enforceWorkflowGuards) &&
+        sourceStage && guards?.saves && Object.hasOwn(guards.saves, sourceStage)
+        ? guards.saves[sourceStage] : true;
+      const guard = transitionRequested
+        ? this.authorizeWorkflowTransition(recordType, sourceStage, this.workflowStepName(nextStepObj), brandObj, userObj, 'pre-save')
+        : this.authorizeWorkflowGuard(saveRule, brandObj, userObj, 'pre-save');
+      if (guard.problem) {
+        tracker.recordPrimaryNotApplied(guard.problem);
+        this.logSaveOutcome(tracker, 'pre-save');
+        return tracker.toResponse();
+      }
+
       try {
         this.validateHookConfiguration(recordType, ['onUpdate', 'onTransitionWorkflow']);
       } catch (error) {
@@ -5966,6 +6223,44 @@ export namespace Services {
         );
         this.logSaveOutcome(tracker, 'pre-save', error);
         return tracker.toResponse();
+      }
+
+      let fieldRestrictions: Awaited<ReturnType<Records['formWriteRestrictions']>> | undefined;
+      let transferPaths = new Map<string, string[][]>();
+      let storageExpectedRevision = writeRevision;
+      if (recordType?.definitionSettings?.enforceFormWritePolicy === true) {
+        try {
+          const names = [
+            ...Object.values(sails.config.workflow?.[recordTypeName] ?? {}).map(step => step.config.form),
+            String(_.get(originalRecord, 'metaMetadata.form', '')),
+          ];
+          if (routeForm) names.push(routeForm.formName);
+          // A historical destination stage resolves from storage, not configuration.
+          const destinationForm = transitionRequested ? _.get(nextStepObj, 'config.form') : undefined;
+          if (typeof destinationForm === 'string' && destinationForm.trim()) names.push(destinationForm.trim());
+          const serviceAuthorization = isInternalRecordSchemaAuthorizationCapability(internalAuthorizationCapability);
+          const scopedTransfer = serviceAuthorization && transferResponsibilityRole !== undefined;
+          if (scopedTransfer) transferPaths = this.transferResponsibilityPaths(recordType, transferResponsibilityRole);
+          fieldRestrictions = await this.formWriteRestrictions(
+            displayContext, brandObj, names, userObj, !serviceAuthorization || enforceWorkflowGuards || scopedTransfer
+          );
+          // The full candidate carries the restored values even if the submission
+          // never touched them. They must still describe the revision we replace.
+          if (fieldRestrictions.locked.size && storageExpectedRevision === undefined) {
+            if (!originalRecord || !hasFullRecordStorageConcurrencyCapability(this.storageService)) {
+              tracker.recordPrimaryNotApplied(
+                this.concurrencyProblem('pre-save', 'record-concurrency-capability-unavailable')
+              );
+              this.logSaveOutcome(tracker, 'pre-save');
+              return tracker.toResponse();
+            }
+            storageExpectedRevision = currentRevision;
+          }
+        } catch (error) {
+          tracker.recordPrimaryNotApplied(this.validationProblem('system', 'pre-save', RECORD_VALIDATION_SAVE_CODES.formResolution));
+          this.logSaveOutcome(tracker, 'pre-save', error);
+          return tracker.toResponse();
+        }
       }
 
       // Preview the existing replace/merge semantics, then normalize before validating the delta.
@@ -6026,6 +6321,11 @@ export namespace Services {
               ? {}
               : undefined);
       }
+      if (structuralMetadata !== undefined && fieldRestrictions) {
+        structuralMetadata = _.cloneDeep(structuralMetadata);
+        this.restrictMetadataFields(structuralMetadata, undefined, fieldRestrictions.locked, transferPaths);
+        this.omitMetadataKeys(structuralMetadata, fieldRestrictions.transient);
+      }
       if (structuralMetadata !== undefined && (!schemaEnabled || structuralBypass === undefined)) {
         if (schemaEnabled) {
           const structuralValidation = await this.validateUpdateRecordSchema({
@@ -6058,11 +6358,16 @@ export namespace Services {
       }
       if (submission !== undefined) this.applySubmittedMetadata(recordObj, submission);
       if (displayConfigured) recordObj.metadata = displayCandidate.metadata;
+      if (fieldRestrictions) {
+        const metadata = this.recordObject(recordObj.metadata);
+        this.restrictMetadataFields(metadata, storedMetadataSnapshot, fieldRestrictions.locked, transferPaths);
+        this.omitMetadataKeys(metadata, fieldRestrictions.transient);
+      }
 
       if (transitionRequested) {
         if (!_.isEmpty(recordType)) {
           try {
-            this.transitionWorkflowStepMetadata(recordObj, nextStepObj);
+            this.transitionWorkflowStepMetadata(recordObj, nextStepObj, recordType);
             await this.refreshAttachmentFields(recordObj, originalRecord, brandObj, displayContext);
             recordObj = await this.triggerPreSaveTransitionWorkflowTriggers(
               oid,
@@ -6120,6 +6425,7 @@ export namespace Services {
       await this.refreshAttachmentFields(recordObj, originalRecord, brandObj, displayContext);
 
       let authoritativeCandidate = this.mergeValidationCandidate(originalRecord, recordObj);
+      if (fieldRestrictions) this.omitMetadataKeys(authoritativeCandidate.metadata, fieldRestrictions.transient);
       const hookDisplayProblem = await this.normalizeCandidateDisplay(
         authoritativeCandidate, originalRecord, recordType, brandObj, undefined,
         'pre-save', transitionRequested ? nextStepObj : undefined, displayInput, false, displayContext
@@ -6174,6 +6480,7 @@ export namespace Services {
       // From this point onward timestamps, attachment preparation, persistence,
       // and post-save hooks all use the exact candidate returned by validation.
       recordObj = authoritativeCandidate;
+      if (fieldRestrictions) this.omitMetadataKeys(recordObj.metadata, fieldRestrictions.transient);
       const recordMeta = (recordObj.metaMetadata ?? {}) as AnyRecord;
       recordObj.metaMetadata = recordMeta;
 
@@ -6221,6 +6528,13 @@ export namespace Services {
         unresolvedAttachmentRows
       );
       this.markPlannedAttachmentReferencesPending(recordObj, updateAttachmentPlan);
+      const guardProblem = this.workflowConditionProblem(guard.rule, recordObj, userObj, 'pre-save');
+      if (guardProblem) {
+        tracker.recordPrimaryNotApplied(guardProblem);
+        this.logSaveOutcome(tracker, 'pre-save');
+        return tracker.toResponse();
+      }
+
       try {
         await this.prepareAttachmentJournal(oid, updateAttachmentPlan);
       } catch (error) {
@@ -6240,7 +6554,7 @@ export namespace Services {
             ['onUpdate', ...(transitionRequested ? ['onTransitionWorkflow' as const] : [])], userObj);
         }
         const adapterResponse = await this.updateStorageCandidate(brandObj, oid, recordObj, userObj, {
-          ...this.recordMutationOptions(tracker.context, expectedRevision, expectedRevision !== undefined),
+          ...this.recordMutationOptions(tracker.context, storageExpectedRevision, storageExpectedRevision !== undefined),
           ...(maintenance
             ? {}
             : this.prepareFigshareSaveIntent(
@@ -6295,7 +6609,7 @@ export namespace Services {
                   !routeForm ||
                   (routeFormMatches(latestRecord as unknown as RecordModel, routeForm) &&
                     (await routeFormAllowed(latestRecord as unknown as RecordModel, routeForm.formName, step =>
-                      this.hasTransitionRoleAuthorization(step, userObj)
+                      this.hasTransitionRoleAuthorization(step, userObj, brandObj)
                     )));
                 currentFormFingerprint = latestRouteFormAllowed
                   ? await this.getRecordFormFingerprint(
@@ -6541,6 +6855,7 @@ export namespace Services {
                 brand: brandObj,
                 oid,
                 beforeCandidate: beforePostSyncCandidate,
+                primaryTransientFields: fieldRestrictions?.transient,
                 previousCandidate,
                 candidate: postSyncCandidate,
                 revisionVerificationFailed,
@@ -6655,6 +6970,7 @@ export namespace Services {
                     brand: brandObj,
                     oid,
                     beforeCandidate: beforeTransitionCandidate,
+                    primaryTransientFields: fieldRestrictions?.transient,
                     previousCandidate,
                     candidate: transitionCandidate,
                     revisionVerificationFailed,
@@ -7289,6 +7605,7 @@ export namespace Services {
         user = this.recordObject(permanentlyDelete);
         permanentlyDelete = false;
       }
+      const rollback = consumeTrackedCreateRollback(context);
       const tracker = new RecordSaveTracker(this.lifecycleContext(permanentlyDelete ? 'purge' : 'delete', context));
       tracker.result.oid = oid;
       const userObj = this.recordObject(user);
@@ -7354,6 +7671,17 @@ export namespace Services {
       if (!authority || !this.lifecycleEditAuthorized(tracker.context, authority, userObj, authoritative)) {
         tracker.recordPrimaryNotApplied(
           this.validationProblem('authorization', 'pre-save', RECORD_VALIDATION_SAVE_CODES.editUnauthorized)
+        );
+        return tracker.toResponse();
+      }
+      // The staged lifecycle CAS below also enforces the revision bound to this one-use context.
+      const authorized = rollback
+        ? !permanentlyDelete && rollback.oid === oid && rollback.brandId === authoritativeBrandId &&
+          rollback.harvestId === authoritative.harvestId
+        : hasBrandRole(authority.brand, userObj, authority.recordType.deleteRoles);
+      if (!authorized) {
+        tracker.recordPrimaryNotApplied(
+          this.validationProblem('authorization', 'pre-save', RECORD_VALIDATION_SAVE_CODES.deleteUnauthorized)
         );
         return tracker.toResponse();
       }
@@ -9055,7 +9383,12 @@ export namespace Services {
       return this.transitionWorkflowStepMetadata(currentRec, nextStep);
     }
 
-    public transitionWorkflowStepMetadata(currentRec: unknown, nextStep: unknown) {
+    public transitionWorkflowStepMetadata(
+      currentRec: unknown,
+      nextStep: unknown,
+      recordType?: RecordTypeLike | null,
+      phase: 'initial' | 'transition' = 'transition'
+    ) {
       // This legacy helper intentionally mutates its supplied workflow record.
       const currentRecObj = this.normalizeRecord(currentRec as AnyRecord);
       const nextStepObj = (nextStep ?? {}) as AnyRecord;
@@ -9072,20 +9405,10 @@ export namespace Services {
         if (sails.config.jsonld.addJsonLdContext) {
           metadata['@context'] = sails.config.jsonld.contexts[meta.form as string];
         }
-        //TODO: if this was all typed we probably don't need these sorts of initialisations
-        if (currentRecObj.authorization == undefined) {
-          currentRecObj.authorization = {
-            viewRoles: [],
-            editRoles: [],
-            edit: [],
-            view: [],
-          };
-        }
-
-        // update authorizations based on workflow...
-        const configAuth = config.authorization as AnyRecord;
-        currentRecObj.authorization.viewRoles = currentRecObj.authorization.viewRoles ?? configAuth.viewRoles;
-        currentRecObj.authorization.editRoles = currentRecObj.authorization.editRoles ?? configAuth.editRoles;
+        const authorization = currentRecObj.authorization!;
+        Object.assign(authorization, workflowRoleGrants(
+          authorization, this.recordObject(config.authorization), recordType?.workflowGuards?.managedRoles, phase
+        ));
       }
     }
 

@@ -3,6 +3,7 @@ export enum IntegrationAuditName {
   doi = 'doi',
   raid = 'raid',
   oni = 'oni',
+  triggerService = 'trigger-service',
 }
 
 export enum IntegrationAuditAction {
@@ -33,6 +34,7 @@ export enum IntegrationAuditAction {
   buildOniRoCrate = 'buildOniRoCrate',
   writeOniOcflObject = 'writeOniOcflObject',
   ingestOniDataset = 'ingestOniDataset',
+  relatedRecordLink = 'related-record-link',
 }
 
 export enum IntegrationAuditStatus {

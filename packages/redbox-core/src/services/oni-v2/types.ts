@@ -62,6 +62,8 @@ export interface OniCrateBuildResult {
   rootCollectionId: string;
   dataRecordOid: string;
   attachments: OniAttachment[];
+  excludedByClassification?: number;
+  invalidUrlCount?: number;
   crateJson: AnyRecord;
 }
 
@@ -116,6 +118,8 @@ export interface OcflStorageAdapter {
 }
 
 export interface OcflObjectAdapter {
+  readonly inventory?: { files(): Iterable<{ logicalPath: string }> };
+  getFile(logicalPath: string): { text(): Promise<string> } | undefined;
   load(): Promise<void>;
   update(updater: (transaction: OcflTransactionAdapter) => Promise<void>, mode?: 'MERGE' | 'REPLACE'): Promise<void>;
 }

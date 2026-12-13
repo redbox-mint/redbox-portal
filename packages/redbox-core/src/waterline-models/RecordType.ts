@@ -1,12 +1,14 @@
 /// <reference path="../sails.ts" />
 import { Entity, Attr, BelongsTo, HasMany, BeforeCreate, toWaterlineModelDef } from '../decorators';
 import { BrandingConfigAttributes } from './BrandingConfig';
-import type { RecordTypeValidationConfig } from '../config/recordtype.config';
+import type { RecordTypeValidationConfig, RecordTypeIntegrationStatusConfig, RecordTypeWorkflowGuards } from '../config/recordtype.config';
 import type { RecordConcurrentModificationConfig } from '@researchdatabox/sails-ng-common';
 import type { RecordTypeRecordSchemaConfig } from '../config/recordSchema.config';
 
+export const recordTypeKey = (branding: unknown, name: unknown): string => `${branding}_${name}`;
+
 const assignKey = (recordType: Record<string, unknown>, cb: (err?: Error) => void) => {
-  recordType.key = `${recordType.branding}_${recordType.name}`;
+  recordType.key = recordTypeKey(recordType.branding, recordType.name);
   cb();
 };
 
@@ -27,6 +29,15 @@ export class RecordTypeClass {
 
   @Attr({ type: 'string', defaultsTo: 'default' })
   public searchCore?: string;
+
+  @Attr({ type: 'string' })
+  public packageName?: string;
+
+  @Attr({ type: 'json' })
+  public definitionSettings?: Record<string, unknown>;
+
+  @Attr({ type: 'boolean' })
+  public refreshManaged?: boolean;
 
   @HasMany('workflowStep', 'recordType')
   public workflowSteps?: unknown[];
@@ -57,6 +68,15 @@ export class RecordTypeClass {
 
   @Attr({ type: 'json' })
   public recordSchema?: RecordTypeRecordSchemaConfig;
+
+  @Attr({ type: 'json' })
+  public deleteRoles?: string[];
+
+  @Attr({ type: 'json' })
+  public integrationStatus?: RecordTypeIntegrationStatusConfig;
+
+  @Attr({ type: 'json' })
+  public workflowGuards?: RecordTypeWorkflowGuards;
 }
 
 // Export the Waterline model definition for runtime use
@@ -70,10 +90,16 @@ export interface RecordTypeAttributes extends Sails.WaterlineAttributes {
   key?: string;
   name: string;
   packageType?: string;
+  packageName?: string;
+  definitionSettings?: Record<string, unknown>;
+  refreshManaged?: boolean;
   relatedTo?: Record<string, unknown>;
   recordValidation?: RecordTypeValidationConfig;
   concurrentModification?: RecordConcurrentModificationConfig;
   recordSchema?: RecordTypeRecordSchemaConfig;
+  deleteRoles?: string[];
+  integrationStatus?: RecordTypeIntegrationStatusConfig;
+  workflowGuards?: RecordTypeWorkflowGuards;
   searchable?: boolean;
   searchCore?: string;
   searchFilters?: Record<string, unknown>;

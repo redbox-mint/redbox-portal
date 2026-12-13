@@ -1,3 +1,4 @@
+import { hasBrandRole } from '../BrandRoleAuthorization';
 import { figshareLiveSummary } from '../services/figshare-v2/status';
 import { Controllers as controllers } from '../CoreController';
 import { RecordsService } from '../RecordsService';
@@ -487,8 +488,13 @@ export namespace Controllers {
           return;
         }
 
+        const recordBrandId = String(_.get(record, 'metaMetadata.brandId') ?? '').trim();
+        const recordTypeName = String(_.get(record, 'metaMetadata.type') ?? '').trim();
+        const recordType = recordTypeName ? await firstValueFrom(RecordTypesService.get(brand, recordTypeName)) : undefined;
+        const scope = recordType?.integrationStatus;
         const hasView = await firstValueFrom(this.hasViewAccess(brand, req.user ?? {}, record));
-        if (!hasView) {
+        if ((recordBrandId && recordBrandId !== String(brand.id)) || !hasView ||
+            (scope && (recordBrandId !== String(brand.id) || !hasBrandRole(brand, req.user, scope.roles)))) {
           return this.sendResp(req, res, {
             status: 403,
             displayErrors: [{ code: 'view-error-no-permissions' }],
@@ -499,9 +505,9 @@ export namespace Controllers {
         const integrationName = String(req.param('integrationName') ?? '').trim();
         const params = new IntegrationAuditParams();
         params.oid = oid;
-        if (!_.isEmpty(integrationName)) {
-          params.integrationName = integrationName;
-        }
+        if (scope) params.brandId = recordBrandId;
+        if (scope?.action) params.integrationAction = scope.action;
+        if (integrationName) params.integrationName = integrationName;
 
         const brandConfig = sails.config.brandingAware(brand.name);
         const citationDoiPath = String(_.get(brandConfig, 'doiPublishing.writeBack.citationDoiPath') ?? 'metadata.citation_doi');
@@ -519,7 +525,7 @@ export namespace Controllers {
         };
 
         const integrations = await IntegrationAuditService.getStatusSummaryWithOutcomes(params, recordContext);
-        if (!integrationName || integrationName.split(',').map(name => name.trim().toLowerCase()).includes('figshare')) {
+        if (!params.integrationAction && (!integrationName || integrationName.split(',').map(name => name.trim().toLowerCase()).includes('figshare'))) {
           const live = await figshareLiveSummary(oid, record);
           if (live) {
             const index = integrations.findIndex(item => item.integrationName.toLowerCase() === 'figshare');
@@ -550,6 +556,11 @@ export namespace Controllers {
         const record = await this.getRecordOrSendNotFound(req, res, oid);
         if (record == null) {
           return;
+        }
+
+        const recordBrandId = String(_.get(record, 'metaMetadata.brandId') ?? '').trim();
+        if (!recordBrandId || recordBrandId !== String(this.getReqBrand(req).id)) {
+          return this.sendResp(req, res, { status: 403, displayErrors: [{ code: 'view-error-no-permissions' }] });
         }
 
         const page = this.parsePositiveInt(req.param('page'), 1);

@@ -4,6 +4,7 @@ export function hasWriteOnlyFields(node: ContractNode): boolean {
   if (node.annotations?.writeOnly) return true;
   if (node.kind === 'object') return Object.values(node.properties).some(hasWriteOnlyFields);
   if (node.kind === 'array') return hasWriteOnlyFields(node.items);
+  if (node.kind === 'union') return node.alternatives.some(hasWriteOnlyFields);
   if (node.kind === 'conditional')
     return hasWriteOnlyFields(node.thenNode) || !!(node.elseNode && hasWriteOnlyFields(node.elseNode));
   return false;
@@ -18,6 +19,17 @@ export function mergeReadNodes(left: ContractNode, right: ContractNode): Contrac
   }
   if (right.kind === 'conditional') {
     return mergeReadNodes(left, right.elseNode ? mergeReadNodes(right.thenNode, right.elseNode) : right.thenNode);
+  }
+  if (left.kind === 'union' || right.kind === 'union') {
+    return {
+      kind: 'union',
+      nullable: left.nullable || right.nullable,
+      alternatives: [
+        ...(left.kind === 'union' ? left.alternatives : [left]),
+        ...(right.kind === 'union' ? right.alternatives : [right]),
+      ],
+      ...(hasWriteOnlyFields(left) || hasWriteOnlyFields(right) ? { annotations: { writeOnly: true } } : {}),
+    };
   }
   const nullable = left.nullable || right.nullable;
   if (left.kind === 'object' && right.kind === 'object') {

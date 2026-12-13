@@ -24,6 +24,7 @@ import { Controllers as controllers } from '../CoreController';
 import { TemplateCompileInput } from '@researchdatabox/sails-ng-common';
 import { firstValueFrom } from 'rxjs';
 import { FormAttributes } from '../waterline-models';
+import { brandRoleNames } from '../BrandRoleAuthorization';
 
 /**
  * Package that contains all Controllers.
@@ -79,9 +80,7 @@ export namespace Controllers {
 
       try {
         // TODO: this block is very similar to RecordController.getForm - refactor to service?
-        const userRoles = ((req.user?.roles ?? []) as globalThis.Record<string, unknown>[])
-          .map(role => role?.name as string)
-          .filter(name => !!name);
+        const userRoles = brandRoleNames(brand, req.user as { roles?: unknown } | undefined);
         this.updateChronicle(req, { userRoles });
         let form: FormAttributes | null, recordMetadata;
         let rootRecord: Awaited<ReturnType<typeof RecordsService.getMeta>> | undefined;

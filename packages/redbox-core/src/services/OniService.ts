@@ -255,9 +255,12 @@ export namespace Services {
         String(optionsObj.triggerSource ?? 'exportDataset')
       );
       let auditCtx: IntegrationAuditContext | null = null;
+      const startedBy = typeof (user as { username?: unknown } | null)?.username === 'string'
+        ? String((user as { username: string }).username).trim() : '';
       auditCtx = startOniAudit(oid, IntegrationAuditAction.publishOniDataset, runContext, {
         site: siteName,
         triggerSource: runContext.triggerSource,
+        ...(startedBy ? { startedBy } : {}),
       });
 
       let result: OniPublishResult | undefined;

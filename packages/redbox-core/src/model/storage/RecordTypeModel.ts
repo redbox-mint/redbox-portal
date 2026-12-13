@@ -1,18 +1,23 @@
-import type { RecordTypeValidationConfig } from '../../config/recordtype.config';
+import type { RecordTypeValidationConfig, RecordTypeIntegrationStatusConfig, RecordTypeWorkflowGuards } from '../../config/recordtype.config';
 import type { RecordConcurrentModificationConfig } from '@researchdatabox/sails-ng-common';
 import type { RecordTypeRecordSchemaConfig } from '../../config/recordSchema.config';
 
 export class RecordTypeModel {
+  definitionSettings?: { enforceFormWritePolicy?: boolean; [key: string]: unknown };
+  packageName?: string;
   packageType: string = '';
   searchCore?: string = '';
   hooks?: RecordTypeHooks = new RecordTypeHooks();
   relatedTo: RelatedTo[] = [];
   searchFilters: SearchFilter[] = [];
   transferResponsibility: unknown = null; //Legacy to be removed in a future version
-  searchable = false as const;
+  searchable: boolean = false;
   recordValidation?: RecordTypeValidationConfig;
   concurrentModification?: RecordConcurrentModificationConfig;
   recordSchema?: RecordTypeRecordSchemaConfig;
+  deleteRoles?: string[];
+  integrationStatus?: RecordTypeIntegrationStatusConfig;
+  workflowGuards?: RecordTypeWorkflowGuards;
 }
 
 export class SearchFilter {

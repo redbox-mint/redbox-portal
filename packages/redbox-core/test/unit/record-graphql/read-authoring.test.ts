@@ -1,4 +1,9 @@
-import { nothingLogger, type FormConfigFrame, type MetadataReadShape } from '@researchdatabox/sails-ng-common';
+import {
+  nothingLogger,
+  type FormConfigFrame,
+  type MetadataReadShape,
+  type TypeaheadInputFormComponentDefinitionFrame,
+} from '@researchdatabox/sails-ng-common';
 import { ConstructFormConfigVisitor } from '../../../src/visitor/construct.visitor';
 import assert from 'node:assert/strict';
 import { GraphQLObjectType, GraphQLSchema, graphql } from 'graphql';
@@ -70,6 +75,69 @@ describe('Explicit persisted metadata read authoring', () => {
     assert.equal(result.errors?.length, 3);
     assert.ok(result.errors.every(error => error.extensions.code === 'HISTORICAL_VALUE_TYPE'));
   });
+  it('rejects numeric hidden values and preserves the declared contributor types', async () => {
+    const contract = compiled(await compile({
+      name: 'hidden-contributor',
+      componentDefinitions: [{
+        name: 'contributor_ci',
+        component: { class: 'SimpleInputComponent', config: {
+          type: 'hidden',
+          hiddenValueTypes: ['string', 'object', 'null'],
+        } },
+      }],
+    }));
+    const query = '{ metadata { contributor_ci } }';
+    const invalid = await read(contract, { contributor_ci: 42 }, query);
+    assert.equal(invalid.errors?.length, 1);
+    assert.equal(invalid.errors?.[0].extensions.code, 'HISTORICAL_VALUE_TYPE');
+    assert.deepEqual(invalid.errors?.[0].path, ['metadata', 'contributor_ci']);
+    assert.deepEqual(JSON.parse(JSON.stringify(invalid.data)), { metadata: { contributor_ci: null } });
+
+    for (const contributor_ci of ['Example investigator', { name: 'Example investigator', details: { id: 'example-1' } }, null]) {
+      const result = await read(contract, { contributor_ci }, query);
+      assert.equal(result.errors, undefined);
+      assert.deepEqual(JSON.parse(JSON.stringify(result.data)), { metadata: { contributor_ci } });
+    }
+  });
+  const opaqueObject = { name: 'Example investigator', details: { id: 'example-1' } };
+  for (const { label, hiddenValueTypes, invalidValue, nullResult, errorPath, validValue } of [
+    {
+      label: 'an object-only hidden field',
+      hiddenValueTypes: ['object', 'null'],
+      invalidValue: 42,
+      nullResult: null,
+      errorPath: ['metadata', 'value'],
+      validValue: opaqueObject,
+    },
+    {
+      label: 'a hidden field with object-only list items',
+      hiddenValueTypes: [{ items: ['object'] }],
+      invalidValue: [42],
+      nullResult: [null],
+      errorPath: ['metadata', 'value', 0],
+      validValue: [opaqueObject, {}],
+    },
+  ] as const) {
+    it(`validates ${label} while preserving object properties`, async () => {
+      const contract = compiled(await compile({
+        name: 'hidden-objects',
+        componentDefinitions: [{
+          name: 'value',
+          component: { class: 'SimpleInputComponent', config: { type: 'hidden', hiddenValueTypes } },
+        }],
+      }));
+      const query = '{ metadata { value } }';
+      const invalid = await read(contract, { value: invalidValue }, query);
+      assert.equal(invalid.errors?.length, 1);
+      assert.equal(invalid.errors?.[0].extensions.code, 'HISTORICAL_VALUE_TYPE');
+      assert.deepEqual(invalid.errors?.[0].path, errorPath);
+      assert.deepEqual(JSON.parse(JSON.stringify(invalid.data)), { metadata: { value: nullResult } });
+
+      const valid = await read(contract, { value: validValue }, query);
+      assert.equal(valid.errors, undefined);
+      assert.deepEqual(JSON.parse(JSON.stringify(valid.data)), { metadata: { value: validValue } });
+    });
+  }
   it('reads declared object/list carriers and native question answers without raw siblings', async () => {
     const f = authoringFixture(true);
     const contract = compiled(await compile(f.form, 'read', 'publication', f.reusableFormDefinitions));
@@ -371,5 +439,157 @@ describe('Explicit persisted metadata read authoring', () => {
       );
       assert.equal((await compile(form)).kind, 'failed');
     }
+  });
+});
+
+describe('Hidden metadata array alternatives', () => {
+  let contract: RecordContract;
+  const query = '{ metadata { value } }';
+
+  before(async () => {
+    contract = compiled(await compile({
+      name: 'hidden-array-alternatives',
+      componentDefinitions: [{
+        name: 'value',
+        component: {
+          class: 'SimpleInputComponent',
+          config: { type: 'hidden', hiddenValueTypes: [{ items: ['string'] }, { items: ['number'] }] },
+        },
+      }],
+    }));
+  });
+
+  it('rejects a mixed array when no single alternative matches all items', async () => {
+    const result = await read(contract, { value: ['example', 42] }, query);
+    assert.equal(result.errors?.length, 1);
+    assert.equal(result.errors?.[0].extensions.code, 'HISTORICAL_VALUE_TYPE');
+    assert.equal(result.errors?.[0].message, 'Stored value does not match the current field type.');
+    assert.deepEqual(result.errors?.[0].path, ['metadata', 'value']);
+    assert.deepEqual(JSON.parse(JSON.stringify(result.data)), { metadata: { value: null } });
+  });
+
+  it('accepts arrays that match either declared alternative', async () => {
+    for (const value of [['a', 'b'], [1, 2], []]) {
+      const result = await read(contract, { value }, query);
+      assert.equal(result.errors, undefined);
+      assert.deepEqual(JSON.parse(JSON.stringify(result.data)), { metadata: { value } });
+    }
+  });
+});
+
+describe('Typeahead metadata projection', () => {
+  let contract: RecordContract;
+  before(async () => {
+    const componentDefinitions: TypeaheadInputFormComponentDefinitionFrame[] = [
+      {
+        name: 'grant',
+        component: {
+          class: 'TypeaheadInputComponent',
+          config: {
+            valueMode: 'optionObject',
+            freeTextValueMode: 'string',
+            optionObjectFields: { title: 'title' },
+            optionObjectPropertyTypes: {
+              label: ['string', 'null'],
+              grant_number: ['string', { items: ['string'] }, 'null'],
+            },
+          },
+        },
+      },
+      {
+        name: 'plainGrant',
+        component: {
+          class: 'TypeaheadInputComponent',
+          config: { valueMode: 'optionObject', optionObjectFields: { title: 'title' } },
+        },
+      },
+    ];
+    contract = compiled(await compile({ name: 'grant-projection', componentDefinitions }));
+  });
+
+  it('passes through a free-text grant', async () => {
+    const result = await read(contract, { grant: 'Manual entry' }, '{ metadata { grant } }');
+    assert.equal(result.errors, undefined);
+    assert.deepEqual(JSON.parse(JSON.stringify(result.data)), { metadata: { grant: 'Manual entry' } });
+  });
+
+  it('returns only declared properties of a stored grant object', async () => {
+    const stored = { grant: { title: 'Example grant', unlistedProjectNote: 'Private note' } };
+    const result = await read(contract, stored, '{ metadata { grant } }');
+    assert.equal(result.errors, undefined);
+    assert.deepEqual(JSON.parse(JSON.stringify(result.data)), { metadata: { grant: { title: 'Example grant' } } });
+  });
+
+  it('returns declared historical properties as their stored types', async () => {
+    for (const grant_number of ['G-100', ['G-100', 'G-200'], null]) {
+      const grant = { title: 'Example grant', label: 'Legacy label', grant_number };
+      const result = await read(contract, { grant }, '{ metadata { grant } }');
+      assert.equal(result.errors, undefined);
+      assert.deepEqual(JSON.parse(JSON.stringify(result.data)), { metadata: { grant } });
+    }
+  });
+
+  it('rejects a historical array with items of the wrong type', async () => {
+    const result = await read(contract, { grant: { grant_number: [10] } }, '{ metadata { grant } }');
+    assert.equal(result.errors?.length, 1);
+    assert.equal(result.errors?.[0].extensions.code, 'HISTORICAL_VALUE_TYPE');
+    assert.deepEqual(JSON.parse(JSON.stringify(result.data)), { metadata: { grant: null } });
+  });
+
+  it('requires one typeahead alternative to match all its declared object properties', async () => {
+    const variants = compiled(await compile({
+      name: 'typeahead-variants',
+      componentDefinitions: [
+        {
+          name: 'value',
+          component: {
+            class: 'TypeaheadInputComponent',
+            config: {
+              valueMode: 'optionObject',
+              freeTextValueMode: 'string',
+              optionObjectPropertyTypes: { x: ['string'], y: ['number'], first: ['string'] },
+            },
+          },
+        },
+        {
+          name: 'value',
+          component: {
+            class: 'TypeaheadInputComponent',
+            config: {
+              valueMode: 'optionObject',
+              freeTextValueMode: 'string',
+              optionObjectPropertyTypes: { x: ['number'], y: ['string'], second: ['string'] },
+            },
+          },
+        },
+      ],
+    }));
+    const query = '{ metadata { value } }';
+    for (const value of [{ x: 1, y: 2 }, { x: null, y: 2 }]) {
+      const result = await read(variants, { value }, query);
+      assert.equal(result.errors?.length, 1);
+      assert.equal(result.errors?.[0].extensions.code, 'HISTORICAL_VALUE_TYPE');
+      assert.deepEqual(result.errors?.[0].path, ['metadata', 'value']);
+      assert.deepEqual(JSON.parse(JSON.stringify(result.data)), { metadata: { value: null } });
+    }
+
+    for (const [stored, value] of [
+      [{ x: 'one', y: 2, first: 'keep', second: 'omit' }, { x: 'one', y: 2, first: 'keep' }],
+      [{ x: 1, y: 'two', first: 'omit', second: 'keep' }, { x: 1, y: 'two', second: 'keep' }],
+      [{ first: 'keep', second: 'keep', unlisted: 'omit' }, { first: 'keep', second: 'keep' }],
+    ]) {
+      const result = await read(variants, { value: stored }, query);
+      assert.equal(result.errors, undefined);
+      assert.deepEqual(JSON.parse(JSON.stringify(result.data)), { metadata: { value } });
+    }
+  });
+
+  it('keeps a plain option object selectable by its configured fields', async () => {
+    const stored = { plainGrant: { title: 'Example grant', unlistedProjectNote: 'Private note' } };
+    const result = await read(contract, stored, '{ metadata { plainGrant { title } } }');
+    assert.equal(result.errors, undefined);
+    assert.deepEqual(JSON.parse(JSON.stringify(result.data)), { metadata: { plainGrant: { title: 'Example grant' } } });
+    const undeclared = await read(contract, stored, '{ metadata { plainGrant { unlistedProjectNote } } }');
+    assert.match(undeclared.errors?.[0].message ?? '', /Cannot query field "unlistedProjectNote"/);
   });
 });

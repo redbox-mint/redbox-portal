@@ -200,10 +200,37 @@ function validators(component: Readonly<FormComponentDefinitionFrame>): readonly
   return Array.isArray(configured) ? configured.map(asRecord) : [];
 }
 
+/** Translate the closed form value vocabulary into a record contract node. */
+function configuredValueTypes(value: unknown): ContractNode {
+  if (!Array.isArray(value) || !value.length) throw new Error('Stored value types require at least one alternative.');
+  const alternatives: ContractNode[] = [];
+  let nullable = false;
+  for (const type of value) {
+    if (type === 'null') {
+      nullable = true;
+    } else if (type === 'object') {
+      alternatives.push({ kind: 'object', nullable: false, properties: {}, unknownProperties: 'allow' });
+    } else if (type === 'string' || type === 'number' || type === 'integer' || type === 'boolean') {
+      alternatives.push(scalar(type, false));
+    } else if (Array.isArray(asRecord(type).items)) {
+      const items = asRecord(type).items as unknown[];
+      if (items.some(item => typeof item !== 'string')) throw new Error('Stored array items must use scalar or object types.');
+      alternatives.push(array(configuredValueTypes(items)));
+    } else {
+      throw new Error('Unsupported stored value type.');
+    }
+  }
+  if (!alternatives.length) throw new Error('Stored value types require a non-null alternative.');
+  return alternatives.length === 1 ? { ...alternatives[0], nullable } : { kind: 'union', alternatives, nullable };
+}
+
 function simpleInputContribution(
   context: RecordContractContributorCompileContext
 ): RecordContractComponentContribution {
-  const type = componentConfig(context.component).type;
+  const { type, hiddenValueTypes } = componentConfig(context.component);
+  if (type === 'hidden' && hiddenValueTypes !== undefined) {
+    return { kind: 'node', node: configuredValueTypes(hiddenValueTypes) };
+  }
   const integer = validators(context.component).some(validator => validator.class === 'integer');
   return {
     kind: 'node',
@@ -402,12 +429,22 @@ function typeaheadContribution(context: RecordContractContributorCompileContext)
     const values = config.sourceType === 'static' ? fixedOptions(config, 'staticOptions') : undefined;
     return { kind: 'node', node: scalar('string', true, values) };
   }
-  const configuredFields = asRecord(config.optionObjectFields);
-  const names = Object.keys(configuredFields).sort();
+  const configuredFields = Object.keys(asRecord(config.optionObjectFields));
+  const names = configuredFields.length ? configuredFields : ['label', 'sourceType', 'value'];
+  const propertyTypes = asRecord(config.optionObjectPropertyTypes);
   const properties = Object.fromEntries(
-    (names.length > 0 ? names : ['label', 'sourceType', 'value']).map(name => [name, scalar('string', true)])
+    [...new Set([...names, ...Object.keys(propertyTypes)])].sort().map(name => [
+      name,
+      Object.hasOwn(propertyTypes, name) ? configuredValueTypes(propertyTypes[name]) : scalar('string', true),
+    ])
   );
-  return { kind: 'node', node: object(properties, context, true) };
+  const selection = object(properties, context, true);
+  return {
+    kind: 'node',
+    node: config.freeTextValueMode === 'string'
+      ? { kind: 'union', nullable: true, alternatives: [scalar('string', false), { ...selection, nullable: false }] }
+      : selection,
+  };
 }
 
 function questionCondition(rule: UnknownRecord, base: RecordContractPointer): ContractCondition | undefined {

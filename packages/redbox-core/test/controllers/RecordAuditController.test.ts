@@ -441,6 +441,24 @@ describe('RecordAuditController', () => {
     assert.equal(sendResp.firstCall.args[2]?.status, 403);
   });
 
+  it('denies raw integration audits for foreign and unbranded records before querying traces', async () => {
+    const param = sinon.stub();
+    param.withArgs('oid').returns('oid-1');
+    const req = {
+      param,
+      options: { locals: {} },
+      session: { branding: 'default' },
+      user: { roles: [{ name: 'Admin', branding: 'brand-1' }] },
+    } as unknown as Sails.Req;
+    const sendResp = sinon.stub(controller as any, 'sendResp');
+    for (const brandId of ['brand-2', undefined]) {
+      sails.services.recordsservice.getMeta.resolves({ redboxOid: 'oid-1', metaMetadata: { brandId } });
+      await controller.getIntegrationAuditData(req, {} as Sails.Res);
+      assert.equal(sendResp.lastCall.args[2]?.status, 403);
+    }
+    assert.equal((global as any).IntegrationAuditService.getTraceAuditLog.called, false);
+  });
+
   it('returns paginated integration audit data for admins', async () => {
     const param = sinon.stub();
     param.withArgs('oid').returns('oid-1');
@@ -477,6 +495,45 @@ describe('RecordAuditController', () => {
     );
     assert.equal(sendResp.firstCall.args[2]?.data?.summary?.page, 2);
     assert.equal(sendResp.firstCall.args[2]?.data?.summary?.pageSize, 10);
+  });
+
+  it('requires a role ID in the record brand and applies its configured task action', async () => {
+    const globalStubs = {
+      RecordTypesService: { get: sinon.stub().returns(of({ integrationStatus: { roles: ['Reviewer'], action: 'export' } })) },
+      RolesService: { getRole: sinon.stub().returns({ id: 'site-reviewer' }) },
+    };
+    const originals = Object.keys(globalStubs).map(key => [key, Object.getOwnPropertyDescriptor(globalThis, key)] as const);
+    Object.assign(globalThis, globalStubs);
+    try {
+      sails.services.recordsservice.getMeta.resolves({
+        redboxOid: 'oid-1', metaMetadata: { type: 'dataset', brandId: 'brand-1' }, metadata: {},
+      });
+      const param = sinon.stub();
+      param.withArgs('oid').returns('oid-1');
+      param.withArgs('integrationName').returns('storage');
+      param.withArgs('integrationAction').returns('other-action');
+      const req = {
+        param, session: { branding: 'default', portal: 'rdmp' }, options: { locals: {} },
+        user: { roles: [{ name: 'Reviewer', id: 'foreign-reviewer' }] },
+      } as unknown as Sails.Req;
+      const sendResp = sinon.stub(controller as any, 'sendResp');
+      await controller.getIntegrationStatusData(req, {} as Sails.Res);
+      assert.equal(sendResp.firstCall.args[2]?.status, 403);
+      assert.equal((IntegrationAuditService.getStatusSummaryWithOutcomes as sinon.SinonStub).notCalled, true);
+
+      (req.user!.roles[0] as { id: string }).id = 'site-reviewer';
+      await controller.getIntegrationStatusData(req, {} as Sails.Res);
+      const params = (IntegrationAuditService.getStatusSummaryWithOutcomes as sinon.SinonStub).firstCall.args[0];
+      assert.equal(params.oid, 'oid-1');
+      assert.equal(params.brandId, 'brand-1');
+      assert.equal(params.integrationName, 'storage');
+      assert.equal(params.integrationAction, 'export');
+    } finally {
+      for (const [key, descriptor] of originals) {
+        if (descriptor) Object.defineProperty(globalThis, key, descriptor);
+        else Reflect.deleteProperty(globalThis, key);
+      }
+    }
   });
 
   it('uses the brand-specific DOI write-back path when building integration status context', async () => {

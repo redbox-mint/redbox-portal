@@ -10,6 +10,7 @@ import type { BrandingModel } from '../model';
 import type { RecordTypeAttributes } from '../waterline-models/RecordType';
 import type { FormRecordAccessContext } from './FormsService';
 import type { DescribeRecordStageSchemaRequest, DescribeRecordStageSchemaResult } from './RecordSchemaService';
+import { brandRoleNames } from '../BrandRoleAuthorization';
 
 export const MAX_FIELD_DESCRIPTION_BYTES = 524288;
 const blocked = new Set(['__proto__', 'constructor', 'prototype']);
@@ -249,7 +250,7 @@ export namespace Services {
               const effective = await FormsService.buildClientFormConfig(
                 form.configuration,
                 'edit',
-                caller.user.roles.map(role => role.name),
+                brandRoleNames(brand, caller.user),
                 null,
                 sails.config.reusableFormDefinitions,
                 brand.name,
