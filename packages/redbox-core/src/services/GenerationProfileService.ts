@@ -1,3 +1,4 @@
+import { getKnowledgeRepository as knowledgeStore } from '../persistence/knowledge/runtime';
 import { getGenerationModelRepository as models } from '../persistence/generation-model/runtime';
 import { Services as services } from '../CoreService';
 import { canonicalHash, decodeJsonPointer, GenerationError, GenerationOutputType, GenerationProfileDefinitionV1 } from '../model/generation';
@@ -210,7 +211,7 @@ export namespace Services {
       const deployment = await models().deployment(brandId, version.definition.modelDeploymentId, true);
       if (!deployment) throw new GenerationError('GENERATION_PROFILE_INVALID', 'Published model deployment was not found');
       for (const id of version.definition.knowledgeCollectionVersionIds) {
-        if (!await KnowledgeCollectionVersion.findOne({ id, brandId, status: 'published' })) {
+        if (!(await knowledgeStore().published(brandId, [id])).length) {
           throw new GenerationError('GENERATION_PROFILE_INVALID', 'Published knowledge version was not found');
         }
       }

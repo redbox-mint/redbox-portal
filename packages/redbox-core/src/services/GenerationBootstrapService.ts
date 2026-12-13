@@ -1,3 +1,4 @@
+import { getKnowledgeRepository as knowledgeStore } from '../persistence/knowledge/runtime';
 import { getGenerationModelRepository as models } from '../persistence/generation-model/runtime';
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
@@ -5,10 +6,9 @@ import { Services as services } from '../CoreService';
 import type { BrandingModel } from '../model';
 import { canonicalHash, GenerationError, GenerationProfileDefinitionV1 } from '../model/generation';
 import type { GenerationBindingAttributes } from '../waterline-models/GenerationBinding';
-import type { KnowledgeCollectionAttributes } from '../waterline-models/KnowledgeCollection';
 import type { GenerationModelConnectionAttributes, GenerationModelDeploymentAttributes } from '../model/generation/GenerationModels';
 import type { GenerationKnowledgeDocumentInput } from './GenerationKnowledgeService';
-import { requireService, requireWaterlineRows } from './generation/require-service';
+import { requireService } from './generation/require-service';
 import { normalizedSlug } from '../model/generation/generation-model-helpers';
 
 type Manifest = { kind: string; key: string; [key: string]: unknown };
@@ -115,7 +115,7 @@ export namespace Services {
     }
 
     private async loadKnowledge(brandId: string, root: string, manifest: Manifest, actor: string): Promise<void> {
-      let collection = await KnowledgeCollection.findOne({ brandId, key: manifest.key });
+      let [collection] = await knowledgeStore().collections(brandId, [normalizedSlug(manifest.key)]);
       const service = requireService<KnowledgeServiceLike>('generationknowledgeservice', ['createCollection', 'createVersion', 'publish']);
       collection ??= await service.createCollection(brandId, { key: manifest.key, name: manifest.name, description: manifest.description }, actor) as typeof collection;
       if (!collection) throw new Error('Knowledge collection could not be created');
@@ -134,7 +134,7 @@ export namespace Services {
         };
       }));
       if (collection.publishedVersionId) {
-        const current = await KnowledgeCollectionVersion.findOne({ id: collection.publishedVersionId, brandId, collectionId: collection.id });
+        const [current] = await knowledgeStore().published(brandId, [collection.publishedVersionId], collection.id);
         if (current?.contentHash === canonicalHash({ manifest: manifest.manifest ?? {}, documents: docs })) return;
       }
       const version = await service.createVersion(brandId, collection.id, (manifest.manifest ?? {}) as Record<string, unknown>, actor);
@@ -152,12 +152,13 @@ export namespace Services {
       const knowledgeKeys = Array.isArray(manifest.knowledgeCollectionKeys)
         ? manifest.knowledgeCollectionKeys.filter((key): key is string => typeof key === 'string').map(normalizedSlug)
         : [];
-      const knowledge = requireWaterlineRows<KnowledgeCollectionAttributes>(
-        await KnowledgeCollection.find({ brandId, key: { in: knowledgeKeys } }),
-        'KnowledgeCollection',
-      );
+      const knowledge = await knowledgeStore().collections(brandId, knowledgeKeys);
       if (!deployment || knowledge.length !== knowledgeKeys.length || knowledge.some((item) => !item.publishedVersionId)) {
         throw new Error('Profile dependencies are not published');
+      }
+      for (const item of knowledge) {
+        if (!(await knowledgeStore().published(brandId, [item.publishedVersionId!], item.id)).length)
+          throw new Error('Profile dependencies are not published');
       }
       const knowledgeByKey = new Map(knowledge.map((item) => [item.key, item]));
       const definition = {

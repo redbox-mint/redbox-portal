@@ -1,5 +1,5 @@
 import { initializeCachePersistence, cleanupCachePersistenceAfterFailure } from './persistence/cache/runtime';
-import { initializePersistence, cleanupPersistenceAfterFailure, initializeSavedGridPersistence, initializeExportJobPersistence, initializeRenditionJobPersistence, initializeGenerationModelPersistence, initializeEmailPersistence, initializeBrandingPersistence, initializeVocabularyPersistence, initializeMigrationPersistence, initializeReferencePersistence, initializeConfigurationPersistence, initializeProgressPersistence, initializeHarvestPersistence, initializeSiemPersistence, initializeFigsharePersistence } from './persistence/runtime';
+import { initializePersistence, cleanupPersistenceAfterFailure, initializeSavedGridPersistence, initializeExportJobPersistence, initializeRenditionJobPersistence, initializeGenerationModelPersistence, initializeKnowledgePersistence, initializeEmailPersistence, initializeBrandingPersistence, initializeVocabularyPersistence, initializeMigrationPersistence, initializeReferencePersistence, initializeConfigurationPersistence, initializeProgressPersistence, initializeHarvestPersistence, initializeSiemPersistence, initializeFigsharePersistence } from './persistence/runtime';
 /**
  * Core Bootstrap Function
  *
@@ -260,6 +260,7 @@ async function runPreLiftSetup(): Promise<void> {
   await initializeFigsharePersistence(sails);
   await initializeBrandingPersistence(sails);
   await initializeEmailPersistence(sails);
+  await initializeKnowledgePersistence(sails);
   await initializeGenerationModelPersistence(sails);
   await initializeRenditionJobPersistence(sails);
   await initializeExportJobPersistence(sails);

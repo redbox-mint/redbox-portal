@@ -118,3 +118,24 @@ Run `npm run persistence:indexes -- --ensure`, repeat inspection and restart onl
 Provider creation with a credential, key rotation, clearing and deletion hold an exclusive Mongo claim in `generationmodelconnection.deletionClaim`. A `credential:` prefix identifies a credential change. Claims never expire automatically. A failed external write may have taken effect even when the provider update failed. A disabled reservation protects the key until cleanup succeeds.
 
 For a persistent conflict, stop all portal and worker writers and confirm no AppConfig operation is still in flight. Back up the affected data. Identify the provider by brand, key and physical ID. Check the intended authentication strategy, secret reference and deployment links. Reconcile the credential through the configured secret store without logging its value. Restore the credential expected by the saved provider before unlocking it. For an unfinished creation, verify the reserved key is cleared and the disabled reservation has no links before removing it. Match the exact ID, brand, claim and saved revision when releasing a claim or removing a reservation. If ownership or the external outcome is uncertain, leave the claim in place. Restart writers and retry the intended action only after reconciliation.
+
+### Generation knowledge
+
+The `knowledge` group requires eight ascending indexes in the application database even when generation is disabled. New Mongo volumes receive them during initialization. Older deployments may have only the default ID indexes.
+
+| Collection | Unique keys | Supporting keys |
+| --- | --- | --- |
+| `knowledgecollection` | `brandId, key` | |
+| `knowledgecollectionversion` | `brandId, collectionId, version` and `brandId, collectionId, contentHash` | |
+| `knowledgedocument` | `brandId, collectionVersionId, documentKey` | `brandId, collectionVersionId, ordinal` |
+| `knowledgechunk` | `brandId, collectionVersionId, chunkKey` | `brandId, collectionVersionId, tags` and `brandId, collectionVersionId, documentId, ordinal` |
+
+Stop portal and worker writers, back up Mongo and run `npm run persistence:indexes -- --inspect`. Review duplicate keys, conflicting indexes and collection keys outside the lowercase ASCII slug format. Check brand scope, exact lowercase ObjectId strings in links, published hashes, profile pins and evidence IDs with the data owner before resolving conflicts. Preserve referenced IDs. Run `npm run persistence:indexes -- --ensure` and inspect again before restarting. Startup checks readiness without repairing rows or creating indexes. Do not run legacy writers alongside the new publisher.
+
+A draft hash covers the manifest and version number. A published hash covers the manifest and original document inputs. Retrieval strategy is outside the hash. Identical publication reuses an existing version only for the same strategy. A different strategy with the same content conflicts with the unique hash index. Do not remove that index to permit duplicates.
+
+#### Interrupted knowledge publication
+
+Standalone Mongo protects each draft with a non-expiring `knowledgecollectionversion.publicationClaim`. A `cleanup:` prefix indicates incomplete rollback. A draft with existing documents or chunks also blocks new content, even without a claim. Stop all writers, confirm no operations remain in flight and back up the affected rows. Verify the exact brand, collection, draft ID, status, hash and claim. Compare the original inputs and both child collections by brand and collectionVersionId. With data owner approval, archive and remove only verified incomplete draft children, chunks first. Verify both sets are empty before conditionally unsetting the exact claim on the unchanged draft. Leave uncertain rows and claims in place for investigation.
+
+Never remove published children during recovery. If publication committed before the collection pointer was saved, replay the same version with the exact original inputs to repair the pointer. Replaying an older version preserves any newer published pointer. Retry matching draft creation to repair an interrupted latest-version pointer.

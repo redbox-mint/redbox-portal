@@ -152,3 +152,12 @@ application.getCollection('generationmodelconnection').createIndex({ brandId: 1,
 application.getCollection('generationmodeldeployment').createIndex({ brandId: 1, key: 1, version: 1 }, { unique: true });
 application.getCollection('generationmodeldeployment').createIndex({ brandId: 1, key: 1, status: 1 });
 application.getCollection('generationmodeldeployment').createIndex({ brandId: 1, connectionId: 1 });
+
+application.getCollection('knowledgechunk').createIndex({ brandId: 1, collectionVersionId: 1, chunkKey: 1 }, { unique: true });
+application.getCollection('knowledgechunk').createIndex({ brandId: 1, collectionVersionId: 1, tags: 1 });
+application.getCollection('knowledgechunk').createIndex({ brandId: 1, collectionVersionId: 1, documentId: 1, ordinal: 1 });
+application.getCollection('knowledgecollection').createIndex({ brandId: 1, key: 1 }, { unique: true });
+application.getCollection('knowledgecollectionversion').createIndex({ brandId: 1, collectionId: 1, version: 1 }, { unique: true });
+application.getCollection('knowledgecollectionversion').createIndex({ brandId: 1, collectionId: 1, contentHash: 1 }, { unique: true });
+application.getCollection('knowledgedocument').createIndex({ brandId: 1, collectionVersionId: 1, documentKey: 1 }, { unique: true });
+application.getCollection('knowledgedocument').createIndex({ brandId: 1, collectionVersionId: 1, ordinal: 1 });

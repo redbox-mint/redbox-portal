@@ -1,10 +1,7 @@
+import { getKnowledgeRepository as knowledgeStore } from '../persistence/knowledge/runtime';
 import { Services as services } from '../CoreService';
 import { canonicalHash, GenerationError, GenerationEvidence } from '../model/generation';
-import type { KnowledgeCollectionAttributes } from '../waterline-models/KnowledgeCollection';
-import type { KnowledgeCollectionVersionAttributes } from '../waterline-models/KnowledgeCollectionVersion';
-import type { KnowledgeDocumentAttributes } from '../waterline-models/KnowledgeDocument';
-import type { KnowledgeChunkAttributes } from '../waterline-models/KnowledgeChunk';
-import { requireWaterlineRows } from './generation/require-service';
+import type { KnowledgeCollectionAttributes, KnowledgeCollectionVersionAttributes, KnowledgeChunkAttributes } from '../model/generation/Knowledge';
 
 const AUTHORITY_ORDER: Record<string, number> = {
   binding: 0,
@@ -38,14 +35,7 @@ export namespace Services {
       input: { key: string; name: string; description?: string },
       actorId: string,
     ): Promise<KnowledgeCollectionAttributes> {
-      return KnowledgeCollection.create({
-        ...input,
-        brandId,
-        nameLower: input.name.trim().toLowerCase(),
-        enabled: true,
-        createdBy: actorId,
-        updatedBy: actorId,
-      }).fetch();
+      return knowledgeStore().createCollection(brandId, input, actorId);
     }
 
     public async createVersion(
@@ -55,22 +45,7 @@ export namespace Services {
       actorId: string,
       retrievalStrategy = 'tagged',
     ): Promise<KnowledgeCollectionVersionAttributes> {
-      const collection = await KnowledgeCollection.findOne({ id: collectionId, brandId });
-      if (!collection) throw new GenerationError('GENERATION_PROFILE_INVALID', 'Knowledge collection was not found');
-      const versions = requireWaterlineRows<KnowledgeCollectionVersionAttributes>(
-        await KnowledgeCollectionVersion.find({ brandId, collectionId }),
-        'KnowledgeCollectionVersion',
-      );
-      const manifestHash = canonicalHash(manifest);
-      const retryDraft = versions.find(item => item.status === 'draft' && canonicalHash(item.manifest) === manifestHash && item.retrievalStrategy === retrievalStrategy);
-      if (retryDraft) return retryDraft;
-      const version = Math.max(0, ...versions.map((item) => Number(item.version))) + 1;
-      const created = await KnowledgeCollectionVersion.create({
-        brandId, collectionId, version, status: 'draft', manifest, retrievalStrategy,
-        contentHash: manifestHash, createdBy: actorId,
-      }).fetch();
-      await KnowledgeCollection.updateOne({ id: collectionId, brandId }).set({ latestVersionId: created.id, updatedBy: actorId });
-      return created;
+      return knowledgeStore().createVersion(brandId, collectionId, manifest, actorId, retrievalStrategy);
     }
 
     public chunkDocument(document: GenerationKnowledgeDocumentInput, maxChunkBytes: number): Array<Omit<KnowledgeChunkAttributes, 'id' | 'brandId' | 'collectionVersionId' | 'documentId'>> {
@@ -126,59 +101,17 @@ export namespace Services {
       documents: GenerationKnowledgeDocumentInput[],
       actorId: string,
     ): Promise<KnowledgeCollectionVersionAttributes> {
-      const version = await KnowledgeCollectionVersion.findOne({ id: versionId, brandId });
-      if (!version || !['draft', 'published'].includes(version.status)) throw new GenerationError('GENERATION_INVALID_STATE', 'Only draft knowledge versions may be published');
       const documentKeys = documents.map((document) => document.documentKey);
       if (new Set(documentKeys).size !== documentKeys.length) throw new GenerationError('GENERATION_PROFILE_INVALID', 'Knowledge document keys must be unique');
       // Validate and chunk the complete input before creating durable rows.
-      const prepared = documents.map((input, index) => {
-        if (!(input.authority in AUTHORITY_ORDER)) throw new GenerationError('GENERATION_PROFILE_INVALID', 'Knowledge authority is invalid');
+      const prepared = structuredClone(documents).map((input) => {
+        if (!Object.hasOwn(AUTHORITY_ORDER, input.authority)) throw new GenerationError('GENERATION_PROFILE_INVALID', 'Knowledge authority is invalid');
         if (input.effectiveFrom && input.effectiveTo && Date.parse(input.effectiveFrom) > Date.parse(input.effectiveTo)) {
           throw new GenerationError('GENERATION_PROFILE_INVALID', 'Knowledge effective date range is invalid');
         }
-        return { input, index, chunks: this.chunkDocument(input, sails.config.generation.context.maxChunkBytes) };
+        return { input, chunks: this.chunkDocument(input, sails.config.generation.context.maxChunkBytes) };
       });
-      const contentHash = canonicalHash({ manifest: version.manifest, documents });
-      const identical = await KnowledgeCollectionVersion.findOne({
-        brandId, collectionId: version.collectionId, status: 'published', contentHash, retrievalStrategy: version.retrievalStrategy,
-      });
-      if (identical) {
-        // Publication may have succeeded before the collection pointer write failed.
-        await KnowledgeCollection.updateOne({ id: version.collectionId, brandId }).set({ publishedVersionId: identical.id, updatedBy: actorId });
-        return identical;
-      }
-      if (version.status !== 'draft') throw new GenerationError('GENERATION_INVALID_STATE', 'Published knowledge content cannot be changed');
-      const createdDocumentIds: string[] = [];
-      const createdChunkIds: string[] = [];
-      let published = false;
-      try {
-        for (const { input, index, chunks } of prepared) {
-          const document = await KnowledgeDocument.create({
-            ...input, brandId, collectionVersionId: versionId, mediaType: input.mediaType ?? 'text/markdown',
-            contentHash: canonicalHash(input.content), ordinal: input.ordinal ?? index,
-          }).fetch();
-          createdDocumentIds.push(document.id);
-          for (const chunk of chunks) {
-            const created = await KnowledgeChunk.create({ ...chunk, brandId, collectionVersionId: versionId, documentId: document.id }).fetch();
-            createdChunkIds.push(created.id);
-          }
-        }
-        const result = await KnowledgeCollectionVersion.updateOne({ id: versionId, brandId, status: 'draft' }).set({
-          status: 'published', contentHash, publishedBy: actorId, publishedAt: new Date().toISOString(),
-        });
-        if (!result) throw new GenerationError('GENERATION_INVALID_STATE', 'Knowledge version changed concurrently');
-        published = true;
-        await KnowledgeCollection.updateOne({ id: version.collectionId, brandId }).set({ publishedVersionId: versionId, updatedBy: actorId });
-        return result;
-      } catch (error) {
-        // A successful or concurrent publication owns its content permanently.
-        // Otherwise remove only rows this call created, never the whole version.
-        if (!published && !await KnowledgeCollectionVersion.findOne({ id: versionId, brandId, status: 'published' })) {
-          for (const id of createdChunkIds) await KnowledgeChunk.destroyOne({ id, brandId, collectionVersionId: versionId });
-          for (const id of createdDocumentIds) await KnowledgeDocument.destroyOne({ id, brandId, collectionVersionId: versionId });
-        }
-        throw error;
-      }
+      return knowledgeStore().publish(brandId, versionId, prepared, actorId);
     }
 
     public async retrieve(
@@ -189,26 +122,17 @@ export namespace Services {
       at = new Date(),
     ): Promise<GenerationEvidence[]> {
       if (!versionIds.length || !tags.length) return [];
-      const versions = requireWaterlineRows<KnowledgeCollectionVersionAttributes>(
-        await KnowledgeCollectionVersion.find({ id: { in: versionIds }, brandId, status: 'published' }),
-        'KnowledgeCollectionVersion',
-      );
+      const versions = await knowledgeStore().published(brandId, versionIds);
       if (versions.length !== new Set(versionIds).size) throw new GenerationError('GENERATION_PROFILE_INVALID', 'Pinned knowledge version is unavailable');
-      const documents = requireWaterlineRows<KnowledgeDocumentAttributes>(
-        await KnowledgeDocument.find({ brandId, collectionVersionId: { in: versionIds } }),
-        'KnowledgeDocument',
-      );
+      const documents = await knowledgeStore().documents(brandId, versionIds);
       const activeDocuments = documents.filter((document) =>
         (!document.effectiveFrom || Date.parse(document.effectiveFrom) <= at.getTime()) &&
         (!document.effectiveTo || Date.parse(document.effectiveTo) >= at.getTime()));
       const documentById = new Map(activeDocuments.map((document) => [document.id, document]));
-      const chunks = requireWaterlineRows<KnowledgeChunkAttributes>(
-        await KnowledgeChunk.find({ brandId, collectionVersionId: { in: versionIds } }),
-        'KnowledgeChunk',
-      );
+      const chunks = await knowledgeStore().chunks(brandId, versionIds);
       const tagSet = new Set(tags);
       const ordered = chunks
-        .filter((chunk) => documentById.has(chunk.documentId) && (chunk.tags ?? []).some((tag) => tagSet.has(tag)))
+        .filter((chunk) => documentById.get(chunk.documentId)?.collectionVersionId === chunk.collectionVersionId && (chunk.tags ?? []).some((tag) => tagSet.has(tag)))
         .sort((a, b) => {
           const aDoc = documentById.get(a.documentId)!;
           const bDoc = documentById.get(b.documentId)!;
@@ -225,7 +149,7 @@ export namespace Services {
           id: `knowledge:${chunk.collectionVersionId}:${chunk.chunkKey}`,
           label: `${document.title}${chunk.heading ? ` — ${chunk.heading}` : ''}`,
           kind: 'knowledge', content: chunk.content, contentHash: chunk.contentHash,
-          authority: document.authority, tags: chunk.tags,
+          authority: document.authority, tags: chunk.tags ?? undefined,
         });
         bytes += chunkBytes;
       }

@@ -1,4 +1,5 @@
 /// <reference path="../sails.ts" />
+import type { KnowledgeCollectionAttributes } from '../model/generation/Knowledge';
 import { Attr, BeforeCreate, BeforeUpdate, Entity, toWaterlineModelDef } from '../decorators';
 import { normalizeStableEntity } from './generation-model-helpers';
 
@@ -18,9 +19,6 @@ export class KnowledgeCollectionClass {
   @Attr({ type: 'string', required: true }) public updatedBy!: string;
 }
 export const KnowledgeCollectionWLDef = toWaterlineModelDef(KnowledgeCollectionClass);
-export interface KnowledgeCollectionAttributes extends Sails.WaterlineAttributes {
-  brandId: string; key: string; name: string; nameLower: string; description?: string; enabled: boolean;
-  latestVersionId?: string; publishedVersionId?: string; createdBy: string; updatedBy: string;
-}
+export type { KnowledgeCollectionAttributes } from '../model/generation/Knowledge';
 export interface KnowledgeCollectionWaterlineModel extends Sails.Model<KnowledgeCollectionAttributes> { attributes: KnowledgeCollectionAttributes; }
 declare global { const KnowledgeCollection: KnowledgeCollectionWaterlineModel; }

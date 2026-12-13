@@ -1,4 +1,5 @@
 /// <reference path="../sails.ts" />
+import type { KnowledgeDocumentAttributes } from '../model/generation/Knowledge';
 import { Attr, Entity, toWaterlineModelDef } from '../decorators';
 
 @Entity('knowledgedocument', {
@@ -25,10 +26,6 @@ export class KnowledgeDocumentClass {
   @Attr({ type: 'number', defaultsTo: 0 }) public ordinal!: number;
 }
 export const KnowledgeDocumentWLDef = toWaterlineModelDef(KnowledgeDocumentClass);
-export interface KnowledgeDocumentAttributes extends Sails.WaterlineAttributes {
-  brandId: string; collectionVersionId: string; documentKey: string; title: string; authority: string;
-  effectiveFrom?: string; effectiveTo?: string; owner?: string; classification: string; sourceUri?: string;
-  mediaType: string; content: string; contentHash: string; tags?: string[]; ordinal: number;
-}
+export type { KnowledgeDocumentAttributes } from '../model/generation/Knowledge';
 export interface KnowledgeDocumentWaterlineModel extends Sails.Model<KnowledgeDocumentAttributes> { attributes: KnowledgeDocumentAttributes; }
 declare global { const KnowledgeDocument: KnowledgeDocumentWaterlineModel; }

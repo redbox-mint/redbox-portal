@@ -1,4 +1,5 @@
 /// <reference path="../sails.ts" />
+import type { KnowledgeChunkAttributes } from '../model/generation/Knowledge';
 import { Attr, Entity, toWaterlineModelDef } from '../decorators';
 
 @Entity('knowledgechunk', {
@@ -21,9 +22,6 @@ export class KnowledgeChunkClass {
   @Attr({ type: 'json' }) public retrievalMetadata?: Record<string, unknown>;
 }
 export const KnowledgeChunkWLDef = toWaterlineModelDef(KnowledgeChunkClass);
-export interface KnowledgeChunkAttributes extends Sails.WaterlineAttributes {
-  brandId: string; collectionVersionId: string; documentId: string; chunkKey: string; ordinal: number;
-  heading?: string; content: string; contentHash: string; tags?: string[]; retrievalMetadata?: Record<string, unknown>;
-}
+export type { KnowledgeChunkAttributes } from '../model/generation/Knowledge';
 export interface KnowledgeChunkWaterlineModel extends Sails.Model<KnowledgeChunkAttributes> { attributes: KnowledgeChunkAttributes; }
 declare global { const KnowledgeChunk: KnowledgeChunkWaterlineModel; }

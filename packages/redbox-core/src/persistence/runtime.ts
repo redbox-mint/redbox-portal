@@ -480,3 +480,12 @@ export function inspectGenerationModelPersistence(app: Sails.Application): Promi
 export function ensureGenerationModelPersistenceIndexes(app: Sails.Application): Promise<PersistenceIndexInspection[]> {
   return (require('./generation-model/preflight') as typeof import('./generation-model/preflight')).ensureGenerationModelPersistenceIndexes(app);
 }
+
+export { initializeKnowledgePersistence, getKnowledgeRepository } from './knowledge/runtime';
+export function inspectKnowledgePersistence(app: Sails.Application): Promise<PersistenceIndexInspection[]> {
+  return (require('./knowledge/preflight') as typeof import('./knowledge/preflight')).inspectKnowledgePersistence(app);
+}
+
+export function ensureKnowledgePersistenceIndexes(app: Sails.Application): Promise<PersistenceIndexInspection[]> {
+  return (require('./knowledge/preflight') as typeof import('./knowledge/preflight')).ensureKnowledgePersistenceIndexes(app);
+}

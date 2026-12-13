@@ -18,7 +18,7 @@ import type {
 } from '@prisma/orm-mongo/contract/types';
 
 export type StorageHash =
-  StorageHashBase<'0b5fca5af8c5ca3294c2b50729fe609526868346b4a22a3d7b38214a4460547c'>;
+  StorageHashBase<'520c34db87fb6443627d7a7a0db2c6307eab1cc9338d8a15a24a2b0ad42d9df4'>;
 export type ExecutionHash = ExecutionHashBase<string>;
 export type ProfileHash =
   ProfileHashBase<'251b3ce23f6c9f561892e7c1af9d2cc941a13d64ba1aa7226b90036b09568cc3'>;
@@ -537,6 +537,74 @@ export type FieldOutputTypes = {
       readonly uid: CodecTypes['mongo/string@1']['output'] | null;
       readonly updatedAt: CodecTypes['mongo/string@1']['output'] | null;
       readonly value: CodecTypes['mongo/json@1']['output'] | null;
+    };
+    readonly KnowledgeChunk: {
+      readonly _id: CodecTypes['mongo/objectId@1']['output'];
+      readonly brandId: CodecTypes['mongo/string@1']['output'];
+      readonly chunkKey: CodecTypes['mongo/string@1']['output'];
+      readonly collectionVersionId: CodecTypes['mongo/string@1']['output'];
+      readonly content: CodecTypes['mongo/string@1']['output'];
+      readonly contentHash: CodecTypes['mongo/string@1']['output'];
+      readonly createdAt: CodecTypes['mongo/string@1']['output'] | null;
+      readonly documentId: CodecTypes['mongo/string@1']['output'];
+      readonly heading: CodecTypes['mongo/string@1']['output'] | null;
+      readonly ordinal: CodecTypes['mongo/double@1']['output'];
+      readonly retrievalMetadata: CodecTypes['mongo/json@1']['output'] | null;
+      readonly tags: CodecTypes['mongo/json@1']['output'] | null;
+      readonly updatedAt: CodecTypes['mongo/string@1']['output'] | null;
+    };
+    readonly KnowledgeCollection: {
+      readonly _id: CodecTypes['mongo/objectId@1']['output'];
+      readonly brandId: CodecTypes['mongo/string@1']['output'];
+      readonly createdAt: CodecTypes['mongo/string@1']['output'] | null;
+      readonly createdBy: CodecTypes['mongo/string@1']['output'];
+      readonly description: CodecTypes['mongo/string@1']['output'] | null;
+      readonly enabled: CodecTypes['mongo/bool@1']['output'];
+      readonly key: CodecTypes['mongo/string@1']['output'];
+      readonly latestVersionId: CodecTypes['mongo/string@1']['output'] | null;
+      readonly name: CodecTypes['mongo/string@1']['output'];
+      readonly nameLower: CodecTypes['mongo/string@1']['output'];
+      readonly publishedVersionId: CodecTypes['mongo/string@1']['output'] | null;
+      readonly updatedAt: CodecTypes['mongo/string@1']['output'] | null;
+      readonly updatedBy: CodecTypes['mongo/string@1']['output'];
+    };
+    readonly KnowledgeCollectionVersion: {
+      readonly _id: CodecTypes['mongo/objectId@1']['output'];
+      readonly brandId: CodecTypes['mongo/string@1']['output'];
+      readonly collectionId: CodecTypes['mongo/string@1']['output'];
+      readonly contentHash: CodecTypes['mongo/string@1']['output'];
+      readonly createdAt: CodecTypes['mongo/string@1']['output'] | null;
+      readonly createdBy: CodecTypes['mongo/string@1']['output'];
+      readonly manifest: CodecTypes['mongo/json@1']['output'];
+      readonly publicationClaim: CodecTypes['mongo/string@1']['output'] | null;
+      readonly publishedAt: CodecTypes['mongo/string@1']['output'] | null;
+      readonly publishedBy: CodecTypes['mongo/string@1']['output'] | null;
+      readonly retiredAt: CodecTypes['mongo/string@1']['output'] | null;
+      readonly retiredBy: CodecTypes['mongo/string@1']['output'] | null;
+      readonly retrievalStrategy: CodecTypes['mongo/string@1']['output'];
+      readonly status: CodecTypes['mongo/string@1']['output'];
+      readonly updatedAt: CodecTypes['mongo/string@1']['output'] | null;
+      readonly version: CodecTypes['mongo/double@1']['output'];
+    };
+    readonly KnowledgeDocument: {
+      readonly _id: CodecTypes['mongo/objectId@1']['output'];
+      readonly authority: CodecTypes['mongo/string@1']['output'];
+      readonly brandId: CodecTypes['mongo/string@1']['output'];
+      readonly classification: CodecTypes['mongo/string@1']['output'];
+      readonly collectionVersionId: CodecTypes['mongo/string@1']['output'];
+      readonly content: CodecTypes['mongo/string@1']['output'];
+      readonly contentHash: CodecTypes['mongo/string@1']['output'];
+      readonly createdAt: CodecTypes['mongo/string@1']['output'] | null;
+      readonly documentKey: CodecTypes['mongo/string@1']['output'];
+      readonly effectiveFrom: CodecTypes['mongo/string@1']['output'] | null;
+      readonly effectiveTo: CodecTypes['mongo/string@1']['output'] | null;
+      readonly mediaType: CodecTypes['mongo/string@1']['output'];
+      readonly ordinal: CodecTypes['mongo/double@1']['output'];
+      readonly owner: CodecTypes['mongo/string@1']['output'] | null;
+      readonly sourceUri: CodecTypes['mongo/string@1']['output'] | null;
+      readonly tags: CodecTypes['mongo/json@1']['output'] | null;
+      readonly title: CodecTypes['mongo/string@1']['output'];
+      readonly updatedAt: CodecTypes['mongo/string@1']['output'] | null;
     };
     readonly Migration: {
       readonly _id: CodecTypes['mongo/objectId@1']['output'];
@@ -1336,6 +1404,74 @@ export type FieldInputTypes = {
       readonly uid: CodecTypes['mongo/string@1']['input'] | null;
       readonly updatedAt: CodecTypes['mongo/string@1']['input'] | null;
       readonly value: CodecTypes['mongo/json@1']['input'] | null;
+    };
+    readonly KnowledgeChunk: {
+      readonly _id: CodecTypes['mongo/objectId@1']['input'];
+      readonly brandId: CodecTypes['mongo/string@1']['input'];
+      readonly chunkKey: CodecTypes['mongo/string@1']['input'];
+      readonly collectionVersionId: CodecTypes['mongo/string@1']['input'];
+      readonly content: CodecTypes['mongo/string@1']['input'];
+      readonly contentHash: CodecTypes['mongo/string@1']['input'];
+      readonly createdAt: CodecTypes['mongo/string@1']['input'] | null;
+      readonly documentId: CodecTypes['mongo/string@1']['input'];
+      readonly heading: CodecTypes['mongo/string@1']['input'] | null;
+      readonly ordinal: CodecTypes['mongo/double@1']['input'];
+      readonly retrievalMetadata: CodecTypes['mongo/json@1']['input'] | null;
+      readonly tags: CodecTypes['mongo/json@1']['input'] | null;
+      readonly updatedAt: CodecTypes['mongo/string@1']['input'] | null;
+    };
+    readonly KnowledgeCollection: {
+      readonly _id: CodecTypes['mongo/objectId@1']['input'];
+      readonly brandId: CodecTypes['mongo/string@1']['input'];
+      readonly createdAt: CodecTypes['mongo/string@1']['input'] | null;
+      readonly createdBy: CodecTypes['mongo/string@1']['input'];
+      readonly description: CodecTypes['mongo/string@1']['input'] | null;
+      readonly enabled: CodecTypes['mongo/bool@1']['input'];
+      readonly key: CodecTypes['mongo/string@1']['input'];
+      readonly latestVersionId: CodecTypes['mongo/string@1']['input'] | null;
+      readonly name: CodecTypes['mongo/string@1']['input'];
+      readonly nameLower: CodecTypes['mongo/string@1']['input'];
+      readonly publishedVersionId: CodecTypes['mongo/string@1']['input'] | null;
+      readonly updatedAt: CodecTypes['mongo/string@1']['input'] | null;
+      readonly updatedBy: CodecTypes['mongo/string@1']['input'];
+    };
+    readonly KnowledgeCollectionVersion: {
+      readonly _id: CodecTypes['mongo/objectId@1']['input'];
+      readonly brandId: CodecTypes['mongo/string@1']['input'];
+      readonly collectionId: CodecTypes['mongo/string@1']['input'];
+      readonly contentHash: CodecTypes['mongo/string@1']['input'];
+      readonly createdAt: CodecTypes['mongo/string@1']['input'] | null;
+      readonly createdBy: CodecTypes['mongo/string@1']['input'];
+      readonly manifest: CodecTypes['mongo/json@1']['input'];
+      readonly publicationClaim: CodecTypes['mongo/string@1']['input'] | null;
+      readonly publishedAt: CodecTypes['mongo/string@1']['input'] | null;
+      readonly publishedBy: CodecTypes['mongo/string@1']['input'] | null;
+      readonly retiredAt: CodecTypes['mongo/string@1']['input'] | null;
+      readonly retiredBy: CodecTypes['mongo/string@1']['input'] | null;
+      readonly retrievalStrategy: CodecTypes['mongo/string@1']['input'];
+      readonly status: CodecTypes['mongo/string@1']['input'];
+      readonly updatedAt: CodecTypes['mongo/string@1']['input'] | null;
+      readonly version: CodecTypes['mongo/double@1']['input'];
+    };
+    readonly KnowledgeDocument: {
+      readonly _id: CodecTypes['mongo/objectId@1']['input'];
+      readonly authority: CodecTypes['mongo/string@1']['input'];
+      readonly brandId: CodecTypes['mongo/string@1']['input'];
+      readonly classification: CodecTypes['mongo/string@1']['input'];
+      readonly collectionVersionId: CodecTypes['mongo/string@1']['input'];
+      readonly content: CodecTypes['mongo/string@1']['input'];
+      readonly contentHash: CodecTypes['mongo/string@1']['input'];
+      readonly createdAt: CodecTypes['mongo/string@1']['input'] | null;
+      readonly documentKey: CodecTypes['mongo/string@1']['input'];
+      readonly effectiveFrom: CodecTypes['mongo/string@1']['input'] | null;
+      readonly effectiveTo: CodecTypes['mongo/string@1']['input'] | null;
+      readonly mediaType: CodecTypes['mongo/string@1']['input'];
+      readonly ordinal: CodecTypes['mongo/double@1']['input'];
+      readonly owner: CodecTypes['mongo/string@1']['input'] | null;
+      readonly sourceUri: CodecTypes['mongo/string@1']['input'] | null;
+      readonly tags: CodecTypes['mongo/json@1']['input'] | null;
+      readonly title: CodecTypes['mongo/string@1']['input'];
+      readonly updatedAt: CodecTypes['mongo/string@1']['input'] | null;
     };
     readonly Migration: {
       readonly _id: CodecTypes['mongo/objectId@1']['input'];
@@ -2167,6 +2303,78 @@ export namespace Models {
     value: CodecTypes['mongo/json@1']['output'] | null;
     readonly [RelationKeys]?: never;
   };
+  export type unbound_KnowledgeChunk = {
+    _id: CodecTypes['mongo/objectId@1']['output'];
+    brandId: CodecTypes['mongo/string@1']['output'];
+    chunkKey: CodecTypes['mongo/string@1']['output'];
+    collectionVersionId: CodecTypes['mongo/string@1']['output'];
+    content: CodecTypes['mongo/string@1']['output'];
+    contentHash: CodecTypes['mongo/string@1']['output'];
+    createdAt: CodecTypes['mongo/string@1']['output'] | null;
+    documentId: CodecTypes['mongo/string@1']['output'];
+    heading: CodecTypes['mongo/string@1']['output'] | null;
+    ordinal: CodecTypes['mongo/double@1']['output'];
+    retrievalMetadata: CodecTypes['mongo/json@1']['output'] | null;
+    tags: CodecTypes['mongo/json@1']['output'] | null;
+    updatedAt: CodecTypes['mongo/string@1']['output'] | null;
+    readonly [RelationKeys]?: never;
+  };
+  export type unbound_KnowledgeCollection = {
+    _id: CodecTypes['mongo/objectId@1']['output'];
+    brandId: CodecTypes['mongo/string@1']['output'];
+    createdAt: CodecTypes['mongo/string@1']['output'] | null;
+    createdBy: CodecTypes['mongo/string@1']['output'];
+    description: CodecTypes['mongo/string@1']['output'] | null;
+    enabled: CodecTypes['mongo/bool@1']['output'];
+    key: CodecTypes['mongo/string@1']['output'];
+    latestVersionId: CodecTypes['mongo/string@1']['output'] | null;
+    name: CodecTypes['mongo/string@1']['output'];
+    nameLower: CodecTypes['mongo/string@1']['output'];
+    publishedVersionId: CodecTypes['mongo/string@1']['output'] | null;
+    updatedAt: CodecTypes['mongo/string@1']['output'] | null;
+    updatedBy: CodecTypes['mongo/string@1']['output'];
+    readonly [RelationKeys]?: never;
+  };
+  export type unbound_KnowledgeCollectionVersion = {
+    _id: CodecTypes['mongo/objectId@1']['output'];
+    brandId: CodecTypes['mongo/string@1']['output'];
+    collectionId: CodecTypes['mongo/string@1']['output'];
+    contentHash: CodecTypes['mongo/string@1']['output'];
+    createdAt: CodecTypes['mongo/string@1']['output'] | null;
+    createdBy: CodecTypes['mongo/string@1']['output'];
+    manifest: CodecTypes['mongo/json@1']['output'];
+    publicationClaim: CodecTypes['mongo/string@1']['output'] | null;
+    publishedAt: CodecTypes['mongo/string@1']['output'] | null;
+    publishedBy: CodecTypes['mongo/string@1']['output'] | null;
+    retiredAt: CodecTypes['mongo/string@1']['output'] | null;
+    retiredBy: CodecTypes['mongo/string@1']['output'] | null;
+    retrievalStrategy: CodecTypes['mongo/string@1']['output'];
+    status: CodecTypes['mongo/string@1']['output'];
+    updatedAt: CodecTypes['mongo/string@1']['output'] | null;
+    version: CodecTypes['mongo/double@1']['output'];
+    readonly [RelationKeys]?: never;
+  };
+  export type unbound_KnowledgeDocument = {
+    _id: CodecTypes['mongo/objectId@1']['output'];
+    authority: CodecTypes['mongo/string@1']['output'];
+    brandId: CodecTypes['mongo/string@1']['output'];
+    classification: CodecTypes['mongo/string@1']['output'];
+    collectionVersionId: CodecTypes['mongo/string@1']['output'];
+    content: CodecTypes['mongo/string@1']['output'];
+    contentHash: CodecTypes['mongo/string@1']['output'];
+    createdAt: CodecTypes['mongo/string@1']['output'] | null;
+    documentKey: CodecTypes['mongo/string@1']['output'];
+    effectiveFrom: CodecTypes['mongo/string@1']['output'] | null;
+    effectiveTo: CodecTypes['mongo/string@1']['output'] | null;
+    mediaType: CodecTypes['mongo/string@1']['output'];
+    ordinal: CodecTypes['mongo/double@1']['output'];
+    owner: CodecTypes['mongo/string@1']['output'] | null;
+    sourceUri: CodecTypes['mongo/string@1']['output'] | null;
+    tags: CodecTypes['mongo/json@1']['output'] | null;
+    title: CodecTypes['mongo/string@1']['output'];
+    updatedAt: CodecTypes['mongo/string@1']['output'] | null;
+    readonly [RelationKeys]?: never;
+  };
   export type unbound_Migration = {
     _id: CodecTypes['mongo/objectId@1']['output'];
     appVersion: CodecTypes['mongo/string@1']['output'] | null;
@@ -2507,6 +2715,10 @@ export declare const models: {
     HarvestRunChunk: Models.unbound_HarvestRunChunk;
     I18nBundle: Models.unbound_I18nBundle;
     I18nTranslation: Models.unbound_I18nTranslation;
+    KnowledgeChunk: Models.unbound_KnowledgeChunk;
+    KnowledgeCollection: Models.unbound_KnowledgeCollection;
+    KnowledgeCollectionVersion: Models.unbound_KnowledgeCollectionVersion;
+    KnowledgeDocument: Models.unbound_KnowledgeDocument;
     Migration: Models.unbound_Migration;
     NamedQuery: Models.unbound_NamedQuery;
     PathRule: Models.unbound_PathRule;
@@ -4068,6 +4280,210 @@ type ContractBase = Omit<
                 readonly validationLevel: 'strict';
               };
             };
+            readonly knowledgechunk: {
+              readonly kind: 'mongo-collection';
+              readonly validator: {
+                readonly jsonSchema: {
+                  readonly additionalProperties: false;
+                  readonly bsonType: 'object';
+                  readonly properties: {
+                    readonly _id: { readonly bsonType: 'objectId' };
+                    readonly brandId: { readonly bsonType: 'string' };
+                    readonly chunkKey: { readonly bsonType: 'string' };
+                    readonly collectionVersionId: { readonly bsonType: 'string' };
+                    readonly content: { readonly bsonType: 'string' };
+                    readonly contentHash: { readonly bsonType: 'string' };
+                    readonly createdAt: { readonly bsonType: readonly ['null', 'string'] };
+                    readonly documentId: { readonly bsonType: 'string' };
+                    readonly heading: { readonly bsonType: readonly ['null', 'string'] };
+                    readonly ordinal: { readonly bsonType: 'double' };
+                    readonly retrievalMetadata: {
+                      readonly bsonType: readonly [
+                        'object',
+                        'array',
+                        'string',
+                        'double',
+                        'int',
+                        'long',
+                        'bool',
+                        'null',
+                      ];
+                    };
+                    readonly tags: {
+                      readonly bsonType: readonly [
+                        'object',
+                        'array',
+                        'string',
+                        'double',
+                        'int',
+                        'long',
+                        'bool',
+                        'null',
+                      ];
+                    };
+                    readonly updatedAt: { readonly bsonType: readonly ['null', 'string'] };
+                  };
+                  readonly required: readonly [
+                    '_id',
+                    'brandId',
+                    'chunkKey',
+                    'collectionVersionId',
+                    'content',
+                    'contentHash',
+                    'documentId',
+                    'ordinal',
+                  ];
+                };
+                readonly kind: 'mongo-validator';
+                readonly validationAction: 'error';
+                readonly validationLevel: 'strict';
+              };
+            };
+            readonly knowledgecollection: {
+              readonly kind: 'mongo-collection';
+              readonly validator: {
+                readonly jsonSchema: {
+                  readonly additionalProperties: false;
+                  readonly bsonType: 'object';
+                  readonly properties: {
+                    readonly _id: { readonly bsonType: 'objectId' };
+                    readonly brandId: { readonly bsonType: 'string' };
+                    readonly createdAt: { readonly bsonType: readonly ['null', 'string'] };
+                    readonly createdBy: { readonly bsonType: 'string' };
+                    readonly description: { readonly bsonType: readonly ['null', 'string'] };
+                    readonly enabled: { readonly bsonType: 'bool' };
+                    readonly key: { readonly bsonType: 'string' };
+                    readonly latestVersionId: { readonly bsonType: readonly ['null', 'string'] };
+                    readonly name: { readonly bsonType: 'string' };
+                    readonly nameLower: { readonly bsonType: 'string' };
+                    readonly publishedVersionId: { readonly bsonType: readonly ['null', 'string'] };
+                    readonly updatedAt: { readonly bsonType: readonly ['null', 'string'] };
+                    readonly updatedBy: { readonly bsonType: 'string' };
+                  };
+                  readonly required: readonly [
+                    '_id',
+                    'brandId',
+                    'createdBy',
+                    'enabled',
+                    'key',
+                    'name',
+                    'nameLower',
+                    'updatedBy',
+                  ];
+                };
+                readonly kind: 'mongo-validator';
+                readonly validationAction: 'error';
+                readonly validationLevel: 'strict';
+              };
+            };
+            readonly knowledgecollectionversion: {
+              readonly kind: 'mongo-collection';
+              readonly validator: {
+                readonly jsonSchema: {
+                  readonly additionalProperties: false;
+                  readonly bsonType: 'object';
+                  readonly properties: {
+                    readonly _id: { readonly bsonType: 'objectId' };
+                    readonly brandId: { readonly bsonType: 'string' };
+                    readonly collectionId: { readonly bsonType: 'string' };
+                    readonly contentHash: { readonly bsonType: 'string' };
+                    readonly createdAt: { readonly bsonType: readonly ['null', 'string'] };
+                    readonly createdBy: { readonly bsonType: 'string' };
+                    readonly manifest: {
+                      readonly bsonType: readonly [
+                        'object',
+                        'array',
+                        'string',
+                        'double',
+                        'int',
+                        'long',
+                        'bool',
+                        'null',
+                      ];
+                    };
+                    readonly publicationClaim: { readonly bsonType: readonly ['null', 'string'] };
+                    readonly publishedAt: { readonly bsonType: readonly ['null', 'string'] };
+                    readonly publishedBy: { readonly bsonType: readonly ['null', 'string'] };
+                    readonly retiredAt: { readonly bsonType: readonly ['null', 'string'] };
+                    readonly retiredBy: { readonly bsonType: readonly ['null', 'string'] };
+                    readonly retrievalStrategy: { readonly bsonType: 'string' };
+                    readonly status: { readonly bsonType: 'string' };
+                    readonly updatedAt: { readonly bsonType: readonly ['null', 'string'] };
+                    readonly version: { readonly bsonType: 'double' };
+                  };
+                  readonly required: readonly [
+                    '_id',
+                    'brandId',
+                    'collectionId',
+                    'contentHash',
+                    'createdBy',
+                    'manifest',
+                    'retrievalStrategy',
+                    'status',
+                    'version',
+                  ];
+                };
+                readonly kind: 'mongo-validator';
+                readonly validationAction: 'error';
+                readonly validationLevel: 'strict';
+              };
+            };
+            readonly knowledgedocument: {
+              readonly kind: 'mongo-collection';
+              readonly validator: {
+                readonly jsonSchema: {
+                  readonly additionalProperties: false;
+                  readonly bsonType: 'object';
+                  readonly properties: {
+                    readonly _id: { readonly bsonType: 'objectId' };
+                    readonly authority: { readonly bsonType: 'string' };
+                    readonly brandId: { readonly bsonType: 'string' };
+                    readonly classification: { readonly bsonType: 'string' };
+                    readonly collectionVersionId: { readonly bsonType: 'string' };
+                    readonly content: { readonly bsonType: 'string' };
+                    readonly contentHash: { readonly bsonType: 'string' };
+                    readonly createdAt: { readonly bsonType: readonly ['null', 'string'] };
+                    readonly documentKey: { readonly bsonType: 'string' };
+                    readonly effectiveFrom: { readonly bsonType: readonly ['null', 'string'] };
+                    readonly effectiveTo: { readonly bsonType: readonly ['null', 'string'] };
+                    readonly mediaType: { readonly bsonType: 'string' };
+                    readonly ordinal: { readonly bsonType: 'double' };
+                    readonly owner: { readonly bsonType: readonly ['null', 'string'] };
+                    readonly sourceUri: { readonly bsonType: readonly ['null', 'string'] };
+                    readonly tags: {
+                      readonly bsonType: readonly [
+                        'object',
+                        'array',
+                        'string',
+                        'double',
+                        'int',
+                        'long',
+                        'bool',
+                        'null',
+                      ];
+                    };
+                    readonly title: { readonly bsonType: 'string' };
+                    readonly updatedAt: { readonly bsonType: readonly ['null', 'string'] };
+                  };
+                  readonly required: readonly [
+                    '_id',
+                    'authority',
+                    'brandId',
+                    'classification',
+                    'collectionVersionId',
+                    'content',
+                    'contentHash',
+                    'documentKey',
+                    'mediaType',
+                    'ordinal',
+                    'title',
+                  ];
+                };
+                readonly kind: 'mongo-validator';
+                readonly validationAction: 'error';
+                readonly validationLevel: 'strict';
+              };
+            };
             readonly migration: {
               readonly indexes: readonly [
                 {
@@ -5152,6 +5568,22 @@ type ContractBase = Omit<
     readonly i18ntranslation: {
       readonly namespace: '__unbound__' & NamespaceId;
       readonly model: 'I18nTranslation';
+    };
+    readonly knowledgechunk: {
+      readonly namespace: '__unbound__' & NamespaceId;
+      readonly model: 'KnowledgeChunk';
+    };
+    readonly knowledgecollection: {
+      readonly namespace: '__unbound__' & NamespaceId;
+      readonly model: 'KnowledgeCollection';
+    };
+    readonly knowledgecollectionversion: {
+      readonly namespace: '__unbound__' & NamespaceId;
+      readonly model: 'KnowledgeCollectionVersion';
+    };
+    readonly knowledgedocument: {
+      readonly namespace: '__unbound__' & NamespaceId;
+      readonly model: 'KnowledgeDocument';
     };
     readonly migration: {
       readonly namespace: '__unbound__' & NamespaceId;
@@ -7790,6 +8222,346 @@ type ContractBase = Omit<
                 readonly uid: { readonly field: 'uid' };
                 readonly updatedAt: { readonly field: 'updatedAt' };
                 readonly value: { readonly field: 'value' };
+              };
+            };
+          };
+          readonly KnowledgeChunk: {
+            readonly fields: {
+              readonly _id: {
+                readonly nullable: false;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/objectId@1' };
+              };
+              readonly brandId: {
+                readonly nullable: false;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/string@1' };
+              };
+              readonly chunkKey: {
+                readonly nullable: false;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/string@1' };
+              };
+              readonly collectionVersionId: {
+                readonly nullable: false;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/string@1' };
+              };
+              readonly content: {
+                readonly nullable: false;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/string@1' };
+              };
+              readonly contentHash: {
+                readonly nullable: false;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/string@1' };
+              };
+              readonly createdAt: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/string@1' };
+              };
+              readonly documentId: {
+                readonly nullable: false;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/string@1' };
+              };
+              readonly heading: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/string@1' };
+              };
+              readonly ordinal: {
+                readonly nullable: false;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/double@1' };
+              };
+              readonly retrievalMetadata: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/json@1' };
+              };
+              readonly tags: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/json@1' };
+              };
+              readonly updatedAt: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/string@1' };
+              };
+            };
+            readonly relations: Record<string, never>;
+            readonly storage: {
+              readonly collection: 'knowledgechunk';
+              readonly fields: {
+                readonly _id: { readonly field: '_id' };
+                readonly brandId: { readonly field: 'brandId' };
+                readonly chunkKey: { readonly field: 'chunkKey' };
+                readonly collectionVersionId: { readonly field: 'collectionVersionId' };
+                readonly content: { readonly field: 'content' };
+                readonly contentHash: { readonly field: 'contentHash' };
+                readonly createdAt: { readonly field: 'createdAt' };
+                readonly documentId: { readonly field: 'documentId' };
+                readonly heading: { readonly field: 'heading' };
+                readonly ordinal: { readonly field: 'ordinal' };
+                readonly retrievalMetadata: { readonly field: 'retrievalMetadata' };
+                readonly tags: { readonly field: 'tags' };
+                readonly updatedAt: { readonly field: 'updatedAt' };
+              };
+            };
+          };
+          readonly KnowledgeCollection: {
+            readonly fields: {
+              readonly _id: {
+                readonly nullable: false;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/objectId@1' };
+              };
+              readonly brandId: {
+                readonly nullable: false;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/string@1' };
+              };
+              readonly createdAt: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/string@1' };
+              };
+              readonly createdBy: {
+                readonly nullable: false;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/string@1' };
+              };
+              readonly description: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/string@1' };
+              };
+              readonly enabled: {
+                readonly nullable: false;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/bool@1' };
+              };
+              readonly key: {
+                readonly nullable: false;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/string@1' };
+              };
+              readonly latestVersionId: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/string@1' };
+              };
+              readonly name: {
+                readonly nullable: false;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/string@1' };
+              };
+              readonly nameLower: {
+                readonly nullable: false;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/string@1' };
+              };
+              readonly publishedVersionId: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/string@1' };
+              };
+              readonly updatedAt: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/string@1' };
+              };
+              readonly updatedBy: {
+                readonly nullable: false;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/string@1' };
+              };
+            };
+            readonly relations: Record<string, never>;
+            readonly storage: {
+              readonly collection: 'knowledgecollection';
+              readonly fields: {
+                readonly _id: { readonly field: '_id' };
+                readonly brandId: { readonly field: 'brandId' };
+                readonly createdAt: { readonly field: 'createdAt' };
+                readonly createdBy: { readonly field: 'createdBy' };
+                readonly description: { readonly field: 'description' };
+                readonly enabled: { readonly field: 'enabled' };
+                readonly key: { readonly field: 'key' };
+                readonly latestVersionId: { readonly field: 'latestVersionId' };
+                readonly name: { readonly field: 'name' };
+                readonly nameLower: { readonly field: 'nameLower' };
+                readonly publishedVersionId: { readonly field: 'publishedVersionId' };
+                readonly updatedAt: { readonly field: 'updatedAt' };
+                readonly updatedBy: { readonly field: 'updatedBy' };
+              };
+            };
+          };
+          readonly KnowledgeCollectionVersion: {
+            readonly fields: {
+              readonly _id: {
+                readonly nullable: false;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/objectId@1' };
+              };
+              readonly brandId: {
+                readonly nullable: false;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/string@1' };
+              };
+              readonly collectionId: {
+                readonly nullable: false;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/string@1' };
+              };
+              readonly contentHash: {
+                readonly nullable: false;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/string@1' };
+              };
+              readonly createdAt: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/string@1' };
+              };
+              readonly createdBy: {
+                readonly nullable: false;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/string@1' };
+              };
+              readonly manifest: {
+                readonly nullable: false;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/json@1' };
+              };
+              readonly publicationClaim: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/string@1' };
+              };
+              readonly publishedAt: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/string@1' };
+              };
+              readonly publishedBy: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/string@1' };
+              };
+              readonly retiredAt: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/string@1' };
+              };
+              readonly retiredBy: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/string@1' };
+              };
+              readonly retrievalStrategy: {
+                readonly nullable: false;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/string@1' };
+              };
+              readonly status: {
+                readonly nullable: false;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/string@1' };
+              };
+              readonly updatedAt: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/string@1' };
+              };
+              readonly version: {
+                readonly nullable: false;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/double@1' };
+              };
+            };
+            readonly relations: Record<string, never>;
+            readonly storage: {
+              readonly collection: 'knowledgecollectionversion';
+              readonly fields: {
+                readonly _id: { readonly field: '_id' };
+                readonly brandId: { readonly field: 'brandId' };
+                readonly collectionId: { readonly field: 'collectionId' };
+                readonly contentHash: { readonly field: 'contentHash' };
+                readonly createdAt: { readonly field: 'createdAt' };
+                readonly createdBy: { readonly field: 'createdBy' };
+                readonly manifest: { readonly field: 'manifest' };
+                readonly publicationClaim: { readonly field: 'publicationClaim' };
+                readonly publishedAt: { readonly field: 'publishedAt' };
+                readonly publishedBy: { readonly field: 'publishedBy' };
+                readonly retiredAt: { readonly field: 'retiredAt' };
+                readonly retiredBy: { readonly field: 'retiredBy' };
+                readonly retrievalStrategy: { readonly field: 'retrievalStrategy' };
+                readonly status: { readonly field: 'status' };
+                readonly updatedAt: { readonly field: 'updatedAt' };
+                readonly version: { readonly field: 'version' };
+              };
+            };
+          };
+          readonly KnowledgeDocument: {
+            readonly fields: {
+              readonly _id: {
+                readonly nullable: false;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/objectId@1' };
+              };
+              readonly authority: {
+                readonly nullable: false;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/string@1' };
+              };
+              readonly brandId: {
+                readonly nullable: false;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/string@1' };
+              };
+              readonly classification: {
+                readonly nullable: false;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/string@1' };
+              };
+              readonly collectionVersionId: {
+                readonly nullable: false;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/string@1' };
+              };
+              readonly content: {
+                readonly nullable: false;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/string@1' };
+              };
+              readonly contentHash: {
+                readonly nullable: false;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/string@1' };
+              };
+              readonly createdAt: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/string@1' };
+              };
+              readonly documentKey: {
+                readonly nullable: false;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/string@1' };
+              };
+              readonly effectiveFrom: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/string@1' };
+              };
+              readonly effectiveTo: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/string@1' };
+              };
+              readonly mediaType: {
+                readonly nullable: false;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/string@1' };
+              };
+              readonly ordinal: {
+                readonly nullable: false;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/double@1' };
+              };
+              readonly owner: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/string@1' };
+              };
+              readonly sourceUri: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/string@1' };
+              };
+              readonly tags: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/json@1' };
+              };
+              readonly title: {
+                readonly nullable: false;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/string@1' };
+              };
+              readonly updatedAt: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/string@1' };
+              };
+            };
+            readonly relations: Record<string, never>;
+            readonly storage: {
+              readonly collection: 'knowledgedocument';
+              readonly fields: {
+                readonly _id: { readonly field: '_id' };
+                readonly authority: { readonly field: 'authority' };
+                readonly brandId: { readonly field: 'brandId' };
+                readonly classification: { readonly field: 'classification' };
+                readonly collectionVersionId: { readonly field: 'collectionVersionId' };
+                readonly content: { readonly field: 'content' };
+                readonly contentHash: { readonly field: 'contentHash' };
+                readonly createdAt: { readonly field: 'createdAt' };
+                readonly documentKey: { readonly field: 'documentKey' };
+                readonly effectiveFrom: { readonly field: 'effectiveFrom' };
+                readonly effectiveTo: { readonly field: 'effectiveTo' };
+                readonly mediaType: { readonly field: 'mediaType' };
+                readonly ordinal: { readonly field: 'ordinal' };
+                readonly owner: { readonly field: 'owner' };
+                readonly sourceUri: { readonly field: 'sourceUri' };
+                readonly tags: { readonly field: 'tags' };
+                readonly title: { readonly field: 'title' };
+                readonly updatedAt: { readonly field: 'updatedAt' };
               };
             };
           };

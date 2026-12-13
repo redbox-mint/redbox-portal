@@ -1,3 +1,4 @@
+import { getKnowledgeRepository as knowledgeStore } from '../persistence/knowledge/runtime';
 import { getGenerationModelRepository as modelRepository } from '../persistence/generation-model/runtime';
 import { getReferenceRepositories } from '../persistence/runtime';
 import { resolveOptionLabels } from './generation/option-labels';
@@ -5,9 +6,6 @@ import { GENERATION_QUESTION_OPTION_LIMIT } from '@researchdatabox/sails-ng-comm
 import { pointersOverlap } from './GenerationBindingService';
 import { requireProfileModel } from './GenerationProfileService';
 import type { GenerationBindingAttributes } from '../waterline-models/GenerationBinding';
-import type { KnowledgeChunkAttributes } from '../waterline-models/KnowledgeChunk';
-import type { KnowledgeCollectionVersionAttributes } from '../waterline-models/KnowledgeCollectionVersion';
-import type { KnowledgeCollectionAttributes } from '../waterline-models/KnowledgeCollection';
 import type { RecordTypeAttributes } from '../waterline-models/RecordType';
 import { randomUUID } from 'node:crypto';
 import { firstValueFrom } from 'rxjs';
@@ -86,12 +84,12 @@ export namespace Services {
         const c = await modelRepository().connection(brandId, deployment.connectionId);
         if (c) models.push({ id: deployment.id, key: deployment.key, name: deployment.name, version: deployment.version, provider: c.name, available: c.enabled && sails.config.generation.adapters.includes(c.adapterId) });
       }
-      const collections = requireWaterlineRows<KnowledgeCollectionAttributes>(await KnowledgeCollection.find({ brandId, enabled: true }), 'KnowledgeCollection');
+      const collections = await knowledgeStore().collections(brandId);
       const guidance: ProfileOverview['guidance'] = [];
       for (const collection of collections) {
-        const versions = requireWaterlineRows<KnowledgeCollectionVersionAttributes>(await KnowledgeCollectionVersion.find({ brandId, collectionId: collection.id, status: 'published' }), 'KnowledgeCollectionVersion');
+        const versions = await knowledgeStore().publishedForCollection(brandId, collection.id);
         for (const version of versions.sort((a, b) => b.version - a.version)) {
-          const chunks = requireWaterlineRows<KnowledgeChunkAttributes>(await KnowledgeChunk.find({ brandId, collectionVersionId: version.id }), 'KnowledgeChunk');
+          const chunks = await knowledgeStore().chunks(brandId, [version.id]);
           guidance.push({ id: version.id, name: collection.name, version: version.version, topics: [...new Set(chunks.flatMap(c => c.tags ?? []))].sort() });
         }
       }

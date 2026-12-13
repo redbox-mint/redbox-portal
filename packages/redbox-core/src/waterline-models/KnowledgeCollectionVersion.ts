@@ -1,4 +1,5 @@
 /// <reference path="../sails.ts" />
+import type { KnowledgeCollectionVersionAttributes } from '../model/generation/Knowledge';
 import { Attr, BeforeCreate, BeforeUpdate, Entity, toWaterlineModelDef } from '../decorators';
 import { normalizeVersion, rejectPublishedUpdate } from './generation-model-helpers';
 import { canonicalHash } from '../model/generation';
@@ -30,10 +31,6 @@ export class KnowledgeCollectionVersionClass {
   @Attr({ type: 'string' }) public retiredAt?: string;
 }
 export const KnowledgeCollectionVersionWLDef = toWaterlineModelDef(KnowledgeCollectionVersionClass);
-export interface KnowledgeCollectionVersionAttributes extends Sails.WaterlineAttributes {
-  brandId: string; collectionId: string; version: number; status: string; manifest: Record<string, unknown>;
-  retrievalStrategy: string; contentHash: string; createdBy: string; publishedBy?: string; publishedAt?: string;
-  retiredBy?: string; retiredAt?: string;
-}
+export type { KnowledgeCollectionVersionAttributes } from '../model/generation/Knowledge';
 export interface KnowledgeCollectionVersionWaterlineModel extends Sails.Model<KnowledgeCollectionVersionAttributes> { attributes: KnowledgeCollectionVersionAttributes; }
 declare global { const KnowledgeCollectionVersion: KnowledgeCollectionVersionWaterlineModel; }
