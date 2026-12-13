@@ -46,12 +46,12 @@ export async function bootstrapRecordSchema(): Promise<void> {
  * in the correct order. Hook bootstraps run after this completes.
  */
 export async function coreBootstrap(): Promise<void> {
-  if (sails.config.appmode?.refreshConfiguredDefinitions) {
-    assertDefinitionRefreshDatastores([RecordType, WorkflowStep, Form]);
-  }
   // migrate:safe does not apply Waterline index declarations. Finish native DDL
   // before bootstrap can start capture jobs or delivery workers.
   await ensureSiemDeliveryStorage();
+  if (sails.config.appmode?.refreshConfiguredDefinitions) {
+    assertDefinitionRefreshDatastores([RecordType, WorkflowStep, Form]);
+  }
   const schedule = require('node-schedule');
 
   await sails.services.emailtemplateservice.bootstrap();
