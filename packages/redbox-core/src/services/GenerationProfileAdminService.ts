@@ -15,7 +15,7 @@ import { z } from 'zod';
 import type { GenerationProfileDefinition, ProfileProblem, ProfileOverview, ProfileSummary, ProfileTestResult, ProfileVersion } from '@researchdatabox/sails-ng-common';
 import { Services as services } from '../CoreService';
 import { canonicalHash, GenerationError, type GenerationEvidence, type GenerationFrozenInput } from '../model/generation';
-import { requireService, requireWaterlineRows } from './generation/require-service';
+import { requireService, requireRepositoryRows } from './generation/require-service';
 import { profileDefinitionSchema, profileTestCaseSchema } from './generation/profile-admin-validation';
 import { profileFormFields } from './generation/profile-admin-fields';
 import { buildEvidenceAliases } from './GenerationSchemaService';
@@ -60,7 +60,7 @@ export namespace Services {
         const label = translate(key);
         return label === key ? name.replace(/([a-z])([A-Z])/g, '$1 $2').replace(/[-_]+/g, ' ').replace(/^./, c => c.toUpperCase()) : label;
       };
-      const types = requireWaterlineRows<RecordTypeAttributes>(await getReferenceRepositories().recordTypes.listForBrand(brandId), 'RecordType');
+      const types = requireRepositoryRows<RecordTypeAttributes>(await getReferenceRepositories().recordTypes.listForBrand(brandId), 'RecordType');
       const rows = await firstValueFrom(FormsService.listForms(brandId));
       const admin = RolesService.getAdmin(brand);
       if (!admin) throw new GenerationError('GENERATION_SOURCE_FORBIDDEN', 'Brand Admin role unavailable');

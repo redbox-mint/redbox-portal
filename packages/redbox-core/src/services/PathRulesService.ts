@@ -59,6 +59,7 @@ export namespace Services {
     protected override _exportedMethods: string[] = [
       'bootstrap',
       'getRulesFromPath',
+      'loadRules',
       'canRead',
       'canWrite'
     ]

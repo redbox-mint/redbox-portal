@@ -1,4 +1,4 @@
-import { buildInvalidNewRecordError } from '../../decorators';
+import { buildInvalidNewRecordError } from '../../persistence/validationErrors';
 import {
   containsEmbeddedSecret,
   normalizeStableEntity,
@@ -7,6 +7,7 @@ import {
   normalizeVersion,
 } from './generation-model-helpers';
 
+export const DEFAULT_CONNECTION_TIMEOUT_MS = 90_000;
 export const normalizeConnection = (record: Record<string, unknown>, callback: (error?: Error) => void) => {
   if (
     record.timeoutMs !== undefined &&

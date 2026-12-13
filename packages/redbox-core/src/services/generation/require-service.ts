@@ -16,7 +16,7 @@ export function requireService<T extends object>(name: string, methodNames: read
   return service;
 }
 
-export function requireWaterlineRows<T>(value: unknown, modelName: string): T[] {
+export function requireRepositoryRows<T>(value: unknown, modelName: string): T[] {
   if (!Array.isArray(value)) {
     throw new GenerationError('GENERATION_INVALID_STATE', `Expected a row collection from '${modelName}'`);
   }

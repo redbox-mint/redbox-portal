@@ -26,9 +26,9 @@ Pages sort by timestamp and ID so rows with matching timestamps have a stable or
 
 Deploy the backend and Angular assets together. The UI needs the totals and chunk endpoint supplied by the backend.
 
-For `sails-mongo`, startup waits for `HarvestRunService.init()` to create the indexes defined in `packages/redbox-core/src/utilities/HarvestRunIndexes.ts`. The Waterline models use the same definitions. This provisions compound indexes even with `migrate: safe`. Other adapters need their own index management.
+Startup checks the managed harvest indexes. Stop writers and back up the database before running `npm run persistence:indexes -- --inspect`. Resolve duplicates, run `npm run persistence:indexes -- --ensure`, then inspect again before restarting. See [index preparation](Persistence-Index-Preparation.md).
 
-Index creation is safe to repeat and preserves existing records and indexes. Initial builds can extend startup time, and the MongoDB user needs permission to create indexes. Before deployment, check for duplicate values in these unique keys:
+Index creation is safe to repeat and preserves existing records and indexes. Initial builds can extend maintenance time, and the MongoDB user needs permission to create indexes. Before deployment, check for duplicate values in these unique keys:
 
 - Runs: `(brandId, recordType, sourceName, sourceRunId)`.
 - Chunks: `(runId, contentHash, attempt)`.

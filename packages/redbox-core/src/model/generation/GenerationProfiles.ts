@@ -1,5 +1,5 @@
 import { normalizeStableEntity } from './generation-model-helpers';
-import { buildInvalidNewRecordError } from '../../decorators';
+import { buildInvalidNewRecordError } from '../../persistence/validationErrors';
 import type { GenerationProfileDefinitionV1 } from '.';
 export interface GenerationBindingAttributes {
   id: string;

@@ -100,7 +100,10 @@ export interface SavedGridScope {
   brandId: string;
   portal: string;
 }
-export interface SavedGridRow extends Sails.WaterlineAttributes {
+export interface SavedGridRow  {
+  id: string;
+  createdAt?: string;
+  updatedAt?: string;
   brandId: string;
   portal: string;
   definition: SavedGridDefinition;

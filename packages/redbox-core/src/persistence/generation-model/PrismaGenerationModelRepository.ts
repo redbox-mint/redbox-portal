@@ -1,10 +1,11 @@
 import { ObjectId, type Db } from 'mongodb';
 import type { CorePrismaClient } from '../prisma/client';
-import { buildInvalidNewRecordError } from '../../decorators';
+import { buildInvalidNewRecordError } from '../../persistence/validationErrors';
 import { canonicalHash } from '../../model/generation';
 import { generationDeploymentContent, normalizedSlug } from '../../model/generation/generation-model-helpers';
 import {
   normalizeConnection,
+  DEFAULT_CONNECTION_TIMEOUT_MS,
   normalizeDeployment,
   type ProviderSettings,
   type DraftSettings,
@@ -38,7 +39,7 @@ function settings(brandId: string, input: ProviderSettings | NewConnection) {
     secretRef = '',
     nonSecretHeaders,
     dataPolicy,
-    timeoutMs = 90000,
+    timeoutMs = DEFAULT_CONNECTION_TIMEOUT_MS,
   } = input;
   required(key, name, adapterId, authStrategy);
   if (

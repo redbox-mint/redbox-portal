@@ -1,5 +1,5 @@
 import { canonicalHash } from './canonical';
-import { buildInvalidNewRecordError, buildInvalidUpdateRecordError } from '../../decorators';
+import { buildInvalidNewRecordError, buildInvalidUpdateRecordError } from '../../persistence/validationErrors';
 
 export type LifecycleCallback = (error?: Error) => void;
 
