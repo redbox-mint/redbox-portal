@@ -109,9 +109,13 @@ export namespace Controllers {
       const roles = await repository.list('role', { branding: brandId });
       const links = await repository.list('userlink', { brandId, status: 'active' });
       const edges = await repository.memberships('role_users', roles.map(role => role.id));
-      const ids = _.uniq([...edges.map(edge => edge.user_roles), ...links.map(link => link.secondaryUserId)]);
+      const memberIds = new Set(edges.map(edge => edge.user_roles));
+      const ids = _.uniq([...memberIds, ...links.map(link => link.secondaryUserId)]);
       const users = ids.length ? await repository.list('user', { and: [dbQuery, { id: ids }] }) : [];
-      let userRecords = await this.enrichUsersWithLinkMetadata(users, links);
+      // Mongo does not preserve the order of an ID filter. Keep role members
+      // ahead of link-only aliases without fetching overlapping accounts twice.
+      const [members, aliases] = _.partition(users, user => memberIds.has(String(user.id)));
+      let userRecords = await this.enrichUsersWithLinkMetadata([...members, ...aliases], links);
       userRecords = await UsersService.enrichUsersWithEffectiveDisabledState(userRecords);
 
       if (!includeDisabled) {
