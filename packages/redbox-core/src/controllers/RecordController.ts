@@ -46,7 +46,6 @@ import {
 import { DateTime } from 'luxon';
 import { Server as TusServer, EVENTS } from '@tus/server';
 import type { Upload } from '@tus/server';
-import { default as checkDiskSpace } from 'check-disk-space';
 import { FormAttributes } from '../persistence/rows';
 import { ContextVariableUtils } from '../utilities/ContextVariableUtils';
 import {

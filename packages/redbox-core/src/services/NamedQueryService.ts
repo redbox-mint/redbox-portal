@@ -30,7 +30,6 @@ import * as fs from 'node:fs/promises';
 import * as path from 'node:path';
 import { DateTime } from 'luxon';
 import { ListAPIResponse } from '../model/ListAPIResponse';
-import { firstValueFrom } from 'rxjs';
 import { BrandingModel } from '../model/storage/BrandingModel';
 import { RecordModel } from '../model/storage/RecordModel';
 import type { RecordsService } from '../RecordsService';
