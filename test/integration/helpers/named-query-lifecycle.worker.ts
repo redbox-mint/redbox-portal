@@ -38,7 +38,19 @@ async function main() {
       {
         recordContractContributorState,
         hooks: { grunt: false },
-        port: 1501,
+        host: '127.0.0.1',
+        port: 0,
+        solr: {
+          cores: {
+            default: {
+              options: {
+                host: process.env.NAMED_QUERY_LIFECYCLE_SOLR_HOST,
+                port: process.env.NAMED_QUERY_LIFECYCLE_SOLR_PORT,
+              },
+            },
+          },
+        },
+        redboxSession: { cookie: { secure: 'auto' }, mongoUrl },
         log: { level: 'warn' },
         datastores: {
           mongodb: { url: mongoUrl },

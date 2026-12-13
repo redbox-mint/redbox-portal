@@ -1,3 +1,4 @@
+export { prepareSelectedPersistenceIndexes } from './dist/persistence/maintenance';
 export * as branding from './dist/persistence/branding/runtime';
 export * as rendition from './dist/persistence/rendition-job/runtime';
 export { renditionJobOperations } from './dist/persistence/rendition-job/PrismaRenditionJobRepository';

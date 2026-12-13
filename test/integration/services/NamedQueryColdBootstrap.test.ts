@@ -6,6 +6,8 @@ import { tmpdir } from 'node:os';
 import * as path from 'node:path';
 import { promisify } from 'node:util';
 import { MongoClient } from 'mongodb';
+import { cleanupPersistence } from '@researchdatabox/redbox-core';
+import { prepareSelectedPersistenceIndexes } from '@researchdatabox/redbox-core/testing';
 import { lifecycleDefinitions, lifecycleOid } from '../helpers/named-query-lifecycle.fixtures';
 
 /** Two fresh application processes, not a re-import into the suite's warm Sails instance. */
@@ -29,6 +31,17 @@ describe('named query cold bootstrap and process restart', function () {
     client = await MongoClient.connect(mongoUrl);
     assert.deepEqual(await client.db().listCollections().toArray(), [], 'cold database must be empty');
     assert.deepEqual(await client.db(storageDatabase).listCollections().toArray(), [], 'cold storage must be empty');
+    // Production lift only inspects indexes. Use a separate pool so fixture
+    // preparation cannot modify the outer application's configured databases.
+    const fixture = {
+      config: { datastores: { mongodb: { url: mongoUrl }, redboxStorage: { url: storageUrl } } },
+    } as unknown as Sails.Application;
+    try {
+      const report = await prepareSelectedPersistenceIndexes(fixture, 'ensure');
+      assert.equal(report.ready, true, 'cold lifecycle fixture indexes must be ready');
+    } finally {
+      await cleanupPersistence(fixture);
+    }
     root = await fs.mkdtemp(path.join(tmpdir(), 'named-query-lifecycle-'));
     await fs.mkdir(path.join(root, 'namedqueries'));
     for (const [name, definition] of Object.entries(lifecycleDefinitions(recordOid))) {
@@ -82,9 +95,14 @@ describe('named query cold bootstrap and process restart', function () {
         {
           env: {
             ...process.env,
+            sails__redboxSession_mongoUrl: mongoUrl,
+            sails__datastores__mongodb__url: mongoUrl,
+            sails__datastores__redboxStorage__url: storageUrl,
             NAMED_QUERY_LIFECYCLE_MONGO_URL: mongoUrl,
             NAMED_QUERY_LIFECYCLE_STORAGE_URL: storageUrl,
             NAMED_QUERY_LIFECYCLE_OID: recordOid,
+            NAMED_QUERY_LIFECYCLE_SOLR_HOST: sails.config.solr.cores.default.options.host,
+            NAMED_QUERY_LIFECYCLE_SOLR_PORT: String(sails.config.solr.cores.default.options.port),
           },
           timeout: 210_000,
           killSignal: 'SIGKILL',
