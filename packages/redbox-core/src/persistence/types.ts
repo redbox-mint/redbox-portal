@@ -17,6 +17,7 @@ export type PersistenceGroup =
   | 'vocabulary'
   | 'branding'
   | 'email'
+  | 'saved-grid'
   | 'storage';
 
 /** A resource must stop accepting work and await in-flight work before pools close. */

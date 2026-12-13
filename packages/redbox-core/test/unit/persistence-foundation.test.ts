@@ -3,7 +3,7 @@ import { createSecureContext } from 'node:tls';
 import { definePersistenceGroup } from '../../src/persistence/groupRuntime';
 import * as sinon from 'sinon';
 import { resolveDatastore } from '../../src/persistence/mongodb/configuration';
-import { assertPersistenceConfiguration, groupBackends } from '../../src/persistence/selection';
+import { assertPersistenceConfiguration, groupBackends, persistenceGroups } from '../../src/persistence/selection';
 import {
   initializePersistence,
   cleanupPersistence,
@@ -23,6 +23,8 @@ describe('driver persistence foundation', function () {
     assert.equal(backends.identity, 'waterline');
     assert.equal(backends.storage, 'waterline');
     assert.equal(backends.reference, 'prisma');
+    assert.ok(persistenceGroups.includes('saved-grid'));
+    assert.equal(backends['saved-grid'], 'prisma');
     const resolved = resolveDatastore({ adapter: 'sails-mongo', url: 'mongodb://host/fixture', migrate: 'safe' });
     assert.equal(resolved.database, 'fixture');
   });
