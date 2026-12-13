@@ -841,7 +841,8 @@ export class RepeatableComponent extends FormFieldBaseComponent<Array<unknown>> 
       this.loggerService.warn(`${this.logName}: repeatable element layout was not initialised for`, elemFieldEntry);
       return wrapperRef;
     }
-    layoutInstance.parentDisabled = () => this.rowsDisabled || !this.rowControlsAligned;
+    // Rows locked at runtime disable the control, not the config, so include read-only state.
+    layoutInstance.parentDisabled = () => this.rowsDisabled || this.isReadonly || !this.rowControlsAligned;
     layoutInstance.canChangeRows = () => this.canChangeRows;
     layoutInstance.removeFn = this.removeElementFn(elemEntry);
     layoutInstance.moveUpFn = this.moveElementFn(elemEntry, -1);
