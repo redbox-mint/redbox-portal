@@ -29,6 +29,7 @@ export async function prepareSelectedPersistenceIndexes(
   const generationModel = require('./generation-model/preflight') as typeof import('./generation-model/preflight');
   const knowledge = require('./knowledge/preflight') as typeof import('./knowledge/preflight');
   const generationProfile = require('./generation-profile/preflight') as typeof import('./generation-profile/preflight');
+  const generationRun = require('./generation-run/preflight') as typeof import('./generation-run/preflight');
   const scopes: Array<{
     group: IndexReport['group'];
     inspect(app: Sails.Application): Promise<Omit<IndexReport, 'group'>[]>;
@@ -110,6 +111,11 @@ export async function prepareSelectedPersistenceIndexes(
       group: 'generation-profile',
       inspect: generationProfile.inspectGenerationProfilePersistence,
       ensure: generationProfile.ensureGenerationProfilePersistenceIndexes,
+    },
+    {
+      group: 'generation-run',
+      inspect: generationRun.inspectGenerationRunPersistence,
+      ensure: generationRun.ensureGenerationRunPersistenceIndexes,
     },
     {
       group: 'email',

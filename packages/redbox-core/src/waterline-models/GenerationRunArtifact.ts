@@ -1,4 +1,5 @@
 /// <reference path="../sails.ts" />
+import type { GenerationRunArtifactAttributes } from '../model/generation/GenerationRuns';
 import { Attr, BeforeCreate, BeforeUpdate, Entity, buildInvalidNewRecordError, buildInvalidUpdateRecordError, toWaterlineModelDef } from '../decorators';
 
 const PLAINTEXT_FIELDS = ['payload', 'prompt', 'source', 'response', 'candidate', 'rawResponse'];
@@ -43,9 +44,6 @@ export class GenerationRunArtifactClass {
   @Attr({ type: 'json', required: true }) public contentKinds!: string[];
 }
 export const GenerationRunArtifactWLDef = toWaterlineModelDef(GenerationRunArtifactClass);
-export interface GenerationRunArtifactAttributes extends Sails.WaterlineAttributes {
-  brandId: string; runId: string; expiresAt: string; expiresAtDate?: Date; encryptionKeyId: string; iv: string;
-  authTag: string; ciphertext: string; payloadVersion: number; contentKinds: string[];
-}
+export type { GenerationRunArtifactAttributes } from '../model/generation/GenerationRuns';
 export interface GenerationRunArtifactWaterlineModel extends Sails.Model<GenerationRunArtifactAttributes> { attributes: GenerationRunArtifactAttributes; }
 declare global { const GenerationRunArtifact: GenerationRunArtifactWaterlineModel; }

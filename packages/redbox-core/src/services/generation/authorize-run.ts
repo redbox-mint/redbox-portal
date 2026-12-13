@@ -1,6 +1,6 @@
 import { getGenerationProfileRepository as profileStore } from '../../persistence/generation-profile/runtime';
 import { GenerationError } from '../../model/generation';
-import type { GenerationRunAttributes } from '../../waterline-models/GenerationRun';
+import type { GenerationRunAttributes } from '../../model/generation/GenerationRuns';
 import { requireService } from './require-service';
 
 /** Repeat actor, target, and source authorization when reading or executing a run. */

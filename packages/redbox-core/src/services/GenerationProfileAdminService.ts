@@ -1,3 +1,4 @@
+import { getGenerationRunRepository as runStore } from '../persistence/generation-run/runtime';
 import { getGenerationProfileRepository as profileStore } from '../persistence/generation-profile/runtime';
 import { getKnowledgeRepository as knowledgeStore } from '../persistence/knowledge/runtime';
 import { getGenerationModelRepository as modelRepository } from '../persistence/generation-model/runtime';
@@ -197,7 +198,7 @@ export namespace Services {
     private async summary(brandId: string, profile: GenerationProfileAttributes, c: Omit<ProfileOverview, 'profiles'>): Promise<ProfileSummary> {
       const versions = await profileStore().versions(brandId, profile.id);
       const bindings = await profileStore().bindings(brandId, { profileId: profile.id });
-      const runCount = await GenerationRun.count({ brandId, profileVersionId: versions.map(v => v.id) });
+      const runCount = await runStore().profileUsage(brandId, versions.map(v => v.id));
       const safeVersions: ProfileVersion[] = [];
       for (const v of versions.sort((a, b) => b.version - a.version)) {
         const definition = structuredClone(v.definition);
@@ -279,7 +280,7 @@ export namespace Services {
         throw new GenerationError('GENERATION_TARGET_CONFLICT', 'Draft changed');
       const result = { deleted: false, uses: summary.uses, hasPublished: summary.hasPublished, runCount: summary.runCount };
       if (result.hasPublished || result.uses.length || result.runCount) return result;
-      await profileStore().remove(profile, summary.versions, async ids => GenerationRun.count({ brandId, profileVersionId: ids }));
+      await profileStore().remove(profile, summary.versions, async ids => runStore().profileUsage(brandId, ids));
       return { ...result, deleted: true };
     }
     public async retire(brandId: string, id: string, actor: string) { this.enabled(); return this.profiles().retire(brandId, id, actor); }

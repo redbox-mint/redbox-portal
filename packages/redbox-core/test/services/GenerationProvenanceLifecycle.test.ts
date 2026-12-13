@@ -1,3 +1,4 @@
+import { installRunFixture } from './generation-run-fixture';
 import { installProfileFixture } from './generation-profile-fixture';
 import { expect } from 'chai';
 import * as sinon from 'sinon';
@@ -37,6 +38,7 @@ describe('Generation provenance commit recovery', () => {
     });
   }
   beforeEach(() => {
+    installRunFixture();
     installProfileFixture();
     originals = new Map(names.map(name => [name, Reflect.get(globalThis, name)]));
     savedMetadata = { title: 'title value', description: 'description value' };
@@ -50,7 +52,7 @@ describe('Generation provenance commit recovery', () => {
     run = { id: 'run-1', brandId: actor.brandId, initiatedByUserId: actor.userId, initiatedByUsername: actor.username,
       bindingId: 'binding-1', profileVersionId: 'profile-1', sourceRefs: [], attemptCount: 1,
       targetDescriptor: { recordType: 'plan' }, status: 'completed', phase: 'population',
-      completedAt: '2026-01-01T00:00:00.000Z', candidateDigest: payload.candidate.candidateDigest, diagnosticRetentionDays: 0 };
+      artifactExpiresAt: '2099-01-01T00:00:00.000Z', completedAt: '2026-01-01T00:00:00.000Z', candidateDigest: payload.candidate.candidateDigest, diagnosticRetentionDays: 0 };
     artifact = { id: 'artifact-1', brandId: actor.brandId, runId: run.id,
       payloadVersion: 1, encryptionKeyId: 'test', iv: 'iv', authTag: 'tag', ciphertext: 'original',
       expiresAt: '2099-01-01T00:00:00.000Z', contentKinds: ['candidate', 'frozenInput', 'documents'] };
@@ -288,4 +290,16 @@ describe('Generation provenance commit recovery', () => {
     expect(payload).to.have.keys(['candidate']);
     await commit(); expect(artifact?.expiresAt).to.equal(deadline);
   });
+
+  for (const deadline of ['run', 'artifact']) {
+    it('refuses an expired ' + deadline + ' before physical TTL deletion', async () => {
+      if (deadline === 'run') run.artifactExpiresAt = new Date(0).toISOString();
+      else artifact!.expiresAt = new Date(0).toISOString();
+      run.diagnosticRetentionDays = 2;
+      await rejectCommit();
+      expect(run.status).to.equal('completed');
+      expect(rows).to.be.empty;
+      expect(artifactUpdate.called).to.equal(false);
+    });
+  }
 });

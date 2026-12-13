@@ -456,21 +456,25 @@ export {
   initializeSavedGridPersistence,
   getSavedGridRepository,
   initializeGenerationProfilePersistence,
+  initializeGenerationRunPersistence,
   initializeKnowledgePersistence,
   initializeGenerationModelPersistence,
   initializeRenditionJobPersistence,
   initializeExportJobPersistence,
   getGenerationProfileRepository,
+  getGenerationRunRepository,
   getKnowledgeRepository,
   getGenerationModelRepository,
   getRenditionJobRepository,
   getExportJobRepository,
   inspectGenerationProfilePersistence,
+  inspectGenerationRunPersistence,
   inspectKnowledgePersistence,
   inspectGenerationModelPersistence,
   inspectRenditionJobPersistence,
   inspectExportJobPersistence,
   ensureGenerationProfilePersistenceIndexes,
+  ensureGenerationRunPersistenceIndexes,
   ensureKnowledgePersistenceIndexes,
   ensureGenerationModelPersistenceIndexes,
   ensureRenditionJobPersistenceIndexes,
@@ -485,6 +489,7 @@ export {
   ensureBrandingPersistenceIndexes,
 } from './persistence/runtime';
 export type { GenerationProfileRepository } from './persistence/generation-profile/GenerationProfileRepository';
+export type { GenerationRunRepository } from './persistence/generation-run/GenerationRunRepository';
 export type { KnowledgeRepository } from './persistence/knowledge/KnowledgeRepository';
 export type { GenerationModelRepository } from './persistence/generation-model/GenerationModelRepository';
 export type { RenditionJobRepository } from './persistence/rendition-job/RenditionJobRepository';
@@ -510,3 +515,4 @@ export type { EmailRenderContext } from './services/EmailService';
 
 export { MongoRecordCollectionProvider, compileCollectionPipeline } from './record-graphql/mongo';
 export type { GridStorageRequest, GridStoragePage, RecordCollectionStorage } from './record-graphql/grid-types';
+export type { GenerationRunAttributes, GenerationRunArtifactAttributes } from './model/generation/GenerationRuns';

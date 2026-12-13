@@ -1,3 +1,4 @@
+import { installRunFixture } from './generation-run-fixture';
 import { expect } from 'chai';
 import * as sinon from 'sinon';
 import { canonicalHash, canonicalJson, GenerationError, GenerationProfileDefinitionV1 } from '../../src/model/generation';
@@ -77,6 +78,7 @@ describe('Generation core primitives and services', () => {
   let originalTranslation: unknown;
   let originalBranding: unknown;
   beforeEach(() => {
+    installRunFixture();
     originalTranslation = Reflect.get(globalThis, 'TranslationService');
     originalBranding = Reflect.get(globalThis, 'BrandingService');
     Reflect.set(globalThis, 'BrandingService', { getBrandById: (id: string) => ({ id, name: 'default' }) });

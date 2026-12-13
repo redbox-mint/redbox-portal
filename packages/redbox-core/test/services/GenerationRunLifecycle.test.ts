@@ -1,3 +1,4 @@
+import { installRunFixture } from './generation-run-fixture';
 import { installProfileFixture } from './generation-profile-fixture';
 import { expect } from 'chai';
 import * as sinon from 'sinon';
@@ -35,6 +36,7 @@ describe('Generation run lifecycle', () => {
   }
 
   beforeEach(() => {
+    installRunFixture();
     installProfileFixture();
     originals = new Map(globalNames.map(name => [name, Reflect.get(globalThis, name)]));
     rows = [];
@@ -490,4 +492,37 @@ describe('Generation run lifecycle', () => {
     await service.expireAbandonedRuns();
     expect(rows[0]).to.include({ status: 'running', attemptCount: 1, artifactExpiresAt: future });
   });
+
+  for (const [configured, expected] of [['', 'summary-1.0-draft'], ['custom', 'custom']]) {
+    it('resolves the effective target form as ' + expected, async () => {
+      binding.targetFormName = configured;
+      const options = { actor, brand: {}, user: {}, bindingKey: binding.key } as Parameters<typeof service.launch>[0];
+      await service.launch(options);
+      expect(rows[0].targetDescriptor.formName).to.equal(expected);
+      expect(buildTargetUrl.firstCall.args[0].targetFormName).to.equal(expected);
+    });
+  }
+
+  for (const lateFailure of [false, true]) {
+    it('keeps the retry owner after a delayed queue ' + (lateFailure ? 'failure' : 'success'), async () => {
+      const options = { actor, brand: {}, user: {}, bindingKey: binding.key } as Parameters<typeof service.launch>[0];
+      const { runId } = await service.launch(options);
+      const input = { ...options, runId, answers: [], targetDraft: {},
+        targetForm: { recordType: 'projectSummary', formName: 'summary-1.0-draft', mode: 'create' as const } };
+      const runtime = Reflect.get(globalThis, 'sails');
+      runtime.config.generation.provider.maxRetries = 1;
+      const dispatch = runtime.services.agendaqueueservice.now;
+      dispatch.onFirstCall().callsFake(async () => {
+        await runtime.services.generationpersistenceservice.transitionRun(actor.brandId, runId, 'queued', 'failed', { retryable: true }, 1);
+        await service.execute(input);
+        if (lateFailure) throw new Error('delayed disconnect');
+        return { attrs: { id: 'old' } };
+      });
+      dispatch.onSecondCall().resolves({ attrs: { id: 'second' } });
+      try { await service.execute(input); }
+      catch (error) { expect(error).to.have.property('code', 'GENERATION_INVALID_STATE'); }
+      expect(dispatch.secondCall.args[1]).to.include({ attemptCount: 2 });
+      expect(rows[0]).to.include({ queueJobId: 'second', attemptCount: 2, status: 'queued' });
+    });
+  }
 });

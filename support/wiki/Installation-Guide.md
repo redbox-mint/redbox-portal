@@ -137,6 +137,21 @@ Standalone Mongo serializes profile writes using a non-expiring `generationprofi
 
 For a persistent conflict, stop all writers, confirm no operation remains in flight and back up the affected documents. Identify the owner by exact claim, physical ID and brand. Compare the intended change with the profile name, version status, hashes, publication audit, highest remaining version, both pointers and the referenced deployments. Review consuming bindings and historical runs before any deletion. Verify the old and new model references before resolving an incomplete edit. With data owner approval, complete or reverse the interrupted change offline, preserving published content and correcting only verified links. Remove temporary fields only by matching the exact owner and unchanged rows. If a deployment remains claimed, check its saved revision and all references before restoring its previous status or completing retirement. Leave uncertain outcomes locked for investigation. Inspect again before restarting writers.
 
+### Generation runs and encrypted artifacts
+
+The `generation-run` group requires eight application indexes, even when generation is disabled. Fresh Mongo volumes receive them at initialization. All keys below are ascending except where marked descending.
+
+| Collection | Required indexes |
+| --- | --- |
+| `generationrun` | `brandId, status, createdAt` · `brandId, initiatedByUserId, createdAt (descending)` · `brandId, bindingId, createdAt (descending)` · `brandId, targetDescriptor.targetOid` · `brandId, profileVersionId` · `artifactExpiresAt` |
+| `generationrunartifact` | Unique `brandId, runId` and TTL `expiresAtDate` with `expireAfterSeconds: 0` |
+
+Stop all portal and worker writers and back up Mongo and the matching encryption key references. Run `npm run persistence:indexes -- --inspect`. Check simple collation, visibility, key order, options and duplicate groups. Equivalent visible indexes may keep legacy names. Resolve conflicts offline. Match each encrypted artifact to its exact brand and lowercase run ObjectId string. Preserve IDs, pinned versions and encrypted envelopes. Changing the brand or run ID breaks authenticated decryption. Never log decrypted content. Check the ISO deadlines against any existing BSON date companions **before** running `npm run persistence:indexes -- --ensure`. Mongo can delete expired BSON dates as soon as the TTL index exists, including while the portal is disabled. Never add TTL to durable runs. Inspect again and require all groups ready before restarting. Avoid mixed versions of writers.
+
+Disabled startup only inspects these indexes. Enabled generation bootstrap resynchronizes BSON dates from the artifact ISO strings and purges encrypted artifacts without a convertible string deadline. It removes only ordinary ascending zero-second TTL indexes on `expiresAt` named `generation_artifact_expiry_ttl` or `expiresAt_1`. It also prepares the existing Waterline field provenance unique index on `brandId, runId, profileFieldId`. Grant the corresponding maintenance privileges. Native TTL removal is asynchronous. Operational deadlines still apply while documents await deletion.
+
+Standalone Mongo writes are atomic per document. After interruption, compare the run status, attempt, queue job, artifact deadline and commit token and lease. Let active workers finish. Retry the same commit receipt after lease expiry while context remains valid. Verify the target, digest, field IDs and existing provenance before retrying. A committed receipt can be replayed to complete cleanup. Zero retention removes the artifact, otherwise only the re-encrypted candidate remains until the deadline measured from commit. Preserve the audit and do not reset attempts or release a live lease manually.
+
 ### Generation knowledge
 
 The `knowledge` group requires eight ascending indexes in the application database even when generation is disabled. New Mongo volumes receive them during initialization. Older deployments may have only the default ID indexes.

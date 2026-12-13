@@ -1,3 +1,4 @@
+import { getGenerationRunRepository as runStore } from '../persistence/generation-run/runtime';
 import type { BindingInput } from '../persistence/generation-profile/GenerationProfileRepository';
 import { getGenerationProfileRepository as profileStore } from '../persistence/generation-profile/runtime';
 import type { FormRuntimeAction, GenerationLaunchDefinition, GenerationRuntimeInitialValue, GenerationRuntimeSession } from '@researchdatabox/sails-ng-common';
@@ -227,7 +228,7 @@ export namespace Services {
       targetRecordType: string,
       targetFormName?: string,
     ): Promise<GenerationRuntimeSession> {
-      const run = await GenerationRun.findOne({ id: runId, brandId: actor.brandId, initiatedByUserId: actor.userId });
+      const run = await runStore().run({ id: runId, brandId: actor.brandId, initiatedByUserId: actor.userId });
       if (!run || run.status === 'expired' || run.status === 'cancelled') throw new GenerationError('GENERATION_ACTION_NOT_AVAILABLE', 'Generation session was not found');
       const binding = await profileStore().binding(actor.brandId, run.bindingId);
       if (!binding || binding.targetRecordType !== targetRecordType ||

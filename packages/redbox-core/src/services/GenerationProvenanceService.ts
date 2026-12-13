@@ -1,3 +1,4 @@
+import { getGenerationRunRepository as runStore } from '../persistence/generation-run/runtime';
 import { getGenerationProfileRepository as profileStore } from '../persistence/generation-profile/runtime';
 import { randomUUID } from 'node:crypto';
 import { authorizeRun } from './generation/authorize-run';
@@ -10,7 +11,7 @@ import type {
 import { Services as services } from '../CoreService';
 import type { BrandingModel, UserModel } from '../model';
 import { canonicalHash, GenerationActorContext, GenerationArtifactPayload, GenerationError, getJsonPointer } from '../model/generation';
-import type { GenerationRunAttributes } from '../waterline-models/GenerationRun';
+import type { GenerationRunAttributes } from '../model/generation/GenerationRuns';
 import type { GenerationFieldProvenanceAttributes } from '../waterline-models/GenerationFieldProvenance';
 import type { GenerationEncryptedEnvelope } from './GenerationCryptoService';
 import { envelopeFromArtifact } from './GenerationRunService';
@@ -44,7 +45,7 @@ export namespace Services {
         new Set(request.reviewedFieldIds).size !== request.reviewedFieldIds.length) {
         throw new GenerationError('GENERATION_COMMIT_INVALID', 'Generation field receipt is invalid');
       }
-      const run = await GenerationRun.findOne({ id: runId, brandId: actor.brandId, initiatedByUserId: actor.userId });
+      const run = await runStore().run({ id: runId, brandId: actor.brandId, initiatedByUserId: actor.userId });
       if (!run) throw new GenerationError('GENERATION_COMMIT_INVALID', 'Generation run was not found');
       const sameIds = (left: string[], right: string[]) => left.length === right.length && left.every(id => right.includes(id));
       if ((run.commitAppliedFieldIds && !sameIds(run.commitAppliedFieldIds, request.appliedFieldIds)) ||
@@ -76,8 +77,8 @@ export namespace Services {
       if (!binding || (run.sourceRefs.length > 0 && getJsonPointer(record.metadata ?? {}, String(binding.sourceRelationship?.metadataPointer ?? '')) !== run.sourceRefs[0]?.oid)) {
         throw new GenerationError('GENERATION_COMMIT_INVALID', 'Saved generation target is not linked to the authorised source');
       }
-      const artifact = await GenerationRunArtifact.findOne({ brandId: actor.brandId, runId });
-      if (!artifact) throw new GenerationError('GENERATION_ARTIFACT_EXPIRED', 'Generation candidate expired before provenance commit');
+      const artifact = await runStore().artifact({ brandId: actor.brandId, runId });
+      if (!artifact || !(Date.parse(artifact.expiresAt) > Date.now()) || !(Date.parse(run.artifactExpiresAt) > Date.now())) throw new GenerationError('GENERATION_ARTIFACT_EXPIRED', 'Generation candidate expired before provenance commit');
       const crypto = requireService<CryptoLike>('generationcryptoservice', ['encrypt', 'decrypt']);
       const payload = await crypto.decrypt<GenerationArtifactPayload>(actor.brandId, runId, envelopeFromArtifact(artifact));
       if (!payload.candidate || payload.candidate.candidateDigest !== request.candidateDigest) {
@@ -103,24 +104,18 @@ export namespace Services {
         throw new GenerationError('GENERATION_INVALID_STATE', 'Generation commit is already in progress', true);
       }
       const token = randomUUID();
-      const owner = { id: runId, brandId: actor.brandId, status: 'committing', commitToken: token };
-      const claimed = await GenerationRun.updateOne({
-        id: runId, brandId: actor.brandId, status: run.status,
-        commitToken: run.commitToken ?? null, commitLeaseExpiresAt: run.commitLeaseExpiresAt ?? null,
-      }).set({
-        status: 'committing', phase: 'saveCommit', commitToken: token,
+      const owner = { id: runId, brandId: actor.brandId, attemptCount: run.attemptCount, commitToken: token };
+      const claimed = await runStore().claim(run, {
+        commitToken: token,
         commitLeaseExpiresAt: new Date(Date.now() + 60_000).toISOString(),
         commitStartedAt: run.commitStartedAt || now,
         commitReviewedFieldIds: run.commitReviewedFieldIds ?? request.reviewedFieldIds,
         commitAppliedFieldIds: run.commitAppliedFieldIds ?? request.appliedFieldIds,
-        targetDescriptor: { ...run.targetDescriptor, targetOid: request.targetOid },
-      });
+      }, request.targetOid);
       if (!claimed) throw new GenerationError('GENERATION_INVALID_STATE', 'Generation commit changed concurrently', true);
       try {
         for (const item of appliedItems) {
-          const renewed = await GenerationRun.updateOne(owner).set({
-            commitLeaseExpiresAt: new Date(Date.now() + 60_000).toISOString(),
-          });
+          const renewed = await runStore().renew(owner, new Date(Date.now() + 60_000).toISOString());
           if (!renewed) throw new GenerationError('GENERATION_INVALID_STATE', 'Generation commit ownership changed', true);
           const reviewed = claimed.commitReviewedFieldIds?.includes(item.fieldId) ?? false;
           const values = {
@@ -148,37 +143,35 @@ export namespace Services {
             throw new GenerationError('GENERATION_COMMIT_INVALID', 'Generation provenance conflicts with its receipt');
           }
         }
-        const committed = await GenerationRun.updateOne(owner).set({
-          status: 'committed', committedAt: new Date().toISOString(),
-        });
+        const committed = await runStore().finish(owner, new Date().toISOString());
         if (!committed) throw new GenerationError('GENERATION_INVALID_STATE', 'Generation commit ownership changed', true);
         await this.cleanupArtifact(committed);
         return { runId, targetOid: request.targetOid, committed: true, provenanceCount: appliedItems.length };
       } catch (error) {
         // Only this owner can release its claim. The pinned receipt survives retry.
-        await GenerationRun.updateOne(owner).set({ status: 'completed', phase: 'population' });
+        await runStore().finish(owner);
         throw error;
       }
     }
 
     private async cleanupArtifact(run: GenerationRunAttributes): Promise<void> {
-      const artifact = await GenerationRunArtifact.findOne({ brandId: run.brandId, runId: run.id });
+      const artifact = await runStore().artifact({ brandId: run.brandId, runId: run.id });
       if (!artifact) return;
       const criteria = { id: artifact.id, brandId: run.brandId, runId: run.id, ciphertext: artifact.ciphertext };
       const expiresAt = new Date(Date.parse(run.committedAt ?? '') + Math.min(run.diagnosticRetentionDays, 30) * 86_400_000);
       if (run.diagnosticRetentionDays === 0 || !Number.isFinite(expiresAt.getTime()) || expiresAt.getTime() <= Date.now()) {
-        await GenerationRunArtifact.destroy(criteria);
+        await runStore().remove(criteria);
         return;
       }
       if (artifact.contentKinds.length === 1 && artifact.contentKinds[0] === 'candidate') return;
       const crypto = requireService<CryptoLike>('generationcryptoservice', ['encrypt', 'decrypt']);
       const payload = await crypto.decrypt<GenerationArtifactPayload>(run.brandId, run.id, envelopeFromArtifact(artifact));
       const diagnostic = await crypto.encrypt(run.brandId, run.id, { candidate: payload.candidate });
-      const updated = await GenerationRunArtifact.updateOne(criteria).set({
+      const updated = await runStore().replace(criteria, {
         ...diagnostic, expiresAt: expiresAt.toISOString(), contentKinds: ['candidate'],
       });
       if (!updated) {
-        const current = await GenerationRunArtifact.findOne({ brandId: run.brandId, runId: run.id });
+        const current = await runStore().artifact({ brandId: run.brandId, runId: run.id });
         if (current && !(current.contentKinds.length === 1 && current.contentKinds[0] === 'candidate')) {
           throw new GenerationError('GENERATION_INVALID_STATE', 'Generation artifact cleanup changed concurrently', true);
         }

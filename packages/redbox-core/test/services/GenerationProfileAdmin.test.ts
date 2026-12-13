@@ -1,3 +1,4 @@
+import { installRunFixture } from './generation-run-fixture';
 import { installProfileFixture } from './generation-profile-fixture';
 import { installModelFixture } from './generation-model-fixture';
 import { createRecordContractFixture } from '../fixtures/record-contract.fixtures';
@@ -30,6 +31,7 @@ describe('Drafting profile administration', () => {
   let service: Services.GenerationProfileAdminService, tables: Record<string, any[]>, originals: Map<string, unknown>, catalog: Omit<ProfileOverview, 'profiles'>;
   const matches = (r: any, c: any) => Object.entries(c).every(([k, v]: [string, any]) => k === 'or' ? v.some((branch: any) => matches(r, branch)) : v === null ? r[k] == null : Array.isArray(v) ? v.includes(r[k]) : v && typeof v === 'object' && v.in ? v.in.includes(r[k]) : r[k] === v);
   beforeEach(() => {
+    installRunFixture();
     installProfileFixture();
     installModelFixture();
     originals = new Map(names.map(n => [n, Reflect.get(globalThis, n)]));

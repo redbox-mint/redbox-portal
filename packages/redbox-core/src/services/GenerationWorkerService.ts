@@ -1,3 +1,4 @@
+import { getGenerationRunRepository as runStore } from '../persistence/generation-run/runtime';
 import { getGenerationProfileRepository as profileStore } from '../persistence/generation-profile/runtime';
 import { getGenerationModelRepository as models } from '../persistence/generation-model/runtime';
 import { authorizeRun } from './generation/authorize-run';
@@ -10,16 +11,14 @@ import {
   GenerationEvidence,
   GenerationProviderAdapter,
 } from '../model/generation';
-import type { GenerationRunAttributes } from '../waterline-models/GenerationRun';
+import type { GenerationRunAttributes } from '../model/generation/GenerationRuns';
 import type { GenerationProfileVersionAttributes } from '../model/generation/GenerationProfiles';
 import type { GenerationEncryptedEnvelope } from './GenerationCryptoService';
 import { envelopeFromArtifact } from './GenerationRunService';
 import { buildEvidenceAliases } from './GenerationSchemaService';
 import { requireService } from './generation/require-service';
 
-interface PersistenceLike {
-  transitionRun(brandId: string, runId: string, expected: string | string[], next: string, changes?: Record<string, unknown>, expectedAttemptCount?: number): Promise<GenerationRunAttributes>;
-}
+type PersistenceLike = Pick<import('./GenerationPersistenceService').Services.GenerationPersistenceService, 'transitionRun'>;
 interface CryptoLike {
   decrypt<T>(brandId: string, runId: string, envelope: GenerationEncryptedEnvelope): Promise<T>;
   encrypt(brandId: string, runId: string, payload: unknown): Promise<GenerationEncryptedEnvelope>;
@@ -37,7 +36,7 @@ interface PromptLike { build(input: Record<string, unknown>): import('../model/g
 interface RegistryLike { get(id: string): GenerationProviderAdapter; }
 interface ResolverLike { resolve(ref: string): Promise<string>; }
 
-type QueueJob = { attrs?: { data?: { brandId?: string; runId?: string } }; data?: { brandId?: string; runId?: string } };
+type QueueJob = { attrs?: { data?: { brandId?: string; runId?: string; attemptCount?: number } }; data?: { brandId?: string; runId?: string; attemptCount?: number } };
 
 export namespace Services {
   export class GenerationWorkerService extends services.Core.Service {
@@ -52,7 +51,8 @@ export namespace Services {
       let state: 'running' | 'validating' = 'running';
       let claimedAttempt: number | undefined;
       try {
-        const current = await GenerationRun.findOne({ id: runId, brandId });
+        const current = await runStore().run({ id: runId, brandId });
+        if (data.attemptCount !== undefined && data.attemptCount !== current?.attemptCount) return;
         if (current?.status === 'cancelRequested') {
           await persistence.transitionRun(brandId, runId, 'cancelRequested', 'cancelled', { phase: current.phase }, current.attemptCount);
           return;
@@ -68,8 +68,8 @@ export namespace Services {
         if (!profile || !deployment) throw new GenerationError('GENERATION_PROFILE_INVALID', 'Pinned generation configuration is unavailable');
         const connection = await models().connection(brandId, deployment.connectionId, true);
         if (!connection) throw new GenerationError('GENERATION_DEPLOYMENT_INCOMPATIBLE', 'Generation connection is unavailable');
-        const artifact = await GenerationRunArtifact.findOne({ brandId, runId });
-        if (!artifact || Date.parse(artifact.expiresAt) <= Date.now()) throw new GenerationError('GENERATION_ARTIFACT_EXPIRED', 'Generation artifact expired');
+        const artifact = await runStore().artifact({ brandId, runId });
+        if (!artifact || !(Date.parse(artifact.expiresAt) > Date.now()) || !(Date.parse(run.artifactExpiresAt) > Date.now())) throw new GenerationError('GENERATION_ARTIFACT_EXPIRED', 'Generation artifact expired');
         const crypto = requireService<CryptoLike>('generationcryptoservice', ['encrypt', 'decrypt']);
         const payload = await crypto.decrypt<GenerationArtifactPayload & { questions?: unknown[] }>(brandId, runId, envelopeFromArtifact(artifact));
         if (!payload.frozenInput) throw new GenerationError('GENERATION_ARTIFACT_EXPIRED', 'Frozen generation context is unavailable');
@@ -106,7 +106,7 @@ export namespace Services {
         const response = await adapter.invoke({
           ...providerRequest, connection: { ...providerRequest.connection, secret },
         }, abortController.signal);
-        const afterProvider = await GenerationRun.findOne({ id: runId, brandId });
+        const afterProvider = await runStore().run({ id: runId, brandId });
         if (!afterProvider || afterProvider.attemptCount !== claimedAttempt) return;
         if (afterProvider.status === 'cancelRequested') {
           await persistence.transitionRun(brandId, runId, 'cancelRequested', 'cancelled', { phase: 'provider' }, claimedAttempt);
@@ -123,7 +123,7 @@ export namespace Services {
         const envelope = await crypto.encrypt(brandId, runId, {
           ...payload, knowledge, providerRequest, rawResponse: response.content, candidate,
         } satisfies GenerationArtifactPayload & { questions?: unknown[] });
-        const saved = await GenerationRunArtifact.updateOne({ id: artifact.id, brandId, runId, ciphertext: artifact.ciphertext }).set({
+        const saved = await runStore().replace(artifact, {
           ...envelope,
           contentKinds: ['frozenInput', 'knowledge', 'providerRequest', 'rawResponse', 'candidate', 'completionValues', ...(payload.documents?.length ? ['documents'] : [])],
         });
@@ -143,7 +143,7 @@ export namespace Services {
         // A losing delivery must never settle the run owned by the winning worker.
         if (claimedAttempt === undefined) return;
         const safe = asGenerationError(error);
-        const current = await GenerationRun.findOne({ id: runId, brandId });
+        const current = await runStore().run({ id: runId, brandId });
         if (!current || current.attemptCount !== claimedAttempt) return;
         if (current.status === 'cancelRequested') {
           await persistence.transitionRun(brandId, runId, 'cancelRequested', 'cancelled', { phase: current.phase }, claimedAttempt);

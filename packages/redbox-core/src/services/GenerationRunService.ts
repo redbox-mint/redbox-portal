@@ -1,3 +1,4 @@
+import { getGenerationRunRepository as runStore } from '../persistence/generation-run/runtime';
 import { getGenerationProfileRepository as profileStore } from '../persistence/generation-profile/runtime';
 import { authorizeRun } from './generation/authorize-run';
 import type {
@@ -17,11 +18,10 @@ import {
   GenerationFrozenInput,
 } from '../model/generation';
 import type { GenerationBindingAttributes, GenerationProfileVersionAttributes } from '../model/generation/GenerationProfiles';
-import type { GenerationRunAttributes } from '../waterline-models/GenerationRun';
-import type { GenerationRunArtifactAttributes } from '../waterline-models/GenerationRunArtifact';
+import type { GenerationRunAttributes, GenerationRunArtifactAttributes } from '../model/generation/GenerationRuns';
 import type { AuthorizedGenerationLaunch } from './GenerationBindingService';
 import type { GenerationEncryptedEnvelope } from './GenerationCryptoService';
-import { requireService, requireWaterlineRows } from './generation/require-service';
+import { requireService } from './generation/require-service';
 import { extractGenerationDocument } from './generation/document-extractor';
 
 interface BindingLike {
@@ -40,15 +40,14 @@ interface ContextLike {
   buildQuestionDefaults(definition: GenerationProfileVersionAttributes['definition'], sources: Record<string, unknown>): Array<{ id: string; value: unknown }>;
   prepare(input: Record<string, unknown>): Promise<GenerationFrozenInput>;
 }
-interface PersistenceLike {
-  transitionRun(brandId: string, runId: string, expected: string | string[], next: string, changes?: Record<string, unknown>, attempt?: number): Promise<GenerationRunAttributes>;
-}
+type PersistenceLike = Pick<import('./GenerationPersistenceService').Services.GenerationPersistenceService, 'transitionRun'>;
 interface QueueLike { now(name: string, data: unknown): Promise<{ attrs?: { _id?: unknown; id?: unknown } }>; }
 interface ProvenanceLike { commit(actor: GenerationActorContext, user: UserModel, brand: BrandingModel, runId: string, request: GenerationCommitRequest): Promise<unknown>; }
 
 function envelopeFromArtifact(artifact: GenerationRunArtifactAttributes): GenerationEncryptedEnvelope {
+  if (artifact.payloadVersion !== 1) throw new GenerationError('GENERATION_ARTIFACT_EXPIRED', 'Unsupported generation artifact version');
   return {
-    payloadVersion: 1,
+    payloadVersion: artifact.payloadVersion,
     encryptionKeyId: artifact.encryptionKeyId,
     iv: artifact.iv,
     authTag: artifact.authTag,
@@ -74,12 +73,12 @@ export namespace Services {
       const authorized = await bindingService.authorizeLaunch(input);
       const workflow = sails.config.workflow[authorized.binding.targetRecordType];
       const starting = workflow && Object.values(workflow).find(stage => stage.starting);
-      const targetFormName = authorized.binding.targetFormName ?? starting?.config.form;
+      const targetFormName = authorized.binding.targetFormName || starting?.config.form;
       if (!targetFormName) {
         throw new GenerationError('GENERATION_TARGET_FORBIDDEN', 'Generation target form is unavailable');
       }
       const expiresAt = new Date(Date.now() + sails.config.generation.artifacts.operationalExpiryMinutes * 60_000).toISOString();
-      const run = await GenerationRun.create({
+      const run = await runStore().draft({
         brandId: input.actor.brandId,
         bindingId: authorized.binding.id,
         profileVersionId: authorized.profileVersion.id,
@@ -97,10 +96,9 @@ export namespace Services {
           formName: targetFormName,
           mode: 'create',
         },
-        status: 'draft', phase: 'context', attemptCount: 0, retryable: false,
         artifactExpiresAt: expiresAt,
         diagnosticRetentionDays: sails.config.generation.artifacts.diagnosticRetentionDays,
-      }).fetch();
+      });
       // Reserve the draft before counting, so concurrent admissions see each other.
       try {
         await this.assertLimits(input.actor);
@@ -121,22 +119,19 @@ export namespace Services {
           questions,
           completionValues,
         } satisfies GenerationArtifactPayload & { questions: GenerationQuestion[] });
-        await GenerationRunArtifact.create({
+        await runStore().createArtifact({
           brandId: input.actor.brandId,
           runId: run.id,
           expiresAt,
           ...envelope,
           contentKinds: ['questionDefaults', 'completionValues'],
-        }).fetch();
+        });
         return {
           runId: run.id,
           targetUrl: bindingService.buildTargetUrl({ ...authorized.binding, targetFormName }, input.actor, run.id),
         };
       } catch (error) {
-        const abandoned = await GenerationRun.destroyOne({
-          id: run.id, brandId: input.actor.brandId, status: 'draft', attemptCount: 0,
-        });
-        if (abandoned) await GenerationRunArtifact.destroyOne({ brandId: input.actor.brandId, runId: run.id });
+        await runStore().abandon(run);
         throw error;
       }
     }
@@ -144,9 +139,10 @@ export namespace Services {
     public async getForActor(actor: GenerationActorContext, runId: string): Promise<GenerationRunView> {
       const run = await this.findActorRun(actor, runId);
       await this.assertSourceAccess(actor, run);
-      const artifact = await GenerationRunArtifact.findOne({ brandId: actor.brandId, runId });
+      const artifact = await runStore().artifact({ brandId: actor.brandId, runId });
       let payload: (GenerationArtifactPayload & { questions?: GenerationQuestion[] }) | undefined;
-      if (artifact && Date.parse(artifact.expiresAt) > Date.now()) {
+      if (artifact && Date.parse(artifact.expiresAt) > Date.now() &&
+          (run.status === 'committed' || Date.parse(run.artifactExpiresAt) > Date.now())) {
         const crypto = requireService<CryptoLike>('generationcryptoservice', ['encrypt', 'decrypt']);
         payload = await crypto.decrypt(actor.brandId, runId, envelopeFromArtifact(artifact));
       }
@@ -196,8 +192,8 @@ export namespace Services {
       }
       const profile = await profileStore().version(actor.brandId, run.profileVersionId);
       if (!profile?.definition.documentSources) throw new GenerationError('GENERATION_DOCUMENT_INVALID', 'Profile does not accept documents');
-      const artifact = await GenerationRunArtifact.findOne({ brandId: actor.brandId, runId });
-      if (!artifact || Date.parse(artifact.expiresAt) <= Date.now()) throw new GenerationError('GENERATION_ARTIFACT_EXPIRED', 'Generation context expired');
+      const artifact = await runStore().artifact({ brandId: actor.brandId, runId });
+      if (!artifact || !(Date.parse(artifact.expiresAt) > Date.now()) || !(Date.parse(run.artifactExpiresAt) > Date.now())) throw new GenerationError('GENERATION_ARTIFACT_EXPIRED', 'Generation context expired');
       const crypto = requireService<CryptoLike>('generationcryptoservice', ['encrypt', 'decrypt']);
       const payload = await crypto.decrypt<GenerationArtifactPayload>(actor.brandId, runId, envelopeFromArtifact(artifact));
       const documents = await update(payload.documents ?? [], profile);
@@ -210,7 +206,7 @@ export namespace Services {
         throw new GenerationError('GENERATION_INVALID_STATE', 'Generation started while documents were changing');
       }
       const envelope = await crypto.encrypt(actor.brandId, runId, { ...payload, documents });
-      const saved = await GenerationRunArtifact.updateOne({ id: artifact.id, brandId: actor.brandId, ciphertext: artifact.ciphertext }).set({
+      const saved = await runStore().replace(artifact, {
         ...envelope, contentKinds: [...new Set([...artifact.contentKinds, 'documents'])],
       });
       if (!saved) throw new GenerationError('GENERATION_INVALID_STATE', 'Generation context changed concurrently');
@@ -247,8 +243,8 @@ export namespace Services {
         const profile = await profileStore().version(input.actor.brandId, run.profileVersionId);
         if (!profile) throw new GenerationError('GENERATION_PROFILE_INVALID', 'Pinned generation profile is unavailable');
         await this.assertSourceAccess(input.actor, run);
-        const artifact = await GenerationRunArtifact.findOne({ brandId: input.actor.brandId, runId: run.id });
-        if (!artifact || Date.parse(artifact.expiresAt) <= Date.now()) throw new GenerationError('GENERATION_ARTIFACT_EXPIRED', 'Generation context expired');
+        const artifact = await runStore().artifact({ brandId: input.actor.brandId, runId: run.id });
+        if (!artifact || !(Date.parse(artifact.expiresAt) > Date.now()) || !(Date.parse(run.artifactExpiresAt) > Date.now())) throw new GenerationError('GENERATION_ARTIFACT_EXPIRED', 'Generation context expired');
         const crypto = requireService<CryptoLike>('generationcryptoservice', ['encrypt', 'decrypt']);
         const existing = await crypto.decrypt<GenerationArtifactPayload & { questions?: GenerationQuestion[] }>(input.actor.brandId, run.id, envelopeFromArtifact(artifact));
         if (input.sourceOid !== undefined && input.sourceOid !== (run.sourceRefs[0]?.oid ?? null)) {
@@ -289,7 +285,7 @@ export namespace Services {
           documents, documentNotes: input.documentNotes,
         });
         const envelope = await crypto.encrypt(input.actor.brandId, run.id, { ...existing, frozenInput });
-        const saved = await GenerationRunArtifact.updateOne({ id: artifact.id, brandId: input.actor.brandId, runId: run.id, ciphertext: artifact.ciphertext }).set({
+        const saved = await runStore().replace(artifact, {
           ...envelope, contentKinds: ['questionDefaults', 'frozenInput', 'completionValues', ...(documents.length ? ['documents'] : [])],
         });
         if (!saved) throw new GenerationError('GENERATION_INVALID_STATE', 'Generation context changed concurrently');
@@ -306,13 +302,13 @@ export namespace Services {
         }, run.attemptCount);
         try {
           const queue = requireService<QueueLike>('agendaqueueservice', ['now']);
-          const job = await queue.now(sails.config.generation.queue.executeJobName, { brandId: input.actor.brandId, runId: run.id });
+          const job = await queue.now(sails.config.generation.queue.executeJobName, { brandId: input.actor.brandId, runId: run.id, attemptCount });
           const queueJobId = String(job?.attrs?._id ?? job?.attrs?.id ?? '');
-          if (queueJobId) await GenerationRun.updateOne({ id: run.id, brandId: input.actor.brandId, status: 'queued' }).set({ queueJobId });
+          if (queueJobId) await runStore().acknowledge({ id: run.id, brandId: input.actor.brandId, attemptCount }, queueJobId);
         } catch {
           await persistence.transitionRun(input.actor.brandId, run.id, 'queued', 'failed', {
             phase: 'context', retryable: true, errorCode: 'GENERATION_PROVIDER_UNAVAILABLE', errorSummary: 'Generation could not be queued',
-          });
+          }, attemptCount);
         }
         return this.getForActor(input.actor, run.id);
       });
@@ -323,9 +319,9 @@ export namespace Services {
       if (run.status === 'cancelled') return this.getForActor(actor, runId);
       const persistence = requireService<PersistenceLike>('generationpersistenceservice', ['transitionRun']);
       if (run.status === 'draft') {
-        await persistence.transitionRun(actor.brandId, runId, 'draft', 'cancelled', { cancelRequestedAt: new Date().toISOString() });
+        await persistence.transitionRun(actor.brandId, runId, 'draft', 'cancelled', { cancelRequestedAt: new Date().toISOString() }, run.attemptCount);
       } else if (run.status === 'queued' || run.status === 'running' || run.status === 'validating') {
-        await persistence.transitionRun(actor.brandId, runId, run.status, 'cancelRequested', { cancelRequestedAt: new Date().toISOString() });
+        await persistence.transitionRun(actor.brandId, runId, run.status, 'cancelRequested', { cancelRequestedAt: new Date().toISOString() }, run.attemptCount);
       }
       return this.getForActor(actor, runId);
     }
@@ -337,58 +333,23 @@ export namespace Services {
 
     public async expireAbandonedRuns(): Promise<void> {
       const expiredAt = new Date().toISOString();
-      const runs = requireWaterlineRows<GenerationRunAttributes>(
-        await GenerationRun.find({
-          artifactExpiresAt: { '<=': expiredAt },
-          status: { in: ['draft', 'queued', 'running', 'validating', 'cancelRequested', 'completed', 'committing', 'failed'] },
-        }),
-        'GenerationRun',
-      );
-      const persistence = requireService<PersistenceLike>('generationpersistenceservice', ['transitionRun']);
-      for (const run of runs) {
-        try {
-          if (run.status === 'committing') {
-            if (run.commitLeaseExpiresAt && !(Date.parse(run.commitLeaseExpiresAt) <= Date.parse(expiredAt))) continue;
-            // The commit may renew or change ownership after this snapshot. Fence both
-            // legal transitions by the exact observed lease, token, and attempt.
-            const criteria = {
-              id: run.id, brandId: run.brandId, attemptCount: run.attemptCount,
-              artifactExpiresAt: { '<=': expiredAt },
-              commitToken: run.commitToken ?? null,
-              commitLeaseExpiresAt: run.commitLeaseExpiresAt ?? null,
-            };
-            const released = await GenerationRun.updateOne({ ...criteria, status: 'committing' })
-              .set({ status: 'completed', retryable: false });
-            if (released) {
-              await GenerationRun.updateOne({ ...criteria, status: 'completed' })
-                .set({ status: 'expired', retryable: false });
-            }
-            continue;
-          }
-          const interrupted = run.status === 'running' || run.status === 'validating';
-          // A queue lock can expire during a live provider call. Only the existing
-          // operational artifact deadline makes this work unusable and safe to settle.
-          // Recheck expiry together with status and attempt so a newer run cannot be lost.
-          const updated = await GenerationRun.updateOne({
-            id: run.id, brandId: run.brandId, status: run.status, attemptCount: run.attemptCount,
-            artifactExpiresAt: { '<=': expiredAt },
-          }).set({
-            status: interrupted ? 'failed' : run.status === 'cancelRequested' ? 'cancelled' : 'expired',
-            retryable: false, admissionPending: false,
-            ...(interrupted ? {
-              errorCode: 'GENERATION_ARTIFACT_EXPIRED', errorSummary: 'Generation context expired',
-            } : {}),
-          });
-          // Keep the closed transition graph: active work first fails, then expires.
-          if (updated && interrupted) {
-            await persistence.transitionRun(run.brandId, run.id, 'failed', 'expired', {}, run.attemptCount);
-          }
-        } catch { /* another worker won */ }
+      for (const run of await runStore().expired(expiredAt)) {
+        // Preserve the closed graph and the observed lease across both writes.
+        if (run.status === 'committing') {
+          if (run.commitLeaseExpiresAt && !(Date.parse(run.commitLeaseExpiresAt) <= Date.parse(expiredAt))) continue;
+          const released = await runStore().settle(run, expiredAt, 'completed');
+          if (released) await runStore().settle(released, expiredAt, 'expired');
+        } else if (run.status === 'running' || run.status === 'validating') {
+          const failed = await runStore().settle(run, expiredAt, 'failed');
+          if (failed) await runStore().settle(failed, expiredAt, 'expired');
+        } else {
+          await runStore().settle(run, expiredAt, run.status === 'cancelRequested' ? 'cancelled' : 'expired');
+        }
       }
     }
 
     private async findActorRun(actor: GenerationActorContext, runId: string): Promise<GenerationRunAttributes> {
-      const run = await GenerationRun.findOne({ id: runId, brandId: actor.brandId, initiatedByUserId: actor.userId });
+      const run = await runStore().run({ id: runId, brandId: actor.brandId, initiatedByUserId: actor.userId });
       if (!run) throw new GenerationError('GENERATION_ACTION_NOT_AVAILABLE', 'Generation run was not found');
       return run;
     }
@@ -400,12 +361,10 @@ export namespace Services {
     private async withRetryAdmission<T>(actor: GenerationActorContext, run: GenerationRunAttributes, action: () => Promise<T>): Promise<T> {
       if (run.status !== 'failed') return action();
       const criteria = {
-        id: run.id, brandId: actor.brandId, status: 'failed', attemptCount: run.attemptCount,
+        id: run.id, brandId: actor.brandId, attemptCount: run.attemptCount,
       };
       if (run.admissionPending) throw new GenerationError('GENERATION_INVALID_STATE', 'Generation retry admission is already pending');
-      const reserved = await GenerationRun.updateOne({
-        ...criteria, admissionPending: run.admissionPending ?? null,
-      }).set({ admissionPending: true });
+      const reserved = await runStore().admission(criteria, run.admissionPending ?? null, true);
       if (!reserved) {
         throw new GenerationError('GENERATION_INVALID_STATE', 'Generation retry admission changed concurrently');
       }
@@ -413,25 +372,21 @@ export namespace Services {
         await this.assertLimits(actor, false);
         return await action();
       } finally {
-        await GenerationRun.updateOne({ ...criteria, admissionPending: true }).set({ admissionPending: false });
+        await runStore().admission(criteria, true, false);
       }
     }
 
     private async assertLimits(actor: GenerationActorContext, daily = true): Promise<void> {
-      const active = { or: [
-        { status: { in: ['draft', 'queued', 'running', 'validating', 'cancelRequested', 'completed', 'committing'] } },
-        { status: 'failed', admissionPending: true },
-      ] };
-      const userActive = await GenerationRun.count({ brandId: actor.brandId, initiatedByUserId: actor.userId, ...active });
-      const brandActive = await GenerationRun.count({ brandId: actor.brandId, ...active });
+      const userActive = await runStore().count(actor.brandId, actor.userId);
+      const brandActive = await runStore().count(actor.brandId);
       if (userActive > sails.config.generation.limits.perUserConcurrentRuns || brandActive > sails.config.generation.limits.perBrandConcurrentRuns) {
         throw new GenerationError('GENERATION_RATE_LIMITED', 'Too many generation runs are active', true);
       }
       if (!daily) return;
       const startOfDay = new Date();
       startOfDay.setUTCHours(0, 0, 0, 0);
-      const userDaily = await GenerationRun.count({ brandId: actor.brandId, initiatedByUserId: actor.userId, createdAt: { '>=': startOfDay.toISOString() } });
-      const brandDaily = await GenerationRun.count({ brandId: actor.brandId, createdAt: { '>=': startOfDay.toISOString() } });
+      const userDaily = await runStore().count(actor.brandId, actor.userId, startOfDay.toISOString());
+      const brandDaily = await runStore().count(actor.brandId, undefined, startOfDay.toISOString());
       if (userDaily > sails.config.generation.limits.perUserDailyRuns || brandDaily > sails.config.generation.limits.perBrandDailyRuns) {
         throw new GenerationError('GENERATION_RATE_LIMITED', 'The daily generation limit has been reached', true);
       }

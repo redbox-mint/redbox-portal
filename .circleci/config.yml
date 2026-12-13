@@ -685,6 +685,7 @@ jobs:
       HARVEST_MONGO_TEST_URL: mongodb://127.0.0.1:27028
       KNOWLEDGE_TEST_MONGO_URL: mongodb://127.0.0.1:27028
       GENERATION_PROFILE_TEST_MONGO_URL: mongodb://127.0.0.1:27028
+      GENERATION_RUN_TEST_MONGO_URL: mongodb://127.0.0.1:27028
     steps:
       - checkout
       - run: *usePatchedNode

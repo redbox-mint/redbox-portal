@@ -1,4 +1,5 @@
 /// <reference path="../sails.ts" />
+import type { GenerationRunAttributes } from '../model/generation/GenerationRuns';
 import { Attr, BeforeCreate, BeforeUpdate, Entity, buildInvalidNewRecordError, buildInvalidUpdateRecordError, toWaterlineModelDef } from '../decorators';
 import { GENERATION_RUN_PHASES, GENERATION_RUN_STATUSES } from '@researchdatabox/sails-ng-common';
 import type { GenerationRunPhase, GenerationRunStatus } from '@researchdatabox/sails-ng-common';
@@ -82,16 +83,6 @@ export class GenerationRunClass {
   @Attr({ type: 'number', defaultsTo: 0 }) public diagnosticRetentionDays!: number;
 }
 export const GenerationRunWLDef = toWaterlineModelDef(GenerationRunClass);
-export interface GenerationRunAttributes extends Sails.WaterlineAttributes {
-  brandId: string; bindingId: string; profileVersionId: string; modelDeploymentId: string;
-  knowledgeCollectionVersionIds: string[]; initiatedByUserId: string; initiatedByUsername: string;
-  sourceRefs: GenerationSourceReference[]; targetDescriptor: GenerationTargetDescriptor; status: GenerationRunStatus;
-  phase: GenerationRunPhase; attemptCount: number; queueJobId?: string; cancelRequestedAt?: string; inputDigest?: string;
-  candidateDigest?: string; candidateSummary?: Record<string, number>; requestedProvider?: string; requestedModel?: string;
-  actualProvider?: string; actualModel?: string; routerMetadata?: Record<string, unknown>; usage?: Record<string, number>;
-  errorCode?: string; errorSummary?: string; retryable: boolean; admissionPending?: boolean; queuedAt?: string; startedAt?: string; completedAt?: string;
-  committedAt?: string; commitToken?: string; commitLeaseExpiresAt?: string; commitStartedAt?: string;
-  commitReviewedFieldIds?: string[]; commitAppliedFieldIds?: string[]; lastHeartbeatAt?: string; artifactExpiresAt: string; diagnosticRetentionDays: number;
-}
+export type { GenerationRunAttributes } from '../model/generation/GenerationRuns';
 export interface GenerationRunWaterlineModel extends Sails.Model<GenerationRunAttributes> { attributes: GenerationRunAttributes; }
 declare global { const GenerationRun: GenerationRunWaterlineModel; }

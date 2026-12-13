@@ -1,3 +1,4 @@
+import { initializePersistence, ensureGenerationRunPersistenceIndexes, initializeGenerationRunPersistence, cleanupPersistence } from '../../src/persistence/runtime';
 import { expect } from 'chai';
 import { GenerationRunArtifactWLDef } from '../../src/waterline-models/GenerationRunArtifact';
 import { Services as PersistenceServices } from '../../src/services/GenerationPersistenceService';
@@ -34,12 +35,15 @@ describe('Generation artifact retention dates', () => {
   });
 });
 
-const mongoDescribe = process.env.REDBOX_GENERATION_MONGO_URL ? describe : describe.skip;
+const mongoUrl = process.env.GENERATION_RUN_TEST_MONGO_URL || process.env.REDBOX_GENERATION_MONGO_URL;
+const mongoDescribe = mongoUrl ? describe : describe.skip;
 mongoDescribe('Generation artifact retention with native Mongo', function () {
   this.timeout(90000);
   const suffix = `${process.pid}_${Date.now()}`;
-  const tableName = `generation_artifact_retention_${suffix}`;
-  const runTable = `generation_retention_runs_${suffix}`;
+  const tableName = 'generationrunartifact';
+  const runTable = 'generationrun';
+  let app: Sails.Application;
+  let previous: PropertyDescriptor | undefined;
   const provenanceTable = `generation_retention_provenance_${suffix}`;
   let orm: any;
   let model: any;
@@ -48,6 +52,14 @@ mongoDescribe('Generation artifact retention with native Mongo', function () {
   let originals: Map<string, unknown>;
 
   before(async () => {
+    const url = new URL(mongoUrl!);
+    url.pathname = '/generation_retention_' + suffix;
+    app = { config: { datastores: { mongodb: { url: url.href } }, generation: { enabled: true } } } as unknown as Sails.Application;
+    previous = Object.getOwnPropertyDescriptor(globalThis, 'sails');
+    Reflect.set(globalThis, 'sails', app);
+    await initializePersistence(app);
+    await ensureGenerationRunPersistenceIndexes(app);
+    await initializeGenerationRunPersistence(app);
     const Waterline = require('waterline');
     const adapter = require('sails-mongo');
     orm = new Waterline();
@@ -71,7 +83,7 @@ mongoDescribe('Generation artifact retention with native Mongo', function () {
       orm.initialize(
         {
           adapters: { mongo: adapter },
-          datastores: { generationRetentionTest: { adapter: 'mongo', url: process.env.REDBOX_GENERATION_MONGO_URL } },
+          datastores: { generationRetentionTest: { adapter: 'mongo', url: url.href } },
         },
         (error: Error | undefined, result: any) => (error ? reject(error) : resolve(result))
       )
@@ -95,6 +107,9 @@ mongoDescribe('Generation artifact retention with native Mongo', function () {
   });
 
   after(async () => {
+    if (previous) Object.defineProperty(globalThis, 'sails', previous);
+    else Reflect.deleteProperty(globalThis, 'sails');
+    if (app) await cleanupPersistence(app);
     if (originals)
       for (const [name, value] of originals) {
         if (value === undefined) Reflect.deleteProperty(globalThis, name);

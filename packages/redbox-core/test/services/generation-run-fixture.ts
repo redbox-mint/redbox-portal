@@ -1,0 +1,104 @@
+import sinon from 'sinon';
+import * as runtime from '../../src/persistence/generation-run/runtime';
+import type { GenerationRunRepository } from '../../src/persistence/generation-run/GenerationRunRepository';
+import { requireWaterlineRows } from '../../src/services/generation/require-service';
+
+// Preserve the original in-memory race hooks. Physical predicates are tested separately on Mongo.
+export function installRunFixture() {
+  const active = ['draft', 'queued', 'running', 'validating', 'cancelRequested', 'completed', 'committing'];
+  const repo: GenerationRunRepository = {
+    draft: async input =>
+      GenerationRun.create({
+        ...input,
+        status: 'draft',
+        phase: 'context',
+        attemptCount: 0,
+        admissionPending: false,
+        retryable: false,
+      }).fetch(),
+    run: async input => GenerationRun.findOne(input),
+    async abandon({ id, brandId }) {
+      const row = await GenerationRun.destroyOne({ id, brandId, status: 'draft', attemptCount: 0 });
+      if (row) await GenerationRunArtifact.destroyOne({ brandId, runId: id });
+      return !!row;
+    },
+    profileUsage: async (brandId, profileVersionId) => GenerationRun.count({ brandId, profileVersionId }),
+    count: async (brandId, user, since) =>
+      GenerationRun.count({
+        brandId,
+        ...(user ? { initiatedByUserId: user } : {}),
+        ...(since
+          ? { createdAt: { '>=': since } }
+          : { or: [{ status: { in: active } }, { status: 'failed', admissionPending: true }] }),
+      }),
+    transition: async (scope, expected, status, changes, attemptCount) =>
+      GenerationRun.updateOne({
+        ...scope,
+        status: expected.length === 1 ? expected[0] : { in: expected },
+        ...(attemptCount === undefined ? {} : { attemptCount }),
+      }).set({ ...changes, status }),
+    async acknowledge(scope, queueJobId) {
+      await GenerationRun.updateOne({ ...scope, status: 'queued' }).set({ queueJobId });
+    },
+    admission: async (scope, expected, admissionPending) =>
+      !!(await GenerationRun.updateOne({ ...scope, status: 'failed', admissionPending: expected }).set({
+        admissionPending,
+      })),
+    expired: async before =>
+      requireWaterlineRows(
+        await GenerationRun.find({ artifactExpiresAt: { '<=': before }, status: { in: [...active, 'failed'] } }),
+        'GenerationRun'
+      ),
+    settle: async (run, before, status) =>
+      GenerationRun.updateOne({
+        id: run.id,
+        brandId: run.brandId,
+        status: run.status,
+        attemptCount: run.attemptCount,
+        artifactExpiresAt: { '<=': before },
+        ...(['committing', 'completed'].includes(run.status)
+          ? { commitToken: run.commitToken ?? null, commitLeaseExpiresAt: run.commitLeaseExpiresAt ?? null }
+          : {}),
+      }).set({
+        status,
+        retryable: false,
+        admissionPending: false,
+        ...(status === 'failed'
+          ? { errorCode: 'GENERATION_ARTIFACT_EXPIRED', errorSummary: 'Generation context expired' }
+          : {}),
+      }),
+    claim: async (run, receipt, targetOid) =>
+      GenerationRun.updateOne({
+        id: run.id,
+        brandId: run.brandId,
+        status: run.status,
+        attemptCount: run.attemptCount,
+        commitToken: run.commitToken ?? null,
+        commitLeaseExpiresAt: run.commitLeaseExpiresAt ?? null,
+      }).set({
+        ...receipt,
+        status: 'committing',
+        phase: 'saveCommit',
+        targetDescriptor: { ...run.targetDescriptor, targetOid },
+      }),
+    renew: async (owner, commitLeaseExpiresAt) =>
+      GenerationRun.updateOne({ ...owner, status: 'committing' }).set({ commitLeaseExpiresAt }),
+    finish: async (owner, committedAt) =>
+      GenerationRun.updateOne({ ...owner, status: 'committing' }).set(
+        committedAt ? { status: 'committed', committedAt } : { status: 'completed', phase: 'population' }
+      ),
+    artifact: async input => GenerationRunArtifact.findOne(input),
+    async createArtifact(input) {
+      await GenerationRunArtifact.create(input).fetch();
+    },
+    replace: async ({ id, brandId, runId, ciphertext }, input) =>
+      !!(await GenerationRunArtifact.updateOne({ id, brandId, runId, ciphertext }).set(input)),
+    async remove(input) {
+      await GenerationRunArtifact.destroy(input);
+    },
+    async repairRetention() {
+      throw new Error('Use the real database for retention');
+    },
+  };
+  sinon.stub(runtime, 'getGenerationRunRepository').returns(repo);
+}

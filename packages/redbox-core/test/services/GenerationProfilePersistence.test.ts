@@ -18,6 +18,7 @@ import { Services as Schemas } from '../../src/services/GenerationSchemaService'
 import { authorizeRun } from '../../src/services/generation/authorize-run';
 import {
   initializePersistence,
+  initializeGenerationRunPersistence, ensureGenerationRunPersistenceIndexes,
   cleanupPersistence,
   mongoDatabase,
   ensureGenerationProfilePersistenceIndexes,
@@ -89,6 +90,8 @@ const mongoUrl = process.env.GENERATION_PROFILE_TEST_MONGO_URL || process.env.MO
     } as unknown as Sails.Application;
     install('sails', app);
     await initializePersistence(app);
+    await ensureGenerationRunPersistenceIndexes(app);
+    await initializeGenerationRunPersistence(app);
     db = await mongoDatabase(app, 'mongodb');
     await ensureGenerationProfilePersistenceIndexes(app);
     await initializeGenerationProfilePersistence(app);

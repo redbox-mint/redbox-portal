@@ -171,3 +171,11 @@ application.getCollection('generationprofile').createIndex({ brandId: 1, enabled
 application.getCollection('generationprofileversion').createIndex({ brandId: 1, profileId: 1, version: 1 }, { unique: true });
 application.getCollection('generationprofileversion').createIndex({ brandId: 1, profileId: 1, status: 1 });
 application.getCollection('generationprofileversion').createIndex({ brandId: 1, contentHash: 1 });
+application.getCollection('generationrun').createIndex({ brandId: 1, status: 1, createdAt: 1 }, { name: 'generation_run_status_created' });
+application.getCollection('generationrun').createIndex({ brandId: 1, initiatedByUserId: 1, createdAt: -1 }, { name: 'generation_run_actor_created' });
+application.getCollection('generationrun').createIndex({ brandId: 1, bindingId: 1, createdAt: -1 }, { name: 'generation_run_binding_created' });
+application.getCollection('generationrun').createIndex({ brandId: 1, 'targetDescriptor.targetOid': 1 }, { name: 'generation_run_target' });
+application.getCollection('generationrun').createIndex({ brandId: 1, profileVersionId: 1 }, { name: 'generation_run_profile' });
+application.getCollection('generationrun').createIndex({ artifactExpiresAt: 1 }, { name: 'generation_run_expiry' });
+application.getCollection('generationrunartifact').createIndex({ brandId: 1, runId: 1 }, { name: 'generation_artifact_brand_run', unique: true });
+application.getCollection('generationrunartifact').createIndex({ expiresAtDate: 1 }, { name: 'generation_artifact_expiry_date_ttl', expireAfterSeconds: 0 });

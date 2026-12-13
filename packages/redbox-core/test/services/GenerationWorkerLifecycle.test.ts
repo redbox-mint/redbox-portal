@@ -1,3 +1,4 @@
+import { installRunFixture } from './generation-run-fixture';
 import { installProfileFixture } from './generation-profile-fixture';
 import { installModelFixture } from './generation-model-fixture';
 import { Services as SchemaServices } from '../../src/services/GenerationSchemaService';
@@ -29,6 +30,7 @@ describe('Generation worker lifecycle', () => {
   }
 
   beforeEach(async () => {
+    installRunFixture();
     installProfileFixture();
     installModelFixture();
     originals = new Map(names.map(name => [name, Reflect.get(globalThis, name)]));
@@ -36,7 +38,7 @@ describe('Generation worker lifecycle', () => {
     run = { id: 'run-1', brandId: 'brand-1', bindingId: 'binding-1', profileVersionId: 'profile-1',
       modelDeploymentId: 'deployment-1', initiatedByUserId: 'user-1', sourceRefs: [],
       targetDescriptor: { recordType: 'plan' }, knowledgeCollectionVersionIds: [],
-      status: 'queued', phase: 'provider', attemptCount: 1 };
+      status: 'queued', phase: 'provider', attemptCount: 1, artifactExpiresAt: '2099-01-01T00:00:00.000Z' };
     const logger = Object.fromEntries(['debug', 'info', 'warn', 'error', 'trace', 'fatal', 'verbose', 'silly', 'log']
       .map(name => [name, sinon.stub()]));
     const config = structuredClone(generation);
@@ -190,5 +192,14 @@ describe('Generation worker lifecycle', () => {
     expect(run.status).to.equal('queued');
     expect(run.attemptCount).to.equal(2);
     expect(artifact.ciphertext).to.equal('new-attempt-frozen-input');
+  });
+
+  it('ignores a stale job delivered after a new attempt was queued', async () => {
+    run.attemptCount = 2;
+    await new WorkerServices.GenerationWorkerService().executeQueuedRun({
+      data: { brandId: run.brandId, runId: run.id, attemptCount: 1 },
+    });
+    expect(run.status).to.equal('queued');
+    expect(invoke.called).to.equal(false);
   });
 });
