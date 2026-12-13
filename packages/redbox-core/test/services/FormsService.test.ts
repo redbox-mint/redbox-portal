@@ -543,6 +543,7 @@ describe('FormsService', function () {
       await FormsService.bootstrap({ id: 'step-1', config: { form: 'default-form' } }, 'brand-1');
       const configuration = mockForm.create.firstCall.args[0].configuration;
       assertJsonValue(configuration);
+      assert(configuration !== null && typeof configuration === 'object' && !Array.isArray(configuration));
       assert.deepEqual(configuration.defaultComponentConfig, {
         at: '1970-01-01T00:00:00.000Z', pattern: {}, values: [null, null, false, 0, ''],
       });

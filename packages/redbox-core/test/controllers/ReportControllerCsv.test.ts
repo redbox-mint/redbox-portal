@@ -1,3 +1,4 @@
+import { referenceFixtures } from '../helpers/serviceRepositories';
 import assert from 'node:assert/strict';
 import { Readable } from 'node:stream';
 import * as sinon from 'sinon';
@@ -88,6 +89,7 @@ describe('ReportController CSV request context', () => {
   }
 
   beforeEach(() => {
+    sinon.stub(require('../../src/persistence/reference/runtime'), 'getReferenceRepositories').callsFake(referenceFixtures);
     originals = new Map(globalNames.map(name => [name, Object.getOwnPropertyDescriptor(globalThis, name)]));
     Reflect.set(globalThis, 'sails', createMockSails({
       config: {

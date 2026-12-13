@@ -90,7 +90,7 @@ describe('BrandingService lifecycle', function () {
   let brands: FakeRow[];
   let histories: FakeRow[];
   let cacheRepository: ReturnType<typeof stubCacheEntryRepository>;
-  let previews: Map<string, { data?: JsonValue }>;
+  let previews: Map<string, { data?: JsonValue; ts_added: number }>;
   let brandWrites = 0;
   let historyWrites = 0;
   let failNextBrandUpdate = false;
@@ -231,11 +231,11 @@ describe('BrandingService lifecycle', function () {
     };
     cacheRepository = stubCacheEntryRepository();
     cacheRepository.create.callsFake(async values => {
-      previews.set(values.name, { data: values.data });
+      previews.set(values.name, { data: values.data, ts_added: values.ts_added });
     });
     cacheRepository.findByName.callsFake(async name =>
       previews.has(name)
-        ? { id: name, name, ts_added: Math.floor(Date.now() / 1000), data: previews.get(name)?.data }
+        ? { id: name, name, ts_added: previews.get(name)!.ts_added, data: previews.get(name)?.data }
         : null
     );
     cacheRepository.deleteById.callsFake(async id => {
@@ -378,7 +378,7 @@ describe('BrandingService lifecycle', function () {
     expect((await service.previewImage('default', 'portal', preview.token, 'logo')).buffer.toString()).to.equal(
       'draft-logo'
     );
-    (previews.get(`branding-preview-images:${preview.token}`) as any).ts_added = 0;
+    previews.get(`branding-preview-images:${preview.token}`)!.ts_added = 0;
     try {
       await service.previewImage('default', 'portal', preview.token, 'logo');
       throw new Error('expected expiry');

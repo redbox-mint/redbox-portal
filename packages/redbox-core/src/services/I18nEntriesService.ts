@@ -364,9 +364,7 @@ export namespace Services {
 
     public async updateDisplayName(branding: BrandingModel, locale: string, namespace: string, displayName: string) {
       // One metadata-only write: no entry reads, bundle sync or resource reload.
-      const bundles = getConfigurationRepositories().bundles;
-      const existing = await bundles.findForLocale(this.resolveBrandingId(branding), locale, namespace);
-      const bundle = existing && await bundles.reviseBundle(existing.id, { displayName });
+      const bundle = await getConfigurationRepositories().bundles.setDisplayName(this.resolveBrandingId(branding), locale, namespace, displayName);
       return bundle ? { locale: bundle.locale, namespace: bundle.namespace, displayName: bundle.displayName } : null;
     }
 

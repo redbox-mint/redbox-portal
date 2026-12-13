@@ -1,3 +1,4 @@
+import { of } from 'rxjs';
 import { Controllers } from '../../src/controllers/BrandingController';
 import { Controllers as WorkspaceControllers } from '../../src/controllers/WorkspaceTypesController';
 import { static_assets } from '../../src/config/static_assets.config';
@@ -75,13 +76,13 @@ describe('Branding logo delivery', () => {
     const bytes = Buffer.from('legacy workspace PNG bytes');
     (global as any).BrandingService = { getBrand: () => ({ id: 'default' }) };
     (global as any).WorkspaceTypesService = {
-      getOne: () => ({ subscribe: (next: (row: object) => unknown) => next({ logo: 'legacy-workspace-logo' }) }),
+      getOne: () => of({ logo: 'legacy-workspace-logo' }),
     };
     (global as any).StorageManagerService = {
       primaryDisk: () => ({ getBytes: async () => bytes, getMetaData: async () => null }),
     };
-    let type: string;
-    let body: Buffer;
+    let type!: string;
+    let body!: Buffer;
     await new WorkspaceControllers.WorkspaceTypes().renderImage({ param: () => 'rdmp', session: {} } as any, {
       contentType: (value: string) => { type = value; },
       send: (value: Buffer) => { body = value; },

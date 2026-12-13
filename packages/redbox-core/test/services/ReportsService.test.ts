@@ -145,12 +145,12 @@ describe('ReportsService', function () {
       stubFileOps({ readdir: sinon.stub().resolves([{ name: 'rdmpRecords.json', isFile: () => true }]),
         readFile: sinon.stub().resolves(JSON.stringify(definition)) });
       const existing = { ...definition, name: 'rdmpRecords', key: 'brand-1_rdmpRecords', updatedAt: new Date('2026-01-01'),
-        columns: definition.columns.map(column => column.property === 'lastSaveDate' ? { ...column, property: 'dateModified' } : column) };
+        columns: definition.columns.map((column: { property: string }) => column.property === 'lastSaveDate' ? { ...column, property: 'dateModified' } : column) };
       mockReport.findOne.resolves(existing);
       await ReportsService.bootstrapData({ id: 'brand-1' });
       sinon.assert.calledOnceWithExactly(mockReport.updateOne, { key: existing.key, updatedAt: existing.updatedAt });
       sinon.assert.calledOnceWithExactly(mockReport.updateOne.firstCall.returnValue.set, { columns: definition.columns });
-      expect(existing.columns.find(column => column.label === 'Date Modified').property).to.equal('dateModified');
+      expect(existing.columns.find((column: { label: string }) => column.label === 'Date Modified').property).to.equal('dateModified');
       mockReport.updateOne.resetHistory();
       mockReport.findOne.resolves({ ...existing, columns: definition.columns });
       await ReportsService.bootstrapData({ id: 'brand-1' });
@@ -163,7 +163,7 @@ describe('ReportsService', function () {
         stubFileOps({ readdir: sinon.stub().resolves([{ name: 'rdmpRecords.json', isFile: () => true }]),
           readFile: sinon.stub().resolves(JSON.stringify(definition)) });
         const existing = { ...definition, name: 'rdmpRecords', key: 'brand-1_rdmpRecords', updatedAt: new Date(),
-          columns: definition.columns.map(column => column.property === 'lastSaveDate' ? { ...column, property: 'dateModified' } : column) };
+          columns: definition.columns.map((column: { property: string }) => column.property === 'lastSaveDate' ? { ...column, property: 'dateModified' } : column) };
         if (customisation === 'title') existing.title = 'Custom report';
         if (customisation === 'column') existing.columns[0].label = 'Custom column';
         if (customisation === 'filter') existing.filter = [];

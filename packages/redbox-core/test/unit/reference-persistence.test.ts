@@ -331,8 +331,7 @@ describe('reference persistence domain boundaries', () => {
       /Undeclared reference field/
     );
   });
-  // Deferred to layer 3 with the cross-group NamedQueryService switch.
-  it.skip('refuses malformed stored expressions rather than executing an empty fallback', () => {
+  it('refuses malformed stored expressions rather than executing an empty fallback', () => {
     assert.throws(() => new NamedQueryConfig({ mongoQuery: '{invalid' }), /stored named-query/);
   });
 });

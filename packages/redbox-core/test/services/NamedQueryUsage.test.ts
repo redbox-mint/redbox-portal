@@ -1,3 +1,4 @@
+import { referenceFixtures, configurationFixtures } from '../helpers/serviceRepositories';
 import { expect } from 'chai';
 import * as sinon from 'sinon';
 import { Services } from '../../src/services/NamedQueryService';
@@ -48,9 +49,11 @@ describe('Named query usage', () => {
     const originals = names.map(name => globals[name]);
     try {
       globals.sails = { config: {} };
+      sinon.stub(require('../../src/persistence/reference/runtime'), 'getReferenceRepositories').callsFake(referenceFixtures);
+      sinon.stub(require('../../src/persistence/configuration/runtime'), 'getConfigurationRepositories').callsFake(configurationFixtures);
       for (const name of names.slice(1)) globals[name] = { find: sinon.stub().resolves([]), findOne: sinon.stub().resolves(null) };
       globals.AppConfigService = { getMaskedAppConfigurationForBrand: sinon.stub().callsFake((brand: string) => ({ integration: { namedQuery: brand + 'Query' } })) };
-      globals.RecordType.find.callsFake(async ({ branding }: any) => [{ id: `${branding}-rt`, name: branding }]);
+      globals.RecordType.find.callsFake(async ({ where: { branding } }: any) => [{ id: `${branding}-rt`, name: branding }]);
       globals.RBReport.find.callsFake(async ({ branding }: any) => [{ name: branding, reportSource: 'database', databaseQuery: { queryName: 'query' } }]);
       const service = new Services.NamedQueryService();
       const a = await service.getUsage({ id: 'a', name: 'a' } as any);
@@ -58,7 +61,7 @@ describe('Named query usage', () => {
       expect(a.query[0].name).to.equal('a');
       expect(b.query[0].name).to.equal('b');
       for (const name of ['RBReport', 'DashboardType', 'RecordType', 'Form']) {
-        expect(globals[name].find.firstCall.args[0]).to.deep.equal({ branding: 'a' });
+        expect(globals[name].find.firstCall.args[0]).to.deep.equal(['RecordType', 'DashboardType'].includes(name) ? { where: { branding: 'a' } } : { branding: 'a' });
         expect(globals[name].find.callCount).to.equal(2);
       }
       expect(a.aQuery[0].type).to.equal('configuration');
@@ -66,6 +69,6 @@ describe('Named query usage', () => {
       expect(globals.AppConfigService.getMaskedAppConfigurationForBrand.calledWithExactly('a')).to.equal(true);
       expect(globals.DashboardConfiguration.findOne.firstCall.args[0]).to.deep.equal({ branding: 'a' });
       expect(globals.WorkflowStep.find.firstCall.args[0]).to.deep.equal({ recordType: { in: ['a-rt'] } });
-    } finally { names.forEach((name, index) => { globals[name] = originals[index]; }); }
+    } finally { sinon.restore(); names.forEach((name, index) => { globals[name] = originals[index]; }); }
   });
 });

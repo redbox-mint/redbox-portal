@@ -105,6 +105,12 @@ describe('named query source Mongo persistence', function () {
     );
     initialized = true;
     Reflect.set(globalThis, 'NamedQuery', ontology.collections.namedquery);
+    // Exercise repository writes and restart against the same database used by
+    // the independent Waterline compatibility reader.
+    const { createCorePrismaClient } = require('../../src/persistence/prisma/client');
+    const { prismaReferenceRepositories } = require('../../src/persistence/reference/PrismaReferenceRepositories');
+    const refs = prismaReferenceRepositories(createCorePrismaClient(client!, databaseName));
+    require('../../src/persistence/reference/runtime').getReferenceRepositories.callsFake(() => refs);
     service = new Services.NamedQueryService();
     usage = sinon.stub(service, 'getUsage').resolves({});
   }

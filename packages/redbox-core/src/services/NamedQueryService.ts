@@ -1,3 +1,5 @@
+import { getReferenceRepositories, getConfigurationRepositories } from '../persistence/runtime';
+import { repositoryQueryTarget, executeNamedQuery } from '../persistence/reference/NamedQueryExecution';
 import { validateExplorerReference } from './named-query/explorer-links';
 import type { NamedQueryUpdateReview } from '@researchdatabox/sails-ng-common';
 import { namedQueryBreakingChanges, updateConfirmation, NamedQueryUpdateConfirmationError, NamedQueryUpdateConflictError } from './named-query/update-review';
@@ -186,7 +188,7 @@ export namespace Services {
             continue;
           }
 
-          const existing = await NamedQuery.findOne({ key: `${defBrand.id}_${name}` });
+          const existing = await getReferenceRepositories().namedQueries.findByKey(`${defBrand.id}_${name}`);
           if (existing) {
             sails.log.verbose(`Skipping existing named query bootstrap data: ${name}`);
             continue;
@@ -225,7 +227,7 @@ export namespace Services {
             sails.log.error(`Skipping named query config seed with missing name or collectionName: ${name}`);
             continue;
           }
-          if (await NamedQuery.findOne({ key: `${defBrand.id}_${name}` })) {
+          if (await getReferenceRepositories().namedQueries.findByKey(`${defBrand.id}_${name}`)) {
             sails.log.verbose(`Skipping existing named query bootstrap data: ${name}`);
             continue;
           }
@@ -272,6 +274,8 @@ export namespace Services {
         return { type: 'userRoles', fieldPath: '' };
       }
 
+      const target = repositoryQueryTarget(sails, collectionName);
+      if (target) return target.scope;
       const model = this.getModel(collectionName);
       if (!model) {
         throw new Error(`Invalid collectionName '${collectionName}': model not found`);
@@ -513,13 +517,13 @@ export namespace Services {
 
     private async persistNewDefinition(brand: BrandingModel, name: string, input: NamedQueryDefinition) {
       const key = `${brand.id}_${name}`;
-      const existing = await NamedQuery.findOne({ key });
+      const existing = await getReferenceRepositories().namedQueries.findByKey(key);
       if (existing) throw new Error(`Named query '${name}' already exists`);
-      return firstValueFrom(super.getObservable(NamedQuery.create(this.serializeDefinition(brand, name, input))));
+      return getReferenceRepositories().namedQueries.createDefinition(this.serializeDefinition(brand, name, input));
     }
 
     public async list(brand: BrandingModel) {
-      const records = await NamedQuery.find({ branding: brand.id }) as NamedQueryAttributes[];
+      const records = await getReferenceRepositories().namedQueries.listForBrand(brand.id) as NamedQueryAttributes[];
       return records.map(r => {
         try {
           namedQuerySource({ source: r.source ?? undefined });
@@ -560,13 +564,13 @@ export namespace Services {
 
     /** Constant number of brand-scoped reads, shared by the whole list. */
     public async getUsage(brand: BrandingModel): Promise<NamedQueryUsage> {
-      const reports = (await RBReport.find({ branding: brand.id })) as AnyRecord[];
-      const dashboards = await DashboardConfiguration.findOne({ branding: String(brand.id) });
-      const dashboardTypes = (await DashboardType.find({ branding: brand.id })) as AnyRecord[];
-      const recordTypes = (await RecordType.find({ branding: brand.id })) as AnyRecord[];
-      const workflowSteps = recordTypes.length
-        ? (await WorkflowStep.find({ recordType: { in: recordTypes.map(type => String(type.id)) } })) as AnyRecord[] : [];
-      const forms = (await Form.find({ branding: brand.id })) as AnyRecord[];
+      const refs = getReferenceRepositories();
+      const reports = await refs.reports.listForBrand(brand.id);
+      const dashboards = await getConfigurationRepositories().dashboards.findForBrand(brand.id);
+      const dashboardTypes = await refs.dashboardTypes.listForBrand(brand.id);
+      const recordTypes = await refs.recordTypes.listForBrand(brand.id);
+      const workflowSteps = await refs.workflows.listForRecordTypes(recordTypes.map(type => type.id));
+      const forms = await refs.forms.list(brand.id);
       // Use the same effective brand settings as runtime consumers: this includes
       // defaults and excludes superseded duplicate rows, with secrets masked.
       const appConfiguration = AppConfigService.getMaskedAppConfigurationForBrand(brand.name);
@@ -583,7 +587,7 @@ export namespace Services {
         const { validation } = await inspectGraphqlNamedQuery(input, validationCaller, String(brand.id));
         if (!validation.valid) throw new GraphqlNamedQueryValidationError(validation.diagnostics);
       }
-      const existing = await NamedQuery.findOne({ key: `${brand.id}_${name}` });
+      const existing = await getReferenceRepositories().namedQueries.findByKey(`${brand.id}_${name}`);
       if (!existing) throw new Error(`Named query '${name}' not found`);
       await validateExplorerReference(input, validationCaller, existing);
       const serialized = this.serializeDefinition(brand, name, input, existing);
@@ -608,7 +612,7 @@ export namespace Services {
         if (!validation.valid) throw new GraphqlNamedQueryValidationError(validation.diagnostics);
       }
       const key = `${brand.id}_${name}`;
-      const existing = await NamedQuery.findOne({ key });
+      const existing = await getReferenceRepositories().namedQueries.findByKey(key);
       if (!existing) throw new Error(`Named query '${name}' not found`);
       await validateExplorerReference(input, validationCaller, existing);
       const serialized = this.serializeDefinition(brand, name, input, existing);
@@ -620,26 +624,24 @@ export namespace Services {
       const criteria: Record<string, unknown> = { key };
       for (const field of ['updatedAt', 'source', 'graphql', 'collectionName', 'mongoQuery', 'queryParams', 'resultObjectMapping', 'sort', 'relatedRecordFilters', 'expandRelations', 'brandIdFieldPath', 'description'] as const)
         if (Object.hasOwn(existing, field)) criteria[field] = Reflect.get(existing, field);
-      const updated = await firstValueFrom(super.getObservable(NamedQuery.updateOne({ where: criteria }).set(serialized)));
+      const updated = await getReferenceRepositories().namedQueries.reviseDefinition(key, serialized, criteria);
       if (!updated) throw new NamedQueryUpdateConflictError();
       return updated;
     }
 
     public async delete(brand: BrandingModel, name: string) {
       const key = `${brand.id}_${name}`;
-      const existing = await NamedQuery.findOne({ key });
+      const existing = await getReferenceRepositories().namedQueries.findByKey(key);
       if (!existing) {
         throw new Error(`Named query '${name}' not found`);
       }
       const consumers = (await this.getUsage(brand))[name] ?? [];
       if (consumers.length) throw new NamedQueryInUseError(consumers);
-      return firstValueFrom(super.getObservable(NamedQuery.destroyOne({ key })));
+      return getReferenceRepositories().namedQueries.removeByKey(key);
     }
 
     async getNamedQueryConfig(brand: BrandingModel, namedQuery: string): Promise<ResolvedNamedQueryConfig | null> {
-      const nQDBEntry = await NamedQuery.findOne({
-        key: brand.id + "_" + namedQuery
-      });
+      const nQDBEntry = await getReferenceRepositories().namedQueries.findByKey(brand.id + "_" + namedQuery);
       if (nQDBEntry) {
         return readNamedQueryConfig(nQDBEntry)
       }
@@ -780,7 +782,8 @@ export namespace Services {
       if (relatedRecordFilters && relatedRecordFilters.length > 0) {
         for (const filter of relatedRecordFilters.filter(filter => !declared.includes(filter))) {
           const filterModel = sails.models[filter.collectionName];
-          if (!filterModel) {
+          const relatedTarget = repositoryQueryTarget(sails, filter.collectionName);
+          if (!filterModel && !relatedTarget) {
             this.updateChronicle(
               { namedQueryFilterCollection: filter.collectionName, namedQueryFilterOutcome: 'model-missing' },
               [],
@@ -797,10 +800,15 @@ export namespace Services {
           const filterCriteria = budget ? this.flattenDeepTargetCriteria(filterMongoQuery) : filterMongoQuery;
           if (scope?.type === 'field') this.setMongoQueryValue(filterCriteria, scope.fieldPath, brand.id);
           let relatedRecords: AnyRecord[];
-          if (budget && scope?.type === 'userRoles') {
+          if (relatedTarget && budget) throw new NamedQueryAssistanceError('PREVIEW_DEADLINE_UNSUPPORTED', 422);
+          if (relatedTarget) {
+            const operation = executeNamedQuery(sails, { target: filter.collectionName, tenant: brand.id,
+              expression: filterCriteria, start: 0, select: [filter.foreignField] }, false);
+            relatedRecords = (await operation).records;
+          } else if (budget && scope?.type === 'userRoles') {
             relatedRecords = await this.scopedUsers(filterCriteria, brand, undefined, budget);
           } else {
-            const relatedOperation = filterModel.find({ where: filterCriteria, select: [filter.foreignField],
+            const relatedOperation = filterModel!.find({ where: filterCriteria, select: [filter.foreignField],
               ...(budget ? { limit: NAMED_QUERY_PREVIEW_LIMITS.scanRows + 1 } : {}) }).meta(criteriaMeta);
             relatedRecords = (budget ? await budget.wait(relatedOperation) : await relatedOperation) as unknown as AnyRecord[];
           }
@@ -833,15 +841,22 @@ export namespace Services {
 
       // Get the total count of matching records
       let totalItems = 0;
+      const target = repositoryQueryTarget(sails, collectionName);
       const model = this.getModel(collectionName);
-      if (!model) {
+      if (!model && !target) {
         throw new Error(`Model ${collectionName} not found`);
       }
-      if (budget && typeof model.native !== 'function')
+      if (budget && (target || typeof model?.native !== 'function'))
         throw new NamedQueryAssistanceError('PREVIEW_DEADLINE_UNSUPPORTED', 422);
       let results: Array<RecordLike | UserLike> = [];
-      if (collectionName === 'record') {
-        const collectionOperation = this.getNativeRecordCollection(model);
+      if (target) {
+        const operation = executeNamedQuery(sails, { target: collectionName, tenant: brand.id,
+          expression: waterlineQuery, start, rows, sort });
+        const page = await operation;
+        results = page.records;
+        totalItems = page.total;
+      } else if (collectionName === 'record') {
+        const collectionOperation = this.getNativeRecordCollection(model!);
         const nativeCollection = budget ? await budget.wait(collectionOperation) : await collectionOperation;
         const rootCriteria = this.toNativeMongoCriteria(waterlineQuery, queryParams);
         const nativeCriteria = declaredCriteria.length ? { $and: [rootCriteria, ...declaredCriteria] } : rootCriteria;
@@ -857,7 +872,7 @@ export namespace Services {
           results = (budget ? await budget.wait(resultsOperation) : await resultsOperation) as Array<RecordLike | UserLike>;
         }
       } else {
-        const count = model.count;
+        const count = model!.count;
         if (typeof count !== 'function') {
           throw new Error(`Model ${collectionName} does not expose count`);
         }
@@ -881,8 +896,8 @@ export namespace Services {
 
       // Run query
       this.updateChronicle({ namedQueryTotalItems: totalItems });
-      if (collectionName !== 'record' && totalItems > 0) {
-        const find = model.find;
+      if (!target && collectionName !== 'record' && totalItems > 0) {
+        const find = model!.find;
         if (typeof find !== 'function') {
           throw new Error(`Model ${collectionName} does not expose find`);
         }
@@ -1352,7 +1367,9 @@ export class NamedQueryConfig implements DatabaseNamedQueryDefinition {
     this.updatedAt = values?.updatedAt ?? '';
     this.key = values?.key ?? '';
     this.queryParams = parseSerializedValue<Record<string, QueryParameterDefinition>>(values?.queryParams, {});
-    this.mongoQuery = parseSerializedValue<Record<string, unknown>>(values?.mongoQuery, {});
+    const expression = parseSerializedValue<unknown>(values?.mongoQuery, values?.mongoQuery ? undefined : {});
+    if (!_.isPlainObject(expression)) throw new Error('Invalid stored named-query expression');
+    this.mongoQuery = expression as Record<string, unknown>;
     this.collectionName = values?.collectionName ?? '';
     this.resultObjectMapping = parseSerializedValue<Record<string, string>>(values?.resultObjectMapping, {});
     this.brandIdFieldPath = values?.brandIdFieldPath ?? '';

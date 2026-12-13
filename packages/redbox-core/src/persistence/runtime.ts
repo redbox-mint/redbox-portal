@@ -444,4 +444,3 @@ export function ensureBrandingPersistenceIndexes(app: Sails.Application): Promis
     app
   );
 }
-

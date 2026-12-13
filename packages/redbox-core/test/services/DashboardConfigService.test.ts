@@ -528,6 +528,7 @@ describe('DashboardConfigService', function () {
         recordType === 'rt1' ? [{ name: 'draft', config: { displayIndex: 1 } }] : []);
       const { input, raw } = await service.captureLegacyInput(brand);
       const conversion = convertLegacyDashboardConfiguration(input);
+      if (!Array.isArray(raw.configuredDashboardTypes)) throw new Error('Missing dashboard types');
       expect(raw.configuredDashboardTypes[0]).to.have.property('tableConfig', undefined);
       expect(conversion.findings.some(finding => finding.context === undefined && finding.target === undefined)).to.equal(true);
       // Apply the real repository's strict JSON check before the fixture serializes.

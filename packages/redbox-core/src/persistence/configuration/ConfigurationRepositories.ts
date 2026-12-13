@@ -79,6 +79,7 @@ export interface ConfigurationRepositories {
     listForBrand(branding: string, orderByLocale?: boolean): Promise<TranslationBundle[]>;
     createBundle(values: Partial<TranslationBundle>): Promise<TranslationBundle>;
     reviseBundle(id: string, values: Partial<TranslationBundle>): Promise<TranslationBundle | null>;
+    setDisplayName(branding: string, locale: string, namespace: string, displayName: string): Promise<TranslationBundle | null>;
     setEnabled(
       branding: string,
       locale: string,

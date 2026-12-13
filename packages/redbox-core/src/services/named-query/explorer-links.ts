@@ -5,6 +5,7 @@ import type {
   NamedQueryExplorerSource,
   PublishedExplorerQuery,
 } from '@researchdatabox/sails-ng-common';
+import { getReferenceRepositories } from '../../persistence/runtime';
 import type { NamedQueryAttributes } from '../../waterline-models/NamedQuery';
 import type { ReadCaller } from '../../record-graphql/read-record';
 import {
@@ -104,7 +105,7 @@ export async function publishedExplorations<T extends { id: string; revision: nu
   grids: T[]
 ) {
   if (!grids.length) return [];
-  const rows = (await NamedQuery.find({ branding: scope.brandId, source: 'graphql' })) as NamedQueryAttributes[];
+  const rows = (await getReferenceRepositories().namedQueries.listForBrand(scope.brandId)).filter(row => row.source === 'graphql');
   const publications = new Map<string, PublishedExplorerQuery[]>();
   const revisions = new Map(grids.map(grid => [grid.id, grid.revision]));
   for (const row of rows) {

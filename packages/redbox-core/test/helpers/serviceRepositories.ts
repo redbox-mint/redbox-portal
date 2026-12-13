@@ -29,7 +29,8 @@ const keyed = (name: string) => ({
   listForBrand: (branding: string) => rows(name, { branding }),
   findByKey: (key: string) => read(name, { key }),
   createDefinition: (values: unknown) => add(name, values),
-  reviseDefinition: (key: string, values: unknown) => patch(name, { key }, values),
+  reviseDefinition: (key: string, values: unknown, expected?: object) =>
+    patch(name, name === 'NamedQuery' ? { where: { ...expected, key } } : { ...expected, key }, values),
   removeByKey: (key: string) => del(name, { key }, true),
 });
 export function referenceFixtures(): any {
@@ -62,6 +63,7 @@ export function referenceFixtures(): any {
       removeForBrand: (branding: string) => del('RecordType', { branding }),
     },
     workflows: {
+      listForRecordTypes: (ids: string[]) => ids.length ? rows('WorkflowStep', { recordType: { in: ids } }) : Promise.resolve([]),
       listAll: () => rows('WorkflowStep', {}),
       listForRecordType: (recordType: string, includeHidden = true) =>
         rows('WorkflowStep', { recordType, ...(includeHidden ? {} : { hidden: { '!=': true } }) }),
@@ -125,6 +127,8 @@ export function configurationFixtures(): any {
       listForBrand: (branding: string, order?: boolean) => rows(bundles, { branding }, order ? { sort: 'locale' } : {}),
       createBundle: (v: unknown) => add(bundles, v),
       reviseBundle: (id: string, v: unknown) => patch(bundles, { id }, v),
+      setDisplayName: (branding: string, locale: string, namespace: string, displayName: string) =>
+        patch(bundles, { branding, locale, namespace }, { displayName }),
       setEnabled: (branding: string, locale: string, namespace: string, enabled: boolean) =>
         patch(bundles, { branding, locale, namespace }, { enabled }),
     },

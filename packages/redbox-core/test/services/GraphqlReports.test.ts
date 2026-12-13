@@ -1,3 +1,4 @@
+import { referenceFixtures } from '../helpers/serviceRepositories';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import type { Response } from 'express';
@@ -259,6 +260,7 @@ describe('GraphQL reports security and bounded export', () => {
     h = gridHarness(Array.from({ length: 60 }, (_, i) => String(i).padStart(2, '0')));
     query = definition();
     report = makeReport();
+    sinon.stub(require('../../src/persistence/reference/runtime'), 'getReferenceRepositories').callsFake(referenceFixtures);
     Reflect.set(
       globalThis,
       'sails',

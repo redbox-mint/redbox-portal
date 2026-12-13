@@ -133,41 +133,39 @@ export namespace Controllers {
       const type = req.param('workspaceType');
       const brand: BrandingModel = BrandingService.getBrand(req.session.branding as string);
       const response = await firstValueFrom(WorkspaceTypesService.getOne(brand, type));
-      {
-        const workspaceType = response as globalThis.Record<string, unknown> | null;
-        const logo = typeof workspaceType?.logo === 'string' ? workspaceType.logo : '';
+      const workspaceType = response as globalThis.Record<string, unknown> | null;
+      const logo = typeof workspaceType?.logo === 'string' ? workspaceType.logo : '';
 
-        if (!logo) {
+      if (!logo) {
+        return res.sendFile(this.getDefaultLogoPath());
+      }
+
+      if (logo.startsWith('/assets/') || logo.startsWith('assets/')) {
+        const logoPath = this.resolveLocalAssetPath(logo);
+        if (!logoPath) {
+          sails.log.warn('WorkspaceTypesController.renderImage rejected an out-of-bounds asset path. Sending default image instead.', logo);
           return res.sendFile(this.getDefaultLogoPath());
         }
+        return res.sendFile(logoPath);
+      }
 
-        if (logo.startsWith('/assets/') || logo.startsWith('assets/')) {
-          const logoPath = this.resolveLocalAssetPath(logo);
-          if (!logoPath) {
-            sails.log.warn('WorkspaceTypesController.renderImage rejected an out-of-bounds asset path. Sending default image instead.', logo);
-            return res.sendFile(this.getDefaultLogoPath());
-          }
-          return res.sendFile(logoPath);
-        }
-
-        try {
-          const primaryDisk = StorageManagerService.primaryDisk();
-          const [bytes, metadata] = await Promise.all([
-            primaryDisk.getBytes(logo),
-            primaryDisk.getMetaData(logo).catch(() => null),
-          ]);
-          // Preserve the legacy uploaded PNG fallback independently of the static SVG.
-          if (res.destroyed) return;
-          res.contentType(metadata?.contentType || 'image/png');
-          return res.send(Buffer.from(bytes));
-        } catch (_error) {
-          if (res.destroyed) return;
-          sails.log.warn(
-            'WorkspaceTypesController.renderImage failed to load a workspace logo. Sending default image instead.',
-            _error instanceof Error ? (_error.stack ?? _error.message) : _error,
-          );
-          return res.sendFile(this.getDefaultLogoPath());
-        }
+      try {
+        const primaryDisk = StorageManagerService.primaryDisk();
+        const [bytes, metadata] = await Promise.all([
+          primaryDisk.getBytes(logo),
+          primaryDisk.getMetaData(logo).catch(() => null),
+        ]);
+        // Preserve the legacy uploaded PNG fallback independently of the static SVG.
+        if (res.destroyed) return;
+        res.contentType(metadata?.contentType || 'image/png');
+        return res.send(Buffer.from(bytes));
+      } catch (_error) {
+        if (res.destroyed) return;
+        sails.log.warn(
+          'WorkspaceTypesController.renderImage failed to load a workspace logo. Sending default image instead.',
+          _error instanceof Error ? (_error.stack ?? _error.message) : _error,
+        );
+        return res.sendFile(this.getDefaultLogoPath());
       }
     }
   }

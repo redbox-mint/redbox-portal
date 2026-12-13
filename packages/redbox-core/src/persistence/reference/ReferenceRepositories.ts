@@ -30,18 +30,21 @@ export interface DashboardDefinition extends BrandedDefinition {
   system: boolean;
 }
 export interface NamedQueryDefinitionRow extends BrandedDefinition {
-  mongoQuery: string;
-  queryParams: string;
-  collectionName: string;
-  resultObjectMapping: string;
-  brandIdFieldPath?: string;
-  sort?: string;
+  source?: 'database' | 'graphql' | null;
+  description?: string | null;
+  graphql?: string | null;
+  mongoQuery?: string | null;
+  queryParams?: string | null;
+  collectionName?: string | null;
+  resultObjectMapping?: string | null;
+  brandIdFieldPath?: string | null;
+  sort?: string | null;
   expandRelations?: boolean;
-  relatedRecordFilters?: string;
+  relatedRecordFilters?: string | null;
 }
 export interface ReportDefinitionRow extends BrandedDefinition {
   title: string;
-  columns: Array<{ label: string; property: string; template?: string; exportTemplate?: string; hide?: boolean }>;
+  columns: import('../rows').ReportColumn[];
 }
 export interface WorkflowWithForm extends WorkflowFields {
   form: FormDefinition | null;
@@ -62,6 +65,7 @@ export interface FormRepository {
   removeByName(name: string, branding: string): Promise<void>;
 }
 export interface RecordTypeRepository {
+  listPartyTypes(): Promise<BrandedDefinition[]>;
   listForBrand(branding: string, fields?: readonly string[] | null): Promise<BrandedDefinition[]>;
   findByName(branding: string, name: string, fields?: readonly string[] | null): Promise<BrandedDefinition | null>;
   findByKey(key: string): Promise<BrandedDefinition | null>;
@@ -70,6 +74,8 @@ export interface RecordTypeRepository {
   removeForBrand(branding: string): Promise<void>;
 }
 export interface WorkflowRepository {
+  listForRecordTypes(ids: readonly string[]): Promise<WorkflowDefinition[]>;
+  setStartingConfig(id: string, recordType: string, config: DefinitionValues): Promise<WorkflowDefinition | null>;
   listAll(): Promise<WorkflowDefinition[]>;
   listForRecordType(recordType: string, includeHidden?: boolean): Promise<WorkflowDefinition[]>;
   findByName(recordType: string, name: string): Promise<WorkflowDefinition | null>;

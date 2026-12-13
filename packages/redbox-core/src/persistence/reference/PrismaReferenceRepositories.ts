@@ -3,6 +3,7 @@ import type { Contract } from '../prisma/generated/contract';
 import type { CorePrismaClient } from '../prisma/client';
 import { MongoExistsExpr, MongoFieldFilter } from '@prisma/orm-mongo/query-ast';
 import type { MongoFilterExpr } from '@prisma/orm-mongo/query-ast';
+import { prismaModelFilter } from '../prisma/modelFilter';
 import { prismaModelValues } from '../prisma/modelValues';
 import { projectReferenceFields } from './selection';
 import { coercePersistenceQueryScalar, persistenceQueryFields } from '../scalars';
@@ -124,6 +125,7 @@ export function prismaReferenceRepositories(client: CorePrismaClient): Reference
       createDefinition: values => referenceOperation(() => create<FormDefinition>('form', values)),
     },
     recordTypes: {
+      listPartyTypes: () => referenceOperation(() => list<BrandedDefinition>('recordtype', { name: 'party' })),
       listForBrand: (branding, fields) =>
         referenceOperation(() => list<BrandedDefinition>('recordtype', byBrand(branding), fields)),
       findByName: (branding, name, fields) =>
@@ -137,6 +139,11 @@ export function prismaReferenceRepositories(client: CorePrismaClient): Reference
       createDefinition: values => referenceOperation(() => create<BrandedDefinition>('recordtype', values)),
     },
     workflows: {
+      listForRecordTypes: ids => referenceOperation(() => ids.length
+        ? list<WorkflowDefinition>('workflowstep', {}, undefined, prismaModelFilter({ recordType: { $in: ids.map(id) } }))
+        : Promise.resolve([])),
+      setStartingConfig: (identity, recordType, config) => referenceOperation(() =>
+        patch<WorkflowDefinition>('workflowstep', { _id: id(identity), recordType: id(recordType), starting: true }, { config })),
       listAll: () => referenceOperation(() => list<WorkflowDefinition>('workflowstep', {})),
       listForRecordType: (recordType, includeHidden = true) =>
         referenceOperation(() =>

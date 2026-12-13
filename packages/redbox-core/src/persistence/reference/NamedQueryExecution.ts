@@ -73,6 +73,11 @@ export function registerNamedQueryTarget(app: Sails.Application, target: Institu
     execute: target.execute.bind(target),
   });
 }
+export function repositoryQueryTarget(app: Sails.Application, name: string): NamedQueryTargetMetadata | undefined {
+  if (['user', 'role', 'pathrule', 'record', 'counter'].includes(name)) return undefined;
+  if (brandTargets.includes(name) || registrations.get(app)?.has(name)) return namedQueryTarget(app, name);
+  return undefined;
+}
 export function namedQueryTarget(app: Sails.Application, name: string): NamedQueryTargetMetadata {
   const target = coreTargets.find(entry => entry.name === name) ?? registrations.get(app)?.get(name)?.metadata;
   if (!target) refusal();
