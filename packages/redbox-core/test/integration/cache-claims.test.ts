@@ -62,7 +62,7 @@ const mongoUrl = process.env.MONGO_TEST_URL;
           if (result.status === 'rejected') assert.equal(result.reason.code, 'duplicate-cache-entry');
         }
         await cache.releaseSourceClaim(name, 'other', 'b');
-        await cache.releaseSourceClaim(name, 'worker', 'other');
+        await assert.rejects(cache.releaseSourceClaim(name, 'worker', 'other'), /Invalid claim name/);
         assert.ok(await cache.findByName(name));
         await cache.releaseSourceClaim(name, 'worker', 'b');
         assert.equal(await cache.findByName(name), null);
