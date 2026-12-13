@@ -28,7 +28,9 @@ An app in another directory can be selected with `--app /path/to/application`.
 
 The report contains only group/backend/collection (and index name for multi-index J2 scopes), index readiness and duplicate
 counts. It does not print document names, payloads, connection URLs or credentials.
-Current selected scopes are:
+Saved grids require simple collection collation even though they have no secondary index descriptors. Check this separately before startup.
+
+Current selected scopes include
 
 | Group | Persistence owner | Required index |
 | --- | --- | --- |
@@ -38,13 +40,17 @@ Current selected scopes are:
 | Q | `prisma` | `dashboardconfiguration`, unique full `{branding: 1}`; `i18nbundle` and `i18ntranslation`, unique full `{uid: 1}`; simple collation |
 | J3 | `prisma` | Eight indexes on `securityevent` and `siemdeliveryattempt`: global unique eventId, brand polling/recovery/retention and delivery history; simple collation, no TTL. See [J3 operations](../specs/waterline-retirement/p5c-j3-operations.md). |
 | J4 | `prisma` | Three indexes on `figsharesync`: full unique OID, partial unique scalar namespace/article binding, numeric dispatch polling. See [J4 operations](../specs/waterline-retirement/p5d-j4-operations.md). |
-| J2 | `prisma` | 14 indexes: four on `harvestrun`, four on `harvestrunchunk`, six on `harvestrecordevent`; unique full run brand/type/source/source-run dimensions and chunk run/hash/attempt; simple collation |
+| J2 | `prisma` | 18 indexes, seven on `harvestrun`, four on `harvestrunchunk`, seven on `harvestrecordevent`; unique full run brand/type/source/source-run dimensions and chunk run/hash/attempt; simple collation |
 | V | `prisma` | 21 nonunique simple-collation lookup indexes across the seven vocabulary/Figshare vocabulary collections. Retain compatible existing unique constraints; never infer uniqueness from `Entity.indexes`. See [V operations](../specs/waterline-retirement/p8-v-operations.md). |
 | B | `prisma` | Two nonunique simple-collation lookup indexes: brandingconfig `{name: 1}` in `mongodb`, brandingconfighistory `{branding: 1, version: 1}` in `redboxStorage`. Both existing datastores, including separate servers, are inspected. See [branding persistence](Branding-Persistence.md). |
 | U | `prisma` | Seven built-in ObjectId `_id` scopes: user, role, userlink, useraudit, pathrule, workspaceapp and the loaded role_users__user_roles junction. Existing login/email/ownership indexes and their collation are retained unchanged; no new unique constraint or DDL. See [identity persistence](Identity-Persistence.md). |
-| S | `prisma` | 35 scopes: seven attachment/Counter scopes in `mongodb`; 28 record/deletedrecord/recordidentity/schema/audit scopes in `redboxStorage`. Includes global Counter name uniqueness and the existing OID/lifecycle/source-intent indexes. Startup only inspects; existing Counter duplicates must be resolved before explicit preparation. See [storage persistence](Staged-Storage-Persistence.md). |
+| Email | `prisma` | Five indexes across templates, drafts, history, lifecycle heads and reconciliation |
+| Export and rendition jobs | `prisma` | Seven export indexes and two record rendition indexes |
+| Generation | `prisma` | Five model, nine profile, three provenance and eight run/artifact indexes |
+| Knowledge | `prisma` | Eight indexes across collections, versions, documents and chunks |
+| S | `prisma` | 40 scopes: seven attachment/Counter scopes in `mongodb`; 33 record/deletedrecord/recordidentity/schema/audit scopes in `redboxStorage`. Includes global Counter name uniqueness and the existing OID/lifecycle/source-intent indexes. Startup only inspects; existing Counter duplicates must be resolved before explicit preparation. See [storage persistence](Staged-Storage-Persistence.md). |
 
-All groups use Prisma and the command inspects all 99 scopes across 40 collections. Any explicit selector (including `prisma`) fails with removal guidance. AppConfig duplicates remain permitted; no brand/key unique index is added. Secret leases use string `_id` uniqueness and BSON Dates without TTL. J1 checks built-in `_id` and collation without secondary indexes. Mappings are fixed in the Prisma contracts; institution model registrations are refused before DDL. SIEM events and attempts both use `datastores.mongodb`.
+All groups use Prisma and the command inspects all 155 descriptors across 59 collections (148 secondary indexes and seven implicit identity indexes). Any explicit selector (including `prisma`) fails with removal guidance. AppConfig duplicates remain permitted; no brand/key unique index is added. Secret leases use string `_id` uniqueness and BSON Dates without TTL. J1 checks built-in `_id` and collation without secondary indexes. Mappings are fixed in the Prisma contracts; institution model registrations are refused before DDL. SIEM events and attempts both use `datastores.mongodb`.
 
 V accounts for 21 scopes across seven collections. The former safe-mode baseline
 created only `_id`, despite entity-level unique declarations.
