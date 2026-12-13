@@ -721,6 +721,13 @@ jobs:
             # Migration tests load api/migrations, which require the built package entry point.
             npm run build
       - run:
+          name: Build Mongo storage preflight for core persistence tests
+          command: |
+            nvm install
+            cd ./packages/sails-hook-redbox-storage-mongo
+            npm ci --include=dev --ignore-scripts --strict-peer-deps
+            npm run build
+      - run:
           name: Type-check Effect integrations and tests
           command: nvm install && npm --prefix packages/redbox-core run typecheck:effect
       - run:
