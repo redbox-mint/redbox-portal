@@ -5,6 +5,7 @@ import { authorizeRun } from './generation/authorize-run';
 import { Services as services } from '../CoreService';
 import {
   asGenerationError,
+  canonicalHash,
   GenerationArtifactPayload,
   GenerationDeploymentConfig,
   GenerationError,
@@ -73,6 +74,9 @@ export namespace Services {
         const crypto = requireService<CryptoLike>('generationcryptoservice', ['encrypt', 'decrypt']);
         const payload = await crypto.decrypt<GenerationArtifactPayload & { questions?: unknown[] }>(brandId, runId, envelopeFromArtifact(artifact));
         if (!payload.frozenInput) throw new GenerationError('GENERATION_ARTIFACT_EXPIRED', 'Frozen generation context is unavailable');
+        if (!run.inputDigest || canonicalHash(payload.frozenInput) !== run.inputDigest) {
+          throw new GenerationError('GENERATION_INVALID_STATE', 'Frozen generation context does not match the accepted input');
+        }
         const tags = [...new Set(profile.definition.targetFields.flatMap((field) => field.knowledgeTags ?? []))];
         const knowledgeService = requireService<KnowledgeLike>('generationknowledgeservice', ['retrieve']);
         const knowledge = await knowledgeService.retrieve(brandId, run.knowledgeCollectionVersionIds, tags, {

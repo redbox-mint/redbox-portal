@@ -1,3 +1,4 @@
+import { canonicalHash } from '../../src/model/generation';
 import { installRunFixture } from './generation-run-fixture';
 import { installProfileFixture } from './generation-profile-fixture';
 import { installModelFixture } from './generation-model-fixture';
@@ -27,6 +28,13 @@ describe('Generation worker lifecycle', () => {
     return Object.entries(criteria).every(([key, value]) =>
       value && typeof value === 'object' && Array.isArray(value.in)
         ? value.in.includes(row[key]) : row[key] === value);
+  }
+
+  async function pinInput() {
+    const payload = await crypto.decrypt<{ frozenInput: unknown }>(run.brandId, run.id, {
+      payloadVersion: 1, iv: artifact.iv, authTag: artifact.authTag, ciphertext: artifact.ciphertext, encryptionKeyId: artifact.encryptionKeyId,
+    });
+    run.inputDigest = canonicalHash(payload.frozenInput);
   }
 
   beforeEach(async () => {
@@ -92,6 +100,7 @@ describe('Generation worker lifecycle', () => {
     artifact = { id: 'artifact-1', brandId: 'brand-1', runId: 'run-1',
       expiresAt: new Date(Date.now() + 60_000).toISOString(),
       ...await crypto.encrypt('brand-1', 'run-1', { frozenInput: { sourceEvidence: [], baseTargetDigest: 'base' } }) };
+    await pinInput();
   });
 
   afterEach(() => {
@@ -117,6 +126,7 @@ describe('Generation worker lifecycle', () => {
       sourceEvidence: [{ id: 'answer:methods', questionId: 'methods', kind: 'source', content: ['one', 'two'], contentHash: 'hash' }],
       answers: [{ id: 'methods', value: ['one', 'two'] }], baseTargetDigest: 'base',
     } }));
+    await pinInput();
     await execute();
     expect(run.status, JSON.stringify(run)).to.equal('completed'); expect(invoke.calledOnce).to.equal(true);
     const messages = invoke.firstCall.args[0].messages;
@@ -135,6 +145,7 @@ describe('Generation worker lifecycle', () => {
     const build = new SchemaServices.GenerationSchemaService();
     sails.services.generationschemaservice.buildProviderSchema = build.buildProviderSchema.bind(build);
     Object.assign(artifact, await crypto.encrypt(run.brandId, run.id, { frozenInput: { sourceEvidence: [], answers: [], baseTargetDigest: 'base' } }));
+    await pinInput();
     await execute();
     expect(run.status, JSON.stringify(run)).to.equal('completed'); expect(invoke.calledOnce).to.equal(true);
     const request = invoke.firstCall.args[0];

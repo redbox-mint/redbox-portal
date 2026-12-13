@@ -97,6 +97,7 @@ export function validateChanges(input: RunChanges) {
             name.includes('.')
           )
             invalid();
+          if (key === 'usage' && entry === undefined) continue;
           if (!Number.isFinite(entry) && !(key === 'routerMetadata' && ['string', 'boolean'].includes(typeof entry)))
             invalid();
         }
@@ -107,6 +108,10 @@ export function validateChanges(input: RunChanges) {
   }
   if (input.phase !== undefined && !GENERATION_RUN_PHASES.includes(input.phase)) invalid();
   if (input.errorSummary && input.errorSummary.length > 300) invalid();
+  // SDKs include optional metrics as undefined. Never coerce missing cost to zero.
+  return input.usage
+    ? { ...input, usage: Object.fromEntries(Object.entries(input.usage).filter(([, v]) => v !== undefined)) }
+    : input;
 }
 export function validateEnvelope(input: Envelope, create: boolean) {
   only(

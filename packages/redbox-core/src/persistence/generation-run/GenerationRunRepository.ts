@@ -64,10 +64,13 @@ export interface GenerationRunRepository {
     expected: Run['status'][],
     next: Run['status'],
     changes: RunChanges,
-    attempt?: number
+    attempt?: number,
+    submissionToken?: string
   ): Promise<Run | null>;
   acknowledge(scope: Attempt, jobId: string): Promise<void>;
-  admission(scope: Attempt, expected: boolean | null, pending: boolean): Promise<boolean>;
+  reserve(run: Run, token: string, executing: boolean): Promise<boolean>;
+  release(run: Run, token: string): Promise<void>;
+  ownsSubmission(run: Run, token: string): Promise<boolean>;
   expired(before: string): Promise<Run[]>;
   settle(run: Run, before: string, next: 'failed' | 'completed' | 'expired' | 'cancelled'): Promise<Run | null>;
   claim(

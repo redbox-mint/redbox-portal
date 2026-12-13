@@ -53,6 +53,18 @@ function snapshot(input: Pick<Artifact, 'brandId' | 'runId' | 'id' | 'ciphertext
   required(input.ciphertext);
   return { ...key(input), _id: oid(input.id), ciphertext: input.ciphertext };
 }
+const unlocked = { submissionToken: null, submissionExpiresAt: null, admissionPending: false };
+function submission(run: Run, token: string) {
+  required(token, run.initiatedByUserId);
+  if (run.status !== 'draft' && run.status !== 'failed') invalid();
+  return {
+    ...scope(run),
+    ...attempt(run.attemptCount),
+    initiatedByUserId: run.initiatedByUserId,
+    status: run.status,
+    submissionToken: token,
+  };
+}
 const active: Run['status'][] = [
   'draft',
   'queued',
@@ -135,11 +147,24 @@ export function prismaGenerationRunRepository(
         ...(userId === undefined ? {} : { initiatedByUserId: userId }),
         ...(since
           ? { createdAt: { $gte: since } }
-          : { $or: [{ status: { $in: active } }, { status: 'failed', admissionPending: true }] }),
+          : {
+              $or: [
+                { status: { $in: active } },
+                {
+                  status: 'failed',
+                  admissionPending: true,
+                  $or: [{ submissionExpiresAt: null }, { submissionExpiresAt: { $gt: now() } }],
+                },
+              ],
+            }),
       });
     },
-    async transition(input, expected, next, changes, expectedAttempt) {
-      validateChanges(changes);
+    async transition(input, expected, next, inputChanges, expectedAttempt, submissionToken) {
+      const changes = validateChanges(inputChanges);
+      if (submissionToken !== undefined) {
+        required(submissionToken);
+        if (next !== 'queued' || expectedAttempt === undefined || changes.attemptCount === undefined) invalid();
+      }
       const legal = expected.filter(
         status => Object.hasOwn(GENERATION_RUN_TRANSITIONS, status) && GENERATION_RUN_TRANSITIONS[status].includes(next)
       );
@@ -160,6 +185,11 @@ export function prismaGenerationRunRepository(
         {
           ...scope(input),
           status: { $in: legal },
+          ...(next === 'queued'
+            ? submissionToken
+              ? { submissionToken, submissionExpiresAt: { $gt: now() } }
+              : { submissionToken: null, admissionPending: { $ne: true } }
+            : {}),
           ...(expectedAttempt === undefined ? {} : attempt(expectedAttempt)),
           ...(['queued', 'running', 'validating', 'completed'].includes(next)
             ? { artifactExpiresAt: { $gt: now() } }
@@ -172,19 +202,54 @@ export function prismaGenerationRunRepository(
               }
             : {}),
         },
-        { ...changes, status: next, ...(next === 'queued' ? { queueJobId: '' } : {}) }
+        {
+          ...changes,
+          status: next,
+          ...(next === 'queued'
+            ? { ...unlocked, queueJobId: '' }
+            : next === 'cancelled' || next === 'expired'
+              ? unlocked
+              : {}),
+        }
       );
     },
     async acknowledge(input, queueJobId) {
       required(queueJobId);
       await update({ ...scope(input), ...attempt(input.attemptCount), status: 'queued' }, { queueJobId });
     },
-    async admission(input, expected, pending) {
-      if ((expected !== null && typeof expected !== 'boolean') || typeof pending !== 'boolean') invalid();
+    async reserve(run, token, executing) {
+      if (run.submissionToken != null) required(run.submissionToken);
+      if (typeof executing !== 'boolean') invalid();
+      const owner = submission(run, token);
+      const current = now();
+      const pending = executing && run.status === 'failed';
+      // A dead process cannot hold retry capacity forever. Reclaim only an expired
+      // lease. Legacy pending retries with no token remain protected until expiry.
       return !!(await update(
-        { ...scope(input), ...attempt(input.attemptCount), status: 'failed', admissionPending: expected },
-        { admissionPending: pending }
+        {
+          ...owner,
+          submissionToken: run.submissionToken ?? null,
+          artifactExpiresAt: { $gt: current },
+          ...(run.status === 'failed' ? { retryable: true } : {}),
+          ...(run.submissionToken ? { submissionExpiresAt: { $lte: current } } : { admissionPending: { $ne: true } }),
+        },
+        {
+          submissionToken: token,
+          submissionExpiresAt: new Date(Date.now() + 5 * 60_000).toISOString(),
+          admissionPending: pending,
+        }
       ));
+    },
+    async ownsSubmission(run, token) {
+      const current = now();
+      return !!(await count({
+        ...submission(run, token),
+        submissionExpiresAt: { $gt: current },
+        artifactExpiresAt: { $gt: current },
+      }));
+    },
+    async release(run, token) {
+      await update(submission(run, token), unlocked);
     },
     async expired(before) {
       required(before);
@@ -229,7 +294,7 @@ export function prismaGenerationRunRepository(
         {
           status: next,
           retryable: false,
-          admissionPending: false,
+          ...unlocked,
           ...(next === 'failed'
             ? { errorCode: 'GENERATION_ARTIFACT_EXPIRED', errorSummary: 'Generation context expired' }
             : {}),

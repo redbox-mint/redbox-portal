@@ -1,3 +1,8 @@
+import sinon from 'sinon';
+import { canonicalHash } from '../../src/model/generation';
+import { Services as Workers } from '../../src/services/GenerationWorkerService';
+import { installProfileFixture } from './generation-profile-fixture';
+import { installModelFixture } from './generation-model-fixture';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { Db, ObjectId } from 'mongodb';
@@ -58,6 +63,7 @@ const mongoUrl = process.env.GENERATION_RUN_TEST_MONGO_URL || process.env.MONGO_
     db = await mongoDatabase(app, 'mongodb');
   });
   afterEach(async () => {
+    sinon.restore();
     if (original) Object.defineProperty(globalThis, 'sails', original);
     else Reflect.deleteProperty(globalThis, 'sails');
     try {
@@ -256,13 +262,17 @@ const mongoUrl = process.env.GENERATION_RUN_TEST_MONGO_URL || process.env.MONGO_
     const filter = { _id: new ObjectId(run.id) };
     await db
       .collection('generationrun')
-      .updateOne(filter, { $set: { status: 'failed' }, $unset: { admissionPending: '' } });
+      .updateOne(filter, { $set: { status: 'failed', retryable: true }, $unset: { admissionPending: '' } });
     assert.equal(await repo.count(brandId), 0);
-    const claims = await Promise.all([repo.admission(run, null, true), repo.admission(run, null, true)]);
+    const failed = await repo.run(run);
+    assert.ok(failed);
+    const claims = await Promise.all([repo.reserve(failed, 'first', true), repo.reserve(failed, 'second', true)]);
     assert.equal(claims.filter(Boolean).length, 1);
     assert.equal(await repo.count(brandId), 1);
-    assert.equal(await repo.admission({ ...run, attemptCount: 1 }, true, false), false);
-    assert.ok(await repo.admission(run, true, false));
+    const winner = claims[0] ? 'first' : 'second';
+    await repo.release({ ...failed, attemptCount: 1 }, winner);
+    assert.ok(await repo.ownsSubmission(failed, winner));
+    await repo.release(failed, winner);
     assert.equal(await repo.count(brandId), 0);
   });
   it('rejects a stale repository after shutdown and restores reads on initialization', async () => {
@@ -273,5 +283,265 @@ const mongoUrl = process.env.GENERATION_RUN_TEST_MONGO_URL || process.env.MONGO_
     db = await mongoDatabase(app, 'mongodb');
     await assert.rejects(old.run(run));
     assert.deepEqual(await repository(app).run(run), run);
+  });
+  describe('encrypted submission ownership', () => {
+    const actor = {
+      brandId,
+      userId: 'actor',
+      username: 'author',
+      roles: ['Editor'],
+      branding: 'default',
+      portal: 'rdmp',
+    };
+    const runs = new Runs.GenerationRunService();
+    const worker = new Workers.GenerationWorkerService();
+    const originals = new Map<string, PropertyDescriptor | undefined>();
+    function install(name: string, value: unknown) {
+      originals.set(name, Object.getOwnPropertyDescriptor(globalThis, name));
+      Reflect.set(globalThis, name, value);
+    }
+    const jobs = sinon.stub();
+    const invoke = sinon.stub();
+    const context = sinon.stub();
+    beforeEach(async () => {
+      installProfileFixture();
+      installModelFixture();
+      install('User', { findOne: () => ({ populate: async () => ({ roles: [{ name: 'Editor' }] }) }) });
+      install('BrandingService', { getBrandById: () => ({ id: brandId }) });
+      install('GenerationBinding', {
+        findOne: async () => ({
+          enabled: true,
+          targetRecordType: 'plan',
+          targetStartingWorkflowStage: 'draft',
+          allowedRoles: ['Editor'],
+        }),
+      });
+      install('GenerationProfileVersion', {
+        findOne: async () => ({
+          definition: {
+            targetFields: [],
+            sourceSlots: [],
+            documentSources: {},
+            contextLimits: { totalBytes: 8192, maxKnowledgeChunks: 2 },
+          },
+        }),
+      });
+      install('GenerationModelDeployment', { findOne: async () => ({ connectionId: 'c', modelId: 'test' }) });
+      install('GenerationModelConnection', {
+        findOne: async () => ({ adapterId: 'fake', endpoint: 'https://fake.invalid', timeoutMs: 1000 }),
+      });
+      Object.assign(app.config, {
+        workflow: {
+          plan: {
+            draft: {
+              starting: true,
+              config: { workflow: { stage: 'draft' }, authorization: { editRoles: ['Editor'] } },
+            },
+          },
+        },
+      });
+      context.reset();
+      jobs.reset();
+      invoke.reset();
+      context.callsFake(async ({ answers }) => ({
+        answers,
+        sources: [],
+        sourceEvidence: [],
+        baseTargetDigest: 'base',
+      }));
+      jobs.resolves({ attrs: { id: 'one' } });
+      Object.assign(app.services, {
+        generationcontextservice: { prepare: context, buildQuestionDefaults: () => [] },
+        generationcryptoservice: crypto,
+        agendaqueueservice: { now: jobs },
+        generationknowledgeservice: { retrieve: async () => [] },
+        generationschemaservice: {
+          buildProviderSchema: () => ({ type: 'object' }),
+          validateCandidate: () => ({ candidateDigest: 'digest', items: [] }),
+        },
+        generationpromptservice: { build: () => ({ connection: {}, messages: [] }) },
+        generationproviderregistryservice: {
+          get: () => ({
+            getCapabilities: async () => ({ structuredOutput: true, nonStreaming: true, textInput: true }),
+            invoke,
+          }),
+        },
+      });
+      await open();
+    });
+    afterEach(() => {
+      for (const [name, desc] of originals)
+        if (desc) Object.defineProperty(globalThis, name, desc);
+        else Reflect.deleteProperty(globalThis, name);
+      originals.clear();
+    });
+    async function create() {
+      const repo = repository(app);
+      const run = await repo.draft(draft());
+      await repo.createArtifact({
+        brandId,
+        runId: run.id,
+        expiresAt: run.artifactExpiresAt,
+        ...(await crypto.encrypt(brandId, run.id, {})),
+        contentKinds: ['questionDefaults'],
+      });
+      return run;
+    }
+    function execute(runId: string, value: string) {
+      return runs.execute({
+        actor,
+        brand: {},
+        user: {},
+        runId,
+        answers: [{ id: 'q', value }],
+        targetDraft: {},
+        targetForm: draft().targetDescriptor,
+      } as Parameters<typeof runs.execute>[0]);
+    }
+    it('serializes two draft submissions and document edits across the encrypted write and queue transition', async () => {
+      const run = await create(),
+        repo = repository(app);
+      const entered = Promise.withResolvers<void>(),
+        resume = Promise.withResolvers<void>();
+      const transition = service.transitionRun.bind(service);
+      sinon.stub(service, 'transitionRun').callsFake(async (...args) => {
+        if (args[3] === 'queued') {
+          entered.resolve();
+          await resume.promise;
+        }
+        return transition(...args);
+      });
+      const first = execute(run.id, 'first');
+      await Promise.race([first, entered.promise]);
+      try {
+        await assert.rejects(execute(run.id, 'second'), { code: 'GENERATION_INVALID_STATE' });
+        await assert.rejects(runs.removeDocument(actor, run.id, 'doc'), { code: 'GENERATION_INVALID_STATE' });
+        assert.equal(context.callCount, 1);
+      } finally {
+        resume.resolve();
+        await first;
+      }
+      const row = await repo.run(run);
+      const artifact = await repo.artifact({ brandId, runId: run.id });
+      assert.ok(artifact);
+      const payload = await crypto.decrypt<{ frozenInput: { answers: { value: string }[] } }>(
+        brandId,
+        run.id,
+        envelopeFromArtifact(artifact)
+      );
+      assert.equal(payload.frozenInput.answers[0].value, 'first');
+      assert.equal(row?.inputDigest, canonicalHash(payload.frozenInput));
+      assert.equal(row?.submissionToken, null);
+      assert.equal(jobs.callCount, 1);
+    });
+    it('releases after preparation errors and refuses a cancelled submission before ciphertext replacement', async () => {
+      const run = await create(),
+        repo = repository(app);
+      const before = await repo.artifact({ brandId, runId: run.id });
+      context.onFirstCall().rejects(new Error('prepare'));
+      await assert.rejects(execute(run.id, 'one'), /prepare/);
+      assert.equal((await repo.run(run))?.submissionToken, null);
+      context.onSecondCall().callsFake(async () => {
+        await runs.requestCancel(actor, run.id);
+        return { sources: [] };
+      });
+      await assert.rejects(execute(run.id, 'two'), { code: 'GENERATION_INVALID_STATE' });
+      assert.equal((await repo.run(run))?.status, 'cancelled');
+      assert.equal((await repo.run(run))?.submissionToken, null);
+      assert.deepEqual(await repo.artifact({ brandId, runId: run.id }), before);
+      assert.equal(jobs.callCount, 0);
+    });
+    it('reclaims a dead retry owner and fences its delayed transition and release, including expiry', async () => {
+      const run = await create(),
+        repo = repository(app),
+        table = db.collection('generationrun'),
+        filter = { _id: new ObjectId(run.id) };
+      await table.updateOne(filter, { $set: { status: 'failed', retryable: true, attemptCount: 1 } });
+      const failed = await repo.run(run);
+      assert.ok(failed);
+      assert.ok(await repo.reserve(failed, 'old', true));
+      await table.updateOne(filter, { $set: { submissionExpiresAt: past } });
+      assert.equal(await repo.count(brandId), 0);
+      const expired = await repo.run(run);
+      assert.ok(expired);
+      assert.ok(await repo.reserve(expired, 'new', true));
+      assert.equal(await repo.ownsSubmission(failed, 'old'), false);
+      await repo.release(failed, 'old');
+      await assert.rejects(service.transitionRun(brandId, run.id, 'failed', 'queued', { attemptCount: 2 }, 1, 'old'));
+      assert.ok(await repo.ownsSubmission(failed, 'new'));
+      await table.updateOne(filter, { $set: { artifactExpiresAt: past } });
+      await runs.expireAbandonedRuns();
+      const settled = await repo.run(run);
+      assert.equal(settled?.status, 'expired');
+      assert.equal(settled?.submissionToken, null);
+      assert.equal(settled?.admissionPending, false);
+    });
+    it('fences a suspended submitter after a new process takes over and queues a different answer', async () => {
+      const run = await create(),
+        repo = repository(app);
+      const entered = Promise.withResolvers<void>(),
+        resume = Promise.withResolvers<void>();
+      context.onFirstCall().callsFake(async ({ answers }) => {
+        entered.resolve();
+        await resume.promise;
+        return { answers, sources: [], baseTargetDigest: 'old' };
+      });
+      const stale = execute(run.id, 'old');
+      await Promise.race([stale, entered.promise]);
+      try {
+        await db
+          .collection('generationrun')
+          .updateOne({ _id: new ObjectId(run.id) }, { $set: { submissionExpiresAt: past } });
+        await execute(run.id, 'replacement');
+      } finally {
+        resume.resolve();
+      }
+      await assert.rejects(stale, { code: 'GENERATION_INVALID_STATE' });
+      const artifact = await repo.artifact({ brandId, runId: run.id });
+      assert.ok(artifact);
+      const payload = await crypto.decrypt<{ frozenInput: { answers: { value: string }[] } }>(
+        brandId,
+        run.id,
+        envelopeFromArtifact(artifact)
+      );
+      assert.equal(payload.frozenInput.answers[0].value, 'replacement');
+      assert.equal((await repo.run(run))?.inputDigest, canonicalHash(payload.frozenInput));
+      assert.equal(jobs.callCount, 1);
+    });
+    it('rejects an authenticated but mismatched frozen input before invoking a provider', async () => {
+      const run = await create(),
+        repo = repository(app);
+      await execute(run.id, 'first');
+      const bad = await crypto.encrypt(brandId, run.id, {
+        frozenInput: { sources: [], sourceEvidence: [], answers: [] },
+      });
+      await db.collection('generationrunartifact').updateOne({ brandId, runId: run.id }, { $set: bad });
+      await worker.executeQueuedRun({ data: jobs.firstCall.args[1] });
+      assert.equal(invoke.callCount, 0);
+      assert.equal((await repo.run(run))?.status, 'failed');
+      assert.equal((await repo.run(run))?.errorCode, 'GENERATION_INVALID_STATE');
+    });
+    it('stores only finite reported usage, preserving zero and omitting unavailable cost or tokens', async () => {
+      for (const usage of [
+        { inputTokens: 11, outputTokens: 2, cost: 0 },
+        { inputTokens: 11, outputTokens: 2, cost: undefined },
+        { inputTokens: 11, outputTokens: undefined, cost: 0.1 },
+      ]) {
+        const run = await create();
+        invoke.resolves({ content: '{}', usage });
+        await execute(run.id, 'accepted');
+        await worker.executeQueuedRun({ data: jobs.lastCall.args[1] });
+        const row = await db.collection('generationrun').findOne({ _id: new ObjectId(run.id) });
+        assert.equal(row?.status, 'completed');
+        assert.deepEqual(row?.usage, Object.fromEntries(Object.entries(usage).filter(([, v]) => v !== undefined)));
+      }
+      for (const usage of [{ cost: Infinity }, { inputTokens: NaN }, { secret: undefined }, { cost: '0' }]) {
+        const run = await create();
+        await assert.rejects(
+          Reflect.apply(repository(app).transition, repository(app), [run, ['draft'], 'queued', { usage }, 0])
+        );
+        assert.equal((await repository(app).run(run))?.status, 'draft');
+      }
+    });
   });
 });

@@ -31,6 +31,8 @@ export interface GenerationRunAttributes {
   errorSummary?: string;
   retryable: boolean;
   admissionPending?: boolean | null;
+  submissionToken?: string | null;
+  submissionExpiresAt?: string | null;
   queuedAt?: string;
   startedAt?: string;
   completedAt?: string;

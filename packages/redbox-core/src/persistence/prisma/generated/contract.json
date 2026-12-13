@@ -4968,6 +4968,20 @@
                   "kind": "scalar"
                 }
               },
+              "submissionExpiresAt": {
+                "nullable": true,
+                "type": {
+                  "codecId": "mongo/string@1",
+                  "kind": "scalar"
+                }
+              },
+              "submissionToken": {
+                "nullable": true,
+                "type": {
+                  "codecId": "mongo/string@1",
+                  "kind": "scalar"
+                }
+              },
               "targetDescriptor": {
                 "nullable": false,
                 "type": {
@@ -5110,6 +5124,12 @@
                 },
                 "status": {
                   "field": "status"
+                },
+                "submissionExpiresAt": {
+                  "field": "submissionExpiresAt"
+                },
+                "submissionToken": {
+                  "field": "submissionToken"
                 },
                 "targetDescriptor": {
                   "field": "targetDescriptor"
@@ -12850,6 +12870,18 @@
                     "status": {
                       "bsonType": "string"
                     },
+                    "submissionExpiresAt": {
+                      "bsonType": [
+                        "null",
+                        "string"
+                      ]
+                    },
+                    "submissionToken": {
+                      "bsonType": [
+                        "null",
+                        "string"
+                      ]
+                    },
                     "targetDescriptor": {
                       "bsonType": [
                         "object",
@@ -16010,7 +16042,7 @@
         "kind": "mongo-database"
       }
     },
-    "storageHash": "fd0325a5d384d82d7137952baceacc0d9eac1f66e000740d72d84dd8d8bcb1a5"
+    "storageHash": "26441494a4a033d7800bc8607d11d1efb5712fe0aae386baf882c0b624285e4a"
   },
   "capabilities": {},
   "extensions": {},

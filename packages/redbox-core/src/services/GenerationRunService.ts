@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { getGenerationRunRepository as runStore } from '../persistence/generation-run/runtime';
 import { getGenerationProfileRepository as profileStore } from '../persistence/generation-profile/runtime';
 import { authorizeRun } from './generation/authorize-run';
@@ -190,27 +191,27 @@ export namespace Services {
       if (run.status !== 'draft' && !(run.status === 'failed' && run.retryable)) {
         throw new GenerationError('GENERATION_INVALID_STATE', 'Documents cannot be changed after execution');
       }
-      const profile = await profileStore().version(actor.brandId, run.profileVersionId);
-      if (!profile?.definition.documentSources) throw new GenerationError('GENERATION_DOCUMENT_INVALID', 'Profile does not accept documents');
-      const artifact = await runStore().artifact({ brandId: actor.brandId, runId });
-      if (!artifact || !(Date.parse(artifact.expiresAt) > Date.now()) || !(Date.parse(run.artifactExpiresAt) > Date.now())) throw new GenerationError('GENERATION_ARTIFACT_EXPIRED', 'Generation context expired');
-      const crypto = requireService<CryptoLike>('generationcryptoservice', ['encrypt', 'decrypt']);
-      const payload = await crypto.decrypt<GenerationArtifactPayload>(actor.brandId, runId, envelopeFromArtifact(artifact));
-      const documents = await update(payload.documents ?? [], profile);
-      if (Buffer.byteLength(JSON.stringify(documents), 'utf8') > profile.definition.contextLimits.totalBytes) {
-        throw new GenerationError('GENERATION_DOCUMENT_LIMIT', 'Extracted documents exceed the context limit');
-      }
-      // Recheck after parsing and compare the encrypted snapshot to avoid overwriting concurrent changes.
-      const current = await this.findActorRun(actor, runId);
-      if (current.status !== run.status || current.attemptCount !== run.attemptCount) {
-        throw new GenerationError('GENERATION_INVALID_STATE', 'Generation started while documents were changing');
-      }
-      const envelope = await crypto.encrypt(actor.brandId, runId, { ...payload, documents });
-      const saved = await runStore().replace(artifact, {
-        ...envelope, contentKinds: [...new Set([...artifact.contentKinds, 'documents'])],
+      return this.withSubmission(actor, run, false, async token => {
+        const profile = await profileStore().version(actor.brandId, run.profileVersionId);
+        if (!profile?.definition.documentSources) throw new GenerationError('GENERATION_DOCUMENT_INVALID', 'Profile does not accept documents');
+        const artifact = await runStore().artifact({ brandId: actor.brandId, runId });
+        if (!artifact || !(Date.parse(artifact.expiresAt) > Date.now()) || !(Date.parse(run.artifactExpiresAt) > Date.now())) throw new GenerationError('GENERATION_ARTIFACT_EXPIRED', 'Generation context expired');
+        const crypto = requireService<CryptoLike>('generationcryptoservice', ['encrypt', 'decrypt']);
+        const payload = await crypto.decrypt<GenerationArtifactPayload>(actor.brandId, runId, envelopeFromArtifact(artifact));
+        const documents = await update(payload.documents ?? [], profile);
+        if (Buffer.byteLength(JSON.stringify(documents), 'utf8') > profile.definition.contextLimits.totalBytes) {
+          throw new GenerationError('GENERATION_DOCUMENT_LIMIT', 'Extracted documents exceed the context limit');
+        }
+        const envelope = await crypto.encrypt(actor.brandId, runId, { ...payload, documents });
+        if (!await runStore().ownsSubmission(run, token)) {
+          throw new GenerationError('GENERATION_INVALID_STATE', 'Generation started while documents were changing');
+        }
+        const saved = await runStore().replace(artifact, {
+          ...envelope, contentKinds: [...new Set([...artifact.contentKinds, 'documents'])],
+        });
+        if (!saved) throw new GenerationError('GENERATION_INVALID_STATE', 'Generation context changed concurrently');
+        return this.getForActor(actor, runId);
       });
-      if (!saved) throw new GenerationError('GENERATION_INVALID_STATE', 'Generation context changed concurrently');
-      return this.getForActor(actor, runId);
     }
 
     public async execute(input: {
@@ -236,7 +237,7 @@ export namespace Services {
       if (run.status === 'failed' && run.attemptCount >= sails.config.generation.provider.maxRetries + 1) {
         throw new GenerationError('GENERATION_INVALID_STATE', 'Generation retry limit has been reached');
       }
-      return this.withRetryAdmission(input.actor, run, async () => {
+      return this.withSubmission(input.actor, run, true, async token => {
         if (run.targetDescriptor.recordType !== input.targetForm.recordType || run.targetDescriptor.formName !== input.targetForm.formName) {
           throw new GenerationError('GENERATION_TARGET_FORBIDDEN', 'Generation target does not match this creation intent');
         }
@@ -285,6 +286,11 @@ export namespace Services {
           documents, documentNotes: input.documentNotes,
         });
         const envelope = await crypto.encrypt(input.actor.brandId, run.id, { ...existing, frozenInput });
+        // Check ownership after taking the snapshot. Even if this lease expires
+        // during the write, ciphertext CAS cannot replace a later submission.
+        if (!await runStore().ownsSubmission(run, token)) {
+          throw new GenerationError('GENERATION_INVALID_STATE', 'Generation submission ownership changed');
+        }
         const saved = await runStore().replace(artifact, {
           ...envelope, contentKinds: ['questionDefaults', 'frozenInput', 'completionValues', ...(documents.length ? ['documents'] : [])],
         });
@@ -299,7 +305,7 @@ export namespace Services {
             return source ? { ...sourceRef, payloadHash: canonicalHash(source.values) } : sourceRef;
           }),
           targetDescriptor: { ...run.targetDescriptor, initialTargetHash: frozenInput.baseTargetDigest },
-        }, run.attemptCount);
+        }, run.attemptCount, token);
         try {
           const queue = requireService<QueueLike>('agendaqueueservice', ['now']);
           const job = await queue.now(sails.config.generation.queue.executeJobName, { brandId: input.actor.brandId, runId: run.id, attemptCount });
@@ -358,21 +364,24 @@ export namespace Services {
       await authorizeRun(run);
     }
 
-    private async withRetryAdmission<T>(actor: GenerationActorContext, run: GenerationRunAttributes, action: () => Promise<T>): Promise<T> {
-      if (run.status !== 'failed') return action();
-      const criteria = {
-        id: run.id, brandId: actor.brandId, attemptCount: run.attemptCount,
-      };
-      if (run.admissionPending) throw new GenerationError('GENERATION_INVALID_STATE', 'Generation retry admission is already pending');
-      const reserved = await runStore().admission(criteria, run.admissionPending ?? null, true);
-      if (!reserved) {
-        throw new GenerationError('GENERATION_INVALID_STATE', 'Generation retry admission changed concurrently');
+    private async withSubmission<T>(
+      actor: GenerationActorContext, run: GenerationRunAttributes, executing: boolean, action: (token: string) => Promise<T>,
+    ): Promise<T> {
+      const token = randomUUID();
+      const store = runStore();
+      if (!(Date.parse(run.artifactExpiresAt) > Date.now())) {
+        throw new GenerationError('GENERATION_ARTIFACT_EXPIRED', 'Generation context expired');
+      }
+      if (!await store.reserve(run, token, executing)) {
+        throw new GenerationError('GENERATION_INVALID_STATE', 'Generation input is already changing or unavailable');
       }
       try {
-        await this.assertLimits(actor, false);
-        return await action();
+        if (executing && run.status === 'failed') await this.assertLimits(actor, false);
+        return await action(token);
       } finally {
-        await runStore().admission(criteria, true, false);
+        // Queue acceptance clears the lease atomically. A delayed finally must
+        // never release another submitter, even on the same failed attempt.
+        await store.release(run, token);
       }
     }
 

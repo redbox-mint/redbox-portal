@@ -31,19 +31,38 @@ export function installRunFixture() {
           ? { createdAt: { '>=': since } }
           : { or: [{ status: { in: active } }, { status: 'failed', admissionPending: true }] }),
       }),
-    transition: async (scope, expected, status, changes, attemptCount) =>
+    transition: async (scope, expected, status, changes, attemptCount, submissionToken) =>
       GenerationRun.updateOne({
         ...scope,
+        ...(submissionToken ? { submissionToken } : {}),
         status: expected.length === 1 ? expected[0] : { in: expected },
         ...(attemptCount === undefined ? {} : { attemptCount }),
-      }).set({ ...changes, status }),
+      }).set({
+        ...changes,
+        status,
+        ...(['queued', 'cancelled', 'expired'].includes(status)
+          ? { submissionToken: null, admissionPending: false }
+          : {}),
+      }),
     async acknowledge(scope, queueJobId) {
       await GenerationRun.updateOne({ ...scope, status: 'queued' }).set({ queueJobId });
     },
-    admission: async (scope, expected, admissionPending) =>
-      !!(await GenerationRun.updateOne({ ...scope, status: 'failed', admissionPending: expected }).set({
-        admissionPending,
-      })),
+    reserve: async ({ id, brandId, status, attemptCount }, submissionToken, executing) =>
+      !!(await GenerationRun.updateOne({
+        id,
+        brandId,
+        status,
+        attemptCount,
+        submissionToken: null,
+      }).set({ submissionToken, admissionPending: executing && status === 'failed' })),
+    ownsSubmission: async ({ id, brandId, status, attemptCount }, submissionToken) =>
+      !!(await GenerationRun.findOne({ id, brandId, status, attemptCount, submissionToken })),
+    async release({ id, brandId, status, attemptCount }, submissionToken) {
+      await GenerationRun.updateOne({ id, brandId, status, attemptCount, submissionToken }).set({
+        submissionToken: null,
+        admissionPending: false,
+      });
+    },
     expired: async before =>
       requireWaterlineRows(
         await GenerationRun.find({ artifactExpiresAt: { '<=': before }, status: { in: [...active, 'failed'] } }),

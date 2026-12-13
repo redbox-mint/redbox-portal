@@ -18,7 +18,7 @@ import type {
 } from '@prisma/orm-mongo/contract/types';
 
 export type StorageHash =
-  StorageHashBase<'fd0325a5d384d82d7137952baceacc0d9eac1f66e000740d72d84dd8d8bcb1a5'>;
+  StorageHashBase<'26441494a4a033d7800bc8607d11d1efb5712fe0aae386baf882c0b624285e4a'>;
 export type ExecutionHash = ExecutionHashBase<string>;
 export type ProfileHash =
   ProfileHashBase<'251b3ce23f6c9f561892e7c1af9d2cc941a13d64ba1aa7226b90036b09568cc3'>;
@@ -540,6 +540,8 @@ export type FieldOutputTypes = {
       readonly sourceRefs: CodecTypes['mongo/json@1']['output'];
       readonly startedAt: CodecTypes['mongo/string@1']['output'] | null;
       readonly status: CodecTypes['mongo/string@1']['output'];
+      readonly submissionExpiresAt: CodecTypes['mongo/string@1']['output'] | null;
+      readonly submissionToken: CodecTypes['mongo/string@1']['output'] | null;
       readonly targetDescriptor: CodecTypes['mongo/json@1']['output'];
       readonly updatedAt: CodecTypes['mongo/string@1']['output'] | null;
       readonly usage: CodecTypes['mongo/json@1']['output'] | null;
@@ -1529,6 +1531,8 @@ export type FieldInputTypes = {
       readonly sourceRefs: CodecTypes['mongo/json@1']['input'];
       readonly startedAt: CodecTypes['mongo/string@1']['input'] | null;
       readonly status: CodecTypes['mongo/string@1']['input'];
+      readonly submissionExpiresAt: CodecTypes['mongo/string@1']['input'] | null;
+      readonly submissionToken: CodecTypes['mongo/string@1']['input'] | null;
       readonly targetDescriptor: CodecTypes['mongo/json@1']['input'];
       readonly updatedAt: CodecTypes['mongo/string@1']['input'] | null;
       readonly usage: CodecTypes['mongo/json@1']['input'] | null;
@@ -2547,6 +2551,8 @@ export namespace Models {
     sourceRefs: CodecTypes['mongo/json@1']['output'];
     startedAt: CodecTypes['mongo/string@1']['output'] | null;
     status: CodecTypes['mongo/string@1']['output'];
+    submissionExpiresAt: CodecTypes['mongo/string@1']['output'] | null;
+    submissionToken: CodecTypes['mongo/string@1']['output'] | null;
     targetDescriptor: CodecTypes['mongo/json@1']['output'];
     updatedAt: CodecTypes['mongo/string@1']['output'] | null;
     usage: CodecTypes['mongo/json@1']['output'] | null;
@@ -4741,6 +4747,10 @@ type ContractBase = Omit<
                     };
                     readonly startedAt: { readonly bsonType: readonly ['null', 'string'] };
                     readonly status: { readonly bsonType: 'string' };
+                    readonly submissionExpiresAt: {
+                      readonly bsonType: readonly ['null', 'string'];
+                    };
+                    readonly submissionToken: { readonly bsonType: readonly ['null', 'string'] };
                     readonly targetDescriptor: {
                       readonly bsonType: readonly [
                         'object',
@@ -9026,6 +9036,14 @@ type ContractBase = Omit<
                 readonly nullable: false;
                 readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/string@1' };
               };
+              readonly submissionExpiresAt: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/string@1' };
+              };
+              readonly submissionToken: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/string@1' };
+              };
               readonly targetDescriptor: {
                 readonly nullable: false;
                 readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/json@1' };
@@ -9084,6 +9102,8 @@ type ContractBase = Omit<
                 readonly sourceRefs: { readonly field: 'sourceRefs' };
                 readonly startedAt: { readonly field: 'startedAt' };
                 readonly status: { readonly field: 'status' };
+                readonly submissionExpiresAt: { readonly field: 'submissionExpiresAt' };
+                readonly submissionToken: { readonly field: 'submissionToken' };
                 readonly targetDescriptor: { readonly field: 'targetDescriptor' };
                 readonly updatedAt: { readonly field: 'updatedAt' };
                 readonly usage: { readonly field: 'usage' };

@@ -41,13 +41,14 @@ export namespace Services {
       nextStatus: GenerationRunStatus,
       changes: RunChanges = {},
       expectedAttemptCount?: number,
+      submissionToken?: string,
     ): Promise<GenerationRunAttributes> {
       const expected = (Array.isArray(expectedStatus) ? expectedStatus : [expectedStatus])
         .filter(status => Object.hasOwn(GENERATION_RUN_TRANSITIONS, status) && GENERATION_RUN_TRANSITIONS[status].includes(nextStatus));
       if (!expected.length) {
         throw new GenerationError('GENERATION_INVALID_STATE', `Generation transition to ${nextStatus} is not allowed`);
       }
-      const updated = await runStore().transition({ id: runId, brandId }, expected, nextStatus, changes, expectedAttemptCount);
+      const updated = await runStore().transition({ id: runId, brandId }, expected, nextStatus, changes, expectedAttemptCount, submissionToken);
       if (!updated) {
         throw new GenerationError('GENERATION_INVALID_STATE', 'Generation run state changed concurrently');
       }

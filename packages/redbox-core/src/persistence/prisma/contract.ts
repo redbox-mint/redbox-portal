@@ -35,6 +35,8 @@ export const contract = defineContract({
         errorSummary: field.string().optional(),
         retryable: field.bool(),
         admissionPending: field.bool().optional(),
+        submissionToken: field.string().optional(),
+        submissionExpiresAt: field.string().optional(),
         queuedAt: field.string().optional(),
         startedAt: field.string().optional(),
         completedAt: field.string().optional(),
