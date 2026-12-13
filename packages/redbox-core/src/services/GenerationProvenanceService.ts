@@ -1,3 +1,5 @@
+import { getGenerationProvenanceRepository as provenanceStore } from '../persistence/generation-provenance/runtime';
+import type { ReceiptField } from '../persistence/generation-provenance/GenerationProvenanceRepository';
 import { getGenerationRunRepository as runStore } from '../persistence/generation-run/runtime';
 import { getGenerationProfileRepository as profileStore } from '../persistence/generation-profile/runtime';
 import { randomUUID } from 'node:crypto';
@@ -12,10 +14,10 @@ import { Services as services } from '../CoreService';
 import type { BrandingModel, UserModel } from '../model';
 import { canonicalHash, GenerationActorContext, GenerationArtifactPayload, GenerationError, getJsonPointer } from '../model/generation';
 import type { GenerationRunAttributes } from '../model/generation/GenerationRuns';
-import type { GenerationFieldProvenanceAttributes } from '../waterline-models/GenerationFieldProvenance';
+import type { GenerationFieldProvenanceAttributes } from '../model/generation/GenerationProvenance';
 import type { GenerationEncryptedEnvelope } from './GenerationCryptoService';
 import { envelopeFromArtifact } from './GenerationRunService';
-import { requireService, requireWaterlineRows } from './generation/require-service';
+import { requireService } from './generation/require-service';
 
 type RecordLike = { redboxOid?: string; metadata?: Record<string, unknown>; metaMetadata?: Record<string, unknown> };
 interface RecordsLike {
@@ -26,6 +28,15 @@ interface RecordsLike {
 interface CryptoLike {
   decrypt<T>(brandId: string, runId: string, envelope: GenerationEncryptedEnvelope): Promise<T>;
   encrypt(brandId: string, runId: string, payload: unknown): Promise<GenerationEncryptedEnvelope>;
+}
+
+// The review and storage timestamps may advance independently of the original receipt.
+function immutableReceipt(row: ReceiptField) {
+  const { brandId, runId, profileFieldId, targetRecordOid, metadataPointer, generatedValueHash,
+    candidateDigest, evidenceRefs, rationale, groundingState, generatedAt, committedAt } = row;
+  return canonicalHash({ brandId, runId, profileFieldId, targetRecordOid, metadataPointer, generatedValueHash,
+    candidateDigest, evidenceRefs, rationale, groundingState, generatedAt, committedAt,
+    reviewReasonCode: row.reviewReasonCode ?? '' });
 }
 
 export namespace Services {
@@ -39,7 +50,7 @@ export namespace Services {
       runId: string,
       request: GenerationCommitRequest,
     ): Promise<GenerationCommitResult> {
-      if (!Array.isArray(request.appliedFieldIds) || request.appliedFieldIds.some(id => typeof id !== 'string') ||
+      if (typeof request.targetOid !== 'string' || !request.targetOid.trim() || !Array.isArray(request.appliedFieldIds) || request.appliedFieldIds.some(id => typeof id !== 'string') ||
         new Set(request.appliedFieldIds).size !== request.appliedFieldIds.length ||
         !Array.isArray(request.reviewedFieldIds) || request.reviewedFieldIds.some(id => typeof id !== 'string') ||
         new Set(request.reviewedFieldIds).size !== request.reviewedFieldIds.length) {
@@ -56,8 +67,13 @@ export namespace Services {
         if (!run.commitAppliedFieldIds || run.targetDescriptor.targetOid !== request.targetOid || run.candidateDigest !== request.candidateDigest) {
           throw new GenerationError('GENERATION_COMMIT_INVALID', 'Generation receipt does not match its prior commit');
         }
+        const fields = await provenanceStore().forRun(actor.brandId, runId);
+        if (!sameIds(request.appliedFieldIds, fields.map(field => field.profileFieldId)) ||
+          fields.some(field => field.targetRecordOid !== request.targetOid || field.candidateDigest !== request.candidateDigest)) {
+          throw new GenerationError('GENERATION_COMMIT_INVALID', 'Generation provenance conflicts with its receipt');
+        }
         await this.cleanupArtifact(run);
-        const count = await GenerationFieldProvenance.count({ brandId: actor.brandId, runId });
+        const count = fields.length;
         return { runId, targetOid: request.targetOid, committed: true, provenanceCount: count };
       }
       if (!['completed', 'committing'].includes(run.status) || run.candidateDigest !== request.candidateDigest ||
@@ -67,7 +83,7 @@ export namespace Services {
       const records = requireService<RecordsLike>('recordsservice', ['getMeta', 'hasViewAccess', 'hasEditAccess']);
       const record = await records.getMeta(request.targetOid);
       await authorizeRun(run);
-      if (!record || String(record.metaMetadata?.brandId ?? '') !== actor.brandId ||
+      if (!record || (record.redboxOid !== undefined && record.redboxOid !== request.targetOid) || record.metaMetadata?.brandId !== actor.brandId ||
         String(record.metaMetadata?.type ?? '') !== run.targetDescriptor.recordType ||
         String(record.metaMetadata?.createdBy ?? '') !== actor.username ||
         !records.hasEditAccess(brand, user, user.roles, record)) {
@@ -81,7 +97,7 @@ export namespace Services {
       if (!artifact || !(Date.parse(artifact.expiresAt) > Date.now()) || !(Date.parse(run.artifactExpiresAt) > Date.now())) throw new GenerationError('GENERATION_ARTIFACT_EXPIRED', 'Generation candidate expired before provenance commit');
       const crypto = requireService<CryptoLike>('generationcryptoservice', ['encrypt', 'decrypt']);
       const payload = await crypto.decrypt<GenerationArtifactPayload>(actor.brandId, runId, envelopeFromArtifact(artifact));
-      if (!payload.candidate || payload.candidate.candidateDigest !== request.candidateDigest) {
+      if (!payload.candidate || payload.candidate.runId !== runId || payload.candidate.candidateDigest !== request.candidateDigest) {
         throw new GenerationError('GENERATION_COMMIT_INVALID', 'Generation candidate receipt is invalid');
       }
       const candidateDigest = canonicalHash(payload.candidate.items.map(({ fieldId, value, valueHash }) => ({ fieldId, value, valueHash })));
@@ -90,7 +106,7 @@ export namespace Services {
         throw new GenerationError('GENERATION_COMMIT_INVALID', 'Generation candidate hashes are invalid');
       }
       const candidateIds = new Set(payload.candidate.items.map(item => item.fieldId));
-      if (request.appliedFieldIds.some(id => !candidateIds.has(id))) {
+      if (candidateIds.size !== payload.candidate.items.length || request.appliedFieldIds.some(id => !candidateIds.has(id))) {
         throw new GenerationError('GENERATION_COMMIT_INVALID', 'Applied generation fields are invalid');
       }
       const appliedIds = new Set(request.appliedFieldIds);
@@ -112,8 +128,12 @@ export namespace Services {
         commitReviewedFieldIds: run.commitReviewedFieldIds ?? request.reviewedFieldIds,
         commitAppliedFieldIds: run.commitAppliedFieldIds ?? request.appliedFieldIds,
       }, request.targetOid);
-      if (!claimed) throw new GenerationError('GENERATION_INVALID_STATE', 'Generation commit changed concurrently', true);
+      if (!claimed?.commitStartedAt) throw new GenerationError('GENERATION_INVALID_STATE', 'Generation commit changed concurrently', true);
       try {
+        const prior = await provenanceStore().forRun(actor.brandId, runId);
+        if (prior.some(field => !appliedIds.has(field.profileFieldId))) {
+          throw new GenerationError('GENERATION_COMMIT_INVALID', 'Generation provenance conflicts with its receipt');
+        }
         for (const item of appliedItems) {
           const renewed = await runStore().renew(owner, new Date(Date.now() + 60_000).toISOString());
           if (!renewed) throw new GenerationError('GENERATION_INVALID_STATE', 'Generation commit ownership changed', true);
@@ -128,18 +148,8 @@ export namespace Services {
             reviewedBy: reviewed ? actor.userId : undefined, reviewedAt: reviewed ? claimed.commitStartedAt : undefined,
             generatedAt: run.completedAt ?? claimed.commitStartedAt, committedAt: claimed.commitStartedAt,
           };
-          // Immutable upserts are safe even if a slow database write outlives its lease.
-          // Retries must not overwrite a human review made after a partial commit.
-          const criteria = { brandId: actor.brandId, runId, profileFieldId: item.fieldId };
-          let existing = await GenerationFieldProvenance.findOne(criteria);
-          if (!existing) {
-            try { await GenerationFieldProvenance.create(values).fetch(); }
-            catch (error) {
-              existing = await GenerationFieldProvenance.findOne(criteria);
-              if (!existing) throw error; // Unique index may have admitted the replacement owner.
-            }
-          }
-          if (existing && (existing.targetRecordOid !== request.targetOid || existing.candidateDigest !== request.candidateDigest)) {
+          const stored = await provenanceStore().insertOnce(values);
+          if (immutableReceipt(stored) !== immutableReceipt(values)) {
             throw new GenerationError('GENERATION_COMMIT_INVALID', 'Generation provenance conflicts with its receipt');
           }
         }
@@ -186,13 +196,10 @@ export namespace Services {
     ): Promise<GenerationProvenanceResponse> {
       const records = requireService<RecordsLike>('recordsservice', ['getMeta', 'hasViewAccess', 'hasEditAccess']);
       const record = await records.getMeta(targetOid);
-      if (!record || String(record.metaMetadata?.brandId ?? '') !== actor.brandId || !records.hasViewAccess(brand, user, user.roles, record)) {
+      if (!record || (record.redboxOid !== undefined && record.redboxOid !== targetOid) || record.metaMetadata?.brandId !== actor.brandId || !records.hasViewAccess(brand, user, user.roles, record)) {
         throw new GenerationError('GENERATION_TARGET_FORBIDDEN', 'Record provenance is not available');
       }
-      const rows = requireWaterlineRows<GenerationFieldProvenanceAttributes>(
-        await GenerationFieldProvenance.find({ brandId: actor.brandId, targetRecordOid: targetOid }),
-        'GenerationFieldProvenance',
-      );
+      const rows = await provenanceStore().forRecord(actor.brandId, targetOid);
       const fields = rows.map(row => this.toFieldView(row, record.metadata ?? {}));
       return { recordOid: targetOid, fields };
     }
@@ -205,7 +212,7 @@ export namespace Services {
       return {
         id: row.id, runId: row.runId, profileFieldId: row.profileFieldId, metadataPointer: row.metadataPointer,
         displayState, groundingState: row.groundingState, reviewRequired: row.reviewRequired,
-        reviewReasonCode: row.reviewReasonCode, reviewedAt: row.reviewedAt, rationale: row.rationale,
+        reviewReasonCode: row.reviewReasonCode ?? undefined, reviewedAt: row.reviewedAt ?? undefined, rationale: row.rationale,
         evidence: row.evidenceRefs.map((item) => ({
           id: String(item.id ?? ''), label: String(item.label ?? ''),
           kind: item.kind === 'knowledge' ? 'knowledge' as const : 'source' as const,
@@ -220,14 +227,14 @@ export namespace Services {
       brand: BrandingModel,
       provenanceId: string,
     ): Promise<GenerationFieldProvenanceView> {
-      const provenance = await GenerationFieldProvenance.findOne({ id: provenanceId, brandId: actor.brandId });
+      const provenance = await provenanceStore().field(actor.brandId, provenanceId);
       if (!provenance) throw new GenerationError('GENERATION_TARGET_FORBIDDEN', 'Generation provenance was not found');
       const records = requireService<RecordsLike>('recordsservice', ['getMeta', 'hasViewAccess', 'hasEditAccess']);
       const record = await records.getMeta(provenance.targetRecordOid);
-      if (!record || !records.hasEditAccess(brand, user, user.roles, record)) throw new GenerationError('GENERATION_TARGET_FORBIDDEN', 'Generation provenance cannot be reviewed');
-      const updated = await GenerationFieldProvenance.updateOne({ id: provenanceId, brandId: actor.brandId }).set({
-        reviewRequired: false, reviewedBy: actor.userId, reviewedAt: new Date().toISOString(),
-      });
+      if (!record || record.metaMetadata?.brandId !== actor.brandId ||
+        (record.redboxOid !== undefined && record.redboxOid !== provenance.targetRecordOid) ||
+        !records.hasEditAccess(brand, user, user.roles, record)) throw new GenerationError('GENERATION_TARGET_FORBIDDEN', 'Generation provenance cannot be reviewed');
+      const updated = await provenanceStore().review(provenance, actor.userId);
       if (!updated) throw new GenerationError('GENERATION_TARGET_FORBIDDEN', 'Generation provenance changed concurrently');
       return this.toFieldView(updated, record.metadata ?? {});
     }

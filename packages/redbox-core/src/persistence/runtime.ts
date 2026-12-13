@@ -506,3 +506,11 @@ export function inspectGenerationRunPersistence(app: Sails.Application): Promise
 export function ensureGenerationRunPersistenceIndexes(app: Sails.Application): Promise<PersistenceIndexInspection[]> {
   return (require('./generation-run/preflight') as typeof import('./generation-run/preflight')).ensureGenerationRunPersistenceIndexes(app);
 }
+
+export { initializeGenerationProvenancePersistence, getGenerationProvenanceRepository } from './generation-provenance/runtime';
+export function inspectGenerationProvenancePersistence(app: Sails.Application): Promise<PersistenceIndexInspection[]> {
+  return (require('./generation-provenance/preflight') as typeof import('./generation-provenance/preflight')).inspectGenerationProvenancePersistence(app);
+}
+export function ensureGenerationProvenancePersistenceIndexes(app: Sails.Application): Promise<PersistenceIndexInspection[]> {
+  return (require('./generation-provenance/preflight') as typeof import('./generation-provenance/preflight')).ensureGenerationProvenancePersistenceIndexes(app);
+}

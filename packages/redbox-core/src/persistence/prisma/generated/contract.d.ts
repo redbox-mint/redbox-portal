@@ -18,7 +18,7 @@ import type {
 } from '@prisma/orm-mongo/contract/types';
 
 export type StorageHash =
-  StorageHashBase<'f22412b395ea46bbccade550191b3c04d0475d87afbc28ef22476e7ed8673086'>;
+  StorageHashBase<'a52265579a4c4fc2b45e08ec741940ecbc35376fd29b9902e29aef0abf2d02c1'>;
 export type ExecutionHash = ExecutionHashBase<string>;
 export type ProfileHash =
   ProfileHashBase<'251b3ce23f6c9f561892e7c1af9d2cc941a13d64ba1aa7226b90036b09568cc3'>;
@@ -423,6 +423,27 @@ export type FieldOutputTypes = {
       readonly targetStartingWorkflowStage: CodecTypes['mongo/string@1']['output'];
       readonly updatedAt: CodecTypes['mongo/string@1']['output'] | null;
       readonly updatedBy: CodecTypes['mongo/string@1']['output'];
+    };
+    readonly GenerationFieldProvenance: {
+      readonly _id: CodecTypes['mongo/objectId@1']['output'];
+      readonly brandId: CodecTypes['mongo/string@1']['output'];
+      readonly candidateDigest: CodecTypes['mongo/string@1']['output'];
+      readonly committedAt: CodecTypes['mongo/string@1']['output'];
+      readonly createdAt: CodecTypes['mongo/string@1']['output'] | null;
+      readonly evidenceRefs: CodecTypes['mongo/json@1']['output'];
+      readonly generatedAt: CodecTypes['mongo/string@1']['output'];
+      readonly generatedValueHash: CodecTypes['mongo/string@1']['output'];
+      readonly groundingState: CodecTypes['mongo/string@1']['output'];
+      readonly metadataPointer: CodecTypes['mongo/string@1']['output'];
+      readonly profileFieldId: CodecTypes['mongo/string@1']['output'];
+      readonly rationale: CodecTypes['mongo/string@1']['output'];
+      readonly reviewReasonCode: CodecTypes['mongo/string@1']['output'] | null;
+      readonly reviewRequired: CodecTypes['mongo/bool@1']['output'];
+      readonly reviewedAt: CodecTypes['mongo/string@1']['output'] | null;
+      readonly reviewedBy: CodecTypes['mongo/string@1']['output'] | null;
+      readonly runId: CodecTypes['mongo/string@1']['output'];
+      readonly targetRecordOid: CodecTypes['mongo/string@1']['output'];
+      readonly updatedAt: CodecTypes['mongo/string@1']['output'] | null;
     };
     readonly GenerationModelConnection: {
       readonly _id: CodecTypes['mongo/objectId@1']['output'];
@@ -1418,6 +1439,27 @@ export type FieldInputTypes = {
       readonly targetStartingWorkflowStage: CodecTypes['mongo/string@1']['input'];
       readonly updatedAt: CodecTypes['mongo/string@1']['input'] | null;
       readonly updatedBy: CodecTypes['mongo/string@1']['input'];
+    };
+    readonly GenerationFieldProvenance: {
+      readonly _id: CodecTypes['mongo/objectId@1']['input'];
+      readonly brandId: CodecTypes['mongo/string@1']['input'];
+      readonly candidateDigest: CodecTypes['mongo/string@1']['input'];
+      readonly committedAt: CodecTypes['mongo/string@1']['input'];
+      readonly createdAt: CodecTypes['mongo/string@1']['input'] | null;
+      readonly evidenceRefs: CodecTypes['mongo/json@1']['input'];
+      readonly generatedAt: CodecTypes['mongo/string@1']['input'];
+      readonly generatedValueHash: CodecTypes['mongo/string@1']['input'];
+      readonly groundingState: CodecTypes['mongo/string@1']['input'];
+      readonly metadataPointer: CodecTypes['mongo/string@1']['input'];
+      readonly profileFieldId: CodecTypes['mongo/string@1']['input'];
+      readonly rationale: CodecTypes['mongo/string@1']['input'];
+      readonly reviewReasonCode: CodecTypes['mongo/string@1']['input'] | null;
+      readonly reviewRequired: CodecTypes['mongo/bool@1']['input'];
+      readonly reviewedAt: CodecTypes['mongo/string@1']['input'] | null;
+      readonly reviewedBy: CodecTypes['mongo/string@1']['input'] | null;
+      readonly runId: CodecTypes['mongo/string@1']['input'];
+      readonly targetRecordOid: CodecTypes['mongo/string@1']['input'];
+      readonly updatedAt: CodecTypes['mongo/string@1']['input'] | null;
     };
     readonly GenerationModelConnection: {
       readonly _id: CodecTypes['mongo/objectId@1']['input'];
@@ -2439,6 +2481,28 @@ export namespace Models {
     updatedBy: CodecTypes['mongo/string@1']['output'];
     readonly [RelationKeys]?: never;
   };
+  export type unbound_GenerationFieldProvenance = {
+    _id: CodecTypes['mongo/objectId@1']['output'];
+    brandId: CodecTypes['mongo/string@1']['output'];
+    candidateDigest: CodecTypes['mongo/string@1']['output'];
+    committedAt: CodecTypes['mongo/string@1']['output'];
+    createdAt: CodecTypes['mongo/string@1']['output'] | null;
+    evidenceRefs: CodecTypes['mongo/json@1']['output'];
+    generatedAt: CodecTypes['mongo/string@1']['output'];
+    generatedValueHash: CodecTypes['mongo/string@1']['output'];
+    groundingState: CodecTypes['mongo/string@1']['output'];
+    metadataPointer: CodecTypes['mongo/string@1']['output'];
+    profileFieldId: CodecTypes['mongo/string@1']['output'];
+    rationale: CodecTypes['mongo/string@1']['output'];
+    reviewReasonCode: CodecTypes['mongo/string@1']['output'] | null;
+    reviewRequired: CodecTypes['mongo/bool@1']['output'];
+    reviewedAt: CodecTypes['mongo/string@1']['output'] | null;
+    reviewedBy: CodecTypes['mongo/string@1']['output'] | null;
+    runId: CodecTypes['mongo/string@1']['output'];
+    targetRecordOid: CodecTypes['mongo/string@1']['output'];
+    updatedAt: CodecTypes['mongo/string@1']['output'] | null;
+    readonly [RelationKeys]?: never;
+  };
   export type unbound_GenerationModelConnection = {
     _id: CodecTypes['mongo/objectId@1']['output'];
     adapterId: CodecTypes['mongo/string@1']['output'];
@@ -3098,6 +3162,7 @@ export declare const models: {
     FigshareVocabularySyncRun: Models.unbound_FigshareVocabularySyncRun;
     Form: Models.unbound_Form;
     GenerationBinding: Models.unbound_GenerationBinding;
+    GenerationFieldProvenance: Models.unbound_GenerationFieldProvenance;
     GenerationModelConnection: Models.unbound_GenerationModelConnection;
     GenerationModelDeployment: Models.unbound_GenerationModelDeployment;
     GenerationProfile: Models.unbound_GenerationProfile;
@@ -4386,6 +4451,66 @@ type ContractBase = Omit<
                     'targetRecordType',
                     'targetStartingWorkflowStage',
                     'updatedBy',
+                  ];
+                };
+                readonly kind: 'mongo-validator';
+                readonly validationAction: 'error';
+                readonly validationLevel: 'strict';
+              };
+            };
+            readonly generationfieldprovenance: {
+              readonly kind: 'mongo-collection';
+              readonly validator: {
+                readonly jsonSchema: {
+                  readonly additionalProperties: false;
+                  readonly bsonType: 'object';
+                  readonly properties: {
+                    readonly _id: { readonly bsonType: 'objectId' };
+                    readonly brandId: { readonly bsonType: 'string' };
+                    readonly candidateDigest: { readonly bsonType: 'string' };
+                    readonly committedAt: { readonly bsonType: 'string' };
+                    readonly createdAt: { readonly bsonType: readonly ['null', 'string'] };
+                    readonly evidenceRefs: {
+                      readonly bsonType: readonly [
+                        'object',
+                        'array',
+                        'string',
+                        'double',
+                        'int',
+                        'long',
+                        'bool',
+                        'null',
+                      ];
+                    };
+                    readonly generatedAt: { readonly bsonType: 'string' };
+                    readonly generatedValueHash: { readonly bsonType: 'string' };
+                    readonly groundingState: { readonly bsonType: 'string' };
+                    readonly metadataPointer: { readonly bsonType: 'string' };
+                    readonly profileFieldId: { readonly bsonType: 'string' };
+                    readonly rationale: { readonly bsonType: 'string' };
+                    readonly reviewReasonCode: { readonly bsonType: readonly ['null', 'string'] };
+                    readonly reviewRequired: { readonly bsonType: 'bool' };
+                    readonly reviewedAt: { readonly bsonType: readonly ['null', 'string'] };
+                    readonly reviewedBy: { readonly bsonType: readonly ['null', 'string'] };
+                    readonly runId: { readonly bsonType: 'string' };
+                    readonly targetRecordOid: { readonly bsonType: 'string' };
+                    readonly updatedAt: { readonly bsonType: readonly ['null', 'string'] };
+                  };
+                  readonly required: readonly [
+                    '_id',
+                    'brandId',
+                    'candidateDigest',
+                    'committedAt',
+                    'evidenceRefs',
+                    'generatedAt',
+                    'generatedValueHash',
+                    'groundingState',
+                    'metadataPointer',
+                    'profileFieldId',
+                    'rationale',
+                    'reviewRequired',
+                    'runId',
+                    'targetRecordOid',
                   ];
                 };
                 readonly kind: 'mongo-validator';
@@ -6377,6 +6502,10 @@ type ContractBase = Omit<
     readonly generationbinding: {
       readonly namespace: '__unbound__' & NamespaceId;
       readonly model: 'GenerationBinding';
+    };
+    readonly generationfieldprovenance: {
+      readonly namespace: '__unbound__' & NamespaceId;
+      readonly model: 'GenerationFieldProvenance';
     };
     readonly generationmodelconnection: {
       readonly namespace: '__unbound__' & NamespaceId;
@@ -8511,6 +8640,111 @@ type ContractBase = Omit<
                 };
                 readonly updatedAt: { readonly field: 'updatedAt' };
                 readonly updatedBy: { readonly field: 'updatedBy' };
+              };
+            };
+          };
+          readonly GenerationFieldProvenance: {
+            readonly fields: {
+              readonly _id: {
+                readonly nullable: false;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/objectId@1' };
+              };
+              readonly brandId: {
+                readonly nullable: false;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/string@1' };
+              };
+              readonly candidateDigest: {
+                readonly nullable: false;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/string@1' };
+              };
+              readonly committedAt: {
+                readonly nullable: false;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/string@1' };
+              };
+              readonly createdAt: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/string@1' };
+              };
+              readonly evidenceRefs: {
+                readonly nullable: false;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/json@1' };
+              };
+              readonly generatedAt: {
+                readonly nullable: false;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/string@1' };
+              };
+              readonly generatedValueHash: {
+                readonly nullable: false;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/string@1' };
+              };
+              readonly groundingState: {
+                readonly nullable: false;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/string@1' };
+              };
+              readonly metadataPointer: {
+                readonly nullable: false;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/string@1' };
+              };
+              readonly profileFieldId: {
+                readonly nullable: false;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/string@1' };
+              };
+              readonly rationale: {
+                readonly nullable: false;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/string@1' };
+              };
+              readonly reviewReasonCode: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/string@1' };
+              };
+              readonly reviewRequired: {
+                readonly nullable: false;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/bool@1' };
+              };
+              readonly reviewedAt: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/string@1' };
+              };
+              readonly reviewedBy: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/string@1' };
+              };
+              readonly runId: {
+                readonly nullable: false;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/string@1' };
+              };
+              readonly targetRecordOid: {
+                readonly nullable: false;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/string@1' };
+              };
+              readonly updatedAt: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/string@1' };
+              };
+            };
+            readonly relations: Record<string, never>;
+            readonly storage: {
+              readonly collection: 'generationfieldprovenance';
+              readonly fields: {
+                readonly _id: { readonly field: '_id' };
+                readonly brandId: { readonly field: 'brandId' };
+                readonly candidateDigest: { readonly field: 'candidateDigest' };
+                readonly committedAt: { readonly field: 'committedAt' };
+                readonly createdAt: { readonly field: 'createdAt' };
+                readonly evidenceRefs: { readonly field: 'evidenceRefs' };
+                readonly generatedAt: { readonly field: 'generatedAt' };
+                readonly generatedValueHash: { readonly field: 'generatedValueHash' };
+                readonly groundingState: { readonly field: 'groundingState' };
+                readonly metadataPointer: { readonly field: 'metadataPointer' };
+                readonly profileFieldId: { readonly field: 'profileFieldId' };
+                readonly rationale: { readonly field: 'rationale' };
+                readonly reviewReasonCode: { readonly field: 'reviewReasonCode' };
+                readonly reviewRequired: { readonly field: 'reviewRequired' };
+                readonly reviewedAt: { readonly field: 'reviewedAt' };
+                readonly reviewedBy: { readonly field: 'reviewedBy' };
+                readonly runId: { readonly field: 'runId' };
+                readonly targetRecordOid: { readonly field: 'targetRecordOid' };
+                readonly updatedAt: { readonly field: 'updatedAt' };
               };
             };
           };

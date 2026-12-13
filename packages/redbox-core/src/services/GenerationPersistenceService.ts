@@ -1,5 +1,4 @@
 import { getGenerationRunRepository as runStore } from '../persistence/generation-run/runtime';
-import type { Db } from 'mongodb';
 import type { GenerationRunStatus } from '@researchdatabox/sails-ng-common';
 import { Services as services } from '../CoreService';
 import { canonicalHash, canonicalJson, GenerationError } from '../model/generation';
@@ -58,12 +57,6 @@ export namespace Services {
     public async ensureIndexes(): Promise<void> {
       if (!sails.config.generation.enabled) return;
       await runStore().repairRetention();
-      const manager = GenerationFieldProvenance.getDatastore().manager as unknown as Db;
-      const provenance = manager.collection(GenerationFieldProvenance.tableName);
-      await provenance.createIndex(
-        { brandId: 1, runId: 1, profileFieldId: 1 },
-        { unique: true, name: 'generation_provenance_run_field' },
-      );
     }
   }
 }

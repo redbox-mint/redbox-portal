@@ -104,6 +104,10 @@
       "model": "GenerationBinding",
       "namespace": "__unbound__"
     },
+    "generationfieldprovenance": {
+      "model": "GenerationFieldProvenance",
+      "namespace": "__unbound__"
+    },
     "generationmodelconnection": {
       "model": "GenerationModelConnection",
       "namespace": "__unbound__"
@@ -3969,6 +3973,206 @@
                 },
                 "updatedBy": {
                   "field": "updatedBy"
+                }
+              }
+            }
+          },
+          "GenerationFieldProvenance": {
+            "fields": {
+              "_id": {
+                "nullable": false,
+                "type": {
+                  "codecId": "mongo/objectId@1",
+                  "kind": "scalar"
+                }
+              },
+              "brandId": {
+                "nullable": false,
+                "type": {
+                  "codecId": "mongo/string@1",
+                  "kind": "scalar"
+                }
+              },
+              "candidateDigest": {
+                "nullable": false,
+                "type": {
+                  "codecId": "mongo/string@1",
+                  "kind": "scalar"
+                }
+              },
+              "committedAt": {
+                "nullable": false,
+                "type": {
+                  "codecId": "mongo/string@1",
+                  "kind": "scalar"
+                }
+              },
+              "createdAt": {
+                "nullable": true,
+                "type": {
+                  "codecId": "mongo/string@1",
+                  "kind": "scalar"
+                }
+              },
+              "evidenceRefs": {
+                "nullable": false,
+                "type": {
+                  "codecId": "mongo/json@1",
+                  "kind": "scalar"
+                }
+              },
+              "generatedAt": {
+                "nullable": false,
+                "type": {
+                  "codecId": "mongo/string@1",
+                  "kind": "scalar"
+                }
+              },
+              "generatedValueHash": {
+                "nullable": false,
+                "type": {
+                  "codecId": "mongo/string@1",
+                  "kind": "scalar"
+                }
+              },
+              "groundingState": {
+                "nullable": false,
+                "type": {
+                  "codecId": "mongo/string@1",
+                  "kind": "scalar"
+                }
+              },
+              "metadataPointer": {
+                "nullable": false,
+                "type": {
+                  "codecId": "mongo/string@1",
+                  "kind": "scalar"
+                }
+              },
+              "profileFieldId": {
+                "nullable": false,
+                "type": {
+                  "codecId": "mongo/string@1",
+                  "kind": "scalar"
+                }
+              },
+              "rationale": {
+                "nullable": false,
+                "type": {
+                  "codecId": "mongo/string@1",
+                  "kind": "scalar"
+                }
+              },
+              "reviewReasonCode": {
+                "nullable": true,
+                "type": {
+                  "codecId": "mongo/string@1",
+                  "kind": "scalar"
+                }
+              },
+              "reviewRequired": {
+                "nullable": false,
+                "type": {
+                  "codecId": "mongo/bool@1",
+                  "kind": "scalar"
+                }
+              },
+              "reviewedAt": {
+                "nullable": true,
+                "type": {
+                  "codecId": "mongo/string@1",
+                  "kind": "scalar"
+                }
+              },
+              "reviewedBy": {
+                "nullable": true,
+                "type": {
+                  "codecId": "mongo/string@1",
+                  "kind": "scalar"
+                }
+              },
+              "runId": {
+                "nullable": false,
+                "type": {
+                  "codecId": "mongo/string@1",
+                  "kind": "scalar"
+                }
+              },
+              "targetRecordOid": {
+                "nullable": false,
+                "type": {
+                  "codecId": "mongo/string@1",
+                  "kind": "scalar"
+                }
+              },
+              "updatedAt": {
+                "nullable": true,
+                "type": {
+                  "codecId": "mongo/string@1",
+                  "kind": "scalar"
+                }
+              }
+            },
+            "relations": {},
+            "storage": {
+              "collection": "generationfieldprovenance",
+              "fields": {
+                "_id": {
+                  "field": "_id"
+                },
+                "brandId": {
+                  "field": "brandId"
+                },
+                "candidateDigest": {
+                  "field": "candidateDigest"
+                },
+                "committedAt": {
+                  "field": "committedAt"
+                },
+                "createdAt": {
+                  "field": "createdAt"
+                },
+                "evidenceRefs": {
+                  "field": "evidenceRefs"
+                },
+                "generatedAt": {
+                  "field": "generatedAt"
+                },
+                "generatedValueHash": {
+                  "field": "generatedValueHash"
+                },
+                "groundingState": {
+                  "field": "groundingState"
+                },
+                "metadataPointer": {
+                  "field": "metadataPointer"
+                },
+                "profileFieldId": {
+                  "field": "profileFieldId"
+                },
+                "rationale": {
+                  "field": "rationale"
+                },
+                "reviewReasonCode": {
+                  "field": "reviewReasonCode"
+                },
+                "reviewRequired": {
+                  "field": "reviewRequired"
+                },
+                "reviewedAt": {
+                  "field": "reviewedAt"
+                },
+                "reviewedBy": {
+                  "field": "reviewedBy"
+                },
+                "runId": {
+                  "field": "runId"
+                },
+                "targetRecordOid": {
+                  "field": "targetRecordOid"
+                },
+                "updatedAt": {
+                  "field": "updatedAt"
                 }
               }
             }
@@ -12230,6 +12434,117 @@
                 "validationLevel": "strict"
               }
             },
+            "generationfieldprovenance": {
+              "kind": "mongo-collection",
+              "validator": {
+                "jsonSchema": {
+                  "additionalProperties": false,
+                  "bsonType": "object",
+                  "properties": {
+                    "_id": {
+                      "bsonType": "objectId"
+                    },
+                    "brandId": {
+                      "bsonType": "string"
+                    },
+                    "candidateDigest": {
+                      "bsonType": "string"
+                    },
+                    "committedAt": {
+                      "bsonType": "string"
+                    },
+                    "createdAt": {
+                      "bsonType": [
+                        "null",
+                        "string"
+                      ]
+                    },
+                    "evidenceRefs": {
+                      "bsonType": [
+                        "object",
+                        "array",
+                        "string",
+                        "double",
+                        "int",
+                        "long",
+                        "bool",
+                        "null"
+                      ]
+                    },
+                    "generatedAt": {
+                      "bsonType": "string"
+                    },
+                    "generatedValueHash": {
+                      "bsonType": "string"
+                    },
+                    "groundingState": {
+                      "bsonType": "string"
+                    },
+                    "metadataPointer": {
+                      "bsonType": "string"
+                    },
+                    "profileFieldId": {
+                      "bsonType": "string"
+                    },
+                    "rationale": {
+                      "bsonType": "string"
+                    },
+                    "reviewReasonCode": {
+                      "bsonType": [
+                        "null",
+                        "string"
+                      ]
+                    },
+                    "reviewRequired": {
+                      "bsonType": "bool"
+                    },
+                    "reviewedAt": {
+                      "bsonType": [
+                        "null",
+                        "string"
+                      ]
+                    },
+                    "reviewedBy": {
+                      "bsonType": [
+                        "null",
+                        "string"
+                      ]
+                    },
+                    "runId": {
+                      "bsonType": "string"
+                    },
+                    "targetRecordOid": {
+                      "bsonType": "string"
+                    },
+                    "updatedAt": {
+                      "bsonType": [
+                        "null",
+                        "string"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "_id",
+                    "brandId",
+                    "candidateDigest",
+                    "committedAt",
+                    "evidenceRefs",
+                    "generatedAt",
+                    "generatedValueHash",
+                    "groundingState",
+                    "metadataPointer",
+                    "profileFieldId",
+                    "rationale",
+                    "reviewRequired",
+                    "runId",
+                    "targetRecordOid"
+                  ]
+                },
+                "kind": "mongo-validator",
+                "validationAction": "error",
+                "validationLevel": "strict"
+              }
+            },
             "generationmodelconnection": {
               "kind": "mongo-collection",
               "validator": {
@@ -16106,7 +16421,7 @@
         "kind": "mongo-database"
       }
     },
-    "storageHash": "f22412b395ea46bbccade550191b3c04d0475d87afbc28ef22476e7ed8673086"
+    "storageHash": "a52265579a4c4fc2b45e08ec741940ecbc35376fd29b9902e29aef0abf2d02c1"
   },
   "capabilities": {},
   "extensions": {},

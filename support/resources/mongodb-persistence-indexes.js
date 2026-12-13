@@ -179,3 +179,6 @@ application.getCollection('generationrun').createIndex({ brandId: 1, profileVers
 application.getCollection('generationrun').createIndex({ artifactExpiresAt: 1 }, { name: 'generation_run_expiry' });
 application.getCollection('generationrunartifact').createIndex({ brandId: 1, runId: 1 }, { name: 'generation_artifact_brand_run', unique: true });
 application.getCollection('generationrunartifact').createIndex({ expiresAtDate: 1 }, { name: 'generation_artifact_expiry_date_ttl', expireAfterSeconds: 0 });
+application.getCollection('generationfieldprovenance').createIndex({ brandId: 1, runId: 1, profileFieldId: 1 }, { name: 'generation_provenance_run_field', unique: true });
+application.getCollection('generationfieldprovenance').createIndex({ brandId: 1, targetRecordOid: 1 }, { name: 'generation_provenance_target' });
+application.getCollection('generationfieldprovenance').createIndex({ brandId: 1, targetRecordOid: 1, metadataPointer: 1 }, { name: 'generation_provenance_target_pointer' });

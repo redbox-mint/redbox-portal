@@ -19,6 +19,7 @@ export type PersistenceGroup =
   | 'email'
   | 'generation-profile'
   | 'generation-run'
+  | 'generation-provenance'
   | 'knowledge'
   | 'generation-model'
   | 'rendition-job'

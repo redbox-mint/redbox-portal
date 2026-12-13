@@ -1,3 +1,4 @@
+import * as provenanceRuntime from '../../src/persistence/generation-provenance/runtime';
 import { installRunFixture } from './generation-run-fixture';
 import { installProfileFixture } from './generation-profile-fixture';
 import { expect } from 'chai';
@@ -16,13 +17,13 @@ describe('Generation provenance commit recovery', () => {
   let originals: Map<string, unknown>;
   let run: Record<string, any>;
   let artifact: Record<string, any> | null;
-  let rows: Array<Record<string, any>>;
+  let rows: Array<import('../../src/model/generation/GenerationProvenance').GenerationFieldProvenanceAttributes>;
   let payload: Record<string, any>;
   let service: ProvenanceServices.GenerationProvenanceService;
   let savedMetadata: Record<string, unknown>;
   let destroy: sinon.SinonStub;
   let artifactUpdate: sinon.SinonStub;
-  let beforeCreate: ((values: Record<string, any>) => Promise<void>) | undefined;
+  let beforeCreate: ((values: import('../../src/persistence/generation-provenance/GenerationProvenanceRepository').ReceiptField) => Promise<void>) | undefined;
   let beforeFinalise: (() => void) | undefined;
   let beforeRunUpdate: (() => void) | undefined;
   const request = () => ({ targetOid: 'target-1', candidateDigest: run.candidateDigest, reviewedFieldIds: ['title'], appliedFieldIds: ['title', 'description'] });
@@ -45,7 +46,7 @@ describe('Generation provenance commit recovery', () => {
     rows = []; beforeCreate = undefined; beforeFinalise = undefined; beforeRunUpdate = undefined;
     const items = ['title', 'description'].map(fieldId => ({ fieldId, metadataPointer: '/'+fieldId,
       value: fieldId+' value', valueHash: canonicalHash(fieldId+' value'), reviewRequired: true,
-      evidence: [], rationale: 'Approved context', groundingState: 'grounded' }));
+      evidence: [], rationale: 'Approved context', groundingState: 'sourceBacked' }));
     payload = { candidate: { runId: 'run-1', items,
       candidateDigest: canonicalHash(items.map(({ fieldId, value, valueHash }) => ({ fieldId, value, valueHash }))) },
       frozenInput: { secretSourceText: 'must be removed' }, documents: [{ text: 'private document text' }] };
@@ -77,19 +78,21 @@ describe('Generation provenance commit recovery', () => {
     Reflect.set(globalThis, 'GenerationRunArtifact', {
       findOne: async () => artifact && structuredClone(artifact), destroy, updateOne: artifactUpdate,
     });
-    Reflect.set(globalThis, 'GenerationFieldProvenance', {
-      count: async () => rows.length,
-      find: async (criteria: Record<string, any>) => structuredClone(rows.filter(row => matches(row, criteria))),
-      findOne: async (criteria: Record<string, any>) => structuredClone(rows.find(row => matches(row, criteria)) ?? null),
-      create: (values: Record<string, any>) => ({ fetch: async () => {
-        await beforeCreate?.(values);
-        if (rows.some(row => row.profileFieldId === values.profileFieldId)) throw new Error('duplicate');
-        const row = { id: String(rows.length+1), ...structuredClone(values) }; rows.push(row); return structuredClone(row);
-      } }),
-      updateOne: (criteria: Record<string, any>) => ({ set: async (values: Record<string, any>) => {
-        const row = rows.find(row => matches(row, criteria)); if (!row) return null;
-        Object.assign(row, values); return structuredClone(row);
-      } }),
+    sinon.stub(provenanceRuntime, 'getGenerationProvenanceRepository').returns({
+      forRun: async (brandId, runId) => structuredClone(rows.filter(row => matches(row, { brandId, runId }))),
+      forRecord: async (brandId, targetRecordOid) => structuredClone(rows.filter(row => matches(row, { brandId, targetRecordOid }))),
+      field: async (brandId, id) => structuredClone(rows.find(row => matches(row, { brandId, id })) ?? null),
+      insertOnce: async values => {
+        const existing = () => rows.find(row => row.profileFieldId === values.profileFieldId);
+        if (!existing()) await beforeCreate?.(values);
+        if (!existing()) rows.push({ id: String(rows.length+1), ...structuredClone(values) });
+        return structuredClone(existing()!);
+      },
+      review: async ({ id, brandId }, reviewedBy) => {
+        const row = rows.find(row => matches(row, { id, brandId })); if (!row) return null;
+        Object.assign(row, { reviewRequired: false, reviewedBy, reviewedAt: new Date().toISOString() });
+        return structuredClone(row);
+      },
     });
     Reflect.set(globalThis, 'GenerationBinding', { findOne: async () => ({ enabled: true, targetRecordType: 'plan',
       targetStartingWorkflowStage: 'draft', allowedRoles: ['Editor'] }) });
@@ -220,6 +223,8 @@ describe('Generation provenance commit recovery', () => {
     run.commitToken = 'dead-process'; run.commitLeaseExpiresAt = '2020-01-01T00:00:00.000Z';
     run.commitStartedAt = '2026-01-02T00:00:00.000Z'; run.commitReviewedFieldIds = ['title'];
     rows.push({ id: '1', brandId: actor.brandId, runId: run.id, profileFieldId: 'title',
+      metadataPointer: '/title', generatedValueHash: canonicalHash('title value'), evidenceRefs: [],
+      rationale: 'Approved context', groundingState: 'sourceBacked', generatedAt: run.completedAt, committedAt: run.commitStartedAt,
       targetRecordOid: 'target-1', candidateDigest: run.candidateDigest, reviewRequired: false, reviewedBy: 'later-human' });
     await commit();
     expect(run.status).to.equal('committed'); expect(rows).to.have.length(2);

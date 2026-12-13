@@ -48,11 +48,7 @@ export class GenerationFieldProvenanceClass {
   @Attr({ type: 'string', required: true }) public committedAt!: string;
 }
 export const GenerationFieldProvenanceWLDef = toWaterlineModelDef(GenerationFieldProvenanceClass);
-export interface GenerationFieldProvenanceAttributes extends Sails.WaterlineAttributes {
-  brandId: string; runId: string; targetRecordOid: string; profileFieldId: string; metadataPointer: string;
-  generatedValueHash: string; candidateDigest: string; evidenceRefs: Array<Record<string, unknown>>; rationale: string;
-  groundingState: GenerationGroundingState; reviewRequired: boolean; reviewReasonCode?: string; reviewedBy?: string;
-  reviewedAt?: string; generatedAt: string; committedAt: string;
-}
+import type { GenerationFieldProvenanceAttributes } from '../model/generation/GenerationProvenance';
+export type { GenerationFieldProvenanceAttributes } from '../model/generation/GenerationProvenance';
 export interface GenerationFieldProvenanceWaterlineModel extends Sails.Model<GenerationFieldProvenanceAttributes> { attributes: GenerationFieldProvenanceAttributes; }
 declare global { const GenerationFieldProvenance: GenerationFieldProvenanceWaterlineModel; }

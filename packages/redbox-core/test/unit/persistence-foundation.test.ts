@@ -25,6 +25,7 @@ describe('driver persistence foundation', function () {
     assert.equal(backends.reference, 'prisma');
     assert.ok(persistenceGroups.includes('generation-profile'));
     assert.ok(persistenceGroups.includes('generation-run'));
+    assert.ok(persistenceGroups.includes('generation-provenance'));
     assert.ok(persistenceGroups.includes('knowledge'));
     assert.ok(persistenceGroups.includes('generation-model'));
     assert.ok(persistenceGroups.includes('rendition-job'));
@@ -32,6 +33,7 @@ describe('driver persistence foundation', function () {
     assert.ok(persistenceGroups.includes('saved-grid'));
     assert.equal(backends['generation-profile'], 'prisma');
     assert.equal(backends['generation-run'], 'prisma');
+    assert.equal(backends['generation-provenance'], 'prisma');
     assert.equal(backends['knowledge'], 'prisma');
     assert.equal(backends['generation-model'], 'prisma');
     assert.equal(backends['rendition-job'], 'prisma');

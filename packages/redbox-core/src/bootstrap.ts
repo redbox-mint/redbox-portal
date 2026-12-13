@@ -1,5 +1,5 @@
 import { initializeCachePersistence, cleanupCachePersistenceAfterFailure } from './persistence/cache/runtime';
-import { initializePersistence, cleanupPersistenceAfterFailure, initializeSavedGridPersistence, initializeExportJobPersistence, initializeRenditionJobPersistence, initializeGenerationModelPersistence, initializeKnowledgePersistence, initializeGenerationProfilePersistence, initializeGenerationRunPersistence, initializeEmailPersistence, initializeBrandingPersistence, initializeVocabularyPersistence, initializeMigrationPersistence, initializeReferencePersistence, initializeConfigurationPersistence, initializeProgressPersistence, initializeHarvestPersistence, initializeSiemPersistence, initializeFigsharePersistence } from './persistence/runtime';
+import { initializePersistence, cleanupPersistenceAfterFailure, initializeSavedGridPersistence, initializeExportJobPersistence, initializeRenditionJobPersistence, initializeGenerationModelPersistence, initializeKnowledgePersistence, initializeGenerationProfilePersistence, initializeGenerationRunPersistence, initializeGenerationProvenancePersistence, initializeEmailPersistence, initializeBrandingPersistence, initializeVocabularyPersistence, initializeMigrationPersistence, initializeReferencePersistence, initializeConfigurationPersistence, initializeProgressPersistence, initializeHarvestPersistence, initializeSiemPersistence, initializeFigsharePersistence } from './persistence/runtime';
 /**
  * Core Bootstrap Function
  *
@@ -262,6 +262,7 @@ async function runPreLiftSetup(): Promise<void> {
   await initializeEmailPersistence(sails);
   await initializeGenerationProfilePersistence(sails);
   await initializeGenerationRunPersistence(sails);
+  await initializeGenerationProvenancePersistence(sails);
   await initializeKnowledgePersistence(sails);
   await initializeGenerationModelPersistence(sails);
   await initializeRenditionJobPersistence(sails);

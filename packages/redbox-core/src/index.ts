@@ -457,24 +457,28 @@ export {
   getSavedGridRepository,
   initializeGenerationProfilePersistence,
   initializeGenerationRunPersistence,
+  initializeGenerationProvenancePersistence,
   initializeKnowledgePersistence,
   initializeGenerationModelPersistence,
   initializeRenditionJobPersistence,
   initializeExportJobPersistence,
   getGenerationProfileRepository,
   getGenerationRunRepository,
+  getGenerationProvenanceRepository,
   getKnowledgeRepository,
   getGenerationModelRepository,
   getRenditionJobRepository,
   getExportJobRepository,
   inspectGenerationProfilePersistence,
   inspectGenerationRunPersistence,
+  inspectGenerationProvenancePersistence,
   inspectKnowledgePersistence,
   inspectGenerationModelPersistence,
   inspectRenditionJobPersistence,
   inspectExportJobPersistence,
   ensureGenerationProfilePersistenceIndexes,
   ensureGenerationRunPersistenceIndexes,
+  ensureGenerationProvenancePersistenceIndexes,
   ensureKnowledgePersistenceIndexes,
   ensureGenerationModelPersistenceIndexes,
   ensureRenditionJobPersistenceIndexes,
@@ -490,6 +494,7 @@ export {
 } from './persistence/runtime';
 export type { GenerationProfileRepository } from './persistence/generation-profile/GenerationProfileRepository';
 export type { GenerationRunRepository } from './persistence/generation-run/GenerationRunRepository';
+export type { GenerationProvenanceRepository } from './persistence/generation-provenance/GenerationProvenanceRepository';
 export type { KnowledgeRepository } from './persistence/knowledge/KnowledgeRepository';
 export type { GenerationModelRepository } from './persistence/generation-model/GenerationModelRepository';
 export type { RenditionJobRepository } from './persistence/rendition-job/RenditionJobRepository';
@@ -516,3 +521,4 @@ export type { EmailRenderContext } from './services/EmailService';
 export { MongoRecordCollectionProvider, compileCollectionPipeline } from './record-graphql/mongo';
 export type { GridStorageRequest, GridStoragePage, RecordCollectionStorage } from './record-graphql/grid-types';
 export type { GenerationRunAttributes, GenerationRunArtifactAttributes } from './model/generation/GenerationRuns';
+export type { GenerationFieldProvenanceAttributes } from './model/generation/GenerationProvenance';
