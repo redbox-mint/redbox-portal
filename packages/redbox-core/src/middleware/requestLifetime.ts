@@ -2,7 +2,7 @@ import type { Response } from 'express';
 import { AsyncLocalStorage } from 'node:async_hooks';
 
 interface RequestLifetime {
-  app?: Sails.Application;
+  app?: object;
   transportDone: boolean;
   responseEnded: boolean;
   responsePending: boolean;
@@ -11,6 +11,8 @@ interface RequestLifetime {
   active: Set<Promise<unknown>>;
   completed: boolean;
   queued: boolean;
+  completions: Set<() => void>;
+  released: WeakSet<() => void>;
   check: () => void;
 }
 
@@ -19,22 +21,23 @@ interface HttpOwner {
   drain?: () => Promise<void>;
 }
 const ownerKey: unique symbol = Symbol.for('@researchdatabox/redbox-core/http-request-owner/v1');
-type Application = Sails.Application & { [ownerKey]?: HttpOwner };
-function owner(app: Sails.Application): HttpOwner {
+type Application = { [ownerKey]?: HttpOwner };
+function owner(app: object): HttpOwner {
   const holder = app as Application;
-  if (!holder[ownerKey]) Object.defineProperty(holder, ownerKey, { value: { context: new AsyncLocalStorage<RequestLifetime>() } });
+  if (!Object.hasOwn(holder, ownerKey))
+    Object.defineProperty(holder, ownerKey, { value: { context: new AsyncLocalStorage<RequestLifetime>() } });
   return holder[ownerKey]!;
 }
 
 /** Queue shutdown must quiesce HTTP producers before finishing enqueue drain. */
-export function registerHttpRequestDrain(app: Sails.Application, drain: () => Promise<void>): void {
+export function registerHttpRequestDrain(app: object, drain: () => Promise<void>): void {
   owner(app).drain = drain;
 }
-export function drainHttpRequests(app: Sails.Application): Promise<void> {
+export function drainHttpRequests(app: object): Promise<void> {
   return owner(app).drain?.() ?? Promise.resolve();
 }
 /** Only the still-owned request's asynchronous descendants can finish enqueues. */
-export function hasActiveHttpRequest(app: Sails.Application): boolean {
+export function hasActiveHttpRequest(app: object): boolean {
   return owner(app).context.getStore()?.completed === false;
 }
 export function runHttpRequestContext<T>(request: unknown, invoke: () => T): T {
@@ -46,7 +49,9 @@ export function runHttpRequestContext<T>(request: unknown, invoke: () => T): T {
 const key: unique symbol = Symbol.for('@researchdatabox/redbox-core/http-request-lifetime/v1');
 type RequestOwner = { [key]?: RequestLifetime };
 function lifetime(request: unknown): RequestLifetime | undefined {
-  return request && typeof request === 'object' ? (request as RequestOwner)[key] : undefined;
+  return request && typeof request === 'object' && Object.hasOwn(request, key)
+    ? (request as RequestOwner)[key]
+    : undefined;
 }
 function promiseLike(value: unknown): value is PromiseLike<unknown> {
   return (
@@ -56,8 +61,26 @@ function promiseLike(value: unknown): value is PromiseLike<unknown> {
   );
 }
 
+// A late or reentrant registration must not release the same owner twice.
+function release(state: RequestLifetime, complete: () => void): void {
+  if (state.released.has(complete)) return;
+  state.released.add(complete);
+  try {
+    complete();
+  } catch {
+    // One failing observer must not strand other owners during shutdown.
+  }
+}
+
 /** Own transport and controller work separately: a disconnected client does not cancel a write. */
-export function beginHttpRequest(request: object, response: Response, complete: () => void, app?: Sails.Application): void {
+export function beginHttpRequest(request: object, response: Response, complete: () => void, app?: object): void {
+  const existing = lifetime(request);
+  if (existing) {
+    if (app && existing.app !== app) throw new Error('HTTP lifetime belongs to a different application.');
+    if (existing.completed) release(existing, complete);
+    else existing.completions.add(complete);
+    return;
+  }
   const state: RequestLifetime = {
     app,
     transportDone: false,
@@ -68,6 +91,8 @@ export function beginHttpRequest(request: object, response: Response, complete: 
     active: new Set(),
     completed: false,
     queued: false,
+    completions: new Set([complete]),
+    released: new WeakSet(),
     check: () => {},
   };
   Object.defineProperty(request, key, { value: state });
@@ -91,7 +116,8 @@ export function beginHttpRequest(request: object, response: Response, complete: 
       state.completed = true;
       response.removeListener('finish', transportDone);
       response.removeListener('close', transportDone);
-      complete();
+      for (const completion of state.completions) release(state, completion);
+      state.completions.clear();
     });
   };
   response.once('finish', transportDone);
@@ -159,7 +185,7 @@ export function trackHttpRequestWork<T>(request: unknown, work: PromiseLike<T>):
 /** Optional follow-ups retain HTTP shutdown ownership without delaying the response.
  * Workers and direct callers still await their completion in their existing scope.
  */
-export function retainHttpRequestFollowup(app: Sails.Application, work: Promise<void>): Promise<void> {
+export function retainHttpRequestFollowup(app: object, work: Promise<void>): Promise<void> {
   const state = owner(app).context.getStore();
   if (!state || state.completed) return work;
   ownWork(state, work);

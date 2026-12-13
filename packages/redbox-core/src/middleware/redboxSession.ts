@@ -157,7 +157,13 @@ export function redboxSession(sessionConfig: session.SessionOptions & { [key: st
       finish();
     };
     pending.add(active);
-    beginHttpRequest(req, res, done, app);
+    try {
+      beginHttpRequest(req, res, done, app);
+    } catch (error) {
+      // A rejected join (for example, a foreign app) owns no session work.
+      done();
+      throw error;
+    }
     // The initial store lookup can outlive an aborted transport before any
     // controller exists to own the request.
     let loaded!: () => void;

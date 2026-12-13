@@ -16,6 +16,7 @@ import { Services as RecordsServices } from '../../src/services/RecordsService';
 import { Services as SolrServices } from '../../src/services/SolrSearchService';
 import { RequestChronicleHelper, RequestChronicleOptions } from '../../src/utilities/RequestChronicle';
 import { currentRequestChronicle, runWithRequestChronicle } from '../../src/utilities/RequestChronicleContext';
+import { recordServiceChronicle } from '../../src/utilities/serviceChronicle';
 import { createSinonStubLogger } from '../logger.test';
 
 class TestService extends Services.Core.Service {
@@ -70,11 +71,54 @@ describe('Request chronicles in services', () => {
   function helper(id: string, options: RequestChronicleOptions = {}): RequestChronicleHelper {
     const item = RequestChronicleHelper.fromReq(logger, { options: {} } as Sails.Req, {
       generateRequestId: () => id,
+      settings: { successSampleRate: 1 },
       ...options,
     });
     item.start();
     return item;
   }
+
+  it('sanitizes standalone summaries and keeps reporting errors after a failed transport', () => {
+    recordServiceChronicle(logger, { operation: 'read', password: 'private' }, [], 'info');
+    sinon.assert.calledOnceWithMatch(logger.info, { info: { operation: 'read', password: 'REDACTED' } });
+    logger.error.onFirstCall().throws(new Error('transport failed'));
+    recordServiceChronicle(logger, { token: 'private' }, [new Error('first'), new Error('Bearer private')]);
+    sinon.assert.calledTwice(logger.error);
+    assert.ok(!JSON.stringify(logger.error.args).includes('private'));
+    assert.equal(currentRequestChronicle(), undefined);
+  });
+
+  it('isolates concurrent standalone calls and correlates late warnings and failures', async () => {
+    const first = helper('first');
+    const second = helper('second');
+    const late = runWithRequestChronicle(first, async () => {
+      recordServiceChronicle(logger, { owner: 'first' });
+      await delay(1);
+      recordServiceChronicle(logger, { late: true }, [], 'warn');
+      recordServiceChronicle(logger, { password: 'private' }, [new Error('Bearer private')]);
+    });
+    first.finish();
+    await runWithRequestChronicle(second, async () => {
+      recordServiceChronicle(logger, { owner: 'second' });
+      await late;
+      recordServiceChronicle(
+        logger,
+        {
+          get broken() {
+            throw new Error('details');
+          },
+        },
+        [new Error('retained')]
+      );
+    });
+    assert.equal(first.data.owner, 'first');
+    assert.equal(second.data.owner, 'second');
+    assert.equal(second.data.errors?.length, 1);
+    assert.equal(second.data.errors[0].message, 'retained');
+    sinon.assert.calledWithMatch(logger.warn, { requestId: 'first', info: { late: true } });
+    sinon.assert.calledOnceWithMatch(logger.error, { requestId: 'first' });
+    assert.ok(!JSON.stringify(logger.error.args).includes('private'));
+  });
 
   it('isolates interleaved promises, timers, nested calls, and RxJS subscriptions on one service instance', async () => {
     const first = helper('first');

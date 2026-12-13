@@ -754,7 +754,7 @@ export const http: HttpConfig = {
                     req.url = resolvedPath;
                 }
 
-                RequestChronicleHelper.fromReq(sails.log, req).addInfo({
+                RequestChronicleHelper.fromReq(sails.log, req, { settings: sails.config?.log?.requestChronicle }).addInfo({
                     branding: branding ?? extendedReq.options.locals.branding,
                     portal: portal ?? extendedReq.options.locals.portal,
                 });

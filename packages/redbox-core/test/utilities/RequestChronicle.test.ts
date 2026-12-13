@@ -1,3 +1,5 @@
+import { EventEmitter } from 'node:events';
+import { requestChronicle } from '../../src/middleware/requestChronicle';
 import { RBValidationError } from '../../src';
 
 let expect: Chai.ExpectStatic;
@@ -258,9 +260,24 @@ describe('RequestChronicleHelper', () => {
       expect(createHelper().rc.settings).to.include({ successSampleRate: 0.1, slowThresholdMs: 2000 });
 
       (globalThis as any).sails.config.log = { requestChronicle: { successSampleRate: '1', slowThresholdMs: 'oops' } };
-      const settings = RequestChronicleHelper.fromReq(logger, {} as Sails.Req).settings;
+      const req = {} as Sails.Req;
+      requestChronicle(req, new EventEmitter() as Sails.Res, () => {});
+      const settings = RequestChronicleHelper.existing(req)!.settings;
       expect(settings.successSampleRate).to.equal(1);
       expect(settings.slowThresholdMs).to.equal(2000);
+    });
+
+    it('uses defaults and explicit settings without consulting an ambient application', () => {
+      Reflect.set(globalThis, 'sails', {
+        get config() {
+          throw new Error('unexpected ambient config lookup');
+        },
+      });
+      expect(createHelper().rc.settings).to.include({ successSampleRate: 0.1, slowThresholdMs: 2000 });
+      expect(createHelper({ settings: { successSampleRate: '0.7' } }).rc.settings).to.include({
+        successSampleRate: 0.7,
+        slowThresholdMs: 2000,
+      });
     });
 
     it('can retain every request', () => {
