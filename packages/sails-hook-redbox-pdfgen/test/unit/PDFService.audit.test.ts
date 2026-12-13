@@ -170,7 +170,7 @@ describe('PDFService Integration Audit', () => {
 
       await pdfService.processSavedVersionPdf();
       const fileId = pdfService.DatastreamService.addDatastream.firstCall.args[1].fileId;
-      expect(update.args.some(([, mutation]: [unknown, any]) => mutation.$set?.artifactId === fileId)).to.equal(true);
+      expect(update.args.some(([, mutation]) => mutation.$set?.artifactId === fileId)).to.equal(true);
       claim.onSecondCall().resolves({ ...key, artifactId: fileId, attempts: 1 });
       await pdfService.processSavedVersionPdf();
       expect(mockPage.pdf.calledOnce).to.equal(true);
