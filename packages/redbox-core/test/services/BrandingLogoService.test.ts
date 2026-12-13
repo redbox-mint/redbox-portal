@@ -1,3 +1,4 @@
+import { repositoryFixtures, scopeRepositoryFixtures } from '../helpers/repositoryFixtures';
 let expect: Chai.ExpectStatic;
 import('chai').then(mod => (expect = mod.expect));
 import crypto from 'crypto';
@@ -6,6 +7,7 @@ import { Services } from '../../src/services/BrandingLogoService';
 import { setupServiceTestGlobals, cleanupServiceTestGlobals, createMockSails } from './testHelper';
 
 describe('BrandingLogoService', function () {
+  scopeRepositoryFixtures('BrandingConfig', 'BrandingConfigHistory');
   let service: Services.BrandingLogo;
   let mockSails: any;
   let mockPrimaryDisk: any;
@@ -24,7 +26,7 @@ describe('BrandingLogoService', function () {
       primaryDisk: sinon.stub().returns(mockPrimaryDisk),
     };
 
-    (global as any).BrandingConfig = {
+    repositoryFixtures.BrandingConfig = {
       findOne: sinon.stub(),
       update: sinon.stub(),
     };
@@ -38,7 +40,6 @@ describe('BrandingLogoService', function () {
 
   afterEach(function () {
     cleanupServiceTestGlobals();
-    delete (global as any).BrandingConfig;
     delete (global as any).DomSanitizerService;
     delete (global as any).StorageManagerService;
     sinon.restore();
@@ -76,7 +77,7 @@ describe('BrandingLogoService', function () {
       const image = await service.storeDraftImage('brand1', 'logo', Buffer.from('data'), 'image/png');
       expect(image.storageKey).to.match(/^branding-images\/brand1\/logo\/[a-f0-9-]+\.png$/);
       expect(mockPrimaryDisk.put.firstCall.args[0]).to.equal(image.storageKey);
-      expect((global as any).BrandingConfig.update.called).to.be.false;
+      expect(repositoryFixtures.BrandingConfig.update.called).to.be.false;
     });
 
     it('should read logo bytes from the primary disk and cache them', async function () {
@@ -123,10 +124,10 @@ describe('BrandingLogoService', function () {
       const currentBuffer = Buffer.from('current-binary');
       const oldHash = crypto.createHash('sha256').update(oldBuffer).digest('hex');
       const currentHash = crypto.createHash('sha256').update(currentBuffer).digest('hex');
-      (global as any).BrandingConfig.findOne.onFirstCall().resolves({
+      repositoryFixtures.BrandingConfig.findOne.onFirstCall().resolves({
         favicon: { storageKey: 'favicon-old.png', sha256: oldHash },
       });
-      (global as any).BrandingConfig.findOne.onSecondCall().resolves({
+      repositoryFixtures.BrandingConfig.findOne.onSecondCall().resolves({
         favicon: { storageKey: 'favicon-current.png', sha256: currentHash, contentType: 'image/png' },
       });
       mockPrimaryDisk.getBytes.onFirstCall().rejects({ code: 'ENOENT' });
@@ -136,7 +137,7 @@ describe('BrandingLogoService', function () {
 
       expect(result?.buffer.toString()).to.equal('current-binary');
       expect(result?.favicon.storageKey).to.equal('favicon-current.png');
-      expect((global as any).BrandingConfig.findOne.calledTwice).to.be.true;
+      expect(repositoryFixtures.BrandingConfig.findOne.calledTwice).to.be.true;
     });
   });
 
@@ -148,7 +149,7 @@ describe('BrandingLogoService', function () {
       expect(first.sha256).to.equal(second.sha256);
       expect(first.storageKey).to.not.equal(second.storageKey);
       expect(ico.storageKey).to.match(/\.ico$/);
-      expect((global as any).BrandingConfig.update.called).to.be.false;
+      expect(repositoryFixtures.BrandingConfig.update.called).to.be.false;
       expect(mockPrimaryDisk.delete.called).to.be.false;
     });
     it('keeps favicon type and size limits', async function () {
@@ -181,16 +182,15 @@ describe('BrandingLogoService', function () {
     );
     mockPrimaryDisk.listAll = sinon.stub().resolves({ objects: keys.map(key => ({ key })) });
     mockPrimaryDisk.getMetaData = async (key: string) => ({ lastModified: new Date(key === keys[4] ? 950 : 0) });
-    (global as any).BrandingConfig.findOne.resolves({
+    repositoryFixtures.BrandingConfig.findOne.resolves({
       logo: { storageKey: keys[0] },
       draftImages: { favicon: { storageKey: keys[1] } },
     });
-    (global as any).BrandingConfigHistory = {
+    repositoryFixtures.BrandingConfigHistory = {
       find: sinon.stub().resolves([{ images: { logo: { storageKey: keys[2] } } }]),
     };
     const result = await service.reconcileAssets({ now: 1000, graceMs: 100 });
     expect(result.deleted).to.equal(1);
     expect(mockPrimaryDisk.delete.calledOnceWithExactly(keys[3])).to.equal(true);
-    delete (global as any).BrandingConfigHistory;
   });
 });

@@ -1,4 +1,4 @@
-import { repositoryFixtures } from '../helpers/repositoryFixtures';
+import { repositoryFixtures, scopeRepositoryFixtures } from '../helpers/repositoryFixtures';
 import { Controllers as AppConfigApiControllers } from '../../src/controllers/webservice/AppConfigController';
 import { AuthorizedDomainsEmails } from '../../src/configmodels/AuthorizedDomainsEmails';
 import { OniPublishing, ONI_PUBLISHING_SCHEMA } from '../../src/configmodels/OniPublishing';
@@ -26,6 +26,7 @@ import { Controllers as AppConfigControllers } from '../../src/controllers/AppCo
 import { setupServiceTestGlobals, cleanupServiceTestGlobals, createMockSails } from './testHelper';
 
 describe('AppConfigService', function () {
+  scopeRepositoryFixtures('AppConfig');
   let service: Services.AppConfigs;
   let mockSails: any;
 
@@ -60,7 +61,6 @@ describe('AppConfigService', function () {
 
   afterEach(function () {
     cleanupServiceTestGlobals();
-    delete repositoryFixtures.AppConfig;
     delete (global as any).BrandingService;
     sinon.restore(); // Restores ConfigModels stubs
   });
@@ -72,9 +72,9 @@ describe('AppConfigService', function () {
     });
     it('stores, masks, resolves and clears provider keys without losing another provider', async () => {
       let stored: any;
-      (AppConfig.find as unknown as sinon.SinonStub).callsFake(async () => stored ? [{ configData: stored }] : []);
-      (AppConfig.create as unknown as sinon.SinonStub).callsFake(async data => { stored = data.configData; return data; });
-      (AppConfig.updateOne as unknown as sinon.SinonStub).returns({ set: async (data: any) => { stored = data.configData; return data; } });
+      (repositoryFixtures.AppConfig.find as unknown as sinon.SinonStub).callsFake(async () => stored ? [{ configData: stored }] : []);
+      (repositoryFixtures.AppConfig.create as unknown as sinon.SinonStub).callsFake(async data => { stored = data.configData; return data; });
+      (repositoryFixtures.AppConfig.updateOne as unknown as sinon.SinonStub).returns({ set: async (data: any) => { stored = data.configData; return data; } });
       await Promise.all([service.setGenerationProviderKey('brand1', 'first', 'FIRST_PRIVATE'), service.setGenerationProviderKey('brand1', 'second', 'SECOND_PRIVATE')]);
       expect(service.getGenerationProviderKey('brand1', 'first')).to.equal('FIRST_PRIVATE');
       expect(service.getGenerationProviderKey('brand1', 'second')).to.equal('SECOND_PRIVATE');
@@ -110,8 +110,8 @@ describe('AppConfigService', function () {
       it(`normalizes every list independently through ${mode}, without mutating input`, async () => {
         const body = input(), before = JSON.stringify(body);
         const set = sinon.stub().callsFake(async data => ({ configData: data.configData }));
-        (AppConfig.updateOne as unknown as sinon.SinonStub).returns({ set });
-        if (mode === 'update') (AppConfig.find as unknown as sinon.SinonStub).resolves([{ configKey: 'authorizedDomainsEmails', configData: input() }]);
+        (repositoryFixtures.AppConfig.updateOne as unknown as sinon.SinonStub).returns({ set });
+        if (mode === 'update') (repositoryFixtures.AppConfig.find as unknown as sinon.SinonStub).resolves([{ configKey: 'authorizedDomainsEmails', configData: input() }]);
         if (mode.endsWith('api')) {
           const previous = (global as any).AppConfigService;
           (global as any).AppConfigService = service;
@@ -126,7 +126,7 @@ describe('AppConfigService', function () {
           } finally { (global as any).AppConfigService = previous; }
         } else if (mode === 'create') await service.createConfig('default', 'authorizedDomainsEmails', body);
         else await service.createOrUpdateConfig(BrandingService.getBrand('default'), 'authorizedDomainsEmails', body);
-        const stored = mode === 'update' ? set.firstCall.args[0] : (AppConfig.create as unknown as sinon.SinonStub).firstCall.args[0];
+        const stored = mode === 'update' ? set.firstCall.args[0] : (repositoryFixtures.AppConfig.create as unknown as sinon.SinonStub).firstCall.args[0];
         expect(stored.configData).to.deep.equal(expected);
         expect(service.getAppConfigurationForBrand('default').authorizedDomainsEmails).to.deep.include(expected);
         expect(JSON.stringify(body)).to.equal(before);
@@ -134,7 +134,7 @@ describe('AppConfigService', function () {
     }
     it('preserves partial configurations and blank list entries', async () => {
       await service.createOrUpdateConfig(BrandingService.getBrand('default'), 'authorizedDomainsEmails', { domainsAaf: [' ', ''] });
-      expect((AppConfig.create as unknown as sinon.SinonStub).firstCall.args[0].configData).to.deep.equal({ domainsAaf: [''] });
+      expect((repositoryFixtures.AppConfig.create as unknown as sinon.SinonStub).firstCall.args[0].configData).to.deep.equal({ domainsAaf: [''] });
     });
     for (const invalid of [null, [], { domainsAaf: 'example.org' }, { emailsOidc: [42] }]) {
       it('rejects non-string lists before writing', async () => {
@@ -142,8 +142,8 @@ describe('AppConfigService', function () {
           await service.createOrUpdateConfig(BrandingService.getBrand('default'), 'authorizedDomainsEmails', invalid as any);
           expect.fail('Expected rejection');
         } catch (error) { expect((error as any).status).to.equal(400); }
-        expect((AppConfig.create as unknown as sinon.SinonStub).called).to.equal(false);
-        expect((AppConfig.updateOne as unknown as sinon.SinonStub).called).to.equal(false);
+        expect((repositoryFixtures.AppConfig.create as unknown as sinon.SinonStub).called).to.equal(false);
+        expect((repositoryFixtures.AppConfig.updateOne as unknown as sinon.SinonStub).called).to.equal(false);
       });
     }
   });
@@ -158,9 +158,9 @@ describe('AppConfigService', function () {
       const model = JSON.parse(JSON.stringify({ ...new Model(), ...patch }));
       const expected = JSON.stringify(model);
       await service.createOrUpdateConfig(BrandingService.getBrand('default'), key, model);
-      const stored = (AppConfig.create as unknown as sinon.SinonStub).lastCall.args[0];
+      const stored = (repositoryFixtures.AppConfig.create as unknown as sinon.SinonStub).lastCall.args[0];
       expect(JSON.stringify(stored.configData)).to.equal(expected);
-      (AppConfig.find as unknown as sinon.SinonStub).resolves([stored]);
+      (repositoryFixtures.AppConfig.find as unknown as sinon.SinonStub).resolves([stored]);
       service.brandingAppConfigMap.default = await service.loadAppConfigurationModel('brand1') as any;
       const form = await service.getAppConfigForm(BrandingService.getBrand('default'), key);
       expect(JSON.stringify(form.model)).to.equal(expected);
@@ -170,11 +170,11 @@ describe('AppConfigService', function () {
   it('retains database secrets through literal-key dictionary rename and rejects non-secret sources', async () => {
     (ConfigModels.getModelInfo as sinon.SinonStub).returns({ modelName: 'MockModel', class: class {}, secretFields: ['sites.*.ingestion.adminToken'] });
     const old = { sites: { 'old.site[0]': { ingestion: { adminToken: 'private-token' } } }, other: 'not-a-secret' };
-    (AppConfig.find as unknown as sinon.SinonStub).resolves([{ configKey: 'test', configData: old }]);
+    (repositoryFixtures.AppConfig.find as unknown as sinon.SinonStub).resolves([{ configKey: 'test', configData: old }]);
     await service.createOrUpdateConfig(BrandingService.getBrand('default'), 'test', {
       sites: { renamed: { ingestion: { adminToken: APP_CONFIG_SECRET_RETAIN_PREFIX + JSON.stringify(['sites', 'old.site[0]', 'ingestion', 'adminToken']) } } }
     });
-    expect((AppConfig.updateOne as unknown as sinon.SinonStub).lastCall.returnValue.set.lastCall.args[0].configData.sites.renamed.ingestion.adminToken).to.equal('private-token');
+    expect((repositoryFixtures.AppConfig.updateOne as unknown as sinon.SinonStub).lastCall.returnValue.set.lastCall.args[0].configData.sites.renamed.ingestion.adminToken).to.equal('private-token');
     for (const source of [['other'], ['sites', 'missing', 'ingestion', 'adminToken'], ['anotherBrand', 'token']]) {
       try {
         await service.createOrUpdateConfig(BrandingService.getBrand('default'), 'test', { sites: { bad: { ingestion: { adminToken: APP_CONFIG_SECRET_RETAIN_PREFIX + JSON.stringify(source) } } } });
@@ -185,7 +185,7 @@ describe('AppConfigService', function () {
 
   describe('reset to defaults', function () {
     beforeEach(() => {
-      (global as any).AppConfig.destroy = sinon.stub().resolves([]);
+      repositoryFixtures.AppConfig.destroy = sinon.stub().resolves([]);
       mockSails.config.brandingConfigurationDefaults = { test: { enabled: false } };
       (ConfigModels.getConfigKeys as sinon.SinonStub).returns(['test']);
       (ConfigModels.getModelInfo as sinon.SinonStub).returns({ modelName: 'MockModel', class: class { enabled = true; style = 'info'; }, schema: {} });
@@ -193,9 +193,9 @@ describe('AppConfigService', function () {
       service.brandingAppConfigMap.other = { test: { enabled: true } } as any;
     });
     it('removes all duplicates for just this brand/key and immediately replaces the runtime cache', async () => {
-      (AppConfig.find as unknown as sinon.SinonStub).resolves([{ configKey: 'test' }, { configKey: 'test' }]);
+      (repositoryFixtures.AppConfig.find as unknown as sinon.SinonStub).resolves([{ configKey: 'test' }, { configKey: 'test' }]);
       expect(await service.resetConfig(BrandingService.getBrand('default'), 'test')).to.deep.equal({ reset: true });
-      expect((AppConfig.destroy as unknown as sinon.SinonStub).calledOnceWithExactly({ branding: 'brand1', configKey: 'test' })).to.equal(true);
+      expect((repositoryFixtures.AppConfig.destroy as unknown as sinon.SinonStub).calledOnceWithExactly({ branding: 'brand1', configKey: 'test' })).to.equal(true);
       expect((service.getAppConfigurationForBrand('default') as any).test).to.deep.equal({ enabled: false, style: 'info' });
       expect((service.getAppConfigurationForBrand('default') as any).other).to.deep.equal({ keep: true });
       expect((service.getAppConfigurationForBrand('other') as any).test.enabled).to.equal(true);
@@ -211,7 +211,7 @@ describe('AppConfigService', function () {
       let finishDelete!: () => void;
       let deletionStarted!: () => void;
       const started = new Promise<void>(resolve => { deletionStarted = resolve; });
-      (AppConfig.destroy as unknown as sinon.SinonStub).callsFake(() => {
+      (repositoryFixtures.AppConfig.destroy as unknown as sinon.SinonStub).callsFake(() => {
         deletionStarted();
         return new Promise<void>(resolve => { finishDelete = resolve; });
       });
@@ -219,19 +219,19 @@ describe('AppConfigService', function () {
       await started;
       const save = service.createOrUpdateConfig(BrandingService.getBrand('default'), 'test', { enabled: true });
       await Promise.resolve();
-      expect((AppConfig.create as unknown as sinon.SinonStub).called).to.equal(false);
+      expect((repositoryFixtures.AppConfig.create as unknown as sinon.SinonStub).called).to.equal(false);
       finishDelete(); await reset; await save;
       expect((service.getAppConfigurationForBrand('default') as any).test.enabled).to.equal(true);
     });
     it('preserves a different config saved while the reset deletion awaits', async () => {
-      (AppConfig.destroy as unknown as sinon.SinonStub).callsFake(async () => {
+      (repositoryFixtures.AppConfig.destroy as unknown as sinon.SinonStub).callsFake(async () => {
         await service.createOrUpdateConfig(BrandingService.getBrand('default'), 'other', { keep: 'new' });
       });
       await service.resetConfig(BrandingService.getBrand('default'), 'test');
       expect((service.getAppConfigurationForBrand('default') as any).other).to.deep.equal({ keep: 'new' });
     });
     it('keeps the cache intact when deletion fails', async () => {
-      (AppConfig.destroy as unknown as sinon.SinonStub).rejects(new Error('DB unavailable'));
+      (repositoryFixtures.AppConfig.destroy as unknown as sinon.SinonStub).rejects(new Error('DB unavailable'));
       try { await service.resetConfig(BrandingService.getBrand('default'), 'test'); expect.fail('Expected rejection'); }
       catch (error) { expect(String(error)).to.contain('DB unavailable'); }
       expect((service.getAppConfigurationForBrand('default') as any).test.enabled).to.equal(true);
@@ -244,7 +244,7 @@ describe('AppConfigService', function () {
         catch { rejected = true; }
         expect(rejected).to.equal(true);
       }
-      expect((AppConfig.destroy as unknown as sinon.SinonStub).called).to.equal(false);
+      expect((repositoryFixtures.AppConfig.destroy as unknown as sinon.SinonStub).called).to.equal(false);
     });
   });
 
@@ -255,9 +255,9 @@ describe('AppConfigService', function () {
         catch (error) { expect((error as any).status).to.equal(400); }
       }
     }
-    expect((AppConfig.create as unknown as sinon.SinonStub).called).to.equal(false);
+    expect((repositoryFixtures.AppConfig.create as unknown as sinon.SinonStub).called).to.equal(false);
     await service.createOrUpdateConfig(BrandingService.getBrand('default'), 'systemMessage', { enabled: true });
-    expect((AppConfig.create as unknown as sinon.SinonStub).calledOnce).to.equal(true);
+    expect((repositoryFixtures.AppConfig.create as unknown as sinon.SinonStub).calledOnce).to.equal(true);
   });
 
   describe('form field order', function () {
@@ -1299,6 +1299,7 @@ describe('AppConfigService', function () {
 });
 
 describe('SIEM secret-header policy', () => {
+  scopeRepositoryFixtures('AppConfig');
   let service: Services.AppConfigs;
   beforeEach(() => {
     setupServiceTestGlobals(createMockSails());
@@ -1373,6 +1374,7 @@ describe('SIEM secret-header policy', () => {
 });
 
 describe('SIEM generic AppConfig persistence validation', () => {
+  scopeRepositoryFixtures('AppConfig');
   afterEach(() => {
     sinon.restore();
     cleanupServiceTestGlobals();
@@ -1398,6 +1400,7 @@ describe('SIEM generic AppConfig persistence validation', () => {
 
 // Exercise the public persistence entry point with the real SIEM model registration.
 describe('SIEM credentials remain bound to their collector target', () => {
+  scopeRepositoryFixtures('AppConfig');
   const target = { id: 'one', adapterType: 'cef', endpointUrl: 'https://collector.example/ingest' };
   const stored = {
     destinations: [

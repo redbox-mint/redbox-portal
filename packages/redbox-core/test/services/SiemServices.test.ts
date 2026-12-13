@@ -1,5 +1,5 @@
 import { installSiemRepositoryStub } from './siemRepositoryStub';
-import { repositoryFixtures } from '../helpers/repositoryFixtures';
+import { scopeRepositoryFixtures } from '../helpers/repositoryFixtures';
 const { Effect } = require('effect');
 const sinon = require('sinon');
 const {
@@ -17,7 +17,13 @@ const { cleanupServiceTestGlobals, createMockSails, setupServiceTestGlobals } = 
 const expect: Chai.ExpectStatic = require('chai').expect;
 
 describe('SIEM services and helpers', function () {
-  beforeEach(function(){ installSiemRepositoryStub(); });
+  scopeRepositoryFixtures('SecurityEvent', 'SiemDeliveryAttempt');
+  const serviceNames = ['AgendaQueueService', 'AppConfigService', 'BrandingService'];
+  let previous: Map<string, PropertyDescriptor | undefined>;
+  beforeEach(() => {
+    previous = new Map(serviceNames.map(name => [name, Object.getOwnPropertyDescriptor(globalThis, name)]));
+    installSiemRepositoryStub();
+  });
   const enabledSiemConfig = {
     enabled: true,
     destinations: [],
@@ -28,11 +34,10 @@ describe('SIEM services and helpers', function () {
 
   afterEach(function () {
     cleanupServiceTestGlobals();
-    delete repositoryFixtures['AgendaQueueService'];
-    delete repositoryFixtures['AppConfigService'];
-    delete repositoryFixtures['BrandingService'];
-    delete repositoryFixtures['SecurityEvent'];
-    delete repositoryFixtures['SiemDeliveryAttempt'];
+    for (const [name, descriptor] of previous) {
+      if (descriptor) Object.defineProperty(globalThis, name, descriptor);
+      else Reflect.deleteProperty(globalThis, name);
+    }
     sinon.restore();
   });
 
@@ -189,12 +194,12 @@ describe('SIEM services and helpers', function () {
   it('queues enabled security events after applying severity mapping and redaction', async function () {
     const queue = { now: sinon.stub().resolves(undefined) };
     setupServiceTestGlobals(createMockSails());
-    repositoryFixtures['AgendaQueueService'] = queue;
-    repositoryFixtures['BrandingService'] = {
+    (global as any).AgendaQueueService = queue;
+    (global as any).BrandingService = {
       getBrandById: sinon.stub().returns({ id: 'brand-1', name: 'default' }),
       getBrand: sinon.stub().returns({ id: 'brand-1', name: 'default' }),
     };
-    repositoryFixtures['AppConfigService'] = {
+    (global as any).AppConfigService = {
       getAppConfigurationForBrand: sinon.stub().returns({
         siem: {
           ...enabledSiemConfig,
@@ -226,12 +231,12 @@ describe('SIEM services and helpers', function () {
   it('does not queue events when SIEM is disabled or the category is excluded', async function () {
     const queue = { now: sinon.stub().resolves(undefined) };
     setupServiceTestGlobals(createMockSails());
-    repositoryFixtures['AgendaQueueService'] = queue;
-    repositoryFixtures['BrandingService'] = {
+    (global as any).AgendaQueueService = queue;
+    (global as any).BrandingService = {
       getBrandById: sinon.stub().returns({ id: 'brand-1', name: 'default' }),
       getBrand: sinon.stub().returns({ id: 'brand-1', name: 'default' }),
     };
-    repositoryFixtures['AppConfigService'] = {
+    (global as any).AppConfigService = {
       getAppConfigurationForBrand: sinon.stub().returns({
         siem: {
           ...enabledSiemConfig,

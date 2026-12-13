@@ -1,3 +1,4 @@
+import { repositoryFixtures, scopeRepositoryFixtures } from '../helpers/repositoryFixtures';
 import assert from 'node:assert/strict';
 import { mkdtempSync, rmSync, writeFileSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -31,6 +32,7 @@ const content = (label = 'Draft') => ({
 });
 
 describe('Email template administration', () => {
+  scopeRepositoryFixtures('BrandingConfig');
   let dir: string;
   let previousSails: unknown;
   let mock: any;
@@ -61,7 +63,7 @@ describe('Email template administration', () => {
     mongo = new EmailMongoFake();
     const repository = mongo.repository();
     sinon.stub(require('../../src/persistence/email/runtime'), 'getEmailRepository').returns(repository);
-    (global as any).BrandingConfig = {
+    repositoryFixtures.BrandingConfig = {
       findOne: async ({ id }: any) => (['a', 'b'].includes(id) ? { id, name: id } : null),
     };
     (global as any).BrandingService = { getBrandById: (id: string) => ({ id, name: id }) };
@@ -93,7 +95,6 @@ describe('Email template administration', () => {
     cleanupServiceTestGlobals();
     if (previousSails !== undefined) (global as any).sails = previousSails;
     for (const key of [
-      'BrandingConfig',
       'BrandingService',
       'RecordsService',
       'EmailService',

@@ -1,3 +1,4 @@
+import { repositoryFixtures, scopeRepositoryFixtures } from '../helpers/repositoryFixtures';
 import { stubCacheEntryRepository } from '../helpers/cacheRepository';
 import { stubVocabularyPersistence } from '../fixtures/vocabulary-stubs';
 import { expect } from 'chai';
@@ -7,6 +8,7 @@ import { figshareSourceUpdateInput, updateFigshareSourceRoute } from '../../src/
 import { agendaQueue } from '../../src/config/agendaQueue.config';
 
 describe('Figshare vocabulary source updates and schedules', () => {
+  scopeRepositoryFixtures('FigshareVocabularySource');
   let service: any; let source: any; let claimed: boolean; let release: sinon.SinonStub; let updates: any[];
   const ctx = { brandId: 'brand-a', userId: 'admin-a' };
   const input = () => ({ expectedRevision: source.settingsRevision ?? 0, displayName: 'Renamed source', scope: 'public', archived: false, syncSchedule: 'daily' });
@@ -21,7 +23,7 @@ describe('Figshare vocabulary source updates and schedules', () => {
       if (claimed) throw Object.assign(new Error('duplicate'), { code: 'duplicate-cache-entry' });
       claimed = true;
     });
-    (global as any).FigshareVocabularySource = {
+    repositoryFixtures.FigshareVocabularySource = {
       findOne: sinon.stub().callsFake(async where => where.id === source.id && where.branding === source.branding ? { ...source } : null),
       updateOne: sinon.stub().callsFake(() => ({ set: async (values: Record<string, unknown>) => { updates.push(values); Object.assign(source, values); return source; } })),
       find: sinon.stub().callsFake(() => ({ sort: () => ({ limit: async () => [source] }) })),
@@ -29,7 +31,10 @@ describe('Figshare vocabulary source updates and schedules', () => {
     (global as any).sails = { log: { warn: sinon.stub() } };
     sinon.stub(service, 'describeSource').callsFake(async value => Object.assign({}, value));
   });
-  afterEach(() => { sinon.restore(); for (const key of ['CacheEntry','FigshareVocabularySource','sails']) delete (global as any)[key]; });
+  afterEach(() => {
+    sinon.restore();
+    delete (global as any).sails;
+  });
   it('validates strict metadata and a session/CSRF update contract', () => {
     expect(figshareSourceUpdateInput.safeParse(input()).success).to.equal(true);
     for (const change of [{ displayName: '' }, { displayName: '<script>' }, { scope: 'other' }, { syncSchedule: '* * * * *' }, { expectedRevision: -1 }, { connectionKey: 'arbitrary' }]) expect(figshareSourceUpdateInput.safeParse({ ...input(), ...change }).success).to.equal(false);

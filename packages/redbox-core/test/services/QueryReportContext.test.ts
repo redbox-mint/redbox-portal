@@ -41,7 +41,6 @@ describe('query and report context adapters against execution', () => {
   });
   afterEach(() => {
     cleanupServiceTestGlobals();
-    Reflect.deleteProperty(global, 'Record');
     sinon.restore();
   });
 
@@ -91,10 +90,7 @@ describe('query and report context adapters against execution', () => {
       },
       find: () => cursor,
     };
-    const model = { native: (callback: (error: null, value: typeof collection) => void) => callback(null, collection) };
-    Object.assign(global, { Record: model });
-    sails.models ??= {};
-    Object.assign(sails.models, { record: model });
+    sinon.stub(query as any, 'readRecords').callsFake((read: any) => read(collection));
     const brand = { id: 'a' } as BrandingModel;
     for (const mapping of [fixture.mapping, {}]) {
       const result = await query.performNamedQuery('', mapping, 'record', {}, {}, {}, brand, 0, 10);

@@ -58,8 +58,6 @@ type VocabularyEntryModelStub = {
 
 type TestGlobals = typeof globalThis & {
   sails: StubbedSails;
-  Vocabulary: VocabularyModelStub;
-  VocabularyEntry: VocabularyEntryModelStub;
   BrandingService: { getBrand?: (nameOrId: string) => { id?: string } | null };
 };
 
@@ -149,15 +147,15 @@ describe('VocabularyService', () => {
     for (const branding of [' brand-1 ', '507f1f77bcf86cd799439011',
       { id: '507f1f77bcf86cd799439011', name: 'brand-1' },
       { _id: '507f1f77bcf86cd799439011' }, { name: 'brand-1' }]) {
-      (g.Vocabulary.count as sinon.SinonStub).resetHistory();
-      (g.Vocabulary.find as sinon.SinonStub).resetHistory();
+      (repositoryFixtures.Vocabulary.count as sinon.SinonStub).resetHistory();
+      (repositoryFixtures.Vocabulary.find as sinon.SinonStub).resetHistory();
       await service.list({ branding, q: 'science', type: 'tree', source: 'local', limit: 2, offset: 1 });
       const where = {
         branding: '507f1f77bcf86cd799439011', type: 'tree', source: 'local',
         or: [{ name: { contains: 'science' } }, { slug: { contains: 'science' } }]
       };
-      sinon.assert.calledWith(g.Vocabulary.count as sinon.SinonStub, where);
-      sinon.assert.calledWith(g.Vocabulary.find as sinon.SinonStub, where);
+      sinon.assert.calledWith(repositoryFixtures.Vocabulary.count as sinon.SinonStub, where);
+      sinon.assert.calledWith(repositoryFixtures.Vocabulary.find as sinon.SinonStub, where);
     }
   });
 
@@ -165,8 +163,8 @@ describe('VocabularyService', () => {
     g.sails.config.auth.defaultBrand = 'brand-1';
     g.BrandingService.getBrand = sinon.stub().withArgs('brand-1').returns({ id: 'brand-id' });
     await service.list({});
-    sinon.assert.calledWithExactly(g.Vocabulary.count as sinon.SinonStub, { branding: 'brand-id' });
-    sinon.assert.calledWithExactly(g.Vocabulary.find as sinon.SinonStub, { branding: 'brand-id' });
+    sinon.assert.calledWithExactly(repositoryFixtures.Vocabulary.count as sinon.SinonStub, { branding: 'brand-id' });
+    sinon.assert.calledWithExactly(repositoryFixtures.Vocabulary.find as sinon.SinonStub, { branding: 'brand-id' });
   });
 
   it('returns an empty page without an unscoped query for empty branding', async () => {
@@ -174,8 +172,8 @@ describe('VocabularyService', () => {
       const result = await service.list({ branding, limit: 3, offset: 2 });
       expect(result).to.deep.equal({ data: [], meta: { total: 0, limit: 3, offset: 2 } });
     }
-    sinon.assert.notCalled(g.Vocabulary.count as sinon.SinonStub);
-    sinon.assert.notCalled(g.Vocabulary.find as sinon.SinonStub);
+    sinon.assert.notCalled(repositoryFixtures.Vocabulary.count as sinon.SinonStub);
+    sinon.assert.notCalled(repositoryFixtures.Vocabulary.find as sinon.SinonStub);
   });
 
   describe('assertMutableVocabulary', () => {
@@ -730,8 +728,8 @@ describe('VocabularyService', () => {
     });
 
     it('rejects a parent from another vocabulary before batch creation', async () => {
-      g.Vocabulary.create = sinon.stub().returns({ fetch: sinon.stub().resolves({ id: 'v1', type: 'tree' }) });
-      g.VocabularyEntry.createEach = sinon
+      repositoryFixtures.Vocabulary.create = sinon.stub().returns({ fetch: sinon.stub().resolves({ id: 'v1', type: 'tree' }) });
+      repositoryFixtures.VocabularyEntry.createEach = sinon
         .stub()
         .returns({ fetch: sinon.stub().resolves([{ id: 'db-child', identifier: 'child' }]) });
       repositoryFixtures.VocabularyEntry.findOne = sinon.stub().resolves({ id: 'foreign-parent', vocabulary: 'other', parent: null });
@@ -747,8 +745,8 @@ describe('VocabularyService', () => {
         rejected = error;
       }
       expect((rejected as Error).message).to.equal('VocabularyEntry.parent must belong to the replacement entries');
-      expect((g.VocabularyEntry.createEach as sinon.SinonStub).called).to.equal(false);
-      expect((g.VocabularyEntry.updateOne as sinon.SinonStub).called).to.equal(false);
+      expect((repositoryFixtures.VocabularyEntry.createEach as sinon.SinonStub).called).to.equal(false);
+      expect((repositoryFixtures.VocabularyEntry.updateOne as sinon.SinonStub).called).to.equal(false);
     });
 
     it('cleans up the vocabulary and its entries if a batch fails without a transaction', async () => {

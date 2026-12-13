@@ -1,3 +1,4 @@
+import { repositoryFixtures, scopeRepositoryFixtures } from '../helpers/repositoryFixtures';
 import assert from 'node:assert/strict';
 import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -38,6 +39,7 @@ const scuRepo = process.env.SCU_EMAIL_REPO;
 const scuFixture = process.env.SCU_EMAIL_FIXTURE;
 
 describe('Email template compatibility', () => {
+  scopeRepositoryFixtures('BrandingConfig');
   let directory: string;
   let mockSails: any;
   let previousSails: unknown;
@@ -58,7 +60,6 @@ describe('Email template compatibility', () => {
     if (previousSails !== undefined) (global as any).sails = previousSails;
     delete (global as any).EmailTemplateService;
     delete (global as any).EmailService;
-    delete (global as any).BrandingConfig;
     delete (global as any).DomSanitizerService;
     rmSync(directory, { recursive: true, force: true });
   });
@@ -77,7 +78,7 @@ describe('Email template compatibility', () => {
     const admin = new AdminServices.EmailTemplateAdmin();
     const sanitizer = new SanitizerServices.DomSanitizer();
     mockSails.config.dompurify = dompurify;
-    (global as any).BrandingConfig = { findOne: async ({ id }: any) => ({ id }) };
+    repositoryFixtures.BrandingConfig = { findOne: async ({ id }: any) => ({ id }) };
     (global as any).DomSanitizerService = sanitizer;
     for (const file of files) {
       const id = file.slice(0, -4);
@@ -132,7 +133,7 @@ describe('Email template compatibility', () => {
     const admin = new AdminServices.EmailTemplateAdmin();
     const sanitizer = new SanitizerServices.DomSanitizer();
     mockSails.config.dompurify = dompurify;
-    (global as any).BrandingConfig = { findOne: async ({ id }: any) => ({ id }) };
+    repositoryFixtures.BrandingConfig = { findOne: async ({ id }: any) => ({ id }) };
     (global as any).DomSanitizerService = sanitizer;
     mockSails.config.emailnotification.templates = Object.fromEntries(templates.map((template: any) =>
       [template.id, { subject: template.subject, template: template.id }]));

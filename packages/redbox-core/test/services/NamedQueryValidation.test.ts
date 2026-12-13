@@ -1,3 +1,4 @@
+import { repositoryFixtures, scopeRepositoryFixtures } from '../helpers/repositoryFixtures';
 import assert from 'node:assert/strict';
 import * as fs from 'node:fs/promises';
 import * as path from 'node:path';
@@ -82,6 +83,7 @@ describe('Named query safe structural diagnostic paths', () => {
   });
 
   describe('response and bootstrap boundaries', () => {
+    scopeRepositoryFixtures('NamedQuery');
     class TestController extends Controllers.NamedQuery {
       public override sendResp(...args: Parameters<Controllers.NamedQuery['sendResp']>) {
         return super.sendResp(...args);
@@ -92,7 +94,7 @@ describe('Named query safe structural diagnostic paths', () => {
     let mockSails: ReturnType<typeof createMockSails>;
     beforeEach(() => {
       previous = Object.fromEntries(
-        ['BrandingService', 'NamedQueryService', 'NamedQueryEditorService', 'TranslationService', 'NamedQuery'].map(
+        ['BrandingService', 'NamedQueryService', 'NamedQueryEditorService', 'TranslationService'].map(
           key => [key, Reflect.get(globalThis, key)]
         )
       );
@@ -241,7 +243,7 @@ describe('Named query safe structural diagnostic paths', () => {
         );
         mockSails.config.bootstrap = { ...mockSails.config.bootstrap, bootstrapDataPath: root };
         const findOne = sinon.stub().throws(new Error('Should fail before persistence.'));
-        Reflect.set(globalThis, 'NamedQuery', { findOne });
+        repositoryFixtures.NamedQuery = { findOne };
         await new Services.NamedQueryService().bootstrapData(brand);
         assert.equal(findOne.called, false);
         assert.equal(mockSails.log.error.callCount, 1);

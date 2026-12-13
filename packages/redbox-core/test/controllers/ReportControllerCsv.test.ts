@@ -1,3 +1,4 @@
+import { repositoryFixtures, scopeRepositoryFixtures } from '../helpers/repositoryFixtures';
 import { referenceFixtures } from '../helpers/serviceRepositories';
 import assert from 'node:assert/strict';
 import { Readable } from 'node:stream';
@@ -27,7 +28,8 @@ interface RequestContext {
 }
 
 describe('ReportController CSV request context', () => {
-  const globalNames = ['sails', 'RBReport', 'BrandingService', 'NamedQueryService', 'ReportsService'];
+  scopeRepositoryFixtures('RBReport');
+  const globalNames = ['sails', 'BrandingService', 'NamedQueryService', 'ReportsService'];
   const defaultBrand = Object.assign(new BrandingModel(), { id: 'brand-default', name: 'default' });
   const secondBrand = Object.assign(new BrandingModel(), { id: 'brand-second', name: 'second-brand' });
   const title = 'Research, "quoted" & <literal>\nsecond line';
@@ -106,7 +108,7 @@ describe('ReportController CSV request context', () => {
     runNamedQuery = sinon.stub().resolves({
       summary: { numFound: records.length, start: 0, page: 1 }, records,
     });
-    Reflect.set(globalThis, 'RBReport', { findOne: findReport });
+    repositoryFixtures.RBReport = { findOne: findReport };
     Reflect.set(globalThis, 'NamedQueryService', {
       getNamedQueryConfig: getNamedQuery, performNamedQueryFromConfig: runNamedQuery,
     });

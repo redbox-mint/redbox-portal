@@ -1,4 +1,4 @@
-import { repositoryFixtures } from '../helpers/repositoryFixtures';
+import { repositoryFixtures, scopeRepositoryFixtures } from '../helpers/repositoryFixtures';
 import {stubVocabularyPersistence} from '../fixtures/vocabulary-stubs';
 import assert from 'node:assert/strict';
 import {createSinonStubLogger} from "../logger.test";
@@ -11,6 +11,7 @@ import { ResourcesApi, ServicesApi } from '@researchdatabox/rva-registry-openapi
 import { Services as RvaImportServiceModule } from '../../src/services/RvaImportService';
 
 describe('RvaImportService', () => {
+  scopeRepositoryFixtures('Vocabulary');
   let lodashDescriptor: PropertyDescriptor | undefined;
   let service: any;
   let createStub: sinon.SinonStub;
@@ -63,7 +64,6 @@ describe('RvaImportService', () => {
 
   afterEach(() => {
     sinon.restore();
-    delete repositoryFixtures.Vocabulary;
     delete (global as any).VocabularyService;
     delete (global as any).sails;
     if (lodashDescriptor) Object.defineProperty(global, '_', lodashDescriptor);
@@ -143,7 +143,7 @@ describe('RvaImportService', () => {
   });
 
   it('sets lastSyncedAt only after entries succeed and retains the previous timestamp on failures', async () => {
-    const updater = (global as any).Vocabulary.updateOne;
+    const updater = repositoryFixtures.Vocabulary.updateOne;
     const upsert = (global as any).VocabularyService.upsertEntries;
     await service.syncRvaVocabulary('v1');
     expect(upsert.calledBefore(updater)).to.equal(true);

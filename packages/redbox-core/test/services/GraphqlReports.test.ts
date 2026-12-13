@@ -1,3 +1,4 @@
+import { repositoryFixtures, scopeRepositoryFixtures } from '../helpers/repositoryFixtures';
 import { referenceFixtures } from '../helpers/serviceRepositories';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
@@ -236,7 +237,8 @@ describe('GraphQL report query versions', () => {
 });
 
 describe('GraphQL reports security and bounded export', () => {
-  const names = ['sails', 'RecordGraphqlService', 'NamedQueryService', 'RBReport', 'BrandingService', 'ReportsService'];
+  scopeRepositoryFixtures('RBReport');
+  const names = ['sails', 'RecordGraphqlService', 'NamedQueryService', 'BrandingService', 'ReportsService'];
   let originals: Map<string, PropertyDescriptor | undefined>;
   let h: ReturnType<typeof gridHarness>;
   let query: GraphqlNamedQueryDefinition;
@@ -280,7 +282,7 @@ describe('GraphQL reports security and bounded export', () => {
     });
     Reflect.set(globalThis, 'RecordGraphqlService', { getReadSchema: async () => h.schema, execute });
     Reflect.set(globalThis, 'NamedQueryService', { getNamedQueryConfig: async () => query });
-    Reflect.set(globalThis, 'RBReport', { findOne: () => createQueryObject(report) });
+    repositoryFixtures.RBReport = { findOne: () => createQueryObject(report) };
     Reflect.set(globalThis, 'BrandingService', {
       getBrand: () => gridCaller.brand,
       getFullPath: () => '/default/rdmp',

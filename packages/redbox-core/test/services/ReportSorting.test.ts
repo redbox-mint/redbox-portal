@@ -1,3 +1,4 @@
+import { repositoryFixtures, scopeRepositoryFixtures } from '../helpers/repositoryFixtures';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
@@ -56,6 +57,7 @@ const solr = Object.assign(new ReportConfig(), {
 });
 
 describe('Report server sorting', () => {
+  scopeRepositoryFixtures('RBReport');
   beforeEach(() => {
     setupServiceTestGlobals(
       createMockSails({
@@ -72,7 +74,7 @@ describe('Report server sorting', () => {
   });
   afterEach(() => {
     cleanupServiceTestGlobals();
-    for (const key of ['RBReport', 'NamedQueryService', 'BrandingService']) Reflect.deleteProperty(globalThis, key);
+    for (const key of ['NamedQueryService', 'BrandingService']) Reflect.deleteProperty(globalThis, key);
     sinon.restore();
   });
 
@@ -86,7 +88,7 @@ describe('Report server sorting', () => {
         lastSaveDate: '2026-11-05T12:00:00.000Z', dateCreated: '2026-11-01T12:00:00.000Z' });
       assert.equal((row as any)[modified.property], row.lastSaveDate);
       assert.equal(reportSortFields(report, query).get(modified.property), 'lastSaveDate');
-      (global as any).RBReport = { findOne: () => createQueryObject(report) };
+      repositoryFixtures.RBReport = { findOne: () => createQueryObject(report) };
       (NamedQueryService.getNamedQueryConfig as sinon.SinonStub).resolves(query);
       const execute = NamedQueryService.performNamedQueryFromConfig as sinon.SinonStub;
       execute.resolves({ summary: { numFound: 1, page: 1 }, records: [row] });
@@ -182,7 +184,7 @@ describe('Report server sorting', () => {
   });
 
   it('applies database sort before paging and identically to CSV without mutating the named query', async () => {
-    (global as any).RBReport = { findOne: () => createQueryObject(db) };
+    repositoryFixtures.RBReport = { findOne: () => createQueryObject(db) };
     const service = new Services.Reports();
     const execute = NamedQueryService.performNamedQueryFromConfig as sinon.SinonStub;
     for (const direction of ['asc', 'desc']) {
@@ -199,7 +201,7 @@ describe('Report server sorting', () => {
   });
 
   it('maps Solr clauses in both directions and uses the same clause for CSV', async () => {
-    (global as any).RBReport = { findOne: () => createQueryObject(solr) };
+    repositoryFixtures.RBReport = { findOne: () => createQueryObject(solr) };
     const search = sinon.stub().resolves({ response: { numFound: 1, start: 10, docs: [{ code: 'A' }] } });
     (sails.services as any).solrsearchservice = { searchAdvanced: search };
     const service = new Services.Reports();

@@ -1,4 +1,4 @@
-import { repositoryFixtures } from '../helpers/repositoryFixtures';
+import { repositoryFixtures, scopeRepositoryFixtures } from '../helpers/repositoryFixtures';
 import { referenceFixtures, configurationFixtures } from '../helpers/serviceRepositories';
 import { expect } from 'chai';
 import * as sinon from 'sinon';
@@ -8,6 +8,8 @@ import { buildNamedQueryUsage, configuredQueryNames } from '../../src/services/n
 const empty = () => ({ reports: [], dashboards: {}, dashboardTypes: [], recordTypes: [], workflowSteps: [], views: {}, vocabularies: {}, forms: [], appConfigs: [] });
 
 describe('Named query usage', () => {
+  const models = ['RBReport', 'DashboardConfiguration', 'DashboardType', 'RecordType', 'WorkflowStep', 'Form'];
+  scopeRepositoryFixtures(...models);
   it('finds database reports, never Solr or partial-name matches', () => {
     const usage = buildNamedQueryUsage({ ...empty(), reports: [
       { name: 'one', title: 'One', reportSource: 'database', databaseQuery: { queryName: 'query' } },
@@ -46,31 +48,30 @@ describe('Named query usage', () => {
 
   it('loads all persisted consumer types with brand criteria, and workflow steps with brand-owned ids', async () => {
     const globals = global as any;
-    const names = ['sails', 'RBReport', 'DashboardConfiguration', 'DashboardType', 'RecordType', 'WorkflowStep', 'Form', 'AppConfigService'];
+    const names = ['sails', 'AppConfigService'];
     const originals = names.map(name => globals[name]);
     try {
       globals.sails = { config: {} };
       sinon.stub(require('../../src/persistence/reference/runtime'), 'getReferenceRepositories').callsFake(referenceFixtures);
       sinon.stub(require('../../src/persistence/configuration/runtime'), 'getConfigurationRepositories').callsFake(configurationFixtures);
-      for (const name of names.slice(1)) globals[name] = { find: sinon.stub().resolves([]), findOne: sinon.stub().resolves(null) };
-      for (const name of names.slice(1, -1)) repositoryFixtures[name] = globals[name];
+      for (const name of models) repositoryFixtures[name] = { find: sinon.stub().resolves([]), findOne: sinon.stub().resolves(null) };
       globals.AppConfigService = { getMaskedAppConfigurationForBrand: sinon.stub().callsFake((brand: string) => ({ integration: { namedQuery: brand + 'Query' } })) };
-      globals.RecordType.find.callsFake(async ({ where: { branding } }: any) => [{ id: `${branding}-rt`, name: branding }]);
-      globals.RBReport.find.callsFake(async ({ branding }: any) => [{ name: branding, reportSource: 'database', databaseQuery: { queryName: 'query' } }]);
+      repositoryFixtures.RecordType.find.callsFake(async ({ where: { branding } }: any) => [{ id: `${branding}-rt`, name: branding }]);
+      repositoryFixtures.RBReport.find.callsFake(async ({ branding }: any) => [{ name: branding, reportSource: 'database', databaseQuery: { queryName: 'query' } }]);
       const service = new Services.NamedQueryService();
       const a = await service.getUsage({ id: 'a', name: 'a' } as any);
       const b = await service.getUsage({ id: 'b', name: 'b' } as any);
       expect(a.query[0].name).to.equal('a');
       expect(b.query[0].name).to.equal('b');
       for (const name of ['RBReport', 'DashboardType', 'RecordType', 'Form']) {
-        expect(globals[name].find.firstCall.args[0]).to.deep.equal(['RecordType', 'DashboardType'].includes(name) ? { where: { branding: 'a' } } : { branding: 'a' });
-        expect(globals[name].find.callCount).to.equal(2);
+        expect(repositoryFixtures[name].find.firstCall.args[0]).to.deep.equal(['RecordType', 'DashboardType'].includes(name) ? { where: { branding: 'a' } } : { branding: 'a' });
+        expect(repositoryFixtures[name].find.callCount).to.equal(2);
       }
       expect(a.aQuery[0].type).to.equal('configuration');
       expect(b.aQuery).to.equal(undefined);
       expect(globals.AppConfigService.getMaskedAppConfigurationForBrand.calledWithExactly('a')).to.equal(true);
-      expect(globals.DashboardConfiguration.findOne.firstCall.args[0]).to.deep.equal({ branding: 'a' });
-      expect(globals.WorkflowStep.find.firstCall.args[0]).to.deep.equal({ recordType: { in: ['a-rt'] } });
-    } finally { for (const name of names.slice(1, -1)) delete repositoryFixtures[name]; sinon.restore(); names.forEach((name, index) => { globals[name] = originals[index]; }); }
+      expect(repositoryFixtures.DashboardConfiguration.findOne.firstCall.args[0]).to.deep.equal({ branding: 'a' });
+      expect(repositoryFixtures.WorkflowStep.find.firstCall.args[0]).to.deep.equal({ recordType: { in: ['a-rt'] } });
+    } finally { sinon.restore(); names.forEach((name, index) => { globals[name] = originals[index]; }); }
   });
 });

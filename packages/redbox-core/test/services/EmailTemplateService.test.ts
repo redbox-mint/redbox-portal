@@ -1,3 +1,4 @@
+import { repositoryFixtures, scopeRepositoryFixtures } from '../helpers/repositoryFixtures';
 import assert from 'node:assert/strict';
 import { EmailMongoFake } from '../helpers/EmailMongoFake';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
@@ -21,6 +22,7 @@ import { createMockSails, setupServiceTestGlobals, cleanupServiceTestGlobals } f
 // This fake models the DB's conditional write and unique constraint. The real
 // adapter and index are exercised in test/integration/services/EmailTemplateService.test.ts.
 describe('Email template overrides', () => {
+  scopeRepositoryFixtures('BrandingConfig');
   let directory: string;
   let service: TemplateServices.EmailTemplates;
   let email: EmailServices.Email;
@@ -62,7 +64,7 @@ describe('Email template overrides', () => {
     sinon.spy(model, 'findOne');
     const repository = mongo.repository();
     sinon.stub(require('../../src/persistence/email/runtime'), 'getEmailRepository').returns(repository);
-    (global as any).BrandingConfig = { findOne: async ({ id }: any) => (['a', 'b'].includes(id) ? { id } : undefined) };
+    repositoryFixtures.BrandingConfig = { findOne: async ({ id }: any) => (['a', 'b'].includes(id) ? { id } : undefined) };
     service = new TemplateServices.EmailTemplates();
     email = new EmailServices.Email();
     (global as any).EmailTemplateService = service;
@@ -75,7 +77,6 @@ describe('Email template overrides', () => {
     for (const name of [
       'EmailTemplateService',
       'EmailService',
-      'BrandingConfig',
       'BrandingService',
       'AppConfigService',
       'CacheService',
