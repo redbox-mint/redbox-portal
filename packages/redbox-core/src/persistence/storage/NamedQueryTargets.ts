@@ -18,27 +18,7 @@ import { MONGO_BSON_CODEC_ID } from '@prisma/orm-mongo/target/codec-ids';
 import { decodeRecordMetadata } from '../prisma/recordOperations';
 import { recordFields } from '../prisma/storage-contract';
 
-export function assertRecordQueryIdentity(
-  where: DefinitionValues,
-  sort: Record<string, unknown>,
-  select: readonly string[] = []
-): void {
-    const refuse = () => {
-      throw new PersistenceError(
-        'named-query-compatibility',
-        'Record named queries use redboxOid for identity filters, projections and ordering. Mongo id/_id access needs an explicit storage-owned query target with ID normalization; migrate the stored definition before execution.'
-      );
-    };
-    const check = (value: Record<string, unknown>) => {
-      for (const [key, item] of Object.entries(value)) {
-        if (['id', '_id'].includes(key.split('.')[0])) refuse();
-        if ((key === '$and' || key === '$or' || key === '$nor') && Array.isArray(item)) item.forEach(check);
-      }
-    };
-    check(where);
-    if ([...select, ...Object.keys(sort)].some(field => ['id', '_id'].includes(field.split('.')[0])))
-      refuse();
-}
+import { assertRecordQueryIdentity } from './recordQueryIdentity';
 
 const counterFields = {
   name: { type: 'string' },

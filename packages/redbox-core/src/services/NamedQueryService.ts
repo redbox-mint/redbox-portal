@@ -1,5 +1,5 @@
 import { getReferenceRepositories, getConfigurationRepositories, getIdentityRepositories, mongoDatabase, persistenceOperation } from '../persistence/runtime';
-import { assertRecordQueryIdentity } from '../persistence/storage/NamedQueryTargets';
+import { assertRecordQueryIdentity } from '../persistence/storage/recordQueryIdentity';
 import { namedQueryTarget, executeNamedQuery, assertNamedQueryPath } from '../persistence/reference/NamedQueryExecution';
 import { validateExplorerReference } from './named-query/explorer-links';
 import type { NamedQueryUpdateReview } from '@researchdatabox/sails-ng-common';
