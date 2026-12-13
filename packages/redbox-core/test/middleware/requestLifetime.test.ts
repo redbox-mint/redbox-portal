@@ -244,6 +244,53 @@ describe('HTTP controller lifetime during persistence shutdown', () => {
     Reflect.set(global, 'sails', original);
   });
 
+  it('skips session lookup and downstream dispatch after a disconnected host releases the request', async () => {
+    const { store, cookie } = storedSession();
+    const arrived = deferred();
+    const released = deferred();
+    const attempted = deferred();
+    let reads = 0;
+    let forwarded = 0;
+    store.get = (_id, callback) => {
+      reads++;
+      callback(null, null);
+    };
+    const web = express();
+    const sessions = redboxSession({ secret: 'request-lifetime-fixture', store });
+    web.use((req, res, next) => {
+      lifetime.beginHttpRequest(req, res, released.resolve, app);
+      arrived.resolve();
+      void released.promise.then(() => next());
+    });
+    web.use((req, res, next) => {
+      sessions(req, res, next);
+      attempted.resolve();
+    });
+    web.use((_req, res) => {
+      forwarded++;
+      res.end();
+    });
+    const server = createServer(web);
+    await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
+    const address = server.address();
+    if (!address || typeof address === 'string') throw Error('Missing fixture listener');
+    const request = get(`http://127.0.0.1:${address.port}/`, { agent: false, headers: { cookie } });
+    request.on('error', () => {});
+    try {
+      await arrived.promise;
+      request.destroy();
+      await attempted.promise;
+      await lifetime.drainHttpRequests(app);
+      await turn();
+      expect(reads).to.equal(0);
+      expect(forwarded).to.equal(0);
+    } finally {
+      request.destroy();
+      server.closeAllConnections();
+      await new Promise<void>(resolve => server.close(() => resolve()));
+    }
+  });
+
   it('does not strand session drain when a different application already owns the request', async () => {
     const req = {} as express.Request;
     const res = new EventEmitter() as express.Response;

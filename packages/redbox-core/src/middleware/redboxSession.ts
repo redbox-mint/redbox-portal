@@ -164,6 +164,9 @@ export function redboxSession(sessionConfig: session.SessionOptions & { [key: st
       done();
       throw error;
     }
+    // A late join calls done synchronously. The released request can no
+    // longer own a store lookup or dispatch downstream middleware.
+    if (!pending.has(active)) return;
     // The initial store lookup can outlive an aborted transport before any
     // controller exists to own the request.
     let loaded!: () => void;
