@@ -155,7 +155,7 @@
         "uuid": "14.0.0"
       },
       "mocha": {
-        "minimatch": "11.0.9"
+        "minimatch": "11.0.13"
       }
     },
     "@researchdatabox/sails-hook-redbox-storage-mongo": {
@@ -201,7 +201,7 @@
       }
     },
     "mocha": {
-      "minimatch": "11.0.9",
+      "minimatch": "11.0.13",
       "serialize-javascript": "7.1.3"
     },
     "morgan": {
@@ -218,7 +218,7 @@
     "svgo": "4.1.0",
     "uuid": "14.0.0",
     "webdav": {
-      "minimatch": "11.0.9"
+      "minimatch": "11.0.13"
     },
     "oni-ocfl": "git+https://github.com/Language-Research-Technology/oni-ocfl.git#add9d36bd8a33b051e1a67f46a523ad88986a0e3",
     "ro-crate-modes": "git+https://github.com/Language-Research-Technology/ro-crate-modes.git#3d80adab4cf94c5e3df4756d0160a342b5e3d74e",
@@ -242,7 +242,7 @@
     "@vitest/mocker": "4.1.12",
     "@vitest/coverage-v8": "4.1.12",
     "glob@>=9 <14": "14.0.9",
-    "minimatch@>=7 <11": "11.0.9",
+    "minimatch@>=7 <11": "11.0.13",
     "follow-redirects": "1.16.2",
     "typedoc": {
       "minimatch": "6.2.3"

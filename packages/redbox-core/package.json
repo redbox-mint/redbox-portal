@@ -110,6 +110,7 @@
     "@asteasolutions/zod-to-openapi": "8.5.0"
   },
   "overrides": {
+    "css-what": "8.1.0",
     "unzipper": "0.12.5",
     "cross-spawn": "7.1.2",
     "axios": "1.21.0",
@@ -148,7 +149,7 @@
     "@babel/core": "7.29.6",
     "nanoid@3": "3.3.18",
     "glob@>=9 <14": "14.0.9",
-    "minimatch@>=7 <11": "11.0.9"
+    "minimatch@>=7 <11": "11.0.13"
   },
   "devDependencies": {
     "@jsonjoy.com/json-pointer": "18.24.0",
