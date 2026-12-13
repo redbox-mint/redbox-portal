@@ -71,7 +71,9 @@ Time ranges include their start and exclude their end: a full 2026 range is `202
 
 Use a built ReDBox development/test image with Node and the normal runtime dependencies. The current host has `redbox-portal:playwright-node24` available (its runtime is Node 26). Set `RBPORTAL_IMAGE` to another compatible built image if necessary. The Compose bind mounts use the compiled core, MCP, Mongo storage, common types, and RVA packages from this checkout; build these packages before changing server code. The mounted source packages need their local dependencies installed.
 
-The demo uses MongoDB 7.0.43 because the host's current Linux kernel prevents the original MongoDB 8 image from starting. Its `mongo7-data` volume contains a freshly seeded demo database. The original `redbox-reporting-demo_mongo-data` volume is retained separately; it has not been downgraded or deleted.
+The persistence runtime requires a supported MongoDB server. Run this demo on a host compatible with the pinned MongoDB 9.0.4 image. The original host had a kernel incompatibility with MongoDB 8. Check compatibility before starting the stack. Keep the original `mongo-data` and `mongo7-data` volumes untouched. The new `mongo9-data` volume starts with fresh demo data and does not migrate an older volume.
+
+On first initialization the Mongo entrypoint prepares the shared persistence indexes in `reporting-demo-portal` and `reporting-demo-storage`. Portal startup waits for the permanent Mongo listener. Restarts reuse the volume without rerunning initialization. If a volume already exists and lacks indexes, stop writers and follow [index preparation](../../wiki/Persistence-Index-Preparation.md) with the demo datastore URLs before restarting. Never attach an older data directory directly to the new image.
 
 From the repository root on this Linux host:
 

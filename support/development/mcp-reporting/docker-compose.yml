@@ -2,12 +2,14 @@ name: redbox-reporting-demo
 x-image: &image ${RBPORTAL_IMAGE:-redbox-portal:playwright-node24}
 services:
   mongodb:
-    image: mongo:7.0.43-jammy@sha256:f71f6d0913c945096cd058557cbadf4ad435007f378d84b3c4c636c928735e72
+    image: mongo:9.0.4@sha256:452bdaf2127b8ff851e31410a267809b9829eded219979f2210e7c7efb85a058
     restart: unless-stopped
-    # MongoDB 8 cannot run on this host's kernel. Keep its original volume intact.
-    volumes: [mongo7-data:/data/db]
+    volumes:
+      - mongo9-data:/data/db
+      - ../../resources/mongodb-persistence-indexes.js:/opt/mongodb-persistence-indexes.js:ro
+      - ./prepare-indexes.sh:/docker-entrypoint-initdb.d/20-reporting-indexes.sh:ro
     healthcheck:
-      test: [CMD, mongosh, --quiet, --eval, 'db.runCommand({ping:1}).ok']
+      test: [CMD, mongosh, --quiet, --host, mongodb, --eval, 'quit(db.adminCommand({ping:1}).ok === 1 ? 0 : 1)']
       interval: 3s
       timeout: 5s
       retries: 20
@@ -83,6 +85,7 @@ services:
     volumes: [./proxy.js:/opt/reporting-proxy.js:ro]
     ports: ['127.0.0.1:18080:8080']
 volumes:
+  mongo9-data:
   mongo7-data:
   solr-data:
   keycloak-data:
