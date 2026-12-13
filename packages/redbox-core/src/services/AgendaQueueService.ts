@@ -753,6 +753,7 @@ export namespace Services {
 
       if (backendName === 'mongodb') {
         const { MongoBackend, MongoJobRepository, ObjectId } = await import('@agendajs/mongo-backend');
+        const { toJobId } = await import('agenda');
         // All queue addresses borrow app-owned transport; history retains
         // its established application-database routing.
         const datastoreUrl = _.get(sails.config, 'datastores.mongodb.url');
@@ -776,6 +777,11 @@ export namespace Services {
           name: 'agenda_pending_delivery', unique: true,
           timeoutMS: 0, maxTimeMS: 0,
           partialFilterExpression: { 'data.deliveryKey': { $type: 'string' }, nextRunAt: { $type: 'date' } }
+        });
+        // Concurrent first registrations must converge on one recurring job.
+        await queueDb.collection(collectionName).createIndex({ name: 1, type: 1 }, {
+          name: 'agenda_single_job', unique: true, timeoutMS: 0, maxTimeMS: 0,
+          partialFilterExpression: { type: 'single' },
         });
         const backend = new MongoBackend({ mongo: queueDb, collection: collectionName });
         const repository = backend.repository;
@@ -803,10 +809,46 @@ export namespace Services {
           if (!result.acknowledged) throw new Error('AgendaQueue Mongo state save was not acknowledged.');
           if (result.matchedCount !== 1) throw lostClaim();
         };
+        const processorFields = ['lockedAt', 'lastRunAt', 'lastFinishedAt', 'failedAt', 'failCount', 'failReason', 'progress', 'lastModifiedBy'] as const;
         const saveJob = repository.saveJob.bind(repository);
         repository.saveJob = async (claim, saveOptions) => {
           if (!saveOptions?.lastModifiedBy?.startsWith('redbox-claim-')) {
             if (claim.lastModifiedBy?.startsWith('redbox-claim-')) throw lostClaim();
+            if (!claim._id && claim.type === 'single') {
+              // every() can run on another worker between acquisition and Job.run,
+              // or during a heartbeat. Choose the modifier inside the upsert so
+              // registration can never take ownership from a locked delivery.
+              const { name, type, _id, unique: _unique, uniqueOpts: _uniqueOpts, nextRunAt, ...fields } = claim;
+              for (const key of processorFields)
+                delete fields[key];
+              // Mirror MongoJobRepository's insert defaults and protection of
+              // already scheduled jobs when every() requests an immediate run.
+              const defaults = {
+                lockedAt: null, lastRunAt: null, lastFinishedAt: null, failedAt: null,
+                failCount: null, failReason: null, progress: null, repeatTimezone: null,
+                repeatInterval: null, repeatAt: null, disabled: null, debounceStartedAt: null,
+                fork: null, startDate: null, endDate: null, skipDays: null,
+              };
+              const immediate = nextRunAt && nextRunAt <= new Date();
+              const config = Object.fromEntries(Object.entries(fields).map(([key, value]) =>
+                [key, Object.hasOwn(defaults, key) ? value ?? null : value]));
+              const saved = await collection().findOneAndUpdate({ name, type }, [
+                { $replaceWith: { $mergeObjects: [
+                  { $cond: [
+                    { $eq: [{ $type: '$_id' }, 'missing'] },
+                    { $literal: { ...defaults, ...(immediate ? { nextRunAt } : {}) } }, {},
+                  ] },
+                  '$$ROOT',
+                  { $literal: immediate ? config : { ...config, nextRunAt } },
+                  { lastModifiedBy: { $cond: [
+                    { $eq: [{ $type: '$lockedAt' }, 'date'] }, '$lastModifiedBy',
+                    { $literal: saveOptions?.lastModifiedBy ?? null },
+                  ] } },
+                ] } },
+              ], { upsert: true, returnDocument: 'after' });
+              if (!saved) throw new Error('AgendaQueue recurring registration returned no job.');
+              return { ...claim, _id: toJobId(saved._id.toHexString()), nextRunAt: saved.nextRunAt, debounceStartedAt: saved.debounceStartedAt };
+            }
             return saveJob(claim, saveOptions);
           }
           // Job.save() excludes processor fields, but the pinned repository
@@ -815,7 +857,7 @@ export namespace Services {
           // save; update only the submitted user/scheduling fields under that
           // same ownership predicate.
           const { _id, unique: _unique, uniqueOpts: _uniqueOpts, ...values } = claim;
-          for (const field of ['lockedAt', 'lastRunAt', 'lastFinishedAt', 'failedAt', 'failCount', 'failReason', 'progress', 'lastModifiedBy'] as const)
+          for (const field of processorFields)
             delete values[field];
           const saved = await collection().findOneAndUpdate(owned(claim), { $set: values }, { returnDocument: 'after' });
           if (!saved) throw lostClaim();

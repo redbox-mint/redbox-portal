@@ -410,6 +410,65 @@ mongoDescribe('Figshare durable worker against Mongo and controlled HTTP', funct
     assert.deepEqual(pendingIndex.key, { name: 1, 'data.deliveryKey': 1 });
     assert.deepEqual(pendingIndex.partialFilterExpression, { 'data.deliveryKey': { $type: 'string' }, nextRunAt: { $type: 'date' } });
   });
+  for (const reclaim of [false, true]) {
+    it(`preserves recurring registration ownership across workers (reclaim=${reclaim})`, async () => {
+      const { Job } = await import('agenda');
+      const queues = [new AgendaQueue(), new AgendaQueue()];
+      const [first, peer] = await Promise.all(queues.map(queue => useMongoQueue(queue)));
+      const jobs = db.collection('agendaJobs');
+      const name = 'RecordsService-DispatchSavedRevisionHooks';
+      const acquire = async (agenda: Agenda, deadline: Date) => {
+        const claim = await agenda.db.getNextJobToRun(name, new Date(Date.now() + 60000), deadline, undefined, undefined);
+        assert.ok(claim);
+        return claim;
+      };
+      try {
+        let executions = 0;
+        for (const agenda of [first, peer]) {
+          agenda.define(name, async delivery => {
+            executions++;
+            const other = agenda === first ? peer : first;
+            await Promise.all([delivery.touch(40), other.every('30 seconds', name, { value: '$lockedAt' })]);
+            await delivery.touch(80);
+          });
+        }
+        const registrations = await Promise.all([first.every('15 seconds', name), peer.every('15 seconds', name)]);
+        assert.equal(registrations[0].attrs._id, registrations[1].attrs._id);
+        const original = await acquire(first, new Date(0));
+        const current = reclaim ? await acquire(peer, new Date(Date.now() + 1000)) : original;
+        await first.every('15 seconds', name);
+        await peer.every('15 seconds', name);
+        if (reclaim) {
+          assert.notEqual(current.lastModifiedBy, original.lastModifiedBy);
+          await assert.rejects(new Job(first, original).run(), { name: 'AgendaClaimLostError' });
+          assert.equal(executions, 0);
+        }
+        const locked = await jobs.findOne({ name });
+        assert.equal(locked?.lastModifiedBy, current.lastModifiedBy);
+        assert.deepEqual(locked?.lockedAt, current.lockedAt);
+        assert.deepEqual(locked?.nextRunAt, current.nextRunAt);
+        await new Job(reclaim ? peer : first, current).run();
+        assert.equal(executions, 1);
+        const finished = await jobs.findOne({ name });
+        assert.equal(finished?.lockedAt, null);
+        assert.equal(finished?.failReason, null);
+        assert.equal(finished?.repeatInterval, '30 seconds');
+        assert.deepEqual(finished?.data, { value: '$lockedAt' });
+        assert.ok(finished?.nextRunAt instanceof Date);
+        const updated = await peer.every('2 minutes', name, undefined, { skipImmediate: true });
+        assert.ok(updated.attrs.nextRunAt && updated.attrs.nextRunAt > finished.nextRunAt);
+        await first.every('3 minutes', name);
+        const final = await jobs.findOne({ name });
+        assert.deepEqual(final?.nextRunAt, updated.attrs.nextRunAt);
+        assert.equal(final?.repeatInterval, '3 minutes');
+        assert.equal(final?.lastModifiedBy, first.attrs.name);
+        assert.equal(await jobs.countDocuments({ name }), 1);
+      } finally {
+        await Promise.all(queues.map(queue => queue.drainWorkers()));
+      }
+    });
+  }
+
   it('releases failed pending-index attempts and retries on the same queue after repair', async () => {
     const queue = new AgendaQueue();
     const jobs = db.collection('agendaJobs');
