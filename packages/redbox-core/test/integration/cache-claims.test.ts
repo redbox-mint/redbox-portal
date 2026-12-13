@@ -1,7 +1,7 @@
 import { strict as assert } from 'node:assert';
 import { randomUUID } from 'node:crypto';
 import { getCacheEntryRepository, initializeCachePersistence } from '../../src/persistence/cache/runtime';
-import { prepareSelectedPersistenceIndexes } from '../../src/persistence/maintenance';
+import { ensureCachePersistenceIndex, inspectCachePersistence } from '../../src/persistence/cache/preflight';
 import { cleanupPersistence, initializePersistence, mongoDatabase } from '../../src/persistence/runtime';
 import { createMockSails } from '../services/testHelper';
 
@@ -23,7 +23,6 @@ const mongoUrl = process.env.MONGO_TEST_URL;
     await initializePersistence(app);
     try {
       const db = await mongoDatabase(app, 'mongodb');
-      const storage = await mongoDatabase(app, 'redboxStorage');
       try {
         const entries = db.collection('cacheentry');
         await entries.createIndex({ name: 1 }, {
@@ -41,12 +40,12 @@ const mongoUrl = process.env.MONGO_TEST_URL;
           { name: 'duplicate', ts_added: 2 },
           { name: 'party-import:ticket', data: { hash: 'token' }, ts_added: 1 },
         ]);
-        const blocked = await prepareSelectedPersistenceIndexes(app, 'ensure');
-        assert.equal(blocked.ready, false);
-        assert.equal(blocked.groups.find(group => group.group === 'cache')?.duplicateKeyGroups, 1);
+        const blocked = await inspectCachePersistence(app);
+        assert.equal(blocked.duplicateNameGroups, 1);
+        await assert.rejects(ensureCachePersistenceIndex(app));
         assert.equal(await entries.countDocuments(), 3);
         await entries.deleteOne({ name: 'duplicate', ts_added: 1 });
-        assert.equal((await prepareSelectedPersistenceIndexes(app, 'ensure')).ready, true);
+        assert.equal((await ensureCachePersistenceIndex(app)).index, 'ready');
         await initializeCachePersistence(app);
         const cache = getCacheEntryRepository(app);
         assert.equal(await cache.consumePartyTicket('ticket', 'wrong'), false);
@@ -67,7 +66,7 @@ const mongoUrl = process.env.MONGO_TEST_URL;
         await cache.releaseSourceClaim(name, 'worker', 'b');
         assert.equal(await cache.findByName(name), null);
       } finally {
-        await Promise.all([db.dropDatabase(), storage.dropDatabase()]);
+        await db.dropDatabase();
       }
     } finally {
       await cleanupPersistence(app);
