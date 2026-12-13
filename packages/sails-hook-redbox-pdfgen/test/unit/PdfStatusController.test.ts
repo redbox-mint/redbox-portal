@@ -9,7 +9,6 @@ describe('Versioned PDF status authorization', () => {
     sinon.restore();
     delete globals.sails;
     delete globals.BrandingService;
-    delete globals.RecordRenditionJob;
   });
 
   it('only reads PDF jobs and attachments when the record belongs to the requested brand and is viewable', async () => {
@@ -19,14 +18,15 @@ describe('Versioned PDF status authorization', () => {
       hasViewAccess: sinon.stub().returns(false),
       getAttachments: sinon.stub().resolves([]),
     };
-    const find = sinon.stub().resolves([]);
+    const find = sinon.stub().resolves(undefined);
     const listDatastreams = sinon.stub().resolves([{ fileId: 'storage' }]);
     globals.sails = {
       config: { record: { datastreamService: 'datastream' } },
       services: { recordsservice: records, datastream: { listDatastreams } },
     };
     globals.BrandingService = { getBrand: sinon.stub().returns({ id: 'brand-id', name: 'default' }) };
-    globals.RecordRenditionJob = { find };
+    sinon.stub(require('@researchdatabox/redbox-core/dist/persistence/rendition-job/runtime'), 'getRenditionJobRepository')
+      .returns({ get: find });
     const fileId = 'pdf-test-1733000000000-12345678-1234-1234-1234-123456789abc.pdf';
     const req = {
       param: (key: string) => ({ oid: 'test', branding: 'default' } as Record<string, string>)[key],
@@ -47,7 +47,7 @@ describe('Versioned PDF status authorization', () => {
     sinon.assert.notCalled(records.getAttachments);
 
     records.getMeta.resolves(record);
-    find.resolves([{ revision: 2, status: 'ready', fileId }]);
+    find.resolves({ revision: 2, status: 'ready', fileId });
     records.hasViewAccess.onCall(2).returns(false);
     await controller.status(req, res);
     assert.equal(sendResp.lastCall.args[2].status, 403);

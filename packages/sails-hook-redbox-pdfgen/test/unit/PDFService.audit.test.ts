@@ -1,5 +1,5 @@
 const { Cause, Effect } = require('effect');
-const sinon = require('sinon');
+import sinon from 'sinon';
 const { expect } = require('@researchdatabox/redbox-dev-tools/testing');
 const {
   clearPdfgenTestGlobals,
@@ -101,21 +101,18 @@ describe('PDFService Integration Audit', () => {
     const key = { oid: 'oid', brandId: '1', revision: 2, rendition: 'pdf:pdf' };
     const update = sinon.stub().resolves({ matchedCount: 1 });
     const claim = sinon.stub().onFirstCall().resolves({ ...key, renderOptions: options }).onSecondCall().resolves(null);
-    const collection = { updateOne: update, findOneAndUpdate: claim, createIndex: sinon.stub().resolves() };
-    const manager = { collection: () => collection };
-    globalAny.RecordRenditionJob = { getDatastore: () => ({ manager }), tableName: 'renditions', find: sinon.stub().resolves([]) };
+    const register = sinon.stub().resolves(true);
+    const read = sinon.stub().resolves([]);
+    const { renditionJobOperations } = require('@researchdatabox/redbox-core/dist/persistence/rendition-job/PrismaRenditionJobRepository');
+    const repository = renditionJobOperations({ updateOne: update, findOneAndUpdate: claim, insertOne: register }, read);
+    const access = sinon.stub(require('@researchdatabox/redbox-core/dist/persistence/rendition-job/runtime'), 'getRenditionJobRepository').returns(repository);
     globalAny.sails.services.recordsservice = { getMeta: sinon.stub().resolves(record) };
     pdfService.DatastreamService.listDatastreams = sinon.stub().resolves([{ fileId: 'stored' }]);
-    return { record, key, update, claim };
+    return { record, key, update, claim, register, read, access };
   }
 
   it('persists distinct prefix jobs before wake-up and recovers when wake-up fails', async () => {
-    const { record, claim } = mockSavedVersion();
-    const jobs = globalAny.RecordRenditionJob;
-    const register = sinon.stub().callsFake((_key, _row) => ({
-      exec: (done: (error: null, row: null, created: boolean) => void) => done(null, null, true),
-    }));
-    jobs.findOrCreate = register;
+    const { record, claim, register, access } = mockSavedVersion();
     const now = sinon.stub().rejects(new Error('queue unavailable'));
     globalAny.sails.config.queue = { serviceName: 'queue' };
     globalAny.sails.services.queue = { now };
@@ -130,21 +127,21 @@ describe('PDFService Integration Audit', () => {
           triggerCondition: '<%= user.roles.some(role => role.name === "Researcher") %>',
         }, { roles: [{ name: 'Researcher' }] }, 2);
         const key = { oid: 'oid', brandId: '1', revision: 2, rendition: `pdf:${pdfPrefix}` };
-        sinon.assert.calledWithExactly(register, key, { ...key, status: 'queued', renderOptions: { pdfPrefix }, leaseUntil: 0 });
+        sinon.assert.calledWithExactly(register, { ...key, status: 'queued', renderOptions: { pdfPrefix }, leaseUntil: 0 });
       }
       sinon.assert.callOrder(register, now);
       mockPage.$eval = sinon.stub().resolves('2');
-      claim.onFirstCall().resolves({ ...register.firstCall.args[1], artifactId: '' });
+      claim.onFirstCall().resolves({ ...register.firstCall.args[0], artifactId: '' });
       await pdfService.processSavedVersionPdf();
       expect(mockPage.pdf.calledOnce).to.equal(true);
       expect(pdfService.DatastreamService.addDatastream.firstCall.args[1].fileId).to.match(/^rdmp-pdf-/);
     } finally {
-      delete globalAny.RecordRenditionJob;
+      access.restore();
     }
   });
 
   it('persists the failed attempt and releases the claim during retry backoff', async () => {
-    const { claim, key, update } = mockSavedVersion();
+    const { claim, key, update, access } = mockSavedVersion();
     try {
       mockPage.$eval = sinon.stub().resolves('2');
       mockPage.pdf.onFirstCall().rejects(new Error('temporary renderer failure'));
@@ -160,12 +157,12 @@ describe('PDFService Integration Audit', () => {
       expect(mockPage.pdf.callCount).to.equal(2);
       expect(update.lastCall.args[1].$set.status).to.equal('failed');
     } finally {
-      delete globalAny.RecordRenditionJob;
+      access.restore();
     }
   });
 
   it('adopts an already stored artifact after losing its publication lease', async () => {
-    const { claim, key, update } = mockSavedVersion();
+    const { claim, key, update, access } = mockSavedVersion();
     try {
       mockPage.$eval = sinon.stub().resolves('2');
       update.withArgs(sinon.match.any, sinon.match.has('$set', sinon.match.has('status', 'ready')))
@@ -180,13 +177,13 @@ describe('PDFService Integration Audit', () => {
       expect(pdfService.DatastreamService.addDatastream.calledOnce).to.equal(true);
       expect(update.lastCall.args[1].$set).to.deep.equal({ status: 'ready', fileId });
     } finally {
-      delete globalAny.RecordRenditionJob;
+      access.restore();
     }
   });
 
   it('removes a late promotion after confirming the job was superseded', async () => {
-    const { update } = mockSavedVersion();
-    globalAny.RecordRenditionJob.find.resolves([{ status: 'superseded' }]);
+    const { update, read, access } = mockSavedVersion();
+    read.resolves([{ status: 'superseded' }]);
     pdfService.DatastreamService.removeDatastream = sinon.stub().resolves();
     mockPage.$eval = sinon.stub().resolves('2');
     update.withArgs(sinon.match.any, sinon.match.has('$set', sinon.match.has('status', 'ready')))
@@ -196,12 +193,12 @@ describe('PDFService Integration Audit', () => {
       const datastream = pdfService.DatastreamService.addDatastream.firstCall.args[1];
       sinon.assert.calledOnceWithExactly(pdfService.DatastreamService.removeDatastream, 'oid', sinon.match.has('fileId', datastream.fileId));
     } finally {
-      delete globalAny.RecordRenditionJob;
+      access.restore();
     }
   });
 
   it('does not share staging or promotion across workers when ownership expires during a write', async () => {
-    const { update, claim, key } = mockSavedVersion();
+    const { update, claim, key, access } = mockSavedVersion();
     mockPage.$eval = sinon.stub().resolves('2');
     const staging = { put: sinon.stub().resolves(), delete: sinon.stub().resolves() };
     globalAny.StorageManagerService.stagingDisk = () => staging;
@@ -231,12 +228,12 @@ describe('PDFService Integration Audit', () => {
       sinon.assert.calledOnceWithExactly(staging.delete, abandoned);
       expect(replacement.DatastreamService.removeDatastream.firstCall.args[1].fileId).to.equal(abandoned);
     } finally {
-      delete globalAny.RecordRenditionJob;
+      access.restore();
     }
   });
 
   it('publishes a recovered verified artifact as history after the record advances', async () => {
-    const { claim, key, update, record } = mockSavedVersion();
+    const { claim, key, update, record, access } = mockSavedVersion();
     const fileId = 'plan-pdf-oid-1733000000000-12345678-1234-1234-1234-123456789abc.pdf';
     claim.onFirstCall().resolves({ ...key, artifactId: fileId, attempts: 1 });
     globalAny.sails.services.recordsservice.getMeta.resolves({ ...record, revision: 3 });
@@ -246,24 +243,24 @@ describe('PDFService Integration Audit', () => {
       expect(pdfService.DatastreamService.addDatastream.called).to.equal(false);
       expect(update.lastCall.args[1].$set).to.deep.equal({ status: 'ready', fileId });
     } finally {
-      delete globalAny.RecordRenditionJob;
+      access.restore();
     }
   });
 
   it('marks a job for a removed brand terminal', async () => {
-    const { update } = mockSavedVersion();
+    const { update, access } = mockSavedVersion();
     globalAny.BrandingService.getBrandById = sinon.stub().returns(undefined);
     try {
       await pdfService.processSavedVersionPdf();
       expect(update.lastCall.args[1].$set.status).to.equal('failed');
       expect(mockPage.pdf.called).to.equal(false);
     } finally {
-      delete globalAny.RecordRenditionJob;
+      access.restore();
     }
   });
 
   it('discards PDF bytes if the page represents a newer save', async () => {
-    const { update } = mockSavedVersion();
+    const { update, access } = mockSavedVersion();
     try {
       mockPage.$eval = sinon.stub().onFirstCall().resolves('2').onSecondCall().resolves('3');
       await pdfService.processSavedVersionPdf();
@@ -271,7 +268,7 @@ describe('PDFService Integration Audit', () => {
       expect(pdfService.DatastreamService.addDatastream.called).to.equal(false);
       expect(update.lastCall.args[1].$set.status).to.equal('superseded');
     } finally {
-      delete globalAny.RecordRenditionJob;
+      access.restore();
     }
   });
 
