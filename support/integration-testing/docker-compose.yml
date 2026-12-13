@@ -2,6 +2,9 @@ networks:
   main:
 services:
   redboxportal:
+    depends_on:
+      mongodb:
+        condition: service_healthy
 
     image: qcifengineering/redbox-portal:latest
     ports:
@@ -30,6 +33,12 @@ services:
     volumes:
       - '../resources/mongodb-persistence-indexes.js:/docker-entrypoint-initdb.d/20-persistence-indexes.js:ro'
     image: mongo:latest@sha256:b0c835c26e5997413e985000f1013c275377cd9607761c1784d486f6dd620b7f
+    healthcheck:
+      test: ['CMD', 'mongosh', '--quiet', '--host', 'mongodb', '--eval', 'quit(db.adminCommand({ping:1}).ok === 1 ? 0 : 1)']
+      interval: '10s'
+      timeout: '5s'
+      retries: 10
+      start_period: '30s'
     networks:
       main:
         aliases:

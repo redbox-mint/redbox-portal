@@ -85,7 +85,7 @@ services:
         aliases:
           - mongodb
     healthcheck:
-      test: ['CMD-SHELL', 'echo ''db.runCommand("ping").ok'' | mongosh']
+      test: ['CMD', 'mongosh', '--quiet', '--host', 'mongodb', '--eval', 'quit(db.adminCommand({ping:1}).ok === 1 ? 0 : 1)']
       interval: '10s'
       timeout: '5s'
       retries: 10

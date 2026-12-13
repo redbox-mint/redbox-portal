@@ -69,8 +69,10 @@ x-rbportal-service: &rbportal-service
     # Debugging port
     - '9876:9876'
   depends_on:
-    - mongodb
-    - solr
+    mongodb:
+      condition: service_healthy
+    solr:
+      condition: service_started
   networks:
     main:
       aliases:
@@ -105,6 +107,12 @@ services:
     # New stacks only: check MongoDB server and feature compatibility
     # before reusing data from an older or newer server/FCV.
     image: mongo:latest@sha256:dc28ed5a9d0fc616903c3f463bb1e53b92b49f441721b91926e87d90bf957ce8
+    healthcheck:
+      test: ['CMD', 'mongosh', '--quiet', '--host', 'mongodb', '--eval', 'quit(db.adminCommand({ping:1}).ok === 1 ? 0 : 1)']
+      interval: '10s'
+      timeout: '5s'
+      retries: 10
+      start_period: '30s'
     volumes:
       - '../resources/mongodb-persistence-indexes.js:/docker-entrypoint-initdb.d/20-persistence-indexes.js:ro'
       - './devdata:/devdata:delegated'
