@@ -18,7 +18,7 @@ import type {
 } from '@prisma/orm-mongo/contract/types';
 
 export type StorageHash =
-  StorageHashBase<'fa25ae908d4784fbdc85ab372f9d86941df99e28a781efa8fcbd1a70f478f7ce'>;
+  StorageHashBase<'ea4fe55efd1c26b55f4293a2b913f68a3817271e21af909deb46ff89b4665f40'>;
 export type ExecutionHash = ExecutionHashBase<string>;
 export type ProfileHash =
   ProfileHashBase<'251b3ce23f6c9f561892e7c1af9d2cc941a13d64ba1aa7226b90036b09568cc3'>;
@@ -154,6 +154,78 @@ export type FieldOutputTypes = {
       readonly system: CodecTypes['mongo/bool@1']['output'] | null;
       readonly tableConfig: CodecTypes['mongo/json@1']['output'] | null;
       readonly updatedAt: CodecTypes['mongo/string@1']['output'] | null;
+    };
+    readonly EmailTemplate: {
+      readonly _id: CodecTypes['mongo/objectId@1']['output'];
+      readonly body: CodecTypes['mongo/string@1']['output'] | null;
+      readonly brandId: CodecTypes['mongo/string@1']['output'] | null;
+      readonly createdAt: CodecTypes['mongo/string@1']['output'] | null;
+      readonly defaultHash: CodecTypes['mongo/string@1']['output'] | null;
+      readonly format: CodecTypes['mongo/string@1']['output'] | null;
+      readonly revision: CodecTypes['mongo/double@1']['output'] | null;
+      readonly subject: CodecTypes['mongo/string@1']['output'] | null;
+      readonly templateId: CodecTypes['mongo/string@1']['output'] | null;
+      readonly uid: CodecTypes['mongo/string@1']['output'] | null;
+      readonly updatedAt: CodecTypes['mongo/string@1']['output'] | null;
+      readonly updatedBy: CodecTypes['mongo/string@1']['output'] | null;
+      readonly updatedByName: CodecTypes['mongo/string@1']['output'] | null;
+    };
+    readonly EmailTemplateDraft: {
+      readonly _id: CodecTypes['mongo/objectId@1']['output'];
+      readonly baseVersion: CodecTypes['mongo/json@1']['output'] | null;
+      readonly body: CodecTypes['mongo/string@1']['output'] | null;
+      readonly brandId: CodecTypes['mongo/string@1']['output'] | null;
+      readonly createdAt: CodecTypes['mongo/string@1']['output'] | null;
+      readonly draftRevision: CodecTypes['mongo/double@1']['output'] | null;
+      readonly format: CodecTypes['mongo/string@1']['output'] | null;
+      readonly restoredFromVersion: CodecTypes['mongo/double@1']['output'] | null;
+      readonly subject: CodecTypes['mongo/string@1']['output'] | null;
+      readonly templateId: CodecTypes['mongo/string@1']['output'] | null;
+      readonly uid: CodecTypes['mongo/string@1']['output'] | null;
+      readonly updatedAt: CodecTypes['mongo/string@1']['output'] | null;
+      readonly updatedBy: CodecTypes['mongo/string@1']['output'] | null;
+      readonly updatedByName: CodecTypes['mongo/string@1']['output'] | null;
+    };
+    readonly EmailTemplateDraftRevision: {
+      readonly _id: CodecTypes['mongo/string@1']['output'];
+      readonly revision: CodecTypes['mongo/double@1']['output'] | null;
+    };
+    readonly EmailTemplateHistory: {
+      readonly _id: CodecTypes['mongo/objectId@1']['output'];
+      readonly actorDisplayName: CodecTypes['mongo/string@1']['output'] | null;
+      readonly actorId: CodecTypes['mongo/string@1']['output'] | null;
+      readonly body: CodecTypes['mongo/string@1']['output'] | null;
+      readonly brandId: CodecTypes['mongo/string@1']['output'] | null;
+      readonly createdAt: CodecTypes['mongo/string@1']['output'] | null;
+      readonly defaultHash: CodecTypes['mongo/string@1']['output'] | null;
+      readonly draftRevision: CodecTypes['mongo/double@1']['output'] | null;
+      readonly event: CodecTypes['mongo/string@1']['output'] | null;
+      readonly format: CodecTypes['mongo/string@1']['output'] | null;
+      readonly liveId: CodecTypes['mongo/string@1']['output'] | null;
+      readonly previousLiveToken: CodecTypes['mongo/json@1']['output'] | null;
+      readonly restoredFromVersion: CodecTypes['mongo/double@1']['output'] | null;
+      readonly subject: CodecTypes['mongo/string@1']['output'] | null;
+      readonly templateId: CodecTypes['mongo/string@1']['output'] | null;
+      readonly version: CodecTypes['mongo/double@1']['output'] | null;
+    };
+    readonly EmailTemplateLifecycleHead: {
+      readonly _id: CodecTypes['mongo/objectId@1']['output'];
+      readonly brandId: CodecTypes['mongo/string@1']['output'] | null;
+      readonly committedVersion: CodecTypes['mongo/double@1']['output'] | null;
+      readonly liveToken: CodecTypes['mongo/json@1']['output'] | null;
+      readonly reservation: CodecTypes['mongo/double@1']['output'] | null;
+      readonly templateId: CodecTypes['mongo/string@1']['output'] | null;
+      readonly version: CodecTypes['mongo/double@1']['output'] | null;
+    };
+    readonly EmailTemplateReconciliation: {
+      readonly _id: CodecTypes['mongo/objectId@1']['output'];
+      readonly actorDisplayName: CodecTypes['mongo/string@1']['output'] | null;
+      readonly actorId: CodecTypes['mongo/string@1']['output'] | null;
+      readonly brandId: CodecTypes['mongo/string@1']['output'] | null;
+      readonly createdAt: CodecTypes['mongo/string@1']['output'] | null;
+      readonly outcome: CodecTypes['mongo/string@1']['output'] | null;
+      readonly templateId: CodecTypes['mongo/string@1']['output'] | null;
+      readonly version: CodecTypes['mongo/double@1']['output'] | null;
     };
     readonly FigshareSync: {
       readonly _id: CodecTypes['mongo/objectId@1']['output'];
@@ -785,6 +857,78 @@ export type FieldInputTypes = {
       readonly system: CodecTypes['mongo/bool@1']['input'] | null;
       readonly tableConfig: CodecTypes['mongo/json@1']['input'] | null;
       readonly updatedAt: CodecTypes['mongo/string@1']['input'] | null;
+    };
+    readonly EmailTemplate: {
+      readonly _id: CodecTypes['mongo/objectId@1']['input'];
+      readonly body: CodecTypes['mongo/string@1']['input'] | null;
+      readonly brandId: CodecTypes['mongo/string@1']['input'] | null;
+      readonly createdAt: CodecTypes['mongo/string@1']['input'] | null;
+      readonly defaultHash: CodecTypes['mongo/string@1']['input'] | null;
+      readonly format: CodecTypes['mongo/string@1']['input'] | null;
+      readonly revision: CodecTypes['mongo/double@1']['input'] | null;
+      readonly subject: CodecTypes['mongo/string@1']['input'] | null;
+      readonly templateId: CodecTypes['mongo/string@1']['input'] | null;
+      readonly uid: CodecTypes['mongo/string@1']['input'] | null;
+      readonly updatedAt: CodecTypes['mongo/string@1']['input'] | null;
+      readonly updatedBy: CodecTypes['mongo/string@1']['input'] | null;
+      readonly updatedByName: CodecTypes['mongo/string@1']['input'] | null;
+    };
+    readonly EmailTemplateDraft: {
+      readonly _id: CodecTypes['mongo/objectId@1']['input'];
+      readonly baseVersion: CodecTypes['mongo/json@1']['input'] | null;
+      readonly body: CodecTypes['mongo/string@1']['input'] | null;
+      readonly brandId: CodecTypes['mongo/string@1']['input'] | null;
+      readonly createdAt: CodecTypes['mongo/string@1']['input'] | null;
+      readonly draftRevision: CodecTypes['mongo/double@1']['input'] | null;
+      readonly format: CodecTypes['mongo/string@1']['input'] | null;
+      readonly restoredFromVersion: CodecTypes['mongo/double@1']['input'] | null;
+      readonly subject: CodecTypes['mongo/string@1']['input'] | null;
+      readonly templateId: CodecTypes['mongo/string@1']['input'] | null;
+      readonly uid: CodecTypes['mongo/string@1']['input'] | null;
+      readonly updatedAt: CodecTypes['mongo/string@1']['input'] | null;
+      readonly updatedBy: CodecTypes['mongo/string@1']['input'] | null;
+      readonly updatedByName: CodecTypes['mongo/string@1']['input'] | null;
+    };
+    readonly EmailTemplateDraftRevision: {
+      readonly _id: CodecTypes['mongo/string@1']['input'];
+      readonly revision: CodecTypes['mongo/double@1']['input'] | null;
+    };
+    readonly EmailTemplateHistory: {
+      readonly _id: CodecTypes['mongo/objectId@1']['input'];
+      readonly actorDisplayName: CodecTypes['mongo/string@1']['input'] | null;
+      readonly actorId: CodecTypes['mongo/string@1']['input'] | null;
+      readonly body: CodecTypes['mongo/string@1']['input'] | null;
+      readonly brandId: CodecTypes['mongo/string@1']['input'] | null;
+      readonly createdAt: CodecTypes['mongo/string@1']['input'] | null;
+      readonly defaultHash: CodecTypes['mongo/string@1']['input'] | null;
+      readonly draftRevision: CodecTypes['mongo/double@1']['input'] | null;
+      readonly event: CodecTypes['mongo/string@1']['input'] | null;
+      readonly format: CodecTypes['mongo/string@1']['input'] | null;
+      readonly liveId: CodecTypes['mongo/string@1']['input'] | null;
+      readonly previousLiveToken: CodecTypes['mongo/json@1']['input'] | null;
+      readonly restoredFromVersion: CodecTypes['mongo/double@1']['input'] | null;
+      readonly subject: CodecTypes['mongo/string@1']['input'] | null;
+      readonly templateId: CodecTypes['mongo/string@1']['input'] | null;
+      readonly version: CodecTypes['mongo/double@1']['input'] | null;
+    };
+    readonly EmailTemplateLifecycleHead: {
+      readonly _id: CodecTypes['mongo/objectId@1']['input'];
+      readonly brandId: CodecTypes['mongo/string@1']['input'] | null;
+      readonly committedVersion: CodecTypes['mongo/double@1']['input'] | null;
+      readonly liveToken: CodecTypes['mongo/json@1']['input'] | null;
+      readonly reservation: CodecTypes['mongo/double@1']['input'] | null;
+      readonly templateId: CodecTypes['mongo/string@1']['input'] | null;
+      readonly version: CodecTypes['mongo/double@1']['input'] | null;
+    };
+    readonly EmailTemplateReconciliation: {
+      readonly _id: CodecTypes['mongo/objectId@1']['input'];
+      readonly actorDisplayName: CodecTypes['mongo/string@1']['input'] | null;
+      readonly actorId: CodecTypes['mongo/string@1']['input'] | null;
+      readonly brandId: CodecTypes['mongo/string@1']['input'] | null;
+      readonly createdAt: CodecTypes['mongo/string@1']['input'] | null;
+      readonly outcome: CodecTypes['mongo/string@1']['input'] | null;
+      readonly templateId: CodecTypes['mongo/string@1']['input'] | null;
+      readonly version: CodecTypes['mongo/double@1']['input'] | null;
     };
     readonly FigshareSync: {
       readonly _id: CodecTypes['mongo/objectId@1']['input'];
@@ -1427,6 +1571,84 @@ export namespace Models {
     updatedAt: CodecTypes['mongo/string@1']['output'] | null;
     readonly [RelationKeys]?: never;
   };
+  export type unbound_EmailTemplate = {
+    _id: CodecTypes['mongo/objectId@1']['output'];
+    body: CodecTypes['mongo/string@1']['output'] | null;
+    brandId: CodecTypes['mongo/string@1']['output'] | null;
+    createdAt: CodecTypes['mongo/string@1']['output'] | null;
+    defaultHash: CodecTypes['mongo/string@1']['output'] | null;
+    format: CodecTypes['mongo/string@1']['output'] | null;
+    revision: CodecTypes['mongo/double@1']['output'] | null;
+    subject: CodecTypes['mongo/string@1']['output'] | null;
+    templateId: CodecTypes['mongo/string@1']['output'] | null;
+    uid: CodecTypes['mongo/string@1']['output'] | null;
+    updatedAt: CodecTypes['mongo/string@1']['output'] | null;
+    updatedBy: CodecTypes['mongo/string@1']['output'] | null;
+    updatedByName: CodecTypes['mongo/string@1']['output'] | null;
+    readonly [RelationKeys]?: never;
+  };
+  export type unbound_EmailTemplateDraft = {
+    _id: CodecTypes['mongo/objectId@1']['output'];
+    baseVersion: CodecTypes['mongo/json@1']['output'] | null;
+    body: CodecTypes['mongo/string@1']['output'] | null;
+    brandId: CodecTypes['mongo/string@1']['output'] | null;
+    createdAt: CodecTypes['mongo/string@1']['output'] | null;
+    draftRevision: CodecTypes['mongo/double@1']['output'] | null;
+    format: CodecTypes['mongo/string@1']['output'] | null;
+    restoredFromVersion: CodecTypes['mongo/double@1']['output'] | null;
+    subject: CodecTypes['mongo/string@1']['output'] | null;
+    templateId: CodecTypes['mongo/string@1']['output'] | null;
+    uid: CodecTypes['mongo/string@1']['output'] | null;
+    updatedAt: CodecTypes['mongo/string@1']['output'] | null;
+    updatedBy: CodecTypes['mongo/string@1']['output'] | null;
+    updatedByName: CodecTypes['mongo/string@1']['output'] | null;
+    readonly [RelationKeys]?: never;
+  };
+  export type unbound_EmailTemplateDraftRevision = {
+    _id: CodecTypes['mongo/string@1']['output'];
+    revision: CodecTypes['mongo/double@1']['output'] | null;
+    readonly [RelationKeys]?: never;
+  };
+  export type unbound_EmailTemplateHistory = {
+    _id: CodecTypes['mongo/objectId@1']['output'];
+    actorDisplayName: CodecTypes['mongo/string@1']['output'] | null;
+    actorId: CodecTypes['mongo/string@1']['output'] | null;
+    body: CodecTypes['mongo/string@1']['output'] | null;
+    brandId: CodecTypes['mongo/string@1']['output'] | null;
+    createdAt: CodecTypes['mongo/string@1']['output'] | null;
+    defaultHash: CodecTypes['mongo/string@1']['output'] | null;
+    draftRevision: CodecTypes['mongo/double@1']['output'] | null;
+    event: CodecTypes['mongo/string@1']['output'] | null;
+    format: CodecTypes['mongo/string@1']['output'] | null;
+    liveId: CodecTypes['mongo/string@1']['output'] | null;
+    previousLiveToken: CodecTypes['mongo/json@1']['output'] | null;
+    restoredFromVersion: CodecTypes['mongo/double@1']['output'] | null;
+    subject: CodecTypes['mongo/string@1']['output'] | null;
+    templateId: CodecTypes['mongo/string@1']['output'] | null;
+    version: CodecTypes['mongo/double@1']['output'] | null;
+    readonly [RelationKeys]?: never;
+  };
+  export type unbound_EmailTemplateLifecycleHead = {
+    _id: CodecTypes['mongo/objectId@1']['output'];
+    brandId: CodecTypes['mongo/string@1']['output'] | null;
+    committedVersion: CodecTypes['mongo/double@1']['output'] | null;
+    liveToken: CodecTypes['mongo/json@1']['output'] | null;
+    reservation: CodecTypes['mongo/double@1']['output'] | null;
+    templateId: CodecTypes['mongo/string@1']['output'] | null;
+    version: CodecTypes['mongo/double@1']['output'] | null;
+    readonly [RelationKeys]?: never;
+  };
+  export type unbound_EmailTemplateReconciliation = {
+    _id: CodecTypes['mongo/objectId@1']['output'];
+    actorDisplayName: CodecTypes['mongo/string@1']['output'] | null;
+    actorId: CodecTypes['mongo/string@1']['output'] | null;
+    brandId: CodecTypes['mongo/string@1']['output'] | null;
+    createdAt: CodecTypes['mongo/string@1']['output'] | null;
+    outcome: CodecTypes['mongo/string@1']['output'] | null;
+    templateId: CodecTypes['mongo/string@1']['output'] | null;
+    version: CodecTypes['mongo/double@1']['output'] | null;
+    readonly [RelationKeys]?: never;
+  };
   export type unbound_FigshareSync = {
     _id: CodecTypes['mongo/objectId@1']['output'];
     accessible: CodecTypes['mongo/bool@1']['output'] | null;
@@ -1971,6 +2193,12 @@ export declare const models: {
     Counter: Models.unbound_Counter;
     DashboardConfiguration: Models.unbound_DashboardConfiguration;
     DashboardType: Models.unbound_DashboardType;
+    EmailTemplate: Models.unbound_EmailTemplate;
+    EmailTemplateDraft: Models.unbound_EmailTemplateDraft;
+    EmailTemplateDraftRevision: Models.unbound_EmailTemplateDraftRevision;
+    EmailTemplateHistory: Models.unbound_EmailTemplateHistory;
+    EmailTemplateLifecycleHead: Models.unbound_EmailTemplateLifecycleHead;
+    EmailTemplateReconciliation: Models.unbound_EmailTemplateReconciliation;
     FigshareSync: Models.unbound_FigshareSync;
     FigshareVocabularyCategory: Models.unbound_FigshareVocabularyCategory;
     FigshareVocabularyCrosswalk: Models.unbound_FigshareVocabularyCrosswalk;
@@ -2442,6 +2670,193 @@ type ContractBase = Omit<
                       ];
                     };
                     readonly updatedAt: { readonly bsonType: readonly ['null', 'string'] };
+                  };
+                  readonly required: readonly ['_id'];
+                };
+                readonly kind: 'mongo-validator';
+                readonly validationAction: 'error';
+                readonly validationLevel: 'strict';
+              };
+            };
+            readonly emailtemplate: {
+              readonly kind: 'mongo-collection';
+              readonly validator: {
+                readonly jsonSchema: {
+                  readonly additionalProperties: false;
+                  readonly bsonType: 'object';
+                  readonly properties: {
+                    readonly _id: { readonly bsonType: 'objectId' };
+                    readonly body: { readonly bsonType: readonly ['null', 'string'] };
+                    readonly brandId: { readonly bsonType: readonly ['null', 'string'] };
+                    readonly createdAt: { readonly bsonType: readonly ['null', 'string'] };
+                    readonly defaultHash: { readonly bsonType: readonly ['null', 'string'] };
+                    readonly format: { readonly bsonType: readonly ['null', 'string'] };
+                    readonly revision: { readonly bsonType: readonly ['null', 'double'] };
+                    readonly subject: { readonly bsonType: readonly ['null', 'string'] };
+                    readonly templateId: { readonly bsonType: readonly ['null', 'string'] };
+                    readonly uid: { readonly bsonType: readonly ['null', 'string'] };
+                    readonly updatedAt: { readonly bsonType: readonly ['null', 'string'] };
+                    readonly updatedBy: { readonly bsonType: readonly ['null', 'string'] };
+                    readonly updatedByName: { readonly bsonType: readonly ['null', 'string'] };
+                  };
+                  readonly required: readonly ['_id'];
+                };
+                readonly kind: 'mongo-validator';
+                readonly validationAction: 'error';
+                readonly validationLevel: 'strict';
+              };
+            };
+            readonly emailtemplatedraft: {
+              readonly kind: 'mongo-collection';
+              readonly validator: {
+                readonly jsonSchema: {
+                  readonly additionalProperties: false;
+                  readonly bsonType: 'object';
+                  readonly properties: {
+                    readonly _id: { readonly bsonType: 'objectId' };
+                    readonly baseVersion: {
+                      readonly bsonType: readonly [
+                        'object',
+                        'array',
+                        'string',
+                        'double',
+                        'int',
+                        'long',
+                        'bool',
+                        'null',
+                      ];
+                    };
+                    readonly body: { readonly bsonType: readonly ['null', 'string'] };
+                    readonly brandId: { readonly bsonType: readonly ['null', 'string'] };
+                    readonly createdAt: { readonly bsonType: readonly ['null', 'string'] };
+                    readonly draftRevision: { readonly bsonType: readonly ['null', 'double'] };
+                    readonly format: { readonly bsonType: readonly ['null', 'string'] };
+                    readonly restoredFromVersion: {
+                      readonly bsonType: readonly ['null', 'double'];
+                    };
+                    readonly subject: { readonly bsonType: readonly ['null', 'string'] };
+                    readonly templateId: { readonly bsonType: readonly ['null', 'string'] };
+                    readonly uid: { readonly bsonType: readonly ['null', 'string'] };
+                    readonly updatedAt: { readonly bsonType: readonly ['null', 'string'] };
+                    readonly updatedBy: { readonly bsonType: readonly ['null', 'string'] };
+                    readonly updatedByName: { readonly bsonType: readonly ['null', 'string'] };
+                  };
+                  readonly required: readonly ['_id'];
+                };
+                readonly kind: 'mongo-validator';
+                readonly validationAction: 'error';
+                readonly validationLevel: 'strict';
+              };
+            };
+            readonly emailtemplatedraftrevision: {
+              readonly kind: 'mongo-collection';
+              readonly validator: {
+                readonly jsonSchema: {
+                  readonly additionalProperties: false;
+                  readonly bsonType: 'object';
+                  readonly properties: {
+                    readonly _id: { readonly bsonType: 'string' };
+                    readonly revision: { readonly bsonType: readonly ['null', 'double'] };
+                  };
+                  readonly required: readonly ['_id'];
+                };
+                readonly kind: 'mongo-validator';
+                readonly validationAction: 'error';
+                readonly validationLevel: 'strict';
+              };
+            };
+            readonly emailtemplatehistory: {
+              readonly kind: 'mongo-collection';
+              readonly validator: {
+                readonly jsonSchema: {
+                  readonly additionalProperties: false;
+                  readonly bsonType: 'object';
+                  readonly properties: {
+                    readonly _id: { readonly bsonType: 'objectId' };
+                    readonly actorDisplayName: { readonly bsonType: readonly ['null', 'string'] };
+                    readonly actorId: { readonly bsonType: readonly ['null', 'string'] };
+                    readonly body: { readonly bsonType: readonly ['null', 'string'] };
+                    readonly brandId: { readonly bsonType: readonly ['null', 'string'] };
+                    readonly createdAt: { readonly bsonType: readonly ['null', 'string'] };
+                    readonly defaultHash: { readonly bsonType: readonly ['null', 'string'] };
+                    readonly draftRevision: { readonly bsonType: readonly ['null', 'double'] };
+                    readonly event: { readonly bsonType: readonly ['null', 'string'] };
+                    readonly format: { readonly bsonType: readonly ['null', 'string'] };
+                    readonly liveId: { readonly bsonType: readonly ['null', 'string'] };
+                    readonly previousLiveToken: {
+                      readonly bsonType: readonly [
+                        'object',
+                        'array',
+                        'string',
+                        'double',
+                        'int',
+                        'long',
+                        'bool',
+                        'null',
+                      ];
+                    };
+                    readonly restoredFromVersion: {
+                      readonly bsonType: readonly ['null', 'double'];
+                    };
+                    readonly subject: { readonly bsonType: readonly ['null', 'string'] };
+                    readonly templateId: { readonly bsonType: readonly ['null', 'string'] };
+                    readonly version: { readonly bsonType: readonly ['null', 'double'] };
+                  };
+                  readonly required: readonly ['_id'];
+                };
+                readonly kind: 'mongo-validator';
+                readonly validationAction: 'error';
+                readonly validationLevel: 'strict';
+              };
+            };
+            readonly emailtemplatelifecyclehead: {
+              readonly kind: 'mongo-collection';
+              readonly validator: {
+                readonly jsonSchema: {
+                  readonly additionalProperties: false;
+                  readonly bsonType: 'object';
+                  readonly properties: {
+                    readonly _id: { readonly bsonType: 'objectId' };
+                    readonly brandId: { readonly bsonType: readonly ['null', 'string'] };
+                    readonly committedVersion: { readonly bsonType: readonly ['null', 'double'] };
+                    readonly liveToken: {
+                      readonly bsonType: readonly [
+                        'object',
+                        'array',
+                        'string',
+                        'double',
+                        'int',
+                        'long',
+                        'bool',
+                        'null',
+                      ];
+                    };
+                    readonly reservation: { readonly bsonType: readonly ['null', 'double'] };
+                    readonly templateId: { readonly bsonType: readonly ['null', 'string'] };
+                    readonly version: { readonly bsonType: readonly ['null', 'double'] };
+                  };
+                  readonly required: readonly ['_id'];
+                };
+                readonly kind: 'mongo-validator';
+                readonly validationAction: 'error';
+                readonly validationLevel: 'strict';
+              };
+            };
+            readonly emailtemplatereconciliation: {
+              readonly kind: 'mongo-collection';
+              readonly validator: {
+                readonly jsonSchema: {
+                  readonly additionalProperties: false;
+                  readonly bsonType: 'object';
+                  readonly properties: {
+                    readonly _id: { readonly bsonType: 'objectId' };
+                    readonly actorDisplayName: { readonly bsonType: readonly ['null', 'string'] };
+                    readonly actorId: { readonly bsonType: readonly ['null', 'string'] };
+                    readonly brandId: { readonly bsonType: readonly ['null', 'string'] };
+                    readonly createdAt: { readonly bsonType: readonly ['null', 'string'] };
+                    readonly outcome: { readonly bsonType: readonly ['null', 'string'] };
+                    readonly templateId: { readonly bsonType: readonly ['null', 'string'] };
+                    readonly version: { readonly bsonType: readonly ['null', 'double'] };
                   };
                   readonly required: readonly ['_id'];
                 };
@@ -4035,6 +4450,30 @@ type ContractBase = Omit<
       readonly namespace: '__unbound__' & NamespaceId;
       readonly model: 'DashboardType';
     };
+    readonly emailtemplate: {
+      readonly namespace: '__unbound__' & NamespaceId;
+      readonly model: 'EmailTemplate';
+    };
+    readonly emailtemplatedraft: {
+      readonly namespace: '__unbound__' & NamespaceId;
+      readonly model: 'EmailTemplateDraft';
+    };
+    readonly emailtemplatedraftrevision: {
+      readonly namespace: '__unbound__' & NamespaceId;
+      readonly model: 'EmailTemplateDraftRevision';
+    };
+    readonly emailtemplatehistory: {
+      readonly namespace: '__unbound__' & NamespaceId;
+      readonly model: 'EmailTemplateHistory';
+    };
+    readonly emailtemplatelifecyclehead: {
+      readonly namespace: '__unbound__' & NamespaceId;
+      readonly model: 'EmailTemplateLifecycleHead';
+    };
+    readonly emailtemplatereconciliation: {
+      readonly namespace: '__unbound__' & NamespaceId;
+      readonly model: 'EmailTemplateReconciliation';
+    };
     readonly figsharesync: {
       readonly namespace: '__unbound__' & NamespaceId;
       readonly model: 'FigshareSync';
@@ -4794,6 +5233,366 @@ type ContractBase = Omit<
                 readonly system: { readonly field: 'system' };
                 readonly tableConfig: { readonly field: 'tableConfig' };
                 readonly updatedAt: { readonly field: 'updatedAt' };
+              };
+            };
+          };
+          readonly EmailTemplate: {
+            readonly fields: {
+              readonly _id: {
+                readonly nullable: false;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/objectId@1' };
+              };
+              readonly body: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/string@1' };
+              };
+              readonly brandId: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/string@1' };
+              };
+              readonly createdAt: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/string@1' };
+              };
+              readonly defaultHash: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/string@1' };
+              };
+              readonly format: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/string@1' };
+              };
+              readonly revision: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/double@1' };
+              };
+              readonly subject: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/string@1' };
+              };
+              readonly templateId: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/string@1' };
+              };
+              readonly uid: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/string@1' };
+              };
+              readonly updatedAt: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/string@1' };
+              };
+              readonly updatedBy: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/string@1' };
+              };
+              readonly updatedByName: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/string@1' };
+              };
+            };
+            readonly relations: Record<string, never>;
+            readonly storage: {
+              readonly collection: 'emailtemplate';
+              readonly fields: {
+                readonly _id: { readonly field: '_id' };
+                readonly body: { readonly field: 'body' };
+                readonly brandId: { readonly field: 'brandId' };
+                readonly createdAt: { readonly field: 'createdAt' };
+                readonly defaultHash: { readonly field: 'defaultHash' };
+                readonly format: { readonly field: 'format' };
+                readonly revision: { readonly field: 'revision' };
+                readonly subject: { readonly field: 'subject' };
+                readonly templateId: { readonly field: 'templateId' };
+                readonly uid: { readonly field: 'uid' };
+                readonly updatedAt: { readonly field: 'updatedAt' };
+                readonly updatedBy: { readonly field: 'updatedBy' };
+                readonly updatedByName: { readonly field: 'updatedByName' };
+              };
+            };
+          };
+          readonly EmailTemplateDraft: {
+            readonly fields: {
+              readonly _id: {
+                readonly nullable: false;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/objectId@1' };
+              };
+              readonly baseVersion: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/json@1' };
+              };
+              readonly body: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/string@1' };
+              };
+              readonly brandId: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/string@1' };
+              };
+              readonly createdAt: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/string@1' };
+              };
+              readonly draftRevision: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/double@1' };
+              };
+              readonly format: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/string@1' };
+              };
+              readonly restoredFromVersion: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/double@1' };
+              };
+              readonly subject: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/string@1' };
+              };
+              readonly templateId: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/string@1' };
+              };
+              readonly uid: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/string@1' };
+              };
+              readonly updatedAt: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/string@1' };
+              };
+              readonly updatedBy: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/string@1' };
+              };
+              readonly updatedByName: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/string@1' };
+              };
+            };
+            readonly relations: Record<string, never>;
+            readonly storage: {
+              readonly collection: 'emailtemplatedraft';
+              readonly fields: {
+                readonly _id: { readonly field: '_id' };
+                readonly baseVersion: { readonly field: 'baseVersion' };
+                readonly body: { readonly field: 'body' };
+                readonly brandId: { readonly field: 'brandId' };
+                readonly createdAt: { readonly field: 'createdAt' };
+                readonly draftRevision: { readonly field: 'draftRevision' };
+                readonly format: { readonly field: 'format' };
+                readonly restoredFromVersion: { readonly field: 'restoredFromVersion' };
+                readonly subject: { readonly field: 'subject' };
+                readonly templateId: { readonly field: 'templateId' };
+                readonly uid: { readonly field: 'uid' };
+                readonly updatedAt: { readonly field: 'updatedAt' };
+                readonly updatedBy: { readonly field: 'updatedBy' };
+                readonly updatedByName: { readonly field: 'updatedByName' };
+              };
+            };
+          };
+          readonly EmailTemplateDraftRevision: {
+            readonly fields: {
+              readonly _id: {
+                readonly nullable: false;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/string@1' };
+              };
+              readonly revision: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/double@1' };
+              };
+            };
+            readonly relations: Record<string, never>;
+            readonly storage: {
+              readonly collection: 'emailtemplatedraftrevision';
+              readonly fields: {
+                readonly _id: { readonly field: '_id' };
+                readonly revision: { readonly field: 'revision' };
+              };
+            };
+          };
+          readonly EmailTemplateHistory: {
+            readonly fields: {
+              readonly _id: {
+                readonly nullable: false;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/objectId@1' };
+              };
+              readonly actorDisplayName: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/string@1' };
+              };
+              readonly actorId: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/string@1' };
+              };
+              readonly body: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/string@1' };
+              };
+              readonly brandId: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/string@1' };
+              };
+              readonly createdAt: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/string@1' };
+              };
+              readonly defaultHash: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/string@1' };
+              };
+              readonly draftRevision: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/double@1' };
+              };
+              readonly event: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/string@1' };
+              };
+              readonly format: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/string@1' };
+              };
+              readonly liveId: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/string@1' };
+              };
+              readonly previousLiveToken: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/json@1' };
+              };
+              readonly restoredFromVersion: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/double@1' };
+              };
+              readonly subject: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/string@1' };
+              };
+              readonly templateId: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/string@1' };
+              };
+              readonly version: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/double@1' };
+              };
+            };
+            readonly relations: Record<string, never>;
+            readonly storage: {
+              readonly collection: 'emailtemplatehistory';
+              readonly fields: {
+                readonly _id: { readonly field: '_id' };
+                readonly actorDisplayName: { readonly field: 'actorDisplayName' };
+                readonly actorId: { readonly field: 'actorId' };
+                readonly body: { readonly field: 'body' };
+                readonly brandId: { readonly field: 'brandId' };
+                readonly createdAt: { readonly field: 'createdAt' };
+                readonly defaultHash: { readonly field: 'defaultHash' };
+                readonly draftRevision: { readonly field: 'draftRevision' };
+                readonly event: { readonly field: 'event' };
+                readonly format: { readonly field: 'format' };
+                readonly liveId: { readonly field: 'liveId' };
+                readonly previousLiveToken: { readonly field: 'previousLiveToken' };
+                readonly restoredFromVersion: { readonly field: 'restoredFromVersion' };
+                readonly subject: { readonly field: 'subject' };
+                readonly templateId: { readonly field: 'templateId' };
+                readonly version: { readonly field: 'version' };
+              };
+            };
+          };
+          readonly EmailTemplateLifecycleHead: {
+            readonly fields: {
+              readonly _id: {
+                readonly nullable: false;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/objectId@1' };
+              };
+              readonly brandId: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/string@1' };
+              };
+              readonly committedVersion: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/double@1' };
+              };
+              readonly liveToken: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/json@1' };
+              };
+              readonly reservation: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/double@1' };
+              };
+              readonly templateId: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/string@1' };
+              };
+              readonly version: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/double@1' };
+              };
+            };
+            readonly relations: Record<string, never>;
+            readonly storage: {
+              readonly collection: 'emailtemplatelifecyclehead';
+              readonly fields: {
+                readonly _id: { readonly field: '_id' };
+                readonly brandId: { readonly field: 'brandId' };
+                readonly committedVersion: { readonly field: 'committedVersion' };
+                readonly liveToken: { readonly field: 'liveToken' };
+                readonly reservation: { readonly field: 'reservation' };
+                readonly templateId: { readonly field: 'templateId' };
+                readonly version: { readonly field: 'version' };
+              };
+            };
+          };
+          readonly EmailTemplateReconciliation: {
+            readonly fields: {
+              readonly _id: {
+                readonly nullable: false;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/objectId@1' };
+              };
+              readonly actorDisplayName: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/string@1' };
+              };
+              readonly actorId: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/string@1' };
+              };
+              readonly brandId: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/string@1' };
+              };
+              readonly createdAt: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/string@1' };
+              };
+              readonly outcome: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/string@1' };
+              };
+              readonly templateId: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/string@1' };
+              };
+              readonly version: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/double@1' };
+              };
+            };
+            readonly relations: Record<string, never>;
+            readonly storage: {
+              readonly collection: 'emailtemplatereconciliation';
+              readonly fields: {
+                readonly _id: { readonly field: '_id' };
+                readonly actorDisplayName: { readonly field: 'actorDisplayName' };
+                readonly actorId: { readonly field: 'actorId' };
+                readonly brandId: { readonly field: 'brandId' };
+                readonly createdAt: { readonly field: 'createdAt' };
+                readonly outcome: { readonly field: 'outcome' };
+                readonly templateId: { readonly field: 'templateId' };
+                readonly version: { readonly field: 'version' };
               };
             };
           };

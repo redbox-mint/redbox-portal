@@ -1,14 +1,14 @@
-import { getBrandingRepository } from '../persistence/runtime';
+import { getEmailRepository, getBrandingRepository } from '../persistence/runtime';
 import { emailSyntaxDiagnostic, emailSyntaxSourcePosition, type EmailSyntaxHelper } from '../utilities/EmailTemplateSyntax';
 import { scanEmailTemplateComplexity, defaultEmailTemplateComplexityLimits } from '../utilities/EmailTemplateComplexity';
 import { createHash } from 'node:crypto';
 import type { EmailAdminCurrent, EmailAdminActor, EmailAdminConsistency } from '@researchdatabox/sails-ng-common';
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import type { Db, ObjectId } from 'mongodb';
+import type { EmailHistoryRow, EmailLifecycleHead, Live as EmailTemplateAttributes } from '../persistence/email/EmailRepository';
+export type { EmailHistoryRow } from '../persistence/email/EmailRepository';
 import { handlebarsInstance, handlebarsPrecompile, normaliseVisual } from '@researchdatabox/sails-ng-common';
 import { Services as services } from '../CoreService';
-import type { EmailTemplateAttributes } from '../waterline-models/EmailTemplate';
 
 export type EmailTemplateErrorCode =
   | 'FORBIDDEN'
@@ -339,29 +339,6 @@ export function emailAdminSetting(key: 'historyMaxVersions' | 'maxPreviewContext
   return value;
 }
 
-export interface EmailHistoryRow {
-  _id?: ObjectId;
-  brandId: string; templateId: string; version: number;
-  event: 'publish' | 'reset' | 'restore-published';
-  subject: string | null; body: string | null; format: 'html' | 'text' | null;
-  restoredFromVersion: number | null; defaultHash: string;
-  liveId: string | null; previousLiveToken: EmailTemplateVersion | null;
-  draftRevision: number | null; actorId: string; actorDisplayName: string; createdAt: string;
-}
-
-/** Private, unpruned lifecycle fence; no template content is stored here. */
-interface EmailLifecycleHead {
-  brandId: string; templateId: string;
-  version: number; committedVersion: number;
-  liveToken: EmailTemplateVersion | null;
-  reservation: number | null;
-}
-
-interface EmailReconciliation {
-  brandId: string; templateId: string; version: number;
-  outcome: 'completed' | 'rolled-back'; actorId: string; actorDisplayName: string; createdAt: string;
-}
-
 export namespace Services {
   export class EmailTemplates extends services.Core.Service {
     protected override _exportedMethods: string[] = [
@@ -380,10 +357,6 @@ export namespace Services {
     ];
 
     public async bootstrap(): Promise<void> {
-      // migrate:safe does not create indexes. Ensure the production Mongo index
-      // explicitly, before jobs can send or concurrent writers can create rows.
-      // Other adapters (e.g. sails-disk in lightweight test apps) can still read
-      // overrides through Waterline; atomic writes require native Mongo access.
       for (const entry of Object.values(sails.config.emailnotification?.templates ?? {})) {
         if (entry.description !== undefined && typeof entry.description !== 'string')
           throw new EmailTemplateError('INVALID_TEMPLATE', 'Email template description must be a string.');
@@ -391,30 +364,6 @@ export namespace Services {
       emailTemplateComplexityLimits();
       emailAdminSetting('historyMaxVersions');
       emailAdminSetting('maxPreviewContextBytes');
-      const native = this.native();
-      if (!native) {
-        // A sails-mongo datastore without native handles is a misconfiguration,
-        // not an intentional non-Mongo setup: fail startup rather than degrade.
-        const adapter = (EmailTemplate.getDatastore() as unknown as { config?: { adapter?: unknown } } | undefined)
-          ?.config?.adapter;
-        if (adapter === 'sails-mongo') {
-          throw new EmailTemplateError('PERSISTENCE', 'sails-mongo datastore is missing native Mongo handles.');
-        }
-        sails.log.warn('EmailTemplateService: datastore has no native Mongo access; override writes are disabled.');
-        return;
-      }
-      const { db } = native;
-      await this.persist(() =>
-        db.collection(EmailTemplate.tableName).createIndex({ brandId: 1, templateId: 1 }, { unique: true })
-      );
-      await this.persist(() => db.collection(EmailTemplateDraft.tableName)
-        .createIndex({ brandId: 1, templateId: 1 }, { unique: true }));
-      await this.persist(() => db.collection(EmailTemplateHistory.tableName)
-        .createIndex({ brandId: 1, templateId: 1, version: 1 }, { unique: true }));
-      await this.persist(() => this.heads().createIndex({ brandId: 1, templateId: 1 }, { unique: true }));
-      await this.persist(() => this.reconciliations().createIndex({ brandId: 1, templateId: 1, version: 1 }, { unique: true }));
-      // Mongo's built-in unique _id index protects this private revision ledger.
-      // It survives draft deletion so old autosave requests cannot match a new draft.
     }
 
     protected async validateBrand(brandId: string): Promise<void> {
@@ -457,13 +406,13 @@ export namespace Services {
     public async get(brandId: string, templateId: string): Promise<EmailTemplateAttributes | null> {
       await this.validateBrand(brandId);
       emailTemplateDefinition(templateId);
-      const row = await this.persist(() => EmailTemplate.findOne({ brandId, templateId }));
+      const row = await this.persist(() => getEmailRepository().live({ brandId, templateId }));
       return row ? this.validateStored(row, brandId, templateId) : null;
     }
 
     public async list(brandId: string): Promise<EmailTemplateAttributes[]> {
       await this.validateBrand(brandId);
-      const rows = (await this.persist(() => EmailTemplate.find({ brandId }))) as EmailTemplateAttributes[];
+      const rows = await this.persist(() => getEmailRepository().listLive({ brandId }));
       return rows.map(row => {
         emailTemplateDefinition(row.templateId);
         return this.validateStored(row, brandId, row.templateId);
@@ -476,7 +425,7 @@ export namespace Services {
       code: EmailTemplateErrorCode; message: string; diagnostic?: EmailTemplateDiagnostic;
     }>> {
       await this.validateBrand(brandId);
-      const rows = await this.persist(() => EmailTemplate.find({ brandId })) as EmailTemplateAttributes[];
+      const rows = await this.persist(() => getEmailRepository().listLive({ brandId }));
       const failures = [];
       for (const row of rows) {
         try {
@@ -535,16 +484,12 @@ export namespace Services {
       return suppliedDefault;
     }
 
-    protected historyCollection() {
-      return this.requireNative().db.collection<EmailHistoryRow>(EmailTemplateHistory.tableName);
-    }
-
     protected async latestHistory(brandId: string, templateId: string): Promise<EmailHistoryRow | null> {
-      return this.persist(() => this.historyCollection().findOne({ brandId, templateId }, { sort: { version: -1 } }));
+      return this.persist(() => getEmailRepository().historyEntry({ brandId, templateId }));
     }
 
     protected async rawLive(brandId: string, templateId: string): Promise<EmailTemplateAttributes | null> {
-      return (await this.persist(() => EmailTemplate.findOne({ brandId, templateId }))) ?? null;
+      return this.persist(() => getEmailRepository().live({ brandId, templateId }));
     }
 
     protected token(row: EmailTemplateAttributes | null): EmailTemplateVersion | null {
@@ -558,7 +503,7 @@ export namespace Services {
 
     protected async conflict(brandId: string, templateId: string): Promise<never> {
       const row = await this.rawLive(brandId, templateId);
-      const draft = await this.persist(() => this.requireNative().db.collection(EmailTemplateDraft.tableName).findOne({ brandId, templateId }));
+      const draft = await this.persist(() => getEmailRepository().draft({ brandId, templateId }));
       const last = await this.latestHistory(brandId, templateId);
       const change = (value: { updatedBy?: unknown; updatedByName?: unknown; updatedAt?: unknown }) => ({
         updatedBy: typeof value.updatedBy === 'string' ? value.updatedBy : null,
@@ -573,14 +518,6 @@ export namespace Services {
       });
     }
 
-    protected heads() {
-      return this.requireNative().db.collection<EmailLifecycleHead>('emailtemplatelifecyclehead');
-    }
-
-    protected reconciliations() {
-      return this.requireNative().db.collection<EmailReconciliation>('emailtemplatereconciliation');
-    }
-
     protected sameToken(left: EmailTemplateVersion | null, right: EmailTemplateVersion | null): boolean {
       return left === null || right === null ? left === right : left.id === right.id && left.revision === right.revision;
     }
@@ -588,16 +525,13 @@ export namespace Services {
     /** Read-only callers never initialize heads. The unique index arbitrates legacy initialization. */
     protected async lifecycleHead(brandId: string, templateId: string): Promise<EmailLifecycleHead> {
       const scope = { brandId, templateId };
-      const found = await this.persist(() => this.heads().findOne(scope));
+      const found = await this.persist(() => getEmailRepository().head(scope));
       if (found) return found;
       const live = await this.rawLive(brandId, templateId);
       const latest = await this.latestHistory(brandId, templateId);
       const head = await this.deriveLifecycleHead(brandId, templateId, live, latest);
-      await this.persist(async () => {
-        try { await this.heads().insertOne(head); }
-        catch (error) { if ((error as { code?: number }).code !== 11000) throw error; }
-      });
-      return (await this.persist(() => this.heads().findOne(scope)))!;
+      await this.persist(() => getEmailRepository().initializeHead(head));
+      return (await this.persist(() => getEmailRepository().head(scope)))!;
     }
 
     protected async deriveLifecycleHead(brandId: string, templateId: string,
@@ -606,31 +540,27 @@ export namespace Services {
       const version = Math.max(live?.revision ?? 0, latest?.version ?? 0);
       // A headless failed create may follow a committed reset. Preserve that
       // default generation as well as legacy live rows that have no history.
-      const resets = incomplete && !live ? await this.persist(() => this.historyCollection()
-        .find({ brandId, templateId, event: 'reset' }).sort({ version: -1 }).toArray()) : [];
+      const resets = incomplete && !live ? await this.persist(() => getEmailRepository().history({ brandId, templateId, event: 'reset' })) : [];
       const committedVersion = incomplete ? (live?.revision ?? resets.find(row => row.version < latest.version)?.version ?? 0) : version;
       return { brandId, templateId, version, committedVersion,
         liveToken: this.token(live), reservation: incomplete ? latest.version : null };
     }
 
     protected async latestVersion(brandId: string, templateId: string): Promise<number> {
-      const head = await this.persist(() => this.heads().findOne({ brandId, templateId }));
+      const head = await this.persist(() => getEmailRepository().head({ brandId, templateId }));
       const latest = await this.latestHistory(brandId, templateId);
       const live = await this.rawLive(brandId, templateId);
       return Math.max(head?.version ?? 0, latest?.version ?? 0, live?.revision ?? 0);
     }
 
     protected async assertReservation(brandId: string, templateId: string, version: number): Promise<void> {
-      const owned = await this.persist(() => this.heads().findOne({ brandId, templateId, version, reservation: version }));
+      const owned = await this.persist(() => getEmailRepository().head({ brandId, templateId, version, reservation: version }));
       if (!owned) return this.conflict(brandId, templateId);
     }
 
     protected async finishReservation(brandId: string, templateId: string, version: number,
       liveToken: EmailTemplateVersion | null, committedVersion = version): Promise<void> {
-      const finished = await this.persist(() => this.heads().findOneAndUpdate(
-        { brandId, templateId, version, reservation: version },
-        { $set: { committedVersion, liveToken, reservation: null } },
-        { returnDocument: 'after', includeResultMetadata: false }));
+      const finished = await this.persist(() => getEmailRepository().finish({ brandId, templateId, version }, committedVersion, liveToken));
       if (!finished) return this.conflict(brandId, templateId);
     }
 
@@ -647,12 +577,9 @@ export namespace Services {
       if (content) validateEmailTemplate(content);
       const version = head.version + 1;
       if (!Number.isSafeInteger(version)) throw new EmailTemplateError('PERSISTENCE', 'Email version counter exhausted.');
-      const reserved = await this.persist(() => this.heads().findOneAndUpdate(
-        { brandId, templateId, version: head.version, reservation: null },
-        { $set: { version, reservation: version } }, { returnDocument: 'after', includeResultMetadata: false }));
+      const reserved = await this.persist(() => getEmailRepository().reserve({ brandId, templateId, version: head.version }, version));
       if (!reserved) return this.conflict(brandId, templateId);
-      const { ObjectId: NativeObjectId } = this.requireNative();
-      const liveId = content ? (previous?.id ?? String(new NativeObjectId())) : null;
+      const liveId = content ? (previous?.id ?? await this.persist(() => getEmailRepository().newLiveId())) : null;
       const now = new Date().toISOString();
       const history: EmailHistoryRow = {
         brandId, templateId, version, event: content ? (draft?.restoredFromVersion ? 'restore-published' : 'publish') : 'reset',
@@ -662,13 +589,7 @@ export namespace Services {
         actorId: actor.id, actorDisplayName: actor.name, createdAt: now,
       };
       await this.assertReservation(brandId, templateId, version);
-      await this.persist(async () => {
-        try { await this.historyCollection().insertOne(history); }
-        catch (error) {
-          if ((error as { code?: number }).code === 11000) return this.conflict(brandId, templateId);
-          throw error;
-        }
-      });
+      if (!(await this.persist(() => getEmailRepository().appendHistory(history)))) return this.conflict(brandId, templateId);
       await this.assertReservation(brandId, templateId, version);
       const row = await this.applyHistory(history, criteria);
       // Never release a reservation on an uncertain driver result. Reconciliation requires quiesced writers.
@@ -681,11 +602,10 @@ export namespace Services {
     protected async applyHistory(history: EmailHistoryRow, criteria = history.previousLiveToken === null ? null
       : this.versionCriteria(history.brandId, history.templateId, history.previousLiveToken)): Promise<EmailTemplateAttributes | null> {
       const { brandId, templateId, version, liveId, createdAt: now } = history;
-      const collection = this.collection();
       if (history.event === 'reset') {
         if (!criteria) return this.conflict(brandId, templateId);
-        const removed = await this.persist(() => collection.deleteOne(criteria));
-        if (removed.deletedCount !== 1) return this.conflict(brandId, templateId);
+        const removed = await this.persist(() => getEmailRepository().removeLive(criteria));
+        if (!removed) return this.conflict(brandId, templateId);
         return null;
       }
       const content = { subject: history.subject!, body: history.body!, format: history.format! };
@@ -694,36 +614,27 @@ export namespace Services {
         revision: version, defaultHash: history.defaultHash,
         updatedBy: history.actorId, updatedByName: history.actorDisplayName, updatedAt: now };
       if (criteria) {
-        const updated = await this.persist(() => collection.findOneAndUpdate(criteria, { $set: values },
-          { returnDocument: 'after', includeResultMetadata: false }));
+        const updated = await this.persist(() => getEmailRepository().replaceLive(criteria, values));
         if (!updated) return this.conflict(brandId, templateId);
-        const { _id, ...attrs } = updated;
-        return { ...attrs, id: String(_id) };
+        return updated;
       }
-      const { ObjectId: NativeObjectId } = this.requireNative();
-      await this.persist(async () => {
-        try { await collection.insertOne({ ...values, _id: new NativeObjectId(liveId!), createdAt: now }); }
-        catch (error) {
-          if ((error as { code?: number }).code === 11000) return this.conflict(brandId, templateId);
-          throw error;
-        }
-      });
-      return { ...values, id: liveId!, createdAt: now };
+      const row = { ...values, id: liveId!, createdAt: now };
+      if (!(await this.persist(() => getEmailRepository().insertLive(row)))) return this.conflict(brandId, templateId);
+      return row;
     }
 
     /** A stale pruner can remove only versions older than its own committed transition.
      * The permanent head bounds it further; reservations and newer live transitions are never candidates. */
     protected async pruneHistory(brandId: string, templateId: string, committedVersion: number): Promise<void> {
-      const head = await this.persist(() => this.heads().findOne({ brandId, templateId }));
+      const head = await this.persist(() => getEmailRepository().head({ brandId, templateId }));
       if (!head) return;
       const bound = Math.min(committedVersion, head.committedVersion);
-      const rows = await this.persist(() => this.historyCollection().find({ brandId, templateId })
-        .sort({ version: -1 }).toArray());
+      const rows = await this.persist(() => getEmailRepository().history({ brandId, templateId }));
       const keep = new Set(rows.slice(0, emailAdminSetting('historyMaxVersions')).map(row => row.version));
       if (head.liveToken) keep.add(head.liveToken.revision);
       if (head.reservation !== null) keep.add(head.reservation);
       const remove = rows.filter(row => row.version < bound && !keep.has(row.version)).map(row => row.version);
-      if (remove.length) await this.persist(() => this.historyCollection().deleteMany({ brandId, templateId, version: { $in: remove } }));
+      if (remove.length) await this.persist(() => getEmailRepository().prune({ brandId, templateId }, remove));
     }
 
     /** Operator-only console tool. Inspection is read-only; actions require all writers/requests drained.
@@ -740,7 +651,7 @@ export namespace Services {
         !Number.isSafeInteger(options.expectedVersion))) {
         throw new EmailTemplateError('INVALID_TEMPLATE', 'Reconciliation requires drained writers, an actor and the inspected version.');
       }
-      let head: EmailLifecycleHead | null = await this.persist(() => this.heads().findOne({ brandId, templateId }));
+      let head: EmailLifecycleHead | null = await this.persist(() => getEmailRepository().head({ brandId, templateId }));
       const latest = await this.latestHistory(brandId, templateId);
       let live = await this.rawLive(brandId, templateId);
       const version = Math.max(head?.version ?? 0, latest?.version ?? 0, live?.revision ?? 0);
@@ -750,7 +661,7 @@ export namespace Services {
       if (action !== 'inspect' && head.version !== options.expectedVersion) return this.conflict(brandId, templateId);
       const pending = head ? head.reservation : (latest && !this.transitionMatches(live, latest) ? latest.version : null);
       const historyVersion = pending ?? head.committedVersion;
-      const history = await this.persist(() => this.historyCollection().findOne({ brandId, templateId, version: historyVersion }));
+      const history = await this.persist(() => getEmailRepository().historyEntry({ brandId, templateId, version: historyVersion }));
       const matches = Boolean(history && this.transitionMatches(live, history));
       const priorMatches = head ? this.sameToken(this.token(live), head.liveToken)
         : Boolean(history && this.sameToken(this.token(live), history.previousLiveToken));
@@ -765,7 +676,7 @@ export namespace Services {
         return summary('consistent', retained);
       }
       await this.assertReservation(brandId, templateId, pending);
-      const audited = await this.persist(() => this.reconciliations().findOne({ brandId, templateId, version: pending }));
+      const audited = await this.persist(() => getEmailRepository().audit({ brandId, templateId, version: pending }));
       const outcome = matches ? 'completed' : (audited?.outcome ?? (action === 'complete' ? 'completed' : 'rolled-back'));
       if (audited && audited.outcome !== outcome) return this.conflict(brandId, templateId);
       if (!matches && !priorMatches) return this.conflict(brandId, templateId);
@@ -775,38 +686,34 @@ export namespace Services {
       }
       // A unique audit decision selects recovery's direction BEFORE any live write.
       // Concurrent console attempts cannot choose opposite outcomes; interruption resumes this decision.
-      if (!audited) await this.persist(async () => {
-        try {
-          await this.reconciliations().insertOne({ brandId, templateId, version: pending,
-            outcome, actorId: options.actor!.id, actorDisplayName: options.actor!.name, createdAt: new Date().toISOString() });
-        } catch (error) {
-          if ((error as { code?: number }).code === 11000) return this.conflict(brandId, templateId);
-          throw error;
-        }
-      });
+      if (!audited) {
+        const recorded = await this.persist(() => getEmailRepository().appendAudit({
+          brandId, templateId, version: pending, outcome,
+          actorId: options.actor!.id, actorDisplayName: options.actor!.name, createdAt: new Date().toISOString(),
+        }));
+        if (!recorded) return this.conflict(brandId, templateId);
+      }
       if (!matches && outcome === 'completed') live = await this.applyHistory(history!);
       await this.finishReservation(brandId, templateId, pending, this.token(live),
         outcome === 'completed' ? pending : head!.committedVersion);
       const draftRetained = outcome === 'completed' && history ? await this.cleanupPublishedDraft(history) : false;
-      head = (await this.persist(() => this.heads().findOne({ brandId, templateId })))!;
+      head = (await this.persist(() => getEmailRepository().head({ brandId, templateId })))!;
       return summary(outcome, draftRetained);
     }
 
     protected async cleanupPublishedDraft(history: EmailHistoryRow): Promise<boolean> {
       if (history.draftRevision === null) return false;
       const { brandId, templateId, draftRevision } = history;
-      await this.persist(() => this.requireNative().db.collection(EmailTemplateDraft.tableName)
-        .deleteOne({ brandId, templateId, draftRevision }));
-      return Boolean(await this.persist(() => this.requireNative().db.collection(EmailTemplateDraft.tableName)
-        .findOne({ brandId, templateId })));
+      await this.persist(() => getEmailRepository().discardDraft({ brandId, templateId, draftRevision }));
+      return Boolean(await this.persist(() => getEmailRepository().draft({ brandId, templateId })));
     }
 
     /** Includes reservations with no history, and successful live writes awaiting head finalization. */
     public async reportInconsistencies(brandId: string, templateId?: string): Promise<Array<EmailAdminConsistency & { templateId: string }>> {
       await this.validateBrand(brandId);
       const scope = { brandId, ...(templateId ? { templateId } : {}) };
-      const rows = await this.persist(() => this.historyCollection().find(scope).sort({ version: -1 }).toArray());
-      const heads = await this.persist(() => this.heads().find(scope).toArray());
+      const rows = await this.persist(() => getEmailRepository().history(scope));
+      const heads = await this.persist(() => getEmailRepository().heads(scope));
       const ids = new Set([...rows.map(row => row.templateId), ...heads.map(head => head.templateId)]);
       const result: Array<EmailAdminConsistency & { templateId: string }> = [];
       for (const id of ids) {
@@ -818,45 +725,11 @@ export namespace Services {
           : last && !this.transitionMatches(live, last))) {
           result.push({ templateId: id, code: 'INCOMPLETE_LIVE_TRANSITION', version: head?.version ?? last!.version });
         } else if (last && this.transitionMatches(live, last) && last.draftRevision !== null) {
-          const draft = await this.persist(() => this.requireNative().db.collection(EmailTemplateDraft.tableName)
-            .findOne({ brandId, templateId: id, draftRevision: last.draftRevision }));
+          const draft = await this.persist(() => getEmailRepository().draft({ brandId, templateId: id, draftRevision: last.draftRevision! }));
           if (draft) result.push({ templateId: id, code: 'PUBLISHED_DRAFT_RETAINED', version: last.version });
         }
       }
       return result;
-    }
-
-    /**
-     * Native handles from the model's own datastore. ObjectId must come from the
-     * adapter's driver: sails-mongo bundles a different mongodb/bson major than
-     * redbox-core, and the driver rejects foreign BSON types.
-     */
-    protected native(): { db: Db; ObjectId: typeof ObjectId } | undefined {
-      const datastore = EmailTemplate.getDatastore() as unknown as
-        | { manager?: Db; driver?: { mongodb?: { ObjectId?: typeof ObjectId } } }
-        | undefined;
-      const db = datastore?.manager;
-      const objectId = datastore?.driver?.mongodb?.ObjectId;
-      return typeof db?.collection === 'function' && typeof objectId === 'function'
-        ? { db, ObjectId: objectId }
-        : undefined;
-    }
-
-    protected requireNative() {
-      const native = this.native();
-      if (!native) {
-        throw new EmailTemplateError(
-          'PERSISTENCE',
-          'Email template override writes require a native Mongo datastore.'
-        );
-      }
-      return native;
-    }
-
-    protected collection() {
-      return this.requireNative().db.collection<Omit<EmailTemplateAttributes, 'id'> & { _id: ObjectId }>(
-        EmailTemplate.tableName
-      );
     }
 
     protected versionCriteria(brandId: string, templateId: string, expected: EmailTemplateVersion) {
@@ -864,11 +737,10 @@ export namespace Services {
       if (!Number.isSafeInteger(revision) || revision < 1 || revision >= Number.MAX_SAFE_INTEGER) {
         throw new EmailTemplateError('INVALID_TEMPLATE', 'expected.revision must be a positive safe integer.');
       }
-      const { ObjectId: NativeObjectId } = this.requireNative();
       if (typeof expected.id !== 'string' || !/^[0-9a-f]{24}$/i.test(expected.id)) {
         throw new EmailTemplateError('INVALID_TEMPLATE', 'expected.id must be an email template override ID.');
       }
-      return { _id: new NativeObjectId(expected.id), brandId, templateId, revision };
+      return { id: expected.id, brandId, templateId, revision };
     }
   }
 }

@@ -30,18 +30,8 @@ import { emailTemplateContextKind, integrationEmailTemplateIds } from '../utilit
 import { integrationEmailContextSchema } from '../utilities/EmailContextSchema';
 import { curateEmailRecordData, renderEmailAdminPreview } from './EmailService';
 
-type DraftRow = EmailAdminContent & {
-  _id?: import('mongodb').ObjectId;
-  brandId: string;
-  templateId: string;
-  draftRevision: number;
-  baseVersion: EmailAdminToken | null;
-  restoredFromVersion: number | null;
-  updatedBy: string;
-  updatedByName: string;
-  createdAt: string;
-  updatedAt: string;
-};
+import type { DraftRow } from '../persistence/email/EmailRepository';
+import { getEmailRepository } from '../persistence/runtime';
 
 /** Strip unapproved roots and recursively copy own JSON properties without prototype keys. */
 export function filterEmailPreviewContext(value: unknown, roots = emailTemplateContextRoots()): Record<string, unknown> {
@@ -104,9 +94,6 @@ export namespace Services {
       'searchPreviewRecords',
     ];
 
-    private drafts() {
-      return this.requireNative().db.collection<DraftRow>(EmailTemplateDraft.tableName);
-    }
     private async scope(brandId: string, templateId: string) {
       await this.validateBrand(brandId);
       emailTemplateDefinition(templateId);
@@ -192,7 +179,7 @@ export namespace Services {
       const entries: EmailAdminCatalogueEntry[] = [];
       for (const templateId of [...ids].sort()) {
         const live = await this.rawLive(brandId, templateId);
-        const draft = await this.persist(() => this.drafts().findOne({ brandId, templateId }));
+        const draft = await this.persist(() => getEmailRepository().draft({ brandId, templateId }));
         const last = await this.latestHistory(brandId, templateId);
         const changes = [
           this.change(draft),
@@ -246,7 +233,7 @@ export namespace Services {
     public async getEditorState(brandId: string, templateId: string): Promise<EmailAdminEditorState> {
       const supplied = await this.getDefault(brandId, templateId);
       const live = await this.rawLive(brandId, templateId);
-      const draft = await this.persist(() => this.drafts().findOne({ brandId, templateId }));
+      const draft = await this.persist(() => getEmailRepository().draft({ brandId, templateId }));
       const last = await this.latestHistory(brandId, templateId);
       const contextKind = await emailTemplateContextKind(brandId, templateId);
       let diagnostics: EmailAdminDiagnostic[] = [];
@@ -316,27 +303,19 @@ export namespace Services {
       await this.scope(brandId, templateId);
       this.revision(expectedDraftRevision);
       const diagnostics = this.validate(content);
-      const existing = await this.persist(() => this.drafts().findOne({ brandId, templateId }));
+      const existing = await this.persist(() => getEmailRepository().draft({ brandId, templateId }));
       if ((existing?.draftRevision ?? null) !== expectedDraftRevision) return this.conflict(brandId, templateId);
       const live = await this.rawLive(brandId, templateId);
-      // Durable counter (private native collection, no REST model). Gaps on failed CAS are harmless.
-      const counter = await this.persist(() =>
-        this.requireNative()
-          .db.collection<{ _id: string; revision: number }>('emailtemplatedraftrevision')
-          .findOneAndUpdate(
-            { _id: JSON.stringify([brandId, templateId]) },
-            { $inc: { revision: 1 } },
-            { upsert: true, returnDocument: 'after', includeResultMetadata: false }
-          )
-      );
-      if (!counter || !Number.isSafeInteger(counter.revision))
+      // The durable counter survives discard and publication. Gaps on failed CAS are harmless.
+      const counter = await this.persist(() => getEmailRepository().nextDraftRevision({ brandId, templateId }));
+      if (!counter || !Number.isSafeInteger(counter))
         throw new EmailTemplateError('PERSISTENCE', 'Draft revision counter exhausted.');
       const now = new Date().toISOString();
       const values = {
         subject: content.subject,
         body: content.body,
         format: content.format,
-        draftRevision: counter.revision,
+        draftRevision: counter,
         baseVersion: existing ? existing.baseVersion : this.token(live),
         restoredFromVersion:
           restoredFromVersion === undefined ? (existing?.restoredFromVersion ?? null) : restoredFromVersion,
@@ -347,22 +326,11 @@ export namespace Services {
       let row: DraftRow;
       if (expectedDraftRevision === null) {
         const value = { ...values, uid: JSON.stringify([brandId, templateId]), brandId, templateId, createdAt: now };
-        await this.persist(async () => {
-          try {
-            await this.drafts().insertOne(value as DraftRow);
-          } catch (error) {
-            if ((error as { code?: number }).code === 11000) return this.conflict(brandId, templateId);
-            throw error;
-          }
-        });
-        row = value as DraftRow;
+        if (!(await this.persist(() => getEmailRepository().insertDraft(value)))) return this.conflict(brandId, templateId);
+        row = value;
       } else {
         const updated = await this.persist(() =>
-          this.drafts().findOneAndUpdate(
-            { brandId, templateId, draftRevision: expectedDraftRevision },
-            { $set: values },
-            { returnDocument: 'after', includeResultMetadata: false }
-          )
+          getEmailRepository().replaceDraft({ brandId, templateId, draftRevision: expectedDraftRevision }, values)
         );
         if (!updated) return this.conflict(brandId, templateId);
         row = updated;
@@ -376,9 +344,9 @@ export namespace Services {
       if (expectedDraftRevision === null)
         throw new EmailTemplateError('INVALID_TEMPLATE', 'A draft revision is required.');
       const removed = await this.persist(() =>
-        this.drafts().deleteOne({ brandId, templateId, draftRevision: expectedDraftRevision })
+        getEmailRepository().discardDraft({ brandId, templateId, draftRevision: expectedDraftRevision })
       );
-      if (removed.deletedCount !== 1) return this.conflict(brandId, templateId);
+      if (!removed) return this.conflict(brandId, templateId);
       return { discarded: true };
     }
 
@@ -391,15 +359,15 @@ export namespace Services {
     ) {
       await this.scope(brandId, templateId);
       this.revision(expectedDraftRevision);
-      const draft = await this.persist(() => this.drafts().findOne({ brandId, templateId }));
+      const draft = await this.persist(() => getEmailRepository().draft({ brandId, templateId }));
       if (!draft || draft.draftRevision !== expectedDraftRevision) return this.conflict(brandId, templateId);
       await this.commitLive(brandId, templateId, draft, expectedLiveToken, actor, draft);
       let draftRetained = true;
       try {
         const result = await this.persist(() =>
-          this.drafts().deleteOne({ brandId, templateId, draftRevision: expectedDraftRevision })
+          getEmailRepository().discardDraft({ brandId, templateId, draftRevision: expectedDraftRevision })
         );
-        draftRetained = result.deletedCount !== 1;
+        draftRetained = !result;
       } catch {
         this.updateChronicle({ emailPublishedDraftCleanup: 'failed' }, [], 'warn');
       }
@@ -420,12 +388,12 @@ export namespace Services {
     public async listHistory(brandId: string, templateId: string): Promise<EmailAdminHistory[]> {
       await this.scope(brandId, templateId);
       const rows = await this.persist(() =>
-        this.historyCollection().find({ brandId, templateId }).sort({ version: -1 }).toArray()
+        getEmailRepository().history({ brandId, templateId })
       );
       const live = await this.rawLive(brandId, templateId);
       // A pending latest reservation is explicitly marked unapplied and cannot be restored.
-      const head = await this.persist(() => this.heads().findOne({ brandId, templateId }));
-      const rolledBack = new Set((await this.persist(() => this.reconciliations().find({ brandId, templateId }).toArray()))
+      const head = await this.persist(() => getEmailRepository().head({ brandId, templateId }));
+      const rolledBack = new Set((await this.persist(() => getEmailRepository().audits({ brandId, templateId })))
         .filter(entry => entry.outcome === 'rolled-back').map(entry => entry.version));
       const pending = rows.find(row => row.version === head?.reservation);
       const latestVersion = pending && !rolledBack.has(pending.version) && this.transitionMatches(live, pending)

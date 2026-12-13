@@ -59,14 +59,8 @@ describe('Email template administration', () => {
     });
     setupServiceTestGlobals(mock);
     mongo = new EmailMongoFake();
-    (global as any).EmailTemplate = {
-      tableName: 'emailtemplate',
-      getDatastore: mongo.datastore,
-      findOne: async (criteria: any) => [...mongo.live.values()].find(row => mongo.matches(row, criteria)),
-      find: async (criteria: any) => [...mongo.live.values()].filter(row => mongo.matches(row, criteria)),
-    };
-    (global as any).EmailTemplateDraft = { tableName: 'emailtemplatedraft' };
-    (global as any).EmailTemplateHistory = { tableName: 'emailtemplatehistory' };
+    const repository = mongo.repository();
+    sinon.stub(require('../../src/persistence/email/runtime'), 'getEmailRepository').returns(repository);
     (global as any).BrandingConfig = {
       findOne: async ({ id }: any) => (['a', 'b'].includes(id) ? { id, name: id } : null),
     };
@@ -99,9 +93,6 @@ describe('Email template administration', () => {
     cleanupServiceTestGlobals();
     if (previousSails !== undefined) (global as any).sails = previousSails;
     for (const key of [
-      'EmailTemplate',
-      'EmailTemplateDraft',
-      'EmailTemplateHistory',
       'BrandingConfig',
       'BrandingService',
       'RecordsService',
@@ -233,7 +224,7 @@ describe('Email template administration', () => {
     const heads = mongo.collection('emailtemplatelifecyclehead');
     const reserve = heads.findOneAndUpdate;
     let paused = false;
-    sinon.stub(delayed as any, 'heads').returns({ ...heads, findOneAndUpdate: async (criteria: any, update: any, opts: any) => {
+    sinon.stub(heads, 'findOneAndUpdate').callsFake(async (criteria: any, update: any, opts: any) => {
       if (!paused) {
         paused = true;
         const winner = await live.create('a', 'notice', content('Winner'));
@@ -241,7 +232,7 @@ describe('Email template administration', () => {
         assert.deepEqual((await admin.listHistory('a', 'notice')).map(row => row.version), [2]);
       }
       return reserve(criteria, update, opts);
-    } });
+    });
     await assert.rejects(delayed.create('a', 'notice', content('Stale')), { code: 'REVISION_CONFLICT' });
     assert.equal(await live.get('a', 'notice'), null);
     assert.deepEqual(await live.reportInconsistencies('a'), []);
@@ -251,12 +242,13 @@ describe('Email template administration', () => {
     mock.config.emailnotification.settings.historyMaxVersions = 1;
     const delayed = new TemplateServices.EmailTemplates();
     const history = mongo.collection('emailtemplatehistory');
-    sinon.stub(delayed as any, 'historyCollection').returns({ ...history, insertOne: async (row: any) => {
+    const insert = history.insertOne;
+    sinon.stub(history, 'insertOne').callThrough().onFirstCall().callsFake(async (row: any) => {
       await live.reconcileTransition('a', 'notice', { action: 'rollback', expectedVersion: 1, writersQuiesced: true, actor });
       const next = await live.create('a', 'notice', content('Winner'));
       await live.reset('a', 'notice', { id: next.id, revision: next.revision });
-      return history.insertOne(row);
-    } });
+      return insert(row);
+    });
     await assert.rejects(delayed.create('a', 'notice', content('Stale')), { code: 'REVISION_CONFLICT' });
     assert.equal(await live.get('a', 'notice'), null);
     assert.equal((await admin.getHistoryVersion('a', 'notice', 1)).applied, false);
@@ -275,7 +267,7 @@ describe('Email template administration', () => {
     mock.config.emailnotification.settings.historyMaxVersions = 1;
     const oldPruner = new TemplateServices.EmailTemplates();
     let heldVersion = 0;
-    sinon.stub(oldPruner as any, 'pruneHistory').callsFake(async (_b: string, _t: string, v: number) => { heldVersion = v; });
+    sinon.stub(oldPruner as any, 'pruneHistory').callsFake(async (...args: unknown[]) => { heldVersion = Number(args[2]); });
     const one = await oldPruner.create('a', 'notice', content('One'));
     const two = await live.update('a', 'notice', content('Two'), { id: one.id, revision: one.revision });
     sinon.stub(mongo.collection('emailtemplate'), 'findOneAndUpdate').rejects(new Error('failed write'));
@@ -324,7 +316,7 @@ describe('Email template administration', () => {
     assert.equal((await live.reconcileTransition('a', 'notice', options(4, 'complete'))).outcome, 'completed');
     assert.equal(await live.get('a', 'notice'), null);
     assert.equal((await live.create('a', 'notice', content('Five'))).revision, 5);
-    assert.equal(mongo.stores.get('emailtemplatereconciliation')!.size, 3);
+    assert.equal(mongo.stores.get('emailtemplatereconciliation')?.size ?? 0, 3);
     assert.deepEqual(await live.reportInconsistencies('a'), []);
   });
   it('inspects without writes and reconciles a headless failed create after a legacy reset', async () => {
@@ -352,7 +344,7 @@ describe('Email template administration', () => {
     write.restore();
     mongo.live.get(JSON.stringify(['a', 'notice'])).revision = 99;
     await assert.rejects(live.reconcileTransition('a', 'notice', { action: 'rollback', expectedVersion: 99, writersQuiesced: true, actor }), { code: 'REVISION_CONFLICT' });
-    assert.equal(mongo.stores.get('emailtemplatereconciliation')!.size, 0);
+    assert.equal(mongo.stores.get('emailtemplatereconciliation')?.size ?? 0, 0);
     assert.equal(mongo.live.get(JSON.stringify(['a', 'notice'])).revision, 99);
   });
   it('rolls back a reservation with no history and keeps its version consumed', async () => {
@@ -394,7 +386,7 @@ describe('Email template administration', () => {
     ]);
     assert.equal(outcomes.filter(value => value.status === 'fulfilled').length, 1);
     assert.equal((outcomes.find(value => value.status === 'rejected') as PromiseRejectedResult).reason.code, 'REVISION_CONFLICT');
-    assert.equal(mongo.stores.get('emailtemplatereconciliation')!.size, 1);
+    assert.equal(mongo.stores.get('emailtemplatereconciliation')?.size ?? 0, 1);
     assert.equal((await live.reconcileTransition('a', 'notice')).outcome, 'consistent');
   });
   it('keeps recovery resumable if audit is durable but head finalization fails', async () => {

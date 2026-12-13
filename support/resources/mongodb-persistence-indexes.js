@@ -128,3 +128,8 @@ stagedStorage.getCollection("deletedrecord").createIndex({"deletedRecordMetadata
 stagedStorage.getCollection("deletedrecord").createIndex({"brandId": 1, "redboxOid": 1},{"name": "brandId_1_redboxOid_1", "collation": {"locale": "simple"}});
 stagedStorage.getCollection("recordidentity").createIndex({"redboxOid": 1},{"unique": true, "name": "redboxOid_1", "collation": {"locale": "simple"}});
 stagedStorage.getCollection("record").createIndex({"figshareSyncIntent.pending": 1, "figshareSyncIntent.readiness": 1, "figshareSyncIntent.requestedAt": 1},{"name": "figshareSyncIntent.pending_1_figshareSyncIntent.readiness_1_figshareSyncIntent.requestedAt_1", "collation": {"locale": "simple"}});
+application.getCollection('emailtemplate').createIndex({ brandId: 1, templateId: 1 }, { unique: true, name: 'brandId_1_templateId_1' });
+application.getCollection('emailtemplatedraft').createIndex({ brandId: 1, templateId: 1 }, { unique: true, name: 'brandId_1_templateId_1' });
+application.getCollection('emailtemplatehistory').createIndex({ brandId: 1, templateId: 1, version: 1 }, { unique: true, name: 'brandId_1_templateId_1_version_1' });
+application.getCollection('emailtemplatelifecyclehead').createIndex({ brandId: 1, templateId: 1 }, { unique: true, name: 'brandId_1_templateId_1' });
+application.getCollection('emailtemplatereconciliation').createIndex({ brandId: 1, templateId: 1, version: 1 }, { unique: true, name: 'brandId_1_templateId_1_version_1' });

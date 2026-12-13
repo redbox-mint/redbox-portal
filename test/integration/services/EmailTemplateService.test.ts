@@ -1,3 +1,4 @@
+import { getBrandingRepository, getEmailRepository, mongoDatabase } from '@researchdatabox/redbox-core';
 import assert from 'node:assert/strict';
 import * as sinon from 'sinon';
 import * as nodemailer from 'nodemailer';
@@ -9,10 +10,13 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { firstValueFrom } from 'rxjs';
 
-// Real Waterline + Mongo coverage: run through the standard lifted Mocha suite.
+// Managed repository + Mongo coverage: run through the standard lifted Mocha suite.
 describe('EmailTemplateService persistence', function () {
   this.timeout(30000);
+  const collections = ['emailtemplate', 'emailtemplatedraft', 'emailtemplatehistory',
+    'emailtemplatelifecyclehead', 'emailtemplatereconciliation'];
   let brands: any[];
+  let db: Awaited<ReturnType<typeof mongoDatabase>>;
   let directory: string;
   let previousSettings: any;
   let previousTemplates: any;
@@ -23,6 +27,7 @@ describe('EmailTemplateService persistence', function () {
     firstValueFrom(EmailService.buildFromTemplate(templateId, { name: 'Reader' }, { brandId })) as Promise<any>;
 
   before(async function () {
+    db = await mongoDatabase(sails, 'mongodb');
     directory = mkdtempSync(join(tmpdir(), 'persisted-email-'));
     writeFileSync(join(directory, 'supplied.hbs'), 'Supplied body {{name}}');
     previousSettings = sails.config.emailnotification.settings;
@@ -33,21 +38,16 @@ describe('EmailTemplateService persistence', function () {
       [templateId]: { subject: 'Supplied {{name}}', template: 'supplied', format: 'text' },
     };
     brands = await Promise.all(
-      ['a', 'b'].map(suffix => BrandingConfig.create({ name: `email-persistence-${Date.now()}-${suffix}` }).fetch())
+      ['a', 'b'].map(suffix => getBrandingRepository().createBrand({ name: `email-persistence-${Date.now()}-${suffix}` }))
     );
   });
 
   afterEach(async function () {
     sinon.restore();
     if (brands) {
-      const criteria = { brandId: { in: brands.map(brand => brand.id) } };
-      await EmailTemplate.destroy(criteria);
-      await EmailTemplateDraft.destroy(criteria);
-      await EmailTemplateHistory.destroy(criteria);
-      for (const name of ['emailtemplatelifecyclehead', 'emailtemplatereconciliation'])
-        await EmailTemplate.getDatastore().manager.collection(name).deleteMany({ brandId: { $in: brands.map(brand => brand.id) } });
-      await EmailTemplate.getDatastore()
-        .manager.collection('emailtemplatedraftrevision')
+      for (const name of collections)
+        await db.collection(name).deleteMany({ brandId: { $in: brands.map(brand => brand.id) } });
+      await db.collection<{ _id: string }>('emailtemplatedraftrevision')
         .deleteMany({
           _id: { $in: brands.map(brand => JSON.stringify([brand.id, templateId])) },
         });
@@ -57,14 +57,13 @@ describe('EmailTemplateService persistence', function () {
   after(async function () {
     sails.config.emailnotification.settings = previousSettings;
     sails.config.emailnotification.templates = previousTemplates;
-    if (brands) await BrandingConfig.destroy({ id: { in: brands.map(brand => brand.id) } });
+    if (brands) await db.collection('brandingconfig').deleteMany({ name: { $in: brands.map(brand => brand.name) } });
     if (directory) rmSync(directory, { recursive: true, force: true });
   });
 
-  it('creates an actual unique compound index, including under migrate:safe bootstrap', async function () {
+  it('requires the unique compound index under migrate:safe bootstrap', async function () {
     await EmailTemplateService.bootstrap();
-    const db = EmailTemplate.getDatastore().manager as any;
-    const indexes = await db.collection(EmailTemplate.tableName).indexes();
+    const indexes = await db.collection('emailtemplate').indexes();
     assert.ok(indexes.some((index: any) => index.unique && index.key.brandId === 1 && index.key.templateId === 1));
     const created = await EmailTemplateService.create(brands[0].id, templateId, content('A'), 'editor');
     assert.equal(created.revision, 1);
@@ -76,19 +75,19 @@ describe('EmailTemplateService persistence', function () {
     });
     // Bypass the service to verify DB uniqueness rather than a service-only check.
     await assert.rejects(
-      EmailTemplate.create({
+      db.collection('emailtemplate').insertOne({
         ...content('Raw duplicate'),
         uid: 'different-uid',
         brandId: brands[0].id,
         templateId,
         revision: 1,
-      }).fetch()
+      })
     );
   });
 
   it('keeps two tenant overrides distinct and observes edits/reset on the next send', async function () {
     assert.equal((await render(brands[0].id)).body, 'Supplied body Reader');
-    assert.equal(await EmailTemplate.count({ brandId: { in: brands.map(brand => brand.id) } }), 0);
+    assert.equal(await db.collection('emailtemplate').countDocuments({ brandId: { $in: brands.map(brand => brand.id) } }), 0);
     const supplied = await EmailTemplateService.getDefault(brands[0].id, templateId);
     assert.equal(supplied.format, 'text');
     const createdA = await EmailTemplateService.create(brands[0].id, templateId, content('A'));
@@ -156,14 +155,13 @@ describe('EmailTemplateService persistence', function () {
     assert.equal(creates.filter(result => result.status === 'fulfilled').length, 1);
     const rejected = creates.find(result => result.status === 'rejected') as PromiseRejectedResult;
     assert.equal(rejected.reason.code, 'REVISION_CONFLICT');
-    assert.equal(await EmailTemplate.count({ brandId: brands[0].id, templateId }), 1);
+    assert.equal(await db.collection('emailtemplate').countDocuments({ brandId: brands[0].id, templateId }), 1);
   });
 
   it('surfaces corrupt stored content rather than rendering the supplied default', async function () {
     await EmailTemplateService.create(brands[0].id, templateId, content('Initial'));
-    const db = EmailTemplate.getDatastore().manager as any;
     await db
-      .collection(EmailTemplate.tableName)
+      .collection('emailtemplate')
       .updateOne({ brandId: brands[0].id, templateId }, { $set: { body: '{{#if broken}}' } });
     const result = await render(brands[0].id);
     assert.equal(result.status, 500);
@@ -210,9 +208,8 @@ describe('EmailTemplateService persistence', function () {
       assert.equal(failed.ex.code, 'INVALID_TEMPLATE');
       assert.equal((await render(brands[1].id)).status, 200);
       // Simulate a legacy/raw writer bypassing the service's current validation.
-      const db = EmailTemplate.getDatastore().manager as any;
       await db
-        .collection(EmailTemplate.tableName)
+        .collection('emailtemplate')
         .updateOne({ brandId: brands[0].id, templateId }, { $set: { body: '{{> forbiddenPartial}}' } });
       const partial = (await EmailTemplateService.reportInvalidOverrides(brands[0].id))[0];
       assert.equal(partial.diagnostic.reason, 'UNSUPPORTED_CONSTRUCT');
@@ -298,10 +295,9 @@ describe('EmailTemplateService persistence', function () {
       );
     };
 
-    it('creates real unique draft/history indexes and exactly one of two concurrent publishes wins', async function () {
-      const db = EmailTemplate.getDatastore().manager;
-      for (const model of [EmailTemplateDraft, EmailTemplateHistory]) {
-        const indexes = await db.collection(model.tableName).indexes();
+    it('checks draft/history uniqueness and admits one of two concurrent publishes', async function () {
+      for (const model of ['emailtemplatedraft', 'emailtemplatehistory']) {
+        const indexes = await db.collection(model).indexes();
         assert.ok(indexes.some((index: any) => index.unique && index.key.brandId === 1 && index.key.templateId === 1));
       }
       const saved = await draft(brands[0].id);
@@ -315,28 +311,24 @@ describe('EmailTemplateService persistence', function () {
       assert.equal((await render(brands[0].id)).subject, 'Draft Reader');
     });
 
-    it('creates the permanent head index and fences delayed first-use reservation after pruning/reset', async function () {
-      const db = EmailTemplate.getDatastore().manager;
+    it('checks the permanent head index and fences delayed first-use reservation after pruning/reset', async function () {
       const indexes = await db.collection('emailtemplatelifecyclehead').indexes();
       assert.ok(indexes.some((index: any) => index.unique && index.key.brandId === 1 && index.key.templateId === 1));
       const settings = sails.config.emailnotification.settings;
       sails.config.emailnotification.settings = { ...settings, historyMaxVersions: 1 };
       try {
         const delayed = new TemplateServices.EmailTemplates();
-        const heads = (delayed as any).heads();
-        const reserve = heads.findOneAndUpdate.bind(heads);
+        const repository = getEmailRepository();
+        const reserve = repository.reserve;
         let paused = false;
-        sinon.stub(delayed as any, 'heads').returns({
-          findOne: heads.findOne.bind(heads), insertOne: heads.insertOne.bind(heads),
-          findOneAndUpdate: async (...args: any[]) => {
-            if (!paused) {
-              paused = true;
-              const winner = await EmailTemplateService.create(brands[0].id, templateId, content('Winner'));
-              await EmailTemplateService.reset(brands[0].id, templateId, version(winner));
-              assert.deepEqual((await EmailTemplateAdminService.listHistory(brands[0].id, templateId)).map(row => row.version), [2]);
-            }
-            return reserve(...args);
-          },
+        sinon.stub(repository, 'reserve').callsFake(async (...args) => {
+          if (!paused) {
+            paused = true;
+            const winner = await EmailTemplateService.create(brands[0].id, templateId, content('Winner'));
+            await EmailTemplateService.reset(brands[0].id, templateId, version(winner));
+            assert.deepEqual((await EmailTemplateAdminService.listHistory(brands[0].id, templateId)).map(row => row.version), [2]);
+          }
+          return reserve(...args);
         });
         await assert.rejects(delayed.create(brands[0].id, templateId, content('Delayed') as any), { code: 'REVISION_CONFLICT' });
         assert.equal(await EmailTemplateService.get(brands[0].id, templateId), null);
@@ -390,7 +382,7 @@ describe('EmailTemplateService persistence', function () {
       await assert.rejects(service.reset(brandId, templateId, version(five)));
       assert.equal((await recover(6, 'rollback')).outcome, 'completed');
       assert.deepEqual(await EmailTemplateService.reportInconsistencies(brandId), []);
-      const evidence = await EmailTemplate.getDatastore().manager.collection('emailtemplatereconciliation').find({ brandId, templateId }).toArray();
+      const evidence = await db.collection('emailtemplatereconciliation').find({ brandId, templateId }).toArray();
       assert.equal(evidence.length, 4);
       assert.ok(evidence.every(row => !Object.hasOwn(row, 'subject') && !Object.hasOwn(row, 'body')));
     });
@@ -398,11 +390,7 @@ describe('EmailTemplateService persistence', function () {
     it('recovers a real head reservation whose history insert failed without reusing its version', async function () {
       const service = new TemplateServices.EmailTemplates();
       const brandId = brands[0].id;
-      const history = (service as any).historyCollection();
-      sinon.stub(service as any, 'historyCollection').returns({
-        insertOne: async () => { throw new Error('history insert failed'); },
-        findOne: history.findOne.bind(history),
-      });
+      sinon.stub(getEmailRepository(), 'appendHistory').callThrough().onFirstCall().rejects(new Error('history insert failed'));
       await assert.rejects(service.create(brandId, templateId, content('Missing history') as any), { code: 'PERSISTENCE' });
       const inspection = await EmailTemplateService.reconcileTransition(brandId, templateId);
       assert.equal(inspection.historyPresent, false);
@@ -439,7 +427,7 @@ describe('EmailTemplateService persistence', function () {
       await EmailTemplateService.reset(brandId, templateId, version(one));
       sinon.stub(service as any, 'applyHistory').rejects(new Error('failed create'));
       await assert.rejects(service.create(brandId, templateId, content('Three') as any));
-      await EmailTemplate.getDatastore().manager.collection('emailtemplatelifecyclehead').deleteMany({ brandId, templateId });
+      await db.collection('emailtemplatelifecyclehead').deleteMany({ brandId, templateId });
       const inspection = await EmailTemplateService.reconcileTransition(brandId, templateId);
       assert.equal(inspection.committedVersion, 2);
       await EmailTemplateService.reconcileTransition(brandId, templateId, {
@@ -451,8 +439,11 @@ describe('EmailTemplateService persistence', function () {
 
     it('bootstraps legacy live rows without history safely under concurrent first use', async function () {
       const brandId = brands[0].id;
-      const legacy = await EmailTemplate.create({ uid: JSON.stringify([brandId, templateId]), brandId, templateId,
-        ...content('Legacy'), revision: 12 }).fetch();
+      const { insertedId } = await db.collection('emailtemplate').insertOne({
+        uid: JSON.stringify([brandId, templateId]), brandId, templateId, ...content('Legacy'), revision: 12,
+        createdAt: '2020-01-01T00:00:00.000Z', updatedAt: '2020-01-01T00:00:00.000Z',
+      });
+      const legacy = { id: insertedId.toHexString(), revision: 12 };
       onlyOneWinner(await Promise.allSettled([
         EmailTemplateService.update(brandId, templateId, content('First'), version(legacy)),
         EmailTemplateService.update(brandId, templateId, content('Second'), version(legacy)),
@@ -476,23 +467,18 @@ describe('EmailTemplateService persistence', function () {
     it('retains a newer draft saved after history reservation but before publication cleanup', async function () {
       const service = new AdminServices.EmailTemplateAdmin();
       const saved = await draft(brands[0].id);
-      const history = (service as any).historyCollection();
-      const insert = history.insertOne.bind(history);
-      sinon.stub(service as any, 'historyCollection').returns({
-        findOne: history.findOne.bind(history),
-        find: history.find.bind(history),
-        deleteMany: history.deleteMany.bind(history),
-        insertOne: async (row: any) => {
-          const result = await insert(row);
-          await EmailTemplateAdminService.saveDraft(
-            brands[0].id,
-            templateId,
-            content('Autosaved') as any,
-            saved.draft.draftRevision,
-            actor
-          );
-          return result;
-        },
+      const repository = getEmailRepository();
+      const insert = repository.appendHistory;
+      sinon.stub(repository, 'appendHistory').callsFake(async row => {
+        const result = await insert(row);
+        await EmailTemplateAdminService.saveDraft(
+          brands[0].id,
+          templateId,
+          content('Autosaved') as any,
+          saved.draft.draftRevision,
+          actor
+        );
+        return result;
       });
       const result = await service.publish(brands[0].id, templateId, saved.draft.draftRevision, null, actor);
       assert.equal(result.draftRetained, true);
@@ -524,11 +510,7 @@ describe('EmailTemplateService persistence', function () {
       const first = await EmailTemplateService.create(brands[0].id, templateId, content('Previous'));
       const saved = await draft(brands[0].id);
       const service = new AdminServices.EmailTemplateAdmin();
-      sinon.stub(service as any, 'collection').returns({
-        findOneAndUpdate: async () => {
-          throw new Error('Simulated after-history failure');
-        },
-      });
+      sinon.stub(getEmailRepository(), 'replaceLive').rejects(new Error('Simulated after-history failure'));
       await assert.rejects(
         service.publish(brands[0].id, templateId, saved.draft.draftRevision, version(first), actor),
         { code: 'PERSISTENCE' }
@@ -645,7 +627,7 @@ describe('EmailTemplateService persistence', function () {
       csrf = await login(adminAgent, 'admin', 'rbadmin');
       const brand = BrandingService.getDefault();
       const username = `email-preview-reader-${Date.now()}`;
-      const user = await firstValueFrom(
+      const user = await firstValueFrom<{ id: string }>(
         UsersService.addLocalUser(username, 'Preview Reader', `${username}@example.edu`, 'RBTest123!')
       );
       researcherId = String(user.id);
@@ -666,8 +648,9 @@ describe('EmailTemplateService persistence', function () {
       await Record.destroy({ redboxOid: { in: recordIds } });
       if (researcherId) await User.destroy({ id: researcherId });
       const brand = BrandingService.getDefault();
-      for (const model of [EmailTemplate, EmailTemplateDraft, EmailTemplateHistory])
-        await model.destroy({ brandId: brand.id, templateId });
+      for (const model of collections)
+        await db.collection(model).deleteMany({ brandId: brand.id, templateId });
+      await db.collection<{ _id: string }>('emailtemplatedraftrevision').deleteOne({ _id: JSON.stringify([brand.id, templateId]) });
     });
 
     it('serves the authorized admin page shell and expected Angular bundle names', async function () {
@@ -723,8 +706,8 @@ describe('EmailTemplateService persistence', function () {
         .expect(200);
       assert.equal(result.body.draft.updatedByName, 'Local Admin');
       const defaultBrandId = BrandingService.getDefault().id;
-      assert.ok(await EmailTemplateDraft.findOne({ brandId: defaultBrandId, templateId }));
-      assert.equal(await EmailTemplateDraft.findOne({ brandId: brands[1].id, templateId }), undefined);
+      assert.ok(await getEmailRepository().draft({ brandId: defaultBrandId, templateId }));
+      assert.equal(await getEmailRepository().draft({ brandId: brands[1].id, templateId }), null);
       await request(adminAgent, 'delete', `/templates/${templateId}/draft`, csrf)
         .send({ expectedDraftRevision: result.body.draft.draftRevision })
         .expect(200);

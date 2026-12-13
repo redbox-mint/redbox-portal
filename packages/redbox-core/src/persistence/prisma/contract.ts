@@ -2,6 +2,97 @@ import { defineContract, field, index, model } from '@prisma/orm-mongo/contract-
 
 export const contract = defineContract({
   models: {
+    EmailTemplate: model('EmailTemplate', {
+      collection: 'emailtemplate',
+      fields: {
+        _id: field.objectId(),
+        brandId: field.string().optional(),
+        templateId: field.string().optional(),
+        uid: field.string().optional(),
+        subject: field.string().optional(),
+        body: field.string().optional(),
+        format: field.string().optional(),
+        revision: field.double().optional(),
+        defaultHash: field.string().optional(),
+        updatedBy: field.string().optional(),
+        updatedByName: field.string().optional(),
+        createdAt: field.string().optional(),
+        updatedAt: field.string().optional(),
+      },
+    }),
+    EmailTemplateDraft: model('EmailTemplateDraft', {
+      collection: 'emailtemplatedraft',
+      fields: {
+        _id: field.objectId(),
+        brandId: field.string().optional(),
+        templateId: field.string().optional(),
+        uid: field.string().optional(),
+        subject: field.string().optional(),
+        body: field.string().optional(),
+        format: field.string().optional(),
+        draftRevision: field.double().optional(),
+        baseVersion: field.json().optional(),
+        restoredFromVersion: field.double().optional(),
+        updatedBy: field.string().optional(),
+        updatedByName: field.string().optional(),
+        createdAt: field.string().optional(),
+        updatedAt: field.string().optional(),
+      },
+    }),
+    EmailTemplateHistory: model('EmailTemplateHistory', {
+      collection: 'emailtemplatehistory',
+      fields: {
+        _id: field.objectId(),
+        brandId: field.string().optional(),
+        templateId: field.string().optional(),
+        version: field.double().optional(),
+        event: field.string().optional(),
+        subject: field.string().optional(),
+        body: field.string().optional(),
+        format: field.string().optional(),
+        restoredFromVersion: field.double().optional(),
+        defaultHash: field.string().optional(),
+        liveId: field.string().optional(),
+        previousLiveToken: field.json().optional(),
+        draftRevision: field.double().optional(),
+        actorId: field.string().optional(),
+        actorDisplayName: field.string().optional(),
+        createdAt: field.string().optional(),
+      },
+    }),
+    EmailTemplateLifecycleHead: model('EmailTemplateLifecycleHead', {
+      collection: 'emailtemplatelifecyclehead',
+      fields: {
+        _id: field.objectId(),
+        brandId: field.string().optional(),
+        templateId: field.string().optional(),
+        version: field.double().optional(),
+        committedVersion: field.double().optional(),
+        liveToken: field.json().optional(),
+        reservation: field.double().optional(),
+      },
+    }),
+    EmailTemplateReconciliation: model('EmailTemplateReconciliation', {
+      collection: 'emailtemplatereconciliation',
+      fields: {
+        _id: field.objectId(),
+        brandId: field.string().optional(),
+        templateId: field.string().optional(),
+        version: field.double().optional(),
+        outcome: field.string().optional(),
+        actorId: field.string().optional(),
+        actorDisplayName: field.string().optional(),
+        createdAt: field.string().optional(),
+      },
+    }),
+    EmailTemplateDraftRevision: model('EmailTemplateDraftRevision', {
+      collection: 'emailtemplatedraftrevision',
+      fields: {
+        _id: field.string(),
+        revision: field.double().optional(),
+      },
+    }),
+
     Counter: model('Counter', {
       collection: 'counter',
       fields: {

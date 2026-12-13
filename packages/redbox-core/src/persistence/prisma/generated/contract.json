@@ -44,6 +44,30 @@
       "model": "DashboardType",
       "namespace": "__unbound__"
     },
+    "emailtemplate": {
+      "model": "EmailTemplate",
+      "namespace": "__unbound__"
+    },
+    "emailtemplatedraft": {
+      "model": "EmailTemplateDraft",
+      "namespace": "__unbound__"
+    },
+    "emailtemplatedraftrevision": {
+      "model": "EmailTemplateDraftRevision",
+      "namespace": "__unbound__"
+    },
+    "emailtemplatehistory": {
+      "model": "EmailTemplateHistory",
+      "namespace": "__unbound__"
+    },
+    "emailtemplatelifecyclehead": {
+      "model": "EmailTemplateLifecycleHead",
+      "namespace": "__unbound__"
+    },
+    "emailtemplatereconciliation": {
+      "model": "EmailTemplateReconciliation",
+      "namespace": "__unbound__"
+    },
     "figsharesync": {
       "model": "FigshareSync",
       "namespace": "__unbound__"
@@ -1349,6 +1373,666 @@
                 },
                 "updatedAt": {
                   "field": "updatedAt"
+                }
+              }
+            }
+          },
+          "EmailTemplate": {
+            "fields": {
+              "_id": {
+                "nullable": false,
+                "type": {
+                  "codecId": "mongo/objectId@1",
+                  "kind": "scalar"
+                }
+              },
+              "body": {
+                "nullable": true,
+                "type": {
+                  "codecId": "mongo/string@1",
+                  "kind": "scalar"
+                }
+              },
+              "brandId": {
+                "nullable": true,
+                "type": {
+                  "codecId": "mongo/string@1",
+                  "kind": "scalar"
+                }
+              },
+              "createdAt": {
+                "nullable": true,
+                "type": {
+                  "codecId": "mongo/string@1",
+                  "kind": "scalar"
+                }
+              },
+              "defaultHash": {
+                "nullable": true,
+                "type": {
+                  "codecId": "mongo/string@1",
+                  "kind": "scalar"
+                }
+              },
+              "format": {
+                "nullable": true,
+                "type": {
+                  "codecId": "mongo/string@1",
+                  "kind": "scalar"
+                }
+              },
+              "revision": {
+                "nullable": true,
+                "type": {
+                  "codecId": "mongo/double@1",
+                  "kind": "scalar"
+                }
+              },
+              "subject": {
+                "nullable": true,
+                "type": {
+                  "codecId": "mongo/string@1",
+                  "kind": "scalar"
+                }
+              },
+              "templateId": {
+                "nullable": true,
+                "type": {
+                  "codecId": "mongo/string@1",
+                  "kind": "scalar"
+                }
+              },
+              "uid": {
+                "nullable": true,
+                "type": {
+                  "codecId": "mongo/string@1",
+                  "kind": "scalar"
+                }
+              },
+              "updatedAt": {
+                "nullable": true,
+                "type": {
+                  "codecId": "mongo/string@1",
+                  "kind": "scalar"
+                }
+              },
+              "updatedBy": {
+                "nullable": true,
+                "type": {
+                  "codecId": "mongo/string@1",
+                  "kind": "scalar"
+                }
+              },
+              "updatedByName": {
+                "nullable": true,
+                "type": {
+                  "codecId": "mongo/string@1",
+                  "kind": "scalar"
+                }
+              }
+            },
+            "relations": {},
+            "storage": {
+              "collection": "emailtemplate",
+              "fields": {
+                "_id": {
+                  "field": "_id"
+                },
+                "body": {
+                  "field": "body"
+                },
+                "brandId": {
+                  "field": "brandId"
+                },
+                "createdAt": {
+                  "field": "createdAt"
+                },
+                "defaultHash": {
+                  "field": "defaultHash"
+                },
+                "format": {
+                  "field": "format"
+                },
+                "revision": {
+                  "field": "revision"
+                },
+                "subject": {
+                  "field": "subject"
+                },
+                "templateId": {
+                  "field": "templateId"
+                },
+                "uid": {
+                  "field": "uid"
+                },
+                "updatedAt": {
+                  "field": "updatedAt"
+                },
+                "updatedBy": {
+                  "field": "updatedBy"
+                },
+                "updatedByName": {
+                  "field": "updatedByName"
+                }
+              }
+            }
+          },
+          "EmailTemplateDraft": {
+            "fields": {
+              "_id": {
+                "nullable": false,
+                "type": {
+                  "codecId": "mongo/objectId@1",
+                  "kind": "scalar"
+                }
+              },
+              "baseVersion": {
+                "nullable": true,
+                "type": {
+                  "codecId": "mongo/json@1",
+                  "kind": "scalar"
+                }
+              },
+              "body": {
+                "nullable": true,
+                "type": {
+                  "codecId": "mongo/string@1",
+                  "kind": "scalar"
+                }
+              },
+              "brandId": {
+                "nullable": true,
+                "type": {
+                  "codecId": "mongo/string@1",
+                  "kind": "scalar"
+                }
+              },
+              "createdAt": {
+                "nullable": true,
+                "type": {
+                  "codecId": "mongo/string@1",
+                  "kind": "scalar"
+                }
+              },
+              "draftRevision": {
+                "nullable": true,
+                "type": {
+                  "codecId": "mongo/double@1",
+                  "kind": "scalar"
+                }
+              },
+              "format": {
+                "nullable": true,
+                "type": {
+                  "codecId": "mongo/string@1",
+                  "kind": "scalar"
+                }
+              },
+              "restoredFromVersion": {
+                "nullable": true,
+                "type": {
+                  "codecId": "mongo/double@1",
+                  "kind": "scalar"
+                }
+              },
+              "subject": {
+                "nullable": true,
+                "type": {
+                  "codecId": "mongo/string@1",
+                  "kind": "scalar"
+                }
+              },
+              "templateId": {
+                "nullable": true,
+                "type": {
+                  "codecId": "mongo/string@1",
+                  "kind": "scalar"
+                }
+              },
+              "uid": {
+                "nullable": true,
+                "type": {
+                  "codecId": "mongo/string@1",
+                  "kind": "scalar"
+                }
+              },
+              "updatedAt": {
+                "nullable": true,
+                "type": {
+                  "codecId": "mongo/string@1",
+                  "kind": "scalar"
+                }
+              },
+              "updatedBy": {
+                "nullable": true,
+                "type": {
+                  "codecId": "mongo/string@1",
+                  "kind": "scalar"
+                }
+              },
+              "updatedByName": {
+                "nullable": true,
+                "type": {
+                  "codecId": "mongo/string@1",
+                  "kind": "scalar"
+                }
+              }
+            },
+            "relations": {},
+            "storage": {
+              "collection": "emailtemplatedraft",
+              "fields": {
+                "_id": {
+                  "field": "_id"
+                },
+                "baseVersion": {
+                  "field": "baseVersion"
+                },
+                "body": {
+                  "field": "body"
+                },
+                "brandId": {
+                  "field": "brandId"
+                },
+                "createdAt": {
+                  "field": "createdAt"
+                },
+                "draftRevision": {
+                  "field": "draftRevision"
+                },
+                "format": {
+                  "field": "format"
+                },
+                "restoredFromVersion": {
+                  "field": "restoredFromVersion"
+                },
+                "subject": {
+                  "field": "subject"
+                },
+                "templateId": {
+                  "field": "templateId"
+                },
+                "uid": {
+                  "field": "uid"
+                },
+                "updatedAt": {
+                  "field": "updatedAt"
+                },
+                "updatedBy": {
+                  "field": "updatedBy"
+                },
+                "updatedByName": {
+                  "field": "updatedByName"
+                }
+              }
+            }
+          },
+          "EmailTemplateDraftRevision": {
+            "fields": {
+              "_id": {
+                "nullable": false,
+                "type": {
+                  "codecId": "mongo/string@1",
+                  "kind": "scalar"
+                }
+              },
+              "revision": {
+                "nullable": true,
+                "type": {
+                  "codecId": "mongo/double@1",
+                  "kind": "scalar"
+                }
+              }
+            },
+            "relations": {},
+            "storage": {
+              "collection": "emailtemplatedraftrevision",
+              "fields": {
+                "_id": {
+                  "field": "_id"
+                },
+                "revision": {
+                  "field": "revision"
+                }
+              }
+            }
+          },
+          "EmailTemplateHistory": {
+            "fields": {
+              "_id": {
+                "nullable": false,
+                "type": {
+                  "codecId": "mongo/objectId@1",
+                  "kind": "scalar"
+                }
+              },
+              "actorDisplayName": {
+                "nullable": true,
+                "type": {
+                  "codecId": "mongo/string@1",
+                  "kind": "scalar"
+                }
+              },
+              "actorId": {
+                "nullable": true,
+                "type": {
+                  "codecId": "mongo/string@1",
+                  "kind": "scalar"
+                }
+              },
+              "body": {
+                "nullable": true,
+                "type": {
+                  "codecId": "mongo/string@1",
+                  "kind": "scalar"
+                }
+              },
+              "brandId": {
+                "nullable": true,
+                "type": {
+                  "codecId": "mongo/string@1",
+                  "kind": "scalar"
+                }
+              },
+              "createdAt": {
+                "nullable": true,
+                "type": {
+                  "codecId": "mongo/string@1",
+                  "kind": "scalar"
+                }
+              },
+              "defaultHash": {
+                "nullable": true,
+                "type": {
+                  "codecId": "mongo/string@1",
+                  "kind": "scalar"
+                }
+              },
+              "draftRevision": {
+                "nullable": true,
+                "type": {
+                  "codecId": "mongo/double@1",
+                  "kind": "scalar"
+                }
+              },
+              "event": {
+                "nullable": true,
+                "type": {
+                  "codecId": "mongo/string@1",
+                  "kind": "scalar"
+                }
+              },
+              "format": {
+                "nullable": true,
+                "type": {
+                  "codecId": "mongo/string@1",
+                  "kind": "scalar"
+                }
+              },
+              "liveId": {
+                "nullable": true,
+                "type": {
+                  "codecId": "mongo/string@1",
+                  "kind": "scalar"
+                }
+              },
+              "previousLiveToken": {
+                "nullable": true,
+                "type": {
+                  "codecId": "mongo/json@1",
+                  "kind": "scalar"
+                }
+              },
+              "restoredFromVersion": {
+                "nullable": true,
+                "type": {
+                  "codecId": "mongo/double@1",
+                  "kind": "scalar"
+                }
+              },
+              "subject": {
+                "nullable": true,
+                "type": {
+                  "codecId": "mongo/string@1",
+                  "kind": "scalar"
+                }
+              },
+              "templateId": {
+                "nullable": true,
+                "type": {
+                  "codecId": "mongo/string@1",
+                  "kind": "scalar"
+                }
+              },
+              "version": {
+                "nullable": true,
+                "type": {
+                  "codecId": "mongo/double@1",
+                  "kind": "scalar"
+                }
+              }
+            },
+            "relations": {},
+            "storage": {
+              "collection": "emailtemplatehistory",
+              "fields": {
+                "_id": {
+                  "field": "_id"
+                },
+                "actorDisplayName": {
+                  "field": "actorDisplayName"
+                },
+                "actorId": {
+                  "field": "actorId"
+                },
+                "body": {
+                  "field": "body"
+                },
+                "brandId": {
+                  "field": "brandId"
+                },
+                "createdAt": {
+                  "field": "createdAt"
+                },
+                "defaultHash": {
+                  "field": "defaultHash"
+                },
+                "draftRevision": {
+                  "field": "draftRevision"
+                },
+                "event": {
+                  "field": "event"
+                },
+                "format": {
+                  "field": "format"
+                },
+                "liveId": {
+                  "field": "liveId"
+                },
+                "previousLiveToken": {
+                  "field": "previousLiveToken"
+                },
+                "restoredFromVersion": {
+                  "field": "restoredFromVersion"
+                },
+                "subject": {
+                  "field": "subject"
+                },
+                "templateId": {
+                  "field": "templateId"
+                },
+                "version": {
+                  "field": "version"
+                }
+              }
+            }
+          },
+          "EmailTemplateLifecycleHead": {
+            "fields": {
+              "_id": {
+                "nullable": false,
+                "type": {
+                  "codecId": "mongo/objectId@1",
+                  "kind": "scalar"
+                }
+              },
+              "brandId": {
+                "nullable": true,
+                "type": {
+                  "codecId": "mongo/string@1",
+                  "kind": "scalar"
+                }
+              },
+              "committedVersion": {
+                "nullable": true,
+                "type": {
+                  "codecId": "mongo/double@1",
+                  "kind": "scalar"
+                }
+              },
+              "liveToken": {
+                "nullable": true,
+                "type": {
+                  "codecId": "mongo/json@1",
+                  "kind": "scalar"
+                }
+              },
+              "reservation": {
+                "nullable": true,
+                "type": {
+                  "codecId": "mongo/double@1",
+                  "kind": "scalar"
+                }
+              },
+              "templateId": {
+                "nullable": true,
+                "type": {
+                  "codecId": "mongo/string@1",
+                  "kind": "scalar"
+                }
+              },
+              "version": {
+                "nullable": true,
+                "type": {
+                  "codecId": "mongo/double@1",
+                  "kind": "scalar"
+                }
+              }
+            },
+            "relations": {},
+            "storage": {
+              "collection": "emailtemplatelifecyclehead",
+              "fields": {
+                "_id": {
+                  "field": "_id"
+                },
+                "brandId": {
+                  "field": "brandId"
+                },
+                "committedVersion": {
+                  "field": "committedVersion"
+                },
+                "liveToken": {
+                  "field": "liveToken"
+                },
+                "reservation": {
+                  "field": "reservation"
+                },
+                "templateId": {
+                  "field": "templateId"
+                },
+                "version": {
+                  "field": "version"
+                }
+              }
+            }
+          },
+          "EmailTemplateReconciliation": {
+            "fields": {
+              "_id": {
+                "nullable": false,
+                "type": {
+                  "codecId": "mongo/objectId@1",
+                  "kind": "scalar"
+                }
+              },
+              "actorDisplayName": {
+                "nullable": true,
+                "type": {
+                  "codecId": "mongo/string@1",
+                  "kind": "scalar"
+                }
+              },
+              "actorId": {
+                "nullable": true,
+                "type": {
+                  "codecId": "mongo/string@1",
+                  "kind": "scalar"
+                }
+              },
+              "brandId": {
+                "nullable": true,
+                "type": {
+                  "codecId": "mongo/string@1",
+                  "kind": "scalar"
+                }
+              },
+              "createdAt": {
+                "nullable": true,
+                "type": {
+                  "codecId": "mongo/string@1",
+                  "kind": "scalar"
+                }
+              },
+              "outcome": {
+                "nullable": true,
+                "type": {
+                  "codecId": "mongo/string@1",
+                  "kind": "scalar"
+                }
+              },
+              "templateId": {
+                "nullable": true,
+                "type": {
+                  "codecId": "mongo/string@1",
+                  "kind": "scalar"
+                }
+              },
+              "version": {
+                "nullable": true,
+                "type": {
+                  "codecId": "mongo/double@1",
+                  "kind": "scalar"
+                }
+              }
+            },
+            "relations": {},
+            "storage": {
+              "collection": "emailtemplatereconciliation",
+              "fields": {
+                "_id": {
+                  "field": "_id"
+                },
+                "actorDisplayName": {
+                  "field": "actorDisplayName"
+                },
+                "actorId": {
+                  "field": "actorId"
+                },
+                "brandId": {
+                  "field": "brandId"
+                },
+                "createdAt": {
+                  "field": "createdAt"
+                },
+                "outcome": {
+                  "field": "outcome"
+                },
+                "templateId": {
+                  "field": "templateId"
+                },
+                "version": {
+                  "field": "version"
                 }
               }
             }
@@ -6944,6 +7628,468 @@
                 "validationLevel": "strict"
               }
             },
+            "emailtemplate": {
+              "kind": "mongo-collection",
+              "validator": {
+                "jsonSchema": {
+                  "additionalProperties": false,
+                  "bsonType": "object",
+                  "properties": {
+                    "_id": {
+                      "bsonType": "objectId"
+                    },
+                    "body": {
+                      "bsonType": [
+                        "null",
+                        "string"
+                      ]
+                    },
+                    "brandId": {
+                      "bsonType": [
+                        "null",
+                        "string"
+                      ]
+                    },
+                    "createdAt": {
+                      "bsonType": [
+                        "null",
+                        "string"
+                      ]
+                    },
+                    "defaultHash": {
+                      "bsonType": [
+                        "null",
+                        "string"
+                      ]
+                    },
+                    "format": {
+                      "bsonType": [
+                        "null",
+                        "string"
+                      ]
+                    },
+                    "revision": {
+                      "bsonType": [
+                        "null",
+                        "double"
+                      ]
+                    },
+                    "subject": {
+                      "bsonType": [
+                        "null",
+                        "string"
+                      ]
+                    },
+                    "templateId": {
+                      "bsonType": [
+                        "null",
+                        "string"
+                      ]
+                    },
+                    "uid": {
+                      "bsonType": [
+                        "null",
+                        "string"
+                      ]
+                    },
+                    "updatedAt": {
+                      "bsonType": [
+                        "null",
+                        "string"
+                      ]
+                    },
+                    "updatedBy": {
+                      "bsonType": [
+                        "null",
+                        "string"
+                      ]
+                    },
+                    "updatedByName": {
+                      "bsonType": [
+                        "null",
+                        "string"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "_id"
+                  ]
+                },
+                "kind": "mongo-validator",
+                "validationAction": "error",
+                "validationLevel": "strict"
+              }
+            },
+            "emailtemplatedraft": {
+              "kind": "mongo-collection",
+              "validator": {
+                "jsonSchema": {
+                  "additionalProperties": false,
+                  "bsonType": "object",
+                  "properties": {
+                    "_id": {
+                      "bsonType": "objectId"
+                    },
+                    "baseVersion": {
+                      "bsonType": [
+                        "object",
+                        "array",
+                        "string",
+                        "double",
+                        "int",
+                        "long",
+                        "bool",
+                        "null"
+                      ]
+                    },
+                    "body": {
+                      "bsonType": [
+                        "null",
+                        "string"
+                      ]
+                    },
+                    "brandId": {
+                      "bsonType": [
+                        "null",
+                        "string"
+                      ]
+                    },
+                    "createdAt": {
+                      "bsonType": [
+                        "null",
+                        "string"
+                      ]
+                    },
+                    "draftRevision": {
+                      "bsonType": [
+                        "null",
+                        "double"
+                      ]
+                    },
+                    "format": {
+                      "bsonType": [
+                        "null",
+                        "string"
+                      ]
+                    },
+                    "restoredFromVersion": {
+                      "bsonType": [
+                        "null",
+                        "double"
+                      ]
+                    },
+                    "subject": {
+                      "bsonType": [
+                        "null",
+                        "string"
+                      ]
+                    },
+                    "templateId": {
+                      "bsonType": [
+                        "null",
+                        "string"
+                      ]
+                    },
+                    "uid": {
+                      "bsonType": [
+                        "null",
+                        "string"
+                      ]
+                    },
+                    "updatedAt": {
+                      "bsonType": [
+                        "null",
+                        "string"
+                      ]
+                    },
+                    "updatedBy": {
+                      "bsonType": [
+                        "null",
+                        "string"
+                      ]
+                    },
+                    "updatedByName": {
+                      "bsonType": [
+                        "null",
+                        "string"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "_id"
+                  ]
+                },
+                "kind": "mongo-validator",
+                "validationAction": "error",
+                "validationLevel": "strict"
+              }
+            },
+            "emailtemplatedraftrevision": {
+              "kind": "mongo-collection",
+              "validator": {
+                "jsonSchema": {
+                  "additionalProperties": false,
+                  "bsonType": "object",
+                  "properties": {
+                    "_id": {
+                      "bsonType": "string"
+                    },
+                    "revision": {
+                      "bsonType": [
+                        "null",
+                        "double"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "_id"
+                  ]
+                },
+                "kind": "mongo-validator",
+                "validationAction": "error",
+                "validationLevel": "strict"
+              }
+            },
+            "emailtemplatehistory": {
+              "kind": "mongo-collection",
+              "validator": {
+                "jsonSchema": {
+                  "additionalProperties": false,
+                  "bsonType": "object",
+                  "properties": {
+                    "_id": {
+                      "bsonType": "objectId"
+                    },
+                    "actorDisplayName": {
+                      "bsonType": [
+                        "null",
+                        "string"
+                      ]
+                    },
+                    "actorId": {
+                      "bsonType": [
+                        "null",
+                        "string"
+                      ]
+                    },
+                    "body": {
+                      "bsonType": [
+                        "null",
+                        "string"
+                      ]
+                    },
+                    "brandId": {
+                      "bsonType": [
+                        "null",
+                        "string"
+                      ]
+                    },
+                    "createdAt": {
+                      "bsonType": [
+                        "null",
+                        "string"
+                      ]
+                    },
+                    "defaultHash": {
+                      "bsonType": [
+                        "null",
+                        "string"
+                      ]
+                    },
+                    "draftRevision": {
+                      "bsonType": [
+                        "null",
+                        "double"
+                      ]
+                    },
+                    "event": {
+                      "bsonType": [
+                        "null",
+                        "string"
+                      ]
+                    },
+                    "format": {
+                      "bsonType": [
+                        "null",
+                        "string"
+                      ]
+                    },
+                    "liveId": {
+                      "bsonType": [
+                        "null",
+                        "string"
+                      ]
+                    },
+                    "previousLiveToken": {
+                      "bsonType": [
+                        "object",
+                        "array",
+                        "string",
+                        "double",
+                        "int",
+                        "long",
+                        "bool",
+                        "null"
+                      ]
+                    },
+                    "restoredFromVersion": {
+                      "bsonType": [
+                        "null",
+                        "double"
+                      ]
+                    },
+                    "subject": {
+                      "bsonType": [
+                        "null",
+                        "string"
+                      ]
+                    },
+                    "templateId": {
+                      "bsonType": [
+                        "null",
+                        "string"
+                      ]
+                    },
+                    "version": {
+                      "bsonType": [
+                        "null",
+                        "double"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "_id"
+                  ]
+                },
+                "kind": "mongo-validator",
+                "validationAction": "error",
+                "validationLevel": "strict"
+              }
+            },
+            "emailtemplatelifecyclehead": {
+              "kind": "mongo-collection",
+              "validator": {
+                "jsonSchema": {
+                  "additionalProperties": false,
+                  "bsonType": "object",
+                  "properties": {
+                    "_id": {
+                      "bsonType": "objectId"
+                    },
+                    "brandId": {
+                      "bsonType": [
+                        "null",
+                        "string"
+                      ]
+                    },
+                    "committedVersion": {
+                      "bsonType": [
+                        "null",
+                        "double"
+                      ]
+                    },
+                    "liveToken": {
+                      "bsonType": [
+                        "object",
+                        "array",
+                        "string",
+                        "double",
+                        "int",
+                        "long",
+                        "bool",
+                        "null"
+                      ]
+                    },
+                    "reservation": {
+                      "bsonType": [
+                        "null",
+                        "double"
+                      ]
+                    },
+                    "templateId": {
+                      "bsonType": [
+                        "null",
+                        "string"
+                      ]
+                    },
+                    "version": {
+                      "bsonType": [
+                        "null",
+                        "double"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "_id"
+                  ]
+                },
+                "kind": "mongo-validator",
+                "validationAction": "error",
+                "validationLevel": "strict"
+              }
+            },
+            "emailtemplatereconciliation": {
+              "kind": "mongo-collection",
+              "validator": {
+                "jsonSchema": {
+                  "additionalProperties": false,
+                  "bsonType": "object",
+                  "properties": {
+                    "_id": {
+                      "bsonType": "objectId"
+                    },
+                    "actorDisplayName": {
+                      "bsonType": [
+                        "null",
+                        "string"
+                      ]
+                    },
+                    "actorId": {
+                      "bsonType": [
+                        "null",
+                        "string"
+                      ]
+                    },
+                    "brandId": {
+                      "bsonType": [
+                        "null",
+                        "string"
+                      ]
+                    },
+                    "createdAt": {
+                      "bsonType": [
+                        "null",
+                        "string"
+                      ]
+                    },
+                    "outcome": {
+                      "bsonType": [
+                        "null",
+                        "string"
+                      ]
+                    },
+                    "templateId": {
+                      "bsonType": [
+                        "null",
+                        "string"
+                      ]
+                    },
+                    "version": {
+                      "bsonType": [
+                        "null",
+                        "double"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "_id"
+                  ]
+                },
+                "kind": "mongo-validator",
+                "validationAction": "error",
+                "validationLevel": "strict"
+              }
+            },
             "figsharesync": {
               "kind": "mongo-collection",
               "validator": {
@@ -10384,7 +11530,7 @@
         "kind": "mongo-database"
       }
     },
-    "storageHash": "fa25ae908d4784fbdc85ab372f9d86941df99e28a781efa8fcbd1a70f478f7ce"
+    "storageHash": "ea4fe55efd1c26b55f4293a2b913f68a3817271e21af909deb46ff89b4665f40"
   },
   "capabilities": {},
   "extensions": {},

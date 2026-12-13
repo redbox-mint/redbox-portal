@@ -14,6 +14,7 @@
     "./unit/persistence-shutdown.test.ts",
     "./unit/prisma-runtime.test.ts",
     "./unit/migration-persistence.test.ts",
+    "./unit/email-persistence.test.ts",
     "./unit/reference-persistence.test.ts",
     "./unit/configuration-persistence.test.ts",
     "./unit/progress-persistence.test.ts",

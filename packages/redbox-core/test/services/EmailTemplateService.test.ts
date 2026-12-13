@@ -6,7 +6,6 @@ import { join } from 'node:path';
 import { inspect } from 'node:util';
 import { firstValueFrom, of } from 'rxjs';
 import * as sinon from 'sinon';
-import { ObjectId } from 'mongodb';
 import {
   Services as TemplateServices,
   EmailTemplateConflictError,
@@ -34,11 +33,6 @@ describe('Email template overrides', () => {
     format: 'html' as const,
   });
   const key = (brandId: string, templateId: string) => JSON.stringify([brandId, templateId]);
-  const matches = (row: any, criteria: any) =>
-    row &&
-    Object.entries(criteria).every(([name, value]) =>
-      name === '_id' ? row.id === String(value) : row[name] === value
-    );
   const version = (row: any) => ({ id: row.id, revision: row.revision });
   const render = (brandId?: string, data: Record<string, unknown> = { name: 'Reader' }, context = {}) =>
     firstValueFrom(email.buildFromTemplate('notice', data, { brandId, ...context }));
@@ -63,24 +57,11 @@ describe('Email template overrides', () => {
     });
     setupServiceTestGlobals(mockSails);
     rows = new Map();
-    model = {
-      findOne: sinon.spy(async (criteria: any) => [...rows.values()].find(row => matches(row, criteria))),
-      find: async (criteria: any) => [...rows.values()].filter(row => matches(row, criteria)),
-      create: (values: any) => ({
-        fetch: async () => {
-          const identity = key(values.brandId, values.templateId);
-          if (rows.has(identity)) throw Object.assign(new Error('duplicate'), { code: 'E_UNIQUE' });
-          const row = { ...values, id: new ObjectId().toHexString() };
-          rows.set(identity, row);
-          return row;
-        },
-      }),
-      getDatastore: new EmailMongoFake(rows).datastore,
-    };
-    model.tableName = 'emailtemplate';
-    (global as any).EmailTemplate = model;
-    (global as any).EmailTemplateDraft = { tableName: 'emailtemplatedraft' };
-    (global as any).EmailTemplateHistory = { tableName: 'emailtemplatehistory' };
+    const mongo = new EmailMongoFake(rows);
+    model = mongo.collection('emailtemplate');
+    sinon.spy(model, 'findOne');
+    const repository = mongo.repository();
+    sinon.stub(require('../../src/persistence/email/runtime'), 'getEmailRepository').returns(repository);
     (global as any).BrandingConfig = { findOne: async ({ id }: any) => (['a', 'b'].includes(id) ? { id } : undefined) };
     service = new TemplateServices.EmailTemplates();
     email = new EmailServices.Email();
@@ -92,9 +73,6 @@ describe('Email template overrides', () => {
     sinon.restore();
     cleanupServiceTestGlobals();
     for (const name of [
-      'EmailTemplate',
-      'EmailTemplateDraft',
-      'EmailTemplateHistory',
       'EmailTemplateService',
       'EmailService',
       'BrandingConfig',
@@ -107,31 +85,11 @@ describe('Email template overrides', () => {
     rmSync(directory, { recursive: true, force: true });
   });
 
-  it('registers the persisted identity constraint and creates it in safe-mode bootstrap', async () => {
+  it('keeps registration compatible and bootstraps without a Waterline datastore', async () => {
     assert.equal(EmailTemplateWLDef.attributes.uid.unique, true);
-    assert.deepEqual(EmailTemplateWLDef.indexes, [{ attributes: { brandId: 1, templateId: 1 }, unique: true }]);
-    const createIndex = sinon.stub().resolves();
-    model.tableName = 'emailtemplate';
-    model.getDatastore = () => ({ driver: { mongodb: { ObjectId } }, manager: { collection: () => ({ createIndex }) } });
     await service.bootstrap();
-    assert.deepEqual(createIndex.firstCall.args, [{ brandId: 1, templateId: 1 }, { unique: true }]);
-  });
-
-  it('lifts on non-Mongo datastores: reads and defaults work, atomic writes fail explicitly', async () => {
-    const created = await service.create('a', 'notice', content('Stored'));
-    model.getDatastore = () => ({ manager: undefined });
-    await service.bootstrap();
+    await service.create('a', 'notice', content('Stored'));
     assert.equal((await render('a')).subject, 'Stored Reader');
-    assert.equal((await render('b', { name: 'Reader' })).subject, 'Hook Reader');
-    await assert.rejects(service.update('a', 'notice', content('X'), version(created)), { code: 'PERSISTENCE' });
-    await assert.rejects(service.reset('a', 'notice', version(created)), { code: 'PERSISTENCE' });
-  });
-
-  it('fails bootstrap when a sails-mongo datastore lacks native handles', async () => {
-    const createIndex = sinon.stub().resolves();
-    model.getDatastore = () => ({ config: { adapter: 'sails-mongo' }, manager: { collection: () => ({ createIndex }) } });
-    await assert.rejects(service.bootstrap(), { code: 'PERSISTENCE' });
-    assert.equal(createIndex.callCount, 0);
   });
 
   it('keeps legacy two-argument body-only rendering independent of subject data', async () => {
@@ -244,11 +202,8 @@ describe('Email template overrides', () => {
     const result = await render('a');
     assert.equal(result.status, 500);
     assert.equal((result.ex as EmailTemplateError).code, 'PERSISTENCE');
-    model.create = () => ({
-      fetch: async () => {
-        throw new Error('database offline');
-      },
-    });
+    model.findOne = async () => null;
+    sinon.stub(require('../../src/persistence/email/runtime').getEmailRepository(), 'insertLive').rejects(new Error('database offline'));
     await assert.rejects(service.create('a', 'notice', content('X')), (error: any) => {
       assert.equal(error.code, 'PERSISTENCE');
       // Raw storage errors can carry stored documents; never attach or log them.

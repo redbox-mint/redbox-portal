@@ -1,3 +1,4 @@
+import { emailOperations } from '../../src/persistence/email/PrismaEmailRepository';
 import { ObjectId } from 'mongodb';
 
 /** Small native-Mongo dialect fake; real races/indexes are covered by the integration suite. */
@@ -88,5 +89,24 @@ export class EmailMongoFake {
     this.collections.set(name, collection);
     return collection;
   };
-  datastore = () => ({ driver: { mongodb: { ObjectId } }, manager: { collection: this.collection } });
+  repository() {
+    const update = (name: string, scope: object, values: object) =>
+      this.collection(name).findOneAndUpdate(scope, { $set: values });
+    return emailOperations({
+      one: (name, scope) => this.collection(name).findOne(scope, name === 'emailtemplatehistory' ? {sort:{version:-1}} : {}),
+      many: (name, scope) => {
+        const cursor = this.collection(name).find(scope);
+        if (name === 'emailtemplatehistory') cursor.sort({version:-1});
+        return cursor.toArray();
+      },
+      create: (name, row) => this.collection(name).insertOne(row),
+      updateHead: (scope, values) => update('emailtemplatelifecyclehead', scope, values),
+      updateDraft: (scope, values) => update('emailtemplatedraft', scope, values),
+      updateLive: (scope, values) => update('emailtemplate', scope, values),
+      remove: async (name, scope) => (await this.collection(name).deleteOne(scope)).deletedCount === 1,
+      prune: scope => this.collection('emailtemplatehistory').deleteMany(scope),
+      increment: async key => (await this.collection('emailtemplatedraftrevision')
+        .findOneAndUpdate({_id:key},{$inc:{revision:1}},{upsert:true})).revision,
+    });
+  }
 }

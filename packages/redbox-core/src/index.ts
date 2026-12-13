@@ -452,11 +452,16 @@ export type {
 } from './persistence/vocabulary/VocabularyRepositories';
 
 export {
+  initializeEmailPersistence,
+  getEmailRepository,
+  inspectEmailPersistence,
+  ensureEmailPersistenceIndexes,
   initializeBrandingPersistence,
   getBrandingRepository,
   inspectBrandingPersistence,
   ensureBrandingPersistenceIndexes,
 } from './persistence/runtime';
+export type { EmailRepository, Live as EmailLiveRow, DraftRow as EmailDraftRow, EmailHistoryRow } from './persistence/email/EmailRepository';
 export type { BrandingRepository, BrandRow, BrandingHistoryRow } from './persistence/branding/BrandingRepository';
 
 // First-party concrete S adapters; no query handles enter storage capability contracts.

@@ -11,12 +11,13 @@ export const persistenceGroups: readonly PersistenceGroup[] = [
   'identity',
   'vocabulary',
   'branding',
+  'email',
   'storage',
 ];
 
 /** During the stack migration, model configuration remains valid for unmoved groups. */
 export function assertPersistenceConfiguration(_config: { persistence?: unknown; [key: string]: unknown }): void {}
 export function groupBackends(_config: Record<string, unknown>): Record<PersistenceGroup, PersistenceBackend> {
-  const migrated: readonly string[] = ["migration", "reference", "configuration", "progress", "harvest", "siem", "figshare", "vocabulary", "branding"];
+  const migrated: readonly string[] = ["migration", "reference", "configuration", "progress", "harvest", "siem", "figshare", "vocabulary", "branding", "email"];
   return Object.fromEntries(persistenceGroups.map(group => [group, migrated.includes(group) ? 'prisma' : 'waterline'])) as Record<PersistenceGroup, PersistenceBackend>;
 }
