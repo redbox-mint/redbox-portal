@@ -115,6 +115,32 @@ describe('ordered startup with the real migration ledger', function () {
       ['001-first']
     );
   });
+  it('rejects invalid migration sets without writing body data or ledger rows', async () => {
+    const selectedOwner = await owner();
+    const app = new ApplicationRuntime(selectedOwner);
+    apps.push(app);
+    await app.initialize();
+    await initializeOwnedMigrationPersistence(selectedOwner);
+    const ledger = getMigrationLedgerRepository(selectedOwner);
+    const database = native.db(new URL(selectedOwner.config.datastores.mongodb.url).pathname.slice(1));
+    const writes = database.collection('migration_body_probe');
+    for (const names of [['alpha', 'beta', 'beta'], ['alpha', '']]) {
+      const migrations = names.map((name, index) => ({
+        name,
+        source: 'file-' + index,
+        up: async () => {
+          await writes.insertOne({ name, index });
+        },
+      }));
+      await assert.rejects(
+        runApplicationMigrations(migrations, { ledger, context: {}, log: console }),
+        /Duplicate migration name|nonempty string name/
+      );
+      assert.equal(await writes.countDocuments(), 0);
+      assert.equal(await database.collection('migration').countDocuments(), 0);
+    }
+  });
+
   it('keeps the orchestration graph free of Sails, compatibility modules or process handlers', async () => {
     assert.equal(Reflect.get(globalThis, 'sails'), undefined);
     assert.deepEqual(
