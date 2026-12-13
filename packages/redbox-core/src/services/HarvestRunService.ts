@@ -1596,7 +1596,6 @@ export namespace Services {
      * Atomically reserve a Mongo run against retention before reading chunk history.
      * Reject expired runs with HTTP 409. The caller must invoke the returned release
      * function in finally; a process crash leaves the guard in place to preserve history.
-     * Other adapters return a no-op release because retention requires MongoDB.
      */
     private async acquireSubmissionGuard(run: HarvestRunRow): Promise<() => Promise<void>> {
       const runs = getHarvestRepositories().runs;

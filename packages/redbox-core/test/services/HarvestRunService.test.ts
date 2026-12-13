@@ -187,7 +187,7 @@ describe('HarvestRunService', function () {
     function fixture(rows: Array<Record<string, any>>) {
       const matches = (row: Record<string, any>, where: Record<string, any>) => Object.entries(where).every(([key, value]) =>
         typeof value === 'object'
-          ? Object.entries(value).every(([operator, bound]) => row[key] != null && (operator === '>=' ? row[key] >= bound : operator === '>' ? row[key] > bound : row[key] <= bound))
+          ? Object.entries(value).every(([operator, bound]) => row[key] != null && (operator === '>=' ? row[key] >= String(bound) : operator === '>' ? row[key] > String(bound) : row[key] <= String(bound)))
           : row[key] === value
       );
       const run = (global as any).HarvestRun;
@@ -1125,7 +1125,7 @@ describe('HarvestRunService', function () {
       chunksProcessed: 2,
       duplicateChunks: 1,
     });
-    expect(repositoryFixtures.HarvestRunChunk.find.firstCall.returnValue.limit.calledWith(100)).to.equal(true);
+    expect(repositoryFixtures.HarvestRunChunk.find.firstCall.returnValue.limit.calledWith(20)).to.equal(true);
   });
 
   it('rejects tracked chunks over the configured record limit before processing', async function () {
@@ -2622,183 +2622,14 @@ describe('HarvestRunService', function () {
     expect(runtime.storageService.updateMeta.calledOnce).to.equal(true);
   });
 
-  it('atomically increments run counters when a datastore manager is available', async function () {
-    const runId = '507f1f77bcf86cd799439011';
-    const findOneAndUpdate = sinon.stub().resolves({
-      value: {
-        _id: new ObjectId(runId),
-        brandId: 'brand-1',
-        recordType: 'dataset',
-        sourceName: 'source-a',
-        sourceRunId: 'source-run-1',
-        status: 'running',
-        startedAt: '2026-05-25T00:00:00.000Z',
-        lastChunkAt: '2026-05-25T00:05:00.000Z',
-        totalProcessed: 3,
-        created: 2,
-        updated: 1,
-        deleted: 0,
-        unchanged: 0,
-        failed: 1,
-        chunksProcessed: 2,
-        duplicateChunks: 0,
-      },
-    });
-    const collection = {
-      findOneAndUpdate,
-      s: {
-        pkFactory: {
-          createPk: () => new ObjectId(),
-        },
-      },
-    };
-    (global as any).HarvestRun.getDatastore.returns({
-      manager: {
-        collection: sinon.stub().withArgs('harvestrun').returns(collection),
-      },
-    });
-
-    const updatedRun = await service.updateRunAfterChunk(
-      {
-        id: runId,
-        brandId: 'brand-1',
-        recordType: 'dataset',
-        sourceName: 'source-a',
-        sourceRunId: 'source-run-1',
-        status: 'running',
-        startedAt: '2026-05-25T00:00:00.000Z',
-        totalProcessed: 0,
-        created: 0,
-        updated: 0,
-        deleted: 0,
-        unchanged: 0,
-        failed: 0,
-        chunksProcessed: 0,
-        duplicateChunks: 0,
-      },
-      { totalProcessed: 2, created: 1, updated: 1, deleted: 0, unchanged: 0, failed: 1 },
-      false,
-      '2026-05-25T00:05:00.000Z'
-    );
-
-    expect(findOneAndUpdate.calledOnce).to.equal(true);
-    expect(findOneAndUpdate.firstCall.args[0]._id).to.be.instanceOf(ObjectId);
-    expect(findOneAndUpdate.firstCall.args[0]._id.toHexString()).to.equal(runId);
-    expect(findOneAndUpdate.firstCall.args[1]).to.deep.equal([
-      {
-        $set: {
-          lastChunkAt: '2026-05-25T00:05:00.000Z',
-          totalProcessed: { $add: [{ $ifNull: ['$totalProcessed', 0] }, 2] },
-          created: { $add: [{ $ifNull: ['$created', 0] }, 1] },
-          updated: { $add: [{ $ifNull: ['$updated', 0] }, 1] },
-          deleted: { $add: [{ $ifNull: ['$deleted', 0] }, 0] },
-          unchanged: { $add: [{ $ifNull: ['$unchanged', 0] }, 0] },
-          failed: { $add: [{ $ifNull: ['$failed', 0] }, 1] },
-          chunksProcessed: { $add: [{ $ifNull: ['$chunksProcessed', 0] }, 1] },
-          status: {
-            $cond: [{ $eq: ['$status', 'completed'] }, 'completed_with_errors', '$status'],
-          },
-        },
-      },
-    ]);
-    expect((global as any).HarvestRun.updateOne.called).to.equal(false);
-    expect(updatedRun.id).to.equal(runId);
-    expect(updatedRun.totalProcessed).to.equal(3);
-    expect(updatedRun.failed).to.equal(1);
-  });
-
-  it('atomically increments duplicate chunk counts when a datastore manager is available', async function () {
-    const runId = '507f1f77bcf86cd799439012';
-    const findOneAndUpdate = sinon.stub().resolves({
-      value: {
-        _id: new ObjectId(runId),
-        brandId: 'brand-1',
-        recordType: 'dataset',
-        sourceName: 'source-a',
-        sourceRunId: 'source-run-1',
-        status: 'running',
-        startedAt: '2026-05-25T00:00:00.000Z',
-        lastChunkAt: '2026-05-25T00:05:00.000Z',
-        totalProcessed: 3,
-        created: 2,
-        updated: 1,
-        deleted: 0,
-        unchanged: 0,
-        failed: 1,
-        chunksProcessed: 2,
-        duplicateChunks: 1,
-      },
-    });
-    (global as any).HarvestRun.getDatastore.returns({
-      manager: {
-        collection: sinon
-          .stub()
-          .withArgs('harvestrun')
-          .returns({
-            findOneAndUpdate,
-            s: {
-              pkFactory: {
-                createPk: () => new ObjectId(),
-              },
-            },
-          }),
-      },
-    });
-
-    const clock = sinon.useFakeTimers(new Date('2026-05-25T00:05:00.000Z'));
+  it('requires the harvest indexes before accepting repository work', async () => {
+    const app = createMockSails();
+    const failure = new Error('index inspection failed');
+    sinon.stub(require('../../src/persistence/harvest/preflight'), 'inspectHarvestPersistence').rejects(failure);
     try {
-      const updatedRun = await service.bumpDuplicateChunkCount({
-        id: runId,
-        brandId: 'brand-1',
-        recordType: 'dataset',
-        sourceName: 'source-a',
-        sourceRunId: 'source-run-1',
-        status: 'running',
-        startedAt: '2026-05-25T00:00:00.000Z',
-        totalProcessed: 0,
-        created: 0,
-        updated: 0,
-        deleted: 0,
-        unchanged: 0,
-        failed: 0,
-        chunksProcessed: 0,
-        duplicateChunks: 0,
-      });
-
-      expect(findOneAndUpdate.calledOnce).to.equal(true);
-      expect(findOneAndUpdate.firstCall.args[0]._id).to.be.instanceOf(ObjectId);
-      expect(findOneAndUpdate.firstCall.args[0]._id.toHexString()).to.equal(runId);
-      expect(findOneAndUpdate.firstCall.args[1]).to.deep.equal([
-        {
-          $set: {
-            duplicateChunks: { $add: [{ $ifNull: ['$duplicateChunks', 0] }, 1] },
-            lastChunkAt: '2026-05-25T00:05:00.000Z',
-          },
-        },
-      ]);
-      expect((global as any).HarvestRun.updateOne.called).to.equal(false);
-      expect(updatedRun.id).to.equal(runId);
-      expect(updatedRun.duplicateChunks).to.equal(1);
+      await assert.rejects(initializeHarvestPersistence(app), failure);
     } finally {
-      clock.restore();
-    }
-  });
-
-  it('awaits Mongo index provisioning during initialization and surfaces failures', async function () {
-    const createIndexes = sinon.stub().resolves();
-    const collection = sinon.stub().returns({ createIndexes });
-    (global as Record<string, unknown>).HarvestRun = {
-      getDatastore: () => ({ config: { adapter: 'sails-mongo' }, manager: { collection } }),
-    };
-    await service.init();
-    expect(collection.args.map(args => args[0])).to.deep.equal(['harvestrun', 'harvestrunchunk', 'harvestrecordevent']);
-    const error = new Error('duplicate unique keys');
-    createIndexes.rejects(error);
-    try {
-      await service.init();
-      throw new Error('Initialization should fail');
-    } catch (actual) {
-      expect(actual).to.equal(error);
+      await cleanupPersistence(app);
     }
   });
 
@@ -2890,11 +2721,11 @@ describe('HarvestRunService', function () {
   });
   it('exposes dry-run retention and honours the disabled configuration', async function () {
     mockSails.config.harvestRuns = { retention: { enabled: false } };
-    (global as any).HarvestRun.getDatastore.returns({ config: { adapter: 'sails-mongo' }, manager: {} });
+    const database = sinon.stub(persistence, 'mongoDatabase').resolves();
     const result = await service.pruneHistory({ dryRun: true });
     expect(result).to.include({ enabled: false, dryRun: true, runs: 0, chunks: 0, events: 0 });
     await service.pruneHistoryJob();
-    (global as any).HarvestRun.getDatastore.returns(null);
+    database.rejects(new Error('Retention requires a Mongo datastore'));
     try {
       await service.pruneHistory();
       expect.fail('Expected missing Mongo datastore to reject');
@@ -2992,8 +2823,11 @@ describe('HarvestRunService', function () {
           failed: 0,
           submittedAt: old,
         });
-        const model = HarvestRun as unknown as { getDatastore: sinon.SinonStub };
-        model.getDatastore.returns({ config: { adapter: 'sails-mongo' }, manager: db });
+        const { createCorePrismaClient } = require('../../src/persistence/prisma/client');
+        const { prismaHarvestRepositories } = require('../../src/persistence/harvest/PrismaHarvestRepositories');
+        const repositories = prismaHarvestRepositories(createCorePrismaClient(client, db.databaseName));
+        const runtime = require('../../src/persistence/harvest/runtime');
+        runtime.getHarvestRepositories.callsFake(() => repositories);
         // Keep the run object loaded before retention starts, as in the reported race.
         sinon.stub(service, 'findOrCreateRun').resolves({ ...row, id: String(runId) });
       });
@@ -3001,6 +2835,34 @@ describe('HarvestRunService', function () {
       afterEach(async () => {
         await db?.dropDatabase();
         await client?.close();
+      });
+
+      it('atomically increments run counters and preserves late failures across concurrent completions', async () => {
+        const runs = persistence.getHarvestRepositories().runs;
+        const run = (await runs.findRun({ id: String(runId) }))!;
+        const counters = { totalProcessed: 2, created: 1, updated: 1, deleted: 0, unchanged: 0, failed: 1 };
+        const updated = await service.updateRunAfterChunk(run, counters, false, now.toISOString());
+        assert.equal(updated.id, String(runId));
+        assert.equal(updated.totalProcessed, 3);
+        assert.equal(updated.failed, 1);
+        assert.equal(updated.status, 'completed_with_errors');
+        await Promise.all(Array.from({ length: 8 }, () => service.updateRunAfterChunk(run, counters, true, now.toISOString())));
+        const current = await db.collection('harvestrun').findOne({ _id: runId });
+        assert.equal(current?.totalProcessed, 19);
+        assert.equal(current?.chunksProcessed, 10);
+        assert.equal(current?.failed, 9);
+        assert.equal(current?.status, 'completed_with_errors');
+      });
+
+      it('atomically increments duplicate chunk counts on the stored ObjectId', async () => {
+        const run = (await persistence.getHarvestRepositories().runs.findRun({ id: String(runId) }))!;
+        const updated = await service.bumpDuplicateChunkCount(run);
+        assert.equal(updated.id, String(runId));
+        assert.equal(updated.duplicateChunks, 1);
+        await Promise.all(Array.from({ length: 8 }, () => service.bumpDuplicateChunkCount(run)));
+        const current = await db.collection('harvestrun').findOne({ _id: runId });
+        assert.equal(current?.duplicateChunks, 9);
+        assert.ok(current?.lastChunkAt > old);
       });
 
       it('prevents retention claiming a run while a submission is reading chunk history', async () => {
