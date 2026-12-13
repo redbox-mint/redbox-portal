@@ -138,7 +138,7 @@ const mongoUrl = process.env.GENERATION_PROVENANCE_TEST_MONGO_URL || process.env
     db = await mongoDatabase(app, 'mongodb');
     await assert.rejects(store.forRun(brandId, 'run'));
   });
-  async function receipt() {
+  async function receipt(display?: Record<string, string>) {
     await prepare(app);
     await initialize(app);
     await ensureGenerationRunPersistenceIndexes(app);
@@ -167,8 +167,8 @@ const mongoUrl = process.env.GENERATION_PROVENANCE_TEST_MONGO_URL || process.env
       metadataPointer: '/' + fieldId,
       reviewRequired: true,
       groundingState: 'requiresReview',
-      rationale: 'R'.repeat(510),
-      evidence: [{ id: 'E', label: 'Policy', kind: 'knowledge', text: 'private' }],
+      rationale: display?.[fieldId] ?? 'R'.repeat(510),
+      evidence: [{ id: 'E', label: display?.[fieldId] ?? 'Policy', kind: 'knowledge', text: 'private' }],
     }));
     const candidateDigest = canonicalHash(
       items.map(({ fieldId, value, valueHash }) => ({ fieldId, value, valueHash }))
@@ -202,6 +202,31 @@ const mongoUrl = process.env.GENERATION_PROVENANCE_TEST_MONGO_URL || process.env
     const fields = () => repository().forRun(brandId, runId);
     return { runId, commit, fields };
   }
+  it('preserves empty and whitespace display strings through commit and replay without private evidence', async () => {
+    const display: Record<string, string> = { title: '', description: '  ' };
+    const { commit, fields } = await receipt(display);
+    await commit();
+    await commit();
+    const saved = await fields();
+    assert.equal(saved.length, 2);
+    for (const row of saved) {
+      const expected = display[row.profileFieldId];
+      assert.equal(row.rationale, expected);
+      assert.deepEqual(row.evidenceRefs, [{ id: 'E', label: expected, kind: 'knowledge' }]);
+      const insert = (label: unknown) =>
+        repository().insertOnce({
+          ...row,
+          evidenceRefs: [{ id: 'E', label, kind: 'knowledge' }],
+        });
+      await assert.rejects(insert(1), { code: 'GENERATION_INVALID_STATE' });
+      await assert.rejects(repository().insertOnce({ ...row, rationale: 'R'.repeat(501) }), {
+        code: 'GENERATION_INVALID_STATE',
+      });
+      await assert.rejects(repository().insertOnce({ ...row, evidenceRefs: Array(51).fill(row.evidenceRefs[0]) }), {
+        code: 'GENERATION_INVALID_STATE',
+      });
+    }
+  });
   async function partial() {
     const test = await receipt();
     await db.command({ collMod: table, validator: { profileFieldId: { $ne: 'description' } } });

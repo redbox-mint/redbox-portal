@@ -1,3 +1,4 @@
+import { MAX_GENERATION_FIELD_EVIDENCE } from '../model/generation/GenerationProvenance';
 import { FormPathHelper, type FormComponentDefinitionOutline, type FormConfigFrame } from '@researchdatabox/sails-ng-common';
 import type { GenerationCandidatePatch, GenerationCandidatePatchItem, GenerationGroundingState } from '@researchdatabox/sails-ng-common';
 import { Services as services } from '../CoreService';
@@ -133,7 +134,7 @@ export namespace Services {
           value: schemaForOutput(field.output, field.maxLength),
           evidenceIds: {
             type: 'array', uniqueItems: true, items: evidenceItems,
-            ...(evidenceAliases.length > 0 && allowedAliases.length === 0 ? { maxItems: 0 } : {}),
+            maxItems: evidenceAliases.length > 0 && allowedAliases.length === 0 ? 0 : MAX_GENERATION_FIELD_EVIDENCE,
           },
           rationale: { type: 'string', maxLength: 500 },
         },
@@ -215,6 +216,9 @@ export namespace Services {
       let evidenceIds = [...new Set(answer.evidenceIds)];
       if (evidenceIds.some((id) => !evidenceById.has(id) || (permittedEvidenceIds && !permittedEvidenceIds.has(id)))) {
         throw new GenerationError('GENERATION_EVIDENCE_INVALID', `Generation answer '${field.id}' cited unknown evidence`);
+      }
+      if (evidenceIds.length > MAX_GENERATION_FIELD_EVIDENCE) {
+        throw new GenerationError('GENERATION_EVIDENCE_INVALID', `Generation answer '${field.id}' cited too many evidence references`);
       }
       let reviewRequired = field.grounding === 'inferenceAllowed';
       let reviewReasonCode: string | undefined;

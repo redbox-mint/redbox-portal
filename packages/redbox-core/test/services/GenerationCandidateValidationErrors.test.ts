@@ -1,3 +1,4 @@
+import assert from 'node:assert/strict';
 import { expect } from 'chai';
 import { generation } from '../../src/config/generation.config';
 import { GenerationError, type GenerationProfileDefinitionV1 } from '../../src/model/generation';
@@ -43,6 +44,32 @@ describe('Generation candidate validation errors', () => {
       expectSchemaFailure({ answers: { summary: { value: 'Draft', evidenceIds, rationale: 'Reviewed source' } } });
     });
   }
+  it('advertises the receipt limit and forbids references when no supplied alias is permitted', () => {
+    const schema = new SchemaServices.GenerationSchemaService();
+    const source = { id: 'source', kind: 'source' as const, label: '', content: 'context', contentHash: 'hash' };
+    const aliases = [{ alias: 'E1', evidenceId: source.id }];
+    const path = 'properties.answers.properties.summary.properties.evidenceIds.maxItems';
+    expect(schema.buildProviderSchema(definition)).to.have.nested.property(path, 50);
+    expect(schema.buildProviderSchema(definition, [source], aliases)).to.have.nested.property(path, 50);
+    expect(schema.buildProviderSchema(definition, [], aliases)).to.have.nested.property(path, 0);
+  });
+  it('bounds distinct resolved references before producing a candidate and rejects unknown references', () => {
+    const schema = new SchemaServices.GenerationSchemaService();
+    const evidence = Array.from({ length: 51 }, (_, i) => ({
+      id: 'source-' + i, kind: 'source' as const, label: '', content: 'context', contentHash: 'hash',
+    }));
+    const evidenceAliases = evidence.map(({ id }, i) => ({ alias: 'E' + i, evidenceId: id }));
+    const aliases = evidenceAliases.map(item => item.alias);
+    const candidate = (evidenceIds: string[]) => schema.validateCandidate({
+      runId: 'run-1', definition, evidence, evidenceAliases, baseTargetDigest: 'base',
+      rawContent: JSON.stringify({ answers: { summary: { value: 'Draft', evidenceIds, rationale: '' } } }),
+    });
+    const fifty = aliases.slice(0, 50);
+    expect(candidate([...fifty, ...fifty]).items[0].evidence.map(item => item.id))
+      .to.deep.equal(evidence.slice(0, 50).map(item => item.id));
+    assert.throws(() => candidate(aliases), { code: 'GENERATION_EVIDENCE_INVALID' });
+    assert.throws(() => candidate([...fifty, 'unknown']), { code: 'GENERATION_EVIDENCE_INVALID', message: /unknown evidence/ });
+  });
   it('preserves valid evidence alias expansion', () => {
     const candidate = validate({ answers: { summary: { value: 'Draft', evidenceIds: ['E1'], rationale: 'Reviewed source' } } });
     expect(candidate.items[0].evidence).to.deep.equal([{ id: 'source-1', label: 'Reviewed source', kind: 'source' }]);

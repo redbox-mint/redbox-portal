@@ -1,4 +1,5 @@
 /// <reference path="../sails.ts" />
+import { MAX_GENERATION_FIELD_EVIDENCE, type GenerationFieldProvenanceAttributes } from '../model/generation/GenerationProvenance';
 import { Attr, BeforeCreate, BeforeUpdate, Entity, buildInvalidNewRecordError, toWaterlineModelDef } from '../decorators';
 import { GENERATION_GROUNDING_STATES } from '@researchdatabox/sails-ng-common';
 import type { GenerationGroundingState } from '@researchdatabox/sails-ng-common';
@@ -10,7 +11,7 @@ const validate = (record: Record<string, unknown>, callback: (error?: Error) => 
   if (record.rationale !== undefined && String(record.rationale).length > 500) {
     return callback(buildInvalidNewRecordError('Generation provenance rationale exceeds 500 characters'));
   }
-  if (record.evidenceRefs !== undefined && (!Array.isArray(record.evidenceRefs) || record.evidenceRefs.length > 50)) {
+  if (record.evidenceRefs !== undefined && (!Array.isArray(record.evidenceRefs) || record.evidenceRefs.length > MAX_GENERATION_FIELD_EVIDENCE)) {
     return callback(buildInvalidNewRecordError('Generation provenance evidenceRefs is invalid'));
   }
   if (record.groundingState !== undefined && !GENERATION_GROUNDING_STATES.includes(record.groundingState as GenerationGroundingState)) {
@@ -48,7 +49,6 @@ export class GenerationFieldProvenanceClass {
   @Attr({ type: 'string', required: true }) public committedAt!: string;
 }
 export const GenerationFieldProvenanceWLDef = toWaterlineModelDef(GenerationFieldProvenanceClass);
-import type { GenerationFieldProvenanceAttributes } from '../model/generation/GenerationProvenance';
 export type { GenerationFieldProvenanceAttributes } from '../model/generation/GenerationProvenance';
 export interface GenerationFieldProvenanceWaterlineModel extends Sails.Model<GenerationFieldProvenanceAttributes> { attributes: GenerationFieldProvenanceAttributes; }
 declare global { const GenerationFieldProvenance: GenerationFieldProvenanceWaterlineModel; }

@@ -1,7 +1,10 @@
 import { ObjectId, type Db } from 'mongodb';
 import { GENERATION_GROUNDING_STATES } from '@researchdatabox/sails-ng-common';
 import type { CorePrismaClient } from '../prisma/client';
-import type { GenerationFieldProvenanceAttributes as Field } from '../../model/generation/GenerationProvenance';
+import {
+  MAX_GENERATION_FIELD_EVIDENCE,
+  type GenerationFieldProvenanceAttributes as Field,
+} from '../../model/generation/GenerationProvenance';
 import type { GenerationProvenanceRepository, ReceiptField } from './GenerationProvenanceRepository';
 import { invalid, required } from '../generation-run/validation';
 
@@ -36,18 +39,18 @@ function validate(input: ReceiptField) {
     metadataPointer,
     generatedValueHash,
     candidateDigest,
-    rationale,
     generatedAt,
     committedAt
   );
   if (
     !metadataPointer.startsWith('/') ||
+    typeof rationale !== 'string' ||
     rationale.length > 500 ||
     !GENERATION_GROUNDING_STATES.includes(groundingState) ||
     typeof reviewRequired !== 'boolean' ||
     [reviewReasonCode, reviewedBy, reviewedAt].some(v => v !== undefined && typeof v !== 'string') ||
     !Array.isArray(evidenceRefs) ||
-    evidenceRefs.length > 50
+    evidenceRefs.length > MAX_GENERATION_FIELD_EVIDENCE
   )
     invalid();
   return {
@@ -59,7 +62,8 @@ function validate(input: ReceiptField) {
     generatedValueHash,
     candidateDigest,
     evidenceRefs: evidenceRefs.map(({ id, label, kind }) => {
-      required(id, label, kind);
+      required(id, kind);
+      if (typeof label !== 'string') invalid();
       return { id, label, kind };
     }),
     rationale,

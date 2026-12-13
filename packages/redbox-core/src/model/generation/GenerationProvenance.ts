@@ -1,4 +1,7 @@
 import type { GenerationGroundingState } from '@researchdatabox/sails-ng-common';
+
+export const MAX_GENERATION_FIELD_EVIDENCE = 50;
+
 export interface GenerationFieldProvenanceAttributes {
   id: string;
   createdAt?: string;
