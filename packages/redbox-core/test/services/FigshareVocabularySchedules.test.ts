@@ -28,7 +28,7 @@ describe('Figshare vocabulary source updates and schedules', () => {
       updateOne: sinon.stub().callsFake(() => ({ set: async (values: Record<string, unknown>) => { updates.push(values); Object.assign(source, values); return source; } })),
       find: sinon.stub().callsFake(() => ({ sort: () => ({ limit: async () => [source] }) })),
     };
-    (global as any).sails = { log: { warn: sinon.stub() } };
+    (global as any).sails = { log: { warn: sinon.stub(), verbose: sinon.stub() } };
     sinon.stub(service, 'describeSource').callsFake(async value => Object.assign({}, value));
   });
   afterEach(() => {
