@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from 'node:async_hooks';
 import assert from 'node:assert/strict';
 import { MongoClient, ObjectId } from 'mongodb';
 import { agendaDatabase } from '../../src/queues/indexes';
@@ -8,6 +9,7 @@ import {
   mongoDatabase,
   persistenceOperation,
   persistenceStatus,
+  runAcceptedPersistenceWork,
 } from '../../src/persistence/runtime';
 import { initializeOwnedReferencePersistence, getReferenceRepositories } from '../../src/persistence/reference/runtime';
 import { ensureReferencePersistenceIndexes } from '../../src/persistence/reference/preflight';
@@ -101,6 +103,98 @@ describe('standalone Agenda lifecycle on MongoDB', function () {
     assert.equal(persistenceStatus(nextOwner).pools, 0);
   });
 
+  for (const mode of ['refuse', 'overlap']) {
+    it(`honors the execution wrapper on real deliveries (${mode})`, async () => {
+      const scope = new AsyncLocalStorage<number>();
+      const gate = Promise.withResolvers<void>();
+      const detachedGate = Promise.withResolvers<void>();
+      const detached: Promise<void>[] = [];
+      const entered: number[] = [];
+      const finished: number[] = [];
+      let wrappers = 0;
+      const size = mode === 'overlap' ? 3 : 1;
+      const { owner, queue, db } = await fixture(
+        { work: { fnName: 'work', options: { concurrency: 3, lockLimit: 3, lockLifetime: 60000 } } },
+        () => async () => {
+          const token = scope.getStore();
+          assert(token);
+          entered.push(token);
+          detached.push(
+            detachedGate.promise.then(async () => {
+              await assert.rejects(queue.now('work'), /draining/);
+              await assert.rejects(
+                persistenceOperation(owner, async () => {}),
+                /draining/
+              );
+            })
+          );
+          await gate.promise;
+          await persistenceOperation(owner, async () => {
+            const local = await mongoDatabase(owner, 'mongodb');
+            await local.collection('effects').insertOne({ token, current: scope.getStore() });
+          });
+        },
+        input =>
+          new AgendaQueue({
+            ...input,
+            async runAcceptedWork(work) {
+              const token = ++wrappers;
+              await new Promise(resolve => setImmediate(resolve));
+              assert.equal(this.owner, input.owner);
+              if (mode === 'refuse') throw new Error('Execution refused');
+              return scope.run(token, async () => {
+                try {
+                  return await runAcceptedPersistenceWork(this.owner, work);
+                } finally {
+                  finished.push(token);
+                }
+              });
+            },
+          })
+      );
+      const app = new ApplicationRuntime(owner, [{ name: 'queue', create: () => queue }]);
+      apps.push(app);
+      const rows = db.collection('agendaJobs');
+      try {
+        await app.initialize();
+        await app.activate();
+        await rows.insertMany(
+          Array.from({ length: size }, () => ({
+            name: 'work',
+            type: 'normal',
+            priority: 0,
+            nextRunAt: new Date(),
+            lockedAt: null,
+          }))
+        );
+        if (mode === 'overlap') await until(() => entered.length === size);
+        else await until(async () => !!(await rows.findOne({ name: 'work' }))?.failedAt);
+        const stopping = app.stop();
+        gate.resolve();
+        await stopping;
+        detachedGate.resolve();
+        await Promise.all(detached);
+        assert.equal(wrappers, size);
+        assert.equal(persistenceStatus(owner).operations, 0);
+        assert.equal(persistenceStatus(owner).pools, 0);
+        const effects = await db.collection('effects').find().toArray();
+        if (mode === 'refuse') {
+          assert.match((await rows.findOne({ name: 'work' }))?.failReason, /Execution refused/);
+          assert.deepEqual(entered, []);
+          assert.equal(effects.length, 0);
+        } else {
+          assert.deepEqual(entered.sort(), [1, 2, 3]);
+          assert.deepEqual(finished.sort(), entered);
+          assert.deepEqual(effects.map(effect => effect.token).sort(), entered);
+          for (const effect of effects) assert.equal(effect.current, effect.token);
+        }
+      } finally {
+        gate.resolve();
+        detachedGate.resolve();
+      }
+    });
+  }
+
   for (const phase of ['before', 'after', 'start', 'rejected', 'lost']) {
     it(`keeps the one-time delivery across shutdown at first save (${phase}) and restart`, async () => {
       const jobs = { work: { fnName: 'work', options: { lockLifetime: 60000 } }, followup: { fnName: 'followup' } };
@@ -125,7 +219,20 @@ describe('standalone Agenda lifecycle on MongoDB', function () {
         });
         await active.scheduleUnique('followup', new Date(Date.now() + 86400000), {}, 'work');
       };
-      const { owner, queue, db } = await fixture(jobs, handler, input => new EntryQueue(input));
+      let wrappers = 0;
+      const { owner, queue, db } = await fixture(
+        jobs,
+        handler,
+        input =>
+          new EntryQueue({
+            ...input,
+            async runAcceptedWork(work) {
+              wrappers++;
+              await new Promise(resolve => setImmediate(resolve));
+              return runAcceptedPersistenceWork(this.owner, work);
+            },
+          })
+      );
       let current = owner;
       let active = queue;
       const rows = db.collection('agendaJobs');
@@ -185,6 +292,7 @@ describe('standalone Agenda lifecycle on MongoDB', function () {
       assert.equal(row.nextRunAt instanceof Date, retry);
       assert.equal(row.lastFinishedAt instanceof Date, !retry);
       assert.equal(calls, retry ? 0 : 1);
+      assert.equal(wrappers, calls);
       assert.equal(persistenceStatus(owner).operations, 0);
       assert.equal(persistenceStatus(owner).pools, 0);
 

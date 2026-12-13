@@ -130,7 +130,9 @@ export class AgendaQueue implements QueueService {
     const pending = runAcceptedPersistenceWork(this.input.owner, async () => {
       admitted = true;
       const run = await invocation.promise;
-      await run?.();
+      // The reservation owns admission, but only a real invocation enters
+      // the caller's execution scope. The wrapper may also refuse the job.
+      if (run) await (this.input.runAcceptedWork ? this.input.runAcceptedWork(run) : run());
     });
     // Admission is synchronous. If refused, leave the original claim intact.
     if (!admitted) return pending;
