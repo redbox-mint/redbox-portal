@@ -230,7 +230,7 @@ export interface VocabularyRepositories {
   listSources(filter: SourceFilter, page?: VocabularyPage): Promise<SourceRow[]>;
   countSources(filter: SourceFilter): Promise<number>;
   createSource(values: VocabularyValues): Promise<SourceRow>;
-  reviseSource(id: string, values: VocabularyValues): Promise<SourceRow | null>;
+  reviseSource(id: string, values: VocabularyValues, branding: string): Promise<SourceRow | null>;
   removeSource(id: string): Promise<void>;
   getCategory(lookup: CategoryLookup): Promise<CategoryRow | null>;
   listCategories(filter: CategoryFilter): Promise<CategoryRow[]>;

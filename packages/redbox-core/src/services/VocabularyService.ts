@@ -27,10 +27,8 @@ export namespace Services {
   const RVA_IMPORT_MAX_ATTEMPTS = 3;
   const RVA_IMPORT_RETRY_DELAY_MS = 1_000;
 
-  export type VocabularyEntryInput = Pick<
-    VocabularyEntryAttributes,
-    'id' | 'label' | 'value' | 'identifier' | 'order' | 'historical'
-  > & {
+  export type VocabularyEntryInput = Pick<VocabularyEntryAttributes, 'label' | 'value'> &
+    Partial<Pick<VocabularyEntryAttributes, 'id' | 'identifier' | 'order' | 'historical'>> & {
     parent?: string | null;
     children?: VocabularyEntryInput[];
   };

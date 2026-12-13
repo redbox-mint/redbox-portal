@@ -963,7 +963,7 @@ export namespace Services {
           lastSyncedAt: appliedAt,
           lastSyncRun: String(run.id),
           updatedBy: ctx.userId
-        });
+        }, ctx.brandId);
 
       return {
         runId: String(run.id),
@@ -1277,7 +1277,7 @@ export namespace Services {
         await getVocabularyRepositories().reviseSource(sourceId, {
           displayName: draft.displayName, archived: draft.archived, syncSchedule: draft.syncSchedule,
           nextSyncAt, settingsRevision: draft.expectedRevision + 1, updatedBy: ctx.userId,
-        });
+        }, ctx.brandId);
         return this.getSource(sourceId, ctx);
       });
     }
@@ -1295,14 +1295,14 @@ export namespace Services {
             const interval = source.syncSchedule === 'daily' ? 24 * 60 * 60 * 1000 : 7 * 24 * 60 * 60 * 1000;
             await getVocabularyRepositories().reviseSource(source.id, {
               nextSyncAt: new Date(Date.now() + interval).toISOString(), lastScheduleStatus: 'running', lastScheduleAttemptAt: this.nowIso(),
-            });
+            }, ctx.brandId);
             try {
               const preview = await this.createPreview({ scope: source.scope as FigshareCategoryScope, taxonomyId: source.taxonomyId, sourceId: String(source.id) }, ctx);
               // No clone or crosswalk: automatic work never approves mapping proposals.
               await this.applyPreviewUnlocked(preview.runId, { remoteHash: preview.remoteHash }, ctx);
-              await getVocabularyRepositories().reviseSource(source.id, { lastScheduleStatus: 'succeeded' });
+              await getVocabularyRepositories().reviseSource(source.id, { lastScheduleStatus: 'succeeded' }, ctx.brandId);
             } catch {
-              await getVocabularyRepositories().reviseSource(source.id, { lastScheduleStatus: 'failed' });
+              await getVocabularyRepositories().reviseSource(source.id, { lastScheduleStatus: 'failed' }, ctx.brandId);
               // Do not expose transport exceptions or connection details in metadata/logs.
               sails.log.warn('Scheduled Figshare vocabulary mirror sync failed', { sourceId: String(source.id) });
             }

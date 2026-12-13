@@ -139,8 +139,8 @@ export function prismaVocabularyRepositories(
       vocabularyOperation(() => list<SourceRow>('figsharevocabularysource', sourceSelection(filter), options)),
     countSources: filter => vocabularyOperation(() => count('figsharevocabularysource', sourceSelection(filter))),
     createSource: values => vocabularyOperation(() => create<SourceRow>('figsharevocabularysource', values)),
-    reviseSource: (id, values) =>
-      vocabularyOperation(() => revise<SourceRow>('figsharevocabularysource', { id }, values)),
+    reviseSource: (id, values, branding) =>
+      vocabularyOperation(() => revise<SourceRow>('figsharevocabularysource', { id, branding }, values)),
     removeSource: id => vocabularyOperation(() => remove('figsharevocabularysource', { id }, true)),
     getCategory: lookup => vocabularyOperation(() => one<CategoryRow>('figsharevocabularycategory', lookup)),
     listCategories: filter => vocabularyOperation(() => list<CategoryRow>('figsharevocabularycategory', filter)),

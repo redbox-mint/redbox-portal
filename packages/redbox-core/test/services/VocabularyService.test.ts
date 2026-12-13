@@ -1,3 +1,4 @@
+import type { VocabularyRow } from '../../src/persistence/vocabulary/VocabularyRepositories';
 import { repositoryFixtures } from '../helpers/repositoryFixtures';
 import {stubVocabularyPersistence} from '../fixtures/vocabulary-stubs';
 import assert from 'node:assert/strict';
@@ -829,7 +830,7 @@ describe('VocabularyService', () => {
         entries: [{ label: 'A', value: 'a' }]
       }));
       repositoryFixtures.Vocabulary.findOne = sinon.stub().resolves(null) as unknown as VocabularyModelStub['findOne'];
-      const createStub = sinon.stub(service, 'create').resolves({ id: 'v-created' } as unknown as VocabularyAttributes);
+      const createStub = sinon.stub(service, 'create').resolves({ id: 'v-created' } as VocabularyRow);
 
       await service.bootstrapData();
 
@@ -862,7 +863,7 @@ describe('VocabularyService', () => {
         .onFirstCall().resolves('{invalid json')
         .onSecondCall().resolves(JSON.stringify({ name: 'Good', slug: 'good' }));
       repositoryFixtures.Vocabulary.findOne = sinon.stub().resolves(null) as unknown as VocabularyModelStub['findOne'];
-      const createStub = sinon.stub(service, 'create').resolves({ id: 'good-id' } as unknown as VocabularyAttributes);
+      const createStub = sinon.stub(service, 'create').resolves({ id: 'good-id' } as VocabularyRow);
 
       await service.bootstrapData();
 
@@ -1052,7 +1053,7 @@ describe('VocabularyService', () => {
         .onSecondCall().resolves(JSON.stringify({ name: 'M', slug: 'm' }))
         .onThirdCall().resolves(JSON.stringify({ name: 'Z', slug: 'z' }));
       repositoryFixtures.Vocabulary.findOne = sinon.stub().resolves(null) as unknown as VocabularyModelStub['findOne'];
-      sinon.stub(service, 'create').resolves({ id: 'created' } as unknown as VocabularyAttributes);
+      sinon.stub(service, 'create').resolves({ id: 'created' } as VocabularyRow);
 
       await service.bootstrapData();
 
