@@ -778,10 +778,11 @@ export namespace Services {
           timeoutMS: 0, maxTimeMS: 0,
           partialFilterExpression: { 'data.deliveryKey': { $type: 'string' }, nextRunAt: { $type: 'date' } }
         });
-        // Concurrent first registrations must converge on one recurring job.
+        // Older backends could insert several single jobs for one name. Only
+        // constrain new inserts so those rows never block queue startup.
         await queueDb.collection(collectionName).createIndex({ name: 1, type: 1 }, {
-          name: 'agenda_single_job', unique: true, timeoutMS: 0, maxTimeMS: 0,
-          partialFilterExpression: { type: 'single' },
+          name: 'agenda_registered_single', unique: true, timeoutMS: 0, maxTimeMS: 0,
+          partialFilterExpression: { type: 'single', redboxRegistered: true },
         });
         const backend = new MongoBackend({ mongo: queueDb, collection: collectionName });
         const repository = backend.repository;
@@ -832,11 +833,13 @@ export namespace Services {
               const immediate = nextRunAt && nextRunAt <= new Date();
               const config = Object.fromEntries(Object.entries(fields).map(([key, value]) =>
                 [key, Object.hasOwn(defaults, key) ? value ?? null : value]));
+              // Match legacy jobs too. Only an upsert without an existing _id
+              // joins the unique index, never a re-registration of a legacy row.
               const saved = await collection().findOneAndUpdate({ name, type }, [
                 { $replaceWith: { $mergeObjects: [
                   { $cond: [
                     { $eq: [{ $type: '$_id' }, 'missing'] },
-                    { $literal: { ...defaults, ...(immediate ? { nextRunAt } : {}) } }, {},
+                    { $literal: { ...defaults, redboxRegistered: true, ...(immediate ? { nextRunAt } : {}) } }, {},
                   ] },
                   '$$ROOT',
                   { $literal: immediate ? config : { ...config, nextRunAt } },

@@ -68,6 +68,29 @@ their existing compression exclusions.
 
 For more information, visit the [Redbox Portal Wiki](https://github.com/redbox-mint/redbox-portal/wiki).
 
+## MongoDB queue upgrades
+
+Earlier Agenda workers could create duplicate recurring jobs during concurrent
+startup. The queue leaves existing jobs in place, so duplicates can still run.
+To find affected names, run this read-only aggregation in the queue database
+using the configured collection (default `agendaJobs`).
+
+```javascript
+db.agendaJobs.aggregate([
+  { $match: { type: 'single' } },
+  { $group: { _id: '$name', count: { $sum: 1 } } },
+  { $match: { count: { $gt: 1 } } }
+])
+```
+
+Before reconciling a name, drain all workers and stop registrations. Back up
+the collection and inspect each matching job's payload, schedule, lock and
+execution history. Resolve any outstanding deliveries with the job owner.
+Retain the intended schedule and archive confirmed redundant rows by ID only
+after verifying no active locks remain. Repeat the check before restarting.
+The unique index covers new recurring jobs. Leave the internal
+`redboxRegistered` field unchanged on existing rows.
+
 ## Queued Figshare synchronisation
 
 See the [configuration and operator runbook](support/wiki/Figshare-Queued-Synchronisation.md) and [verification record](support/figshare/VERIFICATION.md). New processing is disabled until migration and institutional staging checks are complete.

@@ -410,6 +410,39 @@ mongoDescribe('Figshare durable worker against Mongo and controlled HTTP', funct
     assert.deepEqual(pendingIndex.key, { name: 1, 'data.deliveryKey': 1 });
     assert.deepEqual(pendingIndex.partialFilterExpression, { 'data.deliveryKey': { $type: 'string' }, nextRunAt: { $type: 'date' } });
   });
+  it('starts with duplicate legacy single jobs and converges on new recurring names', async () => {
+    const jobs = db.collection('agendaJobs');
+    const name = 'legacy-recurring';
+    const lockedAt = new Date();
+    const legacy = { name, type: 'single', repeatInterval: '15 seconds', nextRunAt: lockedAt };
+    await jobs.insertMany([
+      { ...legacy, lockedAt, lastModifiedBy: 'redbox-claim-legacy' },
+      { ...legacy, lockedAt: null, lastModifiedBy: 'legacy-worker' },
+    ]);
+    const snapshot = () => jobs.find({ name }).sort({ _id: 1 }).toArray();
+    const before = await snapshot();
+    const queues = Array.from({ length: 4 }, () => new AgendaQueue());
+    try {
+      const agents: Agenda[] = await Promise.all(queues.map(queue => useMongoQueue(queue)));
+      assert.deepEqual(await snapshot(), before);
+      await Promise.all(agents.map(agent => agent.every('15 seconds', name)));
+      const after = await snapshot();
+      assert.deepEqual(after.map(row => row._id), before.map(row => row._id));
+      assert.ok(after.every(row => !Object.hasOwn(row, 'redboxRegistered')));
+      assert.equal(after[0].lastModifiedBy, 'redbox-claim-legacy');
+      assert.deepEqual(after[0].lockedAt, lockedAt);
+      await agents[0].now('ordinary', { value: 1 });
+      assert.equal(await jobs.countDocuments({ name: 'ordinary', type: 'normal', 'data.value': 1 }), 1);
+      const runs = await Promise.all(agents.map(agent => agent.every('15 seconds', 'new-recurring')));
+      assert.equal(new Set(runs.map(run => run.attrs._id)).size, 1);
+      assert.equal(await jobs.countDocuments({ name: 'new-recurring' }), 1);
+      assert.equal(await jobs.countDocuments({ name: 'new-recurring', redboxRegistered: true }), 1);
+    } finally {
+      await Promise.all(queues.map(queue => queue.drainWorkers()));
+    }
+    assert.equal((await snapshot())[0].lastModifiedBy, 'redbox-claim-legacy');
+  });
+
   for (const reclaim of [false, true]) {
     it(`preserves recurring registration ownership across workers (reclaim=${reclaim})`, async () => {
       const { Job } = await import('agenda');
