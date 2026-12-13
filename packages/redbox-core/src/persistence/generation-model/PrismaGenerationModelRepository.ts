@@ -65,8 +65,14 @@ function settings(brandId: string, input: ProviderSettings | NewConnection) {
   normalizeConnection(fields, validate);
   return fields;
 }
+// Mongo accepts uppercase hex aliases, but deployment and profile references
+// are exact strings. Never convert an alias to a different stored identity.
+function canonicalId(id: string): boolean {
+  return typeof id === 'string' && /^[0-9a-f]{24}$/.test(id);
+}
 function configuration({ name, connectionId, modelId, parameters, routingPolicy }: DraftSettings) {
   required(name, connectionId, modelId);
+  if (!canonicalId(connectionId)) throw buildInvalidNewRecordError('Invalid generation connection ID');
   return { name, connectionId, modelId, parameters, routingPolicy };
 }
 function stamp(saved: Connection | Deployment) {
@@ -76,6 +82,7 @@ function stamp(saved: Connection | Deployment) {
 }
 function identity(brandId: string, id: string) {
   required(brandId, id);
+  if (!canonicalId(id)) throw buildInvalidNewRecordError('Invalid generation model ID');
   return { brandId, _id: new ObjectId(id) };
 }
 function revision(saved: Connection | Deployment) {
@@ -117,7 +124,7 @@ export function prismaGenerationModelRepository(client: CorePrismaClient, db: Db
   }
   return {
     async connection(brandId, id, enabledOnly) {
-      if (!ObjectId.isValid(id)) return null;
+      if (!canonicalId(id)) return null;
       return (
         (
           await read<Provider>('generationmodelconnection', brandId, {
@@ -209,7 +216,7 @@ export function prismaGenerationModelRepository(client: CorePrismaClient, db: Db
       return (await providers.deleteOne({ ...revision(saved), deletionClaim: claim })).deletedCount === 1;
     },
     async deployment(brandId, id, publishedOnly) {
-      if (!ObjectId.isValid(id)) return null;
+      if (!canonicalId(id)) return null;
       return (
         (
           await read<Version>('generationmodeldeployment', brandId, {
@@ -223,9 +230,9 @@ export function prismaGenerationModelRepository(client: CorePrismaClient, db: Db
       const match = !scope
         ? {}
         : 'key' in scope
-          ? { key: normalizedSlug(scope.key) }
+          ? { key: { $eq: scope.key } }
           : 'connectionId' in scope
-            ? { connectionId: scope.connectionId }
+            ? { connectionId: { $eq: scope.connectionId } }
             : { status: 'published' };
       return read<Version>('generationmodeldeployment', brandId, match);
     },

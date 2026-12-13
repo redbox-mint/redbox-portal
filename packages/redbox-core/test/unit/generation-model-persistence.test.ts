@@ -174,7 +174,7 @@ const draft = (connectionId: string) => ({
     assert.equal(saved.contentHash, canonicalHash(generationDeploymentContent(input)));
     await assert.rejects(repo.createDeployment({ ...input, key: 'model-a' }), { code: 'E_UNIQUE' });
     await repo.createDeployment({ ...input, version: 2 });
-    assert.equal((await repo.deployments('a', { key: input.key })).length, 2);
+    assert.equal((await repo.deployments('a', { key: saved.key })).length, 2);
     assert.equal(await repo.deployment('b', saved.id), null);
     assert.deepEqual((await repo.deployment('a', saved.id))?.parameters, input.parameters);
     const edited = await repo.editDraft(saved, { ...saved, name: 'Renamed' });
@@ -195,6 +195,34 @@ const draft = (connectionId: string) => ({
     await repo.releaseDeployment(claim, retired.status);
     assert.equal(await repo.deleteClaimed('a', [claim]), false);
     assert.equal((await repo.deployment('a', saved.id))?.status, 'retired');
+  });
+
+  it('rejects key and ObjectId aliases on links, profile checks and destructive writes', async () => {
+    const repo = await start();
+    const service = new Services.GenerationModelService();
+    const saved = await repo.createConnection(provider);
+    const model = await repo.createDeployment(draft(saved.id));
+    const upper = saved.id.toUpperCase();
+    const alias = model.id.toUpperCase();
+    const missing = { code: 'GENERATION_ACTION_NOT_AVAILABLE' };
+    await assert.rejects(service.deleteModel('a', 'Model_A'), missing);
+    assert.deepEqual(await repo.deployments('a', { key: 'Model_A' }), []);
+    await assert.rejects(service.deleteConnection('a', upper), missing);
+    assert.equal(await repo.connection('a', upper, true), null);
+    assert.equal(await repo.deployment('a', alias), null);
+    const fields = { name: 'Demo', modelId: 'demo', connectionId: upper };
+    await assert.rejects(service.createModel('a', { ...fields, key: 'variant' }, 'actor'), missing);
+    await assert.rejects(service.updateDeploymentDraft('a', model.id, { ...fields, expectedContentHash: model.contentHash }), missing);
+    await assert.rejects(repo.createDeployment({ ...draft(upper), version: 2 }), /Invalid generation connection ID/);
+    await assert.rejects(repo.editDraft(model, fields), /Invalid generation connection ID/);
+    await assert.rejects(repo.claimConnection({ ...saved, id: upper }, 'owner'), /Invalid generation model ID/);
+    const published = await repo.publish(model, {}, 'actor');
+    assert.ok(published);
+    assert.equal(await repo.deployment('a', alias, true), null);
+    await assert.rejects(service.retireDeployment('a', alias), missing);
+    await assert.rejects(repo.retire({ ...published, id: alias }), /Invalid generation model ID/);
+    assert.deepEqual(await repo.deployment('a', model.id), published);
+    assert.equal((await service.deleteConnection('a', saved.id)).deleted, false);
   });
 
   it('compensates an attachment when the provider was deleted before the insert', async () => {
