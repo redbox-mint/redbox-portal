@@ -1,13 +1,21 @@
-import { expect } from 'chai';
+import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
+import { Collection, Db, ObjectId } from 'mongodb';
+import {
+  initializePersistence,
+  cleanupPersistence,
+  mongoDatabase,
+  ensureKnowledgePersistenceIndexes,
+  initializeKnowledgePersistence,
+  getKnowledgeRepository,
+} from '../../src/persistence/runtime';
+
 import * as sinon from 'sinon';
-import { createSinonStubLogger } from '../logger.test';
 import { generation } from '../../src/config/generation.config';
 import { canonicalHash } from '../../src/model/generation';
-import { KnowledgeCollectionVersionWLDef } from '../../src/waterline-models/KnowledgeCollectionVersion';
 import { Services, GenerationKnowledgeDocumentInput } from '../../src/services/GenerationKnowledgeService';
 
 const brandId = 'brand-a';
-const collectionId = 'collection-a';
 const inputs: GenerationKnowledgeDocumentInput[] = [
   {
     documentKey: 'policy-a',
@@ -27,258 +35,226 @@ const inputs: GenerationKnowledgeDocumentInput[] = [
   },
 ];
 
-describe('Generation knowledge publication lifecycle', () => {
-  const globals = ['sails', 'KnowledgeCollection', 'KnowledgeCollectionVersion', 'KnowledgeDocument', 'KnowledgeChunk'];
-  let originals: Map<string, unknown>;
-  let service: Services.GenerationKnowledgeService;
-  let versions: Array<Record<string, any>>;
-  let documents: Array<Record<string, any>>;
-  let chunks: Array<Record<string, any>>;
-  let failDocumentAt: number;
-  let failChunkAt: number;
-  let documentWrites: number;
-  let chunkWrites: number;
-  let beforePublish: (() => void) | undefined;
-  let failCollectionPointer: boolean;
-  let collection: Record<string, any>;
-
-  const matches = (row: Record<string, any>, criteria: Record<string, any>) =>
-    Object.entries(criteria).every(([key, value]) => row[key] === value);
-
-  beforeEach(() => {
-    originals = new Map(globals.map(name => [name, Reflect.get(globalThis, name)]));
-    collection = { id: collectionId, brandId };
-    versions = [];
-    documents = [];
-    chunks = [];
-    failDocumentAt = 0;
-    failChunkAt = 0;
-    documentWrites = 0;
-    chunkWrites = 0;
-    beforePublish = undefined;
-    failCollectionPointer = false;
-    const logger = createSinonStubLogger(sinon);
-    Reflect.set(globalThis, 'sails', {
-      config: {
-        generation: structuredClone(generation),
-        log: { createNamespaceLogger: () => logger, customLogger: logger },
-      },
-      log: logger,
-    });
-    let nextId = 0;
-    function model(rows: Array<Record<string, any>>, unique: string[][], kind: string) {
-      return {
-        create: (values: Record<string, any>) => ({
-          fetch: async () => {
-            if (kind === 'document' && ++documentWrites === failDocumentAt)
-              throw new Error('injected document failure');
-            if (kind === 'chunk' && ++chunkWrites === failChunkAt) throw new Error('injected chunk failure');
-            if (kind === 'version') {
-              await new Promise<void>((resolve, reject) =>
-                (KnowledgeCollectionVersionWLDef as any).beforeCreate(values, (error?: Error) =>
-                  error ? reject(error) : resolve()
-                )
-              );
-            }
-            if (unique.some(keys => rows.some(row => keys.every(key => row[key] === values[key])))) {
-              throw new Error('unique key collision');
-            }
-            const row = { id: `${kind}-${++nextId}`, ...structuredClone(values) };
-            rows.push(row);
-            return structuredClone(row);
-          },
-        }),
-        find: async (criteria: Record<string, any>) => structuredClone(rows.filter(row => matches(row, criteria))),
-        findOne: async (criteria: Record<string, any>) =>
-          structuredClone(rows.find(row => matches(row, criteria)) ?? null),
-        updateOne: (criteria: Record<string, any>) => ({
-          set: async (values: Record<string, any>) => {
-            if (kind === 'version' && values.status === 'published') beforePublish?.();
-            const row = rows.find(row => matches(row, criteria));
-            if (!row) return null;
-            const next = { ...row, ...values };
-            if (
-              unique.some(keys =>
-                rows.some(candidate => candidate !== row && keys.every(key => candidate[key] === next[key]))
-              )
-            ) {
-              throw new Error('unique key collision');
-            }
-            Object.assign(row, structuredClone(values));
-            return structuredClone(row);
-          },
-        }),
-        destroyOne: async (criteria: Record<string, any>) => {
-          const index = rows.findIndex(row => matches(row, criteria));
-          return index < 0 ? null : rows.splice(index, 1)[0];
-        },
-      };
-    }
-    Reflect.set(globalThis, 'KnowledgeCollection', {
-      findOne: async () => structuredClone(collection),
-      updateOne: () => ({
-        set: async (values: Record<string, any>) => {
-          if (failCollectionPointer) throw new Error('injected collection pointer failure');
-          Object.assign(collection, structuredClone(values));
-          return structuredClone(collection);
-        },
-      }),
-    });
-    Reflect.set(
-      globalThis,
-      'KnowledgeCollectionVersion',
-      model(
-        versions,
-        [
-          ['brandId', 'collectionId', 'version'],
-          ['brandId', 'collectionId', 'contentHash'],
-        ],
-        'version'
-      )
-    );
-    Reflect.set(
-      globalThis,
-      'KnowledgeDocument',
-      model(documents, [['brandId', 'collectionVersionId', 'documentKey']], 'document')
-    );
-    Reflect.set(globalThis, 'KnowledgeChunk', model(chunks, [['brandId', 'collectionVersionId', 'chunkKey']], 'chunk'));
-    service = new Services.GenerationKnowledgeService();
-  });
-
-  afterEach(() => {
-    sinon.restore();
-    for (const [name, value] of originals) {
-      if (value === undefined) Reflect.deleteProperty(globalThis, name);
-      else Reflect.set(globalThis, name, value);
-    }
-  });
-
-  async function draft() {
-    return service.createVersion(brandId, collectionId, { scope: 'demo' }, 'author');
-  }
-  async function rejection(promise: Promise<unknown>) {
-    let error: unknown;
-    try {
-      await promise;
-    } catch (caught) {
-      error = caught;
-    }
-    expect(error).to.be.instanceOf(Error);
-  }
-
-  it('reuses the matching draft when bootstrap retries after a failed publication', async () => {
-    const first = await draft();
-    expect((await draft()).id).to.equal(first.id);
-    expect(versions).to.have.length(1);
-  });
-
-  for (const fault of ['document', 'chunk']) {
-    it(`rolls back only created rows after a partial ${fault} write and allows bootstrap-style retry`, async () => {
-      const version = await draft();
-      const unrelatedDocument = {
-        id: 'other-document',
-        brandId: 'brand-b',
-        collectionVersionId: 'another-version',
-        documentKey: 'policy-a',
-      };
-      const unrelatedChunk = {
-        id: 'other-chunk',
-        brandId: 'brand-b',
-        collectionVersionId: 'another-version',
-        chunkKey: 'policy-a:001',
-      };
-      documents.push(unrelatedDocument);
-      chunks.push(unrelatedChunk);
-      if (fault === 'document') failDocumentAt = 2;
-      else failChunkAt = 2;
-      await rejection(service.publish(brandId, version.id, inputs, 'author'));
-      expect(documents).to.deep.equal([unrelatedDocument]);
-      expect(chunks).to.deep.equal([unrelatedChunk]);
-      expect(versions[0].status).to.equal('draft');
-      failDocumentAt = 0;
-      failChunkAt = 0;
-      expect((await draft()).id).to.equal(version.id);
-      expect((await service.publish(brandId, version.id, inputs, 'author')).status).to.equal('published');
-      expect(documents).to.have.length(3);
-      expect(chunks).to.have.length(3);
-    });
-  }
-
+describe('Generation knowledge input validation', () => {
   for (const invalid of ['authority', 'content', 'effective-dates']) {
     it(`validates every document before writing when a later document has invalid ${invalid}`, async () => {
-      const version = await draft();
-      const invalidInputs = structuredClone(inputs);
-      if (invalid === 'authority') invalidInputs[1].authority = 'unknown';
-      if (invalid === 'content') invalidInputs[1].content = '';
-      if (invalid === 'effective-dates')
-        Object.assign(invalidInputs[1], { effectiveFrom: '2030-01-01', effectiveTo: '2020-01-01' });
-      await rejection(service.publish(brandId, version.id, invalidInputs, 'author'));
-      expect(documentWrites).to.equal(0);
-      expect(chunkWrites).to.equal(0);
-      expect(documents).to.have.length(0);
+      const previous = Object.getOwnPropertyDescriptor(globalThis, 'sails');
+      Object.assign(globalThis, { sails: { config: { generation: structuredClone(generation) } } });
+      const lookup = sinon.stub(require('../../src/persistence/knowledge/runtime'), 'getKnowledgeRepository');
+      try {
+        const service = new Services.GenerationKnowledgeService();
+        const docs = structuredClone(inputs);
+        if (invalid === 'authority') docs[1].authority = 'unknown';
+        if (invalid === 'content') docs[1].content = '';
+        if (invalid === 'effective-dates')
+          Object.assign(docs[1], { effectiveFrom: '2030-01-01', effectiveTo: '2020-01-01' });
+        await assert.rejects(service.publish(brandId, new ObjectId().toHexString(), docs, 'author'), {
+          code: 'GENERATION_PROFILE_INVALID',
+        });
+        sinon.assert.notCalled(lookup);
+      } finally {
+        lookup.restore();
+        if (previous) Object.defineProperty(globalThis, 'sails', previous);
+        else Reflect.deleteProperty(globalThis, 'sails');
+      }
     });
   }
+});
 
-  it('reclaims attempt rows after a failed publication write and permits retrying the same version', async () => {
-    const version = await draft();
-    beforePublish = () => {
-      throw new Error('injected publication failure');
-    };
-    await rejection(service.publish(brandId, version.id, inputs, 'author'));
-    expect(documents).to.have.length(0);
-    expect(chunks).to.have.length(0);
-    beforePublish = undefined;
-    expect((await service.publish(brandId, version.id, inputs, 'author')).status).to.equal('published');
-    expect(documents).to.have.length(2);
-    expect(chunks).to.have.length(2);
+(process.env.MONGO_TEST_URL ? describe : describe.skip)('Generation knowledge publication lifecycle', function () {
+  this.timeout(30000);
+  let service: Services.GenerationKnowledgeService;
+  let collectionId: string;
+  let db: Db;
+  let app: Sails.Application;
+  let original: PropertyDescriptor | undefined;
+  beforeEach(async () => {
+    const url = new URL(process.env.MONGO_TEST_URL!);
+    url.pathname = '/knowledge_' + randomUUID().replaceAll('-', '');
+    app = {
+      config: { generation: structuredClone(generation), datastores: { mongodb: { url: url.href } } },
+    } as unknown as Sails.Application;
+    original = Object.getOwnPropertyDescriptor(globalThis, 'sails');
+    Object.assign(globalThis, { sails: app });
+    await initializePersistence(app);
+    db = await mongoDatabase(app, 'mongodb');
+    await ensureKnowledgePersistenceIndexes(app);
+    await initializeKnowledgePersistence(app);
+    service = new Services.GenerationKnowledgeService();
+    collectionId = (await service.createCollection(brandId, { key: ' My_Key ', name: ' My Name ' }, 'author')).id;
   });
-
-  it('preserves a concurrent published winner and its documents when the publication CAS loses', async () => {
-    const version = await draft();
-    beforePublish = () => {
-      versions[0].status = 'published';
-      documents.push({ id: 'winner-document', brandId, collectionVersionId: version.id, documentKey: 'winner' });
-      chunks.push({
-        id: 'winner-chunk',
-        brandId,
-        collectionVersionId: version.id,
-        documentId: 'winner-document',
-        chunkKey: 'winner:001',
-      });
-    };
-    await rejection(service.publish(brandId, version.id, inputs, 'author'));
-    expect(versions[0].status).to.equal('published');
-    expect(documents.some(row => row.id === 'winner-document')).to.equal(true);
-    expect(chunks.some(row => row.id === 'winner-chunk')).to.equal(true);
+  afterEach(async () => {
+    sinon.restore();
+    if (original) Object.defineProperty(globalThis, 'sails', original);
+    else Reflect.deleteProperty(globalThis, 'sails');
+    try {
+      await db.dropDatabase();
+    } finally {
+      await cleanupPersistence(app);
+    }
   });
-
-  it('never reuses matching published hashes from another brand or collection', async () => {
-    const version = await draft();
-    const contentHash = canonicalHash({ manifest: version.manifest, documents: inputs });
-    versions.push(
-      { id: 'other-brand', brandId: 'brand-b', collectionId, status: 'published', contentHash },
-      { id: 'other-collection', brandId, collectionId: 'collection-b', status: 'published', contentHash }
+  // The managed client may load a distinct Mongo driver instance.
+  const driver = () => Object.getPrototypeOf(db.collection('knowledgecollection')) as Collection;
+  const draft = (strategy = 'tagged') =>
+    service.createVersion(brandId, collectionId, { scope: 'demo' }, 'author', strategy);
+  const publish = (id: string, docs = inputs) => service.publish(brandId, id, docs, 'author');
+  const evidence = (id: string) => service.retrieve(brandId, [id], ['policy'], { maxBytes: 1024, maxChunks: 10 });
+  const pointer = async () =>
+    (await db.collection('knowledgecollection').findOne({ _id: new ObjectId(collectionId) }))?.publishedVersionId;
+  const counts = (collectionVersionId: string) =>
+    Promise.all(
+      ['knowledgedocument', 'knowledgechunk'].map(name =>
+        db.collection(name).countDocuments({ brandId, collectionVersionId })
+      )
     );
-    expect((await service.publish(brandId, version.id, inputs, 'author')).id).to.equal(version.id);
-    expect(collection.publishedVersionId).to.equal(version.id);
-    expect(documents).to.have.length(2);
+
+  it('reuses matching drafts and preserves exact scoped identities', async () => {
+    const repo = getKnowledgeRepository();
+    const [saved] = await repo.collections(brandId, ['my-key']);
+    assert.equal(saved.nameLower, 'my name');
+    assert.deepEqual(await repo.collections(brandId, ['My_Key']), []);
+    assert.deepEqual(await repo.collections('other', ['my-key']), []);
+    const version = await draft();
+    assert.equal((await draft()).id, version.id);
+    await assert.rejects(publish(version.id.toUpperCase()));
+    await assert.rejects(service.publish('other', version.id, inputs, 'author'));
+    await assert.rejects(service.createVersion(brandId, collectionId.toUpperCase(), {}, 'author'));
+    assert.deepEqual(await counts(version.id), [0, 0]);
+  });
+  for (const [fault, call] of [
+    ['document', 2],
+    ['chunk', 3],
+  ] as const) {
+    it('cleans only owned rows and allows retry after partial ' + fault + ' failure', async () => {
+      const version = await draft();
+      for (const name of ['knowledgedocument', 'knowledgechunk'])
+        await db.collection(name).insertOne({ brandId: 'other', collectionVersionId: version.id });
+      const insert = sinon.stub(driver(), 'insertOne').callThrough();
+      insert.onCall(call).rejects(new Error('injected'));
+      await assert.rejects(publish(version.id), /injected/);
+      insert.restore();
+      assert.deepEqual(await counts(version.id), [0, 0]);
+      assert.equal((await draft()).id, version.id);
+      await publish(version.id);
+      assert.deepEqual(await counts(version.id), [2, 2]);
+      for (const name of ['knowledgedocument', 'knowledgechunk'])
+        assert.equal(await db.collection(name).countDocuments({ brandId: 'other' }), 1);
+    });
+  }
+  it('cleans after failed publication CAS and retries', async () => {
+    const version = await draft();
+    const update = sinon.stub(driver(), 'findOneAndUpdate').resolves(null);
+    await assert.rejects(publish(version.id));
+    update.restore();
+    assert.deepEqual(await counts(version.id), [0, 0]);
+    await publish(version.id);
+    assert.deepEqual(await counts(version.id), [2, 2]);
+  });
+  it('prevents losing workers from mixing or deleting evidence for disjoint document keys', async () => {
+    const peer = new Services.GenerationKnowledgeService();
+    for (let round = 0; round < 5; round++) {
+      const version = await service.createVersion(brandId, collectionId, { round }, 'author');
+      const results = await Promise.allSettled([
+        publish(version.id, [inputs[0]]),
+        peer.publish(brandId, version.id, [inputs[1]], 'peer'),
+      ]);
+      assert.equal(results.filter(r => r.status === 'fulfilled').length, 1);
+      const winner = inputs[results.findIndex(r => r.status === 'fulfilled')];
+      const [saved] = await getKnowledgeRepository().published(brandId, [version.id]);
+      assert.equal(saved.contentHash, canonicalHash({ manifest: { round }, documents: [winner] }));
+      assert.deepEqual(await counts(version.id), [1, 1]);
+      assert.deepEqual(
+        (await evidence(version.id)).map(item => item.content),
+        [winner.content]
+      );
+    }
+  });
+  for (const name of ['knowledgedocument', 'knowledgechunk']) {
+    it('preserves unowned interrupted ' + name + ' rows without publishing them', async () => {
+      const version = await draft();
+      const row = { _id: new ObjectId(), brandId, collectionVersionId: version.id };
+      await db.collection(name).insertOne(row);
+      await assert.rejects(publish(version.id));
+      assert.equal(await db.collection(name).countDocuments(row), 1);
+      await assert.rejects(evidence(version.id));
+    });
+  }
+  it('never reuses a published hash across brands or collections', async () => {
+    const version = await draft();
+    for (const [scope, key] of [
+      ['other', 'my-key'],
+      [brandId, 'another'],
+    ]) {
+      const c = await service.createCollection(scope, { key, name: key }, 'author');
+      const other = await service.createVersion(scope, c.id, version.manifest, 'author');
+      await service.publish(scope, other.id, inputs, 'author');
+    }
+    assert.equal((await publish(version.id)).id, version.id);
+    assert.equal(await pointer(), version.id);
+  });
+  it('repairs a failed pointer on replay and refuses content reuse under a different strategy', async () => {
+    const version = await draft();
+    const update = sinon.stub(driver(), 'updateOne').callThrough();
+    update.onSecondCall().rejects(new Error('pointer'));
+    await assert.rejects(publish(version.id), /pointer/);
+    update.restore();
+    assert.deepEqual(await counts(version.id), [2, 2]);
+    assert.equal((await publish((await draft()).id)).id, version.id);
+    assert.equal(await pointer(), version.id);
+    const other = await draft('other');
+    await assert.rejects(publish(other.id));
+    assert.deepEqual(await counts(other.id), [0, 0]);
+    await assert.rejects(publish(version.id, [inputs[0]]));
+  });
+  it('never moves the publication pointer backwards on racing versions or late replay', async () => {
+    const a = await draft();
+    const b = await service.createVersion(brandId, collectionId, { scope: 'other' }, 'peer');
+    await Promise.all([publish(a.id), publish(b.id)]);
+    await publish(a.id);
+    assert.equal(await pointer(), b.id);
   });
 
-  it('preserves published content if updating the collection pointer fails after publication', async () => {
+  it('retains the claim when cleanup fails and rejects a subsequent writer', async () => {
     const version = await draft();
-    failCollectionPointer = true;
-    await rejection(service.publish(brandId, version.id, inputs, 'author'));
-    expect(versions[0].status).to.equal('published');
-    expect(documents).to.have.length(2);
-    expect(chunks).to.have.length(2);
-    failCollectionPointer = false;
-    const retryDraft = await draft();
-    const recovered = await service.publish(brandId, retryDraft.id, inputs, 'author');
-    expect(recovered.id).to.equal(version.id);
-    expect(collection.publishedVersionId).to.equal(version.id);
-    expect(documents).to.have.length(2);
-    expect(chunks).to.have.length(2);
-    expect((await service.publish(brandId, version.id, inputs, 'author')).id).to.equal(version.id);
-    expect(documents).to.have.length(2);
+    sinon.stub(driver(), 'findOneAndUpdate').rejects(new Error('write'));
+    sinon.stub(driver(), 'deleteMany').rejects(new Error('cleanup'));
+    await assert.rejects(publish(version.id), /cleanup/);
+    sinon.restore();
+    const row = await db.collection('knowledgecollectionversion').findOne({ _id: new ObjectId(version.id) });
+    assert.match(row?.publicationClaim, /^cleanup:/);
+    await assert.rejects(publish(version.id, [inputs[0]]));
+    assert.deepEqual(await counts(version.id), [2, 2]);
+    await assert.rejects(evidence(version.id));
+  });
+
+  it('keeps published children when the commit succeeds but the acknowledgement is lost', async () => {
+    const version = await draft();
+    const table = db.collection('knowledgecollectionversion');
+    const commit = table.findOneAndUpdate.bind(table);
+    sinon.stub(driver(), 'findOneAndUpdate').callsFake(async (filter, update) => {
+      await commit(filter, update);
+      throw new Error('lost acknowledgement');
+    });
+    await assert.rejects(publish(version.id), /lost acknowledgement/);
+    sinon.restore();
+    assert.deepEqual(await counts(version.id), [2, 2]);
+    assert.equal((await publish(version.id)).id, version.id);
+    assert.equal(await pointer(), version.id);
+  });
+
+  it('rejects cross-version document links even when both versions are pinned', async () => {
+    const a = await draft();
+    await publish(a.id, [inputs[0]]);
+    const b = await draft();
+    await publish(b.id, [inputs[1]]);
+    const [doc] = await getKnowledgeRepository().documents(brandId, [a.id]);
+    await db
+      .collection('knowledgechunk')
+      .updateOne({ brandId, collectionVersionId: b.id }, { $set: { documentId: doc.id } });
+    const items = await service.retrieve(brandId, [a.id, b.id], ['policy'], { maxBytes: 1024, maxChunks: 10 });
+    assert.deepEqual(
+      items.map(i => i.content),
+      [inputs[0].content]
+    );
   });
 });

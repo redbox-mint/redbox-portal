@@ -81,6 +81,12 @@ describe('Generation bootstrap and deployment lifecycle', () => {
   }
   beforeEach(async () => {
     installModelFixture();
+    sinon.stub(require('../../src/persistence/knowledge/runtime'), 'getKnowledgeRepository').returns({
+      collections: (brandId: string, keys: string[]) => KnowledgeCollection.find({ brandId, key: { in: keys } }),
+      published: (brandId: string, ids: string[], collectionId?: string) => KnowledgeCollectionVersion.find({
+        brandId, id: { in: ids }, status: 'published', ...(collectionId ? { collectionId } : {}),
+      }),
+    });
     originals = new Map(names.map(name => [name, Reflect.get(globalThis, name)]));
     directory = await fs.mkdtemp(path.join(tmpdir(), 'redbox-generation-bootstrap-'));
     tables = new Map();

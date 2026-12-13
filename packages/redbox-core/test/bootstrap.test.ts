@@ -65,6 +65,7 @@ sinon.stub(require('../src/persistence/progress/runtime'), 'initializeProgressPe
 sinon.stub(require('../src/persistence/harvest/runtime'), 'initializeHarvestPersistence').resolves();
 sinon.stub(require('../src/persistence/vocabulary/runtime'), 'initializeVocabularyPersistence').resolves();
 sinon.stub(require('../src/persistence/email/runtime'), 'initializeEmailPersistence').resolves();
+sinon.stub(require('../src/persistence/knowledge/runtime'), 'initializeKnowledgePersistence').resolves();
 sinon.stub(require('../src/persistence/generation-model/runtime'), 'initializeGenerationModelPersistence').resolves();
 sinon.stub(require('../src/persistence/rendition-job/runtime'), 'initializeRenditionJobPersistence').resolves();
 sinon.stub(require('../src/persistence/export-job/runtime'), 'initializeExportJobPersistence').resolves();
