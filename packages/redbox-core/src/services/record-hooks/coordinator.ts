@@ -206,6 +206,7 @@ export class RecordHookCoordinator {
     index: number,
     invoke: (hook: RecordHookDefinition, index: number) => unknown
   ): ActionExecutionAction {
+    const dependencies = this.dependencies;
     const cancellation = { value: true };
     return {
       actionId,
@@ -214,7 +215,7 @@ export class RecordHookCoordinator {
       index,
       policy: hook.execution,
       cooperativeCancellation: () => cancellation.value,
-      invoke: () => legacyHookToEffect(() => invoke(hook, index), cancellation),
+      invoke: () => legacyHookToEffect(() => invoke(hook, index), cancellation, dependencies),
     };
   }
 
