@@ -18,7 +18,7 @@ import type {
 } from '@prisma/orm-mongo/contract/types';
 
 export type StorageHash =
-  StorageHashBase<'fd9e19016e8a36ae7fa55d904ae27c737046006c330d5276d3a831421d035c92'>;
+  StorageHashBase<'43ac7dfed06ca2e97d9326d89f99a9b695d73de02d997a700332979ac22e61c0'>;
 export type ExecutionHash = ExecutionHashBase<string>;
 export type ProfileHash =
   ProfileHashBase<'251b3ce23f6c9f561892e7c1af9d2cc941a13d64ba1aa7226b90036b09568cc3'>;
@@ -49,7 +49,7 @@ export type FieldOutputTypes = {
       readonly createdAt: CodecTypes['mongo/string@1']['output'] | null;
       readonly dateDeleted: CodecTypes['mongo/string@1']['output'] | null;
       readonly deletedBy: CodecTypes['mongo/json@1']['output'] | null;
-      readonly deletedRecordMetadata: CodecTypes['mongo/json@1']['output'] | null;
+      readonly deletedRecordMetadata: CodecTypes['mongo/bson@1']['output'] | null;
       readonly incarnationId: CodecTypes['mongo/string@1']['output'] | null;
       readonly lifecycleOperation: CodecTypes['mongo/json@1']['output'] | null;
       readonly lifecycleState: CodecTypes['mongo/string@1']['output'] | null;
@@ -181,7 +181,7 @@ export type FieldInputTypes = {
       readonly createdAt: CodecTypes['mongo/string@1']['input'] | null;
       readonly dateDeleted: CodecTypes['mongo/string@1']['input'] | null;
       readonly deletedBy: CodecTypes['mongo/json@1']['input'] | null;
-      readonly deletedRecordMetadata: CodecTypes['mongo/json@1']['input'] | null;
+      readonly deletedRecordMetadata: CodecTypes['mongo/bson@1']['input'] | null;
       readonly incarnationId: CodecTypes['mongo/string@1']['input'] | null;
       readonly lifecycleOperation: CodecTypes['mongo/json@1']['input'] | null;
       readonly lifecycleState: CodecTypes['mongo/string@1']['input'] | null;
@@ -314,7 +314,7 @@ export namespace Models {
     createdAt: CodecTypes['mongo/string@1']['output'] | null;
     dateDeleted: CodecTypes['mongo/string@1']['output'] | null;
     deletedBy: CodecTypes['mongo/json@1']['output'] | null;
-    deletedRecordMetadata: CodecTypes['mongo/json@1']['output'] | null;
+    deletedRecordMetadata: CodecTypes['mongo/bson@1']['output'] | null;
     incarnationId: CodecTypes['mongo/string@1']['output'] | null;
     lifecycleOperation: CodecTypes['mongo/json@1']['output'] | null;
     lifecycleState: CodecTypes['mongo/string@1']['output'] | null;
@@ -539,18 +539,7 @@ type ContractBase = Omit<
                         'null',
                       ];
                     };
-                    readonly deletedRecordMetadata: {
-                      readonly bsonType: readonly [
-                        'object',
-                        'array',
-                        'string',
-                        'double',
-                        'int',
-                        'long',
-                        'bool',
-                        'null',
-                      ];
-                    };
+                    readonly deletedRecordMetadata: {};
                     readonly incarnationId: { readonly bsonType: readonly ['null', 'string'] };
                     readonly lifecycleOperation: {
                       readonly bsonType: readonly [
@@ -1134,7 +1123,7 @@ type ContractBase = Omit<
               };
               readonly deletedRecordMetadata: {
                 readonly nullable: true;
-                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/json@1' };
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/bson@1' };
               };
               readonly incarnationId: {
                 readonly nullable: true;

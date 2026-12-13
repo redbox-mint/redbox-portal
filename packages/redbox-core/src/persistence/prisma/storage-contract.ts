@@ -49,7 +49,8 @@ export const contract = defineContract({
         brandId: field.string().optional(),
         lifecycleState: field.string().optional(),
         lifecycleOperation: field.json().optional(),
-        deletedRecordMetadata: field.json().optional(),
+        // The embedded record inherits the same metadata-only date exception.
+        deletedRecordMetadata: field.bson().optional(),
         deletedBy: field.json().optional(),
         dateDeleted: field.string().optional(),
         createdAt: field.string().optional(),

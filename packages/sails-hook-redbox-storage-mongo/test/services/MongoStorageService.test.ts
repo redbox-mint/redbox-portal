@@ -3299,11 +3299,14 @@ describe('MongoStorageService', function () {
     }
   });
 
-  it('bounds audit read errors at the deployed storage boundary', async () => {
+  it('bounds audit and lifecycle read errors at the deployed storage boundary', async () => {
     const { PersistenceError } = require('@researchdatabox/redbox-core');
     const { guardPrismaStorage } = require('../../src/persistence/PrismaStorage');
     const runtime = require('@researchdatabox/redbox-core');
     await runtime.initializePersistence(mockSails);
+    for (const method of ['getTombstone', 'getLifecycleTombstones']) {
+      service[method] = async () => { throw new Error('private-lifecycle-read'); };
+    }
     const guarded = guardPrismaStorage(mockSails, service);
     RecordAudit.where = () => {
       throw new Error('private-audit-read');
@@ -3312,7 +3315,7 @@ describe('MongoStorageService', function () {
     service.countIntegrationAudit = async () => {
       throw new Error('private-audit-read');
     };
-    for (const method of ['getRecordAudit', 'getIntegrationAudit']) {
+    for (const method of ['getRecordAudit', 'getIntegrationAudit', 'getTombstone', 'getLifecycleTombstones']) {
       const rejection = await guarded[method]({ oid: 'private-query-oid' }).then(
         () => undefined,
         (error: unknown) => error

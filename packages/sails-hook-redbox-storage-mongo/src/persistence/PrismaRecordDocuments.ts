@@ -19,7 +19,7 @@ export function prismaRecordDocuments(
   name: 'record' | 'deletedrecord' | 'recordidentity'
 ): RecordDocuments {
   const model = client.orm[name];
-  const decode = <T extends Document | null>(row: T) => (name === 'record' ? decodeRecordMetadata(row) : row);
+  const decode = <T extends Document | null>(row: T) => (name === 'recordidentity' ? row : decodeRecordMetadata(row));
   const list: RecordDocuments['list'] = async <T = Document>(
     where: Document,
     options: Parameters<RecordDocuments['list']>[1] = {}
@@ -51,8 +51,10 @@ export function prismaRecordDocuments(
     insertOne: values => model.create(prismaRecordValues(values)),
     findOneAndUpdate: async (where, update) =>
       decode(await model.where(prismaModelFilter(where)).update(() => prismaRecordFieldOperations(update))),
-    findOneAndDelete: where =>
-      name === 'record' ? prismaRecordSnapshot(client, where, true) : model.where(prismaModelFilter(where)).delete(),
+    findOneAndDelete: async where =>
+      name === 'record'
+        ? prismaRecordSnapshot(client, where, true)
+        : decode(await model.where(prismaModelFilter(where)).delete()),
     async updateOne(where, update) {
       const row = await model.where(prismaModelFilter(where)).update(() => prismaRecordFieldOperations(update));
       return { matchedCount: row ? 1 : 0 };

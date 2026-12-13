@@ -418,6 +418,45 @@ describeMongo('MongoStorageService shared Mongo integration', function () {
     expect([firstOperation.operationId, secondOperation.operationId]).to.include(stored.lifecycleOperation.operationId);
   });
 
+  it('recovers dated tombstones without converting ACL values or rewriting the stored snapshot', async () => {
+    const oid = `legacy-restore-${randomUUID()}`;
+    const brand = { id: 'brand-1' };
+    const operation = lifecycleOperation('restore', 5, 6);
+    const when = new Date('2025-03-01T05:06:07Z');
+    const deletedRecordMetadata = {
+      ...activeRecord(oid),
+      metadata: { children: [{ when }, null] },
+      authorization: { view: ['actor'] },
+      notification: null,
+    };
+    await tombstones.insertOne({
+      redboxOid: oid, revision: 6, brandId: brand.id, lifecycleState: 'restore-pending',
+      lifecycleOperation: operation, deletedRecordMetadata,
+    });
+    const filter = { redboxOid: oid };
+    try {
+      const snapshot = await firstService.getTombstone(brand, oid);
+      expect(snapshot.deletedRecordMetadata.metadata.children).to.deep.equal([{ when: when.toISOString() }, null]);
+      expect(snapshot.deletedRecordMetadata.notification).to.equal(null);
+      expect(snapshot.deletedRecordMetadata).not.to.have.property('previousWorkflow');
+      expect(await firstService.getTombstone({ id: 'other' }, oid)).to.equal(null);
+      const pending = await firstService.getLifecycleTombstones(['restore-pending']);
+      expect(pending.find((row: any) => row.redboxOid === oid)).to.deep.equal(snapshot);
+      expect((await tombstones.findOne(filter)).deletedRecordMetadata).to.deep.equal(deletedRecordMetadata);
+      const result = await firstService.createActiveRecordFromTombstone(brand, oid, snapshot.deletedRecordMetadata, {
+        precondition: { expectedRevision: 6, requireRevision: true },
+        lifecycle: { expectedState: 'restore-pending', operationId: operation.operationId },
+      });
+      expect(result).to.include({ applicationState: 'applied', committedRevision: 7 });
+      expect((await records.findOne(filter)).metadata).to.deep.equal(snapshot.deletedRecordMetadata.metadata);
+      await tombstones.updateOne(filter, { $set: { 'deletedRecordMetadata.authorization.view': [when] } });
+      await require('node:assert/strict').rejects(firstService.getTombstone(brand, oid), { code: 'storage-codec' });
+    } finally {
+      await tombstones.deleteOne(filter);
+      await records.deleteOne(filter);
+    }
+  });
+
   it('serializes restore/purge claims and idempotently delivers a claimed restore', async function () {
     const oid = `restore-${randomUUID()}`;
     const restoreOperation = lifecycleOperation('restore', 5, 6);

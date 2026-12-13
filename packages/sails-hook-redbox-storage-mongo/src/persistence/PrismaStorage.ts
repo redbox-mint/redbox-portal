@@ -24,6 +24,8 @@ export function guardPrismaStorage(app: Sails.Application, repository: PrismaSto
     'countIntegrationAudit',
     'getMeta',
     'getDeletedRecordMeta',
+    'getTombstone',
+    'getLifecycleTombstones',
     'exists',
     'findHarvestRecords',
     'executeRecordCollection',

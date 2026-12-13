@@ -88,3 +88,18 @@ do not assume a returned RxJS subscription includes nested subscriptions or asyn
 observer callbacks. Custom raw Express handlers need the same explicit ownership
 when they bypass the exported controller seam. No timeout declares unfinished
 accepted database writes complete.
+
+## Legacy metadata dates
+
+Legacy records and deleted snapshots can contain BSON dates inside `metadata`,
+including nested arrays. Reads return ISO 8601 UTC strings for these dates. A
+read or a workflow-only patch leaves the stored dates unchanged. A full save
+of returned metadata or a restore writes the returned strings as JSON. This
+can change BSON type ordering and type-sensitive queries on the saved values.
+Back up before bulk re-saves and check any date-dependent filters.
+
+The exception applies only to `record.metadata` and
+`deletedrecord.deletedRecordMetadata.metadata`. Authorization, lifecycle and
+revision fields keep their normal contracts. Other unsupported BSON values in
+metadata fail decoding. Repair such data explicitly before retrying a mutation
+and check the stored revision if the outcome was unknown.

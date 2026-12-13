@@ -40,7 +40,12 @@ export function prismaRecordValues(values: Record<string, unknown>): Record<stri
   return Object.fromEntries(
     Object.entries(values).map(([key, value]) => {
       const normalized = normalize(value);
-      return [key, key.split('.')[0] === 'metadata' ? readMetadata(normalized, false) : normalized];
+      return [
+        key,
+        ['metadata', 'deletedRecordMetadata'].includes(key.split('.')[0])
+          ? readMetadata(normalized, false)
+          : normalized,
+      ];
     })
   );
 }
@@ -48,8 +53,19 @@ export function prismaRecordValues(values: Record<string, unknown>): Record<stri
 // Legacy grid dates may be native BSON Dates. Convert only those leaves on
 // reads. Keep other non-JSON BSON out of public records and never rewrite storage.
 export function decodeRecordMetadata<T extends Record<string, unknown> | null>(row: T): T {
-  if (!row || !Object.hasOwn(row, 'metadata')) return row;
-  return { ...row, metadata: readMetadata(row.metadata, true) };
+  if (!row) return row;
+  if (Object.hasOwn(row, 'metadata')) return { ...row, metadata: readMetadata(row.metadata, true) };
+  if (!Object.hasOwn(row, 'deletedRecordMetadata')) return row;
+  const snapshot = row.deletedRecordMetadata;
+  if (snapshot === null) return row;
+  if (!snapshot || typeof snapshot !== 'object' || Object.getPrototypeOf(snapshot) !== Object.prototype)
+    throw new PersistenceError('storage-codec', 'Invalid stored tombstone snapshot.');
+  // Validate every sibling as strict JSON, including the authorization object.
+  // Iterating supplied keys preserves absence as distinct from explicit null.
+  const deletedRecordMetadata = Object.fromEntries(
+    Object.entries(snapshot).map(([key, value]) => [key, readMetadata(value, key === 'metadata')])
+  );
+  return { ...row, deletedRecordMetadata };
 }
 
 function readMetadata(value: unknown, allowDate: boolean): JsonValue {
