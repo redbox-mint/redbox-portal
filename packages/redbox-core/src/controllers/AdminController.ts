@@ -1,9 +1,10 @@
+import { adminUserListQuery } from '../api-routes/groups/admin-users';
 import { Controllers as controllers } from '../CoreController';
-import { BrandingModel } from '../model';
-import { of, firstValueFrom } from 'rxjs';
-import { mergeMap as flatMap } from 'rxjs/operators';
+import { BrandingModel, RoleModel } from '../model';
+import { firstValueFrom } from 'rxjs';
 import { v4 as uuidv4 } from 'uuid';
 import { UserAttributes } from '../waterline-models/User';
+import { UserLinkAttributes } from '../waterline-models/UserLink';
 
 export namespace Controllers {
   /**
@@ -22,6 +23,9 @@ export namespace Controllers {
         'usersIndex',
         'getBrandRoles',
         'getUsers',
+        'getUserOptions',
+        'updateRoleDescription',
+        'removeRoleMember',
         'updateUserRoles',
         'updateUserDetails',
         'addLocalUser',
@@ -75,37 +79,84 @@ export namespace Controllers {
       const brand = BrandingService.getBrand(req.session.branding as string);
       const brandId = _.get(brand, 'id') || brand || req.session.branding;
       try {
-        const users = await firstValueFrom(UsersService.getUsersForBrand(brand));
+        const parsed = adminUserListQuery.safeParse(req.query ?? {});
+        if (!parsed.success) return this.sendResp(req, res, { status: 400, displayErrors: [{ detail: 'Invalid user list query' }], headers: this.getNoCacheHeaders() });
+        const options = parsed.data;
+        const signIn = options.signIn;
+        if (signIn !== undefined && (typeof signIn !== 'string' || (signIn && !RolesService.getSignInMethods(brand).includes(signIn)))) {
+          return this.sendResp(req, res, { status: 400, displayErrors: [{ detail: 'Invalid sign-in method' }], headers: this.getNoCacheHeaders() });
+        }
         const links = typeof UserLink !== 'undefined'
-          ? await UserLink.find({ brandId: String(brandId), status: 'active' })
+          ? (await UserLink.find({ brandId: String(brandId), status: 'active' })) as UserLinkAttributes[]
           : [];
-        const linkCountByPrimary = _.countBy(links as globalThis.Record<string, unknown>[], (link: globalThis.Record<string, unknown>) => String(link.primaryUserId ?? ''));
-        const primaryIds = _.uniq(_.map(links as globalThis.Record<string, unknown>[], (link: globalThis.Record<string, unknown>) => String(link.primaryUserId ?? '')));
-        const primaryUsers = _.isEmpty(primaryIds) || typeof User === 'undefined' ? [] : await User.find({ id: primaryIds });
-        const primaryUsernamesById = _.reduce(primaryUsers as globalThis.Record<string, unknown>[], (acc: globalThis.Record<string, string>, user: globalThis.Record<string, unknown>) => {
-          acc[String(user.id ?? '')] = String(user.username ?? '');
-          return acc;
-        }, {} as globalThis.Record<string, string>);
-
-        const enrichedUsers = await UsersService.enrichUsersWithEffectiveDisabledState(users);
+        const users = await firstValueFrom(UsersService.getUsersForBrand(brand, signIn, links));
+        const linkCountByPrimary = new Map<string, number>();
+        for (const link of links) {
+          const id = String(link.primaryUserId ?? '');
+          if (id) linkCountByPrimary.set(id, (linkCountByPrimary.get(id) ?? 0) + 1);
+        }
+        const primaryUsersById = new Map<string, UserAttributes>();
+        if (typeof User !== 'undefined') {
+          for (const user of users) {
+            const id = String(user.id ?? '');
+            if (id) primaryUsersById.set(id, user);
+          }
+          const missingPrimaryIds = _.uniqBy(users.map(user => user.linkedPrimaryUserId).filter(id => id != null && id !== ''), String)
+            .filter(id => !primaryUsersById.has(String(id)));
+          for (const ids of _.chunk(missingPrimaryIds, 5000)) {
+            const primaryUsers = (await User.find({ id: ids })) as UserAttributes[];
+            for (const user of primaryUsers) primaryUsersById.set(String(user.id), user);
+          }
+        }
+        const enrichedUsers = await UsersService.enrichUsersWithEffectiveDisabledState(users, primaryUsersById);
         const includeDisabled = req.query?.includeDisabled === 'true';
         const responseUsers: globalThis.Record<string, unknown>[] = [];
         _.map(enrichedUsers, (user: globalThis.Record<string, unknown>) => {
-          if (_.isEmpty(_.find(sails.config.auth.hiddenUsers, (hideUser: string) => { return hideUser == user.name }))) {
-            if (!includeDisabled && user.effectiveLoginDisabled === true) {
+          if (!sails.config.auth.hiddenUsers.some((hidden: string) => hidden === user.name || hidden === user.username)) {
+            if (options.page === undefined && options.pageSize === undefined && !includeDisabled && user.effectiveLoginDisabled === true) {
               return;
             }
             user.accountLinkState = user.accountLinkState || 'active';
-            user.linkedAccountCount = linkCountByPrimary[String(user.id ?? '')] || 0;
-            user.effectivePrimaryUsername = _.isEmpty(user.linkedPrimaryUserId)
-              ? user.username
-              : (primaryUsernamesById[String(user.linkedPrimaryUserId ?? '')] || user.username);
+            user.linkedAccountCount = linkCountByPrimary.get(String(user.id ?? '')) ?? 0;
+            const primaryId = String(user.linkedPrimaryUserId ?? '');
+            user.effectivePrimaryUsername =
+              (linkCountByPrimary.has(primaryId) && primaryUsersById.get(primaryId)?.username) || user.username;
             user.token = _.isEmpty(user.token) ? null : "user-has-token-but-is-suppressed";
             user.roles = brandId ? _.filter(user.roles as globalThis.Record<string, unknown>[], (role: globalThis.Record<string, unknown>) => role.branding === brandId || (role.branding as globalThis.Record<string, unknown>)?.id === brandId) : user.roles;
             delete user.password;
             responseUsers.push(user);
           }
         });
+        if (options.page !== undefined || options.pageSize !== undefined) {
+          const roleCounts: globalThis.Record<string, { active: number; disabled: number; removableActive: number }> = Object.create(null);
+          for (const user of responseUsers) {
+            for (const role of user.roles as Array<{ name: string }>) {
+              const counts = roleCounts[role.name] ||= { active: 0, disabled: 0, removableActive: 0 };
+              if (user.effectiveLoginDisabled) ++counts.disabled;
+              else {
+                ++counts.active;
+                if (user.accountLinkState !== 'linked-alias') ++counts.removableActive;
+              }
+            }
+          }
+          const query = (options.query || '').toLowerCase();
+          const hasRole = (user: globalThis.Record<string, unknown>, name: string) => (user.roles as Array<{ name: string }>).some(role => role.name === name);
+          const filtered = responseUsers.filter(user =>
+            (includeDisabled || !user.effectiveLoginDisabled) &&
+            (!options.role || hasRole(user, options.role)) &&
+            (!options.excludeRole || !hasRole(user, options.excludeRole)) &&
+            (options.candidates !== 'true' || (!user.effectiveLoginDisabled && user.accountLinkState !== 'linked-alias')) &&
+            (!query || [user.name, user.username, user.email].some(value => String(value || '').toLowerCase().includes(query)))
+          );
+          const field = options.sort || 'name';
+          const direction = options.order === 'desc' ? -1 : 1;
+          const collator = new Intl.Collator('en', { numeric: true, sensitivity: 'base' });
+          filtered.sort((a, b) => direction * (collator.compare(String(a[field] || ''), String(b[field] || '')) || String(a.id).localeCompare(String(b.id))));
+          const pageSize = options.pageSize || 25;
+          const page = Math.min(options.page || 1, Math.max(1, Math.ceil(filtered.length / pageSize)));
+          const start = (page - 1) * pageSize;
+          return this.sendResp(req, res, { data: { records: filtered.slice(start, start + pageSize), summary: { numFound: filtered.length, page, start }, roleCounts }, headers: this.getNoCacheHeaders() });
+        }
         this.sendResp(req, res, { data: responseUsers, headers: this.getNoCacheHeaders() });
       } catch (error) {
         sails.log.error('Failed to load users');
@@ -114,25 +165,44 @@ export namespace Controllers {
       }
     }
 
-    public getBrandRoles(req: Sails.Req, res: Sails.Res) {
-      // basic roles page: view all users and their roles
-      const pageData: globalThis.Record<string, unknown> = {};
-      const brand: BrandingModel = BrandingService.getBrand(req.session.branding as string);
-      RolesService.getRolesWithBrand(brand).pipe(flatMap((roles) => {
-        _.map(roles, (role) => {
-          if (_.isEmpty(_.find(sails.config.auth.hiddenRoles, (hideRole: string) => { return hideRole == role.name }))) {
-            // not hidden, adding to view data...
-            if (_.isEmpty(pageData.roles)) {
-              pageData.roles = [];
-            }
-            (pageData.roles as unknown[]).push(role);
-          }
-        });
-        return of(pageData);
-      }))
-        .subscribe((pageData: globalThis.Record<string, unknown>) => {
-          this.sendResp(req, res, { data: pageData.roles, headers: this.getNoCacheHeaders() });
-        });
+    public async getBrandRoles(req: Sails.Req, res: Sails.Res) {
+      const brand = BrandingService.getBrand(req.session.branding as string);
+      const roles = (await Role.find({ branding: brand.id })) as RoleModel[];
+      const visible = roles.filter(role => !sails.config.auth.hiddenRoles.includes(role.name));
+      this.sendResp(req, res, { data: RolesService.adminRoleSummary(brand, visible), headers: this.getNoCacheHeaders() });
+    }
+
+    public getUserOptions(req: Sails.Req, res: Sails.Res) {
+      const brand = BrandingService.getBrand(req.session.branding as string);
+      return this.sendResp(req, res, { data: { signInMethods: RolesService.getSignInMethods(brand) }, headers: this.getNoCacheHeaders() });
+    }
+
+    private requireBrandAdmin(req: Sails.Req, res: Sails.Res, brand: BrandingModel): boolean {
+      if (brand?.id && RolesService.getAdminFromBrand(brand) && UsersService.hasRole(req.user, RolesService.getAdminFromBrand(brand))) return true;
+      this.sendResp(req, res, { status: 403, displayErrors: [{ detail: 'Brand Admin permission required' }], headers: this.getNoCacheHeaders() });
+      return false;
+    }
+
+    public async updateRoleDescription(req: Sails.Req, res: Sails.Res) {
+      const brand = BrandingService.getBrand(req.session.branding as string);
+      if (!this.requireBrandAdmin(req, res, brand)) return;
+      try {
+        await RolesService.updateDescription(brand, String(req.param('id')), req.body.description);
+        return this.sendResp(req, res, { data: { status: true, message: 'Save OK.' }, headers: this.getNoCacheHeaders() });
+      } catch (error) {
+        return this.sendResp(req, res, { status: 400, displayErrors: [{ detail: (error as Error).message }], headers: this.getNoCacheHeaders() });
+      }
+    }
+
+    public async removeRoleMember(req: Sails.Req, res: Sails.Res) {
+      const brand = BrandingService.getBrand(req.session.branding as string);
+      if (!this.requireBrandAdmin(req, res, brand)) return;
+      try {
+        const roles = await UsersService.removeRoleForBrand(brand, String(req.param('userId')), String(req.param('id')));
+        return this.sendResp(req, res, { data: { status: true, roles: roles.map(role => ({ id: role.id, name: role.name })) }, headers: this.getNoCacheHeaders() });
+      } catch (error) {
+        return this.sendResp(req, res, { status: 400, displayErrors: [{ detail: (error as Error).message }], headers: this.getNoCacheHeaders() });
+      }
     }
 
     public async searchLinkCandidates(req: Sails.Req, res: Sails.Res) {
@@ -468,24 +538,15 @@ export namespace Controllers {
     /**
     * Updates a user's roles. Will be accepting the userid and the array of role names. Used role names instead of ids to prevent cross-brand poisoning.
     */
-    public updateUserRoles(req: Sails.Req, res: Sails.Res) {
-      const newRoleNames = req.body.roles;
-      const userid = req.body.userid;
-      if (userid && newRoleNames) {
-        // get the ids of the role names...
-        const brand: BrandingModel = BrandingService.getBrand(req.session.branding as string);
-        const roleIds = RolesService.getRoleIds(brand.roles, newRoleNames)
-        UsersService.updateUserRoles(userid, roleIds).subscribe((_user: unknown) => {
-          this.sendResp(req, res, { data: { status: true, message: "Save OK." }, headers: this.getNoCacheHeaders() });
-        }, (error: unknown) => {
-          sails.log.error("Failed to update user roles:");
-          sails.log.error(error);
-          this.sendResp(req, res, { data: { status: false, message: (error as Error).message }, headers: this.getNoCacheHeaders() });
-        });
-      } else {
-        this.sendResp(req, res, { data: { status: false, message: "Please provide userid and/or roles names." }, headers: this.getNoCacheHeaders() });
+    public async updateUserRoles(req: Sails.Req, res: Sails.Res) {
+      const brand = BrandingService.getBrand(req.session.branding as string);
+      if (!this.requireBrandAdmin(req, res, brand)) return;
+      try {
+        await UsersService.updateUserRolesForBrand(brand, req.body.userid, req.body.roles);
+        return this.sendResp(req, res, { data: { status: true, message: 'Save OK.' }, headers: this.getNoCacheHeaders() });
+      } catch (error) {
+        return this.sendResp(req, res, { data: { status: false, message: (error as Error).message }, headers: this.getNoCacheHeaders() });
       }
-      return;
     }
 
     /**

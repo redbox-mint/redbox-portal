@@ -1,3 +1,7 @@
+import * as ReportingServiceModule from './ReportingService';
+import * as SavedGridServiceModule from './SavedGridService';
+export { SavedGridServiceModule as SavedGridService };
+import * as PartyImportServiceModule from './PartyImportService';
 /**
  * Services index - exports all service classes and creates ServiceExports object
  * for consumption by the redbox-core loader shim generation
@@ -5,6 +9,7 @@
 
 // Import all service modules and re-export
 import * as AgendaQueueServiceModule from './AgendaQueueService';
+import * as ExportServiceModule from './ExportService';
 import * as AttachmentMetadataServiceModule from './AttachmentMetadataService';
 import * as AppConfigServiceModule from './AppConfigService';
 import * as AsynchsServiceModule from './AsynchsService';
@@ -19,6 +24,10 @@ import * as DashboardConfigServiceModule from './DashboardConfigService';
 import * as DashboardTypesServiceModule from './DashboardTypesService';
 import * as DoiServiceModule from './DoiService';
 import * as EmailServiceModule from './EmailService';
+import * as EmailTemplateAdminServiceModule from './EmailTemplateAdminService';
+import * as EmailTemplateServiceModule from './EmailTemplateService';
+import * as NamedQueryEditorServiceModule from './NamedQueryEditorService';
+import * as FieldDescriptionsServiceModule from './FieldDescriptionsService';
 import * as FigshareServiceModule from './FigshareService';
 import * as FigshareVocabularyServiceModule from './FigshareVocabularyService';
 import * as FormVocabularyServiceModule from './FormVocabularyService';
@@ -39,6 +48,7 @@ import * as RDMPServiceModule from './RDMPService';
 import * as RecordsServiceModule from './RecordsService';
 import * as RecordTypesServiceModule from './RecordTypesService';
 import * as RecordSchemaServiceModule from './RecordSchemaService';
+import * as RecordGraphqlServiceModule from './RecordGraphqlService';
 import * as RecordValidationServiceModule from './RecordValidationService';
 import * as ReportsServiceModule from './ReportsService';
 import * as RolesServiceModule from './RolesService';
@@ -58,12 +68,32 @@ import * as WorkspaceTypesServiceModule from './WorkspaceTypesService';
 import * as RvaImportServiceModule from './RvaImportService';
 import * as StorageManagerServiceModule from './StorageManagerService';
 import * as StandardDatastreamServiceModule from './StandardDatastreamService';
-import { RecordContractContributorRegistry, type RecordContractContributorDiscoveryState } from '../record-contract';
 import * as SecurityEventServiceModule from './SecurityEventService';
 import * as SiemForwardingServiceModule from './SiemForwardingService';
+import {
+  configuredRecordSchemaContributorRegistry,
+  configuredRecordSchemaContributorState,
+} from '../record-catalogue/contributor-state';
+import * as GenerationBindingServiceModule from './GenerationBindingService';
+import * as GenerationBootstrapServiceModule from './GenerationBootstrapService';
+import * as GenerationContextServiceModule from './GenerationContextService';
+import * as GenerationCryptoServiceModule from './GenerationCryptoService';
+import * as GenerationKnowledgeServiceModule from './GenerationKnowledgeService';
+import * as GenerationModelServiceModule from './GenerationModelService';
+import * as GenerationPersistenceServiceModule from './GenerationPersistenceService';
+import * as GenerationProfileAdminServiceModule from './GenerationProfileAdminService';
+import * as GenerationProfileServiceModule from './GenerationProfileService';
+import * as GenerationPromptServiceModule from './GenerationPromptService';
+import * as GenerationProvenanceServiceModule from './GenerationProvenanceService';
+import * as GenerationProviderRegistryServiceModule from './GenerationProviderRegistryService';
+import * as GenerationRunServiceModule from './GenerationRunService';
+import * as GenerationSchemaServiceModule from './GenerationSchemaService';
+import * as GenerationSecretResolverServiceModule from './GenerationSecretResolverService';
+import * as GenerationWorkerServiceModule from './GenerationWorkerService';
 
 // Re-export all service namespaces
 export { AgendaQueueServiceModule as AgendaQueueService };
+export { ExportServiceModule as ExportService };
 export { AttachmentMetadataServiceModule as AttachmentMetadataService };
 export { AppConfigServiceModule as AppConfigService };
 export { AsynchsServiceModule as AsynchsService };
@@ -78,6 +108,10 @@ export { DashboardConfigServiceModule as DashboardConfigService };
 export { DashboardTypesServiceModule as DashboardTypesService };
 export { DoiServiceModule as DoiService };
 export { EmailServiceModule as EmailService };
+export { EmailTemplateServiceModule as EmailTemplateService };
+export { EmailTemplateAdminServiceModule as EmailTemplateAdminService };
+export { NamedQueryEditorServiceModule as NamedQueryEditorService };
+export { FieldDescriptionsServiceModule as FieldDescriptionsService };
 export { FigshareServiceModule as FigshareService };
 export { FigshareVocabularyServiceModule as FigshareVocabularyService };
 export { FormVocabularyServiceModule as FormVocabularyService };
@@ -98,6 +132,7 @@ export { RDMPServiceModule as RDMPService };
 export { RecordsServiceModule as RecordsService };
 export { RecordTypesServiceModule as RecordTypesService };
 export { RecordSchemaServiceModule as RecordSchemaService };
+export { RecordGraphqlServiceModule as RecordGraphqlService };
 export { RecordValidationServiceModule as RecordValidationService };
 export { ReportsServiceModule as ReportsService };
 export { RolesServiceModule as RolesService };
@@ -119,6 +154,21 @@ export { StorageManagerServiceModule as StorageManagerService };
 export { StandardDatastreamServiceModule as StandardDatastreamService };
 export { SecurityEventServiceModule as SecurityEventService };
 export { SiemForwardingServiceModule as SiemForwardingService };
+export { GenerationBindingServiceModule as GenerationBindingService };
+export { GenerationBootstrapServiceModule as GenerationBootstrapService };
+export { GenerationContextServiceModule as GenerationContextService };
+export { GenerationCryptoServiceModule as GenerationCryptoService };
+export { GenerationKnowledgeServiceModule as GenerationKnowledgeService };
+export { GenerationModelServiceModule as GenerationModelService };
+export { GenerationPersistenceServiceModule as GenerationPersistenceService };
+export { GenerationProfileServiceModule as GenerationProfileService };
+export { GenerationPromptServiceModule as GenerationPromptService };
+export { GenerationProvenanceServiceModule as GenerationProvenanceService };
+export { GenerationProviderRegistryServiceModule as GenerationProviderRegistryService };
+export { GenerationRunServiceModule as GenerationRunService };
+export { GenerationSchemaServiceModule as GenerationSchemaService };
+export { GenerationSecretResolverServiceModule as GenerationSecretResolverService };
+export { GenerationWorkerServiceModule as GenerationWorkerService };
 
 /**
  * ServiceExports - Object containing lazy-instantiated service exports for use by the redbox-core loader
@@ -131,30 +181,6 @@ export { SiemForwardingServiceModule as SiemForwardingService };
  * sails globals are available.
  */
 const serviceCache: Record<string, unknown> = {};
-
-const UNBOUND_RECORD_SCHEMA_CONTRIBUTOR_STATE: RecordContractContributorDiscoveryState = Object.freeze({
-  registrations: Object.freeze([]),
-  registrationIssues: Object.freeze([]),
-  componentTypes: Object.freeze([]),
-});
-let resolvedRecordSchemaContributorState: RecordContractContributorDiscoveryState | undefined;
-let resolvedRecordSchemaContributorRegistry: RecordContractContributorRegistry | undefined;
-
-function configuredRecordSchemaContributorState(): RecordContractContributorDiscoveryState {
-  return sails.config.recordContractContributorState ?? UNBOUND_RECORD_SCHEMA_CONTRIBUTOR_STATE;
-}
-
-function configuredRecordSchemaContributorRegistry(): RecordContractContributorRegistry | undefined {
-  const state = configuredRecordSchemaContributorState();
-  if (state !== resolvedRecordSchemaContributorState) {
-    resolvedRecordSchemaContributorState = state;
-    resolvedRecordSchemaContributorRegistry =
-      state.registrationIssues.length === 0 && state.registrations.length > 0
-        ? new RecordContractContributorRegistry(state.registrations)
-        : undefined;
-  }
-  return resolvedRecordSchemaContributorRegistry;
-}
 
 const recordSchemaContributorDependencies: Pick<
   RecordSchemaServiceModule.RecordSchemaServiceDependencies,
@@ -172,7 +198,22 @@ function getOrCreateService(name: string, factory: () => unknown): unknown {
   return serviceCache[name];
 }
 
+export { ReportingServiceModule as ReportingService };
+export {
+  configuredRecordSchemaContributorRegistry,
+  configuredRecordSchemaContributorState,
+} from '../record-catalogue/contributor-state';
+
 export const ServiceExports = {
+  get ReportingService() {
+    return getOrCreateService('ReportingService', () => new ReportingServiceModule.Services.Reporting().exports());
+  },
+  get SavedGridService() {
+    return getOrCreateService('SavedGridService', () => new SavedGridServiceModule.Services.SavedGrids().exports());
+  },
+  get ExportService() {
+    return getOrCreateService('ExportService', () => new ExportServiceModule.Services.Export().exports());
+  },
   get AgendaQueueService() {
     return getOrCreateService('AgendaQueueService', () =>
       new AgendaQueueServiceModule.Services.AgendaQueue().exports()
@@ -228,6 +269,16 @@ export const ServiceExports = {
   },
   get DoiService() {
     return getOrCreateService('DoiService', () => new DoiServiceModule.Services.Doi().exports());
+  },
+  get EmailTemplateAdminService() {
+    return getOrCreateService('EmailTemplateAdminService', () =>
+      new EmailTemplateAdminServiceModule.Services.EmailTemplateAdmin().exports()
+    );
+  },
+  get EmailTemplateService() {
+    return getOrCreateService('EmailTemplateService', () =>
+      new EmailTemplateServiceModule.Services.EmailTemplates().exports()
+    );
   },
   get EmailService() {
     return getOrCreateService('EmailService', () => new EmailServiceModule.Services.Email().exports());
@@ -309,6 +360,21 @@ export const ServiceExports = {
       new RecordTypesServiceModule.Services.RecordTypes().exports()
     );
   },
+  get NamedQueryEditorService() {
+    return getOrCreateService('NamedQueryEditorService', () =>
+      new NamedQueryEditorServiceModule.Services.NamedQueryEditor().exports()
+    );
+  },
+  get FieldDescriptionsService() {
+    return getOrCreateService('FieldDescriptionsService', () =>
+      new FieldDescriptionsServiceModule.Services.FieldDescriptions().exports()
+    );
+  },
+  get RecordGraphqlService() {
+    return getOrCreateService('RecordGraphqlService', () =>
+      new RecordGraphqlServiceModule.Services.RecordGraphql(recordSchemaContributorDependencies).exports()
+    );
+  },
   get RecordSchemaService() {
     return getOrCreateService('RecordSchemaService', () =>
       new RecordSchemaServiceModule.Services.RecordSchema(recordSchemaContributorDependencies).exports()
@@ -362,6 +428,11 @@ export const ServiceExports = {
       new VocabularyServiceModule.Services.VocabularyService().exports()
     );
   },
+  get PartyImportService() {
+    return getOrCreateService('PartyImportService', () =>
+      new PartyImportServiceModule.Services.PartyImport().exports()
+    );
+  },
   get RvaImportService() {
     return getOrCreateService('RvaImportService', () => new RvaImportServiceModule.Services.RvaImport().exports());
   },
@@ -403,6 +474,84 @@ export const ServiceExports = {
   get SiemForwardingService() {
     return getOrCreateService('SiemForwardingService', () =>
       new SiemForwardingServiceModule.Services.SiemForwardingService().exports()
+    );
+  },
+  get GenerationBindingService() {
+    return getOrCreateService('GenerationBindingService', () =>
+      new GenerationBindingServiceModule.Services.GenerationBindingService().exports()
+    );
+  },
+  get GenerationBootstrapService() {
+    return getOrCreateService('GenerationBootstrapService', () =>
+      new GenerationBootstrapServiceModule.Services.GenerationBootstrapService().exports()
+    );
+  },
+  get GenerationContextService() {
+    return getOrCreateService('GenerationContextService', () =>
+      new GenerationContextServiceModule.Services.GenerationContextService().exports()
+    );
+  },
+  get GenerationCryptoService() {
+    return getOrCreateService('GenerationCryptoService', () =>
+      new GenerationCryptoServiceModule.Services.GenerationCryptoService().exports()
+    );
+  },
+  get GenerationKnowledgeService() {
+    return getOrCreateService('GenerationKnowledgeService', () =>
+      new GenerationKnowledgeServiceModule.Services.GenerationKnowledgeService().exports()
+    );
+  },
+  get GenerationModelService() {
+    return getOrCreateService('GenerationModelService', () =>
+      new GenerationModelServiceModule.Services.GenerationModelService().exports()
+    );
+  },
+  get GenerationPersistenceService() {
+    return getOrCreateService('GenerationPersistenceService', () =>
+      new GenerationPersistenceServiceModule.Services.GenerationPersistenceService().exports()
+    );
+  },
+  get GenerationProfileAdminService() {
+    return getOrCreateService('GenerationProfileAdminService', () => new GenerationProfileAdminServiceModule.Services.GenerationProfileAdminService().exports());
+  },
+  get GenerationProfileService() {
+    return getOrCreateService('GenerationProfileService', () =>
+      new GenerationProfileServiceModule.Services.GenerationProfileService().exports()
+    );
+  },
+  get GenerationPromptService() {
+    return getOrCreateService('GenerationPromptService', () =>
+      new GenerationPromptServiceModule.Services.GenerationPromptService().exports()
+    );
+  },
+  get GenerationProvenanceService() {
+    return getOrCreateService('GenerationProvenanceService', () =>
+      new GenerationProvenanceServiceModule.Services.GenerationProvenanceService().exports()
+    );
+  },
+  get GenerationProviderRegistryService() {
+    return getOrCreateService('GenerationProviderRegistryService', () =>
+      new GenerationProviderRegistryServiceModule.Services.GenerationProviderRegistry().exports()
+    );
+  },
+  get GenerationRunService() {
+    return getOrCreateService('GenerationRunService', () =>
+      new GenerationRunServiceModule.Services.GenerationRunService().exports()
+    );
+  },
+  get GenerationSchemaService() {
+    return getOrCreateService('GenerationSchemaService', () =>
+      new GenerationSchemaServiceModule.Services.GenerationSchemaService().exports()
+    );
+  },
+  get GenerationSecretResolverService() {
+    return getOrCreateService('GenerationSecretResolverService', () =>
+      new GenerationSecretResolverServiceModule.Services.GenerationSecretResolverService().exports()
+    );
+  },
+  get GenerationWorkerService() {
+    return getOrCreateService('GenerationWorkerService', () =>
+      new GenerationWorkerServiceModule.Services.GenerationWorkerService().exports()
     );
   },
 };

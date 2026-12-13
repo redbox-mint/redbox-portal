@@ -1,3 +1,5 @@
+import { compileRelatedDisplayContract } from '../related-records/display-descriptors';
+import type { FormRecordAccessContext } from './FormsService';
 // Copyright (c) 2025 Queensland Cyber Infrastructure Foundation (http://www.qcif.edu.au/)
 //
 // GNU GENERAL PUBLIC LICENSE
@@ -21,7 +23,7 @@ import { Services as services } from '../CoreService';
 import { PopulateExportedMethods } from '../decorator/PopulateExportedMethods.decorator';
 import {
     guessType, FormValidatorSummaryErrors,
-    FormConfigFrame, TemplateCompileInput, FormModesConfig,
+    FormConfigFrame, FormConfigOutline, TemplateCompileInput, FormModesConfig,
     ReusableFormDefinitions, arrayStartsWithArray, diffRecordValues,
     RecordValueChange, RecordValuePath
 } from "@researchdatabox/sails-ng-common";
@@ -31,9 +33,11 @@ import { DataValueFormConfigVisitor } from "../visitor/data-value.visitor";
 import { JsonTypeDefSchemaFormConfigVisitor } from "../visitor/json-type-def.visitor";
 import { TemplateFormConfigVisitor } from "../visitor/template.visitor";
 import { ConstructFormConfigVisitor } from "../visitor/construct.visitor";
+import { projectViewMetadata } from '../ViewFormMetadata';
 import { ClientFormConfigVisitor } from '../visitor/client.visitor';
-import { VocabInlineFormConfigVisitor } from '../visitor/vocab-inline.visitor';
+import { checkboxPresentationLookupFallback, VocabInlineFormConfigVisitor } from '../visitor/vocab-inline.visitor';
 import { ContextVariablesFormConfigVisitor } from '../visitor/context-variables.visitor';
+import { mergeFormSaveMetadata, type FormRowSave } from '../utilities/FormSaveMetadata';
 
 const isPermittedChangesSchemaObject = (value: unknown): value is Record<string, unknown> =>
     typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -142,18 +146,26 @@ export namespace Services {
             changed: BasicRedboxRecord,
             clientFormConfig: FormConfigFrame,
             formMode: FormModesConfig,
-            reusableFormDefs?: ReusableFormDefinitions
+            reusableFormDefs?: ReusableFormDefinitions,
+            options?: { partialFormSave?: boolean; rows?: FormRowSave }
         ): Promise<BasicRedboxRecord> {
-            const schemaFormConfig = this.stripModelValuesFromFormConfig(clientFormConfig);
-            const permittedChanges = await this.buildSchemaForFormConfig(schemaFormConfig, formMode, reusableFormDefs);
+            const permittedChanges = options?.partialFormSave
+                ? await this.buildEditSaveSchema(clientFormConfig, reusableFormDefs)
+                : await this.buildSchemaForClientFormConfig(clientFormConfig, formMode, reusableFormDefs);
             const originalMetadata = original?.metadata ?? {};
             const changedMetadata = changed?.metadata ?? {};
-            const changes = this.compareRecords(original, changed);
             return {
                 ...original,
                 redboxOid: original?.redboxOid ?? "",
-                metadata: this.mergeRecordMetadataPermitted(originalMetadata, changedMetadata, permittedChanges, changes),
+                metadata: options?.partialFormSave
+                    ? mergeFormSaveMetadata(originalMetadata, changedMetadata, permittedChanges, options.rows)
+                    : this.mergeRecordMetadataPermitted(originalMetadata, changedMetadata, permittedChanges, this.compareRecords(original, changed)),
             }
+        }
+
+        /** Saved values for the fields in a view form that has already passed the role and mode checks. */
+        public metadataForViewForm(metadata: Record<string, unknown>, viewForm: FormConfigFrame): Record<string, unknown> {
+            return projectViewMetadata(metadata, viewForm);
         }
 
         /**
@@ -373,19 +385,36 @@ export namespace Services {
         }
 
         /**
-         * Convert a form config into a schema describing the data model it creates.
-         * @param item The form config.
+         * Build the metadata contract of an already filtered client form without repeating view transforms.
+         * Serialized outlines retain the existing model-value normalization.
+         * @param item The effective client form config.
          * @param formMode The form mode.
          * @param reusableFormDefs The reusable form definitions.
          */
-        public async buildSchemaForFormConfig(
+        public async buildSchemaForClientFormConfig(
             item: FormConfigFrame, formMode: FormModesConfig, reusableFormDefs?: ReusableFormDefinitions
+        ): Promise<Record<string, unknown>> {
+            // The client visitor has already pruned and transformed constructed forms.
+            // Reconstructing them would apply mode transforms a second time after constraints were removed.
+            if (typeof (item as Partial<FormConfigOutline>).accept === 'function') {
+                return new JsonTypeDefSchemaFormConfigVisitor(this.logger).start({ form: item as FormConfigOutline });
+            }
+            return this.buildSchemaForFormConfig(this.stripModelValuesFromFormConfig(item), formMode, reusableFormDefs);
+        }
+
+        /** Convert an authored form outline into a schema describing its data model. */
+        public async buildSchemaForFormConfig(
+            item: FormConfigFrame, formMode: FormModesConfig, reusableFormDefs?: ReusableFormDefinitions, forFormSave = false
         ): Promise<Record<string, unknown>> {
             const constructor = new ConstructFormConfigVisitor(this.logger);
             const constructed = await constructor.start({data: item, formMode, reusableFormDefs});
 
             const visitor = new JsonTypeDefSchemaFormConfigVisitor(this.logger);
-            return await visitor.start({form: constructed});
+            return await visitor.start({form: constructed, forFormSave});
+        }
+
+        public buildEditSaveSchema(item: FormConfigFrame, reusableFormDefs?: ReusableFormDefinitions): Promise<Record<string, unknown>> {
+            return this.buildSchemaForFormConfig(this.stripModelValuesFromFormConfig(item), 'edit', reusableFormDefs, true);
         }
 
         /**
@@ -514,13 +543,22 @@ export namespace Services {
                     return;
                 }
 
-                const nestedArrays = ['componentDefinitions', 'tabs', 'panels'];
+                const nestedArrays = ['componentDefinitions', 'tabs', 'panels', 'headerActions', 'detailFields'];
                 nestedArrays.forEach(key => {
                     const nested = componentConfig[key];
                     if (Array.isArray(nested)) {
                         nested.forEach(item => stripComponent(item as Record<string, unknown>));
                     }
                 });
+
+                const detailFieldsByValue = componentConfig.detailFieldsByValue;
+                if (_.isPlainObject(detailFieldsByValue)) {
+                    for (const fields of Object.values(detailFieldsByValue as Record<string, unknown>)) {
+                        if (Array.isArray(fields)) {
+                            fields.forEach(field => stripComponent(field as Record<string, unknown>));
+                        }
+                    }
+                }
 
                 const elementTemplate = componentConfig.elementTemplate;
                 if (_.isPlainObject(elementTemplate)) {
@@ -551,13 +589,27 @@ export namespace Services {
           formMode: FormModesConfig,
           userRoles?: string[],
           recordMetadata?: Record<string, unknown> | null,
-          reusableFormDefs?: ReusableFormDefinitions
+          reusableFormDefs?: ReusableFormDefinitions,
+          recordAccessContext?: FormRecordAccessContext
         ): Promise<TemplateCompileInput[]> {
+          const existingRecordPresentation = !!recordAccessContext?.record?.redboxOid && recordMetadata != null;
+          const branding = recordAccessContext?.brand.name;
+          // Compile the same authorized, hydrated view returned by getForm.
+          // Selection-dependent templates (for example empty vs selected options)
+          // must use current source values, not an unresolved placeholder.
+          if (formMode === 'view' && recordAccessContext && compileRelatedDisplayContract(item, reusableFormDefs)) {
+            const form = await FormsService.buildClientFormConfig(item, formMode, userRoles, recordMetadata,
+              reusableFormDefs, branding, undefined, recordAccessContext, false, false, { existingRecordPresentation });
+            // The client carrier strips behaviour templates; compile their raw definitions.
+            form.behaviours = _.cloneDeep(item.behaviours);
+            return await new TemplateFormConfigVisitor(this.logger).start({ form });
+          }
           const constructor = new ConstructFormConfigVisitor(this.logger);
           const constructedForm = await constructor.start({ data: item, reusableFormDefs, formMode, record: recordMetadata });
           const vocabVisitor = new VocabInlineFormConfigVisitor(this.logger);
-          await vocabVisitor.resolveVocabs(constructedForm, undefined, {
-            includeHistoricalValues: recordMetadata !== null && recordMetadata !== undefined
+          await vocabVisitor.resolveVocabs(constructedForm, branding, {
+            includeHistoricalValues: recordMetadata !== null && recordMetadata !== undefined,
+            checkboxLookupFallback: existingRecordPresentation ? checkboxPresentationLookupFallback(this.logger) : undefined,
           });
           const contextVariablesVisitor = new ContextVariablesFormConfigVisitor(this.logger);
           await contextVariablesVisitor.applyContextVariables(constructedForm);

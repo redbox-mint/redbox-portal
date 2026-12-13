@@ -17,6 +17,7 @@ import { BrandingAwareFunction, isPinoLogger } from './config';
 import type { LoDashStatic } from 'lodash';
 import { BrandingModel } from './model';
 import { getMergedApiRoutes, resetResolvedApiRouteCache } from './api-routes';
+import { warmSanitizer } from './services/DomSanitizerService';
 
 declare const sails: Sails.Application;
 declare const _: LoDashStatic;
@@ -48,6 +49,9 @@ export async function coreBootstrap(): Promise<void> {
   await ensureSiemDeliveryStorage();
   const schedule = require('node-schedule');
 
+  await sails.services.emailtemplateservice.bootstrap();
+  sails.services.emailservice.validateExposedConfig();
+
   const defaultBrand = await lastValueFrom(sails.services.brandingservice.bootstrap() as Observable<unknown>);
   sails.log.verbose('Branding service, bootstrapped.');
 
@@ -58,9 +62,6 @@ export async function coreBootstrap(): Promise<void> {
 
   await sails.services.reportsservice.bootstrapData(sails.services.brandingservice.getDefault());
   sails.log.verbose('Reports service, bootstrapped.');
-
-  await sails.services.namedqueryservice.bootstrapData(sails.services.brandingservice.getDefault());
-  sails.log.verbose('Named Query service, bootstrapped.');
 
   // sails doesn't support 'populating' of nested associations
   // intentionally queried again because of nested 'users' population
@@ -106,11 +107,19 @@ export async function coreBootstrap(): Promise<void> {
   }
 
   sails.log.verbose('Forms service, bootstrapped.');
+  // Static GraphQL import validation requires configured read forms on first lift.
+  await sails.services.namedqueryservice.bootstrapData(sails.services.brandingservice.getDefault());
+  sails.log.verbose('Named Query service, bootstrapped.');
+
   sails.log.verbose('Record validation rollout configuration loaded.');
   await sails.services.vocabularyservice.bootstrapData();
   sails.log.verbose('Vocabulary bootstrap data, loaded.');
   await sails.services.recordsservice.bootstrapData();
   sails.log.verbose('Records bootstrap data, loaded.');
+
+  await sails.services.generationpersistenceservice.bootstrap();
+  await sails.services.generationbootstrapservice.bootstrap(defaultBranding);
+  sails.log.verbose('Generation services, bootstrapped.');
 
   // Schedule cronjobs
   if (sails.config.crontab.enabled) {
@@ -241,6 +250,9 @@ async function runPreLiftSetup(): Promise<void> {
   void getMergedApiRoutes();
 
   await initializePersistence(sails);
+  // Config is settled; warm the shared sanitizer before service init, migrations and record
+  // writes so the first save does not absorb the JSDOM load. Failure falls back to lazy init.
+  warmSanitizer();
 
   // Initialize all services that have an init() method
   // This allows services registered via redbox-loader shims to perform

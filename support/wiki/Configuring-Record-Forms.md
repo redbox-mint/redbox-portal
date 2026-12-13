@@ -181,6 +181,68 @@ The settings in this section control the behaviour of the entire form.
 | viewCssClasses          | The CSS classes to apply to each element for styling. These are used in view mode                                                                                                                                                | Yes                      | row col-md-12                        |
 | < message-code >        | A set of key value pairs containing messages to show to the user                                                                                                                                                                 | Yes                      | "saveSuccess": "Saved successfully." |
 
+## Validation summary
+
+`ValidationSummaryComponent` lists the form's blocking validation errors in edit
+mode. Its `component.config` accepts these options:
+
+| Key | Default | Behaviour |
+| --- | --- | --- |
+| `includeTabLabel` | `false` | Include tab labels in summary field labels. Group labels are always included. |
+| `showWhenValid` | `false` | Show an informational message when the form has no blocking validation errors. |
+| `deferErrorsOnNewRecord` | `false` | On a new record, wait for a field touch before showing the valid-form message. |
+
+To defer the valid-form message on a new record, configure the summary as follows.
+
+```ts
+{
+  name: 'validation_summary',
+  component: {
+    class: 'ValidationSummaryComponent',
+    config: { showWhenValid: true, deferErrorsOnNewRecord: true },
+  },
+}
+```
+
+The summary displays errors on touched controls, along with errors from a failed
+save action and field errors returned by the server. A draft save checks the
+button's validation groups and exposes only failures from those groups. The
+interactive groups resume as soon as the action finishes checking its rules, so
+blurring a field shows its interactive errors right away. Correcting a field
+removes its error. Programmatic updates that mark a control dirty alone leave
+its errors hidden.
+
+Errors without a target field follow the root form's touched state or appear
+when a save checks and fails them. With `deferErrorsOnNewRecord: true`, any
+control touch, including an `onlySelf` touch, makes the valid-form message
+eligible on a new record. The message requires a valid form, even when the
+summary has no visible errors.
+
+## Save button validation
+
+`SaveButtonComponent` accepts these options in `component.config`.
+
+| Key | Default | Behaviour |
+| --- | --- | --- |
+| `enabledValidationGroups` | The form's current groups | Choose the groups this button checks before submitting. |
+| `disableWhenInvalid` | `true` | Set to `false` to keep the button available on an invalid form. Clicking it validates the action's groups and shows their errors while leaving focus where it is. The save proceeds only if validation passes. |
+| `disableWhenPristine` | `true` for standard saves, `false` for buttons with a `targetStep` | Set to `true` to require unsaved changes, including for workflow transitions. Set to `false` to skip the button's dirty check. For a standard save to submit unchanged data, also set `forceSave: true`. |
+
+For a form configured with the full interactive validation groups, set
+`disableWhenInvalid: false` on both save actions. Set the draft button's
+`enabledValidationGroups` to the minimal draft group and the submit button's
+groups to the full set for that action. Set `disableWhenPristine: true` on the
+submit button if it should require an edit on new forms and saved drafts.
+
+## Save status messages
+
+Set `showClientValidationFailure: false` in `SaveStatusComponent`'s
+`component.config` to clear the save-status message when client validation
+blocks a save or times out. The validation summary and inline field messages
+still display applicable validation errors. The option defaults to `true`.
+Server failures, transport failures, and other save outcomes use the
+usual save-status messages.
+
 ## Authoritative server validation operations
 
 Every metadata-changing save is validated by the server against the complete
@@ -369,10 +431,44 @@ fields: [
   },
 ```
 
+## Field help text
+
+`DefaultLayout` and `InlineLayout` show help text between a field's label and
+its control. Set the translation key or literal text in `layout.config.helpText`.
+Help starts collapsed, and users show or hide it with the ? button beside the
+label. To show the help when the form loads, set `helpTextVisibleOnInit: true`.
+The ? button can still hide it.
+
+```ts
+layout: {
+  class: 'DefaultLayout',
+  config: { label: '@title-label', helpText: '@title-help', helpTextVisibleOnInit: true }
+}
+```
+
+`helpTextVisibleOnInit` defaults to `false`, and it does nothing if the field
+has no help text. `InlineLayout` shows help only for fields with a `label`. In
+view mode, help text and its visibility options are removed from the client
+config. `helpTextVisible` is reserved for runtime state. The layouts do not
+read it, so use `helpTextVisibleOnInit` to set the initial state.
+
+## SimpleInput options
+
+Configure `SimpleInputComponent` through `component.config`. Set `type` to choose
+the HTML input type (default `text`) and `placeholder` to supply a hint. Set the
+optional `maxLength` to a positive integer, such as `8`, to limit typing and
+pasting in supported text-like inputs. The browser applies the limit, and loaded
+values remain visible in full.
+
+Use `component.config.maxLength` alongside the model's `maxLength` validator
+when the limit must also be enforced at save time. The validator can flag an
+overlong value loaded from an existing record or import.
+
 ## Aggregate maximum-length validation
 
-Use `maxLength` for a single text input. For a repeatable field whose values will
-be combined into one string, use `aggregateMaxLength` on the **repeatable model**.
+Use the `maxLength` validator for a single text input. For a repeatable field
+whose values will be combined into one string, use `aggregateMaxLength` on the
+**repeatable model**.
 `maxLength` on an array counts rows; `aggregateMaxLength` counts characters in the
 normalized, joined value, including separators.
 

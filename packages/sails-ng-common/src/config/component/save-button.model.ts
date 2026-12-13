@@ -23,9 +23,16 @@ export class SaveButtonFieldComponentConfig extends FieldComponentConfig impleme
     labelSaving?: string;
     buttonCssClasses?: string;
     enabledValidationGroups?: string[];
+    disableWhenInvalid?: boolean;
+    disableWhenPristine?: boolean;
     closeOnSave?: boolean;
+    keepTabOnCreate?: string;
     redirectLocation?: string;
     redirectDelaySeconds?: number;
+    confirmationMessage?: string;
+    confirmationTitle?: string;
+    cancelButtonMessage?: string;
+    confirmButtonMessage?: string;
 
     constructor() {
         super();
