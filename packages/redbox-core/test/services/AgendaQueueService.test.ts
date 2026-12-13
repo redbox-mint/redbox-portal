@@ -1308,6 +1308,24 @@ describe('AgendaQueueService', function () {
     });
   });
 
+  describe('createAgendaForBackend', function () {
+    it('preserves explicit zero lock lifetime and processEvery values in agenda options', function () {
+      const service = new Services.AgendaQueue();
+      const agendaOptions = { backend: undefined };
+
+      (service as any).applyCommonAgendaOptions(agendaOptions, {
+        defaultLockLifetime: 0,
+        processEvery: '5 seconds'
+      });
+
+      expect(agendaOptions).to.deep.equal({
+        backend: undefined,
+        defaultLockLifetime: 0,
+        processEvery: '5 seconds'
+      });
+    });
+  });
+
   describe('routing', function () {
     it('routes now() to the job backend', async function () {
       const service = new Services.AgendaQueue();
@@ -1315,25 +1333,6 @@ describe('AgendaQueueService', function () {
 
       (service as any).agendas = { sqs: sqsAgenda };
       (service as any).jobBackendByName = new Map([['sqs-job', 'sqs']]);
-
-      describe('createAgendaForBackend', function () {
-        it('preserves explicit zero lock lifetime and processEvery values in agenda options', function () {
-          const service = new Services.AgendaQueue();
-          const agendaOptions = { backend: undefined };
-          (global as any)._ = require('lodash');
-
-          (service as any).applyCommonAgendaOptions(agendaOptions, {
-            defaultLockLifetime: 0,
-            processEvery: '5 seconds'
-          });
-
-          expect(agendaOptions).to.deep.equal({
-            backend: undefined,
-            defaultLockLifetime: 0,
-            processEvery: '5 seconds'
-          });
-        });
-      });
 
       (service as any).queueInitialized = true;
       await service.now('sqs-job', { sample: true });
