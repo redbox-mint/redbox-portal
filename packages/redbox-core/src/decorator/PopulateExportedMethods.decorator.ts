@@ -2,8 +2,10 @@
 export function PopulateExportedMethods <T extends { new (...args: any[]): {} }>(constructor: T) {
   if(process.env["sails_redbox__mochaTesting"] !== "true") {
     const ExtendedClass = class extends constructor {
-      _exportedMethods: string[] = Object.getOwnPropertyNames(constructor.prototype)
-        .filter(prop => prop !== 'constructor' && prop[0] !== '_' && typeof (this as Record<string, unknown>)[prop] === 'function');
+      _exportedMethods: string[] = Object.getOwnPropertyNames(constructor.prototype).filter(
+        prop => prop !== 'constructor' && prop[0] !== '_' &&
+          typeof Object.getOwnPropertyDescriptor(constructor.prototype, prop)?.value === 'function'
+      );
     };
     
     // Preserve the original class name so that the logger registration works correctly

@@ -1,4 +1,4 @@
-import { consoleLogger, ILogger, logAtLevel } from '@researchdatabox/sails-ng-common';
+import { consoleLogger, type ILogger, isLogger, logAtLevel } from '@researchdatabox/sails-ng-common';
 import { isPinoLogger } from './utilities/PinoLoggerUtils';
 
 export abstract class CoreBase {
@@ -13,9 +13,18 @@ export abstract class CoreBase {
 
   protected abstract _loggerNamespaceSuffix: string;
 
-  constructor() {
+  private readonly hasInjectedLogger: boolean;
+
+  /** An injected logger selects synchronous construction. The caller owns initialization. */
+  constructor(logger?: ILogger) {
+    // Legacy JavaScript subclasses may forward unrelated constructor arguments.
+    this.hasInjectedLogger = isLogger(logger);
+    if (this.hasInjectedLogger) {
+      this._logger = logger;
+      return;
+    }
     this.processDynamicImports().then(() => {
-      this.logger.verbose('Dynamic imports imported');
+      this.logAtLevel('verbose', 'Dynamic imports imported');
       this.onDynamicImportsCompleted();
     });
   }
@@ -55,15 +64,18 @@ export abstract class CoreBase {
     eventName: string | string[],
     handler: (...args: unknown[]) => void | Promise<void>
   ): boolean {
+    if (this.hasInjectedLogger) return false;
     if (typeof sails === 'undefined') {
-      this.logger.warn(
+      this.logAtLevel(
+        'warn',
         `Sails is undefined so did not register hook action ${action} eventName ${eventName} handler ${handler}`
       );
       return false;
     }
     if (action === 'on') {
       if (typeof sails.on !== 'function') {
-        this.logger.warn(
+        this.logAtLevel(
+          'warn',
           `Sails.on is not a function so did not register hook action ${action} eventName ${eventName} handler ${handler}`
         );
         return false;
@@ -72,7 +84,8 @@ export abstract class CoreBase {
       return true;
     }
     if (typeof sails.after !== 'function') {
-      this.logger.warn(
+      this.logAtLevel(
+        'warn',
         `Sails.after is not a function so did not register hook action ${action} eventName ${eventName} handler ${handler}`
       );
       return false;
@@ -91,7 +104,7 @@ export abstract class CoreBase {
     // Check logger in preference order.
 
     if (this._logger !== undefined) {
-      // If a namespace logger has already been created, use it.
+      // Injected and successfully created namespace loggers are stable per instance.
       return this._logger;
     }
 
@@ -109,7 +122,11 @@ export abstract class CoreBase {
       } catch (error) {
         // Don't let a misconfigured logger break the class; use the fallback logger instead.
         this._namespaceLoggerFailed = true;
-        sails?.log?.warn(`Could not create namespace logger '${serviceName}', using the default logger.`, error);
+        try {
+          sails.log?.warn(`Could not create namespace logger '${serviceName}', using the default logger.`, error);
+        } catch {
+          // A failed warning must not prevent fallback.
+        }
       }
     }
 
@@ -131,6 +148,10 @@ export abstract class CoreBase {
    * @protected
    */
   protected logAtLevel(level: string, ...args: unknown[]): void {
-    logAtLevel(this.logger, level, ...args);
+    try {
+      logAtLevel(this.logger, level, ...args);
+    } catch {
+      // Logger lookup and transports must not interrupt lifecycle or service work.
+    }
   }
 }
