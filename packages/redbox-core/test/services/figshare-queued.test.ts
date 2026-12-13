@@ -1,11 +1,12 @@
 import assert from 'node:assert/strict';
+import * as sinon from 'sinon';
 import { createRequire } from 'node:module';
 import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import type { Db, MongoClient as MongoClientType } from 'mongodb';
 import type {FigshareSyncRepository} from '../../src/persistence/figshare/FigshareSyncRepository';
-import * as sinon from 'sinon';
 import * as persistence from '../../src/persistence/runtime';
+import type { Agenda } from 'agenda';
 import type { FigshareSyncModel, FigshareSourceIntent } from '../../src/model/storage/FigshareSyncModel';
 import type { FigsharePublishingConfigData } from '../../src/configmodels/FigsharePublishing';
 
@@ -23,6 +24,7 @@ const { prepareSourceIntent, currentExecutionEligible } = requireTest('../../src
 
 const { figshareAdmin } = requireTest('../../src/services/figshare-v2/admin');
 const { legacyDelayMs } = requireTest('../../src/services/figshare-v2/config');
+const { scheduleFigshareDelivery } = requireTest('../../src/services/figshare-v2/queue');
 
 const intent = (generation = 1): FigshareSourceIntent => ({ generation, pending: true, readiness: 'ready', saveToken: `save-${generation}`,
   requestedAt: new Date().toISOString(), requestedBy: 'researcher', intents: [{ kind: 'sync', policyId: 'onUpdate.pre.validateFigshareRecord', condition: '<%= record.workflow.stage === "queued" %>' }] });
@@ -91,15 +93,18 @@ mongoDescribe('Figshare durable worker against Mongo and controlled HTTP', funct
   let connection: MongoClientType;
   let db: Db;
   let store:FigshareSyncRepository;
+  async function requiredState(oid: string) { const state = await store.get(oid); assert.ok(state); return state; }
   let owner:Sails.Application|undefined;
   let repositoryStub:sinon.SinonStub|undefined;
   let server: Server;
-  let config: FigsharePublishingConfigData;
+  let config: FigsharePublishingConfigData & Required<Pick<FigsharePublishingConfigData, 'impersonation'>>;
   let service: InstanceType<typeof Services.FigshareService>;
   let articles: Array<Record<string, unknown>>;
   let requests: Array<{ method: string; path: string; body: Record<string, unknown>; query: URLSearchParams; authorization?: string }>;
   let createFailure: number | undefined;
   let publishFailure: number | undefined;
+  let metadataFailure: boolean;
+  let failureDetails: Record<string, any>;
   let articleReadFailure: number | undefined;
   let published = false;
   let hideArticles = false;
@@ -119,6 +124,30 @@ mongoDescribe('Figshare durable worker against Mongo and controlled HTTP', funct
   }
   const job = { attrs: { data: { oid: 'record-1', brandId: 'brand-1' } } };
   async function run() { await runFigshareWorker(service, job, store); }
+  const { Services: { AgendaQueue } } = requireTest('../../src/services/AgendaQueueService');
+  async function useMongoQueue(queue = new AgendaQueue()): Promise<Agenda> {
+    assignGlobals({ _: requireTest('lodash') });
+    const agenda: Agenda = await Reflect.get(queue, 'createAgendaForBackend').call(queue, 'mongodb', { collection: 'agendaJobs' }, db);
+    await agenda.ready;
+    Reflect.set(queue, 'agendas', { mongodb: agenda });
+    Reflect.set(queue, 'queueInitialized', true);
+    Reflect.set(queue, 'jobBackendByName', new Map([['Figshare-SyncRecord', 'mongodb']]));
+    assignGlobals({ AgendaQueueService: queue.exports() });
+    agenda.define('Figshare-SyncRecord', delivery => runFigshareWorker(service, delivery, store));
+    return agenda;
+  }
+  async function pendingDelivery(agenda: Agenda, oid = 'record-1') {
+    const document = await db.collection('agendaJobs').findOne({ name: 'Figshare-SyncRecord', 'data.oid': oid, nextRunAt: { $type: 'date' } });
+    assert.ok(document);
+    const { Job, toJobId } = await import('agenda');
+    // Acquire through the queue so state saves carry the actual delivery owner.
+    const claim = await agenda.db.lockJob({
+      name: 'Figshare-SyncRecord', type: 'normal', _id: toJobId(document._id.toHexString()),
+      data: document.data, nextRunAt: document.nextRunAt, priority: document.priority,
+    }, undefined);
+    assert.ok(claim);
+    return new Job(agenda, claim);
+  }
   before(async () => {
     connection = new MongoClient(process.env.FIGSHARE_TEST_MONGO_URI!); await connection.connect();
     db = connection.db(`figshare_queued_test_${process.pid}`);
@@ -149,7 +178,9 @@ mongoDescribe('Figshare durable worker against Mongo and controlled HTTP', funct
         if (publishFailure) return send({ code: 'BadRequest', message: 'Missing mandatory value: Central Queensland University ROR' }, publishFailure);
         article.is_public = published; if (published) { article.published_date = '2026-01-01'; article.version = Number(article.version) + 1; } return send({});
       }
-      if (req.method === 'PUT') { Object.assign(article, body); if (mutateOnUpdate) { const callback = mutateOnUpdate; mutateOnUpdate = undefined; await callback(); } return send({}); }
+      if (req.method === 'PUT') {
+        if (metadataFailure) return send({ code: 'EntityNotFound', message: 'Entity not found: Not allowed to set category Other engineering in article.' }, 404);
+        Object.assign(article, body); if (mutateOnUpdate) { const callback = mutateOnUpdate; mutateOnUpdate = undefined; await callback(); } return send({}); }
       return send(article);
     });
     await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
@@ -166,7 +197,7 @@ mongoDescribe('Figshare durable worker against Mongo and controlled HTTP', funct
     }
     repositoryStub=sinon.stub(require('../../src/persistence/figshare/runtime'), 'getFigshareSyncRepository').returns(store);
     articles = []; requests = []; createFailure = undefined; publishFailure = undefined; articleReadFailure = undefined; published = false; hideArticles = false; mutateOnUpdate = undefined;
-    traceStarts = 0; traceFailures = 0; traceCompletions = 0;
+    traceStarts = 0; traceFailures = 0; traceCompletions = 0; metadataFailure = false; failureDetails = {};
     config = new FigsharePublishing(); config.enabled = true;
     config.processing = { ...config.processing!, enabled: true, serviceUsername: 'service', serviceUserType: 'local' };
     config.connection.baseUrl = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
@@ -186,14 +217,14 @@ mongoDescribe('Figshare durable worker against Mongo and controlled HTTP', funct
       BrandingService: { getBrandById: () => ({ id: 'brand-1', name: 'brand' }), getBrand: () => ({ id: 'brand-1', name: 'brand' }) },
       RecordTypesService: { get: () => ({ toPromise: async () => ({ hooks: { onUpdate: { pre: [{ function: 'sails.services.figshareservice.validateFigshareRecord', options: { triggerCondition: '<%= record.workflow.stage === "queued" %>' } }] } } }) }) },
       RolesService: { getAdminFromRoles: () => true },
-      AgendaQueueService: { now: async () => {} },
+      AgendaQueueService: { scheduleUnique: async () => {} },
       UsersService: { getUserWithUsername: () => ({ toPromise: async () => ({ username: 'service', type: 'local', roles: [] }) }) },
       RecordsService: { getMeta: (oid: string) => records.findOne({ redboxOid: oid }), getFigshareIntentStorage: () => storage,
         hasEditAccess: async () => true,
         setRecordFields: async (oid: string, fields: Record<string, unknown>, version: number) => ({ updated: (await records.updateOne({ redboxOid: oid, recordVersion: version }, { $set: fields, $inc: { recordVersion: 1 } })).matchedCount === 1 }) },
       IntegrationAuditService: {
         startAudit: () => { traceStarts++; return { traceId: `trace-${traceStarts}`, spanId: 'span', startedAt: new Date().toISOString() }; },
-        completeAudit: () => { traceCompletions++; }, failAudit: () => { traceFailures++; }
+        completeAudit: () => { traceCompletions++; }, failAudit: (_ctx: unknown, _error: unknown, details: Record<string, any>) => { traceFailures++; failureDetails = details; }
       },
 
     });
@@ -213,23 +244,509 @@ mongoDescribe('Figshare durable worker against Mongo and controlled HTTP', funct
     await assert.rejects(store.change('record-1', () => {}, 'wrong'), FigshareLeaseLost);
     await store.importSource('record-1', 'brand-1', intent(2));
     await store.change('record-1', (s: FigshareSyncModel) => { s.work.sync.processed = 1; }, owner);
-    const state = await store.get('record-1'); assert.equal(state.work.sync.requested, 2); assert.ok(state.work.sync.dueAt);
+    const state = await requiredState('record-1'); assert.equal(state.work.sync.requested, 2); assert.ok(state.work.sync.dueAt);
   });
   it('recovers dropped queue delivery and bounds dispatcher duplication without consuming work', async () => {
     let deliveries = 0;
-    assignGlobals({ AgendaQueueService: { now: async () => { deliveries++; if (deliveries === 1) throw new Error('queue unavailable'); } } });
+    assignGlobals({ AgendaQueueService: { scheduleUnique: async () => { deliveries++; if (deliveries === 1) throw new Error('queue unavailable'); } } });
     await dispatchFigshare();
-    assert.equal((await store.get('record-1')).work.sync.processed, 0);
+    assert.equal((await requiredState('record-1')).work.sync.processed, 0);
     await dispatchFigshare(); assert.equal(deliveries, 1);
     await store.change('record-1', (s: FigshareSyncModel) => { s.dispatchUntil = 0; });
     await dispatchFigshare(); assert.equal(deliveries, 2);
     await run(); assert.equal(articles.length, 1);
   });
+  it('keeps one pending delivery across repeated dispatcher intervals', async () => {
+    await useMongoQueue();
+    for (let interval = 0; interval < 5; interval++) {
+      await dispatchFigshare();
+      // Each real dispatcher interval is longer than the dispatch claim cooldown.
+      await store.change('record-1', (s: FigshareSyncModel) => { s.dispatchUntil = 0; });
+    }
+    assert.equal(await db.collection('agendaJobs').countDocuments({ name: 'Figshare-SyncRecord' }), 1);
+    assert.equal((await requiredState('record-1')).work.sync.processed, 0);
+  });
+  it('coalesces out-of-order dispatch enqueues after the first dispatch claim expires', async () => {
+    const agenda = await useMongoQueue();
+    const saveJob = agenda.db.saveJob.bind(agenda.db);
+    let first = true;
+    let firstRunAt: Date | undefined;
+    let entered!: () => void;
+    let release!: () => void;
+    const blocked = new Promise<void>(resolve => { entered = resolve; });
+    const resume = new Promise<void>(resolve => { release = resolve; });
+    agenda.db.saveJob = async (...args) => {
+      if (first) {
+        first = false; firstRunAt = args[0].nextRunAt ?? undefined;
+        entered(); await resume;
+      }
+      return saveJob(...args);
+    };
+    const firstDispatch = dispatchFigshare();
+    try {
+      await Promise.race([blocked, firstDispatch.then(() => assert.fail('Dispatcher completed before its enqueue was blocked'))]);
+      // The cooldown expires while the original enqueue is still waiting for Mongo.
+      await store.change('record-1', (s: FigshareSyncModel) => { s.dispatchUntil = 0; });
+      await dispatchFigshare();
+      const winner = await db.collection('agendaJobs').findOne({ 'data.oid': 'record-1' });
+      assert.ok(winner); assert.ok(firstRunAt);
+      assert.ok(winner.nextRunAt.getTime() >= firstRunAt.getTime());
+      release(); await firstDispatch;
+      const after = await db.collection('agendaJobs').findOne({ _id: winner._id });
+      assert.ok(after); assert.equal(after.nextRunAt.getTime(), firstRunAt.getTime());
+      assert.deepEqual(after.data, winner.data);
+      assert.equal(await db.collection('agendaJobs').countDocuments({}), 1);
+      assert.equal((await requiredState('record-1')).work.sync.processed, 0);
+      await (await pendingDelivery(agenda)).run();
+      assert.equal((await requiredState('record-1')).work.sync.processed, 1);
+      assert.equal(articles.length, 1);
+    } finally { release(); await firstDispatch; agenda.db.saveJob = saveJob; }
+  });
+  it('advances a delayed save delivery when the dispatcher finds durable work due', async () => {
+    const agenda = await useMongoQueue();
+    config.processing!.coalesceMs = 900000;
+    const requestedAt = Date.now();
+    await service.wakeFigshareRecord('record-1');
+    const before = await db.collection('agendaJobs').findOne({ 'data.oid': 'record-1' });
+    assert.ok(before); assert.ok(before.nextRunAt.getTime() >= requestedAt + 900000);
+    assert.ok(before.nextRunAt.getTime() <= Date.now() + 900000);
+    await dispatchFigshare();
+    const after = await db.collection('agendaJobs').findOne({ _id: before._id });
+    assert.ok(after); assert.ok(after.nextRunAt.getTime() <= Date.now());
+    assert.equal(await db.collection('agendaJobs').countDocuments({}), 1);
+    await (await pendingDelivery(agenda)).run();
+    assert.equal((await requiredState('record-1')).work.sync.processed, 1);
+  });
+  it('advances only the time of a locked pending delivery and never postpones it', async () => {
+    const agenda = await useMongoQueue();
+    await scheduleFigshareDelivery('record-1', 'brand-1', new Date(Date.now() + 900000));
+    await pendingDelivery(agenda);
+    const before = await db.collection('agendaJobs').findOne({ 'data.oid': 'record-1' });
+    assert.ok(before);
+    const earlier = new Date(Date.now() + 30000);
+    await AgendaQueueService.scheduleUnique('Figshare-SyncRecord', earlier, { oid: 'replacement', brandId: 'other' }, before.data.deliveryKey);
+    await scheduleFigshareDelivery('record-1', 'brand-1', new Date(Date.now() + 900000));
+    const after = await db.collection('agendaJobs').findOne({ _id: before._id });
+    assert.ok(after);
+    assert.equal(after.nextRunAt.getTime(), earlier.getTime());
+    assert.equal(after.lockedAt.getTime(), before.lockedAt.getTime());
+    assert.deepEqual(after.data, before.data);
+    assert.equal(await db.collection('agendaJobs').countDocuments({}), 1);
+  });
+  for (const lifecycle of ['running', 'completed']) {
+    it(`does not revive a delivery that becomes ${lifecycle} between enqueue and advancement`, async () => {
+      const agenda = await useMongoQueue();
+      await scheduleFigshareDelivery('record-1', 'brand-1', new Date(Date.now() + 900000));
+      const saveJob = agenda.db.saveJob.bind(agenda.db);
+      const now = new Date();
+      agenda.db.saveJob = async (...args) => {
+        const saved = await saveJob(...args);
+        await db.collection('agendaJobs').updateOne({ 'data.oid': 'record-1' }, {
+          $set: { nextRunAt: null, lastRunAt: now, lockedAt: lifecycle === 'running' ? now : null,
+            ...(lifecycle === 'completed' ? { lastFinishedAt: now } : {}) }
+        });
+        return saved;
+      };
+      try { await scheduleFigshareDelivery('record-1', 'brand-1'); }
+      finally { agenda.db.saveJob = saveJob; }
+      const after = await db.collection('agendaJobs').findOne({ 'data.oid': 'record-1' });
+      assert.ok(after); assert.equal(after.nextRunAt, null);
+      assert.equal(after.lockedAt?.getTime() ?? null, lifecycle === 'running' ? now.getTime() : null);
+      assert.equal(await db.collection('agendaJobs').countDocuments({}), 1);
+    });
+  }
+  it('advances the competing pending delivery after a duplicate-key enqueue race', async () => {
+    const agenda = await useMongoQueue();
+    await scheduleFigshareDelivery('record-1', 'brand-1', new Date(Date.now() + 900000));
+    const saveJob = agenda.db.saveJob.bind(agenda.db);
+    agenda.db.saveJob = async () => { throw Object.assign(new Error('E11000 duplicate key: agenda_pending_delivery'), { code: 11000 }); };
+    try { await scheduleFigshareDelivery('record-1', 'brand-1'); }
+    finally { agenda.db.saveJob = saveJob; }
+    const after = await db.collection('agendaJobs').findOne({ 'data.oid': 'record-1' });
+    assert.ok(after); assert.ok(after.nextRunAt.getTime() <= Date.now());
+    assert.equal(await db.collection('agendaJobs').countDocuments({}), 1);
+  });
+  it('retains the earliest requested time across concurrent pending wake-ups', async () => {
+    await useMongoQueue();
+    const now = Date.now();
+    const times = [900000, 60000, 30000, 120000].map(delay => new Date(now + delay));
+    await Promise.all(times.map(time => scheduleFigshareDelivery('record-1', 'brand-1', time)));
+    const after = await db.collection('agendaJobs').findOne({ 'data.oid': 'record-1' });
+    assert.ok(after); assert.equal(after.nextRunAt.getTime(), now + 30000);
+    assert.equal(await db.collection('agendaJobs').countDocuments({}), 1);
+  });
+  it('coalesces concurrent dispatch and save wake-ups without modifying a locked pending job', async () => {
+    const agenda = await useMongoQueue();
+    await dispatchFigshare();
+    const delivery = await pendingDelivery(agenda);
+    await Promise.all(Array.from({ length: 20 }, () => service.wakeFigshareRecord('record-1')));
+    const document = await db.collection('agendaJobs').findOne({ 'data.oid': 'record-1' });
+    assert.ok(document);
+    assert.equal(document.lockedAt.getTime(), delivery.attrs.lockedAt!.getTime());
+    assert.equal(document.nextRunAt.getTime(), delivery.attrs.nextRunAt!.getTime());
+    assert.equal(await db.collection('agendaJobs').countDocuments({}), 1);
+  });
+  it('enforces the pending bound across racing Mongo upserts', async () => {
+    await useMongoQueue();
+    await Promise.all(Array.from({ length: 30 }, () => scheduleFigshareDelivery('record-1', 'brand-1')));
+    assert.equal(await db.collection('agendaJobs').countDocuments({ nextRunAt: { $type: 'date' } }), 1);
+  });
+  it('coalesces a retry when enqueue committed but its acknowledgement was lost', async () => {
+    const agenda = await useMongoQueue();
+    const saveJob = agenda.db.saveJob.bind(agenda.db);
+    agenda.db.saveJob = async (...args) => {
+      const saved = await saveJob(...args);
+      agenda.db.saveJob = saveJob;
+      throw new Error(`Delivery acknowledgement lost for ${saved.name}`);
+    };
+    try {
+      await dispatchFigshare();
+      assert.equal((await requiredState('record-1')).work.sync.processed, 0);
+      await store.change('record-1', (s: FigshareSyncModel) => { s.dispatchUntil = 0; });
+      await dispatchFigshare();
+      assert.equal(await db.collection('agendaJobs').countDocuments({}), 1);
+      await (await pendingDelivery(agenda)).run();
+      assert.equal(articles.length, 1); assert.equal((await requiredState('record-1')).work.sync.processed, 1);
+    } finally { agenda.db.saveJob = saveJob; }
+  });
+  it('installs the pending index alongside legacy duplicate deliveries', async () => {
+    await db.collection('agendaJobs').insertMany(Array.from({ length: 3 }, () => ({ name: 'Figshare-SyncRecord', type: 'normal',
+      data: { oid: 'record-1', brandId: 'brand-1' }, nextRunAt: new Date() })));
+    await useMongoQueue();
+    await Promise.all(Array.from({ length: 10 }, () => scheduleFigshareDelivery('record-1', 'brand-1')));
+    assert.equal(await db.collection('agendaJobs').countDocuments({ 'data.deliveryKey': { $type: 'string' } }), 1);
+    assert.equal(await db.collection('agendaJobs').countDocuments({ 'data.deliveryKey': { $exists: false } }), 3);
+  });
+  it('allows concurrent Mongo queue initialisation with the same required index', async () => {
+    await Promise.all(Array.from({ length: 3 }, () => useMongoQueue()));
+    const indexes = await db.collection('agendaJobs').listIndexes().toArray();
+    const pendingIndex = indexes.find(index => index.name === 'agenda_pending_delivery');
+    assert.ok(pendingIndex); assert.equal(pendingIndex.unique, true);
+    assert.deepEqual(pendingIndex.key, { name: 1, 'data.deliveryKey': 1 });
+    assert.deepEqual(pendingIndex.partialFilterExpression, { 'data.deliveryKey': { $type: 'string' }, nextRunAt: { $type: 'date' } });
+  });
+  it('starts with duplicate legacy single jobs and converges on new recurring names', async () => {
+    const jobs = db.collection('agendaJobs');
+    const name = 'legacy-recurring';
+    const lockedAt = new Date();
+    const legacy = { name, type: 'single', repeatInterval: '15 seconds', nextRunAt: lockedAt };
+    await jobs.insertMany([
+      { ...legacy, lockedAt, lastModifiedBy: 'redbox-claim-legacy' },
+      { ...legacy, lockedAt: null, lastModifiedBy: 'legacy-worker' },
+    ]);
+    const snapshot = () => jobs.find({ name }).sort({ _id: 1 }).toArray();
+    const before = await snapshot();
+    const queues = Array.from({ length: 4 }, () => new AgendaQueue());
+    try {
+      const agents: Agenda[] = await Promise.all(queues.map(queue => useMongoQueue(queue)));
+      assert.deepEqual(await snapshot(), before);
+      await Promise.all(agents.map(agent => agent.every('15 seconds', name)));
+      const after = await snapshot();
+      assert.deepEqual(after.map(row => row._id), before.map(row => row._id));
+      assert.ok(after.every(row => !Object.hasOwn(row, 'redboxRegistered')));
+      assert.equal(after[0].lastModifiedBy, 'redbox-claim-legacy');
+      assert.deepEqual(after[0].lockedAt, lockedAt);
+      await agents[0].now('ordinary', { value: 1 });
+      assert.equal(await jobs.countDocuments({ name: 'ordinary', type: 'normal', 'data.value': 1 }), 1);
+      const runs = await Promise.all(agents.map(agent => agent.every('15 seconds', 'new-recurring')));
+      assert.equal(new Set(runs.map(run => run.attrs._id)).size, 1);
+      assert.equal(await jobs.countDocuments({ name: 'new-recurring' }), 1);
+      assert.equal(await jobs.countDocuments({ name: 'new-recurring', redboxRegistered: true }), 1);
+    } finally {
+      await Promise.all(queues.map(queue => queue.drainWorkers()));
+    }
+    assert.equal((await snapshot())[0].lastModifiedBy, 'redbox-claim-legacy');
+  });
+
+  for (const reclaim of [false, true]) {
+    it(`preserves recurring registration ownership across workers (reclaim=${reclaim})`, async () => {
+      const { Job } = await import('agenda');
+      const queues = [new AgendaQueue(), new AgendaQueue()];
+      const [first, peer] = await Promise.all(queues.map(queue => useMongoQueue(queue)));
+      const jobs = db.collection('agendaJobs');
+      const name = 'RecordsService-DispatchSavedRevisionHooks';
+      const acquire = async (agenda: Agenda, deadline: Date) => {
+        const claim = await agenda.db.getNextJobToRun(name, new Date(Date.now() + 60000), deadline, undefined, undefined);
+        assert.ok(claim);
+        return claim;
+      };
+      try {
+        let executions = 0;
+        for (const agenda of [first, peer]) {
+          agenda.define(name, async delivery => {
+            executions++;
+            const other = agenda === first ? peer : first;
+            await Promise.all([delivery.touch(40), other.every('30 seconds', name, { value: '$lockedAt' })]);
+            await delivery.touch(80);
+          });
+        }
+        const registrations = await Promise.all([first.every('15 seconds', name), peer.every('15 seconds', name)]);
+        assert.equal(registrations[0].attrs._id, registrations[1].attrs._id);
+        const original = await acquire(first, new Date(0));
+        const current = reclaim ? await acquire(peer, new Date(Date.now() + 1000)) : original;
+        await first.every('15 seconds', name);
+        await peer.every('15 seconds', name);
+        if (reclaim) {
+          assert.notEqual(current.lastModifiedBy, original.lastModifiedBy);
+          await assert.rejects(new Job(first, original).run(), { name: 'AgendaClaimLostError' });
+          assert.equal(executions, 0);
+        }
+        const locked = await jobs.findOne({ name });
+        assert.equal(locked?.lastModifiedBy, current.lastModifiedBy);
+        assert.deepEqual(locked?.lockedAt, current.lockedAt);
+        assert.deepEqual(locked?.nextRunAt, current.nextRunAt);
+        await new Job(reclaim ? peer : first, current).run();
+        assert.equal(executions, 1);
+        const finished = await jobs.findOne({ name });
+        assert.equal(finished?.lockedAt, null);
+        assert.equal(finished?.failReason, null);
+        assert.equal(finished?.repeatInterval, '30 seconds');
+        assert.deepEqual(finished?.data, { value: '$lockedAt' });
+        assert.ok(finished?.nextRunAt instanceof Date);
+        const updated = await peer.every('2 minutes', name, undefined, { skipImmediate: true });
+        assert.ok(updated.attrs.nextRunAt && updated.attrs.nextRunAt > finished.nextRunAt);
+        await first.every('3 minutes', name);
+        const final = await jobs.findOne({ name });
+        assert.deepEqual(final?.nextRunAt, updated.attrs.nextRunAt);
+        assert.equal(final?.repeatInterval, '3 minutes');
+        assert.equal(final?.lastModifiedBy, first.attrs.name);
+        assert.equal(await jobs.countDocuments({ name }), 1);
+      } finally {
+        await Promise.all(queues.map(queue => queue.drainWorkers()));
+      }
+    });
+  }
+
+  it('releases failed pending-index attempts and retries on the same queue after repair', async () => {
+    const queue = new AgendaQueue();
+    const jobs = db.collection('agendaJobs');
+    await jobs.insertMany(Array.from({ length: 2 }, () => ({ name: 'Figshare-SyncRecord', type: 'normal',
+      data: { oid: 'record-1', brandId: 'brand-1', deliveryKey: JSON.stringify(['brand-1', 'record-1']) }, nextRunAt: new Date() })));
+    for (let i = 0; i < 3; i++) {
+      await assert.rejects(useMongoQueue(queue), { code: 11000, message: /agenda_pending_delivery/ });
+      assert.equal(queue.backendResources.size, 0);
+      assert.equal(queue.claimReleases.size, 0);
+    }
+    assert.equal(await jobs.countDocuments({}), 2);
+    await jobs.deleteOne({});
+    await useMongoQueue(queue);
+    assert.equal(queue.backendResources.size, 1);
+    assert.equal(queue.claimReleases.size, 1);
+    await queue.drainWorkers();
+  });
+
+  for (const race of ['pending', 'earlier', 'started', 'reclaimed', 'applied', 'unrelated'] as const) {
+    it(`drains an ambiguous final Figshare write with a same-key successor (${race})`, async () => {
+      const queue = new AgendaQueue();
+      const agenda = await useMongoQueue(queue);
+      queue.registerAgendaEvents(agenda, 'mongodb');
+      const jobs = db.collection('agendaJobs');
+      const name = 'Figshare-SyncRecord';
+      const key = JSON.stringify(['brand-1', 'record-1']);
+      const data = { brandId: 'brand-1', oid: 'record-1' };
+      const scheduled = new Date(Date.now() + (race === 'earlier' ? -60000 : 600000));
+      const lockedAt = new Date();
+      agenda.define(name, async () => {
+        await queue.scheduleUnique(name, scheduled, { ...data, successor: true }, key);
+        await jobs.updateOne({ 'data.successor': true }, { $set: { lockedAt, lastModifiedBy: 'other-worker' } });
+      });
+      await queue.scheduleUnique(name, new Date(), data, key);
+      const delivery = await pendingDelivery(agenda);
+      const original = await jobs.findOne({});
+      assert.ok(original);
+
+      // Inject faults only at the write boundary. The real partial index, Job.run,
+      // repository claim, enqueue and drain all use the same Mongo collection.
+      const sandbox = sinon.createSandbox();
+      const update = jobs.updateOne.bind(jobs);
+      let finalWrites = 0;
+      let unrelated = race === 'unrelated';
+      try {
+        sandbox.stub(db, 'collection').returns(jobs);
+        sandbox.stub(jobs, 'updateOne').callsFake(async (filter, change, options) => {
+          if (!Array.isArray(change) && change.$set?.lockedAt === null) {
+            finalWrites++;
+            if (race === 'applied') await update(filter, change, options);
+            throw new Error('lost final acknowledgement');
+          }
+          if (Array.isArray(change) && unrelated) {
+            unrelated = false;
+            throw Object.assign(new Error('index: another_unique_index dup key: { value: "index: agenda_pending_delivery dup key:" }'), { code: 11000 });
+          }
+          if (!Array.isArray(change) && change.$min && filter._id) {
+            if (race === 'started') await update({ 'data.successor': true }, { $set: { nextRunAt: null } });
+            if (race === 'reclaimed') await update({ _id: original._id }, { $set: { lastModifiedBy: 'new-owner' } });
+          }
+          return update(filter, change, options);
+        });
+        await delivery.run();
+        assert.equal(finalWrites, 1);
+        const successor = await jobs.findOne({ 'data.successor': true });
+        assert.ok(successor);
+        if (race === 'unrelated') await assert.rejects(queue.drainWorkers(), /another_unique_index/);
+        await queue.drainWorkers();
+        const old = await jobs.findOne({ _id: original._id });
+        const next = await jobs.findOne({ _id: successor._id });
+        assert.ok(old && next);
+        assert.deepEqual(next.data, successor.data);
+        assert.deepEqual(next.lockedAt, lockedAt);
+        assert.equal(next.lastModifiedBy, 'other-worker');
+        assert.equal(await jobs.countDocuments({ nextRunAt: { $type: 'date' } }), 1);
+        if (race === 'reclaimed') {
+          assert.equal(old.lastModifiedBy, 'new-owner');
+          assert.deepEqual(old.lockedAt, original.lockedAt);
+        } else {
+          assert.ok(old.lockedAt == null);
+        }
+        if (race === 'started') {
+          assert.equal(next.nextRunAt, null);
+          assert.ok(old.nextRunAt instanceof Date && old.nextRunAt.getTime() <= Date.now());
+        } else {
+          assert.equal(old.nextRunAt, null);
+          if (race === 'applied' || race === 'earlier') assert.deepEqual(next.nextRunAt, scheduled);
+          else assert.ok(next.nextRunAt instanceof Date && next.nextRunAt.getTime() <= Date.now());
+        }
+      } finally {
+        sandbox.restore();
+      }
+    });
+  }
+  it('retains newer work when an older delivery runs between dispatch claim and enqueue', async () => {
+    const agenda = await useMongoQueue();
+    const recordsService = Reflect.get(globalThis, 'RecordsService');
+    const getMeta = recordsService.getMeta;
+    recordsService.getMeta = async (oid: string) => {
+      recordsService.getMeta = getMeta;
+      await run(); // An existing delivery wins the worker lease before this dispatcher enqueues.
+      await seed(2);
+      return getMeta(oid);
+    };
+    try { await dispatchFigshare(); } finally { recordsService.getMeta = getMeta; }
+    await (await pendingDelivery(agenda)).run();
+    assert.equal((await requiredState('record-1')).work.sync.processed, 2);
+    assert.equal(articles.length, 1); assert.equal(articles[0].title, 'title-2');
+  });
+  it('recovers a lost delivery and ignores retained completed jobs for a newer save', async () => {
+    const agenda = await useMongoQueue();
+    await dispatchFigshare();
+    // Loss after enqueue (or a queue restore) cannot acknowledge durable work.
+    await db.collection('agendaJobs').deleteMany({ name: 'Figshare-SyncRecord' });
+    await store.change('record-1', (s: FigshareSyncModel) => { s.dispatchUntil = 0; });
+    await dispatchFigshare();
+    await (await pendingDelivery(agenda)).run();
+    assert.equal((await requiredState('record-1')).work.sync.processed, 1);
+    assert.equal(await db.collection('agendaJobs').countDocuments({ nextRunAt: null, lastFinishedAt: { $type: 'date' } }), 1);
+    await seed(2); await service.wakeFigshareRecord('record-1');
+    await (await pendingDelivery(agenda)).run();
+    assert.equal((await requiredState('record-1')).work.sync.processed, 2);
+    assert.equal(articles.length, 1); assert.equal(articles[0].title, 'title-2');
+  });
+  it('recovers an Agenda handler failure before the durable lease is acquired', async () => {
+    const agenda = await useMongoQueue();
+    await dispatchFigshare();
+    agenda.define('Figshare-SyncRecord', async () => { throw new Error('worker failed before claim'); });
+    await (await pendingDelivery(agenda)).run();
+    assert.equal((await requiredState('record-1')).work.sync.processed, 0);
+    agenda.define('Figshare-SyncRecord', delivery => runFigshareWorker(service, delivery, store));
+    await store.change('record-1', (s: FigshareSyncModel) => { s.dispatchUntil = 0; });
+    await dispatchFigshare(); await (await pendingDelivery(agenda)).run();
+    assert.equal(articles.length, 1); assert.equal((await requiredState('record-1')).work.sync.processed, 1);
+  });
+  it('retains retry deadlines and recovers an uncertain create without a second article', async () => {
+    const agenda = await useMongoQueue();
+    createFailure = 503;
+    await dispatchFigshare(); await (await pendingDelivery(agenda)).run();
+    assert.equal((await requiredState('record-1')).status, 'retrying');
+    assert.equal(articles.length, 1);
+    await store.change('record-1', (s: FigshareSyncModel) => { s.dispatchUntil = 0; });
+    await dispatchFigshare();
+    assert.equal(await db.collection('agendaJobs').countDocuments({ nextRunAt: { $type: 'date' } }), 0);
+    createFailure = undefined;
+    await store.change('record-1', (s: FigshareSyncModel) => { s.work.sync.dueAt = 1; });
+    await dispatchFigshare(); await (await pendingDelivery(agenda)).run();
+    assert.equal((await requiredState('record-1')).work.sync.processed, 1);
+    assert.equal(articles.length, 1);
+    assert.equal(requests.filter(r => r.method === 'POST' && r.path === '/account/articles').length, 1);
+  });
+  it('recovers an expired worker lease without dispatching behind a live owner', async () => {
+    const agenda = await useMongoQueue();
+    await dispatchFigshare();
+    const lost = await pendingDelivery(agenda);
+    // A process died after Agenda started and after it acquired the durable lease.
+    await db.collection('agendaJobs').updateOne({ 'data.oid': 'record-1' }, { $set: { nextRunAt: null } });
+    await store.claim('record-1', 'brand-1', 'lost-worker', 60000);
+    await store.change('record-1', (s: FigshareSyncModel) => { s.dispatchUntil = 0; });
+    await dispatchFigshare();
+    assert.equal(await db.collection('agendaJobs').countDocuments({ nextRunAt: { $type: 'date' } }), 0);
+    assert.equal(await store.dispatchClaim('record-1'), false);
+    await db.collection<FigshareSyncModel>('figsharesync').updateOne({ oid: 'record-1' }, { $set: { leaseUntil: 1 }, $inc: { revision: 1 } });
+    await dispatchFigshare(); await (await pendingDelivery(agenda)).run();
+    await lost.run(); // A stale Agenda redelivery cannot repeat completed durable sync.
+    assert.equal(articles.length, 1); assert.equal((await requiredState('record-1')).work.sync.processed, 1);
+  });
+  it('delivers a newer save while the preceding Agenda job is finishing', async () => {
+    const agenda = await useMongoQueue();
+    let finishWorker!: () => void;
+    const workerFinished = new Promise<void>(resolve => { finishWorker = resolve; });
+    let finishAgenda!: () => void;
+    const agendaFinishing = new Promise<void>(resolve => { finishAgenda = resolve; });
+    agenda.define('Figshare-SyncRecord', async delivery => {
+      await runFigshareWorker(service, delivery, store);
+      finishWorker(); await agendaFinishing;
+    });
+    await dispatchFigshare();
+    const running = (await pendingDelivery(agenda)).run();
+    try {
+      await workerFinished;
+      await seed(2); await service.wakeFigshareRecord('record-1');
+      await store.change('record-1', (s: FigshareSyncModel) => { s.dispatchUntil = 0; });
+      await dispatchFigshare();
+      assert.equal(await db.collection('agendaJobs').countDocuments({ nextRunAt: { $type: 'date' } }), 1);
+    } finally { finishAgenda(); await running; }
+    agenda.define('Figshare-SyncRecord', delivery => runFigshareWorker(service, delivery, store));
+    await (await pendingDelivery(agenda)).run();
+    assert.equal((await requiredState('record-1')).work.sync.processed, 2);
+    assert.equal(articles.length, 1); assert.equal(articles[0].title, 'title-2');
+  });
+  it('dispatches a newer save imported during execution after the lease is released', async () => {
+    const agenda = await useMongoQueue();
+    mutateOnUpdate = async () => {
+      await seed(2); await importRecordIntent(store, await RecordsService.getMeta('record-1'));
+      await store.change('record-1', (s: FigshareSyncModel) => { s.dispatchUntil = 0; });
+      await dispatchFigshare();
+      assert.equal(await db.collection('agendaJobs').countDocuments({ nextRunAt: { $type: 'date' } }), 0);
+    };
+    await dispatchFigshare(); await (await pendingDelivery(agenda)).run();
+    assert.equal((await requiredState('record-1')).work.sync.processed, 0);
+    await dispatchFigshare(); await (await pendingDelivery(agenda)).run();
+    assert.equal((await requiredState('record-1')).work.sync.processed, 2);
+    assert.equal(articles.length, 1); assert.equal(articles[0].title, 'title-2');
+  });
+  it('runs independent records concurrently while retaining per-record lease exclusion', async () => {
+    const agenda = await useMongoQueue();
+    const source = await seed();
+    await db.collection('records').insertOne({ ...source, redboxOid: 'record-2' });
+    let releaseFirst!: () => void;
+    const firstBlocked = new Promise<void>(resolve => { releaseFirst = resolve; });
+    let enteredFirst!: () => void;
+    const firstEntered = new Promise<void>(resolve => { enteredFirst = resolve; });
+    mutateOnUpdate = async () => { enteredFirst(); await firstBlocked; };
+    await dispatchFigshare();
+    const first = (await pendingDelivery(agenda)).run();
+    try {
+      await firstEntered;
+      assert.ok((await requiredState('record-1')).leaseUntil > Date.now());
+      await (await pendingDelivery(agenda, 'record-2')).run();
+      assert.equal((await requiredState('record-2')).work.sync.processed, 1);
+      assert.equal((await requiredState('record-1')).work.sync.processed, 0);
+    } finally { releaseFirst(); await first; }
+    assert.equal(articles.length, 2); assert.equal((await requiredState('record-1')).work.sync.processed, 1);
+  });
   it('stops after losing its lease during an HTTP call and lets the successor reconcile', async () => {
     mutateOnUpdate = async () => { await db.collection('figsharesync').updateOne({ oid: 'record-1' }, { $set: { leaseOwner: 'successor', leaseUntil: Date.now() + 60000 }, $inc: { revision: 1 } }); };
     await run();
     assert.equal(requests.filter(r => r.path.endsWith('/publish')).length, 0);
-    assert.equal((await store.get('record-1')).leaseOwner, 'successor');
+    assert.equal((await requiredState('record-1')).leaseOwner, 'successor');
     await store.release('record-1', 'successor');
     await run();
     assert.equal(articles.length, 1); assert.equal(requests.filter(r => r.path.endsWith('/publish')).length, 1);
@@ -253,7 +770,7 @@ mongoDescribe('Figshare durable worker against Mongo and controlled HTTP', funct
       await assert.rejects(run(),/draining/);
     }finally{release();}
     await active;await draining;
-    const state=await store.get('record-1');assert.equal(state.leaseOwner,null);assert.equal(state.work.sync.processed,state.work.sync.requested);
+    const state=await requiredState('record-1');assert.equal(state.leaseOwner,null);assert.equal(state.work.sync.processed,state.work.sync.requested);
     assert.equal(requests.filter(r=>r.path.endsWith('/publish')).length,1);
   });
   it('awaits an applied heartbeat renewal before releasing the worker and touching final queue state', async () => {
@@ -269,21 +786,21 @@ mongoDescribe('Figshare durable worker against Mongo and controlled HTTP', funct
     try {
       await entered;
       for(let i=0;i<200;i++){
-        const state=await store.get('record-1');
+        const state=await requiredState('record-1');
         if(state?.work.sync.processed===state?.work.sync.requested)break;
         await new Promise(resolve=>setTimeout(resolve,5));
       }
       await new Promise(resolve=>setTimeout(resolve,25));
       assert.equal(finished,false);assert.equal(releasing.called,false);assert.equal(touches,0);
     } finally {release();await active;renewal.restore();releasing.restore();}
-    assert.equal(touches,1);assert.equal((await store.get('record-1'))?.leaseOwner,null);
+    assert.equal(touches,1);assert.equal((await requiredState('record-1'))?.leaseOwner,null);
   });
   it('inspects and migrates read-only by default, and rejects wrong-context repairs', async () => {
     await run();
-    const before = await store.get('record-1');
+    const before = await requiredState('record-1');
     await figshareAdmin({ action: 'inspect', oid: 'record-1', username: 'admin' });
     await figshareAdmin({ action: 'link', oid: 'record-1', articleId: '51', username: 'admin' });
-    assert.deepEqual(await store.get('record-1'), before);
+    assert.deepEqual(await requiredState('record-1'), before);
     await store.change('record-1', (s: FigshareSyncModel) => { s.binding!.accountId = '999'; });
     await assert.rejects(figshareAdmin({ action: 'resume', oid: 'record-1', username: 'admin', apply: true }), /differs from the persisted binding/);
   });
@@ -293,7 +810,7 @@ mongoDescribe('Figshare durable worker against Mongo and controlled HTTP', funct
     assert.equal(await store.get('record-1'), null);
     await figshareAdmin({ action: 'migrate', username: 'admin', apply: true });
     await figshareAdmin({ action: 'migrate', username: 'admin', apply: true });
-    assert.equal((await store.get('record-1')).status, 'repair_required'); assert.equal(articles.length, 0);
+    assert.equal((await requiredState('record-1')).status, 'repair_required'); assert.equal(articles.length, 0);
     await run(); assert.equal(articles.length, 0);
   });
   it('excludes unbound rows from exclusive namespace/article binding and prevents owner-based duplicates', async () => {
@@ -304,7 +821,7 @@ mongoDescribe('Figshare durable worker against Mongo and controlled HTTP', funct
   it('replays imported generations idempotently after an acknowledgment crash', async () => {
     const record = await seed(); await store.importSource('record-1', 'brand-1', record.figshareSyncIntent);
     await importRecordIntent(store, record); await importRecordIntent(store, record);
-    assert.equal((await store.get('record-1')).work.sync.requested, 1);
+    assert.equal((await requiredState('record-1')).work.sync.requested, 1);
   });
   it('imports beyond paused brands and isolates invalid configuration before delivering due work', async () => {
     const source = await seed();
@@ -315,10 +832,10 @@ mongoDescribe('Figshare durable worker against Mongo and controlled HTTP', funct
     assignGlobals({ BrandingService: { getBrandById: (id: string) => ({ id, name: id }), getBrand: () => ({ name: 'brand-1' }) },
       AppConfigService: { getAppConfigurationForBrand: (name: string) => ({ figsharePublishing: name === 'paused' ? { ...config, processing: { ...config.processing, enabled: false } } : name === 'bad' ? { ...config, processing: { ...config.processing, observationMs: undefined }, queue: { ...config.queue, publishAfterUploadDelay: 'tomorrow at noon' } } : config }) } });
     let deliveries = 0;
-    assignGlobals({ AgendaQueueService: { now: async () => { deliveries++; } } });
+    assignGlobals({ AgendaQueueService: { scheduleUnique: async () => { deliveries++; } } });
     await dispatchFigshare();
     assert.equal(deliveries, 1);
-    assert.ok(await store.get('record-1'));
+    assert.ok(await requiredState('record-1'));
     assert.equal(await db.collection('records').countDocuments({ 'figshareSyncIntent.pending': true }), 102);
   });
   it('dispatches eligible work queued behind more than a page of paused due records', async () => {
@@ -332,10 +849,10 @@ mongoDescribe('Figshare durable worker against Mongo and controlled HTTP', funct
     assignGlobals({ BrandingService: { getBrandById: (id: string) => ({ id, name: id }), getBrand: () => ({ name: 'brand-1' }) },
       AppConfigService: { getAppConfigurationForBrand: (name: string) => ({ figsharePublishing: name === 'bad' ? { ...config, processing: { ...config.processing, observationMs: undefined }, queue: { ...config.queue, publishAfterUploadDelay: 'tomorrow at noon' } } : config }) } });
     const delivered: string[] = [];
-    assignGlobals({ AgendaQueueService: { now: async (_name: string, data: { oid: string }) => { delivered.push(data.oid); } } });
+    assignGlobals({ AgendaQueueService: { scheduleUnique: async (_name: string, _schedule: string | Date, data: { oid: string }) => { delivered.push(data.oid); } } });
     await dispatchFigshare();
     assert.deepEqual(delivered, ['record-1']);
-    assert.ok((await store.get('bad-000')).dispatchUntil > Date.now() + 60000);
+    assert.ok((await requiredState('bad-000')).dispatchUntil > Date.now() + 60000);
   });
   it('keeps paging past visited due rows after their dispatch cooldown expires mid-run', async () => {
     await importRecordIntent(store, await seed());
@@ -349,7 +866,7 @@ mongoDescribe('Figshare durable worker against Mongo and controlled HTTP', funct
       await claim(oid);await db.collection('figsharesync').updateOne({oid},{$set:{dispatchUntil:0}}); return true;
     };
     const delivered: string[] = [];
-    assignGlobals({ AgendaQueueService: { now: async (_name: string, data: { oid: string }) => { delivered.push(data.oid); } } });
+    assignGlobals({ AgendaQueueService: { scheduleUnique: async (_name: string, _schedule: string | Date, data: { oid: string }) => { delivered.push(data.oid); } } });
     try { await dispatchFigshare(); } finally { store.dispatchClaim=claim; }
     assert.equal(delivered.length, 121); assert.ok(delivered.includes('record-1'));
   });
@@ -362,14 +879,14 @@ mongoDescribe('Figshare durable worker against Mongo and controlled HTTP', funct
         config.queue[legacy] = 'tomorrow at noon';
         assignGlobals({ AppConfigService: { getAppConfigurationForBrand: () => ({ figsharePublishing: { ...config, processing } }) } });
         let deliveries = 0;
-        assignGlobals({ AgendaQueueService: { now: async () => { deliveries++; } } });
+        assignGlobals({ AgendaQueueService: { scheduleUnique: async () => { deliveries++; } } });
         for (let attempt = 0; attempt < 3; attempt++) {
           await service.wakeFigshareRecord('record-1'); await dispatchFigshare(); await run();
         }
         assert.equal(deliveries, 0); assert.equal(requests.length, 0); assert.equal(traceStarts, 0); assert.equal(traceFailures, 0);
         const record = (await db.collection('records').findOne({ redboxOid: 'record-1' }))!;
         assert.equal(record.figshareSyncIntent.pending, !imported);
-        if (imported) assert.equal((await store.get('record-1')).work.sync.processed, 0);
+        if (imported) assert.equal((await requiredState('record-1')).work.sync.processed, 0);
         const { figshareLiveSummary } = requireTest('../../src/services/figshare-v2/status');
         const summary = await figshareLiveSummary('record-1', record);
         assert.equal(summary.status, 'failed'); assert.equal(summary.outcome.state, 'configuration_error');
@@ -377,7 +894,7 @@ mongoDescribe('Figshare durable worker against Mongo and controlled HTTP', funct
         assert.ok(!JSON.stringify(summary).includes('test-token'));
         processing[setting] = 900000;
         await run();
-        assert.equal(articles.length, 1); assert.equal((await store.get('record-1')).work.sync.processed, 1);
+        assert.equal(articles.length, 1); assert.equal((await requiredState('record-1')).work.sync.processed, 1);
         const fresh = (await db.collection('records').findOne({ redboxOid: 'record-1' }))!;
         assert.equal((await figshareLiveSummary('record-1', fresh)).outcome.state, 'review');
       });
@@ -395,7 +912,7 @@ mongoDescribe('Figshare durable worker against Mongo and controlled HTTP', funct
     assert.equal(preview.ownerId, '101'); assert.equal(preview.dryRun, true);
     assert.equal(await store.get('record-1'), null);
     await figshareAdmin({ ...options, ownerId: '101', apply: true });
-    assert.equal((await store.get('record-1')).binding.ownerId, '101');
+    assert.equal((await requiredState('record-1')).binding!.ownerId, '101');
     assert.equal(requests.filter(r => r.path === '/account/articles/51').at(-1)!.query.get('impersonate'), '101');
     assert.ok(requests.every(r => r.method === 'GET'));
   });
@@ -406,7 +923,7 @@ mongoDescribe('Figshare durable worker against Mongo and controlled HTTP', funct
     await figshareAdmin({ ...options, ownerId: '101' });
     await db.collection('records').updateOne({ redboxOid: 'record-1' }, { $set: { 'metadata.contributor_ci': { dc_identifier: 'different-ci', email: 'other@example.org' } } });
     await figshareAdmin(options);
-    assert.equal((await store.get('record-1')).binding.ownerId, '101');
+    assert.equal((await requiredState('record-1')).binding!.ownerId, '101');
     await assert.rejects(figshareAdmin({ ...options, ownerId: '202' }), /differs from the verified binding/);
     assert.equal(requests.filter(r => r.path === '/account/articles/51').at(-1)!.query.get('impersonate'), '101');
     assert.ok(requests.every(r => r.method === 'GET'));
@@ -421,11 +938,11 @@ mongoDescribe('Figshare durable worker against Mongo and controlled HTTP', funct
     await assert.rejects(figshareAdmin({ ...options, ownerId: '101' }), /owner does not match/);
     delete articles[1].account_id;
     await assert.rejects(figshareAdmin({ ...options, ownerId: '202' }), /owner does not match/);
-    assert.equal((await store.get('record-1')).binding.articleId, '51');
+    assert.equal((await requiredState('record-1')).binding!.articleId, '51');
     articles[1].account_id = 202;
     await figshareAdmin({ ...options, ownerId: '202' });
-    assert.equal((await store.get('record-1')).binding.articleId, '52');
-    assert.equal((await store.get('record-1')).binding.ownerId, '202');
+    assert.equal((await requiredState('record-1')).binding!.articleId, '52');
+    assert.equal((await requiredState('record-1')).binding!.ownerId, '202');
     assert.equal(requests.filter(r => r.path === '/account/articles/52').at(-1)!.query.get('impersonate'), '202');
     assert.ok(requests.every(r => r.method === 'GET'));
   });
@@ -435,8 +952,8 @@ mongoDescribe('Figshare durable worker against Mongo and controlled HTTP', funct
     articles.push({ id: 52, account_id: 1, title: 'Replacement', files: [], version: 1, is_public: false });
     const mutationCount = requests.filter(r => r.method !== 'GET').length;
     await figshareAdmin({ action: 'relink', oid: 'record-1', articleId: '52', username: 'admin', apply: true });
-    const state = await store.get('record-1');
-    assert.equal(state.binding.articleId, '52');
+    const state = await requiredState('record-1');
+    assert.equal(state.binding!.articleId, '52');
     assert.equal(state.publish, undefined);
     assert.equal(state.publication, 'private');
     assert.equal(requests.filter(r => r.method !== 'GET').length, mutationCount);
@@ -462,35 +979,51 @@ mongoDescribe('Figshare durable worker against Mongo and controlled HTTP', funct
   it('coalesces duplicate deliveries into one create and one publish', async () => {
     await Promise.all([run(), run(), run()]);
     assert.equal(articles.length, 1); assert.equal(requests.filter(r => r.path.endsWith('/publish')).length, 1);
-    assert.equal((await store.get('record-1')).binding.articleId, '51');
+    assert.equal((await requiredState('record-1')).binding!.articleId, '51');
     await run(); assert.equal(articles.length, 1); assert.equal(traceStarts, 1); assert.equal(traceFailures, 0);
+  });
+  it('preserves category rejection diagnostics from the metadata request through the worker catch', async () => {
+    metadataFailure = true;
+    await run();
+    const state = await requiredState('record-1');
+    assert.equal(state.status, 'failed');
+    assert.equal(state.error!.category, 'http:404');
+    assert.equal(traceFailures, 1);
+    assert.equal(failureDetails.httpStatusCode, 404);
+    assert.match(failureDetails.errorDetail, /Not allowed to set category Other engineering in article/);
+    assert.equal(failureDetails.responseSummary.articleId, '51');
+    assert.equal(failureDetails.responseSummary.attempts, 1);
+    assert.deepEqual(failureDetails.responseSummary.error, {
+      code: 'EntityNotFound', message: 'Entity not found: Not allowed to set category Other engineering in article.',
+      method: 'put', endpoint: '/account/articles/51',
+    });
   });
   it('recovers an article hidden behind HTTP 400, retains failure, and updates it after correction', async () => {
     createFailure = 400; await run();
-    let state = await store.get('record-1'); assert.equal(state.status, 'failed'); assert.equal(state.binding.articleId, '51'); assert.equal(state.create.outcome, 'failed');
+    let state = await requiredState('record-1'); assert.equal(state.status, 'failed'); assert.equal(state.binding!.articleId, '51'); assert.equal(state.create!.outcome, 'failed');
     assert.equal(traceFailures, 1); assert.equal(requests.filter(r => r.method === 'PUT').length, 0);
     createFailure = undefined; await seed(2); await run();
-    state = await store.get('record-1'); assert.equal(articles.length, 1); assert.equal(articles[0].title, 'title-2'); assert.equal(state.create.outcome, 'failed');
+    state = await requiredState('record-1'); assert.equal(articles.length, 1); assert.equal(articles[0].title, 'title-2'); assert.equal(state.create!.outcome, 'failed');
     assert.equal(traceStarts, 2); assert.equal(traceCompletions, 1);
   });
   it('reuses its article after a rejected publish and retries only after a corrected source save', async () => {
     publishFailure = 400;
     await run();
-    let state = await store.get('record-1');
+    let state = await requiredState('record-1');
     assert.equal(state.status, 'failed');
-    assert.equal(state.publish.outcome, 'rejected');
-    assert.equal(state.binding.articleId, '51');
+    assert.equal(state.publish!.outcome, 'rejected');
+    assert.equal(state.binding!.articleId, '51');
     assert.equal(articles.length, 1);
 
     publishFailure = undefined;
     await seed(2);
     await run();
-    state = await store.get('record-1');
+    state = await requiredState('record-1');
     assert.equal(articles.length, 1);
     assert.equal(articles[0].title, 'title-2');
     assert.equal(requests.filter(r => r.path.endsWith('/publish')).length, 2);
     assert.equal(state.status, 'waiting');
-    assert.equal(state.publish.outcome, 'accepted');
+    assert.equal(state.publish!.outcome, 'accepted');
   });
   it('does not publish a generation superseded during metadata update', async () => {
     mutateOnUpdate = async () => { await seed(2); };
@@ -504,12 +1037,12 @@ mongoDescribe('Figshare durable worker against Mongo and controlled HTTP', funct
       await run();
       articles[0].status = 'private';
       const mutations = requests.filter(r => r.method !== 'GET').length;
-      assignGlobals({ AgendaQueueService: { now: async (name: string) => { assert.equal(name, 'Figshare-SyncRecord'); await run(); } } });
+      assignGlobals({ AgendaQueueService: { scheduleUnique: async (name: string) => { assert.equal(name, 'Figshare-SyncRecord'); await run(); } } });
       for (let day = 0; day < 20; day++) {
         await store.change('record-1', (s: FigshareSyncModel) => { s.work.observe.dueAt = Date.now() - 1; s.dispatchUntil = 0; });
         await service.transitionRecordWorkflowFromFigshareArticlePropertiesJob({});
       }
-      const state = await store.get('record-1');
+      const state = await requiredState('record-1');
       const record = (await db.collection('records').findOne({ redboxOid: 'record-1' }))!;
       const { figshareLiveSummary } = requireTest('../../src/services/figshare-v2/status');
       const summary = await figshareLiveSummary('record-1', record);
@@ -528,13 +1061,13 @@ mongoDescribe('Figshare durable worker against Mongo and controlled HTTP', funct
       articleReadFailure = status;
       await store.change('record-1', (s: FigshareSyncModel) => { s.work.observe.dueAt = Date.now() - 1; });
       await run();
-      let state = await store.get('record-1');
+      let state = await requiredState('record-1');
       assert.equal(state.status, status === 503 ? 'retrying' : 'failed');
-      assert.equal(state.error.kind, 'observe'); assert.equal(state.error.count, 1);
+      assert.equal(state.error!.kind, 'observe'); assert.equal(state.error!.count, 1);
       articleReadFailure = undefined;
       await store.request('record-1', 'observe', Date.now() - 1);
       await run();
-      state = await store.get('record-1');
+      state = await requiredState('record-1');
       assert.equal(state.status, 'waiting'); assert.equal(state.waitingReason, 'review');
       assert.equal(state.error, undefined); assert.equal(traceStarts, 1); assert.equal(traceFailures, 0);
       const { figshareLiveSummary } = requireTest('../../src/services/figshare-v2/status');
@@ -543,7 +1076,7 @@ mongoDescribe('Figshare durable worker against Mongo and controlled HTTP', funct
       articleReadFailure = status;
       await store.change('record-1', (s: FigshareSyncModel) => { s.work.observe.dueAt = Date.now() - 1; });
       await run();
-      assert.equal((await store.get('record-1')).error.count, 1);
+      assert.equal((await requiredState('record-1')).error!.count, 1);
     });
   }
   it('keeps a genuine terminal source failure visible during private article polling', async () => {
@@ -555,7 +1088,7 @@ mongoDescribe('Figshare durable worker against Mongo and controlled HTTP', funct
     await run();
     const { figshareLiveSummary } = requireTest('../../src/services/figshare-v2/status');
     const record = (await db.collection('records').findOne({ redboxOid: 'record-1' }))!;
-    assert.equal((await store.get('record-1')).error.message, 'invalid metadata');
+    assert.equal((await requiredState('record-1')).error!.message, 'invalid metadata');
     assert.equal((await figshareLiveSummary('record-1', record)).status, 'failed');
     assert.equal(traceStarts, 1); assert.equal(traceFailures, 0);
   });
@@ -597,11 +1130,11 @@ mongoDescribe('Figshare durable worker against Mongo and controlled HTTP', funct
     config.impersonation = { ...new FigsharePublishing().impersonation, enabled: true };
     await db.collection('records').updateOne({ redboxOid: 'record-1' }, { $set: { 'metadata.contributor_ci': { dc_identifier: 'ci-1' } } });
     createFailure = 400; hideArticles = true; await run();
-    assert.equal((await store.get('record-1')).binding.articleId, undefined);
+    assert.equal((await requiredState('record-1')).binding!.articleId, undefined);
     createFailure = undefined; hideArticles = false; await seed(2);
     await db.collection('records').updateOne({ redboxOid: 'record-1' }, { $set: { 'metadata.contributor_ci': { dc_identifier: 'different-ci' } } });
     await run();
-    assert.equal(articles.length, 1); assert.equal((await store.get('record-1')).binding.ownerId, '101');
+    assert.equal(articles.length, 1); assert.equal((await requiredState('record-1')).binding!.ownerId, '101');
     assert.ok(requests.some(r => r.path === '/account/articles' && r.method === 'GET' && r.query.get('impersonate') === '101'));
   });
   it('requires matching file evidence and a free lease for an explicit upload repair', async () => {
@@ -614,9 +1147,9 @@ mongoDescribe('Figshare durable worker against Mongo and controlled HTTP', funct
     await store.change('record-1', (s: FigshareSyncModel) => { s.receipts.push({ key: 'receipt', articleId: '51', localId: 'local', digest: 'sha256', md5, size: 10, name: 'data', kind: 'hosted', state: 'initialising', desired: true }); });
     await assert.rejects(figshareAdmin({ action: 'bind-file', username: 'admin', oid: 'record-1', receipt: 'receipt', fileId: '11', apply: true }), /resume-upload/);
     await figshareAdmin({ action: 'resume-upload', username: 'admin', oid: 'record-1', receipt: 'receipt', fileId: '11' });
-    assert.equal((await store.get('record-1')).receipts[0].fileId, undefined);
+    assert.equal((await requiredState('record-1')).receipts[0].fileId, undefined);
     await figshareAdmin({ action: 'resume-upload', username: 'admin', oid: 'record-1', receipt: 'receipt', fileId: '11', apply: true });
-    assert.equal((await store.get('record-1')).receipts[0].resumeApproved, true);
+    assert.equal((await requiredState('record-1')).receipts[0].resumeApproved, true);
     assert.equal(requests.filter(r => r.path === '/account/articles/51/files/11').at(-1)!.query.get('impersonate'), '101');
     await store.claim('record-1', 'brand-1', 'running', 60000);
     await assert.rejects(figshareAdmin({ action: 'resume-upload', username: 'admin', oid: 'record-1', receipt: 'receipt', fileId: '11', apply: true }), /active worker/);
@@ -643,7 +1176,7 @@ mongoDescribe('Figshare durable worker against Mongo and controlled HTTP', funct
       await store.change('record-1', (s: FigshareSyncModel) => { s.work.observe.requested++; s.work.observe.dueAt = Date.now() - 1; });
       await run();
     }
-    assert.equal((await store.get('record-1')).status, 'synced'); assert.equal(traceStarts, 2); assert.equal(traceFailures, 0);
+    assert.equal((await requiredState('record-1')).status, 'synced'); assert.equal(traceStarts, 2); assert.equal(traceFailures, 0);
     assert.equal(requests.filter(r => r.path.endsWith('/publish')).length, 0);
   });
   it('freezes every mutation while the configured curation lock is present', async () => {
@@ -651,7 +1184,7 @@ mongoDescribe('Figshare durable worker against Mongo and controlled HTTP', funct
     config.article.curationLock = { enabled: true, statusField: 'status', targetValue: 'curating' };
     articles[0].status = 'curating'; await seed(2); const before = requests.filter(r => r.method !== 'GET').length;
     await run(); assert.equal(requests.filter(r => r.method !== 'GET').length, before);
-    assert.ok(['curation', 'publication_confirmation'].includes((await store.get('record-1')).waitingReason));
+    assert.ok(['curation', 'publication_confirmation'].includes((await requiredState('record-1')).waitingReason!));
   });
   it('separates source actor authorization from execution conditions and maintenance writes', async () => {
     const record = await seed();
@@ -669,16 +1202,16 @@ mongoDescribe('Figshare durable worker against Mongo and controlled HTTP', funct
     await db.collection('records').updateOne({ redboxOid: 'record-1' }, { $set: { 'figshareSyncIntent.generation': 2, 'figshareSyncIntent.pending': true, 'figshareSyncIntent.readiness': 'abandoned' } });
     await store.change('record-1', (s: FigshareSyncModel) => { s.work.observe.dueAt = Date.now() - 1; });
     await run();
-    const state = await store.get('record-1');
-    assert.equal(state.status, 'synced'); assert.equal(state.waitingReason, undefined); assert.equal(state.publish.outcome, 'observed');
+    const state = await requiredState('record-1');
+    assert.equal(state.status, 'synced'); assert.equal(state.waitingReason, undefined); assert.equal(state.publish!.outcome, 'observed');
   });
   it('backs off due work for a paused brand instead of redelivering it on every dispatch', async () => {
     await importRecordIntent(store, await seed());
     config.processing!.enabled = false;
     let deliveries = 0;
-    assignGlobals({ AgendaQueueService: { now: async () => { deliveries++; } } });
+    assignGlobals({ AgendaQueueService: { scheduleUnique: async () => { deliveries++; } } });
     await dispatchFigshare();
-    assert.equal(deliveries, 0); assert.ok((await store.get('record-1')).dispatchUntil > Date.now() + 60000);
+    assert.equal(deliveries, 0); assert.ok((await requiredState('record-1')).dispatchUntil > Date.now() + 60000);
     config.processing!.enabled = true;
     await store.change('record-1', (s: FigshareSyncModel) => { s.dispatchUntil = 0; });
     await dispatchFigshare(); assert.equal(deliveries, 1);
@@ -693,69 +1226,69 @@ mongoDescribe('Figshare durable worker against Mongo and controlled HTTP', funct
       return result;
     };
     await run();
-    let state = await store.get('record-1');
+    let state = await requiredState('record-1');
     assert.equal(requests.filter(r => r.method === 'POST' && r.path === '/account/articles').length, 0);
     assert.equal(state.create, undefined); assert.equal(state.binding, undefined); assert.equal(state.waitingReason, 'newer_save');
     await store.change('record-1', (s: FigshareSyncModel) => { s.work.sync.dueAt = Date.now() - 1; });
     await run();
-    state = await store.get('record-1');
-    assert.equal(articles.length, 1); assert.equal(articles[0].title, 'title-2'); assert.equal(state.binding.articleId, '51');
+    state = await requiredState('record-1');
+    assert.equal(articles.length, 1); assert.equal(articles[0].title, 'title-2'); assert.equal(state.binding!.articleId, '51');
   });
   it('lets an operator abandon an unresolved create only when no article carries its token', async () => {
     createFailure = 503; hideArticles = true; await run();
     createFailure = undefined; hideArticles = false;
     await store.change('record-1', (s: FigshareSyncModel) => { s.work.sync.dueAt = Date.now() - 1; });
     articles.length = 0; hideArticles = true; await run();
-    let state = await store.get('record-1');
-    assert.equal(state.status, 'repair_required'); assert.match(state.error.message, /abandon-create/);
-    hideArticles = false; articles.push({ id: 60, title: `ReDBox draft ${state.create.token}`, account_id: 1, files: [], version: 0, is_public: false });
+    let state = await requiredState('record-1');
+    assert.equal(state.status, 'repair_required'); assert.match(state.error!.message, /abandon-create/);
+    hideArticles = false; articles.push({ id: 60, title: `ReDBox draft ${state.create!.token}`, account_id: 1, files: [], version: 0, is_public: false });
     await assert.rejects(figshareAdmin({ action: 'abandon-create', oid: 'record-1', username: 'admin', apply: true }), /link it instead/);
     articles.length = 0;
     await figshareAdmin({ action: 'abandon-create', oid: 'record-1', username: 'admin' });
-    assert.ok((await store.get('record-1')).create);
+    assert.ok((await requiredState('record-1')).create);
     await figshareAdmin({ action: 'abandon-create', oid: 'record-1', username: 'admin', apply: true });
-    state = await store.get('record-1');
+    state = await requiredState('record-1');
     assert.equal(state.create, undefined); assert.equal(state.binding, undefined);
     await figshareAdmin({ action: 'resume', oid: 'record-1', username: 'admin', apply: true });
     await run();
-    state = await store.get('record-1');
-    assert.equal(articles.length, 1); assert.equal(state.binding.articleId, '51'); assert.equal(state.error, undefined);
+    state = await requiredState('record-1');
+    assert.equal(articles.length, 1); assert.equal(state.binding!.articleId, '51'); assert.equal(state.error, undefined);
   });
   it('resubmits publication for a newer save once a read shows the earlier request did not publish', async () => {
     await run();
-    assert.equal((await store.get('record-1')).publish.outcome, 'accepted');
+    assert.equal((await requiredState('record-1')).publish!.outcome, 'accepted');
     await seed(2); await run();
-    const state = await store.get('record-1');
+    const state = await requiredState('record-1');
     assert.equal(articles[0].title, 'title-2'); assert.equal(requests.filter(r => r.path.endsWith('/publish')).length, 2);
-    assert.equal(state.publish.outcome, 'accepted'); assert.equal(state.publish.generation, 2); assert.equal(state.waitingReason, 'review');
+    assert.equal(state.publish!.outcome, 'accepted'); assert.equal(state.publish!.generation, 2); assert.equal(state.waitingReason, 'review');
   });
   it('reports an uncertain publication for repair and resubmits only after reset-publish', async () => {
     publishFailure = 503; await run();
-    let state = await store.get('record-1');
-    assert.equal(state.publish.outcome, 'uncertain'); assert.equal(state.status, 'retrying');
+    let state = await requiredState('record-1');
+    assert.equal(state.publish!.outcome, 'uncertain'); assert.equal(state.status, 'retrying');
     publishFailure = undefined;
     await store.change('record-1', (s: FigshareSyncModel) => { s.work.sync.dueAt = Date.now() - 1; });
     await run();
-    state = await store.get('record-1');
-    assert.equal(state.status, 'repair_required'); assert.match(state.error.message, /reset-publish/);
+    state = await requiredState('record-1');
+    assert.equal(state.status, 'repair_required'); assert.match(state.error!.message, /reset-publish/);
     assert.equal(requests.filter(r => r.path.endsWith('/publish')).length, 1);
     const { figshareLiveSummary } = requireTest('../../src/services/figshare-v2/status');
     const summary = await figshareLiveSummary('record-1', (await db.collection('records').findOne({ redboxOid: 'record-1' }))!);
     assert.equal(summary.status, 'failed'); assert.equal(summary.outcome.state, 'repair_required');
     await figshareAdmin({ action: 'reset-publish', oid: 'record-1', username: 'admin' });
-    assert.equal((await store.get('record-1')).publish.outcome, 'uncertain');
+    assert.equal((await requiredState('record-1')).publish!.outcome, 'uncertain');
     await figshareAdmin({ action: 'reset-publish', oid: 'record-1', username: 'admin', apply: true });
-    assert.equal((await store.get('record-1')).publish, undefined);
+    assert.equal((await requiredState('record-1')).publish, undefined);
     await figshareAdmin({ action: 'resume', oid: 'record-1', username: 'admin', apply: true });
     await run();
-    state = await store.get('record-1');
-    assert.equal(requests.filter(r => r.path.endsWith('/publish')).length, 2); assert.equal(state.publish.outcome, 'accepted');
+    state = await requiredState('record-1');
+    assert.equal(requests.filter(r => r.path.endsWith('/publish')).length, 2); assert.equal(state.publish!.outcome, 'accepted');
   });
   it('records an immediately published article as synced without waiting for the next observation', async () => {
     config.article.publishMode = 'immediate'; published = true;
     await run();
-    const state = await store.get('record-1');
-    assert.equal(state.status, 'synced'); assert.equal(state.waitingReason ?? undefined, undefined); assert.equal(state.publish.outcome, 'accepted');
+    const state = await requiredState('record-1');
+    assert.equal(state.status, 'synced'); assert.equal(state.waitingReason ?? undefined, undefined); assert.equal(state.publish!.outcome, 'accepted');
   });
   it('migrates page by page, finding duplicates across pages without a per-record binding scan', async () => {
     const source = await seed();
@@ -782,11 +1315,11 @@ mongoDescribe('Figshare durable worker against Mongo and controlled HTTP', funct
       s.work.sync.requested++; s.work.sync.dueAt = Date.now() - 1;
     });
     await run();
-    let state = await store.get('record-1');
-    assert.equal(state.status, 'repair_required'); assert.match(state.error.message, /resume-upload/);
+    let state = await requiredState('record-1');
+    assert.equal(state.status, 'repair_required'); assert.match(state.error!.message, /resume-upload/);
     await store.change('record-1', (s: FigshareSyncModel) => { s.receipts = []; delete s.error; s.work.sync.dueAt = Date.now() - 1; });
     await run();
-    state = await store.get('record-1');
+    state = await requiredState('record-1');
     assert.equal(state.status, 'waiting'); assert.equal(state.waitingReason, 'uploads');
   });
 });

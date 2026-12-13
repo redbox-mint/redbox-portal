@@ -51,9 +51,45 @@ or `STARTUP_TIMING=true node app.js` with the usual database configuration.
 
 For detailed testing instructions, see [support/wiki/ReDBox-Automated-Tests.md](support/wiki/ReDBox-Automated-Tests.md).
 
+## Response compression
+
+Production defaults to `http.compression.enabled: false` and expects nginx (or
+another reverse proxy) to compress responses. Development, including the Docker
+development environment, defaults to app compression enabled.
+
+For a production deployment without a compressing proxy, set
+`http: { compression: { enabled: true } }` in `config/env/production.js`, or set
+`sails_http__compression__enabled=true`. Set the same option to `false` to disable
+app compression in development. Both boolean config values and the environment
+strings `true` / `false` are supported. Streaming responses and attachments keep
+their existing compression exclusions.
+
 ## Support
 
 For more information, visit the [Redbox Portal Wiki](https://github.com/redbox-mint/redbox-portal/wiki).
+
+## MongoDB queue upgrades
+
+Earlier Agenda workers could create duplicate recurring jobs during concurrent
+startup. The queue leaves existing jobs in place, so duplicates can still run.
+To find affected names, run this read-only aggregation in the queue database
+using the configured collection (default `agendaJobs`).
+
+```javascript
+db.agendaJobs.aggregate([
+  { $match: { type: 'single' } },
+  { $group: { _id: '$name', count: { $sum: 1 } } },
+  { $match: { count: { $gt: 1 } } }
+])
+```
+
+Before reconciling a name, drain all workers and stop registrations. Back up
+the collection and inspect each matching job's payload, schedule, lock and
+execution history. Resolve any outstanding deliveries with the job owner.
+Retain the intended schedule and archive confirmed redundant rows by ID only
+after verifying no active locks remain. Repeat the check before restarting.
+The unique index covers new recurring jobs. Leave the internal
+`redboxRegistered` field unchanged on existing rows.
 
 ## Queued Figshare synchronisation
 

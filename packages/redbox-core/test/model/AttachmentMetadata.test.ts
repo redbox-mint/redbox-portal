@@ -1,3 +1,5 @@
+import assert from 'node:assert/strict';
+import { encodeAttachment } from '../../src/persistence/storage/attachmentPhysical';
 let expect: Chai.ExpectStatic;
 
 import { normalizeAttachmentMetadata } from '../../src/persistence/storage/attachmentNormalization';
@@ -103,4 +105,81 @@ describe('AttachmentMetadata normalization', function () {
       }).error?.message
     ).to.match(/storageKey is required/);
   });
+});
+
+describe('Managed attachment metadata encoding', () => {
+  const identity = { oid: ' oid-1 ', fileId: ' file-1 ', storageKey: ' oid-1/file-1 ' };
+
+  for (const field of Object.keys(identity)) {
+    it(`requires ${field} on create and rejects clearing it in a patch`, () => {
+      for (const value of [undefined, null, '  ']) {
+        assert.throws(() => encodeAttachment({ ...identity, [field]: value }, false), { code: 'storage-validation' });
+      }
+      for (const value of [null, '  ']) {
+        assert.throws(() => encodeAttachment({ [field]: value }, true), { code: 'storage-validation' });
+      }
+      assert.equal(encodeAttachment({ [field]: ' changed ' }, true)[field], 'changed');
+    });
+  }
+
+  it('matches the create hook for journal, coordination and retry metadata without mutating input', () => {
+    const input = {
+      ...identity,
+      accessCount: '7',
+      isJournal: true,
+      attachmentId: ' doc_1 ',
+      operation: ' finalize ',
+      mutationState: ' cleanup-checking ',
+      generation: ` ${'g'.repeat(140)} `,
+      mutationFileId: ' staged-1 ',
+      coordinationToken: ' claim_1 ',
+      attemptCount: '3.9',
+      lastAttemptAt: '2026-03-01T11:00:00+10:00',
+      coordinationLeaseExpiresAt: new Date('2026-03-01T01:05:00Z'),
+      lastSafeErrorCode: ` ${'e'.repeat(140)} `,
+    };
+    const original = structuredClone(input);
+    const legacy = runHook(AttachmentMetadataWLDef, 'beforeCreate', structuredClone(input));
+    assert.ifError(legacy.error);
+    const encoded = encodeAttachment(input, false);
+    assert.deepEqual(input, original);
+    const normalized = Object.fromEntries(Object.keys(input).map(key => [key, encoded[key]]));
+    assert.deepEqual(normalized, legacy.record);
+    assert.deepEqual(normalized, {
+      oid: 'oid-1', fileId: 'file-1', storageKey: 'oid-1/file-1', accessCount: 7, isJournal: true,
+      attachmentId: 'doc_1', operation: 'finalize', mutationState: 'cleanup-checking',
+      generation: 'g'.repeat(128), mutationFileId: 'staged-1', coordinationToken: 'claim_1', attemptCount: 3,
+      lastAttemptAt: '2026-03-01T01:00:00.000Z', coordinationLeaseExpiresAt: '2026-03-01T01:05:00.000Z',
+      lastSafeErrorCode: 'e'.repeat(128),
+    });
+  });
+
+  it('omits blank journal fields and invalid dates on partial writes and preserves explicit nullable clears', () => {
+    const patch = encodeAttachment({
+      accessCount: Infinity, isJournal: 1, attemptCount: -1,
+      attachmentId: ' ', operation: '', mutationState: ' ', generation: '', mutationFileId: ' ',
+      coordinationToken: ' ', lastAttemptAt: 'invalid', coordinationLeaseExpiresAt: 'invalid', lastSafeErrorCode: '',
+    }, true);
+    assert.equal(typeof patch.updatedAt, 'string');
+    assert.deepEqual(patch, { updatedAt: patch.updatedAt, accessCount: 0, isJournal: false, attemptCount: 0 });
+    const clears = { coordinationToken: null, coordinationLeaseExpiresAt: null, lastAttemptAt: null, attachmentId: null };
+    const cleared = encodeAttachment(clears, true);
+    assert.deepEqual(cleared, { ...clears, updatedAt: cleared.updatedAt });
+    assert.equal(encodeAttachment({ attemptCount: Infinity }, true).attemptCount, 0);
+  });
+
+  for (const patch of [false, true]) {
+    it(`rejects invalid identifiers, operations and states on ${patch ? 'update' : 'create'}`, () => {
+      for (const invalid of [
+        { attachmentId: 'bad id' }, { attachmentId: 'a'.repeat(129) },
+        { coordinationToken: '-invalid' }, { coordinationToken: 't'.repeat(129) },
+        { operation: 'replace' }, { mutationState: 'running' },
+      ]) {
+        const values = { ...(patch ? {} : identity), ...invalid };
+        const legacy = runHook(AttachmentMetadataWLDef, patch ? 'beforeUpdate' : 'beforeCreate', { ...values });
+        assert.ok(legacy.error);
+        assert.throws(() => encodeAttachment(values, patch), { code: 'storage-validation' });
+      }
+    });
+  }
 });

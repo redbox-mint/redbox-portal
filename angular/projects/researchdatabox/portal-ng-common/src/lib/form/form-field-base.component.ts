@@ -10,20 +10,22 @@ import { Subscription } from 'rxjs';
 import { LoggerService } from '../logger.service';
 import {  isEmpty as _isEmpty, get as _get, set as _set } from 'lodash-es';
 import { UtilityService } from "../utility.service";
-import {
+import type {
   FormComponentDefinitionFrame,
-  FormFieldComponentStatus,
   LineagePaths,
   JSONataQuerySourceProperty,
   FormExpressionsConfigOutline,
   FormFieldComponentOrLayoutDefinition,
-  toBoolean,
+  FormValidatorComponentErrors,
 } from '@researchdatabox/sails-ng-common';
+import { FormFieldComponentStatus, toBoolean } from '@researchdatabox/sails-ng-common/runtime';
 
 export interface FormFieldFocusRequestOptions {
   scroll?: boolean;
   scrollOptions?: ScrollIntoViewOptions;
 }
+
+let nextLabelableControlId = 0;
 
 /**
  * Base class for form components. Data binding to a form field is optional.
@@ -56,6 +58,16 @@ export class FormFieldBaseComponent<ValueType> implements AfterViewInit {
   @ViewChild('afterContainer', { read: ViewContainerRef, static: false }) protected afterContainer?: ViewContainerRef | null;
 
   public expressions: any = {};
+
+  /** The layout and input share one runtime map entry, including repeated fields. */
+  public get labelableControlId(): string | undefined {
+    const entry = this.formFieldCompMapEntry;
+    const component = entry?.compConfigJson.component;
+    if (!entry || (component?.class !== 'SimpleInputComponent' && component?.class !== 'TextAreaComponent') ||
+        (component.class === 'SimpleInputComponent' && component.config &&
+          'type' in component.config && component.config.type === 'hidden')) return undefined;
+    return entry.labelableControlId ??= `redbox-input-${nextLabelableControlId++}`;
+  }
 
   protected utilityService = inject(UtilityService);
   protected loggerService: LoggerService = inject(LoggerService);
@@ -324,12 +336,28 @@ export class FormFieldBaseComponent<ValueType> implements AfterViewInit {
     return Object.keys(this.formControl?.errors ?? {}).length === 0;
   }
 
+  protected get visibleValidationErrors(): FormValidatorComponentErrors[] | undefined {
+    const entry = this.formFieldCompMapEntry;
+    if (!entry?.model?.formControl) return undefined;
+    return this.formComponent?.getVisibleFieldValidationErrors?.(entry);
+  }
+
+  /** Inline feedback waits for touch or a revealed failure. */
+  get showValidationErrors(): boolean {
+    return this.model?.formControl?.touched === true || (this.visibleValidationErrors?.length ?? 0) > 0;
+  }
+
+  get showInvalidState(): boolean {
+    const errors = this.visibleValidationErrors;
+    return errors ? errors.length > 0 : this.showValidationErrors && !this.isValid;
+  }
+
   get showValidIndicator(): boolean {
     return this.getBooleanProperty('showValidIndicator', false);
   }
 
   get showValidState(): boolean {
-    return this.showValidIndicator && this.isValid;
+    return this.showValidIndicator && this.isValid && !this.showInvalidState;
   }
 
   // Use @HostBinding to bind to the host element's class attribute
@@ -450,6 +478,9 @@ export class FormFieldBaseComponent<ValueType> implements AfterViewInit {
  * @interface FormFieldCompMapEntry
  */
 export interface FormFieldCompMapEntry {
+  labelSuffix?: string;
+  /** Runtime DOM identity only; never part of form config or record metadata. */
+  labelableControlId?: string;
   name?: string;
   modelClass?: typeof FormFieldModel<unknown>;
   layoutClass?: typeof FormFieldBaseComponent<unknown>;
