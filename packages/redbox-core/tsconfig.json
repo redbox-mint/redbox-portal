@@ -8,6 +8,7 @@
     "outDir": "./dist",
     "rootDir": "./src",
     "strict": true,
+    "resolveJsonModule": true,
     "allowUmdGlobalAccess": true,
     "types": ["node", "lodash"]
   },

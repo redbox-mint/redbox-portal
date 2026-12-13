@@ -80,10 +80,12 @@ export function registerCoreApiRoutes(): ApiRouteDefinition[] {
   return [...ensureUniqueApiRoutes(coreApiRouteGroups.flat(), 'core API routes')];
 }
 
-export function registerHookApiRoutes(): ApiRouteDefinition[] {
-  const sailsConfig =
-    typeof sails === 'undefined' ? {} : ((sails as unknown as { config?: Record<string, unknown> }).config ?? {});
-  const hookProviders = sailsConfig['apiRoutesHooks'] as ApiRouteProvider[] | undefined;
+function hostRouteConfig(): Record<string, unknown> {
+  return typeof sails === 'undefined' ? {} : ((sails as unknown as { config?: Record<string, unknown> }).config ?? {});
+}
+
+export function registerHookApiRoutes(config = hostRouteConfig()): ApiRouteDefinition[] {
+  const hookProviders = config['apiRoutesHooks'] as ApiRouteProvider[] | undefined;
   if (!Array.isArray(hookProviders)) {
     return [];
   }
@@ -99,17 +101,10 @@ export function registerHookApiRoutes(): ApiRouteDefinition[] {
   return [...ensureUniqueApiRoutes(routes, 'hook API routes')];
 }
 
-function getRuntimeRouteTable(): Record<string, unknown> | undefined {
-  const sailsConfig =
-    typeof sails === 'undefined' ? {} : ((sails as unknown as { config?: Record<string, unknown> }).config ?? {});
-  const runtimeRoutes = sailsConfig['routes'];
-  return isRecord(runtimeRoutes) ? runtimeRoutes : undefined;
-}
-
-export function getMergedApiRoutes(): ApiRouteDefinition[] {
-  const routes = [...ensureUniqueApiRoutes([...registerCoreApiRoutes(), ...registerHookApiRoutes()], 'merged API routes')];
-  const runtimeRoutes = getRuntimeRouteTable();
-  if (runtimeRoutes) {
+export function getMergedApiRoutes(config = hostRouteConfig()): ApiRouteDefinition[] {
+  const routes = [...ensureUniqueApiRoutes([...registerCoreApiRoutes(), ...registerHookApiRoutes(config)], 'merged API routes')];
+  const runtimeRoutes = config['routes'];
+  if (isRecord(runtimeRoutes)) {
     validateApiRouteConsistency(routes, runtimeRoutes, 'merged runtime route table');
   }
   return routes;

@@ -2,6 +2,8 @@ import { createSinonStubLogger } from './logger.test';
 let expect: Chai.ExpectStatic;
 import('chai').then(mod => (expect = mod.expect));
 import * as sinon from 'sinon';
+import { captureGlobals } from './services/testHelper';
+import { ApplicationRuntime } from '../src/application';
 import { of } from 'rxjs';
 import * as persistenceRuntime from '../src/persistence/runtime';
 
@@ -42,8 +44,7 @@ function createReq(overrides: Partial<Sails.Req> = {}): Sails.Req {
 }
 
 describe('bootstrap pre-lift setup', function () {
-  let originalSails: unknown;
-  let originalLodash: unknown;
+  let restoreGlobals: () => void;
 
   before(async function () {
     const chai = await import('chai');
@@ -51,8 +52,7 @@ describe('bootstrap pre-lift setup', function () {
   });
 
   beforeEach(function () {
-    originalSails = (global as Record<string, unknown>).sails;
-    originalLodash = (global as Record<string, unknown>)._;
+    restoreGlobals = captureGlobals('sails', '_');
     resetResolvedApiRouteCache();
     // These route/schema-order tests do not supply a database; adapter behavior
     // is covered by the focused transition fixtures.
@@ -83,8 +83,7 @@ sinon.stub(require('../src/persistence/siem/runtime'), 'initializeSiemPersistenc
   afterEach(function () {
     sinon.restore();
     resetResolvedApiRouteCache();
-    (global as Record<string, unknown>).sails = originalSails;
-    (global as Record<string, unknown>)._ = originalLodash;
+    restoreGlobals();
   });
 
   it('awaits service initialization before clearing the resolved route cache', async function () {
@@ -194,9 +193,7 @@ sinon.stub(require('../src/persistence/siem/runtime'), 'initializeSiemPersistenc
 });
 
 describe('record schema bootstrap lifecycle', function () {
-  let originalSails: unknown;
-  let originalLodash: unknown;
-  let originalAppConfigService: unknown;
+  let restoreGlobals: () => void;
 
   before(async function () {
     const chai = await import('chai');
@@ -204,18 +201,12 @@ describe('record schema bootstrap lifecycle', function () {
   });
 
   beforeEach(function () {
-    originalSails = (global as Record<string, unknown>).sails;
-    originalLodash = (global as Record<string, unknown>)._;
-    originalAppConfigService = (global as Record<string, unknown>).AppConfigService;
-
+    restoreGlobals = captureGlobals('sails', '_', 'AppConfigService');
   });
 
   afterEach(function () {
     sinon.restore();
-    (global as Record<string, unknown>).sails = originalSails;
-    (global as Record<string, unknown>)._ = originalLodash;
-    (global as Record<string, unknown>).AppConfigService = originalAppConfigService;
-
+    restoreGlobals();
   });
 
   function enabledRecordSchemaConfig(overrides: Record<string, unknown> = {}): Record<string, unknown> {
@@ -285,7 +276,7 @@ describe('record schema bootstrap lifecycle', function () {
     });
   }
 
-  async function runRecordSchemaLift(service: RecordSchemaServices.RecordSchema): Promise<void> {
+  async function runSailsLift(service: RecordSchemaServices.RecordSchema): Promise<void> {
     (global as Record<string, unknown>).sails = {
       services: {
         recordschemaservice: {
@@ -294,16 +285,6 @@ describe('record schema bootstrap lifecycle', function () {
       },
     };
     await bootstrapRecordSchema();
-  }
-
-  async function captureLiftFailure(service: RecordSchemaServices.RecordSchema): Promise<RecordSchemaLifecycleError> {
-    try {
-      await runRecordSchemaLift(service);
-    } catch (error) {
-      if (error instanceof RecordSchemaLifecycleError) return error;
-      throw error;
-    }
-    throw new Error('Expected record-schema lift validation to fail.');
   }
 
   it('awaits record-schema startup and propagates startup failure', async function () {
@@ -337,171 +318,197 @@ describe('record schema bootstrap lifecycle', function () {
     expect(caught).to.equal(failure);
   });
 
-  it('allows disabled record schemas to lift with legacy storage', async function () {
-    const getStorageProvider = sinon.stub().throws(new Error('legacy storage must remain untouched'));
-    const service = recordSchemaLiftService({
-      getConfig: () => ({ enabled: false }),
-      getStorageProvider,
-      getContributorRegistry: () => {
-        throw new Error('contributors must remain untouched');
-      },
-    });
-
-    await runRecordSchemaLift(service);
-
-    expect(getStorageProvider.notCalled).to.equal(true);
-  });
-
-  it('allows enabled record schemas to lift with complete startup dependencies', async function () {
-    const storage = completeRecordSchemaStorage();
-    await runRecordSchemaLift(
-      recordSchemaLiftService({
-        getConfig: () => enabledRecordSchemaConfig({ integrationPins: [validIntegrationPin()] }),
-        getStorageProvider: () => storage,
-      })
-    );
-
-    expect(storage.putRecordSchemaReference.calledOnce).to.equal(true);
-  });
-
-  it('blocks lift when enabled storage lacks a required capability', async function () {
-    const storage = completeRecordSchemaStorage();
-    delete storage.putRecordSchemaArtifact;
-
-    const error = await captureLiftFailure(
-      recordSchemaLiftService({
-        getStorageProvider: () => storage,
-      })
-    );
-
-    expect(error.findings).to.deep.include({
-      category: 'storage',
-      code: RECORD_SCHEMA_PROBLEM_CODES.STORAGE_UNAVAILABLE,
-      method: 'putRecordSchemaArtifact',
+  registerSchemaCases(runSailsLift);
+  describe('owned initialization', function () {
+    registerSchemaCases(async service => {
+      const app = new ApplicationRuntime({ config: {}, log: createSinonStubLogger(sinon) }, [], {
+        postBootstrap: [{ name: 'record-schema', run: () => service.bootstrap() }],
+      });
+      try {
+        await app.initialize();
+      } finally {
+        await app.stop();
+      }
     });
   });
 
-  it('blocks lift for duplicate contributor registration', async function () {
-    const error = await captureLiftFailure(
-      recordSchemaLiftService({
-        getContributorRegistry: () => undefined,
-        getContributorRegistrationIssues: () => [
+  function registerSchemaCases(runRecordSchemaLift: (service: RecordSchemaServices.RecordSchema) => Promise<void>) {
+    async function captureLiftFailure(service: RecordSchemaServices.RecordSchema): Promise<RecordSchemaLifecycleError> {
+      try {
+        await runRecordSchemaLift(service);
+      } catch (error) {
+        if (error instanceof RecordSchemaLifecycleError) return error;
+        throw error;
+      }
+      throw new Error('Expected record-schema lift validation to fail.');
+    }
+
+    it('allows disabled record schemas to lift with legacy storage', async function () {
+      const getStorageProvider = sinon.stub().throws(new Error('legacy storage must remain untouched'));
+      const service = recordSchemaLiftService({
+        getConfig: () => ({ enabled: false }),
+        getStorageProvider,
+        getContributorRegistry: () => {
+          throw new Error('contributors must remain untouched');
+        },
+      });
+
+      await runRecordSchemaLift(service);
+
+      expect(getStorageProvider.notCalled).to.equal(true);
+    });
+
+    it('allows enabled record schemas to lift with complete startup dependencies', async function () {
+      const storage = completeRecordSchemaStorage();
+      await runRecordSchemaLift(
+        recordSchemaLiftService({
+          getConfig: () => enabledRecordSchemaConfig({ integrationPins: [validIntegrationPin()] }),
+          getStorageProvider: () => storage,
+        })
+      );
+
+      expect(storage.putRecordSchemaReference.calledOnce).to.equal(true);
+    });
+
+    it('blocks lift when enabled storage lacks a required capability', async function () {
+      const storage = completeRecordSchemaStorage();
+      delete storage.putRecordSchemaArtifact;
+
+      const error = await captureLiftFailure(
+        recordSchemaLiftService({
+          getStorageProvider: () => storage,
+        })
+      );
+
+      expect(error.findings).to.deep.include({
+        category: 'storage',
+        code: RECORD_SCHEMA_PROBLEM_CODES.STORAGE_UNAVAILABLE,
+        method: 'putRecordSchemaArtifact',
+      });
+    });
+
+    it('blocks lift for duplicate contributor registration', async function () {
+      const error = await captureLiftFailure(
+        recordSchemaLiftService({
+          getContributorRegistry: () => undefined,
+          getContributorRegistrationIssues: () => [
+            {
+              code: RECORD_CONTRACT_REGISTRATION_CODES.DUPLICATE_COMPONENT,
+              key: 'DuplicateHookComponent',
+              detail: 'Component type is already registered.',
+            },
+          ],
+        })
+      );
+
+      expect(error.findings).to.deep.include({
+        category: 'contributor',
+        code: RECORD_SCHEMA_PROBLEM_CODES.CONTRIBUTOR_DUPLICATE,
+        registrationCode: RECORD_CONTRACT_REGISTRATION_CODES.DUPLICATE_COMPONENT,
+        key: 'DuplicateHookComponent',
+      });
+    });
+
+    it('blocks lift for an uncovered persisted core component', async function () {
+      const uncovered = Object.keys(CORE_RECORD_CONTRACT_COMPONENT_INVENTORY)[0];
+      const registry = coreContributorRegistry([uncovered]);
+
+      const error = await captureLiftFailure(
+        recordSchemaLiftService({
+          getContributorRegistry: () => registry,
+          getContributorComponentTypes: () => registeredComponentTypes(registry),
+        })
+      );
+
+      expect(error.findings).to.deep.include({
+        category: 'coverage',
+        code: RECORD_SCHEMA_PROBLEM_CODES.UNSUPPORTED_COMPONENT,
+        componentType: uncovered,
+      });
+    });
+
+    it('blocks lift for a malformed configured integration pin', async function () {
+      const error = await captureLiftFailure(
+        recordSchemaLiftService({
+          getConfig: () =>
+            enabledRecordSchemaConfig({
+              integrationPins: [
+                {
+                  digest: 'malformed',
+                  brand: 'default',
+                  portal: 'rdmp',
+                  schemaKind: 'create',
+                  recordType: 'rdmp',
+                  operation: 'strict-all',
+                  owner: 'integration-owner',
+                  purpose: 'Retain the integration contract.',
+                },
+              ],
+            }),
+        })
+      );
+
+      expect(error.findings).to.deep.include({
+        category: 'pin',
+        code: RECORD_SCHEMA_PROBLEM_CODES.CONFIG_INVALID,
+        path: 'recordSchema.integrationPins.0.digest',
+        reason: 'digest',
+      });
+    });
+
+    it('allows a partial custom component contract to lift', async function () {
+      const service = recordSchemaLiftService({
+        getConfiguredFormCandidates: () => [
           {
-            code: RECORD_CONTRACT_REGISTRATION_CODES.DUPLICATE_COMPONENT,
-            key: 'DuplicateHookComponent',
-            detail: 'Component type is already registered.',
+            name: 'custom-form',
+            reusableFormDefinitions: {},
+            form: {
+              name: 'custom-form',
+              componentDefinitions: [
+                {
+                  name: 'custom_value',
+                  module: '@example/redbox-hook-custom',
+                  component: { class: 'ExampleHookComponent' },
+                  model: { class: 'ExampleHookModel', config: {} },
+                },
+              ],
+            },
           },
         ],
-      })
-    );
+      });
 
-    expect(error.findings).to.deep.include({
-      category: 'contributor',
-      code: RECORD_SCHEMA_PROBLEM_CODES.CONTRIBUTOR_DUPLICATE,
-      registrationCode: RECORD_CONTRACT_REGISTRATION_CODES.DUPLICATE_COMPONENT,
-      key: 'DuplicateHookComponent',
+      await runRecordSchemaLift(service);
     });
-  });
 
-  it('blocks lift for an uncovered persisted core component', async function () {
-    const uncovered = Object.keys(CORE_RECORD_CONTRACT_COMPONENT_INVENTORY)[0];
-    const registry = coreContributorRegistry([uncovered]);
-
-    const error = await captureLiftFailure(
-      recordSchemaLiftService({
+    it('aggregates and stably sorts fatal lift diagnostics across available checks', async function () {
+      const storage = completeRecordSchemaStorage();
+      delete storage.putRecordSchemaArtifact;
+      const uncovered = Object.keys(CORE_RECORD_CONTRACT_COMPONENT_INVENTORY)[0];
+      const registry = coreContributorRegistry([uncovered]);
+      const service = recordSchemaLiftService({
+        getConfig: () => enabledRecordSchemaConfig({ integrationPins: [{ ...validIntegrationPin(), digest: 'bad' }] }),
+        getStorageProvider: () => storage,
         getContributorRegistry: () => registry,
         getContributorComponentTypes: () => registeredComponentTypes(registry),
-      })
-    );
-
-    expect(error.findings).to.deep.include({
-      category: 'coverage',
-      code: RECORD_SCHEMA_PROBLEM_CODES.UNSUPPORTED_COMPONENT,
-      componentType: uncovered,
-    });
-  });
-
-  it('blocks lift for a malformed configured integration pin', async function () {
-    const error = await captureLiftFailure(
-      recordSchemaLiftService({
-        getConfig: () =>
-          enabledRecordSchemaConfig({
-            integrationPins: [
-              {
-                digest: 'malformed',
-                brand: 'default',
-                portal: 'rdmp',
-                schemaKind: 'create',
-                recordType: 'rdmp',
-                operation: 'strict-all',
-                owner: 'integration-owner',
-                purpose: 'Retain the integration contract.',
-              },
-            ],
-          }),
-      })
-    );
-
-    expect(error.findings).to.deep.include({
-      category: 'pin',
-      code: RECORD_SCHEMA_PROBLEM_CODES.CONFIG_INVALID,
-      path: 'recordSchema.integrationPins.0.digest',
-      reason: 'digest',
-    });
-  });
-
-  it('allows a partial custom component contract to lift', async function () {
-    const service = recordSchemaLiftService({
-      getConfiguredFormCandidates: () => [
-        {
-          name: 'custom-form',
-          reusableFormDefinitions: {},
-          form: {
-            name: 'custom-form',
-            componentDefinitions: [
-              {
-                name: 'custom_value',
-                module: '@example/redbox-hook-custom',
-                component: { class: 'ExampleHookComponent' },
-                model: { class: 'ExampleHookModel', config: {} },
-              },
-            ],
-          },
-        },
-      ],
-    });
-
-    await runRecordSchemaLift(service);
-  });
-
-  it('aggregates and stably sorts fatal lift diagnostics across available checks', async function () {
-    const storage = completeRecordSchemaStorage();
-    delete storage.putRecordSchemaArtifact;
-    const uncovered = Object.keys(CORE_RECORD_CONTRACT_COMPONENT_INVENTORY)[0];
-    const registry = coreContributorRegistry([uncovered]);
-    const service = recordSchemaLiftService({
-      getConfig: () => enabledRecordSchemaConfig({ integrationPins: [{ ...validIntegrationPin(), digest: 'bad' }] }),
-      getStorageProvider: () => storage,
-      getContributorRegistry: () => registry,
-      getContributorComponentTypes: () => registeredComponentTypes(registry),
-      getConfiguredFormCandidates: () => [
-        {
-          name: 'broken-form',
-          reusableFormDefinitions: {},
-          form: {
+        getConfiguredFormCandidates: () => [
+          {
             name: 'broken-form',
-            componentDefinitions: [{ name: 'broken', component: {}, model: {} }],
+            reusableFormDefinitions: {},
+            form: {
+              name: 'broken-form',
+              componentDefinitions: [{ name: 'broken', component: {}, model: {} }],
+            },
           },
-        },
-      ],
+        ],
+      });
+
+      const first = await captureLiftFailure(service);
+      const second = await captureLiftFailure(service);
+
+      expect(first.findings.map(finding => finding.category)).to.deep.equal(['storage', 'coverage', 'form', 'pin']);
+      expect(first.message).to.equal(second.message);
     });
-
-    const first = await captureLiftFailure(service);
-    const second = await captureLiftFailure(service);
-
-    expect(first.findings.map(finding => finding.category)).to.deep.equal(['storage', 'coverage', 'form', 'pin']);
-    expect(first.message).to.equal(second.message);
-  });
+  }
 
   it('keeps the real core bootstrap pending until record-schema startup finishes after storage readiness', async function () {
     const events: string[] = [];

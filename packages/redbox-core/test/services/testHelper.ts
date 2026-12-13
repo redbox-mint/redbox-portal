@@ -2,16 +2,15 @@ import { brandingFixtures, configurationFixtures, referenceFixtures } from "../h
 import * as sinon from "sinon";
 import { from } from "rxjs";
 import { createSinonStubLogger } from "../logger.test";
-import * as persistence from "../../src/persistence/runtime";
+
 let brandingStub: sinon.SinonStub | undefined;
 let configurationStub: sinon.SinonStub | undefined;
 let referenceStub: sinon.SinonStub | undefined;
 
-/**
- * Creates a mock sails object with common configurations
- */
-export function createMockSails(overrides: any = {}): any {
-  const defaultSails = {
+/** Fresh inputs for a domain without installing framework globals. */
+function domainDefaults() {
+  const collaborators: Record<string, unknown> = {};
+  return {
     config: {
       appPath: '/app',
       custom_cache: { cacheExpiry: 3600, checkPeriod: 600 },
@@ -31,11 +30,20 @@ export function createMockSails(overrides: any = {}): any {
       },
     },
     log: createSinonStubLogger(sinon),
-    services: {},
-    on: sinon.stub(), // Add sails.on for event handlers
+    collaborators,
   };
+}
 
-  return { ...defaultSails, ...overrides };
+type DomainDefaults = ReturnType<typeof domainDefaults>;
+export function createDomainFixture(): DomainDefaults;
+export function createDomainFixture<T extends object>(overrides: T): Omit<DomainDefaults, keyof T> & T;
+export function createDomainFixture(overrides: object = {}) {
+  return { ...domainDefaults(), ...overrides };
+}
+
+export function createMockSails(overrides: any = {}): any {
+  const { config, log } = createDomainFixture();
+  return { config, log, services: {}, on: sinon.stub(), ...overrides };
 }
 
 /**
@@ -60,13 +68,8 @@ export function createQueryObject(result: any, error: any = null): any {
     },
     // Make it Thenable so await works
     then: function (onFulfilled: any, onRejected: any) {
-      if (error) {
-        if (onRejected) onRejected(error);
-        return Promise.reject(error);
-      } else {
-        if (onFulfilled) onFulfilled(result);
-        return Promise.resolve(result);
-      }
+      const query = error ? Promise.reject(error) : Promise.resolve(result);
+      return query.then(onFulfilled, onRejected);
     },
     // Support chaining methods
     fetch: sinon.stub().returnsThis(),
@@ -110,32 +113,67 @@ export function configureModelMethod(stub: sinon.SinonStub, result: any, error: 
   stub.returns(createQueryObject(result, error));
 }
 
-/**
- * Sets up global mock environment for service tests
- */
-export function setupServiceTestGlobals(mockSails?: any): void {
-  (global as any).sails = mockSails || createMockSails();
-  (global as any)._ = require('lodash');
-  brandingStub?.restore();
-  brandingStub = sinon.stub(require('../../src/persistence/branding/runtime'), 'getBrandingRepository').callsFake(brandingFixtures);
-  configurationStub?.restore();
-  configurationStub = sinon.stub(require('../../src/persistence/configuration/runtime'), 'getConfigurationRepositories').callsFake(configurationFixtures);
-  referenceStub?.restore();
-  referenceStub = sinon.stub(require('../../src/persistence/reference/runtime'), 'getReferenceRepositories').callsFake(referenceFixtures);
+/** Keep the default Sinon sandbox for suites that restore their own fixtures. */
+export function installRepositoryFixtures(): void {
+  restoreRepositoryFixtures();
+  try {
+    brandingStub = sinon.stub(require('../../src/persistence/branding/runtime'), 'getBrandingRepository').callsFake(brandingFixtures);
+    configurationStub = sinon.stub(require('../../src/persistence/configuration/runtime'), 'getConfigurationRepositories').callsFake(configurationFixtures);
+    referenceStub = sinon.stub(require('../../src/persistence/reference/runtime'), 'getReferenceRepositories').callsFake(referenceFixtures);
+  } catch (error) {
+    restoreRepositoryFixtures();
+    throw error;
+  }
 }
 
-/**
- * Cleans up global mock environment
- */
-export function cleanupServiceTestGlobals(): void {
+export function restoreRepositoryFixtures(): void {
   brandingStub?.restore();
-  brandingStub=undefined;
+  brandingStub = undefined;
   configurationStub?.restore();
   configurationStub = undefined;
   referenceStub?.restore();
   referenceStub = undefined;
-  delete (global as any).sails;
-  delete (global as any).StorageManagerService;
+}
+
+export function captureGlobals(...keys: string[]): () => void {
+  const saved = new Map(keys.map(key => [key, Object.getOwnPropertyDescriptor(globalThis, key)]));
+  return () => {
+    for (const [key, descriptor] of saved) {
+      if (descriptor) Object.defineProperty(globalThis, key, descriptor);
+      else Reflect.deleteProperty(globalThis, key);
+    }
+  };
+}
+
+let restoreGlobals: (() => void) | undefined;
+let installedSails: unknown;
+
+export function setupServiceTestGlobals(mockSails = createMockSails()): void {
+  // StorageManager replaces its mock repeatedly within a test. Characterization
+  // suites restore their own descriptors, so a later setup must start fresh.
+  if (!restoreGlobals || Object.getOwnPropertyDescriptor(globalThis, 'sails')?.value !== installedSails) {
+    restoreGlobals = captureGlobals('sails', '_', 'StorageManagerService');
+  }
+  try {
+    for (const [key, value] of Object.entries({ sails: mockSails, _: require('lodash') })) {
+      const previous = Object.getOwnPropertyDescriptor(globalThis, key);
+      Object.defineProperty(globalThis, key, previous && !previous.configurable
+        ? { value }
+        : { configurable: true, writable: true, enumerable: true, value });
+    }
+    installedSails = mockSails;
+    installRepositoryFixtures();
+  } catch (error) {
+    cleanupServiceTestGlobals();
+    throw error;
+  }
+}
+
+export function cleanupServiceTestGlobals(): void {
+  restoreRepositoryFixtures();
+  restoreGlobals?.();
+  restoreGlobals = undefined;
+  installedSails = undefined;
 }
 
 /** Native Mongo lock metadata shared by multiple simulated portal processes. */
