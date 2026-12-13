@@ -26,7 +26,7 @@
     "lucene-escape-query": "1.0.1",
     "luxon": "3.7.2",
     "moment": "2.31.0",
-    "mongodb": "7.2.0",
+    "mongodb": "7.10.0",
     "numeral": "2.0.6",
     "pino": "10.3.1",
     "rc": "1.2.8",
@@ -119,19 +119,20 @@
   "author": "QCIF Engineering",
   "license": "GPL2",
   "overrides": {
+    "unzipper": "0.12.5",
     "axios": "1.21.0",
     "@aws-sdk/xml-builder": "3.972.16",
     "@aws-sdk/s3-request-presigner": {
       "@aws-sdk/core": {
         "@aws-sdk/xml-builder": {
-          "fast-xml-parser": "5.12.0"
+          "fast-xml-parser": "5.12.1"
         }
       },
       "@aws-sdk/signature-v4-multi-region": {
         "@aws-sdk/middleware-sdk-s3": {
           "@aws-sdk/core": {
             "@aws-sdk/xml-builder": {
-              "fast-xml-parser": "5.12.0"
+              "fast-xml-parser": "5.12.1"
             }
           }
         }
@@ -140,8 +141,8 @@
     "@sailshq/router": "1.3.11",
     "body-parser@1": "1.20.9",
     "body-parser@2": "2.4.0",
-    "engine.io": "6.6.10",
-    "ws": "8.21.3",
+    "engine.io": "6.6.13",
+    "ws": "8.23.1",
     "multiparty": "4.3.0",
     "@researchdatabox/redbox-core": {
       "@tus/server": {
@@ -154,7 +155,7 @@
         "uuid": "14.0.0"
       },
       "mocha": {
-        "minimatch": "11.0.4"
+        "minimatch": "11.0.9"
       }
     },
     "@researchdatabox/sails-hook-redbox-storage-mongo": {
@@ -167,7 +168,7 @@
     "@uppy/companion": {
       "express": "4.22.2",
       "express-session": "1.18.2",
-      "fast-xml-parser": "5.12.0",
+      "fast-xml-parser": "5.12.1",
       "morgan": "1.12.1",
       "serialize-javascript": "7.1.3"
     },
@@ -190,7 +191,7 @@
     "exceljs": {
       "uuid": "14.0.0"
     },
-    "fast-xml-parser": "5.12.0",
+    "fast-xml-parser": "5.12.1",
     "istanbul-lib-processinfo": {
       "uuid": "14.0.0"
     },
@@ -200,7 +201,7 @@
       }
     },
     "mocha": {
-      "minimatch": "11.0.4",
+      "minimatch": "11.0.9",
       "serialize-javascript": "7.1.3"
     },
     "morgan": {
@@ -208,6 +209,7 @@
       ".": "1.12.1"
     },
     "sails-mongo": {
+      "mongodb": "7.10.0",
       "qs": "6.17.1"
     },
     "postcss": "8.5.23",
@@ -216,7 +218,7 @@
     "svgo": "4.1.0",
     "uuid": "14.0.0",
     "webdav": {
-      "minimatch": "11.0.4"
+      "minimatch": "11.0.9"
     },
     "oni-ocfl": "git+https://github.com/Language-Research-Technology/oni-ocfl.git#add9d36bd8a33b051e1a67f46a523ad88986a0e3",
     "ro-crate-modes": "git+https://github.com/Language-Research-Technology/ro-crate-modes.git#3d80adab4cf94c5e3df4756d0160a342b5e3d74e",
@@ -235,12 +237,12 @@
     "baseline-browser-mapping": "2.11.0",
     "immutable": "5.1.8",
     "@babel/core": "7.29.6",
-    "dompurify": "3.4.17",
+    "dompurify": "3.5.1",
     "vitest": "4.1.12",
     "@vitest/mocker": "4.1.12",
     "@vitest/coverage-v8": "4.1.12",
-    "glob@>=9 <14": "14.0.3",
-    "minimatch@>=7 <11": "11.0.4",
+    "glob@>=9 <14": "14.0.9",
+    "minimatch@>=7 <11": "11.0.9",
     "follow-redirects": "1.16.2",
     "typedoc": {
       "minimatch": "6.2.3"

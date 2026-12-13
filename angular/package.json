@@ -84,6 +84,10 @@
     "typescript": "5.9.3"
   },
   "overrides": {
+    "http-proxy-middleware@2": "2.0.11",
+    "http-proxy-middleware@3": "3.0.10",
+    "terser": "5.51.4",
+    "websocket-driver": "0.8.0",
     "@tiptap/core": "3.32.0",
     "@tiptap/extension-blockquote": "3.29.2",
     "@tiptap/extension-bold": "3.29.2",
@@ -111,13 +115,13 @@
     "@tiptap/pm": "3.32.0",
     "@researchdatabox/sails-ng-common": {
       "mocha": {
-        "minimatch": "11.0.4"
+        "minimatch": "11.0.9"
       }
     },
     "follow-redirects": "1.16.2",
     "hono": "4.12.34",
     "mocha": {
-      "minimatch": "11.0.4"
+      "minimatch": "11.0.9"
     },
     "postcss": "8.5.23",
     "uuid": "14.0.0",
@@ -132,10 +136,10 @@
     "brace-expansion@5": "5.0.12",
     "js-yaml@3": "3.15.2",
     "js-yaml@4": "4.3.2",
-    "ws": "8.21.3",
+    "ws": "8.23.1",
     "tmp": "0.2.7",
     "webpack-dev-middleware": "7.4.6",
-    "glob@>=9 <14": "14.0.3",
-    "engine.io": "6.6.10"
+    "glob@>=9 <14": "14.0.9",
+    "engine.io": "6.6.13"
   }
 }

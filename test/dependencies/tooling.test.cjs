@@ -97,3 +97,18 @@ test('webpack dev server rejects paths escaping a publicPath without a trailing 
     await rm(dir, { recursive: true, force: true });
   }
 });
+
+for (const [name, consumer] of [['portal', root], ['core', core]]) {
+  test(`${name}: ExcelJS can stream a workbook through unzipper`, async () => {
+    const { Readable } = require('node:stream');
+    const ExcelJS = consumer('exceljs');
+    const workbook = new ExcelJS.Workbook();
+    workbook.addWorksheet('Records').addRow(['Title', 'Identifier']);
+    const input = Readable.from([await workbook.xlsx.writeBuffer()]);
+    const rows = [];
+    for await (const sheet of new ExcelJS.stream.xlsx.WorkbookReader(input)) {
+      for await (const row of sheet) rows.push(row.values.slice(1));
+    }
+    assert.deepEqual(rows, [['Title', 'Identifier']]);
+  });
+}

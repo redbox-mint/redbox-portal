@@ -9,8 +9,8 @@ const core = createRequire(path.resolve(__dirname, '../../packages/redbox-core/p
 test('served ReDoc bundle includes patched DOMPurify and renders untrusted API descriptions safely', async () => {
   const { JSDOM } = core('jsdom');
   const bundle = fs.readFileSync(path.resolve(__dirname, '../../.tmp/public/default/default/js/redoc.standalone.js'), 'utf8');
-  assert.match(bundle, /3\.4\.17/);
-  assert.doesNotMatch(bundle, /version=["']3\.4\.(?:6|13)["']/);
+  assert.ok(bundle.includes(core('dompurify').version), 'bundle uses the installed DOMPurify version');
+  assert.doesNotMatch(bundle, /version=["']3\.4\.(?:6|13|17)["']/);
   const dom = new JSDOM('<div id="redoc"></div>', { runScripts: 'outside-only', url: 'http://localhost/' });
   const { window } = dom;
   window.matchMedia = () => ({ matches: false, addListener() {}, removeListener() {} });
