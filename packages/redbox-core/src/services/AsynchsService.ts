@@ -22,7 +22,7 @@ import { Services as services } from '../CoreService';
 
 import { getProgressRepositories } from '../persistence/runtime';
 
-import { DateTime } from 'luxon';
+import { Services as Progress } from '../progress/Asynchs';
 
 export namespace Services {
   /**
@@ -33,44 +33,32 @@ export namespace Services {
   export class Asynchs extends services.Core.Service {
     protected override _exportedMethods: string[] = ['start', 'update', 'finish', 'get'];
 
+    private readonly progress = new Progress.Asynchs({
+      startProgress: values => getProgressRepositories().progress.startProgress(values),
+      reviseProgress: (criteria, values) => getProgressRepositories().progress.reviseProgress(criteria, values),
+      listProgress: criteria => getProgressRepositories().progress.listProgress(criteria),
+    });
+
     public start(progressObj: Record<string, unknown>): Observable<Record<string, unknown>> {
-      if (_.isEmpty(progressObj.date_started) || _.isUndefined(progressObj.date_completed)) {
-        // Using ISO-like local timestamp without timezone
-        progressObj.date_started = DateTime.local().toFormat("yyyy-LL-dd'T'HH:mm:ss");
-      }
-      return super.getObservable<Record<string, unknown>>(() =>
-        getProgressRepositories().progress.startProgress(progressObj)
-      );
+      return this.progress.start(progressObj);
     }
 
     public update(
       criteria: Record<string, unknown>,
       progressObj: Record<string, unknown>
     ): Observable<Record<string, unknown>[]> {
-      return super.getObservable<Record<string, unknown>[]>(() =>
-        getProgressRepositories().progress.reviseProgress(criteria, progressObj)
-      );
+      return this.progress.update(criteria, progressObj);
     }
 
     public finish(
       progressId: string,
       progressObj: Record<string, unknown> | null = null
     ): Observable<Record<string, unknown>[]> {
-      if (progressObj) {
-        progressObj.date_completed = DateTime.local().toFormat('yyyy-LL-dd HH:mm:ss');
-      } else {
-        progressObj = { date_completed: DateTime.local().toFormat('yyyy-LL-dd HH:mm:ss') };
-      }
-      progressObj.status = 'finished';
-      return super.getObservable<Record<string, unknown>[]>(() =>
-        getProgressRepositories().progress.reviseProgress({ id: progressId }, progressObj!)
-      );
+      return this.progress.finish(progressId, progressObj);
     }
 
     public get(criteria: Record<string, unknown>): Observable<Record<string, unknown>[]> {
-      return super.getObservable<Record<string, unknown>[]>(() =>
-        getProgressRepositories().progress.listProgress(criteria)
-      );
+      return this.progress.get(criteria);
     }
   }
 }
