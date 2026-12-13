@@ -23,6 +23,7 @@ describe('Agenda index option inspection', () => {
   }
   for (const change of [
     { hidden: true },
+    { prepareUnique: true },
     { expireAfterSeconds: 60 },
     { sparse: true },
     { unique: true },
@@ -49,6 +50,18 @@ describe('Agenda index option inspection', () => {
     assert.equal((await inspectAgendaIndexes(database([{ ...required, key }])))[0].index, 'conflicting');
   });
 
+  it('isolates distinct servers with the same database name and never embeds the URI in the resource name', async () => {
+    const resource = sandbox.stub(runtime, 'mongoResourceDatabase').resolves(database([]));
+    const owner = { config: {}, log: { warn() {} } };
+    for (const port of [27017, 27018, 27017]) {
+      await prepareAgendaIndexes(owner, { db: 'mongodb://user:fixture@127.0.0.1:' + port + '/jobs' }, 'inspect');
+    }
+    const names = resource.getCalls().map(call => call.args[1]);
+    for (const name of names) assert.match(name, /^agenda:[a-f0-9]{64}$/);
+    assert.notEqual(names[0], names[1]);
+    assert.equal(names[0], names[2]);
+  });
+
   it('uses only selected backends and preserves the Mongo transport limits', async () => {
     const options = {
       backend: 'sqs' as const,
@@ -65,7 +78,7 @@ describe('Agenda index option inspection', () => {
     const owner = { config: { datastores: { mongodb: { url } } }, log: { warn() {} } };
     const resource = sandbox.stub(runtime, 'mongoResourceDatabase').resolves(database([]));
     await prepareAgendaIndexes(owner, options, 'inspect');
-    sinon.assert.calledOnceWithExactly(resource, owner, 'agenda', {
+    sinon.assert.calledOnceWithExactly(resource, owner, sinon.match(/^agenda:[a-f0-9]{64}$/), {
       mongoUrl: url,
       mongoOptions: { ...options.mongoOptions, serverSelectionTimeoutMS: 124, connectTimeoutMS: 124 },
     });

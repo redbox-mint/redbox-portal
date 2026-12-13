@@ -3,7 +3,12 @@ import { randomUUID } from 'node:crypto';
 import { MongoClient, type Db } from 'mongodb';
 import type { PersistenceOwner } from '../../src/persistence/owner';
 import { cleanupPersistence, initializeOwnedPersistence, persistenceStatus } from '../../src/persistence/runtime';
-import { prepareAgendaIndexes, requireAgendaIndexes } from '../../src/queues/indexes';
+import {
+  agendaDatabase,
+  inspectAgendaIndexes,
+  prepareAgendaIndexes,
+  requireAgendaIndexes,
+} from '../../src/queues/indexes';
 
 describe('Agenda maintenance on disposable MongoDB', function () {
   this.timeout(30000);
@@ -69,6 +74,45 @@ describe('Agenda maintenance on disposable MongoDB', function () {
     await jobs.insertOne({ ...active, nextRunAt: null });
     await jobs.insertOne({ ...registered, redboxRegistered: false });
   });
+
+  it('binds handles to the requested database and limits while reusing identical requests', async () => {
+    const collection = 'second_queue';
+    await prepareAgendaIndexes(owner, { collection: 'first_queue' }, 'inspect');
+    const options = { db: address, collection };
+    await prepareAgendaIndexes(owner, options, 'ensure');
+    assert.equal(await app.listCollections({ name: collection }).hasNext(), false);
+    await requireAgendaIndexes(queue, collection);
+    const initial = await agendaDatabase(owner, options);
+    assert.equal(await agendaDatabase(owner, { ...options, collection: 'another' }), initial);
+    assert.equal(persistenceStatus(owner).pools, 1);
+    for (const limits of [
+      { connectionTimeoutMs: 12000 },
+      { mongoOptions: { socketTimeoutMS: 15000 } },
+      { mongoOptions: { waitQueueTimeoutMS: 16000 } },
+    ]) {
+      const changed = await agendaDatabase(owner, { ...options, ...limits });
+      assert.notEqual(changed, initial);
+      assert.equal(await agendaDatabase(owner, { ...options, ...limits }), changed);
+    }
+    assert.equal(persistenceStatus(owner).pools, 4);
+  });
+
+  for (const name of ['findAndLockNextJobIndex', 'site_lock']) {
+    it('rejects staged uniqueness on ' + name + ' before any DDL', async () => {
+      const collection = 'staged_' + name;
+      const jobs = queue.collection(collection);
+      await jobs.createIndex({ name: 1, nextRunAt: 1, priority: -1, lockedAt: 1, disabled: 1 }, { name });
+      await queue.command({ collMod: collection, index: { name, prepareUnique: true } });
+      const before = await jobs.listIndexes().toArray();
+      const report = await inspectAgendaIndexes(queue, collection);
+      const lock = report.find(row => row.name === 'findAndLockNextJobIndex');
+      assert.equal(lock?.index, 'conflicting');
+      assert.equal(lock?.physicalName, undefined);
+      await assert.rejects(requireAgendaIndexes(queue, collection), /not ready/);
+      await assert.rejects(prepareAgendaIndexes(owner, { db: address, collection }, 'ensure'), /Conflicting/);
+      assert.deepEqual(await jobs.listIndexes().toArray(), before);
+    });
+  }
 
   it('upgrades the fallback collection without touching legacy singles, locks or verified aliases', async () => {
     const jobs = app.collection('agendaJobs');

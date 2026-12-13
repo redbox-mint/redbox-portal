@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import type { PersistenceIndexInspection } from '../persistence/indexes';
 import { isDeepStrictEqual } from 'node:util';
 import type { Db, Document } from 'mongodb';
@@ -58,6 +59,7 @@ export async function inspectAgendaIndexes(db: Db, collection = 'agendaJobs'): P
     const equivalent = (index: (typeof indexes)[number]) =>
       JSON.stringify(index.key) === JSON.stringify(definition.keys) &&
       Boolean(index.unique) === Boolean(definition.partialFilterExpression) &&
+      !index.prepareUnique &&
       !index.sparse &&
       !index.hidden &&
       isDeepStrictEqual(index.partialFilterExpression, definition.partialFilterExpression) &&
@@ -107,27 +109,34 @@ async function preflight(db: Db, collection: string, missing: Definition[]) {
   }
 }
 
+/** Shared queue transport for maintenance and runtime readiness. */
+export async function agendaDatabase(owner: PersistenceOwner, options: AgendaQueueOptions): Promise<Db> {
+  const datastore = owner.config.datastores?.mongodb as { url?: unknown } | undefined;
+  const address = options.db || (typeof datastore?.url === 'string' ? datastore.url : undefined);
+  if (!address) return mongoDatabase(owner, 'mongodb');
+  const configured = Number(options.connectionTimeoutMs);
+  const timeout = Number.isFinite(configured) && configured > 0 ? Math.ceil(configured) : 30000;
+  const mongoOptions = {
+    socketTimeoutMS: 30000,
+    waitQueueTimeoutMS: 30000,
+    ...options.mongoOptions,
+    serverSelectionTimeoutMS: timeout,
+    connectTimeoutMS: timeout,
+  };
+  // Native handles are cached by resource name before pool resolution. Include the database
+  // URI and effective limits without exposing credentials or tying the handle to a collection.
+  const binding = createHash('sha256')
+    .update(JSON.stringify([address, mongoOptions]))
+    .digest('hex');
+  return mongoResourceDatabase(owner, 'agenda:' + binding, { mongoUrl: address, mongoOptions });
+}
+
 export async function prepareAgendaIndexes(
   owner: PersistenceOwner,
   options: AgendaQueueOptions,
   mode: 'inspect' | 'ensure'
 ) {
-  const datastore = owner.config.datastores?.mongodb as { url?: unknown } | undefined;
-  const address = options.db || (typeof datastore?.url === 'string' ? datastore.url : undefined);
-  const configured = Number(options.connectionTimeoutMs);
-  const timeout = Number.isFinite(configured) && configured > 0 ? Math.ceil(configured) : 30000;
-  const db = address
-    ? await mongoResourceDatabase(owner, 'agenda', {
-        mongoUrl: address,
-        mongoOptions: {
-          socketTimeoutMS: 30000,
-          waitQueueTimeoutMS: 30000,
-          ...options.mongoOptions,
-          serverSelectionTimeoutMS: timeout,
-          connectTimeoutMS: timeout,
-        },
-      })
-    : await mongoDatabase(owner, 'mongodb');
+  const db = await agendaDatabase(owner, options);
   const collection = options.collection || 'agendaJobs';
   const before = await inspectAgendaIndexes(db, collection);
   if (mode !== 'ensure') return before;
