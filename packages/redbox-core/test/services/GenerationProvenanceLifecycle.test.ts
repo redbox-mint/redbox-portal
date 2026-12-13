@@ -1,3 +1,4 @@
+import { installProfileFixture } from './generation-profile-fixture';
 import { expect } from 'chai';
 import * as sinon from 'sinon';
 import { Services as ProvenanceServices } from '../../src/services/GenerationProvenanceService';
@@ -36,6 +37,7 @@ describe('Generation provenance commit recovery', () => {
     });
   }
   beforeEach(() => {
+    installProfileFixture();
     originals = new Map(names.map(name => [name, Reflect.get(globalThis, name)]));
     savedMetadata = { title: 'title value', description: 'description value' };
     rows = []; beforeCreate = undefined; beforeFinalise = undefined; beforeRunUpdate = undefined;

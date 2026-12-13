@@ -1,3 +1,4 @@
+import { installProfileFixture } from './generation-profile-fixture';
 import { installModelFixture } from './generation-model-fixture';
 import { expect } from 'chai';
 import * as sinon from 'sinon';
@@ -80,6 +81,7 @@ describe('Generation bootstrap and deployment lifecycle', () => {
     });
   }
   beforeEach(async () => {
+    installProfileFixture();
     installModelFixture();
     sinon.stub(require('../../src/persistence/knowledge/runtime'), 'getKnowledgeRepository').returns({
       collections: (brandId: string, keys: string[]) => KnowledgeCollection.find({ brandId, key: { in: keys } }),

@@ -86,7 +86,7 @@ export function installModelFixture() {
         .updateOne({ ...scope(saved), status: saved.status, contentHash: saved.contentHash })
         .set({ status: 'deleting' }),
     async releaseDeployment(saved, status) {
-      await version()
+      return version()
         .updateOne({ ...scope(saved), status: 'deleting' })
         .set({ status });
     },

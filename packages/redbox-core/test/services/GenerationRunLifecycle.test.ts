@@ -1,3 +1,4 @@
+import { installProfileFixture } from './generation-profile-fixture';
 import { expect } from 'chai';
 import * as sinon from 'sinon';
 import { generation } from '../../src/config/generation.config';
@@ -34,6 +35,7 @@ describe('Generation run lifecycle', () => {
   }
 
   beforeEach(() => {
+    installProfileFixture();
     originals = new Map(globalNames.map(name => [name, Reflect.get(globalThis, name)]));
     rows = [];
     artifacts = [];

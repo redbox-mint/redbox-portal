@@ -1,3 +1,4 @@
+import { installProfileFixture } from './generation-profile-fixture';
 import { installModelFixture } from './generation-model-fixture';
 import { strict as assert } from 'node:assert';
 import * as sinon from 'sinon';
@@ -53,6 +54,7 @@ describe('Generation model Admin service', () => {
     });
   }
   beforeEach(() => {
+    installProfileFixture();
     installModelFixture();
     originals = new Map(['sails', 'GenerationModelConnection', 'GenerationModelDeployment', 'GenerationProfile', 'GenerationProfileVersion', 'AppConfigService']
       .map(name => [name, Reflect.get(globalThis, name)]));

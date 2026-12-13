@@ -1,3 +1,4 @@
+import { installProfileFixture } from './generation-profile-fixture';
 import { installModelFixture } from './generation-model-fixture';
 import { Services as SchemaServices } from '../../src/services/GenerationSchemaService';
 import { Services as PromptServices } from '../../src/services/GenerationPromptService';
@@ -28,6 +29,7 @@ describe('Generation worker lifecycle', () => {
   }
 
   beforeEach(async () => {
+    installProfileFixture();
     installModelFixture();
     originals = new Map(names.map(name => [name, Reflect.get(globalThis, name)]));
     loseClaim = false;
