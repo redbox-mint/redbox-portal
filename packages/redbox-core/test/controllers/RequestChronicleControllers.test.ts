@@ -10,6 +10,8 @@ import { Controllers as BrandingAppControllers } from '../../src/controllers/Bra
 import { Controllers as TranslationControllers } from '../../src/controllers/TranslationController';
 import { serverError } from '../../src/responses/serverError';
 import { RequestChronicleHelper } from '../../src/utilities/RequestChronicle';
+import { stubVocabularyPersistence } from '../fixtures/vocabulary-stubs';
+import { repositoryFixtures } from '../helpers/repositoryFixtures';
 import { createSinonStubLogger } from '../logger.test';
 
 type StubLogger = ReturnType<typeof createSinonStubLogger>;
@@ -59,7 +61,6 @@ describe('Request chronicle controller integration', function () {
       getRulesFromPath: sinon.stub().returns([{}]),
       canWrite: sinon.stub().returns(true),
     };
-    (global as any).Vocabulary = { findOne: sinon.stub().resolves({ id: 'vocab-1', branding: 'brand-1' }) };
   });
 
   afterEach(function () {
@@ -292,12 +293,19 @@ describe('Request chronicle controller integration', function () {
           importRvaVocabulary: sinon.stub().rejects(new Error('Unknown RVA version')),
           syncRvaVocabulary: sinon.stub().rejects(new Error('Unknown RVA version')),
         };
+        if (method === 'sync') {
+          stubVocabularyPersistence();
+          repositoryFixtures.Vocabulary = { findOne: sinon.stub().resolves({ id: 'vocab-1', branding: 'brand-1' }) };
+        }
         const controller = new VocabularyControllers.Vocabulary();
         const req = createReq({ body: { rvaId: 'rva-1' }, params: { id: 'vocab-1' } });
         const res = createRes();
 
         await controller[method](req, res as unknown as Sails.Res);
 
+        if (method === 'sync') {
+          sinon.assert.calledOnceWithExactly(repositoryFixtures.Vocabulary.findOne, { id: 'vocab-1', branding: 'brand-1' });
+        }
         expect(res.statusCode).to.equal(400);
         expect(res.body).to.deep.include({ message: 'Unknown RVA version' });
         expect(chronicle(req).displayErrors).to.have.length(1);
