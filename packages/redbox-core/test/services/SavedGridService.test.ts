@@ -1,3 +1,5 @@
+import sinon from 'sinon';
+import { stubSavedGrids, type SavedGridDocument as Row } from '../helpers/SavedGridMongoFake';
 import assert from 'node:assert/strict';
 import { of } from 'rxjs';
 import { ObjectId } from 'mongodb';
@@ -10,6 +12,16 @@ import { WaterlineModels } from '../../src/waterline-models';
 import { ServiceExports } from '../../src/services';
 import { policies } from '../../src/config/policies.config';
 const scope = { brandId: 'brand-a', portal: 'one' };
+const defaultCaller = {
+  brand: { id: scope.brandId, name: 'default', css: '', roles: [] },
+  portal: scope.portal,
+  user: {},
+  roles: [],
+};
+function visual(row: Awaited<ReturnType<Services.SavedGrids['read']>>) {
+  assert.ok(row.mode !== 'graphql');
+  return row;
+}
 const definition = () => ({
   version: 1 as const,
   name: 'Plans',
@@ -19,13 +31,6 @@ const definition = () => ({
   sort: null,
   pageSize: 25 as const,
 });
-type Row = {
-  _id: ObjectId;
-  brandId: string;
-  portal: string;
-  revision: number;
-  definition: ReturnType<typeof definition>;
-};
 const originals = new Map<string, unknown>();
 const setGlobal = (key: string, value: unknown) => {
   if (!originals.has(key)) originals.set(key, Reflect.get(globalThis, key));
@@ -68,7 +73,6 @@ describe('Saved grids persistence boundary', () => {
           }),
         }),
       }),
-      findOne: async (criteria: object) => rows.find(row => matches(row, criteria)) ?? null,
       findOneAndUpdate: async (criteria: object, update: { $set: object }) => {
         const row = rows.find(row => matches(row, criteria));
         if (!row) return null;
@@ -82,10 +86,7 @@ describe('Saved grids persistence boundary', () => {
         return { deletedCount: 1 };
       },
     };
-    setGlobal('SavedGrid', {
-      tableName: 'savedgrid',
-      getDatastore: () => ({ manager: { collection: () => collection }, driver: { mongodb: { ObjectId } } }),
-    });
+    stubSavedGrids(collection);
     setGlobal('RecordGraphqlService', {
       execute: async (caller: unknown) => {
         discoveredCaller = caller;
@@ -95,6 +96,7 @@ describe('Saved grids persistence boundary', () => {
     service = new Services.SavedGrids();
   });
   afterEach(() => {
+    sinon.restore();
     for (const [key, value] of originals) Reflect.set(globalThis, key, value);
     originals.clear();
   });
@@ -111,13 +113,13 @@ describe('Saved grids persistence boundary', () => {
       sortable: false,
     });
     const grid = { ...definition(), columns: ['metadata:/people'] };
-    const saved = await service.create(scope, grid, {});
-    assert.deepEqual((await service.read(scope, saved.id)).columns, grid.columns);
+    const saved = await service.create(scope, grid, defaultCaller);
+    assert.deepEqual(visual(await service.read(scope, saved.id)).columns, grid.columns);
     await assert.rejects(
       service.create(
         scope,
         { ...grid, sort: { fieldId: 'metadata:/people', direction: 'asc', expectedScalarType: 'STRING' } },
-        {}
+        defaultCaller
       )
     );
     await assert.rejects(
@@ -127,7 +129,7 @@ describe('Saved grids persistence boundary', () => {
           ...grid,
           filters: [{ fieldId: 'metadata:/people', operator: 'eq', values: ['x'], expectedScalarType: 'STRING' }],
         },
-        {}
+        defaultCaller
       )
     );
   });
@@ -148,8 +150,8 @@ describe('Saved grids persistence boundary', () => {
         operator: 'iprefix',
         values: ['ALP'],
       };
-      const saved = await service.create(scope, { ...definition(), filters: [filter] }, {});
-      assert.deepEqual((await service.read(scope, saved.id)).filters, [filter]);
+      const saved = await service.create(scope, { ...definition(), filters: [filter] }, defaultCaller);
+      assert.deepEqual(visual(await service.read(scope, saved.id)).filters, [filter]);
       for (const values of [[], [''], ['\ud800'], ['x\udfff']]) {
         await assert.rejects(
           service.create(
@@ -158,7 +160,7 @@ describe('Saved grids persistence boundary', () => {
               ...definition(),
               filters: [{ ...filter, values }],
             },
-            {}
+            defaultCaller
           ),
           (e: SavedGridError) => e.code === 'invalid-definition'
         );
@@ -190,27 +192,27 @@ describe('Saved grids persistence boundary', () => {
       expectedCardinality: 'LIST',
     };
     const grid = { ...definition(), filters: [filter], sort };
-    const saved = await service.create(scope, grid, {});
-    const reopened = await service.read(scope, saved.id);
+    const saved = await service.create(scope, grid, defaultCaller);
+    const reopened = visual(await service.read(scope, saved.id));
     assert.deepEqual(reopened.filters, grid.filters);
     assert.deepEqual(reopened.sort, sort);
     // Legacy definitions without expectedCardinality are scalar and require repair.
     const { expectedCardinality: _filter, ...legacyFilter } = filter;
     const { expectedCardinality: _sort, ...legacySort } = sort;
     await assert.rejects(
-      service.update(scope, saved.id, 1, { ...grid, filters: [legacyFilter] }, {}),
+      service.update(scope, saved.id, 1, { ...grid, filters: [legacyFilter] }, defaultCaller),
       (e: SavedGridError) => e.code === 'filter-cardinality-changed'
     );
     await assert.rejects(
-      service.update(scope, saved.id, 1, { ...grid, sort: legacySort }, {}),
+      service.update(scope, saved.id, 1, { ...grid, sort: legacySort }, defaultCaller),
       (e: SavedGridError) => e.code === 'sort-cardinality-changed'
     );
     await assert.rejects(
-      service.create(scope, { ...grid, filters: [{ ...filter, expectedCardinality: 'SCALAR' }] }, {}),
+      service.create(scope, { ...grid, filters: [{ ...filter, expectedCardinality: 'SCALAR' }] }, defaultCaller),
       (e: SavedGridError) => e.code === 'filter-cardinality-changed'
     );
     await assert.rejects(
-      service.create(scope, { ...grid, filters: [{ ...filter, expectedCardinality: 'MANY' }] }, {}),
+      service.create(scope, { ...grid, filters: [{ ...filter, expectedCardinality: 'MANY' }] }, defaultCaller),
       (e: SavedGridError) => e.code === 'invalid-definition'
     );
     // A field that becomes scalar again rejects saved LIST semantics.
@@ -218,15 +220,16 @@ describe('Saved grids persistence boundary', () => {
       (field as { id: string }).id === filter.fieldId ? { ...field, repeating: false, cardinality: 'SCALAR' } : field
     );
     await assert.rejects(
-      service.update(scope, saved.id, 1, { ...grid, sort: legacySort }, {}),
+      service.update(scope, saved.id, 1, { ...grid, sort: legacySort }, defaultCaller),
       (e: SavedGridError) => e.code === 'filter-cardinality-changed'
     );
     await assert.rejects(
-      service.update(scope, saved.id, 1, { ...grid, filters: [] }, {}),
+      service.update(scope, saved.id, 1, { ...grid, filters: [] }, defaultCaller),
       (e: SavedGridError) => e.code === 'sort-cardinality-changed'
     );
     assert.equal(
-      (await service.update(scope, saved.id, 1, { ...grid, filters: [legacyFilter], sort: legacySort }, {})).revision,
+      (await service.update(scope, saved.id, 1, { ...grid, filters: [legacyFilter], sort: legacySort }, defaultCaller))
+        .revision,
       2
     );
   });
@@ -244,20 +247,24 @@ describe('Saved grids persistence boundary', () => {
       sortable: false,
     });
     const grid = { ...definition(), columns: [id] };
-    const saved = await service.create(scope, grid, {});
-    assert.deepEqual((await service.read(scope, saved.id)).columns, [id]);
+    const saved = await service.create(scope, grid, defaultCaller);
+    assert.deepEqual(visual(await service.read(scope, saved.id)).columns, [id]);
     await assert.rejects(
-      service.create(scope, { ...grid, sort: { fieldId: id, direction: 'asc', expectedScalarType: 'STRING' } }, {})
+      service.create(
+        scope,
+        { ...grid, sort: { fieldId: id, direction: 'asc', expectedScalarType: 'STRING' } },
+        defaultCaller
+      )
     );
     await assert.rejects(
       service.create(
         scope,
         { ...grid, filters: [{ fieldId: id, operator: 'eq', values: ['x'], expectedScalarType: 'STRING' }] },
-        {}
+        defaultCaller
       )
     );
     fields = [{ id, scalarType: 'OBJECT', selectable: false }];
-    await assert.rejects(service.create(scope, grid, {}));
+    await assert.rejects(service.create(scope, grid, defaultCaller));
   });
   it('persists explicit GraphQL definitions only after the parent read executor accepts them', async () => {
     const raw = {
@@ -275,7 +282,7 @@ describe('Saved grids persistence boundary', () => {
         return { status: 200, data: { data: { records: { nodes: [] } } } };
       },
     });
-    const caller = { user: 'admin' };
+    const caller = { ...defaultCaller, user: { username: 'admin' } };
     const saved = await service.create(scope, raw, caller);
     await assert.rejects(
       service.create(
@@ -329,16 +336,16 @@ describe('Saved grids persistence boundary', () => {
         variables: { extra: nested(30, array) },
         resultPath: [],
       };
-      const saved = await service.create(scope, raw, {});
+      const saved = await service.create(scope, raw, defaultCaller);
       const before = rows.length;
       for (const depth of [31, 32, 1000]) {
         const invalid = { ...raw, variables: { extra: nested(depth, array) } };
         await assert.rejects(
-          service.create(scope, invalid, {}),
+          service.create(scope, invalid, defaultCaller),
           (e: SavedGridError) => e.code === 'invalid-definition'
         );
         await assert.rejects(
-          service.update(scope, saved.id, 1, invalid, {}),
+          service.update(scope, saved.id, 1, invalid, defaultCaller),
           (e: SavedGridError) => e.code === 'invalid-definition'
         );
       }
@@ -350,7 +357,7 @@ describe('Saved grids persistence boundary', () => {
     }
   });
   it('exposes bounded actual schema tooling and handles missing schema safely', async () => {
-    const caller = { user: 'admin' };
+    const caller = { ...defaultCaller, user: { username: 'admin' } };
     let received: unknown;
     let requestedScope: unknown;
     setGlobal('RecordGraphqlService', {
@@ -377,7 +384,7 @@ describe('Saved grids persistence boundary', () => {
     assert.ok(!JSON.stringify(policies.SavedGridController).includes('isWebServiceAuthenticated'));
   });
   it('persists stable IDs across fresh services and isolates brand and portal', async () => {
-    const caller = { user: 'current' };
+    const caller = { ...defaultCaller, user: { username: 'current' } };
     const saved = await service.create(scope, definition(), caller);
     assert.equal(discoveredCaller, caller);
     assert.match(saved.id, /^[a-f0-9]{24}$/);
@@ -396,10 +403,10 @@ describe('Saved grids persistence boundary', () => {
     assert.equal(rows.length, 1);
   });
   it('admits only one update from simultaneous editors and checks delete revisions', async () => {
-    const saved = await service.create(scope, definition(), {});
+    const saved = await service.create(scope, definition(), defaultCaller);
     const results = await Promise.allSettled([
-      service.update(scope, saved.id, 1, { ...definition(), name: 'First' }, {}),
-      service.update(scope, saved.id, 1, { ...definition(), name: 'Second' }, {}),
+      service.update(scope, saved.id, 1, { ...definition(), name: 'First' }, defaultCaller),
+      service.update(scope, saved.id, 1, { ...definition(), name: 'Second' }, defaultCaller),
     ]);
     assert.equal(results.filter(result => result.status === 'fulfilled').length, 1);
     const failed = results.find(result => result.status === 'rejected');
@@ -435,20 +442,26 @@ describe('Saved grids persistence boundary', () => {
       },
     ]) {
       assert.equal(savedGridDefinition.safeParse(invalid).success, false);
-      await assert.rejects(service.create(scope, invalid, {}), (e: SavedGridError) => e.code === 'invalid-definition');
+      await assert.rejects(
+        service.create(scope, invalid, defaultCaller),
+        (e: SavedGridError) => e.code === 'invalid-definition'
+      );
     }
     assert.equal(rows.length, 0);
   });
   it('revalidates current capabilities and blocks partial discovery responses', async () => {
     fields = [];
-    await assert.rejects(service.create(scope, definition(), {}), (e: SavedGridError) => e.code === 'schema-changed');
+    await assert.rejects(
+      service.create(scope, definition(), defaultCaller),
+      (e: SavedGridError) => e.code === 'schema-changed'
+    );
     setGlobal('RecordGraphqlService', {
       execute: async () => ({
         status: 200,
         data: { errors: [{ message: 'private' }], data: { recordFields: { fields: [] } } },
       }),
     });
-    await assert.rejects(service.create(scope, definition(), {}), SavedGridError);
+    await assert.rejects(service.create(scope, definition(), defaultCaller), SavedGridError);
     assert.equal(rows.length, 0);
   });
   it('rejects bad scalar operands and unsupported operations when bypassing UI', async () => {
@@ -473,7 +486,7 @@ describe('Saved grids persistence boundary', () => {
             ...definition(),
             filters: [{ fieldId: 'metadata:/title', expectedScalarType: 'INTEGER', operator: 'eq', values }],
           },
-          {}
+          defaultCaller
         ),
         SavedGridError
       );
@@ -487,7 +500,7 @@ describe('Saved grids persistence boundary', () => {
             { fieldId: 'metadata:/title', expectedScalarType: 'INTEGER', operator: 'between', values: ['5', '1'] },
           ],
         },
-        {}
+        defaultCaller
       ),
       SavedGridError
     );
@@ -498,7 +511,7 @@ describe('Saved grids persistence boundary', () => {
           ...definition(),
           filters: [{ fieldId: 'metadata:/title', expectedScalarType: 'INTEGER', operator: 'contains', values: ['x'] }],
         },
-        {}
+        defaultCaller
       ),
       SavedGridError
     );
@@ -547,8 +560,8 @@ describe('Saved grids persistence boundary', () => {
     await controller.create(req as unknown as Sails.Req, res);
     assert.equal(controller.response?.status, 400);
     assert.equal(rows.length, 0);
-    const saved = await service.create(scope, definition(), {});
-    await service.update(scope, saved.id, 1, definition(), {});
+    const saved = await service.create(scope, definition(), defaultCaller);
+    await service.update(scope, saved.id, 1, definition(), defaultCaller);
     await controller.update(
       {
         ...req,
@@ -601,17 +614,20 @@ describe('Saved grids persistence boundary', () => {
         sortable: true,
       },
     ];
-    const saved = await service.create(scope, numeric, {});
-    assert.equal(saved.filters[0].expectedScalarType, 'NUMBER');
+    const saved = await service.create(scope, numeric, defaultCaller);
+    assert.equal(visual(saved).filters[0].expectedScalarType, 'NUMBER');
     fields = [{ ...fields[0], scalarType: 'STRING' }];
     await assert.rejects(
-      service.update(scope, saved.id, 1, numeric, {}),
+      service.update(scope, saved.id, 1, numeric, defaultCaller),
       (e: SavedGridError) => e.code === 'filter-type-changed'
     );
     const legacy = { ...numeric, filters: [{ fieldId: 'metadata:/title', operator: 'eq', values: ['1.0'] }] };
-    await assert.rejects(service.create(scope, legacy, {}), (e: SavedGridError) => e.code === 'filter-type-changed');
+    await assert.rejects(
+      service.create(scope, legacy, defaultCaller),
+      (e: SavedGridError) => e.code === 'filter-type-changed'
+    );
     const repaired = { ...numeric, filters: [{ ...numeric.filters[0], expectedScalarType: 'STRING' }] };
-    assert.equal((await service.update(scope, saved.id, 1, repaired, {})).revision, 2);
+    assert.equal((await service.update(scope, saved.id, 1, repaired, defaultCaller)).revision, 2);
   });
   it('uses the collection timestamp grammar for both create and update', async () => {
     fields = [
@@ -631,7 +647,7 @@ describe('Saved grids persistence boundary', () => {
       ...definition(),
       filters: [{ fieldId: 'metadata:/title', expectedScalarType: 'DATETIME', operator: 'eq', values: [value] }],
     });
-    const saved = await service.create(scope, grid('2026-01-01T00:00:00.123Z'), {});
+    const saved = await service.create(scope, grid('2026-01-01T00:00:00.123Z'), defaultCaller);
     for (const invalid of [
       '2026-01-01T00:00:00.1234Z',
       '2026-02-30T00:00:00Z',
@@ -640,21 +656,21 @@ describe('Saved grids persistence boundary', () => {
       '2026-01-01T00:00:00',
     ]) {
       await assert.rejects(
-        service.create(scope, grid(invalid), {}),
+        service.create(scope, grid(invalid), defaultCaller),
         (e: SavedGridError) => e.code === 'invalid-definition'
       );
       await assert.rejects(
-        service.update(scope, saved.id, 1, grid(invalid), {}),
+        service.update(scope, saved.id, 1, grid(invalid), defaultCaller),
         (e: SavedGridError) => e.code === 'invalid-definition'
       );
     }
     assert.equal((await service.read(scope, saved.id)).revision, 1);
-    assert.equal((await service.update(scope, saved.id, 1, grid('2028-02-29t12:00:00.1z'), {})).revision, 2);
+    assert.equal((await service.update(scope, saved.id, 1, grid('2028-02-29t12:00:00.1z'), defaultCaller)).revision, 2);
   });
   it('paginates beyond 500 saved grids while keeping every entry readable and deletable', async () => {
     for (let index = 0; index < 501; index++)
       rows.push({ _id: new ObjectId(), ...scope, revision: 1, definition: definition() });
-    const created = await service.create(scope, definition(), {});
+    const created = await service.create(scope, definition(), defaultCaller);
     const ids: string[] = [];
     let after: string | undefined;
     do {
@@ -686,10 +702,9 @@ describe('Saved grids persistence boundary', () => {
         throw new Error('CATALOGUE_LIMIT: >1000 fields');
       },
     });
-    const caller = { brand: { id: 'brand-a' }, portal: 'one', user: {}, roles: [] };
-    assert.deepEqual(await service.stages(caller, 'plan'), { stages: ['draft', 'review'] });
+    assert.deepEqual(await service.stages(defaultCaller, 'plan'), { stages: ['draft', 'review'] });
     setGlobal('RecordTypesService', { get: () => of(null) });
-    await assert.rejects(service.stages(caller, 'unknown'), (e: SavedGridError) => e.status === 404);
+    await assert.rejects(service.stages(defaultCaller, 'unknown'), (e: SavedGridError) => e.status === 404);
   });
   it('rejects NUMBER-to-STRING sort drift on create/update until explicitly repaired', async () => {
     fields = [
@@ -709,20 +724,26 @@ describe('Saved grids persistence boundary', () => {
       ...definition(),
       sort: { fieldId: 'metadata:/title', direction: 'asc', expectedScalarType: 'NUMBER' },
     };
-    const saved = await service.create(scope, numeric, {});
-    assert.equal(saved.sort?.expectedScalarType, 'NUMBER');
+    const saved = await service.create(scope, numeric, defaultCaller);
+    assert.equal(visual(saved).sort?.expectedScalarType, 'NUMBER');
     fields = [{ ...fields[0], scalarType: 'STRING' }];
-    await assert.rejects(service.create(scope, numeric, {}), (e: SavedGridError) => e.code === 'sort-type-changed');
     await assert.rejects(
-      service.update(scope, saved.id, 1, numeric, {}),
+      service.create(scope, numeric, defaultCaller),
+      (e: SavedGridError) => e.code === 'sort-type-changed'
+    );
+    await assert.rejects(
+      service.update(scope, saved.id, 1, numeric, defaultCaller),
       (e: SavedGridError) => e.code === 'sort-type-changed'
     );
     const legacy = { ...numeric, sort: { fieldId: 'metadata:/title', direction: 'asc' } };
     await assert.rejects(
-      service.update(scope, saved.id, 1, legacy, {}),
+      service.update(scope, saved.id, 1, legacy, defaultCaller),
       (e: SavedGridError) => e.code === 'sort-type-changed'
     );
     const repaired = { ...numeric, sort: { ...numeric.sort, expectedScalarType: 'STRING' } };
-    assert.equal((await service.update(scope, saved.id, 1, repaired, {})).sort?.expectedScalarType, 'STRING');
+    assert.equal(
+      visual(await service.update(scope, saved.id, 1, repaired, defaultCaller)).sort?.expectedScalarType,
+      'STRING'
+    );
   });
 });

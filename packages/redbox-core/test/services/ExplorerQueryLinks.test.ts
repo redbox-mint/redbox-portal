@@ -1,13 +1,10 @@
+import { stubSavedGrids, type SavedGridDocument } from '../helpers/SavedGridMongoFake';
 import assert from 'node:assert/strict';
 import sinon from 'sinon';
 import { ObjectId } from 'mongodb';
 import type { GraphqlNamedQueryDefinition } from '@researchdatabox/sails-ng-common';
 import { Services as Editors } from '../../src/services/NamedQueryEditorService';
-import {
-  Services as Grids,
-  type SavedGridDocument,
-  type SavedGridDefinition,
-} from '../../src/services/SavedGridService';
+import { Services as Grids, type SavedGridDefinition } from '../../src/services/SavedGridService';
 import {
   explorerRecordType,
   namedQueryExplorerSources,
@@ -72,6 +69,7 @@ function matches(row: object, criteria: object): boolean {
 describe('Saved explorer publication contracts', () => {
   let rows: SavedGridDocument[];
   let previous: Record<string, unknown>;
+  let findGrids: sinon.SinonSpy;
   let findNamed: sinon.SinonStub;
   let editor: Editors.NamedQueryEditor;
   let grids: Grids.SavedGrids;
@@ -82,15 +80,11 @@ describe('Saved explorer publication contracts', () => {
   };
   beforeEach(() => {
     previous = Object.fromEntries(
-      ['sails', 'SavedGrid', 'SavedGridService', 'NamedQuery', 'RecordGraphqlService'].map(key => [
-        key,
-        Reflect.get(globalThis, key),
-      ])
+      ['sails', 'SavedGridService', 'RecordGraphqlService'].map(key => [key, Reflect.get(globalThis, key)])
     );
     rows = [];
     Reflect.set(globalThis, 'sails', { config: { recordtype: { plan: { labels: { name: 'Research plan' } } } } });
     const collection = {
-      findOne: async (criteria: object) => rows.find(row => matches(row, criteria)),
       find: (criteria: object) => {
         let limit = Infinity;
         const cursor = {
@@ -108,12 +102,12 @@ describe('Saved explorer publication contracts', () => {
         return cursor;
       },
     };
-    Reflect.set(globalThis, 'SavedGrid', {
-      tableName: 'savedgrid',
-      getDatastore: () => ({ manager: { collection: () => collection }, driver: { mongodb: { ObjectId } } }),
-    });
+    findGrids = sinon.spy(collection, 'find');
+    stubSavedGrids(collection);
     findNamed = sinon.stub().resolves([]);
-    Reflect.set(globalThis, 'NamedQuery', { find: findNamed });
+    sinon
+      .stub(require('../../src/persistence/reference/runtime'), 'getReferenceRepositories')
+      .returns({ namedQueries: { listForBrand: findNamed } });
     Reflect.set(globalThis, 'RecordGraphqlService', {
       execute: sinon.stub().rejects(new Error('Raw draft must not execute')),
     });
@@ -168,6 +162,23 @@ describe('Saved explorer publication contracts', () => {
       code: 'NAMED_QUERY_CREATE_FORBIDDEN',
     });
   });
+  it('resolves distinct local links in one scoped read and excludes foreign portals', async () => {
+    const first = add();
+    const second = add(visual());
+    const linked = candidate(String(first._id));
+    const result = await namedQueryExplorerSources(scope, [
+      linked,
+      linked,
+      candidate(String(second._id)),
+      candidate(String(add()._id), 1, 'other'),
+    ]);
+    assert.equal(findGrids.callCount, 1);
+    assert.deepEqual(findGrids.firstCall.args, [{ ...scope, _id: { $in: [first._id, second._id] } }]);
+    assert.deepEqual(
+      result.map(row => row.sourceSavedQuery?.id),
+      [String(first._id), String(first._id), String(second._id), undefined]
+    );
+  });
   it('reports multiple publications, revision drift, author and missing sources without following other portals', async () => {
     const row = add(raw(), { revision: 2, updatedBy: { username: 'author', displayName: 'Query Author' } });
     const linked = candidate(String(row._id));
@@ -184,13 +195,15 @@ describe('Saved explorer publication contracts', () => {
             }),
           },
         ])
+        .map(row => ({ ...row, source: 'graphql' }))
+        .concat([{ name: 'ignored', source: 'database', graphql: JSON.stringify(linked.graphql) }])
     );
     const published = await publishedExplorations(scope, [{ id: String(row._id), revision: row.revision }]);
     assert.deepEqual(
       published[0].publishedAs,
       ['a', 'z'].map(name => ({ name, publishedRevision: 1, changedSincePublished: true }))
     );
-    assert.deepEqual(findNamed.firstCall.args[0], { branding: scope.brandId, source: 'graphql' });
+    assert.deepEqual(findNamed.firstCall.args[0], scope.brandId);
     const [resolved] = await namedQueryExplorerSources(scope, [linked]);
     assert.equal(resolved.sourceSavedQuery!.changedSincePublished, true);
     assert.equal(resolved.sourceSavedQuery!.name, row.definition.name);

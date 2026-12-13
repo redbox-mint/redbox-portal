@@ -2,6 +2,19 @@ import { defineContract, field, index, model } from '@prisma/orm-mongo/contract-
 
 export const contract = defineContract({
   models: {
+    SavedGrid: model('SavedGrid', {
+      collection: 'savedgrid',
+      fields: {
+        _id: field.objectId(),
+        brandId: field.string(),
+        portal: field.string(),
+        definition: field.json(),
+        revision: field.double(),
+        createdAt: field.string().optional(),
+        updatedAt: field.string().optional(),
+        updatedBy: field.json().optional(),
+      },
+    }),
     EmailTemplate: model('EmailTemplate', {
       collection: 'emailtemplate',
       fields: {

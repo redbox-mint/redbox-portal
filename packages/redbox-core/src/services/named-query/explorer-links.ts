@@ -12,7 +12,7 @@ import {
   savedGridDefinition,
   savedGridId,
   savedGridRevision,
-  savedGridStore,
+  savedGridRepository,
   SavedGridError,
   type SavedGridDefinition,
   type SavedGridScope,
@@ -52,12 +52,10 @@ export async function validateExplorerReference(
     return;
   if (!caller?.brand?.id || !caller.user?.username || caller.portal !== reference.portal)
     throw new SavedGridError(403, 'auth-required');
-  const { collection, ObjectId } = savedGridStore();
-  const row = await collection.findOne({
-    brandId: String(caller.brand.id),
-    portal: caller.portal,
-    _id: new ObjectId(reference.id),
-  });
+  const row = await savedGridRepository().read(
+    { brandId: String(caller.brand.id), portal: caller.portal },
+    reference.id
+  );
   if (!row) throw new SavedGridError(404, 'grid-missing');
   if (row.revision !== reference.revision) throw new SavedGridError(409, 'revision-conflict');
 }
@@ -105,7 +103,9 @@ export async function publishedExplorations<T extends { id: string; revision: nu
   grids: T[]
 ) {
   if (!grids.length) return [];
-  const rows = (await getReferenceRepositories().namedQueries.listForBrand(scope.brandId)).filter(row => row.source === 'graphql');
+  const rows = (await getReferenceRepositories().namedQueries.listForBrand(scope.brandId)).filter(
+    row => row.source === 'graphql'
+  );
   const publications = new Map<string, PublishedExplorerQuery[]>();
   const revisions = new Map(grids.map(grid => [grid.id, grid.revision]));
   for (const row of rows) {
@@ -125,7 +125,7 @@ export async function publishedExplorations<T extends { id: string; revision: nu
   }));
 }
 
-/** One scoped Mongo read for all linked sources on a named-query page. Never
+/** One scoped read for all linked sources on a named-query page. Never
  * resolve cross-portal IDs, even though named-query definitions are brand-wide. */
 export async function namedQueryExplorerSources<
   T extends { source?: unknown; valid?: boolean; graphql?: GraphqlNamedQueryOperation },
@@ -136,14 +136,13 @@ export async function namedQueryExplorerSources<
   const ids = [...new Set(references.filter(ref => ref?.portal === scope.portal).map(ref => ref!.id))];
   const sources = new Map<string, Omit<NamedQueryExplorerSource, 'publishedRevision' | 'changedSincePublished'>>();
   if (ids.length) {
-    const { collection, ObjectId } = savedGridStore();
-    const rows = await collection.find({ ...scope, _id: { $in: ids.map(id => new ObjectId(id)) } }).toArray();
+    const rows = await savedGridRepository().sources(scope, ids);
     for (const row of rows) {
       const parsed = savedGridDefinition.safeParse(row.definition);
       if (!parsed.success) continue;
       const recordType = explorerRecordType(parsed.data);
-      sources.set(String(row._id), {
-        id: String(row._id),
+      sources.set(row.id, {
+        id: row.id,
         revision: row.revision,
         name: parsed.data.name,
         recordType,

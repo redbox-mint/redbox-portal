@@ -452,6 +452,8 @@ export type {
 } from './persistence/vocabulary/VocabularyRepositories';
 
 export {
+  initializeSavedGridPersistence,
+  getSavedGridRepository,
   initializeEmailPersistence,
   getEmailRepository,
   inspectEmailPersistence,
@@ -461,6 +463,7 @@ export {
   inspectBrandingPersistence,
   ensureBrandingPersistenceIndexes,
 } from './persistence/runtime';
+export type { SavedGridRepository, StoredGrid } from './persistence/saved-grid/SavedGridRepository';
 export type { EmailRepository, Live as EmailLiveRow, DraftRow as EmailDraftRow, EmailHistoryRow } from './persistence/email/EmailRepository';
 export type { BrandingRepository, BrandRow, BrandingHistoryRow } from './persistence/branding/BrandingRepository';
 

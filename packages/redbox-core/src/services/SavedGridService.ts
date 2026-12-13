@@ -1,5 +1,6 @@
 import { InvalidReadSchemaScopeError, type ReadSchemaScope } from '../record-graphql/schema-scope';
-import type { Db, ObjectId as MongoObjectId } from 'mongodb';
+import { getSavedGridRepository } from '../persistence/runtime';
+import type { StoredGrid } from '../persistence/saved-grid/SavedGridRepository';
 import type { ExplorerQueryAuthor } from '@researchdatabox/sails-ng-common';
 import { firstValueFrom } from 'rxjs';
 import { z } from 'zod';
@@ -105,28 +106,17 @@ export interface SavedGridRow extends Sails.WaterlineAttributes {
   definition: SavedGridDefinition;
   revision: number;
 }
-export interface SavedGridDocument {
-  _id: MongoObjectId;
-  brandId: string;
-  portal: string;
-  definition: SavedGridDefinition;
-  revision: number;
-  updatedAt?: string;
-  updatedBy?: ExplorerQueryAuthor;
-}
 export const savedGridListOptions = z.strictObject({
   q: z.string().trim().max(120).optional(),
   mode: z.enum(['visual', 'graphql']).optional(),
 });
 export type SavedGridListOptions = z.infer<typeof savedGridListOptions>;
-export function savedGridStore() {
-  const datastore = SavedGrid.getDatastore() as
-    | { manager?: Db; driver?: { mongodb?: { ObjectId?: typeof MongoObjectId } } }
-    | undefined;
-  const db = datastore?.manager,
-    ObjectId = datastore?.driver?.mongodb?.ObjectId;
-  if (!db || !ObjectId) throw new SavedGridError(503, 'persistence-failed');
-  return { collection: db.collection<SavedGridDocument>(SavedGrid.tableName), ObjectId };
+export function savedGridRepository() {
+  try {
+    return getSavedGridRepository();
+  } catch {
+    throw new SavedGridError(503, 'persistence-failed');
+  }
 }
 function author(caller: SavedGridCaller): ExplorerQueryAuthor | undefined {
   const user = caller?.user;
@@ -163,13 +153,13 @@ const discoveryQuery = `query SavedGridFields($type: String!, $stages: [String!]
 export namespace Services {
   export class SavedGrids extends services.Core.Service {
     protected override _exportedMethods = ['list', 'read', 'create', 'update', 'remove', 'stages', 'schema'];
-    private present(row: Pick<SavedGridDocument, '_id' | 'definition' | 'revision' | 'updatedAt' | 'updatedBy'>) {
+    private present(row: StoredGrid) {
       const parsed = savedGridDefinition.safeParse(row.definition);
       if (!parsed.success || !savedGridRevision.safeParse(row.revision).success)
         throw new SavedGridError(503, 'persistence-failed');
       return {
         ...parsed.data,
-        id: String(row._id),
+        id: row.id,
         revision: row.revision,
         updatedAt: row.updatedAt ?? null,
         updatedBy: row.updatedBy ?? null,
@@ -179,34 +169,11 @@ export namespace Services {
       const parsed = savedGridListOptions.safeParse(options);
       if (!parsed.success || (after !== undefined && !savedGridId.safeParse(after).success))
         throw new SavedGridError(400, 'invalid-definition');
-      const { q, mode } = parsed.data;
-      const escaped = q?.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-      const { collection, ObjectId } = this.native();
-      const rows = await collection
-        .find({
-          ...scope,
-          ...(after ? { _id: { $gt: new ObjectId(after) } } : {}),
-          ...(mode
-            ? mode === 'visual'
-              ? { 'definition.mode': { $ne: 'graphql' } }
-              : { 'definition.mode': 'graphql' }
-            : {}),
-          ...(escaped
-            ? {
-                $or: [
-                  { 'definition.name': { $regex: escaped, $options: 'i' } },
-                  { 'definition.recordType': { $regex: escaped, $options: 'i' } },
-                ],
-              }
-            : {}),
-        })
-        .sort({ _id: 1 })
-        .limit(101)
-        .toArray();
+      const rows = await savedGridRepository().list(scope, after, parsed.data);
       const page = rows.slice(0, 100);
       return {
         grids: page.map(row => this.present(row)),
-        next: rows.length > 100 ? String(page[page.length - 1]._id) : null,
+        next: rows.length > 100 ? page[page.length - 1].id : null,
       };
     }
     /** Discover variants without compiling/enumerating their fields. The parent's recordFields
@@ -257,8 +224,7 @@ export namespace Services {
       }
     }
     public async read(scope: SavedGridScope, id: string) {
-      const { collection, ObjectId } = this.native();
-      const row = await collection.findOne({ ...scope, _id: new ObjectId(id) });
+      const row = await savedGridRepository().read(scope, id);
       if (!row) throw new SavedGridError(404, 'grid-missing');
       return this.present(row);
     }
@@ -368,37 +334,23 @@ export namespace Services {
     }
     public async create(scope: SavedGridScope, input: unknown, caller: SavedGridCaller) {
       const definition = await this.validate(input, caller);
-      const { collection, ObjectId } = this.native();
-      const row = {
+      const row = await savedGridRepository().create({
         ...scope,
         definition,
         revision: 1,
-        _id: new ObjectId(),
         createdAt: new Date().toISOString(),
         updatedAt: new Date().toISOString(),
         ...(author(caller) ? { updatedBy: author(caller) } : {}),
-      };
-      await collection.insertOne(row);
+      });
       return this.present(row);
-    }
-    private native() {
-      return savedGridStore();
     }
     public async update(scope: SavedGridScope, id: string, revision: number, input: unknown, caller: SavedGridCaller) {
       const definition = await this.validate(input, caller);
-      const { collection, ObjectId } = this.native();
-      const row = await collection.findOneAndUpdate(
-        { ...scope, _id: new ObjectId(id), revision },
-        {
-          $set: {
-            definition,
-            revision: revision + 1,
-            updatedAt: new Date().toISOString(),
-            ...(author(caller) ? { updatedBy: author(caller) } : {}),
-          },
-        },
-        { returnDocument: 'after', includeResultMetadata: false }
-      );
+      const row = await savedGridRepository().update(scope, id, revision, {
+        definition,
+        updatedAt: new Date().toISOString(),
+        ...(author(caller) ? { updatedBy: author(caller) } : {}),
+      });
       if (!row) {
         await this.read(scope, id);
         throw new SavedGridError(409, 'revision-conflict');
@@ -406,9 +358,7 @@ export namespace Services {
       return this.present(row);
     }
     public async remove(scope: SavedGridScope, id: string, revision: number) {
-      const { collection, ObjectId } = this.native();
-      const result = await collection.deleteOne({ ...scope, _id: new ObjectId(id), revision });
-      if (!result.deletedCount) {
+      if (!(await savedGridRepository().remove(scope, id, revision))) {
         await this.read(scope, id);
         throw new SavedGridError(409, 'revision-conflict');
       }

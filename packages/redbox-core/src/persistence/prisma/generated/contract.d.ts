@@ -18,7 +18,7 @@ import type {
 } from '@prisma/orm-mongo/contract/types';
 
 export type StorageHash =
-  StorageHashBase<'ea4fe55efd1c26b55f4293a2b913f68a3817271e21af909deb46ff89b4665f40'>;
+  StorageHashBase<'adc673c52d9de92466ed01a215054152b9cb122fcb9b0cd05de72496b28b5c21'>;
 export type ExecutionHash = ExecutionHashBase<string>;
 export type ProfileHash =
   ProfileHashBase<'251b3ce23f6c9f561892e7c1af9d2cc941a13d64ba1aa7226b90036b09568cc3'>;
@@ -553,6 +553,16 @@ export type FieldOutputTypes = {
       readonly _id: CodecTypes['mongo/objectId@1']['output'];
       readonly role_users: CodecTypes['mongo/objectId@1']['output'] | null;
       readonly user_roles: CodecTypes['mongo/objectId@1']['output'] | null;
+    };
+    readonly SavedGrid: {
+      readonly _id: CodecTypes['mongo/objectId@1']['output'];
+      readonly brandId: CodecTypes['mongo/string@1']['output'];
+      readonly createdAt: CodecTypes['mongo/string@1']['output'] | null;
+      readonly definition: CodecTypes['mongo/json@1']['output'];
+      readonly portal: CodecTypes['mongo/string@1']['output'];
+      readonly revision: CodecTypes['mongo/double@1']['output'];
+      readonly updatedAt: CodecTypes['mongo/string@1']['output'] | null;
+      readonly updatedBy: CodecTypes['mongo/json@1']['output'] | null;
     };
     readonly SecurityEvent: {
       readonly _id: CodecTypes['mongo/objectId@1']['output'];
@@ -1256,6 +1266,16 @@ export type FieldInputTypes = {
       readonly _id: CodecTypes['mongo/objectId@1']['input'];
       readonly role_users: CodecTypes['mongo/objectId@1']['input'] | null;
       readonly user_roles: CodecTypes['mongo/objectId@1']['input'] | null;
+    };
+    readonly SavedGrid: {
+      readonly _id: CodecTypes['mongo/objectId@1']['input'];
+      readonly brandId: CodecTypes['mongo/string@1']['input'];
+      readonly createdAt: CodecTypes['mongo/string@1']['input'] | null;
+      readonly definition: CodecTypes['mongo/json@1']['input'];
+      readonly portal: CodecTypes['mongo/string@1']['input'];
+      readonly revision: CodecTypes['mongo/double@1']['input'];
+      readonly updatedAt: CodecTypes['mongo/string@1']['input'] | null;
+      readonly updatedBy: CodecTypes['mongo/json@1']['input'] | null;
     };
     readonly SecurityEvent: {
       readonly _id: CodecTypes['mongo/objectId@1']['input'];
@@ -1995,6 +2015,17 @@ export namespace Models {
     user_roles: CodecTypes['mongo/objectId@1']['output'] | null;
     readonly [RelationKeys]?: never;
   };
+  export type unbound_SavedGrid = {
+    _id: CodecTypes['mongo/objectId@1']['output'];
+    brandId: CodecTypes['mongo/string@1']['output'];
+    createdAt: CodecTypes['mongo/string@1']['output'] | null;
+    definition: CodecTypes['mongo/json@1']['output'];
+    portal: CodecTypes['mongo/string@1']['output'];
+    revision: CodecTypes['mongo/double@1']['output'];
+    updatedAt: CodecTypes['mongo/string@1']['output'] | null;
+    updatedBy: CodecTypes['mongo/json@1']['output'] | null;
+    readonly [RelationKeys]?: never;
+  };
   export type unbound_SecurityEvent = {
     _id: CodecTypes['mongo/objectId@1']['output'];
     actor: CodecTypes['mongo/json@1']['output'] | null;
@@ -2218,6 +2249,7 @@ export declare const models: {
     RecordType: Models.unbound_RecordType;
     Role: Models.unbound_Role;
     RoleMembership: Models.unbound_RoleMembership;
+    SavedGrid: Models.unbound_SavedGrid;
     SecurityEvent: Models.unbound_SecurityEvent;
     SiemDeliveryAttempt: Models.unbound_SiemDeliveryAttempt;
     ThemeConfig: Models.unbound_ThemeConfig;
@@ -3896,6 +3928,57 @@ type ContractBase = Omit<
                 readonly validationLevel: 'strict';
               };
             };
+            readonly savedgrid: {
+              readonly kind: 'mongo-collection';
+              readonly validator: {
+                readonly jsonSchema: {
+                  readonly additionalProperties: false;
+                  readonly bsonType: 'object';
+                  readonly properties: {
+                    readonly _id: { readonly bsonType: 'objectId' };
+                    readonly brandId: { readonly bsonType: 'string' };
+                    readonly createdAt: { readonly bsonType: readonly ['null', 'string'] };
+                    readonly definition: {
+                      readonly bsonType: readonly [
+                        'object',
+                        'array',
+                        'string',
+                        'double',
+                        'int',
+                        'long',
+                        'bool',
+                        'null',
+                      ];
+                    };
+                    readonly portal: { readonly bsonType: 'string' };
+                    readonly revision: { readonly bsonType: 'double' };
+                    readonly updatedAt: { readonly bsonType: readonly ['null', 'string'] };
+                    readonly updatedBy: {
+                      readonly bsonType: readonly [
+                        'object',
+                        'array',
+                        'string',
+                        'double',
+                        'int',
+                        'long',
+                        'bool',
+                        'null',
+                      ];
+                    };
+                  };
+                  readonly required: readonly [
+                    '_id',
+                    'brandId',
+                    'definition',
+                    'portal',
+                    'revision',
+                  ];
+                };
+                readonly kind: 'mongo-validator';
+                readonly validationAction: 'error';
+                readonly validationLevel: 'strict';
+              };
+            };
             readonly securityevent: {
               readonly kind: 'mongo-collection';
               readonly validator: {
@@ -4543,6 +4626,10 @@ type ContractBase = Omit<
     readonly role_users__user_roles: {
       readonly namespace: '__unbound__' & NamespaceId;
       readonly model: 'RoleMembership';
+    };
+    readonly savedgrid: {
+      readonly namespace: '__unbound__' & NamespaceId;
+      readonly model: 'SavedGrid';
     };
     readonly securityevent: {
       readonly namespace: '__unbound__' & NamespaceId;
@@ -7228,6 +7315,56 @@ type ContractBase = Omit<
                 readonly _id: { readonly field: '_id' };
                 readonly role_users: { readonly field: 'role_users' };
                 readonly user_roles: { readonly field: 'user_roles' };
+              };
+            };
+          };
+          readonly SavedGrid: {
+            readonly fields: {
+              readonly _id: {
+                readonly nullable: false;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/objectId@1' };
+              };
+              readonly brandId: {
+                readonly nullable: false;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/string@1' };
+              };
+              readonly createdAt: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/string@1' };
+              };
+              readonly definition: {
+                readonly nullable: false;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/json@1' };
+              };
+              readonly portal: {
+                readonly nullable: false;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/string@1' };
+              };
+              readonly revision: {
+                readonly nullable: false;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/double@1' };
+              };
+              readonly updatedAt: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/string@1' };
+              };
+              readonly updatedBy: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/json@1' };
+              };
+            };
+            readonly relations: Record<string, never>;
+            readonly storage: {
+              readonly collection: 'savedgrid';
+              readonly fields: {
+                readonly _id: { readonly field: '_id' };
+                readonly brandId: { readonly field: 'brandId' };
+                readonly createdAt: { readonly field: 'createdAt' };
+                readonly definition: { readonly field: 'definition' };
+                readonly portal: { readonly field: 'portal' };
+                readonly revision: { readonly field: 'revision' };
+                readonly updatedAt: { readonly field: 'updatedAt' };
+                readonly updatedBy: { readonly field: 'updatedBy' };
               };
             };
           };

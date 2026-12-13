@@ -65,6 +65,7 @@ sinon.stub(require('../src/persistence/progress/runtime'), 'initializeProgressPe
 sinon.stub(require('../src/persistence/harvest/runtime'), 'initializeHarvestPersistence').resolves();
 sinon.stub(require('../src/persistence/vocabulary/runtime'), 'initializeVocabularyPersistence').resolves();
 sinon.stub(require('../src/persistence/email/runtime'), 'initializeEmailPersistence').resolves();
+sinon.stub(require('../src/persistence/saved-grid/runtime'), 'initializeSavedGridPersistence').resolves();
 sinon.stub(require('../src/persistence/branding/runtime'), 'initializeBrandingPersistence').resolves();
 sinon.stub(require('../src/persistence/siem/runtime'), 'initializeSiemPersistence').resolves();
     sinon.stub(require('../src/persistence/figshare/runtime'), 'initializeFigsharePersistence').resolves();

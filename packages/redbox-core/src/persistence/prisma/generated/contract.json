@@ -144,6 +144,10 @@
       "model": "RoleMembership",
       "namespace": "__unbound__"
     },
+    "savedgrid": {
+      "model": "SavedGrid",
+      "namespace": "__unbound__"
+    },
     "securityevent": {
       "model": "SecurityEvent",
       "namespace": "__unbound__"
@@ -5113,6 +5117,96 @@
                 },
                 "user_roles": {
                   "field": "user_roles"
+                }
+              }
+            }
+          },
+          "SavedGrid": {
+            "fields": {
+              "_id": {
+                "nullable": false,
+                "type": {
+                  "codecId": "mongo/objectId@1",
+                  "kind": "scalar"
+                }
+              },
+              "brandId": {
+                "nullable": false,
+                "type": {
+                  "codecId": "mongo/string@1",
+                  "kind": "scalar"
+                }
+              },
+              "createdAt": {
+                "nullable": true,
+                "type": {
+                  "codecId": "mongo/string@1",
+                  "kind": "scalar"
+                }
+              },
+              "definition": {
+                "nullable": false,
+                "type": {
+                  "codecId": "mongo/json@1",
+                  "kind": "scalar"
+                }
+              },
+              "portal": {
+                "nullable": false,
+                "type": {
+                  "codecId": "mongo/string@1",
+                  "kind": "scalar"
+                }
+              },
+              "revision": {
+                "nullable": false,
+                "type": {
+                  "codecId": "mongo/double@1",
+                  "kind": "scalar"
+                }
+              },
+              "updatedAt": {
+                "nullable": true,
+                "type": {
+                  "codecId": "mongo/string@1",
+                  "kind": "scalar"
+                }
+              },
+              "updatedBy": {
+                "nullable": true,
+                "type": {
+                  "codecId": "mongo/json@1",
+                  "kind": "scalar"
+                }
+              }
+            },
+            "relations": {},
+            "storage": {
+              "collection": "savedgrid",
+              "fields": {
+                "_id": {
+                  "field": "_id"
+                },
+                "brandId": {
+                  "field": "brandId"
+                },
+                "createdAt": {
+                  "field": "createdAt"
+                },
+                "definition": {
+                  "field": "definition"
+                },
+                "portal": {
+                  "field": "portal"
+                },
+                "revision": {
+                  "field": "revision"
+                },
+                "updatedAt": {
+                  "field": "updatedAt"
+                },
+                "updatedBy": {
+                  "field": "updatedBy"
                 }
               }
             }
@@ -10378,6 +10472,75 @@
                 "validationLevel": "strict"
               }
             },
+            "savedgrid": {
+              "kind": "mongo-collection",
+              "validator": {
+                "jsonSchema": {
+                  "additionalProperties": false,
+                  "bsonType": "object",
+                  "properties": {
+                    "_id": {
+                      "bsonType": "objectId"
+                    },
+                    "brandId": {
+                      "bsonType": "string"
+                    },
+                    "createdAt": {
+                      "bsonType": [
+                        "null",
+                        "string"
+                      ]
+                    },
+                    "definition": {
+                      "bsonType": [
+                        "object",
+                        "array",
+                        "string",
+                        "double",
+                        "int",
+                        "long",
+                        "bool",
+                        "null"
+                      ]
+                    },
+                    "portal": {
+                      "bsonType": "string"
+                    },
+                    "revision": {
+                      "bsonType": "double"
+                    },
+                    "updatedAt": {
+                      "bsonType": [
+                        "null",
+                        "string"
+                      ]
+                    },
+                    "updatedBy": {
+                      "bsonType": [
+                        "object",
+                        "array",
+                        "string",
+                        "double",
+                        "int",
+                        "long",
+                        "bool",
+                        "null"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "_id",
+                    "brandId",
+                    "definition",
+                    "portal",
+                    "revision"
+                  ]
+                },
+                "kind": "mongo-validator",
+                "validationAction": "error",
+                "validationLevel": "strict"
+              }
+            },
             "securityevent": {
               "kind": "mongo-collection",
               "validator": {
@@ -11530,7 +11693,7 @@
         "kind": "mongo-database"
       }
     },
-    "storageHash": "ea4fe55efd1c26b55f4293a2b913f68a3817271e21af909deb46ff89b4665f40"
+    "storageHash": "adc673c52d9de92466ed01a215054152b9cb122fcb9b0cd05de72496b28b5c21"
   },
   "capabilities": {},
   "extensions": {},

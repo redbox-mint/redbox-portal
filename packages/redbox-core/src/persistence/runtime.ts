@@ -445,6 +445,7 @@ export function ensureBrandingPersistenceIndexes(app: Sails.Application): Promis
   );
 }
 
+export { initializeSavedGridPersistence, getSavedGridRepository } from './saved-grid/runtime';
 export { initializeEmailPersistence, getEmailRepository } from './email/runtime';
 export function inspectEmailPersistence(app: Sails.Application): Promise<PersistenceIndexInspection[]> {
   return (require('./email/preflight') as typeof import('./email/preflight')).inspectEmailPersistence(app);
