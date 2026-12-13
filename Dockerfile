@@ -170,7 +170,8 @@ COPY --from=builder --chown=node:node /opt/redbox-portal/config ./config
 COPY --from=builder --chown=node:node /opt/redbox-portal/bootstrap-data ./bootstrap-data
 COPY --from=builder --chown=node:node /opt/redbox-portal/language-defaults ./language-defaults
 COPY --from=runtime-files --chown=node:node /opt/redbox-portal/packages ./packages
-RUN rm -rf packages/redbox-hook-dev packages/sails-hook-redbox-pdfgen packages/redbox-core/scripts packages/redbox-core/prisma.config.ts packages/redbox-core/prisma.storage.config.ts
+RUN rm -rf packages/redbox-hook-dev packages/sails-hook-redbox-pdfgen \
+    packages/redbox-core/scripts/prisma-contract.cjs packages/redbox-core/prisma.config.ts packages/redbox-core/prisma.storage.config.ts
 COPY --from=builder --chown=node:node /opt/redbox-portal/views ./views
 COPY --from=prod-deps --chown=node:node /opt/redbox-portal/node_modules ./node_modules
 
