@@ -142,8 +142,20 @@ export function prismaReferenceRepositories(client: CorePrismaClient): Reference
       listForRecordTypes: ids => referenceOperation(() => ids.length
         ? list<WorkflowDefinition>('workflowstep', {}, undefined, prismaModelFilter({ recordType: { $in: ids.map(id) } }))
         : Promise.resolve([])),
-      setStartingConfig: (identity, recordType, config) => referenceOperation(() =>
-        patch<WorkflowDefinition>('workflowstep', { _id: id(identity), recordType: id(recordType), starting: true }, { config })),
+      setStartingConfig: (expected, target) =>
+        referenceOperation(() =>
+          patch<WorkflowDefinition>(
+            'workflowstep',
+            {
+              _id: id(expected.id),
+              recordType: id(expected.recordType),
+              starting: true,
+              config: expected.config,
+              form: expected.form ? id(expected.form) : null,
+            },
+            { config: { ...expected.config, form: target.name }, form: target.id }
+          )
+        ),
       listAll: () => referenceOperation(() => list<WorkflowDefinition>('workflowstep', {})),
       listForRecordType: (recordType, includeHidden = true) =>
         referenceOperation(() =>

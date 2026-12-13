@@ -75,7 +75,7 @@ export interface RecordTypeRepository {
 }
 export interface WorkflowRepository {
   listForRecordTypes(ids: readonly string[]): Promise<WorkflowDefinition[]>;
-  setStartingConfig(id: string, recordType: string, config: DefinitionValues): Promise<WorkflowDefinition | null>;
+  setStartingConfig(expected: WorkflowDefinition, target: FormDefinition): Promise<WorkflowDefinition | null>;
   listAll(): Promise<WorkflowDefinition[]>;
   listForRecordType(recordType: string, includeHidden?: boolean): Promise<WorkflowDefinition[]>;
   findByName(recordType: string, name: string): Promise<WorkflowDefinition | null>;

@@ -56,6 +56,7 @@ import {
 } from '../record-contract/core-contributors';
 
 type WorkflowStepLike = {
+  definitionOnly?: boolean;
   id: string;
   config: { form: string };
   starting?: boolean;
@@ -230,7 +231,7 @@ export namespace Services {
         `Bootstrapping form for workflow step: ${workflowStep.id} with form config: ${workflowStep.config.form}`
       );
       let form: unknown = await getReferenceRepositories().forms.listByName(workflowStep.config.form, brandingId);
-      if (sails.config.appmode.bootstrapAlways) {
+      if (!workflowStep.definitionOnly && sails.config.appmode.bootstrapAlways) {
         this.logger.verbose(`Destroying existing form definitions: ${workflowStep.config.form}`);
         await getReferenceRepositories().forms.removeByName(workflowStep.config.form, brandingId);
         form = null;
@@ -326,6 +327,7 @@ export namespace Services {
         this.logger.verbose(result);
       }
 
+      if (workflowStep.definitionOnly) return result;
       if (result) {
         this.logger.verbose(`Updating workflowstep ${workflowStep.id} to form: ${result.id}`);
         // update the workflow step to reference the form
