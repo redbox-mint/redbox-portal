@@ -33,12 +33,14 @@ describeMongo('MongoStorageService shared Mongo integration', function () {
 
     firstService = new Services.MongoStorageService();
     secondService = new Services.MongoStorageService();
-    firstService.recordCol = records;
-    firstService.deletedRecordCol = tombstones;
-    firstService.recordIdentityCol = identities;
-    secondService.recordCol = records;
-    secondService.deletedRecordCol = tombstones;
-    secondService.recordIdentityCol = identities;
+    // These unlifted instances share real collections without Sails model globals.
+    for (const adapter of [firstService, secondService]) {
+      adapter.recordCol = records;
+      adapter.deletedRecordCol = tombstones;
+      adapter.recordIdentityCol = identities;
+      adapter.getNativeRecordCollection = () => records;
+      adapter.getNativeTombstoneCollection = () => tombstones;
+    }
   });
 
   after(async function () {
@@ -78,6 +80,86 @@ describeMongo('MongoStorageService shared Mongo integration', function () {
       resolution: 'direct',
     };
   }
+
+  it('recovers a saved rendition intent across adapter instances and acknowledges only that revision', async function () {
+    const writer = new Services.MongoStorageService();
+    const restarted = new Services.MongoStorageService();
+    for (const adapter of [writer, restarted]) {
+      adapter.recordCol = records;
+      adapter.recordIdentityCol = identities;
+      adapter.getNativeRecordCollection = () => records;
+      adapter.getNativeTombstoneCollection = () => tombstones;
+    }
+    const oid = `rendition-${randomUUID()}`;
+    const initial = activeRecord(oid);
+    const token = randomUUID();
+    const intent = { token, modes: ['onCreate'], actor: { username: 'researcher' } };
+    const create = await writer.create({ id: 'brand-1' }, initial, { name: 'rdmp' }, {}, {
+      savedRevisionHookIntent: intent,
+    });
+    expect(create.success).to.equal(true);
+
+    expect(await restarted.pendingSavedRevisionHooks(50, '')).to.deep.equal([]);
+    expect(await writer.markSavedRevisionHooksReady(oid, token, 0)).to.equal(true);
+    const [created] = (await restarted.pendingSavedRevisionHooks(50, '')).filter((row: any) => row.oid === oid);
+    expect(created).to.include({ oid, brandId: 'brand-1', revision: 0 });
+    expect(created.intent.token).to.equal(token);
+
+    const next = await restarted.updateMeta({ id: 'brand-1' }, oid, initial, {}, {
+      precondition: { expectedRevision: 0, requireRevision: true }, savedRevisionHookIntent: intent,
+    });
+    expect(next.success).to.equal(true);
+    await writer.acknowledgeSavedRevisionHooks(created);
+    expect(await writer.pendingSavedRevisionHooks(50, '')).to.deep.equal([]);
+    expect(await writer.markSavedRevisionHooksReady(oid, token, 0)).to.equal(false);
+
+    // The last chained save write survives a crash and becomes recoverable
+    // when the initialising grace period expires.
+    await records.updateOne({ redboxOid: oid }, { $set: { 'savedRevisionHookIntent.dispatchAfter': Date.now() - 1 } });
+    const [updated] = (await writer.pendingSavedRevisionHooks(50, '')).filter((row: any) => row.oid === oid);
+    expect(updated).to.include({ oid, brandId: 'brand-1', revision: 1 });
+
+    await restarted.acknowledgeSavedRevisionHooks(updated);
+    expect(await records.findOne({ redboxOid: oid })).not.to.have.property('savedRevisionHookIntent');
+    await records.deleteOne({ redboxOid: oid });
+  });
+
+  it('never stores root runtime enrichment through native create, update or batch', async function () {
+    // Native collections are supplied directly; this focused suite does not lift Sails models.
+    const runtimeService = new Services.MongoStorageService();
+    runtimeService.recordIdentityCol = identities;
+    runtimeService.getNativeRecordCollection = () => records;
+    runtimeService.getNativeTombstoneCollection = () => tombstones;
+    const oid = `runtime-${randomUUID()}`;
+    const candidate = {
+      ...activeRecord(oid),
+      metadata: { relatedMetadata: { local: false }, title: 'Local' },
+      relatedMetadata: { activities: { status: 'empty', records: [], issues: [] } },
+      savedRevisionHookIntent: { token: 'incoming-value' },
+      integration: { doi: 'retained' },
+    };
+    expect((await runtimeService.create({ id: 'brand-1' }, candidate, { name: 'rdmp' })).success).to.equal(true);
+    let stored = await records.findOne({ redboxOid: oid });
+    expect(stored).not.to.have.property('relatedMetadata');
+    expect(stored).not.to.have.property('savedRevisionHookIntent');
+    expect(stored.metadata).to.deep.equal(candidate.metadata);
+    expect(stored.integration).to.deep.equal(candidate.integration);
+    const updated = { ...candidate, metadata: { ...candidate.metadata, title: 'Local edit' } };
+    expect((await runtimeService.updateMeta({ id: 'brand-1' }, oid, updated)).success).to.equal(true);
+    stored = await records.findOne({ redboxOid: oid });
+    expect(stored).not.to.have.property('relatedMetadata');
+    expect(stored).not.to.have.property('savedRevisionHookIntent');
+    expect(stored.metadata).to.deep.equal(updated.metadata);
+    expect(stored.integration).to.deep.equal(candidate.integration);
+    const batch = { ...candidate, redboxOid: `batch-${randomUUID()}` };
+    expect((await runtimeService.createBatch('rdmp', [batch], 'metadata.title')).success).to.equal(true);
+    stored = await records.findOne({ redboxOid: batch.redboxOid });
+    expect(stored).not.to.have.property('relatedMetadata');
+    expect(stored).not.to.have.property('savedRevisionHookIntent');
+    expect(stored.metadata).to.deep.equal(candidate.metadata);
+    expect(stored.integration).to.deep.equal(candidate.integration);
+    expect(candidate).to.have.property('relatedMetadata');
+  });
 
   it('has one winner across two service instances sharing one Mongo datastore', async function () {
     const oid = `cas-${randomUUID()}`;
@@ -226,20 +308,22 @@ describeMongo('MongoStorageService shared Mongo integration', function () {
       },
     });
 
+    const purge = lifecycleOperation('purge', 5, 6);
     const claimed = await firstService.updateTombstone(
       { id: 'brand-1' },
       oid,
-      { lifecycleState: 'purge-pending' },
-      { precondition: { expectedRevision: 5, requireRevision: true } }
+      { lifecycleState: 'purge-pending', lifecycleOperation: purge },
+      { precondition: { expectedRevision: 5, requireRevision: true }, lifecycle: { expectedState: 'deleted' } }
     );
     const stale = await secondService.updateTombstone(
       { id: 'brand-1' },
       oid,
-      { lifecycleState: 'restore-pending' },
-      { precondition: { expectedRevision: 5, requireRevision: true } }
+      { lifecycleState: 'restore-pending', lifecycleOperation: lifecycleOperation('restore', 5, 6) },
+      { precondition: { expectedRevision: 5, requireRevision: true }, lifecycle: { expectedState: 'deleted' } }
     );
     const removed = await firstService.removeTombstone({ id: 'brand-1' }, oid, {
       precondition: { expectedRevision: 6, requireRevision: true },
+      lifecycle: { expectedState: 'purge-pending', operationId: purge.operationId },
     });
 
     expect(claimed).to.include({ applicationState: 'applied', committedRevision: 6 });

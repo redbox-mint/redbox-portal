@@ -1,4 +1,8 @@
-import type { FormComponentDefinitionFrame } from '@researchdatabox/sails-ng-common';
+import {
+  checkboxDetailFields,
+  type CheckboxWithDetailsFieldComponentConfigFrame,
+  type FormComponentDefinitionFrame,
+} from '@researchdatabox/sails-ng-common';
 
 import type {
   ContractArrayNode,
@@ -19,7 +23,12 @@ import type {
 import { joinRecordContractPointer } from './json-pointer';
 
 export type CoreRecordContractComponentClassification =
-  'scalar' | 'object' | 'array' | 'specialized' | 'container' | 'non-persisting';
+  | 'scalar'
+  | 'object'
+  | 'array'
+  | 'specialized'
+  | 'container'
+  | 'non-persisting';
 
 /** Closed inventory used by startup/CI coverage checks. */
 export const CORE_RECORD_CONTRACT_COMPONENT_INVENTORY = {
@@ -27,6 +36,7 @@ export const CORE_RECORD_CONTRACT_COMPONENT_INVENTORY = {
   AccordionPanelComponent: 'container',
   CancelButtonComponent: 'non-persisting',
   CheckboxInputComponent: 'scalar',
+  CheckboxWithDetailsComponent: 'array',
   CheckboxTreeComponent: 'specialized',
   ContentComponent: 'non-persisting',
   DataLocationComponent: 'specialized',
@@ -215,6 +225,39 @@ function choiceContribution(
     return { kind: 'node', node: array(scalar('string', false, values), nullable) };
   }
   return { kind: 'node', node: scalar('string', nullable, values) };
+}
+
+function checkboxWithDetailsContribution(context: RecordContractContributorCompileContext): RecordContractComponentContribution {
+  const config = componentConfig(context.component) as CheckboxWithDetailsFieldComponentConfigFrame;
+  const fields = [...(config.detailFields ?? []), ...Object.values(config.detailFieldsByValue ?? {}).flat()];
+  const fieldTypes = Object.fromEntries(fields.map(field => [field.name, scalar('string', true)]));
+  const options = new Set([
+    ...(config.options ?? []).map(option => option.value),
+    ...Object.keys(config.detailFieldsByValue ?? {}),
+  ]);
+  const typesFor = (fields: readonly FormComponentDefinitionFrame[]) =>
+    Object.fromEntries(fields.map(field => [field.name, ['string', 'null']]));
+  return {
+    kind: 'node',
+    node: {
+      ...array({
+        ...object({
+          value: scalar('string', false),
+          // Archived selections can carry details from older form definitions.
+          details: object(fieldTypes, context, false, 'allow'),
+        }, context, false, 'declared'),
+        required: ['value', 'details'],
+      }),
+      annotations: {
+        extensions: {
+          'x-redbox-checkbox-details': {
+            shared: typesFor(config.detailFields ?? []),
+            byValue: Object.fromEntries([...options].map(value => [value, typesFor(checkboxDetailFields(config, value))])),
+          },
+        },
+      },
+    },
+  };
 }
 
 function checkboxContribution(context: RecordContractContributorCompileContext): RecordContractComponentContribution {
@@ -417,7 +460,12 @@ async function questionTreeContribution(
               value === null || ['string', 'number', 'boolean'].includes(typeof value)
           )
       : undefined;
-    const answerNode = array(scalar('string', false, answerValues), false);
+    // Native question-tree DSL uses radio scalars for one answer and checkbox
+    // arrays for multiple answers. Visibility rules do not change stored types.
+    const answerNode =
+      context.fieldMode === 'read' && question.answersMax === 1
+        ? scalar('string', true, answerValues)
+        : array(scalar('string', false, answerValues), context.fieldMode === 'read');
     const rule = asRecord(question.rules);
     const condition = questionCondition(rule, context.pointer);
     if (rule.op === 'true' || condition) {
@@ -465,23 +513,39 @@ export function createCoreRecordContractContributors(): readonly RecordContractC
     ),
     nonPersisting('CancelButtonComponent'),
     componentContributor('CheckboxInputComponent', 'configuration', checkboxContribution),
+    componentContributor('CheckboxWithDetailsComponent', 'non-null', checkboxWithDetailsContribution),
     componentContributor('CheckboxTreeComponent', 'configuration', checkboxTreeContribution),
     nonPersisting('ContentComponent'),
     componentContributor('DataLocationComponent', 'configuration', dataLocationContribution),
-    componentContributor('DateInputComponent', 'nullable', () => ({ kind: 'node', node: scalar('string', true) })),
+    componentContributor('DateInputComponent', 'nullable', context => ({
+      kind: 'node',
+      node: {
+        ...scalar('string', true),
+        annotations: {
+          extensions: { 'x-redbox-format': modelConfig(context.component).dateOnly === true ? 'date' : 'date-time' },
+        },
+      },
+    })),
     nonPersisting('DeleteButtonComponent'),
     componentContributor('DropdownInputComponent', 'nullable', context => choiceContribution(context, true)),
     componentContributor('FileUploadComponent', 'configuration', attachmentArrayContribution),
-    componentContributor('GroupComponent', 'configuration', async context => ({
-      kind: 'node',
-      node: {
-        ...(await context.compileChildren(
-          childComponents(componentConfig(context.component).componentDefinitions),
-          context.pointer
-        )),
-        nullable: nullableFromDefault(context.component),
-      },
-    })),
+    componentContributor('GroupComponent', 'configuration', async context =>
+      !context.component.name && context.component.overrides?.replaceName === ''
+        ? {
+            kind: 'non-persisting',
+            children: childComponents(componentConfig(context.component).componentDefinitions),
+          }
+        : {
+            kind: 'node',
+            node: {
+              ...(await context.compileChildren(
+                childComponents(componentConfig(context.component).componentDefinitions),
+                context.pointer
+              )),
+              nullable: nullableFromDefault(context.component),
+            },
+          }
+    ),
     nonPersisting('IntegrationStatusComponent'),
     componentContributor('MapComponent', 'configuration', mapContribution),
     componentContributor('PDFListComponent', 'configuration', pdfListContribution),

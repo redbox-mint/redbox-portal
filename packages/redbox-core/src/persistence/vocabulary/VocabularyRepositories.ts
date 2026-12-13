@@ -40,6 +40,11 @@ export interface SourceRow extends VocabularyData {
   connectionKey?: string;
   createdBy: string;
   displayName: string;
+  syncSchedule?: string;
+  nextSyncAt?: string | null;
+  settingsRevision?: number;
+  lastScheduleStatus?: string | null;
+  lastScheduleAttemptAt?: string | null;
   lastSyncRun?: string;
   lastSyncedAt?: string;
   remoteHash?: string;
@@ -125,6 +130,7 @@ export interface VocabularyLookup {
   rvaSourceKey?: string;
 }
 export interface VocabularyFilter {
+  branding?: string;
   type?: string;
   source?: string;
   search?: string;
@@ -220,6 +226,7 @@ export interface VocabularyRepositories {
   reviseEntry(id: string, values: VocabularyValues): Promise<EntryRow | null>;
   removeVocabularyEntries(vocabulary: string): Promise<void>;
   getSource(lookup: SourceLookup): Promise<SourceRow | null>;
+  dueSources(now: string): Promise<SourceRow[]>;
   listSources(filter: SourceFilter, page?: VocabularyPage): Promise<SourceRow[]>;
   countSources(filter: SourceFilter): Promise<number>;
   createSource(values: VocabularyValues): Promise<SourceRow>;

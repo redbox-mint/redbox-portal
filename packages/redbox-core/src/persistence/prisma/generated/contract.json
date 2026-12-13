@@ -876,6 +876,13 @@
                   "kind": "scalar"
                 }
               },
+              "draftImages": {
+                "nullable": true,
+                "type": {
+                  "codecId": "mongo/json@1",
+                  "kind": "scalar"
+                }
+              },
               "draftRevision": {
                 "nullable": true,
                 "type": {
@@ -901,6 +908,13 @@
                 "nullable": true,
                 "type": {
                   "codecId": "mongo/string@1",
+                  "kind": "scalar"
+                }
+              },
+              "imageCleanup": {
+                "nullable": true,
+                "type": {
+                  "codecId": "mongo/json@1",
                   "kind": "scalar"
                 }
               },
@@ -960,6 +974,9 @@
                 "css": {
                   "field": "css"
                 },
+                "draftImages": {
+                  "field": "draftImages"
+                },
                 "draftRevision": {
                   "field": "draftRevision"
                 },
@@ -971,6 +988,9 @@
                 },
                 "hash": {
                   "field": "hash"
+                },
+                "imageCleanup": {
+                  "field": "imageCleanup"
                 },
                 "logo": {
                   "field": "logo"
@@ -2144,6 +2164,20 @@
                   "kind": "scalar"
                 }
               },
+              "lastScheduleAttemptAt": {
+                "nullable": true,
+                "type": {
+                  "codecId": "mongo/string@1",
+                  "kind": "scalar"
+                }
+              },
+              "lastScheduleStatus": {
+                "nullable": true,
+                "type": {
+                  "codecId": "mongo/string@1",
+                  "kind": "scalar"
+                }
+              },
               "lastSyncRun": {
                 "nullable": true,
                 "type": {
@@ -2158,6 +2192,13 @@
                   "kind": "scalar"
                 }
               },
+              "nextSyncAt": {
+                "nullable": true,
+                "type": {
+                  "codecId": "mongo/string@1",
+                  "kind": "scalar"
+                }
+              },
               "remoteHash": {
                 "nullable": true,
                 "type": {
@@ -2166,6 +2207,20 @@
                 }
               },
               "scope": {
+                "nullable": true,
+                "type": {
+                  "codecId": "mongo/string@1",
+                  "kind": "scalar"
+                }
+              },
+              "settingsRevision": {
+                "nullable": true,
+                "type": {
+                  "codecId": "mongo/double@1",
+                  "kind": "scalar"
+                }
+              },
+              "syncSchedule": {
                 "nullable": true,
                 "type": {
                   "codecId": "mongo/string@1",
@@ -2226,17 +2281,32 @@
                 "displayName": {
                   "field": "displayName"
                 },
+                "lastScheduleAttemptAt": {
+                  "field": "lastScheduleAttemptAt"
+                },
+                "lastScheduleStatus": {
+                  "field": "lastScheduleStatus"
+                },
                 "lastSyncRun": {
                   "field": "lastSyncRun"
                 },
                 "lastSyncedAt": {
                   "field": "lastSyncedAt"
                 },
+                "nextSyncAt": {
+                  "field": "nextSyncAt"
+                },
                 "remoteHash": {
                   "field": "remoteHash"
                 },
                 "scope": {
                   "field": "scope"
+                },
+                "settingsRevision": {
+                  "field": "settingsRevision"
+                },
+                "syncSchedule": {
+                  "field": "syncSchedule"
                 },
                 "taxonomyId": {
                   "field": "taxonomyId"
@@ -2812,6 +2882,13 @@
                   "kind": "scalar"
                 }
               },
+              "activeSubmissions": {
+                "nullable": true,
+                "type": {
+                  "codecId": "mongo/double@1",
+                  "kind": "scalar"
+                }
+              },
               "brandId": {
                 "nullable": true,
                 "type": {
@@ -2865,6 +2942,13 @@
                 "nullable": true,
                 "type": {
                   "codecId": "mongo/double@1",
+                  "kind": "scalar"
+                }
+              },
+              "historyRetention": {
+                "nullable": true,
+                "type": {
+                  "codecId": "mongo/json@1",
                   "kind": "scalar"
                 }
               },
@@ -2967,6 +3051,9 @@
                 "_id": {
                   "field": "_id"
                 },
+                "activeSubmissions": {
+                  "field": "activeSubmissions"
+                },
                 "brandId": {
                   "field": "brandId"
                 },
@@ -2990,6 +3077,9 @@
                 },
                 "failed": {
                   "field": "failed"
+                },
+                "historyRetention": {
+                  "field": "historyRetention"
                 },
                 "lastChunkAt": {
                   "field": "lastChunkAt"
@@ -3680,10 +3770,24 @@
                   "kind": "scalar"
                 }
               },
+              "description": {
+                "nullable": true,
+                "type": {
+                  "codecId": "mongo/string@1",
+                  "kind": "scalar"
+                }
+              },
               "expandRelations": {
                 "nullable": true,
                 "type": {
                   "codecId": "mongo/bool@1",
+                  "kind": "scalar"
+                }
+              },
+              "graphql": {
+                "nullable": true,
+                "type": {
+                  "codecId": "mongo/string@1",
                   "kind": "scalar"
                 }
               },
@@ -3736,6 +3840,13 @@
                   "kind": "scalar"
                 }
               },
+              "source": {
+                "nullable": true,
+                "type": {
+                  "codecId": "mongo/string@1",
+                  "kind": "scalar"
+                }
+              },
               "updatedAt": {
                 "nullable": true,
                 "type": {
@@ -3763,8 +3874,14 @@
                 "createdAt": {
                   "field": "createdAt"
                 },
+                "description": {
+                  "field": "description"
+                },
                 "expandRelations": {
                   "field": "expandRelations"
+                },
+                "graphql": {
+                  "field": "graphql"
                 },
                 "key": {
                   "field": "key"
@@ -3786,6 +3903,9 @@
                 },
                 "sort": {
                   "field": "sort"
+                },
+                "source": {
+                  "field": "source"
                 },
                 "updatedAt": {
                   "field": "updatedAt"
@@ -6402,6 +6522,18 @@
                         "string"
                       ]
                     },
+                    "draftImages": {
+                      "bsonType": [
+                        "object",
+                        "array",
+                        "string",
+                        "double",
+                        "int",
+                        "long",
+                        "bool",
+                        "null"
+                      ]
+                    },
                     "draftRevision": {
                       "bsonType": [
                         "null",
@@ -6436,6 +6568,18 @@
                       "bsonType": [
                         "null",
                         "string"
+                      ]
+                    },
+                    "imageCleanup": {
+                      "bsonType": [
+                        "object",
+                        "array",
+                        "string",
+                        "double",
+                        "int",
+                        "long",
+                        "bool",
+                        "null"
                       ]
                     },
                     "logo": {
@@ -7398,6 +7542,18 @@
                         "string"
                       ]
                     },
+                    "lastScheduleAttemptAt": {
+                      "bsonType": [
+                        "null",
+                        "string"
+                      ]
+                    },
+                    "lastScheduleStatus": {
+                      "bsonType": [
+                        "null",
+                        "string"
+                      ]
+                    },
                     "lastSyncRun": {
                       "bsonType": [
                         "null",
@@ -7410,6 +7566,12 @@
                         "string"
                       ]
                     },
+                    "nextSyncAt": {
+                      "bsonType": [
+                        "null",
+                        "string"
+                      ]
+                    },
                     "remoteHash": {
                       "bsonType": [
                         "null",
@@ -7417,6 +7579,18 @@
                       ]
                     },
                     "scope": {
+                      "bsonType": [
+                        "null",
+                        "string"
+                      ]
+                    },
+                    "settingsRevision": {
+                      "bsonType": [
+                        "null",
+                        "double"
+                      ]
+                    },
+                    "syncSchedule": {
                       "bsonType": [
                         "null",
                         "string"
@@ -7874,6 +8048,12 @@
                     "_id": {
                       "bsonType": "objectId"
                     },
+                    "activeSubmissions": {
+                      "bsonType": [
+                        "null",
+                        "double"
+                      ]
+                    },
                     "brandId": {
                       "bsonType": [
                         "null",
@@ -7920,6 +8100,18 @@
                       "bsonType": [
                         "null",
                         "double"
+                      ]
+                    },
+                    "historyRetention": {
+                      "bsonType": [
+                        "object",
+                        "array",
+                        "string",
+                        "double",
+                        "int",
+                        "long",
+                        "bool",
+                        "null"
                       ]
                     },
                     "lastChunkAt": {
@@ -8510,10 +8702,22 @@
                         "string"
                       ]
                     },
+                    "description": {
+                      "bsonType": [
+                        "null",
+                        "string"
+                      ]
+                    },
                     "expandRelations": {
                       "bsonType": [
                         "null",
                         "bool"
+                      ]
+                    },
+                    "graphql": {
+                      "bsonType": [
+                        "null",
+                        "string"
                       ]
                     },
                     "key": {
@@ -8553,6 +8757,12 @@
                       ]
                     },
                     "sort": {
+                      "bsonType": [
+                        "null",
+                        "string"
+                      ]
+                    },
+                    "source": {
                       "bsonType": [
                         "null",
                         "string"
@@ -10174,7 +10384,7 @@
         "kind": "mongo-database"
       }
     },
-    "storageHash": "e18c86af989162ba1da9886a698496e00566f55439b9fe1fbfe1f95bfad7657c"
+    "storageHash": "fa25ae908d4784fbdc85ab372f9d86941df99e28a781efa8fcbd1a70f478f7ce"
   },
   "capabilities": {},
   "extensions": {},

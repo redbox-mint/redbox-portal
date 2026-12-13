@@ -18,7 +18,7 @@ import type {
 } from '@prisma/orm-mongo/contract/types';
 
 export type StorageHash =
-  StorageHashBase<'71a91406db5dafbba548fd5de9947ef7153268fa6fb13db0440ff8790265f395'>;
+  StorageHashBase<'4f514a4983120da72679f751b45fcc73c0c2aa33fab177c3dce8cfe3a88c55d7'>;
 export type ExecutionHash = ExecutionHashBase<string>;
 export type ProfileHash =
   ProfileHashBase<'251b3ce23f6c9f561892e7c1af9d2cc941a13d64ba1aa7226b90036b09568cc3'>;
@@ -36,6 +36,7 @@ export type FieldOutputTypes = {
       readonly css: CodecTypes['mongo/string@1']['output'] | null;
       readonly dateCreated: CodecTypes['mongo/string@1']['output'] | null;
       readonly hash: CodecTypes['mongo/string@1']['output'] | null;
+      readonly images: CodecTypes['mongo/json@1']['output'] | null;
       readonly restoredFromVersion: CodecTypes['mongo/double@1']['output'] | null;
       readonly typeface: CodecTypes['mongo/json@1']['output'] | null;
       readonly updatedAt: CodecTypes['mongo/string@1']['output'] | null;
@@ -164,6 +165,7 @@ export type FieldInputTypes = {
       readonly css: CodecTypes['mongo/string@1']['input'] | null;
       readonly dateCreated: CodecTypes['mongo/string@1']['input'] | null;
       readonly hash: CodecTypes['mongo/string@1']['input'] | null;
+      readonly images: CodecTypes['mongo/json@1']['input'] | null;
       readonly restoredFromVersion: CodecTypes['mongo/double@1']['input'] | null;
       readonly typeface: CodecTypes['mongo/json@1']['input'] | null;
       readonly updatedAt: CodecTypes['mongo/string@1']['input'] | null;
@@ -292,6 +294,7 @@ export namespace Models {
     css: CodecTypes['mongo/string@1']['output'] | null;
     dateCreated: CodecTypes['mongo/string@1']['output'] | null;
     hash: CodecTypes['mongo/string@1']['output'] | null;
+    images: CodecTypes['mongo/json@1']['output'] | null;
     restoredFromVersion: CodecTypes['mongo/double@1']['output'] | null;
     typeface: CodecTypes['mongo/json@1']['output'] | null;
     updatedAt: CodecTypes['mongo/string@1']['output'] | null;
@@ -455,6 +458,18 @@ type ContractBase = Omit<
                     readonly css: { readonly bsonType: readonly ['null', 'string'] };
                     readonly dateCreated: { readonly bsonType: readonly ['null', 'string'] };
                     readonly hash: { readonly bsonType: readonly ['null', 'string'] };
+                    readonly images: {
+                      readonly bsonType: readonly [
+                        'object',
+                        'array',
+                        'string',
+                        'double',
+                        'int',
+                        'long',
+                        'bool',
+                        'null',
+                      ];
+                    };
                     readonly restoredFromVersion: {
                       readonly bsonType: readonly ['null', 'double'];
                     };
@@ -1015,6 +1030,10 @@ type ContractBase = Omit<
                 readonly nullable: true;
                 readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/string@1' };
               };
+              readonly images: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/json@1' };
+              };
               readonly restoredFromVersion: {
                 readonly nullable: true;
                 readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/double@1' };
@@ -1048,6 +1067,7 @@ type ContractBase = Omit<
                 readonly css: { readonly field: 'css' };
                 readonly dateCreated: { readonly field: 'dateCreated' };
                 readonly hash: { readonly field: 'hash' };
+                readonly images: { readonly field: 'images' };
                 readonly restoredFromVersion: { readonly field: 'restoredFromVersion' };
                 readonly typeface: { readonly field: 'typeface' };
                 readonly updatedAt: { readonly field: 'updatedAt' };

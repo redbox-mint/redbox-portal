@@ -89,14 +89,14 @@ export interface ReportRepository {
   listForBrand(branding: string): Promise<ReportDefinitionRow[]>;
   findByKey(key: string): Promise<ReportDefinitionRow | null>;
   createDefinition(values: DefinitionValues): Promise<ReportDefinitionRow>;
-  reviseDefinition(key: string, values: DefinitionValues): Promise<ReportDefinitionRow | null>;
+  reviseDefinition(key: string, values: DefinitionValues, expected?: DefinitionValues): Promise<ReportDefinitionRow | null>;
   removeByKey(key: string): Promise<void>;
 }
 export interface NamedQueryRepository {
   listForBrand(branding: string): Promise<NamedQueryDefinitionRow[]>;
   findByKey(key: string): Promise<NamedQueryDefinitionRow | null>;
   createDefinition(values: DefinitionValues): Promise<NamedQueryDefinitionRow>;
-  reviseDefinition(key: string, values: DefinitionValues): Promise<NamedQueryDefinitionRow | null>;
+  reviseDefinition(key: string, values: DefinitionValues, expected?: DefinitionValues): Promise<NamedQueryDefinitionRow | null>;
   removeByKey(key: string): Promise<NamedQueryDefinitionRow | null>;
 }
 export interface WorkspaceTypeRepository {

@@ -71,7 +71,12 @@ export function inspectPersistenceIndex(
     );
     const indexes = info ? await inspection.listIndexes(new commands.ListIndexesCommand(descriptor.collection)) : [];
     const relevant = indexes.filter(
-      index => index.name === descriptor.name || ordered(index.key) === ordered(descriptor.keys)
+      index => {
+        // The legacy namespace-only claim constraint coexists with the full cache name index.
+        if (descriptor.collection === 'cacheentry' && descriptor.name === 'cacheentry_name_unique' &&
+            index.name === 'lookup_claim_name_unique' && index.unique && index.partialFilterExpression) return false;
+        return index.name === descriptor.name || ordered(index.key) === ordered(descriptor.keys);
+      }
     );
     const compatible = (index: (typeof indexes)[number]): boolean =>
       ordered(index.key) === ordered(descriptor.keys) &&

@@ -18,7 +18,7 @@ import type {
 } from '@prisma/orm-mongo/contract/types';
 
 export type StorageHash =
-  StorageHashBase<'e18c86af989162ba1da9886a698496e00566f55439b9fe1fbfe1f95bfad7657c'>;
+  StorageHashBase<'fa25ae908d4784fbdc85ab372f9d86941df99e28a781efa8fcbd1a70f478f7ce'>;
 export type ExecutionHash = ExecutionHashBase<string>;
 export type ProfileHash =
   ProfileHashBase<'251b3ce23f6c9f561892e7c1af9d2cc941a13d64ba1aa7226b90036b09568cc3'>;
@@ -104,10 +104,12 @@ export type FieldOutputTypes = {
       readonly _id: CodecTypes['mongo/objectId@1']['output'];
       readonly createdAt: CodecTypes['mongo/string@1']['output'] | null;
       readonly css: CodecTypes['mongo/string@1']['output'] | null;
+      readonly draftImages: CodecTypes['mongo/json@1']['output'] | null;
       readonly draftRevision: CodecTypes['mongo/double@1']['output'] | null;
       readonly draftTypeface: CodecTypes['mongo/json@1']['output'] | null;
       readonly favicon: CodecTypes['mongo/json@1']['output'] | null;
       readonly hash: CodecTypes['mongo/string@1']['output'] | null;
+      readonly imageCleanup: CodecTypes['mongo/json@1']['output'] | null;
       readonly logo: CodecTypes['mongo/json@1']['output'] | null;
       readonly name: CodecTypes['mongo/string@1']['output'] | null;
       readonly typeface: CodecTypes['mongo/json@1']['output'] | null;
@@ -241,10 +243,15 @@ export type FieldOutputTypes = {
       readonly createdAt: CodecTypes['mongo/string@1']['output'] | null;
       readonly createdBy: CodecTypes['mongo/string@1']['output'] | null;
       readonly displayName: CodecTypes['mongo/string@1']['output'] | null;
+      readonly lastScheduleAttemptAt: CodecTypes['mongo/string@1']['output'] | null;
+      readonly lastScheduleStatus: CodecTypes['mongo/string@1']['output'] | null;
       readonly lastSyncRun: CodecTypes['mongo/string@1']['output'] | null;
       readonly lastSyncedAt: CodecTypes['mongo/string@1']['output'] | null;
+      readonly nextSyncAt: CodecTypes['mongo/string@1']['output'] | null;
       readonly remoteHash: CodecTypes['mongo/string@1']['output'] | null;
       readonly scope: CodecTypes['mongo/string@1']['output'] | null;
+      readonly settingsRevision: CodecTypes['mongo/double@1']['output'] | null;
+      readonly syncSchedule: CodecTypes['mongo/string@1']['output'] | null;
       readonly taxonomyId: CodecTypes['mongo/string@1']['output'] | null;
       readonly updatedAt: CodecTypes['mongo/string@1']['output'] | null;
       readonly updatedBy: CodecTypes['mongo/string@1']['output'] | null;
@@ -310,6 +317,7 @@ export type FieldOutputTypes = {
     };
     readonly HarvestRun: {
       readonly _id: CodecTypes['mongo/objectId@1']['output'];
+      readonly activeSubmissions: CodecTypes['mongo/double@1']['output'] | null;
       readonly brandId: CodecTypes['mongo/string@1']['output'] | null;
       readonly chunksProcessed: CodecTypes['mongo/double@1']['output'] | null;
       readonly completedAt: CodecTypes['mongo/string@1']['output'] | null;
@@ -318,6 +326,7 @@ export type FieldOutputTypes = {
       readonly deleted: CodecTypes['mongo/double@1']['output'] | null;
       readonly duplicateChunks: CodecTypes['mongo/double@1']['output'] | null;
       readonly failed: CodecTypes['mongo/double@1']['output'] | null;
+      readonly historyRetention: CodecTypes['mongo/json@1']['output'] | null;
       readonly lastChunkAt: CodecTypes['mongo/string@1']['output'] | null;
       readonly metadata: CodecTypes['mongo/json@1']['output'] | null;
       readonly recordType: CodecTypes['mongo/string@1']['output'] | null;
@@ -403,7 +412,9 @@ export type FieldOutputTypes = {
       readonly branding: CodecTypes['mongo/objectId@1']['output'] | null;
       readonly collectionName: CodecTypes['mongo/string@1']['output'] | null;
       readonly createdAt: CodecTypes['mongo/string@1']['output'] | null;
+      readonly description: CodecTypes['mongo/string@1']['output'] | null;
       readonly expandRelations: CodecTypes['mongo/bool@1']['output'] | null;
+      readonly graphql: CodecTypes['mongo/string@1']['output'] | null;
       readonly key: CodecTypes['mongo/string@1']['output'] | null;
       readonly mongoQuery: CodecTypes['mongo/string@1']['output'] | null;
       readonly name: CodecTypes['mongo/string@1']['output'] | null;
@@ -411,6 +422,7 @@ export type FieldOutputTypes = {
       readonly relatedRecordFilters: CodecTypes['mongo/string@1']['output'] | null;
       readonly resultObjectMapping: CodecTypes['mongo/string@1']['output'] | null;
       readonly sort: CodecTypes['mongo/string@1']['output'] | null;
+      readonly source: CodecTypes['mongo/string@1']['output'] | null;
       readonly updatedAt: CodecTypes['mongo/string@1']['output'] | null;
     };
     readonly PathRule: {
@@ -723,10 +735,12 @@ export type FieldInputTypes = {
       readonly _id: CodecTypes['mongo/objectId@1']['input'];
       readonly createdAt: CodecTypes['mongo/string@1']['input'] | null;
       readonly css: CodecTypes['mongo/string@1']['input'] | null;
+      readonly draftImages: CodecTypes['mongo/json@1']['input'] | null;
       readonly draftRevision: CodecTypes['mongo/double@1']['input'] | null;
       readonly draftTypeface: CodecTypes['mongo/json@1']['input'] | null;
       readonly favicon: CodecTypes['mongo/json@1']['input'] | null;
       readonly hash: CodecTypes['mongo/string@1']['input'] | null;
+      readonly imageCleanup: CodecTypes['mongo/json@1']['input'] | null;
       readonly logo: CodecTypes['mongo/json@1']['input'] | null;
       readonly name: CodecTypes['mongo/string@1']['input'] | null;
       readonly typeface: CodecTypes['mongo/json@1']['input'] | null;
@@ -860,10 +874,15 @@ export type FieldInputTypes = {
       readonly createdAt: CodecTypes['mongo/string@1']['input'] | null;
       readonly createdBy: CodecTypes['mongo/string@1']['input'] | null;
       readonly displayName: CodecTypes['mongo/string@1']['input'] | null;
+      readonly lastScheduleAttemptAt: CodecTypes['mongo/string@1']['input'] | null;
+      readonly lastScheduleStatus: CodecTypes['mongo/string@1']['input'] | null;
       readonly lastSyncRun: CodecTypes['mongo/string@1']['input'] | null;
       readonly lastSyncedAt: CodecTypes['mongo/string@1']['input'] | null;
+      readonly nextSyncAt: CodecTypes['mongo/string@1']['input'] | null;
       readonly remoteHash: CodecTypes['mongo/string@1']['input'] | null;
       readonly scope: CodecTypes['mongo/string@1']['input'] | null;
+      readonly settingsRevision: CodecTypes['mongo/double@1']['input'] | null;
+      readonly syncSchedule: CodecTypes['mongo/string@1']['input'] | null;
       readonly taxonomyId: CodecTypes['mongo/string@1']['input'] | null;
       readonly updatedAt: CodecTypes['mongo/string@1']['input'] | null;
       readonly updatedBy: CodecTypes['mongo/string@1']['input'] | null;
@@ -929,6 +948,7 @@ export type FieldInputTypes = {
     };
     readonly HarvestRun: {
       readonly _id: CodecTypes['mongo/objectId@1']['input'];
+      readonly activeSubmissions: CodecTypes['mongo/double@1']['input'] | null;
       readonly brandId: CodecTypes['mongo/string@1']['input'] | null;
       readonly chunksProcessed: CodecTypes['mongo/double@1']['input'] | null;
       readonly completedAt: CodecTypes['mongo/string@1']['input'] | null;
@@ -937,6 +957,7 @@ export type FieldInputTypes = {
       readonly deleted: CodecTypes['mongo/double@1']['input'] | null;
       readonly duplicateChunks: CodecTypes['mongo/double@1']['input'] | null;
       readonly failed: CodecTypes['mongo/double@1']['input'] | null;
+      readonly historyRetention: CodecTypes['mongo/json@1']['input'] | null;
       readonly lastChunkAt: CodecTypes['mongo/string@1']['input'] | null;
       readonly metadata: CodecTypes['mongo/json@1']['input'] | null;
       readonly recordType: CodecTypes['mongo/string@1']['input'] | null;
@@ -1022,7 +1043,9 @@ export type FieldInputTypes = {
       readonly branding: CodecTypes['mongo/objectId@1']['input'] | null;
       readonly collectionName: CodecTypes['mongo/string@1']['input'] | null;
       readonly createdAt: CodecTypes['mongo/string@1']['input'] | null;
+      readonly description: CodecTypes['mongo/string@1']['input'] | null;
       readonly expandRelations: CodecTypes['mongo/bool@1']['input'] | null;
+      readonly graphql: CodecTypes['mongo/string@1']['input'] | null;
       readonly key: CodecTypes['mongo/string@1']['input'] | null;
       readonly mongoQuery: CodecTypes['mongo/string@1']['input'] | null;
       readonly name: CodecTypes['mongo/string@1']['input'] | null;
@@ -1030,6 +1053,7 @@ export type FieldInputTypes = {
       readonly relatedRecordFilters: CodecTypes['mongo/string@1']['input'] | null;
       readonly resultObjectMapping: CodecTypes['mongo/string@1']['input'] | null;
       readonly sort: CodecTypes['mongo/string@1']['input'] | null;
+      readonly source: CodecTypes['mongo/string@1']['input'] | null;
       readonly updatedAt: CodecTypes['mongo/string@1']['input'] | null;
     };
     readonly PathRule: {
@@ -1347,10 +1371,12 @@ export namespace Models {
     _id: CodecTypes['mongo/objectId@1']['output'];
     createdAt: CodecTypes['mongo/string@1']['output'] | null;
     css: CodecTypes['mongo/string@1']['output'] | null;
+    draftImages: CodecTypes['mongo/json@1']['output'] | null;
     draftRevision: CodecTypes['mongo/double@1']['output'] | null;
     draftTypeface: CodecTypes['mongo/json@1']['output'] | null;
     favicon: CodecTypes['mongo/json@1']['output'] | null;
     hash: CodecTypes['mongo/string@1']['output'] | null;
+    imageCleanup: CodecTypes['mongo/json@1']['output'] | null;
     logo: CodecTypes['mongo/json@1']['output'] | null;
     name: CodecTypes['mongo/string@1']['output'] | null;
     typeface: CodecTypes['mongo/json@1']['output'] | null;
@@ -1493,10 +1519,15 @@ export namespace Models {
     createdAt: CodecTypes['mongo/string@1']['output'] | null;
     createdBy: CodecTypes['mongo/string@1']['output'] | null;
     displayName: CodecTypes['mongo/string@1']['output'] | null;
+    lastScheduleAttemptAt: CodecTypes['mongo/string@1']['output'] | null;
+    lastScheduleStatus: CodecTypes['mongo/string@1']['output'] | null;
     lastSyncRun: CodecTypes['mongo/string@1']['output'] | null;
     lastSyncedAt: CodecTypes['mongo/string@1']['output'] | null;
+    nextSyncAt: CodecTypes['mongo/string@1']['output'] | null;
     remoteHash: CodecTypes['mongo/string@1']['output'] | null;
     scope: CodecTypes['mongo/string@1']['output'] | null;
+    settingsRevision: CodecTypes['mongo/double@1']['output'] | null;
+    syncSchedule: CodecTypes['mongo/string@1']['output'] | null;
     taxonomyId: CodecTypes['mongo/string@1']['output'] | null;
     updatedAt: CodecTypes['mongo/string@1']['output'] | null;
     updatedBy: CodecTypes['mongo/string@1']['output'] | null;
@@ -1566,6 +1597,7 @@ export namespace Models {
   };
   export type unbound_HarvestRun = {
     _id: CodecTypes['mongo/objectId@1']['output'];
+    activeSubmissions: CodecTypes['mongo/double@1']['output'] | null;
     brandId: CodecTypes['mongo/string@1']['output'] | null;
     chunksProcessed: CodecTypes['mongo/double@1']['output'] | null;
     completedAt: CodecTypes['mongo/string@1']['output'] | null;
@@ -1574,6 +1606,7 @@ export namespace Models {
     deleted: CodecTypes['mongo/double@1']['output'] | null;
     duplicateChunks: CodecTypes['mongo/double@1']['output'] | null;
     failed: CodecTypes['mongo/double@1']['output'] | null;
+    historyRetention: CodecTypes['mongo/json@1']['output'] | null;
     lastChunkAt: CodecTypes['mongo/string@1']['output'] | null;
     metadata: CodecTypes['mongo/json@1']['output'] | null;
     recordType: CodecTypes['mongo/string@1']['output'] | null;
@@ -1664,7 +1697,9 @@ export namespace Models {
     branding: CodecTypes['mongo/objectId@1']['output'] | null;
     collectionName: CodecTypes['mongo/string@1']['output'] | null;
     createdAt: CodecTypes['mongo/string@1']['output'] | null;
+    description: CodecTypes['mongo/string@1']['output'] | null;
     expandRelations: CodecTypes['mongo/bool@1']['output'] | null;
+    graphql: CodecTypes['mongo/string@1']['output'] | null;
     key: CodecTypes['mongo/string@1']['output'] | null;
     mongoQuery: CodecTypes['mongo/string@1']['output'] | null;
     name: CodecTypes['mongo/string@1']['output'] | null;
@@ -1672,6 +1707,7 @@ export namespace Models {
     relatedRecordFilters: CodecTypes['mongo/string@1']['output'] | null;
     resultObjectMapping: CodecTypes['mongo/string@1']['output'] | null;
     sort: CodecTypes['mongo/string@1']['output'] | null;
+    source: CodecTypes['mongo/string@1']['output'] | null;
     updatedAt: CodecTypes['mongo/string@1']['output'] | null;
     readonly [RelationKeys]?: never;
   };
@@ -2151,6 +2187,18 @@ type ContractBase = Omit<
                     readonly _id: { readonly bsonType: 'objectId' };
                     readonly createdAt: { readonly bsonType: readonly ['null', 'string'] };
                     readonly css: { readonly bsonType: readonly ['null', 'string'] };
+                    readonly draftImages: {
+                      readonly bsonType: readonly [
+                        'object',
+                        'array',
+                        'string',
+                        'double',
+                        'int',
+                        'long',
+                        'bool',
+                        'null',
+                      ];
+                    };
                     readonly draftRevision: { readonly bsonType: readonly ['null', 'double'] };
                     readonly draftTypeface: {
                       readonly bsonType: readonly [
@@ -2177,6 +2225,18 @@ type ContractBase = Omit<
                       ];
                     };
                     readonly hash: { readonly bsonType: readonly ['null', 'string'] };
+                    readonly imageCleanup: {
+                      readonly bsonType: readonly [
+                        'object',
+                        'array',
+                        'string',
+                        'double',
+                        'int',
+                        'long',
+                        'bool',
+                        'null',
+                      ];
+                    };
                     readonly logo: {
                       readonly bsonType: readonly [
                         'object',
@@ -2659,10 +2719,17 @@ type ContractBase = Omit<
                     readonly createdAt: { readonly bsonType: readonly ['null', 'string'] };
                     readonly createdBy: { readonly bsonType: readonly ['null', 'string'] };
                     readonly displayName: { readonly bsonType: readonly ['null', 'string'] };
+                    readonly lastScheduleAttemptAt: {
+                      readonly bsonType: readonly ['null', 'string'];
+                    };
+                    readonly lastScheduleStatus: { readonly bsonType: readonly ['null', 'string'] };
                     readonly lastSyncRun: { readonly bsonType: readonly ['null', 'string'] };
                     readonly lastSyncedAt: { readonly bsonType: readonly ['null', 'string'] };
+                    readonly nextSyncAt: { readonly bsonType: readonly ['null', 'string'] };
                     readonly remoteHash: { readonly bsonType: readonly ['null', 'string'] };
                     readonly scope: { readonly bsonType: readonly ['null', 'string'] };
+                    readonly settingsRevision: { readonly bsonType: readonly ['null', 'double'] };
+                    readonly syncSchedule: { readonly bsonType: readonly ['null', 'string'] };
                     readonly taxonomyId: { readonly bsonType: readonly ['null', 'string'] };
                     readonly updatedAt: { readonly bsonType: readonly ['null', 'string'] };
                     readonly updatedBy: { readonly bsonType: readonly ['null', 'string'] };
@@ -2879,6 +2946,7 @@ type ContractBase = Omit<
                   readonly bsonType: 'object';
                   readonly properties: {
                     readonly _id: { readonly bsonType: 'objectId' };
+                    readonly activeSubmissions: { readonly bsonType: readonly ['null', 'double'] };
                     readonly brandId: { readonly bsonType: readonly ['null', 'string'] };
                     readonly chunksProcessed: { readonly bsonType: readonly ['null', 'double'] };
                     readonly completedAt: { readonly bsonType: readonly ['null', 'string'] };
@@ -2887,6 +2955,18 @@ type ContractBase = Omit<
                     readonly deleted: { readonly bsonType: readonly ['null', 'double'] };
                     readonly duplicateChunks: { readonly bsonType: readonly ['null', 'double'] };
                     readonly failed: { readonly bsonType: readonly ['null', 'double'] };
+                    readonly historyRetention: {
+                      readonly bsonType: readonly [
+                        'object',
+                        'array',
+                        'string',
+                        'double',
+                        'int',
+                        'long',
+                        'bool',
+                        'null',
+                      ];
+                    };
                     readonly lastChunkAt: { readonly bsonType: readonly ['null', 'string'] };
                     readonly metadata: {
                       readonly bsonType: readonly [
@@ -3109,7 +3189,9 @@ type ContractBase = Omit<
                     readonly branding: { readonly bsonType: readonly ['null', 'objectId'] };
                     readonly collectionName: { readonly bsonType: readonly ['null', 'string'] };
                     readonly createdAt: { readonly bsonType: readonly ['null', 'string'] };
+                    readonly description: { readonly bsonType: readonly ['null', 'string'] };
                     readonly expandRelations: { readonly bsonType: readonly ['null', 'bool'] };
+                    readonly graphql: { readonly bsonType: readonly ['null', 'string'] };
                     readonly key: { readonly bsonType: readonly ['null', 'string'] };
                     readonly mongoQuery: { readonly bsonType: readonly ['null', 'string'] };
                     readonly name: { readonly bsonType: readonly ['null', 'string'] };
@@ -3121,6 +3203,7 @@ type ContractBase = Omit<
                       readonly bsonType: readonly ['null', 'string'];
                     };
                     readonly sort: { readonly bsonType: readonly ['null', 'string'] };
+                    readonly source: { readonly bsonType: readonly ['null', 'string'] };
                     readonly updatedAt: { readonly bsonType: readonly ['null', 'string'] };
                   };
                   readonly required: readonly ['_id'];
@@ -4453,6 +4536,10 @@ type ContractBase = Omit<
                 readonly nullable: true;
                 readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/string@1' };
               };
+              readonly draftImages: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/json@1' };
+              };
               readonly draftRevision: {
                 readonly nullable: true;
                 readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/double@1' };
@@ -4468,6 +4555,10 @@ type ContractBase = Omit<
               readonly hash: {
                 readonly nullable: true;
                 readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/string@1' };
+              };
+              readonly imageCleanup: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/json@1' };
               };
               readonly logo: {
                 readonly nullable: true;
@@ -4501,10 +4592,12 @@ type ContractBase = Omit<
                 readonly _id: { readonly field: '_id' };
                 readonly createdAt: { readonly field: 'createdAt' };
                 readonly css: { readonly field: 'css' };
+                readonly draftImages: { readonly field: 'draftImages' };
                 readonly draftRevision: { readonly field: 'draftRevision' };
                 readonly draftTypeface: { readonly field: 'draftTypeface' };
                 readonly favicon: { readonly field: 'favicon' };
                 readonly hash: { readonly field: 'hash' };
+                readonly imageCleanup: { readonly field: 'imageCleanup' };
                 readonly logo: { readonly field: 'logo' };
                 readonly name: { readonly field: 'name' };
                 readonly typeface: { readonly field: 'typeface' };
@@ -5134,6 +5227,14 @@ type ContractBase = Omit<
                 readonly nullable: true;
                 readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/string@1' };
               };
+              readonly lastScheduleAttemptAt: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/string@1' };
+              };
+              readonly lastScheduleStatus: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/string@1' };
+              };
               readonly lastSyncRun: {
                 readonly nullable: true;
                 readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/string@1' };
@@ -5142,11 +5243,23 @@ type ContractBase = Omit<
                 readonly nullable: true;
                 readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/string@1' };
               };
+              readonly nextSyncAt: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/string@1' };
+              };
               readonly remoteHash: {
                 readonly nullable: true;
                 readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/string@1' };
               };
               readonly scope: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/string@1' };
+              };
+              readonly settingsRevision: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/double@1' };
+              };
+              readonly syncSchedule: {
                 readonly nullable: true;
                 readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/string@1' };
               };
@@ -5178,10 +5291,15 @@ type ContractBase = Omit<
                 readonly createdAt: { readonly field: 'createdAt' };
                 readonly createdBy: { readonly field: 'createdBy' };
                 readonly displayName: { readonly field: 'displayName' };
+                readonly lastScheduleAttemptAt: { readonly field: 'lastScheduleAttemptAt' };
+                readonly lastScheduleStatus: { readonly field: 'lastScheduleStatus' };
                 readonly lastSyncRun: { readonly field: 'lastSyncRun' };
                 readonly lastSyncedAt: { readonly field: 'lastSyncedAt' };
+                readonly nextSyncAt: { readonly field: 'nextSyncAt' };
                 readonly remoteHash: { readonly field: 'remoteHash' };
                 readonly scope: { readonly field: 'scope' };
+                readonly settingsRevision: { readonly field: 'settingsRevision' };
+                readonly syncSchedule: { readonly field: 'syncSchedule' };
                 readonly taxonomyId: { readonly field: 'taxonomyId' };
                 readonly updatedAt: { readonly field: 'updatedAt' };
                 readonly updatedBy: { readonly field: 'updatedBy' };
@@ -5485,6 +5603,10 @@ type ContractBase = Omit<
                 readonly nullable: false;
                 readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/objectId@1' };
               };
+              readonly activeSubmissions: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/double@1' };
+              };
               readonly brandId: {
                 readonly nullable: true;
                 readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/string@1' };
@@ -5516,6 +5638,10 @@ type ContractBase = Omit<
               readonly failed: {
                 readonly nullable: true;
                 readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/double@1' };
+              };
+              readonly historyRetention: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/json@1' };
               };
               readonly lastChunkAt: {
                 readonly nullable: true;
@@ -5575,6 +5701,7 @@ type ContractBase = Omit<
               readonly collection: 'harvestrun';
               readonly fields: {
                 readonly _id: { readonly field: '_id' };
+                readonly activeSubmissions: { readonly field: 'activeSubmissions' };
                 readonly brandId: { readonly field: 'brandId' };
                 readonly chunksProcessed: { readonly field: 'chunksProcessed' };
                 readonly completedAt: { readonly field: 'completedAt' };
@@ -5583,6 +5710,7 @@ type ContractBase = Omit<
                 readonly deleted: { readonly field: 'deleted' };
                 readonly duplicateChunks: { readonly field: 'duplicateChunks' };
                 readonly failed: { readonly field: 'failed' };
+                readonly historyRetention: { readonly field: 'historyRetention' };
                 readonly lastChunkAt: { readonly field: 'lastChunkAt' };
                 readonly metadata: { readonly field: 'metadata' };
                 readonly recordType: { readonly field: 'recordType' };
@@ -5946,9 +6074,17 @@ type ContractBase = Omit<
                 readonly nullable: true;
                 readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/string@1' };
               };
+              readonly description: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/string@1' };
+              };
               readonly expandRelations: {
                 readonly nullable: true;
                 readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/bool@1' };
+              };
+              readonly graphql: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/string@1' };
               };
               readonly key: {
                 readonly nullable: true;
@@ -5978,6 +6114,10 @@ type ContractBase = Omit<
                 readonly nullable: true;
                 readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/string@1' };
               };
+              readonly source: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/string@1' };
+              };
               readonly updatedAt: {
                 readonly nullable: true;
                 readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/string@1' };
@@ -5992,7 +6132,9 @@ type ContractBase = Omit<
                 readonly branding: { readonly field: 'branding' };
                 readonly collectionName: { readonly field: 'collectionName' };
                 readonly createdAt: { readonly field: 'createdAt' };
+                readonly description: { readonly field: 'description' };
                 readonly expandRelations: { readonly field: 'expandRelations' };
+                readonly graphql: { readonly field: 'graphql' };
                 readonly key: { readonly field: 'key' };
                 readonly mongoQuery: { readonly field: 'mongoQuery' };
                 readonly name: { readonly field: 'name' };
@@ -6000,6 +6142,7 @@ type ContractBase = Omit<
                 readonly relatedRecordFilters: { readonly field: 'relatedRecordFilters' };
                 readonly resultObjectMapping: { readonly field: 'resultObjectMapping' };
                 readonly sort: { readonly field: 'sort' };
+                readonly source: { readonly field: 'source' };
                 readonly updatedAt: { readonly field: 'updatedAt' };
               };
             };

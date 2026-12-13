@@ -99,6 +99,13 @@
                   "kind": "scalar"
                 }
               },
+              "images": {
+                "nullable": true,
+                "type": {
+                  "codecId": "mongo/json@1",
+                  "kind": "scalar"
+                }
+              },
               "restoredFromVersion": {
                 "nullable": true,
                 "type": {
@@ -162,6 +169,9 @@
                 },
                 "hash": {
                   "field": "hash"
+                },
+                "images": {
+                  "field": "images"
                 },
                 "restoredFromVersion": {
                   "field": "restoredFromVersion"
@@ -1262,6 +1272,18 @@
                         "string"
                       ]
                     },
+                    "images": {
+                      "bsonType": [
+                        "object",
+                        "array",
+                        "string",
+                        "double",
+                        "int",
+                        "long",
+                        "bool",
+                        "null"
+                      ]
+                    },
                     "restoredFromVersion": {
                       "bsonType": [
                         "null",
@@ -2120,7 +2142,7 @@
         "kind": "mongo-database"
       }
     },
-    "storageHash": "71a91406db5dafbba548fd5de9947ef7153268fa6fb13db0440ff8790265f395"
+    "storageHash": "4f514a4983120da72679f751b45fcc73c0c2aa33fab177c3dce8cfe3a88c55d7"
   },
   "capabilities": {},
   "extensions": {},

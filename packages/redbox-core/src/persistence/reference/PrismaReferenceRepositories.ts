@@ -196,8 +196,8 @@ export function prismaReferenceRepositories(client: CorePrismaClient): Reference
     reports: {
       listForBrand: branding => referenceOperation(() => list<ReportDefinitionRow>('report', byBrand(branding))),
       findByKey: key => referenceOperation(() => one<ReportDefinitionRow>('report', byKey(key))),
-      reviseDefinition: (key, values) =>
-        referenceOperation(() => patch<ReportDefinitionRow>('report', byKey(key), values)),
+      reviseDefinition: (key, values, expected) =>
+        referenceOperation(() => patch<ReportDefinitionRow>('report', { ...expected, ...byKey(key) }, values)),
       removeByKey: key => referenceOperation(() => remove('report', byKey(key), false)),
       createDefinition: values => referenceOperation(() => create<ReportDefinitionRow>('report', values)),
     },
@@ -205,8 +205,8 @@ export function prismaReferenceRepositories(client: CorePrismaClient): Reference
       listForBrand: branding =>
         referenceOperation(() => list<NamedQueryDefinitionRow>('namedquery', byBrand(branding))),
       findByKey: key => referenceOperation(() => one<NamedQueryDefinitionRow>('namedquery', byKey(key))),
-      reviseDefinition: (key, values) =>
-        referenceOperation(() => patch<NamedQueryDefinitionRow>('namedquery', byKey(key), values)),
+      reviseDefinition: (key, values, expected) =>
+        referenceOperation(() => patch<NamedQueryDefinitionRow>('namedquery', { ...expected, ...byKey(key) }, values)),
       removeByKey: key =>
         referenceOperation(async () =>
           decodeReference<NamedQueryDefinitionRow>(

@@ -1,5 +1,13 @@
 import type {} from '../waterline-models/types'; // Declares the Waterline Record model global.
 import * as _ from 'lodash';
+import { mongoDatabase } from '../persistence/runtime';
+import {
+  pruneHarvestHistory,
+  type HarvestHistoryRetentionOptions,
+  type HarvestHistoryRetentionResult,
+} from '../utilities/HarvestHistoryRetention';
+import { harvestRuns as defaultHarvestRuns } from '../config/harvestRuns.config';
+
 import { createHash } from 'node:crypto';
 import { firstValueFrom, Observable } from 'rxjs';
 
@@ -25,15 +33,19 @@ import {
   HarvestOutcome,
   HarvestRecordEventModel,
   HarvestRunChunkModel,
+  HarvestRunChunksQuery,
+  HarvestRunChunksResult,
   HarvestRunDetailResult,
   HarvestRunEventsQuery,
   HarvestRunEventsResult,
   HarvestRunListQuery,
   HarvestRunListResult,
+  HarvestRunStatistics,
   HarvestRunModel,
   HarvestRunStatus,
 } from '../model/storage/HarvestRunModel';
 import { HarvestRunsConfig } from '../config/harvestRuns.config';
+import { serializeRedboxCanonicalJsonV1 } from '../record-contract/canonical-json';
 import { isRecordSchemaEnabled } from '../config/recordSchema.config';
 import {
   createRecordSaveContext,
@@ -53,6 +65,11 @@ import type {
 declare const RecordsService: RecordsServiceContract;
 
 type AnyRecord = Record<string, unknown>;
+type LegacyHarvestSource = {
+  algorithm: 'redbox-legacy-harvest-source-v1';
+  metadataHash: string;
+  mode: 'merge' | 'replace';
+};
 type RecordTypeWithName = RecordTypeModel & { name?: string };
 type HarvestRecordEventCreateInput = Omit<HarvestRecordEventRow, 'id'>;
 type TrackedOperation = HarvestOperation | 'invalid';
@@ -72,10 +89,14 @@ export namespace Services {
     protected override _exportedMethods: string[] = [
       'init',
       'drain',
+      'pruneHistory',
+      'pruneHistoryJob',
+      'listRunChunks',
       'submitCompatibilityRecords',
       'submitLegacyRecords',
       'submitChunk',
       'listRuns',
+      'getStatistics',
       'getRun',
       'runExists',
       'listRunEvents',
@@ -84,6 +105,22 @@ export namespace Services {
     constructor() {
       super();
       this.logHeader = 'HarvestRunService::';
+    }
+
+    public async pruneHistory(options: HarvestHistoryRetentionOptions = {}): Promise<HarvestHistoryRetentionResult> {
+      return this.runHistoryRetention(options);
+    }
+
+    public async pruneHistoryJob(job?: { touch: () => Promise<unknown> }): Promise<void> {
+      const result = await this.runHistoryRetention({}, job ? () => job.touch() : undefined);
+      this.logger.info(`${this.logHeader} History retention: ${JSON.stringify(result)}`);
+    }
+
+    private async runHistoryRetention(
+      options: HarvestHistoryRetentionOptions,
+      heartbeat?: () => Promise<unknown>
+    ): Promise<HarvestHistoryRetentionResult> {
+      return pruneHarvestHistory(await mongoDatabase(sails, 'mongodb'), this.harvestRunConfig().retention, options, heartbeat);
     }
 
     private draining = false;
@@ -185,6 +222,7 @@ export namespace Services {
         _.isPlainObject(sails.config?.harvestRuns) ? sails.config.harvestRuns : {}
       ) as Partial<HarvestRunsConfig>;
       return {
+        retention: { ...defaultHarvestRuns.retention, ...configured.retention },
         maxRecordsPerChunk: this.parsePositiveInt(configured.maxRecordsPerChunk, 250),
         maxChunkBytes: this.parsePositiveInt(configured.maxChunkBytes, 5_000_000),
         processingChunkTimeoutMinutes: this.parsePositiveInt(configured.processingChunkTimeoutMinutes, 30),
@@ -272,6 +310,20 @@ export namespace Services {
       return _.isEqual(meta1, meta2);
     }
 
+    private legacyHarvestSource(metadata: AnyRecord, merge: boolean): LegacyHarvestSource | undefined {
+      try {
+        return {
+          algorithm: 'redbox-legacy-harvest-source-v1',
+          metadataHash: createHash('sha256').update(serializeRedboxCanonicalJsonV1(metadata), 'utf8').digest('hex'),
+          mode: merge ? 'merge' : 'replace',
+        };
+      } catch {
+        // Non-JSON internal callers retain the strict metadata comparison.
+        // Never let a lossy serialization suppress a real source change.
+        return undefined;
+      }
+    }
+
     private toRunModel(row: HarvestRunRow): HarvestRunModel {
       return new HarvestRunModel({
         id: row.id,
@@ -293,6 +345,7 @@ export namespace Services {
         failed: Number(row.failed ?? 0),
         chunksProcessed: Number(row.chunksProcessed ?? 0),
         duplicateChunks: Number(row.duplicateChunks ?? 0),
+        historyRetention: row.historyRetention,
         metadata: (row.metadata as Record<string, unknown> | undefined) ?? undefined,
       });
     }
@@ -347,10 +400,15 @@ export namespace Services {
       });
     }
 
-    private async findExistingHarvestRecord(harvestId: string, recordType: string): Promise<AnyRecord[]> {
+    private async findExistingHarvestRecord(
+      brandId: string,
+      harvestId: string,
+      recordType: string
+    ): Promise<AnyRecord[]> {
       return (await Record.find({
         harvestId,
         'metaMetadata.type': recordType,
+        'metaMetadata.brandId': brandId,
       }).meta({
         enableExperimentalDeepTargets: true,
       })) as AnyRecord[];
@@ -395,11 +453,12 @@ export namespace Services {
       oid: string,
       harvestId: string,
       user: UserModel,
-      context: RecordSaveContext | undefined
+      context: RecordSaveContext | undefined,
+      harvestSource?: LegacyHarvestSource
     ): Promise<APIHarvestResponse> {
       const shouldMerge = updateMode === 'merge';
       try {
-        const record: RecordModel = await RecordsService.getMeta(oid);
+        const record: RecordModel = _.cloneDeep(await RecordsService.getMeta(oid));
         if (_.isEmpty(record)) {
           return new APIHarvestResponse(
             harvestId,
@@ -413,6 +472,12 @@ export namespace Services {
         if (!_.isEmpty(sourceMetadata)) {
           (record['metaMetadata'] as unknown as AnyRecord)['sourceMetadata'] = `${sourceMetadata}`;
         }
+
+        // The source signature must commit with the metadata, never as a
+        // separate write. A failed save must not alter a cached snapshot.
+        // Omitted fields are restored by the save merge. Explicit null
+        // invalidates a prior legacy source after a compatibility write.
+        record['harvestSource'] = harvestSource ?? null;
 
         const response = await RecordsService.updateMetaInternal({
           actor: { kind: 'service', id: 'HarvestRunService.legacyUpdateHarvestRecord' },
@@ -454,7 +519,8 @@ export namespace Services {
       harvestId: string,
       updateMode: string,
       user: UserModel,
-      context: RecordSaveContext | undefined
+      context: RecordSaveContext | undefined,
+      harvestSource?: LegacyHarvestSource
     ): Promise<APIHarvestResponse> {
       const metadata = body?.['metadata'];
       const workflowStage = body?.['workflowStage'];
@@ -464,6 +530,7 @@ export namespace Services {
       }
 
       request['metadata'] = metadata == null ? body : metadata;
+      if (harvestSource) request['harvestSource'] = harvestSource;
 
       try {
         const response = await RecordsService.create(
@@ -580,7 +647,7 @@ export namespace Services {
       committedRevision?: number;
     }> {
       try {
-        const record: RecordModel = await RecordsService.getMeta(oid);
+        const record: RecordModel = _.cloneDeep(await RecordsService.getMeta(oid));
         if (_.isEmpty(record)) {
           return {
             success: false,
@@ -590,6 +657,9 @@ export namespace Services {
         }
 
         const previousRecord = _.cloneDeep(record);
+        // Tracked metadata no longer corresponds to the prior legacy source.
+        // Keep the original signature in previousRecord for compensation.
+        record['harvestSource'] = null;
 
         const sourceMetadata = metadata['sourceMetadata'];
         if (!_.isEmpty(sourceMetadata)) {
@@ -1342,7 +1412,7 @@ export namespace Services {
         const recordRequest = (_.isPlainObject(record['recordRequest']) ? record['recordRequest'] : undefined) as
           | AnyRecord
           | undefined;
-        const existingRecord = await this.findExistingHarvestRecord(harvestId, recordType);
+        const existingRecord = await this.findExistingHarvestRecord(this.resolveBrandId(brand), harvestId, recordType);
         if (existingRecord.length === 0 || updateMode === 'create') {
           recordResponses.push(
             await this.legacyCreateHarvestRecord(
@@ -1430,17 +1500,20 @@ export namespace Services {
         const metadata = (_.isPlainObject(record['metadata']) ? record['metadata'] : undefined) as
           | AnyRecord
           | undefined;
-        const existingRecord = await this.findExistingHarvestRecord(harvestId, recordType);
+        const newMetadata = (metadata?.data ?? {}) as AnyRecord;
+        const harvestSource = this.legacyHarvestSource(newMetadata, merge);
+        const existingRecord = await this.findExistingHarvestRecord(this.resolveBrandId(brand), harvestId, recordType);
         if (existingRecord.length === 0) {
           responses.push(
             await this.legacyCreateHarvestRecord(
               brand,
               recordTypeModel,
-              (metadata?.data ?? {}) as AnyRecord,
+              newMetadata,
               harvestId,
               'update',
               user,
-              saveContext
+              saveContext,
+              harvestSource
             )
           );
           continue;
@@ -1449,8 +1522,13 @@ export namespace Services {
         const updateMode = merge ? 'merge' : 'update';
         const oid = String(existingRecord[0]?.redboxOid ?? '');
         const oldMetadata = (existingRecord[0]?.metadata ?? {}) as AnyRecord;
-        const newMetadata = (metadata?.data ?? {}) as AnyRecord;
-        if (this.isMetadataEqual(newMetadata, oldMetadata)) {
+        // Save templates can enrich/normalize the stored metadata. Compare
+        // with the last committed source as well as the exact stored snapshot.
+        // Keep the raw signature when an exact normalized snapshot is replayed.
+        if (
+          this.isMetadataEqual(newMetadata, oldMetadata) ||
+          (harvestSource !== undefined && _.isEqual(harvestSource, existingRecord[0]?.['harvestSource']))
+        ) {
           responses.push(
             new APIHarvestResponse(
               harvestId,
@@ -1471,7 +1549,8 @@ export namespace Services {
             oid,
             harvestId,
             user,
-            saveContext
+            saveContext,
+            harvestSource
           )
         );
       }
@@ -1513,6 +1592,22 @@ export namespace Services {
       return getHarvestRepositories().chunks.findAttempts(runId!, contentHash);
     }
 
+    /**
+     * Atomically reserve a Mongo run against retention before reading chunk history.
+     * Reject expired runs with HTTP 409. The caller must invoke the returned release
+     * function in finally; a process crash leaves the guard in place to preserve history.
+     * Other adapters return a no-op release because retention requires MongoDB.
+     */
+    private async acquireSubmissionGuard(run: HarvestRunRow): Promise<() => Promise<void>> {
+      const runs = getHarvestRepositories().runs;
+      if (!await runs.guardSubmission(run, 1, this.nowIso())) {
+        throw new HarvestRunServiceError('Harvest history has expired for this run. Submit a new sourceRunId.', 409);
+      }
+      return async () => {
+        if (!await runs.guardSubmission(run, -1, this.nowIso())) throw new Error('Cannot release harvest submission guard.');
+      };
+    }
+
     public async submitChunk(
       brand: BrandingModel,
       recordTypeModel: RecordTypeModel,
@@ -1535,6 +1630,41 @@ export namespace Services {
       const brandId = this.resolveBrandId(brand);
       const recordTypeName = this.resolveRecordTypeName(recordTypeModel);
       const run = await this.findOrCreateRun(brand, recordTypeModel, request, user);
+      if (run.historyRetention) {
+        throw new HarvestRunServiceError('Harvest history has expired for this run. Submit a new sourceRunId.', 409);
+      }
+      const release = await this.acquireSubmissionGuard(run);
+      try {
+        return await this.submitRunChunk(
+          brand,
+          recordTypeModel,
+          request,
+          user,
+          saveContext,
+          run,
+          brandId,
+          recordTypeName
+        );
+      } finally {
+        await release();
+      }
+    }
+
+    /**
+     * Process or deduplicate a chunk while the caller holds the submission guard.
+     * Retries resume from persisted events; record changes and chunk checkpoints
+     * finish before the caller releases the guard.
+     */
+    private async submitRunChunk(
+      brand: BrandingModel,
+      recordTypeModel: RecordTypeModel,
+      request: HarvestTrackedChunkRequest,
+      user: UserModel,
+      saveContext: RecordSaveContext | undefined,
+      run: HarvestRunRow,
+      brandId: string,
+      recordTypeName: string
+    ): Promise<HarvestTrackedChunkResponse> {
       const contentHash = this.buildChunkContentHash(brandId, recordTypeName, request);
 
       const existingChunks = await this.findMatchingChunks(run.id, contentHash);
@@ -1683,6 +1813,30 @@ export namespace Services {
       }
     }
 
+    public async getStatistics(brand: BrandingModel): Promise<HarvestRunStatistics> {
+      const brandId = this.resolveBrandId(brand);
+      if (!brandId) {
+        throw new HarvestRunServiceError('Brand is required for harvest run statistics.');
+      }
+      const now = new Date();
+      const startedAt = {
+        '>=': new Date(now.getTime() - 7 * 24 * 60 * 60 * 1000).toISOString(),
+        '<=': now.toISOString(),
+      };
+      // Count in the database; fetch only the newest successful completion.
+      // Statuses match the list badges exactly, including the separate warning states.
+      const runsLast7Days = await getHarvestRepositories().runs.countRuns({ brandId, startedAt });
+      const failedLast7Days = await getHarvestRepositories().runs.countRuns({ brandId, startedAt, status: HarvestRunStatus.failed });
+      const runningNow = await getHarvestRepositories().runs.countRuns({ brandId, status: HarvestRunStatus.running });
+      const last = await getHarvestRepositories().runs.latestSuccess(brandId, now.toISOString());
+      return {
+        runsLast7Days,
+        failedLast7Days,
+        runningNow,
+        lastSuccessfulRun: last ? { completedAt: last.completedAt!, sourceName: last.sourceName } : null,
+      };
+    }
+
     public async listRuns(brand: BrandingModel, params: Partial<HarvestRunListQuery>): Promise<HarvestRunListResult> {
       const brandId = this.resolveBrandId(brand);
       const page = this.parsePositiveInt(params.page, 1);
@@ -1724,12 +1878,16 @@ export namespace Services {
         return null;
       }
 
-      const chunks = await getHarvestRepositories().chunks.listForRun(runId, brandId, 100);
-      const events = await getHarvestRepositories().events.listEvents({ runId, brandId }, 0, 20);
+      const [chunks, events] = await Promise.all([
+        this.listRunChunks(brand, runId, { page: 1, pageSize: 20 }),
+        this.listRunEvents(brand, runId, { page: 1, pageSize: 20 }),
+      ]);
       return {
         run: this.toRunModel(run),
-        chunks: chunks.map(row => this.toChunkModel(row)),
-        events: events.map(row => this.toEventModel(row)),
+        chunks: chunks.rows,
+        chunksTotal: chunks.total,
+        events: events.rows,
+        eventsTotal: events.total,
         aggregateCounts: {
           totalProcessed: Number(run.totalProcessed ?? 0),
           created: Number(run.created ?? 0),
@@ -1749,6 +1907,20 @@ export namespace Services {
       return !_.isNil(run);
     }
 
+    public async listRunChunks(
+      brand: BrandingModel,
+      runId: string,
+      params: Partial<HarvestRunChunksQuery>
+    ): Promise<HarvestRunChunksResult> {
+      const page = this.parsePositiveInt(params.page, 1);
+      const pageSize = Math.min(100, this.parsePositiveInt(params.pageSize, 20));
+      const where = { runId, brandId: this.resolveBrandId(brand) };
+      const chunks = getHarvestRepositories().chunks;
+      const total = await chunks.countForRun(runId, where.brandId);
+      const rows = await chunks.listForRun(runId, where.brandId, pageSize, (page - 1) * pageSize);
+      return { rows: rows.map(row => this.toChunkModel(row)), total: Number(total ?? 0) };
+    }
+
     public async listRunEvents(
       brand: BrandingModel,
       runId: string,
@@ -1762,6 +1934,9 @@ export namespace Services {
         runId,
         brandId,
       };
+      if (!_.isEmpty(params.chunkId)) {
+        where.chunkId = String(params.chunkId);
+      }
       if (!_.isEmpty(params.outcome)) {
         where.outcome = String(params.outcome);
       }

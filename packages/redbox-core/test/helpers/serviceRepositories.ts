@@ -177,6 +177,7 @@ export function brandingFixtures(): any {
     getHistory: (lookup: unknown) => read(history, lookup),
     listHistories: (branding?: string, order?: string) =>
       rows(history, branding === undefined ? {} : { branding }, order ? { sort: 'version ' + order } : {}),
+    backfillHistoryImages: (id: string, images: unknown) => patch(history, { id }, { images }),
     insertHistory: (v: unknown) => add(history, v),
     removeHistory: (id: string) => del(history, { id }),
     async backfillBrandTypeface(id: string) {
@@ -201,10 +202,12 @@ export function harvestFixtures(): any {
     event = 'HarvestRecordEvent';
   return {
     runs: {
+      guardSubmission: async () => true,
+      latestSuccess: async (brandId: string, now: string) => (await rows(run, { brandId, status: 'completed', completedAt: { '>': '', '<=': now } }, { sort: [{ completedAt: 'DESC' }, { id: 'DESC' }], limit: 1 }))[0],
       findRun: (where: unknown) => read(run, where),
       createRun: (v: unknown) => add(run, v),
       listRuns: (where: unknown, skip: number, limit: number) =>
-        rows(run, where, { sort: 'startedAt DESC', skip, limit }),
+        rows(run, where, { sort: [{ startedAt: 'DESC' }, { id: 'DESC' }], skip, limit }),
       countRuns: (where: unknown) => call(run, 'count', [where]),
       removeRun: (id: string) => del(run, { id }),
       async completeChunkCounters(row: any, counters: any, finalChunk: boolean, completedAt: string) {
@@ -225,8 +228,9 @@ export function harvestFixtures(): any {
     chunks: {
       findAttempts: (runId: string, contentHash: string) =>
         rows(chunk, { runId, contentHash }, { sort: 'attempt DESC' }),
-      listForRun: (runId: string, brandId: string, limit: number) =>
-        rows(chunk, { runId, brandId }, { sort: 'submittedAt ASC', limit }),
+      countForRun: (runId: string, brandId: string) => call(chunk, 'count', [{ runId, brandId }]),
+      listForRun: (runId: string, brandId: string, limit: number, skip = 0) =>
+        rows(chunk, { runId, brandId }, { sort: [{ submittedAt: 'ASC' }, { id: 'ASC' }], skip, limit }),
       createAttempt: (v: unknown) => add(chunk, v),
       reviseAttempt: (id: string, v: unknown) => patch(chunk, { id }, v),
       removeForRun: (runId: string) => del(chunk, { runId }),
@@ -236,7 +240,7 @@ export function harvestFixtures(): any {
       listCheckpointed: (runId: string, brandId: string, chunkIds: string[]) =>
         rows(event, { runId, brandId, chunkId: { in: chunkIds } }, { sort: 'createdAt ASC' }),
       listEvents: (filter: unknown, skip: number, limit: number, ascending = false) =>
-        rows(event, filter, { sort: ascending ? 'createdAt ASC' : 'createdAt DESC', skip, limit }),
+        rows(event, filter, { sort: ascending ? 'createdAt ASC' : [{ createdAt: 'DESC' }, { id: 'DESC' }], skip, limit }),
       countEvents: (filter: unknown) => call(event, 'count', [filter]),
       removeForRun: (runId: string) => del(event, { runId }),
     },

@@ -20,8 +20,11 @@ declare module 'express-session' {
     redirUrl: string;
     logoutUrl: string;
     lang: string;
+    formRowProofKey?: string;
     authenticated: boolean;
     data: unknown;
+    recordRouteForm?: import('./RecordRouteForm').RecordRouteForm;
+    recordRouteFormExpires?: number;
   }
 }
 
@@ -102,7 +105,7 @@ declare global {
     export interface Datastore {
       manager: {
         collection: (name: string) => {
-          createIndex: (spec: object) => Promise<unknown>;
+          createIndex: (spec: object, options?: object) => Promise<unknown>;
           find: (filter: object) => {
             forEach: (cb: (doc: globalThis.Record<string, unknown>) => void | Promise<void>) => Promise<void> | void;
           };

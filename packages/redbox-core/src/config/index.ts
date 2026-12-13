@@ -1,3 +1,5 @@
+import { reporting, type ReportingConfig } from './reporting.config';
+export * from './reporting.config';
 /**
  * Config Types Index
  *
@@ -71,6 +73,7 @@ export * from './autoreload.config';
 export * from './custom.config';
 export * from './dynamicconfig.config';
 export * from './dashboardtype.config';
+export * from './adminDashboard.config';
 export * from './workspacetype.config';
 export * from './lognamespace.config';
 export * from './redboxToCkan.config';
@@ -79,7 +82,9 @@ export * from './custom_cache.config';
 export * from './validators.config';
 export * from './recordValidation.config';
 export * from './recordSchema.config';
+export * from './recordGraphql.config';
 export * from './harvestRuns.config';
+export * from './generation.config';
 
 import type { ApiRouteProvider } from '../api-routes';
 import type { RecordContractContributorDiscoveryState } from '../record-contract/contributor-registry';
@@ -148,6 +153,7 @@ import { DashboardViewConfig, dashboardview } from './dashboardview.config';
 import { autoreload, AutoreloadConfig } from './autoreload.config';
 import { custom, CustomConfig } from './custom.config';
 import { dynamicconfig, DynamicConfigConfig } from './dynamicconfig.config';
+import { adminDashboard, AdminDashboardConfig } from './adminDashboard.config';
 import { dashboardtype, DashboardTypeConfig } from './dashboardtype.config';
 import { workspacetype, WorkspaceTypeConfig } from './workspacetype.config';
 import { lognamespace, LogNamespaceConfig } from './lognamespace.config';
@@ -157,7 +163,9 @@ import { custom_cache, CustomCacheConfig } from './custom_cache.config';
 import { validators, ValidatorsConfig } from './validators.config';
 import { recordValidation, RecordValidationConfig } from './recordValidation.config';
 import { recordSchema, RecordSchemaConfig } from './recordSchema.config';
+import { recordGraphql, RecordGraphqlConfig } from './recordGraphql.config';
 import { harvestRuns, HarvestRunsConfig } from './harvestRuns.config';
+import { generation, GenerationConfig, validateGenerationConfig } from './generation.config';
 import { AuthorizedDomainsEmails } from '../configmodels/AuthorizedDomainsEmails';
 import { WebAnalytics } from '../configmodels/WebAnalytics';
 
@@ -260,6 +268,7 @@ export interface SailsConfig {
     custom: CustomConfig;
     dynamicconfig: DynamicConfigConfig;
     dashboardtype: DashboardTypeConfig;
+    adminDashboard: AdminDashboardConfig;
     workspacetype: WorkspaceTypeConfig;
     lognamespace: LogNamespaceConfig;
     redboxToCkan: RedboxToCkanConfig;
@@ -268,7 +277,10 @@ export interface SailsConfig {
     validators: ValidatorsConfig;
     recordValidation: RecordValidationConfig;
     recordSchema: RecordSchemaConfig;
+    recordGraphql: RecordGraphqlConfig;
     harvestRuns: HarvestRunsConfig;
+    generation: GenerationConfig;
+    reporting: ReportingConfig;
 
     // Auth-related configs
     auth: AuthConfig;
@@ -297,6 +309,7 @@ export interface SailsConfig {
  * Used by the redbox-core loader for shim generation
  */
 export const Config = {
+    reporting,
     appConfigSecrets,
     api,
     appmode,
@@ -348,6 +361,7 @@ export const Config = {
     custom,
     dynamicconfig,
     dashboardtype,
+    adminDashboard,
     workspacetype,
     lognamespace,
     redboxToCkan,
@@ -364,7 +378,9 @@ export const Config = {
     validators,
     recordValidation,
     recordSchema,
+    recordGraphql,
     harvestRuns,
+    generation: validateGenerationConfig(generation),
 } as const;
 
 // Type for the Config object

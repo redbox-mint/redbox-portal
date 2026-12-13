@@ -145,6 +145,7 @@ export const contract = defineContract({
         hash: field.string().optional(),
         css: field.string().optional(),
         variables: field.json().optional(),
+        images: field.json().optional(),
         typeface: field.json().optional(),
         actorId: field.string().optional(),
         actorDisplayName: field.string().optional(),

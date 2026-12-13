@@ -27,6 +27,13 @@ export interface ValidationSummaryFieldComponentConfigFrame extends FieldCompone
      * Defaults to false.
      */
     showWhenValid?: boolean;
+    /**
+     * On a new record (one with no oid), wait until a field is touched before
+     * showing the valid-form message. Includes onlySelf touches.
+     * Summary errors follow field touch and save validation on all records.
+     * Defaults to false.
+     */
+    deferErrorsOnNewRecord?: boolean;
 }
 
 export interface ValidationSummaryFieldComponentConfigOutline extends ValidationSummaryFieldComponentConfigFrame, FieldComponentConfigOutline {
