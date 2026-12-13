@@ -1455,8 +1455,7 @@ describe('RepeatableComponent', () => {
 
     expect(Array.from(inputElements).map(i => i.disabled)).toEqual([true]);
     expect(Array.from(addButtons).map(i => i.disabled)).toEqual([true]);
-    // TODO: the remove button should be disabled when the entry is disabled
-    // expect(Array.from(removeButtons).map(i => i.disabled)).toEqual([true]);
+    expect(Array.from(removeButtons).map(i => i.disabled)).toEqual([true]);
 
     // set repeatable to be enabled
     repeatable.setDisabled(false);
@@ -1465,5 +1464,49 @@ describe('RepeatableComponent', () => {
     expect(Array.from(inputElements).map(i => i.disabled)).toEqual([false]);
     expect(Array.from(addButtons).map(i => i.disabled)).toEqual([false]);
     expect(Array.from(removeButtons).map(i => i.disabled)).toEqual([false]);
+  });
+
+  it('disables row actions while the repeatable control is locked at runtime', async () => {
+    const formConfig: FormConfigFrame = {
+      name: 'testing_repeatable_runtime_lock',
+      componentDefinitions: [
+        {
+          name: 'repeatable_locked',
+          model: { class: 'RepeatableModel', config: { value: ['one', 'two'] } },
+          component: {
+            class: 'RepeatableComponent',
+            config: {
+              addButtonShow: true,
+              allowZeroRows: true,
+              elementTemplate: {
+                name: '',
+                model: { class: 'SimpleInputModel', config: { value: '' } },
+                component: { class: 'SimpleInputComponent' }
+              },
+            },
+          },
+          layout: { class: 'RepeatableElementLayout' }
+        },
+      ]
+    };
+
+    const { fixture, formComponent } = await createFormAndWaitForReady(formConfig);
+    const compiled = fixture.nativeElement as HTMLElement;
+    const removeDisabled = () => Array.from(compiled.querySelectorAll('.rb-form-repeatable-item__remove') as NodeListOf<HTMLButtonElement>)
+      .map(button => button.disabled);
+    const control = formComponent!.form!.get('repeatable_locked')!;
+    expect(removeDisabled()).toEqual([false, false]);
+
+    // Field locks such as read-only saved values disable the control without changing the config.
+    control.disable();
+    fixture.detectChanges();
+    await fixture.whenStable();
+    expect(removeDisabled()).toEqual([true, true]);
+    expect((compiled.querySelector('.rb-form-repeatable__add') as HTMLButtonElement).disabled).toBeTrue();
+
+    control.enable();
+    fixture.detectChanges();
+    await fixture.whenStable();
+    expect(removeDisabled()).toEqual([false, false]);
   });
 });
