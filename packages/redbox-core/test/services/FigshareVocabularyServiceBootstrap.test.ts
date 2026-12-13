@@ -64,7 +64,7 @@ describe('FigshareVocabularyService bootstrap data', function () {
   beforeEach(function () {
     stubVocabularyPersistence();
     for (const name of MODEL_GLOBALS) {
-      savedGlobals.set(name, (name === 'Vocabulary' || name === 'VocabularyEntry' ? repositoryFixtures : global as any)[name]);
+      savedGlobals.set(name, repositoryFixtures[name]);
     }
 
     sourceFindOne = sinon.stub().resolves(null);
@@ -130,9 +130,9 @@ describe('FigshareVocabularyService bootstrap data', function () {
     for (const name of MODEL_GLOBALS) {
       const previous = savedGlobals.get(name);
       if (previous === undefined) {
-        delete (name === 'Vocabulary' || name === 'VocabularyEntry' ? repositoryFixtures : global as any)[name];
+        delete repositoryFixtures[name];
       } else {
-        (name === 'Vocabulary' || name === 'VocabularyEntry' ? repositoryFixtures : global as any)[name] = previous;
+        repositoryFixtures[name] = previous;
       }
     }
     savedGlobals.clear();

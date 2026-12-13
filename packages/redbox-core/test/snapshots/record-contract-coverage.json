@@ -18,29 +18,29 @@
     {
       "form": "core/persisted-contributors",
       "kind": "create",
-      "digest": "8185755caeb146751b20df63a9468a558adcff0ec54aee49d2479be4e5389a21",
-      "byteLength": 2444,
+      "digest": "856ab1f0daf60c2b76978feab4430d33c05876f962bffc72f45707d37f0b0d52",
+      "byteLength": 2814,
       "completeness": "complete"
     },
     {
       "form": "core/persisted-contributors",
       "kind": "update",
-      "digest": "92199af94434c26eb0d54aab3d02db8cd2a165d51ca094eebec451835faba942",
-      "byteLength": 2444,
+      "digest": "5fc308b6a8ea9b846f9f9875019ce7d5f22ebbfbf09df13448ec37ba49ef5761",
+      "byteLength": 2814,
       "completeness": "complete"
     },
     {
       "form": "dev-hook/dataRecord-1.0-draft",
       "kind": "create",
-      "digest": "068f8328c9bec124091f981b1997cc760d1c4694898fd8ccd3c00d512f72fc96",
-      "byteLength": 4430,
+      "digest": "0008d0c7986036fb68b345331453a04410bf80df50b4f64f7b4d9d6219844fee",
+      "byteLength": 4490,
       "completeness": "partial"
     },
     {
       "form": "dev-hook/dataRecord-1.0-draft",
       "kind": "update",
-      "digest": "2696598502efcb3d897ff99f10c42fd1f3ea3d51701d76fc0801fa52dc8e5e00",
-      "byteLength": 4430,
+      "digest": "0996c96571d805ed8884c75c678cf1ab9767331e423f54895c693e2211bff4e8",
+      "byteLength": 4490,
       "completeness": "partial"
     }
   ]

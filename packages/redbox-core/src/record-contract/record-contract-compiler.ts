@@ -1,3 +1,4 @@
+import { applyMetadataReadConfiguration, compileMetadataReadShape, retainReadPrivacy } from './read-authoring';
 import type {
   AvailableFormComponentDefinitionFrames,
   FormComponentDefinitionFrame,
@@ -7,8 +8,10 @@ import type {
   ILogger,
   ReusableFormDefinitions,
 } from '@researchdatabox/sails-ng-common';
-import { FormOverride, nothingLogger } from '@researchdatabox/sails-ng-common';
+import { FormOverride, nothingLogger, effectiveReusableComponents } from '@researchdatabox/sails-ng-common';
 import { performance } from 'perf_hooks';
+import { compileRelatedDisplayContract } from '../related-records/display-descriptors';
+import { hasWriteOnlyFields, mergeReadNodes } from './read-visibility';
 
 import type { RecordSchemaLimitsConfig } from '../config/recordSchema.config';
 import { RECORD_SCHEMA_PROBLEM_CODES } from './codes';
@@ -48,6 +51,8 @@ export interface RecordContractCompileRequest {
   readonly form: RecordContractEffectiveForm;
   readonly context: RecordContractPublicContext;
   readonly reusableFormDefinitions?: Readonly<Record<string, readonly FormComponentDefinitionFrame[]>>;
+  /** Read contracts retain stored fields from every UI mode. Write behavior defaults to edit. */
+  readonly fieldMode?: 'edit' | 'read';
 }
 
 class CompilerFailure extends Error {
@@ -76,22 +81,30 @@ class CloneDepthLimitError extends Error {
 }
 
 interface CompilerState {
+  readonly readMode: boolean;
+  readonly projectionOwners: ReadonlySet<string> | null;
+  hasViewProjections: boolean;
   readonly definitions: Record<string, ContractNode>;
   readonly diagnostics: RecordContractDiagnostic[];
   readonly fieldOwners: Record<string, ContractOwner>;
   readonly validatorSummaries: RecordContractValidationSummary[];
   readonly activeDefinitions: Set<string>;
+  displayTargets?: ReadonlyMap<string, string>;
   propertyCount: number;
   partial: boolean;
 }
 
 function forkCompilerState(state: CompilerState): CompilerState {
   return {
+    readMode: state.readMode,
+    projectionOwners: state.projectionOwners,
+    hasViewProjections: state.hasViewProjections,
     definitions: { ...state.definitions },
     diagnostics: [...state.diagnostics],
     fieldOwners: { ...state.fieldOwners },
     validatorSummaries: [...state.validatorSummaries],
     activeDefinitions: new Set(state.activeDefinitions),
+    ...(state.displayTargets ? { displayTargets: state.displayTargets } : {}),
     propertyCount: state.propertyCount,
     partial: state.partial,
   };
@@ -113,6 +126,7 @@ function commitCompilerState(target: CompilerState, source: CompilerState): void
   source.activeDefinitions.forEach(definition => target.activeDefinitions.add(definition));
   target.propertyCount = source.propertyCount;
   target.partial = source.partial;
+  target.hasViewProjections = source.hasViewProjections;
 }
 
 function asRecord(value: unknown): UnknownRecord {
@@ -265,6 +279,7 @@ function snapshotCompileRequest(request: RecordContractCompileRequest): RecordCo
     // enumerable data; prototype methods never cross the compiler boundary.
     form: cloneCompilerInput(request.form, '$request.form', true),
     context: snapshotRecordContractPublicContext(request.context),
+    ...(request.fieldMode === 'read' ? { fieldMode: 'read' as const } : {}),
     ...(request.reusableFormDefinitions === undefined
       ? {}
       : {
@@ -342,6 +357,11 @@ function validateContractNode(node: ContractNode, baseDepth: number, maxDepth: n
           Array.isArray(currentNode.properties)
         ) {
           throw new Error('Object node properties must be a plain object.');
+        }
+        if (currentNode.required !== undefined && (!Array.isArray(currentNode.required) ||
+            currentNode.required.some(key => typeof key !== 'string' || !Object.hasOwn(currentNode.properties, key)) ||
+            new Set(currentNode.required).size !== currentNode.required.length)) {
+          throw new Error('Object node required properties must be unique and declared.');
         }
         const children = Object.values(currentNode.properties);
         propertyCount += children.length;
@@ -431,7 +451,10 @@ export class RecordContractCompiler {
   ) {}
 
   public async compile(request: RecordContractCompileRequest): Promise<RecordContractCompileResult> {
-    const state: CompilerState = {
+    const createState = (projectionOwners: ReadonlySet<string> | null): CompilerState => ({
+      readMode: request.fieldMode === 'read',
+      projectionOwners,
+      hasViewProjections: false,
       definitions: {},
       diagnostics: [],
       fieldOwners: {},
@@ -439,19 +462,52 @@ export class RecordContractCompiler {
       activeDefinitions: new Set<string>(),
       propertyCount: 0,
       partial: false,
-    };
+    });
+    let state = createState(null);
 
     try {
       const snapshot = snapshotCompileRequest(request);
+      // Compile the authoritative declarations before edit-mode/role filtering.
+      // RR-08 returns immediately for legacy forms without reachable opt-ins.
+      const displayContract = compileRelatedDisplayContract(
+        snapshot.form as FormConfigFrame,
+        snapshot.reusableFormDefinitions as ReusableFormDefinitions | undefined
+      );
+      if (displayContract) {
+        state.displayTargets = new Map(
+          displayContract.displayTargets.map(target => [target.metadataPointer, target.relationId])
+        );
+      }
       this.assertDepth(0, recordContractPointer(''));
-      const root = await this.compileChildren(
+      let root = await this.compileChildren(
         snapshot.form.componentDefinitions ?? [],
         recordContractPointer(''),
         0,
         snapshot,
         state
       );
+      if (snapshot.fieldMode === 'read' && state.hasViewProjections) {
+        // Resolve ownership through the same bounded compiler, including reusable
+        // expansion, transparent containers and name overrides. Only exact owners
+        // from non-projection declarations can suppress a view Content projection.
+        state = createState(new Set(Object.keys(state.fieldOwners)));
+        root = await this.compileChildren(
+          snapshot.form.componentDefinitions ?? [],
+          recordContractPointer(''),
+          0,
+          snapshot,
+          state
+        );
+      }
+      if (snapshot.fieldMode === 'read')
+        root = applyMetadataReadConfiguration(
+          root,
+          snapshot.form.readMetadata,
+          snapshot.context.recordType,
+          this.limits
+        );
       this.collectValidators(snapshot.form.validators, recordContractPointer(''), snapshot.form, state);
+      if (snapshot.fieldMode === 'read' && containsPermissiveNode(root)) state.partial = true;
       this.validateNodeBounds(root, 0, recordContractPointer(''));
 
       const contract = freezeDeep<RecordContract>({
@@ -512,12 +568,16 @@ export class RecordContractCompiler {
     const properties: Record<string, ContractNode> = {};
     const roleFilteredComponents = new Map<string, FormComponentDefinitionFrame[]>();
     for (const component of components) {
-      if (this.isRoleFilteredDuplicate(component, roleFilteredComponents)) {
+      if (request.fieldMode !== 'read' && this.isRoleFilteredDuplicate(component, roleFilteredComponents)) {
         continue;
       }
       const contributions = await this.compileComponent(component, parent, depth + 1, request, state);
       for (const [name, node] of contributions) {
         if (Object.hasOwn(properties, name)) {
+          if (request.fieldMode === 'read') {
+            properties[name] = mergeReadNodes(properties[name], node);
+            continue;
+          }
           throw this.invalidFailure(
             'record-contract.path-ownership-collision',
             `Multiple components attempted to own ${joinRecordContractPointer(parent, name)}.`,
@@ -544,15 +604,29 @@ export class RecordContractCompiler {
     state: CompilerState
   ): Promise<Array<readonly [string, ContractNode]>> {
     this.assertDepth(depth, parent);
-    if (!this.isAvailableInEditMode(component)) {
+    if (request.fieldMode !== 'read' && !this.isAvailableInEditMode(component)) {
       return [];
     }
     const reusableName = component.overrides?.reusableFormName;
     if (typeof reusableName === 'string' && reusableName !== '') {
+      if (request.fieldMode === 'read' && component.readShape !== undefined)
+        throw new Error('Declare readShape on the effective reusable field, not its usage.');
       return this.compileReusable(component, reusableName, parent, depth, request, state);
     }
 
     component = this.applyEditModeName(component);
+
+    const viewProjection =
+      request.fieldMode === 'read' &&
+      component.constraints?.allowModes?.length === 1 &&
+      component.constraints.allowModes[0] === 'view' &&
+      component.overrides?.formModeClasses?.view?.component === 'ContentComponent';
+    if (viewProjection) {
+      state.hasViewProjections = true;
+      // The authority pass omits projections. The final pass always invokes their
+      // contributors before deciding whether their storage shape is redundant.
+      if (state.projectionOwners === null) return [];
+    }
 
     const componentType = component.component?.class;
     if (typeof componentType !== 'string' || componentType.trim() === '') {
@@ -564,6 +638,8 @@ export class RecordContractCompiler {
     }
     const registration = this.registry.component(componentType);
     if (!registration || registration.contributor.kind !== 'component') {
+      if (request.fieldMode === 'read' && component.readShape !== undefined)
+        throw new Error('Read shapes require a registered persisting component.');
       if (Object.hasOwn(CORE_RECORD_CONTRACT_COMPONENT_INVENTORY, componentType)) {
         throw this.invalidFailure(
           'record-contract.uncovered-core-component',
@@ -586,6 +662,7 @@ export class RecordContractCompiler {
     let contribution: RecordContractComponentContribution;
     try {
       const compileContext = Object.freeze({
+        fieldMode: request.fieldMode ?? 'edit',
         component,
         pointer,
         publicContext: request.context,
@@ -646,6 +723,8 @@ export class RecordContractCompiler {
     }
 
     if (contribution.kind === 'non-persisting') {
+      if (request.fieldMode === 'read' && component.readShape !== undefined)
+        throw new Error('Read shapes require a persisted field.');
       if (!contribution.children || contribution.children.length === 0) {
         commitCompilerState(state, contributionState);
         return [];
@@ -658,6 +737,34 @@ export class RecordContractCompiler {
         contributionState
       );
       commitCompilerState(state, contributionState);
+      // Layout containers have no stored node of their own. Retain their
+      // presentation hierarchy on readable children without inventing paths.
+      const config = asRecord(component.component?.config);
+      const layout = asRecord(component.layout?.config);
+      const label = layout.buttonLabel ?? layout.label ?? config.label ?? config.title ?? config.heading;
+      if (
+        request.fieldMode === 'read' &&
+        typeof label === 'string' &&
+        label.trim() &&
+        ['TabComponent', 'TabContentComponent', 'AccordionComponent', 'AccordionPanelComponent'].includes(componentType)
+      ) {
+        return Object.entries(childNode.properties).map(([name, node]) => {
+          const groups = node.annotations?.extensions?.['x-redbox-group-path'];
+          return [
+            name,
+            {
+              ...node,
+              annotations: {
+                ...node.annotations,
+                extensions: {
+                  ...node.annotations?.extensions,
+                  'x-redbox-group-path': [label, ...(Array.isArray(groups) ? groups : [])],
+                },
+              },
+            },
+          ] as const;
+        });
+      }
       return Object.entries(childNode.properties);
     }
 
@@ -668,6 +775,49 @@ export class RecordContractCompiler {
         parent,
         componentType
       );
+    }
+    // Reference activation is evaluated from the merged candidate by the save
+    // normalizer, not from a possibly partial update delta. Keep the local shape
+    // and validator summaries intact; describe the conditional rule explicitly.
+    const relationId = state.displayTargets?.get(pointer);
+    if (relationId !== undefined) {
+      const annotations = contribution.node.annotations;
+      contribution = {
+        ...contribution,
+        node: {
+          ...contribution.node,
+          annotations: {
+            ...annotations,
+            description: [
+              annotations?.description,
+              'While the declared relation has a selected reference in the merged candidate, this field is a transient display target and is not a required persisted input. The server preserves its stored value or absence; an equal stored-value echo is accepted and discarded from the submission, but a changed submitted value is rejected with related-display-field-not-writable. Loading, unavailable, and invalid nonempty references do not make it writable. With no selected reference, the ordinary local type and validators apply. On unlink, explicitly submitted local input is accepted; omission clears retained display data. Explicit null is distinct from absence.',
+            ]
+              .filter(Boolean)
+              .join(' '),
+            extensions: {
+              ...annotations?.extensions,
+              'x-redbox-related-display': {
+                relationId,
+                activation: 'merged-candidate-reference',
+                linked: { writable: false, required: false },
+                unlinked: { writable: true, validation: 'ordinary-local' },
+              },
+            },
+          },
+        },
+      };
+    }
+    if (request.fieldMode === 'read' && component.readShape !== undefined) {
+      // Keep the contributor's root nullability for non-null policies so the
+      // policy check still reports an invalid nullable contribution.
+      const nullable = contributor.nullability === 'non-null' ? contribution.node.nullable : true;
+      contribution = {
+        ...contribution,
+        node: retainReadPrivacy(
+          compileMetadataReadShape(component.readShape, this.limits, nullable),
+          contribution.node
+        ),
+      };
     }
     try {
       this.validateNodeBounds(contribution.node, depth, pointer);
@@ -685,6 +835,12 @@ export class RecordContractCompiler {
         contributor: identity,
       });
     }
+    // Privacy is part of the contributor contract, even for display projections.
+    // Keep privacy-bearing nodes in the normal deny-wins merge (including nested
+    // and incompatible shapes); only privacy-free redundant shapes may be omitted.
+    if (viewProjection && state.projectionOwners?.has(pointer) && !hasWriteOnlyFields(contribution.node)) {
+      return [];
+    }
     this.claimProperty(pointer, componentType, identity, contributionState);
     for (const owned of contributor.ownedPointers) {
       const ownedPointer = owned === '' ? pointer : appendRecordContractPointer(pointer, recordContractPointer(owned));
@@ -697,7 +853,41 @@ export class RecordContractCompiler {
       contributionState.partial = true;
     }
     commitCompilerState(state, contributionState);
-    return [[fieldName, contribution.node]];
+    const layout = asRecord(component.layout?.config),
+      config = asRecord(component.component?.config);
+    const label = layout.label ?? config.label;
+    const shortLabel = layout.shortLabel ?? config.shortLabel;
+    // Presentation only: preserve option labels without changing the stored
+    // scalar/enum or hydrating remote vocabularies during contract compilation.
+    const options = config.options ?? config.staticOptions;
+    const choiceLabels = Array.isArray(options)
+      ? options.flatMap(option => {
+          const item = asRecord(option);
+          return typeof item.label === 'string' &&
+            (typeof item.value === 'string' || typeof item.value === 'number' || typeof item.value === 'boolean')
+            ? [{ label: item.label, value: item.value }]
+            : [];
+        })
+      : [];
+    const vocabulary = config.inlineVocab === true && typeof config.vocabRef === 'string' ? config.vocabRef : undefined;
+    const node =
+      request.fieldMode === 'read' &&
+      (typeof label === 'string' || typeof shortLabel === 'string' || choiceLabels.length || vocabulary)
+        ? {
+            ...contribution.node,
+            annotations: {
+              ...contribution.node.annotations,
+              extensions: {
+                ...contribution.node.annotations?.extensions,
+                ...(typeof label === 'string' ? { 'x-redbox-label': label } : {}),
+                ...(typeof shortLabel === 'string' ? { 'x-redbox-short-label': shortLabel } : {}),
+                ...(choiceLabels.length ? { 'x-redbox-choice-labels': choiceLabels } : {}),
+                ...(vocabulary ? { 'x-redbox-vocabulary': vocabulary } : {}),
+              },
+            },
+          }
+        : contribution.node;
+    return [[fieldName, node]];
   }
 
   private async compileReusable(
@@ -736,34 +926,34 @@ export class RecordContractCompiler {
         [component as AvailableFormComponentDefinitionFrames],
         reusableFormDefinitions
       );
-      const effectiveComponents = expanded.map(expandedComponent => {
-        if (expandedComponent.name || !component.name) {
-          return expandedComponent;
-        }
-        const overrides = { ...expandedComponent.overrides };
-        delete overrides.replaceName;
-        return {
-          ...expandedComponent,
-          name: component.name,
-          ...(Object.keys(overrides).length > 0 ? { overrides } : { overrides: undefined }),
-        };
-      });
+      const effectiveComponents = effectiveReusableComponents(component, expanded);
       const compiled = await this.compileChildren(effectiveComponents, parent, depth + 1, request, state);
       return Object.entries(compiled.properties).map(([propertyName, node]) => {
         if (node.definitionKey) {
           return [propertyName, node] as const;
         }
-        const definitionKey = `reusable:${JSON.stringify(name)}:property:${JSON.stringify(propertyName)}`;
+        const propertyPointer = appendRecordContractPointer(parent, recordContractPointerFromTokens([propertyName]));
+        // A reusable's structure can have different transient display rules per usage.
+        // Scope the definition by relative targets so equivalent usages still share it.
+        const displays = [...(state.displayTargets ?? [])]
+          .filter(([path]) => path === propertyPointer || path.startsWith(propertyPointer + '/'))
+          .map(([path, relationId]) => [path.slice(propertyPointer.length), relationId])
+          .sort(([left], [right]) => left.localeCompare(right));
+        const displayKey = displays.length ? `:display:${JSON.stringify(displays)}` : '';
+        const definitionKey = `reusable:${JSON.stringify(name)}:property:${JSON.stringify(propertyName)}${displayKey}`;
         const referencedNode: ContractNode = { ...node, definitionKey };
         const prior = state.definitions[definitionKey];
-        if (prior && JSON.stringify(prior) !== JSON.stringify(referencedNode)) {
+        if (request.fieldMode !== 'read' && prior && JSON.stringify(prior) !== JSON.stringify(referencedNode)) {
           throw this.invalidFailure(
             RECORD_SCHEMA_PROBLEM_CODES.INVALID_CONTRACT,
             `Reusable form definition ${name} property ${propertyName} compiled inconsistently.`,
             parent
           );
         }
-        state.definitions[definitionKey] = referencedNode;
+        state.definitions[definitionKey] =
+          prior && request.fieldMode === 'read'
+            ? { ...mergeReadNodes(prior, referencedNode), definitionKey }
+            : referencedNode;
         return [propertyName, referencedNode] as const;
       });
     } finally {
@@ -907,7 +1097,7 @@ export class RecordContractCompiler {
     state: CompilerState,
     kind: ContractOwner['kind'] = 'component'
   ): void {
-    if (state.fieldOwners[pointer]) {
+    if (!state.readMode && state.fieldOwners[pointer]) {
       throw this.invalidFailure(
         'record-contract.path-ownership-collision',
         `Metadata path ${pointer} already has an owner.`,
@@ -922,7 +1112,8 @@ export class RecordContractCompiler {
         pointer
       );
     }
-    state.fieldOwners[pointer] = { kind, key, ...(contributor ? { contributor } : {}) };
+    if (!state.fieldOwners[pointer])
+      state.fieldOwners[pointer] = { kind, key, ...(contributor ? { contributor } : {}) };
   }
 
   private claimOwnedPointer(
@@ -932,7 +1123,7 @@ export class RecordContractCompiler {
     state: CompilerState
   ): void {
     const existing = state.fieldOwners[pointer];
-    if (existing && existing.contributor?.key !== contributor.key) {
+    if (!state.readMode && existing && existing.contributor?.key !== contributor.key) {
       throw this.invalidFailure(
         'record-contract.path-ownership-collision',
         `Contributor ${contributor.key} attempted to overwrite ${pointer}.`,

@@ -3,6 +3,7 @@ import type { Contract } from '../prisma/generated/contract';
 import type { CorePrismaClient } from '../prisma/client';
 import { MongoExistsExpr, MongoFieldFilter } from '@prisma/orm-mongo/query-ast';
 import type { MongoFilterExpr } from '@prisma/orm-mongo/query-ast';
+import { prismaModelFilter } from '../prisma/modelFilter';
 import { prismaModelValues } from '../prisma/modelValues';
 import { projectReferenceFields } from './selection';
 import { coercePersistenceQueryScalar, persistenceQueryFields } from '../scalars';
@@ -91,6 +92,8 @@ export function prismaReferenceRepositories(client: CorePrismaClient): Reference
       createDefinition: values => referenceOperation(() => create<Definition>('themeconfig', values)),
     },
     forms: {
+      reviseDefinition: (identity, values) =>
+        referenceOperation(() => patch<FormDefinition>('form', { _id: id(identity) }, values)),
       list: branding =>
         referenceOperation(() => list<FormDefinition>('form', branding === undefined ? {} : byBrand(branding))),
       listByName: (name, branding) =>
@@ -124,6 +127,7 @@ export function prismaReferenceRepositories(client: CorePrismaClient): Reference
       createDefinition: values => referenceOperation(() => create<FormDefinition>('form', values)),
     },
     recordTypes: {
+      listPartyTypes: () => referenceOperation(() => list<BrandedDefinition>('recordtype', { name: 'party' })),
       listForBrand: (branding, fields) =>
         referenceOperation(() => list<BrandedDefinition>('recordtype', byBrand(branding), fields)),
       findByName: (branding, name, fields) =>
@@ -137,6 +141,23 @@ export function prismaReferenceRepositories(client: CorePrismaClient): Reference
       createDefinition: values => referenceOperation(() => create<BrandedDefinition>('recordtype', values)),
     },
     workflows: {
+      listForRecordTypes: ids => referenceOperation(() => ids.length
+        ? list<WorkflowDefinition>('workflowstep', {}, undefined, prismaModelFilter({ recordType: { $in: ids.map(id) } }))
+        : Promise.resolve([])),
+      setStartingConfig: (expected, target) =>
+        referenceOperation(() =>
+          patch<WorkflowDefinition>(
+            'workflowstep',
+            {
+              _id: id(expected.id),
+              recordType: id(expected.recordType),
+              starting: true,
+              config: expected.config,
+              form: expected.form ? id(expected.form) : null,
+            },
+            { config: { ...expected.config, form: target.name }, form: target.id }
+          )
+        ),
       listAll: () => referenceOperation(() => list<WorkflowDefinition>('workflowstep', {})),
       listForRecordType: (recordType, includeHidden = true) =>
         referenceOperation(() =>
@@ -196,8 +217,8 @@ export function prismaReferenceRepositories(client: CorePrismaClient): Reference
     reports: {
       listForBrand: branding => referenceOperation(() => list<ReportDefinitionRow>('report', byBrand(branding))),
       findByKey: key => referenceOperation(() => one<ReportDefinitionRow>('report', byKey(key))),
-      reviseDefinition: (key, values) =>
-        referenceOperation(() => patch<ReportDefinitionRow>('report', byKey(key), values)),
+      reviseDefinition: (key, values, expected) =>
+        referenceOperation(() => patch<ReportDefinitionRow>('report', { ...expected, ...byKey(key) }, values)),
       removeByKey: key => referenceOperation(() => remove('report', byKey(key), false)),
       createDefinition: values => referenceOperation(() => create<ReportDefinitionRow>('report', values)),
     },
@@ -205,8 +226,8 @@ export function prismaReferenceRepositories(client: CorePrismaClient): Reference
       listForBrand: branding =>
         referenceOperation(() => list<NamedQueryDefinitionRow>('namedquery', byBrand(branding))),
       findByKey: key => referenceOperation(() => one<NamedQueryDefinitionRow>('namedquery', byKey(key))),
-      reviseDefinition: (key, values) =>
-        referenceOperation(() => patch<NamedQueryDefinitionRow>('namedquery', byKey(key), values)),
+      reviseDefinition: (key, values, expected) =>
+        referenceOperation(() => patch<NamedQueryDefinitionRow>('namedquery', { ...expected, ...byKey(key) }, values)),
       removeByKey: key =>
         referenceOperation(async () =>
           decodeReference<NamedQueryDefinitionRow>(

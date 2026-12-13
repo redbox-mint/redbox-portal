@@ -1,4 +1,6 @@
-import type { RecordFieldWriteResult } from './RecordWriteOptions';
+import type { GridStorageRequest, GridStoragePage } from './record-graphql/grid-types';
+import type { RelatedRecordReadContext } from './related-records/types';
+import type { RecordFieldWriteResult, SavedRevisionHookWork } from './RecordWriteOptions';
 import { Readable } from 'node:stream';
 import { DeletedRecordModel, RecordModel } from './model';
 import { StorageMutationResponse, StorageServiceResponse } from './StorageServiceResponse';
@@ -27,12 +29,53 @@ export const RECORD_SCHEMA_STORAGE_CAPABILITY_METHODS = [
 
 export type RecordSchemaStorageCapabilityMethod = (typeof RECORD_SCHEMA_STORAGE_CAPABILITY_METHODS)[number];
 
+/** Trusted server configuration only; never populate this query from HTTP input. */
+export interface RecordRelationQuery {
+  context: RelatedRecordReadContext;
+  recordType: string;
+  foreignField: string;
+  /** Already extracted, validated and deduplicated references. */
+  values: readonly string[];
+  /** Positive integer, at most 1,000; per-operation smaller bounds are resolver-owned. */
+  limit: number;
+}
+
+export interface RecordRelationQueryResult {
+  records: RecordModel[];
+  /** False means the result must not be presented as a complete relation. */
+  complete: boolean;
+  overflow: boolean;
+}
+
+/** Validate a dotted field path before using it as a record filter key. */
+export function isRecordFilterFieldPath(field: unknown): field is string {
+  return (
+    typeof field === 'string' &&
+    /^[A-Za-z_][A-Za-z0-9_-]*(\.[A-Za-z_][A-Za-z0-9_-]*)*$/.test(field) &&
+    !field.split('.').some(segment => ['__proto__', 'prototype', 'constructor'].includes(segment))
+  );
+}
+
+/** Opt-in record queries; omitted options preserve legacy filtering and pagination. */
+export interface RecordQueryOptions {
+  /** Additional OR predicates, ANDed with brand, ACL, type and existing field filters. */
+  anyOf?: Array<{ field: string; value: string; match: 'contains' | 'exact' }>;
+  /** Present (including null for the first batch): binary OID order, no offset, 1–100 rows, no internal IDs. */
+  afterOid?: string | null;
+  /** Defaults to true. False avoids the count query and leaves totalItems at zero. */
+  count?: boolean;
+  /** Resolve canonical brand role IDs and legacy ACLs as RecordsService.hasViewAccess does. */
+  authorization?: 'record-view';
+}
+
 /**
  * Service interface for Storage operations.
  * Note: This interface uses `unknown` types extensively for backward compatibility.
  * Type safety will be improved incrementally in future phases.
  */
 export interface StorageService {
+  /** Bounded collections over trusted readable contracts and authenticated server context. */
+  executeRecordCollection?(request: GridStorageRequest): Promise<GridStoragePage>;
   create(
     brand: unknown,
     record: unknown,
@@ -96,6 +139,12 @@ export interface StorageService {
     expectedVersion: number,
     allowedPaths: string[]
   ): Promise<RecordFieldWriteResult>;
+  /** Scan intents stamped by the same mutation that advanced the saved revision. */
+  pendingSavedRevisionHooks?(limit: number, afterOid: string): Promise<SavedRevisionHookWork[]>;
+  /** Release only an intent belonging to the supplied save token at the current revision. */
+  markSavedRevisionHooksReady?(oid: string, token: string, revision: number): Promise<boolean>;
+  /** Acknowledge only the supplied save token and revision. */
+  acknowledgeSavedRevisionHooks?(work: SavedRevisionHookWork): Promise<void>;
   readyFigshareIntent?(oid: string, saveToken: string): Promise<boolean>;
   /** Ready pending records ordered by OID, strictly after the optional cursor. Skipped records remain pending. */
   pendingFigshareIntents?(limit: number, afterOid?: string): Promise<RecordModel[]>;
@@ -104,6 +153,12 @@ export interface StorageService {
   /** Promote pending intents whose save stopped before readiness finalisation, so the dispatcher can recover them. */
   recoverStaleFigshareIntents?(staleBefore: string): Promise<number>;
   acknowledgeFigshareIntent?(oid: string, generation: number): Promise<boolean>;
+  /**
+   * Optional bounded authorized read. Without it, the resolver may use bounded
+   * deduplicated getMeta reads for direct OIDs only; other shapes are unsupported.
+   * Returned records still require resolver access checks and field projection.
+   */
+  findRecordsByRelation?(query: RecordRelationQuery): Promise<RecordRelationQueryResult>;
   getMeta(oid: unknown): Promise<RecordModel>;
   createBatch(type: unknown, data: unknown, harvestIdFldName: unknown): Promise<unknown>;
   /** @deprecated Whole-record permission rewrites must use RecordsService.mutateMetaInternal(). */
@@ -146,7 +201,8 @@ export interface StorageService {
     fieldNames?: unknown,
     filterString?: unknown,
     filterMode?: unknown,
-    secondarySort?: unknown
+    secondarySort?: unknown,
+    queryOptions?: RecordQueryOptions
   ): Promise<StorageServiceResponse>;
   getDeletedRecords(
     workflowState: unknown,
@@ -161,7 +217,9 @@ export interface StorageService {
     sort: unknown,
     fieldNames?: unknown,
     filterString?: unknown,
-    filterMode?: unknown
+    filterMode?: unknown,
+    secondarySort?: unknown,
+    deletionFilters?: { deletedWithin?: string; deletedBy?: string }
   ): Promise<StorageServiceResponse>;
   getDeletedRecordMeta(oid: unknown): Promise<RecordModel | null>;
   exportAllPlans(
@@ -171,11 +229,13 @@ export interface StorageService {
     format: unknown,
     modBefore: unknown,
     modAfter: unknown,
-    recType: unknown
+    recType: unknown,
+    checkpoint?: () => Promise<void>
   ): Readable;
 
   /**
    * Persist an audit synchronously and report whether it was durably applied.
+   * Writes carrying auditId must be idempotent; retryable=false denotes permanent payload failures.
    * Legacy/out-of-tree storage hooks may omit this method; operations requiring
    * durable validation audit then fail closed before record storage.
    */

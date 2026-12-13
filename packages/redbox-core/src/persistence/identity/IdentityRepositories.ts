@@ -33,6 +33,8 @@ export interface IdentityRepositories {
   update<K extends IdentityCollection>(entity: K, criteria: Values, values: Values): Promise<IdentityRows[K][]>;
   remove(entity: IdentityCollection, criteria: Values): Promise<void>;
   findOrCreateWorkspace(criteria: Values, values: Values): Promise<WorkspaceAppAttributes>;
+  memberships(key: 'user_roles' | 'role_users', ids: readonly (string | number)[]): Promise<{user_roles: string; role_users: string}[]>;
+  changeMembership(user: string, role: string, replacement?: string): Promise<boolean>;
   addMemberships(side: 'user' | 'role', id: string | number, members: readonly (string | number)[]): Promise<void>;
   removeMemberships(side: 'user' | 'role', id: string | number, members: readonly (string | number)[]): Promise<void>;
   replaceMemberships(side: 'user' | 'role', id: string | number, members: readonly (string | number)[]): Promise<void>;

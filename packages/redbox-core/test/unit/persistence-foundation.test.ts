@@ -281,9 +281,8 @@ describe('app-scoped non-model resource ownership', function () {
     const close = sinon.stub(MongoClient.prototype, 'close').resolves();
     const bucket = () => ({
       find: () => ({ toArray: async () => [] }),
-      openUploadStream: sinon.stub(),
+      openUploadStreamWithId: sinon.stub(),
       openDownloadStreamByName: sinon.stub(),
-      delete: async () => {},
     });
     Object.assign(globalThis, { sails: a });
     await new GridFSDriver({}, bucket).exists('missing');
@@ -332,9 +331,8 @@ describe('app-scoped non-model resource ownership', function () {
             return [];
           },
         }),
-        openUploadStream: sinon.stub(),
+        openUploadStreamWithId: sinon.stub(),
         openDownloadStreamByName: sinon.stub(),
-        delete: async () => {},
       }),
       undefined,
       application
@@ -366,9 +364,8 @@ describe('app-scoped non-model resource ownership', function () {
     const connect = sinon.stub(MongoClient.prototype, 'connect').resolvesThis();
     const bucket = () => ({
       find: () => ({ toArray: async () => [] }),
-      openUploadStream: sinon.stub(),
+      openUploadStreamWithId: sinon.stub(),
       openDownloadStreamByName: sinon.stub(),
-      delete: async () => {},
     });
     await new GridFSDriver({}, bucket).exists('missing');
     connect.firstCall.thisValue.emit('error', new Error('injected client error'));

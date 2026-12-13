@@ -107,11 +107,14 @@ export interface BrandingConfigAttributes extends PersistenceRow {
   variables?: Record<string, string>;
   version?: number;
   typeface?: BrandingTypefaceState | null;
+  draftImages?: import('../../model/BrandingImages').BrandingImages | null;
+  imageCleanup?: string[];
   draftTypeface?: BrandingTypefaceState | null;
   draftRevision?: number;
 }
 
 export interface BrandingConfigHistoryAttributes extends PersistenceRow {
+  images?: import('../../model/BrandingImages').BrandingImages;
   branding: string | number | BrandingConfigAttributes;
   css?: string;
   dateCreated?: string;
@@ -236,6 +239,8 @@ export interface HarvestRunAttributes extends PersistenceRow {
   failed?: number;
   chunksProcessed?: number;
   duplicateChunks?: number;
+  activeSubmissions?: number;
+  historyRetention?: import('../../model/storage/HarvestRunModel').HarvestHistoryRetention;
   metadata?: Record<string, unknown>;
 }
 
@@ -297,19 +302,7 @@ export interface MigrationAttributes extends PersistenceRow {
   executedBy?: string;
 }
 
-export interface NamedQueryAttributes extends PersistenceRow {
-  brandIdFieldPath?: string;
-  branding: string | number | BrandingConfigAttributes;
-  collectionName: string;
-  key?: string;
-  mongoQuery: string;
-  name: string;
-  queryParams: string;
-  resultObjectMapping: string;
-  sort?: string;
-  expandRelations?: boolean;
-  relatedRecordFilters?: string;
-}
+export interface NamedQueryAttributes extends RowFields<import('../reference/ReferenceRepositories').NamedQueryDefinitionRow> {}
 
 export interface PathRuleAttributes extends PersistenceRow {
   branding: string | number | BrandingConfigAttributes;
@@ -351,6 +344,7 @@ export interface RecordTypeAttributes extends PersistenceRow {
 }
 
 export interface RoleAttributes extends PersistenceRow {
+  description?: string;
   branding?: string | number | BrandingConfigAttributes;
   name: string;
   users?: unknown[];
@@ -497,6 +491,8 @@ export interface WorkspaceTypeAttributes extends PersistenceRow {
 }
 
 export interface ReportColumn {
+  format?: 'text' | 'date' | 'datetime';
+  valueLabels?: { value: string; label: string }[];
   label: string;
   property: string;
   exportTemplate?: string;

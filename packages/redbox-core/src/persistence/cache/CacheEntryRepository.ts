@@ -5,7 +5,7 @@ export interface CacheEntryRecord {
   id: string;
   name: string;
   data?: JsonValue;
-  /** Numeric epoch seconds, independent of the storage numeric subtype. */
+  /** Epoch seconds for cached data and branding previews. Lookup claims retain epoch milliseconds. */
   ts_added: number;
   createdAt?: string;
   updatedAt?: string;
@@ -20,9 +20,12 @@ export interface CacheEntryWrite {
 /**
  * ReDBox's cache persistence seam. Every failure rejects; adapter errors retain
  * their original cause/identity unless a caller needs a normalized category.
- * No operation retries, upserts, or provides atomic read/delete semantics.
+ * Party tickets and vocabulary locks use conditional deletion.
  */
 export interface CacheEntryRepository {
+  expirePreviews(prefix: 'party-import:' | 'branding-preview-images:', before: number): Promise<void>;
+  consumePartyTicket(token: string, hash: string): Promise<boolean>;
+  releaseSourceClaim(name: string, owner: string, brandId: string): Promise<void>;
   /** Returns null on a miss. Records contain plain JSON, string IDs and optional ISO string timestamps. */
   findByName(name: string): Promise<CacheEntryRecord | null>;
   /** Omitted data creates null with the default model; no fetched row is exposed. */

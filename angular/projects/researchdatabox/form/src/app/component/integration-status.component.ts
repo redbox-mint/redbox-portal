@@ -7,7 +7,9 @@ import { RecordService, IntegrationStatusItem, IntegrationOutcome, TranslationSe
 @Component({
   selector: 'redbox-form-integration-status',
   template: `
-    @if (isVisible && oid() && shouldRender()) {
+    @if (isVisible && versionedPdf; as pdf) {
+      <redbox-versioned-pdf-download [form]="formComponent" [config]="pdf" />
+    } @else if (isVisible && oid() && shouldRender()) {
       <div class="rb-integration-status panel panel-default" role="region" [attr.aria-live]="hasError() ? 'assertive' : 'polite'" attr.aria-label="{{ headingText() | i18next }}">
         <div class="panel-heading d-flex align-items-center">
           <span class="panel-title flex-grow-1">{{ headingText() | i18next }}</span>
@@ -222,6 +224,10 @@ export class IntegrationStatusComponent extends FormFieldBaseComponent<undefined
     return this.componentDefinition?.config as IntegrationStatusFieldComponentConfigOutline | undefined;
   }
 
+  protected get versionedPdf() {
+    return this.config?.versionedPdf;
+  }
+
   private get integrationNames(): string[] | undefined {
     return this.config?.integrationNames;
   }
@@ -288,13 +294,14 @@ export class IntegrationStatusComponent extends FormFieldBaseComponent<undefined
 
     effect(() => {
       readySignal();
+      if (this.versionedPdf) return;
       void this.initRoleResolution();
       this.resolveOidAndFetch();
     });
 
     effect(() => {
       const saveEvent = saveSuccessSignal();
-      if (saveEvent) {
+      if (saveEvent && !this.versionedPdf) {
         const eventOid = (saveEvent as any)?.oid;
         if (eventOid) {
           this.oid.set(eventOid);

@@ -36,14 +36,21 @@ export namespace Services {
    *
    */
   export class Cache extends services.Core.Service {
-    protected override _exportedMethods: string[] = ['bootstrap', 'get', 'set', 'getNgAppFileHash'];
 
     constructor(private readonly cacheEntries: () => CacheEntryRepository = () => getCacheEntryRepository()) {
       super();
     }
+    protected override _exportedMethods: string[] = [
+      'bootstrap',
+      'get',
+      'set',
+      'getNgAppFileHash',
+      'getAdminInitialStylesheet'
+    ];
 
     protected cache!: NodeCache;
     protected ngFileAppHash: Record<string, string> = {};
+    private adminInitialStylesheet = '';
 
     public async bootstrap() {
       const cacheOpts = {
@@ -54,6 +61,13 @@ export namespace Services {
       sails.log.verbose(cacheOpts);
       this.cache = new NodeCache(cacheOpts);
       await this.buildNgAppFileHash();
+      // Webpack cleans this directory on each build. Resolve once, never on a page request.
+      try {
+        const styles = await readdir(`${sails.config.appPath}/.tmp/public/default/default/styles`);
+        this.adminInitialStylesheet = styles.find(file => /^admin-initial\.[a-f0-9]{12}\.min\.css$/.test(file)) || '';
+      } catch (_error) {
+        sails.log.verbose('Admin initial stylesheet unavailable; using complete portal styles');
+      }
     }
 
     public get(name: string): Observable<unknown | null> {
@@ -170,13 +184,11 @@ export namespace Services {
       sails.log.verbose(JSON.stringify(this.ngFileAppHash));
     }
 
-    public getNgAppFileHash(
-      appName: string,
-      fileNamePrefix: string,
-      namePrefix: string = '',
-      nameSuffix: string = '',
-      insertEvenOnEmpty: boolean = false
-    ): string {
+    public getAdminInitialStylesheet(): string {
+      return this.adminInitialStylesheet;
+    }
+
+    public getNgAppFileHash(appName: string, fileNamePrefix: string, namePrefix: string = '', nameSuffix: string = '', insertEvenOnEmpty:boolean = false): string {
       let appHash = _.get(this.ngFileAppHash, `${appName}.${fileNamePrefix}`);
       if (!_.isEmpty(appHash) || insertEvenOnEmpty) {
         appHash = `${namePrefix}${appHash}${nameSuffix}`;

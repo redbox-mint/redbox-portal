@@ -1,4 +1,5 @@
 import { fixtureRemove, fixtureRows, fixtureCount, fixtureCreate, fixturePatchOne } from '../../helpers/persistenceFixtures';
+import { rejects } from 'node:assert/strict';
 import { expect } from 'chai';
 import * as sinon from 'sinon';
 import { inspect } from 'node:util';
@@ -25,6 +26,7 @@ describe('AttachmentMetadataService integration', function () {
       storageKey: 'attachments/oid-1/file-1',
       filename: 'Initial.txt',
       contentLength: 1,
+      accessCount: 7,
     });
 
     await service.upsert({
@@ -39,6 +41,7 @@ describe('AttachmentMetadataService integration', function () {
     expect(rows).to.have.length(1);
     expect(rows[0].filename).to.equal('Updated.txt');
     expect(rows[0].contentLength).to.equal(2);
+    expect(rows[0].accessCount).to.equal(7);
   });
 
   it('deletes by storage key idempotently', async function () {
@@ -177,8 +180,27 @@ describe('AttachmentMetadataService integration', function () {
     expect(await fixtureCount("AttachmentAccessAudit", { oid: 'oid-1' })).to.equal(0);
   });
 
-  it('rejects blank attachment identifiers through the service', async () => {
-    try { await service.upsert({ oid: '   ', fileId: 'file-1', storageKey: 'attachments/invalid' }); expect.fail('Expected rejection'); }
-    catch (error) { expect(error).to.have.property('code', 'storage-unknown'); }
-  });
+  for (const existing of [false, true]) {
+    for (const field of ['oid', 'fileId', 'storageKey'] as const) {
+      it(`rejects blank ${field} with ${existing ? 'existing' : 'empty'} metadata without changing metadata or audits`, async () => {
+        const input = { oid: 'oid-1', fileId: 'file-1', storageKey: 'attachments/oid-1/file-1' };
+        if (existing) {
+          await service.upsert({ ...input, filename: 'original.txt' });
+          await service.recordAccess({ ...input, action: 'download', accessedBy: 'alice' });
+        }
+
+        const metadata = await fixtureRows('AttachmentMetadata', {});
+        const audits = await fixtureRows('AttachmentAccessAudit', {});
+        expect(metadata).to.have.length(existing ? 1 : 0);
+        expect(audits).to.have.length(existing ? 1 : 0);
+
+        await rejects(service.upsert({ ...input, [field]: '   ', filename: 'changed.txt' }), {
+          code: 'storage-validation',
+        });
+
+        expect(await fixtureRows('AttachmentMetadata', {})).to.deep.equal(metadata);
+        expect(await fixtureRows('AttachmentAccessAudit', {})).to.deep.equal(audits);
+      });
+    }
+  }
 });

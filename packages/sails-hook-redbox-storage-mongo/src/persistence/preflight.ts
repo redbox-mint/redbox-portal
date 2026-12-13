@@ -108,6 +108,10 @@ export function storageIndexes(app: Sails.Application): readonly PersistenceInde
       'record',
       [
         {
+          key: { redboxOid: 1, 'savedRevisionHookIntent.token': 1 },
+          partialFilterExpression: { 'savedRevisionHookIntent.token': { $exists: true } },
+        },
+        {
           key: {
             'figshareSyncIntent.pending': 1,
             'figshareSyncIntent.readiness': 1,

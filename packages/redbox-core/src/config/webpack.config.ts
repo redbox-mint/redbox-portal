@@ -31,14 +31,19 @@ export interface WebpackConfig {
 export const webpack: WebpackConfig = {
     config: [
         {
+            name: 'portal-assets',
             stats: {
                 loggingDebug: ["sass-loader"],
             },
             mode: isDevelopmentAssetMode ? 'development' : 'production',
             devtool: isDevelopmentAssetMode ? 'inline-cheap-source-map' : undefined,
-            entry: './assets/default/default/js/client-script.js',
+            entry: {
+                main: ['./assets/default/default/styles/default-fonts.css', './assets/default/default/js/client-script.js'],
+                'admin-initial': ['./assets/default/default/styles/default-fonts.css', './assets/styles/admin-initial.scss'],
+            },
             output: {
-                filename: './default/default/js/index.bundle.js',
+                filename: ({ chunk }) => chunk?.name === 'main'
+                    ? './default/default/js/index.bundle.js' : './default/default/js/[name].js',
                 path: outputDir,
                 library: 'redboxClientScript',
                 publicPath: '/',
@@ -47,7 +52,11 @@ export const webpack: WebpackConfig = {
             plugins: [
                 new MiniCssExtractPlugin({
                     // Relative to 'output.path' above!
-                    filename: './default/default/styles/style.min.css',
+                    filename: ({ chunk }: { chunk: { name: string } }) => chunk.name === 'main'
+                        ? './default/default/styles/style.min.css'
+                        : chunk.name === 'admin-initial'
+                            ? './default/default/styles/[name].[contenthash:12].min.css'
+                            : './default/default/styles/[name].min.css',
                 }),
                 new CopyPlugin({
                     patterns: [
@@ -74,10 +83,6 @@ export const webpack: WebpackConfig = {
                         {
                             from: './node_modules/jquery/dist/jquery.min.js',
                             to: './default/default/js/'
-                        },
-                        {
-                            from: './node_modules/redoc/bundles/redoc.standalone.js',
-                            to: './default/default/js/'
                         }
                     ],
                 }),
@@ -92,10 +97,16 @@ export const webpack: WebpackConfig = {
                         include: [path.resolve(topDir, './assets/styles'), path.resolve(topDir, './assets/default/default/styles')]
                     },
                     {
+                        // Keep content-versioned default font URLs predictable for EJS preloads.
+                        test: /fonts[\\/]google[\\/].*\.woff2$/,
+                        type: 'asset/resource',
+                        generator: { filename: 'fonts/google/[name][ext]', publicPath: '../' },
+                    },
+                    {
                         // Compile referenced font files referenced in entry file to a separate file and exports the URL
                         test: /\.(woff2?|ttf|otf|eot|svg)$/,
                         type: 'asset/resource',
-                        exclude: /\.\.\/angular/
+                        exclude: [/\.\.\/angular/, /fonts[\\/]google[\\/]/]
                     },
                     {
                         // extract inline svg files to separate resources (needed for bootstrap and the redbox loading svg)
@@ -125,6 +136,27 @@ export const webpack: WebpackConfig = {
                     module: /sass-loader/,
                 }
             ],
+        },
+        {
+            name: 'api-docs',
+            experiments: { outputModule: true },
+            module: {
+                rules: [{
+                    test: /[\\/]redoc[\\/]bundles[\\/]redoc\.js$/,
+                    use: path.resolve(__dirname, '../../browser/redoc-library-loader.cjs'),
+                }],
+            },
+            dependencies: ['portal-assets'],
+            // The published library also embeds its own older DOMPurify.
+            // Bundle the library with our pinned dependencies so security fixes
+            // also reach the API documentation asset served by the portal.
+            mode: isDevelopmentAssetMode ? 'development' : 'production',
+            entry: path.resolve(__dirname, '../../browser/redoc-standalone.js'),
+            output: {
+                filename: './default/default/js/redoc.standalone.js',
+                path: outputDir,
+                library: { type: 'module' },
+            },
         }
     ],
     watch: false,

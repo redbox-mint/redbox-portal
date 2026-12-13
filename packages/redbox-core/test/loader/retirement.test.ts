@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdtemp, mkdir, writeFile, readFile, rm, access } from 'node:fs/promises';
+import { mkdtemp, mkdir, writeFile, readFile, rm, access, symlink, lstat } from 'node:fs/promises';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { assertRetiredModelSurfaces } from '../../src/loader/retirement';
@@ -20,6 +20,31 @@ describe('retired persistence surfaces', () => {
     await writeFile(join(directory, 'package.json'), '{}');
   });
   afterEach(async () => rm(directory, { recursive: true, force: true }));
+  for (const name of ['User.js.bak', 'BrandOwned.js']) {
+    it(`preserves generated content under ${name}`, async () => {
+      const file = join(directory, 'api/models', name);
+      await writeFile(file, generatedModel());
+      await assert.rejects(assertRetiredModelSurfaces(directory), /preserved/);
+      assert.equal(await readFile(file, 'utf8'), generatedModel());
+    });
+  }
+  for (const kind of ['link', 'dangling', 'directory', 'linked models']) {
+    it(`refuses a ${kind} without removing operator files`, async () => {
+      const folder = kind === 'linked models';
+      const file = join(directory, folder ? 'api/models' : 'config/models.js');
+      const target = join(directory, 'owned');
+      if (folder) {
+        await rm(file, { recursive: true });
+        await mkdir(target);
+        await writeFile(join(target, 'User.js'), generatedModel());
+      } else if (kind === 'link') await writeFile(target, generatedConfig('models'));
+      if (kind === 'directory') await mkdir(file);
+      else await symlink(target, file);
+      await assert.rejects(assertRetiredModelSurfaces(directory), /preserved/);
+      assert.equal((await lstat(file)).isSymbolicLink(), kind !== 'directory');
+      if (folder) assert.equal(await readFile(join(target, 'User.js'), 'utf8'), generatedModel());
+    });
+  }
   it('removes only exact generated model and obsolete config shims on repeated starts', async () => {
     await writeFile(join(directory, 'api/models/User.js'), generatedModel());
     for (const name of ['models', 'orm', 'persistence'])

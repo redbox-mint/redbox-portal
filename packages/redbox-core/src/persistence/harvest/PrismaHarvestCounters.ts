@@ -10,16 +10,24 @@ import {
   MongoAggCond as Cond,
 } from '@prisma/orm-mongo/query-ast';
 import { prismaCommand } from '../prisma/documents';
+import { prismaModelFilter } from '../prisma/modelFilter';
 import { harvestId } from './physical';
 import { missingRunCounters } from './atomicCounters';
 import { HarvestRunStatus } from '../../model/storage/HarvestRunModel';
 
-type Counters = Pick<HarvestRepositories['runs'], 'completeChunkCounters' | 'incrementDuplicateChunks'>;
+type Counters = Pick<HarvestRepositories['runs'], 'guardSubmission' | 'completeChunkCounters' | 'incrementDuplicateChunks'>;
 /** Typed pipeline keeps all totals/status atomic and coalesces historical missing/null counters. */
 export function prismaHarvestCounters(client: CorePrismaClient): Counters {
   const runs = client.query.from('harvestrun');
   const add = (field: string, amount: number) => Op.add(Op.of('$ifNull', [Ref.of(field), Lit.of(0)]), Lit.of(amount));
   return {
+    async guardSubmission(run, delta, now) {
+      const filter = { _id: harvestId(run.id), brandId: run.brandId,
+        ...(delta === 1 ? { historyRetention: null } : { activeSubmissions: { $gt: 0 } }) };
+      const row = await prismaCommand(client, runs.match(prismaModelFilter(filter, ['_id']))
+        .findOneAndUpdate(f => [f.stage.set({ activeSubmissions: add('activeSubmissions', delta), lastChunkAt: Lit.of(now) })]));
+      return !!row;
+    },
     async completeChunkCounters(run, counters, finalChunk, completedAt) {
       const failed = add('failed', counters.failed);
       const fields = {
