@@ -18,7 +18,7 @@ import type {
 } from '@prisma/orm-mongo/contract/types';
 
 export type StorageHash =
-  StorageHashBase<'8acf97e23ce12a6592f859299f64a2a0de5d0aa4aae453cc3783e7fcd3ccf612'>;
+  StorageHashBase<'fd9e19016e8a36ae7fa55d904ae27c737046006c330d5276d3a831421d035c92'>;
 export type ExecutionHash = ExecutionHashBase<string>;
 export type ProfileHash =
   ProfileHashBase<'251b3ce23f6c9f561892e7c1af9d2cc941a13d64ba1aa7226b90036b09568cc3'>;
@@ -98,7 +98,7 @@ export type FieldOutputTypes = {
       readonly lastSaveDate: CodecTypes['mongo/string@1']['output'] | null;
       readonly lifecycleOperationId: CodecTypes['mongo/string@1']['output'] | null;
       readonly metaMetadata: CodecTypes['mongo/json@1']['output'] | null;
-      readonly metadata: CodecTypes['mongo/json@1']['output'] | null;
+      readonly metadata: CodecTypes['mongo/bson@1']['output'] | null;
       readonly notification: CodecTypes['mongo/json@1']['output'] | null;
       readonly previousWorkflow: CodecTypes['mongo/json@1']['output'] | null;
       readonly recordVersion: CodecTypes['mongo/double@1']['output'] | null;
@@ -230,7 +230,7 @@ export type FieldInputTypes = {
       readonly lastSaveDate: CodecTypes['mongo/string@1']['input'] | null;
       readonly lifecycleOperationId: CodecTypes['mongo/string@1']['input'] | null;
       readonly metaMetadata: CodecTypes['mongo/json@1']['input'] | null;
-      readonly metadata: CodecTypes['mongo/json@1']['input'] | null;
+      readonly metadata: CodecTypes['mongo/bson@1']['input'] | null;
       readonly notification: CodecTypes['mongo/json@1']['input'] | null;
       readonly previousWorkflow: CodecTypes['mongo/json@1']['input'] | null;
       readonly recordVersion: CodecTypes['mongo/double@1']['input'] | null;
@@ -365,7 +365,7 @@ export namespace Models {
     lastSaveDate: CodecTypes['mongo/string@1']['output'] | null;
     lifecycleOperationId: CodecTypes['mongo/string@1']['output'] | null;
     metaMetadata: CodecTypes['mongo/json@1']['output'] | null;
-    metadata: CodecTypes['mongo/json@1']['output'] | null;
+    metadata: CodecTypes['mongo/bson@1']['output'] | null;
     notification: CodecTypes['mongo/json@1']['output'] | null;
     previousWorkflow: CodecTypes['mongo/json@1']['output'] | null;
     recordVersion: CodecTypes['mongo/double@1']['output'] | null;
@@ -770,18 +770,7 @@ type ContractBase = Omit<
                         'null',
                       ];
                     };
-                    readonly metadata: {
-                      readonly bsonType: readonly [
-                        'object',
-                        'array',
-                        'string',
-                        'double',
-                        'int',
-                        'long',
-                        'bool',
-                        'null',
-                      ];
-                    };
+                    readonly metadata: {};
                     readonly notification: {
                       readonly bsonType: readonly [
                         'object',
@@ -1378,7 +1367,7 @@ type ContractBase = Omit<
               };
               readonly metadata: {
                 readonly nullable: true;
-                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/json@1' };
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/bson@1' };
               };
               readonly notification: {
                 readonly nullable: true;

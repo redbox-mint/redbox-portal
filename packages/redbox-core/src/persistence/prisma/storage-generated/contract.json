@@ -665,7 +665,7 @@
               "metadata": {
                 "nullable": true,
                 "type": {
-                  "codecId": "mongo/json@1",
+                  "codecId": "mongo/bson@1",
                   "kind": "scalar"
                 }
               },
@@ -1788,18 +1788,7 @@
                         "null"
                       ]
                     },
-                    "metadata": {
-                      "bsonType": [
-                        "object",
-                        "array",
-                        "string",
-                        "double",
-                        "int",
-                        "long",
-                        "bool",
-                        "null"
-                      ]
-                    },
+                    "metadata": {},
                     "notification": {
                       "bsonType": [
                         "object",
@@ -2208,7 +2197,7 @@
         "kind": "mongo-database"
       }
     },
-    "storageHash": "8acf97e23ce12a6592f859299f64a2a0de5d0aa4aae453cc3783e7fcd3ccf612"
+    "storageHash": "fd9e19016e8a36ae7fa55d904ae27c737046006c330d5276d3a831421d035c92"
   },
   "capabilities": {},
   "extensions": {},

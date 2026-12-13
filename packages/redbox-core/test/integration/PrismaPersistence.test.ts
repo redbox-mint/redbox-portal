@@ -1,3 +1,4 @@
+import { prismaRecordSnapshot } from '../../src/persistence/prisma/recordOperations';
 import assert from 'node:assert/strict';
 import { GridFSBucket, MongoClient, ObjectId, type FindCursor } from 'mongodb';
 import * as runtime from '../../src/persistence/runtime';
@@ -59,6 +60,21 @@ const url = process.env.PERSISTENCE_TEST_MONGO_URL;
     storage.pathname += '_storage';
     await native.db(storage.pathname.slice(1)).dropDatabase();
     await native.close();
+  });
+  it('reads legacy metadata dates without rewriting them or accepting other BSON values', async () => {
+    const records = (await persistence.mongoDatabase(app, 'redboxStorage')).collection('record');
+    const client = await persistence.prismaDatabase(app, 'redboxStorage');
+    const where = { redboxOid: 'legacy-date' };
+    const date = new Date('2026-01-02T00:00:00Z');
+    await records.insertOne({ ...where, metadata: { nested: [date, null] } });
+    try {
+      assert.deepEqual((await prismaRecordSnapshot(client, where))?.metadata, { nested: [date.toISOString(), null] });
+      assert.deepEqual((await records.findOne(where))?.metadata, { nested: [date, null] });
+      await records.updateOne(where, { $set: { metadata: { unsupported: new ObjectId() } } });
+      await assert.rejects(prismaRecordSnapshot(client, where), { code: 'storage-codec' });
+    } finally {
+      await records.deleteOne(where);
+    }
   });
   it('recovers GridFS bytes after the first separately configured connection fails', async () => {
     const owner = { config: {}, log: { warn() {} } } as unknown as Sails.Application;
@@ -689,7 +705,7 @@ const url = process.env.PERSISTENCE_TEST_MONGO_URL;
     await collection.insertOne({
       redboxOid,
       metaMetadata: { brandId: tenant },
-      metadata: { title: 'Alpha', number: 2 },
+      metadata: { title: 'Alpha', number: 2, when: new Date(0) },
     });
     const query = { target: 'record', tenant, start: 0 };
     try {
@@ -707,6 +723,9 @@ const url = process.env.PERSISTENCE_TEST_MONGO_URL;
         (await executeNamedQuery(app, { ...query, expression: { redboxOid, 'metadata.number': '2' } })).total,
         0
       );
+      const selected = (select: string[]) => executeNamedQuery(app, { ...query, expression: { redboxOid }, select });
+      assert.deepEqual((await selected(['metadata.when'])).records[0].metadata, { when: new Date(0).toISOString() });
+      assert.equal(Object.hasOwn((await selected(['redboxOid'])).records[0], 'metadata'), false);
       for (const key of ['id', '_id'])
         for (const extra of [
           { expression: { [key]: new ObjectId().toHexString() } },

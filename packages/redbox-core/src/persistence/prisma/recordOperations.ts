@@ -1,3 +1,4 @@
+import type { JsonValue } from '../types';
 import type { FieldOperation } from '@prisma/orm-mongo/orm';
 import { MongoParamRef } from '@prisma/orm-mongo/value';
 import { PersistenceError } from '../errors';
@@ -20,7 +21,7 @@ export function prismaRecordFieldOperations(
     return Object.entries(fields).map(([field, value]) => ({
       operator,
       field,
-      value: new MongoParamRef(prismaRecordValues({ value }).value),
+      value: new MongoParamRef(prismaRecordValues({ [field]: value })[field]),
     }));
   });
 }
@@ -36,7 +37,29 @@ export function prismaRecordValues(values: Record<string, unknown>): Record<stri
       return Object.fromEntries(Object.entries(value).map(([key, item]) => [key, normalize(item)]));
     return value;
   };
-  return Object.fromEntries(Object.entries(values).map(([key, value]) => [key, normalize(value)]));
+  return Object.fromEntries(
+    Object.entries(values).map(([key, value]) => {
+      const normalized = normalize(value);
+      return [key, key.split('.')[0] === 'metadata' ? readMetadata(normalized, false) : normalized];
+    })
+  );
+}
+
+// Legacy grid dates may be native BSON Dates. Convert only those leaves on
+// reads. Keep other non-JSON BSON out of public records and never rewrite storage.
+export function decodeRecordMetadata<T extends Record<string, unknown> | null>(row: T): T {
+  if (!row || !Object.hasOwn(row, 'metadata')) return row;
+  return { ...row, metadata: readMetadata(row.metadata, true) };
+}
+
+function readMetadata(value: unknown, allowDate: boolean): JsonValue {
+  if (value === null || typeof value === 'string' || typeof value === 'boolean') return value;
+  if (typeof value === 'number' && Number.isFinite(value)) return value;
+  if (allowDate && value instanceof Date && Number.isFinite(value.getTime())) return value.toISOString();
+  if (Array.isArray(value)) return value.map(item => readMetadata(item, allowDate));
+  if (typeof value === 'object' && Object.getPrototypeOf(value) === Object.prototype)
+    return Object.fromEntries(Object.entries(value).map(([key, child]) => [key, readMetadata(child, allowDate)]));
+  throw new PersistenceError('storage-codec', 'Unsupported stored record metadata value.');
 }
 
 /** Lifecycle snapshots and notification initialization must distinguish absence
@@ -73,5 +96,7 @@ export async function prismaRecordSnapshot(
     })
     .toArray();
   const row = rows[0];
-  return row ? Object.fromEntries(Object.entries(row).filter(([, value]) => value !== undefined)) : null;
+  if (!row) return null;
+  const snapshot = Object.fromEntries(Object.entries(row).filter(([, value]) => value !== undefined));
+  return decodeRecordMetadata(snapshot);
 }

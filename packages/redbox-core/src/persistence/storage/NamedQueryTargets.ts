@@ -14,6 +14,8 @@ import {
   MongoAggLiteral as Lit,
   MongoAggOperator as Op,
 } from '@prisma/orm-mongo/query-ast';
+import { MONGO_BSON_CODEC_ID } from '@prisma/orm-mongo/target/codec-ids';
+import { decodeRecordMetadata } from '../prisma/recordOperations';
 import { recordFields } from '../prisma/storage-contract';
 
 export function assertRecordQueryIdentity(
@@ -116,8 +118,17 @@ export async function executeStorageQuery(
         .pipe(new MongoProjectStage(Object.fromEntries((request.select ?? fields).map(field => [field, 1]))))
         .project(f => ({
           _id: f._id,
+          // Keep the JSON codec on authorization and all other projected
+          // fields. Only metadata may contain legacy BSON dates.
+          metadata: {
+            node: Ref.of('metadata'),
+            _field: { codecId: MONGO_BSON_CODEC_ID, nullable: false },
+          },
           record: {
-            node: Op.of('$unsetField', { field: Lit.of('_id'), input: Ref.of('$ROOT') }),
+            node: Op.of('$unsetField', {
+              field: Lit.of('metadata'),
+              input: Op.of('$unsetField', { field: Lit.of('_id'), input: Ref.of('$ROOT') }),
+            }),
             _field: { codecId: 'mongo/json@1', nullable: false },
           },
         }))
@@ -129,7 +140,11 @@ export async function executeStorageQuery(
               const document: unknown = row.record;
               if (!document || typeof document !== 'object' || Array.isArray(document))
                 throw new PersistenceError('storage-codec', 'Record query returned an invalid document.');
-              return { ...document, _id: row._id };
+              return decodeRecordMetadata({
+                ...document,
+                ...(row.metadata === undefined ? {} : { metadata: row.metadata }),
+                _id: row._id,
+              });
             });
       return { total, records };
     });

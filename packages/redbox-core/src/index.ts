@@ -513,6 +513,7 @@ export type { StoragePrismaClient } from './persistence/prisma/client';
 export {
   prismaRecordSnapshot,
   prismaRecordValues,
+  decodeRecordMetadata,
   prismaRecordFieldOperations,
   prismaModelFilter,
   persistenceCollections,

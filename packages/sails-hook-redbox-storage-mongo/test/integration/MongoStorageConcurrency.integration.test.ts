@@ -71,6 +71,48 @@ describeMongo('MongoStorageService shared Mongo integration', function () {
     }
   });
 
+  it('reads scoped legacy metadata dates and returns atomic images without rewriting untouched BSON', async () => {
+    const brand = { id: 'date-owner', roles: [] };
+    const when = new Date('2026-01-01T00:00:00.123Z');
+    const metadata = { when, nested: [{ when }, null, '2025-03-04'] };
+    const expected = { when: when.toISOString(), nested: [{ when: when.toISOString() }, null, '2025-03-04'] };
+    const row = (redboxOid: string, brandId: string, username: string) => ({
+      redboxOid, revision: 3, metadata,
+      metaMetadata: { brandId, type: 'activity' },
+      authorization: { view: [username] },
+    });
+    const rows = [row('legacy', brand.id, 'actor'), row('denied', brand.id, 'other'), row('outside', 'other', 'actor')];
+    await records.insertMany(rows);
+    try {
+      expect((await firstService.getMeta('legacy')).metadata).to.deep.equal(expected);
+      const page = await firstService.getRecords(
+        undefined, 'activity', 0, 10, 'actor', [], brand, undefined, undefined, undefined,
+        undefined, undefined, undefined, undefined, { authorization: 'record-view' }
+      );
+      expect(page.totalItems).to.equal(1);
+      expect(page.items.map((item: any) => item.redboxOid)).to.deep.equal(['legacy']);
+      expect(page.items[0].metadata).to.deep.equal(expected);
+      const options = { precondition: { expectedRevision: 3, requireRevision: true } };
+      const update = () => firstService.updateMeta(brand, 'legacy', { workflow: { stage: 'review' } }, undefined, options);
+      const committed = await update();
+      expect(committed.success).to.equal(true);
+      expect(committed.committedRecord.metadata).to.deep.equal(expected);
+      expect((await update()).applicationState).to.equal('not-applied');
+      const stored = await records.findOne({ redboxOid: 'legacy' });
+      expect(stored.revision).to.equal(4);
+      expect(stored.metadata).to.deep.equal(metadata);
+      const removed = await firstService.removeActiveRecord(brand, 'legacy', {
+        precondition: { expectedRevision: 4, requireRevision: true },
+      });
+      expect(removed.success).to.equal(true);
+      expect(removed.removedRecord.metadata).to.deep.equal(expected);
+      expect(removed.removedRecord.revision).to.equal(4);
+      expect(await records.findOne({ redboxOid: 'legacy' })).to.equal(null);
+    } finally {
+      await records.deleteMany({ redboxOid: { $in: rows.map(row => row.redboxOid) } });
+    }
+  });
+
   function activeRecord(oid: string) {
     return {
       redboxOid: oid,

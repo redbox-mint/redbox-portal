@@ -9,7 +9,9 @@ export const recordFields = {
   incarnationId: field.string().optional(),
   lifecycleOperationId: field.string().optional(),
   metaMetadata: field.json().optional(),
-  metadata: field.json().optional(),
+  // Legacy BSON Dates can occur inside otherwise JSON metadata. The record
+  // adapter validates this field on both reads and writes.
+  metadata: field.bson().optional(),
   workflow: field.json().optional(),
   authorization: field.json().optional(),
   previousWorkflow: field.json().optional(),
