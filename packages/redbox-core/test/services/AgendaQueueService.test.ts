@@ -15,6 +15,7 @@ import { toJobId } from 'agenda';
 
 describe('AgendaQueueService', function () {
   let originalSails: any;
+  let originalLodash: PropertyDescriptor | undefined;
 
   before(function () {
     originalSails = (global as any).sails;
@@ -32,13 +33,15 @@ describe('AgendaQueueService', function () {
   beforeEach(function () {
     sinon.stub(persistenceRuntime, 'mongoDatabase').callsFake(async () => ({ collection: sinon.stub().returns({ createIndex: sinon.stub().resolves() }) }) as unknown as import('mongodb').Db);
     (global as any).sails = createMockSails();
+    originalLodash = Object.getOwnPropertyDescriptor(globalThis, '_');
     (global as any)._ = require('lodash');
   });
 
   afterEach(function () {
     sinon.restore();
     cleanupServiceTestGlobals();
-    delete (global as any)._;
+    if (originalLodash) Object.defineProperty(globalThis, '_', originalLodash);
+    else Reflect.deleteProperty(globalThis, '_');
   });
 
   function createAgendaStub(overrides: any = {}) {

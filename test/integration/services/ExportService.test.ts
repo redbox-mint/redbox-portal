@@ -8,9 +8,9 @@ import supertest from 'supertest';
 import { csrfToken } from '../helpers/admin-session';
 import { MongoClient, ObjectId } from 'mongodb';
 import type { ExportJobDto } from '@researchdatabox/sails-ng-common';
-import type { ExportJobModel } from '@researchdatabox/redbox-core';
-import { Services as StorageServices } from '../../../packages/redbox-core/src/services/StorageManagerService';
-import { GridFSDriver } from '../../../packages/redbox-core/src/storage/GridFSDriver';
+import type { ExportJobModel, UserModel } from '@researchdatabox/redbox-core';
+import { Services as StorageServices } from '@researchdatabox/redbox-core/dist/services/StorageManagerService';
+import { GridFSDriver } from '@researchdatabox/redbox-core/dist/storage/GridFSDriver';
 
 /** Real application, users, records, Agenda submission, Mongo jobs, and StorageManager disks. */
 describe('Background admin CSV export integration', function () {
@@ -95,7 +95,7 @@ describe('Background admin CSV export integration', function () {
       ['researcher', RolesService.getRoleIds(brand.roles, ['Researcher'])],
     ] as const) {
       const username = `export-${name}-${suffix}`;
-      const user = await firstValueFrom(
+      const user = await firstValueFrom<UserModel>(
         UsersService.addLocalUser(username, `Export ${name}`, `${username}@example.test`, 'RBTest123!')
       );
       userIds.push(String(user.id));
