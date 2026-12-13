@@ -1,3 +1,4 @@
+import { installModelFixture } from './generation-model-fixture';
 import { createRecordContractFixture } from '../fixtures/record-contract.fixtures';
 import { profileDefinitionSchema } from '../../src/services/generation/profile-admin-validation';
 import { GENERATION_QUESTION_OPTION_LIMIT } from '@researchdatabox/sails-ng-common';
@@ -28,6 +29,7 @@ describe('Drafting profile administration', () => {
   let service: Services.GenerationProfileAdminService, tables: Record<string, any[]>, originals: Map<string, unknown>, catalog: Omit<ProfileOverview, 'profiles'>;
   const matches = (r: any, c: any) => Object.entries(c).every(([k, v]: [string, any]) => k === 'or' ? v.some((branch: any) => matches(r, branch)) : v === null ? r[k] == null : Array.isArray(v) ? v.includes(r[k]) : v && typeof v === 'object' && v.in ? v.in.includes(r[k]) : r[k] === v);
   beforeEach(() => {
+    installModelFixture();
     originals = new Map(names.map(n => [n, Reflect.get(globalThis, n)]));
     const mock = createMockSails(); mock.config.generation = { ...structuredClone(generation), enabled: true }; Reflect.set(globalThis, 'sails', mock);
     Reflect.set(globalThis, 'TranslationService', { t: (s: string) => s });

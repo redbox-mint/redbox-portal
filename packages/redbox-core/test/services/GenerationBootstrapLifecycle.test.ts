@@ -1,3 +1,4 @@
+import { installModelFixture } from './generation-model-fixture';
 import { expect } from 'chai';
 import * as sinon from 'sinon';
 import { promises as fs } from 'node:fs';
@@ -79,6 +80,7 @@ describe('Generation bootstrap and deployment lifecycle', () => {
     });
   }
   beforeEach(async () => {
+    installModelFixture();
     originals = new Map(names.map(name => [name, Reflect.get(globalThis, name)]));
     directory = await fs.mkdtemp(path.join(tmpdir(), 'redbox-generation-bootstrap-'));
     tables = new Map();
@@ -95,8 +97,10 @@ describe('Generation bootstrap and deployment lifecycle', () => {
     install('GenerationBinding', GenerationBindingWLDef); install('KnowledgeCollection', KnowledgeCollectionWLDef);
     install('KnowledgeCollectionVersion', KnowledgeCollectionVersionWLDef);
     models = new ModelServices.GenerationModelService(); profiles = new ProfileServices.GenerationProfileService(); bindings = new BindingServices.GenerationBindingService();
-    sails.services.generationmodelservice = models; sails.services.generationprofileservice = profiles;
-    sails.services.generationbindingservice = bindings; sails.services.generationschemaservice = new SchemaServices.GenerationSchemaService();
+    Object.assign(sails.services, {
+      generationmodelservice: models, generationprofileservice: profiles, generationbindingservice: bindings,
+      generationschemaservice: new SchemaServices.GenerationSchemaService(),
+    });
     sails.services.generationproviderregistryservice = { get: () => ({ healthCheck: async () => ({ ok: true,
       capabilities: { structuredOutput: true, nonStreaming: true, textInput: true } }) }) };
     sails.services.generationsecretresolverservice = { resolve: async () => '', status: async () => ({ configured: true, scheme: '' }) };

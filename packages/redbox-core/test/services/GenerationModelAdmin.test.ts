@@ -1,3 +1,4 @@
+import { installModelFixture } from './generation-model-fixture';
 import { strict as assert } from 'node:assert';
 import * as sinon from 'sinon';
 import { generation } from '../../src/config/generation.config';
@@ -24,7 +25,8 @@ describe('Generation model Admin service', () => {
   let health: sinon.SinonStub;
   let invoke: sinon.SinonStub;
   function install(name: string, definition?: any) {
-    const rows = tables[name] = [];
+    tables[name] = [];
+    const rows = tables[name];
     const matches = (row: any, criteria: any) => Object.entries(criteria).every(([key, value]: [string, any]) =>
       value === null ? row[key] == null : value && typeof value === 'object' && 'in' in value ? value.in.includes(row[key]) : row[key] === value);
     const hook = (name: string, values: any) => new Promise<void>((resolve, reject) => {
@@ -51,6 +53,7 @@ describe('Generation model Admin service', () => {
     });
   }
   beforeEach(() => {
+    installModelFixture();
     originals = new Map(['sails', 'GenerationModelConnection', 'GenerationModelDeployment', 'GenerationProfile', 'GenerationProfileVersion', 'AppConfigService']
       .map(name => [name, Reflect.get(globalThis, name)]));
     const mock = createMockSails(); mock.config.generation = structuredClone(generation); mock.config.generation.enabled = true;
@@ -60,7 +63,7 @@ describe('Generation model Admin service', () => {
     tables.GenerationModelConnection.push({ id: 'c1', brandId: 'a', ...connectionDraft(), endpoint: 'https://openrouter.ai/api/v1',
       nameLower: 'provider', createdBy: 'actor', updatedBy: 'actor', updatedAt: '2026-11-17T00:00:00Z', dataPolicy: { retentionDays: 0 } });
     process.env.AI_MODELS_TEST_KEY = 'RESOLVED_PRIVATE_CREDENTIAL';
-    sails.services.generationsecretresolverservice = new SecretServices.GenerationSecretResolverService();
+    Reflect.set(sails.services, 'generationsecretresolverservice', new SecretServices.GenerationSecretResolverService());
     health = sinon.stub().resolves({ ok: true, checkedAt: 'now', capabilities: { structuredOutput: true, nonStreaming: true, textInput: true },
       safeMessage: 'RESOLVED_PRIVATE_CREDENTIAL', providerBody: 'PRIVATE BODY' });
     invoke = sinon.stub().resolves({ content: 'answer RESOLVED_PRIVATE_CREDENTIAL', requestedModel: 'test-model', actualModel: 'actual',
@@ -132,6 +135,7 @@ describe('Generation model Admin service', () => {
     const draft = modelDraft({ connectionId: connection.id, modelId: 'demo' });
     await service.createModel('a', { key: 'demo', ...draft }, 'actor');
     const result = await service.tryPrompt('a', 'actor', { draft, prompt: 'Synthetic example', mode });
+    assert.ok(result.output);
     assert.equal(mode === 'sample' ? JSON.parse(result.output).answer : result.output, 'Synthetic demonstration response');
     provider.registerFixture('default', 'Deliberately invalid output');
     const explicit = await service.tryPrompt('a', 'other', { draft, prompt: 'Synthetic example', mode });
@@ -144,7 +148,7 @@ describe('Generation model Admin service', () => {
     const row = await create({ temperature: 2, topP: 0, maxOutputTokens: 1, presencePenalty: -2, frequencyPenalty: 2,
       seed: -42, stopSequences: ['a','b','c','d'] });
     assert.equal(row.status, 'draft'); assert.equal(row.version, 1);
-    assert.equal(row.contentHash, canonicalHash(generationDeploymentContent(row)));
+    assert.equal(row.contentHash, canonicalHash(generationDeploymentContent({ ...row })));
     assert.deepEqual(row.requiredCapabilities, { structuredOutput: true, nonStreaming: true, textInput: true });
   });
   it('limits Bedrock temperature to one and derives a region endpoint for AWS default credentials', async () => {

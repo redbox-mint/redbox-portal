@@ -1,0 +1,214 @@
+import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
+import sinon from 'sinon';
+import {
+  initializePersistence,
+  cleanupPersistence,
+  mongoDatabase,
+  initializeGenerationModelPersistence,
+  getGenerationModelRepository,
+  inspectGenerationModelPersistence,
+  ensureGenerationModelPersistenceIndexes,
+} from '../../src/persistence/runtime';
+import { canonicalHash } from '../../src/model/generation';
+import { generationDeploymentContent } from '../../src/model/generation/generation-model-helpers';
+import { Services } from '../../src/services/GenerationModelService';
+
+const provider = {
+  brandId: 'a',
+  key: ' Demo_Provider ',
+  name: ' Demo ',
+  adapterId: 'fake',
+  enabled: true,
+  endpoint: 'https://EXAMPLE.invalid/',
+  authStrategy: 'none',
+  timeoutMs: 90000,
+  createdBy: 'actor',
+  updatedBy: 'actor',
+};
+const draft = (connectionId: string) => ({
+  brandId: 'a',
+  key: 'Model A',
+  name: 'Model',
+  version: 1,
+  status: 'draft',
+  connectionId,
+  modelId: 'fake',
+  requiredCapabilities: { textInput: true },
+  parameters: { 'a.b': [null, true, { nested: '$value' }] },
+  createdBy: 'actor',
+});
+
+(process.env.MONGO_TEST_URL ? describe : describe.skip)('managed generation models', function () {
+  this.timeout(30000);
+  let app: Sails.Application;
+  let original: PropertyDescriptor | undefined;
+  beforeEach(async () => {
+    const url = new URL(process.env.MONGO_TEST_URL!);
+    url.pathname = '/generation_test_' + randomUUID().replaceAll('-', '');
+    app = { config: { datastores: { mongodb: { url: url.href } } } } as unknown as Sails.Application;
+    original = Object.getOwnPropertyDescriptor(globalThis, 'sails');
+    Object.assign(globalThis, { sails: app });
+    await initializePersistence(app);
+  });
+  afterEach(async () => {
+    sinon.restore();
+    if (original) Object.defineProperty(globalThis, 'sails', original);
+    else Reflect.deleteProperty(globalThis, 'sails');
+    await initializePersistence(app);
+    try {
+      await (await mongoDatabase(app, 'mongodb')).dropDatabase();
+    } finally {
+      await cleanupPersistence(app);
+    }
+  });
+  async function start() {
+    await initializePersistence(app);
+    await ensureGenerationModelPersistenceIndexes(app);
+    await initializeGenerationModelPersistence(app);
+    return getGenerationModelRepository(app);
+  }
+
+  it('fails closed on duplicate or conflicting legacy indexes without changing rows and retries initialization', async () => {
+    await assert.rejects(initializeGenerationModelPersistence(app), /not ready/);
+    await initializePersistence(app);
+    const db = await mongoDatabase(app, 'mongodb');
+    const rows = db.collection('generationmodelconnection');
+    const historical = { ...provider, key: 'demo-provider', deletionClaim: null, dataPolicy: null };
+    const { insertedIds } = await rows.insertMany([{ ...historical }, { ...historical }]);
+    const conflict = await rows.createIndex({ brandId: 1, key: 1 });
+    const [report] = await inspectGenerationModelPersistence(app);
+    assert.equal(report.index, 'conflicting');
+    assert.equal(report.duplicateKeyGroups, 1);
+    await assert.rejects(ensureGenerationModelPersistenceIndexes(app), /not ready/);
+    assert.equal(await rows.countDocuments(), 2);
+    await rows.dropIndex(conflict);
+    await rows.deleteOne({ _id: insertedIds[1] });
+    await rows.updateOne({ _id: insertedIds[0] }, { $set: { key: 'Demo Provider' } });
+    await assert.rejects(ensureGenerationModelPersistenceIndexes(app), /noncanonical/);
+    await rows.updateOne({ _id: insertedIds[0] }, { $set: { key: historical.key } });
+    const repository = await start();
+    const id = insertedIds[0].toHexString();
+    const saved = await repository.connection('a', id);
+    assert.deepEqual(saved, { ...historical, id });
+    assert.ok(saved);
+    assert.ok(await repository.claimConnection(saved, 'claim'));
+    assert.equal(await repository.claimConnection(saved, 'other'), null);
+    assert.equal((await inspectGenerationModelPersistence(app)).filter(row => row.index === 'ready').length, 5);
+  });
+
+  it('normalizes and scopes unique provider identities, rejects embedded credentials and fences stale health and deletion', async () => {
+    const repo = await start();
+    const extra = { ...provider, apiKey: 'do-not-store', secretRef: 'env:TEST_KEY' };
+    const results = await Promise.allSettled([
+      repo.createConnection(extra),
+      repo.createConnection({ ...extra, key: 'demo-provider' }),
+    ]);
+    assert.equal(results.filter(row => row.status === 'fulfilled').length, 1);
+    assert.equal(results.find(row => row.status === 'rejected')?.reason.code, 'E_UNIQUE');
+    const saved = await repo.provider('a', provider.key);
+    assert.ok(saved);
+    assert.equal(saved.nameLower, 'demo');
+    assert.equal(saved.endpoint, 'https://example.invalid');
+    assert.equal(saved.secretRef, 'env:TEST_KEY');
+    assert.ok(!JSON.stringify(saved).includes(extra.apiKey));
+    assert.equal(await repo.connection('b', saved.id), null);
+    await repo.createConnection({ ...provider, brandId: 'b' });
+    for (const invalid of [
+      { timeoutMs: 0 },
+      { endpoint: 'https://user:pass@example.invalid' },
+      { dataPolicy: { nested: [{ token: 'private' }] } },
+      { nonSecretHeaders: { Authorization: 'private' } },
+      { secretRef: 'raw-key' },
+      { secretRef: 'appconfig:b:demo-provider' },
+    ]) {
+      await assert.rejects(repo.createConnection({ ...provider, ...invalid }), { code: 'E_INVALID_NEW_RECORD' });
+    }
+    const changed = await repo.saveConnection(saved, { ...provider, nonSecretHeaders: { X: 'changed' } }, 'editor');
+    assert.ok(changed);
+    await repo.recordHealth(saved, 'healthy', 'stale');
+    assert.equal((await repo.connection('a', saved.id))?.lastHealthStatus, '');
+    const claimed = await repo.claimConnection(changed, 'mine');
+    assert.ok(claimed);
+    assert.equal(await repo.deleteConnection(claimed, 'other'), false);
+    assert.equal(await repo.deleteConnection({ ...claimed, brandId: 'b' }, 'mine'), false);
+    await repo.releaseConnection(claimed, 'mine');
+    assert.equal(await repo.deleteConnection(claimed, 'mine'), false);
+    await cleanupPersistence(app);
+    await assert.rejects(repo.connections('a'), /initialization/);
+    assert.equal((await (await start()).connections('a')).length, 1);
+  });
+
+  it('preserves legacy missing and null fields during draft compensation and applies Waterline defaults to new rows', async () => {
+    const repo = await start();
+    const { enabled, timeoutMs, endpoint, ...input } = provider;
+    const saved = await repo.createConnection(input);
+    assert.equal(saved.enabled, true);
+    assert.equal(saved.timeoutMs, 90000);
+    assert.equal(saved.endpoint, '');
+    assert.equal(saved.nonSecretHeaders, null);
+    assert.equal(saved.createdAt, saved.updatedAt);
+    await repo.recordHealth(saved, 'healthy', 'now');
+    assert.equal((await repo.connection('a', saved.id))?.lastHealthStatus, 'healthy');
+    const db = await mongoDatabase(app, 'mongodb');
+    const { parameters, status, ...fields } = draft(saved.id);
+    const row = await repo.createDeployment(fields);
+    assert.equal(row.status, 'draft');
+    assert.equal(row.parameters, null);
+    await db.collection('generationmodeldeployment').updateOne({ brandId: 'a' }, { $unset: { parameters: '' } });
+    const before = await repo.deployment('a', row.id);
+    assert.ok(before);
+    const edited = await repo.editDraft(before, { ...before, parameters, routingPolicy: {} });
+    assert.ok(edited);
+    const restored = await repo.editDraft(edited, before);
+    assert.ok(restored);
+    assert.equal(Object.hasOwn(restored, 'parameters'), false);
+    assert.equal(restored.routingPolicy, null);
+    assert.equal(restored.contentHash, before.contentHash);
+  });
+
+  it('serializes edit, publish and deletion and preserves JSON, audit and newer same-hash labels', async () => {
+    const repo = await start();
+    const input = draft((await repo.createConnection(provider)).id);
+    const saved = await repo.createDeployment(input);
+    assert.equal(saved.contentHash, canonicalHash(generationDeploymentContent(input)));
+    await assert.rejects(repo.createDeployment({ ...input, key: 'model-a' }), { code: 'E_UNIQUE' });
+    await repo.createDeployment({ ...input, version: 2 });
+    assert.equal((await repo.deployments('a', { key: input.key })).length, 2);
+    assert.equal(await repo.deployment('b', saved.id), null);
+    assert.deepEqual((await repo.deployment('a', saved.id))?.parameters, input.parameters);
+    const edited = await repo.editDraft(saved, { ...saved, name: 'Renamed' });
+    assert.ok(edited);
+    await repo.undoCreation(saved);
+    assert.equal(await repo.editDraft(saved, saved), null);
+    assert.equal(await repo.publish(saved, {}, 'stale'), null);
+    const results = await Promise.all([repo.publish(edited, { ok: true }, 'actor'), repo.publish(edited, {}, 'late')]);
+    assert.equal(results.filter(Boolean).length, 1);
+    const published = results.find(row => row);
+    assert.ok(published);
+    assert.deepEqual(await repo.deployment('a', saved.id, true), published);
+    assert.equal(await repo.editDraft(published, saved), null);
+    const retired = await repo.retire(published);
+    assert.ok(retired);
+    const claim = await repo.claimDeployment(retired);
+    assert.ok(claim);
+    await repo.releaseDeployment(claim, retired.status);
+    assert.equal(await repo.deleteClaimed('a', [claim]), false);
+    assert.equal((await repo.deployment('a', saved.id))?.status, 'retired');
+  });
+
+  it('compensates an attachment when the provider was deleted before the insert', async () => {
+    const repo = await start();
+    const saved = await repo.createConnection(provider);
+    const insert = repo.createDeployment;
+    sinon.stub(repo, 'createDeployment').callsFake(async input => {
+      const claimed = await repo.claimConnection(saved, 'owner');
+      assert.ok(claimed);
+      assert.ok(await repo.deleteConnection(claimed, 'owner'));
+      return insert(input);
+    });
+    const service = new Services.GenerationModelService();
+    await assert.rejects(service.createDeployment('a', draft(saved.id)), { code: 'GENERATION_TARGET_CONFLICT' });
+    assert.deepEqual(await repo.deployments('a'), []);
+  });
+});

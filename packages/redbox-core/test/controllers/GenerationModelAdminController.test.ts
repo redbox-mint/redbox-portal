@@ -77,6 +77,9 @@ describe('Generation model Admin HTTP boundary', () => {
     assert.equal(res.status.lastCall.args[0], 409);
     assert.deepEqual(res.json.lastCall.args[0], { error: { code: 'GENERATION_TARGET_CONFLICT',
       messageKey: 'ai-models-provider-error-generation-target-conflict', retryable: false } });
+    const duplicate = mapGenerationModelAdminError(Object.assign(new Error('PRIVATE CONTENT'), { code: 'E_UNIQUE' }));
+    assert.equal(duplicate.status, 409);
+    assert.equal(JSON.stringify(duplicate).includes('PRIVATE'), false);
     const unknown = mapGenerationModelAdminError(new Error('PRIVATE BODY AND SECRET'));
     assert.equal(unknown.status, 503); assert.equal(JSON.stringify(unknown).includes('PRIVATE'), false);
   });

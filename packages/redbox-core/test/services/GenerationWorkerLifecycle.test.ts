@@ -1,3 +1,4 @@
+import { installModelFixture } from './generation-model-fixture';
 import { Services as SchemaServices } from '../../src/services/GenerationSchemaService';
 import { Services as PromptServices } from '../../src/services/GenerationPromptService';
 import { expect } from 'chai';
@@ -27,6 +28,7 @@ describe('Generation worker lifecycle', () => {
   }
 
   beforeEach(async () => {
+    installModelFixture();
     originals = new Map(names.map(name => [name, Reflect.get(globalThis, name)]));
     loseClaim = false;
     run = { id: 'run-1', brandId: 'brand-1', bindingId: 'binding-1', profileVersionId: 'profile-1',

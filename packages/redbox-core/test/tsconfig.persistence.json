@@ -18,6 +18,7 @@
     "./unit/saved-grid-persistence.test.ts",
     "./unit/export-job-persistence.test.ts",
     "./unit/rendition-job-persistence.test.ts",
+    "./unit/generation-model-persistence.test.ts",
     "./unit/reference-persistence.test.ts",
     "./unit/configuration-persistence.test.ts",
     "./unit/progress-persistence.test.ts",
