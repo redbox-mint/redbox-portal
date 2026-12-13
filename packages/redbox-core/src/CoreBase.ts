@@ -1,4 +1,4 @@
-import { consoleLogger, type ILogger, isLogger, logAtLevel } from '@researchdatabox/sails-ng-common';
+import { availableLogLevels, consoleLogger, type ILogger, isLogger, logAtLevel } from '@researchdatabox/sails-ng-common';
 import { isPinoLogger } from './utilities/PinoLoggerUtils';
 
 export abstract class CoreBase {
@@ -18,7 +18,10 @@ export abstract class CoreBase {
   /** An injected logger selects synchronous construction. The caller owns initialization. */
   constructor(logger?: ILogger) {
     // Legacy JavaScript subclasses may forward unrelated constructor arguments.
-    this.hasInjectedLogger = isLogger(logger);
+    // isLogger accepts objects only. Callable loggers must implement the same full contract.
+    this.hasInjectedLogger = typeof logger === 'function'
+      ? availableLogLevels.every(level => typeof logger[level] === 'function')
+      : isLogger(logger);
     if (this.hasInjectedLogger) {
       this._logger = logger;
       return;

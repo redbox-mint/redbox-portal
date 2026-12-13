@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { setImmediate } from 'node:timers/promises';
 import { nothingLogger } from '@researchdatabox/sails-ng-common';
 import { firstValueFrom } from 'rxjs';
+import { recordServiceChronicle } from '../../src/utilities/serviceChronicle';
 import { Services } from '../../src/CoreService';
 import { PopulateExportedMethods } from '../../src/decorator/PopulateExportedMethods.decorator';
 import { RequestChronicleHelper } from '../../src/utilities/RequestChronicle';
@@ -47,6 +48,29 @@ describe('Core service ownership', () => {
     second.record();
     await setImmediate();
     assert.deepEqual(calls, ['first', 'second']);
+  });
+
+  it('uses callable loggers as receivers for standalone and owned writes without invoking them', async () => {
+    const calls: string[] = [];
+    const logger = Object.assign(() => calls.push('invoked'), nothingLogger, {
+      info() { calls.push(this === logger ? 'info' : 'unbound'); },
+      error() { calls.push(this === logger ? 'error' : 'unbound'); },
+    });
+    const failure = new Error('controlled');
+    recordServiceChronicle(logger, { operation: 'direct' }, [], 'info');
+    recordServiceChronicle(logger, { operation: 'direct' }, [failure]);
+    assert.deepEqual(calls, ['info', 'error']);
+
+    Object.defineProperty(globalThis, 'sails', { configurable: true, get() { calls.push('host'); } });
+    class Owned extends Probe {
+      protected override async processDynamicImports() { calls.push('import'); }
+      protected override onDynamicImportsCompleted() { calls.push('ready'); }
+    }
+    const service = new Owned(logger);
+    service.record();
+    service.record([failure]);
+    await setImmediate();
+    assert.deepEqual(calls, ['info', 'error', 'info', 'error']);
   });
 
   it('keeps host startup for forwarded repository and options arguments even when verbose fails', async () => {
@@ -112,6 +136,31 @@ describe('Core service ownership', () => {
     await Promise.all([check(), check()]);
     await check();
     assert.equal(attempts, 1);
+  });
+
+  it('omits constructor data shadowing a decorated method but allows declared data and overrides', () => {
+    @PopulateExportedMethods
+    class Reports extends Probe {
+      constructor() {
+        super(nothingLogger);
+        Object.defineProperty(this, 'config', { value: { internal: true } });
+      }
+      config() { return 'public'; }
+      summary() { return 'base'; }
+    }
+    class Hook extends Reports {
+      publicLabel = 'declared';
+      constructor() {
+        super();
+        this._exportedMethods.push('publicLabel');
+      }
+      override summary() { return this.publicLabel; }
+    }
+    const methods = new Hook().exports();
+    assert.equal(Object.hasOwn(methods, 'config'), false);
+    assert.equal(methods.publicLabel, 'declared');
+    const summary = methods.summary;
+    assert.equal(typeof summary === 'function' && summary(), 'declared');
   });
 
   it('preserves decorated class names and respects accessor shadows in both export modes', () => {

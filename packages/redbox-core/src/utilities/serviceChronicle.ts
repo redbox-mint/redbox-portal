@@ -2,13 +2,21 @@ import type { ILogger } from '@researchdatabox/sails-ng-common';
 import { currentRequestChronicle } from './RequestChronicleContext';
 import { sanitizeChronicleValue, toChronicleError, toChronicleLogRecord } from './RequestChronicle';
 export function recordServiceChronicle(
-  log: ILogger | (() => ILogger),
+  log: ILogger,
   info: Record<string, unknown>,
   errors: unknown[] = [],
   level: 'debug' | 'info' | 'warn' = 'debug'
 ): void {
-  // Resolve only outside HTTP, inside each guarded write so a failed lookup can be retried.
-  const logger = () => typeof log === 'function' ? log() : log;
+  recordServiceChronicleWithLogger(() => log, info, errors, level);
+}
+
+/** Resolve only outside HTTP, inside each guarded write so a failed lookup can be retried. */
+export function recordServiceChronicleWithLogger(
+  logger: () => ILogger,
+  info: Record<string, unknown>,
+  errors: unknown[],
+  level: 'debug' | 'info' | 'warn'
+): void {
   const helper = currentRequestChronicle();
   let safeInfo: unknown;
   try {

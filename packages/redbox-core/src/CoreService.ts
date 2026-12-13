@@ -2,7 +2,7 @@ import { bindNodeCallback, bindCallback, Observable, defer } from 'rxjs';
 import { CoreBase } from './CoreBase';
 import { convertToType } from './utilities/convertToType';
 import { metTriggerCondition } from './utilities/metTriggerCondition';
-import { recordServiceChronicle } from './utilities/serviceChronicle';
+import { recordServiceChronicleWithLogger } from './utilities/serviceChronicle';
 
 // Type alias for query objects used with RxJS bindings
 type QueryObject = object;
@@ -40,7 +40,7 @@ export namespace Services.Core {
       errors: unknown[] = [],
       level: 'debug' | 'info' | 'warn' = 'debug'
     ): void {
-      recordServiceChronicle(() => this.logger, info, errors, level);
+      recordServiceChronicleWithLogger(() => this.logger, info, errors, level);
     }
 
     /**
