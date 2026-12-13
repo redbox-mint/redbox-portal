@@ -196,37 +196,53 @@ export namespace Services {
       if (saved?.deletionClaim) throw new GenerationError('GENERATION_TARGET_CONFLICT', 'Provider changed concurrently');
       const fields = await this.validatedConnection(input, saved);
       const { apiKey } = parseAdminInput(connectionDraftSchema, input);
-      // Reserve the unique identity before touching its credential. A rejected
-      // concurrent create must never write to the winner's AppConfig key.
-      if (!saved && apiKey) {
-        const reserved = await this.createConnection(brandId, { ...fields, enabled: false, secretRef: '', createdBy: actorId, updatedBy: actorId });
-        let value: GenerationModelConnectionAttributes | null;
-        try {
-          await AppConfigService.setGenerationProviderKey(brandId, fields.key, apiKey);
-          value = await models().saveConnection(reserved, {
-            ...fields, secretRef: `appconfig:${brandId}:${fields.key}`,
-          }, actorId);
-          if (!value) throw new GenerationError('GENERATION_ACTION_NOT_AVAILABLE', 'Connection not found');
-        } catch (error) {
-          // Keep the disabled reservation if clearing fails, so nobody else can
-          // acquire this identity while its credential may still be present.
-          await AppConfigService.setGenerationProviderKey(brandId, fields.key, '');
-          await models().cancelReservation(reserved);
-          throw error;
-        }
+      const clear = saved?.secretRef?.startsWith('appconfig:') && fields.authStrategy !== 'bearer';
+      if (!apiKey && !clear) {
+        const value = saved
+          ? await models().saveConnection(saved, fields, actorId)
+          : await this.createConnection(brandId, { ...fields, createdBy: actorId, updatedBy: actorId });
+        if (!value) throw new GenerationError('GENERATION_TARGET_CONFLICT', 'Provider changed concurrently');
         return this.safeConnection(value);
       }
-      if (apiKey) {
-        await AppConfigService.setGenerationProviderKey(brandId, fields.key, apiKey);
-        fields.secretRef = `appconfig:${brandId}:${fields.key}`;
-      } else if (saved?.secretRef?.startsWith('appconfig:') && fields.authStrategy !== 'bearer') {
-        await AppConfigService.setGenerationProviderKey(brandId, fields.key, '');
+
+      // The provider row owns the AppConfig key across workers. Insert new
+      // reservations already claimed so even a disabled row cannot be replaced.
+      const claim = 'credential:' + randomUUID();
+      const owner = saved
+        ? await models().claimConnection(saved, claim)
+        : await models().createConnection({
+          ...fields, brandId, enabled: false, secretRef: '', createdBy: actorId, updatedBy: actorId,
+        }, claim);
+      if (!owner) throw new GenerationError('GENERATION_TARGET_CONFLICT', 'Provider changed concurrently');
+      try {
+        await this.writeProviderKey(owner, apiKey ?? '');
+      } catch (error) {
+        // Only a new, still-owned reservation can be compensated. A failed
+        // rotation or clear has an unknown outcome and needs operator recovery.
+        if (!saved) {
+          const current = await models().connection(brandId, owner.id);
+          if (current?.deletionClaim !== claim || current.updatedAt !== owner.updatedAt)
+            throw new GenerationError('GENERATION_TARGET_CONFLICT', 'Provider changed concurrently');
+          await this.writeProviderKey(owner, '');
+          if (!await models().cancelReservation(owner, claim))
+            throw new GenerationError('GENERATION_TARGET_CONFLICT', 'Provider changed concurrently');
+        }
+        throw error;
       }
-      const value = saved
-        ? await models().saveConnection(saved, fields, actorId)
-        : await this.createConnection(brandId, { ...fields, createdBy: actorId, updatedBy: actorId });
-      if (!value) throw new GenerationError('GENERATION_ACTION_NOT_AVAILABLE', 'Connection not found');
+      // Never clear on an ambiguous save acknowledgement. The owner may have
+      // committed and another worker may already have acquired this key.
+      if (apiKey) fields.secretRef = `appconfig:${brandId}:${owner.key}`;
+      const value = await models().saveConnection(owner, fields, actorId, claim);
+      if (!value) throw new GenerationError('GENERATION_TARGET_CONFLICT', 'Provider changed concurrently');
       return this.safeConnection(value);
+    }
+
+    private async writeProviderKey(owner: GenerationModelConnectionAttributes, value: string): Promise<void> {
+      try {
+        await AppConfigService.setGenerationProviderKey(owner.brandId, owner.key, value);
+      } catch {
+        throw new GenerationError('GENERATION_PROVIDER_UNAVAILABLE', 'Provider credential write failed');
+      }
     }
 
     public async testConnectionDraft(brandId: string, actorId: string, input: unknown) {
@@ -339,15 +355,18 @@ export namespace Services {
       const claim = randomUUID();
       const claimed = await models().claimConnection(saved, claim);
       if (!claimed) throw new GenerationError('GENERATION_TARGET_CONFLICT', 'Provider changed concurrently');
+      let clearing = false;
       try {
-        const versions = await models().deployments(brandId, { connectionId: id });
+        const versions = await models().deployments(brandId, { connectionId: claimed.id });
         const uses = [...new Map(versions.map(v => [v.key, { key: v.key, name: v.name }])).values()];
         if (uses.length) return { deleted: false, uses };
-        await AppConfigService.setGenerationProviderKey(brandId, saved.key, '');
+        clearing = true;
+        await this.writeProviderKey(claimed, '');
         if (!await models().deleteConnection(claimed, claim)) throw new GenerationError('GENERATION_TARGET_CONFLICT', 'Provider changed concurrently');
         return { deleted: true, uses: [] };
       } finally {
-        await models().releaseConnection(claimed, claim);
+        // Once clearing starts, only successful deletion releases the key.
+        if (!clearing) await models().releaseConnection(claimed, claim);
       }
     }
     private async profileUses(brandId: string, ids: string[]) {

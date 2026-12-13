@@ -138,7 +138,7 @@ export function prismaGenerationModelRepository(client: CorePrismaClient, db: Db
       return (await read<Provider>('generationmodelconnection', brandId, { key: normalizedSlug(key) }))[0] ?? null;
     },
     connections: brandId => read<Provider>('generationmodelconnection', brandId),
-    async createConnection(input) {
+    async createConnection(input, reservation) {
       const { brandId, createdBy, updatedBy } = input;
       required(brandId, createdBy, updatedBy);
       const now = new Date().toISOString();
@@ -152,20 +152,21 @@ export function prismaGenerationModelRepository(client: CorePrismaClient, db: Db
         updatedBy,
         createdAt: now,
         updatedAt: now,
-        deletionClaim: null,
+        deletionClaim: reservation ?? null,
         lastHealthStatus: '',
         lastHealthCheckedAt: '',
       };
       await providers.insertOne(row).catch(duplicate);
       return decode(row);
     },
-    async saveConnection(saved, input, actor) {
+    async saveConnection(saved, input, actor, claim) {
       required(actor);
       const row = await providers.findOneAndUpdate(
-        { ...revision(saved), deletionClaim: null },
+        { ...revision(saved), deletionClaim: claim ?? null },
         {
           $set: {
             ...settings(saved.brandId, input),
+            deletionClaim: null,
             updatedBy: actor,
             updatedAt: stamp(saved),
             lastHealthStatus: '',
@@ -195,8 +196,9 @@ export function prismaGenerationModelRepository(client: CorePrismaClient, db: Db
         { $set: { lastHealthStatus: status, lastHealthCheckedAt: checkedAt, updatedAt: stamp(saved) } }
       );
     },
-    async cancelReservation(saved) {
-      await providers.deleteOne({ ...revision(saved), enabled: false, secretRef: '', deletionClaim: null });
+    async cancelReservation(saved, claim) {
+      const result = await providers.deleteOne({ ...revision(saved), enabled: false, secretRef: '', deletionClaim: claim });
+      return result.deletedCount === 1;
     },
     async claimConnection(saved, claim) {
       const row = await providers.findOneAndUpdate(

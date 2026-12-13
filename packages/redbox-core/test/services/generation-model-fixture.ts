@@ -15,16 +15,17 @@ export function installModelFixture() {
       provider().findOne({ brandId, id, ...(enabled ? { enabled: true } : {}) }),
     provider: async (brandId, key) => provider().findOne({ brandId, key }),
     connections: async brandId => requireWaterlineRows(await provider().find({ brandId }), 'connection'),
-    createConnection: async input =>
+    createConnection: async (input, reservation) =>
       provider()
-        .create({ ...input, nameLower: input.name.toLowerCase() })
+        .create({ ...input, deletionClaim: reservation, nameLower: input.name.toLowerCase() })
         .fetch(),
-    saveConnection: async (saved, input, updatedBy) =>
+    saveConnection: async (saved, input, updatedBy, claim) =>
       provider()
-        .updateOne(scope(saved))
+        .updateOne({ ...scope(saved), deletionClaim: claim ?? null })
         .set({
           ...input,
           updatedBy,
+          deletionClaim: null,
           lastHealthStatus: '',
           lastHealthCheckedAt: '',
         }),
@@ -33,8 +34,8 @@ export function installModelFixture() {
         .updateOne({ ...scope(saved), updatedAt: saved.updatedAt })
         .set({ lastHealthStatus, lastHealthCheckedAt });
     },
-    async cancelReservation(saved) {
-      await provider().destroyOne({ ...scope(saved), enabled: false });
+    async cancelReservation(saved, deletionClaim) {
+      return !!(await provider().destroyOne({ ...scope(saved), enabled: false, deletionClaim }));
     },
     claimConnection: async (saved, deletionClaim) =>
       provider()

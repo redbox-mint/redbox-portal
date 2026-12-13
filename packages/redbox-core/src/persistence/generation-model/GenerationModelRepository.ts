@@ -11,10 +11,10 @@ export interface GenerationModelRepository {
   connection(brandId: string, id: string, enabledOnly?: boolean): Promise<Connection | null>;
   provider(brandId: string, key: string): Promise<Connection | null>;
   connections(brandId: string): Promise<Connection[]>;
-  createConnection(input: NewConnection): Promise<Connection>;
-  saveConnection(saved: Connection, settings: ProviderSettings, actor: string): Promise<Connection | null>;
+  createConnection(input: NewConnection, reservation?: string): Promise<Connection>;
+  saveConnection(saved: Connection, settings: ProviderSettings, actor: string, claim?: string): Promise<Connection | null>;
   recordHealth(saved: Connection, status: string, checkedAt: string): Promise<void>;
-  cancelReservation(saved: Connection): Promise<void>;
+  cancelReservation(saved: Connection, claim: string): Promise<boolean>;
   claimConnection(saved: Connection, claim: string): Promise<Connection | null>;
   releaseConnection(saved: Connection, claim: string): Promise<void>;
   deleteConnection(saved: Connection, claim: string): Promise<boolean>;
