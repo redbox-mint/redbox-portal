@@ -11,14 +11,16 @@ import { ResourcesApi, ServicesApi } from '@researchdatabox/rva-registry-openapi
 import { Services as RvaImportServiceModule } from '../../src/services/RvaImportService';
 
 describe('RvaImportService', () => {
+  let lodashDescriptor: PropertyDescriptor | undefined;
   let service: any;
   let createStub: sinon.SinonStub;
   let conceptTreeStub: sinon.SinonStub;
   let getVocabularyByIdStub: sinon.SinonStub;
 
   beforeEach(() => {
+    lodashDescriptor = Object.getOwnPropertyDescriptor(global, '_');
+    Object.defineProperty(global, '_', { configurable: true, writable: true, value: lodash });
     stubVocabularyPersistence();
-    (global as any)._ = lodash;
     createStub = sinon.stub().resolves({ id: 'v1', name: 'Imported' });
     (global as any).sails = {
       config: { vocab: { rva: { baseUrl: 'https://example.org/rva' } }, auth: { defaultBrand: 'default' } },
@@ -64,7 +66,8 @@ describe('RvaImportService', () => {
     delete repositoryFixtures.Vocabulary;
     delete (global as any).VocabularyService;
     delete (global as any).sails;
-    delete (global as any)._;
+    if (lodashDescriptor) Object.defineProperty(global, '_', lodashDescriptor);
+    else Reflect.deleteProperty(global, '_');
   });
 
   it('imports an RVA vocabulary', async () => {
