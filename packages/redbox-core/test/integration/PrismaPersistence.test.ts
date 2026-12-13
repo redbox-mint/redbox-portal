@@ -41,7 +41,7 @@ const url = process.env.PERSISTENCE_TEST_MONGO_URL;
       config: {
         datastores: { mongodb: { url }, redboxStorage: { url: url!.replace(/\/([^/?]+)(\?|$)/, '/$1_storage$2') } },
       },
-      log: { warn() {} },
+      log: { warn() {}, verbose() {} },
     } as any;
     await persistence.initializePersistence(app);
     await ensureCachePersistenceIndex(app);
