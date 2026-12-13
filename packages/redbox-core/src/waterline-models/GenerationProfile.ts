@@ -1,4 +1,5 @@
 /// <reference path="../sails.ts" />
+import type { GenerationProfileAttributes } from '../model/generation/GenerationProfiles';
 import { Attr, BeforeCreate, BeforeUpdate, Entity, toWaterlineModelDef } from '../decorators';
 import { normalizeStableEntity } from './generation-model-helpers';
 
@@ -25,9 +26,6 @@ export class GenerationProfileClass {
 }
 
 export const GenerationProfileWLDef = toWaterlineModelDef(GenerationProfileClass);
-export interface GenerationProfileAttributes extends Sails.WaterlineAttributes {
-  brandId: string; key: string; name: string; nameLower: string; description?: string;
-  latestVersionId?: string; publishedVersionId?: string; enabled: boolean; createdBy: string; updatedBy: string;
-}
+export type { GenerationProfileAttributes } from '../model/generation/GenerationProfiles';
 export interface GenerationProfileWaterlineModel extends Sails.Model<GenerationProfileAttributes> { attributes: GenerationProfileAttributes; }
 declare global { const GenerationProfile: GenerationProfileWaterlineModel; }

@@ -1,11 +1,10 @@
+import { getGenerationProfileRepository as profileStore } from '../persistence/generation-profile/runtime';
 import { getGenerationModelRepository as models } from '../persistence/generation-model/runtime';
 import { Services as services } from '../CoreService';
 import { randomUUID } from 'node:crypto';
 import { canonicalHash, GenerationDeploymentConfig, GenerationError, GenerationProviderAdapter, asGenerationError } from '../model/generation';
 import type { GenerationModelConnectionAttributes, GenerationModelDeploymentAttributes, NewConnection, NewDeployment } from '../model/generation/GenerationModels';
-import type { GenerationProfileAttributes } from '../waterline-models/GenerationProfile';
-import type { GenerationProfileVersionAttributes } from '../waterline-models/GenerationProfileVersion';
-import { requireService, requireWaterlineRows } from './generation/require-service';
+import { requireService } from './generation/require-service';
 import {
   BEDROCK_REGIONS, connectionDraftSchema, createModelSchema, modelDraftSchema, parseAdminInput,
   sdkParameters, sensitiveHeaderName, testConnectionSchema, tryPromptSchema, updateModelSchema, validateModelDraft,
@@ -339,16 +338,18 @@ export namespace Services {
     public async retireDeployment(brandId: string, id: string) {
       const saved = await this.deployment(brandId, id);
       if (saved.status !== 'published') throw new GenerationError('GENERATION_INVALID_STATE', 'Only published versions may be retired');
-      const profiles = requireWaterlineRows<GenerationProfileAttributes>(await GenerationProfile.find({ brandId }), 'GenerationProfile');
-      const ids = profiles.map(value => value.publishedVersionId).filter((value): value is string => !!value);
-      const published = ids.length ? requireWaterlineRows<GenerationProfileVersionAttributes>(
-        await GenerationProfileVersion.find({ brandId, id: { in: ids }, status: 'published' }), 'GenerationProfileVersion') : [];
-      if (published.some(value => value.definition.modelDeploymentId === id)) {
-        throw new GenerationError('GENERATION_INVALID_STATE', 'A published profile uses this model version');
+      const claimed = await models().claimDeployment(saved);
+      if (!claimed) throw new GenerationError('GENERATION_TARGET_CONFLICT', 'Model changed concurrently');
+      try {
+        if (await profileStore().usesPublishedModel(brandId, id))
+          throw new GenerationError('GENERATION_INVALID_STATE', 'A published profile uses this model version');
+        const updated = await models().releaseDeployment(claimed, 'retired');
+        if (!updated) throw new GenerationError('GENERATION_TARGET_CONFLICT', 'Model changed concurrently');
+        return updated;
+      } catch (error) {
+        await models().releaseDeployment(claimed, saved.status);
+        throw error;
       }
-      const updated = await models().retire(saved);
-      if (!updated) throw new GenerationError('GENERATION_TARGET_CONFLICT', 'Model changed concurrently');
-      return updated;
     }
     public async deleteConnection(brandId: string, id: string) {
       const saved = await this.connection(brandId, id);
@@ -370,9 +371,8 @@ export namespace Services {
       }
     }
     private async profileUses(brandId: string, ids: string[]) {
-      const versions = requireWaterlineRows<GenerationProfileVersionAttributes>(await GenerationProfileVersion.find({ brandId }), 'GenerationProfileVersion');
-      const profiles = requireWaterlineRows<GenerationProfileAttributes>(await GenerationProfile.find({ brandId }), 'GenerationProfile');
-      const used = new Set(versions.filter(v => ids.includes(v.definition.modelDeploymentId)).map(v => v.profileId));
+      const used = new Set(await profileStore().referencingModels(brandId, ids));
+      const profiles = await profileStore().profiles(brandId);
       return profiles.filter(p => used.has(p.id)).map(p => ({ key: p.key, name: p.name }));
     }
     public async discardDeployment(brandId: string, id: string) {
@@ -406,11 +406,9 @@ export namespace Services {
     public async adminOverview(brandId: string) {
       const rows = await Promise.all([
         models().connections(brandId), models().deployments(brandId),
-        GenerationProfile.find({ brandId }), GenerationProfileVersion.find({ brandId }),
+        profileStore().profiles(brandId), profileStore().versions(brandId),
       ]);
-      const [connections, deployments] = rows;
-      const profiles = requireWaterlineRows<GenerationProfileAttributes>(rows[2], 'GenerationProfile');
-      const profileVersions = requireWaterlineRows<GenerationProfileVersionAttributes>(rows[3], 'GenerationProfileVersion');
+      const [connections, deployments, profiles, profileVersions] = rows;
       const profileDeploymentIds = new Map(profileVersions.map(version => [version.id, version.definition.modelDeploymentId]));
       const groups = [...new Set(deployments.map(value => value.key))].sort().map(key => {
         const versions = deployments.filter(value => value.key === key).sort((a, b) => b.version - a.version);

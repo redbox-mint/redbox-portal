@@ -1,10 +1,9 @@
+import { getGenerationProfileRepository as profileStore } from '../persistence/generation-profile/runtime';
 import { getKnowledgeRepository as knowledgeStore } from '../persistence/knowledge/runtime';
 import { getGenerationModelRepository as models } from '../persistence/generation-model/runtime';
 import { Services as services } from '../CoreService';
-import { canonicalHash, decodeJsonPointer, GenerationError, GenerationOutputType, GenerationProfileDefinitionV1 } from '../model/generation';
-import type { GenerationProfileAttributes } from '../waterline-models/GenerationProfile';
-import type { GenerationProfileVersionAttributes } from '../waterline-models/GenerationProfileVersion';
-import { requireWaterlineRows } from './generation/require-service';
+import { decodeJsonPointer, GenerationError, GenerationOutputType, GenerationProfileDefinitionV1 } from '../model/generation';
+import type { GenerationProfileAttributes, GenerationProfileVersionAttributes } from '../model/generation/GenerationProfiles';
 import { GENERATION_DOCUMENT_FORMATS, GENERATION_QUESTION_TYPES } from '@researchdatabox/sails-ng-common';
 
 const SUPPORTED_OUTPUTS = new Set(['string', 'richText', 'boolean', 'date', 'enum', 'enumArray', 'object', 'objectArray']);
@@ -141,41 +140,15 @@ export namespace Services {
     ): Promise<{ profile: GenerationProfileAttributes; version: GenerationProfileVersionAttributes }> {
       const definition = this.validateDefinition(input.definition);
       await requireProfileModel(brandId, definition.modelDeploymentId);
-      const profile = await GenerationProfile.create({
-        brandId, key: input.key, name: input.name, nameLower: input.name.trim().toLowerCase(), description: input.description,
-        createdBy: actorId, updatedBy: actorId, enabled: true,
-      }).fetch();
-      const version = await GenerationProfileVersion.create({
-        brandId, profileId: profile.id, version: 1, status: 'draft', schemaVersion: 1,
-        definition, contentHash: canonicalHash(definition), createdBy: actorId,
-      }).fetch();
-      try { await requireProfileModel(brandId, definition.modelDeploymentId); }
-      catch (error) {
-        await GenerationProfileVersion.destroyOne({ id: version.id, brandId });
-        await GenerationProfile.destroyOne({ id: profile.id, brandId });
-        throw error;
-      }
-      await GenerationProfile.updateOne({ id: profile.id, brandId }).set({ latestVersionId: version.id });
-      return { profile: { ...profile, latestVersionId: version.id }, version };
+      return profileStore().create(brandId, input, definition, actorId, () => requireProfileModel(brandId, definition.modelDeploymentId));
     }
 
     public async createDraft(brandId: string, profileId: string, sourceVersionId: string, actorId: string): Promise<GenerationProfileVersionAttributes> {
-      const source = await GenerationProfileVersion.findOne({ id: sourceVersionId, profileId, brandId });
-      if (!source) throw new GenerationError('GENERATION_PROFILE_INVALID', 'Generation profile version was not found');
-      await requireProfileModel(brandId, source.definition.modelDeploymentId);
-      const existing = requireWaterlineRows<GenerationProfileVersionAttributes>(
-        await GenerationProfileVersion.find({ brandId, profileId }),
-        'GenerationProfileVersion',
-      );
-      const next = Math.max(0, ...existing.map((item) => Number(item.version))) + 1;
-      const draft = await GenerationProfileVersion.create({
-        brandId, profileId, version: next, status: 'draft', schemaVersion: source.schemaVersion,
-        definition: source.definition, contentHash: canonicalHash(source.definition), createdBy: actorId,
-      }).fetch();
-      try { await requireProfileModel(brandId, source.definition.modelDeploymentId); }
-      catch (error) { await GenerationProfileVersion.destroyOne({ id: draft.id, brandId }); throw error; }
-      await GenerationProfile.updateOne({ id: profileId, brandId }).set({ latestVersionId: draft.id, updatedBy: actorId });
-      return draft;
+      const source = await profileStore().version(brandId, sourceVersionId);
+      if (!source || source.profileId !== profileId) throw new GenerationError('GENERATION_PROFILE_INVALID', 'Generation profile version was not found');
+      const check = () => requireProfileModel(brandId, source.definition.modelDeploymentId);
+      await check();
+      return profileStore().copy(source, actorId, check);
     }
 
     public async updateDraft(
@@ -184,27 +157,16 @@ export namespace Services {
       definition: GenerationProfileDefinitionV1,
       expectedContentHash?: string,
     ): Promise<GenerationProfileVersionAttributes> {
-      const current = await GenerationProfileVersion.findOne({ id: versionId, brandId });
+      const current = await profileStore().version(brandId, versionId);
       if (!current || current.status !== 'draft') throw new GenerationError('GENERATION_INVALID_STATE', 'Only draft profile versions may be edited');
       if (expectedContentHash && current.contentHash !== expectedContentHash) throw new GenerationError('GENERATION_INVALID_STATE', 'Profile draft changed concurrently');
       const validated = this.validateDefinition(definition);
       await requireProfileModel(brandId, validated.modelDeploymentId);
-      const updated = await GenerationProfileVersion.updateOne({ id: versionId, brandId, status: 'draft', contentHash: current.contentHash }).set({
-        definition: validated, contentHash: canonicalHash(validated),
-      });
-      if (!updated) throw new GenerationError('GENERATION_INVALID_STATE', 'Profile draft changed concurrently');
-      try { await requireProfileModel(brandId, validated.modelDeploymentId); }
-      catch (error) {
-        await GenerationProfileVersion.updateOne({ id: versionId, brandId, status: 'draft', contentHash: updated.contentHash }).set({
-          definition: current.definition, contentHash: current.contentHash,
-        });
-        throw error;
-      }
-      return updated;
+      return profileStore().edit(current, validated, () => requireProfileModel(brandId, validated.modelDeploymentId));
     }
 
     public async publish(brandId: string, versionId: string, actorId: string, expectedContentHash?: string): Promise<GenerationProfileVersionAttributes> {
-      const version = await GenerationProfileVersion.findOne({ id: versionId, brandId });
+      const version = await profileStore().version(brandId, versionId);
       if (!version || version.status !== 'draft') throw new GenerationError('GENERATION_INVALID_STATE', 'Only draft profile versions may be published');
       if (expectedContentHash && version.contentHash !== expectedContentHash) throw new GenerationError('GENERATION_TARGET_CONFLICT', 'Profile draft changed concurrently');
       this.validateDefinition(version.definition);
@@ -215,40 +177,21 @@ export namespace Services {
           throw new GenerationError('GENERATION_PROFILE_INVALID', 'Published knowledge version was not found');
         }
       }
-      const profile = await GenerationProfile.findOne({ id: version.profileId, brandId });
-      if (!profile || profile.publishedVersionId === versionId) throw new GenerationError('GENERATION_TARGET_CONFLICT', 'Profile changed concurrently');
-      // Reserve publication on the parent before changing the version. Deletion
-      // claims that same parent only while it has no publication reservation.
-      const claimed = await GenerationProfile.updateOne({ id: version.profileId, brandId,
-        publishedVersionId: profile.publishedVersionId ?? null }).set({ publishedVersionId: versionId, updatedBy: actorId });
-      if (!claimed) throw new GenerationError('GENERATION_TARGET_CONFLICT', 'Profile changed concurrently');
-      const publishedAt = new Date().toISOString();
-      let published: GenerationProfileVersionAttributes | null;
-      try {
-        published = await GenerationProfileVersion.updateOne({ id: versionId, brandId, status: 'draft', contentHash: version.contentHash }).set({
-          status: 'published', publishedBy: actorId, publishedAt,
-        });
-        if (!published) throw new GenerationError('GENERATION_INVALID_STATE', 'Profile draft changed concurrently');
-      } catch (error) {
-        await GenerationProfile.updateOne({ id: version.profileId, brandId, publishedVersionId: versionId }).set({ publishedVersionId: profile.publishedVersionId || '' });
-        throw error;
-      }
-      return published;
+      return profileStore().publish(version, actorId, async () => {
+        if (!await models().deployment(brandId, version.definition.modelDeploymentId, true))
+          throw new GenerationError('GENERATION_TARGET_CONFLICT', 'Model changed concurrently');
+      });
     }
 
     public async retire(brandId: string, versionId: string, actorId: string): Promise<GenerationProfileVersionAttributes> {
-      const updated = await GenerationProfileVersion.updateOne({ id: versionId, brandId, status: 'published' }).set({
-        status: 'retired', retiredBy: actorId, retiredAt: new Date().toISOString(),
-      });
-      if (!updated) throw new GenerationError('GENERATION_INVALID_STATE', 'Published profile version was not found');
-      return updated;
+      return profileStore().retire(brandId, versionId, actorId);
     }
 
     public async resolvePublished(brandId: string, profileId: string): Promise<GenerationProfileVersionAttributes> {
-      const profile = await GenerationProfile.findOne({ id: profileId, brandId, enabled: true });
-      if (!profile?.publishedVersionId) throw new GenerationError('GENERATION_PROFILE_INVALID', 'Generation profile is not published');
-      const version = await GenerationProfileVersion.findOne({ id: profile.publishedVersionId, profileId, brandId, status: 'published' });
-      if (!version) throw new GenerationError('GENERATION_PROFILE_INVALID', 'Published generation profile version was not found');
+      const profile = await profileStore().profile(brandId, profileId);
+      if (!profile?.enabled || !profile.publishedVersionId) throw new GenerationError('GENERATION_PROFILE_INVALID', 'Generation profile is not published');
+      const version = await profileStore().version(brandId, profile.publishedVersionId);
+      if (!version || version.profileId !== profileId || version.status !== 'published') throw new GenerationError('GENERATION_PROFILE_INVALID', 'Published generation profile version was not found');
       return version;
     }
 

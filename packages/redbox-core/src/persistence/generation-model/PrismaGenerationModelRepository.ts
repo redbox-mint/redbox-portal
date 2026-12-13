@@ -314,7 +314,7 @@ export function prismaGenerationModelRepository(client: CorePrismaClient, db: Db
     retire: saved => transition(saved, 'published', { status: 'retired' }),
     claimDeployment: saved => transition(saved, saved.status, { status: 'deleting' }),
     async releaseDeployment(claimed, status) {
-      await transition(claimed, 'deleting', { status });
+      return transition(claimed, 'deleting', { status });
     },
     async deleteClaimed(brandId, claimed) {
       if (!claimed.length || claimed.some(row => row.brandId !== brandId)) return false;

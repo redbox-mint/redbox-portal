@@ -17,6 +17,7 @@ export type PersistenceGroup =
   | 'vocabulary'
   | 'branding'
   | 'email'
+  | 'generation-profile'
   | 'knowledge'
   | 'generation-model'
   | 'rendition-job'

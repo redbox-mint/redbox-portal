@@ -100,12 +100,24 @@
       "model": "Form",
       "namespace": "__unbound__"
     },
+    "generationbinding": {
+      "model": "GenerationBinding",
+      "namespace": "__unbound__"
+    },
     "generationmodelconnection": {
       "model": "GenerationModelConnection",
       "namespace": "__unbound__"
     },
     "generationmodeldeployment": {
       "model": "GenerationModelDeployment",
+      "namespace": "__unbound__"
+    },
+    "generationprofile": {
+      "model": "GenerationProfile",
+      "namespace": "__unbound__"
+    },
+    "generationprofileversion": {
+      "model": "GenerationProfileVersion",
       "namespace": "__unbound__"
     },
     "harvestrecordevent": {
@@ -3693,6 +3705,266 @@
               }
             }
           },
+          "GenerationBinding": {
+            "fields": {
+              "_id": {
+                "nullable": false,
+                "type": {
+                  "codecId": "mongo/objectId@1",
+                  "kind": "scalar"
+                }
+              },
+              "action": {
+                "nullable": false,
+                "type": {
+                  "codecId": "mongo/json@1",
+                  "kind": "scalar"
+                }
+              },
+              "allowMultipleTargetsPerSource": {
+                "nullable": false,
+                "type": {
+                  "codecId": "mongo/bool@1",
+                  "kind": "scalar"
+                }
+              },
+              "allowedRoles": {
+                "nullable": false,
+                "type": {
+                  "codecId": "mongo/json@1",
+                  "kind": "scalar"
+                }
+              },
+              "brandId": {
+                "nullable": false,
+                "type": {
+                  "codecId": "mongo/string@1",
+                  "kind": "scalar"
+                }
+              },
+              "createdAt": {
+                "nullable": true,
+                "type": {
+                  "codecId": "mongo/string@1",
+                  "kind": "scalar"
+                }
+              },
+              "createdBy": {
+                "nullable": false,
+                "type": {
+                  "codecId": "mongo/string@1",
+                  "kind": "scalar"
+                }
+              },
+              "description": {
+                "nullable": true,
+                "type": {
+                  "codecId": "mongo/string@1",
+                  "kind": "scalar"
+                }
+              },
+              "enabled": {
+                "nullable": false,
+                "type": {
+                  "codecId": "mongo/bool@1",
+                  "kind": "scalar"
+                }
+              },
+              "key": {
+                "nullable": false,
+                "type": {
+                  "codecId": "mongo/string@1",
+                  "kind": "scalar"
+                }
+              },
+              "maxSuccessfulRunsPerIntent": {
+                "nullable": false,
+                "type": {
+                  "codecId": "mongo/double@1",
+                  "kind": "scalar"
+                }
+              },
+              "name": {
+                "nullable": false,
+                "type": {
+                  "codecId": "mongo/string@1",
+                  "kind": "scalar"
+                }
+              },
+              "nameLower": {
+                "nullable": false,
+                "type": {
+                  "codecId": "mongo/string@1",
+                  "kind": "scalar"
+                }
+              },
+              "profileId": {
+                "nullable": false,
+                "type": {
+                  "codecId": "mongo/string@1",
+                  "kind": "scalar"
+                }
+              },
+              "sourceModes": {
+                "nullable": true,
+                "type": {
+                  "codecId": "mongo/json@1",
+                  "kind": "scalar"
+                }
+              },
+              "sourceRecordType": {
+                "nullable": true,
+                "type": {
+                  "codecId": "mongo/string@1",
+                  "kind": "scalar"
+                }
+              },
+              "sourceRelationship": {
+                "nullable": true,
+                "type": {
+                  "codecId": "mongo/json@1",
+                  "kind": "scalar"
+                }
+              },
+              "sourceValueMappings": {
+                "nullable": true,
+                "type": {
+                  "codecId": "mongo/json@1",
+                  "kind": "scalar"
+                }
+              },
+              "sourceWorkflowStages": {
+                "nullable": true,
+                "type": {
+                  "codecId": "mongo/json@1",
+                  "kind": "scalar"
+                }
+              },
+              "targetFormName": {
+                "nullable": true,
+                "type": {
+                  "codecId": "mongo/string@1",
+                  "kind": "scalar"
+                }
+              },
+              "targetMode": {
+                "nullable": false,
+                "type": {
+                  "codecId": "mongo/string@1",
+                  "kind": "scalar"
+                }
+              },
+              "targetRecordType": {
+                "nullable": false,
+                "type": {
+                  "codecId": "mongo/string@1",
+                  "kind": "scalar"
+                }
+              },
+              "targetStartingWorkflowStage": {
+                "nullable": false,
+                "type": {
+                  "codecId": "mongo/string@1",
+                  "kind": "scalar"
+                }
+              },
+              "updatedAt": {
+                "nullable": true,
+                "type": {
+                  "codecId": "mongo/string@1",
+                  "kind": "scalar"
+                }
+              },
+              "updatedBy": {
+                "nullable": false,
+                "type": {
+                  "codecId": "mongo/string@1",
+                  "kind": "scalar"
+                }
+              }
+            },
+            "relations": {},
+            "storage": {
+              "collection": "generationbinding",
+              "fields": {
+                "_id": {
+                  "field": "_id"
+                },
+                "action": {
+                  "field": "action"
+                },
+                "allowMultipleTargetsPerSource": {
+                  "field": "allowMultipleTargetsPerSource"
+                },
+                "allowedRoles": {
+                  "field": "allowedRoles"
+                },
+                "brandId": {
+                  "field": "brandId"
+                },
+                "createdAt": {
+                  "field": "createdAt"
+                },
+                "createdBy": {
+                  "field": "createdBy"
+                },
+                "description": {
+                  "field": "description"
+                },
+                "enabled": {
+                  "field": "enabled"
+                },
+                "key": {
+                  "field": "key"
+                },
+                "maxSuccessfulRunsPerIntent": {
+                  "field": "maxSuccessfulRunsPerIntent"
+                },
+                "name": {
+                  "field": "name"
+                },
+                "nameLower": {
+                  "field": "nameLower"
+                },
+                "profileId": {
+                  "field": "profileId"
+                },
+                "sourceModes": {
+                  "field": "sourceModes"
+                },
+                "sourceRecordType": {
+                  "field": "sourceRecordType"
+                },
+                "sourceRelationship": {
+                  "field": "sourceRelationship"
+                },
+                "sourceValueMappings": {
+                  "field": "sourceValueMappings"
+                },
+                "sourceWorkflowStages": {
+                  "field": "sourceWorkflowStages"
+                },
+                "targetFormName": {
+                  "field": "targetFormName"
+                },
+                "targetMode": {
+                  "field": "targetMode"
+                },
+                "targetRecordType": {
+                  "field": "targetRecordType"
+                },
+                "targetStartingWorkflowStage": {
+                  "field": "targetStartingWorkflowStage"
+                },
+                "updatedAt": {
+                  "field": "updatedAt"
+                },
+                "updatedBy": {
+                  "field": "updatedBy"
+                }
+              }
+            }
+          },
           "GenerationModelConnection": {
             "fields": {
               "_id": {
@@ -4080,6 +4352,326 @@
                 },
                 "routingPolicy": {
                   "field": "routingPolicy"
+                },
+                "status": {
+                  "field": "status"
+                },
+                "updatedAt": {
+                  "field": "updatedAt"
+                },
+                "version": {
+                  "field": "version"
+                }
+              }
+            }
+          },
+          "GenerationProfile": {
+            "fields": {
+              "_id": {
+                "nullable": false,
+                "type": {
+                  "codecId": "mongo/objectId@1",
+                  "kind": "scalar"
+                }
+              },
+              "brandId": {
+                "nullable": false,
+                "type": {
+                  "codecId": "mongo/string@1",
+                  "kind": "scalar"
+                }
+              },
+              "createdAt": {
+                "nullable": true,
+                "type": {
+                  "codecId": "mongo/string@1",
+                  "kind": "scalar"
+                }
+              },
+              "createdBy": {
+                "nullable": false,
+                "type": {
+                  "codecId": "mongo/string@1",
+                  "kind": "scalar"
+                }
+              },
+              "description": {
+                "nullable": true,
+                "type": {
+                  "codecId": "mongo/string@1",
+                  "kind": "scalar"
+                }
+              },
+              "enabled": {
+                "nullable": false,
+                "type": {
+                  "codecId": "mongo/bool@1",
+                  "kind": "scalar"
+                }
+              },
+              "key": {
+                "nullable": false,
+                "type": {
+                  "codecId": "mongo/string@1",
+                  "kind": "scalar"
+                }
+              },
+              "latestVersionId": {
+                "nullable": true,
+                "type": {
+                  "codecId": "mongo/string@1",
+                  "kind": "scalar"
+                }
+              },
+              "mutationClaim": {
+                "nullable": true,
+                "type": {
+                  "codecId": "mongo/string@1",
+                  "kind": "scalar"
+                }
+              },
+              "name": {
+                "nullable": false,
+                "type": {
+                  "codecId": "mongo/string@1",
+                  "kind": "scalar"
+                }
+              },
+              "nameLower": {
+                "nullable": false,
+                "type": {
+                  "codecId": "mongo/string@1",
+                  "kind": "scalar"
+                }
+              },
+              "publishedVersionId": {
+                "nullable": true,
+                "type": {
+                  "codecId": "mongo/string@1",
+                  "kind": "scalar"
+                }
+              },
+              "updatedAt": {
+                "nullable": true,
+                "type": {
+                  "codecId": "mongo/string@1",
+                  "kind": "scalar"
+                }
+              },
+              "updatedBy": {
+                "nullable": false,
+                "type": {
+                  "codecId": "mongo/string@1",
+                  "kind": "scalar"
+                }
+              }
+            },
+            "relations": {},
+            "storage": {
+              "collection": "generationprofile",
+              "fields": {
+                "_id": {
+                  "field": "_id"
+                },
+                "brandId": {
+                  "field": "brandId"
+                },
+                "createdAt": {
+                  "field": "createdAt"
+                },
+                "createdBy": {
+                  "field": "createdBy"
+                },
+                "description": {
+                  "field": "description"
+                },
+                "enabled": {
+                  "field": "enabled"
+                },
+                "key": {
+                  "field": "key"
+                },
+                "latestVersionId": {
+                  "field": "latestVersionId"
+                },
+                "mutationClaim": {
+                  "field": "mutationClaim"
+                },
+                "name": {
+                  "field": "name"
+                },
+                "nameLower": {
+                  "field": "nameLower"
+                },
+                "publishedVersionId": {
+                  "field": "publishedVersionId"
+                },
+                "updatedAt": {
+                  "field": "updatedAt"
+                },
+                "updatedBy": {
+                  "field": "updatedBy"
+                }
+              }
+            }
+          },
+          "GenerationProfileVersion": {
+            "fields": {
+              "_id": {
+                "nullable": false,
+                "type": {
+                  "codecId": "mongo/objectId@1",
+                  "kind": "scalar"
+                }
+              },
+              "brandId": {
+                "nullable": false,
+                "type": {
+                  "codecId": "mongo/string@1",
+                  "kind": "scalar"
+                }
+              },
+              "contentHash": {
+                "nullable": false,
+                "type": {
+                  "codecId": "mongo/string@1",
+                  "kind": "scalar"
+                }
+              },
+              "createdAt": {
+                "nullable": true,
+                "type": {
+                  "codecId": "mongo/string@1",
+                  "kind": "scalar"
+                }
+              },
+              "createdBy": {
+                "nullable": false,
+                "type": {
+                  "codecId": "mongo/string@1",
+                  "kind": "scalar"
+                }
+              },
+              "definition": {
+                "nullable": false,
+                "type": {
+                  "codecId": "mongo/json@1",
+                  "kind": "scalar"
+                }
+              },
+              "profileId": {
+                "nullable": false,
+                "type": {
+                  "codecId": "mongo/string@1",
+                  "kind": "scalar"
+                }
+              },
+              "publishedAt": {
+                "nullable": true,
+                "type": {
+                  "codecId": "mongo/string@1",
+                  "kind": "scalar"
+                }
+              },
+              "publishedBy": {
+                "nullable": true,
+                "type": {
+                  "codecId": "mongo/string@1",
+                  "kind": "scalar"
+                }
+              },
+              "retiredAt": {
+                "nullable": true,
+                "type": {
+                  "codecId": "mongo/string@1",
+                  "kind": "scalar"
+                }
+              },
+              "retiredBy": {
+                "nullable": true,
+                "type": {
+                  "codecId": "mongo/string@1",
+                  "kind": "scalar"
+                }
+              },
+              "rollbackDeploymentId": {
+                "nullable": true,
+                "type": {
+                  "codecId": "mongo/string@1",
+                  "kind": "scalar"
+                }
+              },
+              "schemaVersion": {
+                "nullable": false,
+                "type": {
+                  "codecId": "mongo/double@1",
+                  "kind": "scalar"
+                }
+              },
+              "status": {
+                "nullable": false,
+                "type": {
+                  "codecId": "mongo/string@1",
+                  "kind": "scalar"
+                }
+              },
+              "updatedAt": {
+                "nullable": true,
+                "type": {
+                  "codecId": "mongo/string@1",
+                  "kind": "scalar"
+                }
+              },
+              "version": {
+                "nullable": false,
+                "type": {
+                  "codecId": "mongo/double@1",
+                  "kind": "scalar"
+                }
+              }
+            },
+            "relations": {},
+            "storage": {
+              "collection": "generationprofileversion",
+              "fields": {
+                "_id": {
+                  "field": "_id"
+                },
+                "brandId": {
+                  "field": "brandId"
+                },
+                "contentHash": {
+                  "field": "contentHash"
+                },
+                "createdAt": {
+                  "field": "createdAt"
+                },
+                "createdBy": {
+                  "field": "createdBy"
+                },
+                "definition": {
+                  "field": "definition"
+                },
+                "profileId": {
+                  "field": "profileId"
+                },
+                "publishedAt": {
+                  "field": "publishedAt"
+                },
+                "publishedBy": {
+                  "field": "publishedBy"
+                },
+                "retiredAt": {
+                  "field": "retiredAt"
+                },
+                "retiredBy": {
+                  "field": "retiredBy"
+                },
+                "rollbackDeploymentId": {
+                  "field": "rollbackDeploymentId"
+                },
+                "schemaVersion": {
+                  "field": "schemaVersion"
                 },
                 "status": {
                   "field": "status"
@@ -10824,6 +11416,182 @@
                 "validationLevel": "strict"
               }
             },
+            "generationbinding": {
+              "kind": "mongo-collection",
+              "validator": {
+                "jsonSchema": {
+                  "additionalProperties": false,
+                  "bsonType": "object",
+                  "properties": {
+                    "_id": {
+                      "bsonType": "objectId"
+                    },
+                    "action": {
+                      "bsonType": [
+                        "object",
+                        "array",
+                        "string",
+                        "double",
+                        "int",
+                        "long",
+                        "bool",
+                        "null"
+                      ]
+                    },
+                    "allowMultipleTargetsPerSource": {
+                      "bsonType": "bool"
+                    },
+                    "allowedRoles": {
+                      "bsonType": [
+                        "object",
+                        "array",
+                        "string",
+                        "double",
+                        "int",
+                        "long",
+                        "bool",
+                        "null"
+                      ]
+                    },
+                    "brandId": {
+                      "bsonType": "string"
+                    },
+                    "createdAt": {
+                      "bsonType": [
+                        "null",
+                        "string"
+                      ]
+                    },
+                    "createdBy": {
+                      "bsonType": "string"
+                    },
+                    "description": {
+                      "bsonType": [
+                        "null",
+                        "string"
+                      ]
+                    },
+                    "enabled": {
+                      "bsonType": "bool"
+                    },
+                    "key": {
+                      "bsonType": "string"
+                    },
+                    "maxSuccessfulRunsPerIntent": {
+                      "bsonType": "double"
+                    },
+                    "name": {
+                      "bsonType": "string"
+                    },
+                    "nameLower": {
+                      "bsonType": "string"
+                    },
+                    "profileId": {
+                      "bsonType": "string"
+                    },
+                    "sourceModes": {
+                      "bsonType": [
+                        "object",
+                        "array",
+                        "string",
+                        "double",
+                        "int",
+                        "long",
+                        "bool",
+                        "null"
+                      ]
+                    },
+                    "sourceRecordType": {
+                      "bsonType": [
+                        "null",
+                        "string"
+                      ]
+                    },
+                    "sourceRelationship": {
+                      "bsonType": [
+                        "object",
+                        "array",
+                        "string",
+                        "double",
+                        "int",
+                        "long",
+                        "bool",
+                        "null"
+                      ]
+                    },
+                    "sourceValueMappings": {
+                      "bsonType": [
+                        "object",
+                        "array",
+                        "string",
+                        "double",
+                        "int",
+                        "long",
+                        "bool",
+                        "null"
+                      ]
+                    },
+                    "sourceWorkflowStages": {
+                      "bsonType": [
+                        "object",
+                        "array",
+                        "string",
+                        "double",
+                        "int",
+                        "long",
+                        "bool",
+                        "null"
+                      ]
+                    },
+                    "targetFormName": {
+                      "bsonType": [
+                        "null",
+                        "string"
+                      ]
+                    },
+                    "targetMode": {
+                      "bsonType": "string"
+                    },
+                    "targetRecordType": {
+                      "bsonType": "string"
+                    },
+                    "targetStartingWorkflowStage": {
+                      "bsonType": "string"
+                    },
+                    "updatedAt": {
+                      "bsonType": [
+                        "null",
+                        "string"
+                      ]
+                    },
+                    "updatedBy": {
+                      "bsonType": "string"
+                    }
+                  },
+                  "required": [
+                    "_id",
+                    "action",
+                    "allowMultipleTargetsPerSource",
+                    "allowedRoles",
+                    "brandId",
+                    "createdBy",
+                    "enabled",
+                    "key",
+                    "maxSuccessfulRunsPerIntent",
+                    "name",
+                    "nameLower",
+                    "profileId",
+                    "targetMode",
+                    "targetRecordType",
+                    "targetStartingWorkflowStage",
+                    "updatedBy"
+                  ]
+                },
+                "kind": "mongo-validator",
+                "validationAction": "error",
+                "validationLevel": "strict"
+              }
+            },
             "generationmodelconnection": {
               "kind": "mongo-collection",
               "validator": {
@@ -11070,6 +11838,193 @@
                     "modelId",
                     "name",
                     "requiredCapabilities",
+                    "status",
+                    "version"
+                  ]
+                },
+                "kind": "mongo-validator",
+                "validationAction": "error",
+                "validationLevel": "strict"
+              }
+            },
+            "generationprofile": {
+              "kind": "mongo-collection",
+              "validator": {
+                "jsonSchema": {
+                  "additionalProperties": false,
+                  "bsonType": "object",
+                  "properties": {
+                    "_id": {
+                      "bsonType": "objectId"
+                    },
+                    "brandId": {
+                      "bsonType": "string"
+                    },
+                    "createdAt": {
+                      "bsonType": [
+                        "null",
+                        "string"
+                      ]
+                    },
+                    "createdBy": {
+                      "bsonType": "string"
+                    },
+                    "description": {
+                      "bsonType": [
+                        "null",
+                        "string"
+                      ]
+                    },
+                    "enabled": {
+                      "bsonType": "bool"
+                    },
+                    "key": {
+                      "bsonType": "string"
+                    },
+                    "latestVersionId": {
+                      "bsonType": [
+                        "null",
+                        "string"
+                      ]
+                    },
+                    "mutationClaim": {
+                      "bsonType": [
+                        "null",
+                        "string"
+                      ]
+                    },
+                    "name": {
+                      "bsonType": "string"
+                    },
+                    "nameLower": {
+                      "bsonType": "string"
+                    },
+                    "publishedVersionId": {
+                      "bsonType": [
+                        "null",
+                        "string"
+                      ]
+                    },
+                    "updatedAt": {
+                      "bsonType": [
+                        "null",
+                        "string"
+                      ]
+                    },
+                    "updatedBy": {
+                      "bsonType": "string"
+                    }
+                  },
+                  "required": [
+                    "_id",
+                    "brandId",
+                    "createdBy",
+                    "enabled",
+                    "key",
+                    "name",
+                    "nameLower",
+                    "updatedBy"
+                  ]
+                },
+                "kind": "mongo-validator",
+                "validationAction": "error",
+                "validationLevel": "strict"
+              }
+            },
+            "generationprofileversion": {
+              "kind": "mongo-collection",
+              "validator": {
+                "jsonSchema": {
+                  "additionalProperties": false,
+                  "bsonType": "object",
+                  "properties": {
+                    "_id": {
+                      "bsonType": "objectId"
+                    },
+                    "brandId": {
+                      "bsonType": "string"
+                    },
+                    "contentHash": {
+                      "bsonType": "string"
+                    },
+                    "createdAt": {
+                      "bsonType": [
+                        "null",
+                        "string"
+                      ]
+                    },
+                    "createdBy": {
+                      "bsonType": "string"
+                    },
+                    "definition": {
+                      "bsonType": [
+                        "object",
+                        "array",
+                        "string",
+                        "double",
+                        "int",
+                        "long",
+                        "bool",
+                        "null"
+                      ]
+                    },
+                    "profileId": {
+                      "bsonType": "string"
+                    },
+                    "publishedAt": {
+                      "bsonType": [
+                        "null",
+                        "string"
+                      ]
+                    },
+                    "publishedBy": {
+                      "bsonType": [
+                        "null",
+                        "string"
+                      ]
+                    },
+                    "retiredAt": {
+                      "bsonType": [
+                        "null",
+                        "string"
+                      ]
+                    },
+                    "retiredBy": {
+                      "bsonType": [
+                        "null",
+                        "string"
+                      ]
+                    },
+                    "rollbackDeploymentId": {
+                      "bsonType": [
+                        "null",
+                        "string"
+                      ]
+                    },
+                    "schemaVersion": {
+                      "bsonType": "double"
+                    },
+                    "status": {
+                      "bsonType": "string"
+                    },
+                    "updatedAt": {
+                      "bsonType": [
+                        "null",
+                        "string"
+                      ]
+                    },
+                    "version": {
+                      "bsonType": "double"
+                    }
+                  },
+                  "required": [
+                    "_id",
+                    "brandId",
+                    "contentHash",
+                    "createdBy",
+                    "definition",
+                    "profileId",
+                    "schemaVersion",
                     "status",
                     "version"
                   ]
@@ -14101,7 +15056,7 @@
         "kind": "mongo-database"
       }
     },
-    "storageHash": "211d51317033e323c6949fd26daca1408e47baf9c211df4c8c45530cadd646c8"
+    "storageHash": "9279b3da1cb62a74d3d14b6e20b3a2b3d313ac6d786c51bcff7fc9abd18e1a4a"
   },
   "capabilities": {},
   "extensions": {},

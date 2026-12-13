@@ -1,4 +1,5 @@
 /// <reference path="../sails.ts" />
+import type { GenerationProfileVersionAttributes } from '../model/generation/GenerationProfiles';
 import { Attr, BeforeCreate, BeforeUpdate, Entity, toWaterlineModelDef } from '../decorators';
 import { GenerationProfileDefinitionV1 } from '../model/generation';
 import { normalizeVersion, rejectPublishedUpdate } from './generation-model-helpers';
@@ -28,10 +29,6 @@ export class GenerationProfileVersionClass {
   @Attr({ type: 'string' }) public retiredAt?: string;
 }
 export const GenerationProfileVersionWLDef = toWaterlineModelDef(GenerationProfileVersionClass);
-export interface GenerationProfileVersionAttributes extends Sails.WaterlineAttributes {
-  brandId: string; profileId: string; version: number; status: string; schemaVersion: number;
-  definition: GenerationProfileDefinitionV1; contentHash: string; createdBy: string;
-  publishedBy?: string; publishedAt?: string; retiredBy?: string; retiredAt?: string;
-}
+export type { GenerationProfileVersionAttributes } from '../model/generation/GenerationProfiles';
 export interface GenerationProfileVersionWaterlineModel extends Sails.Model<GenerationProfileVersionAttributes> { attributes: GenerationProfileVersionAttributes; }
 declare global { const GenerationProfileVersion: GenerationProfileVersionWaterlineModel; }

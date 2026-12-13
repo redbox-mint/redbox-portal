@@ -1,3 +1,4 @@
+import { getGenerationProfileRepository as profileStore } from '../persistence/generation-profile/runtime';
 import { getKnowledgeRepository as knowledgeStore } from '../persistence/knowledge/runtime';
 import { getGenerationModelRepository as modelRepository } from '../persistence/generation-model/runtime';
 import { getReferenceRepositories } from '../persistence/runtime';
@@ -5,7 +6,6 @@ import { resolveOptionLabels } from './generation/option-labels';
 import { GENERATION_QUESTION_OPTION_LIMIT } from '@researchdatabox/sails-ng-common';
 import { pointersOverlap } from './GenerationBindingService';
 import { requireProfileModel } from './GenerationProfileService';
-import type { GenerationBindingAttributes } from '../waterline-models/GenerationBinding';
 import type { RecordTypeAttributes } from '../waterline-models/RecordType';
 import { randomUUID } from 'node:crypto';
 import { firstValueFrom } from 'rxjs';
@@ -23,8 +23,7 @@ import type { Services as Schemas } from './GenerationSchemaService';
 import type { Services as Prompts } from './GenerationPromptService';
 import type { Services as Context } from './GenerationContextService';
 import type { Services as Knowledge } from './GenerationKnowledgeService';
-import type { GenerationProfileAttributes } from '../waterline-models/GenerationProfile';
-import type { GenerationProfileVersionAttributes } from '../waterline-models/GenerationProfileVersion';
+import type { GenerationProfileAttributes, GenerationProfileVersionAttributes } from '../model/generation/GenerationProfiles';
 
 const nameSchema = z.string().trim().min(1).max(160);
 export const profileCreateSchema = z.object({ name: nameSchema, sourceRecordType: z.string().min(1).max(200), targetFormName: z.string().min(1).max(200) }).strict();
@@ -42,12 +41,12 @@ export namespace Services {
     private profiles() { return requireService<Profiles.GenerationProfileService>('generationprofileservice', ['validateDefinition']); }
     private enabled() { if (!sails.config.generation.enabled) throw new GenerationError('GENERATION_NOT_CONFIGURED', 'Drafting is disabled'); }
     private async profile(brandId: string, key: string) {
-      const profile = await GenerationProfile.findOne({ brandId, key });
+      const profile = await profileStore().byKey(brandId, key);
       if (!profile) throw new GenerationError('GENERATION_ACTION_NOT_AVAILABLE', 'Profile unavailable');
       return profile;
     }
     private async version(brandId: string, id: string) {
-      const version = await GenerationProfileVersion.findOne({ brandId, id });
+      const version = await profileStore().version(brandId, id);
       if (!version) throw new GenerationError('GENERATION_ACTION_NOT_AVAILABLE', 'Version unavailable');
       return version;
     }
@@ -120,7 +119,7 @@ export namespace Services {
           (['enum', 'multiEnum'].includes(q.type) && (!q.options?.length || new Set(q.options.map(o => o.value)).size !== q.options.length)) ||
           (q.sourceDefaultExpression && !definition.sourceSlots.some(slot => slot.allowedPaths.includes(q.sourceDefaultExpression!)))) add('questions', 'question', label, q.id);
       }
-      const bindings = profileId ? requireWaterlineRows<GenerationBindingAttributes>(await GenerationBinding.find({ brandId, profileId }), 'GenerationBinding') : [];
+      const bindings = profileId ? await profileStore().bindings(brandId, { profileId }) : [];
       for (const binding of bindings) {
         const slot = definition.sourceSlots.find(s => s.id === binding.sourceRelationship?.sourceSlotId);
         if (binding.sourceRecordType
@@ -196,8 +195,8 @@ export namespace Services {
       return user?.name || TranslationService.t('ai-profiles-actor-admin');
     }
     private async summary(brandId: string, profile: GenerationProfileAttributes, c: Omit<ProfileOverview, 'profiles'>): Promise<ProfileSummary> {
-      const versions = requireWaterlineRows<GenerationProfileVersionAttributes>(await GenerationProfileVersion.find({ brandId, profileId: profile.id }), 'GenerationProfileVersion');
-      const bindings = requireWaterlineRows<GenerationBindingAttributes>(await GenerationBinding.find({ brandId, profileId: profile.id }), 'GenerationBinding');
+      const versions = await profileStore().versions(brandId, profile.id);
+      const bindings = await profileStore().bindings(brandId, { profileId: profile.id });
       const runCount = await GenerationRun.count({ brandId, profileVersionId: versions.map(v => v.id) });
       const safeVersions: ProfileVersion[] = [];
       for (const v of versions.sort((a, b) => b.version - a.version)) {
@@ -212,20 +211,14 @@ export namespace Services {
     public async overview(brandId: string): Promise<ProfileOverview> {
       const c = await this.catalog(brandId);
       const profiles: ProfileSummary[] = [];
-      for (const p of requireWaterlineRows<GenerationProfileAttributes>(await GenerationProfile.find({ brandId }), 'GenerationProfile')) profiles.push(await this.summary(brandId, p, c));
+      for (const p of await profileStore().profiles(brandId)) profiles.push(await this.summary(brandId, p, c));
       return { ...c, profiles };
     }
     private async createWithDefinition(brandId: string, name: string, definition: GenerationProfileDefinition, actor: string) {
       this.enabled();
       const key = name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 70) + '-' + randomUUID().slice(0, 8);
       await requireProfileModel(brandId, definition.modelDeploymentId);
-      const profile = await GenerationProfile.create({ brandId, key, name, nameLower: name.toLowerCase(), enabled: true, createdBy: actor, updatedBy: actor }).fetch();
-      try {
-        const version = await GenerationProfileVersion.create({ brandId, profileId: profile.id, version: 1, status: 'draft', schemaVersion: 1, definition, contentHash: canonicalHash(definition), createdBy: actor }).fetch();
-        try { await requireProfileModel(brandId, definition.modelDeploymentId); }
-        catch (error) { await GenerationProfileVersion.destroyOne({ id: version.id, brandId }); throw error; }
-        await GenerationProfile.updateOne({ brandId, id: profile.id }).set({ latestVersionId: version.id });
-      } catch (e) { await GenerationProfile.destroyOne({ brandId, id: profile.id }); throw e; }
+      const { profile } = await profileStore().create(brandId, { key, name }, definition, actor, () => requireProfileModel(brandId, definition.modelDeploymentId));
       return this.summary(brandId, profile, await this.catalog(brandId));
     }
     public async create(brandId: string, input: unknown, actor: string) {
@@ -243,16 +236,7 @@ export namespace Services {
       if (Buffer.byteLength(JSON.stringify(definition)) > Math.min(sails.config.generation.provider.maxRequestBytes, 250000)) throw new GenerationError('GENERATION_REQUEST_INVALID', 'Profile too large');
       const problems = await this.validate(brandId, definition, v.profileId);
       await requireProfileModel(brandId, definition.modelDeploymentId);
-      const updated = await GenerationProfileVersion.updateOne({ brandId, id, status: 'draft', contentHash: body.expectedContentHash }).set({ definition, contentHash: canonicalHash(definition) });
-      if (!updated) throw new GenerationError('GENERATION_TARGET_CONFLICT', 'Draft changed');
-      try { await requireProfileModel(brandId, definition.modelDeploymentId); }
-      catch (error) {
-        await GenerationProfileVersion.updateOne({ id, brandId, status: 'draft', contentHash: updated.contentHash }).set({
-          definition: v.definition, contentHash: v.contentHash,
-        });
-        throw error;
-      }
-      await GenerationProfile.updateOne({ brandId, id: v.profileId }).set({ name: body.name, nameLower: body.name.toLowerCase(), updatedBy: actor });
+      const updated = await profileStore().edit(v, definition, () => requireProfileModel(brandId, definition.modelDeploymentId), { name: body.name, actor });
       return { ...updated, problems };
     }
     public async publish(brandId: string, id: string, input: unknown, actor: string) {
@@ -264,7 +248,7 @@ export namespace Services {
     }
     public async newVersion(brandId: string, id: string, actor: string) {
       this.enabled(); const v = await this.version(brandId, id);
-      const drafts = requireWaterlineRows<GenerationProfileVersionAttributes>(await GenerationProfileVersion.find({ brandId, profileId: v.profileId, status: 'draft' }), 'GenerationProfileVersion');
+      const drafts = (await profileStore().versions(brandId, v.profileId)).filter(row => row.status === 'draft');
       if (drafts.length) throw new GenerationError('GENERATION_INVALID_STATE', 'Edit or discard the existing draft');
       return this.profiles().createDraft(brandId, v.profileId, id, actor);
     }
@@ -276,27 +260,26 @@ export namespace Services {
     public async discard(brandId: string, id: string) {
       this.enabled(); const v = await this.version(brandId, id);
       if (v.status !== 'draft') throw new GenerationError('GENERATION_INVALID_STATE', 'Only drafts can be discarded');
-      const versions = requireWaterlineRows<GenerationProfileVersionAttributes>(await GenerationProfileVersion.find({ brandId, profileId: v.profileId }), 'GenerationProfileVersion');
+      const versions = await profileStore().versions(brandId, v.profileId);
       if (versions.length === 1) {
-        const profile = await GenerationProfile.findOne({ brandId, id: v.profileId });
-        return this.remove(brandId, profile!.key);
+        const profile = await profileStore().profile(brandId, v.profileId);
+        if (!profile || versions[0].id !== id || versions[0].contentHash !== v.contentHash) throw new GenerationError('GENERATION_TARGET_CONFLICT', 'Draft changed');
+        return this.removeUnused(brandId, profile, v);
       }
-      const deleted = await GenerationProfileVersion.destroyOne({ brandId, id, status: 'draft', contentHash: v.contentHash });
-      if (!deleted) throw new GenerationError('GENERATION_TARGET_CONFLICT', 'Draft changed');
-      const latest = versions.filter(x => x.id !== id).sort((a, b) => b.version - a.version)[0];
-      await GenerationProfile.updateOne({ brandId, id: v.profileId }).set({ latestVersionId: latest.id });
+      await profileStore().discard(v);
       return { deleted: true, uses: [], hasPublished: false, runCount: 0 };
     }
     public async remove(brandId: string, key: string) {
-      this.enabled(); const profile = await this.profile(brandId, key); const summary = await this.summary(brandId, profile, await this.catalog(brandId));
+      this.enabled();
+      return this.removeUnused(brandId, await this.profile(brandId, key));
+    }
+    private async removeUnused(brandId: string, profile: GenerationProfileAttributes, draft?: GenerationProfileVersionAttributes) {
+      const summary = await this.summary(brandId, profile, await this.catalog(brandId));
+      if (draft && (summary.versions.length !== 1 || summary.versions[0].id !== draft.id || summary.versions[0].contentHash !== draft.contentHash))
+        throw new GenerationError('GENERATION_TARGET_CONFLICT', 'Draft changed');
       const result = { deleted: false, uses: summary.uses, hasPublished: summary.hasPublished, runCount: summary.runCount };
       if (result.hasPublished || result.uses.length || result.runCount) return result;
-      // Claim deletion on the same parent publication reserves before updating a
-      // version. A stale summary can therefore never authorize deleting a publication.
-      const deleted = await GenerationProfile.destroyOne({ brandId, id: profile.id,
-        or: [{ publishedVersionId: null }, { publishedVersionId: '' }] });
-      if (!deleted) throw new GenerationError('GENERATION_TARGET_CONFLICT', 'Profile changed concurrently');
-      await GenerationProfileVersion.destroy({ brandId, profileId: profile.id });
+      await profileStore().remove(profile, summary.versions, async ids => GenerationRun.count({ brandId, profileVersionId: ids }));
       return { ...result, deleted: true };
     }
     public async retire(brandId: string, id: string, actor: string) { this.enabled(); return this.profiles().retire(brandId, id, actor); }

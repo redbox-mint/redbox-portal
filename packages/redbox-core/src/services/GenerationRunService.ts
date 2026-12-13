@@ -1,3 +1,4 @@
+import { getGenerationProfileRepository as profileStore } from '../persistence/generation-profile/runtime';
 import { authorizeRun } from './generation/authorize-run';
 import type {
   GenerationCommitRequest,
@@ -15,8 +16,7 @@ import {
   GenerationError,
   GenerationFrozenInput,
 } from '../model/generation';
-import type { GenerationBindingAttributes } from '../waterline-models/GenerationBinding';
-import type { GenerationProfileVersionAttributes } from '../waterline-models/GenerationProfileVersion';
+import type { GenerationBindingAttributes, GenerationProfileVersionAttributes } from '../model/generation/GenerationProfiles';
 import type { GenerationRunAttributes } from '../waterline-models/GenerationRun';
 import type { GenerationRunArtifactAttributes } from '../waterline-models/GenerationRunArtifact';
 import type { AuthorizedGenerationLaunch } from './GenerationBindingService';
@@ -152,7 +152,7 @@ export namespace Services {
       }
       const result = run.status === 'completed' || run.status === 'committing' || run.status === 'committed'
         ? payload?.candidate ?? null : null;
-      const profile = await GenerationProfileVersion.findOne({ id: run.profileVersionId, brandId: actor.brandId });
+      const profile = await profileStore().version(actor.brandId, run.profileVersionId);
       const retryable = run.retryable && run.attemptCount < sails.config.generation.provider.maxRetries + 1;
       return {
         runId: run.id, status: run.status, phase: run.phase, attemptCount: run.attemptCount,
@@ -194,7 +194,7 @@ export namespace Services {
       if (run.status !== 'draft' && !(run.status === 'failed' && run.retryable)) {
         throw new GenerationError('GENERATION_INVALID_STATE', 'Documents cannot be changed after execution');
       }
-      const profile = await GenerationProfileVersion.findOne({ id: run.profileVersionId, brandId: actor.brandId });
+      const profile = await profileStore().version(actor.brandId, run.profileVersionId);
       if (!profile?.definition.documentSources) throw new GenerationError('GENERATION_DOCUMENT_INVALID', 'Profile does not accept documents');
       const artifact = await GenerationRunArtifact.findOne({ brandId: actor.brandId, runId });
       if (!artifact || Date.parse(artifact.expiresAt) <= Date.now()) throw new GenerationError('GENERATION_ARTIFACT_EXPIRED', 'Generation context expired');
@@ -244,7 +244,7 @@ export namespace Services {
         if (run.targetDescriptor.recordType !== input.targetForm.recordType || run.targetDescriptor.formName !== input.targetForm.formName) {
           throw new GenerationError('GENERATION_TARGET_FORBIDDEN', 'Generation target does not match this creation intent');
         }
-        const profile = await GenerationProfileVersion.findOne({ id: run.profileVersionId, brandId: input.actor.brandId });
+        const profile = await profileStore().version(input.actor.brandId, run.profileVersionId);
         if (!profile) throw new GenerationError('GENERATION_PROFILE_INVALID', 'Pinned generation profile is unavailable');
         await this.assertSourceAccess(input.actor, run);
         const artifact = await GenerationRunArtifact.findOne({ brandId: input.actor.brandId, runId: run.id });
@@ -255,7 +255,7 @@ export namespace Services {
           if (input.sourceOid !== null && (typeof input.sourceOid !== 'string' || !input.sourceOid.trim())) {
             throw new GenerationError('GENERATION_REQUEST_INVALID', 'Source selection is invalid');
           }
-          const binding = await GenerationBinding.findOne({ id: run.bindingId, brandId: input.actor.brandId });
+          const binding = await profileStore().binding(input.actor.brandId, run.bindingId);
           if (!binding) throw new GenerationError('GENERATION_ACTION_NOT_AVAILABLE', 'Generation binding is unavailable');
           const bindings = requireService<BindingLike>('generationbindingservice', ['authorizeLaunch', 'buildCompletionValues']);
           const selected = await bindings.authorizeLaunch({

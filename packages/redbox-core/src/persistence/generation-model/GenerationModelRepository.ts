@@ -30,6 +30,6 @@ export interface GenerationModelRepository {
   publish(saved: Deployment, snapshot: Record<string, unknown>, actor: string): Promise<Deployment | null>;
   retire(saved: Deployment): Promise<Deployment | null>;
   claimDeployment(saved: Deployment): Promise<Deployment | null>;
-  releaseDeployment(claimed: Deployment, status: string): Promise<void>;
+  releaseDeployment(claimed: Deployment, status: string): Promise<Deployment | null>;
   deleteClaimed(brandId: string, claimed: Deployment[]): Promise<boolean>;
 }

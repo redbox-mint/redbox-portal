@@ -1,3 +1,4 @@
+import { getGenerationProfileRepository as profileStore } from '../persistence/generation-profile/runtime';
 import { randomUUID } from 'node:crypto';
 import { authorizeRun } from './generation/authorize-run';
 import type {
@@ -71,7 +72,7 @@ export namespace Services {
         !records.hasEditAccess(brand, user, user.roles, record)) {
         throw new GenerationError('GENERATION_COMMIT_INVALID', 'Saved generation target is not available');
       }
-      const binding = await GenerationBinding.findOne({ id: run.bindingId, brandId: actor.brandId });
+      const binding = await profileStore().binding(actor.brandId, run.bindingId);
       if (!binding || (run.sourceRefs.length > 0 && getJsonPointer(record.metadata ?? {}, String(binding.sourceRelationship?.metadataPointer ?? '')) !== run.sourceRefs[0]?.oid)) {
         throw new GenerationError('GENERATION_COMMIT_INVALID', 'Saved generation target is not linked to the authorised source');
       }

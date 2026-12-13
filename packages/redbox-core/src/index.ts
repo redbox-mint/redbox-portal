@@ -455,18 +455,22 @@ export type {
 export {
   initializeSavedGridPersistence,
   getSavedGridRepository,
+  initializeGenerationProfilePersistence,
   initializeKnowledgePersistence,
   initializeGenerationModelPersistence,
   initializeRenditionJobPersistence,
   initializeExportJobPersistence,
+  getGenerationProfileRepository,
   getKnowledgeRepository,
   getGenerationModelRepository,
   getRenditionJobRepository,
   getExportJobRepository,
+  inspectGenerationProfilePersistence,
   inspectKnowledgePersistence,
   inspectGenerationModelPersistence,
   inspectRenditionJobPersistence,
   inspectExportJobPersistence,
+  ensureGenerationProfilePersistenceIndexes,
   ensureKnowledgePersistenceIndexes,
   ensureGenerationModelPersistenceIndexes,
   ensureRenditionJobPersistenceIndexes,
@@ -480,6 +484,7 @@ export {
   inspectBrandingPersistence,
   ensureBrandingPersistenceIndexes,
 } from './persistence/runtime';
+export type { GenerationProfileRepository } from './persistence/generation-profile/GenerationProfileRepository';
 export type { KnowledgeRepository } from './persistence/knowledge/KnowledgeRepository';
 export type { GenerationModelRepository } from './persistence/generation-model/GenerationModelRepository';
 export type { RenditionJobRepository } from './persistence/rendition-job/RenditionJobRepository';

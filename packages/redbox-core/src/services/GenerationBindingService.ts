@@ -1,12 +1,12 @@
+import { getGenerationProfileRepository as profileStore } from '../persistence/generation-profile/runtime';
 import type { FormRuntimeAction, GenerationLaunchDefinition, GenerationRuntimeInitialValue, GenerationRuntimeSession } from '@researchdatabox/sails-ng-common';
 import { Services as services } from '../CoreService';
 import type { BrandingModel, UserModel } from '../model';
 import { decodeJsonPointer, getJsonPointer, GenerationActorContext, GenerationError } from '../model/generation';
-import type { GenerationBindingAttributes } from '../waterline-models/GenerationBinding';
-import type { GenerationProfileVersionAttributes } from '../waterline-models/GenerationProfileVersion';
+import type { GenerationBindingAttributes, GenerationProfileVersionAttributes } from '../model/generation/GenerationProfiles';
 import { firstValueFrom } from 'rxjs';
 import type { FormAttributes } from '../waterline-models/Form';
-import { requireService, requireWaterlineRows } from './generation/require-service';
+import { requireService } from './generation/require-service';
 import { normalizedSlug } from '../waterline-models/generation-model-helpers';
 
 type RecordLike = { redboxOid?: string; metadata?: Record<string, unknown>; metaMetadata?: Record<string, unknown>; workflow?: Record<string, unknown> };
@@ -61,7 +61,7 @@ export namespace Services {
         decodeJsonPointer(mapping.sourceMetadataPointer);
         decodeJsonPointer(mapping.targetMetadataPointer);
       }
-      const profile = await GenerationProfile.findOne({ id: input.profileId, brandId });
+      const profile = await profileStore().profile(brandId, input.profileId);
       if (!profile) throw new GenerationError('GENERATION_PROFILE_INVALID', 'Generation binding profile was not found');
       const profileService = requireService<ProfileLike>('generationprofileservice', ['resolvePublished']);
       const profileVersion = await profileService.resolvePublished(brandId, input.profileId);
@@ -93,24 +93,14 @@ export namespace Services {
       }
       const key = normalizedSlug(input.key);
       if (!key) throw new GenerationError('GENERATION_PROFILE_INVALID', 'Generation binding key must not be empty');
-      const values = { ...input, key, nameLower: input.name.trim().toLowerCase() };
-      const existing = await GenerationBinding.findOne({ brandId, key });
-      if (existing) {
-        const updated = await GenerationBinding.updateOne({ id: existing.id, brandId }).set(values);
-        if (!updated) throw new GenerationError('GENERATION_INVALID_STATE', 'Generation binding changed concurrently');
-        return updated;
-      }
-      return GenerationBinding.create({ ...values, brandId }).fetch();
+      return profileStore().saveBinding(brandId, { ...input, key }, profileVersion.id);
     }
 
     public async resolveActions(context: GenerationActionContext): Promise<FormRuntimeAction[]> {
       if (!sails.config.generation.enabled) return [];
       const sourceType = String(context.record.metaMetadata?.type ?? '');
       if (!sourceType) return [];
-      const bindings = requireWaterlineRows<GenerationBindingAttributes>(
-        await GenerationBinding.find({ brandId: context.actor.brandId, sourceRecordType: sourceType, enabled: true }),
-        'GenerationBinding',
-      );
+      const bindings = await profileStore().bindings(context.actor.brandId, { sourceRecordType: sourceType });
       const actions: FormRuntimeAction[] = [];
       for (const binding of bindings) {
         try {
@@ -143,10 +133,7 @@ export namespace Services {
       targetFormName?: string,
     ): Promise<GenerationLaunchDefinition[]> {
       if (!sails.config.generation.enabled) return [];
-      const bindings = requireWaterlineRows<GenerationBindingAttributes>(
-        await GenerationBinding.find({ brandId: actor.brandId, targetRecordType, enabled: true }),
-        'GenerationBinding',
-      );
+      const bindings = await profileStore().bindings(actor.brandId, { targetRecordType });
       const launches: GenerationLaunchDefinition[] = [];
       for (const binding of bindings) {
         try {
@@ -175,7 +162,7 @@ export namespace Services {
       mode?: 'view' | 'edit';
     }): Promise<AuthorizedGenerationLaunch> {
       if (!sails.config.generation.enabled) throw new GenerationError('GENERATION_NOT_CONFIGURED', 'Generation is disabled');
-      const binding = await GenerationBinding.findOne({ brandId: input.actor.brandId, key: normalizedSlug(input.bindingKey), enabled: true });
+      const binding = await profileStore().enabledBinding(input.actor.brandId, normalizedSlug(input.bindingKey));
       if (!binding) throw new GenerationError('GENERATION_ACTION_NOT_AVAILABLE', 'Generation action is not available');
       if (!binding.allowedRoles.some((role) => input.actor.roles.includes(role))) {
         throw new GenerationError('GENERATION_ACTION_NOT_AVAILABLE', 'Generation role is not available');
@@ -241,7 +228,7 @@ export namespace Services {
     ): Promise<GenerationRuntimeSession> {
       const run = await GenerationRun.findOne({ id: runId, brandId: actor.brandId, initiatedByUserId: actor.userId });
       if (!run || run.status === 'expired' || run.status === 'cancelled') throw new GenerationError('GENERATION_ACTION_NOT_AVAILABLE', 'Generation session was not found');
-      const binding = await GenerationBinding.findOne({ id: run.bindingId, brandId: actor.brandId });
+      const binding = await profileStore().binding(actor.brandId, run.bindingId);
       if (!binding || binding.targetRecordType !== targetRecordType ||
         (binding.targetFormName && targetFormName && binding.targetFormName !== targetFormName)) {
         throw new GenerationError('GENERATION_TARGET_FORBIDDEN', 'Generation session does not match this target form');

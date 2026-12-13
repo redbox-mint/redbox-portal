@@ -1,3 +1,4 @@
+import { getGenerationProfileRepository as profileStore } from '../persistence/generation-profile/runtime';
 import { getGenerationModelRepository as models } from '../persistence/generation-model/runtime';
 import { authorizeRun } from './generation/authorize-run';
 import { Services as services } from '../CoreService';
@@ -10,7 +11,7 @@ import {
   GenerationProviderAdapter,
 } from '../model/generation';
 import type { GenerationRunAttributes } from '../waterline-models/GenerationRun';
-import type { GenerationProfileVersionAttributes } from '../waterline-models/GenerationProfileVersion';
+import type { GenerationProfileVersionAttributes } from '../model/generation/GenerationProfiles';
 import type { GenerationEncryptedEnvelope } from './GenerationCryptoService';
 import { envelopeFromArtifact } from './GenerationRunService';
 import { buildEvidenceAliases } from './GenerationSchemaService';
@@ -62,7 +63,7 @@ export namespace Services {
         }, current.attemptCount);
         claimedAttempt = run.attemptCount;
         await this.reauthorize(run);
-        const profile = await GenerationProfileVersion.findOne({ id: run.profileVersionId, brandId });
+        const profile = await profileStore().version(brandId, run.profileVersionId);
         const deployment = await models().deployment(brandId, run.modelDeploymentId);
         if (!profile || !deployment) throw new GenerationError('GENERATION_PROFILE_INVALID', 'Pinned generation configuration is unavailable');
         const connection = await models().connection(brandId, deployment.connectionId, true);

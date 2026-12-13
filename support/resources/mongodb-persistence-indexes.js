@@ -161,3 +161,13 @@ application.getCollection('knowledgecollectionversion').createIndex({ brandId: 1
 application.getCollection('knowledgecollectionversion').createIndex({ brandId: 1, collectionId: 1, contentHash: 1 }, { unique: true });
 application.getCollection('knowledgedocument').createIndex({ brandId: 1, collectionVersionId: 1, documentKey: 1 }, { unique: true });
 application.getCollection('knowledgedocument').createIndex({ brandId: 1, collectionVersionId: 1, ordinal: 1 });
+
+application.getCollection('generationbinding').createIndex({ brandId: 1, key: 1 }, { unique: true });
+application.getCollection('generationbinding').createIndex({ brandId: 1, sourceRecordType: 1, enabled: 1 });
+application.getCollection('generationbinding').createIndex({ brandId: 1, targetRecordType: 1, enabled: 1 });
+application.getCollection('generationprofile').createIndex({ brandId: 1, key: 1 }, { unique: true });
+application.getCollection('generationprofile').createIndex({ brandId: 1, nameLower: 1 }, { unique: true });
+application.getCollection('generationprofile').createIndex({ brandId: 1, enabled: 1 });
+application.getCollection('generationprofileversion').createIndex({ brandId: 1, profileId: 1, version: 1 }, { unique: true });
+application.getCollection('generationprofileversion').createIndex({ brandId: 1, profileId: 1, status: 1 });
+application.getCollection('generationprofileversion').createIndex({ brandId: 1, contentHash: 1 });

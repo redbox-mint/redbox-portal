@@ -119,6 +119,24 @@ Provider creation with a credential, key rotation, clearing and deletion hold an
 
 For a persistent conflict, stop all portal and worker writers and confirm no AppConfig operation is still in flight. Back up the affected data. Identify the provider by brand, key and physical ID. Check the intended authentication strategy, secret reference and deployment links. Reconcile the credential through the configured secret store without logging its value. Restore the credential expected by the saved provider before unlocking it. For an unfinished creation, verify the reserved key is cleared and the disabled reservation has no links before removing it. Match the exact ID, brand, claim and saved revision when releasing a claim or removing a reservation. If ownership or the external outcome is uncertain, leave the claim in place. Restart writers and retry the intended action only after reconciliation.
 
+### Generation profiles and bindings
+
+The `generation-profile` group checks these nine ascending application indexes even when generation is disabled. A fresh volume receives them through the Mongo initialization script. Existing installations may have only the default ID indexes.
+
+| Collection | Unique keys | Supporting keys |
+| --- | --- | --- |
+| `generationprofile` | `brandId, key` and `brandId, nameLower` | `brandId, enabled` |
+| `generationprofileversion` | `brandId, profileId, version` | `brandId, profileId, status` and `brandId, contentHash` |
+| `generationbinding` | `brandId, key` | `brandId, sourceRecordType, enabled` and `brandId, targetRecordType, enabled` |
+
+Stop portal and worker writers and back up Mongo. Run `npm run persistence:indexes -- --inspect`. Check duplicate key groups, index definitions, simple collation, lowercase ASCII slug keys, trimmed names and the corresponding lowercase names. Check the brand and exact lowercase ObjectId strings on profile, version, binding, model, knowledge and run links. Verify version numbers, publication status, definition hashes and both profile pointers with the data owner. Preserve historical IDs and explicit JSON nulls. Resolve conflicts offline before running `npm run persistence:indexes -- --ensure`, then inspect again. Equivalent indexes may retain their existing names. Startup checks readiness without creating indexes or reconciling rows. Do not mix old writers with this version. Waterline registrations remain for compatibility until #4982.
+
+#### Interrupted profile changes
+
+Standalone Mongo serializes profile writes using a non-expiring `generationprofile.mutationClaim`. A `publish:` prefix includes the deployment ID being reserved. Publication commits the immutable version before updating the live pointer. A failed pointer write can leave the previous version selected. Model retirement briefly claims the deployment with status `deleting` while checking current and reserved publications. A draft edit can temporarily retain its former model in `generationprofileversion.rollbackDeploymentId` until the replacement reference passes its check.
+
+For a persistent conflict, stop all writers, confirm no operation remains in flight and back up the affected documents. Identify the owner by exact claim, physical ID and brand. Compare the intended change with the profile name, version status, hashes, publication audit, highest remaining version, both pointers and the referenced deployments. Review consuming bindings and historical runs before any deletion. Verify the old and new model references before resolving an incomplete edit. With data owner approval, complete or reverse the interrupted change offline, preserving published content and correcting only verified links. Remove temporary fields only by matching the exact owner and unchanged rows. If a deployment remains claimed, check its saved revision and all references before restoring its previous status or completing retirement. Leave uncertain outcomes locked for investigation. Inspect again before restarting writers.
+
 ### Generation knowledge
 
 The `knowledge` group requires eight ascending indexes in the application database even when generation is disabled. New Mongo volumes receive them during initialization. Older deployments may have only the default ID indexes.

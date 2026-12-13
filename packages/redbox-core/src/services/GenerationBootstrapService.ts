@@ -1,3 +1,4 @@
+import { getGenerationProfileRepository as profileStore } from '../persistence/generation-profile/runtime';
 import { getKnowledgeRepository as knowledgeStore } from '../persistence/knowledge/runtime';
 import { getGenerationModelRepository as models } from '../persistence/generation-model/runtime';
 import { promises as fs } from 'node:fs';
@@ -5,7 +6,7 @@ import path from 'node:path';
 import { Services as services } from '../CoreService';
 import type { BrandingModel } from '../model';
 import { canonicalHash, GenerationError, GenerationProfileDefinitionV1 } from '../model/generation';
-import type { GenerationBindingAttributes } from '../waterline-models/GenerationBinding';
+import type { GenerationBindingAttributes } from '../model/generation/GenerationProfiles';
 import type { GenerationModelConnectionAttributes, GenerationModelDeploymentAttributes } from '../model/generation/GenerationModels';
 import type { KnowledgeCollectionAttributes } from '../model/generation/Knowledge';
 import type { GenerationKnowledgeDocumentInput } from './GenerationKnowledgeService';
@@ -146,7 +147,7 @@ export namespace Services {
     }
 
     private async loadProfile(brandId: string, manifest: Manifest, actor: string): Promise<void> {
-      const existing = await GenerationProfile.findOne({ brandId, key: manifest.key });
+      const existing = await profileStore().byKey(brandId, normalizedSlug(manifest.key));
       // Startup seeds missing profiles; publication belongs to administrators.
       if (existing) return;
       const published = (await models().deployments(brandId, { key: normalizedSlug(manifest.modelDeploymentKey) }))
@@ -178,7 +179,7 @@ export namespace Services {
     }
 
     private async loadBinding(brandId: string, manifest: Manifest, actor: string): Promise<void> {
-      const profile = await GenerationProfile.findOne({ brandId, key: normalizedSlug(manifest.profileKey) });
+      const profile = await profileStore().byKey(brandId, normalizedSlug(manifest.profileKey));
       if (!profile?.publishedVersionId) throw new Error('Binding profile is not published');
       const service = requireService<BindingServiceLike>('generationbindingservice', ['createOrUpdate']);
       const { kind: _kind, profileKey: _profileKey, ...value } = manifest;
