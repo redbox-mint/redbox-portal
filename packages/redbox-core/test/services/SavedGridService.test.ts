@@ -8,7 +8,6 @@ import type { BuildResponseType } from '../../src/model';
 import { namedQueryMutationCsrf } from '../../src/policies/namedQueryMutationCsrf';
 import { savedGridContext, Controllers } from '../../src/controllers/SavedGridController';
 import { ControllerExports, ControllerNames } from '../../src/controllers';
-import { WaterlineModels } from '../../src/persistence/rows';
 import { ServiceExports } from '../../src/services';
 import { policies } from '../../src/config/policies.config';
 const scope = { brandId: 'brand-a', portal: 'one' };
@@ -376,7 +375,7 @@ describe('Saved grids persistence boundary', () => {
     await assert.rejects(service.schema(caller), (e: SavedGridError) => e.code === 'schema-unavailable');
   });
   it('registers model, service, controller and browser CSRF policy', () => {
-    assert.ok(WaterlineModels.SavedGrid);
+    assert.equal(require('../../src/persistence/prisma/generated/contract.json').roots.savedgrid.model, 'SavedGrid');
     assert.ok(ServiceExports.SavedGridService);
     assert.ok(ControllerExports.SavedGridController);
     assert.ok(ControllerNames.includes('SavedGridController'));

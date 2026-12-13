@@ -850,8 +850,7 @@ describe('Reporting runtime form and identity boundaries', () => {
   it('loads the exact authenticated user ID, refreshes effective roles and blocks disabled identities', async () => {
     const findOne = sinon.stub().returns({ populate: sinon.stub().resolves(principal.user) });
     const effective = sinon.stub().returns(of(principal.user));
-    installActorRepositoryMock();
-    Reflect.set(globalThis, 'User', { findOne });
+    installActorRepositoryMock({ findOne });
     Reflect.set(globalThis, 'UsersService', { getEffectiveUser: effective });
     Reflect.set(globalThis, 'BrandingService', { getBrand: sinon.stub().returns(principal.brand) });
     const resolved = await resolveReportingPrincipal('a', 'alice-id');

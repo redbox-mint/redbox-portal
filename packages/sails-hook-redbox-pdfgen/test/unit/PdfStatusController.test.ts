@@ -25,7 +25,7 @@ describe('Versioned PDF status authorization', () => {
       services: { recordsservice: records, datastream: { listDatastreams } },
     };
     globals.BrandingService = { getBrand: sinon.stub().returns({ id: 'brand-id', name: 'default' }) };
-    sinon.stub(require('@researchdatabox/redbox-core/dist/persistence/rendition-job/runtime'), 'getRenditionJobRepository')
+    sinon.stub(require('@researchdatabox/redbox-core/testing').rendition, 'getRenditionJobRepository')
       .returns({ get: find });
     const fileId = 'pdf-test-1733000000000-12345678-1234-1234-1234-123456789abc.pdf';
     const req = {

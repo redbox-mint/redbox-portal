@@ -1,3 +1,4 @@
+import { repositoryFixtures, scopeRepositoryFixtures } from '../helpers/repositoryFixtures';
 import { installRunFixture } from './generation-run-fixture';
 import { installProfileFixture } from './generation-profile-fixture';
 import { installModelFixture } from './generation-model-fixture';
@@ -26,22 +27,23 @@ const definition = (): GenerationProfileDefinition => ({ purpose: 'Draft a plan'
   sourceSlots: [{ id: 'source', recordType: 'activity', allowedPaths: ['/title'], maxBytes: 1024 }],
   targetForm: { recordType: 'plan', formName: 'plan-form' }, questions: [], targetFields: [{ id: 'summary', label: 'Summary', metadataPointer: '/summary', expectedComponentClasses: ['TextAreaComponent'], output: { kind: 'string', maxLength: 200 }, operation: 'fill', grounding: 'sourceRequired' }],
   modelDeploymentId: 'model', knowledgeCollectionVersionIds: [], contextLimits: { totalBytes: 4096, maxKnowledgeChunks: 5, maxChunkBytes: 1024 }, fixtureTests: [] });
-const names = ['sails', 'GenerationProfile', 'GenerationProfileVersion', 'GenerationBinding', 'GenerationRun', 'GenerationRunArtifact', 'GenerationModelDeployment', 'GenerationModelConnection', 'TranslationService', 'User', 'BrandingService'];
+const tablesToMock = ['GenerationProfile', 'GenerationProfileVersion', 'GenerationBinding', 'GenerationRun', 'GenerationRunArtifact', 'GenerationModelDeployment', 'GenerationModelConnection'];
 describe('Drafting profile administration', () => {
+  scopeRepositoryFixtures('GenerationBinding', 'GenerationModelConnection', 'GenerationModelDeployment', 'GenerationProfile', 'GenerationProfileVersion', 'GenerationRun', 'GenerationRunArtifact');
   let service: Services.GenerationProfileAdminService, tables: Record<string, any[]>, originals: Map<string, unknown>, catalog: Omit<ProfileOverview, 'profiles'>;
   const matches = (r: any, c: any) => Object.entries(c).every(([k, v]: [string, any]) => k === 'or' ? v.some((branch: any) => matches(r, branch)) : v === null ? r[k] == null : Array.isArray(v) ? v.includes(r[k]) : v && typeof v === 'object' && v.in ? v.in.includes(r[k]) : r[k] === v);
   beforeEach(() => {
     installRunFixture();
     installProfileFixture();
     installModelFixture();
-    originals = new Map(names.map(n => [n, Reflect.get(globalThis, n)]));
+    originals = new Map(['sails', 'TranslationService', 'BrandingService'].map(n => [n, Reflect.get(globalThis, n)]));
     const mock = createMockSails(); mock.config.generation = { ...structuredClone(generation), enabled: true }; Reflect.set(globalThis, 'sails', mock);
     Reflect.set(globalThis, 'TranslationService', { t: (s: string) => s });
     Reflect.set(globalThis, 'BrandingService', { getBrandById: (id: string) => ({ id, name: id === 'a' ? 'research-brand' : 'default' }) });
     tables = {};
-    for (const n of names.filter(n => !['sails','TranslationService','User','BrandingService'].includes(n))) {
+    for (const n of tablesToMock) {
       const rows = tables[n] = [];
-      Reflect.set(globalThis, n, { find: async (c: any) => structuredClone(rows.filter(r => matches(r, c))), findOne: async (c: any) => structuredClone(rows.find(r => matches(r, c))),
+      Reflect.set(repositoryFixtures, n, { find: async (c: any) => structuredClone(rows.filter(r => matches(r, c))), findOne: async (c: any) => structuredClone(rows.find(r => matches(r, c))),
         count: async (c: any) => rows.filter(r => matches(r, c)).length,
         create: (v: any) => ({ fetch: async () => { const r = { id: n + (rows.length + 1), ...structuredClone(v) }; rows.push(r); return structuredClone(r); } }),
         updateOne: (c: any) => ({ set: async (v: any) => { const r = rows.find(r => matches(r, c)); if (r) Object.assign(r, structuredClone(v)); return structuredClone(r); } }),
@@ -76,9 +78,9 @@ describe('Drafting profile administration', () => {
     assert.equal(tables.GenerationProfile[0].publishedVersionId, 'v');
   });
   it('blocks deletion even while a winning publication has reserved the parent but not updated its version', async () => {
-    const update = GenerationProfileVersion.updateOne.bind(GenerationProfileVersion);
+    const update = repositoryFixtures.GenerationProfileVersion.updateOne.bind(repositoryFixtures.GenerationProfileVersion);
     let deletion: Promise<unknown> | undefined;
-    sinon.stub(GenerationProfileVersion, 'updateOne').callsFake((criteria: any) => ({ set: async (values: any) => {
+    sinon.stub(repositoryFixtures.GenerationProfileVersion, 'updateOne').callsFake((criteria: any) => ({ set: async (values: any) => {
       if (values.status === 'published') {
         deletion = assert.rejects(service.remove('a', 'plan'), (e: GenerationError) => e.code === 'GENERATION_TARGET_CONFLICT');
         await deletion;
@@ -89,8 +91,8 @@ describe('Drafting profile administration', () => {
     assert.ok(deletion); assert.equal(tables.GenerationProfileVersion[0].status, 'published');
   });
   it('refuses publication when deletion wins the parent claim after the publisher reads its parent', async () => {
-    const update = GenerationProfile.updateOne.bind(GenerationProfile);
-    sinon.stub(GenerationProfile, 'updateOne').callsFake((criteria: any) => ({ set: async (values: any) => {
+    const update = repositoryFixtures.GenerationProfile.updateOne.bind(repositoryFixtures.GenerationProfile);
+    sinon.stub(repositoryFixtures.GenerationProfile, 'updateOne').callsFake((criteria: any) => ({ set: async (values: any) => {
       assert.equal((await service.remove('a', 'plan')).deleted, true);
       return update(criteria).set(values);
     } }) as any);
@@ -98,7 +100,7 @@ describe('Drafting profile administration', () => {
     assert.equal(tables.GenerationProfile.length, 0); assert.equal(tables.GenerationProfileVersion.length, 0);
   });
   it('releases the parent publication reservation when a draft changes before its version update', async () => {
-    sinon.stub(GenerationProfileVersion, 'updateOne').returns({ set: async () => undefined } as any);
+    sinon.stub(repositoryFixtures.GenerationProfileVersion, 'updateOne').returns({ set: async () => undefined } as any);
     await assert.rejects(sails.services.generationprofileservice.publish('a', 'v', 'publisher', tables.GenerationProfileVersion[0].contentHash));
     assert.equal(tables.GenerationProfile[0].publishedVersionId, '');
     assert.equal((await service.remove('a', 'plan')).deleted, true);
@@ -210,9 +212,8 @@ describe('Drafting profile administration', () => {
     tables.GenerationBinding.push(binding);
     sails.config.workflow = { plan: { draft: { starting: true, config: { form: 'plan-form', workflow: { stage: 'draft' }, authorization: { editRoles: ['Researcher'] } } } } } as any;
     sinon.stub(require('../../src/persistence/identity/runtime'), 'getIdentityRepositories').returns({
-      one: () => (global as any).User.findOne().populate('roles'),
+      one: async () => ({ id: 'researcher', roles: [{ name: 'Researcher' }] }),
     });
-    Reflect.set(globalThis, 'User', { findOne: () => ({ populate: async () => ({ id: 'researcher', roles: [{ name: 'Researcher' }] }) }) });
     Reflect.set(globalThis, 'BrandingService', { getBrandById: () => ({ id: 'a' }) });
     sails.services.generationbindingservice = {
       authorizeLaunch: async () => ({ binding, profileVersion: await sails.services.generationprofileservice.resolvePublished('a', 'p') }),
@@ -600,9 +601,9 @@ describe('Drafting profile administration', () => {
       const d = { ...definition(), modelDeploymentId: 'new-model' };
       if (operation === 'createDraft') tables.GenerationProfileVersion[0].definition = d;
       const method = ['updateDraft', 'adminSave'].includes(operation) ? 'updateOne' : 'create';
-      const original = (GenerationProfileVersion as any)[method].bind(GenerationProfileVersion);
+      const original = (repositoryFixtures.GenerationProfileVersion as any)[method].bind(repositoryFixtures.GenerationProfileVersion);
       let intercepted = false;
-      sinon.stub(GenerationProfileVersion, method as any).callsFake((...args: any[]) => {
+      sinon.stub(repositoryFixtures.GenerationProfileVersion, method as any).callsFake((...args: any[]) => {
         const query = original(...args); const terminal = method === 'create' ? 'fetch' : 'set';
         return { [terminal]: async (...values: any[]) => {
           // Snapshot taken by deletion predates this reference; deletion finishes first.
@@ -633,9 +634,9 @@ describe('Drafting profile administration', () => {
   it('rejects an admin save while model deletion holds its claim before scanning references', async () => {
     tables.GenerationModelDeployment.push({ id: 'new-model', key: 'new-model', brandId: 'a', status: 'published', contentHash: 'hash' });
     catalog.models.push({ ...catalog.models[0], id: 'new-model' });
-    const find = GenerationProfileVersion.find.bind(GenerationProfileVersion);
+    const find = repositoryFixtures.GenerationProfileVersion.find.bind(repositoryFixtures.GenerationProfileVersion);
     let attempted = false;
-    sinon.stub(GenerationProfileVersion, 'find').callsFake(async (criteria: any) => {
+    sinon.stub(repositoryFixtures.GenerationProfileVersion, 'find').callsFake(async (criteria: any) => {
       if (!attempted) {
         attempted = true;
         await assert.rejects(service.save('a', 'v', { name: 'Plan', expectedContentHash: tables.GenerationProfileVersion[0].contentHash,

@@ -1,3 +1,7 @@
+import { repositoryFixtures, scopeRepositoryFixtures } from '../helpers/repositoryFixtures';
+import { normalizeStableEntity, normalizeVersion, rejectPublishedUpdate, type LifecycleCallback } from '../../src/model/generation/generation-model-helpers';
+import { normalizeBinding } from '../../src/model/generation/GenerationProfiles';
+import { normalizeConnection, normalizeDeployment } from '../../src/model/generation/GenerationModels';
 import { installProfileFixture } from './generation-profile-fixture';
 import { installModelFixture } from './generation-model-fixture';
 import { expect } from 'chai';
@@ -12,20 +16,13 @@ import { Services as ModelServices } from '../../src/services/GenerationModelSer
 import { Services as ProfileServices } from '../../src/services/GenerationProfileService';
 import { Services as BindingServices } from '../../src/services/GenerationBindingService';
 import { Services as SchemaServices } from '../../src/services/GenerationSchemaService';
-import { GenerationModelConnectionWLDef } from '../../src/persistence/rows';
-import { GenerationModelDeploymentWLDef } from '../../src/persistence/rows';
-import { GenerationProfileWLDef } from '../../src/persistence/rows';
-import { GenerationProfileVersionWLDef } from '../../src/persistence/rows';
-import { GenerationBindingWLDef } from '../../src/persistence/rows';
-import { KnowledgeCollectionWLDef } from '../../src/persistence/rows';
-import { KnowledgeCollectionVersionWLDef } from '../../src/persistence/rows';
 import { canonicalHash, type GenerationProfileDefinitionV1 } from '../../src/model/generation';
 
-// The in-memory datastore runs actual exported Waterline hooks on creates/updates.
+// The in-memory datastore runs actual exported domain normalizers on creates/updates.
 // This catches normalized-key and content-hash behavior hidden by simple service stubs.
 describe('Generation bootstrap and deployment lifecycle', () => {
-  const names = ['sails', 'FormsService', 'GenerationModelConnection', 'GenerationModelDeployment',
-    'GenerationProfile', 'GenerationProfileVersion', 'GenerationBinding', 'KnowledgeCollection', 'KnowledgeCollectionVersion'];
+  scopeRepositoryFixtures('GenerationBinding', 'GenerationModelConnection', 'GenerationModelDeployment', 'GenerationProfile', 'GenerationProfileVersion', 'KnowledgeCollection', 'KnowledgeCollectionVersion');
+  const names = ['sails', 'FormsService'];
   let originals: Map<string, unknown>;
   let directory: string;
   let tables: Map<string, Array<Record<string, any>>>;
@@ -55,13 +52,13 @@ describe('Generation bootstrap and deployment lifecycle', () => {
     return Object.entries(criteria).every(([key, value]) => value === null ? row[key] == null : value && typeof value === 'object' && 'in' in value
       ? value.in.includes(row[key]) : row[key] === value);
   }
-  function install(name: string, definition: unknown): void {
+  function install(name: string, normalize: (values: Record<string, any>, callback: LifecycleCallback) => void, update = normalize): void {
     const rows: Array<Record<string, any>> = []; tables.set(name, rows);
     const runHook = async (hookName: string, values: Record<string, any>) => {
-      const hook = Reflect.get(definition as object, hookName);
-      if (typeof hook === 'function') await new Promise<void>((resolve, reject) => hook(values, (error?: Error) => error ? reject(error) : resolve()));
+      const hook = hookName === 'beforeCreate' ? normalize : update;
+      await new Promise<void>((resolve, reject) => hook(values, (error?: Error) => error ? reject(error) : resolve()));
     };
-    Reflect.set(globalThis, name, {
+    Reflect.set(repositoryFixtures, name, {
       create: (input: Record<string, any>) => ({ fetch: async () => {
         const values = structuredClone(input); await runHook('beforeCreate', values);
         if (values.key && rows.some(row => row.brandId === values.brandId && row.key === values.key && row.version === values.version)) throw new Error('duplicate canonical key');
@@ -84,10 +81,10 @@ describe('Generation bootstrap and deployment lifecycle', () => {
     installProfileFixture();
     installModelFixture();
     sinon.stub(require('../../src/persistence/knowledge/runtime'), 'getKnowledgeRepository').returns({
-      collections: (brandId: string, keys: string[]) => KnowledgeCollection.find({ brandId, key: { in: keys } }),
+      collections: (brandId: string, keys: string[]) => repositoryFixtures.KnowledgeCollection.find({ brandId, key: { in: keys } }),
       publishedForCollection: (brandId: string, collectionId: string) =>
-        KnowledgeCollectionVersion.find({ brandId, collectionId, status: 'published' }),
-      published: (brandId: string, ids: string[], collectionId?: string) => KnowledgeCollectionVersion.find({
+        repositoryFixtures.KnowledgeCollectionVersion.find({ brandId, collectionId, status: 'published' }),
+      published: (brandId: string, ids: string[], collectionId?: string) => repositoryFixtures.KnowledgeCollectionVersion.find({
         brandId, id: { in: ids }, status: 'published', ...(collectionId ? { collectionId } : {}),
       }),
     });
@@ -102,10 +99,13 @@ describe('Generation bootstrap and deployment lifecycle', () => {
     Reflect.set(globalThis, 'FormsService', { getFormByName: () => of({ configuration: {
       name: 'plan-form', type: 'plan', componentDefinitions: [{ name: 'summary', model: { class: 'TextAreaModel', config: {} }, component: { class: 'TextAreaComponent', config: {} } }],
     } }) });
-    install('GenerationModelConnection', GenerationModelConnectionWLDef); install('GenerationModelDeployment', GenerationModelDeploymentWLDef);
-    install('GenerationProfile', GenerationProfileWLDef); install('GenerationProfileVersion', GenerationProfileVersionWLDef);
-    install('GenerationBinding', GenerationBindingWLDef); install('KnowledgeCollection', KnowledgeCollectionWLDef);
-    install('KnowledgeCollectionVersion', KnowledgeCollectionVersionWLDef);
+    install('GenerationModelConnection', normalizeConnection); install('GenerationModelDeployment', normalizeDeployment, rejectPublishedUpdate);
+    install('GenerationProfile', normalizeStableEntity); install('GenerationProfileVersion', (values, done) => normalizeVersion(values, done, 'definition'), rejectPublishedUpdate);
+    install('GenerationBinding', normalizeBinding); install('KnowledgeCollection', normalizeStableEntity);
+    install('KnowledgeCollectionVersion', (values, done) => normalizeVersion(values, error => {
+      if (!error) values.contentHash = canonicalHash({ manifest: values.manifest, version: values.version });
+      done(error);
+    }, 'manifest'), rejectPublishedUpdate);
     models = new ModelServices.GenerationModelService(); profiles = new ProfileServices.GenerationProfileService(); bindings = new BindingServices.GenerationBindingService();
     Object.assign(sails.services, {
       generationmodelservice: models, generationprofileservice: profiles, generationbindingservice: bindings,
@@ -127,14 +127,14 @@ describe('Generation bootstrap and deployment lifecycle', () => {
   async function seedPublishedProfile() {
     tables.get('GenerationModelDeployment')!.push({ id: 'deployment-1', brandId: actor.brandId, status: 'published' });
     const created = await profiles.create(actor.brandId, { key: 'Mixed_Profile', name: 'Profile', definition: definition() }, 'test');
-    await GenerationProfileVersion.updateOne({ id: created.version.id }).set({ status: 'published' });
-    await GenerationProfile.updateOne({ id: created.profile.id }).set({ publishedVersionId: created.version.id });
+    await repositoryFixtures.GenerationProfileVersion.updateOne({ id: created.version.id }).set({ status: 'published' });
+    await repositoryFixtures.GenerationProfile.updateOne({ id: created.profile.id }).set({ publishedVersionId: created.version.id });
     return created.profile.id;
   }
   it('resolves mixed-case and underscore bootstrap keys and remains idempotent on rerun', async () => {
-    const collection = await KnowledgeCollection.create({ brandId: actor.brandId, key: 'Guidance_ABC', name: 'Guidance', createdBy: 'test', updatedBy: 'test' }).fetch();
-    const version = await KnowledgeCollectionVersion.create({ brandId: actor.brandId, collectionId: collection.id, version: 1, status: 'published', manifest: {}, contentHash: 'unused', createdBy: 'test' }).fetch();
-    await KnowledgeCollection.updateOne({ id: collection.id }).set({ publishedVersionId: version.id });
+    const collection = await repositoryFixtures.KnowledgeCollection.create({ brandId: actor.brandId, key: 'Guidance_ABC', name: 'Guidance', createdBy: 'test', updatedBy: 'test' }).fetch();
+    const version = await repositoryFixtures.KnowledgeCollectionVersion.create({ brandId: actor.brandId, collectionId: collection.id, version: 1, status: 'published', manifest: {}, contentHash: 'unused', createdBy: 'test' }).fetch();
+    await repositoryFixtures.KnowledgeCollection.updateOne({ id: collection.id }).set({ publishedVersionId: version.id });
     const manifests = [
       { kind: 'connection', key: 'Demo_Connection', name: 'Connection', adapterId: 'fake', endpoint: 'https://provider.example', authStrategy: 'none' },
       { kind: 'deployment', key: 'Demo_Deployment', name: 'Deployment', connectionKey: 'Demo_Connection', modelId: 'model-a' },
@@ -219,13 +219,13 @@ describe('Generation bootstrap and deployment lifecycle', () => {
     const draft = await profiles.createDraft(actor.brandId, profile.id, profile.publishedVersionId, 'admin');
     await profiles.updateDraft(actor.brandId, draft.id, { ...draft.definition, purpose: 'Admin purpose', systemInstructions: 'Admin instructions' });
     await profiles.publish(actor.brandId, draft.id, 'admin');
-    await GenerationModelConnection.updateOne({ brandId: actor.brandId }).set({ name: 'Admin provider', enabled: false });
+    await repositoryFixtures.GenerationModelConnection.updateOne({ brandId: actor.brandId }).set({ name: 'Admin provider', enabled: false });
     const publishedConfiguration = structuredClone([...tables.entries()]);
     await bootstrap.bootstrap({ id: actor.brandId } as any);
     expect([...tables.entries()]).to.deep.equal(publishedConfiguration);
     const model = tables.get('GenerationModelDeployment')![0];
     // A retired seed version and a newer admin version must also survive startup.
-    await GenerationModelDeployment.updateOne({ id: model.id }).set({ status: 'retired' });
+    await repositoryFixtures.GenerationModelDeployment.updateOne({ id: model.id }).set({ status: 'retired' });
     await models.createDeployment(actor.brandId, deploymentInput({ key: 'demo', connectionId: model.connectionId, version: 2, modelId: 'admin-model' }) as any);
     const before = structuredClone([...tables.entries()]);
     await bootstrap.bootstrap({ id: actor.brandId } as any);

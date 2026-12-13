@@ -3,8 +3,7 @@ import { encodeAttachment } from '../../src/persistence/storage/attachmentPhysic
 let expect: Chai.ExpectStatic;
 
 import { normalizeAttachmentMetadata } from '../../src/persistence/storage/attachmentNormalization';
-const AttachmentMetadataContract = {};
-function runHook(_def: unknown, hook: string, record: Record<string, unknown>) {
+function runHook(hook: string, record: Record<string, unknown>) {
   try { normalizeAttachmentMetadata(record, hook === 'beforeCreate'); return { record, error: undefined }; }
   catch(error) { return { record, error: error as Error }; }
 }
@@ -24,7 +23,7 @@ describe('AttachmentMetadata normalization', function () {
   }
 
   it('normalizes journal metadata and access counters on create', function () {
-    const result = runHook(AttachmentMetadataContract, 'beforeCreate', {
+    const result = runHook('beforeCreate', {
       ...valid(),
       accessCount: 'not-a-number',
       isJournal: 1,
@@ -50,7 +49,7 @@ describe('AttachmentMetadata normalization', function () {
   });
 
   it('normalizes valid partial updates and clears invalid optional values', function () {
-    const result = runHook(AttachmentMetadataContract, 'beforeUpdate', {
+    const result = runHook('beforeUpdate', {
       accessCount: Infinity,
       isJournal: true,
       attachmentId: '   ',
@@ -74,18 +73,18 @@ describe('AttachmentMetadata normalization', function () {
 
   it('rejects invalid journal identifiers and states', function () {
     expect(
-      runHook(AttachmentMetadataContract, 'beforeCreate', {
+      runHook('beforeCreate', {
         ...valid(),
         attachmentId: 'bad id',
       }).error?.message
     ).to.match(/attachmentId must be a bounded identifier/);
     expect(
-      runHook(AttachmentMetadataContract, 'beforeUpdate', {
+      runHook('beforeUpdate', {
         operation: 'replace',
       }).error?.message
     ).to.match(/operation is invalid/);
     expect(
-      runHook(AttachmentMetadataContract, 'beforeCreate', {
+      runHook('beforeCreate', {
         ...valid(),
         mutationState: 'running',
       }).error?.message
@@ -94,13 +93,13 @@ describe('AttachmentMetadata normalization', function () {
 
   it('enforces required physical identity on create and update', function () {
     expect(
-      runHook(AttachmentMetadataContract, 'beforeCreate', {
+      runHook('beforeCreate', {
         fileId: 'file-1',
         storageKey: 'key-1',
       }).error?.message
     ).to.match(/oid is required/);
     expect(
-      runHook(AttachmentMetadataContract, 'beforeUpdate', {
+      runHook('beforeUpdate', {
         storageKey: '   ',
       }).error?.message
     ).to.match(/storageKey is required/);
@@ -139,12 +138,12 @@ describe('Managed attachment metadata encoding', () => {
       lastSafeErrorCode: ` ${'e'.repeat(140)} `,
     };
     const original = structuredClone(input);
-    const legacy = runHook(AttachmentMetadataWLDef, 'beforeCreate', structuredClone(input));
-    assert.ifError(legacy.error);
+    const normalizedInput = runHook('beforeCreate', structuredClone(input));
+    assert.ifError(normalizedInput.error);
     const encoded = encodeAttachment(input, false);
     assert.deepEqual(input, original);
     const normalized = Object.fromEntries(Object.keys(input).map(key => [key, encoded[key]]));
-    assert.deepEqual(normalized, legacy.record);
+    assert.deepEqual(normalized, normalizedInput.record);
     assert.deepEqual(normalized, {
       oid: 'oid-1', fileId: 'file-1', storageKey: 'oid-1/file-1', accessCount: 7, isJournal: true,
       attachmentId: 'doc_1', operation: 'finalize', mutationState: 'cleanup-checking',
@@ -176,8 +175,8 @@ describe('Managed attachment metadata encoding', () => {
         { operation: 'replace' }, { mutationState: 'running' },
       ]) {
         const values = { ...(patch ? {} : identity), ...invalid };
-        const legacy = runHook(AttachmentMetadataWLDef, patch ? 'beforeUpdate' : 'beforeCreate', { ...values });
-        assert.ok(legacy.error);
+        const normalizedInput = runHook(patch ? 'beforeUpdate' : 'beforeCreate', { ...values });
+        assert.ok(normalizedInput.error);
         assert.throws(() => encodeAttachment(values, patch), { code: 'storage-validation' });
       }
     });

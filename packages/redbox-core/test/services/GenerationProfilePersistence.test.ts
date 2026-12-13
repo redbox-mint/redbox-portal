@@ -29,7 +29,7 @@ import {
   initializeGenerationModelPersistence,
 } from '../../src/persistence/runtime';
 import type { GenerationProfileRepository } from '../../src/persistence/generation-profile/GenerationProfileRepository';
-import type { GenerationRunAttributes } from '../../src/persistence/rows';
+import type { GenerationRunAttributes } from '../../src/model/generation/GenerationRuns';
 
 const mongoUrl = process.env.GENERATION_PROFILE_TEST_MONGO_URL || process.env.MONGO_TEST_URL;
 (mongoUrl ? describe : describe.skip)('Generation profile Mongo lifecycle', function () {
@@ -485,8 +485,7 @@ const mongoUrl = process.env.GENERATION_PROFILE_TEST_MONGO_URL || process.env.MO
     assert.equal(await repo.binding('other', binding.id), null);
     await assert.rejects(bindings.createOrUpdate(brand, { ...input, sourceModes: ['invalid'] }));
     let roles = ['Editor'];
-    installActorRepositoryMock();
-    install('User', { findOne: () => ({ populate: async () => ({ roles: roles.map(name => ({ name })) }) }) });
+    installActorRepositoryMock({ findOne: () => ({ populate: async () => ({ roles: roles.map(name => ({ name })) }) }) });
     install('BrandingService', { getBrandById: () => ({}) });
     const run: GenerationRunAttributes = {
       id: 'run',

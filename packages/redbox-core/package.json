@@ -6,6 +6,8 @@
   "types": "dist/index.d.ts",
   "files": [
     "dist",
+    "testing.js",
+    "testing.d.ts",
     "logfmt-transport.cjs",
     "redbox-loader-templates",
     "browser",

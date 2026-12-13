@@ -1,3 +1,4 @@
+import { repositoryFixtures, scopeRepositoryFixtures } from '../helpers/repositoryFixtures';
 import { installIdentityRepositoryMock } from '../helpers/identityMock';
 import { expect } from 'chai';
 import * as sinon from 'sinon';
@@ -11,15 +12,13 @@ import { roleDescriptionBody, adminUsersApiRoutes } from '../../src/api-routes/g
 // These tests use the same generated-junction shape as Waterline and verify the
 // replacement write itself, so delete/insert regressions cannot pass unnoticed.
 describe('Deferred admin users and roles', () => {
+  scopeRepositoryFixtures('User', 'Role', 'UserLink', 'memberships');
   const globals = [
     'sails',
-    'User',
-    'Role',
     'UsersService',
     'RolesService',
     'ConfigService',
     'BrandingService',
-    'UserLink',
   ];
   let previous: Record<string, unknown>;
   let users: UserServices.Users;
@@ -46,26 +45,27 @@ describe('Deferred admin users and roles', () => {
     };
     (global as any).sails = {
       ...createMockSails({ config: { auth: { hiddenRoles: [] } } }),
-      models: { memberships: junction },
+
     };
-    (global as any).User = {
+    repositoryFixtures.memberships = junction;
+    repositoryFixtures.User = {
       schema: { roles: { referenceIdentity: 'memberships', on: 'userFK' } },
       find: sinon.stub().returns(createQueryObject([user, { id: 'other', roles: [{ branding: 'other' }] }])),
       update: sinon.stub().returns({ set: sinon.stub().resolves([]) }),
       replaceCollection: sinon.stub(),
     };
-    (global as any).Role = {
+    repositoryFixtures.Role = {
       find: sinon.stub().returns(createQueryObject(roleRows)),
       updateOne: sinon.stub().returns({ set: sinon.stub().resolves(roleRows[2]) }),
     };
     (global as any).ConfigService = { getBrand: () => config };
     (global as any).BrandingService = { getBrand: () => brand };
-    (global as any).UserLink = undefined;
+    repositoryFixtures.UserLink = undefined;
     const repository = installIdentityRepositoryMock();
-    repository.list = async (entity, criteria) => (global as any)[{user:'User',role:'Role',userlink:'UserLink'}[entity]!]?.find(criteria) ?? [];
+    repository.list = async (entity, criteria) => repositoryFixtures[{user:'User',role:'Role',userlink:'UserLink'}[entity]!]?.find(criteria) ?? [];
     repository.update = async (entity, criteria, values) => {
-      if (entity === 'role') return [(await (global as any).Role.updateOne(criteria).set(values))];
-      return (global as any).User.update(criteria).set(values);
+      if (entity === 'role') return [(await repositoryFixtures.Role.updateOne(criteria).set(values))];
+      return repositoryFixtures.User.update(criteria).set(values);
     };
     users = new UserServices.Users();
     roles = new RoleServices.Roles();
@@ -89,8 +89,8 @@ describe('Deferred admin users and roles', () => {
 
   it('writes only the actual successful user id and an ISO timestamp', async () => {
     await users.recordSuccessfulLogin({ id: 'u' });
-    expect((global as any).User.update.firstCall.args).to.deep.equal([{ id: 'u' }]);
-    const values = (global as any).User.update.firstCall.returnValue.set.firstCall.args[0];
+    expect(repositoryFixtures.User.update.firstCall.args).to.deep.equal([{ id: 'u' }]);
+    const values = repositoryFixtures.User.update.firstCall.returnValue.set.firstCall.args[0];
     expect(Object.keys(values)).to.deep.equal(['lastLogin']);
     expect(new Date(values.lastLogin).toISOString()).to.equal(values.lastLogin);
   });
@@ -99,7 +99,7 @@ describe('Deferred admin users and roles', () => {
     sinon.stub(users, 'getEffectiveUser').returns(of({ id: 'primary' } as any));
     const candidate = await (users as any).resolveLinkedUserCandidate({ id: 'alias' });
     await users.recordSuccessfulLogin(candidate);
-    expect((global as any).User.update.firstCall.args[0]).to.deep.equal({ id: 'alias' });
+    expect(repositoryFixtures.User.update.firstCall.args[0]).to.deep.equal({ id: 'alias' });
     expect(Object.keys(candidate)).to.deep.equal(['id']);
   });
 
@@ -114,11 +114,11 @@ describe('Deferred admin users and roles', () => {
   it('applies sign-in at the database query and still excludes another brand', async () => {
     junction.find = sinon.stub().resolves([{ userFK: 'u', roleFK: 'Researcher' }]);
     const findUsers = sinon.stub().returns(createQueryObject([{ id: 'u', type: 'oidc' }]));
-    Object.assign(User, { find: findUsers });
+    Object.assign(repositoryFixtures.User, { find: findUsers });
     const findRoles = sinon.stub();
     findRoles.withArgs({ branding: 'b' }).returns(createQueryObject(roleRows));
     findRoles.withArgs({ id: ['Researcher'] }).returns(createQueryObject([roleRows[2]]));
-    Object.assign(Role, { find: findRoles });
+    Object.assign(repositoryFixtures.Role, { find: findRoles });
 
     const result = await firstValueFrom(users.getUsersForBrand(brand, 'oidc'));
     sinon.assert.calledOnceWithExactly(findUsers, { type: 'oidc' });
@@ -132,7 +132,7 @@ describe('Deferred admin users and roles', () => {
     const send = sinon.stub(controller as unknown as { sendResp: (req: Sails.Req, res: Sails.Res, payload: { data: unknown }) => void }, 'sendResp');
     const query = createQueryObject(roleRows);
     const find = sinon.stub().returns(query);
-    Object.assign(Role, { find });
+    Object.assign(repositoryFixtures.Role, { find });
     const getRolesWithBrand = sinon.spy(roles, 'getRolesWithBrand');
     await controller.getBrandRoles({ session: { branding: 'brand' } } as Sails.Req, {} as Sails.Res);
 
@@ -152,9 +152,9 @@ describe('Deferred admin users and roles', () => {
     findUsers.withArgs({ id: ['primary'] }).returns(createQueryObject([
       { id: 'primary', username: 'primary-name', type: 'local', loginDisabled: true },
     ]));
-    Object.assign(User, { find: findUsers });
+    Object.assign(repositoryFixtures.User, { find: findUsers });
     const findLinks = sinon.stub().resolves([{ primaryUserId: 'primary', secondaryUserId: 'alias' }]);
-    Object.assign(globalThis, { UserLink: { find: findLinks } });
+    Object.assign(repositoryFixtures, { UserLink: { find: findLinks } });
     const controller = new Controllers.Admin();
     const send = sinon.stub(controller as unknown as { sendResp: (req: Sails.Req, res: Sails.Res, payload: { data: unknown }) => void }, 'sendResp');
     const req = {
@@ -192,7 +192,7 @@ describe('Deferred admin users and roles', () => {
 
   it('preserves a custom description and supplies translation defaults for all built-ins', async () => {
     await roles.updateDescription(brand, 'Researcher', '  Custom plain text  ');
-    const update = (global as any).Role.updateOne;
+    const update = repositoryFixtures.Role.updateOne;
     expect(update.firstCall.args[0]).to.deep.equal({ id: 'Researcher', branding: 'b' });
     expect(update.firstCall.returnValue.set.firstCall.args[0]).to.deep.equal({ description: 'Custom plain text' });
     roleRows[2].description = 'Custom plain text';
@@ -205,7 +205,7 @@ describe('Deferred admin users and roles', () => {
   it('rejects excessive descriptions, non-text payloads and foreign roles', async () => {
     await rejects(roles.updateDescription(brand, 'Researcher', 'a'.repeat(501)), '500');
     await rejects(roles.updateDescription(brand, 'Researcher', {} as any), 'plain text');
-    (global as any).Role.updateOne.returns({ set: sinon.stub().resolves(undefined) });
+    repositoryFixtures.Role.updateOne.returns({ set: sinon.stub().resolves(undefined) });
     await rejects(roles.updateDescription(brand, 'foreign', 'description'), 'not found');
     expect(roleDescriptionBody.safeParse({ description: '\u0000' }).success).to.equal(false);
   });
@@ -216,7 +216,7 @@ describe('Deferred admin users and roles', () => {
     expect(junction.updateOne.calledOnceWithExactly({ userFK: 'u', roleFK: 'Researcher' })).to.equal(true);
     expect(junction.updateOne.firstCall.returnValue.set.calledOnceWithExactly({ roleFK: 'Guest' })).to.equal(true);
     expect(junction.destroyOne.called).to.equal(false);
-    expect((global as any).User.replaceCollection.called).to.equal(false);
+    expect(repositoryFixtures.User.replaceCollection.called).to.equal(false);
   });
 
   it('removes one of several roles without changing the remaining memberships', async () => {

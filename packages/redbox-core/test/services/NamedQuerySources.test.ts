@@ -6,7 +6,7 @@ import * as path from 'node:path';
 import * as sinon from 'sinon';
 import type { GraphqlNamedQueryDefinition } from '@researchdatabox/sails-ng-common';
 import type { NamedQueryAttributes } from '../../src/persistence/rows';
-import { NamedQueryWLDef } from '../../src/persistence/rows';
+import { referenceFields } from '../../src/persistence/reference/physical';
 import { Services, readNamedQueryConfig } from '../../src/services/NamedQueryService';
 import { DATABASE_NAMED_QUERY_FIELDS, NamedQueryDefinitionError } from '../../src/services/named-query/definition';
 import { createMockSails, createQueryObject, setupServiceTestGlobals, cleanupServiceTestGlobals } from './testHelper';
@@ -74,8 +74,7 @@ describe('named query source persistence boundaries', () => {
         },
       })),
     };
-    Reflect.set(globalThis, 'NamedQuery', model);
-    repositoryFixtures.NamedQuery = Reflect.get(globalThis, 'NamedQuery');
+    repositoryFixtures.NamedQuery = model;
     Reflect.set(globalThis, 'RecordGraphqlService', {
       getReadSchema: async () => schema,
       getBootstrapReadSchema: async () => schema,
@@ -86,7 +85,6 @@ describe('named query source persistence boundaries', () => {
   afterEach(() => {
     delete repositoryFixtures.NamedQuery;
     cleanupServiceTestGlobals();
-    Reflect.deleteProperty(globalThis, 'NamedQuery');
     Reflect.deleteProperty(globalThis, 'RecordGraphqlService');
     sinon.restore();
   });
@@ -238,10 +236,10 @@ describe('named query source persistence boundaries', () => {
   });
 
   it('registers source-specific storage without required database fields or a source default', () => {
-    const attributes = NamedQueryWLDef.attributes;
+    const attributes = referenceFields.namedquery;
     for (const field of ['mongoQuery', 'queryParams', 'collectionName', 'resultObjectMapping'])
       assert.notEqual(attributes[field].required, true);
-    assert.equal(attributes.source.defaultsTo, undefined);
+    assert.equal(Reflect.get(attributes.source, "defaultsTo"), undefined);
     assert.equal(attributes.graphql.type, 'string');
   });
 });

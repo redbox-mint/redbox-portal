@@ -92,8 +92,7 @@ describe('named query update review', () => {
         return createQueryObject(row);
       },
     }));
-    Reflect.set(globalThis, 'NamedQuery', { findOne: async () => ({ ...row }), updateOne: update });
-    repositoryFixtures.NamedQuery = Reflect.get(globalThis, 'NamedQuery');
+    repositoryFixtures.NamedQuery = { findOne: async () => ({ ...row }), updateOne: update };
     service = new Services.NamedQueryService();
     usage = sinon
       .stub(service, 'getUsage')
@@ -103,7 +102,6 @@ describe('named query update review', () => {
     delete repositoryFixtures.NamedQuery;
     cleanupServiceTestGlobals();
     Reflect.deleteProperty(globalThis, 'RecordGraphqlService');
-    Reflect.deleteProperty(globalThis, 'NamedQuery');
     sinon.restore();
   });
   const changed = () => {

@@ -1,3 +1,4 @@
+import { repositoryFixtures, scopeRepositoryFixtures } from '../helpers/repositoryFixtures';
 import { installRunFixture } from './generation-run-fixture';
 import { expect } from 'chai';
 import * as sinon from 'sinon';
@@ -16,7 +17,7 @@ import { Services as RegistryServices } from '../../src/services/GenerationProvi
 import { BedrockGenerationProvider } from '../../src/services/generation/providers/BedrockGenerationProvider';
 import { FakeGenerationProvider } from '../../src/services/generation/providers/FakeGenerationProvider';
 import { OpenRouterGenerationProvider } from '../../src/services/generation/providers/OpenRouterGenerationProvider';
-import { WaterlineModels } from '../../src/persistence/rows';
+const contract = require('../../src/persistence/prisma/generated/contract.json');
 
 const logger = {
   crit: sinon.stub(), error: sinon.stub(), warn: sinon.stub(), debug: sinon.stub(), info: sinon.stub(),
@@ -75,6 +76,7 @@ function profileDefinition(): GenerationProfileDefinitionV1 {
 }
 
 describe('Generation core primitives and services', () => {
+  scopeRepositoryFixtures('GenerationRun');
   let originalTranslation: unknown;
   let originalBranding: unknown;
   beforeEach(() => {
@@ -157,7 +159,7 @@ describe('Generation core primitives and services', () => {
     expect(GENERATION_RUN_TRANSITIONS.completed).to.deep.equal(['committing', 'expired']);
     const set = sinon.stub().resolves({ id: 'run', brandId: 'brand', status: 'running' });
     const updateOne = sinon.stub().returns({ set });
-    (global as any).GenerationRun = { updateOne };
+    repositoryFixtures.GenerationRun = { updateOne };
     const service = new PersistenceServices.GenerationPersistenceService();
     const updated = await service.transitionRun('brand', 'run', 'queued', 'running', { phase: 'provider' }, 1);
     expect(updated.status).to.equal('running');
@@ -673,7 +675,7 @@ describe('Generation core primitives and services', () => {
   });
 
   it('registers all twelve generation model definitions exactly once', () => {
-    const names = Object.keys(WaterlineModels).filter((name) => /generation|knowledge/i.test(name));
+    const names = Object.values<{ model: string }>(contract.roots).map(root => root.model).filter((name) => /generation|knowledge/i.test(name));
     expect(names).to.have.length(12);
     expect(new Set(names).size).to.equal(names.length);
     expect(names).to.include.members([

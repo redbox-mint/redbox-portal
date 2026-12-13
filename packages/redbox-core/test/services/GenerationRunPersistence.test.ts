@@ -1,3 +1,4 @@
+import { repositoryFixtures, scopeRepositoryFixtures } from '../helpers/repositoryFixtures';
 import { installActorRepositoryMock } from '../helpers/identityMock';
 import sinon from 'sinon';
 import { canonicalHash } from '../../src/model/generation';
@@ -24,6 +25,7 @@ import type { Draft } from '../../src/persistence/generation-run/GenerationRunRe
 
 const mongoUrl = process.env.GENERATION_RUN_TEST_MONGO_URL || process.env.MONGO_TEST_URL;
 (mongoUrl ? describe : describe.skip)('Generation run Mongo lifecycle', function () {
+  scopeRepositoryFixtures('GenerationProfileVersion', 'GenerationBinding', 'GenerationModelDeployment', 'GenerationModelConnection');
   this.timeout(30000);
   const future = () => new Date(Date.now() + 3600000).toISOString();
   const past = '2001-01-01T00:00:00.000Z';
@@ -314,10 +316,9 @@ const mongoUrl = process.env.GENERATION_RUN_TEST_MONGO_URL || process.env.MONGO_
     beforeEach(async () => {
       installProfileFixture();
       installModelFixture();
-    installActorRepositoryMock();
-      install('User', { findOne: () => ({ populate: async () => ({ roles: [{ name: 'Editor' }] }) }) });
+      installActorRepositoryMock({ findOne: () => ({ populate: async () => ({ roles: [{ name: 'Editor' }] }) }) });
       install('BrandingService', { getBrandById: () => ({ id: brandId }) });
-      install('GenerationBinding', {
+      Reflect.set(repositoryFixtures, 'GenerationBinding', {
         findOne: async () => ({
           enabled: true,
           targetRecordType: 'plan',
@@ -325,7 +326,7 @@ const mongoUrl = process.env.GENERATION_RUN_TEST_MONGO_URL || process.env.MONGO_
           allowedRoles: ['Editor'],
         }),
       });
-      install('GenerationProfileVersion', {
+      Reflect.set(repositoryFixtures, 'GenerationProfileVersion', {
         findOne: async () => ({
           definition: {
             targetFields: [],
@@ -335,8 +336,8 @@ const mongoUrl = process.env.GENERATION_RUN_TEST_MONGO_URL || process.env.MONGO_
           },
         }),
       });
-      install('GenerationModelDeployment', { findOne: async () => ({ connectionId: 'c', modelId: 'test' }) });
-      install('GenerationModelConnection', {
+      Reflect.set(repositoryFixtures, 'GenerationModelDeployment', { findOne: async () => ({ connectionId: 'c', modelId: 'test' }) });
+      Reflect.set(repositoryFixtures, 'GenerationModelConnection', {
         findOne: async () => ({ adapterId: 'fake', endpoint: 'https://fake.invalid', timeoutMs: 1000 }),
       });
       Object.assign(app.config, {

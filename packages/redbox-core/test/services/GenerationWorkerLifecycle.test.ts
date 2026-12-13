@@ -1,3 +1,4 @@
+import { repositoryFixtures, scopeRepositoryFixtures } from '../helpers/repositoryFixtures';
 import { installActorRepositoryMock } from '../helpers/identityMock';
 import { canonicalHash } from '../../src/model/generation';
 import { installRunFixture } from './generation-run-fixture';
@@ -14,8 +15,8 @@ import { Services as PersistenceServices } from '../../src/services/GenerationPe
 
 // Exercise the real worker, transition graph and artifact crypto against scoped in-memory rows.
 describe('Generation worker lifecycle', () => {
-  const names = ['sails', 'GenerationRun', 'GenerationRunArtifact', 'GenerationBinding',
-    'GenerationProfileVersion', 'GenerationModelDeployment', 'GenerationModelConnection', 'User', 'BrandingService', 'TranslationService'];
+  scopeRepositoryFixtures('GenerationBinding', 'GenerationModelConnection', 'GenerationModelDeployment', 'GenerationProfileVersion', 'GenerationRun', 'GenerationRunArtifact');
+  const names = ['sails', 'BrandingService', 'TranslationService'];
   let originals: Map<string, unknown>;
   let run: Record<string, any>;
   let artifact: Record<string, any>;
@@ -57,7 +58,7 @@ describe('Generation worker lifecycle', () => {
         workflow: { stage: 'draft' }, authorization: { editRoles: ['Editor'] },
       } } } }, log: { createNamespaceLogger: () => logger, customLogger: logger } },
       log: logger, services: {} });
-    Reflect.set(globalThis, 'GenerationRun', {
+    Reflect.set(repositoryFixtures, 'GenerationRun', {
       findOne: async (criteria: Record<string, any>) => matches(run, criteria) ? { ...run } : null,
       updateOne: (criteria: Record<string, any>) => ({ set: async (changes: Record<string, any>) => {
         if (loseClaim && criteria.status === 'queued') { run.status = 'running'; return null; }
@@ -69,19 +70,18 @@ describe('Generation worker lifecycle', () => {
       if (!matches(artifact, criteria)) return null;
       Object.assign(artifact, changes); return { ...artifact };
     } }));
-    Reflect.set(globalThis, 'GenerationRunArtifact', {
+    Reflect.set(repositoryFixtures, 'GenerationRunArtifact', {
       findOne: async () => ({ ...artifact }), updateOne: artifactUpdate,
     });
-    installActorRepositoryMock();
-    Reflect.set(globalThis, 'User', { findOne: () => ({ populate: async () => ({ id: 'user-1', roles: [{ name: 'Editor' }] }) }) });
+    installActorRepositoryMock({ findOne: () => ({ populate: async () => ({ id: 'user-1', roles: [{ name: 'Editor' }] }) }) });
     Reflect.set(globalThis, 'BrandingService', { getBrandById: () => ({ id: 'brand-1' }) });
-    Reflect.set(globalThis, 'GenerationBinding', { findOne: async () => ({ enabled: true,
+    Reflect.set(repositoryFixtures, 'GenerationBinding', { findOne: async () => ({ enabled: true,
       targetRecordType: 'plan', targetStartingWorkflowStage: 'draft', allowedRoles: ['Editor'] }) });
-    Reflect.set(globalThis, 'GenerationProfileVersion', { findOne: async () => ({ definition: {
+    Reflect.set(repositoryFixtures, 'GenerationProfileVersion', { findOne: async () => ({ definition: {
       targetFields: [], sourceSlots: [], documentSources: {}, contextLimits: { maxKnowledgeChunks: 2, totalBytes: 4096 },
     } }) });
-    Reflect.set(globalThis, 'GenerationModelDeployment', { findOne: async () => ({ connectionId: 'connection-1', modelId: 'model-1' }) });
-    Reflect.set(globalThis, 'GenerationModelConnection', { findOne: async () => ({
+    Reflect.set(repositoryFixtures, 'GenerationModelDeployment', { findOne: async () => ({ connectionId: 'connection-1', modelId: 'model-1' }) });
+    Reflect.set(repositoryFixtures, 'GenerationModelConnection', { findOne: async () => ({
       adapterId: 'test', endpoint: 'https://provider.example', secretRef: 'env:PROVIDER', timeoutMs: 1000,
     }) });
     sails.services.generationsecretresolverservice = { resolve: async (ref: string) =>
@@ -119,7 +119,7 @@ describe('Generation worker lifecycle', () => {
   it('sends the run brand question, help and selected choice meanings through the real prompt builder', async () => {
     Reflect.set(globalThis, 'BrandingService', { getBrandById: (id: string) => ({ id, name: id === run.brandId ? 'research-brand' : 'default' }) });
     Reflect.set(globalThis, 'TranslationService', { t: (key: string, _context: unknown, _lang: string, brand = 'default') => brand + ':' + key });
-    Reflect.set(globalThis, 'GenerationProfileVersion', { findOne: async () => ({ definition: {
+    Reflect.set(repositoryFixtures, 'GenerationProfileVersion', { findOne: async () => ({ definition: {
       systemInstructions: 'Draft from reviewed facts', targetFields: [], sourceSlots: [], documentSources: {}, contextLimits: { maxKnowledgeChunks: 2, totalBytes: 4096 },
       questions: [{ id: 'methods', labelKey: 'question-key', helpTextKey: 'help-key', type: 'multiEnum', options: [{ value: 'one', labelKey: 'option-key' }, { value: 'two', label: 'Interviews' }] }],
     } }) });
@@ -142,7 +142,7 @@ describe('Generation worker lifecycle', () => {
   it('sends target choice meanings through the real worker prompt without widening its schema', async () => {
     const options = [{ value: '1', label: 'Approved' }, { value: '2', label: 'Not required' }];
     const definition = { systemInstructions: 'Use source facts', questions: [], targetFields: [{ id: 'ethics', label: 'Ethics approval', output: { kind: 'enum', values: ['1', '2'] }, options, grounding: 'sourceRequired' }], sourceSlots: [], documentSources: {}, contextLimits: { maxKnowledgeChunks: 2, totalBytes: 4096 } };
-    Reflect.set(globalThis, 'GenerationProfileVersion', { findOne: async () => ({ definition }) });
+    Reflect.set(repositoryFixtures, 'GenerationProfileVersion', { findOne: async () => ({ definition }) });
     sails.services.generationpromptservice = new PromptServices.GenerationPromptService();
     const build = new SchemaServices.GenerationSchemaService();
     sails.services.generationschemaservice.buildProviderSchema = build.buildProviderSchema.bind(build);

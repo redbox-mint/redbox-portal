@@ -51,7 +51,6 @@ describe('Webservice VocabularyController', () => {
       canRead: sinon.stub().returns(true),
       canWrite: sinon.stub().returns(true),
     };
-    (global as any).Vocabulary = { findOne: sinon.stub().resolves({ id: 'v1', branding: 'default' }) };
     controller = new Controllers.Vocabulary();
     (global as any).BrandingService = (global as any).sails.services.brandingservice;
     (global as any).VocabularyService = (global as any).sails.services.vocabularyservice;
@@ -64,7 +63,6 @@ describe('Webservice VocabularyController', () => {
     delete (global as any).VocabularyService;
     delete (global as any).RvaImportService;
     delete (global as any).sails;
-    delete (global as any).Vocabulary;
     delete (global as any).PathRulesService;
   });
 

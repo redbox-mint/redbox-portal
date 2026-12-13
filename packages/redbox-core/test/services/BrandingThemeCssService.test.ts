@@ -1,3 +1,4 @@
+import { normalizeBrandingVariables } from '../../src/persistence/branding/normalization';
 let expect: Chai.ExpectStatic;
 import('chai').then(mod => (expect = mod.expect));
 import fs from 'fs';
@@ -62,7 +63,6 @@ describe('BrandingThemeCssService', function () {
     it(`configures ${key} button text with Bootstrap-compatible defaults and aliases`, function () {
       const { Services } = require('../../src/services/BrandingThemeCssService');
       const { brandingThemeAllowedVariableNames } = require('../../src/services/BrandingThemeTokens');
-      const { BrandingConfigWLDef } = require('../../src/persistence/rows');
       const service = new Services.BrandingThemeCss();
       const token = `${key}-text-color`;
       const bootstrap = fs.readFileSync(require.resolve('bootstrap/dist/css/bootstrap.css'), 'utf8');
@@ -73,8 +73,8 @@ describe('BrandingThemeCssService', function () {
       expect(service.generate(legacy).css).to.contain(`--rb-${token}: ${defaultColour};`);
       expect(service.getAllowedVariableKeys()).to.include(token);
       expect(brandingThemeAllowedVariableNames).to.include(`${key}-text-colour`);
-      expect(BrandingConfigWLDef.attributes.variables.custom({ [token]: '#fff' })).to.equal(true);
-      expect(BrandingConfigWLDef.attributes.variables.custom({ [`$${key}-text-colour`]: '#fff' })).to.equal(true);
+      expect(() => normalizeBrandingVariables({ variables: { [token]: '#fff' } })).not.to.throw();
+      expect(() => normalizeBrandingVariables({ variables: { [`$${key}-text-colour`]: '#fff' } })).not.to.throw();
       const normalized = service.validateVariables({ [`$${key}-text-colour`]: '#ABC' });
       expect(normalized).to.deep.equal({ [token]: '#aabbcc' });
       expect(() => service.validateVariables({ [token]: 'white' })).to.throw(/Invalid variable value/);
@@ -133,7 +133,6 @@ describe('BrandingThemeCssService', function () {
     it(`exposes ${key} with its existing default and colour alias`, function () {
       const { Services } = require('../../src/services/BrandingThemeCssService');
       const { brandingThemeAllowedVariableNames } = require('../../src/services/BrandingThemeTokens');
-      const { BrandingConfigWLDef } = require('../../src/persistence/rows');
       const service = new Services.BrandingThemeCss();
       const alias = key.replace('color', 'colour');
       const declaration = `--rb-${key}:`;
@@ -142,7 +141,7 @@ describe('BrandingThemeCssService', function () {
       expect(brandingThemeAllowedVariableNames).to.include(alias);
       expect(service.generate({}).css).to.contain(`${declaration} ${defaultValue};`);
       for (const name of [key, alias, `$${alias}`]) {
-        expect(BrandingConfigWLDef.attributes.variables.custom({ [name]: customValue.toUpperCase() })).to.equal(true);
+        expect(() => normalizeBrandingVariables({ variables: { [name]: customValue.toUpperCase() } })).not.to.throw();
         const normalized = service.validateVariables({ [name]: customValue.toUpperCase() });
         expect(normalized).to.deep.equal({ [key]: customValue });
         const result = service.generate(normalized);

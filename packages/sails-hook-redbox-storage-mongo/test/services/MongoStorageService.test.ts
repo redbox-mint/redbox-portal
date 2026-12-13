@@ -3095,32 +3095,7 @@ describe('MongoStorageService', function () {
     }
   });
 
-  it('classifies an actual Waterline new-record validation failure as permanent', async function () {
-    const Waterline = require('waterline');
-    const { RecordAuditWLDef } = require('../../src/models/RecordAudit');
-    const waterline = new Waterline();
-    waterline.registerModel(
-      Waterline.Model.extend({
-        ...RecordAuditWLDef,
-        attributes: { ...RecordAuditWLDef.attributes, id: { type: 'string', columnName: '_id' } },
-      })
-    );
-    const create = sandbox
-      .stub()
-      .callsFake((_datastore: unknown, query: { newRecord: unknown }, done: (error: null, result: unknown) => void) => {
-        done(null, query.newRecord);
-      });
-    await new Promise<void>((resolve, reject) => {
-      waterline.initialize(
-        { adapters: { memory: { create } }, datastores: { redboxStorage: { adapter: 'memory' } } },
-        (error: Error | null, orm: { collections: { recordaudit: unknown } }) => {
-          if (error) return reject(error);
-          Object.assign(global, { RecordAudit: orm.collections.recordaudit });
-          resolve();
-        }
-      );
-    });
-    try {
+  it('rejects invalid audit actions permanently before writing', async function () {
       const response = await service.createRecordAudit({
         auditId: '0123456789abcdef01234567',
         redboxOid: 'oid-1',
@@ -3129,14 +3104,7 @@ describe('MongoStorageService', function () {
       });
       expect(response.success).to.equal(false);
       expect(response.retryable).to.equal(false);
-      expect(response.message).to.include('Invalid new record');
-      expect(create.called).to.equal(false);
-    } finally {
-      Object.assign(global, { RecordAudit });
-      await new Promise<void>((resolve, reject) =>
-        waterline.teardown((error: Error | null) => (error ? reject(error) : resolve()))
-      );
-    }
+      expect(RecordAudit.create.called).to.equal(false);
   });
 
   it('drops unserializable audit values and handles record-audit persistence failures', async function () {

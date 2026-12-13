@@ -1,10 +1,8 @@
+import { EmailTemplateAdmin, Records, Roles } from '@researchdatabox/redbox-core/testing';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { MongoClient, ObjectId } from 'mongodb';
 import * as sinon from 'sinon';
-import { Services as AdminServices } from '@researchdatabox/redbox-core/dist/services/EmailTemplateAdminService';
-import { Services as RecordServices } from '@researchdatabox/redbox-core/dist/services/RecordsService';
-import { Services as RoleServices } from '@researchdatabox/redbox-core/dist/services/RolesService';
 import { prismaStorage } from '../helpers/prismaStorage';
 import { storage as storageConfig } from '../../src/config/storage';
 
@@ -19,7 +17,7 @@ describeMongo('Email preview record search with real Mongo storage', function ()
   let databaseName: string;
   let collection: any;
   let storage: Awaited<ReturnType<typeof prismaStorage>>;
-  let admin: AdminServices.EmailTemplateAdmin;
+  let admin: EmailTemplateAdmin;
   let globals: Map<string, unknown>;
   let sandbox: sinon.SinonSandbox;
   const brand: any = {
@@ -44,7 +42,7 @@ describeMongo('Email preview record search with real Mongo storage', function ()
 
   before(async () => {
     globals = new Map(
-      ['sails', 'BrandingConfig', 'BrandingService', 'RecordsService', 'RolesService', 'Record'].map(name => [
+      ['sails', 'BrandingService', 'RecordsService', 'RolesService'].map(name => [
         name,
         (global as any)[name],
       ])
@@ -55,7 +53,7 @@ describeMongo('Email preview record search with real Mongo storage', function ()
     collection = client.db(databaseName).collection('record');
     await collection.createIndexes(storageConfig.mongodb.indices);
     storage = await prismaStorage(client, databaseName);
-    admin = new AdminServices.EmailTemplateAdmin();
+    admin = new EmailTemplateAdmin();
     (global as any).sails = {
       ...(globals.get('sails') as any),
       config: {
@@ -73,16 +71,14 @@ describeMongo('Email preview record search with real Mongo storage', function ()
         },
       },
     };
-    (global as any).BrandingConfig = { findOne: async ({ id }: any) => [brand, foreign].find(item => item.id === id) };
     (global as any).BrandingService = { getBrandById: (id: string) => [brand, foreign].find(item => item.id === id) };
-    (global as any).Record = { tableName: 'record' };
-    (global as any).RecordsService = new RecordServices.Records().exports();
-    (global as any).RolesService = new RoleServices.Roles().exports();
+    (global as any).RecordsService = new Records().exports();
+    (global as any).RolesService = new Roles().exports();
   });
   beforeEach(async () => {
     sandbox = sinon.createSandbox();
-    sandbox.stub(require('@researchdatabox/redbox-core/dist/persistence/branding/runtime'), 'getBrandingRepository')
-      .returns({ getBrand: (global as any).BrandingConfig.findOne });
+    sandbox.stub(require('@researchdatabox/redbox-core/testing').branding, 'getBrandingRepository')
+      .returns({ getBrand: async ({ id }: { id: string }) => [brand, foreign].find(item => item.id === id) });
     await collection.deleteMany({});
   });
   afterEach(() => sandbox.restore());

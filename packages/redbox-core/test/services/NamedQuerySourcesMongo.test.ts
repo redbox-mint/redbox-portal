@@ -1,4 +1,3 @@
-import { repositoryFixtures } from '../helpers/repositoryFixtures';
 import { createRecordYoga } from '../../src/record-graphql/schema';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
@@ -6,30 +5,10 @@ import * as fs from 'node:fs/promises';
 import * as path from 'node:path';
 import { MongoClient, ObjectId } from 'mongodb';
 import * as sinon from 'sinon';
-import { NamedQueryWLDef, NamedQueryWaterlineModel } from '../../src/persistence/rows';
 import { Services } from '../../src/services/NamedQueryService';
 import { NamedQueryDefinitionError } from '../../src/services/named-query/definition';
 import { createMockSails, setupServiceTestGlobals, cleanupServiceTestGlobals } from './testHelper';
 
-interface Orm {
-  registerModel(model: unknown): void;
-  initialize(
-    config: unknown,
-    done: (error: Error | null, ontology: { collections: { namedquery: NamedQueryWaterlineModel } }) => void
-  ): void;
-  teardown(done: (error?: Error) => void): void;
-}
-const normalizeModel: (
-  definition: unknown,
-  identity: string,
-  hook: unknown,
-  sails: unknown
-) => unknown = require('sails-hook-orm/lib/validate-model-def');
-const Waterline: { new (): Orm; Collection: { extend(definition: unknown): unknown } } = require('waterline');
-
-/** Real Waterline defaults/serialization and Mongo persistence, including ORM restart.
- * Opt in with a dedicated server URL; a unique database is created and removed.
- */
 describe('named query source Mongo persistence', function () {
   this.timeout(30_000);
   const databaseName = `named_query_sources_${randomUUID().replace(/-/g, '')}`;
@@ -62,8 +41,6 @@ describe('named query source Mongo persistence', function () {
   };
   const caller = { brand, portal: 'rdmp', user: { username: 'author' }, roles: [] };
   const schema = createRecordYoga([], { getRecord: async () => null, hasViewAccess: () => false }).schema;
-  let orm: Orm | undefined;
-  let initialized = false;
   let service: Services.NamedQueryService;
   let usage: sinon.SinonStub;
   let client: MongoClient | undefined;
@@ -72,43 +49,7 @@ describe('named query source Mongo persistence', function () {
   const mockSails = createMockSails();
 
   async function start() {
-    // A process restart also clears sails-mongo's singleton model registry.
-    const adapterPath = require.resolve('sails-mongo');
-    delete require.cache[adapterPath];
-    const adapter: unknown = require(adapterPath);
-    orm = new Waterline();
-    const id = { type: 'string', columnName: '_id' };
-    // Use Sails' own normalization (validation/unique -> Waterline metadata), as on lift.
-    const hook = { normalizedDSConfigs: { default: { adapter: 'sails-mongo' } }, adapters: { 'sails-mongo': adapter } };
-    mockSails.config.models = { datastore: 'default', primaryKey: 'id', migrate: 'safe', attributes: { id } };
-    orm.registerModel(Waterline.Collection.extend(normalizeModel(NamedQueryWLDef, 'namedquery', hook, mockSails)));
-    orm.registerModel(
-      Waterline.Collection.extend(
-        normalizeModel({ identity: 'brandingconfig', attributes: {} }, 'brandingconfig', hook, mockSails)
-      )
-    );
-    const engine = orm;
-    const ontology = await new Promise<{ collections: { namedquery: NamedQueryWaterlineModel } }>((resolve, reject) =>
-      engine.initialize(
-        {
-          adapters: { mongo: adapter },
-          datastores: { default: { adapter: 'mongo', url } },
-          defaults: {
-            migrate: 'safe',
-            schema: true,
-            fetchRecordsOnCreate: true,
-            fetchRecordsOnUpdate: true,
-            fetchRecordsOnDestroy: true,
-          },
-        },
-        (error, result) => (error ? reject(error) : resolve(result))
-      )
-    );
-    initialized = true;
-    Reflect.set(globalThis, 'NamedQuery', ontology.collections.namedquery);
-    repositoryFixtures.NamedQuery = Reflect.get(globalThis, 'NamedQuery');
-    // Exercise repository writes and restart against the same database used by
-    // the independent Waterline compatibility reader.
+    client = await new MongoClient(url).connect();
     const { createCorePrismaClient } = require('../../src/persistence/prisma/client');
     const { prismaReferenceRepositories } = require('../../src/persistence/reference/PrismaReferenceRepositories');
     const refs = prismaReferenceRepositories(createCorePrismaClient(client!, databaseName));
@@ -117,11 +58,7 @@ describe('named query source Mongo persistence', function () {
     usage = sinon.stub(service, 'getUsage').resolves({});
   }
   async function stop() {
-    if (!orm || !initialized) return;
-    const engine = orm;
-    orm = undefined;
-    initialized = false;
-    await new Promise<void>((resolve, reject) => engine.teardown(error => (error ? reject(error) : resolve())));
+    await client?.close();
   }
   before(async function () {
     const server = process.env.NAMED_QUERY_TEST_MONGO_URL;
@@ -134,28 +71,24 @@ describe('named query source Mongo persistence', function () {
       getReadSchema: async () => schema,
       getBootstrapReadSchema: async () => schema,
     });
-    client = await new MongoClient(url).connect();
     await start();
   });
   after(async () => {
-    await stop();
     if (client) {
       await client.db(databaseName).dropDatabase();
       await client.close();
     }
     if (bootstrapRoot) await fs.rm(bootstrapRoot, { recursive: true, force: true });
-    delete repositoryFixtures.NamedQuery;
     cleanupServiceTestGlobals();
-    Reflect.deleteProperty(globalThis, 'NamedQuery');
     Reflect.deleteProperty(globalThis, 'RecordGraphqlService');
     sinon.restore();
   });
 
-  it('persists both sources, preserves legacy bytes, reloads after ORM restart and clears replaced source fields', async () => {
+  it('persists both sources, preserves legacy bytes, reloads after client restart and clears replaced source fields', async () => {
     await service.create(brand, 'legacy', database);
     await service.create(brand, 'explicit', { ...database, source: 'database' });
     await service.create(brand, 'graphql', graphql, caller);
-    const before = await NamedQuery.findOne({ key: `${brand.id}_legacy` });
+    const before = await client!.db(databaseName).collection('namedquery').findOne({ key: `${brand.id}_legacy` });
     assert.ok(before);
     assert.equal(before.source, null);
     // Existing rows predate the source attribute entirely. A normal edit/save
@@ -170,7 +103,7 @@ describe('named query source Mongo persistence', function () {
     const rawAfter = await storedQueries.findOne({ key: `${brand.id}_legacy` });
     assert.ok(rawAfter);
     assert.equal(Object.hasOwn(rawAfter, 'source'), false);
-    const after = await NamedQuery.findOne({ key: `${brand.id}_legacy` });
+    const after = await client!.db(databaseName).collection('namedquery').findOne({ key: `${brand.id}_legacy` });
     for (const field of ['mongoQuery', 'queryParams', 'resultObjectMapping', 'sort', 'relatedRecordFilters'] as const)
       assert.equal(after?.[field], before[field]);
     await stop();
@@ -190,7 +123,7 @@ describe('named query source Mongo persistence', function () {
       (await service.reviewUpdate(brand, 'graphql', renamed, caller)).confirmation);
     await service.update(brand, 'explicit', graphql, caller, (await service.reviewUpdate(brand, 'explicit', graphql, caller)).confirmation);
     await service.update(brand, 'explicit', database, undefined, (await service.reviewUpdate(brand, 'explicit', database)).confirmation);
-    assert.equal((await NamedQuery.findOne({ key: `${brand.id}_explicit` }))?.graphql, null);
+    assert.equal((await client!.db(databaseName).collection('namedquery').findOne({ key: `${brand.id}_explicit` }))?.graphql, null);
     assert.equal((await service.getNamedQueryConfig(brand, 'explicit'))?.source, undefined);
   });
 

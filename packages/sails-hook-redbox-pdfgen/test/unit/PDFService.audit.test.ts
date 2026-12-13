@@ -103,9 +103,9 @@ describe('PDFService Integration Audit', () => {
     const claim = sinon.stub().onFirstCall().resolves({ ...key, renderOptions: options }).onSecondCall().resolves(null);
     const register = sinon.stub().resolves(true);
     const read = sinon.stub().resolves([]);
-    const { renditionJobOperations } = require('@researchdatabox/redbox-core/dist/persistence/rendition-job/PrismaRenditionJobRepository');
+    const { renditionJobOperations } = require('@researchdatabox/redbox-core/testing');
     const repository = renditionJobOperations({ updateOne: update, findOneAndUpdate: claim, insertOne: register }, read);
-    const access = sinon.stub(require('@researchdatabox/redbox-core/dist/persistence/rendition-job/runtime'), 'getRenditionJobRepository').returns(repository);
+    const access = sinon.stub(require('@researchdatabox/redbox-core/testing').rendition, 'getRenditionJobRepository').returns(repository);
     globalAny.sails.services.recordsservice = { getMeta: sinon.stub().resolves(record) };
     pdfService.DatastreamService.listDatastreams = sinon.stub().resolves([{ fileId: 'stored' }]);
     return { record, key, update, claim, register, read, access };

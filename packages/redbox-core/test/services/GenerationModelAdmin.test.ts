@@ -1,3 +1,6 @@
+import { repositoryFixtures, scopeRepositoryFixtures } from '../helpers/repositoryFixtures';
+import { rejectPublishedUpdate } from '../../src/model/generation/generation-model-helpers';
+import { normalizeConnection, normalizeDeployment } from '../../src/model/generation/GenerationModels';
 import { installProfileFixture } from './generation-profile-fixture';
 import { installModelFixture } from './generation-model-fixture';
 import { strict as assert } from 'node:assert';
@@ -8,8 +11,6 @@ import { Services as ProfileServices } from '../../src/services/GenerationProfil
 import { Services as SecretServices } from '../../src/services/GenerationSecretResolverService';
 import { FakeGenerationProvider } from '../../src/services/generation/providers/FakeGenerationProvider';
 import { GenerationError, canonicalHash } from '../../src/model/generation';
-import { GenerationModelConnectionWLDef } from '../../src/persistence/rows';
-import { GenerationModelDeploymentWLDef } from '../../src/persistence/rows';
 import { generationDeploymentContent } from '../../src/model/generation/generation-model-helpers';
 import { createMockSails } from './testHelper';
 
@@ -20,33 +21,34 @@ const rejects = (promise: Promise<unknown>, code = 'GENERATION_REQUEST_INVALID')
   assert.rejects(promise, (error: GenerationError) => error instanceof GenerationError && error.code === code);
 
 describe('Generation model Admin service', () => {
+  scopeRepositoryFixtures('GenerationModelConnection', 'GenerationModelDeployment', 'GenerationProfile', 'GenerationProfileVersion');
   let service: Services.GenerationModelService;
   let tables: Record<string, any[]>;
   let originals: Map<string, unknown>;
   let health: sinon.SinonStub;
   let invoke: sinon.SinonStub;
-  function install(name: string, definition?: any) {
+  function install(name: string, normalize?: typeof normalizeConnection) {
     tables[name] = [];
     const rows = tables[name];
     const matches = (row: any, criteria: any) => Object.entries(criteria).every(([key, value]: [string, any]) =>
       value === null ? row[key] == null : value && typeof value === 'object' && 'in' in value ? value.in.includes(row[key]) : row[key] === value);
-    const hook = (name: string, values: any) => new Promise<void>((resolve, reject) => {
-      if (!definition?.[name]) return resolve();
-      definition[name](values, (error?: Error) => error ? reject(error) : resolve());
+    const hook = (values: any, patch = false) => new Promise<void>((resolve, reject) => {
+      if (!normalize) return resolve();
+      (patch && normalize === normalizeDeployment ? rejectPublishedUpdate : normalize)(values, (error?: Error) => error ? reject(error) : resolve());
     });
-    Reflect.set(globalThis, name, {
+    Reflect.set(repositoryFixtures, name, {
       destroyOne: async (criteria: any) => { const index = rows.findIndex(row => matches(row, criteria)); return index < 0 ? undefined : rows.splice(index, 1)[0]; },
       destroy: async (criteria: any) => { for (let i = rows.length - 1; i >= 0; i--) if (matches(rows[i], criteria)) rows.splice(i, 1); },
       find: async (criteria: any) => structuredClone(rows.filter(row => matches(row, criteria))),
       findOne: async (criteria: any) => structuredClone(rows.find(row => matches(row, criteria))),
       create: (values: any) => ({ fetch: async () => {
         const row = { id: name + (rows.length + 1), ...structuredClone(values) };
-        await hook('beforeCreate', row);
+        await hook(row);
         if (name === 'GenerationModelConnection' && rows.some(r => r.brandId === row.brandId && r.key === row.key)) throw Object.assign(new Error('Duplicate connection'), { code: 'E_UNIQUE' });
         rows.push(row); return structuredClone(row);
       } }),
       updateOne: (criteria: any) => ({ set: async (values: any) => {
-        await hook('beforeUpdate', values);
+        await hook(values, true);
         const row = rows.find(row => matches(row, criteria));
         if (!row) return undefined;
         Object.assign(row, structuredClone(values)); return structuredClone(row);
@@ -56,12 +58,12 @@ describe('Generation model Admin service', () => {
   beforeEach(() => {
     installProfileFixture();
     installModelFixture();
-    originals = new Map(['sails', 'GenerationModelConnection', 'GenerationModelDeployment', 'GenerationProfile', 'GenerationProfileVersion', 'AppConfigService']
+    originals = new Map(['sails', 'AppConfigService']
       .map(name => [name, Reflect.get(globalThis, name)]));
     const mock = createMockSails(); mock.config.generation = structuredClone(generation); mock.config.generation.enabled = true;
     Reflect.set(globalThis, 'sails', mock);
-    tables = {}; install('GenerationModelConnection', GenerationModelConnectionWLDef);
-    install('GenerationModelDeployment', GenerationModelDeploymentWLDef); install('GenerationProfile'); install('GenerationProfileVersion');
+    tables = {}; install('GenerationModelConnection', normalizeConnection);
+    install('GenerationModelDeployment', normalizeDeployment); install('GenerationProfile'); install('GenerationProfileVersion');
     tables.GenerationModelConnection.push({ id: 'c1', brandId: 'a', ...connectionDraft(), endpoint: 'https://openrouter.ai/api/v1',
       nameLower: 'provider', createdBy: 'actor', updatedBy: 'actor', updatedAt: '2026-11-17T00:00:00Z', dataPolicy: { retentionDays: 0 } });
     process.env.AI_MODELS_TEST_KEY = 'RESOLVED_PRIVATE_CREDENTIAL';
@@ -298,7 +300,7 @@ describe('Generation model Admin service', () => {
   });
   it('guards the draft write atomically against changes after reading', async () => {
     const row = await create();
-    sinon.stub(GenerationModelDeployment, 'updateOne').returns({ set: async () => undefined } as any);
+    sinon.stub(repositoryFixtures.GenerationModelDeployment, 'updateOne').returns({ set: async () => undefined } as any);
     await rejects(service.updateDeploymentDraft('a', row.id, { ...modelDraft(), expectedContentHash: row.contentHash }), 'GENERATION_TARGET_CONFLICT');
   });
   for (const status of ['published','retired']) {
@@ -418,9 +420,9 @@ describe('Generation model Admin service', () => {
     const saved = operation === 'save' ? await create() : undefined;
     tables.GenerationModelConnection.push({ ...tables.GenerationModelConnection[0], id: 'c2', key: 'second' });
     const method = operation === 'create' ? 'create' : 'updateOne';
-    const original = (GenerationModelDeployment as any)[method].bind(GenerationModelDeployment);
+    const original = repositoryFixtures.GenerationModelDeployment[method].bind(repositoryFixtures.GenerationModelDeployment);
     let intercepted = false;
-    sinon.stub(GenerationModelDeployment, method as any).callsFake((...args: any[]) => {
+    sinon.stub(repositoryFixtures.GenerationModelDeployment, method as any).callsFake((...args: any[]) => {
       const query = original(...args); const terminal = method === 'create' ? 'fetch' : 'set';
       return { [terminal]: async (...values: any[]) => {
         if (!intercepted) { intercepted = true; assert.equal((await service.deleteConnection('a', 'c2')).deleted, true); }

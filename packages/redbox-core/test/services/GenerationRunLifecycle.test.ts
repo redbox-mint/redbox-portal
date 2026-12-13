@@ -1,3 +1,4 @@
+import { repositoryFixtures, scopeRepositoryFixtures } from '../helpers/repositoryFixtures';
 import { installActorRepositoryMock } from '../helpers/identityMock';
 import { installRunFixture } from './generation-run-fixture';
 import { installProfileFixture } from './generation-profile-fixture';
@@ -15,7 +16,8 @@ const past = '2020-01-01T00:00:00.000Z';
 const future = '2099-01-01T00:00:00.000Z';
 
 describe('Generation run lifecycle', () => {
-  const globalNames = ['sails', 'GenerationRun', 'GenerationRunArtifact', 'GenerationProfileVersion', 'GenerationBinding', 'User', 'BrandingService'];
+  scopeRepositoryFixtures('GenerationBinding', 'GenerationProfileVersion', 'GenerationRun', 'GenerationRunArtifact');
+  const globalNames = ['sails', 'BrandingService'];
   let originals: Map<string, unknown>;
   let rows: Array<Record<string, any>>;
   let artifacts: Array<Record<string, any>>;
@@ -89,7 +91,7 @@ describe('Generation run lifecycle', () => {
         agendaqueueservice: { now: sinon.stub().resolves({ attrs: { id: 'job-1' } }) },
       },
     });
-    Reflect.set(globalThis, 'GenerationRun', {
+    Reflect.set(repositoryFixtures, 'GenerationRun', {
       create: (values: Record<string, unknown>) => ({ fetch: async () => {
         const row = { id: `run-${rows.length + 1}`, createdAt: new Date().toISOString(), admissionPending: false, ...structuredClone(values) };
         rows.push(row);
@@ -110,7 +112,7 @@ describe('Generation run lifecycle', () => {
         return structuredClone(row);
       } }),
     });
-    Reflect.set(globalThis, 'GenerationRunArtifact', {
+    Reflect.set(repositoryFixtures, 'GenerationRunArtifact', {
       create: (values: Record<string, unknown>) => ({ fetch: async () => {
         const artifact = { id: 'artifact-1', ...structuredClone(values) };
         artifacts.push(artifact);
@@ -128,10 +130,9 @@ describe('Generation run lifecycle', () => {
         return structuredClone(artifact);
       } }),
     });
-    Reflect.set(globalThis, 'GenerationProfileVersion', { findOne: sinon.stub().resolves(profile) });
-    Reflect.set(globalThis, 'GenerationBinding', { findOne: sinon.stub().callsFake(async () => binding) });
-    installActorRepositoryMock();
-    Reflect.set(globalThis, 'User', { findOne: () => ({ populate: async () => ({ id: actor.userId, roles: [{ name: 'Researcher' }] }) }) });
+    Reflect.set(repositoryFixtures, 'GenerationProfileVersion', { findOne: sinon.stub().resolves(profile) });
+    Reflect.set(repositoryFixtures, 'GenerationBinding', { findOne: sinon.stub().callsFake(async () => binding) });
+    installActorRepositoryMock({ findOne: () => ({ populate: async () => ({ id: actor.userId, roles: [{ name: 'Researcher' }] }) }) });
     Reflect.set(globalThis, 'BrandingService', { getBrandById: () => ({ id: actor.brandId }) });
     service = new RunServices.GenerationRunService();
   });
@@ -151,7 +152,7 @@ describe('Generation run lifecycle', () => {
       runtime.config.generation.limits.perUserDailyRuns = 1;
       const holder = failure === 'defaults' ? runtime.services.generationcontextservice
         : failure === 'encryption' ? runtime.services.generationcryptoservice
-        : failure === 'artifact' ? Reflect.get(globalThis, 'GenerationRunArtifact')
+        : failure === 'artifact' ? repositoryFixtures.GenerationRunArtifact
         : runtime.services.generationbindingservice;
       const method = failure === 'defaults' ? 'buildQuestionDefaults' : failure === 'encryption' ? 'encrypt'
         : failure === 'artifact' ? 'create' : 'buildTargetUrl';
@@ -195,10 +196,10 @@ describe('Generation run lifecycle', () => {
       profileId: 'profile-1', sourceRecordType: 'activity', sourceModes,
       sourceRelationship: { sourceSlotId: 'activity', metadataPointer: '/activity' }, action: {},
     });
-    const profile = await GenerationProfileVersion.findOne({ id: 'profile-1' });
+    const profile = await repositoryFixtures.GenerationProfileVersion.findOne({ id: 'profile-1' });
     profile!.definition.sourceSlots = [{ id: 'activity', recordType: 'activity', allowedPaths: ['/summary'], maxBytes: 1024 }];
-    Reflect.set(globalThis, 'GenerationProfileVersion', { findOne: sinon.stub().resolves(profile) });
-    Reflect.set(globalThis, 'GenerationBinding', {
+    Reflect.set(repositoryFixtures, 'GenerationProfileVersion', { findOne: sinon.stub().resolves(profile) });
+    Reflect.set(repositoryFixtures, 'GenerationBinding', {
       find: sinon.stub().resolves([binding]), findOne: sinon.stub().resolves(binding),
     });
     const records = {

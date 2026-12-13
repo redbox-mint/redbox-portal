@@ -44,13 +44,13 @@ export function installIdentityRepositoryMock() {
     findOrCreateWorkspace: (criteria: object, values: object) =>
       execute(model('workspaceapp').findOrCreate(criteria, values)),
     memberships: async (key: string, ids: unknown[]) => {
-      const junction = (sails.models as any).memberships;
+      const junction = repositoryFixtures.memberships;
       const [user, role] = Object.keys(junction.schema);
       const rows = await junction.find({ [key === 'user_roles' ? user : role]: ids });
       return rows.map((row: any) => ({ user_roles: row[user], role_users: row[role] }));
     },
     changeMembership: async (userFK: string, roleFK: string, replacement?: string) => {
-      const junction = (sails.models as any).memberships;
+      const junction = repositoryFixtures.memberships;
       return replacement ? junction.updateOne({userFK, roleFK}).set({roleFK: replacement}) : junction.destroyOne({userFK, roleFK});
     },
     addMemberships: (side: string, id: unknown, members: unknown[]) => membership('addToCollection', side, id, members),
@@ -74,10 +74,10 @@ export function installIdentityRepositoryMock() {
 }
 
 /** Bridge the actor fixtures used by authorization tests to the identity repository. */
-export function installActorRepositoryMock() {
+export function installActorRepositoryMock(actor: { findOne(criteria: object): any }) {
   sinon.stub(require('../../src/persistence/identity/runtime'), 'getIdentityRepositories').returns({
     one: (_entity: 'user', criteria: object, options?: { populate?: string[] }) => {
-      const query = (globalThis as any).User.findOne(criteria);
+      const query = actor.findOne(criteria);
       return options?.populate?.includes('roles') ? query.populate('roles') : query;
     },
   });

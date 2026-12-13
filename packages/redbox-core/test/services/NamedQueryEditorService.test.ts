@@ -72,7 +72,7 @@ describe('NamedQueryEditorService', () => {
   let links: { find: sinon.SinonStub };
   let foreign: { attributes: { branding: object }; find: sinon.SinonStub; count: sinon.SinonStub };
   let relations: { getRelatedRecords: sinon.SinonStub };
-  let previous: Record<'query' | 'editor' | 'model' | 'links', unknown>;
+  let previous: Record<'query' | 'editor', unknown>;
   const validate = (definition: unknown, extra: Partial<NamedQueryDraftRequest> = {}) =>
     editor.validateDraft(brand, 'rdmp', caller, { definition, guidance: { recordType: 'rdmp' }, ...extra });
 
@@ -80,8 +80,6 @@ describe('NamedQueryEditorService', () => {
     previous = {
       query: Reflect.get(globalThis, 'NamedQueryService'),
       editor: Reflect.get(globalThis, 'NamedQueryEditorService'),
-      model: Reflect.get(globalThis, 'NamedQuery'),
-      links: Reflect.get(globalThis, 'UserLink'),
     };
     fields = {
       describeFields: sinon.stub().resolves(schema),
@@ -143,9 +141,8 @@ describe('NamedQueryEditorService', () => {
     Object.assign(globalThis, {
       NamedQueryService: executor,
       NamedQueryEditorService: editor,
-      NamedQuery: repositoryFixtures.NamedQuery = saved,
-      UserLink: links,
     });
+    repositoryFixtures.NamedQuery = saved;
   });
   afterEach(() => {
     sinon.restore();
@@ -156,8 +153,6 @@ describe('NamedQueryEditorService', () => {
     Object.assign(globalThis, {
       NamedQueryService: previous.query,
       NamedQueryEditorService: previous.editor,
-      NamedQuery: previous.model,
-      UserLink: previous.links,
     });
   });
 

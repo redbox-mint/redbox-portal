@@ -1,3 +1,4 @@
+import { repositoryFixtures, scopeRepositoryFixtures } from '../helpers/repositoryFixtures';
 import { installActorRepositoryMock } from '../helpers/identityMock';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
@@ -24,6 +25,7 @@ import { installProfileFixture } from './generation-profile-fixture';
 
 const mongoUrl = process.env.GENERATION_PROVENANCE_TEST_MONGO_URL || process.env.MONGO_TEST_URL;
 (mongoUrl ? describe : describe.skip)('Generation provenance Mongo lifecycle', function () {
+  scopeRepositoryFixtures('GenerationProfileVersion', 'GenerationBinding', 'GenerationModelDeployment', 'GenerationModelConnection');
   this.timeout(30000);
   const brandId = 'Tenant-A',
     targetOid = 'record',
@@ -145,10 +147,9 @@ const mongoUrl = process.env.GENERATION_PROVENANCE_TEST_MONGO_URL || process.env
     await ensureGenerationRunPersistenceIndexes(app);
     await initializeGenerationRunPersistence(app);
     installProfileFixture();
-    installActorRepositoryMock();
-    fixture('User', { findOne: () => ({ populate: async () => ({ roles: [{ name: 'Editor' }] }) }) });
+    installActorRepositoryMock({ findOne: () => ({ populate: async () => ({ roles: [{ name: 'Editor' }] }) }) });
     fixture('BrandingService', { getBrandById: () => brand });
-    fixture('GenerationBinding', {
+    Reflect.set(repositoryFixtures, 'GenerationBinding', {
       findOne: async () => ({
         enabled: true,
         targetRecordType: 'plan',
@@ -156,7 +157,7 @@ const mongoUrl = process.env.GENERATION_PROVENANCE_TEST_MONGO_URL || process.env
         targetStartingWorkflowStage: 'draft',
       }),
     });
-    fixture('GenerationProfileVersion', {
+    Reflect.set(repositoryFixtures, 'GenerationProfileVersion', {
       findOne: async () => ({ definition: { documentSources: {}, sourceSlots: [] } }),
     });
     const _id = new ObjectId(),

@@ -1,20 +1,10 @@
 import { expect } from 'chai';
-import { GenerationModelConnectionWLDef } from '../../src/persistence/rows';
+import { normalizeConnection, DEFAULT_CONNECTION_TIMEOUT_MS } from '../../src/model/generation/GenerationModels';
 
-type ConnectionDefinition = {
-  attributes: Record<string, { defaultsTo?: unknown }>;
-  beforeCreate?: (record: Record<string, unknown>, callback: (error?: Error) => void) => void;
-  beforeUpdate?: (record: Record<string, unknown>, callback: (error?: Error) => void) => void;
-};
-
-// Run the exported lifecycle hooks used by Waterline rather than a service-only stub.
 describe('Generation connection timeout lifecycle', () => {
-  const definition = GenerationModelConnectionWLDef as ConnectionDefinition;
-  function run(hook: 'beforeCreate' | 'beforeUpdate', values: Record<string, unknown>): Error | undefined {
-    const callback = definition[hook];
-    if (!callback) throw new Error(`Missing ${hook} lifecycle hook`);
+  function run(_hook: 'beforeCreate' | 'beforeUpdate', values: Record<string, unknown>): Error | undefined {
     let failure: Error | undefined;
-    callback(values, error => { failure = error; });
+    normalizeConnection(values, error => { failure = error; });
     return failure;
   }
   for (const hook of ['beforeCreate', 'beforeUpdate'] as const) {
@@ -57,7 +47,7 @@ describe('Generation connection timeout lifecycle', () => {
     }
   }
   it('retains the 90000ms schema default and permits an omitted create timeout', () => {
-    expect(definition.attributes.timeoutMs.defaultsTo).to.equal(90_000);
+    expect(DEFAULT_CONNECTION_TIMEOUT_MS).to.equal(90_000);
     const values = { brandId: 'brand-1', key: 'connection', name: 'Connection' };
     expect(run('beforeCreate', values)).to.equal(undefined);
     expect(values).not.to.have.property('timeoutMs');

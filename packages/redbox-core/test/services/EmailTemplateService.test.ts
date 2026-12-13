@@ -15,7 +15,7 @@ import {
 import { Services as EmailServices, curateEmailRecordData } from '../../src/services/EmailService';
 import { Services as NotificationServices, EmailChannel } from '../../src/services/IntegrationNotificationService';
 import { Controllers as EmailControllers } from '../../src/controllers/EmailController';
-import { EmailTemplateWLDef } from '../../src/persistence/rows';
+import { emailIndexes } from '../../src/persistence/email/preflight';
 import { coreBootstrap } from '../../src/bootstrap';
 import { createMockSails, setupServiceTestGlobals, cleanupServiceTestGlobals } from './testHelper';
 
@@ -87,7 +87,8 @@ describe('Email template overrides', () => {
   });
 
   it('keeps registration compatible and bootstraps without a Waterline datastore', async () => {
-    assert.equal(EmailTemplateWLDef.attributes.uid.unique, true);
+    assert.deepEqual(emailIndexes.find(index => index.collection === 'emailtemplate' && index.unique)?.keys,
+      { brandId: 1, templateId: 1 });
     await service.bootstrap();
     await service.create('a', 'notice', content('Stored'));
     assert.equal((await render('a')).subject, 'Stored Reader');

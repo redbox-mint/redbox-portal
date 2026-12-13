@@ -5,7 +5,6 @@ import { installIdentityRepositoryMock } from '../helpers/identityMock';
 import * as sinon from 'sinon';
 import * as AuthorizedEmailAccess from '../../src/utilities/AuthorizedEmailAccess';
 import { of, throwError, Subject, EMPTY, Observable, firstValueFrom } from 'rxjs';
-import { UserWLDef } from '../../src/persistence/rows';
 import {
   setupServiceTestGlobals,
   cleanupServiceTestGlobals,
@@ -101,13 +100,13 @@ describe('UsersService', function () {
     };
 
     findMemberships = sinon.stub().resolves([]);
-    mockSails.models = { memberships: {
+    repositoryFixtures.memberships = {
       schema: {
         member: { columnName: 'user_column', references: 'user' },
         permission: { columnName: 'role_column', references: 'role' },
       },
       find: findMemberships,
-    } };
+    };
 
     setupServiceTestGlobals(mockSails);
     repositoryFixtures.User = mockUser;
@@ -172,6 +171,7 @@ describe('UsersService', function () {
   afterEach(function () {
     cleanupServiceTestGlobals();
     delete repositoryFixtures.User;
+    delete repositoryFixtures.memberships;
     delete repositoryFixtures.UserAudit;
     delete repositoryFixtures.UserLink;
     delete repositoryFixtures.Record;

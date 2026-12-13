@@ -1,4 +1,5 @@
-import { requireWaterlineRows } from '../../src/services/generation/require-service';
+import { repositoryFixtures } from '../helpers/repositoryFixtures';
+import { requireRepositoryRows } from '../../src/services/generation/require-service';
 import sinon from 'sinon';
 import * as runtime from '../../src/persistence/generation-model/runtime';
 import type { GenerationModelRepository } from '../../src/persistence/generation-model/GenerationModelRepository';
@@ -7,14 +8,14 @@ import { generationDeploymentContent } from '../../src/model/generation/generati
 
 // Reuse the suites' scoped in-memory tables, including their race interceptors.
 export function installModelFixture() {
-  const provider = () => GenerationModelConnection;
-  const version = () => GenerationModelDeployment;
+  const provider = () => repositoryFixtures.GenerationModelConnection;
+  const version = () => repositoryFixtures.GenerationModelDeployment;
   const scope = ({ brandId, id }: { brandId: string; id: string }) => ({ brandId, id });
   const repository: GenerationModelRepository = {
     connection: async (brandId, id, enabled) =>
       provider().findOne({ brandId, id, ...(enabled ? { enabled: true } : {}) }),
     provider: async (brandId, key) => provider().findOne({ brandId, key }),
-    connections: async brandId => requireWaterlineRows(await provider().find({ brandId }), 'connection'),
+    connections: async brandId => requireRepositoryRows(await provider().find({ brandId }), 'connection'),
     createConnection: async (input, reservation) =>
       provider()
         .create({ ...input, deletionClaim: reservation, nameLower: input.name.toLowerCase() })
@@ -52,7 +53,7 @@ export function installModelFixture() {
     deployment: async (brandId, id, published) =>
       version().findOne({ brandId, id, ...(published ? { status: 'published' } : {}) }),
     deployments: async (brandId, filter) =>
-      requireWaterlineRows(
+      requireRepositoryRows(
         await version().find({ brandId, ...(filter && 'published' in filter ? { status: 'published' } : filter) }),
         'deployment'
       ),

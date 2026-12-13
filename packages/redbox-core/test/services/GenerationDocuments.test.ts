@@ -10,7 +10,7 @@ import { Services as Profiles } from '../../src/services/GenerationProfileServic
 import { Services as Schema } from '../../src/services/GenerationSchemaService';
 import { Services as Prompt } from '../../src/services/GenerationPromptService';
 import { extractGenerationDocument } from '../../src/services/generation/document-extractor';
-import { GenerationBindingWLDef } from '../../src/persistence/rows';
+import { normalizeBinding as validate } from '../../src/model/generation/GenerationProfiles';
 
 const policy: GenerationDocumentPolicy = {
   formats: ['pdf', 'docx', 'txt'],
@@ -206,10 +206,6 @@ describe('Generation document sources', function () {
   });
 
   it('accepts omitted record options materialised as null by Waterline', () => {
-    const validate = Reflect.get(GenerationBindingWLDef, 'beforeCreate') as (
-      values: Record<string, unknown>,
-      callback: (error?: Error) => void
-    ) => void;
     const callback = sinon.spy();
     validate({ sourceModes: null, sourceRelationship: null, sourceValueMappings: null }, callback);
     expect(callback.calledOnceWithExactly()).to.equal(true);

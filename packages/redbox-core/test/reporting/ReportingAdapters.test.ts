@@ -33,8 +33,7 @@ describe('Reporting REST and Solr adapters', () => {
     execute.resolves({ count: 10 });
     schema.reset();
     schema.resolves({ fields: [] });
-    installActorRepositoryMock();
-    Reflect.set(globalThis, 'User', {
+    installActorRepositoryMock({
       findOne: sinon.stub().returns({ populate: sinon.stub().resolves(principal.user) }),
     });
     Reflect.set(globalThis, 'UsersService', { getEffectiveUser: sinon.stub().returns(of(principal.user)) });

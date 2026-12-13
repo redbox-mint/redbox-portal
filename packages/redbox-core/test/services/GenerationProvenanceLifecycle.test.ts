@@ -1,3 +1,4 @@
+import { repositoryFixtures, scopeRepositoryFixtures } from '../helpers/repositoryFixtures';
 import { installActorRepositoryMock } from '../helpers/identityMock';
 import * as provenanceRuntime from '../../src/persistence/generation-provenance/runtime';
 import { installRunFixture } from './generation-run-fixture';
@@ -12,8 +13,8 @@ import type { FormConfigFrame } from '@researchdatabox/sails-ng-common';
 
 // Real service lifecycle over scoped rows, with database failures and interrupted ownership.
 describe('Generation provenance commit recovery', () => {
-  const names = ['sails', 'GenerationRun', 'GenerationRunArtifact', 'GenerationBinding', 'GenerationProfileVersion',
-    'GenerationFieldProvenance', 'User', 'BrandingService'];
+  scopeRepositoryFixtures('GenerationBinding', 'GenerationFieldProvenance', 'GenerationProfileVersion', 'GenerationRun', 'GenerationRunArtifact');
+  const names = ['sails', 'BrandingService'];
   const actor = { brandId: 'brand-1', userId: 'user-1', username: 'researcher', branding: 'default', portal: 'rdmp', roles: ['Editor'] };
   let originals: Map<string, unknown>;
   let run: Record<string, any>;
@@ -62,7 +63,7 @@ describe('Generation provenance commit recovery', () => {
     Reflect.set(globalThis, 'sails', { config: { workflow: { plan: { draft: { starting: true, config: {
       workflow: { stage: 'draft' }, authorization: { editRoles: ['Editor'] },
     } } } }, log: { createNamespaceLogger: () => logger, customLogger: logger } }, log: logger, services: {} });
-    Reflect.set(globalThis, 'GenerationRun', {
+    Reflect.set(repositoryFixtures, 'GenerationRun', {
       findOne: async (criteria: Record<string, any>) => matches(run, criteria) ? structuredClone(run) : null,
       updateOne: (criteria: Record<string, any>) => ({ set: async (changes: Record<string, any>) => {
         beforeRunUpdate?.();
@@ -76,7 +77,7 @@ describe('Generation provenance commit recovery', () => {
       if (!artifact || !matches(artifact, criteria)) return null;
       Object.assign(artifact, changes); return structuredClone(artifact);
     } }));
-    Reflect.set(globalThis, 'GenerationRunArtifact', {
+    Reflect.set(repositoryFixtures, 'GenerationRunArtifact', {
       findOne: async () => artifact && structuredClone(artifact), destroy, updateOne: artifactUpdate,
     });
     sinon.stub(provenanceRuntime, 'getGenerationProvenanceRepository').returns({
@@ -95,11 +96,10 @@ describe('Generation provenance commit recovery', () => {
         return structuredClone(row);
       },
     });
-    Reflect.set(globalThis, 'GenerationBinding', { findOne: async () => ({ enabled: true, targetRecordType: 'plan',
+    Reflect.set(repositoryFixtures, 'GenerationBinding', { findOne: async () => ({ enabled: true, targetRecordType: 'plan',
       targetStartingWorkflowStage: 'draft', allowedRoles: ['Editor'] }) });
-    Reflect.set(globalThis, 'GenerationProfileVersion', { findOne: async () => ({ definition: { documentSources: {}, sourceSlots: [] } }) });
-    installActorRepositoryMock();
-    Reflect.set(globalThis, 'User', { findOne: () => ({ populate: async () => ({ roles: [{ name: 'Editor' }] }) }) });
+    Reflect.set(repositoryFixtures, 'GenerationProfileVersion', { findOne: async () => ({ definition: { documentSources: {}, sourceSlots: [] } }) });
+    installActorRepositoryMock({ findOne: () => ({ populate: async () => ({ roles: [{ name: 'Editor' }] }) }) });
     Reflect.set(globalThis, 'BrandingService', { getBrandById: () => ({ id: actor.brandId }) });
     sails.services.recordsservice = { getMeta: async () => ({ metadata: savedMetadata,
       metaMetadata: { brandId: actor.brandId, type: 'plan', createdBy: actor.username } }), hasViewAccess: () => true, hasEditAccess: () => true };
