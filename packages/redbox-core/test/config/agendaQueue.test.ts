@@ -52,3 +52,22 @@ describe('Agenda record audit recovery backoff', function () {
     expect(backoff({ attempt: 100, error: new Error('Mongo unavailable'), jobName: '', jobData: {} })).to.equal(300000);
   });
 });
+
+describe('Agenda standalone defaults', function () {
+  it('keeps nested host settings and generation overrides separate from offline jobs', function () {
+    const { agendaQueueDefaultJobs, createAgendaJobs } = require('../../src/config/agendaQueueJobs');
+    const { agendaQueueDefaultOptions } = require('../../src/config/agendaQueueDefaults');
+    expect(Object.keys(agendaQueueDefaultJobs)).to.have.length(25);
+    expect(agendaQueueDefaultOptions).not.to.equal(agendaQueue.options);
+    for (const [name, job] of Object.entries(agendaQueue.jobs)) {
+      const offline = agendaQueueDefaultJobs[name];
+      expect(offline.fnName).to.equal(job.fnName);
+      if (job.options) expect(offline.options).not.to.equal(job.options);
+      if (job.schedule) expect(offline.schedule).not.to.equal(job.schedule);
+    }
+    const custom = createAgendaJobs({ concurrency: 8, lockLifetimeMs: 45000 });
+    const generation = 'GenerationRunService-Execute';
+    expect(custom[generation].options).to.deep.equal({ concurrency: 8, lockLimit: 8, lockLifetime: 45000 });
+    expect(agendaQueueDefaultJobs[generation].options).to.deep.equal({ concurrency: 2, lockLimit: 2, lockLifetime: 120000 });
+  });
+});

@@ -137,7 +137,7 @@
   "scripts": {
     "typecheck:application": "tsc --noEmit -p test/tsconfig.application.json",
     "test:application": "TS_NODE_PROJECT=test/tsconfig.application.json mocha --no-config --node-option no-experimental-strip-types --require ts-node/register/transpile-only test/application/Application.test.ts test/application/Initialization.test.ts test/application/Quiesce.test.ts test/queues/ScheduledWork.test.ts",
-    "test:application:mongo": "TS_NODE_PROJECT=test/tsconfig.application.json mocha --no-config --node-option no-experimental-strip-types --require ts-node/register/transpile-only test/application/ApplicationMongo.ts test/application/InitializationMongo.ts",
+    "test:application:mongo": "TS_NODE_PROJECT=test/tsconfig.application.json mocha --no-config --node-option no-experimental-strip-types --require ts-node/register/transpile-only test/application/ApplicationMongo.ts test/application/InitializationMongo.ts test/queues/AgendaIndexesMongo.ts",
     "harvest:indexes:preflight": "node scripts/harvest-indexes-preflight.cjs",
     "test": "TS_NODE_PROJECT=test/tsconfig.json mocha",
     "test:record-contracts": "prettier --check \"scripts/verify-record-contract-coverage.ts\" && npm run typecheck:record-contracts && npm run typecheck:record-schema-tests && TS_NODE_PROJECT=scripts/tsconfig.json node --no-experimental-strip-types -r ts-node/register/transpile-only scripts/verify-record-contract-coverage.ts",
