@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { scheduledJobs } from 'node-schedule';
-import { ScheduledWork } from '../../src/queues/ScheduledWork';
+import { ScheduledWork } from '../../src/queues';
 import { ApplicationRuntime } from '../../src/application';
 
 describe('owned cron activation', () => {

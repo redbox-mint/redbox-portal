@@ -359,7 +359,12 @@ mongoDescribe('Figshare durable worker against Mongo and controlled HTTP', funct
     const agenda = await useMongoQueue();
     await scheduleFigshareDelivery('record-1', 'brand-1', new Date(Date.now() + 900000));
     const saveJob = agenda.db.saveJob.bind(agenda.db);
-    agenda.db.saveJob = async () => { throw Object.assign(new Error('E11000 duplicate key: agenda_pending_delivery'), { code: 11000 }); };
+    // Compete with the winner on the real partial index so the driver supplies
+    // the precise namespace, physical constraint and key pattern.
+    agenda.db.saveJob = async job => {
+      await db.collection('agendaJobs').insertOne({ name: job.name, data: job.data, nextRunAt: job.nextRunAt });
+      throw new Error('Expected the pending delivery index to reject the competing insert.');
+    };
     try { await scheduleFigshareDelivery('record-1', 'brand-1'); }
     finally { agenda.db.saveJob = saveJob; }
     const after = await db.collection('agendaJobs').findOne({ 'data.oid': 'record-1' });

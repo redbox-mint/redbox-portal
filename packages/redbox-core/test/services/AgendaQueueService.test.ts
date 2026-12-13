@@ -31,7 +31,7 @@ describe('AgendaQueueService', function () {
   });
 
   beforeEach(function () {
-    sinon.stub(persistenceRuntime, 'mongoDatabase').callsFake(async () => ({ collection: sinon.stub().returns({ createIndex: sinon.stub().resolves() }) }) as unknown as import('mongodb').Db);
+    sinon.stub(persistenceRuntime, 'mongoDatabase').callsFake(async () => ({ listCollections: () => ({ next: async () => null }), collection: sinon.stub().returns({ createIndex: sinon.stub().resolves() }) }) as unknown as import('mongodb').Db);
     (global as any).sails = createMockSails();
     originalLodash = Object.getOwnPropertyDescriptor(globalThis, '_');
     (global as any)._ = require('lodash');
@@ -1151,6 +1151,21 @@ describe('AgendaQueueService', function () {
     });
   });
 
+  it('defines scheduled jobs without logging configured payloads', function () {
+    const service = new Services.AgendaQueue();
+    const agenda = createAgendaStub();
+    Reflect.set(service, 'agendas', { mongodb: agenda });
+    Reflect.set(sails.services, 'fixture', { noop: async () => {} });
+    const data = { authorization: 'private-scheduled-provider-token', record: { title: 'private-record' } };
+    service.defineJobs([{ name: 'scheduled-fixture', fnName: 'fixture.noop',
+      schedule: { method: 'every', intervalOrSchedule: '1 minute', data } }]);
+    assert.equal(agenda.define.firstCall.args[0], 'scheduled-fixture');
+    assert.equal(typeof agenda.define.firstCall.args[1], 'function');
+    const diagnostics = JSON.stringify((sails.log.verbose as sinon.SinonStub).args);
+    assert.match(diagnostics, /scheduled-fixture/);
+    assert.doesNotMatch(diagnostics, /private-scheduled-provider-token|private-record/);
+  });
+
   describe('config parsing', function () {
     it('keeps Figshare dispatcher and delivery jobs on Mongo when ordinary jobs use SQS', function () {
       expect(agendaQueue.jobs['Figshare-SyncRecord'].backend).to.equal('mongodb');
@@ -1194,7 +1209,7 @@ describe('AgendaQueueService', function () {
       const { MongoBackend } = await import('@agendajs/mongo-backend');
       sinon.stub(MongoBackend.prototype, 'repository').get(() => ({}));
       const createIndex = sinon.stub().resolves();
-      const manager = { collection: () => ({ createIndex }) };
+      const manager = { listCollections: () => ({ next: async () => null }), collection: () => ({ createIndex }) };
       const service = new Services.AgendaQueue();
       try {
         await Reflect.get(service, 'createAgendaForBackend').call(service, 'mongodb', {}, manager);
@@ -1856,6 +1871,29 @@ describe('AgendaQueueService', function () {
       expect(agenda.now.firstCall.args).to.deep.equal(['pdf', { oid: 'one' }]);
     });
 
+    for (const genuineFailure of [false, true]) {
+      it(`reports only genuine ready failures during immediate shutdown (failure=${genuineFailure})`, async function () {
+        const gate = deferred();
+        create.callsFake(async () => {
+          await gate.promise;
+          // A provider may even use the same message as the internal cancellation.
+          if (genuineFailure) throw new Error('AgendaQueue is draining; restart before queuing work.');
+          return agenda;
+        });
+        await service.init();
+        const ready = (sails.on as sinon.SinonStub).getCalls().find(call => call.args[0] === 'ready')!.args[1];
+        const starting = ready();
+        await until(() => create.called);
+        const cleanup = persistenceRuntime.cleanupPersistence(sails);
+        await until(() => Reflect.get(service, 'closing'));
+        gate.resolve();
+        await Promise.all([starting, cleanup]);
+        assert.equal((sails.log.error as sinon.SinonStub).calledWithMatch('AgendaQueue:: Failed to initialize'), genuineFailure);
+        assert.equal(agenda.start.called, false);
+        assert.deepEqual(persistenceRuntime.persistenceStatus(sails).resources, []);
+      });
+    }
+
     it('handles ready-event initialization rejection without an unhandled promise', async function () {
       create.rejects(new Error('ready initialization failed'));
       await service.init();
@@ -1869,12 +1907,25 @@ describe('AgendaQueueService', function () {
     it('allows startup index builds to outlast the ordinary Mongo socket timeout', async function () {
       const service = new Services.AgendaQueue();
       const createIndex = sinon.stub().resolves();
-      const manager = { collection: sinon.stub().withArgs('agendaJobs').returns({ createIndex }) };
+      const manager = { listCollections: () => ({ next: async () => null }), collection: sinon.stub().withArgs('agendaJobs').returns({ createIndex }) };
 
       await (service as any).createMongoIndexes(manager, { collection: 'agendaJobs' });
 
       expect(createIndex.callCount).to.equal(2);
       expect(createIndex.getCalls().every(call => call.args[1].socketTimeoutMS === 0 && call.args[1].maxTimeMS === 0)).to.equal(true);
+    });
+
+    it('preserves a verified auxiliary alias and still installs the missing reverse index', async function () {
+      const createIndex = sinon.stub().resolves();
+      const key = { name: 1, disabled: 1, lockedAt: 1, nextRunAt: 1 };
+      const db = {
+        listCollections: () => ({ next: async () => ({ name: 'jobs' }) }),
+        collection: () => ({ createIndex, listIndexes: () => ({ toArray: async () => [{ key, name: 'local ascending' }] }) }),
+      };
+      const service = new Services.AgendaQueue();
+      await (service as any).createMongoIndexes(db, { collection: 'jobs' });
+      assert.equal(createIndex.callCount, 1);
+      assert.deepEqual(createIndex.firstCall.args[0], { name: -1, disabled: -1, lockedAt: -1, nextRunAt: -1 });
     });
 
     it('applies the default backend and per-job overrides', async function () {

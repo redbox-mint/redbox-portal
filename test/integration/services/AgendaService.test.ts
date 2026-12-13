@@ -33,6 +33,10 @@ describe('The Agenda Queue Service', function () {
 
     await AgendaQueueService.now('testJob', 'Test data');
     const processedData = await processed;
+    const result = await AgendaQueueService.jobs({ name: { $in: ['testJob'] } });
+    if (!result.jobs.some(job => job.name === 'testJob' && job.data === 'Test data')) {
+      throw new Error('Expected the Mongo queue query to include the submitted test job.');
+    }
     if (processedData !== 'Test data') {
       throw new Error(`Expected testJob to process 'Test data', received '${processedData}'.`);
     }
