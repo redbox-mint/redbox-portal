@@ -1,4 +1,5 @@
-import { fixtureRemove } from '../../helpers/persistenceFixtures';
+import { mongoDatabase } from '@researchdatabox/redbox-core';
+import { fixturePatchOne, fixtureRemove, fixtureRows } from '../../helpers/persistenceFixtures';
 import type { Agenda, Job } from 'agenda';
 import { randomBytes } from 'node:crypto';
 import { createServer, connect, Socket } from 'node:net';
@@ -185,7 +186,7 @@ describe('The RecordsService', function () {
           const configuredType = { ...recordType, hooks, searchable: false };
           // Configure real stored hooks so nested internal updates resolve the
           // same type without replacing any service or storage implementation.
-          await sails.models.recordtype.updateOne({ id: recordType.id }).set({ hooks, searchable: false });
+          await fixturePatchOne('RecordType', { id: recordType.id }, { hooks, searchable: false });
           Object.assign(globalThis, {
             __integrationPostSyncEvents: events,
             __integrationPostSyncCommit: async (oid, record) => {
@@ -267,7 +268,7 @@ describe('The RecordsService', function () {
               phase === 'transition' ? ['self-save', 'save-post', 'transition-post'] : ['self-save', 'save-post']
             );
           } finally {
-            await sails.models.recordtype.updateOne({ id: recordType.id }).set({
+            await fixturePatchOne('RecordType', { id: recordType.id }, {
               hooks: recordType.hooks,
               searchable: recordType.searchable,
             });
@@ -340,7 +341,7 @@ describe('The RecordsService', function () {
       (async () => {
         const deadline = Date.now() + 10000;
         while (Date.now() < deadline) {
-          const audits = await RecordAudit.find({ redboxOid: oid, action: 'created' });
+          const audits = await fixtureRows('RecordAudit', { redboxOid: oid, action: 'created' });
           if (audits.length > 0) return audits;
           await new Promise(resolve => setTimeout(resolve, 25));
         }
@@ -661,7 +662,7 @@ describe('The RecordsService', function () {
 
     expect(response.wasPersisted(), JSON.stringify(response)).to.equal(true);
     expect(response.isSuccessful()).to.equal(true);
-    const audits = await RecordAudit.find({ redboxOid: oid, action: 'restored' });
+    const audits = await fixtureRows('RecordAudit', { redboxOid: oid, action: 'restored' });
     expect(audits).to.have.length(1);
     expect(audits[0].record).to.deep.equal({
       metaMetadata: { brandId: brand.id },
@@ -727,7 +728,7 @@ describe('The RecordsService', function () {
         expect(didComplete).to.equal(false);
         expect(running?.lastFinishedAt == null).to.equal(true);
         expect(running?.failedAt == null).to.equal(true);
-        expect(await RecordAudit.find({ redboxOid: oid })).to.have.length(0);
+        expect(await fixtureRows('RecordAudit', { redboxOid: oid })).to.have.length(0);
 
         releaseWrite();
         await waitForJob(completed);
@@ -736,11 +737,11 @@ describe('The RecordsService', function () {
           expect(finished?.failedAt).to.be.instanceOf(Date);
           expect(finished?.failReason).to.equal(failureMessage);
           expect(finished?.failCount).to.equal(1);
-          expect(await RecordAudit.find({ redboxOid: oid })).to.have.length(0);
+          expect(await fixtureRows('RecordAudit', { redboxOid: oid })).to.have.length(0);
         } else {
           expect(finished?.lastFinishedAt).to.be.instanceOf(Date);
           expect(finished?.failedAt == null).to.equal(true);
-          const audits = await RecordAudit.find({ redboxOid: oid });
+          const audits = await fixtureRows('RecordAudit', { redboxOid: oid });
           expect(audits).to.have.length(1);
           expect(audits[0].record.metadata.title).to.equal('Dispatched legacy snapshot');
         }
@@ -771,7 +772,7 @@ describe('The RecordsService', function () {
 
     await recordsService.storeRecordAudit({ attrs: { data } });
 
-    const audits = await RecordAudit.find({ redboxOid: oid });
+    const audits = await fixtureRows('RecordAudit', { redboxOid: oid });
     expect(audits).to.have.length(1);
     expect(audits[0].record).to.deep.equal(data.record);
     expect(audits[0].user).to.deep.equal(data.user);
@@ -794,7 +795,7 @@ describe('The RecordsService', function () {
     const responses = await Promise.all(Array.from({ length: 4 }, () => storageService.createRecordAudit(data)));
     expect(responses.every(response => response.success === true)).to.equal(true);
     await recordsService.recoverRecordAudit({ attrs: { data: JSON.parse(JSON.stringify(data)) } });
-    const audits = await RecordAudit.find({ redboxOid: oid });
+    const audits = await fixtureRows('RecordAudit', { redboxOid: oid });
     expect(audits).to.have.length(1);
     expect(audits[0].id).to.equal(data.auditId);
     expect(audits[0].record).to.deep.equal(data.record);
@@ -804,12 +805,12 @@ describe('The RecordsService', function () {
   it('keeps index builds alive and releases stalled audit and Agenda write permits at the driver', async function () {
     // Exercise the driver's actual network timeout, rather than another Promise.race.
     const { MongoClient } = require(
-      require.resolve('mongodb', { paths: [require.resolve('sails-mongo')] })
+      require.resolve('mongodb', { paths: [require.resolve('@researchdatabox/redbox-core')] })
     ) as typeof import('mongodb');
     for (const datastore of ['mongodb', 'redboxStorage']) {
       const options = sails.config.datastores[datastore];
       expect(options.socketTimeoutMS).to.equal(120000);
-      const manager = sails.getDatastore(datastore).manager;
+      const manager = (await mongoDatabase(sails, datastore));
       expect(manager.client.options.socketTimeoutMS).to.equal(options.socketTimeoutMS);
     }
     const target = new URL(sails.config.datastores.redboxStorage.url);
@@ -928,7 +929,7 @@ describe('The RecordsService', function () {
           collection: queueCollection,
           mongoOptions: { socketTimeoutMS: 1000, waitQueueTimeoutMS: 250 },
         },
-        User.getDatastore().manager
+        (await mongoDatabase(sails, 'mongodb'))
       );
       const queued = await dispatcher!.now('audit-timeout-test', {});
       const repository = dispatcher!.db as MongoAuditQueueRepository;
@@ -983,7 +984,7 @@ describe('The RecordsService', function () {
       stalled = false;
       responseDelayMs = 0;
       try {
-        await RecordAudit.getDatastore().manager.collection(collectionName).drop();
+        await (await mongoDatabase(sails, 'redboxStorage')).collection(collectionName).drop();
         if (dispatcher) await (dispatcher.db as MongoAuditQueueRepository).collection.drop();
       } finally {
         if (dispatcher) await (dispatcher.db as MongoAuditQueueRepository).disconnect();
@@ -1005,7 +1006,7 @@ describe('The RecordsService', function () {
     };
     let dispatcher: Agenda | undefined;
     try {
-      dispatcher = await AgendaQueueService.createAgendaForBackend('mongodb', options, User.getDatastore().manager);
+      dispatcher = await AgendaQueueService.createAgendaForBackend('mongodb', options, (await mongoDatabase(sails, 'mongodb')));
       const originalQueueConfig = sails.config.agendaQueue;
       const definition = originalQueueConfig.jobs[jobName];
       dispatcher!.define(
@@ -1056,7 +1057,7 @@ describe('The RecordsService', function () {
       expect(quarantined?.failCount).to.equal(1);
       expect(quarantined?.nextRunAt == null).to.equal(true);
       expect(quarantined?.data).to.deep.equal(snapshot);
-      expect(await RecordAudit.find({ redboxOid: oid })).to.have.length(1);
+      expect(await fixtureRows('RecordAudit', { redboxOid: oid })).to.have.length(1);
 
       const config = sinon.stub(sails.config.agendaQueue, 'options').value(options);
       try {
@@ -1071,7 +1072,7 @@ describe('The RecordsService', function () {
         await dispatcher.stop(false);
         try {
           await (dispatcher.db as MongoAuditQueueRepository).collection.drop();
-          await User.getDatastore().manager.collection(`${options.collection}History`).drop();
+          await (await mongoDatabase(sails, 'mongodb')).collection(`${options.collection}History`).drop();
         } finally {
           await (dispatcher.db as MongoAuditQueueRepository).disconnect();
         }
@@ -1102,7 +1103,7 @@ describe('The RecordsService', function () {
     let restarted: Agenda | undefined;
     try {
       // The producer never starts polling. Existing application workers cannot see this collection.
-      producer = await AgendaQueueService.createAgendaForBackend('mongodb', options, User.getDatastore().manager);
+      producer = await AgendaQueueService.createAgendaForBackend('mongodb', options, (await mongoDatabase(sails, 'mongodb')));
       const initial = producer!;
       enqueue = sinon.stub(AgendaQueueService, 'now').callsFake((name: string, data: unknown) => {
         return name === jobName && _.get(data, 'redboxOid') === oid ? initial.now(name, data) : originalNow(name, data);
@@ -1127,7 +1128,7 @@ describe('The RecordsService', function () {
       expect(saved?.data.occurredAt).to.equal('2026-03-01T12:00:00Z');
 
       // A fresh dispatcher reads the Mongo-persisted job; no in-memory retry fiber is reused.
-      restarted = await AgendaQueueService.createAgendaForBackend('mongodb', options, User.getDatastore().manager);
+      restarted = await AgendaQueueService.createAgendaForBackend('mongodb', options, (await mongoDatabase(sails, 'mongodb')));
       expect(restarted!.attrs.processEvery).to.equal(100);
       const configuredJob = sails.config.agendaQueue.jobs[jobName];
       expect(typeof configuredJob.options.backoff).to.equal('function');
@@ -1151,14 +1152,14 @@ describe('The RecordsService', function () {
       expect(retrying?.failCount).to.be.greaterThan(0);
       expect(retrying?.nextRunAt).to.be.instanceOf(Date);
       expect(retrying?.data.auditId).to.equal(saved!.data.auditId);
-      expect(await RecordAudit.find({ redboxOid: oid })).to.have.length(0);
+      expect(await fixtureRows('RecordAudit', { redboxOid: oid })).to.have.length(0);
 
       storageAvailable = true;
       await waitForJob(recovered);
       const finished = await restarted!.db.getJobById(String(queuedJob!.attrs._id));
       expect(finished?.nextRunAt == null).to.equal(true);
       expect(finished?.lastFinishedAt).to.be.instanceOf(Date);
-      const audits = await RecordAudit.find({ redboxOid: oid });
+      const audits = await fixtureRows('RecordAudit', { redboxOid: oid });
       expect(audits).to.have.length(1);
       expect(audits[0].id).to.equal(saved!.data.auditId);
       expect(audits[0].record.metadata.title).to.equal('Snapshot retained through restart');

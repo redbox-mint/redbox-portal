@@ -1,3 +1,4 @@
+import { fixtureCreate, fixtureCreateMany, fixturePatch, fixtureRemove, fixtureRow } from '../../helpers/persistenceFixtures';
 import supertest from 'supertest';
 import { randomUUID } from 'node:crypto';
 import { firstValueFrom } from 'rxjs';
@@ -15,25 +16,25 @@ describe('Harvest run global statistics API', function () {
 
   before(async function () {
     brand = BrandingService.getBrand('default');
-    const admin = await User.findOne({ username: 'admin' });
+    const admin = await fixtureRow('User', { username: 'admin' });
     if (!admin) throw new Error('Integration admin fixture is missing');
     adminId = admin.id;
     originalToken = admin.token;
     await firstValueFrom(UsersService.setUserKey(adminId, token));
-    const nonAdmin = await User.create({
+    const nonAdmin = await fixtureCreate('User', {
       username: prefix,
       name: 'Harvest statistics test',
       type: 'local',
       email: `${prefix}@example.invalid`,
       token: nonAdminToken,
-    }).fetch();
+    });
     nonAdminId = nonAdmin.id;
   });
 
   after(async function () {
-    await HarvestRun.destroy({ sourceName: prefix });
-    if (nonAdminId) await User.destroy({ id: nonAdminId });
-    if (adminId) await User.update({ id: adminId }, { token: originalToken });
+    await fixtureRemove('HarvestRun', { sourceName: prefix });
+    if (nonAdminId) await fixtureRemove('User', { id: nonAdminId });
+    if (adminId) await fixturePatch('User', { id: adminId }, { token: originalToken });
   });
 
   it('requires authentication and Admin access', async function () {
@@ -55,7 +56,7 @@ describe('Harvest run global statistics API', function () {
     const before = (await get().expect(200)).body.data;
     const now = Date.now();
     const iso = (days: number) => new Date(now - days * 86400000).toISOString();
-    await HarvestRun.createEach([
+    await fixtureCreateMany('HarvestRun', [
       {
         brandId: String(brand.id),
         sourceRunId: prefix + '-1',

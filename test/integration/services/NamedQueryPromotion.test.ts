@@ -1,3 +1,5 @@
+import { mongoDatabase } from '@researchdatabox/redbox-core';
+import { fixtureCount, fixturePatch, fixtureRemove, fixtureRow } from '../../helpers/persistenceFixtures';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { firstValueFrom } from 'rxjs';
@@ -20,7 +22,9 @@ describe('Explorer named-query promotion HTTP', function () {
   let originalConfig: typeof sails.config.recordGraphql;
   let originalCsrf: typeof sails.config.security.csrf;
   const headers = () => ({ 'X-CSRF-Token': csrf, 'X-ReDBox-Api-Version': '2.0', 'X-Source': 'jsclient' });
-  const db = () => SavedGrid.getDatastore().manager as Db;
+  let database: Db;
+  before(async () => { database = await mongoDatabase(sails, 'mongodb'); });
+  const db = () => database;
   const visual = () => ({
     version: 1,
     name: fixture,
@@ -70,16 +74,16 @@ describe('Explorer named-query promotion HTTP', function () {
       .expect(200);
     csrf = (await session.get('/csrfToken?branding=default&portal=rdmp')).body._csrf;
     sails.config.security.csrf = originalCsrf;
-    const admin = await User.findOne({ username: 'admin' });
+    const admin = await fixtureRow('User', { username: 'admin' });
     assert.ok(admin);
     adminId = admin.id;
     previousToken = admin.token;
     await firstValueFrom(UsersService.setUserKey(adminId, token));
   });
   after(async () => {
-    await NamedQuery.destroy({ name: { startsWith: fixture } });
-    await db().collection(SavedGrid.tableName).deleteMany({ 'definition.name': fixture });
-    if (adminId) await User.update({ id: adminId }, { token: previousToken });
+    await fixtureRemove('NamedQuery', { name: { startsWith: fixture } });
+    await db().collection('savedgrid').deleteMany({ 'definition.name': fixture });
+    if (adminId) await fixturePatch('User', { id: adminId }, { token: previousToken });
     sails.config.recordGraphql = originalConfig;
     sails.config.security.csrf = originalCsrf;
   });
@@ -97,7 +101,7 @@ describe('Explorer named-query promotion HTTP', function () {
           { fieldId: 'record:oid', expectedScalarType: 'STRING', operator: 'eq', values: ['CURRENT_UNSAVED'] },
         ];
       } else current.variables.filters = [{ field: 'record:oid', eq: { text: 'CURRENT_UNSAVED' } }];
-      const counts = [await NamedQuery.count({}), await SavedGrid.count({})];
+      const counts = [await fixtureCount('NamedQuery', {}), await fixtureCount('SavedGrid', {})];
       const prepared = await prepare(current);
       assert.deepEqual(prepared.definition.graphql.variables, {});
       assert.deepEqual(prepared.definition.graphql.provenance, {
@@ -108,7 +112,7 @@ describe('Explorer named-query promotion HTTP', function () {
       assert.ok(JSON.stringify(prepared.variableValues).includes('CURRENT_UNSAVED'));
       assert.ok(!prepared.definition.graphql.document.includes('CURRENT_UNSAVED'));
       assert.deepEqual((await session.get(`${grids}/${saved.id}`).set(headers()).expect(200)).body.data, before);
-      assert.deepEqual([await NamedQuery.count({}), await SavedGrid.count({})], counts, 'open/cancel must not write');
+      assert.deepEqual([await fixtureCount('NamedQuery', {}), await fixtureCount('SavedGrid', {})], counts, 'open/cancel must not write');
       const unclassified = { ...prepared.definition, name: `${fixture}_${mode}` };
       await session.post(prefix).set(headers()).send(unclassified).expect(400);
       const candidate = classify(prepared, `${fixture}_${mode}`);
@@ -191,7 +195,7 @@ describe('Explorer named-query promotion HTTP', function () {
     });
   it('lists scoped summaries with search, mode and stable 100-row paging; rejects cross-scope source links', async () => {
     const brand = BrandingService.getBrand('default');
-    const collection = db().collection(SavedGrid.tableName);
+    const collection = db().collection('savedgrid');
     const batch = Array.from({ length: 101 }, () => ({ brandId: String(brand.id), portal: 'rdmp', revision: 1, definition: raw() }));
     await collection.insertMany(batch);
     const elsewhere = await collection.insertMany([
@@ -227,7 +231,7 @@ describe('Explorer named-query promotion HTTP', function () {
       .send({ id: '0123456789abcdef01234567', revision: 1 }).expect(403);
     const username = `${fixture}_researcher`;
     await firstValueFrom(UsersService.addLocalUser(username, 'WP1 HTTP Researcher', `${username}@example.invalid`, 'GridTest123!'));
-    const user = await User.findOne({ username });
+    const user = await fixtureRow('User', { username });
     assert.ok(user);
     try {
       const brand = BrandingService.getBrand('default');
@@ -244,7 +248,7 @@ describe('Explorer named-query promotion HTTP', function () {
       await researcher.get(`${prefix}/editor/saved-queries`).set('X-ReDBox-Api-Version', '2.0').expect(403);
       await researcher.post(`${prefix}/editor/from-saved-query`).set(headers()).set('X-CSRF-Token', researcherCsrf)
         .send({ id: '0123456789abcdef01234567', revision: 1 }).expect(403);
-    } finally { await User.destroy({ id: user.id }); }
+    } finally { await fixtureRemove('User', { id: user.id }); }
   });
   it('requires independent destination CREATE for both preparation modes and actual save despite explorer access', async () => {
     const brand = BrandingService.getBrand('default');
@@ -252,20 +256,20 @@ describe('Explorer named-query promotion HTTP', function () {
     assert.ok(rules?.length);
     const paths = rules.map(rule => rule.path).filter((path): path is string => typeof path === 'string');
     const matching = await db()
-      .collection(PathRule.tableName)
+      .collection('pathrule')
       .find({ path: { $in: paths } })
       .toArray();
     assert.ok(matching.length);
     try {
       for (const row of matching)
         await db()
-          .collection(PathRule.tableName)
+          .collection('pathrule')
           .updateOne({ _id: row._id }, { $set: { can_read: true, can_update: false } });
       await firstValueFrom(PathRulesService.bootstrap(undefined, []));
       await session.get(grids).set(headers()).expect(200);
       const page = await session.get('/default/rdmp/admin/data-grids').expect(200);
       assert.ok(page.text.includes('can-create-named-query="false"'));
-      const before = [await NamedQuery.count({}), await SavedGrid.count({})];
+      const before = [await fixtureCount('NamedQuery', {}), await fixtureCount('SavedGrid', {})];
       await session.post(`${prefix}/editor/from-saved-query`).set(headers())
         .send({ id: '0123456789abcdef01234567', revision: 1 }).expect(403);
       for (const exploration of [visual(), raw()]) {
@@ -288,9 +292,9 @@ describe('Explorer named-query promotion HTTP', function () {
           resultObjectMapping: {},
         })
         .expect(403);
-      assert.deepEqual([await NamedQuery.count({}), await SavedGrid.count({})], before);
+      assert.deepEqual([await fixtureCount('NamedQuery', {}), await fixtureCount('SavedGrid', {})], before);
     } finally {
-      for (const row of matching) await db().collection(PathRule.tableName).replaceOne({ _id: row._id }, row);
+      for (const row of matching) await db().collection('pathrule').replaceOne({ _id: row._id }, row);
       await firstValueFrom(PathRulesService.bootstrap(undefined, []));
     }
   });
@@ -309,12 +313,12 @@ describe('Explorer named-query promotion HTTP', function () {
       .set('X-ReDBox-Api-Version', '2.0')
       .send({ exploration: raw() })
       .expect(403);
-    const before = [await NamedQuery.count({}), await SavedGrid.count({})];
+    const before = [await fixtureCount('NamedQuery', {}), await fixtureCount('SavedGrid', {})];
     const prepared = await prepare(raw());
     const invalid = classify(prepared, `${fixture}_invalid`);
     invalid.graphql.document = 'query { privateSentinel }';
     await session.post(prefix).set(headers()).send(invalid).expect(400);
-    assert.deepEqual([await NamedQuery.count({}), await SavedGrid.count({})], before);
+    assert.deepEqual([await fixtureCount('NamedQuery', {}), await fixtureCount('SavedGrid', {})], before);
     const response = await session
       .post(`${prefix}/editor/from-explorer`)
       .set(headers())

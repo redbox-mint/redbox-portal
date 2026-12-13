@@ -1,3 +1,4 @@
+import { fixtureCreate, fixtureRemove } from '../../helpers/persistenceFixtures';
 import { randomUUID } from 'node:crypto';
 import supertest from 'supertest';
 
@@ -15,7 +16,7 @@ describe('Dashboard record filter API', function () {
       .send({ username: 'admin', password: 'rbadmin', branding: 'default', portal: 'rdmp' }).expect(200);
     const brand = BrandingService.getDefault();
     for (const [suffix, brandId, allowed] of [['visible', String(brand.id), true], ['hidden', String(brand.id), false], ['other-brand', 'other-brand', true]] as const) {
-      await sails.models.record.create({
+      await fixtureCreate('Record', {
         redboxOid: `${prefix}-${suffix}`,
         metaMetadata: { type: 'party', brandId, packageType: 'party' },
         metadata: { fullName: `${prefix} Name`, email: `${prefix}@example.test` },
@@ -25,7 +26,7 @@ describe('Dashboard record filter API', function () {
     }
   });
   after(async () => {
-    await sails.models.record.destroy({ redboxOid: { startsWith: prefix } });
+    await fixtureRemove('Record', { redboxOid: { startsWith: prefix } });
   });
   const records = (query: object) => admin.get('/default/rdmp/listRecords').set('X-ReDBox-Api-Version', '2.0')
     .query({ recordType: 'party', state: 'draft', start: '0', rows: '20', filterFields: 'metadata.fullName,metadata.email', ...query });

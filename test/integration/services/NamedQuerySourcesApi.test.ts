@@ -1,3 +1,4 @@
+import { fixturePatch, fixturePatchOne, fixtureRemove, fixtureRow } from '../../helpers/persistenceFixtures';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import supertest from 'supertest';
@@ -50,7 +51,7 @@ describe('named query source CRUD API', function () {
     // Restore the harness setting: explicit editor routes still require this token,
     // while sessionless bearer CRUD keeps its established CSRF exemption.
     sails.config.security.csrf = securityBefore;
-    const admin = await User.findOne({ username: 'admin' });
+    const admin = await fixtureRow('User', { username: 'admin' });
     assert.ok(admin);
     adminId = admin.id;
     previousToken = admin.token;
@@ -59,8 +60,8 @@ describe('named query source CRUD API', function () {
   after(async () => {
     sails.config.recordGraphql = originalConfig;
     sails.config.security.csrf = securityBefore;
-    if (brand) await NamedQuery.destroy({ key: `${brand.id}_${name}` });
-    if (adminId) await User.update({ id: adminId }, { token: previousToken });
+    if (brand) await fixtureRemove('NamedQuery', { key: `${brand.id}_${name}` });
+    if (adminId) await fixturePatch('User', { id: adminId }, { token: previousToken });
   });
   it('round trips legacy database and GraphQL CRUD with brand ownership and source replacement', async () => {
     await request().post(prefix).set(auth()).send(database).expect(201);
@@ -74,7 +75,7 @@ describe('named query source CRUD API', function () {
     assert.equal(read.source, 'graphql');
     assert.deepEqual(read.graphql, graphql.graphql);
     assert.equal(Object.hasOwn(read, 'collectionName'), false);
-    const row = await NamedQuery.findOne({ key: `${brand.id}_${name}` });
+    const row = await fixtureRow('NamedQuery', { key: `${brand.id}_${name}` });
     assert.ok(row);
     assert.equal(String(row.branding), String(brand.id));
     await request().put(`${prefix}/${name}`).set(auth()).send(read).expect(200);
@@ -93,13 +94,13 @@ describe('named query source CRUD API', function () {
     ]) {
       await request().post(prefix).set(auth()).send(invalid).expect(400);
     }
-    assert.equal(await NamedQuery.findOne({ key: `${brand.id}_${name}` }), undefined);
+    assert.equal(await fixtureRow('NamedQuery', { key: `${brand.id}_${name}` }), null);
   });
   it('blocks invalid definitions at CRUD and preview, keeps schema-drifted definitions readable and deletable', async () => {
     const invalid = { ...graphql, graphql: { ...graphql.graphql, document: '{ removedPrivateField }' } };
     const rejected = await request().post(prefix).set(auth()).send(invalid).expect(400);
     assert.ok(rejected.body.meta.diagnostics.some((d: { code: string }) => d.code === 'GRAPHQL_SCHEMA'));
-    assert.equal(await NamedQuery.findOne({ key: `${brand.id}_${name}` }), undefined);
+    assert.equal(await fixtureRow('NamedQuery', { key: `${brand.id}_${name}` }), null);
     const validation = (
       await editorSession.post(`${prefix}/editor/validate`).set(editorAuth()).send({ definition: invalid }).expect(200)
     ).body.data;
@@ -108,7 +109,7 @@ describe('named query source CRUD API', function () {
     await request().post(prefix).set(auth()).send(graphql).expect(201);
     await request().put(`${prefix}/${name}`).set(auth()).send(invalid).expect(400);
     // Simulate schema drift without using the guarded authoring API.
-    await NamedQuery.updateOne({ key: `${brand.id}_${name}` }).set({ graphql: JSON.stringify(invalid.graphql) });
+    await fixturePatchOne('NamedQuery', { key: `${brand.id}_${name}` }, { graphql: JSON.stringify(invalid.graphql) });
     await request().get(`${prefix}/${name}`).set(auth()).expect(200);
     await request().get(prefix).set(auth()).expect(200);
     const description = (await request().get(`${prefix}/${name}/description`).set(auth()).expect(200)).body.data;
@@ -160,6 +161,7 @@ describe('named query source CRUD API', function () {
     assert.ok(!JSON.stringify(response.body).includes('PRIVATE_INVALID_COUNT'));
   });
   it('imports trusted startup files without caller or enabled endpoint, skips invalid neighbours and grants no execution', async () => {
+    await fs.mkdir(path.resolve('.tmp'), { recursive: true });
     const root = await fs.mkdtemp(path.resolve('.tmp/t04-http-bootstrap-'));
     const bootstrapBefore = sails.config.bootstrap.bootstrapDataPath;
     const configBefore = sails.config.recordGraphql;
@@ -183,7 +185,7 @@ describe('named query source CRUD API', function () {
     } finally {
       sails.config.bootstrap.bootstrapDataPath = bootstrapBefore;
       sails.config.recordGraphql = configBefore;
-      await NamedQuery.destroy({ key: `${brand.id}_${name}` });
+      await fixtureRemove('NamedQuery', { key: `${brand.id}_${name}` });
       await fs.rm(root, { recursive: true, force: true });
     }
   });

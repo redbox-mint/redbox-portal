@@ -1,3 +1,4 @@
+import { fixturePatchOne, fixtureRemove } from '../../helpers/persistenceFixtures';
 import assert from 'node:assert/strict';
 import { expect } from 'chai';
 import sinon from 'sinon';
@@ -18,8 +19,8 @@ describe('Checkbox details records', function () {
     const errors: unknown[] = [];
     for (const redboxOid of oids) {
       const results = await Promise.allSettled([
-        RecordAudit.destroy({ redboxOid }),
-        Record.destroy({ redboxOid }),
+        fixtureRemove('RecordAudit', { redboxOid }),
+        fixtureRemove('Record', { redboxOid }),
       ]);
       const failed = results.filter(result => result.status === 'rejected');
       if (failed.length) errors.push(...failed.map(result => result.reason));
@@ -228,7 +229,7 @@ describe('Checkbox details records', function () {
       value: 'legacy-media',
       details: { volume: '1 TB', legacyNotes: 'Archival notes', privateReference: 'Hidden answer' },
     }];
-    await Record.updateOne({ redboxOid: oid }).set({
+    await fixturePatchOne('Record', { redboxOid: oid }, {
       metadata: {
         ...created.body.data.metadata,
         digitalFormatEstimates: saved,

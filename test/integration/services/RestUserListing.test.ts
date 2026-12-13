@@ -1,9 +1,11 @@
+import { mongoDatabase } from '@researchdatabox/redbox-core';
+import { fixtureCreate, fixturePatch, fixtureRemove, fixtureRows } from '../../helpers/persistenceFixtures';
 import supertest from 'supertest';
 import { randomUUID } from 'node:crypto';
 import { firstValueFrom } from 'rxjs';
 import { expect } from 'chai';
 import type { UserModel } from '@researchdatabox/redbox-core';
-import type { PathRuleAttributes } from '@researchdatabox/redbox-core/dist/persistence/rows';
+import type { PathRuleAttributes } from '@researchdatabox/redbox-core';
 
 describe('REST user listing brand and includeDisabled contract', function () {
   this.timeout(60_000);
@@ -32,25 +34,25 @@ describe('REST user listing brand and includeDisabled contract', function () {
     researcher = supertest.agent(app);
     const brand = BrandingService.getDefault();
     const roleIds = RolesService.getRoleIds(brand.roles, ['Researcher']);
-    const otherBrand = await BrandingConfig.create({ name: marker }).fetch();
+    const otherBrand = await fixtureCreate('BrandingConfig', { name: marker });
     otherBrandId = String(otherBrand.id);
     const otherRoles = new Map<string, string>();
     for (const role of brand.roles) {
-      const created = await Role.create({ name: role.name, branding: otherBrandId }).fetch();
+      const created = await fixtureCreate('Role', { name: role.name, branding: otherBrandId });
       roleIdsToDelete.push(String(created.id));
       otherRoles.set(role.name, String(created.id));
     }
     // Copy real authorization rules, with brand-specific role ids.
-    for (const rule of (await PathRule.find({ branding: brand.id }).populate('role')) as Array<
+    for (const rule of (await fixtureRows('PathRule', { branding: brand.id }, { populate: 'role' })) as Array<
       PathRuleAttributes & { can_update?: boolean }
     >) {
       const name = (rule.role as { name: string }).name;
-      await PathRule.create({
+      await fixtureCreate('PathRule', {
         path: rule.path,
         role: otherRoles.get(name),
         branding: otherBrandId,
         can_read: rule.can_read,
-        can_update: rule.can_update,
+        ...(rule.can_update == null ? {} : { can_update: rule.can_update }),
       });
     }
     await firstValueFrom(BrandingService.loadAvailableBrands(null));
@@ -72,7 +74,7 @@ describe('REST user listing brand and includeDisabled contract', function () {
       if (suffix === 'active') activeId = id;
       else disabledId = id;
     }
-    await User.update({ id: disabledId }).set({ loginDisabled: true });
+    await fixturePatch('User', { id: disabledId }, { loginDisabled: true });
 
     const fixtures = new Map<string, string>();
     for (const suffix of [
@@ -98,7 +100,7 @@ describe('REST user listing brand and includeDisabled contract', function () {
         );
       }
     }
-    await User.update({ id: fixtures.get('foreign-disabled') }).set({ loginDisabled: true });
+    await fixturePatch('User', { id: fixtures.get('foreign-disabled') }, { loginDisabled: true });
     foreignDisabledId = fixtures.get('foreign-disabled')!;
     linkedId = fixtures.get('linked')!;
     disabledLinkedId = fixtures.get('disabled-linked')!;
@@ -108,11 +110,11 @@ describe('REST user listing brand and includeDisabled contract', function () {
       ['inactive-link', activeId, brand.id],
       ['foreign-link', fixtures.get('foreign-active')!, otherBrandId],
     ] as const) {
-      await User.update({ id: fixtures.get(suffix) }).set({
+      await fixturePatch('User', { id: fixtures.get(suffix) }, {
         accountLinkState: 'linked-alias',
         linkedPrimaryUserId: primaryId,
       });
-      await UserLink.create({
+      await fixtureCreate('UserLink', {
         primaryUserId: primaryId,
         primaryUsername: `${marker}-primary`,
         secondaryUserId: fixtures.get(suffix)!,
@@ -120,11 +122,11 @@ describe('REST user listing brand and includeDisabled contract', function () {
         brandId: String(linkBrand),
         status: 'active',
         createdBy: 'admin',
-      }).fetch();
+      });
       if (suffix === 'inactive-link') {
         // Historical inactive links must not grant membership. Current writes
         // only permit active links, so seed the historical row via the adapter.
-        const db = sails.getDatastore('mongodb').manager as unknown as import('mongodb').Db;
+        const db = (await mongoDatabase(sails, 'mongodb')) as unknown as import('mongodb').Db;
         await db
           .collection('userlink')
           .updateOne({ secondaryUserId: fixtures.get(suffix) }, { $set: { status: 'inactive' } });
@@ -148,13 +150,13 @@ describe('REST user listing brand and includeDisabled contract', function () {
 
   after(async function () {
     if (userIds.length) {
-      await UserLink.destroy({ secondaryUserId: userIds });
-      await User.destroy({ id: userIds });
+      await fixtureRemove('UserLink', { secondaryUserId: userIds });
+      await fixtureRemove('User', { id: userIds });
     }
     if (otherBrandId) {
-      await PathRule.destroy({ branding: otherBrandId });
-      await Role.destroy({ id: roleIdsToDelete });
-      await BrandingConfig.destroy({ id: otherBrandId });
+      await fixtureRemove('PathRule', { branding: otherBrandId });
+      await fixtureRemove('Role', { id: roleIdsToDelete });
+      await fixtureRemove('BrandingConfig', { id: otherBrandId });
       await firstValueFrom(BrandingService.loadAvailableBrands(null));
       await firstValueFrom(PathRulesService.loadRules());
     }

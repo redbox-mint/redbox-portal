@@ -1,3 +1,5 @@
+import { fixtureCreate, fixtureCreateMany, fixturePatchOne, fixtureRemove, fixtureRow } from '../../helpers/persistenceFixtures';
+import { mongoDatabase } from '@researchdatabox/redbox-core';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { createRequire } from 'node:module';
@@ -5,9 +7,9 @@ import { firstValueFrom } from 'rxjs';
 import supertest from 'supertest';
 import { recordGraphql } from '@researchdatabox/redbox-core';
 
-// Native fixtures must use the BSON version pinned by Sails' datastore driver.
+// Native fixtures must use the BSON version pinned by the managed storage client.
 const { Decimal128, Long, ObjectId }: Pick<typeof import('mongodb'), 'Decimal128' | 'Long' | 'ObjectId'> =
-  createRequire(require.resolve('sails-mongo'))('mongodb');
+  createRequire(require.resolve('@researchdatabox/redbox-core'))('mongodb');
 
 describe('GraphQL grid over Sails and Mongo', function () {
   this.timeout(180_000);
@@ -71,7 +73,9 @@ describe('GraphQL grid over Sails and Mongo', function () {
   const page = `query($after:String,$filters:[RecordFilterInput!],$sort:[RecordSortInput!],$first:Int=2) { records(recordType:"dataPublication", workflowStages:["draft"], filters:$filters,sort:$sort,first:$first,after:$after) { nodes { oid workflowStep } hasNextPage endCursor } }`;
   const onlyOurRows = [{ field: 'metadata:/title', eq: { text: `Equal-${suffix}` } }];
 
+  let foreignBrand: any;
   before(async () => {
+    foreignBrand = await fixtureCreate('BrandingConfig', { name: `grid-foreign-${suffix}` });
     app = sails.hooks.http.app;
     brand = BrandingService.getDefault();
     configBefore = sails.config.recordGraphql;
@@ -80,7 +84,7 @@ describe('GraphQL grid over Sails and Mongo', function () {
     assert.ok(form?.configuration);
     formBefore = form.configuration;
     formId = form.id;
-    await Form.updateOne({ id: formId }).set({
+    await fixturePatchOne('Form', { id: formId }, {
       configuration: {
         ...form.configuration,
         componentDefinitions: [
@@ -182,11 +186,11 @@ describe('GraphQL grid over Sails and Mongo', function () {
     userId = user.id;
     await firstValueFrom(UsersService.updateUserRoles(userId, [role.id]));
     await firstValueFrom(UsersService.setUserKey(userId, token));
-    const rule = await PathRule.create({ path, role: role.id, branding: brand.id, can_read: true }).fetch();
+    const rule = await fixtureCreate('PathRule', { path, role: role.id, branding: brand.id, can_read: true });
     ruleId = rule.id;
     await firstValueFrom(PathRulesService.loadRules());
     for (const [index, oid] of oids.entries()) {
-      await Record.create({
+      await fixtureCreate('Record', {
         redboxOid: oid,
         metadata: {
           title: `Equal-${suffix}`,
@@ -197,7 +201,7 @@ describe('GraphQL grid over Sails and Mongo', function () {
           eventDate: `2026-01-0${index + 1}T00:00:00.000Z`,
         },
         metaMetadata: {
-          brandId: index === 6 ? 'foreign-brand' : brand.id,
+          brandId: index === 6 ? foreignBrand.id : brand.id,
           type: 'dataPublication',
           form: index === 8 ? 'dataPublication-1.0-published' : 'dataPublication-1.0-draft',
           searchCore: 'default',
@@ -206,7 +210,7 @@ describe('GraphQL grid over Sails and Mongo', function () {
         authorization: { view: index === 1 || index === 3 ? [] : [username], edit: [], viewRoles: [], editRoles: [] },
       });
     }
-    await Record.createEach(
+    await fixtureCreateMany('Record',
       prefixRows.map(row => ({
         redboxOid: row.oid,
         metadata: { title: row.title },
@@ -219,13 +223,16 @@ describe('GraphQL grid over Sails and Mongo', function () {
         workflow: { stage: 'draft' },
         authorization: { view: row.visible ? [username] : [], edit: [], viewRoles: [], editRoles: [] },
       }))
-    ).fetch();
+    );
   });
   after(async () => {
-    await Record.destroy({ redboxOid: [...oids, ...prefixRows.map(row => row.oid)] });
-    if (formId && formBefore) await Form.updateOne({ id: formId }).set({ configuration: formBefore });
-    if (userId) await User.destroy({ id: userId });
-    if (ruleId) await PathRule.destroy({ id: ruleId });
+    // Raw BSON ACL/date cases cannot be decoded as JSON during fixture teardown.
+    const records = (await mongoDatabase(sails, 'redboxStorage')).collection('record');
+    await records.deleteMany({ redboxOid: { $in: [...oids, ...prefixRows.map(row => row.oid)] } });
+    if (formId && formBefore) await fixturePatchOne('Form', { id: formId }, { configuration: formBefore });
+    if (foreignBrand) await fixtureRemove('BrandingConfig', { id: foreignBrand.id });
+    if (userId) await fixtureRemove('User', { id: userId });
+    if (ruleId) await fixtureRemove('PathRule', { id: ruleId });
     if (configBefore !== undefined) sails.config.recordGraphql = configBefore;
     await firstValueFrom(PathRulesService.loadRules());
   });
@@ -265,7 +272,7 @@ describe('GraphQL grid over Sails and Mongo', function () {
     assert.equal(typeof result.endCursor, 'string');
   });
   it('requires route read permission for both discovery and collections', async () => {
-    await PathRule.updateOne({ id: ruleId }).set({ can_read: false });
+    await fixturePatchOne('PathRule', { id: ruleId }, { can_read: false });
     await firstValueFrom(PathRulesService.loadRules());
     try {
       for (const query of [catalogue, page]) {
@@ -274,7 +281,7 @@ describe('GraphQL grid over Sails and Mongo', function () {
         assert.equal(response.body.data, undefined);
       }
     } finally {
-      await PathRule.updateOne({ id: ruleId }).set({ can_read: true });
+      await fixturePatchOne('PathRule', { id: ruleId }, { can_read: true });
       await firstValueFrom(PathRulesService.loadRules());
     }
   });
@@ -313,13 +320,13 @@ describe('GraphQL grid over Sails and Mongo', function () {
     assert.deepEqual(substring.body.data.records.nodes, []);
     // A permission change takes effect without indexing.
     const authorization = (await RecordsService.getMeta(oids[0])).authorization;
-    await Record.updateOne({ redboxOid: oids[0] }).set({ authorization: { ...authorization, view: [] } });
+    await fixturePatchOne('Record', { redboxOid: oids[0] }, { authorization: { ...authorization, view: [] } });
     try {
       const result = await prefixPage(`equal-${suffix}`, 50);
       assert.equal(result.body.errors, undefined, JSON.stringify(result.body));
       assert.ok(!result.body.data.records.nodes.some(row => row.oid === oids[0]));
     } finally {
-      await Record.updateOne({ redboxOid: oids[0] }).set({ authorization });
+      await fixturePatchOne('Record', { redboxOid: oids[0] }, { authorization });
     }
   });
   it('matches positive literal wildcard, quote, backslash, bracket and search-syntax prefixes in real Mongo', async () => {
@@ -410,7 +417,7 @@ describe('GraphQL grid over Sails and Mongo', function () {
     ];
     const ids = rows.map((_, index) => `grid-list-${index}-${suffix}`);
     try {
-      await Record.createEach(
+      await fixtureCreateMany('Record',
         rows.map(({ denied, ...metadata }, index) => ({
           redboxOid: ids[index],
           metadata: { title: `List-${suffix}`, ...metadata },
@@ -467,7 +474,7 @@ describe('GraphQL grid over Sails and Mongo', function () {
       });
       assert.deepEqual(resultIds(filtered), [ids[5], ids[0]]);
     } finally {
-      await Record.destroy({ redboxOid: ids });
+      await fixtureRemove('Record', { redboxOid: ids });
     }
   });
   it('rejects empty, malformed and oversized query prefixes and unsupported bindings through HTTP', async () => {
@@ -595,7 +602,7 @@ describe('GraphQL grid over Sails and Mongo', function () {
     overrides: object = {}
   ) {
     const row = prefixRow('fixture');
-    await Record.create({
+    await fixtureCreate('Record', {
       redboxOid: row.oid,
       metadata,
       metaMetadata: { brandId: brand.id, type: 'dataPublication', form: 'dataPublication-1.0-draft' },
@@ -621,7 +628,7 @@ describe('GraphQL grid over Sails and Mongo', function () {
       assert.equal(discovery.body.errors, undefined, JSON.stringify(discovery.body));
       const filters = [idsFilter([oid]), { field: 'metadata:/title', eq: { text: 'before-write' } }];
       assert.deepEqual(resultIds(await send(page, { filters })), [oid]);
-      await Record.updateOne({ redboxOid: oid }).set({ metadata: { title: 'after-write', amount: 11 } });
+      await fixturePatchOne('Record', { redboxOid: oid }, { metadata: { title: 'after-write', amount: 11 } });
       assert.deepEqual(resultIds(await send(page, { filters })), []);
       assert.deepEqual(
         resultIds(await send(page, { filters: [idsFilter([oid]), { field: 'metadata:/amount', eq: { number: 11 } }] })),
@@ -663,7 +670,7 @@ describe('GraphQL grid over Sails and Mongo', function () {
     const legacy = await fixture({ title: 'acl' }, null, { authorization_view: 'acl-reader' });
     // Nested authorization takes precedence over a legacy grant.
     const shadowed = await fixture({ title: 'acl' }, empty);
-    const native = Record.getDatastore().manager.collection(Record.tableName);
+    const native = (await mongoDatabase(sails, 'redboxStorage')).collection('record');
     await native.updateOne({ redboxOid: legacy }, { $set: { authorization_view: 'acl-reader' } });
     await native.updateOne({ redboxOid: shadowed }, { $set: { authorization_view: 'acl-reader' } });
     const ids = [userView, userEdit, researcher, admin, guest, nobody, legacy, shadowed];
@@ -693,7 +700,7 @@ describe('GraphQL grid over Sails and Mongo', function () {
     }
   });
   it('matches hasViewAccess for scalar role grants, legacy precedence and stringified owned IDs before hydration', async () => {
-    const native = Record.getDatastore().manager.collection(Record.tableName);
+    const native = (await mongoDatabase(sails, 'redboxStorage')).collection('record');
     const objectId = new ObjectId();
     const roleBrand = {
       ...brand,
@@ -884,8 +891,7 @@ describe('GraphQL grid over Sails and Mongo', function () {
     ])
       ids.push(await fixture({ title: 'date-normalization', eventDate }));
     const bson = await fixture({ title: 'date-bson' });
-    await Record.getDatastore()
-      .manager.collection(Record.tableName)
+    await (await mongoDatabase(sails, 'redboxStorage')).collection('record')
       .updateOne({ redboxOid: bson }, { $set: { 'metadata.eventDate': new Date('2026-01-02T00:00:00Z') } });
     ids.push(bson);
     const match = await send(page, {
@@ -967,7 +973,7 @@ describe('GraphQL grid over Sails and Mongo', function () {
     for (const caller of [
       { brand, portal: 'rdmp', user: { id: userId, username: 'different-actor' }, roles: [{ id: role.id }] },
       {
-        brand: { ...brand, id: 'foreign-brand' },
+        brand: foreignBrand,
         portal: 'rdmp',
         user: { id: userId, username },
         roles: [{ id: role.id }],
@@ -994,8 +1000,8 @@ describe('GraphQL grid over Sails and Mongo', function () {
       { after: cursor, filters: onlyOurRows }
     );
     assert.equal(changedStage.body.errors?.[0].extensions.code, 'INVALID_CURSOR', JSON.stringify(changedStage.body));
-    const form = await Form.findOne({ id: formId });
-    await Form.updateOne({ id: formId }).set({
+    const form = await fixtureRow('Form', { id: formId });
+    await fixturePatchOne('Form', { id: formId }, {
       configuration: {
         ...form.configuration,
         componentDefinitions: [
@@ -1012,7 +1018,7 @@ describe('GraphQL grid over Sails and Mongo', function () {
         JSON.stringify(changedSchema.body)
       );
     } finally {
-      await Form.updateOne({ id: formId }).set({ configuration: form.configuration });
+      await fixturePatchOne('Form', { id: formId }, { configuration: form.configuration });
     }
   });
   it('fails clearly for unsupported providers, storage failures and sparse defensive overrides', async () => {
@@ -1048,7 +1054,7 @@ describe('GraphQL grid over Sails and Mongo', function () {
     // Work-bound exhaustion is an error, never a false empty page or continuation.
     const count = 201;
     const prefix = `override-${suffix}`;
-    await Record.createEach(
+    await fixtureCreateMany('Record',
       Array.from({ length: count }, () => {
         const row = prefixRow(prefix);
         return {

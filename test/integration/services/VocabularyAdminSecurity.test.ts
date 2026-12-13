@@ -1,3 +1,4 @@
+import { fixtureCount, fixtureCreate, fixtureRemove, fixtureRow, fixtureRows } from '../../helpers/persistenceFixtures';
 import supertest from 'supertest';
 import sinon from 'sinon';
 import { firstValueFrom } from 'rxjs';
@@ -42,16 +43,16 @@ describe('Vocabulary administration ID security', function () {
     return call.set('X-Source', 'jsclient').set('Content-Type', 'application/json').send(body);
   };
   const snapshot = async () => ({
-    vocabularies: await Vocabulary.find({ id: [ownId, foreignId] }).sort('id ASC'),
-    entries: await VocabularyEntry.find({ vocabulary: [ownId, foreignId] }).sort('id ASC'),
+    vocabularies: await fixtureRows('Vocabulary', { id: [ownId, foreignId] }, { sort: 'id ASC' }),
+    entries: await fixtureRows('VocabularyEntry', { vocabulary: [ownId, foreignId] }, { sort: 'id ASC' }),
   });
   before(async function () {
-    const brand = await BrandingConfig.create({ name: otherName }).fetch();
+    const brand = await fixtureCreate('BrandingConfig', { name: otherName });
     brandId = String(brand.id);
-    const role = await Role.create({ name: 'Admin', branding: brandId }).fetch();
+    const role = await fixtureCreate('Role', { name: 'Admin', branding: brandId });
     roleId = String(role.id);
-    const rule = await PathRule.create({ path: '/:branding/:portal/admin/vocabulary(/*)',
-      role: roleId, branding: brandId, can_update: true }).fetch();
+    const rule = await fixtureCreate('PathRule', { path: '/:branding/:portal/admin/vocabulary(/*)',
+      role: roleId, branding: brandId, can_update: true });
     ruleIds.push(String(rule.id));
     await firstValueFrom(BrandingService.loadAvailableBrands(null));
     await firstValueFrom(PathRulesService.bootstrap(null, []));
@@ -78,22 +79,22 @@ describe('Vocabulary administration ID security', function () {
       vocabIds.push(String(vocab.id));
     }
     [ownId, foreignId] = vocabIds.slice(-2);
-    ownEntry = String((await VocabularyEntry.find({ vocabulary: ownId }) as VocabularyEntryAttributes[])[0].id);
-    foreignEntry = String((await VocabularyEntry.find({ vocabulary: foreignId }) as VocabularyEntryAttributes[])[0].id);
+    ownEntry = String((await fixtureRows('VocabularyEntry', { vocabulary: ownId }) as VocabularyEntryAttributes[])[0].id);
+    foreignEntry = String((await fixtureRows('VocabularyEntry', { vocabulary: foreignId }) as VocabularyEntryAttributes[])[0].id);
     // Spy at the external sync boundary; actual routing, authorization and storage stay real.
     syncStub = sinon.stub(sails.services.rvaimportservice, 'syncRvaVocabulary').resolves({ created: 0, updated: 0, skipped: 0 });
   });
   afterEach(function () { syncStub?.restore(); });
   after(async function () {
     if (vocabIds.length) {
-      await VocabularyEntry.destroy({ vocabulary: vocabIds });
-      await Vocabulary.destroy({ id: vocabIds });
+      await fixtureRemove('VocabularyEntry', { vocabulary: vocabIds });
+      await fixtureRemove('Vocabulary', { id: vocabIds });
     }
-    if (userId) await User.destroy({ id: userId });
-    if (researcherId) await User.destroy({ id: researcherId });
-    if (ruleIds.length) await PathRule.destroy({ id: ruleIds });
-    if (roleId) await Role.destroy({ id: roleId });
-    if (brandId) await BrandingConfig.destroy({ id: brandId });
+    if (userId) await fixtureRemove('User', { id: userId });
+    if (researcherId) await fixtureRemove('User', { id: researcherId });
+    if (ruleIds.length) await fixtureRemove('PathRule', { id: ruleIds });
+    if (roleId) await fixtureRemove('Role', { id: roleId });
+    if (brandId) await fixtureRemove('BrandingConfig', { id: brandId });
     await firstValueFrom(BrandingService.loadAvailableBrands(null));
     await firstValueFrom(PathRulesService.bootstrap(null, []));
   });
@@ -114,14 +115,14 @@ describe('Vocabulary administration ID security', function () {
       await request(admin, transport, 'get', ownId).expect(200);
       await request(admin, transport, 'put', ownId, '', 'default', { name: 'Own update', branding: brandId, id: foreignId })
         .query({ branding: otherName, id: foreignId }).expect(200);
-      expect(String((await Vocabulary.findOne({ id: ownId }))?.branding)).to.equal(String(BrandingService.getDefault().id));
+      expect(String((await fixtureRow('Vocabulary', { id: ownId }))?.branding)).to.equal(String(BrandingService.getDefault().id));
       await request(admin, transport, 'post', ownId, '/sync').expect(200);
       expect(syncStub.calledOnceWithExactly(ownId, undefined)).to.equal(true);
       await request(otherAdmin, transport, 'get', foreignId, '', otherName).expect(200);
       await request(otherAdmin, transport, 'put', foreignId, '', otherName, { description: 'Other own update' }).expect(200);
       await request(admin, transport, 'delete', ownId).expect(204);
-      expect(await VocabularyEntry.count({ vocabulary: ownId })).to.equal(0);
-      expect(await VocabularyEntry.count({ vocabulary: foreignId })).to.equal(2);
+      expect(await fixtureCount('VocabularyEntry', { vocabulary: ownId })).to.equal(0);
+      expect(await fixtureCount('VocabularyEntry', { vocabulary: foreignId })).to.equal(2);
     });
     it(`${transport} denies anonymous, Researcher and an admin of another brand`, async function () {
       for (const agent of [supertest.agent(app()), researcher, otherAdmin]) {
@@ -143,17 +144,17 @@ describe('Vocabulary administration ID security', function () {
       expect(await snapshot()).to.deep.equal(before);
     });
     it(`${transport} treats replacement IDs as local aliases without mutating foreign entries`, async function () {
-      const foreignBefore = await VocabularyEntry.find({ vocabulary: foreignId });
+      const foreignBefore = await fixtureRows('VocabularyEntry', { vocabulary: foreignId });
       await request(admin, transport, 'put', ownId, '', 'default', {
         entries: [{ id: foreignEntry, label: 'Parent', value: 'parent', children: [
           { id: 'child', label: 'Child', value: 'child' },
         ] }],
       }).expect(200);
-      const ownEntries = await VocabularyEntry.find({ vocabulary: ownId }) as VocabularyEntryAttributes[];
+      const ownEntries = await fixtureRows('VocabularyEntry', { vocabulary: ownId }) as VocabularyEntryAttributes[];
       expect(ownEntries).to.have.length(2);
       expect(String(ownEntries.find(entry => entry.value === 'child')?.parent))
         .to.equal(String(ownEntries.find(entry => entry.value === 'parent')?.id));
-      expect(await VocabularyEntry.find({ vocabulary: foreignId })).to.deep.equal(foreignBefore);
+      expect(await fixtureRows('VocabularyEntry', { vocabulary: foreignId })).to.deep.equal(foreignBefore);
     });
     it(`${transport} fixes create/import to the authorized path brand`, async function () {
       await (transport === 'api'
@@ -161,7 +162,7 @@ describe('Vocabulary administration ID security', function () {
         .set('X-Source', 'jsclient').query({ branding: otherName })
         .send({ name: `${suffix}create${transport}`, branding: brandId }).expect(201);
       // Inspect storage rather than depending on response-envelope versions.
-      const created = await Vocabulary.findOne({ name: `${suffix}create${transport}` });
+      const created = await fixtureRow('Vocabulary', { name: `${suffix}create${transport}` });
       expect(created).to.exist;
       if (created) {
         vocabIds.push(String(created.id));
@@ -197,7 +198,7 @@ describe('Vocabulary administration ID security', function () {
     await request(admin, 'api', 'put', ownId, '/reorder', 'default', {
       entryOrders: [{ id: ownEntry, order: 5 }],
     }).expect(200);
-    expect((await VocabularyEntry.findOne({ id: ownEntry }))?.order).to.equal(5);
+    expect((await fixtureRow('VocabularyEntry', { id: ownEntry }))?.order).to.equal(5);
   });
   it('keeps trusted unscoped service consumers and scoped public lookups working', async function () {
     expect((await VocabularyService.getById(foreignId))?.id).to.equal(foreignId);

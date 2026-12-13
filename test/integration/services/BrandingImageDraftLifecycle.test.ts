@@ -1,3 +1,5 @@
+import { getIdentityRepositories } from '@researchdatabox/redbox-core';
+import { fixtureCreate, fixtureRemove, fixtureRow, fixtureRows } from '../../helpers/persistenceFixtures';
 /* eslint-disable no-unused-expressions */
 const { expect } = require('chai');
 const supertest = require('supertest');
@@ -18,8 +20,8 @@ describe('Branding image drafts (mounted)', function () {
 
   before(async function () {
     const suffix = Date.now();
-    brand = await BrandingConfig.create({ name: `branding-draft-test-${suffix}` });
-    other = await BrandingConfig.create({ name: `branding-other-test-${suffix}` });
+    brand = await fixtureCreate('BrandingConfig', { name: `branding-draft-test-${suffix}` });
+    other = await fixtureCreate('BrandingConfig', { name: `branding-other-test-${suffix}` });
     await BrandingService.refreshBrandingCache(brand.id);
     await BrandingService.refreshBrandingCache(other.id);
     prefix = `/${brand.name}/rdmp/app/branding`;
@@ -27,18 +29,18 @@ describe('Branding image drafts (mounted)', function () {
     csrf = await csrfToken(admin);
     // Grant the logged-in admin the test brand Admin role using the same brand
     // association as production authorization, and refresh the session below.
-    const role = await Role.create({ name: 'Admin', branding: brand.id });
+    const role = await fixtureCreate('Role', { name: 'Admin', branding: brand.id });
     await BrandingService.refreshBrandingCache(brand.id);
-    const user = await User.findOne({ username: 'admin' });
-    await User.addToCollection(user.id, 'roles').members([role.id]);
+    const user = await fixtureRow('User', { username: 'admin' });
+    await getIdentityRepositories().addMemberships('user', user.id, [role.id]);
     admin = await loginSession();
     csrf = await csrfToken(admin);
   });
 
   after(async function () {
     for (const item of [brand, other].filter(Boolean)) {
-      const current = await BrandingConfig.findOne({ id: item.id });
-      const versions = await BrandingConfigHistory.find({ branding: item.id });
+      const current = await fixtureRow('BrandingConfig', { id: item.id });
+      const versions = await fixtureRows('BrandingConfigHistory', { branding: item.id });
       const keys = new Set(
         [
           current?.logo,
@@ -50,10 +52,10 @@ describe('Branding image drafts (mounted)', function () {
           .filter(Boolean)
       );
       for (const key of keys) await StorageManagerService.primaryDisk().delete(String(key));
-      await BrandingConfigHistory.destroy({ branding: item.id });
-      const roles = await Role.find({ branding: item.id });
-      for (const role of roles) await Role.destroy({ id: role.id });
-      await BrandingConfig.destroy({ id: item.id });
+      await fixtureRemove('BrandingConfigHistory', { branding: item.id });
+      const roles = await fixtureRows('Role', { branding: item.id });
+      for (const role of roles) await fixtureRemove('Role', { id: role.id });
+      await fixtureRemove('BrandingConfig', { id: item.id });
     }
     await BrandingService.loadAvailableBrands(null).toPromise();
   });
@@ -106,7 +108,7 @@ describe('Branding image drafts (mounted)', function () {
       .expect(200);
     expect(Object.values(reset.body.draft.dirty).every(value => value === false)).to.equal(true);
     await admin.get(preview.images.logo).expect(200);
-    expect((await BrandingConfig.findOne({ id: other.id })).draftRevision).to.equal(0);
+    expect((await fixtureRow('BrandingConfig', { id: other.id })).draftRevision).to.equal(0);
   });
 
   it('rejects unauthenticated, wrong-brand Admin, missing-CSRF and stale resets', async function () {

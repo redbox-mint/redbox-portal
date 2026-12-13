@@ -1,3 +1,4 @@
+import { fixtureCount, fixtureCreate, fixtureRemove } from '../../helpers/persistenceFixtures';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import supertest from 'supertest';
@@ -64,14 +65,14 @@ describe('Schema-assisted query and report release contracts', function () {
     anonymous = supertest.agent(app);
     csrf = await login(admin, 'admin', 'rbadmin');
     brand = BrandingService.getDefault();
-    role = await Role.create({ name: `ReportAuthor_${suffix}`, branding: brand.id }).fetch();
-    pathRule = await PathRule.create({
+    role = await fixtureCreate('Role', { name: `ReportAuthor_${suffix}`, branding: brand.id });
+    pathRule = await fixtureCreate('PathRule', {
       path: '/:branding/:portal/api/report-config(/*)',
       branding: brand.id,
       role: role.id,
       can_read: true,
       can_update: true,
-    }).fetch();
+    });
     await firstValueFrom(PathRulesService.loadRules());
     const username = `assist${suffix}`;
     const user = await firstValueFrom(
@@ -83,7 +84,7 @@ describe('Schema-assisted query and report release contracts', function () {
     await NamedQueryService.create(brand, name, definition);
     // More than a sample window, including an inaccessible ACL: administrative saved-query semantics.
     for (let index = 0; index < 103; index++) {
-      await Record.create({
+      await fixtureCreate('Record', {
         redboxOid: `${name}_${index}`,
         metadata: { title: `Project ${index}`, releaseFixture: suffix },
         metaMetadata: { brandId: index === 102 ? 'foreign-brand' : brand.id, type: 'rdmp' },
@@ -94,14 +95,14 @@ describe('Schema-assisted query and report release contracts', function () {
 
   after(async function () {
     sails.config.security.csrf = previousCsrf;
-    await Record.destroy({ redboxOid: { startsWith: name } });
+    await fixtureRemove('Record', { redboxOid: { startsWith: name } });
     if (brand) {
-      await NamedQuery.destroy({ name, branding: brand.id });
-      await RBReport.destroy({ name, branding: brand.id });
+      await fixtureRemove('NamedQuery', { name, branding: brand.id });
+      await fixtureRemove('RBReport', { name, branding: brand.id });
     }
-    if (userId) await User.destroy({ id: userId });
-    if (pathRule) await PathRule.destroy({ id: pathRule.id });
-    if (role) await Role.destroy({ id: role.id });
+    if (userId) await fixtureRemove('User', { id: userId });
+    if (pathRule) await fixtureRemove('PathRule', { id: pathRule.id });
+    if (role) await fixtureRemove('Role', { id: role.id });
     await firstValueFrom(PathRulesService.loadRules());
   });
 
@@ -120,7 +121,7 @@ describe('Schema-assisted query and report release contracts', function () {
     const output = await request(author, 'get', `/report-config/named-query/${name}/description`).expect(200);
     assert.ok(output.body.templateContexts.display);
     assert.ok(output.body.templateContexts.csv);
-    assert.equal(await NamedQuery.count({ name, branding: brand.id }), 1);
+    assert.equal(await fixtureCount('NamedQuery', { name, branding: brand.id }), 1);
   });
 
   it('separates query administration, report authoring and anonymous access', async function () {
@@ -174,7 +175,7 @@ describe('Schema-assisted query and report release contracts', function () {
     } finally {
       sails.config.security.csrf = true;
     }
-    assert.equal(await NamedQuery.count({ name, branding: brand.id }), 1);
+    assert.equal(await fixtureCount('NamedQuery', { name, branding: brand.id }), 1);
   });
 
   it('rejects malformed drafts and server-owned size/complexity limits without persistence', async function () {
@@ -190,7 +191,7 @@ describe('Schema-assisted query and report release contracts', function () {
     let nested: any = {};
     for (let i = 0; i < 30; i++) nested = { child: nested };
     await post('/report-config/validate', { ...report, custom: nested }).expect(413);
-    assert.equal(await RBReport.count({ name, branding: brand.id }), 0);
+    assert.equal(await fixtureCount('RBReport', { name, branding: brand.id }), 0);
   });
 
   it('enforces record brand scoping and row limits despite caller-supplied scope and limits', async function () {
@@ -215,7 +216,7 @@ describe('Schema-assisted query and report release contracts', function () {
 
   it('bounds response bytes while preserving an explicit truncation signal', async function () {
     const oid = `${name}_large`;
-    await Record.create({
+    await fixtureCreate('Record', {
       redboxOid: oid,
       metadata: { title: 'L'.repeat(300000), releaseFixture: suffix },
       metaMetadata: { brandId: brand.id, type: 'rdmp' },
@@ -228,7 +229,7 @@ describe('Schema-assisted query and report release contracts', function () {
       assert.ok(sample.body.truncationReasons.includes('bytes'));
       assert.ok(Buffer.byteLength(sample.text) <= sample.body.limits.responseBytes);
     } finally {
-      await Record.destroy({ redboxOid: oid });
+      await fixtureRemove('Record', { redboxOid: oid });
     }
   });
 

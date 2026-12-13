@@ -1,3 +1,4 @@
+import { fixtureCreate, fixturePatchOne, fixtureRemove } from '../../helpers/persistenceFixtures';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { firstValueFrom } from 'rxjs';
@@ -48,11 +49,11 @@ describe('Record GraphQL through the portal', function () {
     await firstValueFrom(UsersService.updateUserRoles(user.id, [role.id]));
     await firstValueFrom(UsersService.setUserKey(user.id, token));
     caller = { brand, portal: 'rdmp', user: { ...user, roles: [role] }, roles: [role] };
-    const rule = await PathRule.create({ path, role: role.id, branding: brand.id, can_read: true }).fetch();
+    const rule = await fixtureCreate('PathRule', { path, role: role.id, branding: brand.id, can_read: true });
     pathRuleId = String(rule.id);
     await firstValueFrom(PathRulesService.loadRules());
     for (const [index, stage] of ['draft', 'queued', 'published', 'denied', 'foreign'].entries()) {
-      await Record.create({
+      await fixtureCreate('Record', {
         redboxOid: oids[index],
         metadata: { title: `Stored ${stage}`, legacy: 'Retained REST data' },
         metaMetadata: {
@@ -74,11 +75,11 @@ describe('Record GraphQL through the portal', function () {
   });
   afterEach(() => sinon.restore());
   after(async () => {
-    if (formId && formBefore) await Form.updateOne({ id: formId }).set({ configuration: formBefore });
+    if (formId && formBefore) await fixturePatchOne('Form', { id: formId }, { configuration: formBefore });
     sails.config.recordGraphql = originalConfig;
-    await Record.destroy({ redboxOid: oids });
-    if (userId) await User.destroy({ id: userId });
-    if (pathRuleId) await PathRule.destroy({ id: pathRuleId });
+    await fixtureRemove('Record', { redboxOid: oids });
+    if (userId) await fixtureRemove('User', { id: userId });
+    if (pathRuleId) await fixtureRemove('PathRule', { id: pathRuleId });
     await firstValueFrom(PathRulesService.loadRules());
   });
 
@@ -167,7 +168,7 @@ describe('Record GraphQL through the portal', function () {
     formBefore = form.configuration;
     const before = await graphql.describeReadSchema(caller);
     const type = member(before, 'draft');
-    await Form.updateOne({ id: formId }).set({
+    await fixturePatchOne('Form', { id: formId }, {
       configuration: {
         ...form.configuration,
         componentDefinitions: [
@@ -189,12 +190,12 @@ describe('Record GraphQL through the portal', function () {
     assert.deepEqual(result.body.data.record.metadata, { title: 'Stored draft', synthetic_added: null });
     // Grant REST route access separately, then verify unprojected metadata still includes legacy fields.
     const role = RolesService.getRole(brand, 'Researcher');
-    const rule = await PathRule.create({
+    const rule = await fixtureCreate('PathRule', {
       path: '/default/rdmp/api/records/metadata/:oid',
       role: role.id,
       branding: brand.id,
       can_read: true,
-    }).fetch();
+    });
     try {
       await firstValueFrom(PathRulesService.loadRules());
       const rest = await supertest(app)
@@ -203,7 +204,7 @@ describe('Record GraphQL through the portal', function () {
       assert.equal(rest.status, 200, JSON.stringify(rest.body));
       assert.ok(JSON.stringify(rest.body).includes('Retained REST data'));
     } finally {
-      await PathRule.destroy({ id: rule.id });
+      await fixtureRemove('PathRule', { id: rule.id });
       await firstValueFrom(PathRulesService.loadRules());
     }
   });

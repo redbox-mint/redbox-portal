@@ -1,3 +1,4 @@
+import { fixtureCreate, fixturePatch, fixtureRemove, fixtureRow } from '../../helpers/persistenceFixtures';
 import supertest from 'supertest';
 import { firstValueFrom } from 'rxjs';
 import * as sinon from 'sinon';
@@ -32,9 +33,7 @@ describe('Record Management: finalise route form switching', function () {
     const finaliseForm = await firstValueFrom(FormsService.getFormByName('default-1.0-draft', true, String(brand.id)));
     if (!finaliseForm?.configuration) throw new Error('The default finalise form is missing.');
     finaliseConfiguration = finaliseForm.configuration;
-    await Form.update(
-      { name: 'default-1.0-draft', branding: brand.id },
-      {
+    await fixturePatch('Form', { name: 'default-1.0-draft', branding: brand.id }, {
         configuration: {
           ...finaliseConfiguration,
           validationOperations: {
@@ -67,14 +66,13 @@ describe('Record Management: finalise route form switching', function () {
             },
           ],
         },
-      }
-    );
-    await Form.create({
+      });
+    await fixtureCreate('Form', {
       name: sourceForm,
       branding: brand.id,
       configuration: { name: sourceForm, type: 'rdmp', componentDefinitions: [] },
     });
-    await Form.create({
+    await fixtureCreate('Form', {
       name: destinationForm,
       branding: brand.id,
       configuration: {
@@ -96,7 +94,7 @@ describe('Record Management: finalise route form switching', function () {
         ],
       },
     });
-    await WorkflowStep.create({
+    await fixtureCreate('WorkflowStep', {
       name: destinationStage,
       recordType: recordType.id,
       config: {
@@ -107,7 +105,7 @@ describe('Record Management: finalise route form switching', function () {
       starting: false,
       hidden: false,
     });
-    await WorkflowStep.create({
+    await fixtureCreate('WorkflowStep', {
       name: sourceStage,
       recordType: recordType.id,
       config: {
@@ -118,7 +116,7 @@ describe('Record Management: finalise route form switching', function () {
       starting: false,
       hidden: true,
     });
-    await WorkflowStep.create({
+    await fixtureCreate('WorkflowStep', {
       name: destinationAliasStep,
       recordType: recordType.id,
       config: {
@@ -129,7 +127,7 @@ describe('Record Management: finalise route form switching', function () {
       starting: false,
       hidden: false,
     });
-    await WorkflowStep.create({
+    await fixtureCreate('WorkflowStep', {
       name: aliasStep,
       recordType: recordType.id,
       config: {
@@ -171,22 +169,22 @@ describe('Record Management: finalise route form switching', function () {
 
   after(async function () {
     if (finaliseConfiguration) {
-      await Form.update({ name: 'default-1.0-draft', branding: brand.id }, { configuration: finaliseConfiguration });
+      await fixturePatch('Form', { name: 'default-1.0-draft', branding: brand.id }, { configuration: finaliseConfiguration });
     }
-    await Record.destroy({ redboxOid: recordOids });
-    await RecordAudit.destroy({ redboxOid: recordOids });
-    await WorkflowStep.destroy({
+    await fixtureRemove('Record', { redboxOid: recordOids });
+    await fixtureRemove('RecordAudit', { redboxOid: recordOids });
+    await fixtureRemove('WorkflowStep', {
       name: [sourceStage, aliasStep, destinationStage, destinationAliasStep],
       recordType: recordType.id,
     });
-    await Form.destroy({ name: [sourceForm, destinationForm], branding: brand.id });
+    await fixtureRemove('Form', { name: [sourceForm, destinationForm], branding: brand.id });
   });
 
   it('rejects an ineligible alternate form before rendering the finalise page', async function () {
     const criteria = { name: sourceStage, recordType: recordType.id };
-    const step = await WorkflowStep.findOne(criteria);
+    const step = await fixtureRow('WorkflowStep', criteria);
     try {
-      await WorkflowStep.update(criteria, {
+      await fixturePatch('WorkflowStep', criteria, {
         config: { ...step.config, workflow: { ...step.config.workflow, next: [] } },
       });
 
@@ -197,7 +195,7 @@ describe('Record Management: finalise route form switching', function () {
       expect(JSON.stringify(rejected.body)).to.include('form-definition-changed');
       expect(rejected.text).not.to.include('<dmp-form');
     } finally {
-      await WorkflowStep.update(criteria, { config: step.config });
+      await fixturePatch('WorkflowStep', criteria, { config: step.config });
     }
   });
 
@@ -244,11 +242,11 @@ describe('Record Management: finalise route form switching', function () {
     const validationConfig = sails.config.recordValidation;
     const schemaConfig = sails.config.recordSchema;
     const criteria = { name: 'default-1.0-draft', branding: brand.id };
-    const configured = await Form.findOne(criteria);
+    const configured = await fixtureRow('Form', criteria);
     sails.config.recordValidation = { ...validationConfig, mode: 'enforce' };
     sails.config.recordSchema = { ...schemaConfig, enabled: true, unknownProperties: 'declared' };
     try {
-      await Form.update(criteria, {
+      await fixturePatch('Form', criteria, {
         configuration: {
           name: 'default-1.0-draft',
           type: 'rdmp',
@@ -296,7 +294,7 @@ describe('Record Management: finalise route form switching', function () {
     } finally {
       sails.config.recordValidation = validationConfig;
       sails.config.recordSchema = schemaConfig;
-      await Form.update(criteria, { configuration: configured.configuration });
+      await fixturePatch('Form', criteria, { configuration: configured.configuration });
     }
   });
 

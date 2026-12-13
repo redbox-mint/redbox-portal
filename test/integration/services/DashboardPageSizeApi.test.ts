@@ -1,3 +1,4 @@
+import { fixtureCreate, fixturePatchOne, fixtureRemove, fixtureRow } from '../../helpers/persistenceFixtures';
 import supertest from 'supertest';
 import { firstValueFrom } from 'rxjs';
 
@@ -27,9 +28,9 @@ describe('Dashboard page size API', function () {
   };
   before(async () => {
     const brand = BrandingService.getDefault();
-    original = await DashboardConfiguration.findOne({ branding: String(brand.id) });
+    original = await fixtureRow('DashboardConfiguration', { branding: String(brand.id) });
     expect(original, 'dashboard configuration must be initialised').to.exist;
-    otherDocument = await DashboardConfiguration.create({
+    otherDocument = await fixtureCreate('DashboardConfiguration', {
       branding: '000000000000000000000009', revision: 1,
       configData: { schemaVersion: 1, workflows: {}, views: {}, contexts: {} }
     });
@@ -43,16 +44,16 @@ describe('Dashboard page size API', function () {
   });
   after(async () => {
     if (original) {
-      await DashboardConfiguration.updateOne({ id: original.id }).set({
+      await fixturePatchOne('DashboardConfiguration', { id: original.id }, {
         configData: original.configData,
         revision: original.revision,
         updatedAt: original.updatedAt
       });
     }
-    if (otherDocument) await DashboardConfiguration.destroy({ id: otherDocument.id });
+    if (otherDocument) await fixtureRemove('DashboardConfiguration', { id: otherDocument.id });
     if (userId) {
-      await UserAudit.destroy({ 'user.id': userId }).meta({ enableExperimentalDeepTargets: true });
-      await User.destroy({ id: userId });
+      await fixtureRemove('UserAudit', { 'user.id': userId });
+      await fixtureRemove('User', { id: userId });
     }
   });
   it('requires brand Admin and session CSRF', async function () {
@@ -66,13 +67,13 @@ describe('Dashboard page size API', function () {
   });
   it('validates page sizes, saves one brand/target, and returns it in runtime settings', async () => {
     const read = (await admin.get(path).set('X-ReDBox-Api-Version', '2.0').expect(200)).body.data;
-    const beforeOther = await DashboardConfiguration.findOne({ id: otherDocument.id });
-    const beforeBrand = await DashboardConfiguration.findOne({ id: original.id });
+    const beforeOther = await fixtureRow('DashboardConfiguration', { id: otherDocument.id });
+    const beforeBrand = await fixtureRow('DashboardConfiguration', { id: original.id });
     for (const rowsPerPage of [0, 11, 101, '25', null]) {
       await admin.put(path).set('X-ReDBox-Api-Version', '2.0').set('X-CSRF-Token', csrf)
         .send({ expectedRevision: read.revision, settings: { ...read.settings, rowsPerPage } }).expect(400);
     }
-    expect(await DashboardConfiguration.findOne({ id: original.id })).to.deep.equal(beforeBrand);
+    expect(await fixtureRow('DashboardConfiguration', { id: original.id })).to.deep.equal(beforeBrand);
     const next = { ...read.settings, rowsPerPage: 25 };
     const validation = (await admin.post('/default/rdmp/admin/dashboard-config/validate').set('X-ReDBox-Api-Version', '2.0').set('X-CSRF-Token', csrf)
       .send({ target: { kind: 'workflow', recordType: 'rdmp', stage: 'draft' }, expectedRevision: read.revision, settings: next }).expect(200)).body.data;
@@ -86,11 +87,11 @@ describe('Dashboard page size API', function () {
     const runtime = (await admin.get('/default/rdmp/dashboard/settings/workflow/rdmp').expect(200)).body;
     // Legacy AJAX responses are unwrapped for v1 session clients.
     expect((runtime.data ?? runtime).targets.draft.settings.rowsPerPage).to.equal(25);
-    const after = await DashboardConfiguration.findOne({ id: original.id });
+    const after = await fixtureRow('DashboardConfiguration', { id: original.id });
     const expected = JSON.parse(JSON.stringify(beforeBrand.configData));
     expected.workflows.rdmp.draft.rowsPerPage = 25;
     expect(after.configData).to.deep.equal(expected);
-    expect(await DashboardConfiguration.findOne({ id: otherDocument.id })).to.deep.equal(beforeOther);
+    expect(await fixtureRow('DashboardConfiguration', { id: otherDocument.id })).to.deep.equal(beforeOther);
     await admin.put(path).set('X-ReDBox-Api-Version', '2.0').set('X-CSRF-Token', csrf).send({ expectedRevision: read.revision, settings: next }).expect(409);
     const page = await admin.get('/default/rdmp/listRecords').query({ recordType: 'rdmp', state: 'draft', rows: 25, start: 25 }).expect(200);
     expect(Number(page.body.noItems)).to.equal(25);

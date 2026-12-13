@@ -1,3 +1,4 @@
+import { fixtureRemove } from '../../helpers/persistenceFixtures';
 import supertest from 'supertest';
 import { csrfToken, loginSession } from '../helpers/admin-session';
 import { firstValueFrom } from 'rxjs';
@@ -28,11 +29,11 @@ describe('Translation admin API', function () {
   });
   after(async () => {
     if (brand) {
-      await I18nTranslation.destroy({ branding: brand.id, locale });
-      await I18nBundle.destroy({ branding: brand.id, locale });
+      await fixtureRemove('I18nTranslation', { branding: brand.id, locale });
+      await fixtureRemove('I18nBundle', { branding: brand.id, locale });
       await TranslationService.reloadResources(String(brand.id));
     }
-    if (userId) await User.destroy({ id: userId });
+    if (userId) await fixtureRemove('User', { id: userId });
   });
   it('requires brand Admin and session CSRF', async function () {
     const anonymous = supertest.agent(app());

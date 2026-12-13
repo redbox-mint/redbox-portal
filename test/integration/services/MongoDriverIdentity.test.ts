@@ -1,12 +1,9 @@
+import { mongoDatabase } from '@researchdatabox/redbox-core';
 import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
 
 type MongoDriver = typeof import('mongodb');
 const portalDriver = require('mongodb') as MongoDriver;
-
-declare const Record: {
-  getDatastore(): { driver: { mongodb: MongoDriver }; manager: unknown };
-};
 
 describe('MongoDB driver identity', () => {
   // Mounted checkouts keep each package's own install, so only the image layout guarantees one copy.
@@ -17,7 +14,6 @@ describe('MongoDB driver identity', () => {
     const bsonPath = createRequire(mongoPath).resolve('bson');
 
     for (const consumer of [
-      'sails-mongo',
       'connect-mongo',
       '@researchdatabox/redbox-core',
       '@researchdatabox/redbox-mcp',
@@ -33,9 +29,10 @@ describe('MongoDB driver identity', () => {
     }
   });
 
-  it('keeps the shared driver after the Record datastore starts', () => {
-    const { driver, manager } = Record.getDatastore();
-    assert.strictEqual(driver.mongodb, portalDriver);
-    assert.ok(manager instanceof portalDriver.Db);
+  it('keeps the shared driver after the Record datastore starts', async () => {
+    const manager = await mongoDatabase(sails, 'redboxStorage');
+    const driver = createRequire(require.resolve('@researchdatabox/redbox-core'))('mongodb');
+    assert.ok(manager instanceof driver.Db);
+    if (process.env.RBPORTAL_MOCHA_LAYOUT !== 'mount') assert.strictEqual(driver, portalDriver);
   });
 });

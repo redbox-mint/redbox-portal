@@ -1,3 +1,4 @@
+import { mongoDatabase } from '@researchdatabox/redbox-core';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { createRequire } from 'node:module';
@@ -50,7 +51,7 @@ const activeCursors = (client: import('mongodb').MongoClient) =>
   (client as unknown as { s: { activeCursors: Set<unknown> } }).s.activeCursors.size;
 
 // Use the driver that actually supplies storage collections, not the core driver's BSON classes.
-const drivers = ['sails-mongo', '@researchdatabox/redbox-core', undefined].map(owner => {
+const drivers = ['@researchdatabox/sails-hook-redbox-storage-mongo', '@researchdatabox/redbox-core', undefined].map(owner => {
   const localRequire = owner ? createRequire(require.resolve(owner)) : require;
   return {
     name: owner ?? 'portal',
@@ -118,7 +119,7 @@ describe('Mongo collection index and deadline regressions', function () {
     return [...(predicate(value) ? [value] : []), ...Object.values(value).flatMap(child => walk(child, predicate))];
   }
   before(async () => {
-    collection = Record.getDatastore().manager.collection(`graphql_willie_${randomUUID().replace(/-/g, '')}`);
+    collection = (await mongoDatabase(sails, 'redboxStorage')).collection(`graphql_willie_${randomUUID().replace(/-/g, '')}`);
     await collection.createIndex({ redboxOid: 1 }, { unique: true });
     await collection.insertMany(
       Array.from({ length: 10_000 }, (_, index) => ({
@@ -339,7 +340,7 @@ describe('Mongo collection index and deadline regressions', function () {
       }
       // Sails normalizes the datastore config and may remove its URL. Reuse
       // the actual manager's target for the independent driver compatibility read.
-      const connected = new driver.MongoClient(Record.getDatastore().manager.client.s.url);
+      const connected = new driver.MongoClient(sails.config.datastores.redboxStorage.url);
       try {
         await connected.connect();
         const page = await new MongoRecordCollectionProvider(
@@ -430,7 +431,7 @@ describe('Mongo declared scalar-list collections', function () {
     throw new Error('Pagination did not terminate');
   }
   before(async () => {
-    collection = Record.getDatastore().manager.collection(`graphql_lists_${randomUUID().replace(/-/g, '')}`);
+    collection = (await mongoDatabase(sails, 'redboxStorage')).collection(`graphql_lists_${randomUUID().replace(/-/g, '')}`);
     await collection.createIndex({ redboxOid: 1 }, { unique: true });
     await collection.insertMany([
       base(id('s01'), {

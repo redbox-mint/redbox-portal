@@ -1,3 +1,5 @@
+import { mongoDatabase } from '@researchdatabox/redbox-core';
+import { fixtureCreate, fixtureRemove } from '../../helpers/persistenceFixtures';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { mkdtemp, rm } from 'node:fs/promises';
@@ -31,8 +33,10 @@ describe('Background admin CSV export integration', function () {
   let ownerId: string;
   let libRoleIds: string[];
 
+  let database: import('mongodb').Db;
+  before(async () => { database = await mongoDatabase(sails, 'mongodb'); });
   function collection() {
-    return ExportJob.getDatastore().manager.collection<ExportJobModel>(ExportJob.tableName);
+    return database.collection<ExportJobModel>('exportjob');
   }
 
   async function csrf(agent: supertest.Agent): Promise<string> {
@@ -121,7 +125,7 @@ describe('Background admin CSV export integration', function () {
     for (let index = 0; index < 25; index += 1) {
       const redboxOid = `export-${suffix}-${index}`;
       recordOids.push(redboxOid);
-      await Record.create({
+      await fixtureCreate('Record', {
         redboxOid,
         metaMetadata: { brandId: brand.id, type: 'rdmp' },
         metadata: {
@@ -135,7 +139,7 @@ describe('Background admin CSV export integration', function () {
     for (const kind of ['denied', 'foreign'] as const) {
       const redboxOid = `export-${suffix}-${kind}`;
       recordOids.push(redboxOid);
-      await Record.create({
+      await fixtureCreate('Record', {
         redboxOid,
         metaMetadata: { brandId: kind === 'foreign' ? 'another-brand' : brand.id, type: 'rdmp' },
         metadata: { title: `SECRET ${kind}` },
@@ -163,8 +167,8 @@ describe('Background admin CSV export integration', function () {
       }
       await collection().deleteMany({ jobId: { $in: jobIds } });
     }
-    if (recordOids.length) await Record.destroy({ redboxOid: recordOids });
-    if (userIds.length) await User.destroy({ id: userIds });
+    if (recordOids.length) await fixtureRemove('Record', { redboxOid: recordOids });
+    if (userIds.length) await fixtureRemove('User', { id: userIds });
   });
 
   it('generates through Agenda, restores status after a new HTTP request, and downloads the complete private CSV', async function () {

@@ -1,4 +1,4 @@
-import { fixtureRow } from '../../helpers/persistenceFixtures';
+import { fixtureCreate, fixtureRemove, fixtureRow } from '../../helpers/persistenceFixtures';
 /* eslint-disable no-unused-expressions */
 const { expect } = require('chai');
 const { createHash } = require('node:crypto');
@@ -6,10 +6,10 @@ const { createHash } = require('node:crypto');
 describe('BrandingLogoService (Task 6)', () => {
   let testBrand;
   beforeEach(async () => {
-    testBrand = await BrandingConfig.create({ name: `image-storage-test-${Date.now()}` });
+    testBrand = await fixtureCreate('BrandingConfig', { name: `image-storage-test-${Date.now()}` });
   });
   afterEach(async () => {
-    const current = await BrandingConfig.findOne({ id: testBrand.id });
+    const current = await fixtureRow('BrandingConfig', { id: testBrand.id });
     const keys = new Set(
       [
         ...Object.values(current.draftImages ?? {}).map((image: any) => image?.storageKey),
@@ -17,7 +17,7 @@ describe('BrandingLogoService (Task 6)', () => {
       ].filter(Boolean)
     );
     for (const key of keys) await StorageManagerService.primaryDisk().delete(String(key));
-    await BrandingConfig.destroy({ id: testBrand.id });
+    await fixtureRemove('BrandingConfig', { id: testBrand.id });
     await BrandingService.loadAvailableBrands(null).toPromise();
   });
 
@@ -30,13 +30,13 @@ describe('BrandingLogoService (Task 6)', () => {
     const res = await BrandingLogoService.putLogo({
       branding: testBrand.name,
       portal: 'default',
-      expectedDraftRevision: (await BrandingConfig.findOne({ id: testBrand.id })).draftRevision || 0,
+      expectedDraftRevision: (await fixtureRow('BrandingConfig', { id: testBrand.id })).draftRevision || 0,
       fileBuffer: pngBuf,
       contentType: 'image/png',
     });
     expect(res.hash).to.match(/^[0-9a-f]{64}$/);
     expect(res.hash).to.equal(expectedHash);
-    const brand = await BrandingConfig.findOne({ id: testBrand.id });
+    const brand = await fixtureRow('BrandingConfig', { id: testBrand.id });
     expect(brand.draftImages.logo).to.have.property('sha256', res.hash);
   });
 
@@ -46,7 +46,7 @@ describe('BrandingLogoService (Task 6)', () => {
       await BrandingLogoService.putLogo({
         branding: testBrand.name,
         portal: 'default',
-        expectedDraftRevision: (await BrandingConfig.findOne({ id: testBrand.id })).draftRevision || 0,
+        expectedDraftRevision: (await fixtureRow('BrandingConfig', { id: testBrand.id })).draftRevision || 0,
         fileBuffer: Buffer.from('test'),
         contentType: 'text/plain',
       });
@@ -66,7 +66,7 @@ describe('BrandingLogoService (Task 6)', () => {
       await BrandingLogoService.putLogo({
         branding: testBrand.name,
         portal: 'default',
-        expectedDraftRevision: (await BrandingConfig.findOne({ id: testBrand.id })).draftRevision || 0,
+        expectedDraftRevision: (await fixtureRow('BrandingConfig', { id: testBrand.id })).draftRevision || 0,
         fileBuffer: big,
         contentType: 'image/png',
       });
@@ -85,7 +85,7 @@ describe('BrandingLogoService (Task 6)', () => {
       await BrandingLogoService.putLogo({
         branding: testBrand.name,
         portal: 'default',
-        expectedDraftRevision: (await BrandingConfig.findOne({ id: testBrand.id })).draftRevision || 0,
+        expectedDraftRevision: (await fixtureRow('BrandingConfig', { id: testBrand.id })).draftRevision || 0,
         fileBuffer: unsafe,
         contentType: 'image/svg+xml',
       });
@@ -103,7 +103,7 @@ describe('BrandingLogoService (Task 6)', () => {
     const res = await BrandingLogoService.putLogo({
       branding: testBrand.name,
       portal: 'default',
-      expectedDraftRevision: (await BrandingConfig.findOne({ id: testBrand.id })).draftRevision || 0,
+      expectedDraftRevision: (await fixtureRow('BrandingConfig', { id: testBrand.id })).draftRevision || 0,
       fileBuffer: safe,
       contentType: 'image/svg+xml',
     });
@@ -123,7 +123,7 @@ describe('BrandingLogoService (Task 6)', () => {
     const first = await BrandingLogoService.putLogo({
       branding: testBrand.name,
       portal: 'default',
-      expectedDraftRevision: (await BrandingConfig.findOne({ id: testBrand.id })).draftRevision || 0,
+      expectedDraftRevision: (await fixtureRow('BrandingConfig', { id: testBrand.id })).draftRevision || 0,
       fileBuffer: buf1,
       contentType: 'image/png',
     });
@@ -134,7 +134,7 @@ describe('BrandingLogoService (Task 6)', () => {
     const second = await BrandingLogoService.putLogo({
       branding: testBrand.name,
       portal: 'default',
-      expectedDraftRevision: (await BrandingConfig.findOne({ id: testBrand.id })).draftRevision || 0,
+      expectedDraftRevision: (await fixtureRow('BrandingConfig', { id: testBrand.id })).draftRevision || 0,
       fileBuffer: buf2,
       contentType: 'image/png',
     });

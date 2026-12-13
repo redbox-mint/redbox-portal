@@ -1,3 +1,4 @@
+import { fixtureRemove } from '../../helpers/persistenceFixtures';
 describe('The UsersService', function () {
   before(function (done) {
     done();
@@ -22,7 +23,7 @@ describe('The UsersService', function () {
       const listed = members.find(member => member.id === user.id);
       expect(listed?.roles).to.have.deep.members(updated.roles);
     } finally {
-      await User.destroy({ id: user.id });
+      await fixtureRemove('User', { id: user.id });
     }
   });
 

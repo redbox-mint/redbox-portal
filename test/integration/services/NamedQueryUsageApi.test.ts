@@ -1,3 +1,4 @@
+import { fixtureCreate, fixturePatch, fixtureRemove, fixtureRow } from '../../helpers/persistenceFixtures';
 import supertest from 'supertest';
 import { firstValueFrom } from 'rxjs';
 
@@ -14,21 +15,21 @@ describe('Named query usage API', function () {
   before(async function () {
     request = supertest.agent(sails.hooks.http.app);
     brand = BrandingService.getBrand('default');
-    const admin = await User.findOne({ username: 'admin' });
+    const admin = await fixtureRow('User', { username: 'admin' });
     if (!admin) throw new Error('Integration admin fixture is missing');
     adminId = admin.id;
     originalToken = admin.token;
     await firstValueFrom(UsersService.setUserKey(adminId, token));
     await NamedQueryService.create(brand, name, { collectionName: 'record', mongoQuery: {}, queryParams: {}, resultObjectMapping: {} });
-    await RBReport.create({ branding: brand.id, name: reportName, title: 'Usage integration report', reportSource: 'database', databaseQuery: { queryName: name }, columns: [], filter: [] });
+    await fixtureCreate('RBReport', { branding: brand.id, name: reportName, title: 'Usage integration report', reportSource: 'database', databaseQuery: { queryName: name }, columns: [], filter: [] });
   });
 
   after(async function () {
     if (brand) {
-      await RBReport.destroy({ key: `${brand.id}_${reportName}` });
-      await NamedQuery.destroy({ key: `${brand.id}_${name}` });
+      await fixtureRemove('RBReport', { key: `${brand.id}_${reportName}` });
+      await fixtureRemove('NamedQuery', { key: `${brand.id}_${name}` });
     }
-    if (adminId) await User.update({ id: adminId }, { token: originalToken });
+    if (adminId) await fixturePatch('User', { id: adminId }, { token: originalToken });
   });
 
   it('does not expose consumer configuration to anonymous callers', async function () {
@@ -44,12 +45,12 @@ describe('Named query usage API', function () {
     expect(detail.body.data.usedBy).to.deep.equal(query.usedBy);
     const refused = await request.delete(`/default/rdmp/api/named-query/${name}?force=true`).set('Authorization', `Bearer ${token}`).set('X-ReDBox-Api-Version', '2.0').expect(409);
     expect(refused.body.meta.usedBy).to.deep.equal(query.usedBy);
-    expect(await NamedQuery.findOne({ key: `${brand.id}_${name}` })).not.to.equal(undefined);
+    expect(await fixtureRow('NamedQuery', { key: `${brand.id}_${name}` })).not.to.equal(null);
   });
 
   it('allows deletion after all references are removed', async function () {
-    await RBReport.destroy({ key: `${brand.id}_${reportName}` });
+    await fixtureRemove('RBReport', { key: `${brand.id}_${reportName}` });
     await request.delete(`/default/rdmp/api/named-query/${name}`).set('Authorization', `Bearer ${token}`).set('X-ReDBox-Api-Version', '2.0').expect(200);
-    expect(await NamedQuery.findOne({ key: `${brand.id}_${name}` })).to.equal(undefined);
+    expect(await fixtureRow('NamedQuery', { key: `${brand.id}_${name}` })).to.equal(null);
   });
 });

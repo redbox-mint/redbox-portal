@@ -1,10 +1,11 @@
+import { fixtureCount, fixtureCreate, fixtureRow, fixtureRows } from '../../helpers/persistenceFixtures';
 import assert from 'node:assert/strict';
 import * as fs from 'node:fs/promises';
 import * as path from 'node:path';
 import sails from 'sails';
 import supertest from 'supertest';
 import { generateAllShims, recordGraphql } from '@researchdatabox/redbox-core';
-import type { NamedQueryAttributes } from '@researchdatabox/redbox-core/dist/persistence/rows';
+import type { NamedQueryAttributes } from '@researchdatabox/redbox-core';
 import {
   lifecycleDefinitions,
   lifecycleOid as lifecycleOidPrefix,
@@ -39,10 +40,9 @@ async function main() {
         hooks: { grunt: false },
         port: 1501,
         log: { level: 'warn' },
-        models: { datastore: 'mongodb', migrate: 'safe' },
         datastores: {
-          mongodb: { adapter: require('sails-mongo'), url: mongoUrl },
-          redboxStorage: { adapter: require('sails-mongo'), url: storageUrl },
+          mongodb: { url: mongoUrl },
+          redboxStorage: { url: storageUrl },
         },
         bootstrap,
         appmode: { bootstrapAlways: false },
@@ -57,7 +57,7 @@ async function main() {
     const brand = BrandingService.getDefault();
     const definitions = lifecycleDefinitions(lifecycleOid);
     const storedRows = () =>
-      NamedQuery.find({ branding: brand.id, name: ['coldGraphql', 'coldLegacy', 'aInvalid'] }) as Promise<
+      fixtureRows('NamedQuery', { branding: brand.id, name: ['coldGraphql', 'coldLegacy', 'aInvalid'] }) as Promise<
         NamedQueryAttributes[]
       >;
     const rows = await storedRows();
@@ -95,8 +95,8 @@ async function main() {
 
     const stateFile = path.join(root, 'persisted.json');
     if (phase === 'cold') {
-      assert.equal(await Record.count(), 0, 'cold import must finish before any record fixture exists');
-      await Record.create({
+      assert.equal(await fixtureCount('Record'), 0, 'cold import must finish before any record fixture exists');
+      await fixtureCreate('Record', {
         redboxOid: lifecycleOid,
         metadata: { title: lifecycleTitle },
         metaMetadata: {
@@ -107,7 +107,7 @@ async function main() {
         },
         workflow: { stage: 'draft' },
         authorization: { view: ['admin'], edit: [], viewRoles: [], editRoles: [] },
-      }).fetch();
+      });
       for (const [name, definition] of Object.entries({ coldGraphql: imported, coldLegacy: legacy })) {
         await session
           .put(`${base}/api/named-query/${name}`)
@@ -124,7 +124,7 @@ async function main() {
         state.rows.sort((a, b) => a.name.localeCompare(b.name)),
         'startup import must preserve persisted IDs, edits and source fields'
       );
-      assert.equal((await Record.findOne({ redboxOid: lifecycleOid })).metadata.title, lifecycleTitle);
+      assert.equal((await fixtureRow('Record', { redboxOid: lifecycleOid })).metadata.title, lifecycleTitle);
     }
     const result = (await saved().expect(200)).body.data;
     assert.equal(result.source, 'graphql');

@@ -1,3 +1,4 @@
+import { fixtureRemove, fixtureRow } from '../../helpers/persistenceFixtures';
 import supertest from 'supertest';
 import { csrfToken, loginSession } from '../helpers/admin-session';
 import * as sinon from 'sinon';
@@ -16,7 +17,7 @@ describe('Party CSV import API', function () {
   });
   afterEach(() => sinon.restore());
   after(async () => {
-    for (const token of tokens) await CacheEntry.destroy({ name: `party-import:${token}` });
+    for (const token of tokens) await fixtureRemove('CacheEntry', { name: `party-import:${token}` });
   });
   const post = (action: string, body: unknown) => admin.post(`${path}/${action}`).set('X-ReDBox-Api-Version', '2.0').set('X-CSRF-Token', csrf).send(body);
   it('requires an Admin session, valid CSRF and bounded file/mapping payloads', async () => {
@@ -43,6 +44,6 @@ describe('Party CSV import API', function () {
     expect(create.calledOnce).to.equal(true);
     expect(create.firstCall.args[2].name).to.equal('party');
     await post('apply', { csv, mapping, token: preview.token }).expect(409);
-    expect(await CacheEntry.findOne({ name: `party-import:${preview.token}` })).not.to.exist;
+    expect(await fixtureRow('CacheEntry', { name: `party-import:${preview.token}` })).not.to.exist;
   });
 });

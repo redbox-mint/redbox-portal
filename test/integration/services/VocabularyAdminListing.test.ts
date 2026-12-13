@@ -1,3 +1,4 @@
+import { fixtureCreate, fixtureRemove } from '../../helpers/persistenceFixtures';
 import supertest from 'supertest';
 import { firstValueFrom } from 'rxjs';
 import type { VocabularyAttributes } from '../../../packages/redbox-core/src/persistence/rows';
@@ -36,16 +37,16 @@ describe('Vocabulary administration brand listing', function () {
       .query({ q: suffix, sort: 'name ASC', ...query });
 
   before(async function () {
-    const brand = await BrandingConfig.create({ name: otherBrandName }).fetch();
+    const brand = await fixtureCreate('BrandingConfig', { name: otherBrandName });
     otherBrandId = String(brand.id);
-    const role = await Role.create({ name: 'Admin', branding: otherBrandId }).fetch();
+    const role = await fixtureCreate('Role', { name: 'Admin', branding: otherBrandId });
     otherRoleId = String(role.id);
-    const rule = await PathRule.create({
+    const rule = await fixtureCreate('PathRule', {
       path: '/:branding/:portal/admin/vocabulary(/*)',
       role: otherRoleId,
       branding: otherBrandId,
       can_update: true,
-    }).fetch();
+    });
     pathRuleId = String(rule.id);
     await firstValueFrom(BrandingService.loadAvailableBrands(null));
     await firstValueFrom(PathRulesService.bootstrap(null, []));
@@ -86,7 +87,7 @@ describe('Vocabulary administration brand listing', function () {
       [4, 'default', 'tree', 'local'],
       [5, 'default', 'flat', 'external'],
     ] as const) {
-      const vocabulary = await Vocabulary.create({ name: `${suffix} ${index}`, branding, type, source }).fetch();
+      const vocabulary = await fixtureCreate('Vocabulary', { name: `${suffix} ${index}`, branding, type, source });
       vocabularyIds.push(String(vocabulary.id));
       if (branding === 'default' && type === 'flat' && source === 'local') expected.push(vocabulary);
     }
@@ -96,11 +97,11 @@ describe('Vocabulary administration brand listing', function () {
   });
 
   after(async function () {
-    if (vocabularyIds.length) await Vocabulary.destroy({ id: vocabularyIds });
-    if (userIds.length) await User.destroy({ id: userIds });
-    if (pathRuleId) await PathRule.destroy({ id: pathRuleId });
-    if (otherRoleId) await Role.destroy({ id: otherRoleId });
-    if (otherBrandId) await BrandingConfig.destroy({ id: otherBrandId });
+    if (vocabularyIds.length) await fixtureRemove('Vocabulary', { id: vocabularyIds });
+    if (userIds.length) await fixtureRemove('User', { id: userIds });
+    if (pathRuleId) await fixtureRemove('PathRule', { id: pathRuleId });
+    if (otherRoleId) await fixtureRemove('Role', { id: otherRoleId });
+    if (otherBrandId) await fixtureRemove('BrandingConfig', { id: otherBrandId });
     await firstValueFrom(BrandingService.loadAvailableBrands(null));
     await firstValueFrom(PathRulesService.bootstrap(null, []));
   });

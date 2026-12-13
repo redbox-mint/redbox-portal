@@ -1,3 +1,4 @@
+import { fixtureCreate, fixtureCreateMany, fixturePatch, fixturePatchOne, fixtureRemove, fixtureRow, fixtureRows } from '../../helpers/persistenceFixtures';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import supertest from 'supertest';
@@ -50,7 +51,7 @@ describe('GraphQL named query execution over HTTP', function () {
       .set({ ...auth(adminToken), 'X-CSRF-Token': csrf })
       .send({ definition: input, parameters });
   async function ruleFor(path: string, roleId = role.id, target = brand) {
-    const rule = await PathRule.create({ path, role: roleId, branding: target.id, can_read: true }).fetch();
+    const rule = await fixtureCreate('PathRule', { path, role: roleId, branding: target.id, can_read: true });
     rules.push(String(rule.id));
   }
   before(async () => {
@@ -59,7 +60,7 @@ describe('GraphQL named query execution over HTTP', function () {
     originalConfig = sails.config.recordGraphql;
     originalQueries = sails.config.vocab.queries;
     sails.config.recordGraphql = { ...recordGraphql, enabled: true, cursorSecret: `named-query-secret-${suffix}` };
-    admin = await User.findOne({ username: 'admin' });
+    admin = await fixtureRow('User', { username: 'admin' });
     previousToken = admin.token;
     await firstValueFrom(UsersService.setUserKey(admin.id, adminToken));
     role = RolesService.getRole(brand, 'Researcher');
@@ -73,12 +74,12 @@ describe('GraphQL named query execution over HTTP', function () {
       await ruleFor(`/default/${portal}/api/report/namedQuery`);
       await ruleFor(`/default/${portal}/query/vocab/${alias}`);
     }
-    foreign = await BrandingConfig.create({ name: `namedforeign${suffix}` }).fetch();
+    foreign = await fixtureCreate('BrandingConfig', { name: `namedforeign${suffix}` });
     await ruleFor(`/${foreign.name}/rdmp/api/report/namedQuery`, role.id, foreign);
     await ruleFor(`/${foreign.name}/rdmp/query/vocab/${alias}`, role.id, foreign);
     await firstValueFrom(BrandingService.loadAvailableBrands(null));
     await firstValueFrom(PathRulesService.loadRules());
-    await Record.createEach(
+    await fixtureCreateMany('Record',
       [...ids, ...sparseIds].map((oid, index) => ({
         redboxOid: oid,
         metadata: { title: `Label ${index}`, private_note: `PRIVATE_DATA_${suffix}` },
@@ -96,8 +97,8 @@ describe('GraphQL named query execution over HTTP', function () {
           editRoles: [],
         },
       }))
-    ).fetch();
-    await Record.update({ redboxOid: sparseIds }).set({
+    );
+    await fixturePatch('Record', { redboxOid: sparseIds }, {
       authorization: { view: [], edit: [], viewRoles: [], editRoles: [] },
     });
     definition = {
@@ -152,13 +153,13 @@ describe('GraphQL named query execution over HTTP', function () {
   after(async () => {
     sails.config.recordGraphql = originalConfig;
     sails.config.vocab.queries = originalQueries;
-    await Record.destroy({ redboxOid: [...ids, ...sparseIds] });
-    await NamedQuery.destroy({ name });
-    await RBReport.destroy({ name });
-    if (userId) await User.destroy({ id: userId });
-    if (admin) await User.updateOne({ id: admin.id }).set({ token: previousToken });
-    if (rules.length) await PathRule.destroy({ id: rules });
-    if (foreign) await BrandingConfig.destroy({ id: foreign.id });
+    await fixtureRemove('Record', { redboxOid: [...ids, ...sparseIds] });
+    await fixtureRemove('NamedQuery', { name });
+    await fixtureRemove('RBReport', { name });
+    if (userId) await fixtureRemove('User', { id: userId });
+    if (admin) await fixturePatchOne('User', { id: admin.id }, { token: previousToken });
+    if (rules.length) await fixtureRemove('PathRule', { id: rules });
+    if (foreign) await fixtureRemove('BrandingConfig', { id: foreign.id });
     await firstValueFrom(BrandingService.loadAvailableBrands(null));
     await firstValueFrom(PathRulesService.loadRules());
   });
@@ -236,7 +237,7 @@ describe('GraphQL named query execution over HTTP', function () {
       assert.equal(small.body.data.records.length, 3);
     } finally {
       delete sails.config.vocab.queries[databaseAlias];
-      await NamedQuery.destroy({ name: databaseName });
+      await fixtureRemove('NamedQuery', { name: databaseName });
     }
   });
   it('suppresses empty lookup execution and inspects JSON-authored aliases before form use', async () => {
@@ -271,14 +272,14 @@ describe('GraphQL named query execution over HTTP', function () {
     } finally { sails.config.vocab.queries[alias] = before; }
   });
   it('proves exhaustion at exactly 25 visible matches without inventing a total', async () => {
-    const revoked = await Record.find({ redboxOid: [ids[25], ids[26]] });
+    const revoked = await fixtureRows('Record', { redboxOid: [ids[25], ids[26]] });
     try {
-      await Record.update({ redboxOid: [ids[25], ids[26]] }).set({ authorization: { view: [], edit: [], viewRoles: [], editRoles: [] } });
+      await fixturePatch('Record', { redboxOid: [ids[25], ids[26]] }, { authorization: { view: [], edit: [], viewRoles: [], editRoles: [] } });
       const result = (await vocab().expect(200)).body.data;
       assert.equal(result.records.length, 25);
       assert.equal(result.pagination.hasNextPage, false);
       assert.equal(result.summary.numFound, null);
-    } finally { for (const record of revoked) await Record.update({ redboxOid: record.redboxOid }).set({ authorization: record.authorization }); }
+    } finally { for (const record of revoked) await fixturePatch('Record', { redboxOid: record.redboxOid }, { authorization: record.authorization }); }
   });
   it('rejects anonymous/invalid tokens and cannot override trusted identity/scope with REST parameters', async () => {
     for (const path of [`${base}/api/report/namedQuery?queryName=${name}`, `${base}/query/vocab/${alias}`]) {
@@ -309,7 +310,7 @@ describe('GraphQL named query execution over HTTP', function () {
     await rest({}, token, foreignRoot).expect(400); // no cross-brand name lookup
     // Invalid imported definition in a brand with no configured read variants;
     // a warm default-brand schema must not validate/execute it in that brand.
-    await NamedQuery.create({
+    await fixtureCreate('NamedQuery', {
       name,
       source: 'graphql',
       branding: foreign.id,
@@ -324,14 +325,14 @@ describe('GraphQL named query execution over HTTP', function () {
   it('uses current record/role ACLs on every call and never exposes foreign-brand records', async () => {
     const exact = (await rest({ search: ids[26] }).expect(200)).body.data;
     assert.equal(exact.records[0].oid, ids[26]); // role-only permission, no username grant
-    await Record.updateOne({ redboxOid: ids[26] }).set({
+    await fixturePatchOne('Record', { redboxOid: ids[26] }, {
       authorization: { view: [], edit: [], viewRoles: [], editRoles: [] },
     });
     for (const route of [rest, vocab]) {
       assert.deepEqual((await route({ search: ids[26] }).expect(200)).body.data.records, []);
       assert.deepEqual((await route({ search: ids[27] }).expect(200)).body.data.records, []);
     }
-    await Record.updateOne({ redboxOid: ids[25] }).set({
+    await fixturePatchOne('Record', { redboxOid: ids[25] }, {
       authorization: { view: [], edit: [], viewRoles: [], editRoles: [] },
     });
     const exactly25 = (await rest({ rows: 25 }).expect(200)).body.data;
@@ -371,7 +372,7 @@ describe('GraphQL named query execution over HTTP', function () {
       `id:oid label:workflowStep metadata { ... on ${type} { private_note } }`
     );
     await preview(privateDefinition).expect(422);
-    await NamedQuery.updateOne({ key: `${brand.id}_${name}` }).set({
+    await fixturePatchOne('NamedQuery', { key: `${brand.id}_${name}` }, {
       graphql: JSON.stringify(privateDefinition.graphql),
     });
     const denied = await rest().expect(422);
@@ -388,7 +389,7 @@ describe('GraphQL named query execution over HTTP', function () {
           : { errors: [{ code: 'INVALID_GRAPHQL_NAMED_QUERY', title: 'INVALID_GRAPHQL_NAMED_QUERY' }], meta: {} }
       );
     }
-    await NamedQuery.updateOne({ key: `${brand.id}_${name}` }).set({ graphql: JSON.stringify(definition.graphql) });
+    await fixturePatchOne('NamedQuery', { key: `${brand.id}_${name}` }, { graphql: JSON.stringify(definition.graphql) });
     const partial = structuredClone(definition);
     partial.graphql.document = partial.graphql.document.replace(/}\s*$/, ` denied:record(oid:"${ids[27]}"){oid} }`);
     const failed = await preview(partial).expect(422); // admin still cannot read foreign brand
@@ -410,7 +411,7 @@ describe('GraphQL named query execution over HTTP', function () {
     };
     const execute = sinon.spy(sails.services.recordgraphqlservice, 'execute');
     await request().post(`${base}/api/report-config`).set(auth(adminToken)).send(report).expect(409);
-    await RBReport.create({ ...report, branding: brand.id }); // legacy/imported report
+    await fixtureCreate('RBReport', { ...report, branding: brand.id }); // legacy/imported report
     for (const path of ['admin/getReportResults', 'admin/downloadReportCSV']) {
       const response = await session.get(`${base}/${path}`).set(auth(adminToken)).query({ name }).expect(409);
       assert.equal(response.body.errors[0].code, 'REPORT_QUERY_CHANGED');
@@ -430,7 +431,7 @@ describe('GraphQL named query execution over HTTP', function () {
     await session.post(`${base}/api/report-config/preview`).set(auth(adminToken)).query({search:main}).send(report).expect(403);
     const previewed=await session.post(`${base}/api/report-config/preview`).set({...auth(adminToken),'X-CSRF-Token':csrf}).query({search:main}).send(report).expect(200);
     assert.equal(previewed.body.data.total,null);assert.equal(previewed.body.data.records.length,25);
-    await Record.updateOne({redboxOid:ids[25]}).set({authorization:{view:[username],edit:[],viewRoles:[],editRoles:[]}});
+    await fixturePatchOne('Record', {redboxOid:ids[25]}, {authorization:{view:[username],edit:[],viewRoles:[],editRoles:[]}});
     for(const path of ['admin/getReport','admin/getReportResults','admin/downloadReportCSV'])await ruleFor(`${base}/${path}`);
     await firstValueFrom(PathRulesService.loadRules());
     const viewer=supertest.agent(app);const loginCsrf=(await viewer.get('/csrfToken?branding=default&portal=rdmp')).body._csrf;
@@ -452,8 +453,8 @@ describe('GraphQL named query execution over HTTP', function () {
       assert.equal(limited.body.message,'REPORT_EXPORT_ROW_LIMIT');assert.ok(!limited.headers['content-disposition']);
     } finally {sails.config.recordGraphql.reportExport=previous;}
     const changed={...definition.graphql,document:definition.graphql.document+' '};
-    await NamedQuery.updateOne({key:`${brand.id}_${name}`}).set({graphql:JSON.stringify(changed)});
-    try {await viewer.get(`${base}/admin/getReportResults`).set('X-Source','jsclient').query({name,search:main}).expect(409);}finally{await NamedQuery.updateOne({key:`${brand.id}_${name}`}).set({graphql:JSON.stringify(definition.graphql)});}
+    await fixturePatchOne('NamedQuery', {key:`${brand.id}_${name}`}, {graphql:JSON.stringify(changed)});
+    try {await viewer.get(`${base}/admin/getReportResults`).set('X-Source','jsclient').query({name,search:main}).expect(409);}finally{await fixturePatchOne('NamedQuery', {key:`${brand.id}_${name}`}, {graphql:JSON.stringify(definition.graphql)});}
     const anonymous=await request().get(`${base}/admin/getReportResults`).set('Accept','application/json').query({name,search:main}).expect(302);
     assert.match(anonymous.headers.location,/user\/login/);
   });

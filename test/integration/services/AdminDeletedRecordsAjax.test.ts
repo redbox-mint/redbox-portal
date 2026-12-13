@@ -1,3 +1,4 @@
+import { fixtureRemove } from '../../helpers/persistenceFixtures';
 import supertest from 'supertest';
 import { csrfToken, loginSession } from '../helpers/admin-session';
 import { firstValueFrom } from 'rxjs';
@@ -27,7 +28,7 @@ describe('Admin deleted-record bulk AJAX routes', function () {
     researcherToken = await csrfToken(researcher);
   });
   after(async () => {
-    if (userId) await User.destroy({ id: userId });
+    if (userId) await fixtureRemove('User', { id: userId });
   });
 
   it('rejects a session mutation without a CSRF token', async function () {

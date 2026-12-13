@@ -1,3 +1,4 @@
+import { fixtureCreate, fixtureRemove } from '../../helpers/persistenceFixtures';
 import { getBrandingRepository, getEmailRepository, mongoDatabase } from '@researchdatabox/redbox-core';
 import assert from 'node:assert/strict';
 import * as sinon from 'sinon';
@@ -635,7 +636,7 @@ describe('EmailTemplateService persistence', function () {
       researcherCsrf = await login(researcherAgent, username, 'RBTest123!');
       await Promise.all(
         recordIds.map((redboxOid, index) =>
-          Record.create({
+          fixtureCreate('Record', {
             redboxOid,
             metadata: { title: index === 0 ? 'Accessible preview title' : 'PRIVATE RECORD TITLE' },
             metaMetadata: { brandId: index === 1 ? brands[1].id : brand.id, type: 'rdmp', secret: 'PRIVATE INTERNALS' },
@@ -645,8 +646,8 @@ describe('EmailTemplateService persistence', function () {
       );
     });
     after(async function () {
-      await Record.destroy({ redboxOid: { in: recordIds } });
-      if (researcherId) await User.destroy({ id: researcherId });
+      await fixtureRemove('Record', { redboxOid: { in: recordIds } });
+      if (researcherId) await fixtureRemove('User', { id: researcherId });
       const brand = BrandingService.getDefault();
       for (const model of collections)
         await db.collection(model).deleteMany({ brandId: brand.id, templateId });

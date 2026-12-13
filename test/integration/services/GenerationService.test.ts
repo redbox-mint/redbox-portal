@@ -1,3 +1,6 @@
+import { mongoDatabase } from '@researchdatabox/redbox-core';
+import { prismaDatabase } from '@researchdatabox/redbox-core';
+import { fixtureCount, fixtureCreate, fixtureRemove, fixtureRow } from '../../helpers/persistenceFixtures';
 import { firstValueFrom } from 'rxjs';
 import { readFile } from 'node:fs/promises';
 import supertest from 'supertest';
@@ -48,8 +51,7 @@ describe('AI-assisted form generation', function () {
 
     await GenerationPersistenceService.ensureIndexes();
     await sails.services.recordsservice.bootstrapData();
-    const sourceRecord = await Record.findOne({ 'metadata.bootstrapSeedId': 'researchActivity:1' })
-      .meta({ enableExperimentalDeepTargets: true });
+    const sourceRecord = await fixtureRow('Record', { 'metadata.bootstrapSeedId': 'researchActivity:1' });
     sourceOid = String(sourceRecord?.redboxOid ?? '');
     expect(sourceOid).not.to.equal('');
     await GenerationBootstrapService.bootstrap(brand);
@@ -57,22 +59,22 @@ describe('AI-assisted form generation', function () {
 
   after(async function () {
     for (const oid of createdTargetOids) {
-      await GenerationFieldProvenance.destroy({ brandId: actor.brandId, targetRecordOid: oid });
-      await RecordAudit.destroy({ redboxOid: oid });
-      await Record.destroy({ redboxOid: oid });
+      await fixtureRemove('GenerationFieldProvenance', { brandId: actor.brandId, targetRecordOid: oid });
+      await fixtureRemove('RecordAudit', { redboxOid: oid });
+      await fixtureRemove('Record', { redboxOid: oid });
     }
     for (const runId of createdRunIds) {
-      await GenerationRunArtifact.destroy({ brandId: actor.brandId, runId });
-      await GenerationFieldProvenance.destroy({ brandId: actor.brandId, runId });
-      await GenerationRun.destroy({ brandId: actor.brandId, id: runId });
+      await fixtureRemove('GenerationRunArtifact', { brandId: actor.brandId, runId });
+      await fixtureRemove('GenerationFieldProvenance', { brandId: actor.brandId, runId });
+      await fixtureRemove('GenerationRun', { brandId: actor.brandId, id: runId });
     }
     for (const key of sourceTestKeys) {
-      const profile = await GenerationProfile.findOne({ brandId: actor.brandId, key });
-      if (profile) await GenerationProfileVersion.destroy({ brandId: actor.brandId, profileId: profile.id });
-      await GenerationBinding.destroy({ brandId: actor.brandId, key });
-      await GenerationProfile.destroy({ brandId: actor.brandId, key });
-      await GenerationModelDeployment.destroy({ brandId: actor.brandId, key });
-      await GenerationModelConnection.destroy({ brandId: actor.brandId, key });
+      const profile = await fixtureRow('GenerationProfile', { brandId: actor.brandId, key });
+      if (profile) await fixtureRemove('GenerationProfileVersion', { brandId: actor.brandId, profileId: profile.id });
+      await fixtureRemove('GenerationBinding', { brandId: actor.brandId, key });
+      await fixtureRemove('GenerationProfile', { brandId: actor.brandId, key });
+      await fixtureRemove('GenerationModelDeployment', { brandId: actor.brandId, key });
+      await fixtureRemove('GenerationModelConnection', { brandId: actor.brandId, key });
     }
     sails.config.generation.enabled = originalEnabled;
     sails.config.generation.artifacts.encryptionKeyRef = originalEncryptionKeyRef;
@@ -81,14 +83,18 @@ describe('AI-assisted form generation', function () {
     else process.env[ENCRYPTION_ENV] = originalEncryptionValue;
   });
 
-  it('registers all durable models and orchestration services', function () {
+  it('registers all durable models and orchestration services', async function () {
     const models = [
-      GenerationProfile, GenerationProfileVersion, GenerationBinding,
-      GenerationModelConnection, GenerationModelDeployment, KnowledgeCollection,
-      KnowledgeCollectionVersion, KnowledgeDocument, KnowledgeChunk,
-      GenerationRun, GenerationRunArtifact, GenerationFieldProvenance,
+      'GenerationProfile', 'GenerationProfileVersion', 'GenerationBinding',
+      'GenerationModelConnection', 'GenerationModelDeployment', 'KnowledgeCollection',
+      'KnowledgeCollectionVersion', 'KnowledgeDocument', 'KnowledgeChunk',
+      'GenerationRun', 'GenerationRunArtifact', 'GenerationFieldProvenance',
     ];
-    models.forEach((model) => expect(model).to.have.property('findOne').that.is.a('function'));
+    const client = await prismaDatabase(sails, 'mongodb');
+    for (const name of models) {
+      expect(Reflect.get(client.orm, name.toLowerCase())).to.have.property('where').that.is.a('function');
+      expect(Reflect.has(globalThis, name)).to.equal(false);
+    }
 
     const services = [
       'generationbindingservice', 'generationbootstrapservice', 'generationcontextservice',
@@ -102,29 +108,29 @@ describe('AI-assisted form generation', function () {
 
   it('bootstraps the published demo graph idempotently', async function () {
     const countsBefore = await Promise.all([
-      GenerationModelConnection.count({ brandId: actor.brandId }),
-      GenerationModelDeployment.count({ brandId: actor.brandId }),
-      KnowledgeCollection.count({ brandId: actor.brandId }),
-      GenerationProfile.count({ brandId: actor.brandId }),
-      GenerationBinding.count({ brandId: actor.brandId }),
+      fixtureCount('GenerationModelConnection', { brandId: actor.brandId }),
+      fixtureCount('GenerationModelDeployment', { brandId: actor.brandId }),
+      fixtureCount('KnowledgeCollection', { brandId: actor.brandId }),
+      fixtureCount('GenerationProfile', { brandId: actor.brandId }),
+      fixtureCount('GenerationBinding', { brandId: actor.brandId }),
     ]);
 
     await GenerationBootstrapService.bootstrap(brand);
 
     const countsAfter = await Promise.all([
-      GenerationModelConnection.count({ brandId: actor.brandId }),
-      GenerationModelDeployment.count({ brandId: actor.brandId }),
-      KnowledgeCollection.count({ brandId: actor.brandId }),
-      GenerationProfile.count({ brandId: actor.brandId }),
-      GenerationBinding.count({ brandId: actor.brandId }),
+      fixtureCount('GenerationModelConnection', { brandId: actor.brandId }),
+      fixtureCount('GenerationModelDeployment', { brandId: actor.brandId }),
+      fixtureCount('KnowledgeCollection', { brandId: actor.brandId }),
+      fixtureCount('GenerationProfile', { brandId: actor.brandId }),
+      fixtureCount('GenerationBinding', { brandId: actor.brandId }),
     ]);
     expect(countsAfter).to.deep.equal(countsBefore);
     expect(countsAfter).to.deep.equal([2, 2, 1, 1, 1]);
 
-    const deployment = await GenerationModelDeployment.findOne({ brandId: actor.brandId, key: 'demo-fake-rdmp-v1' });
-    const profile = await GenerationProfile.findOne({ brandId: actor.brandId, key: PROFILE_KEY });
-    const version = await GenerationProfileVersion.findOne({ brandId: actor.brandId, id: profile.publishedVersionId });
-    const binding = await GenerationBinding.findOne({ brandId: actor.brandId, key: BINDING_KEY });
+    const deployment = await fixtureRow('GenerationModelDeployment', { brandId: actor.brandId, key: 'demo-fake-rdmp-v1' });
+    const profile = await fixtureRow('GenerationProfile', { brandId: actor.brandId, key: PROFILE_KEY });
+    const version = await fixtureRow('GenerationProfileVersion', { brandId: actor.brandId, id: profile.publishedVersionId });
+    const binding = await fixtureRow('GenerationBinding', { brandId: actor.brandId, key: BINDING_KEY });
     expect(deployment.status).to.equal('published');
     expect(version.status).to.equal('published');
     expect(version.definition.questions).to.have.length(5);
@@ -133,9 +139,9 @@ describe('AI-assisted form generation', function () {
   });
 
   it('creates the required native indexes and encrypts artifacts with scoped AAD', async function () {
-    const manager = GenerationRunArtifact.getDatastore().manager;
-    const artifactIndexes = await manager.collection(GenerationRunArtifact.tableName).indexes();
-    const provenanceIndexes = await manager.collection(GenerationFieldProvenance.tableName).indexes();
+    const manager = (await mongoDatabase(sails, 'mongodb'));
+    const artifactIndexes = await manager.collection('generationrunartifact').indexes();
+    const provenanceIndexes = await manager.collection('generationfieldprovenance').indexes();
     expect(artifactIndexes.some((index: any) => index.name === 'generation_artifact_expiry_date_ttl' && index.expireAfterSeconds === 0 && index.key.expiresAtDate === 1)).to.equal(true);
     expect(artifactIndexes.some((index: any) => index.name === 'generation_artifact_brand_run' && index.unique === true)).to.equal(true);
     expect(provenanceIndexes.some((index: any) => index.name === 'generation_provenance_run_field' && index.unique === true)).to.equal(true);
@@ -151,10 +157,10 @@ describe('AI-assisted form generation', function () {
   });
 
   it('enforces brand-scoped compare-and-set run transitions', async function () {
-    const binding = await GenerationBinding.findOne({ brandId: actor.brandId, key: BINDING_KEY });
-    const profile = await GenerationProfile.findOne({ brandId: actor.brandId, key: PROFILE_KEY });
-    const version = await GenerationProfileVersion.findOne({ brandId: actor.brandId, id: profile.publishedVersionId });
-    const run = await GenerationRun.create({
+    const binding = await fixtureRow('GenerationBinding', { brandId: actor.brandId, key: BINDING_KEY });
+    const profile = await fixtureRow('GenerationProfile', { brandId: actor.brandId, key: PROFILE_KEY });
+    const version = await fixtureRow('GenerationProfileVersion', { brandId: actor.brandId, id: profile.publishedVersionId });
+    const run = await fixtureCreate('GenerationRun', {
       brandId: actor.brandId,
       bindingId: binding.id,
       profileVersionId: version.id,
@@ -166,7 +172,7 @@ describe('AI-assisted form generation', function () {
       targetDescriptor: { recordType: 'demoRdmp', formName: 'demoRdmp-1.0-draft', mode: 'create' },
       status: 'draft', phase: 'context', attemptCount: 0, retryable: false,
       artifactExpiresAt: new Date(Date.now() + 60_000).toISOString(), diagnosticRetentionDays: 0,
-    }).fetch();
+    });
     createdRunIds.push(String(run.id));
 
     const queued = await GenerationPersistenceService.transitionRun(actor.brandId, run.id, 'draft', 'queued', { attemptCount: 1 }, 0);
@@ -175,7 +181,7 @@ describe('AI-assisted form generation', function () {
       GenerationPersistenceService.transitionRun(actor.brandId, run.id, 'draft', 'queued', { attemptCount: 1 }, 0),
       'GENERATION_INVALID_STATE',
     );
-    expect(await GenerationPersistenceService.findOneScoped(GenerationRun, 'wrong-brand', { id: run.id })).to.equal(undefined);
+    expect(await GenerationPersistenceService.findOneScoped({ findOne: criteria => fixtureRow('GenerationRun', criteria) }, 'wrong-brand', { id: run.id })).to.equal(null);
   });
 
   it('generates through Agenda, saves normally, and commits provenance idempotently', async function () {
@@ -189,8 +195,8 @@ describe('AI-assisted form generation', function () {
     const launch = await GenerationRunService.launch({ actor, brand, user, bindingKey: BINDING_KEY, sourceOid });
     createdRunIds.push(String(launch.runId));
     expect(launch.targetUrl).to.contain(`/record/demoRdmp/edit?generationRunId=${launch.runId}`);
-    const nativeArtifact = await GenerationRunArtifact.getDatastore().manager
-      .collection(GenerationRunArtifact.tableName).findOne({ brandId: actor.brandId, runId: launch.runId });
+    const nativeArtifact = await (await mongoDatabase(sails, 'mongodb'))
+      .collection('generationrunartifact').findOne({ brandId: actor.brandId, runId: launch.runId });
     expect(nativeArtifact.expiresAtDate).to.be.instanceOf(Date);
     expect(nativeArtifact.expiresAtDate.toISOString()).to.equal(nativeArtifact.expiresAt);
     const draft = await GenerationRunService.getForActor(actor, launch.runId);
@@ -258,7 +264,7 @@ describe('AI-assisted form generation', function () {
     const committed = await GenerationRunService.commit(actor, user, brand, launch.runId, receipt);
     expect(committed).to.include({ committed: true, provenanceCount: 9, targetOid });
     expect(await GenerationRunService.commit(actor, user, brand, launch.runId, receipt)).to.deep.equal(committed);
-    expect(await GenerationRunArtifact.findOne({ brandId: actor.brandId, runId: launch.runId })).to.equal(undefined);
+    expect(await fixtureRow('GenerationRunArtifact', { brandId: actor.brandId, runId: launch.runId })).to.equal(null);
 
     const provenance = await GenerationProvenanceService.getForRecord(actor, user, brand, targetOid);
     expect(provenance.fields).to.have.length(9);
@@ -370,7 +376,7 @@ describe('AI-assisted form generation', function () {
       expect(saved.isSuccessful()).to.equal(true);
       createdTargetOids.push(String(saved.oid));
       await GenerationRunService.commit(actor, user, brand, launch.runId, { targetOid: saved.oid, candidateDigest: view.result.candidateDigest, appliedFieldIds: view.result.items.map((item: { fieldId: string }) => item.fieldId), reviewedFieldIds: ['title'] });
-      expect(await GenerationRunArtifact.findOne({ brandId: actor.brandId, runId: launch.runId })).to.equal(undefined);
+      expect(await fixtureRow('GenerationRunArtifact', { brandId: actor.brandId, runId: launch.runId })).to.equal(null);
       const provenance = await GenerationProvenanceService.getForRecord(actor, user, brand, saved.oid);
       expect(provenance.fields[0].evidence).to.deep.equal(item.evidence);
       expect(provenance.fields[0].reviewRequired).to.equal(false);
@@ -382,7 +388,7 @@ describe('AI-assisted form generation', function () {
 async function waitForRun(runId: string, statuses: string[], timeoutMs: number): Promise<any> {
   const startedAt = Date.now();
   while (Date.now() - startedAt < timeoutMs) {
-    const run = await GenerationRun.findOne({ id: runId });
+    const run = await fixtureRow('GenerationRun', { id: runId });
     if (run && statuses.includes(run.status)) return run;
     await new Promise((resolve) => setTimeout(resolve, 200));
   }

@@ -1,3 +1,4 @@
+import { fixtureRemove, fixtureRows } from '../../helpers/persistenceFixtures';
 import supertest from 'supertest';
 import { csrfToken, loginSession } from '../helpers/admin-session';
 import { createServer, type Server } from 'node:http';
@@ -20,7 +21,7 @@ describe('Admin integration connection API', function () {
   const token = csrfToken;
   const login = loginSession;
   before(async () => {
-    rows = await AppConfig.find({ branding: BrandingService.getBrand('default').id });
+    rows = await fixtureRows('AppConfig', { branding: BrandingService.getBrand('default').id });
     hits = [];
     server = createServer((req, res) => {
       hits.push(`${req.method} ${req.url}`);
@@ -39,8 +40,8 @@ describe('Admin integration connection API', function () {
     admin = await login('admin', 'rbadmin'); ordinary = await login(name, 'Testing123!'); csrf = await token(admin);
   });
   after(async () => {
-    if (rows) expect(await AppConfig.find({ branding: BrandingService.getBrand('default').id })).to.deep.equal(rows);
-    if (userId) await User.destroy({ id: userId });
+    if (rows) expect(await fixtureRows('AppConfig', { branding: BrandingService.getBrand('default').id })).to.deep.equal(rows);
+    if (userId) await fixtureRemove('User', { id: userId });
     if (server) await new Promise<void>(resolve => server.close(() => resolve()));
   });
   it('rejects anonymous and ordinary users before contacting the upstream', async () => {

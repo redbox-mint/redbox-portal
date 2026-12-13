@@ -1,3 +1,4 @@
+import { mongoDatabase } from '@researchdatabox/redbox-core';
 import supertest from 'supertest';
 import { csrfToken, loginSession } from '../helpers/admin-session';
 
@@ -12,7 +13,7 @@ describe('AppConfig dictionary save API', function () {
   let query: any;
   before(async () => {
     const brand = BrandingService.getBrand('default');
-    collection = (AppConfig.getDatastore().manager as any).collection('appconfig');
+    collection = ((await mongoDatabase(sails, 'mongodb')) as any).collection('appconfig');
     // Use the native BSON documents so timestamps, IDs, types and field order can be restored exactly.
     query = { configKey: { $in: keys } };
     original = await collection.find(query).toArray();

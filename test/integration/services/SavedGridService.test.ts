@@ -1,3 +1,6 @@
+import { fixtureCount, fixtureCreate, fixtureCreateMany, fixtureRemove, fixtureRow } from '../../helpers/persistenceFixtures';
+import { getIdentityRepositories } from '@researchdatabox/redbox-core';
+import { mongoDatabase } from '@researchdatabox/redbox-core';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { firstValueFrom } from 'rxjs';
@@ -31,7 +34,9 @@ describe('Saved-grid HTTP and Mongo integration', function () {
     sort: null,
     pageSize: 25,
   });
-  const db = () => SavedGrid.getDatastore().manager as Db;
+  let database: Db;
+  before(async () => { database = await mongoDatabase(sails, 'mongodb'); });
+  const db = () => database;
   const request = (agent: supertest.Agent, method: 'get' | 'post' | 'put' | 'delete', path: string, csrf?: string) => {
     const req = agent[method](path)
       .set('X-Source', 'jsclient')
@@ -73,7 +78,7 @@ describe('Saved-grid HTTP and Mongo integration', function () {
     // Exercise browser mutations even when the shared harness disables global CSRF.
     sails.config.security.csrf = true;
     assert.ok(sails.config.security.csrf, 'Run with RBPORTAL_TEST_CSRF=true / security.csrf=true');
-    assert.ok(SavedGrid && SavedGridService, 'Regenerate shims and build core before running');
+    assert.ok(SavedGridService, 'Regenerate shims and build core before running');
     const app = sails.hooks.http.app;
     admin = supertest.agent(app);
     anonymous = supertest.agent(app);
@@ -89,30 +94,30 @@ describe('Saved-grid HTTP and Mongo integration', function () {
     await firstValueFrom(
       UsersService.addLocalUser(username, 'Saved grid HTTP researcher', `${username}@example.invalid`, 'GridTest123!')
     );
-    const user = await User.findOne({ username });
+    const user = await fixtureRow('User', { username });
     assert.ok(user);
     researcherId = String(user.id);
     await firstValueFrom(UsersService.updateUserRoles(user.id, RolesService.getRoleIds(brand.roles, ['Researcher'])));
     researcherToken = await login(researcher, username, 'GridTest123!');
-    const foreign = await BrandingConfig.create({ name: `${prefix}brand` }).fetch();
+    const foreign = await fixtureCreate('BrandingConfig', { name: `${prefix}brand` });
     foreignBrandId = String(foreign.id);
     foreignBrandName = String(foreign.name);
-    const role = await Role.create({ name: 'Admin', branding: foreignBrandId }).fetch();
+    const role = await fixtureCreate('Role', { name: 'Admin', branding: foreignBrandId });
     foreignRoleId = String(role.id);
-    await BrandingConfig.addToCollection(foreignBrandId, 'roles').members([foreignRoleId]);
+    await getIdentityRepositories().assignBrandRoles(foreignBrandId, [foreignRoleId]);
     await firstValueFrom(BrandingService.loadAvailableBrands(undefined));
   });
   after(async function () {
     sails.config.security.csrf = originalCsrf;
     if (originalGraphql) sails.config.recordGraphql = originalGraphql;
-    if (typeof SavedGrid !== 'undefined')
+    if (database)
       await db()
-        .collection(SavedGrid.tableName)
+        .collection('savedgrid')
         .deleteMany({ 'definition.name': { $regex: `^${prefix}` } });
-    if (researcherId) await User.destroy({ id: researcherId });
-    if (foreignRoleId) await Role.destroy({ id: foreignRoleId });
+    if (researcherId) await fixtureRemove('User', { id: researcherId });
+    if (foreignRoleId) await fixtureRemove('Role', { id: foreignRoleId });
     if (foreignBrandId) {
-      await BrandingConfig.destroy({ id: foreignBrandId });
+      await fixtureRemove('BrandingConfig', { id: foreignBrandId });
       await firstValueFrom(BrandingService.loadAvailableBrands(undefined));
     }
   });
@@ -131,7 +136,7 @@ describe('Saved-grid HTTP and Mongo integration', function () {
     const saved = await create();
     await request(admin, 'put', `${base}/${saved.id}`).send({ revision: 1, definition: definition() }).expect(403);
     await request(admin, 'delete', `${base}/${saved.id}`).send({ revision: 1 }).expect(403);
-    assert.equal((await SavedGrid.findOne({ id: saved.id })).revision, 1);
+    assert.equal((await fixtureRow('SavedGrid', { id: saved.id })).revision, 1);
   });
   it('uses real scoped schema assistance and validates/persists raw read-only GraphQL queries', async () => {
     await request(anonymous, 'get', `${base}/schema`).expect(denied(anonymous));
@@ -157,7 +162,7 @@ describe('Saved-grid HTTP and Mongo integration', function () {
     assert.equal(executed.body.errors, undefined);
     assert.ok(Array.isArray(executed.body.data.records.nodes));
     assert.deepEqual((await request(admin, 'get', `${base}/${saved.id}`).expect(200)).body.data, saved);
-    const stored = await SavedGrid.findOne({ id: saved.id });
+    const stored = await fixtureRow('SavedGrid', { id: saved.id });
     assert.ok(stored && stored.definition.mode === 'graphql');
     assert.deepEqual(stored.definition.variables, raw.variables);
     await request(admin, 'get', `${otherBase}/${saved.id}`).expect(404);
@@ -174,7 +179,7 @@ describe('Saved-grid HTTP and Mongo integration', function () {
       await request(admin, 'put', `${base}/${saved.id}`, token)
         .send({ revision: 1, definition: { ...raw, ...patch } })
         .expect(400);
-    assert.equal((await SavedGrid.findOne({ id: saved.id })).revision, 1);
+    assert.equal((await fixtureRow('SavedGrid', { id: saved.id })).revision, 1);
     const update = await request(admin, 'put', `${base}/${saved.id}`, token)
       .send({ revision: 1, definition: { ...raw, name: `${prefix}raw-edited` } })
       .expect(200);
@@ -197,7 +202,7 @@ describe('Saved-grid HTTP and Mongo integration', function () {
         resultPath: ['records', 'nodes'],
       };
       const saved = (await request(admin, 'post', otherBase, token).send({ definition: raw }).expect(200)).body.data;
-      const before = await SavedGrid.count({});
+      const before = await fixtureCount('SavedGrid', {});
       for (const depth of [31, 32]) {
         const invalid = { ...raw, variables: { extra: nested(depth, array) } };
         await request(admin, 'post', otherBase, token).send({ definition: invalid }).expect(400);
@@ -205,7 +210,7 @@ describe('Saved-grid HTTP and Mongo integration', function () {
           .send({ revision: 1, definition: invalid })
           .expect(400);
       }
-      assert.equal(await SavedGrid.count({}), before);
+      assert.equal(await fixtureCount('SavedGrid', {}), before);
       const read = (await request(admin, 'get', `${otherBase}/${saved.id}`).expect(200)).body.data;
       assert.equal(read.revision, 1);
       assert.deepEqual(read.variables, raw.variables);
@@ -213,12 +218,12 @@ describe('Saved-grid HTTP and Mongo integration', function () {
       assert.ok(listed.some((grid: { id: string }) => grid.id === saved.id));
     }
   });
-  it('serializes CRUD/list responses and persists through the registered Mongo model', async () => {
+  it('serializes CRUD/list responses and persists through the managed Mongo repository', async () => {
     const stageResponse = await request(admin, 'get', `${base}/scopes/dataPublication`).expect(200);
     assert.ok(Array.isArray(stageResponse.body.data.stages));
     const saved = await create();
     assert.equal(saved.revision, 1);
-    const row = await SavedGrid.findOne({ id: saved.id });
+    const row = await fixtureRow('SavedGrid', { id: saved.id });
     assert.equal(row.brandId, brandId);
     assert.equal(row.portal, portal);
     assert.equal(row.definition.name, saved.name);
@@ -240,7 +245,7 @@ describe('Saved-grid HTTP and Mongo integration', function () {
     assert.ok('next' in listed.body.data);
     await request(admin, 'delete', `${base}/${saved.id}`, token).send({ revision: 2 }).expect(200);
     await request(admin, 'get', `${base}/${saved.id}`).expect(404);
-    assert.equal(await SavedGrid.findOne({ id: saved.id }), undefined);
+    assert.equal(await fixtureRow('SavedGrid', { id: saved.id }), null);
   });
   it('isolates portal namespaces and forbids another brand while ignoring query/body scope overrides', async () => {
     const saved = await create();
@@ -271,9 +276,9 @@ describe('Saved-grid HTTP and Mongo integration', function () {
     assert.equal(read.body.data.id, saved.id);
   });
   it('bounds HTTP catalogue pages and keeps entries above 500 accessible with real Mongo cursors', async () => {
-    await SavedGrid.createEach(
+    await fixtureCreateMany('SavedGrid',
       Array.from({ length: 501 }, () => ({ brandId, portal: otherPortal, definition: definition(), revision: 1 }))
-    ).fetch();
+    );
     const ids = new Set<string>();
     let next: string | null = null;
     let pages = 0;
@@ -307,7 +312,7 @@ describe('Saved-grid HTTP and Mongo integration', function () {
     );
     assert.deepEqual(updates.map(response => response.status).sort(), [200, 409]);
     const winner = updates.find(response => response.status === 200)!.body.data;
-    const row = await SavedGrid.findOne({ id: saved.id });
+    const row = await fixtureRow('SavedGrid', { id: saved.id });
     assert.equal(row.revision, 2);
     assert.equal(row.definition.name, winner.name);
     await request(admin, 'delete', `${base}/${saved.id}`, token).send({ revision: 1 }).expect(409);
@@ -315,7 +320,7 @@ describe('Saved-grid HTTP and Mongo integration', function () {
       [1, 2].map(() => request(admin, 'delete', `${base}/${saved.id}`, token).send({ revision: 2 }))
     );
     assert.deepEqual(deletes.map(response => response.status).sort(), [200, 404]);
-    assert.equal(await SavedGrid.findOne({ id: saved.id }), undefined);
+    assert.equal(await fixtureRow('SavedGrid', { id: saved.id }), null);
     // An update/delete race from the same revision also permits exactly one winner.
     const racing = await create();
     const race = await Promise.all([
@@ -340,6 +345,6 @@ describe('Saved-grid HTTP and Mongo integration', function () {
       })
       .expect(400);
     assert.equal(sort.body.errors[0].code, 'sort-type-changed');
-    assert.equal((await SavedGrid.findOne({ id: saved.id })).revision, 1);
+    assert.equal((await fixtureRow('SavedGrid', { id: saved.id })).revision, 1);
   });
 });

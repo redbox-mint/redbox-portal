@@ -1,3 +1,4 @@
+import { fixtureCreate, fixturePatch, fixturePatchOne, fixtureRemove, fixtureRow } from '../../helpers/persistenceFixtures';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import supertest from 'supertest';
@@ -63,19 +64,19 @@ describe('named query administration save review', function () {
       .expect(200);
     csrf = (await session.get('/csrfToken?branding=default&portal=rdmp')).body._csrf;
     sails.config.security.csrf = securityBefore;
-    const admin = await User.findOne({ username: 'admin' });
+    const admin = await fixtureRow('User', { username: 'admin' });
     assert.ok(admin);
     adminId = admin.id;
     previousToken = admin.token;
     await firstValueFrom(UsersService.setUserKey(adminId, token));
   });
   beforeEach(async () => {
-    await NamedQuery.destroy({ name });
+    await fixtureRemove('NamedQuery', { name });
     await request().post(prefix).set(auth()).send(database).expect(201);
   });
   after(async () => {
-    await NamedQuery.destroy({ name });
-    if (adminId) await User.update({ id: adminId }, { token: previousToken });
+    await fixtureRemove('NamedQuery', { name });
+    if (adminId) await fixturePatch('User', { id: adminId }, { token: previousToken });
     sails.config.recordGraphql = originalConfig;
     sails.config.security.csrf = securityBefore;
   });
@@ -111,7 +112,7 @@ describe('named query administration save review', function () {
     const saved = (await request().get(`${prefix}/${name}`).set(auth()).expect(200)).body.data;
     assert.deepEqual(saved.graphql, graphql.graphql);
     assert.equal(Object.hasOwn(saved, 'collectionName'), false);
-    const row = await NamedQuery.findOne({ name });
+    const row = await fixtureRow('NamedQuery', { name });
     assert.ok(row);
     assert.equal(row.mongoQuery, null);
     assert.equal(row.queryParams, null);
@@ -122,7 +123,7 @@ describe('named query administration save review', function () {
       .set('X-ReDBox-Named-Query-Confirmation', reversed.confirmation)
       .send(database)
       .expect(200);
-    assert.equal((await NamedQuery.findOne({ name }))?.graphql, null);
+    assert.equal((await fixtureRow('NamedQuery', { name }))?.graphql, null);
   });
   it('rejects stale saved-state acknowledgement and protects review with the session CSRF boundary', async () => {
     await session.post(`${prefix}/${name}/review-update`).set(auth()).send({ definition: graphql }).expect(403);
@@ -138,7 +139,7 @@ describe('named query administration save review', function () {
       .set('X-ReDBox-Named-Query-Confirmation', reviewed.confirmation)
       .send(graphql)
       .expect(409);
-    assert.equal((await NamedQuery.findOne({ name }))?.source, null);
+    assert.equal((await fixtureRow('NamedQuery', { name }))?.source, null);
   });
   it('enforces parameter/default/required-mapping review and permits a valid nonlookup save', async () => {
     const replaced = await review(graphql);
@@ -217,7 +218,7 @@ describe('named query administration save review', function () {
         'NAMED_QUERY_CONFIRMATION_REQUIRED'
       );
     }
-    assert.equal(JSON.parse((await NamedQuery.findOne({ name }))!.graphql!).document, lookup.graphql.document);
+    assert.equal(JSON.parse((await fixtureRow('NamedQuery', { name }))!.graphql!).document, lookup.graphql.document);
     const reviewed = await review(changed);
     assert.equal(reviewed.required, true);
     assert.deepEqual(reviewed.changes, ['document']);
@@ -236,7 +237,7 @@ describe('named query administration save review', function () {
       .set('X-ReDBox-Named-Query-Confirmation', reviewed.confirmation)
       .send(changed)
       .expect(200);
-    assert.equal(JSON.parse((await NamedQuery.findOne({ name }))!.graphql!).document, changed.graphql.document);
+    assert.equal(JSON.parse((await fixtureRow('NamedQuery', { name }))!.graphql!).document, changed.graphql.document);
   });
   it('requires bound confirmation and discovers known usage for unchanged-document fixed-scope edits', async () => {
     const fixed: GraphqlNamedQueryDefinition = {
@@ -274,7 +275,7 @@ describe('named query administration save review', function () {
     }
     const brand = BrandingService.getBrand('default');
     const reportName = `${name}_bindings_report`;
-    await RBReport.create({
+    await fixtureCreate('RBReport', {
       branding: brand.id,
       name: reportName,
       title: 'Known binding consumer',
@@ -295,7 +296,7 @@ describe('named query administration save review', function () {
           'NAMED_QUERY_CONFIRMATION_REQUIRED'
         );
       }
-      const row = (await NamedQuery.findOne({ name }))!;
+      const row = (await fixtureRow('NamedQuery', { name }))!;
       assert.deepEqual(JSON.parse(row.graphql!).variables.stages, { ownership: 'fixed', value: ['draft'] });
       const reviewed = await review(changed);
       assert.equal(reviewed.required, true);
@@ -312,7 +313,7 @@ describe('named query administration save review', function () {
         .set('X-ReDBox-Named-Query-Confirmation', reviewed.confirmation)
         .send(changedAgain)
         .expect(409);
-      await NamedQuery.updateOne({ id: row.id }).set({ description: 'Concurrent saved edit' });
+      await fixturePatchOne('NamedQuery', { id: row.id }, { description: 'Concurrent saved edit' });
       await request()
         .put(`${prefix}/${name}`)
         .set(auth())
@@ -320,7 +321,7 @@ describe('named query administration save review', function () {
         .send(changed)
         .expect(409);
       assert.deepEqual(
-        JSON.parse((await NamedQuery.findOne({ name }))!.graphql!).variables.stages,
+        JSON.parse((await fixtureRow('NamedQuery', { name }))!.graphql!).variables.stages,
         fixed.graphql.variables.stages
       );
       const current = await review(changed);
@@ -330,9 +331,9 @@ describe('named query administration save review', function () {
         .set('X-ReDBox-Named-Query-Confirmation', current.confirmation)
         .send(changed)
         .expect(200);
-      assert.deepEqual(JSON.parse((await NamedQuery.findOne({ name }))!.graphql!), changed.graphql);
+      assert.deepEqual(JSON.parse((await fixtureRow('NamedQuery', { name }))!.graphql!), changed.graphql);
     } finally {
-      await RBReport.destroy({ key: `${brand.id}_${reportName}` });
+      await fixtureRemove('RBReport', { key: `${brand.id}_${reportName}` });
     }
   });
   it('applies ordinary saved database edits immediately and preserves name uniqueness/deletion', async () => {

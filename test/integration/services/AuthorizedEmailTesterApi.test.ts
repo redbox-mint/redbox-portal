@@ -1,3 +1,4 @@
+import { fixtureRemove } from '../../helpers/persistenceFixtures';
 import supertest from 'supertest';
 import { csrfToken, loginSession } from '../helpers/admin-session';
 import { firstValueFrom } from 'rxjs';
@@ -27,7 +28,7 @@ describe('Authorized email tester API', function () {
     const requestCsrf2 = await token(ordinary);
     ordinaryCsrf = requestCsrf2;
   });
-  after(async () => { if (userId) await User.destroy({ id: userId }); });
+  after(async () => { if (userId) await fixtureRemove('User', { id: userId }); });
   const check = (body: object) => admin.post(path).set('X-CSRF-Token', csrf).set('X-Source', 'jsclient').send(body);
 
   it('rejects anonymous and non-Admin sessions', async () => {

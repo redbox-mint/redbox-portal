@@ -1,3 +1,4 @@
+import { fixtureCreate, fixtureRemove, fixtureRow, fixtureRows } from '../../helpers/persistenceFixtures';
 import supertest from 'supertest';
 import { csrfToken, loginSession } from '../helpers/admin-session';
 import { firstValueFrom } from 'rxjs';
@@ -19,7 +20,7 @@ describe('AppConfig reset API', function () {
   const login = loginSession;
   before(async () => {
     brand = BrandingService.getBrand('default');
-    rows = await AppConfig.find({ branding: brand.id, configKey: 'menu' });
+    rows = await fixtureRows('AppConfig', { branding: brand.id, configKey: 'menu' });
     const suffix = `resetfixture${Date.now()}`;
     const user = await firstValueFrom(
       UsersService.addLocalUser(suffix, 'Reset fixture', `${suffix}@example.test`, 'Testing123!')
@@ -28,7 +29,7 @@ describe('AppConfig reset API', function () {
     await firstValueFrom(
       UsersService.updateUserRoles(userId, RolesService.getRoleIds(BrandingService.getDefault().roles, ['Researcher']))
     );
-    const otherRow = await AppConfig.create({
+    const otherRow = await fixtureCreate('AppConfig', {
       branding: otherBrand,
       configKey: 'menu',
       configData: { showSearch: false, items: [] },
@@ -40,12 +41,12 @@ describe('AppConfig reset API', function () {
   });
   after(async () => {
     if (rows) {
-      await AppConfig.destroy({ branding: brand.id, configKey: 'menu' });
-      for (const row of rows) await AppConfig.create(row);
+      await fixtureRemove('AppConfig', { branding: brand.id, configKey: 'menu' });
+      for (const row of rows) await fixtureCreate('AppConfig', row);
       await AppConfigService.bootstrap();
     }
-    if (otherRowId) await AppConfig.destroy({ id: otherRowId });
-    if (userId) await User.destroy({ id: userId });
+    if (otherRowId) await fixtureRemove('AppConfig', { id: otherRowId });
+    if (userId) await fixtureRemove('User', { id: userId });
   });
   it('rejects anonymous and ordinary users', async () => {
     const anonymous = supertest.agent(app());
@@ -68,11 +69,11 @@ describe('AppConfig reset API', function () {
   });
   it('removes the route brand override, refreshes the live config and reports no override on repeat', async () => {
     await AppConfigService.createOrUpdateConfig(brand, 'menu', { showSearch: false, items: [] });
-    const otherBefore = await AppConfig.findOne({ id: otherRowId });
+    const otherBefore = await fixtureRow('AppConfig', { id: otherRowId });
     const result = await admin.post(path).set('X-CSRF-Token', csrf).send({}).expect(200);
     expect(result.body).to.deep.equal({ reset: true });
-    expect(await AppConfig.find({ branding: brand.id, configKey: 'menu' })).to.have.length(0);
-    expect(await AppConfig.findOne({ id: otherRowId })).to.deep.equal(otherBefore);
+    expect(await fixtureRows('AppConfig', { branding: brand.id, configKey: 'menu' })).to.have.length(0);
+    expect(await fixtureRow('AppConfig', { id: otherRowId })).to.deep.equal(otherBefore);
     const expected = await AppConfigService.loadAppConfigurationModel(String(brand.id));
     expect(sails.config.brandingAware('default').menu).to.deep.equal(expected.menu);
     const form = await admin.get('/default/rdmp/appconfig/form/menu').expect(200);
@@ -84,6 +85,6 @@ describe('AppConfig reset API', function () {
   it('rejects unknown keys and tenant injection without changing rows', async () => {
     await admin.post(path.replace('/menu/', '/unregistered/')).set('X-CSRF-Token', csrf).send({}).expect(400);
     await admin.post(path).set('X-CSRF-Token', csrf).send({ branding: otherBrand }).expect(400);
-    expect(await AppConfig.findOne({ id: otherRowId })).to.exist;
+    expect(await fixtureRow('AppConfig', { id: otherRowId })).to.exist;
   });
 });

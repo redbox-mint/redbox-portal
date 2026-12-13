@@ -1,3 +1,4 @@
+import { fixtureCreate, fixtureRemove, fixtureRow } from '../../helpers/persistenceFixtures';
 import supertest from 'supertest';
 import { csrfToken, loginSession } from '../helpers/admin-session';
 import { firstValueFrom } from 'rxjs';
@@ -13,7 +14,7 @@ describe('Admin users and roles deferred endpoints', function () {
   before(async () => {
     brand = BrandingService.getDefault();
     const suffix = Date.now();
-    const role = await Role.create({ name: `Deferred test ${suffix}`, branding: brand.id }).fetch();
+    const role = await fixtureCreate('Role', { name: `Deferred test ${suffix}`, branding: brand.id });
     roleId = String(role.id);
     const user = await firstValueFrom(
       UsersService.addLocalUser(
@@ -29,8 +30,8 @@ describe('Admin users and roles deferred endpoints', function () {
     csrf = await csrfToken(agent);
   });
   after(async () => {
-    if (userId) await User.destroy({ id: userId });
-    if (roleId) await Role.destroy({ id: roleId });
+    if (userId) await fixtureRemove('User', { id: userId });
+    if (roleId) await fixtureRemove('Role', { id: roleId });
   });
 
   it('exposes defaults and enabled sign-in methods, and filters at the list endpoint', async () => {
@@ -67,7 +68,7 @@ describe('Admin users and roles deferred endpoints', function () {
       .set('X-CSRF-Token', csrf)
       .send({ description: 'A custom role description' })
       .expect(200);
-    const persisted = await Role.findOne({ id: roleId });
+    const persisted = await fixtureRow('Role', { id: roleId });
     expect(persisted.description).to.equal('A custom role description');
   });
 

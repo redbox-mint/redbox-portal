@@ -1,3 +1,5 @@
+import { mongoDatabase } from '@researchdatabox/redbox-core';
+import { fixturePatchOne, fixtureRemove, fixtureRow } from '../../helpers/persistenceFixtures';
 import { firstValueFrom } from 'rxjs';
 import sinon from 'sinon';
 import supertest from 'supertest';
@@ -109,7 +111,7 @@ describe('Related record resolution runtime integration (RR-19)', function () {
     brand = BrandingService.getDefault();
     service = sails.services.recordsservice;
     storage = sails.services.mongostorageservice;
-    db = sails.models.record.getDatastore().manager;
+    db = (await mongoDatabase(sails, 'redboxStorage'));
     for (const [username, roles] of [
       ['related-admin', ['Admin', 'Librarians', 'Researcher']],
       ['related-librarian', ['Librarians']],
@@ -121,9 +123,9 @@ describe('Related record resolution runtime integration (RR-19)', function () {
       userIds.push(String(created.id));
       await firstValueFrom(UsersService.updateUserRoles(created.id, RolesService.getRoleIds(brand.roles, roles)));
     }
-    admin = await User.findOne({ id: userIds[0] }).populate('roles');
+    admin = await fixtureRow('User', { id: userIds[0] }, { populate: 'roles' });
     expect(admin.roles.map(role => role.name)).to.have.members(['Admin', 'Librarians', 'Researcher']);
-    librarian = await User.findOne({ id: userIds[1] }).populate('roles');
+    librarian = await fixtureRow('User', { id: userIds[1] }, { populate: 'roles' });
     await firstValueFrom(UsersService.setUserKey(admin.id, token));
     agent = supertest.agent(sails.hooks.http.app);
     await agent
@@ -166,7 +168,7 @@ describe('Related record resolution runtime integration (RR-19)', function () {
     for (const name of ['record', 'recordaudit', 'deletedrecord', 'integrationaudit']) {
       await db.collection(name).deleteMany({ redboxOid: { $in: oids } });
     }
-    if (userIds.length) await User.destroy({ id: userIds });
+    if (userIds.length) await fixtureRemove('User', { id: userIds });
   });
 
   it('Gate D: source-only edits refresh form/API/browser/email/query/PDF inputs without a plan write', async function () {
@@ -305,7 +307,7 @@ describe('Related record resolution runtime integration (RR-19)', function () {
         rr19: { enabledValidationGroups: [], relatedMetadata: relatedPlanRequest },
       },
     };
-    await sails.models.form.updateOne({ id: stored.id }).set({ configuration: configured });
+    await fixturePatchOne('Form', { id: stored.id }, { configuration: configured });
     try {
       expect((await save(a, { title: 'Validation current activity' })).wasPersisted()).to.equal(true);
       const before = await snapshot();
@@ -324,7 +326,7 @@ describe('Related record resolution runtime integration (RR-19)', function () {
       expect(result.transformedCandidate).not.to.have.property('relatedMetadata');
       expect(await snapshot()).to.deep.equal(before);
     } finally {
-      await sails.models.form.updateOne({ id: stored.id }).set({ configuration });
+      await fixturePatchOne('Form', { id: stored.id }, { configuration });
     }
   });
 
@@ -336,7 +338,7 @@ describe('Related record resolution runtime integration (RR-19)', function () {
     expect(fingerprint).to.be.a('string');
     const changed = _.cloneDeep(type.relatedTo);
     changed[0].resolution.metadataFields = ['/title'];
-    await sails.models.recordtype.updateOne({ id: type.id }).set({ relatedTo: changed });
+    await fixturePatchOne('RecordType', { id: type.id }, { relatedTo: changed });
     try {
       const currentType = await firstValueFrom(RecordTypesService.get(brand, 'related-plan'));
       expect(await service.getRecordFormFingerprint(record, currentType)).not.to.equal(fingerprint);
@@ -345,7 +347,7 @@ describe('Related record resolution runtime integration (RR-19)', function () {
       });
       expect(await snapshot()).to.deep.equal(before);
     } finally {
-      await sails.models.recordtype.updateOne({ id: type.id }).set({ relatedTo: type.relatedTo });
+      await fixturePatchOne('RecordType', { id: type.id }, { relatedTo: type.relatedTo });
     }
   });
 

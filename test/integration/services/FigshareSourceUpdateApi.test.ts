@@ -1,3 +1,4 @@
+import { fixtureCreate, fixtureRemove, fixtureRow } from '../../helpers/persistenceFixtures';
 import supertest from 'supertest';
 import { csrfToken, loginSession } from '../helpers/admin-session';
 
@@ -8,17 +9,17 @@ describe('Figshare source update API', function () {
   const path = () => `/default/rdmp/api/figshare-vocabularies/sources/${source.id}`;
   before(async () => {
     const brand = BrandingService.getDefault();
-    vocabulary = await Vocabulary.create({ branding: brand.id, name: 'Source API fixture', slug: `source-api-${Date.now()}`, source: 'external', type: 'tree' }).fetch();
-    source = await FigshareVocabularySource.create({ branding: brand.id, vocabulary: vocabulary.id, scope: 'public', taxonomyId: `source-api-${Date.now()}`, displayName: 'API fixture', createdBy: 'integration-test', updatedBy: 'integration-test' }).fetch();
+    vocabulary = await fixtureCreate('Vocabulary', { branding: brand.id, name: 'Source API fixture', slug: `source-api-${Date.now()}`, source: 'external', type: 'tree' });
+    source = await fixtureCreate('FigshareVocabularySource', { branding: brand.id, vocabulary: vocabulary.id, scope: 'public', taxonomyId: `source-api-${Date.now()}`, displayName: 'API fixture', createdBy: 'integration-test', updatedBy: 'integration-test' });
     admin = await loginSession();
     csrf = await csrfToken(admin);
   });
   after(async () => {
     if (source) {
-      await FigshareVocabularySource.destroy({ id: source.id });
-      await CacheEntry.destroy({ name: `figshare-vocabulary-sync:${source.branding}:${source.scope}:${source.taxonomyId}` });
+      await fixtureRemove('FigshareVocabularySource', { id: source.id });
+      await fixtureRemove('CacheEntry', { name: `figshare-vocabulary-sync:${source.branding}:${source.scope}:${source.taxonomyId}` });
     }
-    if (vocabulary) await Vocabulary.destroy({ id: vocabulary.id });
+    if (vocabulary) await fixtureRemove('Vocabulary', { id: vocabulary.id });
   });
   const update = (body: unknown) => admin.put(path()).set('X-ReDBox-Api-Version','2.0').set('X-CSRF-Token',csrf).send(body);
   it('protects updates with Admin session and CSRF, validates metadata and stores a real schedule', async () => {
@@ -31,11 +32,11 @@ describe('Figshare source update API', function () {
     await update(draft).expect(409);
     await update({ ...draft, expectedRevision: 1, scope: 'account' }).expect(422);
     const claim = `figshare-vocabulary-sync:${source.branding}:${source.scope}:${source.taxonomyId}`;
-    await CacheEntry.create({ name: claim, ts_added: Date.now(), data: { owner: 'integration-test' } });
+    await fixtureCreate('CacheEntry', { name: claim, ts_added: Date.now(), data: { owner: 'integration-test' } });
     try {
       await update({ ...draft, expectedRevision: 1 }).expect(409);
-    } finally { await CacheEntry.destroy({ name: claim }); }
+    } finally { await fixtureRemove('CacheEntry', { name: claim }); }
     await update({ ...draft, expectedRevision: 1, syncSchedule: 'manual' }).expect(200);
-    expect((await FigshareVocabularySource.findOne({ id: source.id })).nextSyncAt).to.equal(null);
+    expect((await fixtureRow('FigshareVocabularySource', { id: source.id })).nextSyncAt).to.equal(null);
   });
 });

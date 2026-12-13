@@ -1,3 +1,5 @@
+import { mongoDatabase } from '@researchdatabox/redbox-core';
+import { fixtureRemove } from '../../helpers/persistenceFixtures';
 import supertest from 'supertest';
 import axios from 'axios';
 import { firstValueFrom } from 'rxjs';
@@ -16,9 +18,7 @@ describe('Report view AJAX sorting', function () {
 
   before(async () => {
     brand = BrandingService.getDefault();
-    collection = await new Promise((resolve, reject) =>
-      (sails.models.record as any).native((err: Error, value: unknown) => (err ? reject(err) : resolve(value)))
-    );
+    collection = (await mongoDatabase(sails, 'redboxStorage')).collection('record');
     await collection.insertMany(
       ['Bravo', 'Zulu', 'Alpha'].map((title, index) => ({
         redboxOid: ids[index],
@@ -80,8 +80,8 @@ describe('Report view AJAX sorting', function () {
     // Every fixture is scoped to a unique prefix; never change existing records/configuration.
     if (collection) await collection.deleteMany({ redboxOid: { $in: ids } });
     if (brand) {
-      await RBReport.destroy({ branding: brand.id, name: names });
-      await NamedQuery.destroy({ branding: brand.id, name: prefix });
+      await fixtureRemove('RBReport', { branding: brand.id, name: names });
+      await fixtureRemove('NamedQuery', { branding: brand.id, name: prefix });
     }
     if (solrUrl) await axios.post(solrUrl, { delete: ids.map(id => ({ id })) });
   });

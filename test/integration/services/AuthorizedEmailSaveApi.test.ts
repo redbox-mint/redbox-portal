@@ -1,3 +1,5 @@
+import { mongoDatabase } from '@researchdatabox/redbox-core';
+import { fixturePatch, fixtureRow } from '../../helpers/persistenceFixtures';
 import supertest from 'supertest';
 import { csrfToken, loginSession } from '../helpers/admin-session';
 import { firstValueFrom } from 'rxjs';
@@ -26,12 +28,12 @@ describe('Authorized domain/email save normalization API', function () {
   };
   before(async () => {
     const brand = BrandingService.getBrand('default');
-    collection = (AppConfig.getDatastore().manager as any).collection('appconfig');
+    collection = ((await mongoDatabase(sails, 'mongodb')) as any).collection('appconfig');
     // Use the BSON ID supplied by this datastore driver, which may differ from the root MongoDB dependency.
-    const nativeBrand = await BrandingConfig.getDatastore().manager.collection(BrandingConfig.tableName).findOne({ name: brand.name });
+    const nativeBrand = await (await mongoDatabase(sails, 'mongodb')).collection('brandingconfig').findOne({ name: brand.name });
     query = { branding: nativeBrand._id, configKey: 'authorizedDomainsEmails' };
     original = await collection.find(query).toArray();
-    const user = await User.findOne({ username: 'admin' });
+    const user = await fixtureRow('User', { username: 'admin' });
     adminId = user.id; originalToken = user.token;
     await firstValueFrom(UsersService.setUserKey(adminId, token));
     admin = await loginSession();
@@ -43,7 +45,7 @@ describe('Authorized domain/email save normalization API', function () {
       if (original.length) await collection.insertMany(original);
       await AppConfigService.bootstrap();
     }
-    if (adminId) await User.update({ id: adminId }, { token: originalToken });
+    if (adminId) await fixturePatch('User', { id: adminId }, { token: originalToken });
   });
   for (const path of ['/appconfig/form/', '/api/appconfig/', '/api/admin/config/']) {
     it(`normalizes on save through ${path} and agrees with tester and sign-in`, async () => {
