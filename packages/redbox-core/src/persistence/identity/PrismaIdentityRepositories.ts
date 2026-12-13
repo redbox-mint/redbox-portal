@@ -279,7 +279,13 @@ export function prismaIdentityRepositories(
       const edge = client.orm.role_users__user_roles.where(MongoAndExpr.of([
         MongoFieldFilter.eq('user_roles', id(user)), MongoFieldFilter.eq('role_users', id(role)),
       ]));
-      return Boolean(replacement ? await edge.update({role_users: id(replacement)}) : await edge.delete());
+      if (!replacement) return (await edge.deleteAndCount()) > 0;
+
+      // Population collapses duplicate junction rows. Exchange one edge atomically
+      // so the user retains a role, then clear only copies of the old assignment.
+      if (!(await edge.update({ role_users: id(replacement) }))) return false;
+      await edge.deleteAndCount();
+      return true;
     }),
     addMemberships: (side, identity, members) => identityOperation(() => add(side, identity, members)),
     removeMemberships: (side, identity, members) => identityOperation(() => remove(side, identity, members)),

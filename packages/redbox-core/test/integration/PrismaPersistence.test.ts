@@ -331,6 +331,28 @@ const url = process.env.PERSISTENCE_TEST_MONGO_URL;
     assert.deepEqual(await repo.memberships('user_roles', [user]), []);
   });
 
+  for (const replace of [true, false]) {
+    it(`clears duplicate membership edges when ${replace ? 'assigning the default' : 'retaining another role'}`, async () => {
+      const repo = persistence.getIdentityRepositories(app);
+      const oid = () => new ObjectId().toHexString();
+      const tenant = oid(), user = oid(), peer = oid();
+      const editor = await repo.create('role', { name: 'Editor', branding: tenant });
+      const other = await repo.create('role', { name: replace ? 'Guest' : 'Reader', branding: tenant });
+      const outside = await repo.create('role', { name: 'Editor', branding: oid() });
+      await repo.addMemberships('user', peer, [editor.id!]);
+      await repo.addMemberships('user', user, [outside.id!, ...(replace ? [] : [other.id!])]);
+      for (let i = 0; i < 2; i++) await repo.addMemberships('user', user, [editor.id!]);
+      const roles = async (owner: string) =>
+        (await repo.memberships('user_roles', [owner])).map(edge => edge.role_users).sort();
+      assert.equal((await roles(user)).filter(role => role === editor.id).length, 2);
+      const fallback = replace ? String(other.id) : undefined;
+      assert.equal(await repo.changeMembership(user, String(editor.id), fallback), true);
+      assert.equal(await repo.changeMembership(user, String(editor.id), fallback), false);
+      assert.deepEqual(await roles(user), [outside.id, other.id].sort());
+      assert.deepEqual(await roles(peer), [editor.id]);
+    });
+  }
+
   it('executes tenant-scoped user, role and path-rule named queries on string timestamps', async () => {
     const repo = persistence.getIdentityRepositories(app);
     const createdAt = '2026-01-01T00:00:00.000Z',
