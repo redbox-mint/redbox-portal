@@ -1,3 +1,4 @@
+import { getGenerationModelRepository as models } from '../persistence/generation-model/runtime';
 import { authorizeRun } from './generation/authorize-run';
 import { Services as services } from '../CoreService';
 import {
@@ -62,9 +63,9 @@ export namespace Services {
         claimedAttempt = run.attemptCount;
         await this.reauthorize(run);
         const profile = await GenerationProfileVersion.findOne({ id: run.profileVersionId, brandId });
-        const deployment = await GenerationModelDeployment.findOne({ id: run.modelDeploymentId, brandId });
+        const deployment = await models().deployment(brandId, run.modelDeploymentId);
         if (!profile || !deployment) throw new GenerationError('GENERATION_PROFILE_INVALID', 'Pinned generation configuration is unavailable');
-        const connection = await GenerationModelConnection.findOne({ id: deployment.connectionId, brandId, enabled: true });
+        const connection = await models().connection(brandId, deployment.connectionId, true);
         if (!connection) throw new GenerationError('GENERATION_DEPLOYMENT_INCOMPATIBLE', 'Generation connection is unavailable');
         const artifact = await GenerationRunArtifact.findOne({ brandId, runId });
         if (!artifact || Date.parse(artifact.expiresAt) <= Date.now()) throw new GenerationError('GENERATION_ARTIFACT_EXPIRED', 'Generation artifact expired');
@@ -84,14 +85,14 @@ export namespace Services {
         const resolver = requireService<ResolverLike>('generationsecretresolverservice', ['resolve']);
         const secret = connection.secretRef ? await resolver.resolve(connection.secretRef) : undefined;
         const deploymentConfig: GenerationDeploymentConfig = {
-          modelId: deployment.modelId, parameters: deployment.parameters, routingPolicy: deployment.routingPolicy,
+          modelId: deployment.modelId, parameters: deployment.parameters ?? undefined, routingPolicy: deployment.routingPolicy ?? undefined,
           requiredCapabilities: deployment.requiredCapabilities,
         };
         const promptService = requireService<PromptLike>('generationpromptservice', ['build']);
         const providerRequest = promptService.build({
           brandId: run.brandId, correlationId: runId, definition: profile.definition, frozenInput: payload.frozenInput, knowledge,
           evidenceAliases, responseSchema,
-          connection: { endpoint: connection.endpoint, timeoutMs: connection.timeoutMs, nonSecretHeaders: connection.nonSecretHeaders },
+          connection: { endpoint: connection.endpoint, timeoutMs: connection.timeoutMs, nonSecretHeaders: connection.nonSecretHeaders ?? undefined },
           deployment: deploymentConfig,
         });
         const registry = requireService<RegistryLike>('generationproviderregistryservice', ['get']);

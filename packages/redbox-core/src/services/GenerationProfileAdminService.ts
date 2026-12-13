@@ -1,3 +1,4 @@
+import { getGenerationModelRepository as modelRepository } from '../persistence/generation-model/runtime';
 import { getReferenceRepositories } from '../persistence/runtime';
 import { resolveOptionLabels } from './generation/option-labels';
 import { GENERATION_QUESTION_OPTION_LIMIT } from '@researchdatabox/sails-ng-common';
@@ -7,7 +8,6 @@ import type { GenerationBindingAttributes } from '../waterline-models/Generation
 import type { KnowledgeChunkAttributes } from '../waterline-models/KnowledgeChunk';
 import type { KnowledgeCollectionVersionAttributes } from '../waterline-models/KnowledgeCollectionVersion';
 import type { KnowledgeCollectionAttributes } from '../waterline-models/KnowledgeCollection';
-import type { GenerationModelDeploymentAttributes } from '../waterline-models/GenerationModelDeployment';
 import type { RecordTypeAttributes } from '../waterline-models/RecordType';
 import { randomUUID } from 'node:crypto';
 import { firstValueFrom } from 'rxjs';
@@ -80,10 +80,10 @@ export namespace Services {
         const label = rows.filter(r => r.configuration?.type === type.name).length > 1 && stage ? formLabel + ' · ' + translate(stage) : formLabel;
         forms.push({ name: row.name, recordType: config.type, label, fields: profileFormFields(effective, translate) });
       }
-      const deployments = requireWaterlineRows<GenerationModelDeploymentAttributes>(await GenerationModelDeployment.find({ brandId, status: 'published' }), 'GenerationModelDeployment');
+      const deployments = await modelRepository().deployments(brandId, { published: true });
       const models: ProfileOverview['models'] = [];
       for (const deployment of deployments) {
-        const c = await GenerationModelConnection.findOne({ brandId, id: deployment.connectionId });
+        const c = await modelRepository().connection(brandId, deployment.connectionId);
         if (c) models.push({ id: deployment.id, key: deployment.key, name: deployment.name, version: deployment.version, provider: c.name, available: c.enabled && sails.config.generation.adapters.includes(c.adapterId) });
       }
       const collections = requireWaterlineRows<KnowledgeCollectionAttributes>(await KnowledgeCollection.find({ brandId, enabled: true }), 'KnowledgeCollection');

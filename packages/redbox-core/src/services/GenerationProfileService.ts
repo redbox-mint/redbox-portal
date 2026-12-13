@@ -1,3 +1,4 @@
+import { getGenerationModelRepository as models } from '../persistence/generation-model/runtime';
 import { Services as services } from '../CoreService';
 import { canonicalHash, decodeJsonPointer, GenerationError, GenerationOutputType, GenerationProfileDefinitionV1 } from '../model/generation';
 import type { GenerationProfileAttributes } from '../waterline-models/GenerationProfile';
@@ -18,7 +19,7 @@ function assertUnique(values: string[], label: string): void {
 /** Check after storing a reference as well: deletion claims before scanning profiles. */
 export async function requireProfileModel(brandId: string, id: string): Promise<void> {
   if (!id) return; // An unfinished admin draft may have no model selected yet.
-  const model = await GenerationModelDeployment.findOne({ id, brandId });
+  const model = await models().deployment(brandId, id);
   if (!model || model.status === 'deleting') throw new GenerationError('GENERATION_TARGET_CONFLICT', 'Model changed concurrently');
 }
 
@@ -206,7 +207,7 @@ export namespace Services {
       if (!version || version.status !== 'draft') throw new GenerationError('GENERATION_INVALID_STATE', 'Only draft profile versions may be published');
       if (expectedContentHash && version.contentHash !== expectedContentHash) throw new GenerationError('GENERATION_TARGET_CONFLICT', 'Profile draft changed concurrently');
       this.validateDefinition(version.definition);
-      const deployment = await GenerationModelDeployment.findOne({ id: version.definition.modelDeploymentId, brandId, status: 'published' });
+      const deployment = await models().deployment(brandId, version.definition.modelDeploymentId, true);
       if (!deployment) throw new GenerationError('GENERATION_PROFILE_INVALID', 'Published model deployment was not found');
       for (const id of version.definition.knowledgeCollectionVersionIds) {
         if (!await KnowledgeCollectionVersion.findOne({ id, brandId, status: 'published' })) {

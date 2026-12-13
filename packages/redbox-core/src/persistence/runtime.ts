@@ -471,3 +471,12 @@ export function inspectRenditionJobPersistence(app: Sails.Application): Promise<
 export function ensureRenditionJobPersistenceIndexes(app: Sails.Application): Promise<PersistenceIndexInspection[]> {
   return (require('./rendition-job/preflight') as typeof import('./rendition-job/preflight')).ensureRenditionJobPersistenceIndexes(app);
 }
+
+export { initializeGenerationModelPersistence, getGenerationModelRepository } from './generation-model/runtime';
+export function inspectGenerationModelPersistence(app: Sails.Application): Promise<PersistenceIndexInspection[]> {
+  return (require('./generation-model/preflight') as typeof import('./generation-model/preflight')).inspectGenerationModelPersistence(app);
+}
+
+export function ensureGenerationModelPersistenceIndexes(app: Sails.Application): Promise<PersistenceIndexInspection[]> {
+  return (require('./generation-model/preflight') as typeof import('./generation-model/preflight')).ensureGenerationModelPersistenceIndexes(app);
+}

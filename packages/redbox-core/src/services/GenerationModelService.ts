@@ -1,12 +1,11 @@
+import { getGenerationModelRepository as models } from '../persistence/generation-model/runtime';
 import { Services as services } from '../CoreService';
 import { randomUUID } from 'node:crypto';
 import { canonicalHash, GenerationDeploymentConfig, GenerationError, GenerationProviderAdapter, asGenerationError } from '../model/generation';
-import type { GenerationModelConnectionAttributes } from '../waterline-models/GenerationModelConnection';
-import type { GenerationModelDeploymentAttributes } from '../waterline-models/GenerationModelDeployment';
+import type { GenerationModelConnectionAttributes, GenerationModelDeploymentAttributes, NewConnection, NewDeployment } from '../model/generation/GenerationModels';
 import type { GenerationProfileAttributes } from '../waterline-models/GenerationProfile';
 import type { GenerationProfileVersionAttributes } from '../waterline-models/GenerationProfileVersion';
 import { requireService, requireWaterlineRows } from './generation/require-service';
-import { generationDeploymentContent } from '../waterline-models/generation-model-helpers';
 import {
   BEDROCK_REGIONS, connectionDraftSchema, createModelSchema, modelDraftSchema, parseAdminInput,
   sdkParameters, sensitiveHeaderName, testConnectionSchema, tryPromptSchema, updateModelSchema, validateModelDraft,
@@ -25,13 +24,9 @@ export namespace Services {
 
     public async createConnection(
       brandId: string,
-      input: Omit<GenerationModelConnectionAttributes, 'id' | 'brandId' | 'nameLower'>,
+      input: Omit<NewConnection, 'brandId'>,
     ): Promise<GenerationModelConnectionAttributes> {
-      return GenerationModelConnection.create({
-        ...input,
-        brandId,
-        nameLower: input.name.trim().toLowerCase(),
-      }).fetch();
+      return models().createConnection({ ...input, brandId });
     }
 
     public async safeConnection(connection: GenerationModelConnectionAttributes): Promise<Record<string, unknown>> {
@@ -51,38 +46,37 @@ export namespace Services {
 
     public async createDeployment(
       brandId: string,
-      input: Omit<GenerationModelDeploymentAttributes, 'id' | 'brandId' | 'contentHash'>,
+      input: Omit<NewDeployment, 'brandId'>,
     ): Promise<GenerationModelDeploymentAttributes> {
-      const connection = await GenerationModelConnection.findOne({ id: input.connectionId, brandId });
+      const connection = await models().connection(brandId, input.connectionId);
       if (!connection || connection.deletionClaim) throw new GenerationError('GENERATION_DEPLOYMENT_INCOMPATIBLE', 'Generation model connection was not found');
-      const contentHash = canonicalHash(generationDeploymentContent(input));
-      const created = await GenerationModelDeployment.create({ ...input, brandId, contentHash }).fetch();
+      const created = await models().createDeployment({ ...input, brandId });
       try { await this.requireAttachableConnection(brandId, input.connectionId); }
-      catch (error) { await GenerationModelDeployment.destroyOne({ id: created.id, brandId, contentHash }); throw error; }
+      catch (error) { await models().undoCreation(created); throw error; }
       return created;
     }
 
     private async requireAttachableConnection(brandId: string, id: string): Promise<void> {
-      const connection = await GenerationModelConnection.findOne({ id, brandId });
+      const connection = await models().connection(brandId, id);
       if (!connection || connection.deletionClaim) throw new GenerationError('GENERATION_TARGET_CONFLICT', 'Provider changed concurrently');
     }
 
     public async testDeployment(brandId: string, deploymentId: string): Promise<Record<string, unknown>> {
-      const deployment = await GenerationModelDeployment.findOne({ id: deploymentId, brandId });
+      const deployment = await models().deployment(brandId, deploymentId);
       if (!deployment) throw new GenerationError('GENERATION_DEPLOYMENT_INCOMPATIBLE', 'Generation deployment was not found');
-      const connection = await GenerationModelConnection.findOne({ id: deployment.connectionId, brandId, enabled: true });
+      const connection = await models().connection(brandId, deployment.connectionId, true);
       if (!connection) throw new GenerationError('GENERATION_DEPLOYMENT_INCOMPATIBLE', 'Generation connection was not found');
       const registry = requireService<RegistryLike>('generationproviderregistryservice', ['get']);
       const resolver = requireService<SecretResolverLike>('generationsecretresolverservice', ['resolve', 'status']);
       const adapter = registry.get(connection.adapterId);
       const config: GenerationDeploymentConfig = {
-        modelId: deployment.modelId, parameters: deployment.parameters, routingPolicy: deployment.routingPolicy,
+        modelId: deployment.modelId, parameters: deployment.parameters ?? undefined, routingPolicy: deployment.routingPolicy ?? undefined,
         requiredCapabilities: deployment.requiredCapabilities,
       };
       const health = await this.bounded(connection.timeoutMs, async () => adapter.healthCheck({
         endpoint: connection.endpoint, secret: connection.secretRef ? await resolver.resolve(connection.secretRef) : undefined,
         timeoutMs: Math.min(connection.timeoutMs, sails.config.generation.provider.timeoutMs),
-        nonSecretHeaders: connection.nonSecretHeaders,
+        nonSecretHeaders: connection.nonSecretHeaders ?? undefined,
       }, config));
       const required = deployment.requiredCapabilities ?? {};
       if (!health.ok || Object.entries(required).some(([key, needed]) => needed && !health.capabilities[key as keyof typeof health.capabilities])) {
@@ -96,9 +90,7 @@ export namespace Services {
       if (draft.status !== 'draft') throw new GenerationError('GENERATION_INVALID_STATE', 'Only drafts may be published');
       if (expectedContentHash && draft.contentHash !== expectedContentHash) throw new GenerationError('GENERATION_TARGET_CONFLICT', 'Model draft changed');
       const capabilitySnapshot = await this.testDeployment(brandId, deploymentId);
-      const updated = await GenerationModelDeployment.updateOne({ id: deploymentId, brandId, status: 'draft', contentHash: expectedContentHash ?? draft.contentHash }).set({
-        status: 'published', capabilitySnapshot, publishedBy: actorId, publishedAt: new Date().toISOString(),
-      });
+      const updated = await models().publish(draft, capabilitySnapshot, actorId);
       if (!updated) throw new GenerationError('GENERATION_TARGET_CONFLICT', 'Model draft changed');
       return updated;
     }
@@ -144,12 +136,12 @@ export namespace Services {
       }
     }
     private async connection(brandId: string, id: string): Promise<GenerationModelConnectionAttributes> {
-      const value = await GenerationModelConnection.findOne({ id, brandId });
+      const value = await models().connection(brandId, id);
       if (!value) throw new GenerationError('GENERATION_ACTION_NOT_AVAILABLE', 'Connection not found');
       return value;
     }
     private async deployment(brandId: string, id: string): Promise<GenerationModelDeploymentAttributes> {
-      const value = await GenerationModelDeployment.findOne({ id, brandId });
+      const value = await models().deployment(brandId, id);
       if (!value) throw new GenerationError('GENERATION_ACTION_NOT_AVAILABLE', 'Model version not found');
       return value;
     }
@@ -201,6 +193,7 @@ export namespace Services {
 
     public async saveAdminConnection(brandId: string, input: unknown, actorId: string, connectionId?: string) {
       const saved = connectionId ? await this.connection(brandId, connectionId) : undefined;
+      if (saved?.deletionClaim) throw new GenerationError('GENERATION_TARGET_CONFLICT', 'Provider changed concurrently');
       const fields = await this.validatedConnection(input, saved);
       const { apiKey } = parseAdminInput(connectionDraftSchema, input);
       // Reserve the unique identity before touching its credential. A rejected
@@ -210,15 +203,15 @@ export namespace Services {
         let value: GenerationModelConnectionAttributes | null;
         try {
           await AppConfigService.setGenerationProviderKey(brandId, fields.key, apiKey);
-          value = await GenerationModelConnection.updateOne({ id: reserved.id, brandId }).set({
+          value = await models().saveConnection(reserved, {
             ...fields, secretRef: `appconfig:${brandId}:${fields.key}`,
-          });
+          }, actorId);
           if (!value) throw new GenerationError('GENERATION_ACTION_NOT_AVAILABLE', 'Connection not found');
         } catch (error) {
           // Keep the disabled reservation if clearing fails, so nobody else can
           // acquire this identity while its credential may still be present.
           await AppConfigService.setGenerationProviderKey(brandId, fields.key, '');
-          await GenerationModelConnection.destroyOne({ id: reserved.id, brandId, enabled: false });
+          await models().cancelReservation(reserved);
           throw error;
         }
         return this.safeConnection(value);
@@ -230,8 +223,7 @@ export namespace Services {
         await AppConfigService.setGenerationProviderKey(brandId, fields.key, '');
       }
       const value = saved
-        ? await GenerationModelConnection.updateOne({ id: saved.id, brandId }).set({ ...fields, updatedBy: actorId,
-          lastHealthStatus: '', lastHealthCheckedAt: '' })
+        ? await models().saveConnection(saved, fields, actorId)
         : await this.createConnection(brandId, { ...fields, createdBy: actorId, updatedBy: actorId });
       if (!value) throw new GenerationError('GENERATION_ACTION_NOT_AVAILABLE', 'Connection not found');
       return this.safeConnection(value);
@@ -251,8 +243,7 @@ export namespace Services {
           const secret = apiKey || (draft.secretRef ? await this.resolver().resolve(draft.secretRef) : undefined);
           secretConfigured = !!secret;
           if (draft.authStrategy === 'bearer' && !secret) throw new GenerationError('GENERATION_NOT_CONFIGURED', 'API key missing');
-          const versions = saved ? requireWaterlineRows<GenerationModelDeploymentAttributes>(
-            await GenerationModelDeployment.find({ brandId, connectionId: saved.id }), 'GenerationModelDeployment') : [];
+          const versions = saved ? await models().deployments(brandId, { connectionId: saved.id }) : [];
           const modelId = versions.sort((a, b) => b.version - a.version)[0]?.modelId
             ?? ({ bedrock: 'amazon.nova-micro-v1:0', openrouter: 'openai/gpt-4.1-mini', fake: 'demo' }[draft.adapterId]!);
           this.checkOutbound(draft.adapterId, draft.endpoint);
@@ -268,10 +259,7 @@ export namespace Services {
         latencyMs: Date.now() - start, errorCode, capabilities: {} };
       // Compare all editable fields and guard the write against an edit during the test.
       if (saved && !apiKey && canonicalHash(this.connectionContent(saved)) === canonicalHash(this.connectionContent(draft))) {
-        await GenerationModelConnection.updateOne({ id: saved.id, brandId, updatedAt: saved.updatedAt, name: saved.name, adapterId: saved.adapterId,
-          enabled: saved.enabled, endpoint: saved.endpoint, authStrategy: saved.authStrategy, timeoutMs: saved.timeoutMs }).set({
-          lastHealthStatus: result.ok ? 'healthy' : 'unhealthy', lastHealthCheckedAt: result.checkedAt,
-        });
+        await models().recordHealth(saved, result.ok ? 'healthy' : 'unhealthy', result.checkedAt);
       }
       return result;
     }
@@ -294,7 +282,7 @@ export namespace Services {
     public async createModel(brandId: string, input: unknown, actorId: string) {
       const { key, ...inputDraft } = parseAdminInput(createModelSchema, input);
       const draft = await this.draft(brandId, inputDraft);
-      if (await GenerationModelDeployment.findOne({ brandId, key })) {
+      if ((await models().deployments(brandId, { key })).length) {
         throw new GenerationError('GENERATION_INVALID_STATE', 'Model key already exists');
       }
       return this.createDeployment(brandId, { ...draft, key, version: 1, status: 'draft', createdBy: actorId,
@@ -302,10 +290,9 @@ export namespace Services {
     }
     public async newDeploymentVersion(brandId: string, id: string, actorId: string) {
       const source = await this.deployment(brandId, id);
-      const versions = requireWaterlineRows<GenerationModelDeploymentAttributes>(
-        await GenerationModelDeployment.find({ brandId, key: source.key }), 'GenerationModelDeployment');
+      const versions = await models().deployments(brandId, { key: source.key });
       const draft = await this.draft(brandId, { name: source.name, connectionId: source.connectionId, modelId: source.modelId,
-        parameters: sdkParameters(source.parameters), routingPolicy: source.routingPolicy ?? {} });
+        parameters: sdkParameters(source.parameters ?? undefined), routingPolicy: source.routingPolicy ?? {} });
       return this.createDeployment(brandId, { ...draft, key: source.key,
         version: Math.max(...versions.map(value => value.version)) + 1,
         status: 'draft', createdBy: actorId, requiredCapabilities: source.requiredCapabilities });
@@ -324,16 +311,11 @@ export namespace Services {
           draft.parameters = { ...draft.parameters, fixtureResponse: saved.parameters.fixtureResponse };
         }
       }
-      const contentHash = canonicalHash(generationDeploymentContent({ ...draft, requiredCapabilities: saved.requiredCapabilities }));
-      const updated = await GenerationModelDeployment.updateOne({ id, brandId, status: 'draft', contentHash: expectedContentHash })
-        .set({ ...draft, parameters: draft.parameters ?? {}, routingPolicy: draft.routingPolicy ?? {}, contentHash });
+      const updated = await models().editDraft(saved, { ...draft, parameters: draft.parameters ?? {}, routingPolicy: draft.routingPolicy ?? {} });
       if (!updated) throw new GenerationError('GENERATION_TARGET_CONFLICT', 'Model draft changed');
       try { await this.requireAttachableConnection(brandId, draft.connectionId); }
       catch (error) {
-        await GenerationModelDeployment.updateOne({ id, brandId, status: 'draft', contentHash }).set({
-          connectionId: saved.connectionId, name: saved.name, modelId: saved.modelId, parameters: saved.parameters ?? {},
-          routingPolicy: saved.routingPolicy ?? {}, contentHash: saved.contentHash,
-        });
+        await models().editDraft(updated, saved);
         throw error;
       }
       return updated;
@@ -348,25 +330,24 @@ export namespace Services {
       if (published.some(value => value.definition.modelDeploymentId === id)) {
         throw new GenerationError('GENERATION_INVALID_STATE', 'A published profile uses this model version');
       }
-      const updated = await GenerationModelDeployment.updateOne({ id: saved.id, brandId, status: 'published', contentHash: saved.contentHash }).set({ status: 'retired' });
+      const updated = await models().retire(saved);
       if (!updated) throw new GenerationError('GENERATION_TARGET_CONFLICT', 'Model changed concurrently');
       return updated;
     }
     public async deleteConnection(brandId: string, id: string) {
       const saved = await this.connection(brandId, id);
       const claim = randomUUID();
-      const claimed = await GenerationModelConnection.updateOne({ brandId, id, deletionClaim: null }).set({ deletionClaim: claim });
+      const claimed = await models().claimConnection(saved, claim);
       if (!claimed) throw new GenerationError('GENERATION_TARGET_CONFLICT', 'Provider changed concurrently');
       try {
-        const versions = requireWaterlineRows<GenerationModelDeploymentAttributes>(
-          await GenerationModelDeployment.find({ brandId, connectionId: id }), 'GenerationModelDeployment');
+        const versions = await models().deployments(brandId, { connectionId: id });
         const uses = [...new Map(versions.map(v => [v.key, { key: v.key, name: v.name }])).values()];
         if (uses.length) return { deleted: false, uses };
         await AppConfigService.setGenerationProviderKey(brandId, saved.key, '');
-        await GenerationModelConnection.destroyOne({ brandId, id, deletionClaim: claim });
+        if (!await models().deleteConnection(claimed, claim)) throw new GenerationError('GENERATION_TARGET_CONFLICT', 'Provider changed concurrently');
         return { deleted: true, uses: [] };
       } finally {
-        await GenerationModelConnection.updateOne({ brandId, id, deletionClaim: claim }).set({ deletionClaim: null });
+        await models().releaseConnection(claimed, claim);
       }
     }
     private async profileUses(brandId: string, ids: string[]) {
@@ -381,7 +362,7 @@ export namespace Services {
       return this.deleteDeployments(brandId, [saved]);
     }
     public async deleteModel(brandId: string, key: string) {
-      const versions = requireWaterlineRows<GenerationModelDeploymentAttributes>(await GenerationModelDeployment.find({ brandId, key }), 'GenerationModelDeployment');
+      const versions = await models().deployments(brandId, { key });
       if (!versions.length) throw new GenerationError('GENERATION_ACTION_NOT_AVAILABLE', 'Model not found');
       return this.deleteDeployments(brandId, versions);
     }
@@ -389,27 +370,26 @@ export namespace Services {
       const claimed: GenerationModelDeploymentAttributes[] = [];
       try {
         for (const version of versions) {
-          if (version.status === 'deleting' || !await GenerationModelDeployment.updateOne({ brandId, id: version.id,
-            status: version.status, contentHash: version.contentHash }).set({ status: 'deleting' })) {
+          const row = version.status === 'deleting' ? null : await models().claimDeployment(version);
+          if (!row) {
             throw new GenerationError('GENERATION_TARGET_CONFLICT', 'Model changed concurrently');
           }
-          claimed.push(version);
+          claimed.push(row);
         }
         const uses = await this.profileUses(brandId, claimed.map(v => v.id));
         if (uses.length) return { deleted: false, uses };
-        await GenerationModelDeployment.destroy({ brandId, id: { in: claimed.map(v => v.id) }, status: 'deleting' });
+        if (!await models().deleteClaimed(brandId, claimed)) throw new GenerationError('GENERATION_TARGET_CONFLICT', 'Model changed concurrently');
         return { deleted: true, uses: [] };
       } finally {
-        for (const version of claimed) await GenerationModelDeployment.updateOne({ brandId, id: version.id, status: 'deleting' }).set({ status: version.status });
+        for (const [index, row] of claimed.entries()) await models().releaseDeployment(row, versions[index].status);
       }
     }
     public async adminOverview(brandId: string) {
       const rows = await Promise.all([
-        GenerationModelConnection.find({ brandId }), GenerationModelDeployment.find({ brandId }),
+        models().connections(brandId), models().deployments(brandId),
         GenerationProfile.find({ brandId }), GenerationProfileVersion.find({ brandId }),
       ]);
-      const connections = requireWaterlineRows<GenerationModelConnectionAttributes>(rows[0], 'GenerationModelConnection');
-      const deployments = requireWaterlineRows<GenerationModelDeploymentAttributes>(rows[1], 'GenerationModelDeployment');
+      const [connections, deployments] = rows;
       const profiles = requireWaterlineRows<GenerationProfileAttributes>(rows[2], 'GenerationProfile');
       const profileVersions = requireWaterlineRows<GenerationProfileVersionAttributes>(rows[3], 'GenerationProfileVersion');
       const profileDeploymentIds = new Map(profileVersions.map(version => [version.id, version.definition.modelDeploymentId]));
@@ -421,7 +401,7 @@ export namespace Services {
         const uses = profiles.filter(profile => profileVersions.some(v => v.profileId === profile.id && ids.has(v.definition.modelDeploymentId)))
           .map(p => ({ key: p.key, name: p.name }));
         return { key, name: versions[0].name, uses,
-          versions: versions.map(version => ({ ...version, parameters: sdkParameters(version.parameters) })), usageCount };
+          versions: versions.map(version => ({ ...version, parameters: sdkParameters(version.parameters ?? undefined) })), usageCount };
       });
       return { enabled: sails.config.generation.enabled,
         adapters: this.registry().list().filter(id => sails.config.generation.adapters.includes(id)),
@@ -442,8 +422,8 @@ export namespace Services {
         const results: import('../model/generation').GenerationProviderResponse[] = [];
         for (const request of requests) {
           if (Buffer.byteLength(JSON.stringify(request)) > sails.config.generation.provider.maxRequestBytes) throw new GenerationError('GENERATION_REQUEST_INVALID', 'Test request too large');
-          const response = await this.registry().get(connection.adapterId).invoke({ ...request, deployment,
-            connection: { endpoint: connection.endpoint, timeoutMs: Math.min(connection.timeoutMs, sails.config.generation.provider.timeoutMs), secret, nonSecretHeaders: connection.nonSecretHeaders } }, signal);
+          const response = await this.registry().get(connection.adapterId).invoke({ ...request, deployment: { ...deployment, parameters: deployment.parameters ?? undefined, routingPolicy: deployment.routingPolicy ?? undefined },
+            connection: { endpoint: connection.endpoint, timeoutMs: Math.min(connection.timeoutMs, sails.config.generation.provider.timeoutMs), secret, nonSecretHeaders: connection.nonSecretHeaders ?? undefined } }, signal);
           if (Buffer.byteLength(response.content) > sails.config.generation.provider.maxResponseBytes) throw new GenerationError('GENERATION_OUTPUT_PARSE_FAILED', 'Test response too large');
           results.push({ ...response, content: secret ? response.content.split(secret).join('[redacted]') : response.content });
         }
@@ -462,7 +442,7 @@ export namespace Services {
         this.checkOutbound(connection.adapterId, connection.endpoint);
         const response = await this.registry().get(connection.adapterId).invoke({
           connection: { endpoint: connection.endpoint, timeoutMs: Math.min(connection.timeoutMs, sails.config.generation.provider.timeoutMs),
-            nonSecretHeaders: connection.nonSecretHeaders, secret },
+            nonSecretHeaders: connection.nonSecretHeaders ?? undefined, secret },
           deployment: { ...draft, requiredCapabilities: { structuredOutput: true, nonStreaming: true, textInput: true } },
           messages: [{ role: 'user', content: body.prompt }], correlationId: randomUUID(),
           responseSchema: body.mode === 'sample' ? { type: 'object', additionalProperties: false,

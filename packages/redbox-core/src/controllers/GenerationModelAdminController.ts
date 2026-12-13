@@ -1,5 +1,5 @@
 import { Controllers as controllers } from '../CoreController';
-import { asGenerationError } from '../model/generation';
+import { asGenerationError, GenerationError } from '../model/generation';
 import { requireGenerationModelAdmin } from '../policies/generationModelAdmin';
 import { getRouteParam } from '../utilities/RequestParamUtils';
 import { parseAdminInput, publishModelSchema } from '../services/generation/model-admin-validation';
@@ -7,7 +7,9 @@ import { requireService } from '../services/generation/require-service';
 import type { Services } from '../services/GenerationModelService';
 
 export function mapGenerationModelAdminError(error: unknown) {
-  const safe = asGenerationError(error);
+  const safe = error instanceof Error && 'code' in error && error.code === 'E_UNIQUE'
+    ? new GenerationError('GENERATION_TARGET_CONFLICT', 'Provider or model version already exists')
+    : asGenerationError(error);
   return { status: safe.status, body: { error: { code: safe.code,
     messageKey: `ai-models-provider-error-${safe.code.toLowerCase().replaceAll('_', '-')}`, retryable: safe.retryable } } };
 }

@@ -259,6 +259,7 @@ export { Responses };
 
 // Config types and default values
 export * from './model/generation/types';
+export type { GenerationModelConnectionAttributes, GenerationModelDeploymentAttributes, NewConnection as NewGenerationModelConnection, NewDeployment as NewGenerationModelDeployment } from './model/generation/GenerationModels';
 export * from './model/generation/errors';
 export { canonicalHash, canonicalJson as canonicalGenerationJson } from './model/generation/canonical';
 export * from './model/generation/json-pointer';
@@ -454,12 +455,16 @@ export type {
 export {
   initializeSavedGridPersistence,
   getSavedGridRepository,
+  initializeGenerationModelPersistence,
   initializeRenditionJobPersistence,
   initializeExportJobPersistence,
+  getGenerationModelRepository,
   getRenditionJobRepository,
   getExportJobRepository,
+  inspectGenerationModelPersistence,
   inspectRenditionJobPersistence,
   inspectExportJobPersistence,
+  ensureGenerationModelPersistenceIndexes,
   ensureRenditionJobPersistenceIndexes,
   ensureExportJobPersistenceIndexes,
   initializeEmailPersistence,
@@ -471,6 +476,7 @@ export {
   inspectBrandingPersistence,
   ensureBrandingPersistenceIndexes,
 } from './persistence/runtime';
+export type { GenerationModelRepository } from './persistence/generation-model/GenerationModelRepository';
 export type { RenditionJobRepository } from './persistence/rendition-job/RenditionJobRepository';
 export type { ExportJobRepository, ExportScope, ExportFailureTarget } from './persistence/export-job/ExportJobRepository';
 export type { SavedGridRepository, StoredGrid } from './persistence/saved-grid/SavedGridRepository';

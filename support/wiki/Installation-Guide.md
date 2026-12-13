@@ -99,3 +99,16 @@ By following these considerations, you can ensure a stable and secure production
 Before upgrading an existing Mongo database, stop portal and worker writers and run `npm run persistence:indexes -- --inspect` with the deployment datastore configuration. The `rendition-job` group inspects `recordrenditionjob` in the application database. Resolve duplicate brandId, oid, rendition and revision combinations and conflicting definitions before running `npm run persistence:indexes -- --ensure`. Preserve the published artifact and any outstanding reservations when reconciling versions. Repeat inspection before starting workers. Startup checks readiness without modifying rows or indexes.
 
 The unique index uses ascending `{ brandId: 1, oid: 1, rendition: 1, revision: 1 }`. The ascending `{ leaseUntil: 1, rendition: 1 }` index requires `{ leaseUntil: { $exists: true } }` as its partial filter. Never configure TTL. The numeric millisecond deadline schedules retries and allows expired work to be reclaimed. Fresh volumes use the Mongo initialization script.
+
+### Generation providers and model versions
+
+Prepare the application database before upgrading, even when generation is disabled. The former Waterline models declared the following ascending indexes, but `migrate: safe` did not create them. Fresh volumes receive all five through the Mongo initialization script.
+
+| Collection | Unique key | Supporting keys |
+| --- | --- | --- |
+| `generationmodelconnection` | `brandId, key` | `brandId, adapterId, enabled` |
+| `generationmodeldeployment` | `brandId, key, version` | `brandId, key, status` and `brandId, connectionId` |
+
+Stop portal and worker writers, back up the database and run `npm run persistence:indexes -- --inspect` with the deployment configuration. Review the `generation-model` reports for duplicate groups or conflicting index definitions. Keys must be lowercase ASCII slugs with single hyphens between words. Review any noncanonical keys before creating indexes. For duplicate providers, check secret references and every linked deployment. For duplicate versions, check published content hashes and profile and run references to each physical ID. Resolve conflicts explicitly with the data owner. Preserve referenced versions and credentials. Neither startup nor the index tool rewrites records or drops indexes.
+
+Run `npm run persistence:indexes -- --ensure`, repeat inspection and restart only when all groups are ready. Startup checks the indexes without creating them.

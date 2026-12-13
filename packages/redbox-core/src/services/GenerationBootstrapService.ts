@@ -1,3 +1,4 @@
+import { getGenerationModelRepository as models } from '../persistence/generation-model/runtime';
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
 import { Services as services } from '../CoreService';
@@ -5,11 +6,10 @@ import type { BrandingModel } from '../model';
 import { canonicalHash, GenerationError, GenerationProfileDefinitionV1 } from '../model/generation';
 import type { GenerationBindingAttributes } from '../waterline-models/GenerationBinding';
 import type { KnowledgeCollectionAttributes } from '../waterline-models/KnowledgeCollection';
-import type { GenerationModelConnectionAttributes } from '../waterline-models/GenerationModelConnection';
-import type { GenerationModelDeploymentAttributes } from '../waterline-models/GenerationModelDeployment';
+import type { GenerationModelConnectionAttributes, GenerationModelDeploymentAttributes } from '../model/generation/GenerationModels';
 import type { GenerationKnowledgeDocumentInput } from './GenerationKnowledgeService';
 import { requireService, requireWaterlineRows } from './generation/require-service';
-import { normalizedSlug } from '../waterline-models/generation-model-helpers';
+import { normalizedSlug } from '../model/generation/generation-model-helpers';
 
 type Manifest = { kind: string; key: string; [key: string]: unknown };
 interface ModelServiceLike {
@@ -87,7 +87,7 @@ export namespace Services {
       if ('apiKey' in manifest || 'token' in manifest || 'password' in manifest || 'authorization' in manifest) {
         throw new Error('Embedded secrets are prohibited');
       }
-      if (await GenerationModelConnection.findOne({ brandId, key: manifest.key })) return;
+      if (await models().provider(brandId, manifest.key)) return;
       const modelService = requireService<ModelServiceLike>('generationmodelservice', ['createConnection', 'createDeployment', 'publishDeployment']);
       await modelService.createConnection(brandId, {
         key: manifest.key, name: manifest.name, adapterId: manifest.adapterId, enabled: manifest.enabled ?? true,
@@ -99,11 +99,10 @@ export namespace Services {
     }
 
     private async loadDeployment(brandId: string, manifest: Manifest, actor: string): Promise<void> {
-      const connection = await GenerationModelConnection.findOne({ brandId, key: normalizedSlug(manifest.connectionKey) });
+      const connection = await models().provider(brandId, normalizedSlug(manifest.connectionKey));
       if (!connection) throw new Error('Referenced generation connection was not found');
       const version = Number(manifest.version ?? 1);
-      const existing = requireWaterlineRows<GenerationModelDeploymentAttributes>(
-        await GenerationModelDeployment.find({ brandId, key: manifest.key }), 'GenerationModelDeployment');
+      const existing = await models().deployments(brandId, { key: manifest.key });
       if (existing.length) return;
       const modelService = requireService<ModelServiceLike>('generationmodelservice', ['createConnection', 'createDeployment', 'publishDeployment']);
       const deployment = await modelService.createDeployment(brandId, {
@@ -146,7 +145,10 @@ export namespace Services {
       const existing = await GenerationProfile.findOne({ brandId, key: manifest.key });
       // Startup seeds missing profiles; publication belongs to administrators.
       if (existing) return;
-      const deployment = await GenerationModelDeployment.findOne({ brandId, key: normalizedSlug(manifest.modelDeploymentKey), status: 'published' });
+      const published = (await models().deployments(brandId, { key: normalizedSlug(manifest.modelDeploymentKey) }))
+        .filter(row => row.status === 'published');
+      if (published.length > 1) throw new Error('Multiple published versions match the generation model key');
+      const [deployment] = published;
       const knowledgeKeys = Array.isArray(manifest.knowledgeCollectionKeys)
         ? manifest.knowledgeCollectionKeys.filter((key): key is string => typeof key === 'string').map(normalizedSlug)
         : [];

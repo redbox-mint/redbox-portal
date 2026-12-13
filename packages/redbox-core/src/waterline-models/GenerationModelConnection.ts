@@ -1,30 +1,7 @@
 /// <reference path="../sails.ts" />
-import { Attr, BeforeCreate, BeforeUpdate, Entity, buildInvalidNewRecordError, toWaterlineModelDef } from '../decorators';
-import { containsEmbeddedSecret, normalizeStableEntity } from './generation-model-helpers';
-
-const normalize = (record: Record<string, unknown>, callback: (error?: Error) => void) => {
-  if (record.timeoutMs !== undefined && (typeof record.timeoutMs !== 'number' || !Number.isInteger(record.timeoutMs) ||
-    record.timeoutMs < 1 || record.timeoutMs > 2_147_483_647)) {
-    callback(buildInvalidNewRecordError('Generation connection timeoutMs must be an integer between 1 and 2147483647'));
-    return;
-  }
-  if (containsEmbeddedSecret(record.nonSecretHeaders) || containsEmbeddedSecret(record.dataPolicy)) {
-    callback(buildInvalidNewRecordError('Embedded secret values are prohibited; use secretRef'));
-    return;
-  }
-  const endpoint = String(record.endpoint ?? '').trim();
-  if (endpoint) {
-    try {
-      const url = new URL(endpoint);
-      if (url.protocol !== 'https:' || !url.hostname || url.username || url.password) throw new Error('unsafe');
-      record.endpoint = url.toString().replace(/\/$/, '');
-    } catch {
-      callback(buildInvalidNewRecordError('Generation connection endpoint must be a credential-free HTTPS URL'));
-      return;
-    }
-  }
-  normalizeStableEntity(record, callback);
-};
+import { Attr, BeforeCreate, BeforeUpdate, Entity, toWaterlineModelDef } from '../decorators';
+import { normalizeConnection as normalize, type GenerationModelConnectionAttributes } from '../model/generation/GenerationModels';
+export type { GenerationModelConnectionAttributes } from '../model/generation/GenerationModels';
 @BeforeCreate(normalize)
 @BeforeUpdate(normalize)
 @Entity('generationmodelconnection', {
@@ -53,12 +30,5 @@ export class GenerationModelConnectionClass {
   @Attr({ type: 'string' }) public lastHealthCheckedAt?: string;
 }
 export const GenerationModelConnectionWLDef = toWaterlineModelDef(GenerationModelConnectionClass);
-export interface GenerationModelConnectionAttributes extends Sails.WaterlineAttributes {
-  updatedAt?: string | number;
-  brandId: string; key: string; name: string; nameLower: string; adapterId: string; enabled: boolean;
-  endpoint: string; authStrategy: string; secretRef?: string; nonSecretHeaders?: Record<string, string>;
-  dataPolicy?: Record<string, unknown>; timeoutMs: number; createdBy: string; updatedBy: string;
-  deletionClaim?: string; lastHealthStatus?: string; lastHealthCheckedAt?: string;
-}
 export interface GenerationModelConnectionWaterlineModel extends Sails.Model<GenerationModelConnectionAttributes> { attributes: GenerationModelConnectionAttributes; }
 declare global { const GenerationModelConnection: GenerationModelConnectionWaterlineModel; }
