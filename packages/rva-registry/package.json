@@ -33,7 +33,8 @@
   "overrides": {
     "serialize-javascript": "7.1.3",
     "follow-redirects": "1.16.2",
-    "glob@>=9 <14": "14.0.3",
-    "minimatch@>=7 <11": "11.0.4"
+    "glob@>=9 <14": "14.0.9",
+    "minimatch@>=7 <11": "11.0.9",
+    "cross-spawn": "7.1.2"
   }
 }
