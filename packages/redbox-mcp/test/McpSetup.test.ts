@@ -1,3 +1,4 @@
+import { identityFixture } from './identity';
 import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
@@ -50,7 +51,7 @@ const api: ReportingApi = {
 
 describe('MCP deployment and user setup', () => {
   let previousFlag: string | undefined;
-  const globals = ['sails', 'BrandingService', 'User', 'UsersService', 'TranslationService'] as const;
+  const globals = ['sails', 'BrandingService', 'UsersService', 'TranslationService'] as const;
   let previousGlobals: unknown[];
   beforeEach(() => {
     previousFlag = process.env.REDBOX_MCP_ENABLED;
@@ -200,11 +201,9 @@ describe('MCP deployment and user setup', () => {
       getLinkedAccounts: () => of({ linkedAccounts: [{ type: 'oidc', username: 'alice-oidc' }] }),
       getEffectiveUser: () => of(localUser),
     });
-    Reflect.set(globalThis, 'User', {
-      findOne: (query: Record<string, unknown>) =>
-        query.username
-          ? Promise.resolve({ id: 'oidc-alias' })
-          : { populate: async () => ({ ...user, id: 'oidc-alias', loginDisabled: disabled }) },
+    await identityFixture({
+      list: async () => [{ id: 'oidc-alias' }],
+      one: async () => ({ ...user, id: 'oidc-alias', loginDisabled: disabled }),
     });
     const boundConfig = {
       ...configuration,
@@ -265,8 +264,8 @@ describe('MCP deployment and user setup', () => {
       getActions: () => ({ 'user/redirlogin': () => ({ status: 302 }) }),
     });
     Reflect.set(globalThis, 'BrandingService', { getBrand: () => brand, getBrandAndPortalPath: () => '/default/rdmp' });
-    Reflect.set(globalThis, 'User', {
-      findOne: () => ({ populate: async () => ({ ...user, roles: persistedRoles, loginDisabled: persistedDisabled }) }),
+    await identityFixture({
+      one: async () => ({ ...user, roles: persistedRoles, loginDisabled: persistedDisabled }),
     });
     Reflect.set(globalThis, 'UsersService', { getEffectiveUser: () => of({ ...user, roles: persistedRoles }) });
     const controller = hook.registerRedboxControllers().McpSetupController;

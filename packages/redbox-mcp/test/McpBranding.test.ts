@@ -1,3 +1,4 @@
+import { identityFixture } from './identity';
 import assert from 'node:assert/strict';
 import { createServer, type ServerResponse } from 'node:http';
 import type { AddressInfo } from 'node:net';
@@ -34,7 +35,7 @@ const settings = (name: string) => ({
 });
 
 describe('MCP brand configuration and browser isolation', () => {
-  const globals = ['sails', 'BrandingService', 'User', 'UsersService'] as const;
+  const globals = ['sails', 'BrandingService', 'UsersService'] as const;
   let previous: unknown[];
   let previousFlag: string | undefined;
   beforeEach(() => {
@@ -196,12 +197,12 @@ describe('MCP brand configuration and browser isolation', () => {
       getBrandAndPortalPath: (req: { params: { branding: string } }) => `/${req.params.branding}/rdmp`,
     });
     const user = Object.assign(new UserModel(), { id: 'session-user', username: 'user', type: 'oidc', roles });
-    Reflect.set(globalThis, 'User', { findOne: () => ({ populate: async () => user }) });
     Reflect.set(globalThis, 'UsersService', { getEffectiveUser: () => of(user) });
     Reflect.set(globalThis, 'sails', {
       config: { brandingAware: (name: string) => configurations[name], reporting: { enabled: true } },
       services: { reportingservice: {} },
     });
+    await identityFixture({ one: async () => user });
     try {
       const controller = hook.registerRedboxControllers().McpSetupController;
       for (const branding of ['alpha', 'beta']) {

@@ -57,6 +57,7 @@ export interface ThemeRepository {
   reviseDefinition(id: string, values: DefinitionValues): Promise<Definition | null>;
 }
 export interface FormRepository {
+  reviseDefinition(id: string, values: DefinitionValues): Promise<FormDefinition | null>;
   list(branding?: string): Promise<FormDefinition[]>;
   listByName(name: string | null, branding: string): Promise<FormDefinition[]>;
   findByName(name: string | null, branding?: string): Promise<FormDefinition | null>;

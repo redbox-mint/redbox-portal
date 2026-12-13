@@ -92,6 +92,8 @@ export function prismaReferenceRepositories(client: CorePrismaClient): Reference
       createDefinition: values => referenceOperation(() => create<Definition>('themeconfig', values)),
     },
     forms: {
+      reviseDefinition: (identity, values) =>
+        referenceOperation(() => patch<FormDefinition>('form', { _id: id(identity) }, values)),
       list: branding =>
         referenceOperation(() => list<FormDefinition>('form', branding === undefined ? {} : byBrand(branding))),
       listByName: (name, branding) =>

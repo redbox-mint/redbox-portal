@@ -118,19 +118,21 @@ function expectedResults() {
   };
 }
 async function seed(formConfiguration) {
-  const { createRecordSaveContext } = require('@researchdatabox/redbox-core');
+  const { createRecordSaveContext, getReferenceRepositories, getIdentityRepositories, getBrandingRepository } = require('@researchdatabox/redbox-core');
   const brand = BrandingService.getDefault();
   if (!brand || !sails.config.reporting.enabled) throw new Error('Reporting demo branding/configuration missing');
   // This isolated development hook owns this one form; keep its persisted layout current on restart.
   if (formConfiguration?.name !== 'rdmp-reporting-demo') throw new Error('Reporting demo form missing');
-  const form = await Form.findOne({ name: formConfiguration.name, branding: brand.id });
+  const { forms } = getReferenceRepositories();
+  const identity = getIdentityRepositories();
+  const branding = getBrandingRepository();
+  const form = await forms.findByName(formConfiguration.name, brand.id);
   if (!form) throw new Error('Reporting demo form was not bootstrapped');
   if (JSON.stringify(form.configuration) !== JSON.stringify(formConfiguration))
-    await Form.updateOne({ id: form.id }).set({ configuration: formConfiguration });
+    await forms.reviseDefinition(form.id, { configuration: formConfiguration });
   const role = brand.roles.find(candidate => candidate.name === 'Researcher');
   if (!role) throw new Error('Reporting demo researcher role missing');
-  const user = await User.findOrCreate(
-    { username: 'reporting-researcher' },
+  const user = await identity.one('user', { username: 'reporting-researcher', type: 'oidc' }) ?? await identity.create('user',
     {
       username: 'reporting-researcher',
       type: 'oidc',
@@ -138,10 +140,10 @@ async function seed(formConfiguration) {
       email: 'reporting-researcher@example.invalid',
     }
   );
-  const populated = await User.findOne({ id: user.id }).populate('roles');
+  const populated = await identity.one('user', { id: user.id }, { populate: ['roles'] });
   if (!populated.roles.some(candidate => candidate.id === role.id))
-    await User.addToCollection(user.id, 'roles', [role.id]);
-  const other = await BrandingConfig.findOrCreate({ name: 'reporting-demo-other' }, { name: 'reporting-demo-other' });
+    await identity.addMemberships('user', user.id, [role.id]);
+  const other = await branding.getBrand({ name: 'reporting-demo-other' }) ?? await branding.createBrand({ name: 'reporting-demo-other' });
   let created = 0;
   for (const fixture of fixtures()) {
     const { demoVisibility, ...record } = fixture;

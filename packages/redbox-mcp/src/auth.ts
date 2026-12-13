@@ -1,6 +1,7 @@
 import { createRemoteJWKSet, errors, jwtVerify, type JWTVerifyGetKey } from 'jose';
 import {
   ReportingError,
+  getIdentityRepositories,
   assertReportingPrincipal,
   resolveReportingPrincipal,
   type ReportingPrincipal,
@@ -14,7 +15,9 @@ export class McpAuthError extends Error {
 export type McpIdentityResolver = (username: string, brandName: string) => Promise<ReportingPrincipal>;
 /** No provisioning, email matching, token passthrough, or roles from claims. */
 export const resolveOidcIdentity: McpIdentityResolver = async (username, brandName) => {
-  const stored = await User.findOne({ username, type: 'oidc' });
+  const matches = await getIdentityRepositories().list('user', { username, type: 'oidc' }, { limit: 2 });
+  if (matches.length > 1) throw new Error('Ambiguous persisted OIDC identity');
+  const [stored] = matches;
   if (!stored || typeof stored !== 'object' || typeof Reflect.get(stored, 'id') !== 'string')
     throw new McpAuthError('invalid_token');
   return resolveReportingPrincipal(brandName, String(Reflect.get(stored, 'id')));

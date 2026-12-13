@@ -1,3 +1,4 @@
+import { identityFixture } from './identity';
 import assert from 'node:assert/strict';
 import { createServer, request } from 'node:http';
 import type { AddressInfo } from 'node:net';
@@ -530,30 +531,31 @@ describe('MCP OAuth resource-server and HTTP boundary', () => {
     assert.equal(mapped, false);
   });
   it('maps only existing OIDC usernames and uses their persisted ID for principal refresh', async () => {
-    const names = ['User', 'BrandingService'];
+    const names = ['sails', 'BrandingService'];
     const previous = new Map(names.map(name => [name, Reflect.get(globalThis, name)]));
     try {
-      for (const stored of [null, { id: 42 }]) {
-        Reflect.set(globalThis, 'User', {
-          findOne: async (query: unknown) => {
-            assert.deepEqual(query, { username: 'subject-1', type: 'oidc' });
-            return stored;
-          },
-        });
+      for (const rows of [[], [{ id: 42 }]]) {
+        await identityFixture({ list: async (entity, query, options) => {
+          assert.equal(entity, 'user');
+          assert.deepEqual(query, { username: 'subject-1', type: 'oidc' });
+          assert.deepEqual(options, { limit: 2 });
+          return rows;
+        } });
         await assert.rejects(resolveOidcIdentity('subject-1', 'a'), McpAuthError);
       }
-      const failure = new Error('principal refresh unavailable');
+      await identityFixture({ list: async () => [{ id: 'one' }, { id: 'two' }] });
+      await assert.rejects(resolveOidcIdentity('subject-1', 'a'), /Ambiguous persisted OIDC identity/);
+      const failure = new Error('identity store unavailable');
+      await identityFixture({ list: async () => { throw failure; } });
+      await assert.rejects(resolveOidcIdentity('subject-1', 'a'), error => error === failure);
       Reflect.set(globalThis, 'BrandingService', { getBrand: () => brand });
-      Reflect.set(globalThis, 'User', {
-        findOne: (query: { username?: string; id?: string }) => {
-          if (query.username) return Promise.resolve({ id: 'persisted-id' });
+      await identityFixture({
+        list: async () => [{ id: 'persisted-id' }],
+        one: async (entity, query, options) => {
+          assert.equal(entity, 'user');
           assert.deepEqual(query, { id: 'persisted-id' });
-          return {
-            populate: async (association: string) => {
-              assert.equal(association, 'roles');
-              throw failure;
-            },
-          };
+          assert.deepEqual(options, { populate: ['roles'] });
+          throw failure;
         },
       });
       await assert.rejects(resolveOidcIdentity('subject-1', 'a'), error => error === failure);
