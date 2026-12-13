@@ -248,26 +248,26 @@ export function prismaGenerationProfileRepository(client: CorePrismaClient, db: 
       const {
         key,
         name,
-        enabled = true,
+        enabled,
         profileId,
         sourceWorkflowStages,
         sourceModes,
         targetRecordType,
         targetStartingWorkflowStage,
-        targetMode = 'create',
+        targetMode,
         allowedRoles,
         action,
         sourceRelationship,
         sourceValueMappings,
-        allowMultipleTargetsPerSource = true,
-        maxSuccessfulRunsPerIntent = 1,
+        allowMultipleTargetsPerSource,
+        maxSuccessfulRunsPerIntent,
         createdBy,
         updatedBy,
       } = input;
       required(brandId, key, name, createdBy, updatedBy, targetRecordType, targetStartingWorkflowStage);
       id(publishedId);
       if (
-        typeof enabled !== 'boolean' ||
+        (enabled !== undefined && typeof enabled !== 'boolean') ||
         !Array.isArray(allowedRoles) ||
         !allowedRoles.length ||
         !action ||
@@ -278,19 +278,21 @@ export function prismaGenerationProfileRepository(client: CorePrismaClient, db: 
       required(...allowedRoles);
       for (const list of [sourceWorkflowStages, sourceModes])
         if (list != null && (!Array.isArray(list) || list.some(v => typeof v !== 'string'))) invalid();
+      // Omitted settings must stay out of $set, even if an administrator changes
+      // the binding between the lookup and the update. Only inserts get defaults.
       const fields = {
         key,
         name,
         nameLower: '',
-        enabled,
+        ...(enabled !== undefined ? { enabled } : {}),
         profileId,
         targetRecordType,
         targetStartingWorkflowStage,
-        targetMode,
+        ...(targetMode !== undefined ? { targetMode } : {}),
         allowedRoles,
         action,
-        allowMultipleTargetsPerSource,
-        maxSuccessfulRunsPerIntent,
+        ...(allowMultipleTargetsPerSource !== undefined ? { allowMultipleTargetsPerSource } : {}),
+        ...(maxSuccessfulRunsPerIntent !== undefined ? { maxSuccessfulRunsPerIntent } : {}),
         createdBy,
         updatedBy,
       };
@@ -330,6 +332,10 @@ export function prismaGenerationProfileRepository(client: CorePrismaClient, db: 
         const row = {
           _id: new ObjectId(),
           brandId,
+          enabled: true,
+          targetMode: 'create',
+          allowMultipleTargetsPerSource: true,
+          maxSuccessfulRunsPerIntent: 1,
           ...fields,
           description: '',
           sourceRecordType: '',

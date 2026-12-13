@@ -43,7 +43,7 @@ export function installProfileFixture() {
       const values = { ...input, brandId, nameLower: input.name.trim().toLowerCase() };
       return existing
         ? ((await GenerationBinding.updateOne({ brandId, id: existing.id }).set(values)) ?? conflict())
-        : GenerationBinding.create(values).fetch();
+        : GenerationBinding.create({ ...values, enabled: input.enabled ?? true }).fetch();
     },
     async create(brandId, { key, name, description }, definition, actor, check) {
       const profile = await GenerationProfile.create({

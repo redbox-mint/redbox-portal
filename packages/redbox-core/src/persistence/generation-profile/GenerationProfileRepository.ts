@@ -4,7 +4,9 @@ import type {
   GenerationBindingAttributes as Binding,
 } from '../../model/generation/GenerationProfiles';
 
-export type BindingInput = Omit<Binding, 'id' | 'brandId' | 'nameLower' | 'createdAt' | 'updatedAt'>;
+export type BindingInput = Omit<Binding, 'id' | 'brandId' | 'nameLower' | 'createdAt' | 'updatedAt' | 'enabled'> & {
+  enabled?: boolean;
+};
 type Check = () => Promise<void>;
 export interface GenerationProfileRepository {
   referencingModels(brandId: string, ids: string[]): Promise<string[]>;

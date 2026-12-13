@@ -1,3 +1,8 @@
+import { mkdtemp, writeFile, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import type { BrandingModel, UserModel } from '../../src/model';
+import { Services as Bootstrap } from '../../src/services/GenerationBootstrapService';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { Collection, Db, ObjectId } from 'mongodb';
@@ -353,7 +358,7 @@ const mongoUrl = process.env.GENERATION_PROFILE_TEST_MONGO_URL || process.env.MO
     );
     assert.equal((await table.findOne({ _id: row._id }))?.mutationClaim, row.mutationClaim);
   });
-  it('preserves missing and null binding JSON and rechecks role, workflow and source authorization', async () => {
+  async function publishedBindingFixture() {
     const { profile, version } = await create();
     await profiles.publish(brand, version.id, actor);
     const bindings = new Bindings.GenerationBindingService();
@@ -373,6 +378,82 @@ const mongoUrl = process.env.GENERATION_PROFILE_TEST_MONGO_URL || process.env.MO
           },
         }),
     });
+    return { profile, version, bindings };
+  }
+  it('preserves disabled bindings across JSON bootstrap and defaults enabled only on insert', async () => {
+    const { profile, bindings } = await publishedBindingFixture();
+    const directory = await mkdtemp(join(tmpdir(), 'profile-binding-'));
+    const logger = { warn: sinon.spy(), verbose: sinon.spy(), debug: sinon.spy(), info: sinon.spy() };
+    Object.assign(app, { log: logger });
+    Object.assign(app.config, {
+      bootstrap: { bootstrapDataPath: directory },
+      log: { createNamespaceLogger: () => logger, customLogger: logger },
+    });
+    Object.assign(app.config.generation.bootstrap, { enabled: true, directory: '.' });
+    Object.assign(app.services, { generationbindingservice: bindings });
+    const bootstrap = new Bootstrap.GenerationBootstrapService();
+    const manifest = {
+      kind: 'binding',
+      key: 'My_Action',
+      profileKey: profile.key,
+      allowedRoles: ['Editor'],
+      targetRecordType: 'plan',
+      targetStartingWorkflowStage: 'draft',
+      maxSuccessfulRunsPerIntent: 1,
+      allowMultipleTargetsPerSource: true,
+      action: { labelKey: 'plan' },
+    };
+    const table = db.collection('generationbinding');
+    const apply = async (name: string, settings: Record<string, unknown> = {}) => {
+      await writeFile(join(directory, 'binding.json'), JSON.stringify({ ...manifest, name, ...settings }));
+      await bootstrap.bootstrap({ id: brand } as BrandingModel);
+      const row = await table.findOne({ brandId: brand, key: 'my-action' });
+      assert.ok(row);
+      return row;
+    };
+    const launch = () =>
+      bindings.authorizeLaunch({
+        actor: {
+          brandId: brand,
+          userId: actor,
+          username: actor,
+          roles: ['Editor'],
+          branding: 'default',
+          portal: 'rdmp',
+        },
+        brand: { id: brand } as BrandingModel,
+        user: {} as UserModel,
+        bindingKey: manifest.key,
+      });
+    try {
+      const initial = await apply('Initial');
+      assert.equal(initial.enabled, true);
+      await launch();
+      assert.equal((await apply('Disabled', { enabled: false })).enabled, false);
+      const writes = sinon.spy(driver(), 'findOneAndUpdate');
+      const updated = await apply('Renamed');
+      assert.equal(updated.name, 'Renamed');
+      assert.equal(updated.enabled, false);
+      assert.deepEqual(updated._id, initial._id);
+      const write = writes.getCalls().find(call => call.thisValue.collectionName === 'generationbinding');
+      assert.ok(write);
+      assert.equal(Object.hasOwn(Reflect.get(write.args[1], '$set'), 'enabled'), false);
+      await assert.rejects(launch(), (e: GenerationError) => e.code === 'GENERATION_ACTION_NOT_AVAILABLE');
+      assert.equal(logger.warn.callCount, 0);
+      for (const enabled of [null, 0, 'true']) {
+        assert.deepEqual(await apply('Invalid', { enabled }), updated);
+      }
+      assert.equal(logger.warn.callCount, 3);
+      assert.equal((await apply('Enabled', { enabled: true })).enabled, true);
+      await launch();
+      assert.equal((await apply('Repeated')).enabled, true);
+      assert.equal(await table.countDocuments({ brandId: brand }), 1);
+    } finally {
+      await rm(directory, { recursive: true, force: true });
+    }
+  });
+  it('preserves missing and null binding JSON and rechecks role, workflow and source authorization', async () => {
+    const { profile, version, bindings } = await publishedBindingFixture();
     const input = {
       key: ' My_Action ',
       name: ' Plan ',

@@ -1,3 +1,4 @@
+import type { BindingInput } from '../persistence/generation-profile/GenerationProfileRepository';
 import { getGenerationProfileRepository as profileStore } from '../persistence/generation-profile/runtime';
 import type { FormRuntimeAction, GenerationLaunchDefinition, GenerationRuntimeInitialValue, GenerationRuntimeSession } from '@researchdatabox/sails-ng-common';
 import { Services as services } from '../CoreService';
@@ -48,7 +49,7 @@ export namespace Services {
 
     public async createOrUpdate(
       brandId: string,
-      input: Omit<GenerationBindingAttributes, 'id' | 'brandId' | 'nameLower'>,
+      input: BindingInput,
     ): Promise<GenerationBindingAttributes> {
       if (input.targetMode !== 'create' || input.maxSuccessfulRunsPerIntent !== 1 || input.allowMultipleTargetsPerSource !== true) {
         throw new GenerationError('GENERATION_PROFILE_INVALID', 'The POC binding must be create-only, one-success-per-intent, and allow multiple targets per source');
