@@ -18,14 +18,17 @@ test('demo indexing replaces queued documents by public OID without changing the
     },
   };
   // Ordinary index(oid, record) already wrote a document under this key.
-  const docs = new Map([[oid, { ...stored, id: oid }]]);
+  const docs = new Map([[oid, { ...stored, id: oid, authorization: { view: ['former-reader'] } }]]);
+  const writes = [];
   const search = {
     async solrAddOrUpdate({ attrs: { data } }) {
+      writes.push(data.id);
       docs.set(data.id, data);
     },
   };
   await indexFixture(oid, records, search);
   await indexFixture(oid, records, search);
+  assert.deepEqual(writes, [oid, oid]);
   assert.deepEqual([...docs.keys()], [oid]);
   assert.deepEqual(docs.get(oid), { ...stored, id: oid });
   assert.equal(stored.id, '0123456789abcdef01234567');
