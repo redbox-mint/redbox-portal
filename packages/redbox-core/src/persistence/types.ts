@@ -17,6 +17,7 @@ export type PersistenceGroup =
   | 'vocabulary'
   | 'branding'
   | 'email'
+  | 'export-job'
   | 'saved-grid'
   | 'storage';
 

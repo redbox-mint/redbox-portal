@@ -1,7 +1,7 @@
 /// <reference path="../sails.ts" />
 import { Attr, Entity, toWaterlineModelDef } from '../decorators';
 
-/** ExportService owns native Mongo claims, publication, and the supporting indexes. */
+/** Legacy registration. The export-job persistence group owns reads, writes and index readiness. */
 @Entity('exportjob')
 export class ExportJobClass {
   @Attr({ type: 'string', required: true, unique: true }) public jobId!: string;

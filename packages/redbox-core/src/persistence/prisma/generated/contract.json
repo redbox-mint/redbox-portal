@@ -68,6 +68,10 @@
       "model": "EmailTemplateReconciliation",
       "namespace": "__unbound__"
     },
+    "exportjob": {
+      "model": "ExportJob",
+      "namespace": "__unbound__"
+    },
     "figsharesync": {
       "model": "FigshareSync",
       "namespace": "__unbound__"
@@ -2037,6 +2041,286 @@
                 },
                 "version": {
                   "field": "version"
+                }
+              }
+            }
+          },
+          "ExportJob": {
+            "fields": {
+              "_id": {
+                "nullable": false,
+                "type": {
+                  "codecId": "mongo/objectId@1",
+                  "kind": "scalar"
+                }
+              },
+              "attemptId": {
+                "nullable": true,
+                "type": {
+                  "codecId": "mongo/string@1",
+                  "kind": "scalar"
+                }
+              },
+              "authorizationContext": {
+                "nullable": true,
+                "type": {
+                  "codecId": "mongo/string@1",
+                  "kind": "scalar"
+                }
+              },
+              "brandId": {
+                "nullable": false,
+                "type": {
+                  "codecId": "mongo/string@1",
+                  "kind": "scalar"
+                }
+              },
+              "byteLength": {
+                "nullable": true,
+                "type": {
+                  "codecId": "mongo/double@1",
+                  "kind": "scalar"
+                }
+              },
+              "cleanedAt": {
+                "nullable": true,
+                "type": {
+                  "codecId": "mongo/double@1",
+                  "kind": "scalar"
+                }
+              },
+              "cleanupAfter": {
+                "nullable": true,
+                "type": {
+                  "codecId": "mongo/double@1",
+                  "kind": "scalar"
+                }
+              },
+              "completedAt": {
+                "nullable": true,
+                "type": {
+                  "codecId": "mongo/double@1",
+                  "kind": "scalar"
+                }
+              },
+              "createdAt": {
+                "nullable": false,
+                "type": {
+                  "codecId": "mongo/double@1",
+                  "kind": "scalar"
+                }
+              },
+              "deadlineAt": {
+                "nullable": true,
+                "type": {
+                  "codecId": "mongo/double@1",
+                  "kind": "scalar"
+                }
+              },
+              "diskName": {
+                "nullable": false,
+                "type": {
+                  "codecId": "mongo/string@1",
+                  "kind": "scalar"
+                }
+              },
+              "enqueuedAt": {
+                "nullable": true,
+                "type": {
+                  "codecId": "mongo/double@1",
+                  "kind": "scalar"
+                }
+              },
+              "errorCode": {
+                "nullable": true,
+                "type": {
+                  "codecId": "mongo/string@1",
+                  "kind": "scalar"
+                }
+              },
+              "errorMessage": {
+                "nullable": true,
+                "type": {
+                  "codecId": "mongo/string@1",
+                  "kind": "scalar"
+                }
+              },
+              "expiresAt": {
+                "nullable": true,
+                "type": {
+                  "codecId": "mongo/double@1",
+                  "kind": "scalar"
+                }
+              },
+              "filename": {
+                "nullable": false,
+                "type": {
+                  "codecId": "mongo/string@1",
+                  "kind": "scalar"
+                }
+              },
+              "format": {
+                "nullable": false,
+                "type": {
+                  "codecId": "mongo/string@1",
+                  "kind": "scalar"
+                }
+              },
+              "heartbeatAt": {
+                "nullable": true,
+                "type": {
+                  "codecId": "mongo/double@1",
+                  "kind": "scalar"
+                }
+              },
+              "jobId": {
+                "nullable": false,
+                "type": {
+                  "codecId": "mongo/string@1",
+                  "kind": "scalar"
+                }
+              },
+              "modifiedAfter": {
+                "nullable": true,
+                "type": {
+                  "codecId": "mongo/string@1",
+                  "kind": "scalar"
+                }
+              },
+              "modifiedBefore": {
+                "nullable": true,
+                "type": {
+                  "codecId": "mongo/string@1",
+                  "kind": "scalar"
+                }
+              },
+              "objectKey": {
+                "nullable": true,
+                "type": {
+                  "codecId": "mongo/string@1",
+                  "kind": "scalar"
+                }
+              },
+              "portal": {
+                "nullable": false,
+                "type": {
+                  "codecId": "mongo/string@1",
+                  "kind": "scalar"
+                }
+              },
+              "recordType": {
+                "nullable": false,
+                "type": {
+                  "codecId": "mongo/string@1",
+                  "kind": "scalar"
+                }
+              },
+              "requestedByUserId": {
+                "nullable": false,
+                "type": {
+                  "codecId": "mongo/string@1",
+                  "kind": "scalar"
+                }
+              },
+              "startedAt": {
+                "nullable": true,
+                "type": {
+                  "codecId": "mongo/double@1",
+                  "kind": "scalar"
+                }
+              },
+              "status": {
+                "nullable": false,
+                "type": {
+                  "codecId": "mongo/string@1",
+                  "kind": "scalar"
+                }
+              }
+            },
+            "relations": {},
+            "storage": {
+              "collection": "exportjob",
+              "fields": {
+                "_id": {
+                  "field": "_id"
+                },
+                "attemptId": {
+                  "field": "attemptId"
+                },
+                "authorizationContext": {
+                  "field": "authorizationContext"
+                },
+                "brandId": {
+                  "field": "brandId"
+                },
+                "byteLength": {
+                  "field": "byteLength"
+                },
+                "cleanedAt": {
+                  "field": "cleanedAt"
+                },
+                "cleanupAfter": {
+                  "field": "cleanupAfter"
+                },
+                "completedAt": {
+                  "field": "completedAt"
+                },
+                "createdAt": {
+                  "field": "createdAt"
+                },
+                "deadlineAt": {
+                  "field": "deadlineAt"
+                },
+                "diskName": {
+                  "field": "diskName"
+                },
+                "enqueuedAt": {
+                  "field": "enqueuedAt"
+                },
+                "errorCode": {
+                  "field": "errorCode"
+                },
+                "errorMessage": {
+                  "field": "errorMessage"
+                },
+                "expiresAt": {
+                  "field": "expiresAt"
+                },
+                "filename": {
+                  "field": "filename"
+                },
+                "format": {
+                  "field": "format"
+                },
+                "heartbeatAt": {
+                  "field": "heartbeatAt"
+                },
+                "jobId": {
+                  "field": "jobId"
+                },
+                "modifiedAfter": {
+                  "field": "modifiedAfter"
+                },
+                "modifiedBefore": {
+                  "field": "modifiedBefore"
+                },
+                "objectKey": {
+                  "field": "objectKey"
+                },
+                "portal": {
+                  "field": "portal"
+                },
+                "recordType": {
+                  "field": "recordType"
+                },
+                "requestedByUserId": {
+                  "field": "requestedByUserId"
+                },
+                "startedAt": {
+                  "field": "startedAt"
+                },
+                "status": {
+                  "field": "status"
                 }
               }
             }
@@ -8184,6 +8468,162 @@
                 "validationLevel": "strict"
               }
             },
+            "exportjob": {
+              "kind": "mongo-collection",
+              "validator": {
+                "jsonSchema": {
+                  "additionalProperties": false,
+                  "bsonType": "object",
+                  "properties": {
+                    "_id": {
+                      "bsonType": "objectId"
+                    },
+                    "attemptId": {
+                      "bsonType": [
+                        "null",
+                        "string"
+                      ]
+                    },
+                    "authorizationContext": {
+                      "bsonType": [
+                        "null",
+                        "string"
+                      ]
+                    },
+                    "brandId": {
+                      "bsonType": "string"
+                    },
+                    "byteLength": {
+                      "bsonType": [
+                        "null",
+                        "double"
+                      ]
+                    },
+                    "cleanedAt": {
+                      "bsonType": [
+                        "null",
+                        "double"
+                      ]
+                    },
+                    "cleanupAfter": {
+                      "bsonType": [
+                        "null",
+                        "double"
+                      ]
+                    },
+                    "completedAt": {
+                      "bsonType": [
+                        "null",
+                        "double"
+                      ]
+                    },
+                    "createdAt": {
+                      "bsonType": "double"
+                    },
+                    "deadlineAt": {
+                      "bsonType": [
+                        "null",
+                        "double"
+                      ]
+                    },
+                    "diskName": {
+                      "bsonType": "string"
+                    },
+                    "enqueuedAt": {
+                      "bsonType": [
+                        "null",
+                        "double"
+                      ]
+                    },
+                    "errorCode": {
+                      "bsonType": [
+                        "null",
+                        "string"
+                      ]
+                    },
+                    "errorMessage": {
+                      "bsonType": [
+                        "null",
+                        "string"
+                      ]
+                    },
+                    "expiresAt": {
+                      "bsonType": [
+                        "null",
+                        "double"
+                      ]
+                    },
+                    "filename": {
+                      "bsonType": "string"
+                    },
+                    "format": {
+                      "bsonType": "string"
+                    },
+                    "heartbeatAt": {
+                      "bsonType": [
+                        "null",
+                        "double"
+                      ]
+                    },
+                    "jobId": {
+                      "bsonType": "string"
+                    },
+                    "modifiedAfter": {
+                      "bsonType": [
+                        "null",
+                        "string"
+                      ]
+                    },
+                    "modifiedBefore": {
+                      "bsonType": [
+                        "null",
+                        "string"
+                      ]
+                    },
+                    "objectKey": {
+                      "bsonType": [
+                        "null",
+                        "string"
+                      ]
+                    },
+                    "portal": {
+                      "bsonType": "string"
+                    },
+                    "recordType": {
+                      "bsonType": "string"
+                    },
+                    "requestedByUserId": {
+                      "bsonType": "string"
+                    },
+                    "startedAt": {
+                      "bsonType": [
+                        "null",
+                        "double"
+                      ]
+                    },
+                    "status": {
+                      "bsonType": "string"
+                    }
+                  },
+                  "required": [
+                    "_id",
+                    "brandId",
+                    "createdAt",
+                    "diskName",
+                    "filename",
+                    "format",
+                    "jobId",
+                    "portal",
+                    "recordType",
+                    "requestedByUserId",
+                    "status"
+                  ]
+                },
+                "kind": "mongo-validator",
+                "validationAction": "error",
+                "validationLevel": "strict"
+              }
+            },
             "figsharesync": {
               "kind": "mongo-collection",
               "validator": {
@@ -11693,7 +12133,7 @@
         "kind": "mongo-database"
       }
     },
-    "storageHash": "adc673c52d9de92466ed01a215054152b9cb122fcb9b0cd05de72496b28b5c21"
+    "storageHash": "5c2d94c0d187f1a2b99247540a353bfa8d9bebd405e0927ab5e4c81687f05706"
   },
   "capabilities": {},
   "extensions": {},

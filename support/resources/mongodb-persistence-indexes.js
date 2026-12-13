@@ -133,3 +133,12 @@ application.getCollection('emailtemplatedraft').createIndex({ brandId: 1, templa
 application.getCollection('emailtemplatehistory').createIndex({ brandId: 1, templateId: 1, version: 1 }, { unique: true, name: 'brandId_1_templateId_1_version_1' });
 application.getCollection('emailtemplatelifecyclehead').createIndex({ brandId: 1, templateId: 1 }, { unique: true, name: 'brandId_1_templateId_1' });
 application.getCollection('emailtemplatereconciliation').createIndex({ brandId: 1, templateId: 1, version: 1 }, { unique: true, name: 'brandId_1_templateId_1_version_1' });
+
+// Background CSV exports retain their original names and ordered keys.
+application.getCollection('exportjob').createIndex({ jobId: 1 }, { unique: true });
+application.getCollection('exportjob').createIndex({ brandId: 1, portal: 1, requestedByUserId: 1, createdAt: -1 });
+application.getCollection('exportjob').createIndex({ status: 1, heartbeatAt: 1 });
+application.getCollection('exportjob').createIndex({ status: 1, expiresAt: 1 });
+application.getCollection('exportjob').createIndex({ status: 1, createdAt: 1, enqueuedAt: 1 });
+application.getCollection('exportjob').createIndex({ status: 1, enqueuedAt: 1 });
+application.getCollection('exportjob').createIndex({ diskName: 1, objectKey: 1 });

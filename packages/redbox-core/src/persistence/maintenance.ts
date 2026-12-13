@@ -24,6 +24,7 @@ export async function prepareSelectedPersistenceIndexes(
   const vocabulary = require('./vocabulary/preflight') as typeof import('./vocabulary/preflight');
   const branding = require('./branding/preflight') as typeof import('./branding/preflight');
   const email = require('./email/preflight') as typeof import('./email/preflight');
+  const exportJob = require('./export-job/preflight') as typeof import('./export-job/preflight');
   const scopes: Array<{
     group: IndexReport['group'];
     inspect(app: Sails.Application): Promise<Omit<IndexReport, 'group'>[]>;
@@ -80,6 +81,11 @@ export async function prepareSelectedPersistenceIndexes(
       group: 'branding',
       inspect: branding.inspectBrandingPersistence,
       ensure: branding.ensureBrandingPersistenceIndexes,
+    },
+    {
+      group: 'export-job',
+      inspect: exportJob.inspectExportJobPersistence,
+      ensure: exportJob.ensureExportJobPersistenceIndexes,
     },
     {
       group: 'email',

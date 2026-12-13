@@ -18,7 +18,7 @@ import type {
 } from '@prisma/orm-mongo/contract/types';
 
 export type StorageHash =
-  StorageHashBase<'adc673c52d9de92466ed01a215054152b9cb122fcb9b0cd05de72496b28b5c21'>;
+  StorageHashBase<'5c2d94c0d187f1a2b99247540a353bfa8d9bebd405e0927ab5e4c81687f05706'>;
 export type ExecutionHash = ExecutionHashBase<string>;
 export type ProfileHash =
   ProfileHashBase<'251b3ce23f6c9f561892e7c1af9d2cc941a13d64ba1aa7226b90036b09568cc3'>;
@@ -226,6 +226,35 @@ export type FieldOutputTypes = {
       readonly outcome: CodecTypes['mongo/string@1']['output'] | null;
       readonly templateId: CodecTypes['mongo/string@1']['output'] | null;
       readonly version: CodecTypes['mongo/double@1']['output'] | null;
+    };
+    readonly ExportJob: {
+      readonly _id: CodecTypes['mongo/objectId@1']['output'];
+      readonly attemptId: CodecTypes['mongo/string@1']['output'] | null;
+      readonly authorizationContext: CodecTypes['mongo/string@1']['output'] | null;
+      readonly brandId: CodecTypes['mongo/string@1']['output'];
+      readonly byteLength: CodecTypes['mongo/double@1']['output'] | null;
+      readonly cleanedAt: CodecTypes['mongo/double@1']['output'] | null;
+      readonly cleanupAfter: CodecTypes['mongo/double@1']['output'] | null;
+      readonly completedAt: CodecTypes['mongo/double@1']['output'] | null;
+      readonly createdAt: CodecTypes['mongo/double@1']['output'];
+      readonly deadlineAt: CodecTypes['mongo/double@1']['output'] | null;
+      readonly diskName: CodecTypes['mongo/string@1']['output'];
+      readonly enqueuedAt: CodecTypes['mongo/double@1']['output'] | null;
+      readonly errorCode: CodecTypes['mongo/string@1']['output'] | null;
+      readonly errorMessage: CodecTypes['mongo/string@1']['output'] | null;
+      readonly expiresAt: CodecTypes['mongo/double@1']['output'] | null;
+      readonly filename: CodecTypes['mongo/string@1']['output'];
+      readonly format: CodecTypes['mongo/string@1']['output'];
+      readonly heartbeatAt: CodecTypes['mongo/double@1']['output'] | null;
+      readonly jobId: CodecTypes['mongo/string@1']['output'];
+      readonly modifiedAfter: CodecTypes['mongo/string@1']['output'] | null;
+      readonly modifiedBefore: CodecTypes['mongo/string@1']['output'] | null;
+      readonly objectKey: CodecTypes['mongo/string@1']['output'] | null;
+      readonly portal: CodecTypes['mongo/string@1']['output'];
+      readonly recordType: CodecTypes['mongo/string@1']['output'];
+      readonly requestedByUserId: CodecTypes['mongo/string@1']['output'];
+      readonly startedAt: CodecTypes['mongo/double@1']['output'] | null;
+      readonly status: CodecTypes['mongo/string@1']['output'];
     };
     readonly FigshareSync: {
       readonly _id: CodecTypes['mongo/objectId@1']['output'];
@@ -939,6 +968,35 @@ export type FieldInputTypes = {
       readonly outcome: CodecTypes['mongo/string@1']['input'] | null;
       readonly templateId: CodecTypes['mongo/string@1']['input'] | null;
       readonly version: CodecTypes['mongo/double@1']['input'] | null;
+    };
+    readonly ExportJob: {
+      readonly _id: CodecTypes['mongo/objectId@1']['input'];
+      readonly attemptId: CodecTypes['mongo/string@1']['input'] | null;
+      readonly authorizationContext: CodecTypes['mongo/string@1']['input'] | null;
+      readonly brandId: CodecTypes['mongo/string@1']['input'];
+      readonly byteLength: CodecTypes['mongo/double@1']['input'] | null;
+      readonly cleanedAt: CodecTypes['mongo/double@1']['input'] | null;
+      readonly cleanupAfter: CodecTypes['mongo/double@1']['input'] | null;
+      readonly completedAt: CodecTypes['mongo/double@1']['input'] | null;
+      readonly createdAt: CodecTypes['mongo/double@1']['input'];
+      readonly deadlineAt: CodecTypes['mongo/double@1']['input'] | null;
+      readonly diskName: CodecTypes['mongo/string@1']['input'];
+      readonly enqueuedAt: CodecTypes['mongo/double@1']['input'] | null;
+      readonly errorCode: CodecTypes['mongo/string@1']['input'] | null;
+      readonly errorMessage: CodecTypes['mongo/string@1']['input'] | null;
+      readonly expiresAt: CodecTypes['mongo/double@1']['input'] | null;
+      readonly filename: CodecTypes['mongo/string@1']['input'];
+      readonly format: CodecTypes['mongo/string@1']['input'];
+      readonly heartbeatAt: CodecTypes['mongo/double@1']['input'] | null;
+      readonly jobId: CodecTypes['mongo/string@1']['input'];
+      readonly modifiedAfter: CodecTypes['mongo/string@1']['input'] | null;
+      readonly modifiedBefore: CodecTypes['mongo/string@1']['input'] | null;
+      readonly objectKey: CodecTypes['mongo/string@1']['input'] | null;
+      readonly portal: CodecTypes['mongo/string@1']['input'];
+      readonly recordType: CodecTypes['mongo/string@1']['input'];
+      readonly requestedByUserId: CodecTypes['mongo/string@1']['input'];
+      readonly startedAt: CodecTypes['mongo/double@1']['input'] | null;
+      readonly status: CodecTypes['mongo/string@1']['input'];
     };
     readonly FigshareSync: {
       readonly _id: CodecTypes['mongo/objectId@1']['input'];
@@ -1669,6 +1727,36 @@ export namespace Models {
     version: CodecTypes['mongo/double@1']['output'] | null;
     readonly [RelationKeys]?: never;
   };
+  export type unbound_ExportJob = {
+    _id: CodecTypes['mongo/objectId@1']['output'];
+    attemptId: CodecTypes['mongo/string@1']['output'] | null;
+    authorizationContext: CodecTypes['mongo/string@1']['output'] | null;
+    brandId: CodecTypes['mongo/string@1']['output'];
+    byteLength: CodecTypes['mongo/double@1']['output'] | null;
+    cleanedAt: CodecTypes['mongo/double@1']['output'] | null;
+    cleanupAfter: CodecTypes['mongo/double@1']['output'] | null;
+    completedAt: CodecTypes['mongo/double@1']['output'] | null;
+    createdAt: CodecTypes['mongo/double@1']['output'];
+    deadlineAt: CodecTypes['mongo/double@1']['output'] | null;
+    diskName: CodecTypes['mongo/string@1']['output'];
+    enqueuedAt: CodecTypes['mongo/double@1']['output'] | null;
+    errorCode: CodecTypes['mongo/string@1']['output'] | null;
+    errorMessage: CodecTypes['mongo/string@1']['output'] | null;
+    expiresAt: CodecTypes['mongo/double@1']['output'] | null;
+    filename: CodecTypes['mongo/string@1']['output'];
+    format: CodecTypes['mongo/string@1']['output'];
+    heartbeatAt: CodecTypes['mongo/double@1']['output'] | null;
+    jobId: CodecTypes['mongo/string@1']['output'];
+    modifiedAfter: CodecTypes['mongo/string@1']['output'] | null;
+    modifiedBefore: CodecTypes['mongo/string@1']['output'] | null;
+    objectKey: CodecTypes['mongo/string@1']['output'] | null;
+    portal: CodecTypes['mongo/string@1']['output'];
+    recordType: CodecTypes['mongo/string@1']['output'];
+    requestedByUserId: CodecTypes['mongo/string@1']['output'];
+    startedAt: CodecTypes['mongo/double@1']['output'] | null;
+    status: CodecTypes['mongo/string@1']['output'];
+    readonly [RelationKeys]?: never;
+  };
   export type unbound_FigshareSync = {
     _id: CodecTypes['mongo/objectId@1']['output'];
     accessible: CodecTypes['mongo/bool@1']['output'] | null;
@@ -2230,6 +2318,7 @@ export declare const models: {
     EmailTemplateHistory: Models.unbound_EmailTemplateHistory;
     EmailTemplateLifecycleHead: Models.unbound_EmailTemplateLifecycleHead;
     EmailTemplateReconciliation: Models.unbound_EmailTemplateReconciliation;
+    ExportJob: Models.unbound_ExportJob;
     FigshareSync: Models.unbound_FigshareSync;
     FigshareVocabularyCategory: Models.unbound_FigshareVocabularyCategory;
     FigshareVocabularyCrosswalk: Models.unbound_FigshareVocabularyCrosswalk;
@@ -2891,6 +2980,62 @@ type ContractBase = Omit<
                     readonly version: { readonly bsonType: readonly ['null', 'double'] };
                   };
                   readonly required: readonly ['_id'];
+                };
+                readonly kind: 'mongo-validator';
+                readonly validationAction: 'error';
+                readonly validationLevel: 'strict';
+              };
+            };
+            readonly exportjob: {
+              readonly kind: 'mongo-collection';
+              readonly validator: {
+                readonly jsonSchema: {
+                  readonly additionalProperties: false;
+                  readonly bsonType: 'object';
+                  readonly properties: {
+                    readonly _id: { readonly bsonType: 'objectId' };
+                    readonly attemptId: { readonly bsonType: readonly ['null', 'string'] };
+                    readonly authorizationContext: {
+                      readonly bsonType: readonly ['null', 'string'];
+                    };
+                    readonly brandId: { readonly bsonType: 'string' };
+                    readonly byteLength: { readonly bsonType: readonly ['null', 'double'] };
+                    readonly cleanedAt: { readonly bsonType: readonly ['null', 'double'] };
+                    readonly cleanupAfter: { readonly bsonType: readonly ['null', 'double'] };
+                    readonly completedAt: { readonly bsonType: readonly ['null', 'double'] };
+                    readonly createdAt: { readonly bsonType: 'double' };
+                    readonly deadlineAt: { readonly bsonType: readonly ['null', 'double'] };
+                    readonly diskName: { readonly bsonType: 'string' };
+                    readonly enqueuedAt: { readonly bsonType: readonly ['null', 'double'] };
+                    readonly errorCode: { readonly bsonType: readonly ['null', 'string'] };
+                    readonly errorMessage: { readonly bsonType: readonly ['null', 'string'] };
+                    readonly expiresAt: { readonly bsonType: readonly ['null', 'double'] };
+                    readonly filename: { readonly bsonType: 'string' };
+                    readonly format: { readonly bsonType: 'string' };
+                    readonly heartbeatAt: { readonly bsonType: readonly ['null', 'double'] };
+                    readonly jobId: { readonly bsonType: 'string' };
+                    readonly modifiedAfter: { readonly bsonType: readonly ['null', 'string'] };
+                    readonly modifiedBefore: { readonly bsonType: readonly ['null', 'string'] };
+                    readonly objectKey: { readonly bsonType: readonly ['null', 'string'] };
+                    readonly portal: { readonly bsonType: 'string' };
+                    readonly recordType: { readonly bsonType: 'string' };
+                    readonly requestedByUserId: { readonly bsonType: 'string' };
+                    readonly startedAt: { readonly bsonType: readonly ['null', 'double'] };
+                    readonly status: { readonly bsonType: 'string' };
+                  };
+                  readonly required: readonly [
+                    '_id',
+                    'brandId',
+                    'createdAt',
+                    'diskName',
+                    'filename',
+                    'format',
+                    'jobId',
+                    'portal',
+                    'recordType',
+                    'requestedByUserId',
+                    'status',
+                  ];
                 };
                 readonly kind: 'mongo-validator';
                 readonly validationAction: 'error';
@@ -4557,6 +4702,10 @@ type ContractBase = Omit<
       readonly namespace: '__unbound__' & NamespaceId;
       readonly model: 'EmailTemplateReconciliation';
     };
+    readonly exportjob: {
+      readonly namespace: '__unbound__' & NamespaceId;
+      readonly model: 'ExportJob';
+    };
     readonly figsharesync: {
       readonly namespace: '__unbound__' & NamespaceId;
       readonly model: 'FigshareSync';
@@ -5680,6 +5829,151 @@ type ContractBase = Omit<
                 readonly outcome: { readonly field: 'outcome' };
                 readonly templateId: { readonly field: 'templateId' };
                 readonly version: { readonly field: 'version' };
+              };
+            };
+          };
+          readonly ExportJob: {
+            readonly fields: {
+              readonly _id: {
+                readonly nullable: false;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/objectId@1' };
+              };
+              readonly attemptId: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/string@1' };
+              };
+              readonly authorizationContext: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/string@1' };
+              };
+              readonly brandId: {
+                readonly nullable: false;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/string@1' };
+              };
+              readonly byteLength: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/double@1' };
+              };
+              readonly cleanedAt: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/double@1' };
+              };
+              readonly cleanupAfter: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/double@1' };
+              };
+              readonly completedAt: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/double@1' };
+              };
+              readonly createdAt: {
+                readonly nullable: false;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/double@1' };
+              };
+              readonly deadlineAt: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/double@1' };
+              };
+              readonly diskName: {
+                readonly nullable: false;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/string@1' };
+              };
+              readonly enqueuedAt: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/double@1' };
+              };
+              readonly errorCode: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/string@1' };
+              };
+              readonly errorMessage: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/string@1' };
+              };
+              readonly expiresAt: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/double@1' };
+              };
+              readonly filename: {
+                readonly nullable: false;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/string@1' };
+              };
+              readonly format: {
+                readonly nullable: false;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/string@1' };
+              };
+              readonly heartbeatAt: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/double@1' };
+              };
+              readonly jobId: {
+                readonly nullable: false;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/string@1' };
+              };
+              readonly modifiedAfter: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/string@1' };
+              };
+              readonly modifiedBefore: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/string@1' };
+              };
+              readonly objectKey: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/string@1' };
+              };
+              readonly portal: {
+                readonly nullable: false;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/string@1' };
+              };
+              readonly recordType: {
+                readonly nullable: false;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/string@1' };
+              };
+              readonly requestedByUserId: {
+                readonly nullable: false;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/string@1' };
+              };
+              readonly startedAt: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/double@1' };
+              };
+              readonly status: {
+                readonly nullable: false;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/string@1' };
+              };
+            };
+            readonly relations: Record<string, never>;
+            readonly storage: {
+              readonly collection: 'exportjob';
+              readonly fields: {
+                readonly _id: { readonly field: '_id' };
+                readonly attemptId: { readonly field: 'attemptId' };
+                readonly authorizationContext: { readonly field: 'authorizationContext' };
+                readonly brandId: { readonly field: 'brandId' };
+                readonly byteLength: { readonly field: 'byteLength' };
+                readonly cleanedAt: { readonly field: 'cleanedAt' };
+                readonly cleanupAfter: { readonly field: 'cleanupAfter' };
+                readonly completedAt: { readonly field: 'completedAt' };
+                readonly createdAt: { readonly field: 'createdAt' };
+                readonly deadlineAt: { readonly field: 'deadlineAt' };
+                readonly diskName: { readonly field: 'diskName' };
+                readonly enqueuedAt: { readonly field: 'enqueuedAt' };
+                readonly errorCode: { readonly field: 'errorCode' };
+                readonly errorMessage: { readonly field: 'errorMessage' };
+                readonly expiresAt: { readonly field: 'expiresAt' };
+                readonly filename: { readonly field: 'filename' };
+                readonly format: { readonly field: 'format' };
+                readonly heartbeatAt: { readonly field: 'heartbeatAt' };
+                readonly jobId: { readonly field: 'jobId' };
+                readonly modifiedAfter: { readonly field: 'modifiedAfter' };
+                readonly modifiedBefore: { readonly field: 'modifiedBefore' };
+                readonly objectKey: { readonly field: 'objectKey' };
+                readonly portal: { readonly field: 'portal' };
+                readonly recordType: { readonly field: 'recordType' };
+                readonly requestedByUserId: { readonly field: 'requestedByUserId' };
+                readonly startedAt: { readonly field: 'startedAt' };
+                readonly status: { readonly field: 'status' };
               };
             };
           };

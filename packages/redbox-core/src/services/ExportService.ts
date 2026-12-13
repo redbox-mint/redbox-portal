@@ -1,6 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { Readable } from 'node:stream';
-import type { Collection, Filter } from 'mongodb';
+import { getExportJobRepository } from '../persistence/export-job/runtime';
+import type { ExportScope, ExportFailureTarget } from '../persistence/export-job/ExportJobRepository';
 import { firstValueFrom } from 'rxjs';
 import { DateTime } from 'luxon';
 import type { ExportJobDto, ExportJobRequest } from '@researchdatabox/sails-ng-common';
@@ -86,7 +87,6 @@ export namespace Services {
       'generateCsvJob',
       'maintenanceJob',
     ];
-    private indexesReady?: Promise<void>;
 
     public override async init(): Promise<void> {
       // The storage manager creates disks after ready; config validation does not resolve a disk yet.
@@ -97,28 +97,7 @@ export namespace Services {
         // Export availability must not prevent deployments with custom disk maps from lifting.
         this.updateChronicle({ exportOperation: 'init-config' }, [error]);
       }
-      await this.ensureIndexes();
-    }
-
-    private collection(): Collection<ExportJobModel> {
-      return ExportJob.getDatastore().manager.collection<ExportJobModel>(ExportJob.tableName);
-    }
-
-    private ensureIndexes(): Promise<void> {
-      this.indexesReady ??= (async () => {
-        const collection = this.collection();
-        await collection.createIndex({ jobId: 1 }, { unique: true });
-        await collection.createIndex({ brandId: 1, portal: 1, requestedByUserId: 1, createdAt: -1 });
-        await collection.createIndex({ status: 1, heartbeatAt: 1 });
-        await collection.createIndex({ status: 1, expiresAt: 1 });
-        await collection.createIndex({ status: 1, createdAt: 1, enqueuedAt: 1 });
-        await collection.createIndex({ status: 1, enqueuedAt: 1 });
-        await collection.createIndex({ diskName: 1, objectKey: 1 });
-      })().catch(error => {
-        this.indexesReady = undefined;
-        throw error;
-      });
-      return this.indexesReady;
+      getExportJobRepository();
     }
 
     private settings(): { diskName: string; retentionMs: number; runMs: number; queueMs: number } {
@@ -194,7 +173,7 @@ export namespace Services {
       return { ...context, user };
     }
 
-    private scope(context: ExportRequestContext): Filter<ExportJobModel> {
+    private scope(context: ExportRequestContext): ExportScope {
       return { brandId: String(context.brand.id), portal: context.portal, requestedByUserId: String(context.user.id) };
     }
 
@@ -245,7 +224,6 @@ export namespace Services {
       if (!(await firstValueFrom(RecordTypesService.get(effective.brand, input.recType)))) {
         throw new ExportServiceError(400, 'export-invalid-record-type', 'The selected record type does not exist.');
       }
-      await this.ensureIndexes();
       const row: ExportJobModel = {
         jobId: randomUUID(),
         brandId: String(effective.brand.id),
@@ -274,11 +252,11 @@ export namespace Services {
         errorMessage: null,
         cleanedAt: null,
       };
-      await this.collection().insertOne(row);
+      await getExportJobRepository().create(row);
       try {
         await AgendaQueueService.now(EXPORT_GENERATE_JOB_NAME, { jobId: row.jobId });
         row.enqueuedAt = Date.now();
-        await this.collection().updateOne({ jobId: row.jobId }, { $set: { enqueuedAt: row.enqueuedAt } });
+        await getExportJobRepository().acknowledge(row.jobId, row.enqueuedAt);
       } catch (error) {
         this.updateChronicle({ exportJobId: row.jobId, exportOperation: 'enqueue' }, [error]);
         await this.fail(
@@ -294,11 +272,7 @@ export namespace Services {
 
     public async listJobs(context: ExportRequestContext): Promise<ExportJobDto[]> {
       const effective = await this.effectiveContext(context);
-      const rows = await this.collection()
-        .find({ ...this.scope(effective), status: { $ne: 'deleted' } })
-        .sort({ createdAt: -1, jobId: -1 })
-        .limit(20)
-        .toArray();
+      const rows = await getExportJobRepository().recent(this.scope(effective));
       return rows.map(row => this.dto(row));
     }
 
@@ -310,11 +284,7 @@ export namespace Services {
       const effective = await this.effectiveContext(context);
       const row =
         typeof id === 'string' && JOB_ID.test(id)
-          ? await this.collection().findOne({
-              ...this.scope(effective),
-              jobId: id,
-              ...(includeDeleted ? {} : { status: { $ne: 'deleted' } }),
-            })
+          ? await getExportJobRepository().owned(this.scope(effective), id, includeDeleted)
           : null;
       if (!row) throw new ExportServiceError(404, 'export-not-found', 'The export was not found.');
       return { context: effective, row };
@@ -336,27 +306,9 @@ export namespace Services {
       }
       const now = Date.now();
       // Competes with both the queued claim and running publication. Exactly one transition wins.
-      const cancelled = await this.collection().findOneAndUpdate(
-        { ...this.scope(effective), jobId: id, status: { $in: ['queued', 'running'] } },
-        {
-          $set: {
-            status: 'cancelled',
-            completedAt: now,
-            // No download retention is needed; keep metadata for the normal terminal grace.
-            expiresAt: now,
-            cleanupAfter: now + EXPORT_STALE_MS,
-            errorCode: null,
-            errorMessage: null,
-          },
-        },
-        { returnDocument: 'after', includeResultMetadata: false }
-      );
+      const cancelled = await getExportJobRepository().cancel(this.scope(effective), id, now, now + EXPORT_STALE_MS);
       if (!cancelled) {
-        const existing = await this.collection().findOne({
-          ...this.scope(effective),
-          jobId: id,
-          status: { $ne: 'deleted' },
-        });
+        const existing = await getExportJobRepository().owned(this.scope(effective), id);
         if (!existing) throw new ExportServiceError(404, 'export-not-found', 'The export was not found.');
         throw new ExportServiceError(409, 'export-not-cancellable', 'This export is no longer queued or preparing.');
       }
@@ -380,18 +332,13 @@ export namespace Services {
         const now = Date.now();
         // Revoke access before touching storage. Keep any existing grace period for a failed
         // worker whose remote upload might still be settling; its late cleanup can also retry.
-        const changed = await this.collection().findOneAndUpdate(
-          { ...this.scope(effective), jobId: id, status: { $in: ['ready', 'failed', 'expired', 'cancelled'] } },
-          {
-            $set: {
-              status: 'deleted',
-              expiresAt: now,
-              cleanupAfter: Math.max(now, row.cleanupAfter ?? now),
-            },
-          },
-          { returnDocument: 'after', includeResultMetadata: false }
+        const changed = await getExportJobRepository().tombstone(
+          this.scope(effective),
+          id,
+          now,
+          Math.max(now, row.cleanupAfter ?? now)
         );
-        const current = changed ?? (await this.collection().findOne({ ...this.scope(effective), jobId: id }));
+        const current = changed ?? (await getExportJobRepository().owned(this.scope(effective), id, true));
         if (!current || current.status !== 'deleted')
           throw new ExportServiceError(404, 'export-not-found', 'The export was not found.');
         deleted = current;
@@ -406,7 +353,10 @@ export namespace Services {
       id: string
     ): Promise<{ stream: Readable; filename: string; byteLength: number }> {
       const { context: effective, row } = await this.ownedJob(context, id);
-      if (row.status === 'expired' || (row.status !== 'cancelled' && row.expiresAt !== null && row.expiresAt <= Date.now())) {
+      if (
+        row.status === 'expired' ||
+        (row.status !== 'cancelled' && row.expiresAt !== null && row.expiresAt <= Date.now())
+      ) {
         throw new ExportServiceError(410, 'export-expired', 'This export has expired. Prepare another export.');
       }
       if (row.status !== 'ready' || !row.objectKey || row.byteLength === null) {
@@ -429,7 +379,7 @@ export namespace Services {
         stream.on('error', keepReadError);
         try {
           // Recheck after opening storage: deletion or expiry may have won during that await.
-          const current = await this.collection().findOne({ ...this.scope(effective), jobId: id });
+          const current = await getExportJobRepository().owned(this.scope(effective), id, true);
           if (!current || current.status === 'deleted')
             throw new ExportServiceError(404, 'export-not-found', 'The export was not found.');
           if (current.status === 'expired' || (current.expiresAt !== null && current.expiresAt <= Date.now()))
@@ -449,20 +399,16 @@ export namespace Services {
       }
     }
 
-    private async fail(jobId: string, filter: Filter<ExportJobModel>, code: string, message: string): Promise<void> {
+    private async fail(jobId: string, target: ExportFailureTarget, code: string, message: string): Promise<void> {
       const now = Date.now();
-      await this.collection().updateOne(
-        { jobId, ...filter },
-        {
-          $set: {
-            status: 'failed',
-            completedAt: now,
-            expiresAt: now + this.settings().retentionMs,
-            cleanupAfter: now + EXPORT_STALE_MS,
-            errorCode: code,
-            errorMessage: message,
-          },
-        }
+      await getExportJobRepository().fail(
+        jobId,
+        target,
+        now,
+        now + this.settings().retentionMs,
+        now + EXPORT_STALE_MS,
+        code,
+        message
       );
     }
 
@@ -472,19 +418,12 @@ export namespace Services {
       const settings = this.settings();
       const now = Date.now();
       const attemptId = randomUUID();
-      const row = await this.collection().findOneAndUpdate(
-        { jobId, status: 'queued' },
-        {
-          $set: {
-            status: 'running',
-            attemptId,
-            startedAt: now,
-            heartbeatAt: now,
-            deadlineAt: now + settings.runMs,
-            objectKey: `${PREFIX}${jobId}/${attemptId}.csv`,
-          },
-        },
-        { returnDocument: 'after', includeResultMetadata: false }
+      const row = await getExportJobRepository().claim(
+        jobId,
+        attemptId,
+        now,
+        now + settings.runMs,
+        `${PREFIX}${jobId}/${attemptId}.csv`
       );
       if (!row) return;
       let source: Readable | undefined;
@@ -504,7 +443,7 @@ export namespace Services {
       };
       const checkActive = async () => {
         assertActive();
-        const active = await this.collection().findOne({ jobId, attemptId, status: 'running' });
+        const active = await getExportJobRepository().attempt(jobId, attemptId, 'running');
         if (!active) {
           const error = new ExportServiceError(409, 'export-cancelled', 'Export preparation has stopped.');
           stop(error);
@@ -530,13 +469,10 @@ export namespace Services {
         heartbeatBusy = true;
         void (async () => {
           if (job.touch) await job.touch();
-          const renewed = await this.collection().updateOne(
-            { jobId, status: 'running', attemptId, heartbeatAt: { $gt: Date.now() - EXPORT_STALE_MS } },
-            { $set: { heartbeatAt: Date.now() } }
-          );
-          if (!renewed.matchedCount) {
+          const renewed = await getExportJobRepository().renew(jobId, attemptId, Date.now(), EXPORT_STALE_MS);
+          if (!renewed) {
             // Publication may win a race with an already-running heartbeat.
-            const completed = await this.collection().findOne({ jobId, attemptId, status: 'ready' });
+            const completed = await getExportJobRepository().attempt(jobId, attemptId, 'ready');
             if (!completed) throw new Error('Export claim is no longer active.');
           }
         })()
@@ -596,25 +532,16 @@ export namespace Services {
         if (!Number.isSafeInteger(metadata.contentLength) || metadata.contentLength < 0)
           throw new Error('Export storage returned an invalid length.');
         const completedAt = Date.now();
-        const published = await this.collection().updateOne(
-          {
-            jobId,
-            status: 'running',
-            attemptId,
-            heartbeatAt: { $gt: completedAt - EXPORT_STALE_MS },
-            deadlineAt: { $gt: completedAt },
-          },
-          {
-            $set: {
-              status: 'ready',
-              completedAt,
-              expiresAt: completedAt + settings.retentionMs,
-              byteLength: metadata.contentLength,
-              authorizationContext: authorizationContext(effective),
-            },
-          }
+        const published = await getExportJobRepository().publish(
+          jobId,
+          attemptId,
+          completedAt,
+          EXPORT_STALE_MS,
+          completedAt + settings.retentionMs,
+          metadata.contentLength,
+          authorizationContext(effective)
         );
-        if (!published.matchedCount)
+        if (!published)
           throw new ExportServiceError(
             503,
             'export-worker-interrupted',
@@ -655,15 +582,12 @@ export namespace Services {
     }
 
     private async cleanupArtifact(row: ExportJobModel): Promise<void> {
-      const current = await this.collection().findOne({ jobId: row.jobId, attemptId: row.attemptId });
+      const current = await getExportJobRepository().attempt(row.jobId, row.attemptId);
       // A storage acknowledgement or timer may race a successful publication. Never delete
       // the published object, nor remove an object while its active worker still owns it.
       if (current?.status === 'ready' || current?.status === 'running') return;
       if (!row.objectKey) {
-        await this.collection().updateOne(
-          { jobId: row.jobId, status: { $in: ['failed', 'expired', 'deleted', 'cancelled'] } },
-          { $set: { cleanedAt: Date.now() } }
-        );
+        await getExportJobRepository().markCleaned(row.jobId, row.attemptId, Date.now());
         return;
       }
       try {
@@ -675,14 +599,7 @@ export namespace Services {
         if (exists || (incomplete && incomplete.some(upload => upload.key === row.objectKey))) {
           await disk.delete(row.objectKey);
         }
-        await this.collection().updateOne(
-          {
-            jobId: row.jobId,
-            attemptId: row.attemptId,
-            status: { $in: ['failed', 'expired', 'deleted', 'cancelled'] },
-          },
-          { $set: { cleanedAt: Date.now() } }
-        );
+        await getExportJobRepository().markCleaned(row.jobId, row.attemptId, Date.now());
       } catch (error) {
         this.updateChronicle({ exportJobId: row.jobId, exportOperation: 'cleanup' }, [error]);
       }
@@ -690,69 +607,14 @@ export namespace Services {
 
     public async maintenanceJob(job?: ExportAgendaJob): Promise<void> {
       const { retentionMs, queueMs } = this.settings();
-      const collection = this.collection();
+      const jobs = getExportJobRepository();
       const now = Date.now();
-      await collection.updateMany(
-        { status: 'queued', enqueuedAt: null, createdAt: { $lte: now - EXPORT_STALE_MS } },
-        {
-          $set: {
-            status: 'failed',
-            completedAt: now,
-            expiresAt: now + retentionMs,
-            cleanupAfter: now,
-            errorCode: 'export-enqueue-failed',
-            errorMessage: 'Export submission was interrupted. Prepare it again.',
-          },
-        }
-      );
-      // An acknowledged delivery may be lost by the queue backend. Bound its wait
-      // separately from the short unacknowledged-submission and running-worker timeouts.
-      await collection.updateMany(
-        { status: 'queued', enqueuedAt: { $ne: null, $lte: now - queueMs } },
-        {
-          $set: {
-            status: 'failed',
-            completedAt: now,
-            expiresAt: now + retentionMs,
-            cleanupAfter: now,
-            errorCode: 'export-queue-timed-out',
-            errorMessage: 'Export preparation did not start within its queue time limit. Prepare it again.',
-          },
-        }
-      );
-      await collection.updateMany(
-        { status: 'running', $or: [{ heartbeatAt: { $lte: now - EXPORT_STALE_MS } }, { deadlineAt: { $lte: now } }] },
-        {
-          $set: {
-            status: 'failed',
-            completedAt: now,
-            expiresAt: now + retentionMs,
-            cleanupAfter: now + EXPORT_STALE_MS,
-            errorCode: 'export-worker-interrupted',
-            errorMessage: 'Export preparation was interrupted. Prepare it again.',
-          },
-        }
-      );
-      await collection.updateMany(
-        { status: 'ready', expiresAt: { $lte: now } },
-        { $set: { status: 'expired', cleanupAfter: now } }
-      );
-      const cursor = collection
-        .find({
-          status: { $in: ['failed', 'expired', 'deleted', 'cancelled'] },
-          cleanedAt: null,
-          cleanupAfter: { $lte: now },
-        })
-        .batchSize(100);
-      for await (const row of cursor) {
+      await jobs.expire(now, EXPORT_STALE_MS, queueMs, retentionMs);
+      await jobs.visitCleanup(now, async row => {
         if (job?.touch) await job.touch();
         await this.cleanupArtifact(row);
-      }
-      await collection.deleteMany({
-        status: { $in: ['failed', 'expired', 'deleted', 'cancelled'] },
-        cleanedAt: { $ne: null },
-        expiresAt: { $lte: now - EXPORT_METADATA_RETENTION_MS },
       });
+      await jobs.prune(now - EXPORT_METADATA_RETENTION_MS);
       await this.reconcileOrphans(job);
     }
 
@@ -781,12 +643,12 @@ export namespace Services {
           : undefined;
       const lastModified = listedTime ?? (await disk.getMetaData(object.key)).lastModified;
       if (!Number.isFinite(lastModified.getTime()) || lastModified.getTime() > Date.now() - EXPORT_STALE_MS) return;
-      const referenced = await this.collection().findOne({ diskName, objectKey: object.key });
+      const referenced = await getExportJobRepository().references(diskName, object.key);
       if (!referenced) await disk.delete(object.key);
     }
 
     private async reconcileOrphans(job?: ExportAgendaJob): Promise<void> {
-      const diskNames = await this.collection().distinct('diskName');
+      const diskNames = await getExportJobRepository().disks();
       diskNames.push(this.settings().diskName);
       for (const diskName of new Set(diskNames)) {
         try {

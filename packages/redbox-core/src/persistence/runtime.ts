@@ -454,3 +454,11 @@ export function inspectEmailPersistence(app: Sails.Application): Promise<Persist
 export function ensureEmailPersistenceIndexes(app: Sails.Application): Promise<PersistenceIndexInspection[]> {
   return (require('./email/preflight') as typeof import('./email/preflight')).ensureEmailPersistenceIndexes(app);
 }
+export { initializeExportJobPersistence, getExportJobRepository } from './export-job/runtime';
+export function inspectExportJobPersistence(app: Sails.Application): Promise<PersistenceIndexInspection[]> {
+  return (require('./export-job/preflight') as typeof import('./export-job/preflight')).inspectExportJobPersistence(app);
+}
+
+export function ensureExportJobPersistenceIndexes(app: Sails.Application): Promise<PersistenceIndexInspection[]> {
+  return (require('./export-job/preflight') as typeof import('./export-job/preflight')).ensureExportJobPersistenceIndexes(app);
+}

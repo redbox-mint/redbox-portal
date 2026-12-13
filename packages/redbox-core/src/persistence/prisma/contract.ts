@@ -2,6 +2,38 @@ import { defineContract, field, index, model } from '@prisma/orm-mongo/contract-
 
 export const contract = defineContract({
   models: {
+    ExportJob: model('ExportJob', {
+      collection: 'exportjob',
+      fields: {
+        _id: field.objectId(),
+        jobId: field.string(),
+        brandId: field.string(),
+        portal: field.string(),
+        requestedByUserId: field.string(),
+        recordType: field.string(),
+        format: field.string(),
+        modifiedBefore: field.string().optional(),
+        modifiedAfter: field.string().optional(),
+        status: field.string(),
+        createdAt: field.double(),
+        enqueuedAt: field.double().optional(),
+        startedAt: field.double().optional(),
+        completedAt: field.double().optional(),
+        expiresAt: field.double().optional(),
+        attemptId: field.string().optional(),
+        heartbeatAt: field.double().optional(),
+        deadlineAt: field.double().optional(),
+        cleanupAfter: field.double().optional(),
+        diskName: field.string(),
+        objectKey: field.string().optional(),
+        byteLength: field.double().optional(),
+        filename: field.string(),
+        authorizationContext: field.string().optional(),
+        errorCode: field.string().optional(),
+        errorMessage: field.string().optional(),
+        cleanedAt: field.double().optional(),
+      },
+    }),
     SavedGrid: model('SavedGrid', {
       collection: 'savedgrid',
       fields: {

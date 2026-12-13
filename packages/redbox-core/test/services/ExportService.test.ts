@@ -1,3 +1,6 @@
+import { Collection } from 'mongodb';
+import * as persistence from '../../src/persistence/export-job/runtime';
+import { exportJobOperations } from '../../src/persistence/export-job/PrismaExportJobRepository';
 import { expect } from 'chai';
 import * as sinon from 'sinon';
 import { PassThrough, Readable } from 'node:stream';
@@ -54,14 +57,9 @@ function makeCollection(rows: ExportJobModel[]) {
     return { matchedCount, modifiedCount: matchedCount };
   };
   return {
-    createIndex: sinon.stub().resolves('index'),
     insertOne: sinon.stub().callsFake(async (row: ExportJobModel) => {
       rows.push(structuredClone(row));
       return {};
-    }),
-    findOne: sinon.stub().callsFake(async (filter: Record<string, unknown>) => {
-      const row = rows.find(row => matches(row, filter));
-      return row ? structuredClone(row) : null;
     }),
     findOneAndUpdate: sinon
       .stub()
@@ -111,7 +109,7 @@ function makeCollection(rows: ExportJobModel[]) {
 describe('ExportService', function () {
   let service: Services.Export;
   let rows: ExportJobModel[];
-  let collection: ReturnType<typeof makeCollection>;
+  let resolveJobs: sinon.SinonStub;
   let clock: sinon.SinonFakeTimers;
   let brand: BrandingModel;
   let user: UserModel;
@@ -138,7 +136,21 @@ describe('ExportService', function () {
       toFake: ['Date', 'setTimeout', 'clearTimeout', 'setInterval', 'clearInterval'],
     });
     rows = [];
-    collection = makeCollection(rows);
+    const collection = Object.assign(sinon.createStubInstance(Collection<ExportJobModel>), makeCollection(rows));
+    const jobs = exportJobOperations(collection, {
+      async create(row) {
+        await collection.insertOne(row);
+      },
+      async acknowledge(jobId, enqueuedAt) {
+        await collection.updateOne({ jobId }, { $set: { enqueuedAt } });
+      },
+      async read(match, recent) {
+        const cursor = collection.find(match);
+        if (recent) cursor.sort({ createdAt: -1, jobId: -1 });
+        return cursor.limit(recent ? 20 : 1).toArray();
+      },
+    });
+    resolveJobs = sinon.stub(persistence, 'getExportJobRepository').returns(jobs);
     brand = Object.assign(new BrandingModel(), { id: 'brand-1', name: 'default' });
     user = Object.assign(new UserModel(), {
       id: 'user-1',
@@ -177,7 +189,6 @@ describe('ExportService', function () {
     });
     setupServiceTestGlobals(mockSails);
     Object.assign(globalThis, {
-      ExportJob: { tableName: 'exportjob', getDatastore: () => ({ manager: { collection: () => collection } }) },
       StorageManagerService: manager,
       AgendaQueueService: queue,
       UsersService: users,
@@ -193,7 +204,6 @@ describe('ExportService', function () {
     clock.restore();
     sinon.restore();
     cleanupServiceTestGlobals();
-    Reflect.deleteProperty(globalThis, 'ExportJob');
   });
 
   const request = { format: 'csv' as const, recType: 'rdmp' };
@@ -215,9 +225,9 @@ describe('ExportService', function () {
     }
   };
 
-  it('validates config/indexes during initialization without resolving disks before ready', async function () {
+  it('validates config and repository readiness during initialization without resolving disks before ready', async function () {
     await service.init();
-    expect(collection.createIndex.callCount).to.equal(7);
+    expect(resolveJobs.called).to.equal(true);
     expect(manager.bootstrap.called).to.equal(false);
     expect(manager.disk.called).to.equal(false);
   });
@@ -228,7 +238,7 @@ describe('ExportService', function () {
       else manager.getDiskConfig.resetBehavior();
       if (!missing) manager.getDiskConfig.returns({ driver: 'gridfs', config: { visibility: 'public' } });
       await service.init();
-      expect(collection.createIndex.callCount).to.equal(7);
+      expect(resolveJobs.called).to.equal(true);
       expect(manager.disk.called).to.equal(false);
       await error(service.createJob(context, request, filename), 503, 'export-storage-unavailable');
       await error(
@@ -239,8 +249,8 @@ describe('ExportService', function () {
     }
   });
 
-  it('still propagates index initialization failures', async function () {
-    collection.createIndex.rejects(new Error('Index unavailable'));
+  it('still propagates repository readiness failures', async function () {
+    resolveJobs.throws(new Error('Index unavailable'));
     try {
       await service.init();
       expect.fail('Index errors must not be swallowed.');
