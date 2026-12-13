@@ -97,7 +97,8 @@ export namespace Services {
       if (!artifact || !(Date.parse(artifact.expiresAt) > Date.now()) || !(Date.parse(run.artifactExpiresAt) > Date.now())) throw new GenerationError('GENERATION_ARTIFACT_EXPIRED', 'Generation candidate expired before provenance commit');
       const crypto = requireService<CryptoLike>('generationcryptoservice', ['encrypt', 'decrypt']);
       const payload = await crypto.decrypt<GenerationArtifactPayload>(actor.brandId, runId, envelopeFromArtifact(artifact));
-      if (!payload.candidate || payload.candidate.runId !== runId || payload.candidate.candidateDigest !== request.candidateDigest) {
+      if (!payload.candidate || (payload.candidate.runId !== undefined && payload.candidate.runId !== runId) ||
+        payload.candidate.candidateDigest !== request.candidateDigest) {
         throw new GenerationError('GENERATION_COMMIT_INVALID', 'Generation candidate receipt is invalid');
       }
       const candidateDigest = canonicalHash(payload.candidate.items.map(({ fieldId, value, valueHash }) => ({ fieldId, value, valueHash })));

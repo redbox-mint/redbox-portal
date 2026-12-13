@@ -214,6 +214,14 @@ describe('Generation provenance commit recovery', () => {
     const reloaded = await service.getForRecord(actor, { roles: [] } as any, {} as any, 'target-1');
     expect(reviewed).to.deep.equal(reloaded.fields.find(item => item.id === row.id));
   });
+  it('allows an absent legacy candidate run ID but rejects an explicit mismatch', async () => {
+    payload.candidate.runId = 'different-run';
+    await rejectCommit();
+    expect(rows).to.be.empty;
+    delete payload.candidate.runId;
+    await commit();
+    expect(rows).to.have.length(2);
+  });
   it('pins the target before the first provenance write', async () => {
     beforeCreate = async () => { expect(run.targetDescriptor.targetOid).to.equal('target-1'); };
     await commit(); expect(run.status).to.equal('committed'); expect(rows).to.have.length(2);
