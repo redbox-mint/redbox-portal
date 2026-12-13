@@ -1,5 +1,5 @@
 import { installSiemRepositoryStub } from './siemRepositoryStub';
-// @ts-nocheck
+import { repositoryFixtures } from '../helpers/repositoryFixtures';
 const { Effect } = require('effect');
 const sinon = require('sinon');
 const {
@@ -28,11 +28,11 @@ describe('SIEM services and helpers', function () {
 
   afterEach(function () {
     cleanupServiceTestGlobals();
-    delete global['AgendaQueueService'];
-    delete global['AppConfigService'];
-    delete global['BrandingService'];
-    delete global['SecurityEvent'];
-    delete global['SiemDeliveryAttempt'];
+    delete repositoryFixtures['AgendaQueueService'];
+    delete repositoryFixtures['AppConfigService'];
+    delete repositoryFixtures['BrandingService'];
+    delete repositoryFixtures['SecurityEvent'];
+    delete repositoryFixtures['SiemDeliveryAttempt'];
     sinon.restore();
   });
 
@@ -189,12 +189,12 @@ describe('SIEM services and helpers', function () {
   it('queues enabled security events after applying severity mapping and redaction', async function () {
     const queue = { now: sinon.stub().resolves(undefined) };
     setupServiceTestGlobals(createMockSails());
-    global['AgendaQueueService'] = queue;
-    global['BrandingService'] = {
+    repositoryFixtures['AgendaQueueService'] = queue;
+    repositoryFixtures['BrandingService'] = {
       getBrandById: sinon.stub().returns({ id: 'brand-1', name: 'default' }),
       getBrand: sinon.stub().returns({ id: 'brand-1', name: 'default' }),
     };
-    global['AppConfigService'] = {
+    repositoryFixtures['AppConfigService'] = {
       getAppConfigurationForBrand: sinon.stub().returns({
         siem: {
           ...enabledSiemConfig,
@@ -226,12 +226,12 @@ describe('SIEM services and helpers', function () {
   it('does not queue events when SIEM is disabled or the category is excluded', async function () {
     const queue = { now: sinon.stub().resolves(undefined) };
     setupServiceTestGlobals(createMockSails());
-    global['AgendaQueueService'] = queue;
-    global['BrandingService'] = {
+    repositoryFixtures['AgendaQueueService'] = queue;
+    repositoryFixtures['BrandingService'] = {
       getBrandById: sinon.stub().returns({ id: 'brand-1', name: 'default' }),
       getBrand: sinon.stub().returns({ id: 'brand-1', name: 'default' }),
     };
-    global['AppConfigService'] = {
+    repositoryFixtures['AppConfigService'] = {
       getAppConfigurationForBrand: sinon.stub().returns({
         siem: {
           ...enabledSiemConfig,
