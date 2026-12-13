@@ -73,6 +73,8 @@ Use a built ReDBox development/test image with Node and the normal runtime depen
 
 The persistence runtime requires a supported MongoDB server. Run this demo on a host compatible with the pinned MongoDB 9.0.4 image. The original host had a kernel incompatibility with MongoDB 8. Check compatibility before starting the stack. Keep the original `mongo-data` and `mongo7-data` volumes untouched. The new `mongo9-data` volume starts with fresh demo data and does not migrate an older volume.
 
+The demo pairs `mongo9-data` with a fresh `solr-mongo9-data` search volume. Keep the former `solr-data` volume detached. It can contain duplicate documents keyed by Mongo IDs and permissions from an earlier database. Rebuild any affected demo index into a new empty volume from the matching database before serving searches. Reindexing in place by public OID leaves obsolete keys behind.
+
 On first initialization the Mongo entrypoint prepares the shared persistence indexes in `reporting-demo-portal` and `reporting-demo-storage`. Portal startup waits for the permanent Mongo listener. Restarts reuse the volume without rerunning initialization. If a volume already exists and lacks indexes, stop writers and follow [index preparation](../../wiki/Persistence-Index-Preparation.md) with the demo datastore URLs before restarting. Never attach an older data directory directly to the new image.
 
 From the repository root on this Linux host:

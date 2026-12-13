@@ -117,6 +117,14 @@ function expectedResults() {
     machineLearning: visible.filter(record => record.metadata.title.startsWith('Machine learning')).length,
   };
 }
+async function indexFixture(oid, records, search) {
+  // Match index(oid, record) and remove(oid). getMeta returns the
+  // physical Mongo ID, which must never become a second Solr key.
+  const record = await records.getMeta(oid);
+  if (record?.redboxOid !== oid) throw new Error('Reporting demo record missing or mismatched');
+  await search.solrAddOrUpdate({ attrs: { data: { ...record, id: record.redboxOid } } });
+}
+
 async function seed(formConfiguration) {
   const { createRecordSaveContext, getReferenceRepositories, getIdentityRepositories, getBrandingRepository } = require('@researchdatabox/redbox-core');
   const brand = BrandingService.getDefault();
@@ -190,8 +198,7 @@ async function seed(formConfiguration) {
         }
         if (!ready) throw new Error('Solr demo schema did not initialize');
         for (const fixture of fixtures()) {
-          // Reuse ReDBox indexing, including ACL flattening and field mapping.
-          await SolrSearchService.solrAddOrUpdate({ attrs: { data: await RecordsService.getMeta(fixture.redboxOid) } });
+          await indexFixture(fixture.redboxOid, RecordsService, SolrSearchService);
         }
         const indexed = await fetch(`${solr}/select?q=*:*&rows=0`).then(response => response.json());
         if (indexed.response?.numFound !== fixtures().length) throw new Error('Demo search index is incomplete');
@@ -202,4 +209,4 @@ async function seed(formConfiguration) {
     });
   });
 }
-module.exports = { fixtures, expectedResults, seed };
+module.exports = { fixtures, expectedResults, indexFixture, seed };
