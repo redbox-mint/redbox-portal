@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { GridFSBucket, MongoClient, ObjectId, type FindCursor } from 'mongodb';
 import * as runtime from '../../src/persistence/runtime';
+import { prismaIdentityRepositories } from '../../src/persistence/identity/PrismaIdentityRepositories';
 import * as storageRuntime from '../../src/persistence/storage/runtime';
 const persistence = { ...runtime, ...storageRuntime };
 import { ensureCachePersistenceIndex } from '../../src/persistence/cache/preflight';
@@ -350,6 +351,46 @@ const url = process.env.PERSISTENCE_TEST_MONGO_URL;
       assert.equal(await repo.changeMembership(user, String(editor.id), fallback), false);
       assert.deepEqual(await roles(user), [outside.id, other.id].sort());
       assert.deepEqual(await roles(peer), [editor.id]);
+    });
+  }
+
+  for (const copies of [1, 2]) {
+    it(`preserves a later role regrant after exchanging one of ${copies} original edges`, async () => {
+      const repo = persistence.getIdentityRepositories(app);
+      const client = await persistence.prismaDatabase(app, 'mongodb');
+      const junction = client.orm.role_users__user_roles;
+      const oid = () => new ObjectId().toHexString();
+      const user = oid(), tenant = oid();
+      const editor = await repo.create('role', { name: 'Editor', branding: tenant });
+      const guest = await repo.create('role', { name: 'Guest', branding: tenant });
+      const outside = await repo.create('role', { name: 'Editor', branding: oid() });
+      for (let i = 0; i < copies; i++) await repo.addMemberships('user', user, [editor.id!]);
+      await repo.addMemberships('user', user, [outside.id!]);
+      const roles = async () => (await repo.memberships('user_roles', [user])).map(row => row.role_users).sort();
+      let replaced = false;
+      // Only the first writer is instrumented. Both operations use the real Mongo model.
+      const firstWriter = {
+        where(predicate: Parameters<typeof junction.where>[0]) {
+          const query = junction.where(predicate);
+          const exchange = query.update.bind(query);
+          sinon.stub(query, 'update').callsFake(async patch => {
+            const result = await exchange(patch);
+            assert.ok(result);
+            assert.ok((await roles()).includes(String(guest.id)));
+            await repo.replaceMemberships('user', user, [outside.id!, editor.id!]);
+            replaced = true;
+            return result;
+          });
+          return query;
+        },
+      };
+      const first = prismaIdentityRepositories(
+        { orm: { role_users__user_roles: firstWriter } } as unknown as typeof client,
+        async () => undefined, async () => undefined
+      );
+      assert.equal(await first.changeMembership(user, String(editor.id), String(guest.id)), true);
+      assert.equal(replaced, true);
+      assert.deepEqual(await roles(), [outside.id, editor.id].sort());
     });
   }
 
