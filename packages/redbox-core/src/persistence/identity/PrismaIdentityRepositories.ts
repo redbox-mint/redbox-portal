@@ -273,6 +273,31 @@ export function prismaIdentityRepositories(
         const found = await one('workspaceapp', criteria);
         return found ?? repository.create('workspaceapp', values);
       }),
+    memberships: (key, ids) => identityOperation(async () => ids.length ?
+      client.orm.role_users__user_roles.where(MongoFieldFilter.in(key, ids.map(value => id(String(value))))).all().toArray().then(rows => rows.map(row => ({ user_roles: id(row.user_roles), role_users: id(row.role_users) }))) : []),
+    changeMembership: (user, role, replacement) => identityOperation(async () => {
+      const junction = client.orm.role_users__user_roles;
+      const pair = MongoAndExpr.of([
+        MongoFieldFilter.eq('user_roles', id(user)),
+        MongoFieldFilter.eq('role_users', id(role)),
+      ]);
+      // Population collapses duplicate grants. A concurrent replacement may grant
+      // the same role again, so only mutate the physical rows we observed.
+      const rows = await junction.where(pair).select('_id').all().toArray();
+      if (!rows.length) return false;
+      const originals = rows.map(row => id(row._id));
+      const remove = (ids: string[]) => junction
+        .where(MongoAndExpr.of([pair, MongoFieldFilter.in('_id', ids)]))
+        .deleteAndCount();
+      if (!replacement) return (await remove(originals)) > 0;
+
+      // Exchange one edge atomically before removing any redundant copies.
+      const [first, ...duplicates] = originals;
+      const selected = junction.where(MongoAndExpr.of([pair, MongoFieldFilter.eq('_id', first)]));
+      if (!(await selected.update({ role_users: id(replacement) }))) return false;
+      if (duplicates.length) await remove(duplicates);
+      return true;
+    }),
     addMemberships: (side, identity, members) => identityOperation(() => add(side, identity, members)),
     removeMemberships: (side, identity, members) => identityOperation(() => remove(side, identity, members)),
     replaceMemberships: (side, identity, members) => identityOperation(() => replace(side, identity, members)),

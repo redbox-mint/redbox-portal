@@ -12,6 +12,15 @@ export const persistenceGroups: readonly PersistenceGroup[] = [
   'identity',
   'vocabulary',
   'branding',
+  'email',
+  'generation-profile',
+  'generation-run',
+  'generation-provenance',
+  'knowledge',
+  'generation-model',
+  'rendition-job',
+  'export-job',
+  'saved-grid',
   'storage',
 ];
 

@@ -1,6 +1,6 @@
 /**
  * Retention settings for request chronicle events.
- * Configured in `configuration.log.requestChronicle`.
+ * Configured in `sails.config.log.requestChronicle`.
  */
 export interface RequestChronicleSettings {
   /**

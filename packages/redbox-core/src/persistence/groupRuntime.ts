@@ -1,3 +1,4 @@
+import type { PersistenceOwner } from './owner';
 import { PersistenceError } from './errors';
 import {
   initializePersistence,
@@ -12,9 +13,8 @@ interface GroupState {
   starting?: Promise<void>;
 }
 const key: unique symbol = Symbol.for('@researchdatabox/redbox-core/persistence-groups/v1');
-type Application = Sails.Application & { [key]?: Map<string, GroupState> };
-function stateFor(app: Sails.Application, name: string): GroupState {
-  const owner = app as Application;
+type Application = PersistenceOwner & { [key]?: Map<string, GroupState> };
+function stateFor(owner: Application, name: string): GroupState {
   if (!owner[key]) Object.defineProperty(owner, key, { value: new Map() });
   if (!owner[key]!.has(name)) owner[key]!.set(name, {});
   return owner[key]!.get(name)!;
@@ -49,47 +49,51 @@ function guarded<T extends object>(
 }
 
 /** One registry, readiness check and drain boundary for every repository group. Factories stay lazy. */
-export function definePersistenceGroup<T extends object>(
+export function definePersistenceGroup<T extends object, Owner extends PersistenceOwner = Sails.Application>(
   name: string,
-  create: (app: Sails.Application) => Promise<T>,
+  create: (app: Owner) => Promise<T>,
   failure?: (error: unknown, method: string) => never
-): { initialize(app: Sails.Application): Promise<void>; get(app?: Sails.Application): T } {
+) {
+  async function start(app: Owner, initialize: () => Promise<void>) {
+    const state = stateFor(app, name);
+    if (state.starting) return state.starting;
+    if (state.repository && persistenceReady(app)) return;
+    state.starting = (async () => {
+      await initialize();
+      registerPersistenceResource(app, 'group:' + name, {
+        async drain() {
+          await state.starting?.catch(() => {});
+        },
+        async close() {
+          state.repository = undefined;
+        },
+      });
+      const concrete = await create(app);
+      const repository = guarded(concrete, (operation, method) => {
+        if (state.repository !== repository)
+          return Promise.reject(
+            new PersistenceError('lifecycle', `Resolve the active ${name} repository after initialization.`)
+          );
+        const pending = persistenceOperation(app, operation);
+        return failure ? pending.catch(error => failure(error, method)) : pending;
+      });
+      state.repository = repository;
+    })();
+    try {
+      await state.starting;
+    } catch (error) {
+      await cleanupPersistenceAfterFailure(app);
+      throw error;
+    } finally {
+      state.starting = undefined;
+    }
+  }
   return {
-    async initialize(app) {
-      const state = stateFor(app, name);
-      if (state.starting) return state.starting;
-      if (state.repository && persistenceReady(app)) return;
-      state.starting = (async () => {
-        await initializePersistence(app);
-        registerPersistenceResource(app, 'group:' + name, {
-          async drain() {
-            await state.starting?.catch(() => {});
-          },
-          async close() {
-            state.repository = undefined;
-          },
-        });
-        const concrete = await create(app);
-        const repository = guarded(concrete, (operation, method) => {
-          if (state.repository !== repository)
-            return Promise.reject(
-              new PersistenceError('lifecycle', `Resolve the active ${name} repository after initialization.`)
-            );
-          const pending = persistenceOperation(app, operation);
-          return failure ? pending.catch(error => failure(error, method)) : pending;
-        });
-        state.repository = repository;
-      })();
-      try {
-        await state.starting;
-      } catch (error) {
-        await cleanupPersistenceAfterFailure(app);
-        throw error;
-      } finally {
-        state.starting = undefined;
-      }
-    },
-    get(app) {
+    initialize: (app: Owner & Sails.Application) => start(app, () => initializePersistence(app)),
+    initializeOwned: (app: Owner) => start(app, async () => {
+      if (!persistenceReady(app)) throw new PersistenceError('not-initialized', 'Initialize the application first.');
+    }),
+    get(app?: PersistenceOwner): T {
       const application = app ?? (typeof sails === 'undefined' ? undefined : sails);
       const state = application && stateFor(application, name);
       if (!application || !state?.repository || state.starting || !persistenceReady(application))

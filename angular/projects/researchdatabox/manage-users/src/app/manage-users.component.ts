@@ -1,7 +1,13 @@
-import { Component, Inject, ViewChild, ChangeDetectionStrategy } from '@angular/core';
+import { Component, Inject, ViewChild, inject, ChangeDetectionStrategy } from '@angular/core';
+import { DOCUMENT } from '@angular/common';
+import { AdminDateService } from '@researchdatabox/portal-ng-common';
+import { DestroyRef } from '@angular/core';
+import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { ModalDirective } from 'ngx-bootstrap/modal';
 import { FormArray, FormGroup, FormControl, Validators, FormBuilder } from '@angular/forms';
+import { EMPTY, Subject, catchError, defer, distinctUntilChanged, finalize, of, switchMap, tap, timer } from 'rxjs';
 import {
+  AdminUserQuery,
   Role,
   User,
   LinkedUserSummary,
@@ -63,6 +69,16 @@ type SaveResponse = {
 
 type AuditModalUser = Pick<ManageUser, 'id' | 'username' | 'name' | 'email' | 'type'>;
 
+const SEARCH_DEBOUNCE_MS = 300;
+
+type UserPageQuery = AdminUserQuery & { page: number; query: string };
+
+type UserPageRequest = {
+  query: UserPageQuery;
+  debounceSearch?: boolean;
+  completion?: { resolve: () => void; reject: (error: unknown) => void };
+};
+
 type LinkingUserService = UserService & {
   getUserLinks: (primaryUserId: string) => Promise<UserLinkResponse>;
   searchLinkCandidates: (primaryUserId: string, query: string) => Promise<UserLinkCandidate[]>;
@@ -79,21 +95,103 @@ type LinkingUserService = UserService & {
   standalone: false,
 })
 export class ManageUsersComponent extends BaseComponent {
+  readonly adminDates = inject(AdminDateService);
+
   title = '@researchdatabox/manage-users';
+  roleFilter = '';
+  signInFilter = '';
+  signInMethods: string[] = [];
+  usersLoading = false;
+  page = 1;
+  readonly pageSize = 25;
+  totalUsers = 0;
+  sort: 'name' | 'username' | 'email' | 'type' | 'lastLogin' = 'name';
+  order: 'asc' | 'desc' = 'asc';
+  get totalPages(): number { return Math.max(1, Math.ceil(this.totalUsers / this.pageSize)); }
+  get pageStart(): number { return this.filteredUsers.length ? (this.page - 1) * this.pageSize + 1 : 0; }
+  changePage(page: number): void {
+    if (this.usersLoading) return;
+    // Pending filter or search changes start again at page 1, never on the old pager.
+    if (!_.isEqual(_.omit(this.buildUserQuery(1), 'page'), _.omit(this.displayedQuery, 'page'))) {
+      this.queueUserPage(1);
+    } else if (page !== this.page) {
+      this.queueUserPage(page);
+    }
+  }
+  sortUsers(): void { this.order = this.order === 'asc' ? 'desc' : 'asc'; this.onFilterChange(); }
+  private readonly destroyRef = inject(DestroyRef);
+  private readonly userPageRequests = new Subject<UserPageRequest>();
+  private requestedPage = 1;
+  private displayedQuery?: UserPageQuery;
+  private usersLoadFailed = false;
+  pendingUserAction: { kind: 'disable' | 'revoke'; user: ManageUser } | null = null;
+  confirmDiscard: 'details' | 'new' | null = null;
+  private detailsSnapshot = '';
+  private newSnapshot = '';
+
+  get detailsDirty(): boolean { return !!this.updateUserForm && JSON.stringify(this.updateUserForm.getRawValue()) !== this.detailsSnapshot; }
+  get newDirty(): boolean { return !!this.newUserForm && JSON.stringify(this.newUserForm.getRawValue()) !== this.newSnapshot; }
+
+  keepEditing(): void { this.confirmDiscard = null; this.detailsDestination = null; }
+  discardEditor(): void {
+    const editor = this.confirmDiscard;
+    this.confirmDiscard = null;
+    if (editor === 'details') this.hideDetailsModal(true);
+    if (editor === 'new') this.hideNewUserModal(true);
+  }
+  actionPending = false;
+  actionError = '';
+  keyPending = false;
+  @ViewChild('userActionModal') userActionModal?: ModalDirective;
+
+  requestUserAction(kind: 'disable' | 'revoke', user: ManageUser) {
+    this.actionError = '';
+    this.pendingUserAction = { kind, user };
+  }
+
+  async confirmUserAction() {
+    if (!this.pendingUserAction || this.actionPending) return;
+    const { kind, user } = this.pendingUserAction;
+    this.actionPending = true;
+    this.actionError = '';
+    try {
+      const response = kind === 'disable' ? await this.userService.disableUser(user.id) : await this.userService.revokeKey(user.id) as unknown as SaveResponse;
+      if (!response.status) {
+        this.actionError = response.message || this.translationService.t('admin-users-action-error');
+        return;
+      }
+      if (kind === 'revoke') user.token = '';
+      if (this.currentUser?.id === user.id) {
+        if (kind === 'revoke') this.currentUser.token = '';
+        else { this.currentUser.loginDisabled = true; this.currentUser.effectiveLoginDisabled = true; }
+      }
+      this.userActionModal?.hide();
+      this.setUpdateMessage(this.translationService.t(kind === 'disable' ? 'manage-users-disable-success' : 'admin-users-key-revoked'), 'success');
+      await this.refreshUsers();
+    } catch (error) {
+      this.actionError = (error as Error)?.message || this.translationService.t('admin-users-action-error');
+    } finally {
+      this.actionPending = false;
+    }
+  }
+
+  keyAction(user: ManageUser) {
+    if (user.token) this.requestUserAction('revoke', user);
+    else { this.editUser(user.username); this.genKey(user.id); }
+  }
+
 
   allUsers: ManageUser[] = [];
   filteredUsers: ManageUser[] = [];
   allRoles: Role[] = [];
 
   searchFilter: {
-    name: string;
-    prevName: string;
-    users: UserFilterOption[];
+    name: string,
+    users: UserFilterOption[]
   } = {
-    name: '',
-    prevName: '',
-    users: [{ value: null, label: 'Any', checked: true }],
-  };
+      name: '',
+      users: [{ value: null, label: 'Any', checked: true }]
+    };
 
   hiddenUsers: string[] = [''];
   currentUser: ManageUser | null = null;
@@ -109,6 +207,7 @@ export class ManageUsersComponent extends BaseComponent {
   @ViewChild('userAuditModal', { static: false }) userAuditModal?: ModalDirective;
 
   isDetailsModalShown: boolean = false;
+  detailsDestination: 'links' | 'audit' | null = null;
   isNewUserModalShown: boolean = false;
   isLinkModalShown: boolean = false;
   isAuditModalShown: boolean = false;
@@ -142,14 +241,38 @@ export class ManageUsersComponent extends BaseComponent {
     super();
     this.loggerService.debug(`Manage Users waiting for deps to init...`);
     this.initDependencies = [this.translationService, this.userService];
+    this.userPageRequests.pipe(
+      distinctUntilChanged((previous, current) =>
+        !current.completion && !this.usersLoadFailed &&
+        // An immediate action can apply the same query while its debounce is pending.
+        !(previous.debounceSearch && !current.debounceSearch && !this.usersLoading) &&
+        _.isEqual(previous.query, current.query)
+      ),
+      switchMap(request => {
+        this.requestedPage = request.query.page;
+        return (request.debounceSearch ? timer(SEARCH_DEBOUNCE_MS) : of(0)).pipe(
+          switchMap(() => this.loadUserPage(request)),
+          finalize(() => {
+            this.usersLoading = false;
+            // An awaited refresh can also finish by being superseded or destroyed.
+            request.completion?.resolve();
+            this.requestRender();
+          })
+        );
+      }),
+      takeUntilDestroyed(this.destroyRef)
+    ).subscribe();
   }
 
   protected override async initComponent(): Promise<void> {
-    const roles = (await this.userService.getBrandRoles()) as unknown as Role[];
-    for (const role of roles) {
-      this.allRoles.push(role);
-    }
-    await this.refreshUsers();
+    this.brandingAndPortalUrl = this.userService.brandingAndPortalUrl;
+    const [roles, options] = await Promise.all([
+      this.userService.getBrandRoles(),
+      this.userService.getUserOptions(),
+      this.refreshUsers()
+    ]);
+    this.allRoles = [...(roles as unknown as Role[])];
+    this.signInMethods = options.signInMethods;
   }
 
   setupForms(newUser: boolean) {
@@ -184,7 +307,9 @@ export class ManageUsersComponent extends BaseComponent {
         roles: [this.mapRoles(newRolesControlArray.value), Validators.required],
       });
 
-      newRolesControlArray.valueChanges.subscribe(v => {
+      this.newSnapshot = JSON.stringify(this.newUserForm.getRawValue());
+
+      newRolesControlArray.valueChanges.subscribe((v) => {
         this.newUserForm?.controls['roles'].setValue(this.mapRoles(v));
       });
     } else {
@@ -230,7 +355,9 @@ export class ManageUsersComponent extends BaseComponent {
         roles: [this.mapRoles(updateRolesControlArray.value), Validators.required],
       });
 
-      updateRolesControlArray.valueChanges.subscribe(v => {
+      this.detailsSnapshot = JSON.stringify(this.updateUserForm.getRawValue());
+
+      updateRolesControlArray.valueChanges.subscribe((v) => {
         this.updateUserForm?.controls['roles'].setValue(this.mapRoles(v));
       });
     }
@@ -253,25 +380,52 @@ export class ManageUsersComponent extends BaseComponent {
     return selectedRoles.length ? selectedRoles : null;
   }
 
-  async refreshUsers() {
-    const users = (await this.userService.getUsers({
-      includeDisabled: this.showDisabledUsers,
-    })) as unknown as ManageUser[];
-    this.allUsers = [];
-    for (const user of users) {
-      this.allUsers.push(user);
-    }
-    this.searchFilter.users = [];
-    this.filteredUsers = [];
-    _.forEach(users, user => {
-      this.searchFilter.users.push({ value: user.name, label: user.name, checked: false });
-      if (!_.includes(this.hiddenUsers, user.username)) {
-        this.filteredUsers.push(user);
-      }
+  async refreshUsers(page = this.requestedPage): Promise<void> {
+    if (this.destroyRef.destroyed) return;
+    return new Promise((resolve, reject) => {
+      this.queueUserPage(page, { completion: { resolve, reject } });
     });
-    _.map(this.filteredUsers, user => {
-      user.roleStr = _.join(_.map(user.roles, 'name'), ', ');
-    });
+  }
+
+  private queueUserPage(page: number, request: Omit<UserPageRequest, 'query'> = {}): void {
+    this.userPageRequests.next({ ...request, query: this.buildUserQuery(page) });
+  }
+
+  private buildUserQuery(page: number): UserPageQuery {
+    return {
+      page, pageSize: this.pageSize, includeDisabled: this.showDisabledUsers, signIn: this.signInFilter,
+      query: this.searchFilter.name.trim(), role: this.roleFilter, sort: this.sort, order: this.order
+    };
+  }
+
+  private loadUserPage({ query, completion }: UserPageRequest) {
+    this.usersLoading = true;
+    this.usersLoadFailed = false;
+    this.requestRender();
+    return defer(() => this.userService.getUserPage$(query)).pipe(
+      tap(result => {
+        this.displayedQuery = query;
+        this.page = result.summary.page;
+        if (this.requestedPage === query.page) this.requestedPage = this.page;
+        this.totalUsers = result.summary.numFound;
+        this.allUsers = result.records as ManageUser[];
+        this.filteredUsers = this.allUsers;
+        this.filteredUsers.forEach(user => user.roleStr = user.roles.map(role => role.name).join(', '));
+        if (this.updateDetailsMsgType === 'danger' && this.updateDetailsMsg === this.translationService.t('admin-users-load-error')) {
+          this.setUpdateMessage();
+        }
+      }),
+      catchError(error => {
+        this.usersLoadFailed = true;
+        // A failed page change leaves later refreshes on the displayed page.
+        if (this.displayedQuery && _.isEqual(_.omit(query, 'page'), _.omit(this.displayedQuery, 'page'))) {
+          this.requestedPage = this.page;
+        }
+        this.setUpdateMessage(this.translationService.t('admin-users-load-error'), 'danger');
+        completion?.reject(error);
+        return EMPTY;
+      })
+    );
   }
 
   editUser(username: string) {
@@ -298,21 +452,36 @@ export class ManageUsersComponent extends BaseComponent {
     this.userDetailsModal?.show();
   }
 
-  hideDetailsModal(): void {
+  hideDetailsModal(force = false): void {
+    if (this.pendingUserAction || this.confirmDiscard) return;
+    if (!force && this.detailsDirty) { this.confirmDiscard = 'details'; return; }
     if (!_.isUndefined(this.userDetailsModal)) {
       this.userDetailsModal.hide();
     }
   }
 
+  navigateFromDetails(destination: 'links' | 'audit'): void {
+    this.detailsDestination = destination;
+    this.hideDetailsModal();
+  }
+
   onDetailsModalHidden(): void {
     this.isDetailsModalShown = false;
+    // Finish the old modal's backdrop/scroll cleanup before opening the next one.
+    const destination = this.detailsDestination;
+    this.detailsDestination = null;
+    if (!this.currentUser) return;
+    if (destination === 'links') this.manageLinks(this.currentUser.username);
+    if (destination === 'audit') this.viewAudit(this.currentUser);
   }
 
   showNewUserModal(): void {
     this.isNewUserModalShown = true;
   }
 
-  hideNewUserModal(): void {
+  hideNewUserModal(force = false): void {
+    if (this.confirmDiscard) return;
+    if (!force && this.newDirty) { this.confirmDiscard = 'new'; return; }
     if (!_.isUndefined(this.userNewModal)) {
       this.userNewModal.hide();
     }
@@ -364,39 +533,53 @@ export class ManageUsersComponent extends BaseComponent {
     this.auditSummary = { returnedCount: 0, truncated: false };
   }
 
-  async genKey(userid: string): Promise<void> {
-    this.setUpdateMessage('Generating...', 'primary');
-    const saveRes = (await this.userService.genKey(userid)) as unknown as SaveResponse;
-    if (saveRes.status) {
-      this.showToken = true;
-      if (this.currentUser != null) {
-        this.currentUser.token = saveRes.message;
+  async genKey(userid: string) {
+    if (this.keyPending) return;
+    this.keyPending = true;
+    this.setUpdateMessage(this.translationService.t('admin-users-key-generating'), 'info');
+    try {
+      const result = await this.userService.genKey(userid) as unknown as SaveResponse;
+      // A request may finish after the user closes the editor and opens another.
+      if (this.currentUser?.id === userid) {
+        if (result.status) {
+          this.showToken = true;
+          this.currentUser.token = result.message;
+        }
+        this.setUpdateMessage(result.status ? this.translationService.t('admin-users-key-generated') : result.message, result.status ? 'success' : 'danger');
       }
-      await this.refreshUsers();
-      this.setUpdateMessage('Token generated.', 'primary');
-    } else {
-      this.setUpdateMessage(saveRes.message, 'danger');
+      if (result.status) await this.refreshUsers();
+    } catch (error) {
+      this.setUpdateMessage((error as Error)?.message || this.translationService.t('admin-users-action-error'), 'danger');
+    } finally {
+      this.keyPending = false;
     }
   }
 
-  async revokeKey(userid: string): Promise<void> {
-    this.setUpdateMessage('Revoking...', 'primary');
-    const saveRes = (await this.userService.revokeKey(userid)) as unknown as SaveResponse;
-    if (saveRes.status) {
-      if (this.currentUser != null) {
-        this.currentUser.token = '';
-      }
-      await this.refreshUsers();
-      this.setUpdateMessage('Token revoked.', 'primary');
-    } else {
-      this.setUpdateMessage(saveRes.message, 'danger');
-    }
+  private readonly document = inject(DOCUMENT);
+
+  fieldInvalid(form: FormGroup, path: string): boolean {
+    const control = form.get(path);
+    const shown = this.submitted || control?.touched;
+    if (!shown) return false;
+    if (path === 'passwords.password') return !!(control?.invalid || form.get('passwords')?.hasError('passwordStrength'));
+    if (path === 'passwords.confirmPassword') return !!(control?.invalid || form.get('passwords')?.hasError('mismatched') || form.get('passwords')?.hasError('passwordStrength'));
+    return !!control?.invalid;
+  }
+
+  private focusInvalidUserField(form: FormGroup | null, formId: string): void {
+    if (!form) return;
+    form.markAllAsTouched();
+    const fields = ['username', 'name', 'email', 'passwords.password', 'passwords.confirmPassword', 'roles'];
+    const path = fields.find(field => this.fieldInvalid(form, field));
+    const selector = path === 'roles' ? '[formControlName="checked"]' : `[formControlName="${path?.split('.').pop()}"]`;
+    this.document.querySelector<HTMLElement>(`#${formId} ${selector}`)?.focus();
   }
 
   async updateUserSubmit(user: UserForm, isValid: boolean) {
     this.submitted = true;
     if (!isValid) {
       this.setUpdateMessage(this.translationService.t('manage-users-validation-submit'), 'danger');
+      this.focusInvalidUserField(this.updateUserForm, 'detailsform');
       return;
     }
     const details: UserDetailsPayload = {
@@ -408,11 +591,11 @@ export class ManageUsersComponent extends BaseComponent {
     _.forEach(user.roles, role => {
       details.roles.push(role.name);
     });
-    this.setUpdateMessage('Saving...', 'primary');
+    this.setUpdateMessage(this.translationService.t('admin-users-saving'), 'info');
 
     const saveRes = (await this.userService.updateUserDetails(user.userid, details)) as unknown as SaveResponse;
     if (saveRes.status) {
-      this.hideDetailsModal();
+      this.hideDetailsModal(true);
       await this.refreshUsers();
       this.setUpdateMessage();
     } else {
@@ -424,6 +607,7 @@ export class ManageUsersComponent extends BaseComponent {
     this.submitted = true;
     if (!isValid) {
       this.setNewUserMessage(this.translationService.t('manage-users-validation-submit'), 'danger');
+      this.focusInvalidUserField(this.newUserForm, 'newform');
       return;
     }
     const details: UserDetailsPayload = {
@@ -437,10 +621,10 @@ export class ManageUsersComponent extends BaseComponent {
       details.roles.push(role.name);
     });
 
-    this.setNewUserMessage('Saving...', 'primary');
-    const saveRes = (await this.userService.addLocalUser(user.username, details)) as unknown as SaveResponse;
+    this.setNewUserMessage(this.translationService.t('admin-users-saving'), 'info');
+    const saveRes = await this.userService.addLocalUser(user.username, details) as unknown as SaveResponse;
     if (saveRes.status) {
-      this.hideNewUserModal();
+      this.hideNewUserModal(true);
       await this.refreshUsers();
       this.setNewUserMessage();
     } else {
@@ -517,7 +701,7 @@ export class ManageUsersComponent extends BaseComponent {
     if (_.isEmpty(timestamp)) {
       return '';
     }
-    return new Date(String(timestamp)).toLocaleString();
+    return this.adminDates.format(timestamp);
   }
 
   isAuditRowExpanded(recordId: string): boolean {
@@ -614,9 +798,9 @@ export class ManageUsersComponent extends BaseComponent {
     return `${baseMessage} — ${impactDetails.join(', ')}`;
   }
 
-  async toggleShowDisabled() {
+  toggleShowDisabled() {
     this.showDisabledUsers = !this.showDisabledUsers;
-    await this.refreshUsers();
+    this.onFilterChange();
   }
 
   async disableUser(user: ManageUser) {
@@ -640,10 +824,9 @@ export class ManageUsersComponent extends BaseComponent {
     try {
       const response = await this.userService.enableUser(user.id);
       if (response.status) {
-        this.setUpdateMessage(
-          this.translationService.t('manage-users-enable-success') || 'User enabled successfully.',
-          'success'
-        );
+        user.loginDisabled = false;
+        user.effectiveLoginDisabled = false;
+        this.setUpdateMessage(this.translationService.t('manage-users-enable-success') || 'User enabled successfully.', 'success');
         await this.refreshUsers();
       } else {
         this.setUpdateMessage(response.message || 'Failed to enable user.', 'danger');
@@ -667,22 +850,22 @@ export class ManageUsersComponent extends BaseComponent {
     );
   }
 
-  onFilterChange() {
-    if (this.searchFilter.name != this.searchFilter.prevName) {
-      this.searchFilter.prevName = this.searchFilter.name;
-      const nameFilter = _.isEmpty(this.searchFilter.name) ? '' : _.trim(this.searchFilter.name);
-
-      this.filteredUsers = _.filter(this.allUsers, user => {
-        const hasNameMatch =
-          nameFilter == '' ? true : _.toLower(user.name).indexOf(_.toLower(this.searchFilter.name)) >= 0;
-        return hasNameMatch;
-      });
-    }
+  onSearchChange(name: string): void {
+    this.searchFilter.name = name;
+    this.queueUserPage(1, { debounceSearch: name.trim() !== '' });
   }
 
-  resetFilter() {
+  onFilterChange(): void {
+    this.queueUserPage(1);
+  }
+
+  changeSignInFilter(): void { this.onFilterChange(); }
+
+  resetFilter(): void {
+    this.showDisabledUsers = false;
+    this.signInFilter = '';
     this.searchFilter.name = '';
-    _.map(this.searchFilter.users, user => (user.checked = user.value == null));
+    this.roleFilter = '';
     this.onFilterChange();
   }
 

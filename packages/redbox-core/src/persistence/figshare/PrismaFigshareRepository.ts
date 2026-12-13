@@ -292,6 +292,7 @@ export function prismaFigshareRepository(client: CorePrismaClient): FigshareSync
               oid: { $nin: [...excludeOids] },
               nextActionAt: { $ne: null, $lte: now },
               dispatchUntil: { $lte: now },
+              leaseUntil: { $lte: now },
             })
           )
           .orderBy({ nextActionAt: 1 });
@@ -307,9 +308,10 @@ export function prismaFigshareRepository(client: CorePrismaClient): FigshareSync
     async dispatchClaim(oid: string, cooldownMs = 10000, extend = false): Promise<boolean> {
       identity(oid);
       duration(cooldownMs);
+      const now = Date.now();
       const result = await operation(() =>
         client.orm.figsharesync
-          .where(prismaModelFilter(extend ? { oid } : { oid, dispatchUntil: { $lte: Date.now() } }))
+          .where(prismaModelFilter(extend ? { oid } : { oid, dispatchUntil: { $lte: now }, leaseUntil: { $lte: now }, nextActionAt: { $ne: null, $lte: now } }))
           .update(f => [f.dispatchUntil.set(Date.now() + cooldownMs), f.revision.inc(1)])
       );
       return !!result;

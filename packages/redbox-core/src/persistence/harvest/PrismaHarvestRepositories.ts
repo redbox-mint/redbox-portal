@@ -29,6 +29,10 @@ export function prismaHarvestRepositories(client: CorePrismaClient): HarvestRepo
   const counters = prismaHarvestCounters(client);
   return {
     runs: {
+      guardSubmission: (...args) => harvestOperation(() => counters.guardSubmission(...args)),
+      latestSuccess: (brandId, now) => harvestOperation(async () => prismaModelRow<HarvestRunRow>(
+        await runs.where(prismaModelFilter({ brandId, status: 'completed', completedAt: { $gt: '', $lte: now } }))
+          .orderBy({ completedAt: -1, _id: -1 }).first())),
       findRun: lookup =>
         harvestOperation(async () => {
           const { id: identity, ...dimensions } = lookup;
@@ -54,7 +58,7 @@ export function prismaHarvestRepositories(client: CorePrismaClient): HarvestRepo
           const page = legacyModelPage(skip, limit);
           const where = runFilter(filter);
           if (page.limit === 0) return [];
-          let cursor = runs.where(prismaModelFilter(where)).orderBy({ startedAt: -1 }).offset(page.skip);
+          let cursor = runs.where(prismaModelFilter(where)).orderBy({ startedAt: -1, _id: -1 }).offset(page.skip);
           if (page.limit !== undefined) cursor = cursor.limit(page.limit);
           return (await cursor.all().toArray()).map(row => prismaModelRow<HarvestRunRow>(row)!);
         }),
@@ -90,13 +94,16 @@ export function prismaHarvestRepositories(client: CorePrismaClient): HarvestRepo
               .toArray()
           ).map(row => prismaModelRow<HarvestChunkRow>(row)!)
         ),
-      listForRun: (runId, brandId, limit) =>
+      countForRun: (runId, brandId) => harvestOperation(async () => (
+        await prismaCommand<{ total: number } | undefined>(client, client.query.from('harvestrunchunk')
+          .match(prismaModelFilter({ runId, brandId })).count('total').build()))?.total ?? 0),
+      listForRun: (runId, brandId, limit, skip = 0) =>
         harvestOperation(async () => {
-          const page = legacyModelPage(0, limit);
+          const page = legacyModelPage(skip, limit);
           if (page.limit === 0) return [];
           let cursor = chunks
             .where(prismaModelFilter(persistenceQueryFields({ runId, brandId })))
-            .orderBy({ submittedAt: 1 });
+            .orderBy({ submittedAt: 1, _id: 1 }).offset(page.skip);
           if (page.limit !== undefined) cursor = cursor.limit(page.limit);
           return (await cursor.all().toArray()).map(row => prismaModelRow<HarvestChunkRow>(row)!);
         }),
@@ -143,7 +150,7 @@ export function prismaHarvestRepositories(client: CorePrismaClient): HarvestRepo
                   },
                 })
               )
-              .orderBy({ createdAt: 1 })
+              .orderBy({ createdAt: 1, _id: 1 })
               .all()
               .toArray()
           ).map(row => prismaModelRow<HarvestEventRow>(row)!)
@@ -154,7 +161,7 @@ export function prismaHarvestRepositories(client: CorePrismaClient): HarvestRepo
           if (page.limit === 0) return [];
           let cursor = events
             .where(prismaModelFilter(persistenceQueryFields(filter)))
-            .orderBy({ createdAt: ascending ? 1 : -1 })
+            .orderBy({ createdAt: ascending ? 1 : -1, _id: ascending ? 1 : -1 })
             .offset(page.skip);
           if (page.limit !== undefined) cursor = cursor.limit(page.limit);
           return (await cursor.all().toArray()).map(row => prismaModelRow<HarvestEventRow>(row)!);

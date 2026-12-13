@@ -1,3 +1,4 @@
+import type { PersistenceOwner } from './owner';
 import type { CollationOptions } from 'mongodb';
 import type { JsonValue, LogicalDatastore } from './types';
 import { mongoDatabase, prismaDatabase, persistenceOperation } from './runtime';
@@ -50,7 +51,7 @@ function canonicalPredicates(value: unknown): unknown {
 
 /** Inspection never performs DDL or repairs data. Descriptor order defines compound keys. */
 export function inspectPersistenceIndex(
-  app: Sails.Application,
+  app: PersistenceOwner,
   descriptor: PersistenceIndex
 ): Promise<PersistenceIndexInspection> {
   return persistenceOperation(app, async () => {
@@ -73,7 +74,12 @@ export function inspectPersistenceIndex(
     );
     const indexes = info ? await inspection.listIndexes(new commands.ListIndexesCommand(descriptor.collection)) : [];
     const relevant = indexes.filter(
-      index => index.name === descriptor.name || ordered(index.key) === ordered(descriptor.keys)
+      index => {
+        // The legacy namespace-only claim constraint coexists with the full cache name index.
+        if (descriptor.collection === 'cacheentry' && descriptor.name === 'cacheentry_name_unique' &&
+            index.name === 'lookup_claim_name_unique' && index.unique && index.partialFilterExpression) return false;
+        return index.name === descriptor.name || ordered(index.key) === ordered(descriptor.keys);
+      }
     );
     const compatible = (index: (typeof indexes)[number]): boolean =>
       ordered(index.key) === ordered(descriptor.keys) &&
@@ -166,7 +172,7 @@ export function requirePersistenceIndex(report: PersistenceIndexInspection): voi
 
 /** Explicit deployment action. Never drops indexes, deletes rows or runs at startup. */
 export async function ensurePersistenceIndex(
-  app: Sails.Application,
+  app: PersistenceOwner,
   descriptor: PersistenceIndex
 ): Promise<PersistenceIndexInspection> {
   const before = await inspectPersistenceIndex(app, descriptor);

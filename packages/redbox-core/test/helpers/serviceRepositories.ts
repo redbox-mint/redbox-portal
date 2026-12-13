@@ -29,7 +29,8 @@ const keyed = (name: string) => ({
   listForBrand: (branding: string) => rows(name, { branding }),
   findByKey: (key: string) => read(name, { key }),
   createDefinition: (values: unknown) => add(name, values),
-  reviseDefinition: (key: string, values: unknown) => patch(name, { key }, values),
+  reviseDefinition: (key: string, values: unknown, expected?: object) =>
+    patch(name, name === 'NamedQuery' ? { where: { ...expected, key } } : { ...expected, key }, values),
   removeByKey: (key: string) => del(name, { key }, true),
 });
 export function referenceFixtures(): any {
@@ -62,6 +63,7 @@ export function referenceFixtures(): any {
       removeForBrand: (branding: string) => del('RecordType', { branding }),
     },
     workflows: {
+      listForRecordTypes: (ids: string[]) => ids.length ? rows('WorkflowStep', { recordType: { in: ids } }) : Promise.resolve([]),
       listAll: () => rows('WorkflowStep', {}),
       listForRecordType: (recordType: string, includeHidden = true) =>
         rows('WorkflowStep', { recordType, ...(includeHidden ? {} : { hidden: { '!=': true } }) }),
@@ -125,6 +127,8 @@ export function configurationFixtures(): any {
       listForBrand: (branding: string, order?: boolean) => rows(bundles, { branding }, order ? { sort: 'locale' } : {}),
       createBundle: (v: unknown) => add(bundles, v),
       reviseBundle: (id: string, v: unknown) => patch(bundles, { id }, v),
+      setDisplayName: (branding: string, locale: string, namespace: string, displayName: string) =>
+        patch(bundles, { branding, locale, namespace }, { displayName }),
       setEnabled: (branding: string, locale: string, namespace: string, enabled: boolean) =>
         patch(bundles, { branding, locale, namespace }, { enabled }),
     },
@@ -177,6 +181,7 @@ export function brandingFixtures(): any {
     getHistory: (lookup: unknown) => read(history, lookup),
     listHistories: (branding?: string, order?: string) =>
       rows(history, branding === undefined ? {} : { branding }, order ? { sort: 'version ' + order } : {}),
+    backfillHistoryImages: (id: string, images: unknown) => patch(history, { id }, { images }),
     insertHistory: (v: unknown) => add(history, v),
     removeHistory: (id: string) => del(history, { id }),
     async backfillBrandTypeface(id: string) {
@@ -201,10 +206,12 @@ export function harvestFixtures(): any {
     event = 'HarvestRecordEvent';
   return {
     runs: {
+      guardSubmission: async () => true,
+      latestSuccess: async (brandId: string, now: string) => (await rows(run, { brandId, status: 'completed', completedAt: { '>': '', '<=': now } }, { sort: [{ completedAt: 'DESC' }, { id: 'DESC' }], limit: 1 }))[0],
       findRun: (where: unknown) => read(run, where),
       createRun: (v: unknown) => add(run, v),
       listRuns: (where: unknown, skip: number, limit: number) =>
-        rows(run, where, { sort: 'startedAt DESC', skip, limit }),
+        rows(run, where, { sort: [{ startedAt: 'DESC' }, { id: 'DESC' }], skip, limit }),
       countRuns: (where: unknown) => call(run, 'count', [where]),
       removeRun: (id: string) => del(run, { id }),
       async completeChunkCounters(row: any, counters: any, finalChunk: boolean, completedAt: string) {
@@ -225,8 +232,9 @@ export function harvestFixtures(): any {
     chunks: {
       findAttempts: (runId: string, contentHash: string) =>
         rows(chunk, { runId, contentHash }, { sort: 'attempt DESC' }),
-      listForRun: (runId: string, brandId: string, limit: number) =>
-        rows(chunk, { runId, brandId }, { sort: 'submittedAt ASC', limit }),
+      countForRun: (runId: string, brandId: string) => call(chunk, 'count', [{ runId, brandId }]),
+      listForRun: (runId: string, brandId: string, limit: number, skip = 0) =>
+        rows(chunk, { runId, brandId }, { sort: [{ submittedAt: 'ASC' }, { id: 'ASC' }], skip, limit }),
       createAttempt: (v: unknown) => add(chunk, v),
       reviseAttempt: (id: string, v: unknown) => patch(chunk, { id }, v),
       removeForRun: (runId: string) => del(chunk, { runId }),
@@ -236,7 +244,7 @@ export function harvestFixtures(): any {
       listCheckpointed: (runId: string, brandId: string, chunkIds: string[]) =>
         rows(event, { runId, brandId, chunkId: { in: chunkIds } }, { sort: 'createdAt ASC' }),
       listEvents: (filter: unknown, skip: number, limit: number, ascending = false) =>
-        rows(event, filter, { sort: ascending ? 'createdAt ASC' : 'createdAt DESC', skip, limit }),
+        rows(event, filter, { sort: ascending ? 'createdAt ASC' : [{ createdAt: 'DESC' }, { id: 'DESC' }], skip, limit }),
       countEvents: (filter: unknown) => call(event, 'count', [filter]),
       removeForRun: (runId: string) => del(event, { runId }),
     },

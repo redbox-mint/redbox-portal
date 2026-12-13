@@ -212,6 +212,11 @@ function addAnnotations(schema: MutableSchema, annotations: ContractNodeAnnotati
   if (!annotations) {
     return schema;
   }
+  if (annotations.writeOnly !== undefined) {
+    if (typeof annotations.writeOnly !== 'boolean')
+      throw new RecordJsonSchemaRendererError('writeOnly must be boolean.');
+    schema.writeOnly = annotations.writeOnly;
+  }
   if (annotations.description !== undefined) {
     if (typeof annotations.description !== 'string') {
       throw new RecordJsonSchemaRendererError('Record-contract descriptions must be strings.');
@@ -436,6 +441,7 @@ function renderNode(node: ContractNode, pointer: RecordContractPointer, state: R
         {
           type: structuredTypes('object', node.nullable),
           properties,
+          ...(node.required?.length ? { required: [...node.required].sort() } : {}),
           additionalProperties: node.unknownProperties === 'allow',
         },
         node.annotations

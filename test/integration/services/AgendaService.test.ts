@@ -1,4 +1,3 @@
-const { portalFixture: fixture } = require("../../helpers/portalFixture.cjs");
 
 describe('The Agenda Queue Service', function () {
   let resolveProcessedTestData: ((data: string) => void) | null = null;
@@ -9,10 +8,10 @@ describe('The Agenda Queue Service', function () {
       if (resolveProcessedTestData && data === 'Test data') {
         resolveProcessedTestData(data);
       }
-      fixture.log.debug(`Received ${data}`)
+      sails.log.debug(`Received ${data}`)
       return data;
     };
-    fixture.services.AgendaQueueService.defineJob('testJob', null, testQueueConsumer)
+    AgendaQueueService.defineJob('testJob', null, testQueueConsumer)
     done();
   });
 
@@ -32,7 +31,7 @@ describe('The Agenda Queue Service', function () {
       };
     });
 
-    await fixture.services.AgendaQueueService.now('testJob', 'Test data');
+    await AgendaQueueService.now('testJob', 'Test data');
     const processedData = await processed;
     if (processedData !== 'Test data') {
       throw new Error(`Expected testJob to process 'Test data', received '${processedData}'.`);

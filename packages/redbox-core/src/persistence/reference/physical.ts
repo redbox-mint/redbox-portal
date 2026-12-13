@@ -21,6 +21,7 @@ interface Field {
   required?: boolean;
   default?: unknown;
   /** Known stored extension: no implicit Waterline create default or loaded attribute. */
+  nullable?: boolean;
   extension?: boolean;
 }
 /** Explicit observed R contract, including Waterline's implicit defaults. */
@@ -197,34 +198,21 @@ export const referenceFields: Record<ReferenceCollection, Record<string, Field>>
       type: 'id',
       required: true,
     },
-    mongoQuery: {
-      type: 'string',
-      required: true,
-    },
-    queryParams: {
-      type: 'string',
-      required: true,
-    },
-    collectionName: {
-      type: 'string',
-      required: true,
-    },
-    resultObjectMapping: {
-      type: 'string',
-      required: true,
-    },
-    brandIdFieldPath: {
-      type: 'string',
-    },
-    sort: {
-      type: 'string',
-    },
+    source: { type: 'string', nullable: true },
+    description: { type: 'string', nullable: true },
+    graphql: { type: 'string', nullable: true },
+    mongoQuery: { type: 'string', nullable: true },
+    queryParams: { type: 'string', nullable: true },
+    collectionName: { type: 'string', nullable: true },
+    resultObjectMapping: { type: 'string', nullable: true },
+    brandIdFieldPath: { type: 'string', nullable: true },
+    sort: { type: 'string', nullable: true },
     expandRelations: {
       type: 'boolean',
       default: false,
     },
     relatedRecordFilters: {
-      type: 'string',
+      type: 'string', nullable: true,
     },
   },
   workspacetype: {
@@ -277,6 +265,13 @@ export function encodeReference(
       `Invalid reference field: ${field}.`
     );
   };
+  if (collection === 'namedquery') {
+    if (values.source != null && !['graphql', 'database'].includes(String(values.source))) invalid('source');
+    if (!update && values.source !== 'graphql') {
+      for (const field of ['mongoQuery', 'queryParams', 'collectionName', 'resultObjectMapping'])
+        if (typeof values[field] !== 'string' || !values[field]) throw new PersistenceError('E_INVALID_NEW_RECORD', field + ' is required for a database named query');
+    }
+  }
   for (const [field, spec] of Object.entries(referenceFields[collection])) {
     if (spec.extension && values[field] === undefined) continue;
     let value: unknown;

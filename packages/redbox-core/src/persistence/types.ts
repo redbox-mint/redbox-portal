@@ -15,10 +15,20 @@ export type PersistenceGroup =
   | 'identity'
   | 'vocabulary'
   | 'branding'
+  | 'email'
+  | 'generation-profile'
+  | 'generation-run'
+  | 'generation-provenance'
+  | 'knowledge'
+  | 'generation-model'
+  | 'rendition-job'
+  | 'export-job'
+  | 'saved-grid'
   | 'storage';
 
 /** A resource must stop accepting work and await in-flight work before pools close. */
 export interface PersistenceResource {
-  drain?(): Promise<void>;
+  quiesce?(): void;
+  drain?(options: { deadline?: number }): Promise<void>;
   close(): Promise<void>;
 }
