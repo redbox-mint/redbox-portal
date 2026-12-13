@@ -120,20 +120,57 @@ export class AgendaQueue implements QueueService {
       throw new Error('AgendaQueue startup failed; recover with now() or finish cleanup before retrying.');
   }
 
+  // Job.run consumes nextRunAt before emitting start. Reserve admission for
+  // that exact invocation, never for a prefetched job or a processor timer.
+  private readonly deliveries = new WeakMap<JobParameters, (run?: () => Promise<void>) => Promise<void>>();
+
+  private async firstStateSave(attrs: JobParameters, save: () => Promise<unknown>) {
+    const invocation = Promise.withResolvers<(() => Promise<void>) | undefined>();
+    let admitted = false;
+    const pending = runAcceptedPersistenceWork(this.input.owner, async () => {
+      admitted = true;
+      const run = await invocation.promise;
+      await run?.();
+    });
+    // Admission is synchronous. If refused, leave the original claim intact.
+    if (!admitted) return pending;
+    this.ownBackendOperation(pending);
+    try {
+      const result = await save();
+      // Pinned Agenda calls the definition in the save continuation, using
+      // the same attrs object. Discard unused admission (e.g. a direct
+      // repository call or missing definition) at the next event-loop turn.
+      const expiry = setImmediate(() => this.deliveries.get(attrs)?.());
+      this.deliveries.set(attrs, run => {
+        clearImmediate(expiry);
+        this.deliveries.delete(attrs);
+        invocation.resolve(run);
+        return pending;
+      });
+      return result;
+    } catch (error) {
+      invocation.resolve(undefined);
+      throw error;
+    }
+  }
+
   private acceptedJob(handler: AgendaJobHandler): AgendaJobHandler {
     return job => {
       const context = { active: true };
-      const pending = this.workerContext.run(context, async () => {
-        try {
-          const run = () => handler(job);
-          return await (this.input.runAcceptedWork
-            ? this.input.runAcceptedWork(run)
-            : runAcceptedPersistenceWork(this.input.owner, run));
-        } finally {
-          // Detached descendants cannot keep admission after the handler settles.
-          context.active = false;
-        }
-      });
+      const run = () =>
+        this.workerContext.run(context, async () => {
+          try {
+            await handler(job);
+          } finally {
+            // Detached descendants cannot keep admission after the handler settles.
+            context.active = false;
+          }
+        });
+      const delivery = this.deliveries.get(job.attrs);
+      if (delivery) return delivery(run);
+      const pending = this.input.runAcceptedWork
+        ? this.input.runAcceptedWork(run)
+        : runAcceptedPersistenceWork(this.input.owner, run);
       // Agenda's lock watchdog can finish before the actual handler. Its
       // processor count alone cannot authorize closing the handler's resources.
       this.workers.add(pending);
@@ -271,7 +308,7 @@ export class AgendaQueue implements QueueService {
     claimKey = (claim: JobParameters) => JSON.stringify([String(claim._id), claim.lastModifiedBy]),
     claimEnded = (_error: unknown) => false
   ): JobRepository {
-    type Claim = { attrs: JobParameters; tail: Promise<void>; releasing?: Promise<void> };
+    type Claim = { started?: boolean; attrs: JobParameters; tail: Promise<void>; releasing?: Promise<void> };
     const claims = new Map<string, Claim>();
     const sequence = <T>(claim: Claim, work: () => Promise<T>): Promise<T> => {
       const pending = claim.tail.then(work);
@@ -334,19 +371,26 @@ export class AgendaQueue implements QueueService {
                 throw new Error('AgendaQueue claim is no longer owned.');
               }
               const options = { ...(args[1] as object), lastModifiedBy: claim.attrs.lastModifiedBy };
-              return sequence(claim, async () => {
-                if (claims.get(key) !== claim) throw new Error('AgendaQueue claim is no longer owned.');
-                try {
-                  const result = await Reflect.apply(method, target, [attrs, options]);
-                  if (savingState && !attrs.lockedAt) claims.delete(key);
-                  return result;
-                } catch (error) {
-                  // Confirmed ended receipts/claims convey no ownership.
-                  // Ambiguous failures stay owned for the single release path.
-                  if (claimEnded(error)) claims.delete(key);
-                  throw error;
-                }
-              });
+              const save = () =>
+                sequence(claim, async () => {
+                  if (claims.get(key) !== claim) throw new Error('AgendaQueue claim is no longer owned.');
+                  try {
+                    const result = await Reflect.apply(method, target, [attrs, options]);
+                    if (savingState && !attrs.lockedAt) claims.delete(key);
+                    return result;
+                  } catch (error) {
+                    // Confirmed ended receipts/claims convey no ownership.
+                    // Ambiguous failures stay owned for the single release path.
+                    if (claimEnded(error)) claims.delete(key);
+                    throw error;
+                  }
+                });
+              if (savingState && attrs.lockedAt && !claim.started && !this.compatibility) {
+                claim.started = true;
+                if (this.closing) throw new QueueDrainingError('AgendaQueue is draining.');
+                return this.firstStateSave(args[0] as JobParameters, save);
+              }
+              return save();
             }
             if (acquiring) {
               // Mongo uses lastModifiedBy as the persisted delivery identity.

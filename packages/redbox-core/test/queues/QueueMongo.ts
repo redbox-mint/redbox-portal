@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { MongoClient, ObjectId } from 'mongodb';
+import { agendaDatabase } from '../../src/queues/indexes';
 import { ApplicationRuntime } from '../../src/application';
 import { AgendaQueue, prepareAgendaIndexes } from '../../src/queues';
 import {
@@ -99,6 +100,114 @@ describe('standalone Agenda lifecycle on MongoDB', function () {
     await assert.rejects(queue.now('work'), /draining/);
     assert.equal(persistenceStatus(nextOwner).pools, 0);
   });
+
+  for (const phase of ['before', 'after', 'start', 'rejected', 'lost']) {
+    it(`keeps the one-time delivery across shutdown at first save (${phase}) and restart`, async () => {
+      const jobs = { work: { fnName: 'work', options: { lockLifetime: 60000 } }, followup: { fnName: 'followup' } };
+      const gate = Promise.withResolvers<void>();
+      let entered = false;
+      let calls = 0;
+      let stopping: Promise<void> | undefined;
+      class EntryQueue extends AgendaQueue {
+        protected override async prepareBackends() {
+          if (phase === 'start')
+            this.agendas.mongodb!.once('start', () => {
+              stopping = first.stop();
+              entered = true;
+            });
+        }
+      }
+      const handler = () => async () => {
+        calls++;
+        await persistenceOperation(current, async () => {
+          const database = await mongoDatabase(current, 'mongodb');
+          await database.collection('effects').insertOne({ name: 'work' });
+        });
+        await active.scheduleUnique('followup', new Date(Date.now() + 86400000), {}, 'work');
+      };
+      const { owner, queue, db } = await fixture(jobs, handler, input => new EntryQueue(input));
+      let current = owner;
+      let active = queue;
+      const rows = db.collection('agendaJobs');
+      const first = new ApplicationRuntime(owner, [{ name: 'queue', create: () => queue }]);
+      apps.push(first);
+      await first.initialize();
+      const owned = await agendaDatabase(owner, {});
+      const collection = owned.collection;
+      // Intercept only this owner's real driver writes, leaving observers and
+      // subsequent owners independent of the injected failure.
+      owned.collection = new Proxy(collection, {
+        apply(target, receiver, args) {
+          const result: ReturnType<typeof collection> = Reflect.apply(target, receiver, args);
+          if (args[0] === 'agendaJobs') {
+            const update = result.updateOne.bind(result);
+            result.updateOne = async (filter, change, options) => {
+              if (
+                phase === 'start' ||
+                entered ||
+                Array.isArray(change) ||
+                !(change.$set?.lastRunAt instanceof Date && change.$set?.lockedAt instanceof Date)
+              )
+                return update(filter, change, options);
+              const before = phase === 'before' || phase === 'rejected';
+              const saved = before ? undefined : await update(filter, change, options);
+              entered = true;
+              await gate.promise;
+              if (phase === 'rejected' || phase === 'lost') throw new Error('Injected first save failure');
+              return saved ?? update(filter, change, options);
+            };
+          }
+          return result;
+        },
+      });
+      try {
+        await first.activate();
+        await rows.insertOne({ name: 'work', type: 'normal', priority: 0, nextRunAt: new Date(), lockedAt: null });
+        await until(() => entered);
+        if (phase === 'after') {
+          await assert.rejects(first.stop({ deadlineMs: 10 }), /deadline/);
+          assert(persistenceStatus(owner).pools > 0);
+        }
+        stopping ??= first.stop();
+        await assert.rejects(queue.now('followup'), /draining/);
+        await assert.rejects(
+          persistenceOperation(owner, async () => {}),
+          /draining/
+        );
+      } finally {
+        gate.resolve();
+        owned.collection = collection;
+        await stopping;
+      }
+      const retry = phase === 'rejected' || phase === 'lost';
+      const row = await rows.findOne({ name: 'work' });
+      assert(row && row.lockedAt == null && row.failReason == null);
+      assert.equal(row.nextRunAt instanceof Date, retry);
+      assert.equal(row.lastFinishedAt instanceof Date, !retry);
+      assert.equal(calls, retry ? 0 : 1);
+      assert.equal(persistenceStatus(owner).operations, 0);
+      assert.equal(persistenceStatus(owner).pools, 0);
+
+      current = { config: owner.config, log };
+      active = new AgendaQueue({
+        owner: current,
+        config: { options: { processEvery: '0.02 seconds' }, jobs },
+        log,
+        handler,
+      });
+      const next = new ApplicationRuntime(current, [{ name: 'queue', create: () => active }]);
+      apps.push(next);
+      await next.initialize();
+      await next.activate();
+      await until(async () => !!(await rows.findOne({ name: 'work' }))?.lastFinishedAt);
+      await next.stop();
+      assert.equal(calls, 1);
+      assert.equal(await db.collection('effects').countDocuments(), 1);
+      assert.equal(await rows.countDocuments({ name: 'followup', nextRunAt: { $type: 'date' } }), 1);
+      assert.equal(persistenceStatus(current).operations, 0);
+      assert.equal(persistenceStatus(current).pools, 0);
+    });
+  }
 
   it('refuses a missing constraint without creating indexes, jobs or a logger collection', async () => {
     const { owner, queue, db } = await fixture({ work: { fnName: 'bound' } }, () => async () => {});
@@ -277,7 +386,10 @@ describe('standalone Agenda lifecycle on MongoDB', function () {
       undefined
     );
     assert(claim);
-    await jobs.updateOne({ _id: row._id }, { $set: { nextRunAt: null } });
+    // A successful state save with no subsequent definition invocation
+    // must discard its unused admission while retaining the fenced claim.
+    await repository.saveJobState({ ...claim, lastRunAt: new Date(), nextRunAt: null }, undefined);
+    await until(() => persistenceStatus(owner).operations === 0);
     await queue.scheduleUnique(name, later, { other: 'winner' }, 'first');
     // A lost final write leaves the claim owned until drain. Restoring it
     // collides with the successor on the real aliased partial index.
