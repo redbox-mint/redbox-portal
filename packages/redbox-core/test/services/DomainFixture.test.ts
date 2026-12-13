@@ -77,6 +77,9 @@ describe('domain test support', () => {
   }
 
   it('rolls back partial repository setup without removing a foreign stub', () => {
+    // A prior suite can restore the default sandbox before the next suite installs its own stub.
+    installRepositoryFixtures();
+    sinon.restore();
     const foreign = sinon.stub(require('../../src/persistence/configuration/runtime'), 'getConfigurationRepositories');
     const original = repositories();
     assert.throws(() => setupServiceTestGlobals(), /already wrapped/);

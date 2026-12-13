@@ -127,11 +127,18 @@ export function installRepositoryFixtures(): void {
 }
 
 export function restoreRepositoryFixtures(): void {
-  brandingStub?.restore();
+  // A suite can call sinon.restore() itself, then a different suite can stub the same getter.
+  if (brandingStub && require('../../src/persistence/branding/runtime').getBrandingRepository === brandingStub) {
+    brandingStub.restore();
+  }
   brandingStub = undefined;
-  configurationStub?.restore();
+  if (configurationStub && require('../../src/persistence/configuration/runtime').getConfigurationRepositories === configurationStub) {
+    configurationStub.restore();
+  }
   configurationStub = undefined;
-  referenceStub?.restore();
+  if (referenceStub && require('../../src/persistence/reference/runtime').getReferenceRepositories === referenceStub) {
+    referenceStub.restore();
+  }
   referenceStub = undefined;
 }
 
