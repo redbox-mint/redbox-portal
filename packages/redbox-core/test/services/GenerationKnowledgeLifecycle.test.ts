@@ -1,3 +1,8 @@
+import { mkdtemp, writeFile, rm } from 'node:fs/promises';
+import { join } from 'node:path';
+import { tmpdir } from 'node:os';
+import type { BrandingModel } from '../../src/model';
+import { Services as Bootstrap } from '../../src/services/GenerationBootstrapService';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { Collection, Db, ObjectId } from 'mongodb';
@@ -61,7 +66,8 @@ describe('Generation knowledge input validation', () => {
   }
 });
 
-(process.env.MONGO_TEST_URL ? describe : describe.skip)('Generation knowledge publication lifecycle', function () {
+const mongoUrl = process.env.KNOWLEDGE_TEST_MONGO_URL || process.env.MONGO_TEST_URL;
+(mongoUrl ? describe : describe.skip)('Generation knowledge publication lifecycle', function () {
   this.timeout(30000);
   let service: Services.GenerationKnowledgeService;
   let collectionId: string;
@@ -69,7 +75,7 @@ describe('Generation knowledge input validation', () => {
   let app: Sails.Application;
   let original: PropertyDescriptor | undefined;
   beforeEach(async () => {
-    const url = new URL(process.env.MONGO_TEST_URL!);
+    const url = new URL(mongoUrl!);
     url.pathname = '/knowledge_' + randomUUID().replaceAll('-', '');
     app = {
       config: { generation: structuredClone(generation), datastores: { mongodb: { url: url.href } } },
@@ -256,5 +262,81 @@ describe('Generation knowledge input validation', () => {
       items.map(i => i.content),
       [inputs[0].content]
     );
+  });
+  it('restores A → B → A → B from bootstrap files without allocating duplicate drafts', async () => {
+    const directory = await mkdtemp(join(tmpdir(), 'knowledge-bootstrap-'));
+    try {
+      const warn = sinon.spy();
+      const logger = { warn, verbose: sinon.spy(), debug: sinon.spy(), info: sinon.spy() };
+      Object.assign(app, { services: { generationknowledgeservice: service }, log: logger });
+      Object.assign(app.config, {
+        bootstrap: { bootstrapDataPath: directory },
+        log: { createNamespaceLogger: () => logger, customLogger: logger },
+      });
+      Object.assign(app.config.generation, { enabled: true, bootstrap: { enabled: true, directory: '.' } });
+      const bootstrap = new Bootstrap.GenerationBootstrapService();
+      const file = {
+        kind: 'knowledge',
+        key: 'My_Key',
+        name: 'My Name',
+        documents: [{ file: 'guide.md', documentKey: 'guide', title: 'Policy', tags: ['policy'] }],
+      };
+      await writeFile(join(directory, 'knowledge.json'), JSON.stringify(file));
+      const select = async (content: string) => {
+        await writeFile(join(directory, 'guide.md'), content);
+        await bootstrap.bootstrap({ id: brandId } as BrandingModel);
+        sinon.assert.notCalled(warn);
+        const selected = await pointer();
+        assert.equal((await evidence(selected))[0].content, content);
+        return selected;
+      };
+      const a = await select('First');
+      const b = await select('Second');
+      assert.notEqual(a, b);
+      assert.equal(await select('First'), a);
+      const snapshot = await getKnowledgeRepository().collections(brandId);
+      assert.equal(await select('First'), a);
+      assert.deepEqual(await getKnowledgeRepository().collections(brandId), snapshot);
+      assert.equal(await select('Second'), b);
+      assert.equal(await select('Second'), b);
+      assert.equal((await evidence(a))[0].content, 'First');
+      assert.equal(await db.collection('knowledgecollectionversion').countDocuments(), 2);
+      assert.deepEqual(await counts(a), [1, 1]);
+      assert.deepEqual(await counts(b), [1, 1]);
+    } finally {
+      await rm(directory, { recursive: true, force: true });
+    }
+  });
+
+  it('fences stale selections across ABA and higher-numbered replays after a rollback', async () => {
+    const a = await draft();
+    await publish(a.id, [inputs[0]]);
+    const b = await draft();
+    await publish(b.id, [inputs[1]]);
+    const observe = async () => (await getKnowledgeRepository().collections(brandId))[0];
+    const before = await observe();
+    await service.publish(brandId, a.id, [inputs[0]], 'bootstrap', before);
+    await publish(b.id, [inputs[1]]);
+    assert.equal(await pointer(), a.id);
+    await service.publish(brandId, b.id, [inputs[1]], 'bootstrap', await observe());
+    await assert.rejects(service.publish(brandId, a.id, [inputs[0]], 'late', before));
+    assert.equal(await pointer(), b.id);
+  });
+
+  it('allows one conditional selection when two workers observe the same pointer', async () => {
+    const versions = [];
+    for (const input of inputs) {
+      const v = await draft();
+      await publish(v.id, [input]);
+      versions.push(v);
+    }
+    const current = await draft();
+    await publish(current.id);
+    const [observed] = await getKnowledgeRepository().collections(brandId);
+    const results = await Promise.allSettled(
+      versions.map((v, i) => service.publish(brandId, v.id, [inputs[i]], 'bootstrap', observed))
+    );
+    assert.equal(results.filter(r => r.status === 'fulfilled').length, 1);
+    assert.equal(await pointer(), versions[results.findIndex(r => r.status === 'fulfilled')].id);
   });
 });

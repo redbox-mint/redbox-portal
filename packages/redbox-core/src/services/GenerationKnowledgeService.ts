@@ -100,6 +100,7 @@ export namespace Services {
       versionId: string,
       documents: GenerationKnowledgeDocumentInput[],
       actorId: string,
+      selection?: KnowledgeCollectionAttributes,
     ): Promise<KnowledgeCollectionVersionAttributes> {
       const documentKeys = documents.map((document) => document.documentKey);
       if (new Set(documentKeys).size !== documentKeys.length) throw new GenerationError('GENERATION_PROFILE_INVALID', 'Knowledge document keys must be unique');
@@ -111,7 +112,7 @@ export namespace Services {
         }
         return { input, chunks: this.chunkDocument(input, sails.config.generation.context.maxChunkBytes) };
       });
-      return knowledgeStore().publish(brandId, versionId, prepared, actorId);
+      return knowledgeStore().publish(brandId, versionId, prepared, actorId, selection);
     }
 
     public async retrieve(

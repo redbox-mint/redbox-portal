@@ -18,7 +18,7 @@ import type {
 } from '@prisma/orm-mongo/contract/types';
 
 export type StorageHash =
-  StorageHashBase<'520c34db87fb6443627d7a7a0db2c6307eab1cc9338d8a15a24a2b0ad42d9df4'>;
+  StorageHashBase<'211d51317033e323c6949fd26daca1408e47baf9c211df4c8c45530cadd646c8'>;
 export type ExecutionHash = ExecutionHashBase<string>;
 export type ProfileHash =
   ProfileHashBase<'251b3ce23f6c9f561892e7c1af9d2cc941a13d64ba1aa7226b90036b09568cc3'>;
@@ -565,6 +565,7 @@ export type FieldOutputTypes = {
       readonly name: CodecTypes['mongo/string@1']['output'];
       readonly nameLower: CodecTypes['mongo/string@1']['output'];
       readonly publishedVersionId: CodecTypes['mongo/string@1']['output'] | null;
+      readonly selectionId: CodecTypes['mongo/string@1']['output'] | null;
       readonly updatedAt: CodecTypes['mongo/string@1']['output'] | null;
       readonly updatedBy: CodecTypes['mongo/string@1']['output'];
     };
@@ -582,6 +583,7 @@ export type FieldOutputTypes = {
       readonly retiredAt: CodecTypes['mongo/string@1']['output'] | null;
       readonly retiredBy: CodecTypes['mongo/string@1']['output'] | null;
       readonly retrievalStrategy: CodecTypes['mongo/string@1']['output'];
+      readonly selectionId: CodecTypes['mongo/string@1']['output'] | null;
       readonly status: CodecTypes['mongo/string@1']['output'];
       readonly updatedAt: CodecTypes['mongo/string@1']['output'] | null;
       readonly version: CodecTypes['mongo/double@1']['output'];
@@ -1432,6 +1434,7 @@ export type FieldInputTypes = {
       readonly name: CodecTypes['mongo/string@1']['input'];
       readonly nameLower: CodecTypes['mongo/string@1']['input'];
       readonly publishedVersionId: CodecTypes['mongo/string@1']['input'] | null;
+      readonly selectionId: CodecTypes['mongo/string@1']['input'] | null;
       readonly updatedAt: CodecTypes['mongo/string@1']['input'] | null;
       readonly updatedBy: CodecTypes['mongo/string@1']['input'];
     };
@@ -1449,6 +1452,7 @@ export type FieldInputTypes = {
       readonly retiredAt: CodecTypes['mongo/string@1']['input'] | null;
       readonly retiredBy: CodecTypes['mongo/string@1']['input'] | null;
       readonly retrievalStrategy: CodecTypes['mongo/string@1']['input'];
+      readonly selectionId: CodecTypes['mongo/string@1']['input'] | null;
       readonly status: CodecTypes['mongo/string@1']['input'];
       readonly updatedAt: CodecTypes['mongo/string@1']['input'] | null;
       readonly version: CodecTypes['mongo/double@1']['input'];
@@ -2331,6 +2335,7 @@ export namespace Models {
     name: CodecTypes['mongo/string@1']['output'];
     nameLower: CodecTypes['mongo/string@1']['output'];
     publishedVersionId: CodecTypes['mongo/string@1']['output'] | null;
+    selectionId: CodecTypes['mongo/string@1']['output'] | null;
     updatedAt: CodecTypes['mongo/string@1']['output'] | null;
     updatedBy: CodecTypes['mongo/string@1']['output'];
     readonly [RelationKeys]?: never;
@@ -2349,6 +2354,7 @@ export namespace Models {
     retiredAt: CodecTypes['mongo/string@1']['output'] | null;
     retiredBy: CodecTypes['mongo/string@1']['output'] | null;
     retrievalStrategy: CodecTypes['mongo/string@1']['output'];
+    selectionId: CodecTypes['mongo/string@1']['output'] | null;
     status: CodecTypes['mongo/string@1']['output'];
     updatedAt: CodecTypes['mongo/string@1']['output'] | null;
     version: CodecTypes['mongo/double@1']['output'];
@@ -4357,6 +4363,7 @@ type ContractBase = Omit<
                     readonly name: { readonly bsonType: 'string' };
                     readonly nameLower: { readonly bsonType: 'string' };
                     readonly publishedVersionId: { readonly bsonType: readonly ['null', 'string'] };
+                    readonly selectionId: { readonly bsonType: readonly ['null', 'string'] };
                     readonly updatedAt: { readonly bsonType: readonly ['null', 'string'] };
                     readonly updatedBy: { readonly bsonType: 'string' };
                   };
@@ -4407,6 +4414,7 @@ type ContractBase = Omit<
                     readonly retiredAt: { readonly bsonType: readonly ['null', 'string'] };
                     readonly retiredBy: { readonly bsonType: readonly ['null', 'string'] };
                     readonly retrievalStrategy: { readonly bsonType: 'string' };
+                    readonly selectionId: { readonly bsonType: readonly ['null', 'string'] };
                     readonly status: { readonly bsonType: 'string' };
                     readonly updatedAt: { readonly bsonType: readonly ['null', 'string'] };
                     readonly version: { readonly bsonType: 'double' };
@@ -8346,6 +8354,10 @@ type ContractBase = Omit<
                 readonly nullable: true;
                 readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/string@1' };
               };
+              readonly selectionId: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/string@1' };
+              };
               readonly updatedAt: {
                 readonly nullable: true;
                 readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/string@1' };
@@ -8370,6 +8382,7 @@ type ContractBase = Omit<
                 readonly name: { readonly field: 'name' };
                 readonly nameLower: { readonly field: 'nameLower' };
                 readonly publishedVersionId: { readonly field: 'publishedVersionId' };
+                readonly selectionId: { readonly field: 'selectionId' };
                 readonly updatedAt: { readonly field: 'updatedAt' };
                 readonly updatedBy: { readonly field: 'updatedBy' };
               };
@@ -8429,6 +8442,10 @@ type ContractBase = Omit<
                 readonly nullable: false;
                 readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/string@1' };
               };
+              readonly selectionId: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/string@1' };
+              };
               readonly status: {
                 readonly nullable: false;
                 readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/string@1' };
@@ -8459,6 +8476,7 @@ type ContractBase = Omit<
                 readonly retiredAt: { readonly field: 'retiredAt' };
                 readonly retiredBy: { readonly field: 'retiredBy' };
                 readonly retrievalStrategy: { readonly field: 'retrievalStrategy' };
+                readonly selectionId: { readonly field: 'selectionId' };
                 readonly status: { readonly field: 'status' };
                 readonly updatedAt: { readonly field: 'updatedAt' };
                 readonly version: { readonly field: 'version' };

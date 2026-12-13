@@ -70,6 +70,9 @@ export function prismaKnowledgeRepository(client: CorePrismaClient, db: Db): Kno
       const saved = await collection(brandId, collectionId);
       const previous = saved[field];
       if (previous === target.id) return;
+      // An explicit selection supersedes every publisher from the previous
+      // selection, including a higher numbered version replayed after rollback.
+      if (field === 'publishedVersionId' && previous && saved.selectionId !== target.selectionId) return;
       if (previous) {
         const [current] = await read<Version>('knowledgecollectionversion', brandId, {
           _id: id(previous),
@@ -79,12 +82,43 @@ export function prismaKnowledgeRepository(client: CorePrismaClient, db: Db): Kno
         if (current.version >= target.version) return;
       }
       const result = await collections.updateOne(
-        { _id: id(collectionId), brandId, [field]: previous ?? null },
+        {
+          _id: id(collectionId),
+          brandId,
+          [field]: previous ?? null,
+          ...(field === 'publishedVersionId' ? { selectionId: saved.selectionId ?? null } : {}),
+        },
         { $set: { [field]: target.id, updatedBy: actor, updatedAt: now() } }
       );
       if (result.matchedCount) return;
     }
     conflict();
+  }
+  async function pointTo(target: Version, actor: string, selection?: Collection) {
+    if (!selection) return advance(target, 'publishedVersionId', actor);
+    const { brandId, collectionId } = target;
+    if (selection.brandId !== brandId || selection.id !== collectionId) conflict();
+    if (selection.publishedVersionId) id(selection.publishedVersionId);
+    if (selection.selectionId) id(selection.selectionId);
+    // Do not retry with a newly observed pointer. The token also fences ABA
+    // when two intervening selections restore the same physical version.
+    const result = await collections.updateOne(
+      {
+        _id: id(collectionId),
+        brandId,
+        publishedVersionId: selection.publishedVersionId ?? null,
+        selectionId: selection.selectionId ?? null,
+      },
+      {
+        $set: {
+          publishedVersionId: target.id,
+          selectionId: new ObjectId().toHexString(),
+          updatedBy: actor,
+          updatedAt: now(),
+        },
+      }
+    );
+    if (!result.matchedCount) conflict();
   }
   return {
     async createCollection(brandId, { key, name, description }, actor) {
@@ -167,14 +201,22 @@ export function prismaKnowledgeRepository(client: CorePrismaClient, db: Db): Kno
       ids.forEach(id);
       return read<Chunk>('knowledgechunk', brandId, { collectionVersionId: { $in: ids } });
     },
-    async publish(brandId, versionId, prepared, actor) {
+    async publish(brandId, versionId, prepared, actor, selection) {
       required(actor);
       const _id = id(versionId);
       const [version] = await read<Version>('knowledgecollectionversion', brandId, { _id });
       if (!version || !['draft', 'published'].includes(version.status)) conflict();
       const { collectionId, manifest, retrievalStrategy } = version;
       required(retrievalStrategy, version.contentHash);
-      await collection(brandId, collectionId);
+      const parent = await collection(brandId, collectionId);
+      if (
+        selection &&
+        (selection.id !== collectionId ||
+          selection.brandId !== brandId ||
+          selection.publishedVersionId !== parent.publishedVersionId ||
+          selection.selectionId !== parent.selectionId)
+      )
+        conflict();
       const contentHash = canonicalHash({ manifest, documents: prepared.map(p => p.input) });
       if (version.status === 'published' && version.contentHash !== contentHash) conflict();
       const [same] = await read<Version>('knowledgecollectionversion', brandId, {
@@ -184,7 +226,7 @@ export function prismaKnowledgeRepository(client: CorePrismaClient, db: Db): Kno
       });
       if (same) {
         if (same.retrievalStrategy !== retrievalStrategy) conflict();
-        await advance(same, 'publishedVersionId', actor);
+        await pointTo(same, actor, selection);
         return same;
       }
       const scope = { brandId, collectionVersionId: versionId };
@@ -260,7 +302,14 @@ export function prismaKnowledgeRepository(client: CorePrismaClient, db: Db): Kno
         result = await versions.findOneAndUpdate(
           owner,
           {
-            $set: { status: 'published', contentHash, publishedBy: actor, publishedAt: now(), updatedAt: now() },
+            $set: {
+              status: 'published',
+              ...(parent.selectionId ? { selectionId: parent.selectionId } : {}),
+              contentHash,
+              publishedBy: actor,
+              publishedAt: now(),
+              updatedAt: now(),
+            },
             $unset: { publicationClaim: '' },
           },
           { returnDocument: 'after', includeResultMetadata: false }
@@ -278,7 +327,7 @@ export function prismaKnowledgeRepository(client: CorePrismaClient, db: Db): Kno
         throw error;
       }
       const published = decode(result);
-      await advance(published, 'publishedVersionId', actor);
+      await pointTo(published, actor, selection);
       return published;
     },
   };

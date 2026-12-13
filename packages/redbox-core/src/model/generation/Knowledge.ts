@@ -15,6 +15,7 @@ export interface KnowledgeChunkAttributes {
 }
 
 export interface KnowledgeCollectionAttributes {
+  selectionId?: string | null;
   id: string;
   createdAt?: string;
   updatedAt?: string;
@@ -25,12 +26,13 @@ export interface KnowledgeCollectionAttributes {
   description?: string;
   enabled: boolean;
   latestVersionId?: string;
-  publishedVersionId?: string;
+  publishedVersionId?: string | null;
   createdBy: string;
   updatedBy: string;
 }
 
 export interface KnowledgeCollectionVersionAttributes {
+  selectionId?: string | null;
   id: string;
   createdAt?: string;
   updatedAt?: string;

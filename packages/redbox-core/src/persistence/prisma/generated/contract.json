@@ -5252,6 +5252,13 @@
                   "kind": "scalar"
                 }
               },
+              "selectionId": {
+                "nullable": true,
+                "type": {
+                  "codecId": "mongo/string@1",
+                  "kind": "scalar"
+                }
+              },
               "updatedAt": {
                 "nullable": true,
                 "type": {
@@ -5303,6 +5310,9 @@
                 },
                 "publishedVersionId": {
                   "field": "publishedVersionId"
+                },
+                "selectionId": {
+                  "field": "selectionId"
                 },
                 "updatedAt": {
                   "field": "updatedAt"
@@ -5406,6 +5416,13 @@
                   "kind": "scalar"
                 }
               },
+              "selectionId": {
+                "nullable": true,
+                "type": {
+                  "codecId": "mongo/string@1",
+                  "kind": "scalar"
+                }
+              },
               "status": {
                 "nullable": false,
                 "type": {
@@ -5470,6 +5487,9 @@
                 },
                 "retrievalStrategy": {
                   "field": "retrievalStrategy"
+                },
+                "selectionId": {
+                  "field": "selectionId"
                 },
                 "status": {
                   "field": "status"
@@ -11865,6 +11885,12 @@
                         "string"
                       ]
                     },
+                    "selectionId": {
+                      "bsonType": [
+                        "null",
+                        "string"
+                      ]
+                    },
                     "updatedAt": {
                       "bsonType": [
                         "null",
@@ -11963,6 +11989,12 @@
                     },
                     "retrievalStrategy": {
                       "bsonType": "string"
+                    },
+                    "selectionId": {
+                      "bsonType": [
+                        "null",
+                        "string"
+                      ]
                     },
                     "status": {
                       "bsonType": "string"
@@ -14069,7 +14101,7 @@
         "kind": "mongo-database"
       }
     },
-    "storageHash": "520c34db87fb6443627d7a7a0db2c6307eab1cc9338d8a15a24a2b0ad42d9df4"
+    "storageHash": "211d51317033e323c6949fd26daca1408e47baf9c211df4c8c45530cadd646c8"
   },
   "capabilities": {},
   "extensions": {},

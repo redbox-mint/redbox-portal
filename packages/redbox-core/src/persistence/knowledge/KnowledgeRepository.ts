@@ -26,7 +26,13 @@ export interface KnowledgeRepository {
   ): Promise<Version>;
   published(brandId: string, ids: string[], collectionId?: string): Promise<Version[]>;
   publishedForCollection(brandId: string, collectionId: string): Promise<Version[]>;
-  publish(brandId: string, id: string, prepared: PreparedDocument[], actor: string): Promise<Version>;
+  publish(
+    brandId: string,
+    id: string,
+    prepared: PreparedDocument[],
+    actor: string,
+    selection?: Collection
+  ): Promise<Version>;
   documents(brandId: string, ids: string[]): Promise<Document[]>;
   chunks(brandId: string, ids: string[]): Promise<Chunk[]>;
 }

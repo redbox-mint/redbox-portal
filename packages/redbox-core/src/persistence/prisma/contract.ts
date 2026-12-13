@@ -24,6 +24,7 @@ export const contract = defineContract({
       collection: 'knowledgecollection',
       fields: {
         _id: field.objectId(),
+        selectionId: field.string().optional(),
         createdAt: field.string().optional(),
         updatedAt: field.string().optional(),
         brandId: field.string(),
@@ -42,6 +43,7 @@ export const contract = defineContract({
       collection: 'knowledgecollectionversion',
       fields: {
         _id: field.objectId(),
+        selectionId: field.string().optional(),
         createdAt: field.string().optional(),
         updatedAt: field.string().optional(),
         brandId: field.string(),

@@ -7,6 +7,7 @@ import type { BrandingModel } from '../model';
 import { canonicalHash, GenerationError, GenerationProfileDefinitionV1 } from '../model/generation';
 import type { GenerationBindingAttributes } from '../waterline-models/GenerationBinding';
 import type { GenerationModelConnectionAttributes, GenerationModelDeploymentAttributes } from '../model/generation/GenerationModels';
+import type { KnowledgeCollectionAttributes } from '../model/generation/Knowledge';
 import type { GenerationKnowledgeDocumentInput } from './GenerationKnowledgeService';
 import { requireService } from './generation/require-service';
 import { normalizedSlug } from '../model/generation/generation-model-helpers';
@@ -20,7 +21,7 @@ interface ModelServiceLike {
 interface KnowledgeServiceLike {
   createCollection(brandId: string, input: Record<string, unknown>, actorId: string): Promise<{ id: string }>;
   createVersion(brandId: string, collectionId: string, manifest: Record<string, unknown>, actorId: string): Promise<{ id: string }>;
-  publish(brandId: string, versionId: string, docs: GenerationKnowledgeDocumentInput[], actorId: string): Promise<{ id: string }>;
+  publish(brandId: string, versionId: string, docs: GenerationKnowledgeDocumentInput[], actorId: string, selection: KnowledgeCollectionAttributes): Promise<{ id: string }>;
 }
 interface ProfileServiceLike {
   create(brandId: string, input: Record<string, unknown>, actorId: string): Promise<{ profile: { id: string }; version: { id: string } }>;
@@ -133,12 +134,15 @@ export namespace Services {
           content: await fs.readFile(resolved, 'utf8'), tags: Array.isArray(doc.tags) ? doc.tags.map(String) : [], ordinal,
         };
       }));
-      if (collection.publishedVersionId) {
-        const [current] = await knowledgeStore().published(brandId, [collection.publishedVersionId], collection.id);
-        if (current?.contentHash === canonicalHash({ manifest: manifest.manifest ?? {}, documents: docs })) return;
-      }
-      const version = await service.createVersion(brandId, collection.id, (manifest.manifest ?? {}) as Record<string, unknown>, actor);
-      await service.publish(brandId, version.id, docs, actor);
+      // Restoring a previous file is an explicit selection, not a retry of a
+      // delayed publisher. Reuse its immutable version without allocating a draft.
+      const content = (manifest.manifest ?? {}) as Record<string, unknown>;
+      const hash = canonicalHash({ manifest: content, documents: docs });
+      const existing = (await knowledgeStore().publishedForCollection(brandId, collection.id))
+        .find(row => row.contentHash === hash && row.retrievalStrategy === 'tagged');
+      if (existing && existing.id === collection.publishedVersionId) return;
+      const version = existing ?? await service.createVersion(brandId, collection.id, content, actor);
+      await service.publish(brandId, version.id, docs, actor, collection);
     }
 
     private async loadProfile(brandId: string, manifest: Manifest, actor: string): Promise<void> {

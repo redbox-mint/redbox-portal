@@ -18,7 +18,7 @@ import { GenerationProfileVersionWLDef } from '../../src/waterline-models/Genera
 import { GenerationBindingWLDef } from '../../src/waterline-models/GenerationBinding';
 import { KnowledgeCollectionWLDef } from '../../src/waterline-models/KnowledgeCollection';
 import { KnowledgeCollectionVersionWLDef } from '../../src/waterline-models/KnowledgeCollectionVersion';
-import type { GenerationProfileDefinitionV1 } from '../../src/model/generation';
+import { canonicalHash, type GenerationProfileDefinitionV1 } from '../../src/model/generation';
 
 // The in-memory datastore runs actual exported Waterline hooks on creates/updates.
 // This catches normalized-key and content-hash behavior hidden by simple service stubs.
@@ -83,6 +83,8 @@ describe('Generation bootstrap and deployment lifecycle', () => {
     installModelFixture();
     sinon.stub(require('../../src/persistence/knowledge/runtime'), 'getKnowledgeRepository').returns({
       collections: (brandId: string, keys: string[]) => KnowledgeCollection.find({ brandId, key: { in: keys } }),
+      publishedForCollection: (brandId: string, collectionId: string) =>
+        KnowledgeCollectionVersion.find({ brandId, collectionId, status: 'published' }),
       published: (brandId: string, ids: string[], collectionId?: string) => KnowledgeCollectionVersion.find({
         brandId, id: { in: ids }, status: 'published', ...(collectionId ? { collectionId } : {}),
       }),
@@ -144,6 +146,38 @@ describe('Generation bootstrap and deployment lifecycle', () => {
     for (const name of ['GenerationModelConnection', 'GenerationModelDeployment', 'GenerationProfile', 'GenerationProfileVersion', 'GenerationBinding']) expect(tables.get(name), name).to.have.length(1);
     expect(tables.get('GenerationProfileVersion')?.[0].definition.knowledgeCollectionVersionIds).to.deep.equal([version.id]);
     expect(tables.get('GenerationModelDeployment')?.[0].key).to.equal('demo-deployment');
+  });
+  it('restores an immutable selection before pinning a new profile and skips unchanged reruns', async () => {
+    const brandId = actor.brandId;
+    const collectionId = 'guide';
+    const collection = { id: collectionId, brandId, key: 'guidance', publishedVersionId: 'second' };
+    tables.get('KnowledgeCollection')!.push(collection);
+    const common = { brandId, collectionId, status: 'published', retrievalStrategy: 'tagged' };
+    tables.get('KnowledgeCollectionVersion')!.push(
+      { ...common, id: 'first', contentHash: canonicalHash({ manifest: { revision: 1 }, documents: [] }) },
+      { ...common, id: 'second', contentHash: 'different' },
+    );
+    tables.get('GenerationModelDeployment')!.push({ id: 'deployment-1', brandId, key: 'model', status: 'published' });
+    const createVersion = sinon.stub();
+    const publish = sinon.stub().callsFake(async (_brand, id) => {
+      collection.publishedVersionId = id;
+      return { id };
+    });
+    Object.assign(sails.services, { generationknowledgeservice: { createCollection: sinon.stub(), createVersion, publish } });
+    await fs.writeFile(path.join(directory, 'guide.json'), JSON.stringify({
+      kind: 'knowledge', key: 'guidance', name: 'Guide', manifest: { revision: 1 }, documents: [],
+    }));
+    await fs.writeFile(path.join(directory, 'profile.json'), JSON.stringify({
+      kind: 'profile', key: 'restored', name: 'Profile', modelDeploymentKey: 'model',
+      knowledgeCollectionKeys: ['guidance'], definition: definition(),
+    }));
+    const service = new BootstrapServices.GenerationBootstrapService();
+    await service.bootstrap({ id: brandId } as any);
+    await service.bootstrap({ id: brandId } as any);
+    expect(logger.warn.getCalls().map(call => call.args)).to.deep.equal([]);
+    sinon.assert.notCalled(createVersion);
+    sinon.assert.calledOnceWithExactly(publish, brandId, 'first', [], 'bootstrap-data', { ...collection, publishedVersionId: 'second' });
+    expect(tables.get('GenerationProfileVersion')!.map(row => row.definition.knowledgeCollectionVersionIds)).to.deep.equal([['first']]);
   });
   it('updates the canonical binding when its caller retains the original mixed-case key', async () => {
     const profileId = await seedPublishedProfile();
