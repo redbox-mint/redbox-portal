@@ -18,7 +18,7 @@ import type {
 } from '@prisma/orm-mongo/contract/types';
 
 export type StorageHash =
-  StorageHashBase<'26441494a4a033d7800bc8607d11d1efb5712fe0aae386baf882c0b624285e4a'>;
+  StorageHashBase<'f22412b395ea46bbccade550191b3c04d0475d87afbc28ef22476e7ed8673086'>;
 export type ExecutionHash = ExecutionHashBase<string>;
 export type ProfileHash =
   ProfileHashBase<'251b3ce23f6c9f561892e7c1af9d2cc941a13d64ba1aa7226b90036b09568cc3'>;
@@ -541,6 +541,7 @@ export type FieldOutputTypes = {
       readonly startedAt: CodecTypes['mongo/string@1']['output'] | null;
       readonly status: CodecTypes['mongo/string@1']['output'];
       readonly submissionExpiresAt: CodecTypes['mongo/string@1']['output'] | null;
+      readonly submissionRevision: CodecTypes['mongo/double@1']['output'] | null;
       readonly submissionToken: CodecTypes['mongo/string@1']['output'] | null;
       readonly targetDescriptor: CodecTypes['mongo/json@1']['output'];
       readonly updatedAt: CodecTypes['mongo/string@1']['output'] | null;
@@ -559,6 +560,9 @@ export type FieldOutputTypes = {
       readonly iv: CodecTypes['mongo/string@1']['output'];
       readonly payloadVersion: CodecTypes['mongo/double@1']['output'];
       readonly runId: CodecTypes['mongo/string@1']['output'];
+      readonly submissionRevision: CodecTypes['mongo/double@1']['output'] | null;
+      readonly submissionToken: CodecTypes['mongo/string@1']['output'] | null;
+      readonly submissionUntil: CodecTypes['mongo/date@1']['output'] | null;
       readonly updatedAt: CodecTypes['mongo/string@1']['output'] | null;
     };
     readonly HarvestRecordEvent: {
@@ -1532,6 +1536,7 @@ export type FieldInputTypes = {
       readonly startedAt: CodecTypes['mongo/string@1']['input'] | null;
       readonly status: CodecTypes['mongo/string@1']['input'];
       readonly submissionExpiresAt: CodecTypes['mongo/string@1']['input'] | null;
+      readonly submissionRevision: CodecTypes['mongo/double@1']['input'] | null;
       readonly submissionToken: CodecTypes['mongo/string@1']['input'] | null;
       readonly targetDescriptor: CodecTypes['mongo/json@1']['input'];
       readonly updatedAt: CodecTypes['mongo/string@1']['input'] | null;
@@ -1550,6 +1555,9 @@ export type FieldInputTypes = {
       readonly iv: CodecTypes['mongo/string@1']['input'];
       readonly payloadVersion: CodecTypes['mongo/double@1']['input'];
       readonly runId: CodecTypes['mongo/string@1']['input'];
+      readonly submissionRevision: CodecTypes['mongo/double@1']['input'] | null;
+      readonly submissionToken: CodecTypes['mongo/string@1']['input'] | null;
+      readonly submissionUntil: CodecTypes['mongo/date@1']['input'] | null;
       readonly updatedAt: CodecTypes['mongo/string@1']['input'] | null;
     };
     readonly HarvestRecordEvent: {
@@ -2552,6 +2560,7 @@ export namespace Models {
     startedAt: CodecTypes['mongo/string@1']['output'] | null;
     status: CodecTypes['mongo/string@1']['output'];
     submissionExpiresAt: CodecTypes['mongo/string@1']['output'] | null;
+    submissionRevision: CodecTypes['mongo/double@1']['output'] | null;
     submissionToken: CodecTypes['mongo/string@1']['output'] | null;
     targetDescriptor: CodecTypes['mongo/json@1']['output'];
     updatedAt: CodecTypes['mongo/string@1']['output'] | null;
@@ -2571,6 +2580,9 @@ export namespace Models {
     iv: CodecTypes['mongo/string@1']['output'];
     payloadVersion: CodecTypes['mongo/double@1']['output'];
     runId: CodecTypes['mongo/string@1']['output'];
+    submissionRevision: CodecTypes['mongo/double@1']['output'] | null;
+    submissionToken: CodecTypes['mongo/string@1']['output'] | null;
+    submissionUntil: CodecTypes['mongo/date@1']['output'] | null;
     updatedAt: CodecTypes['mongo/string@1']['output'] | null;
     readonly [RelationKeys]?: never;
   };
@@ -4750,6 +4762,7 @@ type ContractBase = Omit<
                     readonly submissionExpiresAt: {
                       readonly bsonType: readonly ['null', 'string'];
                     };
+                    readonly submissionRevision: { readonly bsonType: readonly ['null', 'double'] };
                     readonly submissionToken: { readonly bsonType: readonly ['null', 'string'] };
                     readonly targetDescriptor: {
                       readonly bsonType: readonly [
@@ -4831,6 +4844,9 @@ type ContractBase = Omit<
                     readonly iv: { readonly bsonType: 'string' };
                     readonly payloadVersion: { readonly bsonType: 'double' };
                     readonly runId: { readonly bsonType: 'string' };
+                    readonly submissionRevision: { readonly bsonType: readonly ['null', 'double'] };
+                    readonly submissionToken: { readonly bsonType: readonly ['null', 'string'] };
+                    readonly submissionUntil: { readonly bsonType: readonly ['null', 'date'] };
                     readonly updatedAt: { readonly bsonType: readonly ['null', 'string'] };
                   };
                   readonly required: readonly [
@@ -9040,6 +9056,10 @@ type ContractBase = Omit<
                 readonly nullable: true;
                 readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/string@1' };
               };
+              readonly submissionRevision: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/double@1' };
+              };
               readonly submissionToken: {
                 readonly nullable: true;
                 readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/string@1' };
@@ -9103,6 +9123,7 @@ type ContractBase = Omit<
                 readonly startedAt: { readonly field: 'startedAt' };
                 readonly status: { readonly field: 'status' };
                 readonly submissionExpiresAt: { readonly field: 'submissionExpiresAt' };
+                readonly submissionRevision: { readonly field: 'submissionRevision' };
                 readonly submissionToken: { readonly field: 'submissionToken' };
                 readonly targetDescriptor: { readonly field: 'targetDescriptor' };
                 readonly updatedAt: { readonly field: 'updatedAt' };
@@ -9160,6 +9181,18 @@ type ContractBase = Omit<
                 readonly nullable: false;
                 readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/string@1' };
               };
+              readonly submissionRevision: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/double@1' };
+              };
+              readonly submissionToken: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/string@1' };
+              };
+              readonly submissionUntil: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/date@1' };
+              };
               readonly updatedAt: {
                 readonly nullable: true;
                 readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/string@1' };
@@ -9181,6 +9214,9 @@ type ContractBase = Omit<
                 readonly iv: { readonly field: 'iv' };
                 readonly payloadVersion: { readonly field: 'payloadVersion' };
                 readonly runId: { readonly field: 'runId' };
+                readonly submissionRevision: { readonly field: 'submissionRevision' };
+                readonly submissionToken: { readonly field: 'submissionToken' };
+                readonly submissionUntil: { readonly field: 'submissionUntil' };
                 readonly updatedAt: { readonly field: 'updatedAt' };
               };
             };

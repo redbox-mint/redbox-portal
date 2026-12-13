@@ -5,7 +5,7 @@ import { installProfileFixture } from './generation-profile-fixture';
 import { installModelFixture } from './generation-model-fixture';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
-import { Db, ObjectId } from 'mongodb';
+import { Collection, Db, ObjectId } from 'mongodb';
 import { generation } from '../../src/config/generation.config';
 import { Services as Persistence } from '../../src/services/GenerationPersistenceService';
 import { Services as Crypto } from '../../src/services/GenerationCryptoService';
@@ -259,6 +259,13 @@ const mongoUrl = process.env.GENERATION_RUN_TEST_MONGO_URL || process.env.MONGO_
   it('handles absent Waterline admission flags and counts exactly one competing retry', async () => {
     const repo = await open(),
       run = await repo.draft(draft());
+    await repo.createArtifact({
+      brandId,
+      runId: run.id,
+      expiresAt: run.artifactExpiresAt,
+      ...(await crypto.encrypt(brandId, run.id, {})),
+      contentKinds: ['questionDefaults'],
+    });
     const filter = { _id: new ObjectId(run.id) };
     await db
       .collection('generationrun')
@@ -387,16 +394,152 @@ const mongoUrl = process.env.GENERATION_RUN_TEST_MONGO_URL || process.env.MONGO_
       });
       return run;
     }
-    function execute(runId: string, value: string) {
+    function execute(runId: string, value: string, documentIds?: string[]) {
       return runs.execute({
         actor,
         brand: {},
         user: {},
         runId,
         answers: [{ id: 'q', value }],
+        ...(documentIds ? { documentIds, documentsReviewed: true } : {}),
         targetDraft: {},
         targetForm: draft().targetDescriptor,
       } as Parameters<typeof runs.execute>[0]);
+    }
+    // Suspend inside the driver, after every application-side ownership check.
+    function pauseArtifactWrite(kind: 'payload' | 'claim' | 'release') {
+      const stopped = Promise.withResolvers<void>(),
+        resume = Promise.withResolvers<void>();
+      const driver = Object.getPrototypeOf(db.collection('generationrunartifact')) as Collection;
+      const real = driver.updateOne;
+      let paused = false;
+      sinon.stub(driver, 'updateOne').callsFake(async function (this: Collection, filter, change, options) {
+        if (!paused && this.collectionName === 'generationrunartifact' && !Array.isArray(change)) {
+          const operation = change.$set?.ciphertext ? 'payload' : change.$set?.submissionToken ? 'claim' : 'release';
+          if (operation === kind) {
+            paused = true;
+            stopped.resolve();
+            await resume.promise;
+          }
+        }
+        return real.call(this, filter, change, options);
+      });
+      return { stopped: stopped.promise, resume: resume.resolve };
+    }
+
+    for (const mode of ['replacement-finished', 'replacement-preparing', 'cancelled', 'lease-expired']) {
+      it('rejects a delayed physical document removal after ' + mode, async () => {
+        const run = await create(),
+          repo = repository(app);
+        const key = { brandId, runId: run.id };
+        const doc = {
+          id: 'original',
+          name: 'note.txt',
+          contentHash: 'demo',
+          passages: [{ text: 'input', location: '1' }],
+        };
+        const before = await crypto.encrypt(brandId, run.id, { questions: [], documents: [doc] });
+        await db
+          .collection('generationrunartifact')
+          .updateOne(key, { $set: { ...before, contentKinds: ['documents'] } });
+        const gate = pauseArtifactWrite('payload');
+        const preparing = Promise.withResolvers<void>(),
+          go = Promise.withResolvers<void>();
+        context.callsFake(async ({ answers, documents }) => {
+          preparing.resolve();
+          if (mode === 'replacement-preparing') await go.promise;
+          return { answers, documents, sources: [], sourceEvidence: [], baseTargetDigest: 'replacement' };
+        });
+        const stale = runs.removeDocument(actor, run.id, doc.id);
+        let current: Promise<unknown> | undefined;
+        try {
+          await Promise.race([gate.stopped, stale.then(() => assert.fail('removal was not paused'))]);
+          if (mode === 'cancelled') await runs.requestCancel(actor, run.id);
+          else if (mode === 'lease-expired') {
+            await db.collection('generationrunartifact').updateOne(key, { $set: { submissionUntil: new Date(0) } });
+          } else {
+            await db
+              .collection('generationrun')
+              .updateOne({ _id: new ObjectId(run.id) }, { $set: { submissionExpiresAt: past } });
+            current = execute(run.id, 'replacement', [doc.id]);
+            if (mode === 'replacement-preparing') await Promise.race([preparing.promise, current]);
+            else await current;
+          }
+          gate.resume();
+          await assert.rejects(stale, { code: 'GENERATION_INVALID_STATE' });
+        } finally {
+          gate.resume();
+          go.resolve();
+          await current;
+        }
+        const row = await repo.run(run),
+          saved = await repo.artifact(key);
+        assert.ok(saved);
+        const payload = await crypto.decrypt<{ documents: unknown[]; frozenInput: unknown }>(
+          brandId,
+          run.id,
+          envelopeFromArtifact(saved)
+        );
+        assert.deepEqual(payload.documents, [doc]);
+        if (current) {
+          assert.equal(jobs.callCount, 1);
+          assert.equal(row?.status, 'queued');
+          assert.equal(row.inputDigest, canonicalHash(payload.frozenInput));
+        } else {
+          assert.equal(jobs.callCount, 0);
+          assert.equal(row?.status, mode === 'cancelled' ? 'cancelled' : 'draft');
+          assert.equal(saved.ciphertext, before.ciphertext);
+        }
+      });
+    }
+    it('completes revocation on a repeated cancellation even while the first revocation is delayed', async () => {
+      const run = await create(),
+        repo = repository(app);
+      assert.ok(await repo.reserve(run, 'old', false));
+      const snapshot = await repo.artifact({ brandId, runId: run.id });
+      assert.ok(snapshot);
+      const gate = pauseArtifactWrite('release');
+      const pending = runs.requestCancel(actor, run.id);
+      try {
+        await Promise.race([gate.stopped, pending.then(() => assert.fail('revocation was not paused'))]);
+        assert.equal((await runs.requestCancel(actor, run.id)).status, 'cancelled');
+        const changed = { ...(await crypto.encrypt(brandId, run.id, { documents: [] })), contentKinds: ['documents'] };
+        assert.equal(await repo.replace(snapshot, changed, 'old'), false);
+      } finally {
+        gate.resume();
+        await pending;
+      }
+    });
+    for (const kind of ['claim', 'release'] as const) {
+      it('does not let a delayed artifact ' + kind + ' displace a replacement owner', async () => {
+        const run = await create(),
+          repo = repository(app);
+        if (kind === 'release') assert.ok(await repo.reserve(run, 'old', false));
+        const gate = pauseArtifactWrite(kind);
+        const stale = kind === 'claim' ? repo.reserve(run, 'old', false) : repo.release(run, 'old');
+        try {
+          await Promise.race([gate.stopped, stale.then(() => assert.fail('ownership write was not paused'))]);
+          if (kind === 'claim')
+            await db
+              .collection('generationrun')
+              .updateOne({ _id: new ObjectId(run.id) }, { $set: { submissionExpiresAt: past } });
+          const observed = await repo.run(run);
+          assert.ok(observed);
+          assert.ok(await repo.reserve(observed, 'new', true));
+        } finally {
+          gate.resume();
+        }
+        const result = await stale;
+        if (kind === 'claim') assert.equal(result, false);
+        assert.ok(await repo.ownsSubmission(run, 'new'));
+        const key = { brandId, runId: run.id };
+        const artifact = await repo.artifact(key);
+        assert.ok(artifact);
+        const next = { ...(await crypto.encrypt(brandId, run.id, { documents: [] })), contentKinds: ['documents'] };
+        assert.equal(await repo.replace(artifact, next, 'old'), false);
+        assert.ok(await repo.replace(artifact, next, 'new'));
+        await repo.release(run, 'new');
+      });
     }
     it('serializes two draft submissions and document edits across the encrypted write and queue transition', async () => {
       const run = await create(),

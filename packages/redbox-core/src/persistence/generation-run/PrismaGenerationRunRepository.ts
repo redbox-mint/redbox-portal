@@ -9,7 +9,12 @@ import type { GenerationRunRepository } from './GenerationRunRepository';
 import { deadline, invalid, required, strings, validateDraft, validateChanges, validateEnvelope } from './validation';
 
 type Stored<T> = Omit<T, 'id'> & { _id: ObjectId };
-type Row = Stored<Run>;
+type Row = Stored<Run> & { submissionRevision?: number };
+type ArtifactRow = Stored<Artifact> & {
+  submissionRevision?: number;
+  submissionToken?: string | null;
+  submissionUntil?: Date;
+};
 const now = () => new Date().toISOString();
 function stamp() {
   const createdAt = now();
@@ -80,25 +85,53 @@ export function prismaGenerationRunRepository(
   enabled: () => boolean
 ): GenerationRunRepository {
   const runs = db.collection<Row>('generationrun');
-  const artifacts = db.collection<Stored<Artifact>>('generationrunartifact');
+  const artifacts = db.collection<ArtifactRow>('generationrunartifact');
   // Raw plans retain BSON dates, embedded JSON, explicit null and absent legacy fields.
   async function read<T>(collection: 'generationrun' | 'generationrunartifact', match: object, count = false) {
     const plan = client.raw
       .collection(collection)
-      .aggregate<T>([{ $match: match }, ...(count ? [{ $count: 'total' }] : [])])
+      .aggregate<T>([
+        { $match: match },
+        ...(count
+          ? [{ $count: 'total' }]
+          : collection === 'generationrunartifact'
+            ? [{ $project: { submissionRevision: 0, submissionToken: 0, submissionUntil: 0 } }]
+            : []),
+      ])
       .build();
     return (await client.runtime()).query(plan).toArray();
   }
   async function count(match: object) {
     return (await read<{ total: number }>('generationrun', match, true))[0]?.total ?? 0;
   }
+  // Keep the high-water mark even after release. A delayed claim cannot install
+  // an old token after a successor finishes, or after a terminal transition.
+  async function revoke(row: Row) {
+    const revision = row.submissionRevision;
+    if (!revision) return;
+    await artifacts.updateOne(
+      {
+        brandId: row.brandId,
+        runId: row._id.toHexString(),
+        $or: [{ submissionRevision: { $exists: false } }, { submissionRevision: { $lte: revision } }],
+      },
+      {
+        $set: { submissionRevision: revision },
+        $unset: { submissionToken: '', submissionUntil: '' },
+      }
+    );
+  }
   // Read-after-write cannot identify the winning delivery on standalone Mongo.
   async function update(filter: Filter<Row>, changes: Partial<Row> & { 'targetDescriptor.targetOid'?: string }) {
     const row = await runs.findOneAndUpdate(
       filter,
-      { $set: { ...changes, updatedAt: now() } },
+      {
+        $set: { ...changes, updatedAt: now() },
+        ...(changes.submissionToken ? { $inc: { submissionRevision: 1 } } : {}),
+      },
       { returnDocument: 'after', includeResultMetadata: false, ignoreUndefined: true }
     );
+    if (row && changes.submissionToken === null && changes.status !== 'queued') await revoke(row);
     return row ? decode(row) : null;
   }
   return {
@@ -225,7 +258,7 @@ export function prismaGenerationRunRepository(
       const pending = executing && run.status === 'failed';
       // A dead process cannot hold retry capacity forever. Reclaim only an expired
       // lease. Legacy pending retries with no token remain protected until expiry.
-      return !!(await update(
+      const claimed = await update(
         {
           ...owner,
           submissionToken: run.submissionToken ?? null,
@@ -238,7 +271,37 @@ export function prismaGenerationRunRepository(
           submissionExpiresAt: new Date(Date.now() + 5 * 60_000).toISOString(),
           admissionPending: pending,
         }
-      ));
+      );
+      if (!claimed) return false;
+      const revision = claimed.submissionRevision;
+      try {
+        if (!revision || !claimed.submissionExpiresAt) invalid();
+        // Only hand out a reservation after installing the physical write fence.
+        // A newer run revision always wins, including when both callers see
+        // identical ciphertext. The deadline uses Mongo time at write execution.
+        const result = await artifacts.updateOne(
+          {
+            brandId: run.brandId,
+            runId: run.id,
+            $or: [{ submissionRevision: { $exists: false } }, { submissionRevision: { $lt: revision } }],
+          },
+          {
+            $set: {
+              submissionRevision: revision,
+              submissionToken: token,
+              submissionUntil: new Date(
+                Math.min(Date.parse(claimed.submissionExpiresAt), Date.parse(claimed.artifactExpiresAt))
+              ),
+            },
+          }
+        );
+        if (result.matchedCount) return true;
+      } catch (error) {
+        await update(owner, unlocked);
+        throw error;
+      }
+      await update(owner, unlocked);
+      return false;
     },
     async ownsSubmission(run, token) {
       const current = now();
@@ -250,6 +313,16 @@ export function prismaGenerationRunRepository(
     },
     async release(run, token) {
       await update(submission(run, token), unlocked);
+    },
+    async revokeCancelled(run) {
+      required(run.initiatedByUserId);
+      const [cancelled] = await read<Row>('generationrun', {
+        ...scope(run),
+        initiatedByUserId: run.initiatedByUserId,
+        status: 'cancelled',
+      });
+      if (!cancelled) invalid();
+      await revoke(cancelled);
     },
     async expired(before) {
       required(before);
@@ -358,7 +431,8 @@ export function prismaGenerationRunRepository(
         expiresAtDate: deadline(input.expiresAt),
       });
     },
-    async replace(input, envelope) {
+    async replace(input, envelope, submissionToken) {
+      if (submissionToken !== undefined) required(submissionToken);
       validateEnvelope(envelope, false);
       const retention = envelope.expiresAt !== undefined;
       if (retention && (envelope.contentKinds.length !== 1 || envelope.contentKinds[0] !== 'candidate')) invalid();
@@ -371,9 +445,13 @@ export function prismaGenerationRunRepository(
         await artifacts.updateOne(
           {
             ...snapshot(input),
+            submissionToken: submissionToken ?? null,
+            ...(submissionToken
+              ? { $expr: { $and: [{ $gt: ['$submissionUntil', '$$NOW'] }, { $gt: ['$expiresAtDate', '$$NOW'] }] } }
+              : {}),
             ...(retention ? {} : { expiresAtDate: { $gt: new Date() }, expiresAt: { $gt: now() } }),
           },
-          { $set: changes },
+          { $set: changes, ...(submissionToken ? { $unset: { submissionToken: '', submissionUntil: '' } } : {}) },
           { ignoreUndefined: true }
         )
       ).matchedCount;

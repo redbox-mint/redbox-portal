@@ -70,6 +70,7 @@ export interface GenerationRunRepository {
   acknowledge(scope: Attempt, jobId: string): Promise<void>;
   reserve(run: Run, token: string, executing: boolean): Promise<boolean>;
   release(run: Run, token: string): Promise<void>;
+  revokeCancelled(run: Run): Promise<void>;
   ownsSubmission(run: Run, token: string): Promise<boolean>;
   expired(before: string): Promise<Run[]>;
   settle(run: Run, before: string, next: 'failed' | 'completed' | 'expired' | 'cancelled'): Promise<Run | null>;
@@ -88,7 +89,7 @@ export interface GenerationRunRepository {
   finish(owner: Owner, committedAt?: string): Promise<Run | null>;
   artifact(key: Key): Promise<Artifact | null>;
   createArtifact(input: Key & Envelope & { expiresAt: string }): Promise<void>;
-  replace(snapshot: Snapshot, input: Envelope & { expiresAt?: string }): Promise<boolean>;
+  replace(snapshot: Snapshot, input: Envelope & { expiresAt?: string }, submissionToken?: string): Promise<boolean>;
   remove(snapshot: Snapshot): Promise<void>;
   repairRetention(): Promise<void>;
 }

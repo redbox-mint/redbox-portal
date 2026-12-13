@@ -63,6 +63,9 @@ export function installRunFixture() {
         admissionPending: false,
       });
     },
+    async revokeCancelled() {
+      /* The in-memory fixture has no separate artifact lease. */
+    },
     expired: async before =>
       requireWaterlineRows(
         await GenerationRun.find({ artifactExpiresAt: { '<=': before }, status: { in: [...active, 'failed'] } }),

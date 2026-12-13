@@ -208,7 +208,7 @@ export namespace Services {
         }
         const saved = await runStore().replace(artifact, {
           ...envelope, contentKinds: [...new Set([...artifact.contentKinds, 'documents'])],
-        });
+        }, token);
         if (!saved) throw new GenerationError('GENERATION_INVALID_STATE', 'Generation context changed concurrently');
         return this.getForActor(actor, runId);
       });
@@ -293,7 +293,7 @@ export namespace Services {
         }
         const saved = await runStore().replace(artifact, {
           ...envelope, contentKinds: ['questionDefaults', 'frozenInput', 'completionValues', ...(documents.length ? ['documents'] : [])],
-        });
+        }, token);
         if (!saved) throw new GenerationError('GENERATION_INVALID_STATE', 'Generation context changed concurrently');
         const persistence = requireService<PersistenceLike>('generationpersistenceservice', ['transitionRun']);
         const attemptCount = run.attemptCount + 1;
@@ -322,7 +322,11 @@ export namespace Services {
 
     public async requestCancel(actor: GenerationActorContext, runId: string): Promise<GenerationRunView> {
       const run = await this.findActorRun(actor, runId);
-      if (run.status === 'cancelled') return this.getForActor(actor, runId);
+      if (run.status === 'cancelled') {
+        // A previous caller may have stopped between the two standalone writes.
+        await runStore().revokeCancelled(run);
+        return this.getForActor(actor, runId);
+      }
       const persistence = requireService<PersistenceLike>('generationpersistenceservice', ['transitionRun']);
       if (run.status === 'draft') {
         await persistence.transitionRun(actor.brandId, runId, 'draft', 'cancelled', { cancelRequestedAt: new Date().toISOString() }, run.attemptCount);

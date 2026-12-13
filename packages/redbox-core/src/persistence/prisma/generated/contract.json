@@ -4975,6 +4975,13 @@
                   "kind": "scalar"
                 }
               },
+              "submissionRevision": {
+                "nullable": true,
+                "type": {
+                  "codecId": "mongo/double@1",
+                  "kind": "scalar"
+                }
+              },
               "submissionToken": {
                 "nullable": true,
                 "type": {
@@ -5128,6 +5135,9 @@
                 "submissionExpiresAt": {
                   "field": "submissionExpiresAt"
                 },
+                "submissionRevision": {
+                  "field": "submissionRevision"
+                },
                 "submissionToken": {
                   "field": "submissionToken"
                 },
@@ -5229,6 +5239,27 @@
                   "kind": "scalar"
                 }
               },
+              "submissionRevision": {
+                "nullable": true,
+                "type": {
+                  "codecId": "mongo/double@1",
+                  "kind": "scalar"
+                }
+              },
+              "submissionToken": {
+                "nullable": true,
+                "type": {
+                  "codecId": "mongo/string@1",
+                  "kind": "scalar"
+                }
+              },
+              "submissionUntil": {
+                "nullable": true,
+                "type": {
+                  "codecId": "mongo/date@1",
+                  "kind": "scalar"
+                }
+              },
               "updatedAt": {
                 "nullable": true,
                 "type": {
@@ -5276,6 +5307,15 @@
                 },
                 "runId": {
                   "field": "runId"
+                },
+                "submissionRevision": {
+                  "field": "submissionRevision"
+                },
+                "submissionToken": {
+                  "field": "submissionToken"
+                },
+                "submissionUntil": {
+                  "field": "submissionUntil"
                 },
                 "updatedAt": {
                   "field": "updatedAt"
@@ -12876,6 +12916,12 @@
                         "string"
                       ]
                     },
+                    "submissionRevision": {
+                      "bsonType": [
+                        "null",
+                        "double"
+                      ]
+                    },
                     "submissionToken": {
                       "bsonType": [
                         "null",
@@ -12994,6 +13040,24 @@
                     },
                     "runId": {
                       "bsonType": "string"
+                    },
+                    "submissionRevision": {
+                      "bsonType": [
+                        "null",
+                        "double"
+                      ]
+                    },
+                    "submissionToken": {
+                      "bsonType": [
+                        "null",
+                        "string"
+                      ]
+                    },
+                    "submissionUntil": {
+                      "bsonType": [
+                        "null",
+                        "date"
+                      ]
                     },
                     "updatedAt": {
                       "bsonType": [
@@ -16042,7 +16106,7 @@
         "kind": "mongo-database"
       }
     },
-    "storageHash": "26441494a4a033d7800bc8607d11d1efb5712fe0aae386baf882c0b624285e4a"
+    "storageHash": "f22412b395ea46bbccade550191b3c04d0475d87afbc28ef22476e7ed8673086"
   },
   "capabilities": {},
   "extensions": {},
