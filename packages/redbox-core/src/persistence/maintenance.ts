@@ -18,6 +18,7 @@ export async function prepareSelectedPersistenceIndexes(
   const reference = require('./reference/preflight') as typeof import('./reference/preflight');
   const configuration = require('./configuration/preflight') as typeof import('./configuration/preflight');
   const progress = require('./progress/preflight') as typeof import('./progress/preflight');
+  const { savedGridPreflight } = require('./saved-grid/preflight') as typeof import('./saved-grid/preflight');
   const harvest = require('./harvest/preflight') as typeof import('./harvest/preflight');
   const siem = require('./siem/preflight') as typeof import('./siem/preflight');
   const figshare = require('./figshare/preflight') as typeof import('./figshare/preflight');
@@ -71,6 +72,7 @@ export async function prepareSelectedPersistenceIndexes(
       inspect: progress.inspectProgressPersistence,
       ensure: progress.ensureProgressPersistenceIndexes,
     },
+    { group: 'saved-grid', ...savedGridPreflight },
     { group: 'harvest', inspect: harvest.inspectHarvestPersistence, ensure: harvest.ensureHarvestPersistenceIndexes },
     { group: 'siem', inspect: siem.inspectSiemPersistence, ensure: siem.ensureSiemPersistenceIndexes },
     {

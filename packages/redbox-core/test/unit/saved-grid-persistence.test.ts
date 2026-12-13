@@ -1,8 +1,10 @@
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
-import { ObjectId } from 'mongodb';
+import { MongoClient, ObjectId } from 'mongodb';
+import { prepareSelectedPersistenceIndexes } from '../../src/persistence/maintenance';
 import {
   initializePersistence,
+  persistenceReady,
   cleanupPersistence,
   mongoDatabase,
   initializeSavedGridPersistence,
@@ -33,6 +35,70 @@ const visual: SavedGridDefinition = {
 
 (process.env.MONGO_TEST_URL ? describe : describe.skip)('saved grids on managed Mongo', function () {
   this.timeout(30000);
+  it('rejects non-simple scope equality before any DDL and can restart after failed startup', async function () {
+    // The recovery path prepares every selected group's indexes across both databases.
+    this.timeout(120000);
+    const url = new URL(process.env.MONGO_TEST_URL!);
+    const client = new MongoClient(url.href);
+    const name = 'grid_preflight_' + randomUUID().replaceAll('-', '');
+    const db = client.db(name);
+    const storage = client.db(name + '_storage');
+    const datastore = (database: string) => {
+      url.pathname = '/' + database;
+      return { url: url.href };
+    };
+    const app = {
+      config: { datastores: { mongodb: datastore(name), redboxStorage: datastore(storage.databaseName) } },
+    } as unknown as Sails.Application;
+    try {
+      const grids = await db.createCollection('savedgrid', { collation: { locale: 'en', strength: 2 } });
+      const row = { _id: new ObjectId(), ...scope, revision: 1, definition: visual };
+      await grids.insertOne(row);
+      for (const mode of ['inspect', 'ensure'] as const) {
+        await assert.rejects(prepareSelectedPersistenceIndexes(app, mode), { code: 'collation' });
+        assert.deepEqual(
+          (await db.listCollections().toArray()).map(c => c.name),
+          ['savedgrid']
+        );
+        assert.deepEqual(await storage.listCollections().toArray(), []);
+      }
+      await assert.rejects(initializeSavedGridPersistence(app), { code: 'collation' });
+      assert.equal(persistenceReady(app), false);
+      assert.throws(() => getSavedGridRepository(app), { code: 'not-initialized' });
+      assert.deepEqual(await grids.findOne(), row);
+      assert.deepEqual(
+        (await grids.indexes()).map(index => index.name),
+        ['_id_']
+      );
+
+      await grids.rename('incompatible_fixture');
+      await initializeSavedGridPersistence(app);
+      const first = getSavedGridRepository(app);
+      assert.equal((await prepareSelectedPersistenceIndexes(app, 'ensure')).ready, true);
+      assert.equal(await db.listCollections({ name: 'savedgrid' }).hasNext(), false);
+      await cleanupPersistence(app);
+
+      const compatible = await db.createCollection('savedgrid');
+      await compatible.insertOne(row);
+      await initializeSavedGridPersistence(app);
+      const id = row._id.toHexString();
+      await assert.rejects(first.read(scope, id), { code: 'lifecycle' });
+      assert.equal((await getSavedGridRepository(app).read(scope, id))?.id, id);
+      assert.equal((await prepareSelectedPersistenceIndexes(app, 'inspect')).ready, true);
+      assert.deepEqual(
+        (await compatible.indexes()).map(index => index.name),
+        ['_id_']
+      );
+    } finally {
+      try {
+        await cleanupPersistence(app);
+        await Promise.all([db.dropDatabase(), storage.dropDatabase()]);
+      } finally {
+        await client.close();
+      }
+    }
+  });
+
   for (const upgrade of [false, true]) {
     it(
       upgrade
