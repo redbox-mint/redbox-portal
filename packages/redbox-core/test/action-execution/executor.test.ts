@@ -1,7 +1,7 @@
 import { Context, Effect, Fiber } from 'effect';
 import * as TestClock from 'effect/testing/TestClock';
 import { expect } from 'chai';
-import { Observable, of } from 'rxjs';
+import { Observable, of, type Observer } from 'rxjs';
 import {
   ActionTransientFailure,
   createActionExecutionOperation,
@@ -621,4 +621,46 @@ describe('action execution shutdown', () => {
       if (exit._tag === 'Success') expect(exit.value).to.equal(1);
     }
   });
+});
+
+describe('legacy Observable forwarding subscriptions', () => {
+  class ForwardingObservable extends Observable<number> {
+    override subscribe(observer?: Partial<Observer<number>> | ((value: number) => void) | null) {
+      if (!observer || typeof observer === 'function') return super.subscribe(observer);
+      return super.subscribe({
+        next: value => observer.next?.(value),
+        error: (error: unknown) => observer.error?.(error),
+        complete: () => observer.complete?.(),
+      });
+    }
+  }
+
+  for (const mode of ['sync', 'async', 'timeout', 'owned', 'sync failure', 'async failure']) {
+    it(`releases the returned subscription exactly once on ${mode}`, async () => {
+      const supervisor = createActionExecutionSupervisor();
+      let calls = 0;
+      let released = 0;
+      const source = new ForwardingObservable(subscriber => {
+        calls++;
+        if (mode.startsWith('sync')) subscriber.next(1);
+        else if (mode !== 'timeout') setImmediate(() => subscriber.next(1));
+        return () => {
+          released++;
+          if (mode.endsWith('failure')) throw Error('teardown');
+        };
+      });
+      const action = legacyHookToEffect(() => source, { value: true }, {
+        supervisor,
+        runLegacyWork: mode === 'owned' ? operation => operation() : undefined,
+      });
+      const exit = await Effect.runPromiseExit(
+        action.pipe(Effect.timeoutOrElse({ duration: '100 millis', orElse: () => Effect.succeed('timeout') }))
+      );
+      await supervisor.drain();
+      expect(calls).to.equal(1);
+      expect(released).to.equal(1);
+      expect(exit._tag).to.equal(mode.endsWith('failure') ? 'Failure' : 'Success');
+      if (exit._tag === 'Success') expect(exit.value).to.equal(mode === 'timeout' ? 'timeout' : 1);
+    });
+  }
 });

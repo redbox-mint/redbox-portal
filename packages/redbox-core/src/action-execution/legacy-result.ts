@@ -41,7 +41,9 @@ function observableEffect(observable: Observable<unknown>): Effect.Effect<unknow
       complete: () => settle(Effect.fail(new Error('Observable hook completed without a value'))),
     });
     try {
-      observable.subscribe(subscriber);
+      // A forwarding Observable may return a separate subscription. RxJS add
+      // ignores self and immediately tears down additions after sync closure.
+      subscriber.add(observable.subscribe(subscriber));
     } catch (error) {
       settle(Effect.fail(error));
       result = Effect.fail(error);
