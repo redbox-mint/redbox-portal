@@ -93,3 +93,9 @@ When moving from an evaluation setup to a production environment, consider the f
 - **Regular Updates**: Keep your Docker images, RedBox Portal application, and all dependencies up to date to ensure you have the latest features and security patches.
 
 By following these considerations, you can ensure a stable and secure production environment for your RedBox Portal deployment.
+
+### Versioned record rendition jobs
+
+Before upgrading an existing Mongo database, stop portal and worker writers and run `npm run persistence:indexes -- --inspect` with the deployment datastore configuration. The `rendition-job` group inspects `recordrenditionjob` in the application database. Resolve duplicate brandId, oid, rendition and revision combinations and conflicting definitions before running `npm run persistence:indexes -- --ensure`. Preserve the published artifact and any outstanding reservations when reconciling versions. Repeat inspection before starting workers. Startup checks readiness without modifying rows or indexes.
+
+The unique index uses ascending `{ brandId: 1, oid: 1, rendition: 1, revision: 1 }`. The ascending `{ leaseUntil: 1, rendition: 1 }` index requires `{ leaseUntil: { $exists: true } }` as its partial filter. Never configure TTL. The numeric millisecond deadline schedules retries and allows expired work to be reclaimed. Fresh volumes use the Mongo initialization script.

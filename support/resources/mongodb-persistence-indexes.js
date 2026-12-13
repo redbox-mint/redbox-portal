@@ -142,3 +142,7 @@ application.getCollection('exportjob').createIndex({ status: 1, expiresAt: 1 });
 application.getCollection('exportjob').createIndex({ status: 1, createdAt: 1, enqueuedAt: 1 });
 application.getCollection('exportjob').createIndex({ status: 1, enqueuedAt: 1 });
 application.getCollection('exportjob').createIndex({ diskName: 1, objectKey: 1 });
+
+// Versioned renditions use numeric lease deadlines for scheduling, never TTL.
+application.getCollection('recordrenditionjob').createIndex({ brandId: 1, oid: 1, rendition: 1, revision: 1 }, { unique: true });
+application.getCollection('recordrenditionjob').createIndex({ leaseUntil: 1, rendition: 1 }, { partialFilterExpression: { leaseUntil: { $exists: true } } });

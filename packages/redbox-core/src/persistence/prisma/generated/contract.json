@@ -132,6 +132,10 @@
       "model": "PathRule",
       "namespace": "__unbound__"
     },
+    "recordrenditionjob": {
+      "model": "RecordRenditionJob",
+      "namespace": "__unbound__"
+    },
     "recordtype": {
       "model": "RecordType",
       "namespace": "__unbound__"
@@ -5121,6 +5125,146 @@
                 },
                 "updatedAt": {
                   "field": "updatedAt"
+                }
+              }
+            }
+          },
+          "RecordRenditionJob": {
+            "fields": {
+              "_id": {
+                "nullable": false,
+                "type": {
+                  "codecId": "mongo/objectId@1",
+                  "kind": "scalar"
+                }
+              },
+              "artifactId": {
+                "nullable": true,
+                "type": {
+                  "codecId": "mongo/string@1",
+                  "kind": "scalar"
+                }
+              },
+              "attempts": {
+                "nullable": true,
+                "type": {
+                  "codecId": "mongo/double@1",
+                  "kind": "scalar"
+                }
+              },
+              "brandId": {
+                "nullable": false,
+                "type": {
+                  "codecId": "mongo/string@1",
+                  "kind": "scalar"
+                }
+              },
+              "fileId": {
+                "nullable": true,
+                "type": {
+                  "codecId": "mongo/string@1",
+                  "kind": "scalar"
+                }
+              },
+              "leaseId": {
+                "nullable": true,
+                "type": {
+                  "codecId": "mongo/string@1",
+                  "kind": "scalar"
+                }
+              },
+              "leaseUntil": {
+                "nullable": true,
+                "type": {
+                  "codecId": "mongo/double@1",
+                  "kind": "scalar"
+                }
+              },
+              "oid": {
+                "nullable": false,
+                "type": {
+                  "codecId": "mongo/string@1",
+                  "kind": "scalar"
+                }
+              },
+              "renderOptions": {
+                "nullable": true,
+                "type": {
+                  "codecId": "mongo/json@1",
+                  "kind": "scalar"
+                }
+              },
+              "rendition": {
+                "nullable": false,
+                "type": {
+                  "codecId": "mongo/string@1",
+                  "kind": "scalar"
+                }
+              },
+              "retiredArtifactIds": {
+                "nullable": true,
+                "type": {
+                  "codecId": "mongo/json@1",
+                  "kind": "scalar"
+                }
+              },
+              "revision": {
+                "nullable": false,
+                "type": {
+                  "codecId": "mongo/double@1",
+                  "kind": "scalar"
+                }
+              },
+              "status": {
+                "nullable": false,
+                "type": {
+                  "codecId": "mongo/string@1",
+                  "kind": "scalar"
+                }
+              }
+            },
+            "relations": {},
+            "storage": {
+              "collection": "recordrenditionjob",
+              "fields": {
+                "_id": {
+                  "field": "_id"
+                },
+                "artifactId": {
+                  "field": "artifactId"
+                },
+                "attempts": {
+                  "field": "attempts"
+                },
+                "brandId": {
+                  "field": "brandId"
+                },
+                "fileId": {
+                  "field": "fileId"
+                },
+                "leaseId": {
+                  "field": "leaseId"
+                },
+                "leaseUntil": {
+                  "field": "leaseUntil"
+                },
+                "oid": {
+                  "field": "oid"
+                },
+                "renderOptions": {
+                  "field": "renderOptions"
+                },
+                "rendition": {
+                  "field": "rendition"
+                },
+                "retiredArtifactIds": {
+                  "field": "retiredArtifactIds"
+                },
+                "revision": {
+                  "field": "revision"
+                },
+                "status": {
+                  "field": "status"
                 }
               }
             }
@@ -10538,6 +10682,100 @@
                 "validationLevel": "strict"
               }
             },
+            "recordrenditionjob": {
+              "kind": "mongo-collection",
+              "validator": {
+                "jsonSchema": {
+                  "additionalProperties": false,
+                  "bsonType": "object",
+                  "properties": {
+                    "_id": {
+                      "bsonType": "objectId"
+                    },
+                    "artifactId": {
+                      "bsonType": [
+                        "null",
+                        "string"
+                      ]
+                    },
+                    "attempts": {
+                      "bsonType": [
+                        "null",
+                        "double"
+                      ]
+                    },
+                    "brandId": {
+                      "bsonType": "string"
+                    },
+                    "fileId": {
+                      "bsonType": [
+                        "null",
+                        "string"
+                      ]
+                    },
+                    "leaseId": {
+                      "bsonType": [
+                        "null",
+                        "string"
+                      ]
+                    },
+                    "leaseUntil": {
+                      "bsonType": [
+                        "null",
+                        "double"
+                      ]
+                    },
+                    "oid": {
+                      "bsonType": "string"
+                    },
+                    "renderOptions": {
+                      "bsonType": [
+                        "object",
+                        "array",
+                        "string",
+                        "double",
+                        "int",
+                        "long",
+                        "bool",
+                        "null"
+                      ]
+                    },
+                    "rendition": {
+                      "bsonType": "string"
+                    },
+                    "retiredArtifactIds": {
+                      "bsonType": [
+                        "object",
+                        "array",
+                        "string",
+                        "double",
+                        "int",
+                        "long",
+                        "bool",
+                        "null"
+                      ]
+                    },
+                    "revision": {
+                      "bsonType": "double"
+                    },
+                    "status": {
+                      "bsonType": "string"
+                    }
+                  },
+                  "required": [
+                    "_id",
+                    "brandId",
+                    "oid",
+                    "rendition",
+                    "revision",
+                    "status"
+                  ]
+                },
+                "kind": "mongo-validator",
+                "validationAction": "error",
+                "validationLevel": "strict"
+              }
+            },
             "recordtype": {
               "indexes": [
                 {
@@ -12133,7 +12371,7 @@
         "kind": "mongo-database"
       }
     },
-    "storageHash": "5c2d94c0d187f1a2b99247540a353bfa8d9bebd405e0927ab5e4c81687f05706"
+    "storageHash": "58115541b6f55934d8873dfc3f95b7c6f31921fb3a6e504d23feb6d202689d26"
   },
   "capabilities": {},
   "extensions": {},

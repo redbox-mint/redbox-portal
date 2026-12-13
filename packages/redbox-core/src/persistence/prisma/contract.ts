@@ -2,6 +2,24 @@ import { defineContract, field, index, model } from '@prisma/orm-mongo/contract-
 
 export const contract = defineContract({
   models: {
+    RecordRenditionJob: model('RecordRenditionJob', {
+      collection: 'recordrenditionjob',
+      fields: {
+        _id: field.objectId(),
+        brandId: field.string(),
+        oid: field.string(),
+        revision: field.double(),
+        rendition: field.string(),
+        status: field.string(),
+        fileId: field.string().optional(),
+        artifactId: field.string().optional(),
+        retiredArtifactIds: field.json().optional(),
+        attempts: field.double().optional(),
+        renderOptions: field.json().optional(),
+        leaseId: field.string().optional(),
+        leaseUntil: field.double().optional(),
+      },
+    }),
     ExportJob: model('ExportJob', {
       collection: 'exportjob',
       fields: {

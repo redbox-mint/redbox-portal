@@ -462,3 +462,12 @@ export function inspectExportJobPersistence(app: Sails.Application): Promise<Per
 export function ensureExportJobPersistenceIndexes(app: Sails.Application): Promise<PersistenceIndexInspection[]> {
   return (require('./export-job/preflight') as typeof import('./export-job/preflight')).ensureExportJobPersistenceIndexes(app);
 }
+
+export { initializeRenditionJobPersistence, getRenditionJobRepository } from './rendition-job/runtime';
+export function inspectRenditionJobPersistence(app: Sails.Application): Promise<PersistenceIndexInspection[]> {
+  return (require('./rendition-job/preflight') as typeof import('./rendition-job/preflight')).inspectRenditionJobPersistence(app);
+}
+
+export function ensureRenditionJobPersistenceIndexes(app: Sails.Application): Promise<PersistenceIndexInspection[]> {
+  return (require('./rendition-job/preflight') as typeof import('./rendition-job/preflight')).ensureRenditionJobPersistenceIndexes(app);
+}

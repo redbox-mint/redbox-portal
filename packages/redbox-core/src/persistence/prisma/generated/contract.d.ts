@@ -18,7 +18,7 @@ import type {
 } from '@prisma/orm-mongo/contract/types';
 
 export type StorageHash =
-  StorageHashBase<'5c2d94c0d187f1a2b99247540a353bfa8d9bebd405e0927ab5e4c81687f05706'>;
+  StorageHashBase<'58115541b6f55934d8873dfc3f95b7c6f31921fb3a6e504d23feb6d202689d26'>;
 export type ExecutionHash = ExecutionHashBase<string>;
 export type ProfileHash =
   ProfileHashBase<'251b3ce23f6c9f561892e7c1af9d2cc941a13d64ba1aa7226b90036b09568cc3'>;
@@ -551,6 +551,21 @@ export type FieldOutputTypes = {
       readonly solrQuery: CodecTypes['mongo/json@1']['output'] | null;
       readonly title: CodecTypes['mongo/string@1']['output'] | null;
       readonly updatedAt: CodecTypes['mongo/string@1']['output'] | null;
+    };
+    readonly RecordRenditionJob: {
+      readonly _id: CodecTypes['mongo/objectId@1']['output'];
+      readonly artifactId: CodecTypes['mongo/string@1']['output'] | null;
+      readonly attempts: CodecTypes['mongo/double@1']['output'] | null;
+      readonly brandId: CodecTypes['mongo/string@1']['output'];
+      readonly fileId: CodecTypes['mongo/string@1']['output'] | null;
+      readonly leaseId: CodecTypes['mongo/string@1']['output'] | null;
+      readonly leaseUntil: CodecTypes['mongo/double@1']['output'] | null;
+      readonly oid: CodecTypes['mongo/string@1']['output'];
+      readonly renderOptions: CodecTypes['mongo/json@1']['output'] | null;
+      readonly rendition: CodecTypes['mongo/string@1']['output'];
+      readonly retiredArtifactIds: CodecTypes['mongo/json@1']['output'] | null;
+      readonly revision: CodecTypes['mongo/double@1']['output'];
+      readonly status: CodecTypes['mongo/string@1']['output'];
     };
     readonly RecordType: {
       readonly _id: CodecTypes['mongo/objectId@1']['output'];
@@ -1293,6 +1308,21 @@ export type FieldInputTypes = {
       readonly solrQuery: CodecTypes['mongo/json@1']['input'] | null;
       readonly title: CodecTypes['mongo/string@1']['input'] | null;
       readonly updatedAt: CodecTypes['mongo/string@1']['input'] | null;
+    };
+    readonly RecordRenditionJob: {
+      readonly _id: CodecTypes['mongo/objectId@1']['input'];
+      readonly artifactId: CodecTypes['mongo/string@1']['input'] | null;
+      readonly attempts: CodecTypes['mongo/double@1']['input'] | null;
+      readonly brandId: CodecTypes['mongo/string@1']['input'];
+      readonly fileId: CodecTypes['mongo/string@1']['input'] | null;
+      readonly leaseId: CodecTypes['mongo/string@1']['input'] | null;
+      readonly leaseUntil: CodecTypes['mongo/double@1']['input'] | null;
+      readonly oid: CodecTypes['mongo/string@1']['input'];
+      readonly renderOptions: CodecTypes['mongo/json@1']['input'] | null;
+      readonly rendition: CodecTypes['mongo/string@1']['input'];
+      readonly retiredArtifactIds: CodecTypes['mongo/json@1']['input'] | null;
+      readonly revision: CodecTypes['mongo/double@1']['input'];
+      readonly status: CodecTypes['mongo/string@1']['input'];
     };
     readonly RecordType: {
       readonly _id: CodecTypes['mongo/objectId@1']['input'];
@@ -2069,6 +2099,22 @@ export namespace Models {
     updatedAt: CodecTypes['mongo/string@1']['output'] | null;
     readonly [RelationKeys]?: never;
   };
+  export type unbound_RecordRenditionJob = {
+    _id: CodecTypes['mongo/objectId@1']['output'];
+    artifactId: CodecTypes['mongo/string@1']['output'] | null;
+    attempts: CodecTypes['mongo/double@1']['output'] | null;
+    brandId: CodecTypes['mongo/string@1']['output'];
+    fileId: CodecTypes['mongo/string@1']['output'] | null;
+    leaseId: CodecTypes['mongo/string@1']['output'] | null;
+    leaseUntil: CodecTypes['mongo/double@1']['output'] | null;
+    oid: CodecTypes['mongo/string@1']['output'];
+    renderOptions: CodecTypes['mongo/json@1']['output'] | null;
+    rendition: CodecTypes['mongo/string@1']['output'];
+    retiredArtifactIds: CodecTypes['mongo/json@1']['output'] | null;
+    revision: CodecTypes['mongo/double@1']['output'];
+    status: CodecTypes['mongo/string@1']['output'];
+    readonly [RelationKeys]?: never;
+  };
   export type unbound_RecordType = {
     _id: CodecTypes['mongo/objectId@1']['output'];
     branding: CodecTypes['mongo/objectId@1']['output'] | null;
@@ -2335,6 +2381,7 @@ export declare const models: {
     NamedQuery: Models.unbound_NamedQuery;
     PathRule: Models.unbound_PathRule;
     RBReport: Models.unbound_RBReport;
+    RecordRenditionJob: Models.unbound_RecordRenditionJob;
     RecordType: Models.unbound_RecordType;
     Role: Models.unbound_Role;
     RoleMembership: Models.unbound_RoleMembership;
@@ -3830,6 +3877,63 @@ type ContractBase = Omit<
                 readonly validationLevel: 'strict';
               };
             };
+            readonly recordrenditionjob: {
+              readonly kind: 'mongo-collection';
+              readonly validator: {
+                readonly jsonSchema: {
+                  readonly additionalProperties: false;
+                  readonly bsonType: 'object';
+                  readonly properties: {
+                    readonly _id: { readonly bsonType: 'objectId' };
+                    readonly artifactId: { readonly bsonType: readonly ['null', 'string'] };
+                    readonly attempts: { readonly bsonType: readonly ['null', 'double'] };
+                    readonly brandId: { readonly bsonType: 'string' };
+                    readonly fileId: { readonly bsonType: readonly ['null', 'string'] };
+                    readonly leaseId: { readonly bsonType: readonly ['null', 'string'] };
+                    readonly leaseUntil: { readonly bsonType: readonly ['null', 'double'] };
+                    readonly oid: { readonly bsonType: 'string' };
+                    readonly renderOptions: {
+                      readonly bsonType: readonly [
+                        'object',
+                        'array',
+                        'string',
+                        'double',
+                        'int',
+                        'long',
+                        'bool',
+                        'null',
+                      ];
+                    };
+                    readonly rendition: { readonly bsonType: 'string' };
+                    readonly retiredArtifactIds: {
+                      readonly bsonType: readonly [
+                        'object',
+                        'array',
+                        'string',
+                        'double',
+                        'int',
+                        'long',
+                        'bool',
+                        'null',
+                      ];
+                    };
+                    readonly revision: { readonly bsonType: 'double' };
+                    readonly status: { readonly bsonType: 'string' };
+                  };
+                  readonly required: readonly [
+                    '_id',
+                    'brandId',
+                    'oid',
+                    'rendition',
+                    'revision',
+                    'status',
+                  ];
+                };
+                readonly kind: 'mongo-validator';
+                readonly validationAction: 'error';
+                readonly validationLevel: 'strict';
+              };
+            };
             readonly recordtype: {
               readonly indexes: readonly [
                 {
@@ -4762,6 +4866,10 @@ type ContractBase = Omit<
     readonly pathrule: {
       readonly namespace: '__unbound__' & NamespaceId;
       readonly model: 'PathRule';
+    };
+    readonly recordrenditionjob: {
+      readonly namespace: '__unbound__' & NamespaceId;
+      readonly model: 'RecordRenditionJob';
     };
     readonly recordtype: {
       readonly namespace: '__unbound__' & NamespaceId;
@@ -7454,6 +7562,81 @@ type ContractBase = Omit<
                 readonly solrQuery: { readonly field: 'solrQuery' };
                 readonly title: { readonly field: 'title' };
                 readonly updatedAt: { readonly field: 'updatedAt' };
+              };
+            };
+          };
+          readonly RecordRenditionJob: {
+            readonly fields: {
+              readonly _id: {
+                readonly nullable: false;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/objectId@1' };
+              };
+              readonly artifactId: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/string@1' };
+              };
+              readonly attempts: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/double@1' };
+              };
+              readonly brandId: {
+                readonly nullable: false;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/string@1' };
+              };
+              readonly fileId: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/string@1' };
+              };
+              readonly leaseId: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/string@1' };
+              };
+              readonly leaseUntil: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/double@1' };
+              };
+              readonly oid: {
+                readonly nullable: false;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/string@1' };
+              };
+              readonly renderOptions: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/json@1' };
+              };
+              readonly rendition: {
+                readonly nullable: false;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/string@1' };
+              };
+              readonly retiredArtifactIds: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/json@1' };
+              };
+              readonly revision: {
+                readonly nullable: false;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/double@1' };
+              };
+              readonly status: {
+                readonly nullable: false;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/string@1' };
+              };
+            };
+            readonly relations: Record<string, never>;
+            readonly storage: {
+              readonly collection: 'recordrenditionjob';
+              readonly fields: {
+                readonly _id: { readonly field: '_id' };
+                readonly artifactId: { readonly field: 'artifactId' };
+                readonly attempts: { readonly field: 'attempts' };
+                readonly brandId: { readonly field: 'brandId' };
+                readonly fileId: { readonly field: 'fileId' };
+                readonly leaseId: { readonly field: 'leaseId' };
+                readonly leaseUntil: { readonly field: 'leaseUntil' };
+                readonly oid: { readonly field: 'oid' };
+                readonly renderOptions: { readonly field: 'renderOptions' };
+                readonly rendition: { readonly field: 'rendition' };
+                readonly retiredArtifactIds: { readonly field: 'retiredArtifactIds' };
+                readonly revision: { readonly field: 'revision' };
+                readonly status: { readonly field: 'status' };
               };
             };
           };

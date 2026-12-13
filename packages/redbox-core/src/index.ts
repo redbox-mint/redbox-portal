@@ -454,9 +454,13 @@ export type {
 export {
   initializeSavedGridPersistence,
   getSavedGridRepository,
+  initializeRenditionJobPersistence,
   initializeExportJobPersistence,
+  getRenditionJobRepository,
   getExportJobRepository,
+  inspectRenditionJobPersistence,
   inspectExportJobPersistence,
+  ensureRenditionJobPersistenceIndexes,
   ensureExportJobPersistenceIndexes,
   initializeEmailPersistence,
   getEmailRepository,
@@ -467,6 +471,7 @@ export {
   inspectBrandingPersistence,
   ensureBrandingPersistenceIndexes,
 } from './persistence/runtime';
+export type { RenditionJobRepository } from './persistence/rendition-job/RenditionJobRepository';
 export type { ExportJobRepository, ExportScope, ExportFailureTarget } from './persistence/export-job/ExportJobRepository';
 export type { SavedGridRepository, StoredGrid } from './persistence/saved-grid/SavedGridRepository';
 export type { EmailRepository, Live as EmailLiveRow, DraftRow as EmailDraftRow, EmailHistoryRow } from './persistence/email/EmailRepository';

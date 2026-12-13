@@ -1,24 +1,7 @@
 import { Attr, Entity, toWaterlineModelDef } from '../decorators';
 
-export type RecordRenditionJobState = 'queued' | 'running' | 'retrying' | 'ready' | 'failed' | 'superseded';
-
-export interface RecordRenditionJobKey {
-  brandId: string;
-  oid: string;
-  revision: number;
-  rendition: string;
-}
-
-export interface RecordRenditionJobRow extends RecordRenditionJobKey {
-  status: RecordRenditionJobState;
-  fileId?: string;
-  artifactId?: string;
-  retiredArtifactIds?: string[];
-  attempts?: number;
-  renderOptions?: Record<string, unknown>;
-  leaseId?: string;
-  leaseUntil?: number;
-}
+import type { RecordRenditionJobState } from '../model/storage/RecordRenditionJob';
+export type { RecordRenditionJobKey, RecordRenditionJobRow, RecordRenditionJobState } from '../model/storage/RecordRenditionJob';
 
 @Entity('recordrenditionjob', { indexes: [{ attributes: { brandId: 1, oid: 1, rendition: 1, revision: 1 }, unique: true }] })
 class RecordRenditionJobClass {
@@ -37,17 +20,3 @@ class RecordRenditionJobClass {
 }
 
 export const RecordRenditionJobWLDef = toWaterlineModelDef(RecordRenditionJobClass);
-
-interface RecordRenditionJobModel {
-  tableName: string;
-  getDatastore(): { manager: import('mongodb').Db };
-  find(criteria: Partial<RecordRenditionJobKey>): PromiseLike<RecordRenditionJobRow[]>;
-  findOrCreate(criteria: RecordRenditionJobKey, initial: RecordRenditionJobRow):
-    PromiseLike<RecordRenditionJobRow> & {
-      exec(callback: (error: Error | null, row: RecordRenditionJobRow, created: boolean) => void): void;
-    };
-}
-
-declare global {
-  const RecordRenditionJob: RecordRenditionJobModel;
-}
