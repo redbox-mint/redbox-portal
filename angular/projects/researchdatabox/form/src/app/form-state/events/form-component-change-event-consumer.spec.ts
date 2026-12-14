@@ -1,9 +1,9 @@
 import { TestBed, fakeAsync, tick } from '@angular/core/testing';
-import { FormControl, Validators } from '@angular/forms';
+import { FormControl, FormGroup, Validators } from '@angular/forms';
 import { FormFieldBaseComponent, FormFieldCompMapEntry, LoggerService } from '@researchdatabox/portal-ng-common';
 import { FormComponentEventBus } from './form-component-event-bus.service';
 import { FormComponentValueChangeEventConsumer } from './form-component-change-event-consumer';
-import { FormComponentEventType, FieldValueChangedEvent } from './form-component-event.types';
+import { FormComponentEventType, FieldValueChangedEvent, recordImportApplications } from './form-component-event.types';
 import { ExpressionsConditionKind, FormExpressionsConfigFrame } from '@researchdatabox/sails-ng-common';
 import { Subject } from 'rxjs';
 import { CustomSetValueControl } from '../custom-set-value.control';
@@ -885,6 +885,49 @@ describe('FormComponentValueChangeEventConsumer', () => {
     eventStream$.next(event);
 
     expect(consumer['consumeEvent']).not.toHaveBeenCalled();
+  });
+
+  it('replaces sparse linked contributors without retaining optional values or importing legacy keys', async () => {
+    const expr: FormExpressionsConfigFrame = {
+      name: 'rdmp-contributor',
+      config: { target: 'model.value', hasTemplate: true, template: 'event.value.person' },
+    };
+    const { model, definition, component } = createSetup([expr]);
+    const group = new FormGroup({
+      text_full_name: new FormControl('', Validators.required),
+      email: new FormControl('', Validators.required),
+      honorific: new FormControl('Dr'),
+      orcid: new FormControl('previous identifier'),
+      given_name: new FormControl({ value: 'Previous', disabled: true }),
+    });
+    Object.assign(model, { formControl: group, fieldConfig: { class: 'GroupModel' } });
+    const changed = jasmine.createSpy('changed');
+    group.valueChanges.subscribe(changed);
+    spyOn<any>(consumer, 'getCompiledItems').and.resolveTo({
+      evaluate: (_key: string, context: { event: FieldValueChangedEvent }) => context.event.value.person,
+    });
+    consumer.bind({ component, definition });
+
+    async function select(person?: Record<string, string>) {
+      const pending: Promise<void>[] = [];
+      eventStream$.next({
+        type: 'field.value.changed', fieldId: 'rdmpGetter', sourceId: '*', timestamp: Date.now(),
+        value: { person }, recordImport: 'changed-selection',
+        [recordImportApplications]: { changedSelection: true, pending },
+      });
+      await Promise.all(pending);
+    }
+
+    const person = { text_full_name: 'Sam Lee', email: 'sam@example.org' };
+    await select({ ...person, username: 'sam', role: 'admin' });
+    expect(group.getRawValue()).toEqual({ ...person, honorific: null, orcid: null, given_name: null });
+    expect(group.valid).toBeTrue();
+    await select({ text_full_name: 'Jo Kim', orcid: 'supplied identifier' });
+    expect(group.controls.orcid.value).toBe('supplied identifier');
+    expect(group.controls.email.hasError('required')).toBeTrue();
+    await select();
+    expect(Object.values(group.getRawValue())).toEqual([null, null, null, null, null]);
+    expect(changed).not.toHaveBeenCalled();
   });
 
   it('should use a custom control value setter when one is registered', fakeAsync(() => {
