@@ -2786,7 +2786,7 @@ describe('MongoStorageService', function () {
         const value = filter['deletedRecordMetadata.metadata.title'];
         if (mode === 'equal') expect(value).to.equal('Title.[x]');
         else {
-          expect(value.test('prefix Title.[x] suffix')).to.be.true;
+          expect(value.test('prefix tITLE.[X] suffix')).to.be.true;
           expect(value.test('Titleax')).to.be.false;
         }
       });
