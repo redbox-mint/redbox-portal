@@ -107,3 +107,9 @@ tests {
     await rm(dir, { recursive: true, force: true });
   }
 });
+
+test('Bruno HTML assertions support nested selectors and escaped identifiers', () => {
+  const { load } = bruno('cheerio');
+  const $ = load('<ul id="page:1"><li>Draft</li><li class="ready">Published</li></ul>');
+  assert.equal($('#page\\:1 > li:not(:first-child).ready').text(), 'Published');
+});
