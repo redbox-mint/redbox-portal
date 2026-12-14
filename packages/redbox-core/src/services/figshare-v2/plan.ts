@@ -4,6 +4,10 @@ import { RecordModel, FigsharePublicationPlan, FigshareSyncState, DataLocationEn
 
 export function getSelectedDataLocations(config: FigsharePublishingConfigData, record: RecordModel): DataLocationEntry[] {
   const dataLocations = (getRecordField(record, config.record.dataLocationsPath) ?? []) as DataLocationEntry[];
+  return selectDataLocations(config, dataLocations);
+}
+
+export function selectDataLocations(config: FigsharePublishingConfigData, dataLocations: DataLocationEntry[]): DataLocationEntry[] {
   return dataLocations.filter((entry) => {
     if (entry == null || typeof entry !== 'object') {
       return false;

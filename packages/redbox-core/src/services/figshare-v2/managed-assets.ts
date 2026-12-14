@@ -4,7 +4,7 @@ import type { FigsharePublishingConfigData } from '../../configmodels/FigsharePu
 import type { FigshareClient } from './http';
 import type { RecordModel, DataLocationEntry, FigshareArticle } from './types';
 import { getRecordField } from './types';
-import { getSelectedDataLocations } from './plan';
+import { selectDataLocations } from './plan';
 import { getAttachmentStream, getAttachmentFingerprint, getStagingDisk, buildStagingKey, stageAttachmentToDisk, readPartsSequentially } from './assets';
 import { listArticleFiles } from './runtime';
 import { FigshareRepairRequired, FigshareWaiting } from './execution';
@@ -19,7 +19,21 @@ export async function mirrorManagedAssets(client: FigshareClient, config: Figsha
   if (state.receipts.some(r => r.state !== 'removed' && r.articleId !== articleId)) {
     throw new FigshareRepairRequired('Reconcile managed files from the previous article before synchronising');
   }
-  const selected = getSelectedDataLocations(config, record);
+  // Form serializers can drop the receipt key from a cleanup projection.
+  // Recover its identity before selection, which uses different rules for links.
+  const entries = (getRecordField(record, config.record.dataLocationsPath) ?? []) as DataLocationEntry[];
+  const selected = selectDataLocations(config, entries.map(entry => {
+    if (entry?.type !== 'url' || typeof entry.figshareReceipt === 'string' ||
+        (!entry.ignore && entry.localBytesRetained !== true)) return entry;
+    const matches = state.receipts.filter(r => r.kind === 'hosted' && r.state !== 'removed' &&
+      r.articleId === articleId && ((entry.fileId && r.localId === entry.fileId) ||
+        (entry.location && r.downloadUrl === entry.location)));
+    if (!matches.length && entry.localBytesRetained !== true && !entry.fileId) return entry;
+    if (matches.length !== 1 || matches[0].state !== 'available' ||
+        (entry.fileId && matches[0].localId !== entry.fileId))
+      throw new FigshareRepairRequired('Cannot uniquely reconcile a projected Figshare URL');
+    return { ...entry, figshareReceipt: matches[0].key };
+  }));
   const hosted = selected.filter(e => e.type === 'attachment' || typeof e.figshareReceipt === 'string');
   const links = config.assets.enableHostedFiles && hosted.length ? [] : selected.filter(e => e.type === 'url' && !e.ignore && !e.figshareReceipt);
   const desired = new Set<string>();
@@ -55,7 +69,11 @@ export async function mirrorManagedAssets(client: FigshareClient, config: Figsha
       const key = createHash('sha256').update(`${localId}:${digest}:${size}`).digest('hex');
       desired.add(key);
       let receipt = state.receipts.find(r => r.key === key);
-      if (receipt?.state === 'removed') receipt = undefined;
+      // A previous DELETE may still land after this listing. Never readopt
+      // its target. Once absent, replacement gets a different Figshare ID.
+      if (receipt?.state === 'deleting' && files.some(f => String(f.id) === receipt!.fileId))
+        throw new FigshareRepairRequired('Reselected file has an unresolved deletion');
+      if (receipt?.state === 'removed' || receipt?.state === 'deleting') receipt = undefined;
       let resumeFileId: string | undefined;
       if (receipt) {
         const remote = files.find(f => String(f.id) === receipt!.fileId);
@@ -134,7 +152,9 @@ export async function mirrorManagedAssets(client: FigshareClient, config: Figsha
     if (desired.has(key)) continue;
     desired.add(key);
     const receipt = state.receipts.find(r => r.key === key && r.state !== 'removed');
-    if (receipt) {
+    if (receipt?.state === 'deleting' && files.some(f => String(f.id) === receipt.fileId))
+      throw new FigshareRepairRequired('Reselected link has an unresolved deletion');
+    if (receipt && receipt.state !== 'deleting') {
       if (!receipt.fileId || !files.some(f => String(f.id) === receipt.fileId)) throw new FigshareRepairRequired('Uncertain linked file initialisation requires repair');
       continue;
     }

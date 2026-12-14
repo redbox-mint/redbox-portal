@@ -294,6 +294,53 @@ describe('Figshare managed asset receipts and retained-byte cleanup', () => {
     await mirrorManagedAssets(remote, config, { ...current, metadata: { dataLocations: locations } }, '51', state, checkpoint);
     assert.deepEqual(deleted, []); assert.equal(initialisations, 1);
   });
+  it('retains the managed file through a stale attachment and a projected URL missing its key', async () => {
+    const current = record(); const remote = client();
+    config.selection.attachmentMode = 'all'; config.selection.urlMode = 'selectedOnly';
+    current.metadata.dataLocations[0].selected = false;
+    await mirrorManagedAssets(remote, config, current, '51', state, checkpoint);
+    const entries = await cleanupProjection(remote, config, current, { id: 51, is_public: true, published_date: '2026-01-01' }, state);
+    await mirrorManagedAssets(remote, config, current, '51', state, checkpoint);
+    delete entries[0].figshareReceipt;
+    const projected = { ...current, metadata: { dataLocations: entries } };
+    await mirrorManagedAssets(remote, config, projected, '51', state, checkpoint);
+    assert.equal(initialisations, 1);
+    assert.equal(state.receipts[0].desired, true);
+    assert.deepEqual(deleted, []);
+    entries[0].fileId = 'unknown';
+    await assert.rejects(mirrorManagedAssets(remote, config, projected, '51', state, checkpoint), FigshareRepairRequired);
+    assert.deepEqual(deleted, []);
+  });
+  it('never readopts a file while the old worker can still delete it', async () => {
+    const remote = client(); const current = record();
+    await mirrorManagedAssets(remote, config, current, '51', state, checkpoint);
+    let lost = false;
+    const first = { ...remote, deleteArticleFile: async (articleId: string, id: string) => {
+      lost = true;
+      await assert.rejects(mirrorManagedAssets(remote, config, current, '51', structuredClone(state), checkpoint), /unresolved deletion/);
+      assert.equal(state.receipts[0].state, 'deleting');
+      return remote.deleteArticleFile(articleId, id);
+    } };
+    await assert.rejects(mirrorManagedAssets(first, config, { ...current, metadata: { dataLocations: [] } }, '51', structuredClone(state),
+      async (change: (s: FigshareSyncModel) => void) => {
+        if (lost) throw new FigshareLeaseLost();
+        return checkpoint(change);
+      }), FigshareLeaseLost);
+    assert.deepEqual(deleted, ['101']);
+    assert.equal(state.receipts[0].state, 'deleting');
+    await mirrorManagedAssets(remote, config, current, '51', state, checkpoint);
+    assert.equal(state.receipts[0].fileId, '102');
+    assert.equal(state.receipts[0].state, 'available');
+    assert.equal(initialisations, 2);
+  });
+  it('does not reuse a reselected link targeted by an outstanding delete', async () => {
+    await syncLinks(url);
+    state.receipts[0].state = 'deleting';
+    await assert.rejects(syncLinks(url), /unresolved deletion/);
+    await client().deleteArticleFile('51', '101');
+    await syncLinks(url);
+    assert.equal(state.receipts[0].fileId, '102');
+  });
   it('accepts an uppercase receipt checksum for the same public bytes', async () => {
     const current = record();
     const remote = client();

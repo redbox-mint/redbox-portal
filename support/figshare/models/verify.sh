@@ -25,12 +25,17 @@ tar -xzf "$archive" -C "$dist"
 test -x "$dist/apalache/bin/apalache-mc"
 log="$work/verify.log"
 verify() {
-  timeout 180 "$quint" verify Recovery.qnt --backend=tlc --apalache-version="$version" "$@" 2>&1 | tee "$log"
+  echo "Checking $model.qnt $*"
+  timeout 180 "$quint" verify "$model.qnt" --backend=tlc --apalache-version="$version" "$@" 2>&1 | tee "$log"
 }
-verify --invariant=safe --temporal=progress
-grep -q 'Model checking completed. No error has been found' "$log"
+model=Recovery
+checkSafety() {
+  verify --invariant=safe "$@"
+  grep -q 'Model checking completed. No error has been found' "$log"
+  grep -q '0 states left on queue' "$log"
+}
+checkSafety --temporal=progress
 grep -q 'Finished checking temporal properties' "$log"
-grep -q '0 states left on queue' "$log"
 
 # A failed tool, timeout or unrelated counterexample is never a witness.
 witness() {
@@ -48,3 +53,16 @@ grep -q '<abandon ' "$log"
 grep -Eq 'drafts = \{1, 2\}' "$log"
 witness neverRecovered
 witness neverStuck
+
+checkModel() {
+  local model=$1 property
+  "$quint" test "$model.qnt" --backend=typescript --seed=1234
+  checkSafety
+  shift
+  for property in "$@"; do
+    witness "$property" --step=unsafeStep
+  done
+}
+checkModel Publish atomicPublication noFalseConfirmation noDuplicateReset
+checkModel Handover metadataCurrent filePresent
+checkModel Cleanup preserveSelection
