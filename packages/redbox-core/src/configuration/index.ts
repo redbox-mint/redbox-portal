@@ -17,3 +17,4 @@ export {
 } from './portal';
 export * from './ConfigModelRegistry';
 export * from './AppConfigSecrets';
+export * from './brand';
