@@ -13,6 +13,10 @@
       "types": "./dist/queues/index.d.ts",
       "default": "./dist/queues/index.js"
     },
+    "./extensions": {
+      "types": "./dist/extensions/index.d.ts",
+      "default": "./dist/extensions/index.js"
+    },
     "./application": {
       "types": "./dist/application/index.d.ts",
       "default": "./dist/application/index.js"
@@ -33,6 +37,10 @@
     "./dist/queues": {
       "types": "./dist/queues/index.d.ts",
       "default": "./dist/queues/index.js"
+    },
+    "./dist/extensions": {
+      "types": "./dist/extensions/index.d.ts",
+      "default": "./dist/extensions/index.js"
     },
     "./dist/application": {
       "types": "./dist/application/index.d.ts",
