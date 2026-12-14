@@ -164,7 +164,7 @@
   ],
   "scripts": {
     "typecheck:application": "tsc --noEmit -p test/tsconfig.application.json",
-    "test:application": "TS_NODE_PROJECT=test/tsconfig.application.json mocha --no-config --node-option no-experimental-strip-types --require ts-node/register/transpile-only test/application/Application.test.ts test/application/Initialization.test.ts test/application/Quiesce.test.ts test/queues/ScheduledWork.test.ts",
+    "test:application": "TS_NODE_PROJECT=test/tsconfig.application.json mocha --no-config --node-option no-experimental-strip-types --require ts-node/register/transpile-only test/application/Application.test.ts test/application/Initialization.test.ts test/application/Quiesce.test.ts test/application/PersistenceFailure.test.ts test/queues/ScheduledWork.test.ts",
     "test:lifecycle:mongo": "TS_NODE_PROJECT=test/tsconfig.application.json mocha --no-config --node-option no-experimental-strip-types --require ts-node/register/transpile-only test/application/InitializationMongo.ts test/queues/QueueMongo.ts --forbid-pending --fail-zero",
     "test:application:mongo": "TS_NODE_PROJECT=test/tsconfig.application.json mocha --no-config --node-option no-experimental-strip-types --require ts-node/register/transpile-only test/application/ApplicationMongo.ts test/application/InitializationMongo.ts test/queues/AgendaIndexesMongo.ts test/queues/QueueMongo.ts --forbid-pending --fail-zero",
     "harvest:indexes:preflight": "node scripts/harvest-indexes-preflight.cjs",

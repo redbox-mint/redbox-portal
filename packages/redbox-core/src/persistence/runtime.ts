@@ -1,4 +1,4 @@
-import type { PersistenceOwner, PersistenceStatus } from './owner';
+import { persistenceStateHolder, type PersistenceOwner, type PersistenceStatus } from './owner';
 import type { Db, MongoClient } from 'mongodb';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { PersistenceError, safePersistenceFailure } from './errors';
@@ -86,8 +86,8 @@ interface Runtime {
   shutdownRegistered?: boolean;
 }
 const runtimeKey: unique symbol = Symbol.for('@researchdatabox/redbox-core/persistence/v1');
-type RuntimeApplication = PersistenceOwner & { [runtimeKey]?: Runtime };
-function stateFor(holder: RuntimeApplication): Runtime {
+function stateFor(app: PersistenceOwner): Runtime {
+  const holder: { [runtimeKey]?: Runtime } = persistenceStateHolder(app);
   if (!holder[runtimeKey])
     Object.defineProperty(holder, runtimeKey, {
       value: {
@@ -298,6 +298,12 @@ export function prismaDatabase(
     });
   }
   return entry.client;
+}
+
+/** A Sails group may bootstrap a fresh host or restart after successful cleanup. */
+export function canBootstrapPersistence(app: PersistenceOwner): boolean {
+  const state = stateFor(app);
+  return !state.closing && !state.needsCleanup && (!state.quiescing || state.closed === true);
 }
 
 /** Internal readiness guard for repository getters; never acquires resources. */

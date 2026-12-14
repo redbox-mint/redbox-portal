@@ -12,6 +12,7 @@
   "include": [
     "../src/**/*.ts",
     "./unit/persistence-shutdown.test.ts",
+    "./unit/persistence-owner.test.ts",
     "./unit/prisma-runtime.test.ts",
     "./unit/migration-persistence.test.ts",
     "./unit/email-persistence.test.ts",

@@ -1,6 +1,7 @@
-import type { PersistenceOwner } from './owner';
+import { persistenceStateHolder, type PersistenceOwner } from './owner';
 import { PersistenceError } from './errors';
 import {
+  canBootstrapPersistence,
   initializePersistence,
   persistenceReady,
   persistenceOperation,
@@ -13,8 +14,8 @@ interface GroupState {
   starting?: Promise<void>;
 }
 const key: unique symbol = Symbol.for('@researchdatabox/redbox-core/persistence-groups/v1');
-type Application = PersistenceOwner & { [key]?: Map<string, GroupState> };
-function stateFor(owner: Application, name: string): GroupState {
+function stateFor(app: PersistenceOwner, name: string): GroupState {
+  const owner: { [key]?: Map<string, GroupState> } = persistenceStateHolder(app);
   if (!owner[key]) Object.defineProperty(owner, key, { value: new Map() });
   if (!owner[key]!.has(name)) owner[key]!.set(name, {});
   return owner[key]!.get(name)!;
@@ -54,12 +55,17 @@ export function definePersistenceGroup<T extends object, Owner extends Persisten
   create: (app: Owner) => Promise<T>,
   failure?: (error: unknown, method: string) => never
 ) {
-  async function start(app: Owner, initialize: () => Promise<void>) {
+  async function start(app: Owner, initialize?: () => Promise<void>) {
+    // Admission precedes joining a peer and the failure cleanup owned by the starter.
+    if (!persistenceReady(app)) {
+      if (!initialize) throw new PersistenceError('not-initialized', 'Initialize the application first.');
+      if (!canBootstrapPersistence(app)) throw new PersistenceError('lifecycle', 'Persistence is draining.');
+    }
     const state = stateFor(app, name);
     if (state.starting) return state.starting;
     if (state.repository && persistenceReady(app)) return;
     state.starting = (async () => {
-      await initialize();
+      await initialize?.();
       registerPersistenceResource(app, 'group:' + name, {
         async drain() {
           await state.starting?.catch(() => {});
@@ -82,7 +88,7 @@ export function definePersistenceGroup<T extends object, Owner extends Persisten
     try {
       await state.starting;
     } catch (error) {
-      await cleanupPersistenceAfterFailure(app);
+      if (canBootstrapPersistence(app)) await cleanupPersistenceAfterFailure(app);
       throw error;
     } finally {
       state.starting = undefined;
@@ -90,9 +96,7 @@ export function definePersistenceGroup<T extends object, Owner extends Persisten
   }
   return {
     initialize: (app: Owner & Sails.Application) => start(app, () => initializePersistence(app)),
-    initializeOwned: (app: Owner) => start(app, async () => {
-      if (!persistenceReady(app)) throw new PersistenceError('not-initialized', 'Initialize the application first.');
-    }),
+    initializeOwned: (app: Owner) => start(app),
     get(app?: PersistenceOwner): T {
       const application = app ?? (typeof sails === 'undefined' ? undefined : sails);
       const state = application && stateFor(application, name);

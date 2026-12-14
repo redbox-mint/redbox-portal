@@ -20,3 +20,17 @@ export interface PersistenceStatus {
   prismaClients: number;
   pools: number;
 }
+
+// Extensible hosts share symbol-keyed registries across package copies. Frozen
+// owners need an identity-scoped holder without modifying the owner itself.
+const frozenOwners = new WeakMap<PersistenceOwner, object>();
+
+export function persistenceStateHolder(owner: PersistenceOwner): object {
+  if (Object.isExtensible(owner)) return owner;
+  let holder = frozenOwners.get(owner);
+  if (!holder) {
+    holder = Object.create(owner) as object;
+    frozenOwners.set(owner, holder);
+  }
+  return holder;
+}
