@@ -23,7 +23,7 @@ checkpoints. Follow [index preparation](Persistence-Index-Preparation.md): inspe
 review every selected report, explicitly ensure, then inspect again. S requires
 **40 scopes** across nine indexed collections: seven attachment/Counter scopes in logical
 `mongodb`, and 33 record/deletedrecord/recordidentity/schema/audit scopes in
-`redboxStorage`. All defaults select **155 descriptors across 59 collections (148 secondary indexes and seven implicit identity indexes)**.
+`redboxStorage`. All defaults select **158 descriptors across 61 collections (151 secondary indexes and seven implicit identity indexes)**.
 IntegrationAudit has no secondary index. All selected storage collections require
 simple collation. Startup is inspect-only; fresh-volume scripts and generated
 hook templates prepare the same indexes. Existing volumes require explicit ensure.
