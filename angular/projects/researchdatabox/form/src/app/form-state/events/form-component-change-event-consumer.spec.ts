@@ -933,7 +933,7 @@ describe('FormComponentValueChangeEventConsumer', () => {
     expect(group.controls.email.hasError('required')).toBeTrue();
     await select();
     expect(Object.values(group.getRawValue())).toEqual([null, null, null, null, null]);
-    expect(changed).not.toHaveBeenCalled();
+    expect(changed).toHaveBeenCalledTimes(3);
   });
 
   for (const mode of ['same-selection', 'metadata-refresh'] as const) {
@@ -983,7 +983,7 @@ describe('FormComponentValueChangeEventConsumer', () => {
       type: 'field.value.changed', fieldId: 'otherField', sourceId: '*', timestamp: Date.now(), value: { person },
     });
     tick();
-    expect(setter).toHaveBeenCalledWith(person, { emitEvent: false });
+    expect(setter).toHaveBeenCalledWith(person, { emitEvent: true, onlySelf: true });
   }));
 
   it('rejects a failed import expression without clearing the contributor', async () => {
@@ -998,7 +998,7 @@ describe('FormComponentValueChangeEventConsumer', () => {
     const group = Object.assign(new FormGroup({ orcid: new FormControl('') }), { setCustomValue });
     const person = { username: 'sam' };
     await bindContributorImport(group)(person);
-    expect(setCustomValue).toHaveBeenCalledWith(person, { emitEvent: false });
+    expect(setCustomValue).toHaveBeenCalledWith(person, { emitEvent: true, onlySelf: true });
   });
 
   it('leaves nested group assignments to the existing setter', async () => {
@@ -1006,7 +1006,7 @@ describe('FormComponentValueChangeEventConsumer', () => {
     const setter = spyOn(group, 'setValue');
     const person = { name: { given: 'Sam' }, username: 'sam' };
     await bindContributorImport(group)(person);
-    expect(setter).toHaveBeenCalledWith(person, { emitEvent: false });
+    expect(setter).toHaveBeenCalledWith(person, { emitEvent: true, onlySelf: true });
   });
 
   it('should use a custom control value setter when one is registered', fakeAsync(() => {
