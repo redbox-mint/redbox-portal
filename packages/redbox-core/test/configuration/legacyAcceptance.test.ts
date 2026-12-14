@@ -1,9 +1,24 @@
 import assert from 'node:assert/strict';
-import { nothingLogger } from '@researchdatabox/sails-ng-common';
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
+import ejs from 'ejs';
+import { of } from 'rxjs';
+import { Controllers } from '../../src/controllers/webservice/RecordController';
+import { RecordSaveResponse } from '../../src/RecordSaveResponse';
+import { Services as Prehydrate } from '../../src/services/FormPayloadPrehydrateService';
+import {
+  CheckboxTreeFieldComponentConfig,
+  CheckboxTreeFieldComponentDefinition,
+  CheckboxTreeFieldModelConfig,
+  CheckboxTreeFieldModelDefinition,
+  CheckboxTreeFormComponentDefinition,
+  FormConfig,
+  nothingLogger,
+} from '@researchdatabox/sails-ng-common';
 import lodash from 'lodash';
 import { createTransport } from 'nodemailer';
 import SMTPTransport from 'nodemailer/lib/smtp-transport';
-import { ConfigurationError, loadPortalConfiguration } from '../../src/configuration';
+import { ConfigurationError, convertLegacyDeployment, loadPortalConfiguration } from '../../src/configuration';
 import { Services as Sanitizer } from '../../src/services/DomSanitizerService';
 import { Services as Navigation } from '../../src/services/NavigationService';
 import { Services } from '../../src/services/EmailService';
@@ -11,9 +26,10 @@ import { emailTemplateDefinition } from '../../src/services/EmailTemplateService
 import { Services as UserServices } from '../../src/services/UsersService';
 
 describe('baseline configuration acceptance and production consumers', () => {
+  const sessionSecret = 'fixture-configuration-secret-at-least-32-characters';
   const load = (config: Record<string, unknown>) =>
     loadPortalConfiguration({
-      env: { REDBOX_SESSION_SECRET: 'fixture-configuration-secret-at-least-32-characters' },
+      env: { REDBOX_SESSION_SECRET: sessionSecret },
       extensions: {
         providers: [
           {
@@ -55,6 +71,223 @@ describe('baseline configuration acceptance and production consumers', () => {
       assert.equal(Object.getOwnPropertyDescriptor(globalThis, 'sails'), undefined);
       assert.deepEqual(Object.getOwnPropertyDescriptor(globalThis, '_'), before);
     });
+  });
+
+  function recordRequest(rows?: number) {
+    return {
+      user: { username: 'tester', roles: [] },
+      isAuthenticated: () => true,
+      headers: { 'x-redbox-api-version': '2.0' },
+      session: { branding: 'default' },
+      query: {},
+      apiRequest: {
+        params: { recordType: 'dataset' },
+        headers: {},
+        query: rows === undefined ? {} : { rows },
+        body: { title: 'Example' },
+      },
+    } as unknown as Sails.Req;
+  }
+
+  function recordResponse() {
+    const headers: Record<string, string> = {};
+    const statuses: number[] = [];
+    const bodies: unknown[] = [];
+    const response = {
+      set(fields: Record<string, string>) {
+        Object.assign(headers, fields);
+        return this;
+      },
+      status(code: number) {
+        statuses.push(code);
+        return this;
+      },
+      json(body: unknown) {
+        bodies.push(body);
+        return this;
+      },
+    } as unknown as Sails.Res;
+    return { response, headers, statuses, bodies };
+  }
+
+  function withRecordController(config: object, action: (controller: Controllers.Record) => Promise<void>) {
+    return withGlobals(
+      {
+        _: lodash,
+        sails: { config, log: nothingLogger },
+        BrandingService: {
+          getBrand: () => ({ id: 'brand', name: 'default' }),
+          getBrandAndPortalPath: () => '/default/rdmp',
+          getPortalFromReq: () => 'rdmp',
+        },
+        RecordTypesService: { get: () => of({ name: 'dataset' }) },
+        TranslationService: { t: (key: string) => key },
+      },
+      () => action(Object.create(Controllers.Record.prototype))
+    );
+  }
+
+  for (const rootContext of ['', '/research']) {
+    it(`binds the canonical creation Location base (${rootContext || 'root'})`, async () => {
+      const appUrl = 'https://portal.example.invalid' + rootContext;
+      const config = await load(convertLegacyDeployment({ appUrl, http: { rootContext } }).values);
+      assert.equal(config.server.publicUrl, appUrl);
+      assert.equal(config.server.rootContext, rootContext);
+
+      // The Sails host still reads appUrl independently of the converted server settings.
+      await withRecordController({ ...config, appUrl }, async controller => {
+        const saved = Object.assign(new RecordSaveResponse('00000000-0000-4000-8000-000000000000'), {
+          oid: 'saved-id',
+          outcome: 'saved',
+          success: true,
+        });
+        Object.assign(controller, { RecordsService: { create: async () => saved } });
+        const result = recordResponse();
+        controller.create(recordRequest(), result.response);
+        await new Promise(resolve => setImmediate(resolve));
+        assert.deepEqual(result.statuses, [201]);
+        assert.equal(result.headers.Location, appUrl + '/default/rdmp/api/records/metadata/saved-id');
+      });
+    });
+  }
+
+  it('uses the independent API limit, including its baseline default of 20', async () => {
+    for (const limit of [20, 7]) {
+      const config = await load(limit === 20 ? {} : { api: { max_requests: limit } });
+      assert.equal(config.api.max_requests, limit);
+      assert.equal(config.record.search.maxRecordsPerPage, 1_000_000);
+      await withRecordController(config, async controller => {
+        const reads: [string, number][] = [];
+        const read = (name: string) => async (_state: unknown, _type: unknown, _start: unknown, rows: number) => {
+          reads.push([name, rows]);
+          return { totalItems: 0, items: [] };
+        };
+        Object.assign(controller, {
+          RecordsService: { getRecords: read('listRecords'), getDeletedRecords: read('listDeletedRecords') },
+        });
+        for (const method of ['listRecords', 'listDeletedRecords'] as const) {
+          reads.length = 0;
+          const result = recordResponse();
+          await controller[method](recordRequest(limit), result.response);
+          assert.deepEqual(result.statuses, [200]);
+          assert.deepEqual(lodash.get(result.bodies[0], 'data.records'), []);
+          assert.deepEqual(reads, [[method, limit]]);
+          await controller[method](recordRequest(limit + 1), result.response);
+          assert.deepEqual(result.statuses, [200, 400]);
+          assert.deepEqual(reads, [[method, limit]]);
+        }
+      });
+    }
+  });
+
+  it('passes enabled and selection limits into production form prehydration', async () => {
+    const formConfig = Object.assign(new FormConfig(), {
+      name: 'test',
+      componentDefinitions: [
+        Object.assign(new CheckboxTreeFormComponentDefinition(), {
+          name: 'tree',
+          component: Object.assign(new CheckboxTreeFieldComponentDefinition(), {
+            config: Object.assign(new CheckboxTreeFieldComponentConfig(), { vocabRef: 'anzsrc' }),
+          }),
+          model: Object.assign(new CheckboxTreeFieldModelDefinition(), {
+            config: Object.assign(new CheckboxTreeFieldModelConfig(), {
+              value: [{ notation: '01' }, { notation: '02' }],
+            }),
+          }),
+        }),
+      ],
+    });
+    for (const enabled of [true, false]) {
+      const config = await load({ form: { prehydrate: { enabled, maxVocabSelections: 1 } } });
+      const calls: string[] = [];
+      const vocabulary = {
+        async getAncestorChain(_brand: string, ref: string, notation: string) {
+          calls.push(ref + '/' + notation);
+          return [{ id: notation }];
+        },
+        async getChildren() {
+          calls.push('children');
+          return { entries: [], meta: { total: 0 } };
+        },
+      };
+      await withGlobals({ sails: { config, log: nothingLogger }, VocabularyService: vocabulary }, async () => {
+        const service = new Prehydrate.FormPayloadPrehydrateService(nothingLogger);
+        assert.deepEqual(service.extractTargets(formConfig), [
+          { vocabRef: 'anzsrc', selectedValues: [{ notation: '01', genealogy: undefined }] },
+        ]);
+        const payload = await service.build({ branding: 'default', formConfig });
+        assert.deepEqual(calls, enabled ? ['anzsrc/01', 'children'] : []);
+        if (enabled) assert.deepEqual(payload?.vocabTrees?.anzsrc.selectedNotations, ['01']);
+        else assert.equal(payload, undefined);
+      });
+    }
+  });
+
+  function view(name: string) {
+    return readFileSync(resolve(__dirname, '../../../../views', name + '.ejs'), 'utf8');
+  }
+
+  it('merges explicitly public client overrides last and excludes general server secrets', async () => {
+    const template = view('apiClientConfig');
+    const config = await load({
+      api: {
+        additionalClientConfig: {
+          maxSearchRowsPerPage: 17,
+          institution: { enabled: true },
+          i18NextOpts: { debug: false },
+        },
+      },
+      redbox: { apiKey: 'private-test-marker' },
+      brandingConfigurationDefaults: { auth: { local: { default: { adminPw: 'admin-test-marker' } } } },
+      i18n: { editor: { allowedClasses: { p: ['class-a'] } } },
+    });
+    const before = JSON.stringify(config);
+    for (const lang of ['en', 'de']) {
+      const output = ejs.render(template, {
+        _: lodash,
+        sails: { config: { ...config, appUrl: config.server.publicUrl, startupMinute: 123 } },
+        req: { session: { branding: 'institution', portal: 'rdmp' } },
+        lang,
+      });
+      const client = JSON.parse(output);
+      assert.equal(client.lang, lang);
+      assert.equal(client.maxSearchRowsPerPage, 17);
+      assert.deepEqual(client.institution, { enabled: true });
+      assert.equal(client.i18NextOpts.debug, false);
+      assert.deepEqual(client.i18NextOpts.supportedLngs, [lang]);
+      assert.deepEqual(client.i18NextOpts.preload, [lang]);
+      assert.deepEqual(client.translationEditor, { allowedClasses: { p: ['class-a'] } });
+      assert(!('backend' in client.i18NextOpts));
+      for (const key of ['redboxSession', 'brandingConfigurationDefaults', 'redbox', 'server'])
+        assert(!(key in client));
+      for (const marker of [sessionSecret, 'private-test-marker', 'admin-test-marker'])
+        assert(!output.includes(marker));
+      assert.equal(JSON.stringify(config), before);
+    }
+  });
+
+  it('retains the Angular development bundle switch used by workspace pages', async () => {
+    const template = view('default/default/listWorkspaces');
+    for (const angularDev of [true, false]) {
+      const config = await load({ angularDev });
+      const html = ejs.render(template, {
+        sails: { config: { ...config, startupMinute: 123 } },
+        BrandingService: {
+          getRootContext: () => '/research',
+          getBrandNameFromReq: () => 'default',
+          hasActiveCustomTypeface: () => true,
+        },
+        TranslationService: { t: (key: string) => key },
+        req: {},
+        data: { branding: 'default', portal: 'rdmp' },
+        contentSecurityPolicyNonce: 'workspace-nonce',
+      });
+      assert(html.includes('ngCspNonce="workspace-nonce"'));
+      assert(html.includes('/research/angular/workspace_list/main.bundle.js?ts=123'));
+      assert.equal(html.includes('vendor.bundle.js'), angularDev);
+      assert.equal(html.includes('styles.bundle.js'), angularDev);
+      assert.equal(html.includes('styles.bundle.css'), !angularDev);
+    }
   });
 
   function withSanitizer<T>(config: unknown, action: (service: Sanitizer.DomSanitizer) => T) {
