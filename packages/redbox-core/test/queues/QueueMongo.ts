@@ -1,6 +1,7 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
 import assert from 'node:assert/strict';
 import { MongoClient, ObjectId } from 'mongodb';
+import * as sinon from 'sinon';
 import { agendaDatabase } from '../../src/queues/indexes';
 import { ApplicationRuntime } from '../../src/application';
 import { AgendaQueue, prepareAgendaIndexes } from '../../src/queues';
@@ -18,9 +19,9 @@ import type { AgendaQueueConfig } from '../../src/config/agendaQueue.config';
 
 const log = { warn() {}, verbose() {}, error() {}, info() {} };
 async function until(check: () => boolean | Promise<boolean>) {
-  const end = Date.now() + 5000;
+  const end = performance.now() + 5000;
   while (!(await check())) {
-    assert(Date.now() < end, 'Queue condition did not settle');
+    assert(performance.now() < end, 'Queue condition did not settle');
     await new Promise(resolve => setTimeout(resolve, 10));
   }
 }
@@ -317,11 +318,14 @@ describe('standalone Agenda lifecycle on MongoDB', function () {
     });
   }
 
-  for (const superseded of [false, true]) {
-    it(`checks Mongo ownership after a delayed execution wrapper (superseded=${superseded})`, async () => {
+  for (const outcome of ['renewed', 'superseded', 'renewal expired']) {
+    const superseded = outcome === 'superseded';
+    const scenario = outcome === 'renewal expired' ? outcome : `superseded=${superseded}`;
+    it(`checks Mongo ownership after a delayed execution wrapper (${scenario})`, async () => {
       const lifetime = 200;
       const gate = Promise.withResolvers<void>();
       let entered = false;
+      let renewalError: unknown;
       const effects: Date[] = [];
       const { owner, queue, db } = await fixture(
         { work: { fnName: 'work', options: { lockLifetime: lifetime } } },
@@ -336,7 +340,14 @@ describe('standalone Agenda lifecycle on MongoDB', function () {
             async runAcceptedWork(work) {
               entered = true;
               await gate.promise;
-              return work();
+              try {
+                const pending = work();
+                if (outcome === 'renewal expired') clock.tick(lifetime);
+                return await pending;
+              } catch (error) {
+                renewalError = error;
+                throw error;
+              }
             },
           })
       );
@@ -344,8 +355,16 @@ describe('standalone Agenda lifecycle on MongoDB', function () {
       apps.push(app);
       await app.initialize();
       const rows = db.collection('agendaJobs');
-      const { insertedId: _id } = await rows.insertOne({ name: 'work', type: 'normal', nextRunAt: new Date(), priority: 0 });
+      const { insertedId: _id } = await rows.insertOne({
+        name: 'work',
+        type: 'normal',
+        nextRunAt: new Date(),
+        priority: 0,
+      });
       let stopping: Promise<void> | undefined;
+      // Control both lease boundaries independently of Mongo latency. Keep
+      // polling, the test deadline and the real database on their own clocks.
+      const clock = sinon.useFakeTimers({ now: Date.now(), toFake: ['Date'] });
       try {
         await app.activate();
         await until(() => entered);
@@ -353,7 +372,7 @@ describe('standalone Agenda lifecycle on MongoDB', function () {
         const original = await rows.findOne({ _id });
         assert(original?.lockedAt instanceof Date);
         const expires = original.lockedAt.getTime() + lifetime;
-        await until(() => Date.now() >= expires);
+        clock.setSystemTime(expires);
         // This independent client changes the physical owner without telling
         // the queue. Keep the successor locked throughout the original drain.
         const successor = superseded
@@ -370,6 +389,12 @@ describe('standalone Agenda lifecycle on MongoDB', function () {
           assert(successor);
           assert.deepEqual(after, successor);
           assert.equal(effects.length, 0);
+        } else if (outcome === 'renewal expired') {
+          assert(renewalError instanceof Error);
+          assert.match(renewalError.message, /renewal expired before handler admission/);
+          assert.equal(effects.length, 0);
+          assert(after?.nextRunAt instanceof Date);
+          assert(after.lockedAt == null && after.lastFinishedAt == null && after.failReason == null);
         } else {
           assert.equal(effects.length, 1);
           assert(effects[0].getTime() >= expires);
@@ -379,6 +404,7 @@ describe('standalone Agenda lifecycle on MongoDB', function () {
         assert.equal(persistenceStatus(owner).pools, 0);
         assert.equal(persistenceStatus(owner).operations, 0);
       } finally {
+        clock.restore();
         gate.resolve();
         await stopping;
       }
@@ -502,8 +528,8 @@ describe('standalone Agenda lifecycle on MongoDB', function () {
 
   it('uses the verified physical name for pending upserts and recovery of a running claim', async () => {
     class DeliveryQueue extends AgendaQueue {
-      repository() {
-        return this.agendas.mongodb!.db;
+      mongo() {
+        return this.agendas.mongodb!;
       }
     }
     const name = 'Figshare-SyncRecord';
@@ -533,7 +559,8 @@ describe('standalone Agenda lifecycle on MongoDB', function () {
     await jobs.createIndex({ 'data.other': 1 }, { name: 'non_' + alias + '_backup', unique: true });
     await queue.scheduleUnique(name, later, { other: token }, 'first');
     await assert.rejects(queue.scheduleUnique(name, later, { other: token }, 'second'), { code: 11000 });
-    const repository = (queue as DeliveryQueue).repository();
+    const agenda = (queue as DeliveryQueue).mongo();
+    const repository = agenda.db;
     const save = repository.saveJob.bind(repository);
     const wrong = Object.assign(
       new Error(`E11000 duplicate key error collection: ${jobs.namespace} index: ${alias} dup key: { other: 1 }`),
@@ -550,6 +577,9 @@ describe('standalone Agenda lifecycle on MongoDB', function () {
     const row = await jobs.findOne({ name });
     assert(row);
     const { toJobId } = await import('agenda');
+    // This claim is driven manually. Stop polling so the processor cannot
+    // reclaim it while the test stages the competing pending delivery.
+    await agenda.stop(false);
     const claim = await repository.lockJob(
       {
         name,
