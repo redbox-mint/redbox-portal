@@ -529,31 +529,27 @@
     "DashboardConfig": {
       "type": "object",
       "properties": {
-        "table": { "$ref": "#/definitions/DashboardTableConfig" },
+        "table": { "$ref": "#/definitions/DashboardTableSeedConfig" },
         "showAdminSideBar": { "type": "boolean" }
       }
     },
-    "DashboardTableConfig": {
+    "DashboardTableSeedConfig": {
+      "allOf": [
+        { "$ref": "#/definitions/Omit%3CDashboardTableConfig%2C%22rowConfig%22%3E" },
+        {
+          "type": "object",
+          "properties": { "rowConfig": { "type": "array", "items": { "$ref": "#/definitions/DashboardRowConfig" } } }
+        }
+      ]
+    },
+    "Omit<DashboardTableConfig,\"rowConfig\">": {
       "type": "object",
       "properties": {
-        "rowConfig": { "type": "array", "items": { "$ref": "#/definitions/DashboardRowConfig" } },
         "formatRules": { "$ref": "#/definitions/DashboardFormatRules" },
         "rowRulesConfig": { "type": "array", "items": { "$ref": "#/definitions/DashboardRulesConfig" } },
         "groupRowConfig": { "type": "array", "items": { "$ref": "#/definitions/DashboardRowConfig" } },
         "groupRowRulesConfig": { "type": "array", "items": { "$ref": "#/definitions/DashboardRulesConfig" } }
-      },
-      "required": ["rowConfig"]
-    },
-    "DashboardRowConfig": {
-      "type": "object",
-      "properties": {
-        "title": { "type": "string" },
-        "variable": { "type": "string" },
-        "template": { "type": "string" },
-        "initialSort": { "enum": ["asc", "desc"], "type": "string" },
-        "defaultSort": { "type": "boolean" }
-      },
-      "required": ["template", "title", "variable"]
+      }
     },
     "DashboardFormatRules": {
       "type": "object",
@@ -594,6 +590,17 @@
       },
       "required": ["action", "name", "renderItemTemplate"]
     },
+    "DashboardRowConfig": {
+      "type": "object",
+      "properties": {
+        "title": { "type": "string" },
+        "variable": { "type": "string" },
+        "template": { "type": "string" },
+        "initialSort": { "enum": ["asc", "desc"], "type": "string" },
+        "defaultSort": { "type": "boolean" }
+      },
+      "required": ["template", "title", "variable"]
+    },
     "WorkflowStageValidationConfig": {
       "type": "object",
       "properties": { "operations": { "$ref": "#/definitions/Record%3Cstring%2CValidationOperationPolicyOverride%3E" } }
@@ -607,12 +614,11 @@
       "type": "object",
       "properties": {
         "formatRules": { "$ref": "#/definitions/DashboardFormatRulesConfig" },
-        "tableConfig": { "$ref": "#/definitions/DashboardTableConfig" },
+        "tableConfig": { "$ref": "#/definitions/DashboardTableSeedConfig" },
         "description": { "type": "string" },
         "searchable": { "type": "boolean" },
         "system": { "type": "boolean" }
-      },
-      "required": ["formatRules"]
+      }
     },
     "DashboardFormatRulesConfig": {
       "type": "object",
@@ -625,8 +631,7 @@
         "groupBy": { "type": "string" },
         "sortGroupBy": { "type": "array", "items": { "$ref": "#/definitions/DashboardSortGroupConfig" } },
         "hideWorkflowStepTitleForRecordType": { "type": "array", "items": { "type": "string" } }
-      },
-      "required": ["filterBy"]
+      }
     },
     "DashboardFormatFilter": {
       "type": "object",
@@ -672,10 +677,10 @@
         "sourceRecordType": { "type": "string" },
         "sourceWorkflowStage": { "type": "string" },
         "fetchMode": { "$ref": "#/definitions/DashboardViewFetchMode" },
-        "dashboardTable": { "$ref": "#/definitions/DashboardTableConfig" },
+        "dashboardTable": { "$ref": "#/definitions/DashboardTableSeedConfig" },
         "baseRecordType": { "type": "string" }
       },
-      "required": ["dashboardTable", "fetchMode", "name", "sourceRecordType"]
+      "required": ["fetchMode", "name", "sourceRecordType"]
     },
     "DashboardViewFetchMode": { "enum": ["allForRecordType", "workflowStage"], "type": "string" },
     "WorkspaceTypeConfig": {

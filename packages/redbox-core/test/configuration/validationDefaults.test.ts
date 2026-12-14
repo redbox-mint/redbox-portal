@@ -3,6 +3,10 @@ import { firstValueFrom } from 'rxjs';
 import * as sinon from 'sinon';
 import { SOLR_EXACT_ACL_FIELDS, type SolrCoreSchema } from '../../src/config/solr.config';
 import { loadPortalConfiguration } from '../../src/configuration/portal';
+import { BrandingModel } from '../../src/model/storage/BrandingModel';
+import { Services as Dashboards } from '../../src/services/DashboardTypesService';
+import { convertLegacyDashboardConfiguration } from '../../src/services/DashboardLegacyConversion';
+import { getTargetSettings } from '../../src/configmodels/DashboardSettings';
 import { Services as Solr } from '../../src/services/SolrSearchService';
 import { Services as WorkspaceTypes } from '../../src/services/WorkspaceTypesService';
 
@@ -82,5 +86,104 @@ describe('runtime-supplied startup defaults', () => {
       { label: workspace.label },
     ])
       await assert.rejects(loadWorkspace(input), /invalid domain data/);
+  });
+
+  it('accepts empty or omitted dashboard profile formatting before its normalizer supplies defaults', async () => {
+    const runtime = require('../../src/persistence/reference/runtime');
+    const createDefinition = sinon.stub().returnsArg(0);
+    const repositories = sinon.stub(runtime, 'getReferenceRepositories').returns({
+      dashboardTypes: { findByName: async () => null, createDefinition },
+    });
+    try {
+      const service = new Dashboards.DashboardTypes();
+      const brand = Object.assign(new BrandingModel(), { id: 'brand', name: 'default' });
+      const custom = { title: 'Custom', variable: 'metadata.custom', template: '{{metadata.custom}}' };
+      for (const declaration of [
+        { description: 'Institution profile' },
+        { formatRules: {} },
+        { tableConfig: {} },
+        { tableConfig: { noDataMsg: 'No institution records' } },
+        { tableConfig: { rowConfig: [] } },
+        { tableConfig: { rowConfig: [custom] } },
+      ]) {
+        const config = await load({ dashboardtype: { institution: declaration } });
+        const profile = config.dashboardtype.institution;
+        const before = structuredClone(profile);
+        const created = await firstValueFrom(service.create(brand, 'institution', profile));
+        const stored = createDefinition.lastCall.firstArg;
+        assert.deepEqual(profile, before);
+        assert.deepEqual(stored.formatRules, {});
+        assert.deepEqual(created.tableConfig, stored.tableConfig);
+        assert.notEqual(created.tableConfig.rowConfig, stored.tableConfig.rowConfig);
+        const rows = profile.tableConfig?.rowConfig;
+        if (rows) {
+          assert.deepEqual(stored.tableConfig.rowConfig, rows);
+          assert.notEqual(stored.tableConfig.rowConfig, rows);
+          if (rows.length) assert.notEqual(stored.tableConfig.rowConfig[0], rows[0]);
+        } else assert.equal(stored.tableConfig.rowConfig[0]?.variable, 'metadata.title');
+        if (declaration.tableConfig && 'noDataMsg' in declaration.tableConfig)
+          assert.equal(stored.tableConfig.noDataMsg, declaration.tableConfig.noDataMsg);
+      }
+    } finally {
+      repositories.restore();
+    }
+    await assert.rejects(
+      load({ dashboardtype: { institution: { formatRules: { filterBy: { filterMode: 'invalid' } } } } }),
+      /invalid domain data/
+    );
+  });
+
+  it('accepts empty dashboard seed tables before the one-time converter supplies columns', async () => {
+    const config = await load({
+      dashboardtype: { institution: { tableConfig: {} } },
+      workflow: {
+        institution: {
+          draft: {
+            config: {
+              workflow: { stage: 'draft', stageLabel: 'Draft' },
+              form: 'institution',
+              authorization: { viewRoles: [], editRoles: [] },
+              dashboard: { table: {} },
+            },
+          },
+        },
+      },
+      dashboardview: {
+        institution: {
+          name: 'institution',
+          titleLabelKey: 'Institution',
+          dashboardType: 'institution',
+          sourceRecordType: 'institution',
+          steps: [
+            { name: 'seeded', sourceRecordType: 'institution', fetchMode: 'allForRecordType', dashboardTable: {} },
+            { name: 'defaulted', sourceRecordType: 'institution', fetchMode: 'allForRecordType' },
+          ],
+        },
+      },
+    });
+    const converted = convertLegacyDashboardConfiguration({
+      recordTypes: [
+        {
+          name: 'institution',
+          steps: [{ name: 'draft', table: config.workflow.institution.draft.config.dashboard!.table }],
+        },
+      ],
+      dashboardTypes: [{ name: 'institution', ...config.dashboardtype.institution }],
+      views: config.dashboardview,
+      overrides: null,
+    });
+    for (const target of [
+      { kind: 'workflow', recordType: 'institution', stage: 'draft' },
+      { kind: 'view', view: 'institution', step: 'seeded' },
+      { kind: 'view', view: 'institution', step: 'defaulted' },
+    ] as const) {
+      const settings = getTargetSettings(converted.data, target);
+      assert(settings);
+      assert.equal(settings.tableConfig.rowConfig[0]?.variable, 'metadata.title');
+    }
+    await assert.rejects(
+      load({ dashboardtype: { institution: { tableConfig: { rowConfig: false } } } }),
+      /invalid domain data/
+    );
   });
 });
