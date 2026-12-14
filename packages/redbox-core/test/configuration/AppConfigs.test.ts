@@ -273,4 +273,146 @@ describe('Injected AppConfigs', () => {
     assert.deepEqual(a.app.modelSchemaMap, {});
     assert.equal(b.app.getGenerationProviderKey('one', 'provider'), '1');
   });
+
+  it('rejects a missing generation replacement without publishing or disclosing it and permits retry', async () => {
+    const { app, repo } = fixture();
+    await app.setGenerationProviderKey('one', 'provider', 'original');
+    const conflict = sandbox.stub(repo, 'replaceForBrandAndKey').resolves(null);
+    await assert.rejects(app.setGenerationProviderKey('one', 'provider', 'unpersisted'), {
+      message: 'AppConfig update failed',
+    });
+    assert.equal(app.getGenerationProviderKey('one', 'provider'), 'original');
+    conflict.restore();
+    await app.setGenerationProviderKey('one', 'provider', 'retried');
+    assert.equal(app.getGenerationProviderKey('one', 'provider'), 'retried');
+  });
+
+  it('orders an override reset after a pending create and returns the masked default', async () => {
+    const { app, repo, rows } = fixture();
+    app.registerConfigModel({
+      key: 'custom',
+      modelName: 'Custom',
+      schema: {},
+      class: class {
+        token = 'default-token';
+      },
+      secretFields: ['token'],
+    });
+    const entered = gate(),
+      resume = gate();
+    const create = repo.createConfiguration.bind(repo);
+    sandbox.stub(repo, 'createConfiguration').callsFake(async data => {
+      entered.release();
+      await resume.promise;
+      return create(data);
+    });
+    const remove = sandbox.spy(repo, 'removeForBrandAndKey');
+    const pending = app.createConfig('first', 'custom', { token: 'override' });
+    await entered.promise;
+    const reset = app.resetConfigOverride(primary, 'custom');
+    await new Promise(resolve => setImmediate(resolve));
+    const early = remove.called;
+    resume.release();
+    const [, answer] = await Promise.all([pending, reset]);
+    assert.equal(early, false);
+    sinon.assert.calledOnce(remove);
+    assert.equal(rows.length, 0);
+    assert.equal(Reflect.get(Object(answer), 'token'), mask);
+    assert.equal(Reflect.get(app.brandingAppConfigMap.first, 'custom').token, 'default-token');
+  });
+
+  it('rebases a paused override reload on independent writes and resets including presence metadata', async () => {
+    const { app, repo } = fixture();
+    await app.createConfig('first', 'systemMessage', { title: 'override' });
+    await app.createConfig('first', 'authorizedDomainsEmails', { enabled: true });
+    const entered = gate(),
+      resume = gate();
+    const list = repo.listForBrand.bind(repo);
+    sandbox.stub(repo, 'listForBrand').callsFake(async (id, key) => {
+      const snapshot = await list(id, key);
+      if (!key) {
+        entered.release();
+        await resume.promise;
+      }
+      return snapshot;
+    });
+    const reset = app.resetConfigOverride(primary, 'systemMessage');
+    await entered.promise;
+    try {
+      await app.setGenerationProviderKey('one', 'provider', 'concurrent');
+      await app.resetConfig(primary, 'authorizedDomainsEmails');
+    } finally {
+      resume.release();
+    }
+    await reset;
+    assert.equal(app.getGenerationProviderKey('one', 'provider'), 'concurrent');
+    const cache = app.getAppConfigurationForBrand('first');
+    assert.notEqual(Reflect.get(cache, 'systemMessage').title, 'override');
+    assert.notEqual(cache.authorizedDomainsEmails?.enabled, true);
+    assert.deepEqual(
+      Reflect.get(cache, Symbol.for('redbox.appConfig.presentKeys')),
+      new Set(['generationProviderSecrets'])
+    );
+  });
+
+  for (const previous of [false, true]) {
+    it(`fences override deletion for ${previous ? 'previous bundle references' : 'shared bundles'} and releases after conflicts`, async () => {
+      const { repo, rows, models } = fixture();
+      const acquire = sandbox
+        .stub()
+        .onFirstCall()
+        .rejects(Object.assign(new Error('busy'), { code: 11000 }))
+        .onSecondCall()
+        .resolves()
+        .onThirdCall()
+        .resolves();
+      const renew = sandbox.stub().onFirstCall().resolves(false).onSecondCall().resolves(true);
+      const release = sandbox.stub().resolves(true);
+      const leases: SecretLeaseRepository = {
+        acquire,
+        renew,
+        release,
+        inspect: async () => ({ expiresAt: Date.now() + 120000 }),
+        publishToken: async () => {
+          throw new Error('unexpected publish');
+        },
+      };
+      const app = new AppConfigs({
+        models,
+        log: nothingLogger,
+        repository: { appConfigs: repo, secretLeases: leases },
+        config: {
+          appConfigSecrets: {
+            region: 'ap-southeast-2',
+            provider: previous ? 'database' : 'aws-secrets-manager',
+            layout: previous ? 'per-field' : 'brand-json',
+          },
+        },
+        availableBrands: () => ['first'],
+        getBrand: () => primary,
+      });
+      apps.add(app);
+      const ref = { $appConfigSecret: { provider: 'aws-secrets-manager', arn: 'arn:offline:bundle', key: 'field' } };
+      rows.push({
+        id: 'row',
+        branding: 'one',
+        configKey: 'generationProviderSecrets',
+        configData: { keys: { provider: previous ? ref : 'original' } },
+      });
+      const remove = sandbox.spy(repo, 'removeForBrandAndKey');
+      const reset = () => app.resetConfigOverride(primary, 'generationProviderSecrets');
+      await assert.rejects(reset(), /in progress/);
+      sinon.assert.notCalled(release);
+      await assert.rejects(reset(), /lost or aborted/);
+      sinon.assert.calledOnce(release);
+      sinon.assert.notCalled(remove);
+      assert.equal(rows.length, 1);
+      await reset();
+      sinon.assert.calledThrice(acquire);
+      sinon.assert.calledTwice(renew);
+      sinon.assert.calledTwice(release);
+      sinon.assert.calledOnce(remove);
+      assert.equal(rows.length, 0);
+    });
+  }
 });

@@ -157,7 +157,7 @@ export class AppConfigs {
   private prepareBrandingCache(
     branding: BrandingModel,
     configKey: string,
-    hydrated: AppConfigData,
+    hydrated: unknown,
     fallback?: BrandingConfigurationDefaultsConfig
   ): BrandingConfigurationDefaultsConfig & { authorizedDomainsEmails?: AuthorizedDomainsEmails } {
     const current = this.brandingAppConfigMap[branding.name] ?? fallback;
@@ -613,9 +613,25 @@ export class AppConfigs {
   /** Remove this brand's stored override and immediately reload its defaults. */
   public async resetConfigOverride(branding: BrandingModel, configKey: string): Promise<unknown> {
     this.assertWritableConfigKey(configKey);
-    await this.input.repository.appConfigs.removeForBrandAndKey(String(branding.id), configKey);
-    this.brandingAppConfigMap[branding.name] = await this.reads.loadAppConfigurationModel(String(branding.id));
-    return this.reads.getAppConfigByBrandAndKey(branding.id, configKey);
+    const brandId = String(branding.id);
+    return this.withConfigWriteLock(brandId, configKey, async (_existing, lease) => {
+      const before = this.brandingAppConfigMap[branding.name];
+      if (lease) await this.getSecretStore().checkBundleSave(lease);
+      await this.input.repository.appConfigs.removeForBrandAndKey(brandId, configKey);
+      const refreshed = await this.reads.loadAppConfigurationModel(brandId);
+      if (this.brandingAppConfigMap[branding.name] === before) {
+        this.brandingAppConfigMap[branding.name] = refreshed;
+      } else {
+        // Another key published during the reload. Only this key is protected by our gate.
+        const next = this.prepareBrandingCache(branding, configKey, Reflect.get(refreshed, configKey));
+        if (!Object.hasOwn(refreshed, configKey)) Reflect.deleteProperty(next, configKey);
+        const refreshedKeys: Set<string> | undefined = Reflect.get(refreshed, APP_CONFIG_PRESENT_KEYS_SYMBOL);
+        const presentKeys: Set<string> = Reflect.get(next, APP_CONFIG_PRESENT_KEYS_SYMBOL);
+        if (!refreshedKeys?.has(configKey)) presentKeys.delete(configKey);
+        this.brandingAppConfigMap[branding.name] = next;
+      }
+      return this.reads.getAppConfigByBrandAndKey(brandId, configKey);
+    });
   }
 
   /**
@@ -714,13 +730,16 @@ export class AppConfigs {
       const stored = await this.storeSecretFields(brandId, configKey, incoming, existing?.configData, lease);
       const hydrated = await this.hydrateSecretFields(configKey, stored);
       if (lease) await this.getSecretStore().checkBundleSave(lease);
-      if (existing) await this.input.repository.appConfigs.replaceForBrandAndKey(brandId, configKey, stored);
-      else
+      if (existing) {
+        const updated = await this.input.repository.appConfigs.replaceForBrandAndKey(brandId, configKey, stored);
+        if (!updated) throw new Error('AppConfig update failed');
+      } else {
         await this.input.repository.appConfigs.createConfiguration({
           branding: brandId,
           configKey,
           configData: stored,
         });
+      }
       this.brandingAppConfigMap[brand.name] = this.prepareBrandingCache(brand, configKey, hydrated!);
     });
   }
