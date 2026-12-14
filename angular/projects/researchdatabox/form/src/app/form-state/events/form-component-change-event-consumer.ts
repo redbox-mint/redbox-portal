@@ -11,7 +11,7 @@ import {
   FormExpressionsTargetModelValue,
   PublishDataLocationSelectorModelName,
 } from '@researchdatabox/sails-ng-common';
-import { FormArray, FormControl } from '@angular/forms';
+import { FormArray, FormControl, FormGroup } from '@angular/forms';
 import { isPlainObject } from 'lodash-es';
 import { isCustomSetValueControl } from '../custom-set-value.control';
 
@@ -70,6 +70,16 @@ export class FormComponentValueChangeEventConsumer extends FormComponentEventBas
       if (!Array.isArray(targetValue)) throw new Error('Expected a list of linked record rows.');
       await this.setTarget(targetValue, target, event, expression, { emitEvent: false, replaceImportedRows: true, ...(onlyImportedRows ? { onlyImportedRows } : {}) });
       return;
+    } else if (recordImport && application && control instanceof FormGroup && !isCustomSetValueControl(control) &&
+      Object.values(control.controls).every(child => child instanceof FormControl) &&
+      (isPlainObject(targetValue) || targetValue == null)) {
+      // A missing contributor only clears the group when switching linked records.
+      if (targetValue == null && !application.changedSelection) return;
+      // Replace a flat group in one write. A patch would retain omitted fields from the previous link.
+      const source = targetValue as Record<string, unknown> | null | undefined;
+      targetValue = Object.fromEntries(Object.keys(control.controls).map(key => [
+        key, source && Object.hasOwn(source, key) ? source[key] ?? null : null,
+      ]));
     } else if (application && targetValue === undefined) {
       if (!application.changedSelection || !(control instanceof FormControl)) return;
       // Serialize a clear explicitly so a form save removes the previous selection's value.
