@@ -70,7 +70,7 @@ export class FormComponentValueChangeEventConsumer extends FormComponentEventBas
       if (!Array.isArray(targetValue)) throw new Error('Expected a list of linked record rows.');
       await this.setTarget(targetValue, target, event, expression, { emitEvent: false, replaceImportedRows: true, ...(onlyImportedRows ? { onlyImportedRows } : {}) });
       return;
-    } else if (application && control instanceof FormGroup && !isCustomSetValueControl(control) &&
+    } else if (recordImport && application && control instanceof FormGroup && !isCustomSetValueControl(control) &&
       Object.values(control.controls).every(child => child instanceof FormControl) &&
       (isPlainObject(targetValue) || targetValue == null)) {
       // A missing contributor only clears the group when switching linked records.

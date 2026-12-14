@@ -887,24 +887,26 @@ describe('FormComponentValueChangeEventConsumer', () => {
     expect(consumer['consumeEvent']).not.toHaveBeenCalled();
   });
 
-  function bindContributorImport(group: FormGroup) {
+  function bindContributorImport(
+    group: FormGroup,
+    evaluate = (_key: string, context: { event: FieldValueChangedEvent }) => context.event.value.person
+  ) {
     const expr: FormExpressionsConfigFrame = {
       name: 'rdmp-contributor',
       config: { target: 'model.value', hasTemplate: true, template: 'event.value.person' },
     };
     const { model, definition, component } = createSetup([expr]);
     Object.assign(model, { formControl: group, fieldConfig: { class: 'GroupModel' } });
-    spyOn<any>(consumer, 'getCompiledItems').and.resolveTo({
-      evaluate: (_key: string, context: { event: FieldValueChangedEvent }) => context.event.value.person,
-    });
+    spyOn<any>(consumer, 'getCompiledItems').and.resolveTo({ evaluate });
     consumer.bind({ component, definition });
 
-    return async (person?: unknown, recordImport: FieldValueChangedEvent['recordImport'] = 'changed-selection') => {
+    return async (person?: unknown, mode: FieldValueChangedEvent['recordImport'] | 'templated' = 'changed-selection') => {
       const pending: Promise<void>[] = [];
       eventStream$.next({
         type: 'field.value.changed', fieldId: 'rdmpGetter', sourceId: '*', timestamp: Date.now(),
-        value: { person }, recordImport,
-        [recordImportApplications]: { changedSelection: recordImport === 'changed-selection', pending },
+        value: { person },
+        ...(mode === 'templated' ? {} : { recordImport: mode }),
+        [recordImportApplications]: { changedSelection: mode === 'changed-selection' || mode === 'templated', pending },
       });
       await Promise.all(pending);
     };
@@ -951,6 +953,43 @@ describe('FormComponentValueChangeEventConsumer', () => {
     const group = new FormGroup({ email: new FormControl('old@example.org') });
     await bindContributorImport(group)(null);
     expect(group.controls.email.value).toBeNull();
+  });
+
+  it('preserves a group when a templated metadata emission omits the contributor', async () => {
+    const group = new FormGroup({ email: new FormControl('local@example.org') });
+    await bindContributorImport(group)(undefined, 'templated');
+    expect(group.controls.email.value).toBe('local@example.org');
+  });
+
+  it('preserves falsy values and clears every control for an empty imported object', async () => {
+    const group = new FormGroup({
+      active: new FormControl(true), count: new FormControl(1), email: new FormControl('old@example.org'),
+    });
+    const select = bindContributorImport(group);
+    const person = { active: false, count: 0, email: '' };
+    await select(person);
+    expect(group.getRawValue()).toEqual(person);
+    await select({});
+    expect(group.getRawValue()).toEqual({ active: null, count: null, email: null });
+  });
+
+  it('passes ordinary sparse expressions to the group setter unchanged', fakeAsync(() => {
+    const group: FormGroup = new FormGroup({ email: new FormControl(''), orcid: new FormControl('local') });
+    const setter = spyOn(group, 'setValue');
+    bindContributorImport(group);
+    const person = { email: 'sam@example.org' };
+    eventStream$.next({
+      type: 'field.value.changed', fieldId: 'otherField', sourceId: '*', timestamp: Date.now(), value: { person },
+    });
+    tick();
+    expect(setter).toHaveBeenCalledWith(person, { emitEvent: false });
+  }));
+
+  it('rejects a failed import expression without clearing the contributor', async () => {
+    const group = new FormGroup({ email: new FormControl('local@example.org') });
+    const select = bindContributorImport(group, () => { throw new Error('Invalid template'); });
+    await expectAsync(select()).toBeRejectedWithError('Could not evaluate the linked record import.');
+    expect(group.controls.email.value).toBe('local@example.org');
   });
 
   it('passes the original contributor to a custom group setter', async () => {
