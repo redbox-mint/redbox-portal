@@ -6,6 +6,9 @@ import { BrandingConfigAttributes } from './BrandingConfig';
 
 @Entity('form')
 export class FormClass {
+  @Attr({ type: 'boolean' })
+  public refreshManaged?: boolean;
+
   @Attr({ type: 'string', required: true })
   public name!: string;
 
@@ -20,6 +23,7 @@ export class FormClass {
 export const FormWLDef = toWaterlineModelDef(FormClass);
 
 export interface FormAttributes extends Sails.WaterlineAttributes {
+  refreshManaged?: boolean;
   name: string;
   branding: string | number | BrandingConfigAttributes;
   configuration?: FormConfigFrame;

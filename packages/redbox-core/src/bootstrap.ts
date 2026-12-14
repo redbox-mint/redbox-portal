@@ -18,6 +18,7 @@ import type { LoDashStatic } from 'lodash';
 import { BrandingModel } from './model';
 import { getMergedApiRoutes, resetResolvedApiRouteCache } from './api-routes';
 import { warmSanitizer } from './services/DomSanitizerService';
+import { assertDefinitionRefreshDatastores } from './services/createRefreshManagedDefinition';
 
 declare const sails: Sails.Application;
 declare const _: LoDashStatic;
@@ -46,7 +47,12 @@ export async function bootstrapRecordSchema(): Promise<void> {
  * in the correct order. Hook bootstraps run after this completes.
  */
 export async function coreBootstrap(): Promise<void> {
+  // migrate:safe does not apply Waterline index declarations. Finish native DDL
+  // before bootstrap can start capture jobs or delivery workers.
   await ensureSiemDeliveryStorage();
+  if (sails.config.appmode?.refreshConfiguredDefinitions) {
+    assertDefinitionRefreshDatastores([RecordType, WorkflowStep, Form]);
+  }
   const schedule = require('node-schedule');
 
   await sails.services.emailtemplateservice.bootstrap();
@@ -98,12 +104,15 @@ export async function coreBootstrap(): Promise<void> {
   const defaultBranding = sails.services.brandingservice.getDefault() as BrandingModel;
   const defaultBrandingId = String(defaultBranding?.id ?? '');
 
-  if (_.isArray(workflowSteps)) {
-    for (const workflowStep of workflowSteps) {
-      await sails.services.formsservice.bootstrap(workflowStep, defaultBrandingId);
-    }
-  } else {
-    await sails.services.formsservice.bootstrap(workflowSteps, defaultBrandingId);
+  const steps = _.isArray(workflowSteps) ? workflowSteps : [workflowSteps];
+  if (sails.config.appmode?.refreshConfiguredDefinitions) {
+    await sails.services.formsservice.bootstrapConfiguredForms(
+      defaultBrandingId,
+      steps.map(step => step.config.form)
+    );
+  }
+  for (const workflowStep of steps) {
+    await sails.services.formsservice.bootstrap(workflowStep, defaultBrandingId);
   }
 
   sails.log.verbose('Forms service, bootstrapped.');
@@ -199,6 +208,12 @@ export async function coreBootstrap(): Promise<void> {
   }
 }
 
+/** Environment overrides arrive as strings (`sails_appmode__refreshConfiguredDefinitions=false`). */
+export function normalizeRefreshConfiguredDefinitions(value: unknown): boolean {
+  if (typeof value === 'string') return ['true', '1', 'yes'].includes(value.trim().toLowerCase());
+  return value === true;
+}
+
 /**
  * Pre-lift configuration setup
  *
@@ -215,6 +230,15 @@ export async function preLiftSetup(): Promise<void> {
 }
 
 async function runPreLiftSetup(): Promise<void> {
+  if (sails.config.appmode) {
+    sails.config.appmode.refreshConfiguredDefinitions = normalizeRefreshConfiguredDefinitions(
+      sails.config.appmode.refreshConfiguredDefinitions
+    );
+  }
+  // Generated lifts run data migrations after this; reject before they commit.
+  if (sails.config.appmode?.refreshConfiguredDefinitions) {
+    assertDefinitionRefreshDatastores([RecordType, WorkflowStep, Form]);
+  }
   registerRequestChronicleErrorCapture(sails);
   const csrfSetting = sails.config.security.csrf as boolean | string;
   if (csrfSetting === 'false') {

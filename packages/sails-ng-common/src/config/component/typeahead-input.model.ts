@@ -1,3 +1,4 @@
+import type { MetadataValueTypes } from '../form-config.outline';
 import type { EditorDiagnostic } from "../../schema-assist.model";
 import { FieldModelConfig, FieldModelDefinition } from "../field-model.model";
 import { FormComponentDefinition } from "../form-component.model";
@@ -50,6 +51,8 @@ export class TypeaheadInputFieldComponentConfig extends FieldComponentConfig imp
     // Optional projection used by optionObject mode when forms need a custom
     // stored object instead of label/value/sourceType.
     optionObjectFields?: Record<string, string>;
+    freeTextValueMode?: "string";
+    optionObjectPropertyTypes?: Readonly<Record<string, MetadataValueTypes>>;
     cacheResults = true;
     multiSelect = false;
     placeholder?: string;

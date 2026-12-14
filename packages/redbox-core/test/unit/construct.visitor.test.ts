@@ -2667,4 +2667,36 @@ describe('related-record construction contracts', () => {
     expect(config.relatedFields).to.equal(undefined);
     expect(result).not.to.have.property('relatedRecords');
   });
+
+  it('normalizes legacy ISO timestamps to calendar dates for dateOnly inputs', async () => {
+    const prevSails = Object.getOwnPropertyDescriptor(globalThis, 'sails');
+    (globalThis as any).sails = { config: { record: { calendarTimeZone: 'Australia/Sydney' } } };
+    try {
+      const visitor = new ConstructFormConfigVisitor(consoleLogger);
+      const result = await visitor.start({
+        data: {
+          name: 'date-only-form',
+          componentDefinitions: [
+            {
+              name: 'startDate',
+              component: { class: 'DateInputComponent' },
+              model: { config: { dateOnly: true } },
+            },
+            {
+              name: 'endDate',
+              component: { class: 'DateInputComponent' },
+              model: { config: { dateOnly: true } },
+            },
+          ],
+        },
+        formMode: 'edit',
+        record: { startDate: '2026-11-26T13:00:00.000Z', endDate: '2026-11-27' },
+      });
+      expect((result.componentDefinitions[0].model?.config as any)?.value).to.equal('2026-11-27');
+      expect((result.componentDefinitions[1].model?.config as any)?.value).to.equal('2026-11-27');
+    } finally {
+      if (prevSails) Object.defineProperty(globalThis, 'sails', prevSails);
+      else Reflect.deleteProperty(globalThis, 'sails');
+    }
+  });
 });

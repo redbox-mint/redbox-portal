@@ -142,6 +142,8 @@ function containsAnyNode(node: ContractNode): boolean {
   switch (node.kind) {
     case 'any':
       return true;
+    case 'union':
+      return node.alternatives.some(containsAnyNode);
     case 'array':
       return containsAnyNode(node.items);
     case 'object':
@@ -154,6 +156,38 @@ function containsAnyNode(node: ContractNode): boolean {
 }
 
 describe('RecordContractCompiler and core contributors', function () {
+  it('compiles historical value types for projected lookups and hidden metadata', async function () {
+    const result = await compiler().compile({
+      context: { ...publicContext, unknownProperties: 'declared' },
+      form: form([
+        field('lookup', 'TypeaheadInputComponent', {
+          valueMode: 'optionObject', freeTextValueMode: 'string', optionObjectFields: { name: 'label' },
+          optionObjectPropertyTypes: { ids: ['string', { items: ['string'] }, 'null'] },
+        }),
+        field('linked', 'SimpleInputComponent', {
+          type: 'hidden', hiddenValueTypes: ['object', 'string', { items: ['object', 'string'] }, 'null'],
+        }),
+        field('plain', 'TypeaheadInputComponent', { valueMode: 'optionObject' }),
+      ]),
+    });
+    expect(result.kind, result.kind === 'failed' ? JSON.stringify(result.diagnostics) : '').to.equal('compiled');
+    if (result.kind !== 'compiled') return;
+    const document = renderRecordJsonSchema(result.contract);
+    const { validator } = compileRecordJsonSchemaArtifact(document, {
+      maxDocumentBytes: 100_000,
+      maxValidationErrors: 10,
+    });
+    for (const metadata of [
+      { lookup: 'free text', linked: null },
+      { lookup: { name: 'Example', ids: ['ID-1'] }, linked: [{ title: 'Example' }, 'Legacy'] },
+      { lookup: { ids: 'ID-1' }, linked: { title: 'Example' } },
+    ]) expect(validator.validate(metadata).valid).to.equal(true);
+    for (const metadata of [
+      { lookup: 123 }, { lookup: { ids: [123] } }, { lookup: { undeclared: 'no' } },
+      { linked: [123] }, { plain: 'legacy setting still expects an object' },
+    ]) expect(validator.validate(metadata).valid).to.equal(false);
+  });
+
   it('documents checkbox row identity and the detail types for each option', async function () {
     const result = await compiler().compile({
       form: form([field('formats', 'CheckboxWithDetailsComponent', {
