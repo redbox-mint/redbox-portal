@@ -351,6 +351,8 @@ export function decodeReference<T extends Definition>(
       'Reference data has an unsupported physical identity; inspect the collection without rewriting it.'
     );
   for (const [field, value] of Object.entries(row)) {
+    // Only the physical _id may identify a row for subsequent writes or removal.
+    if (field === '_id' || field === 'id') continue;
     if (['__proto__', 'prototype', 'constructor'].includes(field))
       throw new PersistenceError(
         'invalid-reference',
@@ -370,7 +372,7 @@ export function decodeReference<T extends Definition>(
           );
         result[field] = value === null ? null : value.toHexString();
       } else result[field] = value;
-    } else if (field !== '_id') result[field] = value;
+    } else result[field] = value;
   }
   assertPlainReferenceData(result);
   return result as T;

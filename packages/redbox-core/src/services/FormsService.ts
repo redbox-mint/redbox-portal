@@ -238,7 +238,7 @@ export namespace Services {
 
     public async bootstrap(workflowStep: WorkflowStepLike, brandingId: string): Promise<unknown> {
       const formName = workflowStep.config.form;
-      const form = await this.bootstrapForm(formName, brandingId, this.getFormConfigRegistry()[formName]);
+      const form = await this.bootstrapForm(formName, brandingId, { definitionOnly: workflowStep.definitionOnly });
       if (workflowStep.definitionOnly) return form ?? null;
       if (form && workflowStep.form !== form.id) {
         return await getReferenceRepositories().workflows.attachForm(workflowStep.id, form.id);
@@ -283,17 +283,25 @@ export namespace Services {
       }
 
       const linked = new Set(linkedFormNames);
-      for (const [name, raw] of Object.entries(registry)) {
-        if (!linked.has(name)) await this.bootstrapForm(name, brandingId, raw);
+      for (const name of Object.keys(registry)) {
+        if (!linked.has(name)) await this.bootstrapForm(name, brandingId, { registry });
       }
     }
 
-    private async bootstrapForm(formName: string, brandingId: string, raw: unknown): Promise<FormDefinition | undefined> {
+    private async bootstrapForm(
+      formName: string,
+      brandingId: string,
+      options: { definitionOnly?: boolean; registry?: Record<string, unknown> }
+    ): Promise<FormDefinition | undefined> {
       const { forms } = getReferenceRepositories();
       const criteria = { name: formName, branding: brandingId };
       const { bootstrapAlways, refreshConfiguredDefinitions } = sails.config.appmode;
       const matches = await forms.listByName(formName, brandingId);
       let existing = matches.at(0);
+      // A draft may have appeared since the Party migration checked. Only the
+      // migration's guarded link update may change the workflow in this mode.
+      if (options.definitionOnly && existing) return existing;
+      const raw = (options.registry ?? this.getFormConfigRegistry())[formName];
       if (bootstrapAlways && !refreshConfiguredDefinitions && existing) {
         await forms.removeByName(formName, brandingId);
         existing = undefined;

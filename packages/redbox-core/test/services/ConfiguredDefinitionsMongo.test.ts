@@ -249,6 +249,74 @@ describe('configured definitions with managed references and Mongo', function ()
     }
   });
 
+  it('uses physical IDs for projected reads, refresh and duplicate removal across brands', async () => {
+    const types = new RecordTypeServices.RecordTypes();
+    const rows = collection('recordtype');
+    const owner = new ObjectId();
+    const localBrand = { ...brand, id: owner.toHexString() };
+    const foreignBrand = new ObjectId();
+    const foreign = {
+      _id: new ObjectId(), branding: foreignBrand, name: 'active', key: `${foreignBrand}_active`,
+      deleteRoles: ['Foreign'], definitionSettings: { enforceFormWritePolicy: false },
+    };
+    const local = {
+      _id: new ObjectId(), id: foreign._id.toHexString(), branding: owner, name: 'active',
+      key: `${owner}_active`, refreshManaged: true, hookSetting: { enabled: true },
+    };
+    await rows.insertMany([local, foreign]);
+    const id = local._id.toHexString();
+    const selected = { id, hookSetting: local.hookSetting };
+    assert.deepEqual(await firstValueFrom(types.get(localBrand, 'active', ['hookSetting'])), selected);
+    assert.deepEqual(await firstValueFrom(types.getAll(localBrand, ['id', 'hookSetting'])), [selected]);
+    assert.equal((await refs.recordTypes.findByKey(local.key))?.id, id);
+    assert.deepEqual(await rows.findOne({ _id: local._id }), local);
+
+    await types.bootstrap(localBrand);
+    const updated = await rows.findOne({ _id: local._id });
+    assert.ok(updated);
+    assert.deepEqual(updated.deleteRoles, ['Admin']);
+    assert.deepEqual(updated.definitionSettings, { enforceFormWritePolicy: true });
+    assert.equal(updated.id, local.id);
+    assert.deepEqual(updated.hookSetting, local.hookSetting);
+    assert.deepEqual(await rows.findOne({ _id: foreign._id }), foreign);
+
+    const duplicate = { ...local, _id: new ObjectId(), key: randomUUID(), refreshManaged: false };
+    await rows.insertOne(duplicate);
+    await types.bootstrap(localBrand);
+    assert.equal(await rows.findOne({ _id: duplicate._id }), null);
+    assert.deepEqual(await rows.findOne({ _id: local._id }), updated);
+    assert.deepEqual(await rows.findOne({ _id: foreign._id }), foreign);
+  });
+
+  for (const refreshConfiguredDefinitions of [false, true]) {
+    it(`reuses a concurrently installed Party draft without changing its policy or step (refresh=${refreshConfiguredDefinitions})`, async () => {
+      const branding = new ObjectId();
+      const name = 'party-1.0-draft';
+      const draft = {
+        _id: new ObjectId(), branding, name,
+        configuration: { type: 'party', componentDefinitions: [], metadataWritePolicy: { custom: true } },
+      };
+      const step = {
+        _id: new ObjectId(), recordType: new ObjectId(), name: 'draft', starting: true,
+        config: { form: 'generated-view-only' }, form: new ObjectId(),
+      };
+      const forms = new FormServices.Forms();
+      Reflect.set(forms, 'getFormConfigRegistry', () => ({ [name]: { type: 'party', componentDefinitions: [] } }));
+      assert.equal(await refs.forms.findByName(name, branding.toHexString()), null);
+      await collection('form').insertOne(draft);
+      await collection('workflowstep').insertOne(step);
+      const original = mockSails.config.appmode;
+      mockSails.config.appmode = { bootstrapAlways: true, refreshConfiguredDefinitions };
+      try {
+        await forms.bootstrap({ id: step._id.toHexString(), definitionOnly: true, config: { form: name } }, branding.toHexString());
+        assert.deepEqual(await collection('form').find({ branding, name }).toArray(), [draft]);
+        assert.deepEqual(await collection('workflowstep').findOne({ _id: step._id }), step);
+      } finally {
+        mockSails.config.appmode = original;
+      }
+    });
+  }
+
   it('repairs colliding managed stages and resumes a failed move before removing the duplicate type', async () => {
     const owner = new ObjectId();
     const winner = new ObjectId();
