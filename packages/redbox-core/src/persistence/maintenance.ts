@@ -27,6 +27,41 @@ interface Selection {
 
 type Mode = 'inspect' | 'ensure';
 
+// A runtime provider can return unchecked values. Snapshot only the declared fields
+// so later readiness checks never reread provider getters or publish extra data.
+function stagedReports(rows: PersistenceIndexInspection[]): PersistenceIndexInspection[] {
+  try {
+    if (!Array.isArray(rows)) throw new TypeError();
+    const reports: PersistenceIndexInspection[] = [];
+    const length = rows.length;
+    for (let i = 0; i < length; i++) {
+      const row = rows[i];
+      if (!row || typeof row !== 'object' || Array.isArray(row)) throw new TypeError();
+      const { datastore, collection, name, index, duplicateKeyGroups } = row;
+      if (
+        (datastore !== 'mongodb' && datastore !== 'redboxStorage') ||
+        typeof collection !== 'string' ||
+        !collection.trim() ||
+        typeof name !== 'string' ||
+        !name.trim() ||
+        (index !== 'ready' && index !== 'missing' && index !== 'conflicting') ||
+        (duplicateKeyGroups !== undefined && (!Number.isSafeInteger(duplicateKeyGroups) || duplicateKeyGroups < 0))
+      )
+        throw new TypeError();
+      reports.push({
+        datastore,
+        collection,
+        name,
+        index,
+        ...(duplicateKeyGroups !== undefined && { duplicateKeyGroups }),
+      });
+    }
+    return reports;
+  } catch {
+    throw new PersistenceError('index-inspection', 'Invalid staged storage index inspection result.');
+  }
+}
+
 function storageProvider(selected?: Selection): StorageIndexPreparation {
   try {
     const provider: StorageIndexPreparation = selected
@@ -151,7 +186,7 @@ async function prepareIndexes(app: PersistenceOwner, mode: Mode, selected?: Sele
       group: 'storage',
       inspect: async app => [
         ...(await storage.inspectStoragePersistence(app)),
-        ...(await hook.inspectPrismaStagedStorage(app)),
+        ...stagedReports(await hook.inspectPrismaStagedStorage(app)),
       ],
       ensure: async app => {
         await storage.ensureStoragePersistenceIndexes(app);

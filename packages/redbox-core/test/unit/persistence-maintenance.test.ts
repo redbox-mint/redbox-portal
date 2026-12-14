@@ -106,6 +106,97 @@ describe('selected persistence maintenance', () => {
     sinon.assert.notCalled(storage.inspectPrismaStagedStorage);
   });
 
+  const staged = { datastore: 'redboxStorage', collection: 'record', name: 'staged', index: 'ready' };
+  const invalidReport = { code: 'index-inspection', message: 'Invalid staged storage index inspection result.' };
+  for (const [label, result] of Object.entries({
+    'non-array result': new Set([staged]),
+    'null row': [staged, null],
+    'sparse result': new Array(1),
+    'array row': [Object.assign([], staged)],
+    'blank collection': [{ ...staged, collection: ' ' }],
+    'empty name': [{ ...staged, name: '' }],
+    'non-string name': [{ ...staged, name: 1 }],
+    'unknown datastore': [{ ...staged, datastore: 'private' }],
+    'missing state': [{ ...staged, index: undefined }],
+    'unknown state': [{ ...staged, index: 'private' }],
+    'private getter': [
+      {
+        ...staged,
+        get index(): string {
+          throw new Error('private');
+        },
+      },
+    ],
+    ...Object.fromEntries(
+      [NaN, Infinity, -1, 0.5, Number.MAX_SAFE_INTEGER + 1, null, '0'].map(duplicateKeyGroups => [
+        'invalid duplicate count ' + String(duplicateKeyGroups),
+        [{ ...staged, duplicateKeyGroups }],
+      ])
+    ),
+  })) {
+    it(`refuses a staged ${label} before any write`, async () => {
+      storage.inspectPrismaStagedStorage.resolves(result);
+      for (const mode of ['inspect', 'ensure'] as const) {
+        await assert.rejects(prepare(owner, mode, { storage }), invalidReport);
+      }
+      sinon.assert.notCalled(firstEnsure);
+      sinon.assert.notCalled(storage.ensurePrismaStagedStorageIndexes);
+    });
+  }
+
+  it('rejects false readiness on a malformed staged reinspection', async () => {
+    storage.inspectPrismaStagedStorage.onFirstCall().resolves([{ ...staged, index: 'missing' }]);
+    storage.inspectPrismaStagedStorage.onSecondCall().resolves([{ ...staged, duplicateKeyGroups: NaN }]);
+    await assert.rejects(prepare(owner, 'ensure', { storage }), invalidReport);
+    sinon.assert.calledOnce(storage.ensurePrismaStagedStorageIndexes);
+    sinon.assert.calledTwice(storage.inspectPrismaStagedStorage);
+  });
+
+  it('snapshots valid staged fields without reading or exposing provider extras', async () => {
+    const read = sandbox.stub().throws(new Error('private'));
+    read.onFirstCall().returns('ready');
+    const row = {
+      ...staged,
+      duplicateKeyGroups: 0,
+      privateField: 'private',
+      get index() {
+        return read();
+      },
+      get extra(): never {
+        throw new Error('private');
+      },
+    };
+    storage.inspectPrismaStagedStorage.resolves([row]);
+    const result = await prepare(owner, 'inspect', { storage });
+    assert(result.ready);
+    sinon.assert.calledOnce(read);
+    assert.deepEqual(
+      result.groups.find(report => report.name === staged.name),
+      {
+        ...staged,
+        group: 'storage',
+        duplicateKeyGroups: 0,
+      }
+    );
+  });
+
+  it('keeps staged conflicts and positive duplicate counts as blocking reports', async () => {
+    for (const row of [
+      { ...staged, index: 'conflicting' },
+      { ...staged, datastore: 'mongodb', duplicateKeyGroups: 1 },
+    ]) {
+      storage.inspectPrismaStagedStorage.resolves([row]);
+      const result = await prepare(owner, 'ensure', { storage });
+      assert.equal(result.ready, false);
+      assert.deepEqual(
+        result.groups.find(report => report.name === staged.name),
+        { ...row, group: 'storage' }
+      );
+    }
+    sinon.assert.notCalled(firstEnsure);
+    sinon.assert.notCalled(storage.ensurePrismaStagedStorageIndexes);
+  });
+
   it('filters private provider failures during inspection and ensure', async () => {
     storage.inspectPrismaStagedStorage.onFirstCall().rejects(new Error('private'));
     storage.ensurePrismaStagedStorageIndexes.rejects(new Error('private'));
