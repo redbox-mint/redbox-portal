@@ -1,3 +1,5 @@
+import { nothingLogger } from '@researchdatabox/sails-ng-common';
+import { Services as Storage } from '../../src/services/StorageManagerService';
 import assert from 'node:assert/strict';
 import { firstValueFrom } from 'rxjs';
 import * as sinon from 'sinon';
@@ -10,6 +12,9 @@ import { getTargetSettings } from '../../src/configmodels/DashboardSettings';
 import { Services as Navigation } from '../../src/services/NavigationService';
 import { Services as Solr } from '../../src/services/SolrSearchService';
 import { Services as WorkspaceTypes } from '../../src/services/WorkspaceTypesService';
+
+// Load the hook source under ts-node without extending the core test project's rootDir.
+const { pdfgen } = require('../../../sails-hook-redbox-pdfgen/src/config/pdfgen');
 
 const load = (config: Record<string, unknown>) =>
   loadPortalConfiguration({
@@ -236,5 +241,114 @@ describe('runtime-supplied startup defaults', () => {
       load({ dashboardtype: { institution: { tableConfig: { rowConfig: false } } } }),
       /invalid domain data/
     );
+  });
+
+  it('accepts the S3 region provider chain through the actual disk driver', async () => {
+    const previous = process.env.AWS_REGION;
+    const previousSails = Object.getOwnPropertyDescriptor(globalThis, 'sails');
+    process.env.AWS_REGION = 'ap-southeast-2';
+    try {
+      for (const region of [undefined, 'us-west-2']) {
+        const config = await load({
+          storage: {
+            primaryDisk: 'objects',
+            stagingDisk: 'objects',
+            disks: {
+              objects: {
+                driver: 's3',
+                config: { bucket: 'fixture-bucket', ...(region === undefined ? {} : { region }) },
+              },
+            },
+          },
+        });
+        assert(config.storage.disks?.objects);
+        const storage = { ...config.storage, disks: { objects: config.storage.disks.objects } };
+        Object.defineProperty(globalThis, 'sails', { configurable: true, value: { config: { storage } } });
+        const service = new Storage.StorageManager(nothingLogger);
+        await Reflect.get(service, 'processDynamicImports').call(service);
+        await service.bootstrap();
+        const disk = service.disk('objects');
+        const driver = Reflect.get(disk, 'driver');
+        const stop = new Error('stop before network');
+        let selected: { config: { region(): Promise<string> }; destroy(): void } | undefined;
+        driver.createHeadObjectCommand = (client: NonNullable<typeof selected>) => {
+          selected = client;
+          throw stop;
+        };
+        try {
+          await assert.rejects(driver.exists('probe'), error => error === stop);
+          assert(selected);
+          assert.equal(await selected.config.region(), region || process.env.AWS_REGION);
+        } finally {
+          selected?.destroy();
+        }
+      }
+      await assert.rejects(
+        load({ storage: { disks: { objects: { driver: 's3', config: { bucket: 'fixture', region: '' } } } } }),
+        /region/
+      );
+    } finally {
+      if (previous === undefined) delete process.env.AWS_REGION;
+      else process.env.AWS_REGION = previous;
+      if (previousSails) Object.defineProperty(globalThis, 'sails', previousSails);
+      else Reflect.deleteProperty(globalThis, 'sails');
+    }
+  });
+
+  it('accepts the same job names in arrays as in named maps', async () => {
+    for (const name of ['institution.sync', 'institution:sync', 'institution sync']) {
+      const job = { fnName: 'institution.sync' };
+      const mapped = await load({ agendaQueue: { jobs: { [name]: job } } });
+      const listed = await load({ agendaQueue: { jobs: [{ name, ...job }] } });
+      assert.deepEqual(listed.agendaQueue.jobs[name], mapped.agendaQueue.jobs[name]);
+    }
+    for (const name of ['', '__proto__', 'constructor', 'prototype'])
+      await assert.rejects(
+        load({ agendaQueue: { jobs: [{ name, fnName: 'institution.sync' }] } }),
+        /job name|unsafe configuration key/
+      );
+  });
+
+  it('accepts an empty PDF filename prefix without coercion', async () => {
+    const config = await load({ pdfgen: { ...pdfgen, pdfPrefix: '' } });
+    assert(config.pdfgen);
+    assert.equal(config.pdfgen.pdfPrefix, '');
+    await assert.rejects(load({ pdfgen: { ...pdfgen, pdfPrefix: false } }), /pdfPrefix/);
+  });
+
+  it('accepts native Puppeteer paper names and numeric pixel dimensions without coercion', async () => {
+    for (const options of [
+      { format: 'a4' },
+      { format: 'LETTER' },
+      { format: 'legal' },
+      { width: 960, height: 480, margin: { top: 96, right: 0, bottom: '1cm', left: '1in' } },
+    ]) {
+      const config = await load({ pdfgen: { ...pdfgen, PDFOptions: options } });
+      assert(config.pdfgen);
+      assert.deepEqual(config.pdfgen.PDFOptions, options);
+    }
+    const zeroTimeout = await load({ pdfgen: { ...pdfgen, readinessTimeout: 0 } });
+    assert(zeroTimeout.pdfgen);
+    assert.equal(zeroTimeout.pdfgen.readinessTimeout, 0);
+    await assert.rejects(load({ pdfgen: { ...pdfgen, readinessTimeout: -1 } }), /readinessTimeout/);
+    for (const PDFOptions of [{ format: 'not-paper' }, { width: {} }, { margin: { top: false } }])
+      await assert.rejects(load({ pdfgen: { ...pdfgen, PDFOptions } }), /PDFOptions/);
+  });
+
+  it('preserves omitted, disabled and enabled PDF related-data waits', async () => {
+    const { waitForRelatedData, ...legacy } = pdfgen;
+    assert.equal(waitForRelatedData, false);
+    for (const settings of [legacy, pdfgen, { ...pdfgen, waitForRelatedData: true }]) {
+      const expected = structuredClone(settings);
+      const config = await load({ pdfgen: settings });
+      assert.deepEqual(config.pdfgen, expected);
+      assert.deepEqual(settings, expected);
+    }
+  });
+
+  it('rejects malformed and unknown PDF related-data settings', async () => {
+    for (const waitForRelatedData of ['true', 0, null])
+      await assert.rejects(load({ pdfgen: { ...pdfgen, waitForRelatedData } }), /waitForRelatedData/);
+    await assert.rejects(load({ pdfgen: { ...pdfgen, waitForRelatedDataX: false } }), /waitForRelatedDataX/);
   });
 });

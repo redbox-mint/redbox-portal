@@ -13,10 +13,10 @@ export interface FSDriverOptions {
 }
 
 export interface S3DriverOptions {
-  key: string;
-  secret: string;
+  key?: string;
+  secret?: string;
   bucket: string;
-  region: string;
+  region?: string;
   endpoint?: string;
   forcePathStyle?: boolean;
   bucketEndpoint?: boolean;

@@ -375,6 +375,7 @@ export const portalSchema = deploymentSchema
         pdfPrefix: z.string(),
         readinessStrategy: z.enum(['networkIdle', 'selector', 'jsFlag', 'networkIdle+selector']),
         readinessTimeout: nonnegative,
+        waitForRelatedData: z.boolean().optional(),
         networkIdleTime: nonnegative,
         waitForSelector: z.string(),
         waitForFunction: z.string(),
