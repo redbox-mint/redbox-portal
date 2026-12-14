@@ -3,7 +3,7 @@ import type { Db, MongoClient } from 'mongodb';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { PersistenceError, safePersistenceFailure } from './errors';
 import { assertPersistenceConfiguration } from './selection';
-import { guardSailsShutdown } from './shutdown';
+import { guardSailsShutdown, type ShutdownHost } from './shutdown';
 import type { PersistenceResource } from './types';
 import type { PersistenceIndexInspection } from './indexes';
 import type { CorePrismaClient, StoragePrismaClient } from './prisma/client';
@@ -17,20 +17,20 @@ export { initializeMigrationPersistence } from './migration/runtime';
 
 export { getMigrationLedgerRepository } from './migration/runtime';
 
-export function inspectMigrationPersistence(app: Sails.Application): Promise<PersistenceIndexInspection> {
+export function inspectMigrationPersistence(app: PersistenceOwner): Promise<PersistenceIndexInspection> {
   return (require('./migration/preflight') as typeof import('./migration/preflight')).inspectMigrationPersistence(app);
 }
 
-export function ensureMigrationPersistenceIndex(app: Sails.Application): Promise<PersistenceIndexInspection> {
+export function ensureMigrationPersistenceIndex(app: PersistenceOwner): Promise<PersistenceIndexInspection> {
   return (require('./migration/preflight') as typeof import('./migration/preflight')).ensureMigrationPersistenceIndex(
     app
   );
 }
 
-export function inspectReferencePersistence(app: Sails.Application): Promise<PersistenceIndexInspection[]> {
+export function inspectReferencePersistence(app: PersistenceOwner): Promise<PersistenceIndexInspection[]> {
   return (require('./reference/preflight') as typeof import('./reference/preflight')).inspectReferencePersistence(app);
 }
-export function ensureReferencePersistenceIndexes(app: Sails.Application): Promise<PersistenceIndexInspection[]> {
+export function ensureReferencePersistenceIndexes(app: PersistenceOwner): Promise<PersistenceIndexInspection[]> {
   return (require('./reference/preflight') as typeof import('./reference/preflight')).ensureReferencePersistenceIndexes(
     app
   );
@@ -39,12 +39,12 @@ export { registerNamedQueryTarget } from './reference/NamedQueryExecution';
 
 export { initializeConfigurationPersistence } from './configuration/runtime';
 export { getConfigurationRepositories } from './configuration/runtime';
-export function inspectConfigurationPersistence(app: Sails.Application): Promise<PersistenceIndexInspection[]> {
+export function inspectConfigurationPersistence(app: PersistenceOwner): Promise<PersistenceIndexInspection[]> {
   return (
     require('./configuration/preflight') as typeof import('./configuration/preflight')
   ).inspectConfigurationPersistence(app);
 }
-export function ensureConfigurationPersistenceIndexes(app: Sails.Application): Promise<PersistenceIndexInspection[]> {
+export function ensureConfigurationPersistenceIndexes(app: PersistenceOwner): Promise<PersistenceIndexInspection[]> {
   return (
     require('./configuration/preflight') as typeof import('./configuration/preflight')
   ).ensureConfigurationPersistenceIndexes(app);
@@ -52,16 +52,16 @@ export function ensureConfigurationPersistenceIndexes(app: Sails.Application): P
 
 export { initializeProgressPersistence } from './progress/runtime';
 export { getProgressRepositories } from './progress/runtime';
-export function inspectProgressPersistence(app: Sails.Application): Promise<PersistenceIndexInspection[]> {
+export function inspectProgressPersistence(app: PersistenceOwner): Promise<PersistenceIndexInspection[]> {
   return (require('./progress/preflight') as typeof import('./progress/preflight')).inspectProgressPersistence(app);
 }
 
 export { initializeHarvestPersistence } from './harvest/runtime';
 export { getHarvestRepositories } from './harvest/runtime';
-export function inspectHarvestPersistence(app: Sails.Application): Promise<PersistenceIndexInspection[]> {
+export function inspectHarvestPersistence(app: PersistenceOwner): Promise<PersistenceIndexInspection[]> {
   return (require('./harvest/preflight') as typeof import('./harvest/preflight')).inspectHarvestPersistence(app);
 }
-export function ensureHarvestPersistenceIndexes(app: Sails.Application): Promise<PersistenceIndexInspection[]> {
+export function ensureHarvestPersistenceIndexes(app: PersistenceOwner): Promise<PersistenceIndexInspection[]> {
   return (require('./harvest/preflight') as typeof import('./harvest/preflight')).ensureHarvestPersistenceIndexes(app);
 }
 
@@ -120,6 +120,19 @@ export function initializeOwnedPersistence(app: PersistenceOwner): void {
 }
 
 export async function initializePersistence(app: Sails.Application): Promise<void> {
+  initializeHostPersistence(app);
+}
+
+/** @internal Only cold legacy cache calls and previously registered hosts may bootstrap here. */
+export function prepareCachePreflight(app: PersistenceOwner): void {
+  const state = stateFor(app);
+  if (operationAdmitted(state)) return;
+  if (!canBootstrapPersistence(app) || (state.closed && !state.shutdownRegistered))
+    throw new PersistenceError('lifecycle', 'Persistence is unavailable or draining.');
+  initializeHostPersistence(app);
+}
+
+function initializeHostPersistence(app: ShutdownHost): void {
   const state = stateFor(app);
   if (state.ready && !state.closing && !state.needsCleanup) return;
   initializeOwnedPersistence(app);
@@ -493,40 +506,40 @@ export async function cleanupPersistenceAfterFailure(app: PersistenceOwner): Pro
 export { initializeSiemPersistence } from './siem/runtime';
 export { getSiemRepository } from './siem/runtime';
 
-export function inspectSiemPersistence(app: Sails.Application): Promise<PersistenceIndexInspection[]> {
+export function inspectSiemPersistence(app: PersistenceOwner): Promise<PersistenceIndexInspection[]> {
   return (require('./siem/preflight') as typeof import('./siem/preflight')).inspectSiemPersistence(app);
 }
-export function ensureSiemPersistenceIndexes(app: Sails.Application): Promise<PersistenceIndexInspection[]> {
+export function ensureSiemPersistenceIndexes(app: PersistenceOwner): Promise<PersistenceIndexInspection[]> {
   return (require('./siem/preflight') as typeof import('./siem/preflight')).ensureSiemPersistenceIndexes(app);
 }
 
 export { initializeFigsharePersistence } from './figshare/runtime';
 export { getFigshareSyncRepository } from './figshare/runtime';
 
-export function inspectFigsharePersistence(app: Sails.Application): Promise<PersistenceIndexInspection[]> {
+export function inspectFigsharePersistence(app: PersistenceOwner): Promise<PersistenceIndexInspection[]> {
   return (require('./figshare/preflight') as typeof import('./figshare/preflight')).inspectFigsharePersistence(app);
 }
-export function ensureFigsharePersistenceIndexes(app: Sails.Application): Promise<PersistenceIndexInspection[]> {
+export function ensureFigsharePersistenceIndexes(app: PersistenceOwner): Promise<PersistenceIndexInspection[]> {
   return (require('./figshare/preflight') as typeof import('./figshare/preflight')).ensureFigsharePersistenceIndexes(
     app
   );
 }
 
-export function inspectStoragePersistence(app: Sails.Application): Promise<PersistenceIndexInspection[]> {
+export function inspectStoragePersistence(app: PersistenceOwner): Promise<PersistenceIndexInspection[]> {
   return (require('./storage/preflight') as typeof import('./storage/preflight')).inspectStoragePersistence(app);
 }
-export function ensureStoragePersistenceIndexes(app: Sails.Application): Promise<PersistenceIndexInspection[]> {
+export function ensureStoragePersistenceIndexes(app: PersistenceOwner): Promise<PersistenceIndexInspection[]> {
   return (require('./storage/preflight') as typeof import('./storage/preflight')).ensureStoragePersistenceIndexes(app);
 }
 
 export { initializeVocabularyPersistence } from './vocabulary/runtime';
 export { getVocabularyRepositories } from './vocabulary/runtime';
-export function inspectVocabularyPersistence(app: Sails.Application): Promise<PersistenceIndexInspection[]> {
+export function inspectVocabularyPersistence(app: PersistenceOwner): Promise<PersistenceIndexInspection[]> {
   return (require('./vocabulary/preflight') as typeof import('./vocabulary/preflight')).inspectVocabularyPersistence(
     app
   );
 }
-export function ensureVocabularyPersistenceIndexes(app: Sails.Application): Promise<PersistenceIndexInspection[]> {
+export function ensureVocabularyPersistenceIndexes(app: PersistenceOwner): Promise<PersistenceIndexInspection[]> {
   return (
     require('./vocabulary/preflight') as typeof import('./vocabulary/preflight')
   ).ensureVocabularyPersistenceIndexes(app);
@@ -536,11 +549,11 @@ export { initializeBrandingPersistence } from './branding/runtime';
 
 export { getBrandingRepository } from './branding/runtime';
 
-export function inspectBrandingPersistence(app: Sails.Application): Promise<PersistenceIndexInspection[]> {
+export function inspectBrandingPersistence(app: PersistenceOwner): Promise<PersistenceIndexInspection[]> {
   return (require('./branding/preflight') as typeof import('./branding/preflight')).inspectBrandingPersistence(app);
 }
 
-export function ensureBrandingPersistenceIndexes(app: Sails.Application): Promise<PersistenceIndexInspection[]> {
+export function ensureBrandingPersistenceIndexes(app: PersistenceOwner): Promise<PersistenceIndexInspection[]> {
   return (require('./branding/preflight') as typeof import('./branding/preflight')).ensureBrandingPersistenceIndexes(
     app
   );
@@ -548,80 +561,80 @@ export function ensureBrandingPersistenceIndexes(app: Sails.Application): Promis
 
 export { initializeIdentityPersistence } from './identity/runtime';
 export { getIdentityRepositories } from './identity/runtime';
-export function inspectIdentityPersistence(app: Sails.Application): Promise<PersistenceIndexInspection[]> {
+export function inspectIdentityPersistence(app: PersistenceOwner): Promise<PersistenceIndexInspection[]> {
   return (require('./identity/preflight') as typeof import('./identity/preflight')).inspectIdentityPersistence(app);
 }
-export function ensureIdentityPersistenceIndexes(app: Sails.Application): Promise<PersistenceIndexInspection[]> {
+export function ensureIdentityPersistenceIndexes(app: PersistenceOwner): Promise<PersistenceIndexInspection[]> {
   return (require('./identity/preflight') as typeof import('./identity/preflight')).ensureIdentityPersistenceIndexes(
     app
   );
 }
 export { initializeSavedGridPersistence, getSavedGridRepository } from './saved-grid/runtime';
 export { initializeEmailPersistence, getEmailRepository } from './email/runtime';
-export function inspectEmailPersistence(app: Sails.Application): Promise<PersistenceIndexInspection[]> {
+export function inspectEmailPersistence(app: PersistenceOwner): Promise<PersistenceIndexInspection[]> {
   return (require('./email/preflight') as typeof import('./email/preflight')).inspectEmailPersistence(app);
 }
 
-export function ensureEmailPersistenceIndexes(app: Sails.Application): Promise<PersistenceIndexInspection[]> {
+export function ensureEmailPersistenceIndexes(app: PersistenceOwner): Promise<PersistenceIndexInspection[]> {
   return (require('./email/preflight') as typeof import('./email/preflight')).ensureEmailPersistenceIndexes(app);
 }
 export { initializeExportJobPersistence, getExportJobRepository } from './export-job/runtime';
-export function inspectExportJobPersistence(app: Sails.Application): Promise<PersistenceIndexInspection[]> {
+export function inspectExportJobPersistence(app: PersistenceOwner): Promise<PersistenceIndexInspection[]> {
   return (require('./export-job/preflight') as typeof import('./export-job/preflight')).inspectExportJobPersistence(app);
 }
 
-export function ensureExportJobPersistenceIndexes(app: Sails.Application): Promise<PersistenceIndexInspection[]> {
+export function ensureExportJobPersistenceIndexes(app: PersistenceOwner): Promise<PersistenceIndexInspection[]> {
   return (require('./export-job/preflight') as typeof import('./export-job/preflight')).ensureExportJobPersistenceIndexes(app);
 }
 
 export { initializeRenditionJobPersistence, getRenditionJobRepository } from './rendition-job/runtime';
-export function inspectRenditionJobPersistence(app: Sails.Application): Promise<PersistenceIndexInspection[]> {
+export function inspectRenditionJobPersistence(app: PersistenceOwner): Promise<PersistenceIndexInspection[]> {
   return (require('./rendition-job/preflight') as typeof import('./rendition-job/preflight')).inspectRenditionJobPersistence(app);
 }
 
-export function ensureRenditionJobPersistenceIndexes(app: Sails.Application): Promise<PersistenceIndexInspection[]> {
+export function ensureRenditionJobPersistenceIndexes(app: PersistenceOwner): Promise<PersistenceIndexInspection[]> {
   return (require('./rendition-job/preflight') as typeof import('./rendition-job/preflight')).ensureRenditionJobPersistenceIndexes(app);
 }
 
 export { initializeGenerationModelPersistence, getGenerationModelRepository } from './generation-model/runtime';
-export function inspectGenerationModelPersistence(app: Sails.Application): Promise<PersistenceIndexInspection[]> {
+export function inspectGenerationModelPersistence(app: PersistenceOwner): Promise<PersistenceIndexInspection[]> {
   return (require('./generation-model/preflight') as typeof import('./generation-model/preflight')).inspectGenerationModelPersistence(app);
 }
 
-export function ensureGenerationModelPersistenceIndexes(app: Sails.Application): Promise<PersistenceIndexInspection[]> {
+export function ensureGenerationModelPersistenceIndexes(app: PersistenceOwner): Promise<PersistenceIndexInspection[]> {
   return (require('./generation-model/preflight') as typeof import('./generation-model/preflight')).ensureGenerationModelPersistenceIndexes(app);
 }
 
 export { initializeKnowledgePersistence, getKnowledgeRepository } from './knowledge/runtime';
-export function inspectKnowledgePersistence(app: Sails.Application): Promise<PersistenceIndexInspection[]> {
+export function inspectKnowledgePersistence(app: PersistenceOwner): Promise<PersistenceIndexInspection[]> {
   return (require('./knowledge/preflight') as typeof import('./knowledge/preflight')).inspectKnowledgePersistence(app);
 }
 
-export function ensureKnowledgePersistenceIndexes(app: Sails.Application): Promise<PersistenceIndexInspection[]> {
+export function ensureKnowledgePersistenceIndexes(app: PersistenceOwner): Promise<PersistenceIndexInspection[]> {
   return (require('./knowledge/preflight') as typeof import('./knowledge/preflight')).ensureKnowledgePersistenceIndexes(app);
 }
 
 export { initializeGenerationProfilePersistence, getGenerationProfileRepository } from './generation-profile/runtime';
-export function inspectGenerationProfilePersistence(app: Sails.Application): Promise<PersistenceIndexInspection[]> {
+export function inspectGenerationProfilePersistence(app: PersistenceOwner): Promise<PersistenceIndexInspection[]> {
   return (require('./generation-profile/preflight') as typeof import('./generation-profile/preflight')).inspectGenerationProfilePersistence(app);
 }
 
-export function ensureGenerationProfilePersistenceIndexes(app: Sails.Application): Promise<PersistenceIndexInspection[]> {
+export function ensureGenerationProfilePersistenceIndexes(app: PersistenceOwner): Promise<PersistenceIndexInspection[]> {
   return (require('./generation-profile/preflight') as typeof import('./generation-profile/preflight')).ensureGenerationProfilePersistenceIndexes(app);
 }
 
 export { initializeGenerationRunPersistence, getGenerationRunRepository } from './generation-run/runtime';
-export function inspectGenerationRunPersistence(app: Sails.Application): Promise<PersistenceIndexInspection[]> {
+export function inspectGenerationRunPersistence(app: PersistenceOwner): Promise<PersistenceIndexInspection[]> {
   return (require('./generation-run/preflight') as typeof import('./generation-run/preflight')).inspectGenerationRunPersistence(app);
 }
-export function ensureGenerationRunPersistenceIndexes(app: Sails.Application): Promise<PersistenceIndexInspection[]> {
+export function ensureGenerationRunPersistenceIndexes(app: PersistenceOwner): Promise<PersistenceIndexInspection[]> {
   return (require('./generation-run/preflight') as typeof import('./generation-run/preflight')).ensureGenerationRunPersistenceIndexes(app);
 }
 
 export { initializeGenerationProvenancePersistence, getGenerationProvenanceRepository } from './generation-provenance/runtime';
-export function inspectGenerationProvenancePersistence(app: Sails.Application): Promise<PersistenceIndexInspection[]> {
+export function inspectGenerationProvenancePersistence(app: PersistenceOwner): Promise<PersistenceIndexInspection[]> {
   return (require('./generation-provenance/preflight') as typeof import('./generation-provenance/preflight')).inspectGenerationProvenancePersistence(app);
 }
-export function ensureGenerationProvenancePersistenceIndexes(app: Sails.Application): Promise<PersistenceIndexInspection[]> {
+export function ensureGenerationProvenancePersistenceIndexes(app: PersistenceOwner): Promise<PersistenceIndexInspection[]> {
   return (require('./generation-provenance/preflight') as typeof import('./generation-provenance/preflight')).ensureGenerationProvenancePersistenceIndexes(app);
 }
