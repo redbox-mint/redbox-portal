@@ -21,15 +21,18 @@ export interface PersistenceStatus {
   pools: number;
 }
 
-// Extensible hosts share symbol-keyed registries across package copies. Frozen
-// owners need an identity-scoped holder without modifying the owner itself.
-const frozenOwners = new WeakMap<PersistenceOwner, object>();
+// Non-extensible owners cannot carry new symbols. Share only their weak
+// identity map across package copies, allocating it on first use.
+const frozenKey = Symbol.for('@researchdatabox/redbox-core/persistence-frozen-owners/v1');
 
-export function persistenceStateHolder(owner: PersistenceOwner): object {
-  if (Object.isExtensible(owner)) return owner;
+export function persistenceStateHolder(owner: PersistenceOwner, key: symbol): object {
+  // An owner may have been frozen after installing one or both registries.
+  if (Object.hasOwn(owner, key) || Object.isExtensible(owner)) return owner;
+  const shared: typeof globalThis & { [frozenKey]?: WeakMap<PersistenceOwner, object> } = globalThis;
+  const frozenOwners = (shared[frozenKey] ??= new WeakMap<PersistenceOwner, object>());
   let holder = frozenOwners.get(owner);
   if (!holder) {
-    holder = Object.create(owner) as object;
+    holder = {};
     frozenOwners.set(owner, holder);
   }
   return holder;

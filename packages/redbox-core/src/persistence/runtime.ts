@@ -87,8 +87,8 @@ interface Runtime {
 }
 const runtimeKey: unique symbol = Symbol.for('@researchdatabox/redbox-core/persistence/v1');
 function stateFor(app: PersistenceOwner): Runtime {
-  const holder: { [runtimeKey]?: Runtime } = persistenceStateHolder(app);
-  if (!holder[runtimeKey])
+  const holder: { [runtimeKey]?: Runtime } = persistenceStateHolder(app, runtimeKey);
+  if (!Object.hasOwn(holder, runtimeKey))
     Object.defineProperty(holder, runtimeKey, {
       value: {
         ready: false,

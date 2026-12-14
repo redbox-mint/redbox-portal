@@ -15,8 +15,8 @@ interface GroupState {
 }
 const key: unique symbol = Symbol.for('@researchdatabox/redbox-core/persistence-groups/v1');
 function stateFor(app: PersistenceOwner, name: string): GroupState {
-  const owner: { [key]?: Map<string, GroupState> } = persistenceStateHolder(app);
-  if (!owner[key]) Object.defineProperty(owner, key, { value: new Map() });
+  const owner: { [key]?: Map<string, GroupState> } = persistenceStateHolder(app, key);
+  if (!Object.hasOwn(owner, key)) Object.defineProperty(owner, key, { value: new Map() });
   if (!owner[key]!.has(name)) owner[key]!.set(name, {});
   return owner[key]!.get(name)!;
 }
