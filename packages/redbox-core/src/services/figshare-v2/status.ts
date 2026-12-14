@@ -16,10 +16,14 @@ export async function figshareLiveSummary(oid: string, record: Record<string, un
   const failed = ['failed', 'repair_required', 'configuration_error'].includes(status);
   const waiting = ['waiting', 'queued', 'retrying'].includes(status);
   const outcomeState = processingError ? 'configuration_error' : queued ? 'queued' : status === 'waiting' ? state?.waitingReason ?? 'pending' : status;
+  const unresolvedCreate = state?.create && !state.binding?.articleId;
+  const failureMessage = unresolvedCreate
+    ? 'Figshare draft creation could not be confirmed. Contact your repository administrator before creating another draft.'
+    : state?.error?.message;
   return {
     integrationName: 'figshare', status: failed ? 'failed' : status === 'running' ? 'started' : waiting ? 'pending' : 'success',
     startedAt: state?.audit?.startedAt ?? intent?.requestedAt ?? '', traceId: state?.audit?.traceId ?? `figshare-live:${oid}`,
-    message: processingError ?? (failed ? state?.error?.message : undefined),
+    message: processingError ?? (failed ? failureMessage : undefined),
     outcome: { state: outcomeState, severity: failed ? 'error' : status === 'running' ? 'in-progress' : waiting ? 'pending' : 'success', labelKey: `@figshare-live-${outcomeState}` },
     keyResult: { articleId: state?.binding?.articleId, publication: state?.publication, embargoed: state?.embargoed,
       lastObservation: state?.observedAt, localBytesRetained: true, nextCheckAt: processingError ? undefined : state?.nextActionAt }

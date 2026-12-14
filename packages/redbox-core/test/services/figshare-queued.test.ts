@@ -8,6 +8,7 @@ import type { FigshareSyncModel, FigshareSourceIntent } from '../../src/model/st
 import type { FigsharePublishingConfigData } from '../../src/configmodels/FigsharePublishing';
 
 const requireTest = createRequire(__filename);
+const { fc, budget }: typeof import('./figshare-v2/properties') = requireTest('./figshare-v2/properties');
 const { createMockSails } = requireTest('./testHelper');
 const { MongoClient } = requireTest('mongodb');
 const { FigshareSyncStore, FigshareLeaseLost } = requireTest('../../src/services/figshare-v2/sync-store');
@@ -70,6 +71,16 @@ describe('Figshare queued contracts', () => {
       assert.equal(String(mapCreateArticleResponse(response).id), '51');
     }
   });
+  it('generates account and author identities and rejects duplicate investigator matches', async () => {
+    await fc.assert(fc.asyncProperty(fc.integer({ min: 2, max: 9999 }), fc.boolean(), async (accountId, duplicate) => {
+      const config = new FigsharePublishing(); config.impersonation.enabled = true;
+      const account = { id: accountId, user_id: accountId + 10000, institution_user_id: 'ci' };
+      const client = { searchInstitutionAccounts: async () => duplicate ? [account, { ...account, id: accountId + 1 }] : [account] };
+      const owner = resolveCreationOwner(client, config, { metadata: { contributor_ci: { dc_identifier: 'ci' } } }, '1');
+      if (duplicate) await assert.rejects(owner, /exactly one/);
+      else assert.equal(await owner, String(accountId));
+    }), budget());
+  });
   it('uses the institutional account ID, never the different author user_id', async () => {
     const config = new FigsharePublishing(); config.impersonation.enabled = true;
     const client = { searchInstitutionAccounts: async () => [{ id: 101, user_id: 909, institution_user_id: 'ci-1', email: 'ci@example.org' }] };
@@ -91,11 +102,15 @@ mongoDescribe('Figshare durable worker against Mongo and controlled HTTP', funct
   let db: Db;
   let store: InstanceType<typeof FigshareSyncStore>;
   let server: Server;
-  let config: FigsharePublishingConfigData;
+  let config: FigsharePublishingConfigData & Required<Pick<FigsharePublishingConfigData, 'impersonation'>>;
   let service: InstanceType<typeof Services.FigshareService>;
   let articles: Array<Record<string, unknown>>;
   let requests: Array<{ method: string; path: string; body: Record<string, unknown>; query: URLSearchParams; authorization?: string }>;
+  let createMode: 'normal' | 'drop' | 'uncommitted' | 'late';
+  let finishCreate: (() => void) | undefined;
   let createFailure: number | undefined;
+  let dropPublish: boolean;
+  let revealPublication: (() => void) | undefined;
   let publishFailure: number | undefined;
   let metadataFailure: boolean;
   let failureDetails: Record<string, any>;
@@ -155,7 +170,9 @@ mongoDescribe('Figshare durable worker against Mongo and controlled HTTP', funct
       if (url.pathname === '/account/licenses') return send([]);
       if (url.pathname === '/account/articles' && req.method === 'POST') {
         const article = { ...body, id: articles.length + 51, account_id: body.impersonate ?? 1, files: [], version: 1, is_public: false };
-        articles.push(article);
+        if (createMode === 'late') finishCreate = () => articles.push(article);
+        else if (createMode !== 'uncommitted') articles.push(article);
+        if (createMode !== 'normal') return res.destroy();
         return createFailure ? send({ message: 'controlled hidden creation' }, createFailure) : send({ entity_id: article.id }, 201);
       }
       if (url.pathname === '/account/articles') return send(url.searchParams.get('page') === '1' && !hideArticles ? articles : []);
@@ -164,8 +181,20 @@ mongoDescribe('Figshare durable worker against Mongo and controlled HTTP', funct
       if (!article) return send({}, 404);
       if (req.method === 'GET' && url.pathname === `/account/articles/${id}` && articleReadFailure) return send({ message: 'controlled article read failure' }, articleReadFailure);
       if (/\/files\/\d+$/.test(url.pathname)) return send((article.files as Array<Record<string, unknown>>).find(f => String(f.id) === url.pathname.split('/').pop()) ?? {});
+      if (url.pathname.endsWith('/files') && req.method === 'POST') {
+        const files = article.files as Array<Record<string, unknown>>;
+        const file = { id: files.length + 100, is_link_only: true, download_url: body.link };
+        files.push(file);
+        return send({ entity_id: file.id }, 201);
+      }
       if (url.pathname.endsWith('/files')) return send(article.files);
       if (url.pathname.endsWith('/publish')) {
+        if (dropPublish) {
+          // Figshare accepts the request but the private read still shows the previous version.
+          const version = Number(article.version) + 1;
+          revealPublication = () => Object.assign(article, { is_public: true, published_date: '2026-01-01', version });
+          return res.destroy();
+        }
         if (publishFailure) return send({ code: 'BadRequest', message: 'Missing mandatory value: Central Queensland University ROR' }, publishFailure);
         article.is_public = published; if (published) { article.published_date = '2026-01-01'; article.version = Number(article.version) + 1; } return send({});
       }
@@ -178,6 +207,7 @@ mongoDescribe('Figshare durable worker against Mongo and controlled HTTP', funct
   });
   beforeEach(async () => {
     await db.dropDatabase(); store = new FigshareSyncStore(db); await store.ensureIndexes();
+    createMode = 'normal'; finishCreate = undefined; dropPublish = false; revealPublication = undefined;
     articles = []; requests = []; createFailure = undefined; publishFailure = undefined; articleReadFailure = undefined; published = false; hideArticles = false; mutateOnUpdate = undefined;
     traceStarts = 0; traceFailures = 0; traceCompletions = 0; metadataFailure = false; failureDetails = {};
     config = new FigsharePublishing(); config.enabled = true;
@@ -197,10 +227,10 @@ mongoDescribe('Figshare durable worker against Mongo and controlled HTTP', funct
       sails: createMockSails(),
       AppConfigService: { getAppConfigurationForBrand: () => ({ figsharePublishing: config }) },
       BrandingService: { getBrandById: () => ({ id: 'brand-1', name: 'brand' }), getBrand: () => ({ id: 'brand-1', name: 'brand' }) },
-      RecordTypesService: { get: () => ({ toPromise: async () => ({ hooks: { onUpdate: { pre: [{ function: 'sails.services.figshareservice.validateFigshareRecord', options: { triggerCondition: '<%= record.workflow.stage === "queued" %>' } }] } } }) }) },
+      RecordTypesService: { get: () => ({ toPromise: async () => ({ hooks: { onUpdate: { pre: [{ function: 'sails.services.figshareservice.validateFigshareRecord', options: { triggerCondition: '<%= record.workflow.stage === "queued" %>' } }, { function: 'requestFigshareCleanup' }] } } }) }) },
       RolesService: { getAdminFromRoles: () => true },
       AgendaQueueService: { scheduleUnique: async () => {} },
-      UsersService: { getUserWithUsername: () => ({ toPromise: async () => ({ username: 'service', type: 'local', roles: [] }) }) },
+      UsersService: { getUserWithUsername: (username: string) => ({ toPromise: async () => ({ username, type: 'local', roles: [] }) }) },
       RecordsService: { getMeta: (oid: string) => records.findOne({ redboxOid: oid }), getFigshareIntentStorage: () => storage,
         hasEditAccess: async () => true,
         setRecordFields: async (oid: string, fields: Record<string, unknown>, version: number) => ({ updated: (await records.updateOne({ redboxOid: oid, recordVersion: version }, { $set: fields, $inc: { recordVersion: 1 } })).matchedCount === 1 }) },
@@ -215,6 +245,22 @@ mongoDescribe('Figshare durable worker against Mongo and controlled HTTP', funct
   after(async () => {
     for (const [key, value] of savedGlobals) { if (value === undefined) Reflect.deleteProperty(globalThis, key); else Reflect.set(globalThis, key, value); }
     await db.dropDatabase(); await connection.close(); await new Promise<void>(resolve => server.close(() => resolve()));
+  });
+  it('generates delivery, hook and lease sequences against real Mongo and Agenda', async function () {
+    this.timeout(180000);
+    const { exerciseDelivery } = requireTest('./figshare-v2/delivery');
+    const agenda = await useMongoQueue();
+    const index = (await db.collection('agendaJobs').indexes()).find(i => i.name === 'agenda_pending_delivery');
+    assert.ok(index?.unique && index.partialFilterExpression);
+    published = true;
+    await exerciseDelivery({
+      db, store, save: seed,
+      reset: () => { articles = []; requests = []; traceStarts = traceFailures = traceCompletions = 0; },
+      deliver: async () => {
+        await (await pendingDelivery(agenda)).run();
+        assert.equal(articles.length, 1);
+      }
+    });
   });
   it('allows one claim, rejects stale owners, and preserves new requests at completion', async () => {
     await Promise.all(Array.from({ length: 10 }, () => store.initialise('record-1', 'brand-1')));
@@ -999,25 +1045,231 @@ mongoDescribe('Figshare durable worker against Mongo and controlled HTTP', funct
     state = await store.get('record-1');
     assert.equal(articles.length, 1); assert.equal(articles[0].title, 'title-2'); assert.equal(state.binding.articleId, '51');
   });
-  it('lets an operator abandon an unresolved create only when no article carries its token', async () => {
-    createFailure = 503; hideArticles = true; await run();
-    createFailure = undefined; hideArticles = false;
-    await store.change('record-1', (s: FigshareSyncModel) => { s.work.sync.dueAt = Date.now() - 1; });
-    articles.length = 0; hideArticles = true; await run();
-    let state = await store.get('record-1');
-    assert.equal(state.status, 'repair_required'); assert.match(state.error.message, /abandon-create/);
-    hideArticles = false; articles.push({ id: 60, title: `ReDBox draft ${state.create.token}`, account_id: 1, files: [], version: 0, is_public: false });
-    await assert.rejects(figshareAdmin({ action: 'abandon-create', oid: 'record-1', username: 'admin', apply: true }), /link it instead/);
-    articles.length = 0;
-    await figshareAdmin({ action: 'abandon-create', oid: 'record-1', username: 'admin' });
-    assert.ok((await store.get('record-1')).create);
-    await figshareAdmin({ action: 'abandon-create', oid: 'record-1', username: 'admin', apply: true });
-    state = await store.get('record-1');
-    assert.equal(state.create, undefined); assert.equal(state.binding, undefined);
-    await figshareAdmin({ action: 'resume', oid: 'record-1', username: 'admin', apply: true });
+  const admin = (action: string, apply = false) => figshareAdmin({ action, oid: 'record-1', username: 'admin', apply });
+  const createPosts = () => requests.filter(r => r.method === 'POST' && r.path === '/account/articles').length;
+  it('completes assets for duplicate selected URLs and reuses the link on re-save', async () => {
+    const row = { type: 'url', selected: true, location: 'https://example.org/0' };
+    published = true;
+    let writes = 0;
+    for (const generation of [1, 2]) {
+      await seed(generation);
+      await db.collection('records').updateOne({}, { $set: { 'metadata.dataLocations': [row, row], 'metadata.title': 'unchanged' } });
+      await run();
+      const state = await store.get('record-1');
+      assert.equal(state.work.sync.processed, generation);
+      assert.equal(state.receipts.length, 1);
+      assert.notEqual(state.status, 'repair_required');
+      assert.equal(requests.filter(r => r.method !== 'GET' && r.path.includes('/files')).length, 1);
+      const mutations = requests.filter(r => r.method !== 'GET').length;
+      if (generation === 1) writes = mutations;
+      else assert.equal(mutations, writes);
+    }
+  });
+  for (const mode of ['drop', 'uncommitted', 'http', 'late'] as const) {
+    for (const trigger of ['resume', 'save']) {
+      it(`retains create evidence after ${mode} through abandonment and ${trigger}`, async () => {
+        hideArticles = true;
+        if (mode === 'http') createFailure = 400;
+        else createMode = mode;
+        await run();
+        const original = (await store.get('record-1')).create.token;
+        async function check(status: string, drafts: number, bound = false) {
+          const state = await store.get('record-1');
+          assert.equal(state.create.token, original);
+          assert.equal(state.binding.articleId, bound ? '51' : undefined);
+          assert.equal(state.status, status);
+          assert.equal(createPosts(), 1);
+          assert.equal(articles.length, drafts);
+        }
+        const committed = mode === 'drop' || mode === 'http';
+        await check(mode === 'http' ? 'failed' : 'retrying', Number(committed));
+        createFailure = undefined; createMode = 'normal';
+        await store.change('record-1', (s: FigshareSyncModel) => { s.work.sync.dueAt = 1; });
+        await run();
+        await check('repair_required', Number(committed));
+        const before = await store.get('record-1');
+        const { figshareLiveSummary } = requireTest('../../src/services/figshare-v2/status');
+        const summary = await figshareLiveSummary('record-1', await db.collection('records').findOne({}));
+        assert.match(summary.message, /repository administrator/);
+        assert.ok(!JSON.stringify(summary).includes(original));
+        await admin('inspect', true);
+        assert.deepEqual((await admin('reconcile', true)).candidates, []);
+        for (const apply of [false, true]) await assert.rejects(admin('abandon-create', apply), /Cannot abandon/);
+        await admin('resume');
+        assert.deepEqual(await store.get('record-1'), before);
+        if (trigger === 'resume') {
+          hideArticles = false;
+          await admin('resume', true);
+          assert.equal((await store.get('record-1')).corrections.at(-1).actor, 'admin');
+          await check('queued', Number(committed));
+        } else {
+          await seed(2);
+          await check('repair_required', Number(committed));
+        }
+        await run();
+        if (!committed || hideArticles) {
+          await check('repair_required', Number(committed));
+          finishCreate?.();
+          hideArticles = false;
+          const candidates = (await admin('reconcile')).candidates;
+          assert.equal(candidates.length, mode === 'uncommitted' ? 0 : 1);
+          await admin('resume', true);
+          await run();
+        }
+        if (mode === 'uncommitted') await check('repair_required', 0);
+        else {
+          await check('waiting', 1, true);
+          assert.equal((await store.get('record-1')).create.verifiedId, '51');
+        }
+      });
+    }
+  }
+  it('rejects a token change between the recovery read and worker checkpoint', async () => {
+    createMode = 'drop'; hideArticles = true; await run();
+    hideArticles = false;
+    await admin('resume', true);
+    const change = store.change.bind(store);
+    let changed = false;
+    store.change = async (oid: string, fn: (s: FigshareSyncModel) => void, owner?: string) => {
+      if (!changed && requests.some(r => r.path === '/account/articles/51')) {
+        changed = true;
+        await change(oid, (s: FigshareSyncModel) => { s.create!.token = 'replacement'; });
+      }
+      return change(oid, fn, owner);
+    };
     await run();
-    state = await store.get('record-1');
-    assert.equal(articles.length, 1); assert.equal(state.binding.articleId, '51'); assert.equal(state.error, undefined);
+    const state = await store.get('record-1');
+    assert.equal(state.status, 'repair_required');
+    assert.equal(state.create.token, 'replacement');
+    assert.equal(state.binding.articleId, undefined);
+    assert.equal(createPosts(), 1);
+  });
+  it('refuses ambiguous, wrong-owner and inaccessible draft matches without bypassing the token', async () => {
+    hideArticles = true; createMode = 'drop'; await run();
+    hideArticles = false;
+    const before = await store.get('record-1');
+    await assert.rejects(figshareAdmin({ action: 'link', oid: 'record-1', articleId: '51', username: 'admin', apply: true }), /original create/);
+    articles.push({ ...articles[0], id: 52 });
+    await assert.rejects(admin('reconcile'), /Multiple articles/);
+    articles.pop();
+    articleReadFailure = 404;
+    await assert.rejects(admin('reconcile'), /HTTP request failed/);
+    articleReadFailure = undefined;
+    articles[0].account_id = 999;
+    await assert.rejects(admin('reconcile'), /owner and token/);
+    assert.deepEqual(await store.get('record-1'), before);
+    await seed(2);
+    await db.collection('records').updateOne({}, { $set: { 'metadata.figshare_article_id': '51' } });
+    await run();
+    const after = await store.get('record-1');
+    assert.equal(after.status, 'repair_required');
+    assert.equal(after.binding.articleId, undefined);
+    assert.equal(after.create.token, before.create.token);
+    assert.equal(createPosts(), 1);
+  });
+  for (const race of ['token', 'binding', 'permission', 'lease']) {
+    it(`rejects resume after concurrent change to ${race}`, async () => {
+      createMode = 'drop'; hideArticles = true; await run();
+      let checks = 0;
+      const records = Reflect.get(globalThis, 'RecordsService');
+      records.hasEditAccess = async () => {
+        if (++checks === 2) {
+          if (race === 'permission') return false;
+          await store.change('record-1', (s: FigshareSyncModel) => {
+            if (race === 'token') s.create!.token = 'other';
+            if (race === 'binding') s.binding!.ownerId = '99';
+            if (race === 'lease') { s.leaseOwner = 'successor'; s.leaseUntil = Date.now() + 60000; }
+          });
+        }
+        return true;
+      };
+      await assert.rejects(admin('resume', true), /changed during verification|lease was lost/);
+      const after = await store.get('record-1');
+      assert.equal(after.corrections, undefined);
+      assert.equal(after.work.sync.requested, 1);
+      assert.equal(createPosts(), 1);
+    });
+  }
+  for (const field of ['accountId', 'namespace'] as const) {
+    it(`does not recover an unresolved create under a different ${field}`, async () => {
+      createMode = 'drop'; hideArticles = true; await run();
+      await store.change('record-1', (s: FigshareSyncModel) => {
+        s.create!.binding[field] = 'different';
+        s.work.sync.dueAt = 1;
+      });
+      hideArticles = false;
+      const before = requests.length;
+      await assert.rejects(admin('reconcile'), /original context/);
+      await run();
+      assert.equal((await store.get('record-1')).status, 'repair_required');
+      assert.ok(requests.slice(before).every(r => r.path === '/account'));
+      assert.equal(createPosts(), 1);
+    });
+  }
+  const publishPosts = () => requests.filter(r => r.path.endsWith('/publish')).length;
+  for (const retry of ['newer save', 'reset-publish', 'visible before reset']) {
+    it(`characterises a lost publish reply with delayed success and ${retry}`, async () => {
+      dropPublish = true; await run(); dropPublish = false;
+      assert.equal((await store.get('record-1')).publish.outcome, 'uncertain');
+      assert.equal(publishPosts(), 1);
+      config.article.curationLock = { enabled: true, statusField: 'status', targetValue: 'curating' };
+      articles[0].status = 'curating';
+      await assert.rejects(admin('reset-publish', true), /under curation/);
+      await seed(2); await run();
+      assert.equal(publishPosts(), 1);
+      assert.equal((await store.get('record-1')).waitingReason, 'curation');
+      articles[0].status = 'private';
+      if (retry === 'visible before reset') {
+        revealPublication!();
+        await assert.rejects(admin('reset-publish', true), /published the article/);
+        assert.equal(publishPosts(), 1);
+        return;
+      }
+      if (retry === 'reset-publish') {
+        await admin('reset-publish', true);
+        await admin('resume', true);
+      } else await seed(3);
+      await run();
+      // Investigation FS-09. This second submission can race a successful first one.
+      assert.equal(publishPosts(), 2);
+      revealPublication!();
+      assert.equal(articles[0].version, 2);
+    });
+  }
+  it('resubmits after a curator returns a private article for changes', async () => {
+    config.article.curationLock = { enabled: true, statusField: 'status', targetValue: 'curating' };
+    await run();
+    articles[0].status = 'curating';
+    await seed(2); await run();
+    assert.equal(publishPosts(), 1);
+    articles[0].status = 'returned';
+    await seed(3); await run();
+    assert.equal(articles[0].title, 'title-3');
+    assert.equal(publishPosts(), 2);
+  });
+  it('waits for a confirmed version and preserves a concurrent workflow edit', async () => {
+    Object.assign(config.workflow.transitionJob, { enabled: true, targetStep: 'published', figshareTargetFieldKey: 'status', figshareTargetFieldValue: 'public' });
+    assignGlobals({ WorkflowStepsService: { get: () => ({ toPromise: async () => ({ name: 'published' }) }) } });
+    let transitions = 0;
+    Reflect.get(globalThis, 'RecordsService').updateMetaInternal = async () => {
+      transitions++;
+      await seed(2);
+      return { problems: [{ issues: [{ code: 'record-revision-stale' }] }] };
+    };
+    await run();
+    const poll = async () => {
+      await store.change('record-1', (s: FigshareSyncModel) => { s.work.observe.dueAt = 1; });
+      await run();
+    };
+    Object.assign(articles[0], { is_public: true, published_date: '2026-01-01', status: 'public' });
+    await poll();
+    assert.equal(transitions, 0);
+    assert.equal((await store.get('record-1')).waitingReason, 'publication_confirmation');
+    articles[0].version = 2;
+    await poll();
+    assert.equal(transitions, 1);
+    assert.equal((await store.get('record-1')).waitingReason, 'record_changed');
+    assert.equal((await db.collection('records').findOne({}))!.metadata.title, 'title-2');
   });
   it('resubmits publication for a newer save once a read shows the earlier request did not publish', async () => {
     await run();

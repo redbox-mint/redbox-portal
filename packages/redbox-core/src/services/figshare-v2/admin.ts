@@ -1,11 +1,12 @@
 import { randomUUID } from 'node:crypto';
+import { isDeepStrictEqual } from 'node:util';
 import type { RecordModel, FigshareArticle } from './types';
 import { getRecordField } from './types';
 import { getSyncStore } from './worker';
 import { resolveFigsharePublishingConfig } from './config';
 import { createRunContext } from './context';
 import { makeLiveClient, makeFixtureClient } from './http';
-import { recoverCreate, apiNamespace, observedPublished } from './identity';
+import { verifyCreateContext, recoverCreate, apiNamespace, observedPublished } from './identity';
 import { figshareExecution, FigshareRepairRequired } from './execution';
 import { isCurationLocked } from './runtime';
 import type { FigshareSyncModel, FigshareBinding, FigshareCreateOperation } from '../../model/storage/FigshareSyncModel';
@@ -83,6 +84,7 @@ export async function figshareAdmin(options: FigshareAdminOptions, internal: { l
   const client = config.runtime.mode === 'fixture' ? makeFixtureClient(config) : makeLiveClient(config, createRunContext(record, config, undefined, 'admin'));
   const account = await client.getAccount!();
   if (state?.binding && (state.binding.namespace !== apiNamespace(config) || state.binding.accountId !== String(account.id))) throw new FigshareRepairRequired('Configured API environment/account differs from the persisted binding');
+  if (state?.create && !state.binding?.articleId) verifyCreateContext(state.create, apiNamespace(config), String(account.id), state.binding);
   const readOnly = <T>(binding: FigshareBinding | undefined, read: () => Promise<T>) => figshareExecution.run({
     binding, signal: new AbortController().signal,
     guard: async () => { throw new Error('Administrative verification is read-only'); },
@@ -96,12 +98,12 @@ export async function figshareAdmin(options: FigshareAdminOptions, internal: { l
     const recovered = await reconcileCreate(state.create);
     return { state, candidates: recovered ? [{ articleId: recovered.id, title: recovered.title }] : [] };
   }
-  let abandonedCreate: string | undefined;
   if (options.action === 'abandon-create') {
     if (!state?.create || state.binding?.articleId) throw new Error('No unresolved create operation exists for this record');
-    // Only a create absent from the owning account may be abandoned; a visible match must be linked instead.
-    if (await reconcileCreate(state.create)) throw new FigshareRepairRequired('An article matches the create token; link it instead of abandoning the create');
-    abandonedCreate = state.create.token;
+    throw new FigshareRepairRequired('Cannot abandon a possibly submitted create. Reconcile, then resume a unique match or contact institutional support.');
+  }
+  if (state?.create && !state.binding?.articleId && ['link', 'relink'].includes(options.action)) {
+    throw new FigshareRepairRequired('Resolve the original create first. Reconcile and resume a unique match.');
   }
   let unconfirmedPublish: string | undefined;
   if (options.action === 'reset-publish') {
@@ -158,7 +160,21 @@ export async function figshareAdmin(options: FigshareAdminOptions, internal: { l
   const lock = await store.collection.updateOne({ oid, leaseUntil: { $lte: Date.now() } }, { $set: { leaseOwner: owner, leaseUntil: Date.now() + 120000 }, $inc: { revision: 1 } });
   if (!lock.matchedCount) throw new Error('Record has an active worker; pause processing and try again');
   try {
+    const currentActor = await UsersService.getUserWithUsername(options.username).toPromise();
+    const fresh = await RecordsService.getMeta(oid);
+    if (!currentActor || currentActor.disabled || !RolesService.getAdminFromRoles(currentActor.roles ?? []) ||
+        !fresh || fresh.metaMetadata.brandId !== record.metaMetadata.brandId ||
+        !await RecordsService.hasEditAccess(brand, currentActor, (currentActor.roles ?? []).map(r => ({ ...r })), fresh)) {
+      throw new Error('Administrator access changed during verification');
+    }
+    const latest = resolveFigsharePublishingConfig(fresh);
+    if (!latest || apiNamespace(latest) !== apiNamespace(config) || latest.connection.token !== config.connection.token) {
+      throw new Error('Figshare account configuration changed during verification');
+    }
     state = await store.change(oid, s => {
+      if (!isDeepStrictEqual(s.binding, state?.binding) || !isDeepStrictEqual(s.create, state?.create)) {
+        throw new Error('Create evidence or binding changed during verification; inspect and retry');
+      }
       if (verifiedFile && receipt) {
         const current = s.receipts.find(r => r.key === receipt.key);
         if (!current || current.digest !== receipt.digest || current.articleId !== s.binding?.articleId || s.binding?.articleId !== state?.binding?.articleId) throw new Error('Receipt changed during verification; inspect and retry');
@@ -186,16 +202,12 @@ export async function figshareAdmin(options: FigshareAdminOptions, internal: { l
         if (s.auditClosed) { delete s.audit; s.auditClosed = false; }
         s.work.sync.requested++; s.work.sync.dueAt = Date.now();
         // Create/publish/receipt uncertainty is intentionally retained.
-      } else if (abandonedCreate) {
-        if (s.binding?.articleId || s.create?.token !== abandonedCreate) throw new Error('Create evidence changed during verification; inspect and retry');
-        delete s.create; delete s.createGeneration; delete s.createRequest; delete s.binding;
-        // A fresh create waits for resume or a new eligible source save.
       } else if (unconfirmedPublish) {
         if (s.publish?.submittedAt !== unconfirmedPublish || s.binding?.articleId !== state?.binding?.articleId) throw new Error('Publication evidence changed during verification; inspect and retry');
         delete s.publish;
         // Publication is requested again by resume or a new eligible source save.
       }
-      s.corrections = [...(s.corrections ?? []).slice(-49), { at: new Date().toISOString(), actor: actor.username, action: options.action, articleId: remote ? String(remote.id) : undefined }];
+      s.corrections = [...(s.corrections ?? []).slice(-49), { at: new Date().toISOString(), actor: currentActor.username, action: options.action, articleId: remote ? String(remote.id) : undefined }];
     }, owner);
     return { oid, state, retainedLocalBytes: true };
   } finally { await store.release(oid, owner); }

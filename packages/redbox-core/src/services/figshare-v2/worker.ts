@@ -26,6 +26,8 @@ import {
   newCreateOperation,
   provisionalTitle,
   recoverCreate,
+  verifyCreateContext,
+  verifyCreatedArticle,
   observedPublished,
 } from './identity';
 import { currentExecutionEligible } from './source-intent';
@@ -258,10 +260,16 @@ export async function runFigshareWorker(
       throw new FigshareWaiting('eligibility');
     return fresh;
   };
+  let refusedCreate: FigshareWaiting | undefined;
   const execution: FigshareExecution = {
     signal: abort.signal,
     async guard(operation: FigshareOperation) {
-      await assertCurrent();
+      try {
+        await assertCurrent();
+      } catch (error) {
+        if (operation === 'create' && error instanceof FigshareWaiting) refusedCreate = error;
+        throw error;
+      }
       if (kind !== 'sync' && operation !== 'read')
         throw new Error('Observation or cleanup intent cannot authorise remote mutation');
       if (state.binding?.articleId) {
@@ -352,7 +360,8 @@ export async function runFigshareWorker(
         article = await rawClient.getArticle(state.binding.articleId);
       } else {
         const legacyId = String(getRecordField(record, config.record.articleIdPath) ?? '');
-        if (legacyId) {
+        if (state.create) verifyCreateContext(state.create, apiNamespace(config), accountId, state.binding);
+        else if (legacyId) {
           const lookup = RecordsService.getFigshareIntentStorage().findFigshareArticleRecords;
           if (!lookup) throw new FigshareRepairRequired('Storage adapter cannot verify legacy binding uniqueness');
           const matching = await lookup.call(
@@ -433,14 +442,22 @@ export async function runFigshareWorker(
           });
         }
         if (!state.binding?.articleId) {
+          // A valid lease alone does not prove we are still reconciling the same attempt.
+          const checkpointCreate = (change: (s: FigshareSyncModel) => void) =>
+            checkpoint(s => {
+              if (!_.isEqual(s.create, state.create) || !_.isEqual(s.binding, state.binding))
+                throw new FigshareRepairRequired('Create evidence changed during reconciliation. Inspect and retry.');
+              change(s);
+            });
           if (state.create) {
-            const recovered = await recovery(() => recoverCreate(rawClient, state.create!));
+            const operation = state.create;
+            const recovered = await recovery(() => recoverCreate(rawClient, operation));
             if (!recovered)
               throw new FigshareRepairRequired(
-                'Uncertain create has no unique visible token match; do not create again. Reconcile, then run abandon-create if no article exists'
+                'Draft creation is unresolved. Reconcile under the original account or contact institutional support. Do not create another draft.'
               );
-            const binding = { ...state.create.binding, articleId: String(recovered.id) };
-            await checkpoint(s => {
+            const binding = { ...operation.binding, articleId: String(recovered.id) };
+            await checkpointCreate(s => {
               s.binding = binding;
               s.namespace = binding.namespace;
               s.articleId = binding.articleId;
@@ -465,7 +482,7 @@ export async function runFigshareWorker(
                 : accountId;
             const binding: FigshareBinding = { namespace: apiNamespace(config), accountId, ownerId };
             const operation = newCreateOperation(binding);
-            await checkpoint(s => {
+            await checkpointCreate(s => {
               s.binding = binding;
               s.create = operation;
               s.createGeneration = sourceGeneration;
@@ -478,10 +495,9 @@ export async function runFigshareWorker(
               });
               if (response.id == null) throw new Error('Create response did not contain an article identity');
               article = await recovery(() => rawClient.getArticle(String(response.id)));
-              if (article.title !== provisionalTitle(operation.token))
-                throw new FigshareRepairRequired('Create response did not verify the operation token');
+              verifyCreatedArticle(article, String(response.id), operation);
               const id = String(article.id);
-              await checkpoint(s => {
+              await checkpointCreate(s => {
                 s.binding!.articleId = id;
                 s.namespace = binding.namespace;
                 s.articleId = id;
@@ -490,9 +506,9 @@ export async function runFigshareWorker(
               });
               execution.binding = state.binding;
             } catch (error) {
-              // Only the transport guard raises a wait here, and it refuses before sending, so nothing was created.
-              if (error instanceof FigshareWaiting) {
-                await checkpoint(s => {
+              // Only the exact refusal from the pre-send guard proves that no POST was sent.
+              if (refusedCreate && error === refusedCreate) {
+                await checkpointCreate(s => {
                   delete s.create;
                   delete s.createGeneration;
                   delete s.createRequest;
@@ -500,14 +516,14 @@ export async function runFigshareWorker(
                 });
                 throw error;
               }
-              await checkpoint(s => {
+              await checkpointCreate(s => {
                 s.create!.outcome = error instanceof FigshareHttpError && error.statusCode ? 'failed' : 'uncertain';
                 s.create!.error = error instanceof Error ? error.message : String(error);
               });
               const recovered = await recovery(() => recoverCreate(rawClient, state.create!));
               if (recovered) {
                 const id = String(recovered.id);
-                await checkpoint(s => {
+                await checkpointCreate(s => {
                   s.binding!.articleId = id;
                   s.namespace = binding.namespace;
                   s.articleId = id;
@@ -531,7 +547,7 @@ export async function runFigshareWorker(
           } else if (isCurationLocked(config, article)) {
             throw new FigshareWaiting('curation');
           } else if (startedWork.sync.sourceGeneration > state.publish.generation) {
-            // The read confirms the earlier request did not publish. A newer eligible source save supersedes it,
+            // No newer publication is visible yet. A newer eligible source save supersedes the request,
             // e.g. after a curator returns the article for changes, so its content syncs and publication is requested again.
             await checkpoint(s => {
               delete s.publish;

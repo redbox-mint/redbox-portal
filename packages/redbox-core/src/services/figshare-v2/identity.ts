@@ -35,6 +35,19 @@ export const provisionalTitle = (token: string): string => `ReDBox draft ${token
 export function newCreateOperation(binding: FigshareBinding): FigshareCreateOperation {
   return { token: randomUUID(), binding: { ...binding }, startedAt: new Date().toISOString(), outcome: 'submitted' };
 }
+export function verifyCreateContext(operation: FigshareCreateOperation, namespace: string, accountId: string, binding?: FigshareBinding): void {
+  const original = operation.binding;
+  if (!operation.token || original.namespace !== namespace || original.accountId !== accountId ||
+      !/^\d+$/.test(original.ownerId) || (binding && binding.ownerId !== original.ownerId)) {
+    throw new FigshareRepairRequired('Create evidence differs from the configured API, account or owner. Restore the original context and reconcile.');
+  }
+}
+export function verifyCreatedArticle(article: FigshareArticle, expectedId: string, operation: FigshareCreateOperation): void {
+  if (!/^\d+$/.test(expectedId) || String(article.id) !== expectedId || article.title !== provisionalTitle(operation.token) ||
+      String(article.account_id) !== operation.binding.ownerId) {
+    throw new FigshareRepairRequired('Could not verify the created article ID, owner and token. Reconcile with institutional support.');
+  }
+}
 export async function recoverCreate(client: FigshareClient, operation: FigshareCreateOperation): Promise<FigshareArticle | null> {
   if (!client.listArticles) throw new FigshareRepairRequired('Client cannot reconcile uncertain creation');
   const matches: FigshareArticle[] = [];
@@ -43,7 +56,8 @@ export async function recoverCreate(client: FigshareClient, operation: FigshareC
     for (const candidate of articles) {
       if (candidate.title !== provisionalTitle(operation.token)) continue;
       const verified = await client.getArticle(String(candidate.id));
-      if (verified.title === provisionalTitle(operation.token)) matches.push(verified);
+      verifyCreatedArticle(verified, String(candidate.id), operation);
+      matches.push(verified);
     }
     if (articles.length < 100) break;
     if (page === 10000) throw new FigshareRepairRequired('Create reconciliation did not terminate');
