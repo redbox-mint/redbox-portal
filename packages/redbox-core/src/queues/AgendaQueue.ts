@@ -123,6 +123,7 @@ export class AgendaQueue implements QueueService {
   // Job.run consumes nextRunAt before emitting start. Reserve admission for
   // that exact invocation, never for a prefetched job or a processor timer.
   private readonly deliveries = new WeakMap<JobParameters, (run?: () => Promise<void>) => Promise<void>>();
+  private readonly failedAdmissions = new WeakSet<JobParameters>();
 
   private async firstStateSave(attrs: JobParameters, save: () => Promise<unknown>) {
     const invocation = Promise.withResolvers<(() => Promise<void>) | undefined>();
@@ -158,17 +159,38 @@ export class AgendaQueue implements QueueService {
 
   private acceptedJob(handler: AgendaJobHandler): AgendaJobHandler {
     return job => {
+      const delivery = this.deliveries.get(job.attrs);
       const context = { active: true };
       const run = () =>
         this.workerContext.run(context, async () => {
           try {
+            // The first save or the caller's wrapper can outlive the Mongo
+            // lease. A successor may already own the row on another worker.
+            if (delivery && job.agenda === this.agendas.mongodb) {
+              const attrs = job.attrs;
+              const lifetime = job.agenda.definitions[attrs.name].lockLifetime;
+              if (attrs.lockedAt && Date.now() >= attrs.lockedAt.getTime() + lifetime) {
+                const renewed = new Date();
+                try {
+                  // Use the same serialized, owner-fenced save as touch().
+                  // The watchdog may have canceled the local job while the
+                  // acknowledgement was pending, even without a successor.
+                  await job.agenda.db.saveJobState({ ...attrs, lockedAt: renewed }, undefined);
+                  if (Date.now() >= renewed.getTime() + lifetime)
+                    throw new Error('AgendaQueue claim renewal expired before handler admission.');
+                  attrs.lockedAt = renewed;
+                } catch (error) {
+                  this.failedAdmissions.add(attrs);
+                  throw error;
+                }
+              }
+            }
             await handler(job);
           } finally {
             // Detached descendants cannot keep admission after the handler settles.
             context.active = false;
           }
         });
-      const delivery = this.deliveries.get(job.attrs);
       if (delivery) return delivery(run);
       const pending = this.input.runAcceptedWork
         ? this.input.runAcceptedWork(run)
@@ -368,6 +390,9 @@ export class AgendaQueue implements QueueService {
               const attrs = { ...(args[0] as JobParameters), ...(savingState ? { data: undefined } : {}) };
               const key = claimKey(attrs),
                 claim = claims.get(key);
+              // Agenda finalizes even a rejected invocation. Recover an
+              // ambiguous renewal instead of completing work that never ran.
+              if (savingState && this.failedAdmissions.has(args[0] as JobParameters)) return releaseClaim(key);
               if (!claim) {
                 if (!savingState) return Reflect.apply(method, target, args);
                 throw new Error('AgendaQueue claim is no longer owned.');

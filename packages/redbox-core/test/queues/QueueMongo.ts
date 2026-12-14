@@ -317,6 +317,74 @@ describe('standalone Agenda lifecycle on MongoDB', function () {
     });
   }
 
+  for (const superseded of [false, true]) {
+    it(`checks Mongo ownership after a delayed execution wrapper (superseded=${superseded})`, async () => {
+      const lifetime = 200;
+      const gate = Promise.withResolvers<void>();
+      let entered = false;
+      const effects: Date[] = [];
+      const { owner, queue, db } = await fixture(
+        { work: { fnName: 'work', options: { lockLifetime: lifetime } } },
+        () => async job => {
+          assert(job.attrs.lockedAt);
+          effects.push(job.attrs.lockedAt);
+        },
+        input =>
+          new AgendaQueue({
+            ...input,
+            config: { ...input.config, options: { ...input.config.options, defaultLockLifetime: 60000 } },
+            async runAcceptedWork(work) {
+              entered = true;
+              await gate.promise;
+              return work();
+            },
+          })
+      );
+      const app = new ApplicationRuntime(owner, [{ name: 'queue', create: () => queue }]);
+      apps.push(app);
+      await app.initialize();
+      const rows = db.collection('agendaJobs');
+      const { insertedId: _id } = await rows.insertOne({ name: 'work', type: 'normal', nextRunAt: new Date(), priority: 0 });
+      let stopping: Promise<void> | undefined;
+      try {
+        await app.activate();
+        await until(() => entered);
+        stopping = app.stop();
+        const original = await rows.findOne({ _id });
+        assert(original?.lockedAt instanceof Date);
+        const expires = original.lockedAt.getTime() + lifetime;
+        await until(() => Date.now() >= expires);
+        // This independent client changes the physical owner without telling
+        // the queue. Keep the successor locked throughout the original drain.
+        const successor = superseded
+          ? await rows.findOneAndUpdate(
+              { _id, lastModifiedBy: original.lastModifiedBy, lockedAt: { $lte: new Date(Date.now() - lifetime) } },
+              { $set: { lastModifiedBy: 'other-worker', lockedAt: new Date() } },
+              { returnDocument: 'after' }
+            )
+          : undefined;
+        gate.resolve();
+        await stopping;
+        const after = await rows.findOne({ _id });
+        if (superseded) {
+          assert(successor);
+          assert.deepEqual(after, successor);
+          assert.equal(effects.length, 0);
+        } else {
+          assert.equal(effects.length, 1);
+          assert(effects[0].getTime() >= expires);
+          assert(after?.lastFinishedAt instanceof Date);
+          assert.equal(after.lockedAt, null);
+        }
+        assert.equal(persistenceStatus(owner).pools, 0);
+        assert.equal(persistenceStatus(owner).operations, 0);
+      } finally {
+        gate.resolve();
+        await stopping;
+      }
+    });
+  }
+
   it('refuses a missing constraint without creating indexes, jobs or a logger collection', async () => {
     const { owner, queue, db } = await fixture({ work: { fnName: 'bound' } }, () => async () => {});
     const jobs = db.collection('agendaJobs');
