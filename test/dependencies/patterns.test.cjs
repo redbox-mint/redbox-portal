@@ -55,6 +55,15 @@ test('glob preserves application patterns and stops filesystem work after cancel
   }
 });
 
+test('glob applies absolute exclusions when the root contains literal braces', async t => {
+  const root = await mkdtemp(path.join(os.tmpdir(), 'redbox-{one,two}-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  await writeFile(path.join(root, 'public.json'), '{}');
+  await writeFile(path.join(root, 'private.json'), '{}');
+  const matches = core('glob').globSync('*.json', { cwd: root, root, ignore: '/private.json' });
+  assert.deepEqual(matches, ['public.json']);
+});
+
 test('minimatch bounds globstar parent preprocessing without losing normal matches', () => {
   const { Minimatch, minimatch } = createRequire(core.resolve('glob/package.json'))('minimatch');
   const options = { optimizationLevel: 2, braceExpandMax: 32 };

@@ -35,7 +35,14 @@ describe('Email schema assistance', () => {
   const brand = { id: 'a', name: 'brand-a' } as any;
   const caller = {
     brand,
-    user: { id: 'admin-a', username: 'admin-a', roles: [{ id: 'admin-a', name: 'Admin' }] },
+    user: {
+      id: 'admin-a',
+      username: 'admin-a',
+      roles: [
+        { id: 'admin-a', name: 'Admin', branding: 'a' },
+        { id: 'reviewer-b', name: 'Reviewer', branding: 'b' },
+      ],
+    },
   } as any;
   const metadata = {
     type: 'object',

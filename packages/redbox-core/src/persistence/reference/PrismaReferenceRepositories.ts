@@ -35,6 +35,17 @@ export function prismaReferenceRepositories(client: CorePrismaClient): Reference
       | 'NamedQuery'
       | 'WorkspaceType'
     >;
+  // Model decoding drops undeclared, historical hook settings. Keep this
+  // read on the managed Prisma client with repository-owned predicates.
+  const recordTypes = async (where: DefinitionValues, fields?: readonly string[] | null, first = false) => {
+    const plan = client.raw.collection('recordtype').aggregate<DefinitionValues>([
+      { $match: where }, ...(first ? [{ $limit: 1 }] : []),
+    ]).build();
+    const rows = await (await client.runtime()).query(plan).toArray();
+    return rows.map(row => projectReferenceFields(decodeReference<BrandedDefinition>('recordtype', row)!, fields));
+  };
+  const recordType = async (where: DefinitionValues, fields?: readonly string[] | null) =>
+    (await recordTypes(where, fields, true))[0] ?? null;
   const list = async <T extends Definition>(
     collection: ReferenceCollection,
     where: DefinitionValues,
@@ -92,6 +103,7 @@ export function prismaReferenceRepositories(client: CorePrismaClient): Reference
       createDefinition: values => referenceOperation(() => create<Definition>('themeconfig', values)),
     },
     forms: {
+      removeDuplicate: identity => referenceOperation(() => remove('form', { _id: id(identity) }, false)),
       reviseDefinition: (identity, values) =>
         referenceOperation(() => patch<FormDefinition>('form', { _id: id(identity) }, values)),
       list: branding =>
@@ -127,20 +139,38 @@ export function prismaReferenceRepositories(client: CorePrismaClient): Reference
       createDefinition: values => referenceOperation(() => create<FormDefinition>('form', values)),
     },
     recordTypes: {
-      listPartyTypes: () => referenceOperation(() => list<BrandedDefinition>('recordtype', { name: 'party' })),
+      removeDuplicate: identity => referenceOperation(() => remove('recordtype', { _id: id(identity) }, false)),
+      listPartyTypes: () => referenceOperation(() => recordTypes({ name: 'party' })),
       listForBrand: (branding, fields) =>
-        referenceOperation(() => list<BrandedDefinition>('recordtype', byBrand(branding), fields)),
+        referenceOperation(() => recordTypes(byBrand(branding), fields)),
       findByName: (branding, name, fields) =>
         referenceOperation(() =>
-          one<BrandedDefinition>('recordtype', { ...byBrand(branding), ...persistenceQueryFields({ name }) }, fields)
+          recordType({ ...byBrand(branding), ...persistenceQueryFields({ name }) }, fields)
         ),
-      findByKey: key => referenceOperation(() => one<BrandedDefinition>('recordtype', byKey(key))),
+      findByKey: key => referenceOperation(() => recordType(byKey(key))),
       reviseDefinition: (identity, values) =>
-        referenceOperation(() => patch<BrandedDefinition>('recordtype', { _id: id(identity) }, values)),
+        referenceOperation(async () => {
+          const where = { _id: id(identity) };
+          return await patch('recordtype', where, values) ? recordType(where) : null;
+        }),
       removeForBrand: branding => referenceOperation(() => remove('recordtype', byBrand(branding))),
-      createDefinition: values => referenceOperation(() => create<BrandedDefinition>('recordtype', values)),
+      createDefinition: values => referenceOperation(async () => {
+        const created = await create<BrandedDefinition>('recordtype', values);
+        return (await recordType({ _id: id(created.id) })) ?? created;
+      }),
     },
     workflows: {
+      removeDuplicate: identity => referenceOperation(() => remove('workflowstep', { _id: id(identity) }, false)),
+      reviseDefinition: (identity, values) =>
+        referenceOperation(() => patch<WorkflowDefinition>('workflowstep', { _id: id(identity) }, values)),
+      repointForms: (ids, target) => referenceOperation(async () => {
+        const steps = await list<WorkflowDefinition>('workflowstep', {}, undefined,
+          prismaModelFilter({ form: { $in: ids.map(id) } }));
+        for (const step of steps) {
+          if (!await patch('workflowstep', { _id: id(step.id), form: id(step.form) }, { form: target }))
+            throw new Error('Workflow changed during form repair.');
+        }
+      }),
       listForRecordTypes: ids => referenceOperation(() => ids.length
         ? list<WorkflowDefinition>('workflowstep', {}, undefined, prismaModelFilter({ recordType: { $in: ids.map(id) } }))
         : Promise.resolve([])),

@@ -224,7 +224,7 @@
     "flydrive": "2.2.0",
     "fs-extra": "11.4.1",
     "genson-js": "0.0.8",
-    "glob": "14.0.4",
+    "glob": "14.0.9",
     "graceful-fs": "4.2.12",
     "graphql": "16.14.2",
     "graphql-yoga": "6.1.1",
@@ -255,6 +255,7 @@
     "reflect-metadata": "0.2.2",
     "resolve-url-loader": "5.0.0",
     "ro-crate": "3.7.2",
+    "ro-crate-html-lite": "0.0.7",
     "rxjs": "7.8.2",
     "sails": "1.5.18",
     "sass": "1.108.2",
@@ -292,7 +293,7 @@
   },
   "overrides": {
     "axios": "1.22.0",
-    "fast-xml-parser": "5.12.0",
+    "fast-xml-parser": "5.12.1",
     "immutable": "5.1.8",
     "srvx": "0.11.13",
     "serialize-javascript": "7.1.4",
@@ -325,8 +326,11 @@
     "redoc": {
       "@opentelemetry/api": "1.9.1"
     },
-    "glob@>=9 <14": "14.0.3",
-    "minimatch@>=7 <11": "11.0.4",
+    "glob@>=9 <14": "14.0.9",
+    "minimatch@>=7 <11": "11.0.9",
+    "unzipper": "0.12.5",
+    "cross-spawn": "7.1.2",
+    "ws": "8.23.1",
     "@prisma/composer-cli": {
       "@prisma/cli-engine": "0.9.0",
       "effect": "4.0.5"
@@ -365,7 +369,7 @@
     "prisma": "8.0.0-rc.24",
     "@types/ws": "8.18.2",
     "socket.io-client": "4.8.4",
-    "ws": "8.21.3"
+    "ws": "8.23.1"
   },
   "nyc": {
     "all": true,

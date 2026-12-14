@@ -3681,6 +3681,13 @@
                   "kind": "scalar"
                 }
               },
+              "refreshManaged": {
+                "nullable": true,
+                "type": {
+                  "codecId": "mongo/bool@1",
+                  "kind": "scalar"
+                }
+              },
               "updatedAt": {
                 "nullable": true,
                 "type": {
@@ -3710,6 +3717,9 @@
                 },
                 "name": {
                   "field": "name"
+                },
+                "refreshManaged": {
+                  "field": "refreshManaged"
                 },
                 "updatedAt": {
                   "field": "updatedAt"
@@ -7824,7 +7834,28 @@
                   "kind": "scalar"
                 }
               },
+              "definitionSettings": {
+                "nullable": true,
+                "type": {
+                  "codecId": "mongo/json@1",
+                  "kind": "scalar"
+                }
+              },
+              "deleteRoles": {
+                "nullable": true,
+                "type": {
+                  "codecId": "mongo/json@1",
+                  "kind": "scalar"
+                }
+              },
               "hooks": {
+                "nullable": true,
+                "type": {
+                  "codecId": "mongo/json@1",
+                  "kind": "scalar"
+                }
+              },
+              "integrationStatus": {
                 "nullable": true,
                 "type": {
                   "codecId": "mongo/json@1",
@@ -7839,6 +7870,13 @@
                 }
               },
               "name": {
+                "nullable": true,
+                "type": {
+                  "codecId": "mongo/string@1",
+                  "kind": "scalar"
+                }
+              },
+              "packageName": {
                 "nullable": true,
                 "type": {
                   "codecId": "mongo/string@1",
@@ -7863,6 +7901,13 @@
                 "nullable": true,
                 "type": {
                   "codecId": "mongo/json@1",
+                  "kind": "scalar"
+                }
+              },
+              "refreshManaged": {
+                "nullable": true,
+                "type": {
+                  "codecId": "mongo/bool@1",
                   "kind": "scalar"
                 }
               },
@@ -7907,6 +7952,13 @@
                   "codecId": "mongo/string@1",
                   "kind": "scalar"
                 }
+              },
+              "workflowGuards": {
+                "nullable": true,
+                "type": {
+                  "codecId": "mongo/json@1",
+                  "kind": "scalar"
+                }
               }
             },
             "relations": {},
@@ -7928,14 +7980,26 @@
                 "dashboard": {
                   "field": "dashboard"
                 },
+                "definitionSettings": {
+                  "field": "definitionSettings"
+                },
+                "deleteRoles": {
+                  "field": "deleteRoles"
+                },
                 "hooks": {
                   "field": "hooks"
+                },
+                "integrationStatus": {
+                  "field": "integrationStatus"
                 },
                 "key": {
                   "field": "key"
                 },
                 "name": {
                   "field": "name"
+                },
+                "packageName": {
+                  "field": "packageName"
                 },
                 "packageType": {
                   "field": "packageType"
@@ -7945,6 +8009,9 @@
                 },
                 "recordValidation": {
                   "field": "recordValidation"
+                },
+                "refreshManaged": {
+                  "field": "refreshManaged"
                 },
                 "relatedTo": {
                   "field": "relatedTo"
@@ -7963,6 +8030,9 @@
                 },
                 "updatedAt": {
                   "field": "updatedAt"
+                },
+                "workflowGuards": {
+                  "field": "workflowGuards"
                 }
               }
             }
@@ -9398,6 +9468,13 @@
                   "kind": "scalar"
                 }
               },
+              "refreshManaged": {
+                "nullable": true,
+                "type": {
+                  "codecId": "mongo/bool@1",
+                  "kind": "scalar"
+                }
+              },
               "starting": {
                 "nullable": true,
                 "type": {
@@ -9437,6 +9514,9 @@
                 },
                 "recordType": {
                   "field": "recordType"
+                },
+                "refreshManaged": {
+                  "field": "refreshManaged"
                 },
                 "starting": {
                   "field": "starting"
@@ -12252,6 +12332,12 @@
                         "string"
                       ]
                     },
+                    "refreshManaged": {
+                      "bsonType": [
+                        "null",
+                        "bool"
+                      ]
+                    },
                     "updatedAt": {
                       "bsonType": [
                         "null",
@@ -14894,7 +14980,43 @@
                         "null"
                       ]
                     },
+                    "definitionSettings": {
+                      "bsonType": [
+                        "object",
+                        "array",
+                        "string",
+                        "double",
+                        "int",
+                        "long",
+                        "bool",
+                        "null"
+                      ]
+                    },
+                    "deleteRoles": {
+                      "bsonType": [
+                        "object",
+                        "array",
+                        "string",
+                        "double",
+                        "int",
+                        "long",
+                        "bool",
+                        "null"
+                      ]
+                    },
                     "hooks": {
+                      "bsonType": [
+                        "object",
+                        "array",
+                        "string",
+                        "double",
+                        "int",
+                        "long",
+                        "bool",
+                        "null"
+                      ]
+                    },
+                    "integrationStatus": {
                       "bsonType": [
                         "object",
                         "array",
@@ -14913,6 +15035,12 @@
                       ]
                     },
                     "name": {
+                      "bsonType": [
+                        "null",
+                        "string"
+                      ]
+                    },
+                    "packageName": {
                       "bsonType": [
                         "null",
                         "string"
@@ -14946,6 +15074,12 @@
                         "long",
                         "bool",
                         "null"
+                      ]
+                    },
+                    "refreshManaged": {
+                      "bsonType": [
+                        "null",
+                        "bool"
                       ]
                     },
                     "relatedTo": {
@@ -15000,6 +15134,18 @@
                       "bsonType": [
                         "null",
                         "string"
+                      ]
+                    },
+                    "workflowGuards": {
+                      "bsonType": [
+                        "object",
+                        "array",
+                        "string",
+                        "double",
+                        "int",
+                        "long",
+                        "bool",
+                        "null"
                       ]
                     }
                   },
@@ -16175,6 +16321,12 @@
                         "objectId"
                       ]
                     },
+                    "refreshManaged": {
+                      "bsonType": [
+                        "null",
+                        "bool"
+                      ]
+                    },
                     "starting": {
                       "bsonType": [
                         "null",
@@ -16437,7 +16589,7 @@
         "kind": "mongo-database"
       }
     },
-    "storageHash": "08f0e7dda1359796b37a291bff912462ab813955a948bc99a6de69cebd4aac33"
+    "storageHash": "6386e19b2bb5b16fc12c5aef2b97ea9943d24312b68ec120646c258584017229"
   },
   "capabilities": {},
   "extensions": {},
