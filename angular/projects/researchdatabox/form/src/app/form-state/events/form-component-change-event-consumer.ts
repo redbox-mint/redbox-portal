@@ -72,7 +72,9 @@ export class FormComponentValueChangeEventConsumer extends FormComponentEventBas
       return;
     } else if (application && control instanceof FormGroup && !isCustomSetValueControl(control) &&
       Object.values(control.controls).every(child => child instanceof FormControl) &&
-      (isPlainObject(targetValue) || (application.changedSelection && targetValue == null))) {
+      (isPlainObject(targetValue) || targetValue == null)) {
+      // A missing contributor only clears the group when switching linked records.
+      if (targetValue == null && !application.changedSelection) return;
       // Replace a flat group in one write. A patch would retain omitted fields from the previous link.
       const source = targetValue as Record<string, unknown> | null | undefined;
       targetValue = Object.fromEntries(Object.keys(control.controls).map(key => [
