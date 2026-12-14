@@ -1,5 +1,4 @@
 import { getStorageRepositories } from '../persistence/storage/runtime';
-import type {} from '../persistence/rows'; // Declares the Waterline Record model global.
 import { retainHttpRequestFollowup } from '../middleware/requestLifetime';
 import {
   assertRelatedDisplayBatchAllowed,
