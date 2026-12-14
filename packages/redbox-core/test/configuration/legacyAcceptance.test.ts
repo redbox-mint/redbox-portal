@@ -90,6 +90,54 @@ describe('baseline configuration acceptance and production consumers', () => {
     assert.deepEqual(loaded, rule);
   });
 
+  it('uses the DOMPurify default for malformed direct Sails URI rules', async () => {
+    const links =
+      '<a href="https://example.invalid/">safe</a><a href="mailto:test@example.invalid">mail</a><a href="javascript:alert(1)">unsafe</a>';
+    const sanitize = (html: object) =>
+      withSanitizer({ dompurify: { profiles: { html } } }, service => service.sanitizeWithProfile(links, 'html'));
+    const expected = await sanitize({});
+    assert(
+      expected.includes('https://example.invalid/') && expected.includes('mailto:') && !expected.includes('javascript:')
+    );
+    const unexpectedRead = () => {
+      throw new Error('URI data must not invoke accessors or coerce objects');
+    };
+    for (const rule of [
+      '^https:',
+      {},
+      { flags: 'i' },
+      [],
+      { source: 1 },
+      { source: { toString: unexpectedRead } },
+      { source: '^https:', flags: [] },
+      { source: '^https:', flags: 'g' },
+      { source: '^https:', flags: 'y' },
+      { source: '^https:', flags: 'ii' },
+      { source: '[' },
+      { source: 'a'.repeat(4097) },
+      { source: '.*', extra: true },
+      Object.create({ source: '.*' }),
+      Object.defineProperty({}, 'source', { get: unexpectedRead }),
+      Object.defineProperty({ source: '.*' }, 'flags', { get: unexpectedRead }),
+    ]) {
+      assert.equal(await sanitize({ ALLOWED_URI_REGEXP: rule }), expected);
+    }
+  });
+
+  it('accepts frozen direct Sails URI data without flags at the source length limit', async () => {
+    const source = 'a'.repeat(4096);
+    const rule = Object.freeze({ source });
+    const links = `<a href="https://allowed.example.invalid/${source}">yes</a><a href="https://other.example.invalid/">no</a>`;
+    const sanitize = (expression: RegExp | typeof rule) =>
+      withSanitizer({ dompurify: { profiles: { html: { ALLOWED_URI_REGEXP: expression } } } }, service =>
+        service.sanitizeWithProfile(links, 'html')
+      );
+    const expected = await sanitize(new RegExp(source));
+    assert(expected.includes('allowed.example.invalid') && !expected.includes('other.example.invalid'));
+    assert.equal(await sanitize(rule), expected);
+    assert.deepEqual(rule, { source });
+  });
+
   it('rejects invalid URI sources and stateful flags during startup', async () => {
     for (const rule of [
       { source: '[', flags: 'i' },

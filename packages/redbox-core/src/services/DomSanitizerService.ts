@@ -69,6 +69,28 @@ const isDomPurifyConfig = (candidate: unknown): candidate is DomPurifyConfig => 
   return typeof record.profiles === 'object' && record.profiles !== null;
 };
 
+// Direct Sails profiles bypass the portal loader. Keep its URI data constraints here
+// and let DOMPurify use its default for malformed legacy values.
+const compileUriRule = (rule: unknown): RegExp | undefined => {
+  if (rule instanceof RegExp) return rule;
+  if (!rule || typeof rule !== 'object' || Array.isArray(rule)) return undefined;
+  const prototype = Object.getPrototypeOf(rule);
+  if (prototype !== Object.prototype && prototype !== null) return undefined;
+  if (Reflect.ownKeys(rule).some(key => key !== 'source' && key !== 'flags')) return undefined;
+
+  const source: unknown = Object.getOwnPropertyDescriptor(rule, 'source')?.value;
+  const flagsProperty = Object.getOwnPropertyDescriptor(rule, 'flags');
+  if (flagsProperty && !('value' in flagsProperty)) return undefined;
+  const flags: unknown = flagsProperty?.value;
+  if (typeof source !== 'string' || source.length > 4096) return undefined;
+  if (flags !== undefined && (typeof flags !== 'string' || !/^[dimsuv]*$/.test(flags))) return undefined;
+  try {
+    return new RegExp(source, flags);
+  } catch {
+    return undefined;
+  }
+};
+
 /** Use a supplied browser window or lazily cache a JSDOM window for sanitisation. */
 const getWindow = () => {
   const globalCache = globalThis as typeof globalThis & {
@@ -411,13 +433,11 @@ export namespace Services {
       }
 
       // Merge profile settings with global settings
-      return {
-        ...globalSettings,
-        ...profile,
-        ...(profile.ALLOWED_URI_REGEXP && !(profile.ALLOWED_URI_REGEXP instanceof RegExp)
-          ? { ALLOWED_URI_REGEXP: new RegExp(profile.ALLOWED_URI_REGEXP.source, profile.ALLOWED_URI_REGEXP.flags) }
-          : {})
-      };
+      const config = { ...globalSettings, ...profile };
+      if (Object.prototype.hasOwnProperty.call(profile, 'ALLOWED_URI_REGEXP')) {
+        config.ALLOWED_URI_REGEXP = compileUriRule(config.ALLOWED_URI_REGEXP);
+      }
+      return config;
     }
 
     /**
