@@ -28,7 +28,6 @@ import {
 import { Services as services } from '../CoreService';
 import { BrandingModel } from '../model/storage/BrandingModel';
 import { RecordTypeModel } from '../model/storage/RecordTypeModel';
-import { referenceFields } from '../persistence/reference/physical';
 import { collapseDuplicateDefinitions, createRefreshManagedDefinition } from './createRefreshManagedDefinition';
 import { assertStorageConcurrencyCapabilityForMode, type StorageCapabilityProvider } from '../RecordStorageConcurrency';
 import {
@@ -55,7 +54,11 @@ export class RecordTypeRecordSchemaConfigurationError extends TypeError {
 type PersistedRecordType = RecordTypeModel & { id: string; name: string; key?: string };
 const recordTypeIdentity = new Set(['id', '_id', 'name', 'key', 'branding', 'createdAt', 'updatedAt', 'workflowSteps', 'refreshManaged', 'definitionSettings']);
 
-const recordTypeSettingNames = new Set(Object.keys(referenceFields.recordtype).filter(key => !recordTypeIdentity.has(key)));
+// Keep physical persistence modules out of the core entry point until definitions are processed.
+function recordTypeFields() {
+  const { referenceFields }: typeof import('../persistence/reference/physical') = require('../persistence/reference/physical');
+  return referenceFields.recordtype;
+}
 
 export namespace Services {
   /**
@@ -119,9 +122,10 @@ export namespace Services {
           const row = existing.get(name);
           if (row) {
             // Clear declared settings removed from config while preserving identity and associations.
+            const declared = recordTypeFields();
             const changes = Object.fromEntries(
-              Object.keys(row).filter(key => recordTypeSettingNames.has(key)).map(key => [
-                key, referenceFields.recordtype[key].type === 'string' ? '' : null,
+              Object.keys(row).filter(key => !recordTypeIdentity.has(key) && Object.hasOwn(declared, key)).map(key => [
+                key, declared[key].type === 'string' ? '' : null,
               ])
             );
             Object.assign(changes, values);
@@ -148,11 +152,12 @@ export namespace Services {
 
     private configuredValues(name: string, config: Partial<RecordTypeModel>) {
       this.assertRecordSchemaConfig(name, config.recordSchema);
+      const declared = recordTypeFields();
       const fields: Record<string, unknown> = {};
       const definitionSettings = { ...config.definitionSettings };
       for (const [key, value] of Object.entries(config)) {
         if (recordTypeIdentity.has(key) || value === undefined) continue;
-        if (recordTypeSettingNames.has(key)) fields[key] = value;
+        if (Object.hasOwn(declared, key)) fields[key] = value;
         else definitionSettings[key] = value;
       }
       return {
