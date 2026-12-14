@@ -8,3 +8,10 @@ export {
 } from './resolution';
 export * from './loading';
 export * from './deployment';
+export {
+  loadPortalConfiguration,
+  portalDefaults,
+  portalEnvironmentInputs,
+  portalSchema,
+  type PortalConfiguration,
+} from './portal';
