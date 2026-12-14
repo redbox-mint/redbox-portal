@@ -113,3 +113,14 @@ for (const [name, consumer] of [['portal', root], ['core', core]]) {
     assert.deepEqual(rows, [['Title', 'Identifier']]);
   });
 }
+
+test('Angular critical CSS keeps matching selectors and drops unused rules', async () => {
+  const Beasties = angular('beasties');
+  const processor = new Beasties({ logLevel: 'silent' });
+  const result = await processor.process(
+    '<html><head><style>main > .title {color:blue} .unused {color:red}</style></head>' +
+    '<body><main><h1 class="title">Record</h1></main></body></html>'
+  );
+  assert.match(result, /color:\s*blue/);
+  assert.doesNotMatch(result, /\.unused/);
+});
