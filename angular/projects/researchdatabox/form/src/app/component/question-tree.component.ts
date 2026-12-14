@@ -123,6 +123,7 @@ export class QuestionTreeComponent extends FormFieldBaseComponent<QuestionTreeMo
     }
 
     const componentDefinitions = componentConfigFormConfig.componentDefinitions;
+    const questions = componentConfigFormConfig.questions ?? [];
     const elementFormConfig: FormConfigFrame = {
       name: `form-config-generated-questiontree-${formComponentName}`,
       // Store the child component definitions.
@@ -181,11 +182,11 @@ export class QuestionTreeComponent extends FormFieldBaseComponent<QuestionTreeMo
       // TODO: is this needed? See how other components with nested components do this?
       if (elemFieldEntry) {
         elemFieldEntry.componentRef = wrapperRef;
-        const question = componentConfigFormConfig.questions.find(question => question.id === key);
+        const question = questions.find(question => question.id === key);
         if (question && elemFieldEntry.model) {
           this.configuredQuestionValidators.set(key, [...elemFieldEntry.model.validators]);
           this.updateQuestionValidators(elemFieldEntry, question,
-            isQuestionTreeQuestionActivated(key, componentConfigFormConfig.questions, elemVals));
+            isQuestionTreeQuestionActivated(key, questions, elemVals));
         }
       }
     }
@@ -357,11 +358,12 @@ export class QuestionTreeComponent extends FormFieldBaseComponent<QuestionTreeMo
     config: QuestionTreeFieldComponentConfigFrame,
     data: QuestionTreeModelValueType
   ): QuestionTreeOutcomeInfo | null {
-    const availableOutcomes = Object.fromEntries((config.availableOutcomes ?? []).map(o => [o.value, o]));
+    const outcomes = config.availableOutcomes ?? [];
+    const availableOutcomes = Object.fromEntries(outcomes.map(o => [o.value, o]));
     const availableMeta = config.availableMeta ?? {};
 
-    const availableOutcomeIndexes = Object.fromEntries(config.availableOutcomes.map((a, index) => [a.value, index]));
-    const questions = config.questions;
+    const availableOutcomeIndexes = Object.fromEntries(outcomes.map((a, index) => [a.value, index]));
+    const questions = config.questions ?? [];
 
     const collectedOutcomes = new Set<string>();
     const collectedMeta: { outcome: QuestionTreeOutcome; [key: string]: QuestionTreeOutcome }[] = [];

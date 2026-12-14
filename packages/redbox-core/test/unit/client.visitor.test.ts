@@ -7,8 +7,6 @@ import {
   QuestionTreeOutcomeInfoKey,
   QuestionTreeQuestion,
   RepeatableFieldComponentConfigFrame,
-  TabContentFieldComponentConfigFrame,
-  TabFieldComponentConfigFrame,
   handlebarsCompile,
   SimpleInputFormComponentDefinitionFrame,
   consoleLogger,
@@ -1364,18 +1362,17 @@ describe('Client Visitor', async () => {
 
     // tab count
     const formCompDefFirstTabs = actual.componentDefinitions[0].component;
-    expect(formCompDefFirstTabs.class).to.eql('TabComponent');
-    expect((formCompDefFirstTabs.config as TabFieldComponentConfigFrame)?.tabs).to.have.length(2);
+    if (formCompDefFirstTabs.class !== 'TabComponent' || !formCompDefFirstTabs.config?.tabs) {
+      throw new Error('Expected configured tabs');
+    }
+    const { tabs } = formCompDefFirstTabs.config;
+    expect(tabs).to.have.length(2);
 
-    // tab 1 component count
-    const tabFirst = (formCompDefFirstTabs.config as TabFieldComponentConfigFrame)?.tabs[0];
+    const [tabFirst, tabSecond] = tabs;
     expect(tabFirst.component.class).to.eql('TabContentComponent');
-    expect((tabFirst.component.config as TabContentFieldComponentConfigFrame)?.componentDefinitions).to.have.length(15);
-
-    // tab 2 component count
-    const tabSecond = (formCompDefFirstTabs.config as TabFieldComponentConfigFrame)?.tabs[1];
+    expect(tabFirst.component.config?.componentDefinitions).to.have.length(15);
     expect(tabSecond.component.class).to.eql('TabContentComponent');
-    expect((tabSecond.component.config as TabContentFieldComponentConfigFrame)?.componentDefinitions).to.have.length(3);
+    expect(tabSecond.component.config?.componentDefinitions).to.have.length(3);
   });
 
   const cases: {

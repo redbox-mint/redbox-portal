@@ -449,6 +449,25 @@ describe('QuestionTreeComponent', async () => {
   });
 
 
+  it('initializes an outcome-only control without question or outcome lists', async () => {
+    const config = structuredClone(clientFormConfig);
+    const [definition] = config.componentDefinitions ?? [];
+    const component = definition.component;
+    if (!isTypeFieldDefinitionName<QuestionTreeFieldComponentDefinitionFrame>(component, QuestionTreeComponentName)) {
+      throw new Error('Expected a question tree');
+    }
+    const metadata = component.config?.componentDefinitions?.find(entry => entry.name === QuestionTreeOutcomeInfoKey);
+    if (!metadata) throw new Error('Expected the outcome control');
+    component.config = { componentDefinitions: [metadata] };
+    config.componentDefinitions = [definition];
+    const { fixture, formComponent } = await createFormAndWaitForReady(config);
+    await advanceTime(fixture);
+    const tree = formComponent.componentDefArr[0].component;
+    if (!(tree instanceof QuestionTreeComponent)) throw new Error('Expected the initialized question tree');
+    expect(tree.formFieldCompMapEntries.length).toBe(1);
+    expect(tree.model?.getValue()).toEqual({ [QuestionTreeOutcomeInfoKey]: null });
+  });
+
   it('should update the data model and component visibility as the answers are changed', async () => {
     const dynamicAssetOptions: DynamicAssetOptions = {
       entries: [{
@@ -746,6 +765,15 @@ describe('QuestionTreeComponent', async () => {
   });
 
   describe("activation rule checks", () => {
+    function configuredTree(config: FormConfigFrame) {
+      const component = config.componentDefinitions[0].component;
+      if (component.class !== 'QuestionTreeComponent' || !component.config?.componentDefinitions || !component.config.questions) {
+        throw new Error('Expected configured questions and controls');
+      }
+      const { questions, componentDefinitions } = component.config;
+      return { questions, componentDefinitions };
+    }
+
     it('clears loaded answers from branches that are already hidden before initializing the outcome', async () => {
       const config = structuredClone(clientFormConfig);
       config.componentDefinitions = config.componentDefinitions!.slice(0, 1);
@@ -800,7 +828,7 @@ describe('QuestionTreeComponent', async () => {
     it('settles branch validation when a question has no layout wrapper', async () => {
       const config = structuredClone(clientFormConfig);
       config.componentDefinitions = config.componentDefinitions!.slice(0, 1);
-      const treeConfig = config.componentDefinitions[0].component.config as QuestionTreeFieldComponentConfigFrame;
+      const treeConfig = configuredTree(config);
       delete treeConfig.componentDefinitions[1].layout;
       const {fixture, formComponent} = await createFormAndWaitForReady(config);
       const tree = formComponent.componentDefArr[0].component as QuestionTreeComponent;
@@ -834,7 +862,7 @@ describe('QuestionTreeComponent', async () => {
     it('keeps configured validators and does not turn generated validators into configuration on reload', async () => {
       const config = structuredClone(clientFormConfig);
       config.componentDefinitions = config.componentDefinitions!.slice(0, 1);
-      const treeConfig = config.componentDefinitions[0].component.config as QuestionTreeFieldComponentConfigFrame;
+      const treeConfig = configuredTree(config);
       const configuredValidator = {class: 'required', message: 'Configured requirement'};
       treeConfig.componentDefinitions[1].model!.config!.validators = [configuredValidator];
       const {fixture, formComponent} = await createFormAndWaitForReady(config);
@@ -875,7 +903,7 @@ describe('QuestionTreeComponent', async () => {
       const config = structuredClone(clientFormConfig);
       config.enabledValidationGroups = ['all'];
       config.validationGroups = {all: {description: 'All validators', initialMembership: 'all'}, none: {description: 'Draft save', initialMembership: 'none'}};
-      const treeConfig = config.componentDefinitions![0].component.config as QuestionTreeFieldComponentConfigFrame;
+      const treeConfig = configuredTree(config);
       treeConfig.questions[1].answersMin = 2;
       const {fixture, formComponent} = await createFormAndWaitForReady(config);
       await advanceTime(fixture);
@@ -972,6 +1000,23 @@ describe('QuestionTreeComponent', async () => {
     if (!qtConfig) {
       throw new Error(`Expected QuestionTreeFieldComponentConfigFrame but got ${qtConfig}`);
     }
+
+    it('returns no outcome for an empty configuration', () => {
+      const tree = TestBed.createComponent(QuestionTreeComponent).componentInstance;
+      expect(tree.calculateOutcomeInfo({}, {})).toBeNull();
+    });
+
+    it('returns no outcome for a known answer without configured outcomes', () => {
+      const tree = TestBed.createComponent(QuestionTreeComponent).componentInstance;
+      expect(tree.calculateOutcomeInfo({
+        questions: [{ id: 'question', answersMin: 1, answersMax: 1, answers: [{ value: 'yes' }], rules: { op: 'true' } }],
+      }, { question: 'yes' })).toBeNull();
+    });
+
+    it('rejects unknown answers even when the question list is absent', () => {
+      const tree = TestBed.createComponent(QuestionTreeComponent).componentInstance;
+      expect(() => tree.calculateOutcomeInfo({}, { unknown: 'yes' })).toThrowError(/Unknown question id 'unknown'/);
+    });
 
     const outcomeInfoCases: {
       config: QuestionTreeFieldComponentConfigFrame,

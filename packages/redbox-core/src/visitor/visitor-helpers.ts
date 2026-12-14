@@ -184,8 +184,9 @@ export async function createQuestionTreeDiagram(componentConfig: QuestionTreeFie
   const orientation: "LR" | "TB" | "BT" = "LR";
   const diagram: string[] = [`${diagramType} ${orientation}`];
 
-  const {errors, questionAnswerValuesMap} = questionTreeHelper.validateQuestions(componentConfig.questions);
-  componentConfig.questions.forEach((question, questionIndex) => {
+  const questions = componentConfig.questions ?? [];
+  const {errors, questionAnswerValuesMap} = questionTreeHelper.validateQuestions(questions);
+  questions.forEach((question, questionIndex) => {
     errors.push(...questionTreeHelper.validateQuestion(question, questionIndex, availableOutcomeValues, availableMeta, questionAnswerValuesMap));
 
     // add decision node for each question

@@ -2,6 +2,9 @@ import { nothingLogger } from '@researchdatabox/sails-ng-common';
 import { Services as Storage } from '../../src/services/StorageManagerService';
 import assert from 'node:assert/strict';
 import { firstValueFrom } from 'rxjs';
+import { ConstructFormConfigVisitor } from '../../src/visitor/construct.visitor';
+import { createQuestionTreeDiagram } from '../../src/visitor/visitor-helpers';
+import { createSinonStubLogger } from '../logger.test';
 import * as sinon from 'sinon';
 import { SOLR_EXACT_ACL_FIELDS, type SolrCoreSchema } from '../../src/config/solr.config';
 import { loadPortalConfiguration } from '../../src/configuration/portal';
@@ -307,6 +310,69 @@ describe('runtime-supplied startup defaults', () => {
         load({ agendaQueue: { jobs: [{ name, fnName: 'institution.sync' }] } }),
         /job name|unsafe configuration key/
       );
+  });
+
+  it('accepts reusable form configuration supplied by component constructors', async () => {
+    const components = [
+      ['TextAreaComponent', { rows: 2, cols: 20 }],
+      ['GroupComponent', { componentDefinitions: [] }],
+      ['TabComponent', { tabs: [] }],
+      ['TabContentComponent', { componentDefinitions: [] }],
+      ['AccordionComponent', { panels: [] }],
+      ['AccordionPanelComponent', { componentDefinitions: [] }],
+      ['QuestionTreeComponent', { questions: [], availableOutcomes: [] }],
+    ] as const;
+    for (const [className, expected] of components) {
+      const definition = { name: 'institution', component: { class: className, config: {} } };
+      const config = await load({ reusableFormDefinitions: { institution: [definition] } });
+      const constructed = await new ConstructFormConfigVisitor(createSinonStubLogger(sinon)).start({
+        data: { name: 'institution', componentDefinitions: config.reusableFormDefinitions.institution },
+        formMode: 'edit',
+      });
+      const actual = constructed.componentDefinitions[0]?.component.config;
+      assert(actual);
+      for (const [key, value] of Object.entries(expected))
+        assert.deepEqual(Reflect.get(actual, key), value, className + '.' + key);
+    }
+    assert.match(await createQuestionTreeDiagram({}, createSinonStubLogger(sinon)), /flowchart/);
+    const config = await load({
+      reusableFormDefinitions: {
+        source: [{ name: 'title', component: { class: 'SimpleInputComponent' } }],
+        institution: [
+          {
+            name: 'reuse',
+            component: { class: 'ReusableComponent', config: {} },
+            overrides: { reusableFormName: 'source' },
+          },
+        ],
+      },
+    });
+    const expanded = await new ConstructFormConfigVisitor(createSinonStubLogger(sinon)).start({
+      data: { name: 'institution', componentDefinitions: config.reusableFormDefinitions.institution },
+      reusableFormDefs: config.reusableFormDefinitions,
+      formMode: 'edit',
+    });
+    assert.equal(expanded.componentDefinitions[0].component.class, 'SimpleInputComponent');
+    await assert.rejects(
+      load({
+        reusableFormDefinitions: {
+          institution: [{ name: 'notes', component: { class: 'TextAreaComponent', config: { rows: 'bad' } } }],
+        },
+      }),
+      /invalid domain data/
+    );
+  });
+
+  it('preserves explicit question arrays and rejects malformed reusable form lists', async () => {
+    const loadTree = (questions: unknown) =>
+      load({
+        reusableFormDefinitions: {
+          institution: [{ name: 'tree', component: { class: 'QuestionTreeComponent', config: { questions } } }],
+        },
+      });
+    const config = await loadTree([]);
+    assert.deepEqual(config.reusableFormDefinitions.institution[0].component.config, { questions: [] });
+    for (const questions of [null, {}, [false]]) await assert.rejects(loadTree(questions), /invalid domain data/);
   });
 
   it('accepts an empty PDF filename prefix without coercion', async () => {

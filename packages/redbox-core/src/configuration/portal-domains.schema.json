@@ -2635,8 +2635,7 @@
           "type": "array",
           "items": { "$ref": "#/definitions/SyncSourceEntry" }
         }
-      },
-      "required": ["componentDefinitions"]
+      }
     },
     "RepeatableFormComponentDefinitionFrame": {
       "type": "object",
@@ -3039,8 +3038,7 @@
           "type": "array",
           "items": { "$ref": "#/definitions/SyncSourceEntry" }
         }
-      },
-      "required": ["componentDefinitions"]
+      }
     },
     "SaveButtonFormComponentDefinitionFrame": {
       "type": "object",
@@ -7191,8 +7189,7 @@
           "type": "array",
           "items": { "$ref": "#/definitions/SyncSourceEntry" }
         }
-      },
-      "required": ["tabs"]
+      }
     },
     "AccordionFormComponentDefinitionFrame": {
       "type": "object",
@@ -7337,8 +7334,7 @@
           "type": "array",
           "items": { "$ref": "#/definitions/SyncSourceEntry" }
         }
-      },
-      "required": ["panels"]
+      }
     },
     "AccordionPanelFormComponentDefinitionFrame": {
       "type": "object",
@@ -7525,8 +7521,7 @@
           "type": "array",
           "items": { "$ref": "#/definitions/SyncSourceEntry" }
         }
-      },
-      "required": ["componentDefinitions"]
+      }
     },
     "CheckboxInputFormComponentDefinitionFrame": {
       "type": "object",
@@ -8844,8 +8839,7 @@
           "type": "array",
           "items": { "$ref": "#/definitions/SyncSourceEntry" }
         }
-      },
-      "required": ["componentDefinitions"]
+      }
     },
     "QuestionTreeFormComponentDefinitionFrame": {
       "type": "object",
@@ -9059,8 +9053,7 @@
           "type": "array",
           "items": { "$ref": "#/definitions/SyncSourceEntry" }
         }
-      },
-      "required": ["availableOutcomes", "componentDefinitions", "questions"]
+      }
     },
     "QuestionTreeOutcome": {
       "description": "The available outcomes for a question tree.",
