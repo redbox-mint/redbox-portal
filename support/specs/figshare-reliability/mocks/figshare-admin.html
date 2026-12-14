@@ -1,0 +1,1156 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>ReDBox · Figshare administration prototype</title>
+    <style>
+      :root {
+        --ink: var(--foreground, #202631);
+        --soft: var(--muted-foreground, #626b78);
+        --line: var(--border, #dce0e5);
+        --paper: var(--card, #fff);
+        --wash: color-mix(in srgb, var(--ink) 4%, transparent);
+        --red: light-dark(#ae1524, #ff8e9a);
+        --blue: light-dark(#155ca2, #93c6ff);
+        --r: var(--radius, 7px);
+        color-scheme: light dark;
+      }
+      * {
+        box-sizing: border-box;
+      }
+      body {
+        margin: 0 auto;
+        max-width: 1020px;
+        font: 14px/1.48 var(--font-sans, 'Segoe UI', sans-serif);
+        color: var(--ink);
+      }
+      button,
+      input,
+      select,
+      textarea {
+        font: inherit;
+        color: inherit;
+      }
+      button,
+      summary,
+      select {
+        cursor: pointer;
+      }
+      button,
+      input,
+      select,
+      textarea {
+        border-radius: 6px;
+        border: 1px solid var(--line);
+        padding: 9px 12px;
+        background: var(--paper);
+        min-width: 0;
+      }
+      button {
+        font-weight: 600;
+        font-size: 13px;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        gap: 7px;
+      }
+      button:hover,
+      summary:hover {
+        color: var(--blue);
+        background: var(--wash);
+      }
+      button:disabled {
+        opacity: 0.48;
+        cursor: not-allowed;
+      }
+      button.primary {
+        background: #155fa8;
+        border-color: #155fa8;
+        color: white;
+      }
+      button.primary:hover {
+        background: #104c88;
+      }
+      button.danger {
+        background: #aa1825;
+        color: #fff;
+        border-color: #aa1825;
+      }
+      h1:focus {
+        outline: none;
+      }
+      :focus-visible {
+        outline: 3px solid var(--ring, #68adf4);
+        outline-offset: 2px;
+      }
+      svg {
+        width: 17px;
+        height: 17px;
+        flex-shrink: 0;
+        vertical-align: middle;
+        stroke: currentColor;
+        stroke-width: 1.8;
+        stroke-linecap: round;
+        stroke-linejoin: round;
+        fill: none;
+      }
+      .flex,
+      nav,
+      header,
+      footer,
+      .bar,
+      .actions,
+      .check,
+      .notice {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        flex-wrap: wrap;
+      }
+      header,
+      footer,
+      .bar,
+      .actions {
+        justify-content: space-between;
+      }
+      header {
+        padding: 14px 0;
+        border-bottom: 1px solid var(--line);
+      }
+      .logo {
+        font-size: 19px;
+        letter-spacing: -0.6px;
+        font-weight: 750;
+        gap: 6px;
+      }
+      .logo svg {
+        width: 27px;
+        height: 27px;
+        color: var(--red);
+      }
+      .crumb,
+      .quiet,
+      small,
+      footer {
+        color: var(--soft);
+        font-size: 12px;
+      }
+      .crumb {
+        border-left: 1px solid var(--line);
+        padding-left: 13px;
+        margin-left: 4px;
+      }
+      .demo,
+      .eyebrow,
+      th {
+        font-size: 10.5px;
+        text-transform: uppercase;
+        letter-spacing: 1.1px;
+        font-weight: 700;
+        color: var(--soft);
+      }
+      .demo {
+        border: 1px dashed var(--line);
+        padding: 4px 8px;
+        border-radius: 5px;
+      }
+      h1,
+      h2,
+      h3,
+      p {
+        margin: 0;
+      }
+      h1 {
+        font-size: clamp(23px, 4vw, 30px);
+        letter-spacing: -0.8px;
+        line-height: 1.17;
+        margin: 6px 0;
+      }
+      h2 {
+        font-size: 17px;
+        letter-spacing: -0.25px;
+      }
+      h3 {
+        font-size: 14px;
+      }
+      p {
+        color: var(--soft);
+        font-size: 13px;
+      }
+      .title {
+        padding: 23px 0 17px;
+      }
+      .eyebrow {
+        color: var(--red);
+      }
+      nav {
+        gap: 22px;
+        border-bottom: 1px solid var(--line);
+        margin-bottom: 20px;
+      }
+      nav button,
+      .link {
+        background: none;
+        border: 0;
+        padding: 0;
+        color: var(--blue);
+        border-radius: 0;
+      }
+      nav button {
+        padding: 9px 0;
+        color: var(--soft);
+        border-bottom: 3px solid transparent;
+      }
+      nav button[aria-current='true'] {
+        color: var(--red);
+        border-color: var(--red);
+      }
+      nav button:hover,
+      .link:hover {
+        background: none;
+        text-decoration: underline;
+      }
+      .stats,
+      .facts {
+        display: grid;
+        grid-template-columns: repeat(4, 1fr);
+        border: 1px solid var(--line);
+        border-radius: var(--r);
+        overflow: hidden;
+      }
+      .stats button {
+        align-items: flex-start;
+        flex-direction: column;
+        gap: 2px;
+        border: 0;
+        border-right: 1px solid var(--line);
+        border-radius: 0;
+        padding: 13px 16px;
+        font-size: 12px;
+        background: none;
+        color: var(--soft);
+      }
+      .stats button:last-child {
+        border: 0;
+      }
+      .stats button[aria-pressed='true'] {
+        background: var(--wash);
+        box-shadow: inset 0 -3px var(--red);
+        color: var(--ink);
+      }
+      .stats button:hover {
+        background: var(--wash);
+      }
+      .num {
+        font-size: 26px;
+        color: var(--ink);
+        line-height: 1.2;
+        letter-spacing: -0.6px;
+        font-weight: 650;
+      }
+      .bad {
+        --tone: var(--red);
+      }
+      .wait {
+        --tone: light-dark(#915300, #f6bd60);
+      }
+      .ok {
+        --tone: light-dark(#14724d, #7bd6ad);
+      }
+      .info {
+        --tone: var(--blue);
+      }
+      .badge,
+      .dot {
+        color: var(--tone, var(--soft));
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        font-weight: 600;
+      }
+      .badge {
+        white-space: nowrap;
+        background: color-mix(in srgb, currentColor 9%, transparent);
+        font-size: 11.5px;
+        border-radius: 12px;
+        padding: 4px 9px;
+      }
+      .dot:before,
+      .badge:before {
+        content: '';
+        border-radius: 50%;
+        width: 6px;
+        height: 6px;
+        background: currentColor;
+        flex: none;
+      }
+      .search {
+        position: relative;
+        flex: 1;
+        min-width: 170px;
+      }
+      .search svg {
+        position: absolute;
+        left: 12px;
+        top: 12px;
+        color: var(--soft);
+      }
+      .search input {
+        padding-left: 37px;
+        width: 100%;
+      }
+      .filters {
+        margin: 18px 0 10px;
+      }
+      .filters select {
+        font-size: 13px;
+        height: 41px;
+      }
+      table {
+        border-collapse: collapse;
+        width: 100%;
+        font-size: 13px;
+        text-align: left;
+      }
+      th {
+        background: var(--wash);
+        padding: 10px 9px;
+        border-block: 1px solid var(--line);
+      }
+      td {
+        padding: 13px 9px;
+        border-bottom: 1px solid var(--line);
+      }
+      td:first-child {
+        width: 42%;
+      }
+      td:last-child {
+        text-align: right;
+      }
+      td .link {
+        text-align: left;
+      }
+      td small {
+        display: block;
+        margin-top: 3px;
+      }
+      tbody tr:hover {
+        background: var(--wash);
+      }
+      code {
+        font: 12px var(--font-mono, monospace);
+        overflow-wrap: anywhere;
+      }
+      footer {
+        padding: 15px 0;
+      }
+      footer .link {
+        font-size: 12px;
+      }
+      .box,
+      .notice,
+      .review {
+        border-radius: var(--r);
+        padding: 16px;
+        border: 1px solid var(--line);
+        margin: 15px 0;
+      }
+      .notice {
+        align-items: flex-start;
+        flex-wrap: nowrap;
+        background: color-mix(in srgb, var(--tone) 7%, transparent);
+        border-color: color-mix(in srgb, var(--tone) 32%, transparent);
+        color: var(--tone);
+      }
+      .notice svg {
+        margin-top: 2px;
+      }
+      .notice p {
+        color: var(--ink);
+        margin-top: 3px;
+      }
+      .facts {
+        border: none;
+        gap: 12px;
+        margin: 17px 0;
+      }
+      .facts span {
+        font-size: 12px;
+        color: var(--soft);
+      }
+      .facts b {
+        display: block;
+        font-size: 13px;
+        color: var(--ink);
+        margin-top: 3px;
+      }
+      details {
+        border-bottom: 1px solid var(--line);
+      }
+      summary {
+        font-weight: 600;
+        padding: 13px 0;
+        font-size: 14px;
+      }
+      details p {
+        margin: 0 0 12px;
+      }
+      details .flex {
+        margin-bottom: 14px;
+      }
+      label.field {
+        display: grid;
+        gap: 6px;
+        font-size: 13px;
+        font-weight: 600;
+        margin: 12px 0;
+      }
+      label input,
+      textarea,
+      select {
+        font-weight: 400;
+        width: 100%;
+      }
+      .filters select {
+        width: auto;
+      }
+      .check {
+        align-items: start;
+        flex-wrap: nowrap;
+        font-size: 13px;
+        margin: 14px 0;
+      }
+      .check input {
+        width: 17px;
+        height: 17px;
+        flex: none;
+        margin: 2px 0;
+        accent-color: #155fa8;
+      }
+      .actions {
+        margin-top: 18px;
+        border-top: 1px solid var(--line);
+        padding-top: 14px;
+        justify-content: flex-end;
+      }
+      .review {
+        background: var(--wash);
+      }
+      .review p {
+        margin-top: 7px;
+        overflow-wrap: anywhere;
+      }
+      .review strong {
+        color: var(--ink);
+      }
+      .history {
+        list-style: none;
+        padding: 0;
+        margin: 0 0 14px;
+      }
+      .history li {
+        padding: 6px 0;
+        font-size: 13px;
+      }
+      .history time {
+        display: inline-block;
+        min-width: 70px;
+        color: var(--soft);
+      }
+      [hidden] {
+        display: none !important;
+      }
+      @media (max-width: 575px) {
+        .crumb,
+        .updated,
+        th:nth-child(3),
+        td:nth-child(3) {
+          display: none;
+        }
+        .stats,
+        .facts {
+          grid-template-columns: repeat(2, 1fr);
+        }
+        .stats button {
+          padding: 10px 12px;
+          border-bottom: 1px solid var(--line);
+        }
+        .stats button:nth-child(2n) {
+          border-right: 0;
+        }
+        nav {
+          gap: 14px;
+        }
+        nav button {
+          font-size: 12px;
+        }
+        .filters select {
+          width: 100%;
+        }
+        th,
+        td {
+          padding: 11px 4px;
+        }
+        td:first-child {
+          width: auto;
+        }
+        td:last-child .link {
+          font-size: 0;
+          gap: 0;
+          padding: 8px 4px;
+        }
+        .badge {
+          font-size: 11px;
+        }
+        .title {
+          padding-top: 18px;
+        }
+        .box {
+          padding: 12px;
+        }
+        .history time {
+          display: block;
+        }
+        .actions button {
+          flex: 1;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <header>
+      <div class="flex">
+        <div class="logo flex">
+          <svg viewBox="0 0 28 28" aria-hidden="true">
+            <path d="M14 2 26 8.5 14 15 2 8.5Z M2 8.5V21l12 6 12-6V8.5M14 15v12M8 5l12 6.5V18" /></svg
+          >ReDBox
+        </div>
+        <span class="crumb">Administration &nbsp; / &nbsp; Integrations</span>
+      </div>
+      <span class="demo">Sample data</span>
+    </header>
+    <main id="app"></main>
+    <footer>
+      <span>Interactive mockup · No live requests</span><button class="link" data-go="reset">Reset demo</button>
+    </footer>
+    <script>
+      const app = document.querySelector('#app');
+      const icons = {
+        arrow: 'M5 12h14m-6-6 6 6-6 6',
+        back: 'M19 12H5m6-6-6 6 6 6',
+        search: 'M20 20l-5-5M17 10.5a6.5 6.5 0 1 1-13 0 6.5 6.5 0 1 1 13 0',
+        warn: 'M12 3 2 21h20L12 3Zm0 6v5m0 3v.1',
+        ok: 'M4 12l5 5L20 6',
+        refresh: 'M20 5v6h-6M4 19v-6h6M5 8a8 8 0 0 1 15 3M4 13a8 8 0 0 0 15 3',
+        file: 'M5 3h9l5 5v13H5zM14 3v6h5M9 13h6M9 17h4',
+        clock: 'M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0M12 7v5l3 2',
+      };
+      const icon = k => '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="' + icons[k] + '"/></svg>';
+      const esc = s => String(s).replace(/[&<>"']/g, c => '&#' + c.charCodeAt(0) + ';');
+      const seed = [
+        [
+          'Gulf St Vincent water quality',
+          'RB-1042',
+          '12345678',
+          'Repair',
+          'Publication uncertain',
+          '10:42',
+          'Publication',
+          'publish',
+        ],
+        [
+          'Adelaide urban heat survey',
+          'RB-1038',
+          '12345641',
+          'Repair',
+          'Metadata update interrupted',
+          '10:18',
+          'Metadata',
+          'metadata',
+        ],
+        [
+          'Coastal vegetation transects',
+          'RB-1027',
+          '12345617',
+          'Repair',
+          'Upload interrupted',
+          '09:55',
+          'Files',
+          'upload',
+        ],
+        [
+          'Flinders Ranges soil samples',
+          'RB-1021',
+          '—',
+          'Repair',
+          'Draft identity unresolved',
+          '09:31',
+          'Binding',
+          'draft',
+        ],
+        [
+          'Murray River flow records',
+          'RB-1016',
+          '12345584',
+          'Waiting',
+          'Under curation',
+          '09:10',
+          'Publication',
+          'review',
+        ],
+        [
+          'Barossa rainfall archive',
+          'RB-1014',
+          '—',
+          'Repair',
+          'Article binding missing',
+          '09:04',
+          'Binding',
+          'unbound',
+        ],
+        ['Southern Ocean plankton', 'RB-1011', '12345572', 'Waiting', 'Worker active', '08:58', 'Files', 'active'],
+        [
+          'Kangaroo Island bird counts',
+          'RB-1007',
+          '12345516',
+          'Synced',
+          'Publication observed',
+          '08:32',
+          'Publication',
+          'done',
+        ],
+      ];
+      let data,
+        idx,
+        filter,
+        query,
+        category,
+        view,
+        action,
+        note,
+        reason,
+        article,
+        owner,
+        file,
+        historyLog,
+        migrated,
+        expanded;
+      const names = {
+        publish: 'Confirm curator return',
+        metadata: 'Confirm metadata settlement',
+        resume: 'Resume sync',
+        link: 'Link article',
+        relink: 'Change article binding',
+        bind: 'Bind existing file',
+        upload: 'Resume upload',
+        migrate: 'Migrate legacy records',
+      };
+      const impact = {
+        publish:
+          'Clear the outstanding publication request. A separate resume or eligible save is needed to publish again.',
+        metadata: 'Clear this metadata attempt and queue a fresh comparison with Figshare.',
+        resume: 'Queue a sync using the latest eligible save. Preserve outstanding requests and receipts.',
+        link: 'Verify article identity and ownership, then store the binding in ReDBox.',
+        relink:
+          'Replace the stored article binding after ownership and duplicate checks. File ownership stays unchanged.',
+        bind: 'Verify the file size and MD5 against the receipt before binding the file.',
+        upload: 'Verify the file descriptor, then queue the remaining upload parts. Completed parts will be skipped.',
+        migrate: 'Import verified bindings and quarantine uncertain records for review. No articles will be published.',
+      };
+      const attestation = {
+        publish:
+          'The curator or provider has confirmed that this exact request was permanently returned or rejected and cannot still publish.',
+        metadata:
+          'The previous worker has stopped and the provider has confirmed this PUT can no longer change the article.',
+        upload: 'I have stopped the previous uploader and checked the file identity.',
+        migrate: 'I have paused all workers and reviewed the migration report.',
+      };
+      function reset() {
+        data = structuredClone(seed);
+        idx = 0;
+        filter = 'All';
+        query = '';
+        category = '';
+        historyLog = data.map(() => []);
+        migrated = false;
+        go('queue');
+      }
+      function go(v) {
+        view = v;
+        note = '';
+        expanded = false;
+        render();
+      }
+      const btn = (key, text, cls = '', disabled = false) =>
+        '<button type="button" class="' +
+        cls +
+        '" data-go="' +
+        key +
+        '" ' +
+        (disabled ? 'disabled' : '') +
+        '>' +
+        text +
+        '</button>';
+      const badge = status =>
+        '<span class="badge ' +
+        ({ Repair: 'bad', Waiting: 'wait', Synced: 'ok', Queued: 'info' }[status] || 'info') +
+        '">' +
+        status +
+        '</span>';
+      const notice = (heading, text, tone = 'wait') =>
+        '<div class="notice ' +
+        tone +
+        '" role="status">' +
+        icon(tone === 'ok' ? 'ok' : tone === 'info' ? 'clock' : 'warn') +
+        '<div><h3>' +
+        heading +
+        '</h3><p>' +
+        text +
+        '</p></div></div>';
+      const facts = pairs =>
+        '<div class="facts">' + pairs.map(([k, v]) => '<span>' + k + '<b>' + v + '</b></span>').join('') + '</div>';
+      function nav() {
+        return (
+          '<nav aria-label="Figshare administration">' +
+          [
+            ['queue', 'Sync queue'],
+            ['record', 'Record controls'],
+            ['migration', 'Migration'],
+          ]
+            .map(
+              ([id, label]) =>
+                '<button data-go="' +
+                id +
+                '" aria-current="' +
+                (view === 'form' || view === 'preview'
+                  ? action === 'migrate'
+                    ? id === 'migration'
+                    : id === 'record'
+                  : id === view) +
+                '">' +
+                label +
+                '</button>'
+            )
+            .join('') +
+          '</nav>'
+        );
+      }
+      function title(label, sub) {
+        return '<div class="title"><h1 tabindex="-1">' + label + '</h1><p>' + sub + '</p></div>';
+      }
+      function queue() {
+        return (
+          title('Figshare synchronisation', 'Monitor publishing and resolve interrupted requests across records.') +
+          nav() +
+          '<div class="stats">' +
+          ['All', 'Repair', 'Waiting', 'Synced']
+            .map(
+              (s, i) =>
+                '<button data-go="filter:' +
+                s +
+                '" aria-pressed="' +
+                (filter === s) +
+                '"><span class="num">' +
+                data.filter(r => s === 'All' || r[3] === s).length +
+                '</span><span class="' +
+                ['', 'dot bad', 'dot wait', 'dot ok'][i] +
+                '">' +
+                ['All records', 'Needs repair', 'Waiting', 'Synced'][i] +
+                '</span></button>'
+            )
+            .join('') +
+          '</div>' +
+          '<div class="flex filters"><div class="search">' +
+          icon('search') +
+          '<input id="query" aria-label="Find a record" type="search" placeholder="Search title, OID or article ID" value="' +
+          esc(query) +
+          '"></div><select id="category" aria-label="Filter by operation"><option value="">All operations</option>' +
+          ['Publication', 'Metadata', 'Files', 'Binding']
+            .map(s => '<option ' + (category === s ? 'selected' : '') + '>' + s + '</option>')
+            .join('') +
+          '</select></div><div id="rows"></div>'
+        );
+      }
+      function rows() {
+        const found = data
+          .map((r, i) => [r, i])
+          .filter(
+            ([r]) =>
+              (filter === 'All' || r[3] === filter) &&
+              (!category || r[6] === category) &&
+              r.slice(0, 3).join(' ').toLowerCase().includes(query.trim().toLowerCase())
+          );
+        document.querySelector('#rows').innerHTML =
+          '<table><thead><tr><th>Record</th><th>Status</th><th>Updated</th><th aria-label="Actions"></th></tr></thead><tbody>' +
+          found
+            .map(
+              ([r, i]) =>
+                '<tr><td>' +
+                btn('open:' + i, r[0], 'link') +
+                '<small>' +
+                r[1] +
+                ' · ' +
+                (r[2] === '—' ? 'No article ID' : 'Figshare ' + r[2]) +
+                '</small></td><td>' +
+                badge(r[3]) +
+                '<small>' +
+                r[4] +
+                '</small></td><td>' +
+                r[5] +
+                '</td><td><button class="link" aria-label="Open ' +
+                r[1] +
+                '" data-go="open:' +
+                i +
+                '">Open ' +
+                icon('arrow') +
+                '</button></td></tr>'
+            )
+            .join('') +
+          '</tbody></table>' +
+          (found.length
+            ? ''
+            : '<div class="box">No matching records. ' + btn('clear', 'Clear filters', 'link') + '</div>');
+      }
+      function record() {
+        const r = data[idx],
+          k = r[7],
+          busy = k === 'active',
+          locked = busy || k === 'review',
+          blocked = locked || ['publish', 'metadata', 'upload', 'draft'].includes(k);
+        const help = {
+          publish:
+            'The publish reply was lost. A private article can still become public. Check with the curator before clearing this request.',
+          metadata:
+            'A previous worker lost its lease during an update. Confirm settlement with Figshare before allowing another write.',
+          upload: 'The upload stopped after part 3 of 5. Check the receipt and stop the old uploader before resuming.',
+          unbound: 'A legacy article needs a verified binding. Enter its Figshare article and owner IDs below.',
+          draft: 'A draft may already exist. Reconcile the original request before linking or creating anything.',
+          review: 'Wait for the curator to finish. Changes are paused while the article is locked.',
+          active: 'A worker is updating this record. Repairs are disabled until the lease is released.',
+          done: 'The public version matches the latest confirmed request.',
+          queued: 'A worker will check the current source and any outstanding evidence.',
+          returned: 'The request was cleared. Resume sync after checking the corrected record.',
+          linked: 'The binding was updated. No publication was requested.',
+          matched: 'One matching draft was found under the original account. Resume to verify and reuse it.',
+        };
+        return (
+          title(r[0], r[1] + ' &nbsp; / &nbsp; Research dataset &nbsp; / &nbsp; Integration status') +
+          nav() +
+          '<div class="bar"><h2>Figshare administration</h2>' +
+          badge(r[3]) +
+          '</div>' +
+          facts([
+            ['Article ID', r[2]],
+            [
+              'Publication',
+              k === 'done' ? 'Published' : k === 'publish' ? 'Uncertain' : k === 'review' ? 'In review' : 'Private',
+            ],
+            ['Last update', r[5]],
+            ['Worker lease', busy ? 'Active' : 'Inactive'],
+          ]) +
+          (note ? notice('Status refreshed', note, 'ok') : '') +
+          notice(r[4], help[k], r[3] === 'Repair' ? 'wait' : r[3] === 'Synced' ? 'ok' : 'info') +
+          '<div class="flex">' +
+          btn('refresh', icon('refresh') + 'Refresh status') +
+          (k === 'draft'
+            ? btn('reconcile', 'Reconcile draft', 'primary')
+            : btn(
+                'do:resume',
+                'Resume sync',
+                blocked ? '' : 'primary',
+                k === 'unbound' || k === 'queued' || (blocked && !['publish', 'metadata'].includes(k))
+              )) +
+          '</div>' +
+          '<div class="box">' +
+          (['publish', 'metadata'].includes(k)
+            ? '<details open><summary>' +
+              (k === 'publish' ? 'Publication recovery' : 'Metadata recovery') +
+              '</summary><p>' +
+              (k === 'publish'
+                ? 'Generation 17 · Submitted 15 Dec 2026 at 10:42 · Previous version 3'
+                : 'Attempt 74be…ea12 · Sent 15 Dec 2026 at 10:18') +
+              '</p><div class="flex">' +
+              btn('do:' + k, names[k], 'primary') +
+              '</div></details>'
+            : '') +
+          '<details ' +
+          (['draft', 'matched', 'unbound'].includes(k) ? 'open' : '') +
+          '><summary>Article binding</summary><p>' +
+          (r[2] === '—' ? 'No verified binding.' : 'Article ' + r[2] + ' · Owner account 40218') +
+          '</p><div class="flex">' +
+          btn(
+            'do:' + (r[2] === '—' ? 'link' : 'relink'),
+            r[2] === '—' ? 'Link article' : 'Change binding',
+            '',
+            blocked || k === 'matched' || k === 'queued'
+          ) +
+          '</div>' +
+          (blocked ? '<p>Resolve outstanding work before changing the binding.</p>' : '') +
+          '</details>' +
+          '<details ' +
+          (k === 'upload' ? 'open' : '') +
+          '><summary>Managed files' +
+          (idx === 2 ? ' · 1' : '') +
+          '</summary>' +
+          (idx === 2
+            ? '<p>' +
+              icon('file') +
+              ' transects.csv · 24 MB · File 91022 · ' +
+              (k === 'upload' ? '3 of 5 parts uploaded' : 'Receipt recorded') +
+              '</p><div class="flex">' +
+              btn('do:bind', 'Bind existing file', '', k !== 'upload') +
+              btn('do:upload', 'Resume upload', 'primary', k !== 'upload') +
+              '</div>'
+            : '<p>No managed file receipts for this record.</p>') +
+          '</details>' +
+          '<details ' +
+          (expanded ? 'open' : '') +
+          '><summary>Operation history</summary><ul class="history">' +
+          historyLog[idx].map(line => '<li><time>Just now</time>' + line + '</li>').join('') +
+          '<li><time>' +
+          seed[idx][5] +
+          '</time>' +
+          seed[idx][4] +
+          '</li><li><time>08:00</time>Source save imported</li></ul></details></div>' +
+          btn('queue', icon('back') + 'Back to queue', 'link')
+        );
+      }
+      function migration() {
+        return (
+          title('Legacy migration', 'Review existing Figshare article IDs before importing bindings.') +
+          nav() +
+          notice(
+            migrated ? 'Migration complete' : 'Preview before applying',
+            migrated
+              ? '12 bindings imported. Three records were flagged for review.'
+              : 'A scan checks for duplicate bindings and uncertain draft creation. Pause all workers before applying changes.',
+            migrated ? 'ok' : 'info'
+          ) +
+          (!expanded && !migrated
+            ? btn('scan', 'Scan legacy records', 'primary')
+            : '<h2>15 legacy records</h2>' +
+              facts([
+                ['Verified', '12'],
+                ['Duplicate IDs', '2'],
+                ['Uncertain drafts', '1'],
+                ['Remote writes', '0'],
+              ]) +
+              '<table><thead><tr><th>Record</th><th>Finding</th><th>Action</th></tr></thead><tbody>' +
+              ['RB-0624', 'RB-0883', 'RB-0906']
+                .map(
+                  (id, i) =>
+                    '<tr><td>' +
+                    id +
+                    '</td><td>' +
+                    (i === 2 ? 'No verified article' : 'Shared article 811204') +
+                    '</td><td>Quarantine</td></tr>'
+                )
+                .join('') +
+              '</tbody></table><div class="actions">' +
+              btn('queue', 'Back to queue') +
+              (migrated ? '' : btn('do:migrate', 'Review migration', 'primary')) +
+              '</div>')
+        );
+      }
+      function correction() {
+        const r = data[idx],
+          bulk = action === 'migrate',
+          preview = view === 'preview',
+          link = ['link', 'relink'].includes(action),
+          files = ['bind', 'upload'].includes(action);
+        return (
+          title(
+            preview ? 'Review correction' : names[action],
+            bulk ? 'Legacy migration · 15 records' : r[0] + ' · ' + r[1]
+          ) +
+          nav() +
+          (preview
+            ? '<div class="review"><div class="eyebrow">Dry run · No changes made</div><h2>' +
+              names[action] +
+              '</h2><p>' +
+              impact[action] +
+              '</p>' +
+              (link
+                ? '<p><strong>Article</strong> ' +
+                  esc(article) +
+                  ' · Owner ' +
+                  esc(owner || 'verified account') +
+                  '</p>'
+                : '') +
+              (files ? '<p><strong>File</strong> ' + esc(file) + ' · transects.csv</p>' : '') +
+              '<p><strong>Reason</strong> ' +
+              esc(reason) +
+              '</p><p><strong>Recorded by</strong> Alex Morgan · Administrator</p></div>' +
+              notice(
+                'Ready to apply',
+                'The live service would recheck permissions, the worker lease and operation identity. This demo changes sample data only.',
+                'info'
+              ) +
+              '<div class="actions">' +
+              btn('cancel', 'Cancel') +
+              btn('edit', 'Edit') +
+              btn('apply', 'Apply to demo', 'danger') +
+              '</div>'
+            : '<form id="correction">' +
+              notice('Before you continue', impact[action], action === 'resume' ? 'info' : 'wait') +
+              (action === 'publish'
+                ? facts([
+                    ['Article', r[2]],
+                    ['Generation', '17'],
+                    ['Submitted', '15 Dec · 10:42'],
+                    ['Previous version', '3'],
+                  ])
+                : action === 'metadata'
+                  ? facts([
+                      ['Article', r[2]],
+                      ['Attempt', '74be…ea12'],
+                      ['Sent', '15 Dec · 10:18'],
+                      ['Lease', 'Inactive'],
+                    ])
+                  : '') +
+              (link
+                ? '<label class="field">Figshare article ID<input required name="article" inputmode="numeric" pattern="[0-9]+" value="' +
+                  esc(article) +
+                  '"></label><label class="field">Owner account ID<input name="owner" inputmode="numeric" pattern="[0-9]+" value="' +
+                  esc(owner) +
+                  '" placeholder="Required for owner-based reads"></label>'
+                : '') +
+              (files
+                ? '<label class="field">Managed receipt<select name="receipt"><option>transects.csv · 24 MB · 3 of 5 parts</option></select></label><label class="field">Figshare file ID<input name="file" required inputmode="numeric" pattern="[0-9]+" value="' +
+                  esc(file) +
+                  '"></label>'
+                : '') +
+              (attestation[action]
+                ? '<label class="check"><input name="confirm" type="checkbox" required><span>' +
+                  attestation[action] +
+                  '</span></label>'
+                : '') +
+              '<label class="field">Reason or support reference<textarea name="reason" rows="3" maxlength="400" required placeholder="Describe the evidence or enter a ticket number">' +
+              esc(reason) +
+              '</textarea></label><p>This note will appear in the operation history.</p><div class="actions">' +
+              btn('cancel', 'Cancel') +
+              '<button class="primary" type="submit" disabled>Preview correction ' +
+              icon('arrow') +
+              '</button></div></form>')
+        );
+      }
+      function render() {
+        app.innerHTML =
+          view === 'queue' ? queue() : view === 'record' ? record() : view === 'migration' ? migration() : correction();
+        if (view === 'queue') rows();
+        app.querySelector('h1').focus({ preventScroll: true });
+        if (window.scrollY > 100) window.scrollTo(0, 0);
+      }
+      function apply() {
+        if (action === 'migrate') {
+          migrated = true;
+          go('migration');
+          return;
+        }
+        const r = data[idx];
+        historyLog[idx].unshift(esc(names[action]) + ' · Alex Morgan<br>' + esc(reason));
+        r[5] = 'Just now';
+        if (['link', 'relink'].includes(action)) {
+          r[2] = article;
+          r[7] = 'linked';
+          r[3] = 'Waiting';
+          r[4] = 'Article linked';
+        } else if (action === 'publish') {
+          r[7] = 'returned';
+          r[3] = 'Waiting';
+          r[4] = 'Curator return confirmed';
+        } else if (action === 'resume' && ['publish', 'metadata'].includes(r[7])) {
+          r[4] = 'Recheck requested';
+        } else {
+          r[3] = 'Queued';
+          r[4] = 'Sync queued';
+          r[7] = 'queued';
+        }
+        go('record');
+        expanded = true;
+        note = names[action] + ' recorded in the demo history.';
+        render();
+      }
+      document.addEventListener('click', e => {
+        const el = e.target.closest('[data-go]');
+        if (!el) return;
+        const [key, arg] = el.dataset.go.split(':');
+        if (key === 'reset') return reset();
+        if (key === 'open') {
+          idx = Number(arg);
+          return go('record');
+        }
+        if (key === 'filter') {
+          filter = arg;
+          return render();
+        }
+        if (key === 'clear') {
+          filter = 'All';
+          query = '';
+          category = '';
+          return render();
+        }
+        if (key === 'refresh') {
+          note = 'The sample record is up to date.';
+          return render();
+        }
+        if (key === 'reconcile') {
+          data[idx][7] = 'matched';
+          data[idx][4] = 'Draft 12345591 found';
+          return render();
+        }
+        if (key === 'scan') {
+          expanded = true;
+          return render();
+        }
+        if (key === 'do') {
+          action = arg;
+          reason = '';
+          article = '';
+          owner = '';
+          file = '91022';
+          return go('form');
+        }
+        if (key === 'cancel') return go(action === 'migrate' ? 'migration' : 'record');
+        if (key === 'edit') return go('form');
+        if (key === 'apply') return apply();
+        go(key);
+      });
+      app.addEventListener('input', e => {
+        if (e.target.id === 'query') {
+          query = e.target.value;
+          rows();
+        }
+        if (e.target.id === 'category') {
+          category = e.target.value;
+          rows();
+        }
+        const f = e.target.form;
+        if (f) f.querySelector('[type=submit]').disabled = !f.checkValidity() || !f.elements.reason.value.trim();
+      });
+      app.addEventListener('submit', e => {
+        e.preventDefault();
+        const fields = new FormData(e.target);
+        reason = fields.get('reason').trim();
+        if (!reason) return;
+        article = fields.get('article') || '';
+        owner = fields.get('owner') || '';
+        file = fields.get('file') || '';
+        go('preview');
+      });
+      reset();
+      if (location.hash === '#record') go('record');
+      if (location.hash === '#confirmation') {
+        action = 'publish';
+        reason = '';
+        go('form');
+      }
+      if (location.hash === '#migration') {
+        go('migration');
+        expanded = true;
+        render();
+      }
+    </script>
+  </body>
+</html>
