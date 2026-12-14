@@ -7,7 +7,7 @@ import { SOLR_EXACT_ACL_FIELDS, type SolrCoreSchema, type SolrFieldDefinition } 
 const axios: {
   create: (options: unknown) => { post: sinon.SinonStub };
   get: (url: string) => Promise<{ data: unknown }>;
-  post: (url: string, schema: SolrCoreSchema) => Promise<{ data: object }>;
+  post: (url: string, schema: Required<SolrCoreSchema>) => Promise<{ data: object }>;
 } = require('axios');
 
 describe('SolrSearchService bootstrap readiness', function () {
@@ -16,7 +16,7 @@ describe('SolrSearchService bootstrap readiness', function () {
   let writes: sinon.SinonStub;
   let schemaPosts: sinon.SinonStub;
   let gets: sinon.SinonStub;
-  let applySchema: (url: string, schema: SolrCoreSchema) => Promise<{ data: object }>;
+  let applySchema: (url: string, schema: Required<SolrCoreSchema>) => Promise<{ data: object }>;
   beforeEach(async function () {
     const core = (name: string) => ({
       options: { host: 'solr', port: 8983, core: name },
@@ -71,7 +71,7 @@ describe('SolrSearchService bootstrap readiness', function () {
 
   it('awaits every core schema before pre-lift init completes and concurrent bootstrap writes run', async function () {
     let release!: () => void;
-    schemaPosts.onSecondCall().callsFake(async (url: string, schema: SolrCoreSchema) => {
+    schemaPosts.onSecondCall().callsFake(async (url: string, schema: Required<SolrCoreSchema>) => {
       await new Promise<void>(resolve => { release = resolve; });
       return applySchema(url, schema);
     });

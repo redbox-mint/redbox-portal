@@ -46,9 +46,9 @@ export function reportSortFields(
       if (source && safePath(source)) fields.set(property, source);
     } else {
       const definition =
-        schema?.['add-field'].find(field => field.name === property) ??
+        schema?.['add-field']?.find(field => field.name === property) ??
         schema?.['add-dynamic-field']
-          .filter(field => {
+          ?.filter(field => {
             const parts = field.name.split('*');
             return parts.length === 2 && property.startsWith(parts[0]) && property.endsWith(parts[1]);
           })

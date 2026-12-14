@@ -15,8 +15,8 @@ export interface SolrCoreOptions {
 export interface SolrFieldDefinition {
     name: string;
     type: string;
-    indexed: boolean;
-    stored: boolean;
+    indexed?: boolean;
+    stored?: boolean;
     multiValued?: boolean;
     required?: boolean;
     docValues?: boolean;
@@ -70,9 +70,9 @@ export interface SolrPreIndexConfig {
 }
 
 export interface SolrCoreSchema {
-    'add-field': SolrFieldDefinition[];
-    'add-dynamic-field': SolrFieldDefinition[];
-    'add-copy-field': SolrCopyFieldDefinition[];
+    'add-field'?: SolrFieldDefinition[];
+    'add-dynamic-field'?: SolrFieldDefinition[];
+    'add-copy-field'?: SolrCopyFieldDefinition[];
 }
 
 export interface SolrCoreConfig {
@@ -106,7 +106,9 @@ export const SOLR_EXACT_ACL_FIELDS: SolrFieldDefinition[] = [
     { name: 'redbox_acl2_version', type: 'string', indexed: true, stored: true, multiValued: false, docValues: false }
 ];
 
-export const solr: SolrSearchConfig = {
+// The shipped default core always provides all three lists.
+type DefaultSolrCore = SolrCoreConfig & { schema: Required<SolrCoreSchema> };
+export const solr: SolrSearchConfig & { cores: { default: DefaultSolrCore } } = {
     createOrUpdateJobName: 'SolrSearchService-CreateOrUpdateIndex',
     deleteJobName: 'SolrSearchService-DeleteFromIndex',
     maxWaitTries: 12,

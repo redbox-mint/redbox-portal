@@ -161,6 +161,12 @@ describe('Report server sorting', () => {
       ]
     );
     assert.equal(reportSortFields(solr).size, 0);
+    assert.equal(reportSortFields(solr, undefined, {}).size, 0);
+    assert.deepEqual([...reportSortFields(solr, undefined, { 'add-field': schema['add-field'] })], [['code', 'code']]);
+    assert.deepEqual(
+      [...reportSortFields(solr, undefined, { 'add-dynamic-field': schema['add-dynamic-field'] })],
+      [['date_created', 'date_created']]
+    );
   });
 
   it('ignores missing, malformed, hidden, multivalue and injected sort input for both sources', () => {

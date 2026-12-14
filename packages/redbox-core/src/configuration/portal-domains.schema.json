@@ -690,9 +690,10 @@
         "label": { "description": "Label translation key", "type": "string" },
         "subtitle": { "description": "Subtitle translation key", "type": "string" },
         "description": { "description": "Description translation key", "type": "string" },
-        "logo": { "description": "Logo image path", "type": "string" }
+        "logo": { "description": "Logo image path", "type": "string" },
+        "externallyProvisioned": { "type": "boolean" }
       },
-      "required": ["description", "label", "logo", "name", "subtitle"]
+      "required": ["label", "name"]
     },
     "I18nConfig": {
       "type": "object",
@@ -848,8 +849,7 @@
         "add-field": { "type": "array", "items": { "$ref": "#/definitions/SolrFieldDefinition" } },
         "add-dynamic-field": { "type": "array", "items": { "$ref": "#/definitions/SolrFieldDefinition" } },
         "add-copy-field": { "type": "array", "items": { "$ref": "#/definitions/SolrCopyFieldDefinition" } }
-      },
-      "required": ["add-copy-field", "add-dynamic-field", "add-field"]
+      }
     },
     "SolrFieldDefinition": {
       "type": "object",
@@ -866,7 +866,7 @@
           "type": ["string", "number", "boolean"]
         }
       },
-      "required": ["indexed", "name", "stored", "type"]
+      "required": ["name", "type"]
     },
     "SolrCopyFieldDefinition": {
       "type": "object",

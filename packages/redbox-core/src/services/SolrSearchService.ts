@@ -272,13 +272,13 @@ export namespace Services {
       }
     }
 
-    private isSchemaDefinitionEmpty(schemaDef: SolrCoreSchema): boolean {
+    private isSchemaDefinitionEmpty(schemaDef: Required<SolrCoreSchema>): boolean {
       return schemaDef['add-field'].length === 0 &&
         schemaDef['add-dynamic-field'].length === 0 &&
         schemaDef['add-copy-field'].length === 0;
     }
 
-    private getMissingSchemaDefinitions(coreId: string, core: SolrCore, liveSchema: SolrSchema, ref: SolrSearchService = this): SolrCoreSchema {
+    private getMissingSchemaDefinitions(coreId: string, core: SolrCore, liveSchema: SolrSchema, ref: SolrSearchService = this): Required<SolrCoreSchema> {
       const configuredFields = [...(core.schema['add-field'] || [])];
       for (const field of SOLR_EXACT_ACL_FIELDS) {
         if (!configuredFields.some(configured => configured.name === field.name)) {

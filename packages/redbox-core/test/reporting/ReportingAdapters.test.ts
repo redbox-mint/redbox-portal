@@ -54,7 +54,7 @@ describe('Reporting REST and Solr adapters', () => {
       Reflect.set(this, 'getSchema', async () => ({
         schema: {
           fields: [
-            ...sails.config.solr.cores.default.schema['add-field'],
+            ...(sails.config.solr.cores.default.schema['add-field'] ?? []),
             ...structuredClone(SOLR_EXACT_ACL_FIELDS),
             sails.config.solr.cores.default.initSchemaFlag,
           ],
