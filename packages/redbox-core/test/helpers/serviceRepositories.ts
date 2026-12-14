@@ -42,6 +42,7 @@ export function referenceFixtures(): any {
       reviseDefinition: (id: string, v: unknown) => patch('ThemeConfig', { id }, v),
     },
     forms: {
+      reviseDefinition: (id: string, v: unknown) => patch('Form', { id }, v),
       list: (branding?: string) => rows('Form', branding === undefined ? {} : { branding }),
       listByName: (name: string, branding: string) => rows('Form', { name, branding }),
       findByName: (name: string, branding?: string) =>
@@ -63,6 +64,7 @@ export function referenceFixtures(): any {
       removeForBrand: (branding: string) => del('RecordType', { branding }),
     },
     workflows: {
+      reviseDefinition: (id: string, v: unknown) => patch('WorkflowStep', { id }, v),
       listForRecordTypes: (ids: string[]) => ids.length ? rows('WorkflowStep', { recordType: { in: ids } }) : Promise.resolve([]),
       listAll: () => rows('WorkflowStep', {}),
       listForRecordType: (recordType: string, includeHidden = true) =>

@@ -1520,11 +1520,15 @@ export class ClientFormConfigVisitor extends FormConfigVisitor {
     valuePath = valuePath ?? [];
 
     const typeaheadSelection = currentSchema['selection'] === 'typeahead';
-    if (typeaheadSelection && (currentValue === null || typeof currentValue === 'string')) {
+    const metadata = currentSchema['metadata'] as { freeTextValueMode?: 'string' } | undefined;
+    if (typeaheadSelection && currentValue === null) return currentValue;
+    if (typeof currentValue === 'string' && (typeaheadSelection || metadata?.freeTextValueMode === 'string')) {
       return currentValue;
     }
     let result: unknown = structuredClone(currentValue);
-    const schemaKeys = Object.keys(currentSchema).filter(key => !typeaheadSelection || key !== 'selection');
+    const schemaKeys = Object.keys(currentSchema).filter(key =>
+      key !== 'metadata' && (!typeaheadSelection || key !== 'selection')
+    );
     const propKeys = ['properties', 'optionalProperties'];
 
     // For debugging:
@@ -1608,7 +1612,8 @@ export class ClientFormConfigVisitor extends FormConfigVisitor {
     // Legacy schema allowed a single value where an object is now expected.
     // Convert the single value to the object key 'name' if able.
     const schemaNames = Object.keys(currentSchema);
-    const hasSchemaPropName = schemaNames.includes('name');
+    const nameSchema = currentSchema['name'] as { metadata?: { valueTypes?: unknown } } | undefined;
+    const hasSchemaPropName = schemaNames.includes('name') && nameSchema?.metadata?.valueTypes === undefined;
     const isCurrentValueNameType = ['string', 'timestamp', 'number', 'boolean'].includes(currentValueType);
     if (currentValueType !== 'object' && hasSchemaPropName && isCurrentValueNameType) {
       currentValueType = 'object';

@@ -421,6 +421,10 @@ function renderNode(node: ContractNode, pointer: RecordContractPointer, state: R
         },
         node.annotations
       );
+    case 'union': {
+      const alternatives = node.alternatives.map(alternative => renderNode(alternative, pointer, state));
+      return addAnnotations({ anyOf: node.nullable ? [...alternatives, { type: 'null' }] : alternatives }, node.annotations);
+    }
     case 'object': {
       const conditionalScope: ConditionalScope = { pointer, node, conditionals: [] };
       state.conditionalScopes.push(conditionalScope);

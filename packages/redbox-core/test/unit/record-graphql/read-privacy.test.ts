@@ -331,6 +331,23 @@ describe('Conditional hook read privacy', () => {
   }
 });
 
+describe('Union metadata privacy', () => {
+  it('excludes a union with a write-only descendant', async () => {
+    const union: ContractNode = {
+      kind: 'union',
+      nullable: false,
+      alternatives: [scalar(), object({ public: scalar(), secret: scalar(true) })],
+    };
+    const h = await harness(union, undefined, { public: 'visible', secret: 'private-value' });
+    const discovered = await h.discover();
+    assert.equal(discovered.body.errors, undefined);
+    assert.ok(discovered.body.data?.recordFields?.fields.every(field => !field.id.includes('payload')));
+    const denied = await h.query('payload');
+    assert.equal(denied.status, 400);
+    assert.equal(denied.reads, 0);
+  });
+});
+
 describe('Array item discovery privacy', () => {
   const privateItem: ContractNode = {
     kind: 'scalar',

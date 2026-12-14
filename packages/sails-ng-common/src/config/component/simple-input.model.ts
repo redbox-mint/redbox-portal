@@ -1,3 +1,4 @@
+import type { MetadataValueTypes } from '../form-config.outline';
 
 import {    FieldModelConfig,    FieldModelDefinition} from "../field-model.model";
 import {FormComponentDefinition} from "../form-component.model";
@@ -28,6 +29,7 @@ import {AvailableFieldLayoutDefinitionOutlines} from "../dictionary.outline";
 
 export class SimpleInputFieldComponentConfig extends FieldComponentConfig implements SimpleInputFieldComponentConfigOutline {
     type?: SimpleInputFieldComponentConfigType = "text";
+    hiddenValueTypes?: MetadataValueTypes;
     placeholder?: string = '';
     maxLength?: number;
 

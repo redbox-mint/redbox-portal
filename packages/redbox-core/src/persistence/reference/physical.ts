@@ -35,6 +35,7 @@ export const referenceFields: Record<ReferenceCollection, Record<string, Field>>
     },
   },
   form: {
+    refreshManaged: { type: 'boolean', extension: true },
     attachmentFields: { type: 'json', extension: true },
     name: {
       type: 'string',
@@ -49,6 +50,12 @@ export const referenceFields: Record<ReferenceCollection, Record<string, Field>>
     },
   },
   recordtype: {
+    refreshManaged: { type: 'boolean', extension: true },
+    packageName: { type: 'string', extension: true },
+    definitionSettings: { type: 'json', extension: true },
+    deleteRoles: { type: 'json', extension: true },
+    integrationStatus: { type: 'json', extension: true },
+    workflowGuards: { type: 'json', extension: true },
     key: {
       type: 'string',
     },
@@ -97,6 +104,7 @@ export const referenceFields: Record<ReferenceCollection, Record<string, Field>>
     },
   },
   workflowstep: {
+    refreshManaged: { type: 'boolean', extension: true },
     name: {
       type: 'string',
       required: true,
@@ -343,6 +351,8 @@ export function decodeReference<T extends Definition>(
       'Reference data has an unsupported physical identity; inspect the collection without rewriting it.'
     );
   for (const [field, value] of Object.entries(row)) {
+    // Only the physical _id may identify a row for subsequent writes or removal.
+    if (field === '_id' || field === 'id') continue;
     if (['__proto__', 'prototype', 'constructor'].includes(field))
       throw new PersistenceError(
         'invalid-reference',
@@ -362,7 +372,7 @@ export function decodeReference<T extends Definition>(
           );
         result[field] = value === null ? null : value.toHexString();
       } else result[field] = value;
-    } else if (field !== '_id') result[field] = value;
+    } else result[field] = value;
   }
   assertPlainReferenceData(result);
   return result as T;

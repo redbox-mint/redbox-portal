@@ -1,3 +1,4 @@
+import type { MetadataValueTypes } from '../form-config.outline';
 import {AvailableFieldLayoutDefinitionFrames, AvailableFieldLayoutDefinitionOutlines,} from "../dictionary.outline";
 import {
     FieldModelConfigFrame,
@@ -29,6 +30,8 @@ export type SimpleInputFieldComponentConfigType = typeof SimpleInputFieldCompone
 
 export interface SimpleInputFieldComponentConfigFrame extends FieldComponentConfigFrame {
     type?: SimpleInputFieldComponentConfigType;
+    /** Stored value shapes for a hidden field that carries inherited metadata. */
+    hiddenValueTypes?: MetadataValueTypes;
     placeholder?: string;
     /**
      * Maximum length for typing or pasting into a text-like input. Loaded values stay intact.
