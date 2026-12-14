@@ -21,6 +21,10 @@
       "types": "./dist/extensions/index.d.ts",
       "default": "./dist/extensions/index.js"
     },
+    "./extensions/config": {
+      "types": "./dist/extensions/config.d.ts",
+      "default": "./dist/extensions/config.js"
+    },
     "./application": {
       "types": "./dist/application/index.d.ts",
       "default": "./dist/application/index.js"
