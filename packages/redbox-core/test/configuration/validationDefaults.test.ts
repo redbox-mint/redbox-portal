@@ -1,3 +1,5 @@
+import { FigsharePublishing } from '../../src/configmodels/FigsharePublishing';
+import { resolveFigsharePublishingConfig } from '../../src/services/figshare-v2/config';
 import { nothingLogger } from '@researchdatabox/sails-ng-common';
 import { Services as Storage } from '../../src/services/StorageManagerService';
 import assert from 'node:assert/strict';
@@ -26,6 +28,87 @@ const load = (config: Record<string, unknown>) =>
   });
 
 describe('runtime-supplied startup defaults', () => {
+  const json = <T>(value: T): T => JSON.parse(JSON.stringify(value));
+  const resolvePublishing = (config: Awaited<ReturnType<typeof load>>, requireToken = true) => {
+    const previous = ['sails', 'AppConfigService'].map(
+      key => [key, Object.getOwnPropertyDescriptor(globalThis, key)] as const
+    );
+    try {
+      Object.defineProperty(globalThis, 'sails', {
+        configurable: true,
+        value: { config: { environment: 'production', figshareDev: config.figshareDev } },
+      });
+      Object.defineProperty(globalThis, 'AppConfigService', {
+        configurable: true,
+        value: {
+          getAppConfigurationForBrand(name: string) {
+            assert.equal(name, 'default');
+            return config.brandingConfigurationDefaults;
+          },
+        },
+      });
+      return resolveFigsharePublishingConfig(undefined, { requireToken });
+    } finally {
+      for (const [key, descriptor] of previous) {
+        if (descriptor) Object.defineProperty(globalThis, key, descriptor);
+        else Reflect.deleteProperty(globalThis, key);
+      }
+    }
+  };
+  it('accepts Figshare model defaults without filling or mutating the supplied startup object', async () => {
+    const disabled = await load({ brandingConfigurationDefaults: { figsharePublishing: { enabled: false } } });
+    assert.deepEqual(disabled.brandingConfigurationDefaults.figsharePublishing, { enabled: false });
+    assert.equal(resolvePublishing(disabled), null);
+  });
+
+  const defaults = json(new FigsharePublishing());
+  const paths: string[][] = [];
+  const collect = (value: object, prefix: string[] = []) => {
+    for (const [key, child] of Object.entries(value)) {
+      paths.push([...prefix, key]);
+      if (child && typeof child === 'object' && !Array.isArray(child)) collect(child, [...prefix, key]);
+    }
+  };
+  collect(defaults);
+  for (const path of paths) {
+    it(`accepts omitted Figshare ${path.join('.')} without mutating startup data`, async () => {
+      const supplied = json(defaults);
+      supplied.enabled = true;
+      const parent = path.slice(0, -1).reduce((value, key) => Reflect.get(value, key), supplied);
+      const key = path.at(-1);
+      assert(key !== undefined);
+      Reflect.deleteProperty(parent, key);
+      const before = structuredClone(supplied);
+      const config = await load({ brandingConfigurationDefaults: { figsharePublishing: supplied } });
+      assert.deepEqual(config.brandingConfigurationDefaults.figsharePublishing, supplied);
+      assert(Object.isFrozen(config.brandingConfigurationDefaults.figsharePublishing));
+      const resolved = resolvePublishing(config, false);
+      assert.deepEqual(supplied, before);
+      assert(!Object.isFrozen(supplied));
+      if (path.join('.') === 'enabled') assert.equal(resolved, null);
+      else {
+        assert(resolved);
+        const { runtime, ...actual } = resolved;
+        assert.equal(runtime.mode, 'live');
+        assert.deepEqual(json(actual), { ...defaults, enabled: true }, path.join('.'));
+      }
+    });
+  }
+
+  it('rejects invalid Figshare model configuration', async () => {
+    for (const publishing of [
+      { enabled: true, connection: { timeoutMs: 'invalid' } },
+      { enabled: true, metadata: { title: { kind: 'invalid' } } },
+      { enabled: true, metadata: { title: { kind: 'crosswalk' } } },
+      { enabled: true, metadata: { customFields: [{ figshareField: 'custom' }] } },
+      { enabled: true, authors: { lookup: [{ matchBy: 'email' }] } },
+    ])
+      await assert.rejects(
+        load({ brandingConfigurationDefaults: { figsharePublishing: publishing } }),
+        /invalid domain data/
+      );
+  });
+
   it('accepts navigation IDs and display settings that the navigation consumer supplies or omits', async () => {
     const link = { labelKey: 'link', href: '/research' };
     const config = await load({
