@@ -202,12 +202,13 @@ The shell checks prevent an unset URI from silently skipping a suite.
 )
 ```
 
-For the proposed model, run from `support/figshare/models/` after installation.
-Use simulation for quick feedback and TLC for the finite-state check.
+Run the [model driver](../../figshare/models/README.md) from
+`support/figshare/models/`. It prepares the verified Apalache distribution,
+runs a simulation and checks the finite model and expected counterexamples.
 
 ```sh
-./node_modules/.bin/quint run Recovery.qnt --invariant=noDuplicates --backend=typescript --seed=1234
-./node_modules/.bin/quint verify Recovery.qnt --invariant=noDuplicates --backend=tlc
+npm ci --ignore-scripts
+npm test
 ```
 
 Start pull requests with 100 cases per inexpensive property and 20 sequences

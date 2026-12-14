@@ -1,13 +1,17 @@
 # Checking Figshare draft recovery
 
-Use Node from the portal's .nvmrc, Java 21 and GNU timeout. From this directory run
+Use Node from the portal's .nvmrc, a Java 21 runtime, curl, tar, sha256sum and GNU timeout. From this directory run
 
 ```sh
 npm ci --ignore-scripts
 npm test
 ```
 
-The [driver](verify.sh) runs 500 TypeScript simulations with seed 1234, then Quint 0.35.0 with TLC through Apalache 0.62.4. Quint downloads Apalache on first use. The driver prints the Java and verifier versions. Each verification has a 180 second timeout. The last three runs **must** find counterexamples. A verifier error or an unexpected success fails the script.
+The [driver](verify.sh) runs 500 TypeScript simulations with seed 1234, then Quint 0.35.0 with TLC through Apalache 0.62.4. The driver prints the Java and verifier versions. Each verification has a 180 second timeout. The last three runs **must** find counterexamples. A verifier error or an unexpected success fails the script.
+
+The driver checks the [release archive](https://github.com/apalache-mc/apalache/releases/tag/v0.62.4) against its published SHA-256 on every run and extracts it into a temporary Quint home. CircleCI caches the archive in `~/.cache/figshare-model`. If checksum verification fails, inspect the file and the upstream release before removing the cached archive and retrying.
+
+Quint 0.35.0 depends on a version of npm's tar package with high-severity advisories. The isolated model package pins tar 8.1.8. Its extraction API changed, so the driver uses the system tar after verifying the checksum. Use `npm test` to set up the verifier. Running Quint's automatic installer directly with this override fails on an empty cache.
 
 ## Scope and results
 

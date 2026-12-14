@@ -668,15 +668,24 @@ jobs:
       - run:
           name: Verify record-contract coverage
           command: nvm install && npm run test:record-contracts
+      - restore_cache:
+          keys:
+            - &figshareVerifierCache v1-figshare-verifier-{{ arch }}-{{ checksum "support/figshare/models/verify.sh" }}-{{ checksum "support/figshare/models/package-lock.json" }}
       - run:
           name: Verify Figshare recovery, progress and negative controls
           command: |
-            sudo apt-get update -qq
-            sudo apt-get install -y openjdk-21-jre-headless
             export PATH="/usr/lib/jvm/java-21-openjdk-amd64/bin:$PATH"
+            if ! java -version 2>&1 | grep -q 'version "21\.'; then
+              sudo apt-get update -qq
+              sudo apt-get install -y openjdk-21-jre-headless
+            fi
             cd support/figshare/models
             npm ci --ignore-scripts
             npm test
+      - save_cache:
+          key: *figshareVerifierCache
+          paths:
+            - ~/.cache/figshare-model
       - run:
           name: Run Mocha tests with coverage
           no_output_timeout: 30m

@@ -4,7 +4,7 @@ Use the [implementation plan](implementation-plan.md) for the examples,
 recovery decision, test commands and release checks. Local implementation and
 verification are complete through FS-11. Release still needs the institutional
 owner to accept the fail-closed policy, assess publication risk and complete
-private staging. Hosted CI and its replay remain outstanding.
+private staging. Hosted package and model checks passed. Scheduled exploration and replay from a hosted report remain outstanding.
 Tick a task when its acceptance checks pass and append a link to the test,
 decision or CI evidence. Keep failures reproducible with synthetic data.
 
