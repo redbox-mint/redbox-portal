@@ -16,3 +16,4 @@ export {
   type PortalConfiguration,
 } from './portal';
 export * from './ConfigModelRegistry';
+export * from './AppConfigSecrets';
