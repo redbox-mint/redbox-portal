@@ -3161,7 +3161,7 @@ export namespace Services {
           if (filterMode == 'equal') {
             filterQuery[storedField] = filterString;
           } else if (filterMode == 'regex') {
-            filterQuery[storedField] = new RegExp(`.*${escapedFilterString}.*`);
+            filterQuery[storedField] = new RegExp(`.*${escapedFilterString}.*`, 'i');
             sails.log.verbose(filterQuery);
           }
           andArray.push(filterQuery);
