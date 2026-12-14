@@ -7,6 +7,7 @@ import { BrandingModel } from '../../src/model/storage/BrandingModel';
 import { Services as Dashboards } from '../../src/services/DashboardTypesService';
 import { convertLegacyDashboardConfiguration } from '../../src/services/DashboardLegacyConversion';
 import { getTargetSettings } from '../../src/configmodels/DashboardSettings';
+import { Services as Navigation } from '../../src/services/NavigationService';
 import { Services as Solr } from '../../src/services/SolrSearchService';
 import { Services as WorkspaceTypes } from '../../src/services/WorkspaceTypesService';
 
@@ -17,6 +18,56 @@ const load = (config: Record<string, unknown>) =>
   });
 
 describe('runtime-supplied startup defaults', () => {
+  it('accepts navigation IDs and display settings that the navigation consumer supplies or omits', async () => {
+    const link = { labelKey: 'link', href: '/research' };
+    const config = await load({
+      brandingConfigurationDefaults: {
+        menu: { items: [{ ...link, children: [link] }] },
+        homePanels: { panels: [{ titleKey: 'panel', iconClass: 'fa fa-book', items: [link] }] },
+        adminSidebar: { sections: [{ id: 'research', titleKey: 'section', items: [link] }], footerLinks: [link] },
+      },
+    });
+    const fixtures = {
+      sails: {
+        config: { brandingAware: () => config.brandingConfigurationDefaults, appmode: config.appmode },
+        log: { error: assert.fail, warn: assert.fail },
+      },
+      BrandingService: {
+        getBrandNameFromReq: () => 'default',
+        getBrand: () => null,
+        getBrandAndPortalPath: () => '/default/rdmp',
+      },
+      TranslationService: { t: (key: string) => key },
+    };
+    const previous = Object.keys(fixtures).map(key => [key, Object.getOwnPropertyDescriptor(globalThis, key)] as const);
+    try {
+      for (const [key, value] of Object.entries(fixtures))
+        Object.defineProperty(globalThis, key, { configurable: true, writable: true, value });
+      const navigation = new Navigation.Navigation();
+      const req = { isAuthenticated: () => true, user: {}, path: '/' } as Sails.Req;
+      const menu = await navigation.resolveMenu(req);
+      assert.equal(menu.showSearch, true);
+      assert.equal(menu.items[0]?.children?.[0]?.href, '/default/rdmp/research');
+      const home = await navigation.resolveHomePanels(req);
+      assert.equal(home.panels[0]?.columnClass, 'col-md-3 homepanel');
+      assert.equal(home.panels[0]?.items[0]?.href, '/default/rdmp/research');
+      const sidebar = await navigation.resolveAdminSidebar(req);
+      assert.equal(sidebar.sections[0]?.defaultExpanded, true);
+      assert.equal(sidebar.footerLinks[0]?.label, 'link');
+    } finally {
+      for (const [key, descriptor] of previous) {
+        if (descriptor) Object.defineProperty(globalThis, key, descriptor);
+        else Reflect.deleteProperty(globalThis, key);
+      }
+    }
+    for (const settings of [
+      { menu: { items: [{ href: '/' }] } },
+      { homePanels: { panels: [{ titleKey: 'panel', iconClass: 'book', columnClass: 1, items: [link] }] } },
+      { adminSidebar: { sections: [{ titleKey: 'section', items: [link] }] } },
+    ])
+      await assert.rejects(load({ brandingConfigurationDefaults: settings }), /invalid domain data/);
+  });
+
   it('accepts omitted Solr schema lists and field-type flags in the real reconciliation consumer', async () => {
     const field = { name: 'institution', type: 'string' };
     const options = { host: 'solr.invalid', port: 8983, core: 'institution' };

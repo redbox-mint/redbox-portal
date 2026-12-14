@@ -78,7 +78,7 @@ export interface BrandAuthConfig {
 }
 
 export interface MenuItemConfig {
-    id: string;
+    id?: string;
     labelKey: string;
     href: string;
     requiresAuth?: boolean;
@@ -94,16 +94,16 @@ export interface BrandingMenuConfig {
 }
 
 export interface HomePanelItemConfig {
-    id: string;
+    id?: string;
     labelKey: string;
     href: string;
 }
 
 export interface BrandingHomePanelConfig {
-    id: string;
+    id?: string;
     titleKey: string;
     iconClass: string;
-    columnClass: string;
+    columnClass?: string;
     items: HomePanelItemConfig[];
 }
 

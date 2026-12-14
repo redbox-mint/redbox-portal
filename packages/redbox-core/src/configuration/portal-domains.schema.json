@@ -1398,7 +1398,7 @@
         "visibleWhenTranslationExists": { "type": "boolean" },
         "children": { "type": "array", "items": { "$ref": "#/definitions/MenuItemConfig" } }
       },
-      "required": ["href", "id", "labelKey"]
+      "required": ["href", "labelKey"]
     },
     "BrandingHomePanelsConfig": {
       "type": "object",
@@ -1414,12 +1414,12 @@
         "columnClass": { "type": "string" },
         "items": { "type": "array", "items": { "$ref": "#/definitions/HomePanelItemConfig" } }
       },
-      "required": ["columnClass", "iconClass", "id", "items", "titleKey"]
+      "required": ["iconClass", "items", "titleKey"]
     },
     "HomePanelItemConfig": {
       "type": "object",
       "properties": { "id": { "type": "string" }, "labelKey": { "type": "string" }, "href": { "type": "string" } },
-      "required": ["href", "id", "labelKey"]
+      "required": ["href", "labelKey"]
     },
     "BrandingAdminSidebarConfig": {
       "type": "object",
