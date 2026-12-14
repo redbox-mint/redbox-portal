@@ -62,7 +62,11 @@ describe('application ownership on real MongoDB', function () {
     const connection = application.config.datastores!.mongodb as { url: string };
     const database = native.db(new URL(connection.url).pathname.slice(1));
     for (const index of referenceIndexes)
-      await database.collection(index.collection).createIndex(index.keys, { name: index.name, unique: index.unique });
+      await database.collection(index.collection).createIndex(index.keys, {
+        name: index.name,
+        unique: index.unique,
+        ...(index.partialFilter !== undefined ? { partialFilterExpression: index.partialFilter } : {}),
+      });
   }
   function application(
     applicationOwner: PersistenceOwner,
