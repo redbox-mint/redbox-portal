@@ -138,6 +138,63 @@ describe('extension router preparation', () => {
       }
     });
   }
+  for (const [stage, reason] of [
+    ['policy', undefined],
+    ['policy', null],
+    ['before', false],
+    ['inspect', 0],
+    ['after', ''],
+    ['policy', new Error('denied')],
+  ] as const) {
+    it(
+      'dispatches only an error when ' +
+        stage +
+        ' rejects with ' +
+        (reason instanceof Error ? 'an Error' : JSON.stringify(reason)),
+      async () => {
+        const gate = Promise.withResolvers<void>();
+        const entered = Promise.withResolvers<void>();
+        const calls: string[] = [];
+        const c = composeExtensionApplication(
+          { config: {}, log: console },
+          routes(),
+          bindings(name => (_req, _res, next) => {
+            calls.push(name);
+            if (name !== stage) return next();
+            entered.resolve();
+            return gate.promise;
+          })
+        );
+        try {
+          const router = Router();
+          await c.application.initialize();
+          await c.prepare(router, server);
+          router.use((_req, _res, next) => {
+            calls.push('success');
+            next();
+          });
+          const request = dispatch(router, 'HEAD');
+          await entered.promise;
+          const beforeRejection = [...calls];
+          request.response.emit('close');
+          await turn();
+          assert.equal(request.released(), 0);
+          gate.reject(reason);
+          await request.done;
+          await turn();
+          assert.deepEqual(calls, beforeRejection);
+          assert.equal(request.results.length, 1);
+          const [error] = request.results;
+          assert(error instanceof Error);
+          if (reason instanceof Error) assert.equal(error, reason);
+          else assert.equal(error.message, 'Rejected promise');
+          assert.equal(request.released(), 1);
+        } finally {
+          await c.application.stop();
+        }
+      }
+    );
+  }
   for (const key of ['handler', 'policies'] as const) {
     it('rejects missing ' + key + ' before acquisition and invalid results before mounting', async () => {
       const valid = bindings(() => () => assert.fail());

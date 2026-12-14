@@ -8,6 +8,6 @@ export function httpAction(
   return (req, res, next) => {
     const work = Promise.resolve().then(() => action(req, res, next));
     trackHttpRequestWork(req, work);
-    void work.catch(next);
+    void work.catch(error => next(error || new Error('Rejected promise')));
   };
 }
