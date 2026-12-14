@@ -269,7 +269,8 @@ export namespace Services {
                   && ('properties' in permittedChangesValueObj || 'optionalProperties' in permittedChangesValueObj);
                 const isPermittedChangeArray = isKeyInPermittedChange && !!permittedChangesValueObj && 'elements' in permittedChangesValueObj;
                 const isPermittedChangeType = isKeyInPermittedChange && !!permittedChangesValueObj && 'type' in permittedChangesValueObj;
-                const isPermittedChangeEmpty = isKeyInPermittedChange && !!permittedChangesValueObj && Object.keys(permittedChangesValueObj).length === 0;
+                const isPermittedChangeEmpty = !!permittedChangesValueObj
+                  && Object.keys(permittedChangesValueObj).every(key => key === 'metadata');
                 const originalValueForMerge = isKeyInOriginal
                   ? originalValue
                   : isPermittedChangeArray

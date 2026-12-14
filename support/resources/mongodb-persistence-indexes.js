@@ -182,3 +182,13 @@ application.getCollection('generationrunartifact').createIndex({ expiresAtDate: 
 application.getCollection('generationfieldprovenance').createIndex({ brandId: 1, runId: 1, profileFieldId: 1 }, { name: 'generation_provenance_run_field', unique: true });
 application.getCollection('generationfieldprovenance').createIndex({ brandId: 1, targetRecordOid: 1 }, { name: 'generation_provenance_target' });
 application.getCollection('generationfieldprovenance').createIndex({ brandId: 1, targetRecordOid: 1, metadataPointer: 1 }, { name: 'generation_provenance_target_pointer' });
+
+for (const [collection, keys] of Object.entries({
+  recordtype: { branding: 1, name: 1 },
+  workflowstep: { recordType: 1, name: 1 },
+  form: { name: 1, branding: 1 },
+})) {
+  application.getCollection(collection).createIndex(keys, {
+    name: 'refresh_managed_definition', unique: true, partialFilterExpression: { refreshManaged: true },
+  });
+}

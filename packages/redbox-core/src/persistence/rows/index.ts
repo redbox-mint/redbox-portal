@@ -17,7 +17,7 @@ import type { FormConfigFrame } from '@researchdatabox/sails-ng-common';
 import type { HarvestOperation, HarvestOutcome } from '../../model/storage/HarvestRunModel';
 import type { HarvestRunStatus } from '../../model/storage/HarvestRunModel';
 import type { HarvestChunkStatus } from '../../model/storage/HarvestRunModel';
-import type { RecordTypeValidationConfig } from '../../config/recordtype.config';
+import type { RecordTypeValidationConfig, RecordTypeIntegrationStatusConfig, RecordTypeWorkflowGuards } from '../../config/recordtype.config';
 import type { RecordConcurrentModificationConfig } from '@researchdatabox/sails-ng-common';
 import type { RecordTypeRecordSchemaConfig } from '../../config/recordSchema.config';
 export type JsonMap = Record<string, unknown>;
@@ -196,6 +196,7 @@ export interface FigshareVocabularySyncRunAttributes extends Omit<
 }
 
 export interface FormAttributes extends PersistenceRow {
+  refreshManaged?: boolean;
   name: string;
   branding: string | number | BrandingConfigAttributes;
   configuration?: FormConfigFrame;
@@ -326,6 +327,12 @@ export interface ReportAttributes extends PersistenceRow {
 }
 
 export interface RecordTypeAttributes extends PersistenceRow {
+  refreshManaged?: boolean;
+  packageName?: string;
+  definitionSettings?: Record<string, unknown>;
+  deleteRoles?: string[];
+  integrationStatus?: RecordTypeIntegrationStatusConfig;
+  workflowGuards?: RecordTypeWorkflowGuards;
   branding: string | number | BrandingConfigAttributes;
   dashboard?: Record<string, unknown>;
   hooks?: Record<string, unknown>;
@@ -453,6 +460,7 @@ export interface VocabularyEntryAttributes extends Omit<RowFields<EntryRow>, 'ch
 }
 
 export interface WorkflowStepAttributes extends PersistenceRow {
+  refreshManaged?: boolean;
   config: Record<string, unknown>;
   form?: string | number | FormAttributes;
   hidden?: boolean;

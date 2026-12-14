@@ -2,6 +2,7 @@ import { firstValueFrom } from 'rxjs';
 import type { FormConfigFrame, FormModesConfig } from '@researchdatabox/sails-ng-common';
 import type { BrandingModel, UserModel, RecordModel } from '../model';
 import { ContextVariableUtils } from '../utilities/ContextVariableUtils';
+import { brandRoleNames } from '../BrandRoleAuthorization';
 type AnyRecord = Record<string, unknown>;
 
 /** Shared with RecordController: preserves its lookup/edit-mode pairing and caller context. */
@@ -22,16 +23,7 @@ export async function getEffectiveRelatedClientForm(
     return undefined;
   }
 
-  const activeBrandId = typeof brand?.id === 'string' || typeof brand?.id === 'number' ? String(brand.id) : '';
-  const userRoles = ((req.user?.['roles'] ?? []) as AnyRecord[])
-    .filter(role => {
-      const branding = role?.['branding'];
-      const roleBrandId = branding && typeof branding === 'object' ? (branding as AnyRecord)['id'] : branding;
-      return activeBrandId !== '' && (typeof roleBrandId === 'string' || typeof roleBrandId === 'number') &&
-        String(roleBrandId) === activeBrandId;
-    })
-    .map((role: AnyRecord) => String(role['name'] ?? ''))
-    .filter((name: string) => !!name);
+  const userRoles = brandRoleNames(brand, req.user as { roles?: unknown } | undefined);
   const reusableFormDefs = sails.config.reusableFormDefinitions;
   const contextVariablesMap = ContextVariableUtils.evaluateContextVariables(req, record);
   return FormsService.buildClientFormConfig(

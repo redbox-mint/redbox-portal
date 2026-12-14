@@ -3,6 +3,7 @@ import type { DashboardTableConfig } from '../../config/workflow.config';
 export interface Definition extends Record<string, unknown> {
   id: string;
   name: string;
+  refreshManaged?: boolean;
   createdAt?: string;
   updatedAt?: string;
 }
@@ -57,6 +58,8 @@ export interface ThemeRepository {
   reviseDefinition(id: string, values: DefinitionValues): Promise<Definition | null>;
 }
 export interface FormRepository {
+  removeDuplicate(id: string): Promise<void>;
+  reviseDefinition(id: string, values: DefinitionValues): Promise<FormDefinition | null>;
   list(branding?: string): Promise<FormDefinition[]>;
   listByName(name: string | null, branding: string): Promise<FormDefinition[]>;
   findByName(name: string | null, branding?: string): Promise<FormDefinition | null>;
@@ -65,6 +68,7 @@ export interface FormRepository {
   removeByName(name: string, branding: string): Promise<void>;
 }
 export interface RecordTypeRepository {
+  removeDuplicate(id: string): Promise<void>;
   listPartyTypes(): Promise<BrandedDefinition[]>;
   listForBrand(branding: string, fields?: readonly string[] | null): Promise<BrandedDefinition[]>;
   findByName(branding: string, name: string, fields?: readonly string[] | null): Promise<BrandedDefinition | null>;
@@ -74,6 +78,9 @@ export interface RecordTypeRepository {
   removeForBrand(branding: string): Promise<void>;
 }
 export interface WorkflowRepository {
+  removeDuplicate(id: string): Promise<void>;
+  reviseDefinition(id: string, values: DefinitionValues): Promise<WorkflowDefinition | null>;
+  repointForms(ids: readonly string[], target: string): Promise<void>;
   listForRecordTypes(ids: readonly string[]): Promise<WorkflowDefinition[]>;
   setStartingConfig(expected: WorkflowDefinition, target: FormDefinition): Promise<WorkflowDefinition | null>;
   listAll(): Promise<WorkflowDefinition[]>;

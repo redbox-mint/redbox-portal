@@ -3779,6 +3779,31 @@
     "description": "Record save error when a save precondition fails",
     "contentFormat": "plain"
   },
+  "@record-operation-rejected": {
+    "category": "rdmp",
+    "description": "Default message when a record hook rejects a save or workflow transition",
+    "contentFormat": "plain"
+  },
+  "@record-unavailable": {
+    "category": "rdmp",
+    "description": "Record save error when a trigger cannot verify the saved record",
+    "contentFormat": "plain"
+  },
+  "@related-record-access-denied": {
+    "category": "rdmp",
+    "description": "Record save error when a trigger cannot read the selected related record",
+    "contentFormat": "plain"
+  },
+  "@related-record-edit-access-denied": {
+    "category": "rdmp",
+    "description": "Record save error when a trigger requires edit access to the related record",
+    "contentFormat": "plain"
+  },
+  "@record-save-authorization-failed": {
+    "category": "rdmp",
+    "description": "Fallback title for a record save blocked by an access check",
+    "contentFormat": "plain"
+  },
   "@record-save-invalid-hook-configuration": {
     "category": "rdmp",
     "description": "Record save error for invalid hook configuration",

@@ -1012,6 +1012,7 @@ export const contract = defineContract({
     Form: model('Form', {
       collection: 'form',
       fields: {
+        refreshManaged: field.bool().optional(),
         _id: field.objectId(),
         name: field.string().optional(),
         branding: field.objectId().optional(),
@@ -1024,6 +1025,12 @@ export const contract = defineContract({
     RecordType: model('RecordType', {
       collection: 'recordtype',
       fields: {
+        refreshManaged: field.bool().optional(),
+        packageName: field.string().optional(),
+        definitionSettings: field.json().optional(),
+        deleteRoles: field.json().optional(),
+        integrationStatus: field.json().optional(),
+        workflowGuards: field.json().optional(),
         _id: field.objectId(),
         key: field.string().optional(),
         name: field.string().optional(),
@@ -1047,6 +1054,7 @@ export const contract = defineContract({
     WorkflowStep: model('WorkflowStep', {
       collection: 'workflowstep',
       fields: {
+        refreshManaged: field.bool().optional(),
         _id: field.objectId(),
         name: field.string().optional(),
         form: field.objectId().optional(),
