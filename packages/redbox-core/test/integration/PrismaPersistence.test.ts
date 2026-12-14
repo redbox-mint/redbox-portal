@@ -8,6 +8,7 @@ const persistence = { ...runtime, ...storageRuntime };
 import { ensureCachePersistenceIndex } from '../../src/persistence/cache/preflight';
 import { initializeCachePersistence, getCacheEntryRepository } from '../../src/persistence/cache/runtime';
 import { inspectPersistenceIndex, ensurePersistenceIndex } from '../../src/persistence/indexes';
+import { prepareSessionIndexes } from '../../src/persistence/sessions/indexes';
 import { redboxSession } from '../../src/middleware/redboxSession';
 import express from 'express';
 import { createServer } from 'node:http';
@@ -813,6 +814,36 @@ const url = process.env.PERSISTENCE_TEST_MONGO_URL;
     });
   }
   for (const datastore of ['mongodb', 'redboxStorage'] as const) {
+    it(`audits unknown compound keys and excludes unmanaged duplicates in ${datastore}`, async () => {
+      const descriptor = {
+        datastore,
+        collection: 'uncatalogued_definitions',
+        name: 'refresh_managed_definition',
+        keys: { tenant: 1, code: 1 } as const,
+        unique: true,
+      };
+      const collection = (await runtime.mongoDatabase(app, datastore)).collection(descriptor.collection);
+      const managed = { ...descriptor, partialFilter: { refreshManaged: true } };
+      try {
+        await collection.insertMany([
+          { tenant: 'legacy' },
+          { tenant: 'legacy', code: null },
+          { tenant: 'a', refreshManaged: true },
+          { tenant: 'b', code: null, refreshManaged: true },
+        ]);
+        assert.equal((await inspectPersistenceIndex(app, descriptor)).duplicateKeyGroups, 1);
+        assert.equal((await inspectPersistenceIndex(app, managed)).duplicateKeyGroups, 0);
+        await collection.insertOne({ tenant: 'a', code: null, refreshManaged: true });
+        const before = await collection.find().sort({ _id: 1 }).toArray();
+        assert.equal((await inspectPersistenceIndex(app, descriptor)).duplicateKeyGroups, 2);
+        assert.equal((await inspectPersistenceIndex(app, managed)).duplicateKeyGroups, 1);
+        await assert.rejects(ensurePersistenceIndex(app, managed), /Required persistence index/);
+        assert.deepEqual(await collection.find().sort({ _id: 1 }).toArray(), before);
+        assert.deepEqual(await collection.indexes().then(rows => rows.map(row => row.name)), ['_id_']);
+      } finally {
+        await collection.drop();
+      }
+    });
     for (const ttl of [0, 60])
       it(`creates TTL ${ttl} and hidden indexes and refuses drift in ${datastore}`, async () => {
         const nativeIndex = {
@@ -905,6 +936,29 @@ const url = process.env.PERSISTENCE_TEST_MONGO_URL;
     assert.equal((await inspectPersistenceIndex(app, descriptor)).duplicateKeyGroups, 1);
     await assert.rejects(ensurePersistenceIndex(app, descriptor));
     assert.equal(await native.db().collection(descriptor.collection).countDocuments({ configKey: 'same' }), 2);
+  });
+  it('inspects sessions without creating a collection and only ensures a missing TTL', async () => {
+    const config = { mongoUrl: url, collection: 'session_index_probe' };
+    const database = native.db();
+    const collection = database.collection(config.collection);
+    const prepare = async (mode: 'inspect' | 'ensure') => (await prepareSessionIndexes(app, config, mode))[0].index;
+    assert.equal(await prepare('inspect'), 'missing');
+    assert.equal(await database.listCollections({ name: config.collection }).next(), null);
+    try {
+      assert.equal(await prepare('ensure'), 'ready');
+      assert.equal(await prepare('ensure'), 'ready');
+      const ttl = (await collection.indexes()).find(row => row.name === 'expires_1')!;
+      assert.deepEqual(ttl.key, { expires: 1 });
+      assert.equal(ttl.expireAfterSeconds, 0);
+      await collection.dropIndex('expires_1');
+      await collection.createIndex({ expires: 1 }, { name: 'custom', expireAfterSeconds: 60 });
+      const before = await collection.indexes();
+      assert.equal(await prepare('inspect'), 'conflicting');
+      assert.equal(await prepare('ensure'), 'conflicting');
+      assert.deepEqual(await collection.indexes(), before);
+    } finally {
+      await collection.drop();
+    }
   });
   it('shares session transport with the app runtime and closes it only after the store', async () => {
     const original = Reflect.get(globalThis, 'sails');
