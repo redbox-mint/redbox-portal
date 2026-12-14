@@ -1,8 +1,26 @@
-let expect: Chai.ExpectStatic;
-import('chai').then(mod => (expect = mod.expect));
-import { ConfigModels } from '../../src/configmodels/ConfigModels';
+import { createRequire } from 'node:module';
+
+// Exercise real static registration without leaving extension keys in the shared module.
+function isolatedConfigModels() {
+  const id = require.resolve('../../src/configmodels/ConfigModels');
+  const cached = require.cache[id];
+  delete require.cache[id];
+  try {
+    const module: typeof import('../../src/configmodels/ConfigModels') = createRequire(__filename)(id);
+    return module.ConfigModels;
+  } finally {
+    if (cached) require.cache[id] = cached;
+    else delete require.cache[id];
+  }
+}
 
 describe('ConfigModels', function () {
+  let expect: Chai.ExpectStatic;
+  before(async () => {
+    ({ expect } = await import('chai'));
+  });
+
+  const ConfigModels = isolatedConfigModels();
   class TestConfigClass {}
 
   describe('getModelInfo', function () {
@@ -20,10 +38,10 @@ describe('ConfigModels', function () {
 
     it('should return undefined for unknown key', function () {
       const info = ConfigModels.getModelInfo('unknown');
-      expect(info).to.be.undefined;
+      expect(info).to.equal(undefined);
     });
 
-    it('should return model info for webAnalytics with class and schema', function() {
+    it('should return model info for webAnalytics with class and schema', function () {
       const info = ConfigModels.getModelInfo('webAnalytics');
       expect(info).to.have.property('modelName', 'WebAnalytics');
       expect(info?.class).to.be.a('function');
@@ -66,11 +84,6 @@ describe('ConfigModels', function () {
     });
 
     it('should not override if preventOverride is true', function () {
-      // Revert menu override first (or assume test order)
-      // Since it's static, order matters.
-      // I can't easily revert static state without clearing the map, which is private.
-      // But I can register a new key.
-
       ConfigModels.register('uniqueKey', { modelName: 'Original', class: TestConfigClass });
       ConfigModels.register('uniqueKey', { modelName: 'New', class: TestConfigClass }, { preventOverride: true });
 

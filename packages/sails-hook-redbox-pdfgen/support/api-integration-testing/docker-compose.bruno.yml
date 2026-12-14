@@ -23,7 +23,7 @@ x-rbportal-depends: &rbportal-depends
 
 services:
   bruno:
-    image: node:24.22.1-bookworm
+    image: node:26.14.0-bookworm@sha256:9f86aa4ebc43c4d83c6c53ed61ec5b969a5204c6c59af9ff36a1d566b9b6218f
     pull_policy: "missing"
     volumes:
       - "../../.tmp/junit/backend-bruno:/opt/junit/backend-bruno"
@@ -87,7 +87,7 @@ services:
     ports:
       - "27017:27017"
     healthcheck:
-      test: ["CMD-SHELL", 'echo ''db.runCommand("ping").ok'' | mongosh']
+      test: ['CMD', 'mongosh', '--quiet', '--host', 'mongodb', '--eval', 'quit(db.adminCommand({ping:1}).ok === 1 ? 0 : 1)']
       interval: "10s"
       timeout: "5s"
       retries: 10

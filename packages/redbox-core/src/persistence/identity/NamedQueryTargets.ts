@@ -1,4 +1,3 @@
-import type { PersistenceOwner } from '../owner';
 import { projectNamedQueryRecords } from '../reference/projection';
 import type { NamedQueryRequest, NamedQueryPage } from '../reference/NamedQueryExecution';
 import { namedQueryCriteria } from '../reference/NamedQueryExecution';
@@ -6,7 +5,7 @@ import { getIdentityRepositories } from '../runtime';
 
 /** Identity-owned named queries; tenant membership filtering precedes count and paging. */
 export async function executeIdentityQuery(
-  app: PersistenceOwner,
+  app: Sails.Application,
   request: NamedQueryRequest,
   count: boolean
 ): Promise<NamedQueryPage> {

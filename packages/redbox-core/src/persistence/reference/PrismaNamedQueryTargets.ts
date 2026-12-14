@@ -1,4 +1,3 @@
-import type { PersistenceOwner } from '../owner';
 import { ObjectId } from 'mongodb';
 import type { NamedQueryRequest, NamedQueryPage } from './NamedQueryExecution';
 import { namedQueryCriteria, namedQueryScalar, namedQueryFieldType } from './NamedQueryExecution';
@@ -34,7 +33,7 @@ interface Target {
   fields: Record<string, { type: string }>;
   id(value: unknown): unknown;
   decode(row: DefinitionValues): DefinitionValues;
-  ready(app: PersistenceOwner): object;
+  ready(app: Sails.Application): object;
   operation<T>(run: () => Promise<T>): Promise<T>;
 }
 function targets<K extends string>(
@@ -135,7 +134,7 @@ function translate(criteria: DefinitionValues, target: Target): DefinitionValues
 
 /** Raw Mongo translation is limited to validated stored expressions. Identity/records own their semantics. */
 export async function executePrismaNamedQuery(
-  app: PersistenceOwner,
+  app: Sails.Application,
   request: NamedQueryRequest,
   count: boolean
 ): Promise<NamedQueryPage> {

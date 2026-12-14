@@ -10,6 +10,18 @@ import type { ValidationOperationPolicyOverride } from '@researchdatabox/sails-n
 export interface WorkflowStageAuthorization {
     viewRoles: string[];
     editRoles: string[];
+    /** Allowed roles in the active brand. Omitted and empty lists leave the transition unrestricted. */
+    transitionRoles?: string[];
+}
+
+export interface WorkflowTransitionRule {
+    /** Optional brand-scoped role names allowed to perform this transition. */
+    roles?: string[];
+    /** Lodash template receiving { record, metadata, user, today }. Return 'true' or a validation translation key. */
+    condition?: string;
+    /** Optional error or translation code reported when the condition fails. */
+    errorCode?: string;
+    pointer?: string;
 }
 
 export interface DashboardRowConfig {
@@ -52,8 +64,13 @@ export interface DashboardTableConfig {
     groupRowRulesConfig?: DashboardRulesConfig[];
 }
 
+// Startup declarations can leave columns to the dashboard normalizer or legacy converter.
+export type DashboardTableSeedConfig = Omit<DashboardTableConfig, 'rowConfig'> & {
+    rowConfig?: DashboardRowConfig[];
+};
+
 export interface DashboardConfig {
-    table?: DashboardTableConfig;
+    table?: DashboardTableSeedConfig;
     showAdminSideBar?: boolean;
 }
 
@@ -78,6 +95,7 @@ export interface WorkflowStageValidationConfig {
 export interface WorkflowStageDefinition {
     config: WorkflowStageConfig;
     starting?: boolean;
+    hidden?: boolean;
 }
 
 export interface WorkflowRecordType {

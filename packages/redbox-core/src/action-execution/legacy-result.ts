@@ -1,6 +1,8 @@
 import * as Effect from 'effect/Effect';
 import * as Cause from 'effect/Cause';
-import { isObservable, Observable } from 'rxjs';
+import { isObservable, Observable, Subscriber } from 'rxjs';
+import { ActionInterruptedFailure } from './failure';
+import type { ActionExecutionDependencies } from './types';
 
 /**
  * A mutable cell reporting whether the value a hook returned can genuinely be
@@ -18,34 +20,37 @@ export interface LegacyEffectAdaptation {
 
 /** Legacy Observable hooks are first-value: later emissions are ignored. */
 function observableEffect(observable: Observable<unknown>): Effect.Effect<unknown, unknown, never> {
-  return Effect.callback((resume, signal) => {
-    let settled = false;
-
-    const settle = (effect: Effect.Effect<unknown, unknown, never>): void => {
-      if (settled) {
-        return;
+  return Effect.callback(resume => {
+    // Construct the subscriber first so synchronous producers also see closed
+    // immediately. Wait for subscribe to return (including its teardown).
+    let subscribing = true;
+    let result: Effect.Effect<unknown, unknown> | undefined;
+    const settle = (effect: Effect.Effect<unknown, unknown>): void => {
+      if (result) return;
+      result = effect;
+      try {
+        subscriber.unsubscribe();
+      } catch (error) {
+        result = Effect.fail(error);
       }
-      settled = true;
-      resume(effect);
-      // A synchronous Observable settles while `subscribe` is still running,
-      // so unsubscribing waits until `subscription` has been assigned.
-      queueMicrotask(() => subscription.unsubscribe());
+      if (!subscribing) resume(result);
     };
-
-    const subscription = observable.subscribe({
+    const subscriber = new Subscriber<unknown>({
       next: value => settle(Effect.succeed(value)),
       error: (error: unknown) => settle(Effect.fail(error)),
       complete: () => settle(Effect.fail(new Error('Observable hook completed without a value'))),
     });
-
-    signal.addEventListener(
-      'abort',
-      () => {
-        settled = true;
-        subscription.unsubscribe();
-      },
-      { once: true }
-    );
+    try {
+      // A forwarding Observable may return a separate subscription. RxJS add
+      // ignores self and immediately tears down additions after sync closure.
+      subscriber.add(observable.subscribe(subscriber));
+    } catch (error) {
+      settle(Effect.fail(error));
+      result = Effect.fail(error);
+    }
+    subscribing = false;
+    if (result) resume(result);
+    return Effect.sync(() => subscriber.unsubscribe());
   });
 }
 
@@ -79,39 +84,45 @@ export function adaptLegacyHookResult(value: unknown): LegacyEffectAdaptation {
   return { effect: Effect.succeed(value), cooperativeCancellation: true };
 }
 
-/** A legacy container may hide opaque I/O. Its first result owns the full wait. */
+/** Keep the inner execution independent of the deadline on the caller's wait. */
 export async function settleLegacyHookResult(value: unknown): Promise<unknown> {
-  const exit = await Effect.runPromise(Effect.exit(adaptLegacyHookResult(value).effect));
+  const exit = await Effect.runPromiseExit(adaptLegacyHookResult(value).effect);
   if (exit._tag === 'Success') return exit.value;
-  const failure = Cause.findErrorOption(exit.cause);
-  throw failure._tag === 'Some' ? failure.value : Cause.squash(exit.cause);
+  if (Cause.hasInterruptsOnly(exit.cause)) throw new ActionInterruptedFailure(false);
+  const error = Cause.findErrorOption(exit.cause);
+  throw error._tag === 'Some' ? error.value : Cause.squash(exit.cause);
 }
 
-/**
- * Wrap a legacy hook call so a synchronous throw is captured as a failure and
- * the call itself is deferred until the attempt starts.
- */
 export function legacyHookToEffect(
   invoke: () => unknown,
   cancellation: CancellationCell = { value: true },
-  owner: {
-    runWork?<T>(operation: () => Promise<T>): Promise<T>;
-    retain?(work: Promise<unknown>): void;
-  } = {}
+  dependencies: Pick<ActionExecutionDependencies, 'runLegacyWork' | 'supervisor'> = {}
 ): Effect.Effect<unknown, unknown, never> {
-  return Effect.tryPromise({
-    try: () => {
-      const operation = () => {
-        const value = invoke();
-        cancellation.value = adaptLegacyHookResult(value).cooperativeCancellation;
-        return settleLegacyHookResult(value);
-      };
-      // An independent lifetime prevents interrupting the outer action wait
-      // from abandoning a Promise hidden inside an Observable or Effect.
-      const work = owner.runWork ? owner.runWork(operation) : Promise.resolve().then(operation);
-      owner.retain?.(work);
-      return work;
-    },
-    catch: error => error,
+  return Effect.suspend(() => {
+    if (!dependencies.runLegacyWork) {
+      // Sails can interrupt the subscription/fiber, but cannot guarantee that
+      // any underlying I/O stopped. Do not authorize overlapping retries.
+      const adaptation = adaptLegacyHookResult(invoke());
+      cancellation.value = adaptation.cooperativeCancellation;
+      return adaptation.effect;
+    }
+
+    // Admission itself may outlive the deadline, before invoke even runs.
+    cancellation.value = false;
+    const run = dependencies.runLegacyWork.bind(dependencies);
+    return Effect.tryPromise({
+      try: () => {
+        // Register before entry, even if the hook starts shutdown synchronously.
+        const work = Promise.withResolvers<unknown>();
+        dependencies.supervisor?.track?.(work.promise);
+        try {
+          work.resolve(run(async () => settleLegacyHookResult(invoke())));
+        } catch (error) {
+          work.reject(error);
+        }
+        return work.promise;
+      },
+      catch: error => error,
+    });
   });
 }

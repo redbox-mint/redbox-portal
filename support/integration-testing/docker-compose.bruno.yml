@@ -4,7 +4,7 @@ networks:
 
 services:
   bruno:
-    image: node:26.12.1-bookworm
+    image: node:26.14.0-bookworm@sha256:9f86aa4ebc43c4d83c6c53ed61ec5b969a5204c6c59af9ff36a1d566b9b6218f
     pull_policy: 'missing'
     volumes:
       - "../../.tmp/junit/backend-bruno:/opt/junit/backend-bruno"
@@ -22,6 +22,8 @@ services:
       npm ci --ignore-scripts &&
       node_modules/.bin/bru run
       --env int-test
+      --disable-cookies
+      --sandbox developer
       --format junit
       --output /opt/junit/backend-bruno/backend-bruno.xml
       --bail"
@@ -36,6 +38,7 @@ services:
        - "../..:/opt/redbox-portal"
        - "../../.tmp/attachments:/attachments"
        - "../../test/resources/config/emailnotification.js:/opt/redbox-portal/config/emailnotification.js"
+       - "../../support/resources/development/bootstrap-data/generation:/opt/redbox-portal/bootstrap-data/generation:ro"
     healthcheck:
       test: ["CMD-SHELL", "curl http://localhost:1500/default/rdmp/home"]
       interval: '10s'
@@ -68,6 +71,22 @@ services:
       - sails_recordValidation__mode=shadow
       - sails_recordtype__dataPublication__recordValidation__mode=enforce
       - sails_security__csrf=false
+      - UPPY_COMPANION_ENABLED=true
+      - UPPY_COMPANION_SECRET=integrationtest-companion-secret
+      - UPPY_COMPANION_FILE_PATH=/tmp/companion
+      - UPPY_COMPANION_HOST=redboxportal:1500
+      - UPPY_COMPANION_PROTOCOL=http
+      - UPPY_COMPANION_PATH=/companion
+      - UPPY_COMPANION_UPLOAD_URLS=http://redboxportal:1500/default/rdmp/companion/record/pending-oid/attach
+      - UPPY_GOOGLE_KEY=integrationtest-google-key
+      - UPPY_GOOGLE_SECRET=integrationtest-google-secret
+      - UPPY_ONEDRIVE_KEY=integrationtest-onedrive-key
+      - UPPY_ONEDRIVE_SECRET=integrationtest-onedrive-secret
+      - sails__generation_enabled=true
+      - sails__generation_adapters=fake
+      - sails__generation_artifacts_encryptionKeyRef=env:REDBOX_GENERATION_BRUNO_KEY
+      - sails__generation_artifacts_diagnosticRetentionDays=0
+      - REDBOX_GENERATION_BRUNO_KEY=ExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExM=
     networks:
      main:
        aliases:
@@ -78,7 +97,7 @@ services:
   mongodb:
     volumes:
       - '../resources/mongodb-persistence-indexes.js:/docker-entrypoint-initdb.d/20-persistence-indexes.js:ro'
-    image: mongo:9.0.4@sha256:dc28ed5a9d0fc616903c3f463bb1e53b92b49f441721b91926e87d90bf957ce8
+    image: mongo:latest@sha256:b0c835c26e5997413e985000f1013c275377cd9607761c1784d486f6dd620b7f
     pull_policy: 'missing'
     networks:
       main:
@@ -86,13 +105,13 @@ services:
           - mongodb
     # No published ports needed in CI
     healthcheck:
-      test: [ 'CMD-SHELL', "echo 'db.runCommand(\"ping\").ok' | mongosh" ]
+      test: ['CMD', 'mongosh', '--quiet', '--host', 'mongodb', '--eval', 'quit(db.adminCommand({ping:1}).ok === 1 ? 0 : 1)']
       interval: '10s'
       timeout: '5s'
       retries: 10
       start_period: '30s'
   solr:
-    image: solr:latest@sha256:4316295f16175f676ac6798769f7a21729131ab555f1ba8663839dd7abd92e13
+    image: solr:latest@sha256:f396e075c4a09e1ec5009fa736792b80e5886319804817e7e334d1c8f05e9c58
     pull_policy: 'missing'
     expose:
       - "8983"
@@ -112,7 +131,7 @@ services:
       - solr-precreate
       - redbox
   keycloak:
-    image: quay.io/keycloak/keycloak:26.8.1-0
+    image: quay.io/keycloak/keycloak:26.8.2-5
     pull_policy: 'missing'
     expose:
       - "8080"
@@ -133,7 +152,7 @@ services:
       - start-dev
       - --import-realm
   email:
-    image: axllent/mailpit:latest@sha256:23fe39e81bde596a918000b3135c0f85dc8bb4c9ea6be274b051143f3e300387
+    image: axllent/mailpit:latest@sha256:0790692be935ea4420d085694f7985b1f692ca6a8771ab0e0bd8ba75ac180498
     pull_policy: 'missing'
     expose:
       - '1025'

@@ -1,14 +1,13 @@
-const { portalFixture: fixture } = require("../../helpers/portalFixture.cjs");
 import assert from 'node:assert/strict';
 import {
   getMigrationLedgerRepository,
+  runPendingMigrations,
   DashboardConfigService,
 } from '@researchdatabox/redbox-core';
-import { runApplicationMigrations } from '@researchdatabox/redbox-core/application';
 
 describe('Migration ledger in the loaded portal', function () {
   it('asserts the selected adapter and dashboard migration history before serving dashboards', async () => {
-    const repository = getMigrationLedgerRepository(fixture.owner);
+    const repository = getMigrationLedgerRepository();
     assert.equal(
       repository.constructor.name,
       'PrismaMigrationLedgerRepository'
@@ -16,11 +15,11 @@ describe('Migration ledger in the loaded portal', function () {
     assert.equal(await repository.isExecuted(DashboardConfigService.DASHBOARD_CONFIGURATION_MIGRATION_NAME), true);
   });
 
-  it('does not replay logged bodies and resumes failures after read-only inspection', async () => {
-    const repository = getMigrationLedgerRepository(fixture.owner);
+  it('does not replay logged bodies and resumes failed and skipped pending bodies', async () => {
+    const repository = getMigrationLedgerRepository();
     const prefix = '20990101T000000-p2-portal-';
     const calls: string[] = [];
-    const run = (selected: Parameters<typeof runApplicationMigrations>[0]) => runApplicationMigrations(selected, { ledger: repository, context: fixture.owner, log: fixture.log });
+    const previous = process.env.REDBOX_SKIP_MIGRATIONS;
     const migrations = [
       {
         name: `${prefix}02`,
@@ -38,12 +37,14 @@ describe('Migration ledger in the loaded portal', function () {
       },
     ];
     try {
-      assert.equal((await repository.executedNames()).includes(`${prefix}01`), false);
+      process.env.REDBOX_SKIP_MIGRATIONS = 'true';
+      await runPendingMigrations(migrations);
       assert.deepEqual(calls, []);
       assert.equal(await repository.isExecuted(`${prefix}01`), false);
-      await run(migrations);
+      delete process.env.REDBOX_SKIP_MIGRATIONS;
+      await runPendingMigrations(migrations);
       assert.deepEqual(calls, ['01', '02']);
-      await run(
+      await runPendingMigrations(
         migrations.map(entry => ({
           ...entry,
           up: async () => {
@@ -53,7 +54,7 @@ describe('Migration ledger in the loaded portal', function () {
       );
       const failure = Error('injected portal body failure');
       await assert.rejects(
-        run([
+        runPendingMigrations([
           {
             name: `${prefix}03`,
             up: async () => {
@@ -64,7 +65,7 @@ describe('Migration ledger in the loaded portal', function () {
         (error: unknown) => (error as Error).cause === failure
       );
       assert.equal(await repository.isExecuted(`${prefix}03`), false);
-      await run([
+      await runPendingMigrations([
         {
           name: `${prefix}03`,
           up: async () => {
@@ -74,6 +75,8 @@ describe('Migration ledger in the loaded portal', function () {
       ]);
       assert.deepEqual(calls, ['01', '02', '03']);
     } finally {
+      if (previous === undefined) delete process.env.REDBOX_SKIP_MIGRATIONS;
+      else process.env.REDBOX_SKIP_MIGRATIONS = previous;
       for (const suffix of ['01', '02', '03']) await repository.removeExecution(prefix + suffix);
     }
   });

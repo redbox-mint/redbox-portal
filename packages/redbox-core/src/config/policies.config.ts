@@ -52,15 +52,41 @@ const publicTranslationPolicies: PolicyName[] = [
 
 const noCachePlusCspNoncePolicy: PolicyName[] = ['noCache', 'contentSecurityPolicy'];
 
+// Check browser authentication before bearer middleware assigns req.user.
+const namedQueryMutationPolicies = noCachePlusApiValidationPolicies.flatMap(policy =>
+  policy === 'isWebServiceAuthenticated' ? ['namedQueryMutationCsrf', policy] : [policy]
+);
+
+// These browser endpoints validate in GenerationModelService and return translated raw JSON errors.
+const generationModelAdminPolicies = ['noCache', 'generationModelAdmin',
+  ...defaultPolicies.filter(policy => policy !== 'isWebServiceAuthenticated')];
+
 export function buildContractApiPolicies(
   apiRoutes: readonly ApiRouteDefinition[] = registerCoreApiRoutes()
 ): PoliciesConfig {
   return apiRoutes.reduce((acc, route) => {
     const controllerPolicies = acc[route.controller] as ControllerPolicies | undefined;
     acc[route.controller] = {
-      '*': noCachePlusDefaultPolicies,
+      '*': ['GenerationModelAdminController', 'GenerationProfileAdminController'].includes(route.controller) ? generationModelAdminPolicies : noCachePlusDefaultPolicies,
       ...(controllerPolicies ?? {}),
-      [route.action]: noCachePlusApiValidationPolicies,
+      [route.action]:
+        ['GenerationModelAdminController', 'GenerationProfileAdminController'].includes(route.controller)
+          ? generationModelAdminPolicies
+          : route.controller === 'webservice/RecordGraphqlController'
+          ? noCachePlusApiValidationPolicies.map(policy => (policy === 'checkAuth' ? 'checkRecordGraphqlAuth' : policy))
+          : route.controller === 'webservice/NamedQueryController' &&
+              ['preparePromotion', 'prepareSavedExploration', 'savedExplorations'].includes(route.action)
+            ? [
+                ...(route.method === 'get' ? [] : (['namedQueryMutationCsrf'] as PolicyName[])),
+                ...noCachePlusApiValidationPolicies.filter(policy => policy !== 'isWebServiceAuthenticated'),
+              ]
+            : route.controller === 'webservice/NamedQueryController' &&
+                ['createQuery', 'updateQuery', 'deleteQuery'].includes(route.action)
+              ? namedQueryMutationPolicies
+              : route.controller === 'webservice/ReportController' &&
+                  ['createConfig', 'updateConfig', 'deleteConfig'].includes(route.action)
+                ? namedQueryMutationPolicies
+                : noCachePlusApiValidationPolicies,
     };
     return acc;
   }, {} as PoliciesConfig);
@@ -90,6 +116,21 @@ const contractApiPolicies = buildContractApiPolicies();
 const recordSchemaControllerPolicies = contractApiPolicies['webservice/RecordSchemaController'] as ControllerPolicies;
 
 export const policies: PoliciesConfig = {
+  // Saved definitions are a browser-admin surface. Do not promote bearer credentials
+  // after the CSRF policy has decided whether this is a session mutation.
+  SavedGridController: {
+    '*': [
+      'noCache',
+      'namedQueryMutationCsrf',
+      ...defaultPolicies.filter(policy => policy !== 'isWebServiceAuthenticated'),
+    ],
+  },
+  EmailTemplateAdminController: {
+    '*': ['noCache', 'emailTemplateAdmin', ...defaultPolicies],
+    // The page follows the portal's normal sign-in flow (checkAuth redirects to login);
+    // the Admin check still runs afterwards. JSON endpoints keep the early typed 403.
+    page: ['noCache', ...defaultPolicies, 'emailTemplateAdmin'],
+  },
   UserController: {
     '*': noCachePlusDefaultPolicies,
     localLogin: noCachePlusCspNoncePolicy,
@@ -101,11 +142,8 @@ export const policies: PoliciesConfig = {
   RenderViewController: {
     render: noCachePlusDefaultPolicies,
   },
-  RecordController: {
+  GenerationController: {
     '*': noCachePlusDefaultPolicies,
-    // companionAttachmentUploadAuth runs before checkAuth; bypass is route-scoped
-    // and ignored for non-companion attachment routes.
-    doAttachment: doAttachmentPolicies,
   },
   'webservice/RecordController': {
     '*': noCachePlusDefaultPolicies,
@@ -121,6 +159,20 @@ export const policies: PoliciesConfig = {
     renderFont: ['contentSecurityPolicy'],
   },
   ...contractApiPolicies,
+  GenerationProfileAdminController: {
+    ...(contractApiPolicies.GenerationProfileAdminController as ControllerPolicies),
+    page: ['noCache', ...defaultPolicies.filter(policy => policy !== 'isWebServiceAuthenticated'), 'generationModelAdmin'],
+  },
+  GenerationModelAdminController: {
+    ...(contractApiPolicies.GenerationModelAdminController as ControllerPolicies),
+    page: ['noCache', ...defaultPolicies.filter(policy => policy !== 'isWebServiceAuthenticated'), 'generationModelAdmin'],
+  },
+  // Preserve the route-scoped Companion guard alongside generated record policies.
+  RecordController: {
+    ...(contractApiPolicies.RecordController as ControllerPolicies),
+    '*': noCachePlusDefaultPolicies,
+    doAttachment: doAttachmentPolicies,
+  },
   'webservice/RecordSchemaController': {
     ...recordSchemaControllerPolicies,
     create: recordSchemaApiValidationPolicies,
@@ -131,6 +183,7 @@ export const policies: PoliciesConfig = {
     '*': noCachePlusDefaultPolicies,
   },
   TranslationController: {
+    ...(contractApiPolicies.TranslationController as ControllerPolicies),
     '*': noCachePlusDefaultPolicies,
     getNamespace: publicTranslationPolicies,
   },

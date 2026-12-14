@@ -1,5 +1,3 @@
-const { portalFixture: fixture } = require("../../helpers/portalFixture.cjs");
-import { csrf } from '../../helpers/csrf';
 import { fixtureRemove } from '../../helpers/persistenceFixtures';
 import supertest from "supertest";
 import { firstValueFrom } from "rxjs";
@@ -14,42 +12,40 @@ describe("Admin user management AJAX routes", function () {
   let secondaryUsername: string;
 
   before(async function () {
-    const app = fixture.server;
+    const app = (sails as any).hooks.http.app;
     agent = supertest.agent(app);
 
-    const brand = fixture.services.BrandingService.getDefault();
-    const roleIds = fixture.services.RolesService.getRoleIds(brand.roles, ["Researcher"]);
+    const brand = BrandingService.getDefault();
+    const roleIds = RolesService.getRoleIds(brand.roles, ["Researcher"]);
     const suffix = Date.now().toString();
 
     primaryUsername = `ajaxprimary${suffix}`;
     secondaryUsername = `ajaxsecondary${suffix}`;
 
     const primaryUser = await firstValueFrom(
-      fixture.services.UsersService.addLocalUser(
+      UsersService.addLocalUser(
         primaryUsername,
         "AJAX Primary User",
         `${primaryUsername}@example.edu.au`,
         "RBTest123!"
       )
     );
-    await firstValueFrom(fixture.services.UsersService.updateUserRoles(primaryUser.id, roleIds));
+    await firstValueFrom(UsersService.updateUserRoles(primaryUser.id, roleIds));
     primaryUserId = String(primaryUser.id);
 
     const secondaryUser = await firstValueFrom(
-      fixture.services.UsersService.addLocalUser(
+      UsersService.addLocalUser(
         secondaryUsername,
         "AJAX Secondary User",
         `${secondaryUsername}@example.edu.au`,
         "RBTest123!"
       )
     );
-    await firstValueFrom(fixture.services.UsersService.updateUserRoles(secondaryUser.id, roleIds));
+    await firstValueFrom(UsersService.updateUserRoles(secondaryUser.id, roleIds));
     secondaryUserId = String(secondaryUser.id);
 
-    const loginCsrf = await csrf(agent);
     const loginResponse = await agent
       .post("/user/login_local")
-      .set('X-CSRF-Token', loginCsrf)
       .set("X-Source", "jsclient")
       .send({
         username: "admin",
@@ -86,6 +82,25 @@ describe("Admin user management AJAX routes", function () {
     await fixtureRemove("User", { id: [primaryUserId, secondaryUserId] });
   });
 
+  it("keeps legacy arrays and paginates filtered memberships without exposing credentials", async function () {
+    const legacy = await agent.get("/default/rdmp/admin/users/get").set("X-Source", "jsclient").expect(200);
+    expect(legacy.body).to.be.an("array");
+    const first = await agent.get("/default/rdmp/admin/users/get").set("X-Source", "jsclient")
+      .query({ page: 1, pageSize: 1, role: "Researcher", query: "AJAX", sort: "username", order: "asc", includeDisabled: "true" }).expect(200);
+    const second = await agent.get("/default/rdmp/admin/users/get").set("X-Source", "jsclient")
+      .query({ page: 2, pageSize: 1, role: "Researcher", query: "AJAX", sort: "username", order: "asc", includeDisabled: "true" }).expect(200);
+    expect(first.body.summary.numFound).to.equal(2);
+    expect(first.body.records).to.have.length(1);
+    expect(second.body.records).to.have.length(1);
+    expect(first.body.records[0].id).not.to.equal(second.body.records[0].id);
+    for (const user of [...first.body.records, ...second.body.records]) expect(user).not.to.have.property("password");
+    expect(first.body.roleCounts.Researcher.active).to.be.at.least(2);
+    await agent.get("/default/rdmp/admin/users/get").set("X-Source", "jsclient").query({ pageSize: 101 }).expect(400);
+    await supertest((sails as any).hooks.http.app).get("/default/rdmp/admin/users/get").query({ page: 1 }).expect(res => {
+      expect([302, 401, 403]).to.include(res.status);
+    });
+  });
+
   it("supports candidate search, linking, disable/enable, and audit retrieval", async function () {
     const candidateResponse = await agent
       .get("/default/rdmp/admin/users/link/candidates")
@@ -101,7 +116,6 @@ describe("Admin user management AJAX routes", function () {
 
     const linkResponse = await agent
       .post("/default/rdmp/admin/users/link")
-      .set('X-CSRF-Token', await csrf(agent))
       .set("X-Source", "jsclient")
       .send({
         primaryUserId,
@@ -126,7 +140,6 @@ describe("Admin user management AJAX routes", function () {
 
     const disableResponse = await agent
       .post(`/default/rdmp/admin/users/${primaryUserId}/disable`)
-      .set('X-CSRF-Token', await csrf(agent))
       .set("X-Source", "jsclient")
       .send({})
       .expect(200);
@@ -155,7 +168,6 @@ describe("Admin user management AJAX routes", function () {
 
     const enableResponse = await agent
       .post(`/default/rdmp/admin/users/${primaryUserId}/enable`)
-      .set('X-CSRF-Token', await csrf(agent))
       .set("X-Source", "jsclient")
       .send({})
       .expect(200);

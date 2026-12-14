@@ -1,14 +1,14 @@
-import type { PersistenceOwner } from '../../src/persistence/owner';
+import { prismaRecordSnapshot } from '../../src/persistence/prisma/recordOperations';
 import assert from 'node:assert/strict';
 import { GridFSBucket, MongoClient, ObjectId, type FindCursor } from 'mongodb';
 import * as runtime from '../../src/persistence/runtime';
+import { prismaIdentityRepositories } from '../../src/persistence/identity/PrismaIdentityRepositories';
 import * as storageRuntime from '../../src/persistence/storage/runtime';
 const persistence = { ...runtime, ...storageRuntime };
 import { ensureCachePersistenceIndex } from '../../src/persistence/cache/preflight';
 import { initializeCachePersistence, getCacheEntryRepository } from '../../src/persistence/cache/runtime';
 import { inspectPersistenceIndex, ensurePersistenceIndex } from '../../src/persistence/indexes';
-import { composeHttpSession } from '../../src/http/express/session';
-import { createSinonStubLogger } from '../logger.test';
+import { redboxSession } from '../../src/middleware/redboxSession';
 import express from 'express';
 import { createServer } from 'node:http';
 import * as sinon from 'sinon';
@@ -20,7 +20,7 @@ import { executeStorageQuery } from '../../src/persistence/storage/NamedQueryTar
 const url = process.env.PERSISTENCE_TEST_MONGO_URL;
 (url ? describe : describe.skip)('Prisma persistence regression contracts', function () {
   this.timeout(30_000);
-  let app: PersistenceOwner, native: MongoClient;
+  let app: Sails.Application, native: MongoClient;
   const names = [
     'Migration',
     'Reference',
@@ -41,7 +41,7 @@ const url = process.env.PERSISTENCE_TEST_MONGO_URL;
       config: {
         datastores: { mongodb: { url }, redboxStorage: { url: url!.replace(/\/([^/?]+)(\?|$)/, '/$1_storage$2') } },
       },
-      log: { warn() {} },
+      log: { warn() {}, verbose() {} },
     } as any;
     await persistence.initializePersistence(app);
     await ensureCachePersistenceIndex(app);
@@ -61,8 +61,23 @@ const url = process.env.PERSISTENCE_TEST_MONGO_URL;
     await native.db(storage.pathname.slice(1)).dropDatabase();
     await native.close();
   });
+  it('reads legacy metadata dates without rewriting them or accepting other BSON values', async () => {
+    const records = (await persistence.mongoDatabase(app, 'redboxStorage')).collection('record');
+    const client = await persistence.prismaDatabase(app, 'redboxStorage');
+    const where = { redboxOid: 'legacy-date' };
+    const date = new Date('2026-01-02T00:00:00Z');
+    await records.insertOne({ ...where, metadata: { nested: [date, null] } });
+    try {
+      assert.deepEqual((await prismaRecordSnapshot(client, where))?.metadata, { nested: [date.toISOString(), null] });
+      assert.deepEqual((await records.findOne(where))?.metadata, { nested: [date, null] });
+      await records.updateOne(where, { $set: { metadata: { unsupported: new ObjectId() } } });
+      await assert.rejects(prismaRecordSnapshot(client, where), { code: 'storage-codec' });
+    } finally {
+      await records.deleteOne(where);
+    }
+  });
   it('recovers GridFS bytes after the first separately configured connection fails', async () => {
-    const owner = { config: {}, log: { warn() {} } } as unknown as PersistenceOwner;
+    const owner = { config: {}, log: { warn() {} } } as unknown as Sails.Application;
     await persistence.initializePersistence(owner);
     const driver = new GridFSDriver({ url, bucketName: 'recovery' }, undefined, undefined, owner);
     const connect = sinon.stub(MongoClient.prototype, 'connect').callThrough();
@@ -96,23 +111,19 @@ const url = process.env.PERSISTENCE_TEST_MONGO_URL;
       .db()
       .collection('fs.chunks')
       .insertMany(Array.from({ length: 299 }, (_, index) => ({ files_id: id, n: index + 1, data: Buffer.from('x') })));
-    const logo = new LogoServices.BrandingLogo({
-      repository: persistence.getBrandingRepository(app),
-      disk: () => ({ getBytes: async () => { throw new Error('ENOENT'); } }) as any,
-      legacyDatabase: async () => native.db(),
-      sanitize: value => ({
-        safe: true,
-        sanitized: value,
-        errors: [],
-        warnings: [],
-        info: { originalBytes: value.length, sanitizedBytes: value.length },
+    const originalSails = Reflect.get(globalThis, 'sails');
+    const originalStorage = Reflect.get(globalThis, 'StorageManagerService');
+    Reflect.set(globalThis, 'sails', app);
+    Reflect.set(globalThis, 'StorageManagerService', {
+      primaryDisk: () => ({
+        getBytes: async () => {
+          throw new Error('ENOENT');
+        },
       }),
-      config: {},
-      log: createSinonStubLogger(sinon),
     });
     const download = sinon.spy(GridFSBucket.prototype, 'openDownloadStream');
     try {
-      assert.equal(await logo.getBinaryAsync(id.toHexString()), null);
+      assert.equal(await new LogoServices.BrandingLogo().getBinaryAsync(id.toHexString()), null);
       assert.equal(download.callCount, 1);
       const stream = download.firstCall.returnValue as unknown as {
         s: { cursor?: FindCursor & { session?: { hasEnded: boolean } } };
@@ -129,7 +140,8 @@ const url = process.env.PERSISTENCE_TEST_MONGO_URL;
       );
     } finally {
       download.restore();
-      await logo.close();
+      Reflect.set(globalThis, 'sails', originalSails);
+      Reflect.set(globalThis, 'StorageManagerService', originalStorage);
     }
   });
   it('uses BSON ids and supplied-field patches without rewriting existing raw documents', async () => {
@@ -319,6 +331,85 @@ const url = process.env.PERSISTENCE_TEST_MONGO_URL;
     assert.equal(row.token, undefined);
     assert.equal((await users.one('user', { id: row.id }))!.password, undefined);
   });
+  it('updates descriptions only within the brand and conditionally replaces one membership', async () => {
+    const repo = persistence.getIdentityRepositories(app);
+    const tenant = new ObjectId().toHexString();
+    const user = new ObjectId().toHexString();
+    const role = await repo.create('role', { name: 'editor', branding: tenant });
+    const guest = await repo.create('role', { name: 'guest', branding: tenant });
+    assert.deepEqual(await repo.update('role', { id: role.id, branding: brand }, { description: 'foreign' }), []);
+    await repo.update('role', { id: role.id, branding: tenant }, { description: 'Editorial access' });
+    assert.equal((await repo.one('role', { id: role.id }))?.description, 'Editorial access');
+    await repo.addMemberships('user', user, [role.id!]);
+    assert.equal(await repo.changeMembership(user, String(role.id), String(guest.id)), true);
+    assert.equal(await repo.changeMembership(user, String(role.id)), false);
+    assert.deepEqual(await repo.memberships('role_users', [guest.id!]), [{user_roles: user, role_users: guest.id}]);
+    assert.equal(await repo.changeMembership(user, String(guest.id)), true);
+    assert.deepEqual(await repo.memberships('user_roles', [user]), []);
+  });
+
+  for (const replace of [true, false]) {
+    it(`clears duplicate membership edges when ${replace ? 'assigning the default' : 'retaining another role'}`, async () => {
+      const repo = persistence.getIdentityRepositories(app);
+      const oid = () => new ObjectId().toHexString();
+      const tenant = oid(), user = oid(), peer = oid();
+      const editor = await repo.create('role', { name: 'Editor', branding: tenant });
+      const other = await repo.create('role', { name: replace ? 'Guest' : 'Reader', branding: tenant });
+      const outside = await repo.create('role', { name: 'Editor', branding: oid() });
+      await repo.addMemberships('user', peer, [editor.id!]);
+      await repo.addMemberships('user', user, [outside.id!, ...(replace ? [] : [other.id!])]);
+      for (let i = 0; i < 2; i++) await repo.addMemberships('user', user, [editor.id!]);
+      const roles = async (owner: string) =>
+        (await repo.memberships('user_roles', [owner])).map(edge => edge.role_users).sort();
+      assert.equal((await roles(user)).filter(role => role === editor.id).length, 2);
+      const fallback = replace ? String(other.id) : undefined;
+      assert.equal(await repo.changeMembership(user, String(editor.id), fallback), true);
+      assert.equal(await repo.changeMembership(user, String(editor.id), fallback), false);
+      assert.deepEqual(await roles(user), [outside.id, other.id].sort());
+      assert.deepEqual(await roles(peer), [editor.id]);
+    });
+  }
+
+  for (const copies of [1, 2]) {
+    it(`preserves a later role regrant after exchanging one of ${copies} original edges`, async () => {
+      const repo = persistence.getIdentityRepositories(app);
+      const client = await persistence.prismaDatabase(app, 'mongodb');
+      const junction = client.orm.role_users__user_roles;
+      const oid = () => new ObjectId().toHexString();
+      const user = oid(), tenant = oid();
+      const editor = await repo.create('role', { name: 'Editor', branding: tenant });
+      const guest = await repo.create('role', { name: 'Guest', branding: tenant });
+      const outside = await repo.create('role', { name: 'Editor', branding: oid() });
+      for (let i = 0; i < copies; i++) await repo.addMemberships('user', user, [editor.id!]);
+      await repo.addMemberships('user', user, [outside.id!]);
+      const roles = async () => (await repo.memberships('user_roles', [user])).map(row => row.role_users).sort();
+      let replaced = false;
+      // Only the first writer is instrumented. Both operations use the real Mongo model.
+      const firstWriter = {
+        where(predicate: Parameters<typeof junction.where>[0]) {
+          const query = junction.where(predicate);
+          const exchange = query.update.bind(query);
+          sinon.stub(query, 'update').callsFake(async patch => {
+            const result = await exchange(patch);
+            assert.ok(result);
+            assert.ok((await roles()).includes(String(guest.id)));
+            await repo.replaceMemberships('user', user, [outside.id!, editor.id!]);
+            replaced = true;
+            return result;
+          });
+          return query;
+        },
+      };
+      const first = prismaIdentityRepositories(
+        { orm: { role_users__user_roles: firstWriter } } as unknown as typeof client,
+        async () => undefined, async () => undefined
+      );
+      assert.equal(await first.changeMembership(user, String(editor.id), String(guest.id)), true);
+      assert.equal(replaced, true);
+      assert.deepEqual(await roles(), [outside.id, editor.id].sort());
+    });
+  }
+
   it('executes tenant-scoped user, role and path-rule named queries on string timestamps', async () => {
     const repo = persistence.getIdentityRepositories(app);
     const createdAt = '2026-01-01T00:00:00.000Z',
@@ -614,7 +705,7 @@ const url = process.env.PERSISTENCE_TEST_MONGO_URL;
     await collection.insertOne({
       redboxOid,
       metaMetadata: { brandId: tenant },
-      metadata: { title: 'Alpha', number: 2 },
+      metadata: { title: 'Alpha', number: 2, when: new Date(0) },
     });
     const query = { target: 'record', tenant, start: 0 };
     try {
@@ -632,6 +723,9 @@ const url = process.env.PERSISTENCE_TEST_MONGO_URL;
         (await executeNamedQuery(app, { ...query, expression: { redboxOid, 'metadata.number': '2' } })).total,
         0
       );
+      const selected = (select: string[]) => executeNamedQuery(app, { ...query, expression: { redboxOid }, select });
+      assert.deepEqual((await selected(['metadata.when'])).records[0].metadata, { when: new Date(0).toISOString() });
+      assert.equal(Object.hasOwn((await selected(['redboxOid'])).records[0], 'metadata'), false);
       for (const key of ['id', '_id'])
         for (const extra of [
           { expression: { [key]: new ObjectId().toHexString() } },
@@ -813,10 +907,10 @@ const url = process.env.PERSISTENCE_TEST_MONGO_URL;
     assert.equal(await native.db().collection(descriptor.collection).countDocuments({ configKey: 'same' }), 2);
   });
   it('shares session transport with the app runtime and closes it only after the store', async () => {
+    const original = Reflect.get(globalThis, 'sails');
+    Reflect.set(globalThis, 'sails', app);
     const web = express();
-    const sessions = composeHttpSession({ adapter: 'mongo', mongoUrl: url, secret: 'fixture-secret', cookie: { secure: false } }, app);
-    await sessions.ready;
-    web.use(sessions.middleware);
+    web.use(redboxSession({ adapter: 'mongo', mongoUrl: url, secret: 'fixture-secret', cookie: { secure: false } }));
     web.get('/', (req, res) => {
       (req.session as any).fixture = true;
       res.end('ok');
@@ -833,7 +927,7 @@ const url = process.env.PERSISTENCE_TEST_MONGO_URL;
       assert.equal(await native.db().collection('sessions').countDocuments(), 1);
     } finally {
       await new Promise<void>(resolve => server.close(() => resolve()));
-      await sessions.drain();
+      Reflect.set(globalThis, 'sails', original);
     }
   });
   it('fences retained repositories across shutdown and restart without rewriting stored data', async () => {

@@ -5,7 +5,7 @@
  * Dashboard type definitions with filtering and grouping rules.
  */
 
-import type { DashboardTableConfig } from './workflow.config';
+import type { DashboardTableSeedConfig } from './workflow.config';
 
 export interface DashboardFilterField {
     name: string;
@@ -33,7 +33,7 @@ export interface DashboardSortGroupConfig {
 }
 
 export interface DashboardFormatRulesConfig {
-    filterBy: DashboardFormatFilter;
+    filterBy?: DashboardFormatFilter;
     filterWorkflowStepsBy?: string[];
     recordTypeFilterBy?: string;
     queryFilters?: Record<string, DashboardQueryFilter[]>;
@@ -44,8 +44,8 @@ export interface DashboardFormatRulesConfig {
 }
 
 export interface DashboardTypeDefinition {
-    formatRules: DashboardFormatRulesConfig;
-    tableConfig?: DashboardTableConfig;
+    formatRules?: DashboardFormatRulesConfig;
+    tableConfig?: DashboardTableSeedConfig;
     description?: string;
     searchable?: boolean;
     system?: boolean;

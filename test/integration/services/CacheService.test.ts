@@ -1,14 +1,13 @@
-const { portalFixture: fixture } = require("../../helpers/portalFixture.cjs");
 describe('The CacheService', function () {
   before(function (done) {
-    fixture.services.CacheService.set('fresh', 'data');
+    CacheService.set('fresh', 'data');
     done();
   });
 
   it('should return non-null fresh data, null on non-existent data', function (done) {
-     fixture.services.CacheService.get('fresh').subscribe(function(data) {
+     CacheService.get('fresh').subscribe(function(data) {
        expect(data).to.equal('data');
-       fixture.services.CacheService.get('nothere').subscribe(function(nullData) {
+       CacheService.get('nothere').subscribe(function(nullData) {
          expect(nullData).to.be.null;
          done();
        });
@@ -16,10 +15,9 @@ describe('The CacheService', function () {
   });
 
   it('persists best-effort creates and updates for a separate cache instance', async function () {
-    const { getCacheEntryRepository } = require('@researchdatabox/redbox-core');
-    const CacheModule = require('@researchdatabox/redbox-core/dist/services/CacheService');
+    const { getCacheEntryRepository, CacheService: CacheModule } = require('@researchdatabox/redbox-core');
     const { firstValueFrom } = require('rxjs');
-    const repository = getCacheEntryRepository(fixture.owner);
+    const repository = getCacheEntryRepository();
     const name = 'p2-service-persistence';
     async function waitForData(expected: unknown) {
       const deadline = Date.now() + 5000;
@@ -30,26 +28,22 @@ describe('The CacheService', function () {
       }
       throw new Error('Best-effort cache write did not complete during the test');
     }
-    const readers = [];
     try {
-      expect(fixture.services.CacheService.set(name, 'first')).to.equal(undefined);
+      expect(CacheService.set(name, 'first')).to.equal(undefined);
       await waitForData('first');
-      const reader = new CacheModule.Services.Cache({ entries: () => repository, config: fixture.config, log: fixture.log });
-      readers.push(reader);
+      const reader = new CacheModule.Services.Cache();
       await reader.bootstrap();
       expect(await firstValueFrom(reader.get(name))).to.equal('first');
-      expect(fixture.services.CacheService.set(name, false)).to.equal(undefined);
+      expect(CacheService.set(name, false)).to.equal(undefined);
       await waitForData(false);
-      const falsyReader = new CacheModule.Services.Cache({ entries: () => repository, config: fixture.config, log: fixture.log });
-      readers.push(falsyReader);
+      const falsyReader = new CacheModule.Services.Cache();
       await falsyReader.bootstrap();
       expect(await firstValueFrom(falsyReader.get(name))).to.equal(false);
-      fixture.services.CacheService.set(name, null, 0);
+      CacheService.set(name, null, 0);
       const row = await waitForData(null);
       expect(typeof row.id).to.equal('string');
       expect(typeof row.ts_added).to.equal('number');
     } finally {
-      for (const reader of readers) reader.cache?.close();
       const row = await repository.findByName(name);
       if (row) await repository.deleteById(row.id);
     }

@@ -3,7 +3,13 @@ import { mkdtemp, mkdir, writeFile, rm } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { discoverInstalledExtensions, extensionRegistration, loadExtensionModule } from '../../src/extensions/loading';
+import {
+  discoverInstalledExtensions,
+  ExtensionError,
+  extensionRegistration,
+  loadExtensionModule,
+} from '../../src/extensions/loading';
+import { loadExtensions, orderExtensionProviders } from '../../src/extensions/resolution';
 
 describe('installed async extensions', () => {
   let root: string;
@@ -67,7 +73,7 @@ describe('installed async extensions', () => {
       await fixture(
         name,
         { exports, redbox: { extension: entry } },
-        `exports.registerRedboxExtension = () => ${JSON.stringify(name)};`
+        'exports.registerRedboxExtension = () => require("./package.json").name;'
       );
     }
     await writeFile(
@@ -131,5 +137,122 @@ describe('installed async extensions', () => {
     assert.equal((await discoverInstalledExtensions(root, { includeDevDependencies: true })).extensions.length, 1);
     await writeFile(path.join(root, 'package.json'), JSON.stringify({ dependencies: { absent: '1.0.0' } }));
     await assert.rejects(discoverInstalledExtensions(root), /Extension absent: declared dependency is not installed/);
+  });
+
+  it('awaits direct registrations without importing transitive packages or activating factories', async () => {
+    await fixture('indirect', {}, 'throw new Error("unexpected import")');
+    await fixture(
+      'direct',
+      { dependencies: { indirect: '1' } },
+      'exports.registerRedboxExtension = async () => ({ apiVersion: 1, modules: [{ name: "offline", create() { throw new Error("activated") } }] })'
+    );
+    await writeFile(path.join(root, 'package.json'), JSON.stringify({ dependencies: { direct: '1' } }));
+    const result = await loadExtensions(root);
+    assert.deepEqual(
+      result.providers.map(item => item.name),
+      ['direct']
+    );
+    assert.equal(result.modules[0].declaration.name, 'offline');
+  });
+
+  it('rejects malformed installation and package metadata without echoing values', async () => {
+    const file = path.join(root, 'package.json');
+    const sanitized = (error: unknown) =>
+      error instanceof Error && error.name === 'ExtensionError' && !error.message.includes('privateValue');
+    for (const data of [
+      'privateValue',
+      'null',
+      '{"dependencies":["privateValue"]}',
+      '{"dependencies":{"..":"privateValue"}}',
+      '{"hookLoadPriority":[{"privateValue":1}]}',
+    ]) {
+      await writeFile(file, data);
+      await assert.rejects(discoverInstalledExtensions(root), sanitized);
+    }
+    await writeFile(file, JSON.stringify({ dependencies: { broken: '1' } }));
+    for (const redbox of ['privateValue', { extension: ['privateValue'] }]) {
+      await fixture('broken', { redbox }, '');
+      await assert.rejects(discoverInstalledExtensions(root), sanitized);
+    }
+    await fixture('broken', {}, 'exports.registerRedboxExtension = async () => { throw Error("privateValue") }');
+    await assert.rejects(loadExtensions(root), sanitized);
+  });
+
+  it('redacts installed CommonJS and ESM registration getter failures', async () => {
+    for (const [name, type, source] of [
+      ['cjs-getter', 'commonjs', 'module.exports = { get registerRedboxExtension() { throw Error("privateValue") } }'],
+      ['esm-getter', 'module', 'export default { get registerRedboxExtension() { throw Error("privateValue") } }'],
+    ] as const) {
+      await fixture(name, { type }, source);
+      await writeFile(path.join(root, 'package.json'), JSON.stringify({ dependencies: { [name]: '1' } }));
+      await assert.rejects(
+        loadExtensions(root),
+        error =>
+          error instanceof ExtensionError &&
+          error.provider === name &&
+          !error.message.includes('privateValue') &&
+          !error.cause
+      );
+    }
+  });
+
+  it('guards named and default export getters without trusting package-thrown ExtensionErrors', () => {
+    const get = () => {
+      throw new ExtensionError('spoofed', 'privateValue');
+    };
+    const named = Object.defineProperty({}, 'registerRedboxExtension', { get });
+    for (const entrypoint of [named, Object.defineProperty({}, 'default', { get }), { default: named }]) {
+      assert.throws(
+        () => extensionRegistration(entrypoint, 'installed'),
+        error =>
+          error instanceof ExtensionError &&
+          error.provider === 'installed' &&
+          !error.message.includes('privateValue') &&
+          !error.cause
+      );
+    }
+    const register = () => 42;
+    const entrypoint = {
+      get registerRedboxExtension() {
+        return register;
+      },
+    };
+    assert.equal(extensionRegistration(entrypoint, 'installed')(), 42);
+    assert.equal(
+      extensionRegistration(
+        {
+          get default() {
+            return entrypoint;
+          },
+        },
+        'installed'
+      )(),
+      42
+    );
+  });
+
+  it('agrees on first priority after trimming installed and offline entries without mutating input', async () => {
+    const priority = Object.freeze([' first ', 'second', 'first']);
+    const dependencies = { first: '1', second: '1' };
+    for (const name of Object.keys(dependencies))
+      await fixture(name, {}, 'exports.registerRedboxExtension = () => ({ apiVersion: 1 })');
+    await writeFile(path.join(root, 'package.json'), JSON.stringify({ dependencies, hookLoadPriority: priority }));
+    assert.deepEqual((await discoverInstalledExtensions(root)).hookLoadPriority, ['first', 'second']);
+    const installed = (await loadExtensions(root)).providers;
+    assert.deepEqual(
+      installed.map(provider => provider.name),
+      ['second', 'first']
+    );
+    const providers = Object.freeze([...installed].reverse());
+    assert.deepEqual(orderExtensionProviders(providers, priority), installed);
+    assert.deepEqual(orderExtensionProviders(providers, ['first', 'second', 'first']), installed);
+    assert.throws(() => orderExtensionProviders(providers, [' unknown ']), /undiscovered extension/);
+    assert.throws(
+      () => orderExtensionProviders(providers, new Array(1)),
+      error =>
+        error instanceof ExtensionError &&
+        error.provider === 'installation' &&
+        error.message.includes('hookLoadPriority')
+    );
   });
 });

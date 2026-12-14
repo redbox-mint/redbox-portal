@@ -1,4 +1,5 @@
 import { PassThrough, Readable, Writable } from 'node:stream';
+import { ReadableStream, WritableStream } from 'node:stream/web';
 import { posix as pathPosix, relative } from 'node:path';
 import type { Services as StorageManagerServices } from '../StorageManagerService';
 
@@ -102,25 +103,51 @@ function getEntryKey(value: unknown): string {
   return String(value.key ?? value.prefix ?? '');
 }
 
-function isMissingDiskError(error: unknown): boolean {
-  const code =
-    error != null && typeof error === 'object'
-      ? String((error as NodeJS.ErrnoException).code ?? (error as Error).name ?? '').toUpperCase()
-      : '';
-  const message = error instanceof Error ? error.message.toLowerCase() : String(error).toLowerCase();
-  return (
-    code === 'ENOENT' ||
-    code.includes('NOSUCHKEY') ||
-    code.includes('CANNOT_READ_FILE') ||
-    code.includes('NOT_FOUND') ||
-    message.includes('no such file') ||
-    message.includes('not found') ||
-    message.includes('cannot read file') ||
-    message.includes('does not exist')
-  );
+const MISSING_FILE_CODES = new Set([
+  'ENOENT', 'NOSUCHKEY', 'NOTFOUND', 'FILENOTFOUND', 'E_FILE_NOT_FOUND', 'E_OBJECT_NOT_FOUND',
+]);
+const FLYDRIVE_WRAPPER_CODES = new Set([
+  'E_CANNOT_READ_FILE', 'CANNOT_READ_FILE', 'E_CANNOT_GET_METADATA', 'E_CANNOT_CHECK_FILE_EXISTENCE',
+]);
+
+// A 404 alone can also mean that the bucket or endpoint is missing. Only
+// driver-specific object errors authorize creation, even under a FlyDrive wrapper.
+export function isMissingObjectError(error: unknown): boolean {
+  const seen = new Set<object>();
+  let current = error;
+  let missing = false;
+  while (current != null && typeof current === 'object' && !seen.has(current)) {
+    seen.add(current);
+    const err = current as {
+      code?: unknown;
+      Code?: unknown;
+      name?: unknown;
+      cause?: unknown;
+      status?: unknown;
+      statusCode?: unknown;
+      response?: { status?: unknown };
+      $metadata?: { httpStatusCode?: unknown };
+    };
+    const code = String(err.Code ?? err.code ?? '').toUpperCase();
+    const name = String(err.name ?? '').toUpperCase();
+    const wrapper = FLYDRIVE_WRAPPER_CODES.has(code);
+    // FlyDrive's Exception sets status=500 even for an underlying ENOENT.
+    const status = Number(err.$metadata?.httpStatusCode ?? err.response?.status ?? err.statusCode ?? err.status);
+    const defaultWrapperStatus = wrapper && name === 'EXCEPTION' && status === 500 && err.status === 500;
+    if (status >= 400 && status !== 404 && !defaultWrapperStatus) return false;
+    if (!wrapper && code && !MISSING_FILE_CODES.has(code)) return false;
+    if (name && name !== 'ERROR' && name !== 'EXCEPTION' && !MISSING_FILE_CODES.has(name) &&
+        !FLYDRIVE_WRAPPER_CODES.has(name)) return false;
+    if (MISSING_FILE_CODES.has(code) || MISSING_FILE_CODES.has(name)) missing = true;
+    current = err.cause;
+  }
+  return missing;
 }
 
-export function createStorageManagerOcflStoreClass(OcflStore: OcflStoreConstructor) {
+export function createStorageManagerOcflStoreClass(
+  OcflStore: OcflStoreConstructor,
+  onReadFailure?: (error: unknown) => void
+) {
   return class StorageManagerOcflStore extends OcflStore {
     readonly prefix: string;
     readonly disk: StorageManagerServices.IDisk;
@@ -133,11 +160,13 @@ export function createStorageManagerOcflStoreClass(OcflStore: OcflStoreConstruct
       super(options as unknown as Record<string, unknown>);
       this.prefix = normalizePrefix(options.prefix);
       this.disk = options.disk;
+      const keyEncoding = options.keyEncoding ?? 'flydrive';
       const underlyingDriver = (options.disk as DiskWithDriver).driver;
-      this.ioDisk = options.keyEncoding === 'raw' && underlyingDriver != null ? underlyingDriver : options.disk;
+      // FlyDrive's normalizer rejects both '%' (encoded markers) and '=' (raw markers).
+      this.ioDisk = underlyingDriver ?? options.disk;
       this.root = options.root;
       this.workspace = options.workspace;
-      this.keyEncoding = options.keyEncoding ?? 'flydrive';
+      this.keyEncoding = keyEncoding;
     }
 
     keyFor(filePath: string): string {
@@ -184,7 +213,7 @@ export function createStorageManagerOcflStoreClass(OcflStore: OcflStoreConstruct
           isDirectory: () => false,
         };
       } catch (error) {
-        if (!isMissingDiskError(error)) {
+        if (!isMissingObjectError(error)) {
           throw error;
         }
       }
@@ -232,12 +261,12 @@ export function createStorageManagerOcflStoreClass(OcflStore: OcflStoreConstruct
       return writable;
     }
 
-    async createReadable(filePath: string): Promise<NodeJS.ReadableStream> {
-      return this.createReadStream(filePath);
+    async createReadable(filePath: string): Promise<ReadableStream> {
+      return Readable.toWeb(await this.ioDisk.getStream(this.keyFor(filePath)));
     }
 
-    async createWritable(filePath: string): Promise<NodeJS.WritableStream> {
-      return this.createWriteStream(filePath);
+    async createWritable(filePath: string): Promise<WritableStream> {
+      return Writable.toWeb(await this.createWriteStream(filePath) as Writable);
     }
 
     async readFile(
@@ -251,19 +280,24 @@ export function createStorageManagerOcflStoreClass(OcflStore: OcflStoreConstruct
         }
         return await this.ioDisk.getBytes(key);
       } catch (error) {
-        if (isMissingDiskError(error)) {
+        if (isMissingObjectError(error)) {
           throw toError('ENOENT', filePath);
         }
+        onReadFailure?.(error);
         throw error;
       }
     }
 
     async writeFile(
       filePath: string,
-      data: string | Uint8Array | Readable,
+      data: string | Uint8Array | Readable | ReadableStream,
       options?: Record<string, unknown>
     ): Promise<void> {
       const key = this.keyFor(filePath);
+      if (data instanceof ReadableStream) {
+        await this.ioDisk.putStream(key, Readable.fromWeb(data), options);
+        return;
+      }
       if (data instanceof Readable) {
         await this.ioDisk.putStream(key, data, options);
         return;

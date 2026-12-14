@@ -10,3 +10,13 @@ export interface PersistenceOwner {
   readonly config: PersistenceConfiguration;
   readonly log: { warn(message: string): void };
 }
+
+/** Public lifecycle diagnostics do not depend on host or driver declarations. */
+export interface PersistenceStatus {
+  ready: boolean;
+  cleanupPending: boolean;
+  resources: string[];
+  operations: number;
+  prismaClients: number;
+  pools: number;
+}

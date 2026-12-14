@@ -1,3 +1,5 @@
+import type { MetadataValueTypes } from '../form-config.outline';
+import type { EditorDiagnostic } from "../../schema-assist.model";
 import {
     FieldComponentConfigFrameKindType,
     FieldComponentConfigKindType,
@@ -70,6 +72,8 @@ export interface TypeaheadInputFieldComponentConfigCommonFrame extends FieldComp
     labelField?: string;
     labelTemplate?: string;
     valueField?: string;
+    /** In scalar value mode, display the option value in the input after selection. */
+    displayValueOnSelect?: boolean;
     minChars?: number;
     debounceMs?: number;
     maxResults?: number;
@@ -82,6 +86,13 @@ export interface TypeaheadInputFieldComponentConfigCommonFrame extends FieldComp
      */
     valueMode?: TypeaheadValueMode;
     optionObjectFields?: TypeaheadOptionObjectFields;
+    /**
+     * Store unmatched text as a string in object mode. Also accepts historical strings
+     * when requireSelection prevents entry of new free text.
+     */
+    freeTextValueMode?: "string";
+    /** Stored property shapes, including legacy properties that are no longer selected. */
+    optionObjectPropertyTypes?: Readonly<Record<string, MetadataValueTypes>>;
     cacheResults?: boolean;
     multiSelect?: boolean;
     placeholder?: string;
@@ -92,6 +103,8 @@ export interface TypeaheadInputFieldComponentConfigCommonFrame extends FieldComp
     noResultsMessageKey?: string;
     readOnlyAfterSelect?: boolean;
     historicalVocabMode?: HistoricalVocabMode;
+    /** Server inspection output. Recomputed from the scoped alias, never trusted for execution. */
+    lookupDiagnostics?: EditorDiagnostic[];
 }
 
 export interface TypeaheadStaticSourceConfigFrame extends TypeaheadInputFieldComponentConfigCommonFrame {

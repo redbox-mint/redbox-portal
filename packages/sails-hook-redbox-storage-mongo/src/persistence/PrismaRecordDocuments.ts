@@ -1,6 +1,7 @@
 import {
   prismaModelFilter,
   prismaRecordFieldOperations,
+  decodeRecordMetadata,
   prismaRecordValues,
   prismaRecordSnapshot,
 } from '@researchdatabox/redbox-core';
@@ -18,6 +19,7 @@ export function prismaRecordDocuments(
   name: 'record' | 'deletedrecord' | 'recordidentity'
 ): RecordDocuments {
   const model = client.orm[name];
+  const decode = <T extends Document | null>(row: T) => (name === 'recordidentity' ? row : decodeRecordMetadata(row));
   const list: RecordDocuments['list'] = async <T = Document>(
     where: Document,
     options: Parameters<RecordDocuments['list']>[1] = {}
@@ -33,7 +35,7 @@ export function prismaRecordDocuments(
         .sort(order as Record<string, 1 | -1>);
       const skipped = options.skip ? sorted.skip(options.skip) : sorted;
       const bounded = limit ? skipped.limit(limit) : skipped;
-      return (await (await client.runtime()).query(bounded.build()).toArray()) as T[];
+      return (await (await client.runtime()).query(bounded.build()).toArray()).map(decode) as T[];
     }
     let query = model.where(prismaModelFilter(where));
     if (order) query = query.orderBy(order as Record<string, 1 | -1>);
@@ -41,16 +43,18 @@ export function prismaRecordDocuments(
     if (limit) query = query.limit(limit);
     // Only the declared model fields can be returned. T is private protocol
     // projection typing, never an alternative database representation.
-    return (await query.all().toArray()) as T[];
+    return (await query.all().toArray()).map(decode) as T[];
   };
   return {
     list,
-    findOne: where => model.where(prismaModelFilter(where)).first(),
+    findOne: async where => decode(await model.where(prismaModelFilter(where)).first()),
     insertOne: values => model.create(prismaRecordValues(values)),
-    findOneAndUpdate: (where, update) =>
-      model.where(prismaModelFilter(where)).update(() => prismaRecordFieldOperations(update)),
-    findOneAndDelete: where =>
-      name === 'record' ? prismaRecordSnapshot(client, where, true) : model.where(prismaModelFilter(where)).delete(),
+    findOneAndUpdate: async (where, update) =>
+      decode(await model.where(prismaModelFilter(where)).update(() => prismaRecordFieldOperations(update))),
+    findOneAndDelete: async where =>
+      name === 'record'
+        ? prismaRecordSnapshot(client, where, true)
+        : decode(await model.where(prismaModelFilter(where)).delete()),
     async updateOne(where, update) {
       const row = await model.where(prismaModelFilter(where)).update(() => prismaRecordFieldOperations(update));
       return { matchedCount: row ? 1 : 0 };

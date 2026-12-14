@@ -17,7 +17,10 @@
 // with this program; if not, write to the Free Software Foundation, Inc.,
 // 51 Franklin Street, Fifth Floor, Boston, MA 02110-1301 USA.
 
-import {find, findByPointer, formatJsonPointer} from '@jsonjoy.com/json-pointer';
+// Avoid the CommonJS barrel's re-export helpers, which retain a second tslib in browser bundles.
+import { find } from '@jsonjoy.com/json-pointer/lib/find.js';
+import { findByPointer } from '@jsonjoy.com/json-pointer/lib/findByPointer/v5.js';
+import { formatJsonPointer } from '@jsonjoy.com/json-pointer/lib/util.js';
 import {arrayStartsWithArray} from "../helpers";
 
 // Shared lineage path helpers and types.

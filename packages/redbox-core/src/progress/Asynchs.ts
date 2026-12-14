@@ -17,24 +17,22 @@
 // with this program; if not, write to the Free Software Foundation, Inc.,
 // 51 Franklin Street, Fifth Floor, Boston, MA 02110-1301 USA.
 
-import { Observable, defer } from 'rxjs';
+import { defer, Observable } from 'rxjs';
 import _ from 'lodash';
+import { DateTime } from 'luxon';
 import type { ProgressRepositories } from '../persistence/progress/ProgressRepositories';
 
-import { DateTime } from 'luxon';
+type Repository = Pick<ProgressRepositories['progress'], 'startProgress' | 'reviseProgress' | 'listProgress'>;
+
+// Cache settlement, including rejection, for this call only. Unsubscribing cannot undo a write.
+function once<T>(operation: () => Promise<T>): Observable<T> {
+  let pending: Promise<T> | undefined;
+  return defer(() => (pending ??= Promise.resolve().then(operation)));
+}
 
 export namespace Services {
-  /**
-   * Asynch related functions...
-   *
-   * Author: <a href='https://github.com/shilob' target='_blank'>Shilo Banihit</a>
-   */
-  function once<T>(operation: () => Promise<T>): Observable<T> {
-    let pending: Promise<T> | undefined;
-    return defer(() => (pending ??= Promise.resolve().then(operation)));
-  }
   export class Asynchs {
-    constructor(protected readonly repository: ProgressRepositories['progress']) {}
+    constructor(protected readonly repository: Repository) {}
 
     public start(progressObj: Record<string, unknown>): Observable<Record<string, unknown>> {
       if (_.isEmpty(progressObj.date_started) || _.isUndefined(progressObj.date_completed)) {
@@ -55,13 +53,10 @@ export namespace Services {
       progressId: string,
       progressObj: Record<string, unknown> | null = null
     ): Observable<Record<string, unknown>[]> {
-      if (progressObj) {
-        progressObj.date_completed = DateTime.local().toFormat('yyyy-LL-dd HH:mm:ss');
-      } else {
-        progressObj = { date_completed: DateTime.local().toFormat('yyyy-LL-dd HH:mm:ss') };
-      }
-      progressObj.status = 'finished';
-      return once(() => this.repository.reviseProgress({ id: progressId }, progressObj!));
+      const patch = progressObj ?? {};
+      patch.date_completed = DateTime.local().toFormat('yyyy-LL-dd HH:mm:ss');
+      patch.status = 'finished';
+      return once(() => this.repository.reviseProgress({ id: progressId }, patch));
     }
 
     public get(criteria: Record<string, unknown>): Observable<Record<string, unknown>[]> {
