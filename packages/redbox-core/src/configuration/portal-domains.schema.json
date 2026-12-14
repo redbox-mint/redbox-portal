@@ -1260,7 +1260,9 @@
         "homePanels": { "$ref": "#/definitions/BrandingHomePanelsConfig" },
         "adminSidebar": { "$ref": "#/definitions/BrandingAdminSidebarConfig" },
         "doiPublishing": { "$ref": "#/definitions/DoiPublishingConfigData" },
-        "figsharePublishing": { "$ref": "#/definitions/FigsharePublishingConfigData" },
+        "figsharePublishing": {
+          "$ref": "#/definitions/%7Bprocessing%3F%3A%7Benabled%3F%3Aboolean%7Cundefined%3BcoalesceMs%3F%3Anumber%7Cundefined%3BleaseMs%3F%3Anumber%7Cundefined%3BheartbeatMs%3F%3Anumber%7Cundefined%3BmaxAttempts%3F%3Anumber%7Cundefined%3BretryBaseMs%3F%3Anumber%7Cundefined%3BobservationMs%3F%3Anumber%7Cundefined%3BcleanupMs%3F%3Anumber%7Cundefined%3BserviceUsername%3F%3Astring%7Cundefined%3BserviceUserType%3F%3Astring%7Cundefined%3B%7D%7Cundefined%3Bimpersonation%3F%3A%7Benabled%3F%3Aboolean%7Cundefined%3BinstitutionalIdPath%3F%3Astring%7Cundefined%3BemailPath%3F%3Astring%7Cundefined%3BallowEmailFallback%3F%3Aboolean%7Cundefined%3Boperations%3F%3A%7Bassets%3F%3AFigshareActor%7Cundefined%3Bcreate%3F%3AFigshareActor%7Cundefined%3Bmetadata%3F%3AFigshareActor%7Cundefined%3Bpublish%3F%3AFigshareActor%7Cundefined%3Bread%3F%3AFigshareActor%7Cundefined%3Brecovery%3F%3AFigshareActor%7Cundefined%3Bembargo%3F%3AFigshareActor%7Cundefined%3B%7D%7Cundefined%3B%7D%7Cundefined%3Benabled%3F%3Aboolean%7Cundefined%3Bconnection%3F%3A%7BbaseUrl%3F%3Astring%7Cundefined%3BfrontEndUrl%3F%3Astring%7Cundefined%3Btoken%3F%3Astring%7Cundefined%3BtimeoutMs%3F%3Anumber%7Cundefined%3BoperationTimeouts%3F%3A%7BmetadataMs%3F%3Anumber%7Cundefined%3BuploadInitMs%3F%3Anumber%7Cundefined%3BuploadPartMs%3F%3Anumber%7Cundefined%3BpublishMs%3F%3Anumber%7Cundefined%3B%7D%7Cundefined%3Bretry%3F%3A%7BmaxAttempts%3F%3Anumber%7Cundefined%3BbaseDelayMs%3F%3Anumber%7Cundefined%3BmaxDelayMs%3F%3Anumber%7Cundefined%3BretryOnStatusCodes%3F%3Anumber%5B%5D%7Cundefined%3BretryOnMethods%3F%3Astring%5B%5D%7Cundefined%3B%7D%7Cundefined%3B%7D%7Cundefined%3Barticle%3F%3A%7BitemType%3F%3AFigshareArticleItemType%7Cundefined%3BgroupId%3F%3Anumber%7Cundefined%3BpublishMode%3F%3A%22manual%22%7C%22immediate%22%7C%22afterUploadsComplete%22%7Cundefined%3BrepublishOnMetadataChange%3F%3Aboolean%7Cundefined%3BrepublishOnAssetChange%3F%3Aboolean%7Cundefined%3BcurationLock%3F%3A%7Benabled%3F%3Aboolean%7Cundefined%3BstatusField%3F%3Astring%7Cundefined%3BtargetValue%3F%3Astring%7Cundefined%3B%7D%7Cundefined%3B%7D%7Cundefined%3Brecord%3F%3A%7BarticleIdPath%3F%3Astring%7Cundefined%3BdataLocationsPath%3F%3Astring%7Cundefined%3BstatusPath%3F%3Astring%7Cundefined%3BerrorPath%3F%3Astring%7Cundefined%3BsyncStatePath%3F%3Astring%7Cundefined%3BallFilesUploadedPath%3F%3Astring%7Cundefined%3B%7D%7Cundefined%3Bselection%3F%3A%7BattachmentMode%3F%3A%22all%22%7C%22selectedOnly%22%7Cundefined%3BurlMode%3F%3A%22all%22%7C%22selectedOnly%22%7Cundefined%3BselectedFlagPath%3F%3Astring%7Cundefined%3B%7D%7Cundefined%3Bauthors%3F%3A%7BcontributorPaths%3F%3Astring%5B%5D%7Cundefined%3BuniqueBy%3F%3A%22username%22%7C%22email%22%7C%22none%22%7C%22orcid%22%7Cundefined%3BexternalNameField%3F%3Astring%7Cundefined%3BmaxInlineAuthors%3F%3Anumber%7Cundefined%3BemailTransform%3F%3A%7Bprefix%3F%3Astring%7Cundefined%3BdomainOverride%3F%3Astring%7Cundefined%3B%7D%7Cundefined%3Blookup%3F%3AAuthorLookupRule%5B%5D%7Cundefined%3B%7D%7Cundefined%3Bmetadata%3F%3A%7Btitle%3F%3AHandlebarsBinding%7CJsonataBinding%7CCrosswalkBinding%7CPartial%3CPathBinding%3E%7Cundefined%3Bdescription%3F%3AHandlebarsBinding%7CJsonataBinding%7CCrosswalkBinding%7CPartial%3CPathBinding%3E%7Cundefined%3Bkeywords%3F%3AHandlebarsBinding%7CJsonataBinding%7CCrosswalkBinding%7CPartial%3CPathBinding%3E%7Cundefined%3Bfunding%3F%3AHandlebarsBinding%7CJsonataBinding%7CCrosswalkBinding%7CPartial%3CPathBinding%3E%7Cundefined%3Blicense%3F%3A%7Bsource%3F%3AHandlebarsBinding%7CJsonataBinding%7CCrosswalkBinding%7CPartial%3CPathBinding%3E%7Cundefined%3BmatchBy%3F%3A%22urlContains%22%7C%22nameExact%22%7C%22valueExact%22%7Cundefined%3Brequired%3F%3Aboolean%7Cundefined%3B%7D%7Cundefined%3Bcategories%3F%3A%7Bsource%3F%3AHandlebarsBinding%7CJsonataBinding%7CCrosswalkBinding%7CPartial%3CPathBinding%3E%7Cundefined%3B%7D%7Cundefined%3BrelatedResource%3F%3A%7Btitle%3F%3AHandlebarsBinding%7CJsonataBinding%7CCrosswalkBinding%7CPartial%3CPathBinding%3E%7Cundefined%3Bdoi%3F%3AHandlebarsBinding%7CJsonataBinding%7CCrosswalkBinding%7CPartial%3CPathBinding%3E%7Cundefined%3B%7D%7Cundefined%3BcustomFields%3F%3ACustomFieldBinding%5B%5D%7Cundefined%3B%7D%7Cundefined%3Bcategories%3F%3A%7BmappingTable%3F%3A%7BsourceCode%3Astring%3BfigshareCategoryId%3Anumber%3B%7D%5B%5D%7Cundefined%3BallowUnmapped%3F%3Aboolean%7Cundefined%3B%7D%7Cundefined%3Bassets%3F%3A%7BenableHostedFiles%3F%3Aboolean%7Cundefined%3BenableLinkFiles%3F%3Aboolean%7Cundefined%3Bstaging%3F%3A%7Bdisk%3F%3Astring%7Cundefined%3BkeyPrefix%3F%3Astring%7Cundefined%3BcleanupPolicy%3F%3A%22deleteAfterSuccess%22%7C%22retainForRetry%22%7Cundefined%3B%7D%7Cundefined%3B%7D%7Cundefined%3Bembargo%3F%3A%7Bmode%3F%3A%22none%22%7C%22recordDriven%22%7Cundefined%3BforceSync%3F%3Aboolean%7Cundefined%3BaccessRights%3F%3A%7BaccessRights%3F%3AHandlebarsBinding%7CJsonataBinding%7CCrosswalkBinding%7CPartial%3CPathBinding%3E%7Cundefined%3BembargoType%3F%3AHandlebarsBinding%7CJsonataBinding%7CCrosswalkBinding%7CPartial%3CPathBinding%3E%7Cundefined%3BfullEmbargoUntil%3F%3AHandlebarsBinding%7CJsonataBinding%7CCrosswalkBinding%7CPartial%3CPathBinding%3E%7Cundefined%3Breason%3F%3AHandlebarsBinding%7CJsonataBinding%7CCrosswalkBinding%7CPartial%3CPathBinding%3E%7Cundefined%3B%7D%7Cundefined%3B%7D%7Cundefined%3Bqueue%3F%3A%7BpublishAfterUploadDelay%3F%3Astring%7Cundefined%3BuploadedFilesCleanupDelay%3F%3Astring%7Cundefined%3B%7D%7Cundefined%3Bworkflow%3F%3A%7BtransitionJob%3F%3A%7Benabled%3F%3Aboolean%7Cundefined%3BnamedQuery%3F%3Astring%7Cundefined%3BtargetStep%3F%3Astring%7Cundefined%3BparamMap%3F%3A%7B%5Bx%3Astring%5D%3Aunknown%3B%7D%7Cundefined%3BfigshareTargetFieldKey%3F%3Astring%7Cundefined%3BfigshareTargetFieldValue%3F%3Astring%7Cundefined%3Busername%3F%3Astring%7Cundefined%3BuserType%3F%3Astring%7Cundefined%3B%7D%7Cundefined%3B%7D%7Cundefined%3BwriteBack%3F%3A%7BarticleId%3F%3Astring%7Cundefined%3BarticleUrls%3F%3Astring%5B%5D%7Cundefined%3BextraFields%3F%3AWriteBackBinding%5B%5D%7Cundefined%3B%7D%7Cundefined%3B%7D"
+        },
         "raidPublishing": { "$ref": "#/definitions/RaidPublishingConfigData" },
         "oniPublishing": { "$ref": "#/definitions/OniPublishingConfigData" }
       },
@@ -1592,209 +1594,55 @@
       "required": ["connection", "enabled", "operations", "profiles"]
     },
     "Record<string,DoiProfile>": { "type": "object" },
-    "FigsharePublishingConfigData": {
+    "{processing?:{enabled?:boolean|undefined;coalesceMs?:number|undefined;leaseMs?:number|undefined;heartbeatMs?:number|undefined;maxAttempts?:number|undefined;retryBaseMs?:number|undefined;observationMs?:number|undefined;cleanupMs?:number|undefined;serviceUsername?:string|undefined;serviceUserType?:string|undefined;}|undefined;impersonation?:{enabled?:boolean|undefined;institutionalIdPath?:string|undefined;emailPath?:string|undefined;allowEmailFallback?:boolean|undefined;operations?:{assets?:FigshareActor|undefined;create?:FigshareActor|undefined;metadata?:FigshareActor|undefined;publish?:FigshareActor|undefined;read?:FigshareActor|undefined;recovery?:FigshareActor|undefined;embargo?:FigshareActor|undefined;}|undefined;}|undefined;enabled?:boolean|undefined;connection?:{baseUrl?:string|undefined;frontEndUrl?:string|undefined;token?:string|undefined;timeoutMs?:number|undefined;operationTimeouts?:{metadataMs?:number|undefined;uploadInitMs?:number|undefined;uploadPartMs?:number|undefined;publishMs?:number|undefined;}|undefined;retry?:{maxAttempts?:number|undefined;baseDelayMs?:number|undefined;maxDelayMs?:number|undefined;retryOnStatusCodes?:number[]|undefined;retryOnMethods?:string[]|undefined;}|undefined;}|undefined;article?:{itemType?:FigshareArticleItemType|undefined;groupId?:number|undefined;publishMode?:\"manual\"|\"immediate\"|\"afterUploadsComplete\"|undefined;republishOnMetadataChange?:boolean|undefined;republishOnAssetChange?:boolean|undefined;curationLock?:{enabled?:boolean|undefined;statusField?:string|undefined;targetValue?:string|undefined;}|undefined;}|undefined;record?:{articleIdPath?:string|undefined;dataLocationsPath?:string|undefined;statusPath?:string|undefined;errorPath?:string|undefined;syncStatePath?:string|undefined;allFilesUploadedPath?:string|undefined;}|undefined;selection?:{attachmentMode?:\"all\"|\"selectedOnly\"|undefined;urlMode?:\"all\"|\"selectedOnly\"|undefined;selectedFlagPath?:string|undefined;}|undefined;authors?:{contributorPaths?:string[]|undefined;uniqueBy?:\"username\"|\"email\"|\"none\"|\"orcid\"|undefined;externalNameField?:string|undefined;maxInlineAuthors?:number|undefined;emailTransform?:{prefix?:string|undefined;domainOverride?:string|undefined;}|undefined;lookup?:AuthorLookupRule[]|undefined;}|undefined;metadata?:{title?:HandlebarsBinding|JsonataBinding|CrosswalkBinding|Partial<PathBinding>|undefined;description?:HandlebarsBinding|JsonataBinding|CrosswalkBinding|Partial<PathBinding>|undefined;keywords?:HandlebarsBinding|JsonataBinding|CrosswalkBinding|Partial<PathBinding>|undefined;funding?:HandlebarsBinding|JsonataBinding|CrosswalkBinding|Partial<PathBinding>|undefined;license?:{source?:HandlebarsBinding|JsonataBinding|CrosswalkBinding|Partial<PathBinding>|undefined;matchBy?:\"urlContains\"|\"nameExact\"|\"valueExact\"|undefined;required?:boolean|undefined;}|undefined;categories?:{source?:HandlebarsBinding|JsonataBinding|CrosswalkBinding|Partial<PathBinding>|undefined;}|undefined;relatedResource?:{title?:HandlebarsBinding|JsonataBinding|CrosswalkBinding|Partial<PathBinding>|undefined;doi?:HandlebarsBinding|JsonataBinding|CrosswalkBinding|Partial<PathBinding>|undefined;}|undefined;customFields?:CustomFieldBinding[]|undefined;}|undefined;categories?:{mappingTable?:{sourceCode:string;figshareCategoryId:number;}[]|undefined;allowUnmapped?:boolean|undefined;}|undefined;assets?:{enableHostedFiles?:boolean|undefined;enableLinkFiles?:boolean|undefined;staging?:{disk?:string|undefined;keyPrefix?:string|undefined;cleanupPolicy?:\"deleteAfterSuccess\"|\"retainForRetry\"|undefined;}|undefined;}|undefined;embargo?:{mode?:\"none\"|\"recordDriven\"|undefined;forceSync?:boolean|undefined;accessRights?:{accessRights?:HandlebarsBinding|JsonataBinding|CrosswalkBinding|Partial<PathBinding>|undefined;embargoType?:HandlebarsBinding|JsonataBinding|CrosswalkBinding|Partial<PathBinding>|undefined;fullEmbargoUntil?:HandlebarsBinding|JsonataBinding|CrosswalkBinding|Partial<PathBinding>|undefined;reason?:HandlebarsBinding|JsonataBinding|CrosswalkBinding|Partial<PathBinding>|undefined;}|undefined;}|undefined;queue?:{publishAfterUploadDelay?:string|undefined;uploadedFilesCleanupDelay?:string|undefined;}|undefined;workflow?:{transitionJob?:{enabled?:boolean|undefined;namedQuery?:string|undefined;targetStep?:string|undefined;paramMap?:{[x:string]:unknown;}|undefined;figshareTargetFieldKey?:string|undefined;figshareTargetFieldValue?:string|undefined;username?:string|undefined;userType?:string|undefined;}|undefined;}|undefined;writeBack?:{articleId?:string|undefined;articleUrls?:string[]|undefined;extraFields?:WriteBackBinding[]|undefined;}|undefined;}": {
       "type": "object",
       "properties": {
-        "processing": { "$ref": "#/definitions/FigshareProcessingConfig" },
-        "impersonation": { "$ref": "#/definitions/FigshareImpersonationConfig" },
+        "processing": {
+          "$ref": "#/definitions/%7Benabled%3F%3Aboolean%7Cundefined%3BcoalesceMs%3F%3Anumber%7Cundefined%3BleaseMs%3F%3Anumber%7Cundefined%3BheartbeatMs%3F%3Anumber%7Cundefined%3BmaxAttempts%3F%3Anumber%7Cundefined%3BretryBaseMs%3F%3Anumber%7Cundefined%3BobservationMs%3F%3Anumber%7Cundefined%3BcleanupMs%3F%3Anumber%7Cundefined%3BserviceUsername%3F%3Astring%7Cundefined%3BserviceUserType%3F%3Astring%7Cundefined%3B%7D"
+        },
+        "impersonation": {
+          "$ref": "#/definitions/%7Benabled%3F%3Aboolean%7Cundefined%3BinstitutionalIdPath%3F%3Astring%7Cundefined%3BemailPath%3F%3Astring%7Cundefined%3BallowEmailFallback%3F%3Aboolean%7Cundefined%3Boperations%3F%3A%7Bassets%3F%3AFigshareActor%7Cundefined%3Bcreate%3F%3AFigshareActor%7Cundefined%3Bmetadata%3F%3AFigshareActor%7Cundefined%3Bpublish%3F%3AFigshareActor%7Cundefined%3Bread%3F%3AFigshareActor%7Cundefined%3Brecovery%3F%3AFigshareActor%7Cundefined%3Bembargo%3F%3AFigshareActor%7Cundefined%3B%7D%7Cundefined%3B%7D"
+        },
         "enabled": { "type": "boolean" },
-        "connection": { "$ref": "#/definitions/FigshareConnectionConfig" },
+        "connection": {
+          "$ref": "#/definitions/%7BbaseUrl%3F%3Astring%7Cundefined%3BfrontEndUrl%3F%3Astring%7Cundefined%3Btoken%3F%3Astring%7Cundefined%3BtimeoutMs%3F%3Anumber%7Cundefined%3BoperationTimeouts%3F%3A%7BmetadataMs%3F%3Anumber%7Cundefined%3BuploadInitMs%3F%3Anumber%7Cundefined%3BuploadPartMs%3F%3Anumber%7Cundefined%3BpublishMs%3F%3Anumber%7Cundefined%3B%7D%7Cundefined%3Bretry%3F%3A%7BmaxAttempts%3F%3Anumber%7Cundefined%3BbaseDelayMs%3F%3Anumber%7Cundefined%3BmaxDelayMs%3F%3Anumber%7Cundefined%3BretryOnStatusCodes%3F%3Anumber%5B%5D%7Cundefined%3BretryOnMethods%3F%3Astring%5B%5D%7Cundefined%3B%7D%7Cundefined%3B%7D"
+        },
         "article": {
-          "type": "object",
-          "properties": {
-            "itemType": { "$ref": "#/definitions/FigshareArticleItemType" },
-            "groupId": { "type": "number" },
-            "publishMode": { "enum": ["afterUploadsComplete", "immediate", "manual"], "type": "string" },
-            "republishOnMetadataChange": { "type": "boolean" },
-            "republishOnAssetChange": { "type": "boolean" },
-            "curationLock": {
-              "type": "object",
-              "properties": {
-                "enabled": { "type": "boolean" },
-                "statusField": { "type": "string" },
-                "targetValue": { "type": "string" }
-              },
-              "required": ["enabled", "statusField", "targetValue"]
-            }
-          },
-          "required": ["itemType", "publishMode", "republishOnAssetChange", "republishOnMetadataChange"]
+          "$ref": "#/definitions/%7BitemType%3F%3AFigshareArticleItemType%7Cundefined%3BgroupId%3F%3Anumber%7Cundefined%3BpublishMode%3F%3A%22manual%22%7C%22immediate%22%7C%22afterUploadsComplete%22%7Cundefined%3BrepublishOnMetadataChange%3F%3Aboolean%7Cundefined%3BrepublishOnAssetChange%3F%3Aboolean%7Cundefined%3BcurationLock%3F%3A%7Benabled%3F%3Aboolean%7Cundefined%3BstatusField%3F%3Astring%7Cundefined%3BtargetValue%3F%3Astring%7Cundefined%3B%7D%7Cundefined%3B%7D"
         },
         "record": {
-          "type": "object",
-          "properties": {
-            "articleIdPath": { "type": "string" },
-            "dataLocationsPath": { "type": "string" },
-            "statusPath": { "type": "string" },
-            "errorPath": { "type": "string" },
-            "syncStatePath": { "type": "string" },
-            "allFilesUploadedPath": { "type": "string" }
-          },
-          "required": ["articleIdPath", "dataLocationsPath", "errorPath", "statusPath", "syncStatePath"]
+          "$ref": "#/definitions/%7BarticleIdPath%3F%3Astring%7Cundefined%3BdataLocationsPath%3F%3Astring%7Cundefined%3BstatusPath%3F%3Astring%7Cundefined%3BerrorPath%3F%3Astring%7Cundefined%3BsyncStatePath%3F%3Astring%7Cundefined%3BallFilesUploadedPath%3F%3Astring%7Cundefined%3B%7D"
         },
         "selection": {
-          "type": "object",
-          "properties": {
-            "attachmentMode": { "enum": ["all", "selectedOnly"], "type": "string" },
-            "urlMode": { "enum": ["all", "selectedOnly"], "type": "string" },
-            "selectedFlagPath": { "type": "string" }
-          },
-          "required": ["attachmentMode", "selectedFlagPath", "urlMode"]
+          "$ref": "#/definitions/%7BattachmentMode%3F%3A%22all%22%7C%22selectedOnly%22%7Cundefined%3BurlMode%3F%3A%22all%22%7C%22selectedOnly%22%7Cundefined%3BselectedFlagPath%3F%3Astring%7Cundefined%3B%7D"
         },
         "authors": {
-          "type": "object",
-          "properties": {
-            "contributorPaths": { "type": "array", "items": { "type": "string" } },
-            "uniqueBy": { "enum": ["email", "none", "orcid", "username"], "type": "string" },
-            "externalNameField": { "type": "string" },
-            "maxInlineAuthors": { "type": "number" },
-            "emailTransform": {
-              "type": "object",
-              "properties": { "prefix": { "type": "string" }, "domainOverride": { "type": "string" } }
-            },
-            "lookup": { "type": "array", "items": { "$ref": "#/definitions/AuthorLookupRule" } }
-          },
-          "required": [
-            "contributorPaths",
-            "emailTransform",
-            "externalNameField",
-            "lookup",
-            "maxInlineAuthors",
-            "uniqueBy"
-          ]
+          "$ref": "#/definitions/%7BcontributorPaths%3F%3Astring%5B%5D%7Cundefined%3BuniqueBy%3F%3A%22username%22%7C%22email%22%7C%22none%22%7C%22orcid%22%7Cundefined%3BexternalNameField%3F%3Astring%7Cundefined%3BmaxInlineAuthors%3F%3Anumber%7Cundefined%3BemailTransform%3F%3A%7Bprefix%3F%3Astring%7Cundefined%3BdomainOverride%3F%3Astring%7Cundefined%3B%7D%7Cundefined%3Blookup%3F%3AAuthorLookupRule%5B%5D%7Cundefined%3B%7D"
         },
         "metadata": {
-          "type": "object",
-          "properties": {
-            "title": { "$ref": "#/definitions/ValueBinding" },
-            "description": { "$ref": "#/definitions/ValueBinding" },
-            "keywords": { "$ref": "#/definitions/ValueBinding" },
-            "funding": {
-              "anyOf": [
-                { "$ref": "#/definitions/PathBinding" },
-                { "$ref": "#/definitions/HandlebarsBinding" },
-                { "$ref": "#/definitions/JsonataBinding" },
-                { "$ref": "#/definitions/CrosswalkBinding" }
-              ]
-            },
-            "license": { "$ref": "#/definitions/LicenseBinding" },
-            "categories": { "$ref": "#/definitions/CategoryBinding" },
-            "relatedResource": { "$ref": "#/definitions/RelatedResourceBinding" },
-            "customFields": { "type": "array", "items": { "$ref": "#/definitions/CustomFieldBinding" } }
-          },
-          "required": ["categories", "customFields", "description", "keywords", "license", "title"]
+          "$ref": "#/definitions/%7Btitle%3F%3AHandlebarsBinding%7CJsonataBinding%7CCrosswalkBinding%7CPartial%3CPathBinding%3E%7Cundefined%3Bdescription%3F%3AHandlebarsBinding%7CJsonataBinding%7CCrosswalkBinding%7CPartial%3CPathBinding%3E%7Cundefined%3Bkeywords%3F%3AHandlebarsBinding%7CJsonataBinding%7CCrosswalkBinding%7CPartial%3CPathBinding%3E%7Cundefined%3Bfunding%3F%3AHandlebarsBinding%7CJsonataBinding%7CCrosswalkBinding%7CPartial%3CPathBinding%3E%7Cundefined%3Blicense%3F%3A%7Bsource%3F%3AHandlebarsBinding%7CJsonataBinding%7CCrosswalkBinding%7CPartial%3CPathBinding%3E%7Cundefined%3BmatchBy%3F%3A%22urlContains%22%7C%22nameExact%22%7C%22valueExact%22%7Cundefined%3Brequired%3F%3Aboolean%7Cundefined%3B%7D%7Cundefined%3Bcategories%3F%3A%7Bsource%3F%3AHandlebarsBinding%7CJsonataBinding%7CCrosswalkBinding%7CPartial%3CPathBinding%3E%7Cundefined%3B%7D%7Cundefined%3BrelatedResource%3F%3A%7Btitle%3F%3AHandlebarsBinding%7CJsonataBinding%7CCrosswalkBinding%7CPartial%3CPathBinding%3E%7Cundefined%3Bdoi%3F%3AHandlebarsBinding%7CJsonataBinding%7CCrosswalkBinding%7CPartial%3CPathBinding%3E%7Cundefined%3B%7D%7Cundefined%3BcustomFields%3F%3ACustomFieldBinding%5B%5D%7Cundefined%3B%7D"
         },
         "categories": {
-          "type": "object",
-          "properties": {
-            "mappingTable": {
-              "description": "Consulted only when the categories binding is not a crosswalk binding.",
-              "type": "array",
-              "items": {
-                "type": "object",
-                "properties": { "sourceCode": { "type": "string" }, "figshareCategoryId": { "type": "number" } },
-                "required": ["figshareCategoryId", "sourceCode"]
-              }
-            },
-            "allowUnmapped": { "type": "boolean" }
-          },
-          "required": ["allowUnmapped", "mappingTable"]
+          "$ref": "#/definitions/%7BmappingTable%3F%3A%7BsourceCode%3Astring%3BfigshareCategoryId%3Anumber%3B%7D%5B%5D%7Cundefined%3BallowUnmapped%3F%3Aboolean%7Cundefined%3B%7D"
         },
         "assets": {
-          "type": "object",
-          "properties": {
-            "enableHostedFiles": { "type": "boolean" },
-            "enableLinkFiles": { "type": "boolean" },
-            "staging": {
-              "type": "object",
-              "properties": {
-                "disk": {
-                  "description": "StorageManager disk name used to stage attachments before upload.\nResolved via StorageManagerService.disk(name). Defaults to 'figshare-staging'.",
-                  "type": "string"
-                },
-                "keyPrefix": {
-                  "description": "Key prefix for staged objects on the disk. Default: 'figshare/'.",
-                  "type": "string"
-                },
-                "cleanupPolicy": { "enum": ["deleteAfterSuccess", "retainForRetry"], "type": "string" }
-              },
-              "required": ["cleanupPolicy"]
-            }
-          },
-          "required": ["enableHostedFiles", "enableLinkFiles", "staging"]
+          "$ref": "#/definitions/%7BenableHostedFiles%3F%3Aboolean%7Cundefined%3BenableLinkFiles%3F%3Aboolean%7Cundefined%3Bstaging%3F%3A%7Bdisk%3F%3Astring%7Cundefined%3BkeyPrefix%3F%3Astring%7Cundefined%3BcleanupPolicy%3F%3A%22deleteAfterSuccess%22%7C%22retainForRetry%22%7Cundefined%3B%7D%7Cundefined%3B%7D"
         },
         "embargo": {
-          "type": "object",
-          "properties": {
-            "mode": { "enum": ["none", "recordDriven"], "type": "string" },
-            "forceSync": { "type": "boolean" },
-            "accessRights": { "$ref": "#/definitions/EmbargoBinding" }
-          },
-          "required": ["accessRights", "forceSync", "mode"]
+          "$ref": "#/definitions/%7Bmode%3F%3A%22none%22%7C%22recordDriven%22%7Cundefined%3BforceSync%3F%3Aboolean%7Cundefined%3BaccessRights%3F%3A%7BaccessRights%3F%3AHandlebarsBinding%7CJsonataBinding%7CCrosswalkBinding%7CPartial%3CPathBinding%3E%7Cundefined%3BembargoType%3F%3AHandlebarsBinding%7CJsonataBinding%7CCrosswalkBinding%7CPartial%3CPathBinding%3E%7Cundefined%3BfullEmbargoUntil%3F%3AHandlebarsBinding%7CJsonataBinding%7CCrosswalkBinding%7CPartial%3CPathBinding%3E%7Cundefined%3Breason%3F%3AHandlebarsBinding%7CJsonataBinding%7CCrosswalkBinding%7CPartial%3CPathBinding%3E%7Cundefined%3B%7D%7Cundefined%3B%7D"
         },
         "queue": {
-          "type": "object",
-          "properties": {
-            "publishAfterUploadDelay": { "type": "string" },
-            "uploadedFilesCleanupDelay": { "type": "string" }
-          },
-          "required": ["publishAfterUploadDelay", "uploadedFilesCleanupDelay"]
+          "$ref": "#/definitions/%7BpublishAfterUploadDelay%3F%3Astring%7Cundefined%3BuploadedFilesCleanupDelay%3F%3Astring%7Cundefined%3B%7D"
         },
         "workflow": {
-          "type": "object",
-          "properties": {
-            "transitionJob": {
-              "type": "object",
-              "properties": {
-                "enabled": { "type": "boolean" },
-                "namedQuery": { "type": "string" },
-                "targetStep": { "type": "string" },
-                "paramMap": { "$ref": "#/definitions/Record%3Cstring%2Cunknown%3E" },
-                "figshareTargetFieldKey": { "type": "string" },
-                "figshareTargetFieldValue": { "type": "string" },
-                "username": { "type": "string" },
-                "userType": { "type": "string" }
-              },
-              "required": [
-                "enabled",
-                "figshareTargetFieldKey",
-                "figshareTargetFieldValue",
-                "namedQuery",
-                "paramMap",
-                "targetStep",
-                "userType",
-                "username"
-              ]
-            }
-          },
-          "required": ["transitionJob"]
+          "$ref": "#/definitions/%7BtransitionJob%3F%3A%7Benabled%3F%3Aboolean%7Cundefined%3BnamedQuery%3F%3Astring%7Cundefined%3BtargetStep%3F%3Astring%7Cundefined%3BparamMap%3F%3A%7B%5Bx%3Astring%5D%3Aunknown%3B%7D%7Cundefined%3BfigshareTargetFieldKey%3F%3Astring%7Cundefined%3BfigshareTargetFieldValue%3F%3Astring%7Cundefined%3Busername%3F%3Astring%7Cundefined%3BuserType%3F%3Astring%7Cundefined%3B%7D%7Cundefined%3B%7D"
         },
         "writeBack": {
-          "type": "object",
-          "properties": {
-            "articleId": { "type": "string" },
-            "articleUrls": { "type": "array", "items": { "type": "string" } },
-            "extraFields": { "type": "array", "items": { "$ref": "#/definitions/WriteBackBinding" } }
-          },
-          "required": ["articleId", "articleUrls", "extraFields"]
+          "$ref": "#/definitions/%7BarticleId%3F%3Astring%7Cundefined%3BarticleUrls%3F%3Astring%5B%5D%7Cundefined%3BextraFields%3F%3AWriteBackBinding%5B%5D%7Cundefined%3B%7D"
         }
-      },
-      "required": [
-        "article",
-        "assets",
-        "authors",
-        "categories",
-        "connection",
-        "embargo",
-        "enabled",
-        "metadata",
-        "queue",
-        "record",
-        "selection",
-        "workflow",
-        "writeBack"
-      ]
+      }
     },
-    "FigshareProcessingConfig": {
+    "{enabled?:boolean|undefined;coalesceMs?:number|undefined;leaseMs?:number|undefined;heartbeatMs?:number|undefined;maxAttempts?:number|undefined;retryBaseMs?:number|undefined;observationMs?:number|undefined;cleanupMs?:number|undefined;serviceUsername?:string|undefined;serviceUserType?:string|undefined;}": {
       "type": "object",
       "properties": {
         "enabled": { "type": "boolean" },
@@ -1807,46 +1655,33 @@
         "cleanupMs": { "type": "number" },
         "serviceUsername": { "type": "string" },
         "serviceUserType": { "type": "string" }
-      },
-      "required": [
-        "cleanupMs",
-        "coalesceMs",
-        "enabled",
-        "heartbeatMs",
-        "leaseMs",
-        "maxAttempts",
-        "observationMs",
-        "retryBaseMs",
-        "serviceUserType",
-        "serviceUsername"
-      ]
+      }
     },
-    "FigshareImpersonationConfig": {
+    "{enabled?:boolean|undefined;institutionalIdPath?:string|undefined;emailPath?:string|undefined;allowEmailFallback?:boolean|undefined;operations?:{assets?:FigshareActor|undefined;create?:FigshareActor|undefined;metadata?:FigshareActor|undefined;publish?:FigshareActor|undefined;read?:FigshareActor|undefined;recovery?:FigshareActor|undefined;embargo?:FigshareActor|undefined;}|undefined;}": {
       "type": "object",
       "properties": {
         "enabled": { "type": "boolean" },
         "institutionalIdPath": { "type": "string" },
         "emailPath": { "type": "string" },
         "allowEmailFallback": { "type": "boolean" },
-        "operations": { "$ref": "#/definitions/Record%3CFigshareOperation%2CFigshareActor%3E" }
-      },
-      "required": ["allowEmailFallback", "emailPath", "enabled", "institutionalIdPath", "operations"]
+        "operations": {
+          "$ref": "#/definitions/%7Bassets%3F%3AFigshareActor%7Cundefined%3Bcreate%3F%3AFigshareActor%7Cundefined%3Bmetadata%3F%3AFigshareActor%7Cundefined%3Bpublish%3F%3AFigshareActor%7Cundefined%3Bread%3F%3AFigshareActor%7Cundefined%3Brecovery%3F%3AFigshareActor%7Cundefined%3Bembargo%3F%3AFigshareActor%7Cundefined%3B%7D"
+        }
+      }
     },
-    "Record<FigshareOperation,FigshareActor>": {
+    "{assets?:FigshareActor|undefined;create?:FigshareActor|undefined;metadata?:FigshareActor|undefined;publish?:FigshareActor|undefined;read?:FigshareActor|undefined;recovery?:FigshareActor|undefined;embargo?:FigshareActor|undefined;}": {
       "type": "object",
       "properties": {
-        "assets": { "$ref": "#/definitions/FigshareActor" },
-        "create": { "$ref": "#/definitions/FigshareActor" },
-        "metadata": { "$ref": "#/definitions/FigshareActor" },
-        "publish": { "$ref": "#/definitions/FigshareActor" },
-        "read": { "$ref": "#/definitions/FigshareActor" },
-        "recovery": { "$ref": "#/definitions/FigshareActor" },
-        "embargo": { "$ref": "#/definitions/FigshareActor" }
-      },
-      "required": ["assets", "create", "embargo", "metadata", "publish", "read", "recovery"]
+        "assets": { "enum": ["owner", "token"], "type": "string" },
+        "create": { "enum": ["owner", "token"], "type": "string" },
+        "metadata": { "enum": ["owner", "token"], "type": "string" },
+        "publish": { "enum": ["owner", "token"], "type": "string" },
+        "read": { "enum": ["owner", "token"], "type": "string" },
+        "recovery": { "enum": ["owner", "token"], "type": "string" },
+        "embargo": { "enum": ["owner", "token"], "type": "string" }
+      }
     },
-    "FigshareActor": { "enum": ["owner", "token"], "type": "string" },
-    "FigshareConnectionConfig": {
+    "{baseUrl?:string|undefined;frontEndUrl?:string|undefined;token?:string|undefined;timeoutMs?:number|undefined;operationTimeouts?:{metadataMs?:number|undefined;uploadInitMs?:number|undefined;uploadPartMs?:number|undefined;publishMs?:number|undefined;}|undefined;retry?:{maxAttempts?:number|undefined;baseDelayMs?:number|undefined;maxDelayMs?:number|undefined;retryOnStatusCodes?:number[]|undefined;retryOnMethods?:string[]|undefined;}|undefined;}": {
       "type": "object",
       "properties": {
         "baseUrl": { "type": "string" },
@@ -1857,43 +1692,102 @@
         },
         "timeoutMs": { "type": "number" },
         "operationTimeouts": {
-          "type": "object",
-          "properties": {
-            "metadataMs": { "type": "number" },
-            "uploadInitMs": { "type": "number" },
-            "uploadPartMs": { "type": "number" },
-            "publishMs": { "type": "number" }
-          },
-          "required": ["metadataMs", "publishMs", "uploadInitMs", "uploadPartMs"]
+          "$ref": "#/definitions/%7BmetadataMs%3F%3Anumber%7Cundefined%3BuploadInitMs%3F%3Anumber%7Cundefined%3BuploadPartMs%3F%3Anumber%7Cundefined%3BpublishMs%3F%3Anumber%7Cundefined%3B%7D"
         },
         "retry": {
-          "type": "object",
-          "properties": {
-            "maxAttempts": { "type": "number" },
-            "baseDelayMs": { "type": "number" },
-            "maxDelayMs": { "type": "number" },
-            "retryOnStatusCodes": { "type": "array", "items": { "type": "number" } },
-            "retryOnMethods": { "type": "array", "items": { "type": "string" } }
-          },
-          "required": ["baseDelayMs", "maxAttempts", "maxDelayMs", "retryOnMethods", "retryOnStatusCodes"]
+          "$ref": "#/definitions/%7BmaxAttempts%3F%3Anumber%7Cundefined%3BbaseDelayMs%3F%3Anumber%7Cundefined%3BmaxDelayMs%3F%3Anumber%7Cundefined%3BretryOnStatusCodes%3F%3Anumber%5B%5D%7Cundefined%3BretryOnMethods%3F%3Astring%5B%5D%7Cundefined%3B%7D"
         }
-      },
-      "required": ["baseUrl", "frontEndUrl", "operationTimeouts", "retry", "timeoutMs", "token"]
+      }
     },
-    "FigshareArticleItemType": {
-      "enum": [
-        "code",
-        "dataset",
-        "figure",
-        "fileset",
-        "media",
-        "metadata",
-        "paper",
-        "poster",
-        "presentation",
-        "thesis"
-      ],
-      "type": "string"
+    "{metadataMs?:number|undefined;uploadInitMs?:number|undefined;uploadPartMs?:number|undefined;publishMs?:number|undefined;}": {
+      "type": "object",
+      "properties": {
+        "metadataMs": { "type": "number" },
+        "uploadInitMs": { "type": "number" },
+        "uploadPartMs": { "type": "number" },
+        "publishMs": { "type": "number" }
+      }
+    },
+    "{maxAttempts?:number|undefined;baseDelayMs?:number|undefined;maxDelayMs?:number|undefined;retryOnStatusCodes?:number[]|undefined;retryOnMethods?:string[]|undefined;}": {
+      "type": "object",
+      "properties": {
+        "maxAttempts": { "type": "number" },
+        "baseDelayMs": { "type": "number" },
+        "maxDelayMs": { "type": "number" },
+        "retryOnStatusCodes": { "type": "array", "items": { "type": "number" } },
+        "retryOnMethods": { "type": "array", "items": { "type": "string" } }
+      }
+    },
+    "{itemType?:FigshareArticleItemType|undefined;groupId?:number|undefined;publishMode?:\"manual\"|\"immediate\"|\"afterUploadsComplete\"|undefined;republishOnMetadataChange?:boolean|undefined;republishOnAssetChange?:boolean|undefined;curationLock?:{enabled?:boolean|undefined;statusField?:string|undefined;targetValue?:string|undefined;}|undefined;}": {
+      "type": "object",
+      "properties": {
+        "itemType": {
+          "enum": [
+            "code",
+            "dataset",
+            "figure",
+            "fileset",
+            "media",
+            "metadata",
+            "paper",
+            "poster",
+            "presentation",
+            "thesis"
+          ],
+          "type": "string"
+        },
+        "groupId": { "type": "number" },
+        "publishMode": { "enum": ["afterUploadsComplete", "immediate", "manual"], "type": "string" },
+        "republishOnMetadataChange": { "type": "boolean" },
+        "republishOnAssetChange": { "type": "boolean" },
+        "curationLock": {
+          "$ref": "#/definitions/%7Benabled%3F%3Aboolean%7Cundefined%3BstatusField%3F%3Astring%7Cundefined%3BtargetValue%3F%3Astring%7Cundefined%3B%7D"
+        }
+      }
+    },
+    "{enabled?:boolean|undefined;statusField?:string|undefined;targetValue?:string|undefined;}": {
+      "type": "object",
+      "properties": {
+        "enabled": { "type": "boolean" },
+        "statusField": { "type": "string" },
+        "targetValue": { "type": "string" }
+      }
+    },
+    "{articleIdPath?:string|undefined;dataLocationsPath?:string|undefined;statusPath?:string|undefined;errorPath?:string|undefined;syncStatePath?:string|undefined;allFilesUploadedPath?:string|undefined;}": {
+      "type": "object",
+      "properties": {
+        "articleIdPath": { "type": "string" },
+        "dataLocationsPath": { "type": "string" },
+        "statusPath": { "type": "string" },
+        "errorPath": { "type": "string" },
+        "syncStatePath": { "type": "string" },
+        "allFilesUploadedPath": { "type": "string" }
+      }
+    },
+    "{attachmentMode?:\"all\"|\"selectedOnly\"|undefined;urlMode?:\"all\"|\"selectedOnly\"|undefined;selectedFlagPath?:string|undefined;}": {
+      "type": "object",
+      "properties": {
+        "attachmentMode": { "enum": ["all", "selectedOnly"], "type": "string" },
+        "urlMode": { "enum": ["all", "selectedOnly"], "type": "string" },
+        "selectedFlagPath": { "type": "string" }
+      }
+    },
+    "{contributorPaths?:string[]|undefined;uniqueBy?:\"username\"|\"email\"|\"none\"|\"orcid\"|undefined;externalNameField?:string|undefined;maxInlineAuthors?:number|undefined;emailTransform?:{prefix?:string|undefined;domainOverride?:string|undefined;}|undefined;lookup?:AuthorLookupRule[]|undefined;}": {
+      "type": "object",
+      "properties": {
+        "contributorPaths": { "type": "array", "items": { "type": "string" } },
+        "uniqueBy": { "enum": ["email", "none", "orcid", "username"], "type": "string" },
+        "externalNameField": { "type": "string" },
+        "maxInlineAuthors": { "type": "number" },
+        "emailTransform": {
+          "$ref": "#/definitions/%7Bprefix%3F%3Astring%7Cundefined%3BdomainOverride%3F%3Astring%7Cundefined%3B%7D"
+        },
+        "lookup": { "type": "array", "items": { "$ref": "#/definitions/AuthorLookupRule" } }
+      }
+    },
+    "{prefix?:string|undefined;domainOverride?:string|undefined;}": {
+      "type": "object",
+      "properties": { "prefix": { "type": "string" }, "domainOverride": { "type": "string" } }
     },
     "AuthorLookupRule": {
       "type": "object",
@@ -1960,27 +1854,105 @@
       "enum": ["categoryId", "label", "sourceId"],
       "type": "string"
     },
-    "LicenseBinding": {
+    "{title?:HandlebarsBinding|JsonataBinding|CrosswalkBinding|Partial<PathBinding>|undefined;description?:HandlebarsBinding|JsonataBinding|CrosswalkBinding|Partial<PathBinding>|undefined;keywords?:HandlebarsBinding|JsonataBinding|CrosswalkBinding|Partial<PathBinding>|undefined;funding?:HandlebarsBinding|JsonataBinding|CrosswalkBinding|Partial<PathBinding>|undefined;license?:{source?:HandlebarsBinding|JsonataBinding|CrosswalkBinding|Partial<PathBinding>|undefined;matchBy?:\"urlContains\"|\"nameExact\"|\"valueExact\"|undefined;required?:boolean|undefined;}|undefined;categories?:{source?:HandlebarsBinding|JsonataBinding|CrosswalkBinding|Partial<PathBinding>|undefined;}|undefined;relatedResource?:{title?:HandlebarsBinding|JsonataBinding|CrosswalkBinding|Partial<PathBinding>|undefined;doi?:HandlebarsBinding|JsonataBinding|CrosswalkBinding|Partial<PathBinding>|undefined;}|undefined;customFields?:CustomFieldBinding[]|undefined;}": {
       "type": "object",
       "properties": {
-        "source": { "$ref": "#/definitions/ValueBinding" },
+        "title": {
+          "anyOf": [
+            { "$ref": "#/definitions/HandlebarsBinding" },
+            { "$ref": "#/definitions/JsonataBinding" },
+            { "$ref": "#/definitions/CrosswalkBinding" },
+            { "$ref": "#/definitions/Partial%3CPathBinding%3E" }
+          ]
+        },
+        "description": {
+          "anyOf": [
+            { "$ref": "#/definitions/HandlebarsBinding" },
+            { "$ref": "#/definitions/JsonataBinding" },
+            { "$ref": "#/definitions/CrosswalkBinding" },
+            { "$ref": "#/definitions/Partial%3CPathBinding%3E" }
+          ]
+        },
+        "keywords": {
+          "anyOf": [
+            { "$ref": "#/definitions/HandlebarsBinding" },
+            { "$ref": "#/definitions/JsonataBinding" },
+            { "$ref": "#/definitions/CrosswalkBinding" },
+            { "$ref": "#/definitions/Partial%3CPathBinding%3E" }
+          ]
+        },
+        "funding": {
+          "anyOf": [
+            { "$ref": "#/definitions/HandlebarsBinding" },
+            { "$ref": "#/definitions/JsonataBinding" },
+            { "$ref": "#/definitions/CrosswalkBinding" },
+            { "$ref": "#/definitions/Partial%3CPathBinding%3E" }
+          ]
+        },
+        "license": {
+          "$ref": "#/definitions/%7Bsource%3F%3AHandlebarsBinding%7CJsonataBinding%7CCrosswalkBinding%7CPartial%3CPathBinding%3E%7Cundefined%3BmatchBy%3F%3A%22urlContains%22%7C%22nameExact%22%7C%22valueExact%22%7Cundefined%3Brequired%3F%3Aboolean%7Cundefined%3B%7D"
+        },
+        "categories": {
+          "$ref": "#/definitions/%7Bsource%3F%3AHandlebarsBinding%7CJsonataBinding%7CCrosswalkBinding%7CPartial%3CPathBinding%3E%7Cundefined%3B%7D"
+        },
+        "relatedResource": {
+          "$ref": "#/definitions/%7Btitle%3F%3AHandlebarsBinding%7CJsonataBinding%7CCrosswalkBinding%7CPartial%3CPathBinding%3E%7Cundefined%3Bdoi%3F%3AHandlebarsBinding%7CJsonataBinding%7CCrosswalkBinding%7CPartial%3CPathBinding%3E%7Cundefined%3B%7D"
+        },
+        "customFields": { "type": "array", "items": { "$ref": "#/definitions/CustomFieldBinding" } }
+      }
+    },
+    "Partial<PathBinding>": {
+      "type": "object",
+      "properties": { "kind": { "const": "path", "type": "string" }, "path": { "type": "string" }, "defaultValue": {} }
+    },
+    "{source?:HandlebarsBinding|JsonataBinding|CrosswalkBinding|Partial<PathBinding>|undefined;matchBy?:\"urlContains\"|\"nameExact\"|\"valueExact\"|undefined;required?:boolean|undefined;}": {
+      "type": "object",
+      "properties": {
+        "source": {
+          "anyOf": [
+            { "$ref": "#/definitions/HandlebarsBinding" },
+            { "$ref": "#/definitions/JsonataBinding" },
+            { "$ref": "#/definitions/CrosswalkBinding" },
+            { "$ref": "#/definitions/Partial%3CPathBinding%3E" }
+          ]
+        },
         "matchBy": { "enum": ["nameExact", "urlContains", "valueExact"], "type": "string" },
         "required": { "type": "boolean" }
-      },
-      "required": ["matchBy", "required", "source"]
+      }
     },
-    "CategoryBinding": {
-      "type": "object",
-      "properties": { "source": { "$ref": "#/definitions/ValueBinding" } },
-      "required": ["source"]
-    },
-    "RelatedResourceBinding": {
+    "{source?:HandlebarsBinding|JsonataBinding|CrosswalkBinding|Partial<PathBinding>|undefined;}": {
       "type": "object",
       "properties": {
-        "title": { "$ref": "#/definitions/ValueBinding" },
-        "doi": { "$ref": "#/definitions/ValueBinding" }
-      },
-      "required": ["doi", "title"]
+        "source": {
+          "anyOf": [
+            { "$ref": "#/definitions/HandlebarsBinding" },
+            { "$ref": "#/definitions/JsonataBinding" },
+            { "$ref": "#/definitions/CrosswalkBinding" },
+            { "$ref": "#/definitions/Partial%3CPathBinding%3E" }
+          ]
+        }
+      }
+    },
+    "{title?:HandlebarsBinding|JsonataBinding|CrosswalkBinding|Partial<PathBinding>|undefined;doi?:HandlebarsBinding|JsonataBinding|CrosswalkBinding|Partial<PathBinding>|undefined;}": {
+      "type": "object",
+      "properties": {
+        "title": {
+          "anyOf": [
+            { "$ref": "#/definitions/HandlebarsBinding" },
+            { "$ref": "#/definitions/JsonataBinding" },
+            { "$ref": "#/definitions/CrosswalkBinding" },
+            { "$ref": "#/definitions/Partial%3CPathBinding%3E" }
+          ]
+        },
+        "doi": {
+          "anyOf": [
+            { "$ref": "#/definitions/HandlebarsBinding" },
+            { "$ref": "#/definitions/JsonataBinding" },
+            { "$ref": "#/definitions/CrosswalkBinding" },
+            { "$ref": "#/definitions/Partial%3CPathBinding%3E" }
+          ]
+        }
+      }
     },
     "CustomFieldBinding": {
       "type": "object",
@@ -1999,35 +1971,130 @@
       },
       "required": ["type"]
     },
-    "EmbargoBinding": {
+    "{mappingTable?:{sourceCode:string;figshareCategoryId:number;}[]|undefined;allowUnmapped?:boolean|undefined;}": {
+      "type": "object",
+      "properties": {
+        "mappingTable": {
+          "description": "Consulted only when the categories binding is not a crosswalk binding.",
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": { "sourceCode": { "type": "string" }, "figshareCategoryId": { "type": "number" } },
+            "required": ["figshareCategoryId", "sourceCode"]
+          }
+        },
+        "allowUnmapped": { "type": "boolean" }
+      }
+    },
+    "{enableHostedFiles?:boolean|undefined;enableLinkFiles?:boolean|undefined;staging?:{disk?:string|undefined;keyPrefix?:string|undefined;cleanupPolicy?:\"deleteAfterSuccess\"|\"retainForRetry\"|undefined;}|undefined;}": {
+      "type": "object",
+      "properties": {
+        "enableHostedFiles": { "type": "boolean" },
+        "enableLinkFiles": { "type": "boolean" },
+        "staging": {
+          "$ref": "#/definitions/%7Bdisk%3F%3Astring%7Cundefined%3BkeyPrefix%3F%3Astring%7Cundefined%3BcleanupPolicy%3F%3A%22deleteAfterSuccess%22%7C%22retainForRetry%22%7Cundefined%3B%7D"
+        }
+      }
+    },
+    "{disk?:string|undefined;keyPrefix?:string|undefined;cleanupPolicy?:\"deleteAfterSuccess\"|\"retainForRetry\"|undefined;}": {
+      "type": "object",
+      "properties": {
+        "disk": {
+          "description": "StorageManager disk name used to stage attachments before upload.\nResolved via StorageManagerService.disk(name). Defaults to 'figshare-staging'.",
+          "type": "string"
+        },
+        "keyPrefix": {
+          "description": "Key prefix for staged objects on the disk. Default: 'figshare/'.",
+          "type": "string"
+        },
+        "cleanupPolicy": { "enum": ["deleteAfterSuccess", "retainForRetry"], "type": "string" }
+      }
+    },
+    "{mode?:\"none\"|\"recordDriven\"|undefined;forceSync?:boolean|undefined;accessRights?:{accessRights?:HandlebarsBinding|JsonataBinding|CrosswalkBinding|Partial<PathBinding>|undefined;embargoType?:HandlebarsBinding|JsonataBinding|CrosswalkBinding|Partial<PathBinding>|undefined;fullEmbargoUntil?:HandlebarsBinding|JsonataBinding|CrosswalkBinding|Partial<PathBinding>|undefined;reason?:HandlebarsBinding|JsonataBinding|CrosswalkBinding|Partial<PathBinding>|undefined;}|undefined;}": {
+      "type": "object",
+      "properties": {
+        "mode": { "enum": ["none", "recordDriven"], "type": "string" },
+        "forceSync": { "type": "boolean" },
+        "accessRights": {
+          "$ref": "#/definitions/%7BaccessRights%3F%3AHandlebarsBinding%7CJsonataBinding%7CCrosswalkBinding%7CPartial%3CPathBinding%3E%7Cundefined%3BembargoType%3F%3AHandlebarsBinding%7CJsonataBinding%7CCrosswalkBinding%7CPartial%3CPathBinding%3E%7Cundefined%3BfullEmbargoUntil%3F%3AHandlebarsBinding%7CJsonataBinding%7CCrosswalkBinding%7CPartial%3CPathBinding%3E%7Cundefined%3Breason%3F%3AHandlebarsBinding%7CJsonataBinding%7CCrosswalkBinding%7CPartial%3CPathBinding%3E%7Cundefined%3B%7D"
+        }
+      }
+    },
+    "{accessRights?:HandlebarsBinding|JsonataBinding|CrosswalkBinding|Partial<PathBinding>|undefined;embargoType?:HandlebarsBinding|JsonataBinding|CrosswalkBinding|Partial<PathBinding>|undefined;fullEmbargoUntil?:HandlebarsBinding|JsonataBinding|CrosswalkBinding|Partial<PathBinding>|undefined;reason?:HandlebarsBinding|JsonataBinding|CrosswalkBinding|Partial<PathBinding>|undefined;}": {
       "type": "object",
       "properties": {
         "accessRights": {
-          "$ref": "#/definitions/ValueBinding",
-          "description": "A non-empty/truthy result means the record has an active embargo."
+          "description": "A non-empty/truthy result means the record has an active embargo.",
+          "anyOf": [
+            { "$ref": "#/definitions/HandlebarsBinding" },
+            { "$ref": "#/definitions/JsonataBinding" },
+            { "$ref": "#/definitions/CrosswalkBinding" },
+            { "$ref": "#/definitions/Partial%3CPathBinding%3E" }
+          ]
         },
         "embargoType": {
-          "$ref": "#/definitions/ValueBinding",
-          "description": "Figshare v2 embargo scope. Must evaluate to `article` or `file`."
+          "description": "Figshare v2 embargo scope. Must evaluate to `article` or `file`.",
+          "anyOf": [
+            { "$ref": "#/definitions/HandlebarsBinding" },
+            { "$ref": "#/definitions/JsonataBinding" },
+            { "$ref": "#/definitions/CrosswalkBinding" },
+            { "$ref": "#/definitions/Partial%3CPathBinding%3E" }
+          ]
         },
         "fullEmbargoUntil": {
           "anyOf": [
-            { "$ref": "#/definitions/PathBinding" },
             { "$ref": "#/definitions/HandlebarsBinding" },
             { "$ref": "#/definitions/JsonataBinding" },
-            { "$ref": "#/definitions/CrosswalkBinding" }
+            { "$ref": "#/definitions/CrosswalkBinding" },
+            { "$ref": "#/definitions/Partial%3CPathBinding%3E" }
           ]
         },
         "reason": {
           "anyOf": [
-            { "$ref": "#/definitions/PathBinding" },
             { "$ref": "#/definitions/HandlebarsBinding" },
             { "$ref": "#/definitions/JsonataBinding" },
-            { "$ref": "#/definitions/CrosswalkBinding" }
+            { "$ref": "#/definitions/CrosswalkBinding" },
+            { "$ref": "#/definitions/Partial%3CPathBinding%3E" }
           ]
         }
-      },
-      "required": ["accessRights", "embargoType"]
+      }
+    },
+    "{publishAfterUploadDelay?:string|undefined;uploadedFilesCleanupDelay?:string|undefined;}": {
+      "type": "object",
+      "properties": {
+        "publishAfterUploadDelay": { "type": "string" },
+        "uploadedFilesCleanupDelay": { "type": "string" }
+      }
+    },
+    "{transitionJob?:{enabled?:boolean|undefined;namedQuery?:string|undefined;targetStep?:string|undefined;paramMap?:{[x:string]:unknown;}|undefined;figshareTargetFieldKey?:string|undefined;figshareTargetFieldValue?:string|undefined;username?:string|undefined;userType?:string|undefined;}|undefined;}": {
+      "type": "object",
+      "properties": {
+        "transitionJob": {
+          "$ref": "#/definitions/%7Benabled%3F%3Aboolean%7Cundefined%3BnamedQuery%3F%3Astring%7Cundefined%3BtargetStep%3F%3Astring%7Cundefined%3BparamMap%3F%3A%7B%5Bx%3Astring%5D%3Aunknown%3B%7D%7Cundefined%3BfigshareTargetFieldKey%3F%3Astring%7Cundefined%3BfigshareTargetFieldValue%3F%3Astring%7Cundefined%3Busername%3F%3Astring%7Cundefined%3BuserType%3F%3Astring%7Cundefined%3B%7D"
+        }
+      }
+    },
+    "{enabled?:boolean|undefined;namedQuery?:string|undefined;targetStep?:string|undefined;paramMap?:{[x:string]:unknown;}|undefined;figshareTargetFieldKey?:string|undefined;figshareTargetFieldValue?:string|undefined;username?:string|undefined;userType?:string|undefined;}": {
+      "type": "object",
+      "properties": {
+        "enabled": { "type": "boolean" },
+        "namedQuery": { "type": "string" },
+        "targetStep": { "type": "string" },
+        "paramMap": { "$ref": "#/definitions/%7B%5Bx%3Astring%5D%3Aunknown%3B%7D" },
+        "figshareTargetFieldKey": { "type": "string" },
+        "figshareTargetFieldValue": { "type": "string" },
+        "username": { "type": "string" },
+        "userType": { "type": "string" }
+      }
+    },
+    "{[x:string]:unknown;}": { "type": "object" },
+    "{articleId?:string|undefined;articleUrls?:string[]|undefined;extraFields?:WriteBackBinding[]|undefined;}": {
+      "type": "object",
+      "properties": {
+        "articleId": { "type": "string" },
+        "articleUrls": { "type": "array", "items": { "type": "string" } },
+        "extraFields": { "type": "array", "items": { "$ref": "#/definitions/WriteBackBinding" } }
+      }
     },
     "WriteBackBinding": {
       "type": "object",

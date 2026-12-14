@@ -156,7 +156,7 @@ export interface BrandingConfigurationDefaultsConfig {
     homePanels: BrandingHomePanelsConfig;
     adminSidebar: BrandingAdminSidebarConfig;
     doiPublishing?: DoiPublishingConfigData;
-    figsharePublishing?: import('../configmodels/FigsharePublishing').FigsharePublishingConfigData;
+    figsharePublishing?: import('../configmodels/FigsharePublishing').FigsharePublishingConfigOverrides;
     raidPublishing?: RaidPublishingConfigData;
     oniPublishing?: OniPublishingConfigData;
 }
