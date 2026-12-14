@@ -960,6 +960,25 @@ const url = process.env.PERSISTENCE_TEST_MONGO_URL;
       await collection.drop();
     }
   });
+  it('ensures the session TTL only in the database selected after inspection', async () => {
+    const prefix = new ObjectId().toHexString();
+    const first = native.db('first_' + prefix);
+    const second = native.db('second_' + prefix);
+    const config = { mongoUrl: url, collection: 'target_sessions', dbName: first.databaseName };
+    const target = { ...config, dbName: second.databaseName };
+    try {
+      assert.equal((await prepareSessionIndexes(app, config, 'inspect'))[0].index, 'missing');
+      assert.equal((await prepareSessionIndexes(app, target, 'ensure'))[0].index, 'ready');
+      assert.equal((await prepareSessionIndexes(app, config, 'inspect'))[0].index, 'missing');
+      assert.deepEqual(await first.listCollections().toArray(), []);
+      const indexes = await second.collection(config.collection).indexes();
+      const ttl = indexes.find(index => index.name === 'expires_1')!;
+      assert.deepEqual(ttl.key, { expires: 1 });
+      assert.equal(ttl.expireAfterSeconds, 0);
+    } finally {
+      await Promise.all([first.dropDatabase(), second.dropDatabase()]);
+    }
+  });
   it('shares session transport with the app runtime and closes it only after the store', async () => {
     const original = Reflect.get(globalThis, 'sails');
     Reflect.set(globalThis, 'sails', app);

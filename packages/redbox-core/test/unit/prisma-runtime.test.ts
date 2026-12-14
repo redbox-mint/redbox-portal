@@ -3,6 +3,8 @@ import * as sinon from 'sinon';
 import { MongoClient } from 'mongodb';
 import {
   initializePersistence,
+  initializeOwnedPersistence,
+  quiescePersistence,
   prismaDatabase,
   mongoDatabase,
   mongoResourceDatabase,
@@ -14,6 +16,75 @@ import {
 // Exercise real Prisma client construction; only network acquisition is stubbed.
 describe('app-owned Prisma datastore clients', function () {
   afterEach(() => sinon.restore());
+  it('binds concurrent session handles by owner, connection policy and effective database', async () => {
+    const owner = { config: {}, log: { warn() {} } };
+    const other = { config: {}, log: { warn() {} } };
+    const base = { mongoUrl: 'mongodb://127.0.0.1:37001/alpha' };
+    const connect = sinon.stub(MongoClient.prototype, 'connect').resolvesThis();
+    const close = sinon.stub(MongoClient.prototype, 'close').resolves();
+    initializeOwnedPersistence(owner);
+    initializeOwnedPersistence(other);
+    try {
+      const [alpha, same, beta, uriBeta, server, options, isolated] = await Promise.all([
+        mongoSessionDatabase(owner, base),
+        mongoSessionDatabase(owner, { ...base, collection: 'alternate' }),
+        mongoSessionDatabase(owner, { ...base, dbName: 'beta' }),
+        mongoSessionDatabase(owner, { mongoUrl: 'mongodb://127.0.0.1:37001/beta' }),
+        mongoSessionDatabase(owner, { mongoUrl: 'mongodb://127.0.0.1:37002/alpha' }),
+        mongoSessionDatabase(owner, { ...base, mongoOptions: { maxPoolSize: 3 } }),
+        mongoSessionDatabase(other, base),
+      ]);
+      assert.equal(alpha, same);
+      assert.equal(beta, uriBeta);
+      assert.equal(alpha.databaseName, 'alpha');
+      assert.equal(beta.databaseName, 'beta');
+      assert.equal(alpha.client, beta.client);
+      assert.equal(new Set([alpha.client, server.client, options.client, isolated.client]).size, 4);
+      assert.equal(options.client.options.maxPoolSize, 3);
+      assert.equal(await mongoSessionDatabase(owner, base), alpha);
+      assert.equal(connect.callCount, 4);
+    } finally {
+      await cleanupPersistence(owner);
+      await cleanupPersistence(other);
+    }
+    assert.equal(close.callCount, 4);
+  });
+
+  it('validates every session request on a warm cache and checks admission before parsing', async () => {
+    const owner = { config: {}, log: { warn() {} } };
+    const base = { mongoUrl: 'mongodb://127.0.0.1:37001/alpha' };
+    const connect = sinon.stub(MongoClient.prototype, 'connect').resolvesThis();
+    sinon.stub(MongoClient.prototype, 'close').resolves();
+    const invalid = { mongoUrl: 'invalid-private-value' };
+    await assert.rejects(mongoSessionDatabase(owner, invalid), { code: 'not-initialized' });
+    initializeOwnedPersistence(owner);
+    try {
+      const first = await mongoSessionDatabase(owner, base);
+      for (const change of [
+        invalid,
+        { client: {} },
+        { clientPromise: {} },
+        { mongoOptions: { maxPoolSize: 'invalid-private-value' } },
+        { dbName: '' },
+        { dbName: 42 },
+        { dbName: 'invalid.name' },
+      ]) {
+        await assert.rejects(mongoSessionDatabase(owner, { ...base, ...change }), (error: Error & { code: string }) => {
+          assert.equal(error.code, 'configuration');
+          assert.doesNotMatch(error.message, /invalid-private-value/);
+          return true;
+        });
+      }
+      assert.equal(await mongoSessionDatabase(owner, base), first);
+      assert.equal(connect.callCount, 1);
+      quiescePersistence(owner);
+      await assert.rejects(mongoSessionDatabase(owner, invalid), { code: 'not-initialized' });
+      await assert.rejects(mongoSessionDatabase(owner, base), { code: 'not-initialized' });
+    } finally {
+      await cleanupPersistence(owner);
+    }
+  });
+
   it('reacquires shared native and Prisma clients after a failed connection', async function () {
     const url = 'mongodb://fixture/recovery';
     const app = {

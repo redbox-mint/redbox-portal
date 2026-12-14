@@ -170,12 +170,24 @@ export function registerPersistenceResource(app: PersistenceOwner, name: string,
 export async function mongoDatabase(app: PersistenceOwner, name: string): Promise<Db> {
   const { resolveApplicationDatastore } =
     require('./mongodb/configuration') as typeof import('./mongodb/configuration');
-  return ownedDatabase(app, name, () => resolveApplicationDatastore(app, name));
+  return ownedDatabase(admittedDatabaseState(app), name, () => resolveApplicationDatastore(app, name));
 }
 
 /** Internal native session owner. The session URL keeps its existing configuration key. */
 export async function mongoSessionDatabase(app: PersistenceOwner, config: Record<string, unknown>): Promise<Db> {
-  return mongoResourceDatabase(app, 'sessions', config);
+  const state = admittedDatabaseState(app);
+  const { resolveSessionDatastore } = require('./mongodb/configuration') as typeof import('./mongodb/configuration');
+  const resolved = resolveSessionDatastore(config);
+  if (
+    (config.dbName !== undefined && typeof config.dbName !== 'string') ||
+    !resolved.database ||
+    resolved.database.includes('.')
+  )
+    throw new PersistenceError('configuration', 'Configure a valid session database name.');
+  // A session owner may inspect several targets. Only equivalent connection policies
+  // and databases share a handle, irrespective of the selected collection.
+  const key = `sessions:${resolved.poolKey}:${resolved.database}`;
+  return ownedDatabase(state, key, () => resolved);
 }
 
 /** Shared transport for native URL-configured resources. Not a CRUD boundary. @internal */
@@ -185,20 +197,24 @@ export async function mongoResourceDatabase(
   config: Record<string, unknown>
 ): Promise<Db> {
   const { resolveSessionDatastore } = require('./mongodb/configuration') as typeof import('./mongodb/configuration');
-  return ownedDatabase(app, 'native:' + name, () => resolveSessionDatastore(config));
+  return ownedDatabase(admittedDatabaseState(app), 'native:' + name, () => resolveSessionDatastore(config));
 }
 
-async function ownedDatabase(
-  app: PersistenceOwner,
-  name: string,
-  resolve: () => import('./mongodb/configuration').ResolvedDatastore
-): Promise<Db> {
+function admittedDatabaseState(app: PersistenceOwner): Runtime {
   const state = stateFor(app);
   if (!operationAdmitted(state))
     throw new PersistenceError(
       'not-initialized',
       'Await persistence initialization before acquiring a datastore; shutdown refuses new work.'
     );
+  return state;
+}
+
+async function ownedDatabase(
+  state: Runtime,
+  name: string,
+  resolve: () => import('./mongodb/configuration').ResolvedDatastore
+): Promise<Db> {
   let database = state.databases.get(name);
   if (!database) {
     database = (async () => {
