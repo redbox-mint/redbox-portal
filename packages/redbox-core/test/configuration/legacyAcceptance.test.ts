@@ -6,6 +6,7 @@ import SMTPTransport from 'nodemailer/lib/smtp-transport';
 import { ConfigurationError, loadPortalConfiguration } from '../../src/configuration';
 import { Services } from '../../src/services/EmailService';
 import { emailTemplateDefinition } from '../../src/services/EmailTemplateService';
+import { Services as UserServices } from '../../src/services/UsersService';
 
 describe('baseline configuration acceptance and production consumers', () => {
   const load = (emailnotification: unknown) =>
@@ -110,6 +111,142 @@ describe('baseline configuration acceptance and production consumers', () => {
   })) {
     it(`rejects invalid email ${name}`, async () => {
       await assert.rejects(load(invalid), ConfigurationError);
+    });
+  }
+
+  const loadOidc = async (oidc: unknown) => {
+    const config = { brandingConfigurationDefaults: { auth: { active: ['oidc'], oidc } } };
+    const before = structuredClone(config);
+    const startup = await loadPortalConfiguration({
+      env: { REDBOX_SESSION_SECRET: 'fixture-configuration-secret-at-least-32-characters' },
+      extensions: { providers: [{ name: 'institution', root: __dirname, declaration: { apiVersion: 1, config } }] },
+    });
+    assert.deepEqual(config, before);
+    assert(!Object.isFrozen(oidc));
+    const auth = startup.brandingConfigurationDefaults.auth;
+    assert(Object.isFrozen(auth.oidc));
+    return auth;
+  };
+
+  it('keeps named OIDC identifiers as unrestricted configured strings', async () => {
+    for (const identifier of ['research.local', 'urn:institution:oidc', 'Université']) {
+      const { oidc } = await loadOidc({ identifier });
+      assert(oidc && !Array.isArray(oidc));
+      assert.equal(oidc.identifier, identifier);
+      assert.equal(oidc.discoverAttemptsMax, 5);
+    }
+  });
+
+  const issuer = {
+    issuer: 'https://id.example.invalid',
+    authorization_endpoint: 'https://id.example.invalid/authorize',
+    token_endpoint: 'https://id.example.invalid/token',
+    jwks_uri: 'https://id.example.invalid/keys',
+    code_challenge_methods_supported: ['S256'],
+  };
+  const client = { client_id: 'institution', redirect_uris: ['https://portal.example.invalid/user/login_oidc'] };
+  const claims = { userinfo: { email: { essential: true } } };
+  const provider = {
+    userInfoSource: 'tokenset_claims',
+    claimMappingOptions: { usernameToLowercase: true },
+    postHookTimeoutMs: 28000,
+    opts: { issuer, client, params: { scope: 'openid profile', claims } },
+  };
+
+  it('accepts sparse OIDC lists with string and metadata issuers without adding provider defaults', async () => {
+    const providers = [{ opts: { issuer: issuer.issuer, client } }, { opts: { issuer, client, params: {} } }];
+    assert.deepEqual((await loadOidc(providers)).oidc, providers);
+  });
+
+  class RegistrationUsers extends UserServices.Users {
+    register() {
+      this.openIdConnectAuth();
+    }
+  }
+
+  type Strategy = {
+    authorizationRequestParams(request: object, options: { prompt: string }): URLSearchParams;
+  };
+
+  async function register(auth: Awaited<ReturnType<typeof loadOidc>>) {
+    const strategies: [string, Strategy][] = [];
+    let ready: (() => Promise<void>) | undefined;
+    const globals = {
+      _: lodash,
+      ConfigService: { getBrand: () => auth },
+      BrandingService: { getDefault: () => ({ name: 'default' }) },
+      sails: {
+        log: nothingLogger,
+        on(event: string, callback: () => Promise<void>) {
+          assert.equal(event, 'ready');
+          ready = callback;
+        },
+        config: { passport: { use: (name: string, strategy: Strategy) => strategies.push([name, strategy]) } },
+      },
+    };
+    const previous = Object.keys(globals).map(key => [key, Object.getOwnPropertyDescriptor(globalThis, key)] as const);
+    try {
+      for (const [key, value] of Object.entries(globals))
+        Object.defineProperty(globalThis, key, { configurable: true, value });
+      new RegistrationUsers().register();
+      assert(ready);
+      await ready();
+      return strategies.map(([name, strategy]) => {
+        const params = () => strategy.authorizationRequestParams({}, { prompt: 'login' });
+        const first = params();
+        assert.equal(first.get('claims'), JSON.stringify(claims));
+        assert.equal(first.get('prompt'), 'login');
+        assert(first.get('state'));
+        assert.notEqual(first.get('state'), params().get('state'));
+        return name;
+      });
+    } finally {
+      for (const [key, descriptor] of previous) {
+        if (descriptor) Object.defineProperty(globalThis, key, descriptor);
+        else Reflect.deleteProperty(globalThis, key);
+      }
+    }
+  }
+
+  it('registers the default OIDC strategy from static metadata with claims and fresh state', async () => {
+    const auth = await loadOidc(provider);
+    assert(!Array.isArray(auth.oidc));
+    assert.equal(auth.oidc.claimMappingOptions?.usernameToLowercase, true);
+    assert.equal(auth.oidc.postHookTimeoutMs, provider.postHookTimeoutMs);
+    assert.equal(auth.oidc.userInfoSource, provider.userInfoSource);
+    assert.equal(auth.oidc.opts.params?.scope, provider.opts.params.scope);
+    assert.deepEqual(await register(auth), ['oidc']);
+  });
+
+  it('registers named OIDC list entries only with positive attempts on Sails', async () => {
+    const providers = [
+      { ...provider, identifier: 'omitted' },
+      { ...provider, identifier: 'disabled', discoverAttemptsMax: 0 },
+      { ...provider, identifier: 'first', discoverAttemptsMax: 1 },
+      { ...provider, identifier: 'second', discoverAttemptsMax: 1 },
+    ];
+    const auth = await loadOidc(providers);
+    assert.deepEqual(auth.oidc, providers);
+    assert.deepEqual(await register(auth), ['oidc-first', 'oidc-second']);
+  });
+
+  for (const [name, invalid] of Object.entries({
+    identifier: { identifier: 42 },
+    source: { userInfoSource: false },
+    claims: { opts: { params: { claims: 42 } } },
+    attempts: { discoverAttemptsMax: '1' },
+    normalization: { claimMappingOptions: { usernameToLowercase: 'true' } },
+    timeout: { postHookTimeoutMs: '1000' },
+    redirects: { opts: { client: { redirect_uris: [false] } } },
+    'list options': [{ identifier: 'missing' }],
+    'list issuer': [{ opts: { client } }],
+    'metadata issuer': [{ opts: { issuer: {}, client } }],
+    'client ID': [{ opts: { issuer, client: {} } }],
+    'list scope': [{ opts: { issuer, client, params: { scope: false } } }],
+    'list claims': [provider, { opts: { issuer, client, params: { claims: [] } } }],
+  })) {
+    it(`rejects invalid OIDC ${name}`, async () => {
+      await assert.rejects(loadOidc(invalid), ConfigurationError);
     });
   }
 });
