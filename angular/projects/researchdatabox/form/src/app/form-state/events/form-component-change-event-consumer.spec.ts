@@ -3,7 +3,7 @@ import { FormControl, FormGroup, Validators } from '@angular/forms';
 import { FormFieldBaseComponent, FormFieldCompMapEntry, LoggerService } from '@researchdatabox/portal-ng-common';
 import { FormComponentEventBus } from './form-component-event-bus.service';
 import { FormComponentValueChangeEventConsumer } from './form-component-change-event-consumer';
-import { createFieldValueChangedEvent, FormComponentEventType, FieldValueChangedEvent } from './form-component-event.types';
+import { createFieldValueChangedEvent, FormComponentEventType, FieldValueChangedEvent, recordImportApplications } from './form-component-event.types';
 import { FormComponentValueChangeEventProducer } from './form-component-change-event-producer';
 import { ExpressionsConditionKind, FormExpressionsConfigFrame } from '@researchdatabox/sails-ng-common';
 import { Subject } from 'rxjs';
@@ -886,6 +886,127 @@ describe('FormComponentValueChangeEventConsumer', () => {
     eventStream$.next(event);
 
     expect(consumer['consumeEvent']).not.toHaveBeenCalled();
+  });
+
+  function bindContributorImport(
+    group: FormGroup,
+    evaluate = (_key: string, context: { event: FieldValueChangedEvent }) => context.event.value.person
+  ) {
+    const expr: FormExpressionsConfigFrame = {
+      name: 'rdmp-contributor',
+      config: { target: 'model.value', hasTemplate: true, template: 'event.value.person' },
+    };
+    const { model, definition, component } = createSetup([expr]);
+    Object.assign(model, { formControl: group, fieldConfig: { class: 'GroupModel' } });
+    spyOn<any>(consumer, 'getCompiledItems').and.resolveTo({ evaluate });
+    consumer.bind({ component, definition });
+
+    return async (person?: unknown, mode: FieldValueChangedEvent['recordImport'] | 'templated' = 'changed-selection') => {
+      const pending: Promise<void>[] = [];
+      eventStream$.next({
+        type: 'field.value.changed', fieldId: 'rdmpGetter', sourceId: '*', timestamp: Date.now(),
+        value: { person },
+        ...(mode === 'templated' ? {} : { recordImport: mode }),
+        [recordImportApplications]: { changedSelection: mode === 'changed-selection' || mode === 'templated', pending },
+      });
+      await Promise.all(pending);
+    };
+  }
+
+  it('replaces sparse linked contributors without retaining optional values or importing legacy keys', async () => {
+    const group = new FormGroup({
+      text_full_name: new FormControl('', Validators.required),
+      email: new FormControl('', Validators.required),
+      honorific: new FormControl('Dr'),
+      orcid: new FormControl('previous identifier'),
+      given_name: new FormControl({ value: 'Previous', disabled: true }),
+    });
+    const select = bindContributorImport(group);
+    const changed = jasmine.createSpy('changed');
+    group.valueChanges.subscribe(changed);
+    const person = { text_full_name: 'Sam Lee', email: 'sam@example.org' };
+    await select({ ...person, username: 'sam', role: 'admin' });
+    expect(group.getRawValue()).toEqual({ ...person, honorific: null, orcid: null, given_name: null });
+    expect(group.valid).toBeTrue();
+    await select({ text_full_name: 'Jo Kim', orcid: 'supplied identifier' });
+    expect(group.controls.orcid.value).toBe('supplied identifier');
+    expect(group.controls.email.hasError('required')).toBeTrue();
+    await select();
+    expect(Object.values(group.getRawValue())).toEqual([null, null, null, null, null]);
+    expect(changed).not.toHaveBeenCalled();
+  });
+
+  for (const mode of ['same-selection', 'metadata-refresh'] as const) {
+    it(`preserves a missing contributor but replaces a supplied sparse object on ${mode}`, async () => {
+      const group = new FormGroup({ email: new FormControl('old@example.org'), orcid: new FormControl('local') });
+      const select = bindContributorImport(group);
+      const original = group.getRawValue();
+      await select(null, mode);
+      await select(undefined, mode);
+      expect(group.getRawValue()).toEqual(original);
+
+      await select({ email: 'new@example.org' }, mode);
+      expect(group.getRawValue()).toEqual({ email: 'new@example.org', orcid: null });
+    });
+  }
+
+  it('clears an explicitly null contributor when switching links', async () => {
+    const group = new FormGroup({ email: new FormControl('old@example.org') });
+    await bindContributorImport(group)(null);
+    expect(group.controls.email.value).toBeNull();
+  });
+
+  it('preserves a group when a templated metadata emission omits the contributor', async () => {
+    const group = new FormGroup({ email: new FormControl('local@example.org') });
+    await bindContributorImport(group)(undefined, 'templated');
+    expect(group.controls.email.value).toBe('local@example.org');
+  });
+
+  it('preserves falsy values and clears every control for an empty imported object', async () => {
+    const group = new FormGroup({
+      active: new FormControl(true), count: new FormControl(1), email: new FormControl('old@example.org'),
+    });
+    const select = bindContributorImport(group);
+    const person = { active: false, count: 0, email: '' };
+    await select(person);
+    expect(group.getRawValue()).toEqual(person);
+    await select({});
+    expect(group.getRawValue()).toEqual({ active: null, count: null, email: null });
+  });
+
+  it('passes ordinary sparse expressions to the group setter unchanged', fakeAsync(() => {
+    const group: FormGroup = new FormGroup({ email: new FormControl(''), orcid: new FormControl('local') });
+    const setter = spyOn(group, 'setValue');
+    bindContributorImport(group);
+    const person = { email: 'sam@example.org' };
+    eventStream$.next({
+      type: 'field.value.changed', fieldId: 'otherField', sourceId: '*', timestamp: Date.now(), value: { person },
+    });
+    tick();
+    expect(setter).toHaveBeenCalledWith(person, { emitEvent: false });
+  }));
+
+  it('rejects a failed import expression without clearing the contributor', async () => {
+    const group = new FormGroup({ email: new FormControl('local@example.org') });
+    const select = bindContributorImport(group, () => { throw new Error('Invalid template'); });
+    await expectAsync(select()).toBeRejectedWithError('Could not evaluate the linked record import.');
+    expect(group.controls.email.value).toBe('local@example.org');
+  });
+
+  it('passes the original contributor to a custom group setter', async () => {
+    const setCustomValue = jasmine.createSpy('setCustomValue');
+    const group = Object.assign(new FormGroup({ orcid: new FormControl('') }), { setCustomValue });
+    const person = { username: 'sam' };
+    await bindContributorImport(group)(person);
+    expect(setCustomValue).toHaveBeenCalledWith(person, { emitEvent: false });
+  });
+
+  it('leaves nested group assignments to the existing setter', async () => {
+    const group = new FormGroup({ name: new FormGroup({ given: new FormControl('') }) });
+    const setter = spyOn(group, 'setValue');
+    const person = { name: { given: 'Sam' }, username: 'sam' };
+    await bindContributorImport(group)(person);
+    expect(setter).toHaveBeenCalledWith(person, { emitEvent: false });
   });
 
   it('should use a custom control value setter when one is registered', fakeAsync(() => {
