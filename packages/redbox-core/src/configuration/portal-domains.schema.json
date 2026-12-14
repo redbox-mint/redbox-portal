@@ -1191,12 +1191,13 @@
         "maxTemplateExpressions": { "type": "number" },
         "historyMaxVersions": { "type": "number" },
         "maxPreviewContextBytes": { "type": "number" },
-        "serverOptions": { "$ref": "#/definitions/EmailServerOptions" }
+        "serverOptions": { "anyOf": [{ "$ref": "#/definitions/EmailServerOptions" }, { "type": "string" }] }
       },
       "required": ["enabled", "exposedConfigPaths", "from", "serverOptions", "templateDir"]
     },
     "EmailServerOptions": {
       "type": "object",
+      "additionalProperties": {},
       "properties": {
         "host": { "type": "string" },
         "port": { "type": "number" },
@@ -1211,12 +1212,14 @@
           "properties": { "user": { "type": "string" }, "pass": { "type": "string" } },
           "required": ["pass", "user"]
         }
-      },
-      "required": ["host", "port", "secure"]
+      }
     },
     "EmailDefaults": {
       "type": "object",
       "properties": {
+        "cc": { "type": "string" },
+        "bcc": { "type": "string" },
+        "otherSendOptions": { "$ref": "#/definitions/Record%3Cstring%2Cunknown%3E" },
         "from": { "type": "string" },
         "subject": { "type": "string" },
         "format": { "enum": ["html", "text"], "type": "string" }
@@ -1237,8 +1240,7 @@
           "description": "Trusted default request shared by delivery and record-backed admin previews.\nNotification options may override it; template content/editor JSON cannot.",
           "$ref": "#/definitions/RelatedMetadataRequest"
         }
-      },
-      "required": ["template"]
+      }
     },
     "RelatedMetadataRequest": {
       "description": "Requests select trusted relations, never arbitrary projections or queries.",

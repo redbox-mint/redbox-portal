@@ -13,9 +13,10 @@ export interface EmailApiEndpoint {
 }
 
 export interface EmailServerOptions {
-    host: string;
-    port: number;
-    secure: boolean;
+    [key: string]: unknown;
+    host?: string;
+    port?: number;
+    secure?: boolean;
     tls?: {
         rejectUnauthorized: boolean;
     };
@@ -41,10 +42,13 @@ export interface EmailSettings {
     maxTemplateExpressions?: number;
     historyMaxVersions?: number;
     maxPreviewContextBytes?: number;
-    serverOptions: EmailServerOptions;
+    serverOptions: EmailServerOptions | string;
 }
 
 export interface EmailDefaults {
+    cc?: string;
+    bcc?: string;
+    otherSendOptions?: Record<string, unknown>;
     from: string;
     subject: string;
     format: 'html' | 'text';
@@ -54,7 +58,7 @@ export interface EmailTemplate {
     /** Optional plain-text purpose for administrators; never rendered or sent. */
     description?: string;
     subject?: string;
-    template: string;
+    template?: string;
     format?: 'html' | 'text';
     /** Trusted default request shared by delivery and record-backed admin previews.
      * Notification options may override it; template content/editor JSON cannot.
