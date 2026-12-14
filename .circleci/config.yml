@@ -630,6 +630,7 @@ jobs:
       image: ubuntu-2404:current
     resource_class: large
     environment:
+      FIGSHARE_SUITE: core
       FIGSHARE_TEST_MONGO_URI: mongodb://127.0.0.1:27028
       NAMED_QUERY_TEST_MONGO_URL: mongodb://127.0.0.1:27028
       HARVEST_MONGO_TEST_URL: mongodb://127.0.0.1:27028
@@ -652,11 +653,11 @@ jobs:
             exit 1
       - run:
           <<: *installCodecov
-      - run:
+      - run: &figshareDependencies
           name: Install required ReDBox dependencies
           command: |
             npm install --no-save --ignore-scripts && npm run compile:sails-ng-common && npm run compile:raido && npm run compile:rva && npm run compile:agenda-sqs
-      - run:
+      - run: &figshareCoreInstall
           name: Install packages
           command: |
             cd ./packages/redbox-core
@@ -668,13 +669,22 @@ jobs:
           name: Verify record-contract coverage
           command: nvm install && npm run test:record-contracts
       - run:
+          name: Verify Figshare recovery, progress and negative controls
+          command: |
+            sudo apt-get update -qq
+            sudo apt-get install -y openjdk-21-jre-headless
+            export PATH="/usr/lib/jvm/java-21-openjdk-amd64/bin:$PATH"
+            cd support/figshare/models
+            npm ci --ignore-scripts
+            npm test
+      - run:
           name: Run Mocha tests with coverage
           no_output_timeout: 30m
           command: |
             cd ./packages/redbox-core
             mkdir -p support/junit
             nvm install && npx nyc --no-clean --report-dir ./coverage/redbox-core --reporter=lcov --exclude-after-remap=false \
-              npx mocha --config .mocharc.js --exit test/**/*.test.ts
+              npx mocha --config .mocharc.js --require ../../support/figshare/required-suites.cjs --fail-zero --exit test/**/*.test.ts
       - run:
           name: Upload redbox-core code coverage
           command: |
@@ -686,6 +696,32 @@ jobs:
              --token "${CODECOV_TOKEN}" --name "job-${CIRCLE_BUILD_NUM}-${CIRCLE_TAG:-$CIRCLE_BRANCH}" \
              --flag "backend-redbox-core" --file "./coverage/redbox-core/lcov.info" --branch "${CIRCLE_TAG:-$CIRCLE_BRANCH}"
           when: always
+      - store_test_results:
+          path: packages/redbox-core/support/junit
+  explore-figshare:
+    machine:
+      image: ubuntu-2404:current
+    resource_class: large
+    environment:
+      FIGSHARE_SUITE: core
+      FIGSHARE_TEST_MONGO_URI: mongodb://127.0.0.1:27028
+      FIGSHARE_FC_RUNS: "1000"
+      FIGSHARE_FC_SEQUENCES: "100"
+    steps:
+      - checkout
+      - run: *usePatchedNode
+      - run: *testRegistryMirror
+      - run: *startTestMongo
+      - run: *figshareDependencies
+      - run: *figshareCoreInstall
+      - run:
+          name: Explore Figshare schedules with a rotating seed
+          command: |
+            cd packages/redbox-core
+            mkdir -p support/junit
+            export FIGSHARE_FC_SEED=$(date -u +%Y%m%d)
+            echo "FIGSHARE_FC_SEED=$FIGSHARE_FC_SEED"
+            npm test -- --grep '[Ff]igshare' --require ../../support/figshare/required-suites.cjs --fail-zero --exit
       - store_test_results:
           path: packages/redbox-core/support/junit
   test-agenda-sqs-backend:
@@ -860,7 +896,7 @@ jobs:
           name: Run storage-mongo package tests with coverage
           command: |
             cd ./packages/sails-hook-redbox-storage-mongo
-            npm run test:coverage
+            FIGSHARE_SUITE=storage npm run test:coverage -- --require ../../support/figshare/required-suites.cjs --fail-zero
       - run:
           name: Upload storage-mongo code coverage
           command: |
@@ -1299,6 +1335,15 @@ parameters:
       - manual
     default: none
 workflows:
+  weekly_figshare:
+    triggers:
+      - schedule:
+          cron: "17 16 * * 6"
+          filters:
+            branches:
+              only: develop
+    jobs:
+      - explore-figshare
   image_equivalence:
     when: << pipeline.parameters.verify_image_equivalence >>
     jobs:
