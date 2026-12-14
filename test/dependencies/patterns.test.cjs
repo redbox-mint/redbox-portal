@@ -55,10 +55,21 @@ test('glob preserves application patterns and stops filesystem work after cancel
   }
 });
 
+test('glob applies absolute exclusions when the root contains literal braces', async t => {
+  const root = await mkdtemp(path.join(os.tmpdir(), 'redbox-{one,two}-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  await writeFile(path.join(root, 'public.json'), '{}');
+  await writeFile(path.join(root, 'private.json'), '{}');
+  const matches = core('glob').globSync('*.json', { cwd: root, root, ignore: '/private.json' });
+  assert.deepEqual(matches, ['public.json']);
+});
+
 test('minimatch bounds globstar parent preprocessing without losing normal matches', () => {
   const { Minimatch, minimatch } = createRequire(core.resolve('glob/package.json'))('minimatch');
-  const matcher = new Minimatch(Array(8).fill('**/../a/b').join('/'), { optimizationLevel: 2, braceExpandMax: 32 });
-  assert.ok(matcher.set.length <= 32);
+  assert.throws(
+    () => new Minimatch(Array(8).fill('**/../a/b').join('/'), { optimizationLevel: 2, braceExpandMax: 32 }),
+    { name: 'RangeError', message: /too many patterns/ }
+  );
   assert.equal(minimatch('records/item.json', 'records/*.{json,yaml}'), true);
   assert.equal(minimatch('records/.private.json', 'records/*.json'), false);
   assert.equal(minimatch('records/.private.json', 'records/*.json', { dot: true }), true);

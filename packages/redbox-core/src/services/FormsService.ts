@@ -22,6 +22,8 @@ import { populateRelatedViewContent } from '../related-records/related-view-cont
 // with this program; if not, write to the Free Software Foundation, Inc.,
 // 51 Franklin Street, Fifth Floor, Boston, MA 02110-1301 USA.
 
+import { isDeepStrictEqual } from 'node:util';
+import { collapseDuplicateDefinitions, createRefreshManagedDefinition } from './createRefreshManagedDefinition';
 import { Observable, of, firstValueFrom } from 'rxjs';
 import { mergeMap as flatMap, take, tap, map, catchError } from 'rxjs/operators';
 import { Services as services } from '../CoreService';
@@ -29,6 +31,7 @@ import { routeFormContractName } from '../RecordRouteForm';
 import { BrandingModel } from '../model/storage/BrandingModel';
 import { UserModel } from '../model/storage/UserModel';
 import { FormAttributes } from '../persistence/rows';
+import type { FormDefinition } from '../persistence/reference/ReferenceRepositories';
 import { createSchema } from 'genson-js';
 import * as path from 'path';
 import { checkboxPresentationLookupFallback, VocabInlineFormConfigVisitor } from '../visitor/vocab-inline.visitor';
@@ -59,6 +62,7 @@ type WorkflowStepLike = {
   definitionOnly?: boolean;
   id: string;
   config: { form: string };
+  form?: string | number;
   starting?: boolean;
 };
 
@@ -199,6 +203,11 @@ type RecordValidationDiscoveryService = {
   discoverOperations(request: RecordValidationOperationDiscoveryRequest): Promise<ValidationOperationDiscovery[]>;
 };
 
+/** A registry entry that can replace a stored form: an object with component definitions. */
+function isFormDefinition(raw: unknown): raw is Record<string, unknown> {
+  return _.isPlainObject(raw) && Array.isArray((raw as Record<string, unknown>).componentDefinitions);
+}
+
 export namespace Services {
   /**
    * Forms related functions...
@@ -211,6 +220,7 @@ export namespace Services {
 
     protected override _exportedMethods: string[] = [
       'bootstrap',
+      'bootstrapConfiguredForms',
       'getForm',
       'flattenFields',
       'getFormByName',
@@ -227,68 +237,84 @@ export namespace Services {
     ];
 
     public async bootstrap(workflowStep: WorkflowStepLike, brandingId: string): Promise<unknown> {
-      this.logger.verbose(
-        `Bootstrapping form for workflow step: ${workflowStep.id} with form config: ${workflowStep.config.form}`
-      );
-      let form: unknown = await getReferenceRepositories().forms.listByName(workflowStep.config.form, brandingId);
-      if (!workflowStep.definitionOnly && sails.config.appmode.bootstrapAlways) {
-        this.logger.verbose(`Destroying existing form definitions: ${workflowStep.config.form}`);
-        await getReferenceRepositories().forms.removeByName(workflowStep.config.form, brandingId);
-        form = null;
+      const formName = workflowStep.config.form;
+      const form = await this.bootstrapForm(formName, brandingId, { definitionOnly: workflowStep.definitionOnly });
+      if (workflowStep.definitionOnly) return form ?? null;
+      if (form && workflowStep.form !== form.id) {
+        return await getReferenceRepositories().workflows.attachForm(workflowStep.id, form.id);
       }
-      let formDefs: string[] = [];
-      let formName: string | null = null;
-      const formRegistry = this.getFormConfigRegistry();
-      this.logger.verbose('Form registry: ');
-      this.logger.verbose(JSON.stringify(formRegistry));
-      this.logger.verbose('Found : ');
-      this.logger.verbose(form);
-      if (!form || (Array.isArray(form) && form.length == 0)) {
-        this.logger.verbose('Bootstrapping form definitions..');
-        // only bootstrap the form for this workflow step
-        _.forOwn(formRegistry, (_formDef: unknown, formName: string) => {
-          if (formName == workflowStep.config.form) {
-            formDefs.push(formName);
-          }
-        });
-        formDefs = _.uniq(formDefs);
-        this.logger.verbose(JSON.stringify(formDefs));
-        const firstFormDef = _.isArray(formDefs) ? formDefs[0] : null;
-        formName = firstFormDef ?? null;
-      } else {
-        this.logger.verbose('Not Bootstrapping form definitions... ');
-      }
-      // check now if the form already exists, if it does, ignore...
-      const existingFormDef = (await getReferenceRepositories().forms.listByName(formName, brandingId)) as unknown as FormAttributes[];
-      const existCheck: { formName: string | null; existingFormDef: FormAttributes[] } = {
-        formName: formName,
-        existingFormDef: existingFormDef,
-      };
-
-      this.logger.verbose(`Existing form check: ${existCheck.formName}`);
-      this.logger.verbose(JSON.stringify(existCheck));
-      formName = null;
-      if (_.isUndefined(existCheck.existingFormDef) || _.isEmpty(existCheck.existingFormDef)) {
-        formName = existCheck.formName;
-      } else {
-        this.logger.verbose(
-          `Existing form definition for form name: ${existCheck.existingFormDef[0]?.name}, ignoring bootstrap.`
-        );
-      }
-
-      this.logger.verbose('FormName is:');
-      this.logger.verbose(formName);
-      let result = null;
-      if (formName) {
-        this.logger.verbose(`Preparing to create form...`);
-        const formConfigRaw = formRegistry[formName] as Record<string, unknown> | undefined;
-        if (!formConfigRaw) {
-          this.logger.warn(`No form config found for ${formName}, skipping bootstrap.`);
-          return null;
+      if (!form && sails.config.appmode.refreshConfiguredDefinitions) {
+        if (this.configuredWorkflowFormNames().has(formName)) {
+          throw new Error(`Form '${formName}' is unavailable for workflow step '${workflowStep.id}'.`);
         }
+        // A retired stage that nothing configures no longer needs its form to lift.
+        this.logger.warn(`Form '${formName}' is unavailable for historical workflow step '${workflowStep.id}'.`);
+      }
+      return null;
+    }
 
-        // TODO: Make the typing stronger here by removing the Record type here
-        // once we remove the legacy forms config
+    /** Forms used by the stages of currently configured record types. */
+    private configuredWorkflowFormNames(): Set<string> {
+      const names = new Set<string>();
+      for (const typeName of Object.keys(sails.config.recordtype ?? {})) {
+        for (const stage of Object.values(sails.config.workflow?.[typeName] ?? {})) {
+          names.add(String(stage?.config?.form || 'generated-view-only'));
+        }
+      }
+      return names;
+    }
+
+    /** Consolidate persisted forms and refresh registry entries with no workflow link. */
+    public async bootstrapConfiguredForms(brandingId: string, linkedFormNames: readonly string[]): Promise<void> {
+      const registry = this.getFormConfigRegistry();
+      if (sails.config.appmode.refreshConfiguredDefinitions) {
+        // A configured stage whose form is missing from the registry, or not a form
+        // definition, would keep or blank its stored form and write policy;
+        // historical stages may keep their stored form.
+        const missing = [...this.configuredWorkflowFormNames()]
+          .filter(formName => !Object.hasOwn(registry, formName) || !isFormDefinition(registry[formName]));
+        if (missing.length) {
+          throw new Error(`Configured workflow forms are missing or invalid in the form-config registry: ${missing.sort().join(', ')}.`);
+        }
+        const rows = await getReferenceRepositories().forms.list(brandingId);
+        await collapseDuplicateDefinitions(getReferenceRepositories().forms, rows, row => row.name, async (kept, removedIds) => {
+          await getReferenceRepositories().workflows.repointForms(removedIds, kept.id);
+        });
+      }
+
+      const linked = new Set(linkedFormNames);
+      for (const name of Object.keys(registry)) {
+        if (!linked.has(name)) await this.bootstrapForm(name, brandingId, { registry });
+      }
+    }
+
+    private async bootstrapForm(
+      formName: string,
+      brandingId: string,
+      options: { definitionOnly?: boolean; registry?: Record<string, unknown> }
+    ): Promise<FormDefinition | undefined> {
+      const { forms } = getReferenceRepositories();
+      const criteria = { name: formName, branding: brandingId };
+      const { bootstrapAlways, refreshConfiguredDefinitions } = sails.config.appmode;
+      const matches = await forms.listByName(formName, brandingId);
+      let existing = matches.at(0);
+      // A draft may have appeared since the Party migration checked. Only the
+      // migration's guarded link update may change the workflow in this mode.
+      if (options.definitionOnly && existing) return existing;
+      const raw = (options.registry ?? this.getFormConfigRegistry())[formName];
+      if (bootstrapAlways && !refreshConfiguredDefinitions && existing) {
+        await forms.removeByName(formName, brandingId);
+        existing = undefined;
+      }
+      let form = existing;
+      // Never replace a stored form (and its write policy) with a malformed registry
+      // entry. Without a stored row, refresh-off lifts keep develop's behaviour.
+      const usable = isFormDefinition(raw) || (!existing && !refreshConfiguredDefinitions && !!raw);
+      if (raw && !usable) {
+        this.logger.warn(`Ignoring malformed form-config registry entry '${formName}'; keeping the stored form.`);
+      }
+      if ((!existing || refreshConfiguredDefinitions) && raw && usable) {
+        const formConfigRaw = raw as Record<string, unknown>;
         const formConfig: FormConfigFrame = {
           name: formName,
           type: typeof formConfigRaw.type === 'string' ? formConfigRaw.type : '',
@@ -301,9 +327,11 @@ export namespace Services {
           validators: formConfigRaw.validators as FormConfigFrame['validators'],
           validationGroups: formConfigRaw.validationGroups as FormConfigFrame['validationGroups'],
           validationOperations: formConfigRaw.validationOperations as FormConfigFrame['validationOperations'],
+          expressions: formConfigRaw.expressions as FormConfigFrame['expressions'],
           behaviours: formConfigRaw.behaviours as FormConfigFrame['behaviours'],
           defaultLayoutComponent: formConfigRaw.defaultLayoutComponent as FormConfigFrame['defaultLayoutComponent'],
           componentDefinitions: formConfigRaw.componentDefinitions as FormConfigFrame['componentDefinitions'],
+          metadataWritePolicy: formConfigRaw.metadataWritePolicy as FormConfigFrame['metadataWritePolicy'],
           readMetadata: formConfigRaw.readMetadata as FormConfigFrame['readMetadata'],
           debugValue: formConfigRaw.debugValue as FormConfigFrame['debugValue'],
           attachmentFields: (formConfigRaw.attachmentFields ?? []) as FormConfigFrame['attachmentFields'],
@@ -316,25 +344,18 @@ export namespace Services {
           // customAngularApp → removed
         };
 
-        const formObj = {
-          name: formName,
-          branding: brandingId,
-          configuration: snapshotFormConfiguration(formConfig),
-        };
-
-        result = (await getReferenceRepositories().forms.createDefinition(formObj)) as unknown as FormAttributes;
-        this.logger.verbose('Created form record: ');
-        this.logger.verbose(result);
+        const configuration = snapshotFormConfiguration(formConfig);
+        if (!existing) {
+          form = refreshConfiguredDefinitions
+            ? await createRefreshManagedDefinition(forms, criteria, { configuration }, () => forms.findByName(formName, brandingId))
+            : await forms.createDefinition({ ...criteria, configuration });
+        } else if (!isDeepStrictEqual(existing.configuration, configuration)) {
+          const updated = await forms.reviseDefinition(existing.id, { configuration });
+          if (!updated) throw new Error(`Form '${formName}' disappeared during bootstrap.`);
+          form = updated;
+        }
       }
-
-      if (workflowStep.definitionOnly) return result;
-      if (result) {
-        this.logger.verbose(`Updating workflowstep ${workflowStep.id} to form: ${result.id}`);
-        // update the workflow step to reference the form
-        return await getReferenceRepositories().workflows.attachForm(workflowStep.id, result.id);
-      }
-
-      return null;
+      return form;
     }
 
     private getFormConfigRegistry(): Record<string, unknown> {
@@ -343,10 +364,17 @@ export namespace Services {
         this.logger.verbose(
           `Attempting to load form config registry from file system at path: ${appPath}/api/form-config`
         );
-        const registryModule = require(path.join(appPath, 'api', 'form-config')) as { forms?: Record<string, unknown> };
-        return registryModule?.forms ?? {};
+        const registryModule = require(path.join(appPath, 'api', 'form-config')) as { forms?: unknown };
+        const forms = registryModule?.forms;
+        if (!_.isPlainObject(forms)) throw new Error('the registry must export a `forms` object.');
+        return forms as Record<string, unknown>;
       } catch (error) {
         const message = error instanceof Error ? error.message : String(error);
+        // Refresh reconciles stored forms against this registry; an empty fallback
+        // would keep stale stored forms (and their missing write policies) in force.
+        if (sails.config.appmode?.refreshConfiguredDefinitions) {
+          throw new Error(`Unable to load form-config registry for definition refresh: ${message}`);
+        }
         this.logger.warn(`Unable to load form-config registry: ${message}`);
         return {};
       }
@@ -521,7 +549,7 @@ export namespace Services {
           if (!contextFormName || contextFormName !== formName) return [];
         }
         const authorizedTargetSteps = (workflowSteps ?? [])
-          .filter(step => recordsService.hasTransitionRoleAuthorization(step, user))
+          .filter(step => recordsService.hasTransitionRoleAuthorization(step, user, options.brand))
           .map(step => String(step?.name ?? '').trim())
           .filter(step => RECORD_VALIDATION_REFERENCE_PATTERN.test(step))
           .sort(compareRecordValidationIdentifiers);
@@ -1118,6 +1146,8 @@ export namespace Services {
     ): AvailableFormComponentDefinitionOutlines[] {
       const nestedKeys = ['componentDefinitions', 'tabs', 'panels', 'headerActions'] as const;
       return componentDefinitions.filter(componentDefinition => {
+        // The client visitor empties role- or mode-restricted entries in place (e.g. a reviewer-only tab); they hold no fields.
+        if (!componentDefinition?.component) return false;
         const componentType = componentDefinition.component.class;
         const classification = Object.prototype.hasOwnProperty.call(
           CORE_RECORD_CONTRACT_COMPONENT_INVENTORY,

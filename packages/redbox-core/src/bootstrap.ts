@@ -1,6 +1,6 @@
 import { initializeStoragePersistence } from './persistence/storage/runtime';
 import { initializeCachePersistence, cleanupCachePersistenceAfterFailure } from './persistence/cache/runtime';
-import { initializePersistence, initializeIdentityPersistence, cleanupPersistenceAfterFailure, initializeSavedGridPersistence, initializeExportJobPersistence, initializeRenditionJobPersistence, initializeGenerationModelPersistence, initializeKnowledgePersistence, initializeGenerationProfilePersistence, initializeGenerationRunPersistence, initializeGenerationProvenancePersistence, initializeEmailPersistence, initializeBrandingPersistence, initializeVocabularyPersistence, initializeMigrationPersistence, initializeReferencePersistence, initializeConfigurationPersistence, initializeProgressPersistence, initializeHarvestPersistence, initializeSiemPersistence, initializeFigsharePersistence } from './persistence/runtime';
+import { getReferenceRepositories, initializePersistence, initializeIdentityPersistence, cleanupPersistenceAfterFailure, initializeSavedGridPersistence, initializeExportJobPersistence, initializeRenditionJobPersistence, initializeGenerationModelPersistence, initializeKnowledgePersistence, initializeGenerationProfilePersistence, initializeGenerationRunPersistence, initializeGenerationProvenancePersistence, initializeEmailPersistence, initializeBrandingPersistence, initializeVocabularyPersistence, initializeMigrationPersistence, initializeReferencePersistence, initializeConfigurationPersistence, initializeProgressPersistence, initializeHarvestPersistence, initializeSiemPersistence, initializeFigsharePersistence } from './persistence/runtime';
 /**
  * Core Bootstrap Function
  *
@@ -47,6 +47,7 @@ export async function bootstrapRecordSchema(): Promise<void> {
  * in the correct order. Hook bootstraps run after this completes.
  */
 export async function coreBootstrap(): Promise<void> {
+  if (sails.config.appmode?.refreshConfiguredDefinitions) getReferenceRepositories(sails);
   const schedule = require('node-schedule');
 
   await sails.services.emailtemplateservice.bootstrap();
@@ -98,12 +99,15 @@ export async function coreBootstrap(): Promise<void> {
   const defaultBranding = sails.services.brandingservice.getDefault() as BrandingModel;
   const defaultBrandingId = String(defaultBranding?.id ?? '');
 
-  if (_.isArray(workflowSteps)) {
-    for (const workflowStep of workflowSteps) {
-      await sails.services.formsservice.bootstrap(workflowStep, defaultBrandingId);
-    }
-  } else {
-    await sails.services.formsservice.bootstrap(workflowSteps, defaultBrandingId);
+  const steps = _.isArray(workflowSteps) ? workflowSteps : [workflowSteps];
+  if (sails.config.appmode?.refreshConfiguredDefinitions) {
+    await sails.services.formsservice.bootstrapConfiguredForms(
+      defaultBrandingId,
+      steps.map(step => step.config.form)
+    );
+  }
+  for (const workflowStep of steps) {
+    await sails.services.formsservice.bootstrap(workflowStep, defaultBrandingId);
   }
 
   sails.log.verbose('Forms service, bootstrapped.');
@@ -199,6 +203,12 @@ export async function coreBootstrap(): Promise<void> {
   }
 }
 
+/** Environment overrides arrive as strings (`sails_appmode__refreshConfiguredDefinitions=false`). */
+export function normalizeRefreshConfiguredDefinitions(value: unknown): boolean {
+  if (typeof value === 'string') return ['true', '1', 'yes'].includes(value.trim().toLowerCase());
+  return value === true;
+}
+
 /**
  * Pre-lift configuration setup
  *
@@ -216,6 +226,11 @@ export async function preLiftSetup(): Promise<void> {
 }
 
 async function runPreLiftSetup(): Promise<void> {
+  if (sails.config.appmode) {
+    sails.config.appmode.refreshConfiguredDefinitions = normalizeRefreshConfiguredDefinitions(
+      sails.config.appmode.refreshConfiguredDefinitions
+    );
+  }
   registerRequestChronicleErrorCapture(sails);
   const csrfSetting = sails.config.security.csrf as boolean | string;
   if (csrfSetting === 'false') {
