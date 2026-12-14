@@ -15,3 +15,4 @@ export {
   portalSchema,
   type PortalConfiguration,
 } from './portal';
+export * from './ConfigModelRegistry';
