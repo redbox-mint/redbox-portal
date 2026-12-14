@@ -10,10 +10,6 @@
       "default": "./dist/index.js"
     },
     "./package.json": "./package.json",
-    "./extension": {
-      "types": "./dist/extension.d.ts",
-      "default": "./dist/extension.js"
-    },
     "./playwright": {
       "types": "./dist/playwright/index.d.ts",
       "default": "./dist/playwright/index.js"
@@ -23,8 +19,11 @@
     "dist",
     "README.md"
   ],
-  "redbox": {
-    "extension": "./extension"
+  "sails": {
+    "isHook": true,
+    "hookName": "redbox-hook-dev",
+    "hasConfig": true,
+    "hasFormConfigs": true
   },
   "scripts": {
     "compile": "npm run build",
@@ -44,7 +43,7 @@
   },
   "devDependencies": {
     "@researchdatabox/redbox-dev-tools": "file:../redbox-dev-tools",
-    "@types/node": "24.12.4",
+    "@types/node": "26.6.6",
     "typescript": "5.9.3"
   }
 }

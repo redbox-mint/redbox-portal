@@ -18,6 +18,7 @@ export async function prepareSelectedPersistenceIndexes(
   const reference = require('./reference/preflight') as typeof import('./reference/preflight');
   const configuration = require('./configuration/preflight') as typeof import('./configuration/preflight');
   const progress = require('./progress/preflight') as typeof import('./progress/preflight');
+  const { savedGridPreflight } = require('./saved-grid/preflight') as typeof import('./saved-grid/preflight');
   const harvest = require('./harvest/preflight') as typeof import('./harvest/preflight');
   const siem = require('./siem/preflight') as typeof import('./siem/preflight');
   const figshare = require('./figshare/preflight') as typeof import('./figshare/preflight');
@@ -29,6 +30,14 @@ export async function prepareSelectedPersistenceIndexes(
     inspectPrismaStagedStorage(app: Sails.Application): Promise<PersistenceIndexInspection[]>;
     ensurePrismaStagedStorageIndexes(app: Sails.Application): Promise<unknown>;
   };
+  const email = require('./email/preflight') as typeof import('./email/preflight');
+  const exportJob = require('./export-job/preflight') as typeof import('./export-job/preflight');
+  const renditionJob = require('./rendition-job/preflight') as typeof import('./rendition-job/preflight');
+  const generationModel = require('./generation-model/preflight') as typeof import('./generation-model/preflight');
+  const knowledge = require('./knowledge/preflight') as typeof import('./knowledge/preflight');
+  const generationProfile = require('./generation-profile/preflight') as typeof import('./generation-profile/preflight');
+  const generationRun = require('./generation-run/preflight') as typeof import('./generation-run/preflight');
+  const generationProvenance = require('./generation-provenance/preflight') as typeof import('./generation-provenance/preflight');
   const scopes: Array<{
     group: IndexReport['group'];
     inspect(app: Sails.Application): Promise<Omit<IndexReport, 'group'>[]>;
@@ -69,6 +78,7 @@ export async function prepareSelectedPersistenceIndexes(
       inspect: progress.inspectProgressPersistence,
       ensure: progress.ensureProgressPersistenceIndexes,
     },
+    { group: 'saved-grid', ...savedGridPreflight },
     { group: 'harvest', inspect: harvest.inspectHarvestPersistence, ensure: harvest.ensureHarvestPersistenceIndexes },
     { group: 'siem', inspect: siem.inspectSiemPersistence, ensure: siem.ensureSiemPersistenceIndexes },
     {
@@ -101,6 +111,46 @@ export async function prepareSelectedPersistenceIndexes(
         await storage.ensureStoragePersistenceIndexes(app);
         await hook.ensurePrismaStagedStorageIndexes(app);
       },
+    },
+    {
+      group: 'export-job',
+      inspect: exportJob.inspectExportJobPersistence,
+      ensure: exportJob.ensureExportJobPersistenceIndexes,
+    },
+    {
+      group: 'rendition-job',
+      inspect: renditionJob.inspectRenditionJobPersistence,
+      ensure: renditionJob.ensureRenditionJobPersistenceIndexes,
+    },
+    {
+      group: 'generation-model',
+      inspect: generationModel.inspectGenerationModelPersistence,
+      ensure: generationModel.ensureGenerationModelPersistenceIndexes,
+    },
+    {
+      group: 'knowledge',
+      inspect: knowledge.inspectKnowledgePersistence,
+      ensure: knowledge.ensureKnowledgePersistenceIndexes,
+    },
+    {
+      group: 'generation-profile',
+      inspect: generationProfile.inspectGenerationProfilePersistence,
+      ensure: generationProfile.ensureGenerationProfilePersistenceIndexes,
+    },
+    {
+      group: 'generation-run',
+      inspect: generationRun.inspectGenerationRunPersistence,
+      ensure: generationRun.ensureGenerationRunPersistenceIndexes,
+    },
+    {
+      group: 'generation-provenance',
+      inspect: generationProvenance.inspectGenerationProvenancePersistence,
+      ensure: generationProvenance.ensureGenerationProvenancePersistenceIndexes,
+    },
+    {
+      group: 'email',
+      inspect: email.inspectEmailPersistence,
+      ensure: email.ensureEmailPersistenceIndexes,
     },
   ];
   const inspect = async (): Promise<IndexReport[]> => {

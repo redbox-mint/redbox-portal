@@ -1,3 +1,9 @@
+import { RBValidationError } from '../model/RBValidationError';
+import { relatedHttpCandidate, RelatedHttpError } from '../related-records/http';
+import { withinRelatedResolutionDeadline } from '../related-records/resolver';
+import { relatedRefreshBodySchema, relatedMetadataSchema } from '../api-routes/groups/related-records';
+import { getEffectiveRelatedClientForm } from '../related-records/effective-form';
+import { brandRoleNames } from '../BrandRoleAuthorization';
 // Copyright (c) 2017 Queensland Cyber Infrastructure Foundation (http://www.qcif.edu.au/)
 //
 // GNU GENERAL PUBLIC LICENSE
@@ -17,6 +23,9 @@
 // with this program; if not, write to the Free Software Foundation, Inc.,
 // 51 Franklin Street, Fifth Floor, Boston, MA 02110-1301 USA.
 
+import { dashboardRecordFilters } from '../api-routes/groups/dashboard-records';
+import { bulkDeletedRecordsBody, deletionFiltersSchema } from '../api-routes/groups/deleted-records';
+import { deletedRecordSummary } from '../DeletedRecordSummary';
 import { pipeline } from 'node:stream/promises';
 import { Observable, of, from, throwError, firstValueFrom } from 'rxjs';
 import { mergeMap as flatMap, map } from 'rxjs/operators';
@@ -38,15 +47,31 @@ import {
 import { DateTime } from 'luxon';
 import { Server as TusServer, EVENTS } from '@tus/server';
 import type { Upload } from '@tus/server';
-import { default as checkDiskSpace } from 'check-disk-space';
 import { FormAttributes } from '../persistence/rows';
 import { ContextVariableUtils } from '../utilities/ContextVariableUtils';
+import {
+  issueRouteFormContract,
+  routeFormAllowed,
+  routeFormMatches,
+  routeFormFingerprint,
+  isRouteFormFingerprint,
+  routeFormFingerprintRecord,
+  readRouteForm,
+  storeRouteForm,
+  type RecordRouteForm,
+} from '../RecordRouteForm';
 import * as FormPayloadPrehydrateServiceModule from '../services/FormPayloadPrehydrateService';
 import { normalizeRecordRelations } from '../config/recordtype.config';
 import type { DashboardViewDefinition, DashboardViewStepDefinition } from '../config/dashboardview.config';
 import { RecordRelationshipExpandOptions, RecordRelationshipGraph } from '../RecordsService';
 import { TusStorageManagerDataStore } from '../storage/TusStorageManagerDataStore';
-import { FormConfigFrame, FormModesConfig } from '@researchdatabox/sails-ng-common';
+import {
+  FormModesConfig,
+  FormRuntimeMeta,
+  GenerationLaunchDefinition,
+  GenerationRuntimeSession,
+  FormRuntimeAction,
+} from '@researchdatabox/sails-ng-common';
 import {
   createRecordSaveContext,
   normalizeRecordValidationRequestFacts,
@@ -67,6 +92,9 @@ import {
   recordSaveResultHeaderOption,
   recordSaveResultHeaders,
 } from '../RecordHttpConcurrency';
+import { GenerationActorContext, GenerationError } from '../model/generation';
+import { requireService } from '../services/generation/require-service';
+import { editableFormRowPaths, formRowSigner, loadedFormRowProofs, FormRowSave, FormSaveInputError } from '../utilities/FormSaveMetadata';
 
 type AnyRecord = Record<string, unknown>;
 type ControllerRecord = AnyRecord & {
@@ -81,6 +109,28 @@ interface TusRequestExtension {
 }
 
 type HeaderValue = string | number | ReadonlyArray<string>;
+
+interface GenerationBindingServiceLike {
+  resolveActions(context: {
+    actor: GenerationActorContext;
+    brand: BrandingModel;
+    user: UserModel;
+    record: RecordModel;
+    formName?: string;
+    mode: 'view' | 'edit';
+  }): Promise<FormRuntimeAction[]>;
+  resolveCreateLaunches(
+    actor: GenerationActorContext,
+    targetRecordType: string,
+    targetFormName?: string
+  ): Promise<GenerationLaunchDefinition[]>;
+  resolveTargetSession(
+    actor: GenerationActorContext,
+    runId: string,
+    targetRecordType: string,
+    targetFormName?: string
+  ): Promise<GenerationRuntimeSession>;
+}
 
 /**
  * Package that contains all Controllers.
@@ -136,6 +186,7 @@ export namespace Controllers {
       'getType',
       'getWorkflowSteps',
       'getMeta',
+      'resolveRelatedMetadata',
       'getMetaDefault',
       'doAttachment',
       'getAttachments',
@@ -146,6 +197,7 @@ export namespace Controllers {
       'delete',
       'getRelatedRecords',
       'render',
+      'renderParties',
       'getRecordList',
       'listWorkspaces',
       'getAllDashboardTypes',
@@ -159,6 +211,7 @@ export namespace Controllers {
       'getDeletedRecord',
       'restoreRecord',
       'destroyDeletedRecord',
+      'bulkDeletedRecords',
       'renderDashboardView',
     ];
 
@@ -198,14 +251,15 @@ export namespace Controllers {
       return error instanceof Error ? error : new Error(String(error));
     }
 
-    private saveContext(
+    private async saveContext(
       req: Sails.Req,
       operation: RecordSaveOperation,
       validationOperation?: string,
       targetStep?: string,
       concurrency?: RecordConcurrencyContext
-    ): RecordSaveContext {
+    ): Promise<RecordSaveContext> {
       const locals = req.options?.locals as globalThis.Record<string, unknown> | undefined;
+      const formFingerprint = concurrency?.formFingerprint;
       return createRecordSaveContext({
         requestId: readSaveRequestId(req.headers),
         routeFamily: 'browser',
@@ -215,10 +269,15 @@ export namespace Controllers {
         validationOperation,
         validationRequestParameters: normalizeRecordValidationRequestFacts(req.params, req.query),
         ...(concurrency ? { concurrency } : {}),
+        routeForm: isRouteFormFingerprint(formFingerprint)
+          ? await readRouteForm(req, this.requestString(req.params, 'oid') ?? '', {
+              fingerprint: formFingerprint,
+            })
+          : undefined,
       });
     }
 
-    private mutationSaveContext(
+    private async mutationSaveContext(
       req: Sails.Req,
       oid: string | undefined,
       operation: RecordSaveOperation,
@@ -230,8 +289,13 @@ export namespace Controllers {
       if (!parsed.valid) return parsed;
       return {
         valid: true as const,
-        context: this.saveContext(req, operation, validationOperation, targetStep, parsed.context),
+        context: await this.saveContext(req, operation, validationOperation, targetStep, parsed.context),
       };
+    }
+
+    private saveFormNameMatches(req: Sails.Req, record: RecordModel, context: RecordSaveContext): boolean {
+      const formName = this.requestString(req.query, 'formName');
+      return !formName || formName === (context.routeForm?.formName ?? record.metaMetadata.form);
     }
 
     /**
@@ -245,7 +309,8 @@ export namespace Controllers {
       brand: BrandingModel,
       currentRec: RecordModel | null,
       requestedRecordType: string | undefined,
-      sourceForm: FormAttributes
+      sourceForm: FormAttributes,
+      routeFormName?: string
     ): Promise<string> {
       const formConfig = sourceForm.configuration;
       if (!formConfig) {
@@ -258,7 +323,9 @@ export namespace Controllers {
 
       let fingerprintRecord: AnyRecord;
       if (currentRec) {
-        fingerprintRecord = currentRec as unknown as AnyRecord;
+        fingerprintRecord = (routeFormName
+          ? routeFormFingerprintRecord(currentRec, routeFormName)
+          : currentRec) as unknown as AnyRecord;
       } else {
         const effectiveStep = (await firstValueFrom(WorkflowStepsService.getFirst(recordType))) as unknown as AnyRecord;
         fingerprintRecord = {
@@ -275,7 +342,7 @@ export namespace Controllers {
       if (!fingerprint) {
         throw new Error('The current form concurrency fingerprint could not be generated.');
       }
-      return fingerprint;
+      return routeFormName ? routeFormFingerprint(fingerprint) : fingerprint;
     }
 
     /** Read routing intent only from the explicit server-owned source. */
@@ -296,10 +363,13 @@ export namespace Controllers {
     private sendUnexpectedSaveFailure(
       req: Sails.Req,
       res: Sails.Res,
-      action: 'update' | 'transition',
+      action: 'update' | 'transition' | 'restore' | 'purge',
       error: unknown,
       meta?: RecordSaveResponse
     ) {
+      if (this.getApiVersion(req) !== '1.0' && RBValidationError.isRBValidationError(error) && RBValidationError.classify(error) === 'validation') {
+        return this.sendResp(req, res, { status: 400, displayErrors: error.displayErrors });
+      }
       const rawType = error instanceof Error ? error.name : typeof error;
       const errorType = /^[A-Za-z][A-Za-z0-9_.-]{0,63}$/.test(rawType) ? rawType : 'UnknownError';
       sails.log.error('record_save_request_failed', {
@@ -403,6 +473,12 @@ export namespace Controllers {
         return true;
       }
 
+      // The stored-form projection below may omit alternate-form controls.
+      // Require a reload instead of rebasing those controls on incomplete data.
+      if (isRouteFormFingerprint(result.concurrency?.formFingerprint)) {
+        result.setConcurrencyMetadata({ ...result.concurrency, formFingerprint: undefined });
+      }
+
       result.setProjectedMetadata(null);
       let current: RecordModel | null = null;
       try {
@@ -452,7 +528,7 @@ export namespace Controllers {
       }
       try {
         const formMode: FormModesConfig = hasEditAccess ? 'edit' : 'view';
-        const clientFormConfig = await this.getEffectiveClientFormConfig(
+        const clientFormConfig = await getEffectiveRelatedClientForm(
           req,
           brand,
           current,
@@ -490,6 +566,21 @@ export namespace Controllers {
 
     private getReqBrand(req: Sails.Req): BrandingModel {
       return BrandingService.getBrand((req.session.branding as string) ?? '');
+    }
+
+    private getGenerationActor(req: Sails.Req, brand: BrandingModel): GenerationActorContext {
+      const user = req.user as UserModel | undefined;
+      if (!user?.id || !brand?.id) {
+        throw new GenerationError('GENERATION_SOURCE_FORBIDDEN', 'An authenticated brand session is required');
+      }
+      return {
+        brandId: String(brand.id),
+        branding: String(req.param('branding') ?? brand.name),
+        portal: String(req.param('portal') ?? req.session.portal ?? ''),
+        userId: String(user.id),
+        username: String(user.username),
+        roles: (user.roles ?? []).map(role => String(role.name ?? '')).filter(Boolean),
+      };
     }
 
     private getSavedRecordPageTitle(record: AnyRecord, locals?: globalThis.Record<string, unknown>): string {
@@ -613,44 +704,6 @@ export namespace Controllers {
       };
     }
 
-    /**
-     * Build the client form used by the record metadata read and save-sync paths.
-     * The false edit lookup / edit form mode pairing is inherited from getMeta and
-     * has not been independently reviewed; keep both values explicit at call sites.
-     */
-    private async getEffectiveClientFormConfig(
-      req: Sails.Req,
-      brand: BrandingModel,
-      record: ControllerRecord,
-      formName: string,
-      formLookupEditMode: boolean,
-      formMode: FormModesConfig
-    ): Promise<FormConfigFrame | undefined> {
-      const metaMetadata = record.metaMetadata as AnyRecord | undefined;
-      const brandId = String(metaMetadata?.['brandId'] ?? brand.id);
-      const formRecord = await firstValueFrom(FormsService.getFormByName(formName, formLookupEditMode, brandId));
-      const formConfig = formRecord?.configuration;
-      if (!formConfig) {
-        return undefined;
-      }
-
-      const userRoles = ((req.user?.['roles'] ?? []) as AnyRecord[])
-        .map((role: AnyRecord) => String(role['name'] ?? ''))
-        .filter((name: string) => !!name);
-      const reusableFormDefs = sails.config.reusableFormDefinitions;
-      const contextVariablesMap = ContextVariableUtils.evaluateContextVariables(req, record);
-      return FormsService.buildClientFormConfig(
-        formConfig,
-        formMode,
-        userRoles,
-        record.metadata,
-        reusableFormDefs,
-        String(brand?.name ?? ''),
-        contextVariablesMap,
-        { user: req.user as UserModel, brand }
-      );
-    }
-
     private async getPostSaveMetadata(
       req: Sails.Req,
       brand: BrandingModel,
@@ -666,7 +719,7 @@ export namespace Controllers {
         if (typeof formName !== 'string' || formName.length === 0) {
           return null;
         }
-        const clientFormConfig = await this.getEffectiveClientFormConfig(
+        const clientFormConfig = await getEffectiveRelatedClientForm(
           req,
           brand,
           savedRecord,
@@ -692,6 +745,30 @@ export namespace Controllers {
       }
     }
 
+    public async resolveRelatedMetadata(req: Sails.Req, res: Sails.Res) {
+      const startedAt = Date.now();
+      const headers = { 'Cache-Control': 'private, no-store' };
+      if (!req.isAuthenticated()) return this.sendResp(req, res, { status: 403, headers, displayErrors: [{ detail: 'Authentication is required.' }] });
+      try {
+        if (Buffer.byteLength(JSON.stringify(req.body ?? {}), 'utf8') > 65536) throw new RelatedHttpError(400);
+        const parsed = relatedRefreshBodySchema.safeParse(req.body);
+        if (!parsed.success) throw new RelatedHttpError(400);
+        const context = { brand: this.getReqBrand(req), user: req.user as unknown as UserModel, audience: 'browser' as const };
+        const { root, options } = await relatedHttpCandidate(parsed.data, context, this.recordsService, startedAt);
+        const relatedMetadata = relatedMetadataSchema.parse(await withinRelatedResolutionDeadline(() =>
+          this.recordsService.resolveRelatedMetadata(root, context, {
+            relations: parsed.data.relations.map(relationId => ({ relationId })),
+          }, options), startedAt));
+        if (Object.values(relatedMetadata).some(entry => entry.issues.some(issue => issue.code === 'configuration-error')))
+          throw new RelatedHttpError(500);
+        const data = { relatedMetadata };
+        return this.sendResp(req, res, { data, v1: data, headers });
+      } catch (error) {
+        return this.sendResp(req, res, { status: error instanceof RelatedHttpError ? error.status : 500,
+          displayErrors: [{ detail: 'Related metadata could not be resolved.' }], headers });
+      }
+    }
+
     public async getMeta(req: Sails.Req, res: Sails.Res) {
       const brand: BrandingModel = this.getReqBrand(req);
       const oid = req.param('oid') ?? '';
@@ -700,19 +777,23 @@ export namespace Controllers {
       }
 
       try {
-        const record = await this.recordsService.getMeta(oid);
+        let record = await this.recordsService.getMeta(oid);
         if (_.isEmpty(record)) {
           return this.sendResp(req, res, { status: 404 });
         }
         const hasViewAccess = await firstValueFrom(this.hasViewAccess(brand, req.user ?? {}, record));
         if (hasViewAccess) {
           const representation = recordRepresentationConcurrency(record);
+          const consumerView = req.query.consumerView === 'true';
+          if (consumerView) {
+            record = await this.recordsService.getConsumerView(record as unknown as AnyRecord, brand, req.user) as unknown as typeof record;
+          }
           const formName = record.metaMetadata?.['form'] as string | undefined;
           if (formName) {
             try {
               const hasEditAccess = await firstValueFrom(this.hasEditAccess(brand, req.user ?? {}, record));
-              const formMode: FormModesConfig = hasEditAccess ? 'edit' : 'view';
-              const clientFormConfig = await this.getEffectiveClientFormConfig(
+              const formMode: FormModesConfig = !consumerView && hasEditAccess ? 'edit' : 'view';
+              const clientFormConfig = await getEffectiveRelatedClientForm(
                 req,
                 brand,
                 record,
@@ -722,12 +803,14 @@ export namespace Controllers {
               );
               if (clientFormConfig) {
                 const reusableFormDefs = sails.config.reusableFormDefinitions;
-                record.metadata = await FormRecordConsistencyService.projectMetadataClientFormConfig(
-                  record.metadata as AnyRecord,
-                  clientFormConfig,
-                  formMode,
-                  reusableFormDefs
-                );
+                record.metadata = formMode === 'view'
+                  ? FormRecordConsistencyService.metadataForViewForm(record.metadata as AnyRecord, clientFormConfig)
+                  : await FormRecordConsistencyService.projectMetadataClientFormConfig(
+                      record.metadata as AnyRecord,
+                      clientFormConfig,
+                      formMode,
+                      reusableFormDefs
+                    );
               }
             } catch (formErr) {
               sails.log.error(`Failed to filter metadata for record ${oid} using form ${formName}:`, formErr);
@@ -866,12 +949,42 @@ export namespace Controllers {
       if (hasExistingRecord) {
         try {
           existingRecord = await this.recordsService.getMeta(oid);
+          if (_.isEmpty(existingRecord)) {
+            return res.notFound();
+          }
+          const canEdit = await firstValueFrom(this.hasEditAccess(brand, req.user, existingRecord));
+          if (!canEdit) {
+            return res.forbidden();
+          }
+          if (extFormName && extFormName !== existingRecord.metaMetadata?.form) {
+            if (
+              !req.session ||
+              !req.sessionID ||
+              !req.sessionStore ||
+              !(await routeFormAllowed(existingRecord, extFormName, step =>
+                this.recordsService.hasTransitionRoleAuthorization(step, req.user ?? {}, brand)
+              ))
+            ) {
+              return this.sendResp(req, res, {
+                status: 409,
+                displayErrors: [{ code: 'form-definition-changed' }],
+                v1: { message: TranslationService.t('form-definition-changed') },
+              });
+            }
+            const grant: RecordRouteForm = {
+              oid: String(oid),
+              brandId: String(brand.id),
+              username: String(req.user?.username ?? ''),
+              recordType: String(existingRecord.metaMetadata.type),
+              storedForm: String(existingRecord.metaMetadata.form),
+              stage: String(existingRecord.workflow?.stage),
+              formName: extFormName,
+            };
+            await storeRouteForm(req, grant);
+          }
         } catch (error) {
           sails.log.error(error);
           return res.serverError();
-        }
-        if (_.isEmpty(existingRecord)) {
-          return res.notFound();
         }
       }
       const buildEditViewLocals = (pageTitle?: string) => ({
@@ -976,6 +1089,16 @@ export namespace Controllers {
       return of(this.recordsService.hasViewAccess(brand, u, (u['roles'] ?? []) as AnyRecord[], currentRec));
     }
 
+    private sendFormGrantStoreFailure(req: Sails.Req, res: Sails.Res, error: unknown) {
+      sails.log.error('record_route_form_store_failed', error);
+      const message = 'Error getting form definition';
+      return this.sendResp(req, res, {
+        status: 500,
+        displayErrors: [{ title: message }],
+        v1: { message },
+      });
+    }
+
     public async getForm(req: Sails.Req, res: Sails.Res) {
       const brand: BrandingModel = this.getReqBrand(req);
       const recordType = req.param('name');
@@ -986,6 +1109,8 @@ export namespace Controllers {
       try {
         let form: FormAttributes | null = null;
         let currentRec: RecordModel | null = null;
+        let recordHasEditAccess = false;
+        let routeForm: RecordRouteForm | undefined;
         if (!oid) {
           //find form to create a record
           form = await firstValueFrom(FormsService.getFormByStartingWorkflowStep(brand, recordType, editMode));
@@ -1011,7 +1136,8 @@ export namespace Controllers {
           let hasAccess: boolean;
           if (editMode) {
             //find form to edit a record
-            hasAccess = await firstValueFrom(this.hasEditAccess(brand, req.user, currentRec));
+            recordHasEditAccess = await firstValueFrom(this.hasEditAccess(brand, req.user, currentRec));
+            hasAccess = recordHasEditAccess;
           } else {
             //find form to view a record
             hasAccess = await firstValueFrom(this.hasViewAccess(brand, req.user, currentRec));
@@ -1020,10 +1146,13 @@ export namespace Controllers {
           // Check user's record access
           if (!hasAccess) {
             return this.sendResp(req, res, {
-              status: 500,
+              status: this.getApiVersion(req) === '1.0' ? 500 : 403,
               displayErrors: [{ code: 'view-error-no-permissions' }],
               v1: { message: TranslationService.t('view-error-no-permissions') },
             });
+          }
+          if (!editMode) {
+            recordHasEditAccess = await firstValueFrom(this.hasEditAccess(brand, req.user, currentRec));
           }
 
           const authoritativeFormName = String(currentRec.metaMetadata?.form ?? '').trim();
@@ -1036,19 +1165,31 @@ export namespace Controllers {
             });
           }
           if (requestedFormName && requestedFormName !== authoritativeFormName) {
-            return this.sendResp(req, res, {
-              status: 409,
-              displayErrors: [{ code: 'form-definition-changed' }],
-              v1: { message: TranslationService.t('form-definition-changed') },
-            });
+            try {
+              routeForm = editMode ? await readRouteForm(req, oid, { formName: requestedFormName }) : undefined;
+            } catch (error) {
+              return this.sendFormGrantStoreFailure(req, res, error);
+            }
+            if (
+              !routeForm ||
+              routeForm.brandId !== String(brand.id) ||
+              !routeFormMatches(currentRec, routeForm) ||
+              !(await routeFormAllowed(currentRec, requestedFormName, step =>
+                this.recordsService.hasTransitionRoleAuthorization(step, req.user ?? {}, brand)
+              ))
+            ) {
+              return this.sendResp(req, res, {
+                status: 409,
+                displayErrors: [{ code: 'form-definition-changed' }],
+                v1: { message: TranslationService.t('form-definition-changed') },
+              });
+            }
           }
 
-          // The stored workflow/form reference owns the delivered contract.
-          // A route parameter may confirm that identity but cannot select a
-          // different form for an existing record.
+          // Only a server-held route grant can select another workflow form.
           form = (await FormsService.getForm(
             brand,
-            authoritativeFormName,
+            routeForm?.formName ?? authoritativeFormName,
             editMode,
             '',
             currentRec as RecordModel
@@ -1067,9 +1208,8 @@ export namespace Controllers {
 
         // process the form config to provide only the fields accessible by the current user
         const formMode = editMode ? 'edit' : 'view';
-        const userRoles = ((req.user?.['roles'] ?? []) as AnyRecord[])
-          .map((role: AnyRecord) => String(role['name'] ?? ''))
-          .filter((name: string) => !!name);
+        // Roles held only in another brand must not unlock reviewer or admin form fields here.
+        const userRoles = brandRoleNames(brand, req.user as { roles?: unknown } | undefined);
         const recordData = currentRec;
         const reusableFormDefs = sails.config.reusableFormDefinitions;
         const contextVariablesMap = ContextVariableUtils.evaluateContextVariables(req, currentRec);
@@ -1090,13 +1230,24 @@ export namespace Controllers {
           reusableFormDefs,
           String(brand?.name ?? ''),
           contextVariablesMap,
-          { user: req.user as UserModel, brand }
+          { user: req.user as UserModel, brand, record: recordData as RecordModel, ...(typeof req.session?.portal === 'string' ? { portal: req.session.portal } : {}) },
+          false,
+          false,
+          { existingRecordPresentation: !!currentRec }
         );
+        const viewMetadata = formMode === 'view' && recordData?.metadata
+          ? FormRecordConsistencyService.metadataForViewForm(recordData.metadata as AnyRecord, mergedForm)
+          : undefined;
+        // Discovery uses the authorised source contract while retaining the
+        // stored form to disambiguate steps sharing a persisted stage.
+        // Transition operations and their allowed targets still come from each
+        // destination's authoritative form, as they do during saving.
         const validationOperations = await FormsService.discoverValidationOperations({
           brand,
           form,
           recordType: String(currentRec?.metaMetadata?.type ?? recordType ?? formConfig.type ?? ''),
           record: currentRec,
+          routeFormContract: routeForm ? issueRouteFormContract(routeForm) : undefined,
           user: req.user,
           editable: editMode,
           targetStep: typeof req.query?.targetStep === 'string' ? req.query.targetStep : undefined,
@@ -1107,23 +1258,94 @@ export namespace Controllers {
           branding: brand,
           formConfig: mergedForm,
         });
+        const runtimeMeta: FormRuntimeMeta = { generationEnabled: false };
+        if (sails.config.generation?.enabled === true) {
+          const explicitGenerationRun = typeof req.query.generationRunId === 'string' && !!req.query.generationRunId.trim();
+          try {
+            const generationMeta: FormRuntimeMeta = { generationEnabled: true };
+            const generationBindingService = requireService<GenerationBindingServiceLike>(
+              'generationbindingservice',
+              ['resolveActions', 'resolveCreateLaunches', 'resolveTargetSession'],
+            );
+            const generationActor = this.getGenerationActor(req, brand);
+            if (currentRec) {
+              generationMeta.runtimeActions = await generationBindingService.resolveActions({
+                actor: generationActor,
+                brand,
+                user: req.user as UserModel,
+                record: currentRec,
+                formName: form?.name ?? formParam,
+                mode: editMode ? 'edit' : 'view',
+              });
+            } else {
+              if (typeof req.query.generationRunId === 'string' && req.query.generationRunId.trim()) {
+                generationMeta.generationSession = await generationBindingService.resolveTargetSession(
+                  generationActor,
+                  req.query.generationRunId.trim(),
+                  recordType,
+                  form?.name ?? formParam,
+                );
+              }
+              if (editMode) {
+                generationMeta.generationLaunches = await generationBindingService.resolveCreateLaunches(
+                  generationActor,
+                  recordType,
+                  form?.name ?? formParam,
+                );
+              }
+            }
+            Object.assign(runtimeMeta, generationMeta);
+          } catch (error) {
+            // Explicit run requests must retain their authorization and failure contract.
+            if (explicitGenerationRun) throw error;
+            sails.log.warn('record_generation_metadata_unavailable');
+          }
+        }
 
-        const formFingerprint = await this.generatedFormFingerprint(brand, currentRec, recordType, form);
+        const formFingerprint = await this.generatedFormFingerprint(
+          brand,
+          currentRec,
+          recordType,
+          form,
+          routeForm?.formName
+        );
+        if (routeForm) {
+          try {
+            await storeRouteForm(req, { ...routeForm, fingerprint: formFingerprint });
+          } catch (error) {
+            return this.sendFormGrantStoreFailure(req, res, error);
+          }
+        }
         const representation = currentRec ? recordRepresentationConcurrency(currentRec) : undefined;
+        const authoritativeRecordType = String(currentRec?.metaMetadata?.type ?? formConfig.type ?? '');
 
         // return the form config
         if (!_.isEmpty(mergedForm)) {
+          let rowMetadata;
+          if (editMode && req.query.rowEdits === 'true') {
+            const schema = await FormRecordConsistencyService.buildEditSaveSchema(mergedForm, reusableFormDefs);
+            rowMetadata = {
+              editableRowPaths: editableFormRowPaths(schema),
+              rowProofs: recordData ? loadedFormRowProofs(recordData.metadata, schema, formRowSigner(req, recordData.redboxOid)) : {},
+            };
+          }
           return this.sendResp(req, res, {
             data: mergedForm,
             meta: {
               formName: String(form.name ?? currentRec?.metaMetadata?.form ?? formParam ?? ''),
-              recordType: recordType,
+              recordType: authoritativeRecordType,
               oid: oid,
               workflow: recordData?.workflow,
               contextVariables: contextVariablesMap,
+              runtimeContext: {
+                user: { roles: userRoles },
+                record: { type: authoritativeRecordType, hasEditAccess: recordHasEditAccess, ...(viewMetadata ? { metadata: viewMetadata } : {}) },
+              },
               validationOperations,
               formFingerprint,
               ...(representation?.metadata ?? {}),
+              ...runtimeMeta,
+              ...rowMetadata,
             },
             prehydrate,
             headers: representation?.headers,
@@ -1137,6 +1359,17 @@ export namespace Controllers {
           });
         }
       } catch (error) {
+        if (error instanceof FormSaveInputError) {
+          return this.sendResp(req, res, { status: 400, displayErrors: [{ detail: error.message }] });
+        }
+        if (error instanceof GenerationError) {
+          return this.sendResp(req, res, {
+            status: error.status,
+            data: { error: error.toSafeJSON() },
+            displayErrors: [{ code: error.code, detail: `generation-error-${error.code.toLowerCase().replaceAll('_', '-')}` }],
+            v1: { error: error.toSafeJSON() },
+          });
+        }
         const msg = (error as { message?: string }).message;
         const displayError: ErrorResponseItemV2 = { title: 'Error getting form definition', detail: msg };
         return this.sendResp(req, res, {
@@ -1168,7 +1401,7 @@ export namespace Controllers {
         };
         const recType = this.requestString(req.params, 'recordType');
         const targetStep = this.requestString(req.query, 'targetStep');
-        const saveRequest = this.mutationSaveContext(
+        const saveRequest = await this.mutationSaveContext(
           req,
           undefined,
           targetStep ? 'transition' : 'create',
@@ -1233,6 +1466,9 @@ export namespace Controllers {
           return this.sendSaveFailure(req, res, createResponse, createResponse.message);
         }
       } catch (error) {
+        if (this.getApiVersion(req) !== '1.0' && RBValidationError.isRBValidationError(error) && RBValidationError.classify(error) === 'validation') {
+          return this.sendResp(req, res, { status: 400, displayErrors: error.displayErrors });
+        }
         return this.sendResp(req, res, {
           errors: [this.asError(error)],
           displayErrors: [{ detail: 'Failed to save record' }],
@@ -1267,7 +1503,7 @@ export namespace Controllers {
           });
         }
         const recordType = await firstValueFrom(RecordTypesService.get(brand, currentRec.metaMetadata.type));
-        const saveRequest = this.mutationSaveContext(req, oid, 'delete');
+        const saveRequest = await this.mutationSaveContext(req, oid, 'delete');
         if (!saveRequest.valid) return this.sendConcurrencyRequestFailure(req, res, saveRequest);
         const response = await this.recordsService.delete(
           oid,
@@ -1301,7 +1537,7 @@ export namespace Controllers {
         try {
           const hasEditAccess = await firstValueFrom(this.hasEditAccess(brand, req.user ?? {}, record));
           const formMode: FormModesConfig = hasEditAccess ? 'edit' : 'view';
-          const clientFormConfig = await this.getEffectiveClientFormConfig(
+          const clientFormConfig = await getEffectiveRelatedClientForm(
             req,
             brand,
             record,
@@ -1354,16 +1590,20 @@ export namespace Controllers {
           },
         });
       }
-      const user = req.user;
-      const brand: BrandingModel = this.getReqBrand(req);
-      const deleted = await this.recordsService.getDeletedRecordMeta(oid, brand);
-      if (!deleted || !(await firstValueFrom(this.hasEditAccess(brand, user, deleted)))) {
-        return this.sendResp(req, res, { status: 404 });
+      try {
+        const user = req.user;
+        const brand: BrandingModel = this.getReqBrand(req);
+        const deleted = await this.recordsService.getDeletedRecordMeta(oid, brand);
+        if (!deleted || !(await firstValueFrom(this.hasEditAccess(brand, user, deleted)))) {
+          return this.sendResp(req, res, { status: 404 });
+        }
+        const saveRequest = await this.mutationSaveContext(req, oid, 'restore');
+        if (!saveRequest.valid) return this.sendConcurrencyRequestFailure(req, res, saveRequest);
+        const response = await this.recordsService.restoreRecord(oid, user ?? {}, brand, saveRequest.context);
+        return await this.sendLifecycleResult(req, res, brand, oid, response, msgFailed);
+      } catch (error) {
+        return this.sendUnexpectedSaveFailure(req, res, 'restore', error);
       }
-      const saveRequest = this.mutationSaveContext(req, oid, 'restore');
-      if (!saveRequest.valid) return this.sendConcurrencyRequestFailure(req, res, saveRequest);
-      const response = await this.recordsService.restoreRecord(oid, user ?? {}, brand, saveRequest.context);
-      return this.sendLifecycleResult(req, res, brand, oid, response, msgFailed);
     }
 
     public async destroyDeletedRecord(req: Sails.Req, res: Sails.Res) {
@@ -1380,16 +1620,54 @@ export namespace Controllers {
           },
         });
       }
-      const user = req.user;
-      const brand: BrandingModel = this.getReqBrand(req);
-      const deleted = await this.recordsService.getDeletedRecordMeta(oid, brand);
-      if (!deleted || !(await firstValueFrom(this.hasEditAccess(brand, user, deleted)))) {
-        return this.sendResp(req, res, { status: 404 });
+      try {
+        const user = req.user;
+        const brand: BrandingModel = this.getReqBrand(req);
+        const deleted = await this.recordsService.getDeletedRecordMeta(oid, brand);
+        if (!deleted || !(await firstValueFrom(this.hasEditAccess(brand, user, deleted)))) {
+          return this.sendResp(req, res, { status: 404 });
+        }
+        const saveRequest = await this.mutationSaveContext(req, oid, 'purge');
+        if (!saveRequest.valid) return this.sendConcurrencyRequestFailure(req, res, saveRequest);
+        const response = await this.recordsService.destroyDeletedRecord(oid, user ?? {}, brand, saveRequest.context);
+        return await this.sendLifecycleResult(req, res, brand, oid, response, TranslationService.t('failed-destroy'));
+      } catch (error) {
+        return this.sendUnexpectedSaveFailure(req, res, 'purge', error);
       }
-      const saveRequest = this.mutationSaveContext(req, oid, 'purge');
-      if (!saveRequest.valid) return this.sendConcurrencyRequestFailure(req, res, saveRequest);
-      const response = await this.recordsService.destroyDeletedRecord(oid, user ?? {}, brand, saveRequest.context);
-      return this.sendLifecycleResult(req, res, brand, oid, response, TranslationService.t('failed-destroy'));
+    }
+
+    public async bulkDeletedRecords(req: Sails.Req, res: Sails.Res) {
+      const parsed = bulkDeletedRecordsBody.safeParse(req.body);
+      if (!parsed.success) return this.sendResp(req, res, { status: 400 });
+      const brand = this.getReqBrand(req);
+      const user = req.user ?? {};
+      const results: { oid: string; status: string; reason: string }[] = [];
+      for (const item of parsed.data.items) {
+        try {
+          const deleted = await this.recordsService.getDeletedRecordMeta(item.oid, brand);
+          if (!deleted || !(await firstValueFrom(this.hasEditAccess(brand, user, deleted)))) {
+            results.push({ oid: item.oid, status: 'failed', reason: 'not-found-or-forbidden' });
+            continue;
+          }
+          const precondition = parsePublicRecordConcurrencyRequest({ 'if-match': item.entityTag }, item.oid, { formBacked: false });
+          if (!precondition.valid) {
+            results.push({ oid: item.oid, status: 'failed', reason: 'invalid-precondition' });
+            continue;
+          }
+          const context = await this.saveContext(req, parsed.data.action === 'restore' ? 'restore' : 'purge', undefined, undefined, precondition.context);
+          const result = parsed.data.action === 'restore'
+            ? await this.recordsService.restoreRecord(item.oid, user, brand, context)
+            : await this.recordsService.destroyDeletedRecord(item.oid, user, brand, context);
+          const unknown = result.outcome === 'unknown';
+          const succeeded = !unknown && result.wasPersisted();
+          results.push({ oid: item.oid, status: unknown ? 'unknown' : succeeded ? 'succeeded' : 'failed',
+            reason: unknown ? 'outcome-unknown' : succeeded ? 'completed' : result.problems?.some(problem => problem.kind === 'conflict') ? 'record-changed' : 'unsuccessful' });
+        } catch {
+          // A service can throw after committing; do not advertise a safe retry.
+          results.push({ oid: item.oid, status: 'unknown', reason: 'outcome-unknown' });
+        }
+      }
+      return this.sendResp(req, res, { data: { results }, v1: { results } });
     }
 
     public async update(req: Sails.Req, res: Sails.Res) {
@@ -1409,8 +1687,9 @@ export namespace Controllers {
       const brand: BrandingModel = this.getReqBrand(req);
       const oid = this.requestString(req.params, 'oid') ?? '';
       const targetStep = this.requestString(req.query, 'targetStep');
+      const formSave = this.requestString(req.query, 'formSave') === 'true';
       const shouldMerge = this.requestString(req.query, 'merge') === 'true';
-      const saveRequest = this.mutationSaveContext(
+      const saveRequest = await this.mutationSaveContext(
         req,
         oid,
         targetStep ? 'transition' : 'update',
@@ -1424,7 +1703,7 @@ export namespace Controllers {
       // If the sync completed before the async is done, maybe the user is cleared?
       // So clone the user for the async triggers.
       const user = _.cloneDeep(req.user);
-      const metadata = req.body;
+      let metadata = req.body;
       sails.log.verbose(`RecordController - updateInternal - enter`);
 
       let currentRec: RecordModel;
@@ -1436,9 +1715,13 @@ export namespace Controllers {
       if (!this.recordBelongsToBrand(currentRec as AnyRecord, brand)) {
         return this.sendResp(req, res, { status: 404, displayErrors: [{ code: 'missing-record' }] });
       }
+      const workflowForm = currentRec.metaMetadata.form ?? '';
       const hasEditAccess = await firstValueFrom(this.hasEditAccess(brand, user, currentRec));
       if (!hasEditAccess) {
         return this.sendResp(req, res, { status: 403, displayErrors: [{ code: 'not-authorised' }] });
+      }
+      if (!this.saveFormNameMatches(req, currentRec, saveRequest.context)) {
+        return this.sendResp(req, res, { status: 409, displayErrors: [{ code: 'form-definition-changed' }] });
       }
       const recordType = await firstValueFrom(RecordTypesService.get(brand, currentRec.metaMetadata.type));
       let nextStepResp = null;
@@ -1447,8 +1730,21 @@ export namespace Controllers {
       }
 
       let response;
+      let rows: FormRowSave | undefined;
       try {
         sails.log.verbose(`RecordController - updateInternal - before updateMeta`);
+        if (formSave) {
+          if (this.requestString(req.query, 'rowEdits') === 'true') {
+            if (!_.isPlainObject(req.body?.rowEdits)) throw new FormSaveInputError('Invalid repeatable row edits.');
+            rows = new FormRowSave(req.body.rowEdits, formRowSigner(req, oid));
+            metadata = req.body.metadata;
+          }
+          if (!_.isPlainObject(metadata)) throw new FormSaveInputError('Invalid form save payload.');
+          metadata = await this.mergeFormSaveMetadata(
+            req, brand, currentRec, metadata, saveRequest.context.routeForm?.formName ?? workflowForm, rows
+          );
+        }
+        const expected = rows ? _.cloneDeep(metadata) : undefined;
         response = await this.recordsService.updateMeta(
           brand,
           oid,
@@ -1457,7 +1753,7 @@ export namespace Controllers {
           true,
           true,
           nextStepResp,
-          shouldMerge ? { metadata, mode: 'merge', arrayMergeMode: 'replace' } : { metadata, mode: 'replace' },
+          shouldMerge && !formSave ? { metadata, mode: 'merge', arrayMergeMode: 'replace' } : { metadata, mode: 'replace' },
           saveRequest.context
         );
         sails.log.verbose(JSON.stringify(response));
@@ -1487,10 +1783,19 @@ export namespace Controllers {
               )
             );
           }
+          const confirmation = rows && savedRecord
+            ? rows.savedConfirmation(expected!, savedRecord.metadata)
+            : undefined;
+          const reloadEditForm = !!(formSave && nextStepResp && (savedRecord?.metaMetadata.form ?? '') !== workflowForm);
+          const formSaveResult = { ...confirmation, ...(reloadEditForm ? { reloadEditForm } : {}) };
           return this.sendResp(req, res, {
-            data: savedRecord,
-            meta: { ...response },
-            ...(this.getApiVersion(req) === '1.0' ? { v1: this.legacySaveBody(response) } : {}),
+            data: formSave ? {
+              redboxOid: oid,
+              metaMetadata: { form: savedRecord?.metaMetadata.form },
+              workflow: { stage: savedRecord?.workflow?.stage },
+            } : savedRecord,
+            meta: { ...response, ...formSaveResult },
+            ...(this.getApiVersion(req) === '1.0' ? { v1: { ...this.legacySaveBody(response), ...formSaveResult } } : {}),
             headers: recordSaveResultHeaders(response),
           });
         } else {
@@ -1500,8 +1805,44 @@ export namespace Controllers {
           return this.sendSaveFailure(req, res, response, 'Failed to get record data');
         }
       } catch (error) {
+        if (error instanceof FormSaveInputError) {
+          return this.sendResp(req, res, {
+            status: 400, displayErrors: [{ detail: error.message }],
+            v1: { success: false, message: error.message },
+          });
+        }
         return this.sendUnexpectedSaveFailure(req, res, 'update', error, response);
       }
+    }
+
+    private assertNamedEditFormType(formName: string, record: RecordModel, form: FormAttributes | null): void {
+      const type = form?.configuration?.type;
+      if (formName && formName !== record.metaMetadata.form && type && type !== record.metaMetadata.type) {
+        throw new FormSaveInputError('This edit form belongs to a different record type.');
+      }
+    }
+
+    private async mergeFormSaveMetadata(req: Sails.Req, brand: BrandingModel, record: RecordModel, metadata: AnyRecord, formName: string, rows?: FormRowSave): Promise<AnyRecord> {
+      const form = await FormsService.getForm(brand, formName, true, '', record);
+      if (!form?.configuration) {
+        throw new Error(`Form configuration not found for record: ${record.redboxOid}`);
+      }
+      this.assertNamedEditFormType(formName, record, form);
+      const userRoles = brandRoleNames(brand, req.user as { roles?: unknown } | undefined);
+      const reusableFormDefs = sails.config.reusableFormDefinitions;
+      const contextVariables = ContextVariableUtils.evaluateContextVariables(req, record);
+      const clientFormConfig = await FormsService.buildClientFormConfig(
+        form.configuration, 'edit', userRoles, record.metadata, reusableFormDefs, brand.name, contextVariables,
+        { user: req.user as UserModel, brand, record, ...(typeof req.session?.portal === 'string' ? { portal: req.session.portal } : {}) },
+        false,
+        true,
+        { hydrateVocabulary: false }
+      );
+      const original = { redboxOid: record.redboxOid, metadata: record.metadata };
+      const merged = await FormRecordConsistencyService.mergeRecordClientFormConfig(
+        original, { redboxOid: record.redboxOid, metadata }, clientFormConfig, 'edit', reusableFormDefs, { partialFormSave: true, rows }
+      );
+      return merged.metadata;
     }
 
     //TODO: check if this deprecated?
@@ -1612,11 +1953,11 @@ export namespace Controllers {
           displayErrors: [{ code: 'record-validation-operation-invalid' }],
         });
       }
-      const saveRequest = this.mutationSaveContext(req, oid, 'transition', parsedOperation.value, targetStep, true);
-      if (!saveRequest.valid) {
-        return this.sendConcurrencyRequestFailure(req, res, saveRequest);
-      }
       try {
+        const saveRequest = await this.mutationSaveContext(req, oid, 'transition', parsedOperation.value, targetStep, true);
+        if (!saveRequest.valid) {
+          return this.sendConcurrencyRequestFailure(req, res, saveRequest);
+        }
         const currentRec = await firstValueFrom(this.getRecord(oid));
         if (!this.recordBelongsToBrand(currentRec as AnyRecord, brand)) {
           return this.sendResp(req, res, { status: 404, displayErrors: [{ code: 'missing-record' }] });
@@ -1629,6 +1970,9 @@ export namespace Controllers {
           });
         }
         const recordType = await firstValueFrom(RecordTypesService.get(brand, currentRec.metaMetadata.type));
+        if (!this.saveFormNameMatches(req, currentRec, saveRequest.context)) {
+          return this.sendResp(req, res, { status: 409, displayErrors: [{ code: 'form-definition-changed' }] });
+        }
         const nextStep = await firstValueFrom(WorkflowStepsService.get(recordType, targetStep ?? ''));
         const response = await this.recordsService.updateMeta(
           brand,
@@ -1932,6 +2276,12 @@ export namespace Controllers {
 
     protected tusServer: TusServer | null = null;
 
+    protected async checkDiskSpace(root: string) {
+      // v4 is ESM-only; retain import() when this controller is compiled to CommonJS.
+      const { checkDiskSpace } = await import('check-disk-space');
+      return checkDiskSpace(root);
+    }
+
     protected initTusServer() {
       if (this.tusServer) {
         return;
@@ -1941,11 +2291,14 @@ export namespace Controllers {
       const datastore = new TusStorageManagerDataStore({
         disk: StorageManagerService.stagingDisk(),
         logger: sails.log,
+        maxSize: sails.config.record.maxUploadSize,
+        maxChunkSize: attachConfig.maxChunkSize,
       });
 
       this.tusServer = new TusServer({
         path: attachConfig.path,
         datastore,
+        maxSize: datastore.maxSize,
         respectForwardedHeaders: true,
         disableTerminationForFinishedUploads: true,
         generateUrl(req, { host, id }) {
@@ -2213,7 +2566,7 @@ export namespace Controllers {
         const diskSpaceThreshold = sails.config.record.diskSpaceThreshold;
         const stagingDiskConfig = StorageManagerService.getStagingDiskConfig();
         if (stagingDiskConfig.driver === 'fs' && !_.isUndefined(uploadFileSize) && !_.isUndefined(diskSpaceThreshold)) {
-          const diskSpace = await checkDiskSpace(stagingDiskConfig.config.root);
+          const diskSpace = await this.checkDiskSpace(stagingDiskConfig.config.root);
           //set diskSpaceThreshold to a reasonable amount of space on disk that will be left free as a safety buffer
           const thresholdAppliedFileSize = _.toInteger(uploadFileSize) + diskSpaceThreshold;
           sails.log.verbose('Total File Size ' + thresholdAppliedFileSize + ' Total Free Space ' + diskSpace.free);
@@ -2497,14 +2850,38 @@ export namespace Controllers {
       return res.redirect(url);
     }
 
-    public async render(req: Sails.Req, res: Sails.Res) {
-      const recordType = req.param('recordType') ? req.param('recordType') : '';
-      let packageType = req.param('packageType') ? req.param('packageType') : '';
-      let dashboardType = req.param('dashboardType') ? req.param('dashboardType') : 'standard';
+    /** Resolve the alias through the same configuration and route context as the canonical dashboard. */
+    public renderParties(req: Sails.Req, res: Sails.Res) {
+      return this.renderDashboard(req, res, 'party');
+    }
+
+    public render(req: Sails.Req, res: Sails.Res) {
+      return this.renderDashboard(req, res, req.param('recordType') || '');
+    }
+
+    private async renderDashboard(req: Sails.Req, res: Sails.Res, recordType: string) {
+      const dashboardConfig = recordType
+        ? await DashboardTypesService.getRecordTypeDashboardConfig(this.getReqBrand(req), recordType) : null;
+      const requestedPackageType = req.param('packageType') || '';
+      let dashboardType = req.param('dashboardType') || 'standard';
+      const lookupContext = dashboardType === 'standard' && (!requestedPackageType || requestedPackageType === recordType);
+      let adminDashboard = false;
+      if (dashboardConfig?.adminDashboard && lookupContext && req.user) {
+        const adminRole = RolesService.getRoleByName(this.getReqBrand(req), 'Admin');
+        if (adminRole && UsersService.hasRole(req.user, adminRole)) {
+          const context = await DashboardConfigService.getDashboardContext(this.getReqBrand(req), dashboardType);
+          const effectiveRecordType = context.recordTypeFilterBy;
+          adminDashboard = _.isEmpty(effectiveRecordType) || String(effectiveRecordType) === recordType;
+        }
+      }
+      let packageType = requestedPackageType || (adminDashboard ? recordType : '');
       const locals = req.options?.locals as globalThis.Record<string, unknown> | undefined;
-      let titleLabel = req.param('titleLabel')
-        ? this.translate(req.param('titleLabel'), locals)
-        : `${this.translate('edit-dashboard', locals)} ${this.translate(recordType + '-title-label', locals)}`;
+      const titleKey = req.param('titleLabel') || dashboardConfig?.titleKey || `${recordType}-name-plural`;
+      let titleLabel = adminDashboard
+        ? this.translate(titleKey, locals)
+        : req.param('titleLabel')
+          ? this.translate(req.param('titleLabel'), locals)
+          : `${this.translate('edit-dashboard', locals)} ${this.translate(recordType + '-title-label', locals)}`;
       if (recordType == 'workspace') {
         if (packageType == '') {
           packageType = 'workspace';
@@ -2515,21 +2892,12 @@ export namespace Controllers {
         }
       }
 
-      // Get dashboard config for the record type to determine if admin sidebar should be shown
-      let showAdminSideBar = false;
-      if (recordType) {
-        try {
-          const brand = this.getReqBrand(req);
-          const dashboardConfig = await DashboardTypesService.getRecordTypeDashboardConfig(brand, recordType);
-          if (dashboardConfig && dashboardConfig.showAdminSideBar === true) {
-            showAdminSideBar = true;
-          }
-        } catch (error) {
-          sails.log.warn(`Error fetching dashboard config for record type ${recordType}:`, error);
-        }
-      }
+      const showAdminSideBar = adminDashboard || dashboardConfig?.showAdminSideBar === true;
 
       return this.sendView(req, res, 'dashboard', {
+        ...(adminDashboard ? {
+          adminDashboard: true, adminDashboardOptions: dashboardConfig, adminDashboardTitleKey: titleKey,
+        } : {}),
         recordType: recordType,
         packageType: packageType,
         dashboardType: dashboardType,
@@ -2572,6 +2940,7 @@ export namespace Controllers {
     }
 
     public async getRecordList(req: Sails.Req, res: Sails.Res) {
+      if (!dashboardRecordFilters.safeParse(req.query).success) return this.sendResp(req, res, { status: 400 });
       const brand: BrandingModel = this.getReqBrand(req);
 
       const editAccessOnly = req.query.editOnly;
@@ -2658,6 +3027,8 @@ export namespace Controllers {
     }
 
     public async getDeletedRecordList(req: Sails.Req, res: Sails.Res) {
+      const deletionFilters = deletionFiltersSchema.safeParse(req.query);
+      if (!deletionFilters.success) return this.sendResp(req, res, { status: 400 });
       const brand: BrandingModel = this.getReqBrand(req);
       const editAccessOnly = req.query.editOnly;
 
@@ -2719,7 +3090,8 @@ export namespace Controllers {
           sort,
           filterFields,
           filterString,
-          filterMode
+          filterMode,
+          deletionFilters.data
         );
         if (response) {
           this.sendResp(req, res, { data: response });
@@ -2776,7 +3148,7 @@ export namespace Controllers {
       if (!_.isUndefined(packageType) && !_.isEmpty(packageType)) {
         packageType = (packageType as string).split(',');
       }
-      const results = await this.recordsService.getRecords(
+      const results = await this.recordsService.getRecordsForDisplay(
         workflowState,
         recordType,
         start,
@@ -2841,7 +3213,8 @@ export namespace Controllers {
       sort: unknown = undefined,
       filterFields: unknown = undefined,
       filterString: unknown = undefined,
-      filterMode: unknown = undefined
+      filterMode: unknown = undefined,
+      deletionFilters?: { deletedWithin?: string; deletedBy?: string }
     ) {
       const username = user['username'] as string;
       if (!_.isUndefined(recordType) && !_.isEmpty(recordType)) {
@@ -2863,7 +3236,8 @@ export namespace Controllers {
         sort,
         filterFields,
         filterString,
-        filterMode
+        filterMode,
+        deletionFilters
       );
       if (!results.isSuccessful()) {
         sails.log.verbose(`Failed to retrieve deleted records!`);
@@ -2871,8 +3245,8 @@ export namespace Controllers {
       }
 
       const totalItems = results.totalItems;
-      const startIndex = start as number;
-      const noItems = rows as number;
+      const startIndex = Number(start ?? 0);
+      const noItems = Number(rows ?? 10);
       const pageNumber = startIndex / noItems + 1;
 
       const response: { [key: string]: unknown } = {};
@@ -2887,6 +3261,7 @@ export namespace Controllers {
         const doc = docs[i] as globalThis.Record<string, unknown>;
         const item: { [key: string]: unknown } = {};
         const delRecordMeta = (doc['deletedRecordMetadata'] ?? {}) as globalThis.Record<string, unknown>;
+        Object.assign(item, deletedRecordSummary(doc, brand.id, key => TranslationService.t(key)));
         item['oid'] = doc['redboxOid'];
         item['revision'] = recordRepresentationRevision(doc);
         item['lifecycleState'] = doc['lifecycleState'] ?? 'deleted';

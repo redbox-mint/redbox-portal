@@ -18,7 +18,7 @@ import type {
 } from '@prisma/orm-mongo/contract/types';
 
 export type StorageHash =
-  StorageHashBase<'71a91406db5dafbba548fd5de9947ef7153268fa6fb13db0440ff8790265f395'>;
+  StorageHashBase<'43ac7dfed06ca2e97d9326d89f99a9b695d73de02d997a700332979ac22e61c0'>;
 export type ExecutionHash = ExecutionHashBase<string>;
 export type ProfileHash =
   ProfileHashBase<'251b3ce23f6c9f561892e7c1af9d2cc941a13d64ba1aa7226b90036b09568cc3'>;
@@ -36,6 +36,7 @@ export type FieldOutputTypes = {
       readonly css: CodecTypes['mongo/string@1']['output'] | null;
       readonly dateCreated: CodecTypes['mongo/string@1']['output'] | null;
       readonly hash: CodecTypes['mongo/string@1']['output'] | null;
+      readonly images: CodecTypes['mongo/json@1']['output'] | null;
       readonly restoredFromVersion: CodecTypes['mongo/double@1']['output'] | null;
       readonly typeface: CodecTypes['mongo/json@1']['output'] | null;
       readonly updatedAt: CodecTypes['mongo/string@1']['output'] | null;
@@ -47,7 +48,8 @@ export type FieldOutputTypes = {
       readonly brandId: CodecTypes['mongo/string@1']['output'] | null;
       readonly createdAt: CodecTypes['mongo/string@1']['output'] | null;
       readonly dateDeleted: CodecTypes['mongo/string@1']['output'] | null;
-      readonly deletedRecordMetadata: CodecTypes['mongo/json@1']['output'] | null;
+      readonly deletedBy: CodecTypes['mongo/json@1']['output'] | null;
+      readonly deletedRecordMetadata: CodecTypes['mongo/bson@1']['output'] | null;
       readonly incarnationId: CodecTypes['mongo/string@1']['output'] | null;
       readonly lifecycleOperation: CodecTypes['mongo/json@1']['output'] | null;
       readonly lifecycleState: CodecTypes['mongo/string@1']['output'] | null;
@@ -92,15 +94,17 @@ export type FieldOutputTypes = {
       readonly figshareSyncIntent: CodecTypes['mongo/json@1']['output'] | null;
       readonly harvestId: CodecTypes['mongo/string@1']['output'] | null;
       readonly incarnationId: CodecTypes['mongo/string@1']['output'] | null;
+      readonly integration: CodecTypes['mongo/json@1']['output'] | null;
       readonly lastSaveDate: CodecTypes['mongo/string@1']['output'] | null;
       readonly lifecycleOperationId: CodecTypes['mongo/string@1']['output'] | null;
       readonly metaMetadata: CodecTypes['mongo/json@1']['output'] | null;
-      readonly metadata: CodecTypes['mongo/json@1']['output'] | null;
+      readonly metadata: CodecTypes['mongo/bson@1']['output'] | null;
       readonly notification: CodecTypes['mongo/json@1']['output'] | null;
       readonly previousWorkflow: CodecTypes['mongo/json@1']['output'] | null;
       readonly recordVersion: CodecTypes['mongo/double@1']['output'] | null;
       readonly redboxOid: CodecTypes['mongo/string@1']['output'] | null;
       readonly revision: CodecTypes['mongo/double@1']['output'] | null;
+      readonly savedRevisionHookIntent: CodecTypes['mongo/json@1']['output'] | null;
       readonly updatedAt: CodecTypes['mongo/string@1']['output'] | null;
       readonly workflow: CodecTypes['mongo/json@1']['output'] | null;
     };
@@ -164,6 +168,7 @@ export type FieldInputTypes = {
       readonly css: CodecTypes['mongo/string@1']['input'] | null;
       readonly dateCreated: CodecTypes['mongo/string@1']['input'] | null;
       readonly hash: CodecTypes['mongo/string@1']['input'] | null;
+      readonly images: CodecTypes['mongo/json@1']['input'] | null;
       readonly restoredFromVersion: CodecTypes['mongo/double@1']['input'] | null;
       readonly typeface: CodecTypes['mongo/json@1']['input'] | null;
       readonly updatedAt: CodecTypes['mongo/string@1']['input'] | null;
@@ -175,7 +180,8 @@ export type FieldInputTypes = {
       readonly brandId: CodecTypes['mongo/string@1']['input'] | null;
       readonly createdAt: CodecTypes['mongo/string@1']['input'] | null;
       readonly dateDeleted: CodecTypes['mongo/string@1']['input'] | null;
-      readonly deletedRecordMetadata: CodecTypes['mongo/json@1']['input'] | null;
+      readonly deletedBy: CodecTypes['mongo/json@1']['input'] | null;
+      readonly deletedRecordMetadata: CodecTypes['mongo/bson@1']['input'] | null;
       readonly incarnationId: CodecTypes['mongo/string@1']['input'] | null;
       readonly lifecycleOperation: CodecTypes['mongo/json@1']['input'] | null;
       readonly lifecycleState: CodecTypes['mongo/string@1']['input'] | null;
@@ -220,15 +226,17 @@ export type FieldInputTypes = {
       readonly figshareSyncIntent: CodecTypes['mongo/json@1']['input'] | null;
       readonly harvestId: CodecTypes['mongo/string@1']['input'] | null;
       readonly incarnationId: CodecTypes['mongo/string@1']['input'] | null;
+      readonly integration: CodecTypes['mongo/json@1']['input'] | null;
       readonly lastSaveDate: CodecTypes['mongo/string@1']['input'] | null;
       readonly lifecycleOperationId: CodecTypes['mongo/string@1']['input'] | null;
       readonly metaMetadata: CodecTypes['mongo/json@1']['input'] | null;
-      readonly metadata: CodecTypes['mongo/json@1']['input'] | null;
+      readonly metadata: CodecTypes['mongo/bson@1']['input'] | null;
       readonly notification: CodecTypes['mongo/json@1']['input'] | null;
       readonly previousWorkflow: CodecTypes['mongo/json@1']['input'] | null;
       readonly recordVersion: CodecTypes['mongo/double@1']['input'] | null;
       readonly redboxOid: CodecTypes['mongo/string@1']['input'] | null;
       readonly revision: CodecTypes['mongo/double@1']['input'] | null;
+      readonly savedRevisionHookIntent: CodecTypes['mongo/json@1']['input'] | null;
       readonly updatedAt: CodecTypes['mongo/string@1']['input'] | null;
       readonly workflow: CodecTypes['mongo/json@1']['input'] | null;
     };
@@ -292,6 +300,7 @@ export namespace Models {
     css: CodecTypes['mongo/string@1']['output'] | null;
     dateCreated: CodecTypes['mongo/string@1']['output'] | null;
     hash: CodecTypes['mongo/string@1']['output'] | null;
+    images: CodecTypes['mongo/json@1']['output'] | null;
     restoredFromVersion: CodecTypes['mongo/double@1']['output'] | null;
     typeface: CodecTypes['mongo/json@1']['output'] | null;
     updatedAt: CodecTypes['mongo/string@1']['output'] | null;
@@ -304,7 +313,8 @@ export namespace Models {
     brandId: CodecTypes['mongo/string@1']['output'] | null;
     createdAt: CodecTypes['mongo/string@1']['output'] | null;
     dateDeleted: CodecTypes['mongo/string@1']['output'] | null;
-    deletedRecordMetadata: CodecTypes['mongo/json@1']['output'] | null;
+    deletedBy: CodecTypes['mongo/json@1']['output'] | null;
+    deletedRecordMetadata: CodecTypes['mongo/bson@1']['output'] | null;
     incarnationId: CodecTypes['mongo/string@1']['output'] | null;
     lifecycleOperation: CodecTypes['mongo/json@1']['output'] | null;
     lifecycleState: CodecTypes['mongo/string@1']['output'] | null;
@@ -351,15 +361,17 @@ export namespace Models {
     figshareSyncIntent: CodecTypes['mongo/json@1']['output'] | null;
     harvestId: CodecTypes['mongo/string@1']['output'] | null;
     incarnationId: CodecTypes['mongo/string@1']['output'] | null;
+    integration: CodecTypes['mongo/json@1']['output'] | null;
     lastSaveDate: CodecTypes['mongo/string@1']['output'] | null;
     lifecycleOperationId: CodecTypes['mongo/string@1']['output'] | null;
     metaMetadata: CodecTypes['mongo/json@1']['output'] | null;
-    metadata: CodecTypes['mongo/json@1']['output'] | null;
+    metadata: CodecTypes['mongo/bson@1']['output'] | null;
     notification: CodecTypes['mongo/json@1']['output'] | null;
     previousWorkflow: CodecTypes['mongo/json@1']['output'] | null;
     recordVersion: CodecTypes['mongo/double@1']['output'] | null;
     redboxOid: CodecTypes['mongo/string@1']['output'] | null;
     revision: CodecTypes['mongo/double@1']['output'] | null;
+    savedRevisionHookIntent: CodecTypes['mongo/json@1']['output'] | null;
     updatedAt: CodecTypes['mongo/string@1']['output'] | null;
     workflow: CodecTypes['mongo/json@1']['output'] | null;
     readonly [RelationKeys]?: never;
@@ -455,6 +467,18 @@ type ContractBase = Omit<
                     readonly css: { readonly bsonType: readonly ['null', 'string'] };
                     readonly dateCreated: { readonly bsonType: readonly ['null', 'string'] };
                     readonly hash: { readonly bsonType: readonly ['null', 'string'] };
+                    readonly images: {
+                      readonly bsonType: readonly [
+                        'object',
+                        'array',
+                        'string',
+                        'double',
+                        'int',
+                        'long',
+                        'bool',
+                        'null',
+                      ];
+                    };
                     readonly restoredFromVersion: {
                       readonly bsonType: readonly ['null', 'double'];
                     };
@@ -503,7 +527,7 @@ type ContractBase = Omit<
                     readonly brandId: { readonly bsonType: readonly ['null', 'string'] };
                     readonly createdAt: { readonly bsonType: readonly ['null', 'string'] };
                     readonly dateDeleted: { readonly bsonType: readonly ['null', 'string'] };
-                    readonly deletedRecordMetadata: {
+                    readonly deletedBy: {
                       readonly bsonType: readonly [
                         'object',
                         'array',
@@ -515,6 +539,7 @@ type ContractBase = Omit<
                         'null',
                       ];
                     };
+                    readonly deletedRecordMetadata: {};
                     readonly incarnationId: { readonly bsonType: readonly ['null', 'string'] };
                     readonly lifecycleOperation: {
                       readonly bsonType: readonly [
@@ -706,6 +731,18 @@ type ContractBase = Omit<
                     };
                     readonly harvestId: { readonly bsonType: readonly ['null', 'string'] };
                     readonly incarnationId: { readonly bsonType: readonly ['null', 'string'] };
+                    readonly integration: {
+                      readonly bsonType: readonly [
+                        'object',
+                        'array',
+                        'string',
+                        'double',
+                        'int',
+                        'long',
+                        'bool',
+                        'null',
+                      ];
+                    };
                     readonly lastSaveDate: { readonly bsonType: readonly ['null', 'string'] };
                     readonly lifecycleOperationId: {
                       readonly bsonType: readonly ['null', 'string'];
@@ -722,18 +759,7 @@ type ContractBase = Omit<
                         'null',
                       ];
                     };
-                    readonly metadata: {
-                      readonly bsonType: readonly [
-                        'object',
-                        'array',
-                        'string',
-                        'double',
-                        'int',
-                        'long',
-                        'bool',
-                        'null',
-                      ];
-                    };
+                    readonly metadata: {};
                     readonly notification: {
                       readonly bsonType: readonly [
                         'object',
@@ -761,6 +787,18 @@ type ContractBase = Omit<
                     readonly recordVersion: { readonly bsonType: readonly ['null', 'double'] };
                     readonly redboxOid: { readonly bsonType: readonly ['null', 'string'] };
                     readonly revision: { readonly bsonType: readonly ['null', 'double'] };
+                    readonly savedRevisionHookIntent: {
+                      readonly bsonType: readonly [
+                        'object',
+                        'array',
+                        'string',
+                        'double',
+                        'int',
+                        'long',
+                        'bool',
+                        'null',
+                      ];
+                    };
                     readonly updatedAt: { readonly bsonType: readonly ['null', 'string'] };
                     readonly workflow: {
                       readonly bsonType: readonly [
@@ -1015,6 +1053,10 @@ type ContractBase = Omit<
                 readonly nullable: true;
                 readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/string@1' };
               };
+              readonly images: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/json@1' };
+              };
               readonly restoredFromVersion: {
                 readonly nullable: true;
                 readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/double@1' };
@@ -1048,6 +1090,7 @@ type ContractBase = Omit<
                 readonly css: { readonly field: 'css' };
                 readonly dateCreated: { readonly field: 'dateCreated' };
                 readonly hash: { readonly field: 'hash' };
+                readonly images: { readonly field: 'images' };
                 readonly restoredFromVersion: { readonly field: 'restoredFromVersion' };
                 readonly typeface: { readonly field: 'typeface' };
                 readonly updatedAt: { readonly field: 'updatedAt' };
@@ -1074,9 +1117,13 @@ type ContractBase = Omit<
                 readonly nullable: true;
                 readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/string@1' };
               };
-              readonly deletedRecordMetadata: {
+              readonly deletedBy: {
                 readonly nullable: true;
                 readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/json@1' };
+              };
+              readonly deletedRecordMetadata: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/bson@1' };
               };
               readonly incarnationId: {
                 readonly nullable: true;
@@ -1111,6 +1158,7 @@ type ContractBase = Omit<
                 readonly brandId: { readonly field: 'brandId' };
                 readonly createdAt: { readonly field: 'createdAt' };
                 readonly dateDeleted: { readonly field: 'dateDeleted' };
+                readonly deletedBy: { readonly field: 'deletedBy' };
                 readonly deletedRecordMetadata: { readonly field: 'deletedRecordMetadata' };
                 readonly incarnationId: { readonly field: 'incarnationId' };
                 readonly lifecycleOperation: { readonly field: 'lifecycleOperation' };
@@ -1290,6 +1338,10 @@ type ContractBase = Omit<
                 readonly nullable: true;
                 readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/string@1' };
               };
+              readonly integration: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/json@1' };
+              };
               readonly lastSaveDate: {
                 readonly nullable: true;
                 readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/string@1' };
@@ -1304,7 +1356,7 @@ type ContractBase = Omit<
               };
               readonly metadata: {
                 readonly nullable: true;
-                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/json@1' };
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/bson@1' };
               };
               readonly notification: {
                 readonly nullable: true;
@@ -1325,6 +1377,10 @@ type ContractBase = Omit<
               readonly revision: {
                 readonly nullable: true;
                 readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/double@1' };
+              };
+              readonly savedRevisionHookIntent: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/json@1' };
               };
               readonly updatedAt: {
                 readonly nullable: true;
@@ -1352,6 +1408,7 @@ type ContractBase = Omit<
                 readonly figshareSyncIntent: { readonly field: 'figshareSyncIntent' };
                 readonly harvestId: { readonly field: 'harvestId' };
                 readonly incarnationId: { readonly field: 'incarnationId' };
+                readonly integration: { readonly field: 'integration' };
                 readonly lastSaveDate: { readonly field: 'lastSaveDate' };
                 readonly lifecycleOperationId: { readonly field: 'lifecycleOperationId' };
                 readonly metaMetadata: { readonly field: 'metaMetadata' };
@@ -1361,6 +1418,7 @@ type ContractBase = Omit<
                 readonly recordVersion: { readonly field: 'recordVersion' };
                 readonly redboxOid: { readonly field: 'redboxOid' };
                 readonly revision: { readonly field: 'revision' };
+                readonly savedRevisionHookIntent: { readonly field: 'savedRevisionHookIntent' };
                 readonly updatedAt: { readonly field: 'updatedAt' };
                 readonly workflow: { readonly field: 'workflow' };
               };

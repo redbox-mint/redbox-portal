@@ -1,9 +1,6 @@
-import {initializeIdentityPersistence} from './persistence/runtime';
-import {initializeBrandingPersistence} from './persistence/runtime';
-import {initializeVocabularyPersistence} from './persistence/runtime';
-import {initializeStoragePersistence} from './persistence/storage/runtime';
-import { initializePersistence, cleanupPersistenceAfterFailure } from './persistence/runtime';
-import { initializeMigrationPersistence, initializeReferencePersistence, initializeConfigurationPersistence, initializeProgressPersistence, initializeHarvestPersistence, initializeSiemPersistence, initializeFigsharePersistence } from './persistence/runtime';
+import { initializeStoragePersistence } from './persistence/storage/runtime';
+import { initializeCachePersistence, cleanupCachePersistenceAfterFailure } from './persistence/cache/runtime';
+import { getReferenceRepositories, initializePersistence, initializeIdentityPersistence, cleanupPersistenceAfterFailure, initializeSavedGridPersistence, initializeExportJobPersistence, initializeRenditionJobPersistence, initializeGenerationModelPersistence, initializeKnowledgePersistence, initializeGenerationProfilePersistence, initializeGenerationRunPersistence, initializeGenerationProvenancePersistence, initializeEmailPersistence, initializeBrandingPersistence, initializeVocabularyPersistence, initializeMigrationPersistence, initializeReferencePersistence, initializeConfigurationPersistence, initializeProgressPersistence, initializeHarvestPersistence, initializeSiemPersistence, initializeFigsharePersistence } from './persistence/runtime';
 /**
  * Core Bootstrap Function
  *
@@ -21,7 +18,7 @@ import { BrandingAwareFunction, isPinoLogger } from './config';
 import type { LoDashStatic } from 'lodash';
 import { BrandingModel } from './model';
 import { getMergedApiRoutes, resetResolvedApiRouteCache } from './api-routes';
-import { initializeCachePersistence, cleanupCachePersistenceAfterFailure } from './persistence/cache/runtime';
+import { warmSanitizer } from './services/DomSanitizerService';
 
 declare const sails: Sails.Application;
 declare const _: LoDashStatic;
@@ -50,7 +47,11 @@ export async function bootstrapRecordSchema(): Promise<void> {
  * in the correct order. Hook bootstraps run after this completes.
  */
 export async function coreBootstrap(): Promise<void> {
+  if (sails.config.appmode?.refreshConfiguredDefinitions) getReferenceRepositories(sails);
   const schedule = require('node-schedule');
+
+  await sails.services.emailtemplateservice.bootstrap();
+  sails.services.emailservice.validateExposedConfig();
 
   const defaultBrand = await lastValueFrom(sails.services.brandingservice.bootstrap() as Observable<unknown>);
   sails.log.verbose('Branding service, bootstrapped.');
@@ -62,9 +63,6 @@ export async function coreBootstrap(): Promise<void> {
 
   await sails.services.reportsservice.bootstrapData(sails.services.brandingservice.getDefault());
   sails.log.verbose('Reports service, bootstrapped.');
-
-  await sails.services.namedqueryservice.bootstrapData(sails.services.brandingservice.getDefault());
-  sails.log.verbose('Named Query service, bootstrapped.');
 
   // sails doesn't support 'populating' of nested associations
   // intentionally queried again because of nested 'users' population
@@ -101,20 +99,31 @@ export async function coreBootstrap(): Promise<void> {
   const defaultBranding = sails.services.brandingservice.getDefault() as BrandingModel;
   const defaultBrandingId = String(defaultBranding?.id ?? '');
 
-  if (_.isArray(workflowSteps)) {
-    for (const workflowStep of workflowSteps) {
-      await sails.services.formsservice.bootstrap(workflowStep, defaultBrandingId);
-    }
-  } else {
-    await sails.services.formsservice.bootstrap(workflowSteps, defaultBrandingId);
+  const steps = _.isArray(workflowSteps) ? workflowSteps : [workflowSteps];
+  if (sails.config.appmode?.refreshConfiguredDefinitions) {
+    await sails.services.formsservice.bootstrapConfiguredForms(
+      defaultBrandingId,
+      steps.map(step => step.config.form)
+    );
+  }
+  for (const workflowStep of steps) {
+    await sails.services.formsservice.bootstrap(workflowStep, defaultBrandingId);
   }
 
   sails.log.verbose('Forms service, bootstrapped.');
+  // Static GraphQL import validation requires configured read forms on first lift.
+  await sails.services.namedqueryservice.bootstrapData(sails.services.brandingservice.getDefault());
+  sails.log.verbose('Named Query service, bootstrapped.');
+
   sails.log.verbose('Record validation rollout configuration loaded.');
   await sails.services.vocabularyservice.bootstrapData();
   sails.log.verbose('Vocabulary bootstrap data, loaded.');
   await sails.services.recordsservice.bootstrapData();
   sails.log.verbose('Records bootstrap data, loaded.');
+
+  await sails.services.generationpersistenceservice.bootstrap();
+  await sails.services.generationbootstrapservice.bootstrap(defaultBranding);
+  sails.log.verbose('Generation services, bootstrapped.');
 
   // Schedule cronjobs
   if (sails.config.crontab.enabled) {
@@ -194,6 +203,12 @@ export async function coreBootstrap(): Promise<void> {
   }
 }
 
+/** Environment overrides arrive as strings (`sails_appmode__refreshConfiguredDefinitions=false`). */
+export function normalizeRefreshConfiguredDefinitions(value: unknown): boolean {
+  if (typeof value === 'string') return ['true', '1', 'yes'].includes(value.trim().toLowerCase());
+  return value === true;
+}
+
 /**
  * Pre-lift configuration setup
  *
@@ -211,6 +226,11 @@ export async function preLiftSetup(): Promise<void> {
 }
 
 async function runPreLiftSetup(): Promise<void> {
+  if (sails.config.appmode) {
+    sails.config.appmode.refreshConfiguredDefinitions = normalizeRefreshConfiguredDefinitions(
+      sails.config.appmode.refreshConfiguredDefinitions
+    );
+  }
   registerRequestChronicleErrorCapture(sails);
   const csrfSetting = sails.config.security.csrf as boolean | string;
   if (csrfSetting === 'false') {
@@ -257,7 +277,19 @@ async function runPreLiftSetup(): Promise<void> {
   await initializeStoragePersistence(sails);
   await initializeIdentityPersistence(sails);
   await initializeBrandingPersistence(sails);
+  await initializeEmailPersistence(sails);
+  await initializeGenerationProfilePersistence(sails);
+  await initializeGenerationRunPersistence(sails);
+  await initializeGenerationProvenancePersistence(sails);
+  await initializeKnowledgePersistence(sails);
+  await initializeGenerationModelPersistence(sails);
+  await initializeRenditionJobPersistence(sails);
+  await initializeExportJobPersistence(sails);
+  await initializeSavedGridPersistence(sails);
   await initializeVocabularyPersistence(sails);
+  // Config is settled; warm the shared sanitizer before service init, migrations and record
+  // writes so the first save does not absorb the JSDOM load. Failure falls back to lazy init.
+  warmSanitizer();
 
   // Initialize all services that have an init() method
   // This allows services registered via redbox-loader shims to perform

@@ -1,6 +1,6 @@
 /**
  * Built-in Log Configuration
- * (configuration.log)
+ * (sails.config.log)
  *
  * Configure the log level for your app, as well as the transport.
  *
@@ -17,12 +17,14 @@ import { cachePersistenceFailureForLog } from '../persistence/cache/errors';
 
 export { isPinoLogger } from '../utilities/PinoLoggerUtils';
 
+// Declare global sails type for namespace logger
+declare const sails: Sails.Application;
 
 /**
- * The application log levels.
+ * The sails log levels.
  * Retained for compatibility; equivalent to {@link AvailableLogLevels}.
  */
-export type ApplicationLogLevel = AvailableLogLevels;
+export type SailsLogLevel = AvailableLogLevels;
 
 const initialLogLevel = 'verbose' as const;
 
@@ -42,7 +44,7 @@ const customLevelMap: Record<'blank' | 'crit' | 'log' | 'verbose' | 'silly', num
 export interface LogConfig {
   custom: ILogger; // Use ILogger instead of custom interface
   inspect: boolean;
-  level: ApplicationLogLevel;
+  level: SailsLogLevel;
   customLogger: ILogger;
   createNamespaceLogger: typeof createNamespaceLogger;
   createPinoLogger: typeof createPinoLogger;
@@ -73,7 +75,7 @@ function createPinoLogger(level?: AvailableLogLevels, destination?: DestinationS
     customLevels: customLevelMap,
     level: level ?? initialLogLevel,
     serializers: {
-      // Keep retained cache-persistence failures safe in all logger paths.
+      // Sails logs the original bootstrap error again after our failure wrapper.
       err: error => cachePersistenceFailureForLog(error) ?? pino.stdSerializers.err(error),
     },
     hooks: {
@@ -132,7 +134,10 @@ function createNamespaceLogger(
     );
   }
 
-  const calcLevel: string | null = level ?? null;
+  let calcLevel: string | null = level ?? null;
+  if (!calcLevel && typeof sails !== 'undefined') {
+    calcLevel = sails.config?.lognamespace?.[name] ?? calcLevel;
+  }
 
   const bindings = { name: name };
   const options: Record<string, unknown> = {};

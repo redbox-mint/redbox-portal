@@ -9,7 +9,9 @@ export const recordFields = {
   incarnationId: field.string().optional(),
   lifecycleOperationId: field.string().optional(),
   metaMetadata: field.json().optional(),
-  metadata: field.json().optional(),
+  // Legacy BSON Dates can occur inside otherwise JSON metadata. The record
+  // adapter validates this field on both reads and writes.
+  metadata: field.bson().optional(),
   workflow: field.json().optional(),
   authorization: field.json().optional(),
   previousWorkflow: field.json().optional(),
@@ -21,6 +23,8 @@ export const recordFields = {
   authorization_editPending: field.json().optional(),
   authorization_viewPending: field.json().optional(),
   figshareSyncIntent: field.json().optional(),
+  integration: field.json().optional(),
+  savedRevisionHookIntent: field.json().optional(),
   recordVersion: field.double().optional(),
   dateCreated: field.string().optional(),
   lastSaveDate: field.string().optional(),
@@ -45,7 +49,9 @@ export const contract = defineContract({
         brandId: field.string().optional(),
         lifecycleState: field.string().optional(),
         lifecycleOperation: field.json().optional(),
-        deletedRecordMetadata: field.json().optional(),
+        // The embedded record inherits the same metadata-only date exception.
+        deletedRecordMetadata: field.bson().optional(),
+        deletedBy: field.json().optional(),
         dateDeleted: field.string().optional(),
         createdAt: field.string().optional(),
         updatedAt: field.string().optional(),
@@ -145,6 +151,7 @@ export const contract = defineContract({
         hash: field.string().optional(),
         css: field.string().optional(),
         variables: field.json().optional(),
+        images: field.json().optional(),
         typeface: field.json().optional(),
         actorId: field.string().optional(),
         actorDisplayName: field.string().optional(),

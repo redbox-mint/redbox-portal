@@ -212,6 +212,11 @@ function addAnnotations(schema: MutableSchema, annotations: ContractNodeAnnotati
   if (!annotations) {
     return schema;
   }
+  if (annotations.writeOnly !== undefined) {
+    if (typeof annotations.writeOnly !== 'boolean')
+      throw new RecordJsonSchemaRendererError('writeOnly must be boolean.');
+    schema.writeOnly = annotations.writeOnly;
+  }
   if (annotations.description !== undefined) {
     if (typeof annotations.description !== 'string') {
       throw new RecordJsonSchemaRendererError('Record-contract descriptions must be strings.');
@@ -416,6 +421,10 @@ function renderNode(node: ContractNode, pointer: RecordContractPointer, state: R
         },
         node.annotations
       );
+    case 'union': {
+      const alternatives = node.alternatives.map(alternative => renderNode(alternative, pointer, state));
+      return addAnnotations({ anyOf: node.nullable ? [...alternatives, { type: 'null' }] : alternatives }, node.annotations);
+    }
     case 'object': {
       const conditionalScope: ConditionalScope = { pointer, node, conditionals: [] };
       state.conditionalScopes.push(conditionalScope);
@@ -436,6 +445,7 @@ function renderNode(node: ContractNode, pointer: RecordContractPointer, state: R
         {
           type: structuredTypes('object', node.nullable),
           properties,
+          ...(node.required?.length ? { required: [...node.required].sort() } : {}),
           additionalProperties: node.unknownProperties === 'allow',
         },
         node.annotations

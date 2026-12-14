@@ -1,23 +1,30 @@
+import { fixtureRemove } from '../../helpers/persistenceFixtures';
 describe('The UsersService', function () {
   before(function (done) {
     done();
   });
 
-  it('should retrieve user using ID, with valid roles, can update roles', function (done) {
-    var brand = BrandingService.getDefault();
-    RolesService.getRolesWithBrand(brand).subscribe(function(roles){
-      var adminRole = RolesService.getAdminFromRoles(roles);
-      var adminUser = adminRole.users[0];
-      UsersService.getUserWithId(adminUser.id).subscribe(function(retrievedUser) {
-        expect(retrievedUser).to.have.property('id', adminUser.id);
-        expect(UsersService.hasRole(retrievedUser, adminRole)).to.have.property('id', adminRole.id);
-        var newRolesIds = _.filter(roles, role => role.name !== 'Admin').map(role => role.id);
-        UsersService.updateUserRoles(adminUser.id, newRolesIds).subscribe(function(updatedUser){
-          expect(RolesService.getRoleWithName(updatedUser.roles, 'Admin')).to.be.undefined;
-          done();
-        });
-      });
-    });
+  it('should retrieve user using ID, with valid roles, can update roles', async function () {
+    const { firstValueFrom } = await import('rxjs');
+    const brand = BrandingService.getDefault();
+    const roles = await firstValueFrom(RolesService.getRolesWithBrand(brand));
+    const adminRole = RolesService.getAdminFromRoles(roles);
+    const username = `role-update-${Date.now()}`;
+    const user = await firstValueFrom(UsersService.addLocalUser(username, 'Role update fixture', `${username}@example.test`, 'Testing123!'));
+    try {
+      await firstValueFrom(UsersService.updateUserRoles(user.id, [adminRole.id]));
+      const retrieved = await firstValueFrom(UsersService.getUserWithId(user.id));
+      expect(retrieved).to.have.property('id', user.id);
+      expect(UsersService.hasRole(retrieved, adminRole)).to.have.property('id', adminRole.id);
+      await firstValueFrom(UsersService.updateUserRoles(user.id, roles.filter(role => role.name !== 'Admin').map(role => role.id)));
+      const updated = await firstValueFrom(UsersService.getUserWithId(user.id));
+      expect(RolesService.getRoleWithName(updated.roles, 'Admin')).to.be.undefined;
+      const members = await firstValueFrom(UsersService.getUsersForBrand(brand, 'local'));
+      const listed = members.find(member => member.id === user.id);
+      expect(listed?.roles).to.have.deep.members(updated.roles);
+    } finally {
+      await fixtureRemove('User', { id: user.id });
+    }
   });
 
   describe('login restrictions using authorised email config', function () {

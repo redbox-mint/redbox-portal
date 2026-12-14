@@ -1,3 +1,12 @@
+import { generationProfileAdminRoutes } from './groups/ai-profiles';
+import { generationModelAdminRoutes } from './groups/ai-models';
+import { reportingApiRoutes } from './groups/reporting';
+import { updateFigshareSourceRoute } from './groups/figshare-source-update';
+import { partyImportApiRoutes } from './groups/party-import';
+import { dashboardRecordsApiRoutes } from './groups/dashboard-records';
+import { adminTranslationApiRoutes } from './groups/admin-translation';
+import { adminUsersApiRoutes } from './groups/admin-users';
+import { deletedRecordsApiRoutes } from './groups/deleted-records';
 import { buildApiBlueprint } from './apib';
 import { buildOpenApiDocument } from './openapi';
 import { buildSailsRouteConfig, ensureUniqueApiRoutes, isRecord, toRouteMap, validateApiRouteConsistency } from './helpers';
@@ -13,7 +22,9 @@ import { formApiRoutes } from './groups/forms';
 import { harvestRunApiRoutes } from './groups/harvest-runs';
 import { integrationAuditApiRoutes } from './groups/integration-audit';
 import { notificationApiRoutes } from './groups/notifications';
+import { relatedRecordsApiRoutes } from './groups/related-records';
 import { recordApiRoutes } from './groups/records';
+import { recordGraphqlApiRoutes } from './groups/record-graphql';
 import { recordSchemaApiRoutes } from './groups/record-schemas';
 import { recordTypeApiRoutes } from './groups/recordtypes';
 import { reportsApiRoutes } from './groups/reports';
@@ -31,14 +42,24 @@ const apiDocumentInfo = {
 } as const;
 
 const coreApiRouteGroups = [
+  reportingApiRoutes,
   recordApiRoutes,
+  relatedRecordsApiRoutes,
+  generationModelAdminRoutes,
+  generationProfileAdminRoutes,
+  partyImportApiRoutes,
+  dashboardRecordsApiRoutes,
+  deletedRecordsApiRoutes,
   recordSchemaApiRoutes,
+  recordGraphqlApiRoutes,
   userApiRoutes,
+  adminUsersApiRoutes,
   searchApiRoutes,
   formApiRoutes,
   harvestRunApiRoutes,
   vocabularyApiRoutes,
   figshareVocabularyApiRoutes,
+  [updateFigshareSourceRoute],
   figshareCrosswalkApiRoutes,
   recordTypeApiRoutes,
   adminApiRoutes,
@@ -46,6 +67,7 @@ const coreApiRouteGroups = [
   brandingApiRoutes,
   dashboardConfigApiRoutes,
   translationApiRoutes,
+  adminTranslationApiRoutes,
   reportsApiRoutes,
   integrationAuditApiRoutes,
   exportApiRoutes,
@@ -58,10 +80,12 @@ export function registerCoreApiRoutes(): ApiRouteDefinition[] {
   return [...ensureUniqueApiRoutes(coreApiRouteGroups.flat(), 'core API routes')];
 }
 
-export function registerHookApiRoutes(): ApiRouteDefinition[] {
-  const sailsConfig =
-    typeof sails === 'undefined' ? {} : ((sails as unknown as { config?: Record<string, unknown> }).config ?? {});
-  const hookProviders = sailsConfig['apiRoutesHooks'] as ApiRouteProvider[] | undefined;
+function hostRouteConfig(): Record<string, unknown> {
+  return typeof sails === 'undefined' ? {} : ((sails as unknown as { config?: Record<string, unknown> }).config ?? {});
+}
+
+export function registerHookApiRoutes(config = hostRouteConfig()): ApiRouteDefinition[] {
+  const hookProviders = config['apiRoutesHooks'] as ApiRouteProvider[] | undefined;
   if (!Array.isArray(hookProviders)) {
     return [];
   }
@@ -77,17 +101,10 @@ export function registerHookApiRoutes(): ApiRouteDefinition[] {
   return [...ensureUniqueApiRoutes(routes, 'hook API routes')];
 }
 
-function getRuntimeRouteTable(): Record<string, unknown> | undefined {
-  const sailsConfig =
-    typeof sails === 'undefined' ? {} : ((sails as unknown as { config?: Record<string, unknown> }).config ?? {});
-  const runtimeRoutes = sailsConfig['routes'];
-  return isRecord(runtimeRoutes) ? runtimeRoutes : undefined;
-}
-
-export function getMergedApiRoutes(): ApiRouteDefinition[] {
-  const routes = [...ensureUniqueApiRoutes([...registerCoreApiRoutes(), ...registerHookApiRoutes()], 'merged API routes')];
-  const runtimeRoutes = getRuntimeRouteTable();
-  if (runtimeRoutes) {
+export function getMergedApiRoutes(config = hostRouteConfig()): ApiRouteDefinition[] {
+  const routes = [...ensureUniqueApiRoutes([...registerCoreApiRoutes(), ...registerHookApiRoutes(config)], 'merged API routes')];
+  const runtimeRoutes = config['routes'];
+  if (isRecord(runtimeRoutes)) {
     validateApiRouteConsistency(routes, runtimeRoutes, 'merged runtime route table');
   }
   return routes;

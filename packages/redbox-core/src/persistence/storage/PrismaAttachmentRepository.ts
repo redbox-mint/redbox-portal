@@ -1,3 +1,4 @@
+import { PersistenceError } from '../errors';
 import { prismaModelRow } from '../prisma/modelRow';
 import { normalizeMetadataRow, optionalIdentifier, normalizeAccessEvent, optionalString } from './attachmentValues';
 import { createHash, randomUUID } from 'node:crypto';
@@ -92,7 +93,7 @@ export namespace Services {
     public async upsert(row: AttachmentMetadataInput): Promise<void> {
       const storageKey = String(row.storageKey ?? '').trim();
       if (!storageKey) {
-        throw new Error('AttachmentMetadataService.upsert requires storageKey');
+        throw new PersistenceError('storage-validation', 'AttachmentMetadataService.upsert requires storageKey');
       }
 
       const payload = normalizeMetadataRow(row);

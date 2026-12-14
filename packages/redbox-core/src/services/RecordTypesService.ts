@@ -18,6 +18,7 @@ import { getReferenceRepositories } from '../persistence/runtime';
 // with this program; if not, write to the Free Software Foundation, Inc.,
 // 51 Franklin Street, Fifth Floor, Boston, MA 02110-1301 USA.
 
+import { isDeepStrictEqual } from 'node:util';
 import { Observable, firstValueFrom, map } from 'rxjs';
 import {
   resolveRecordConcurrentModificationConfig,
@@ -27,6 +28,7 @@ import {
 import { Services as services } from '../CoreService';
 import { BrandingModel } from '../model/storage/BrandingModel';
 import { RecordTypeModel } from '../model/storage/RecordTypeModel';
+import { collapseDuplicateDefinitions, createRefreshManagedDefinition } from './createRefreshManagedDefinition';
 import { assertStorageConcurrencyCapabilityForMode, type StorageCapabilityProvider } from '../RecordStorageConcurrency';
 import {
   isRecordSchemaEnabled,
@@ -49,9 +51,18 @@ export class RecordTypeRecordSchemaConfigurationError extends TypeError {
   }
 }
 
+type PersistedRecordType = RecordTypeModel & { id: string; name: string; key?: string };
+const recordTypeIdentity = new Set(['id', '_id', 'name', 'key', 'branding', 'createdAt', 'updatedAt', 'workflowSteps', 'refreshManaged', 'definitionSettings']);
+
+// Keep physical persistence modules out of the core entry point until definitions are processed.
+function recordTypeFields() {
+  const { referenceFields }: typeof import('../persistence/reference/physical') = require('../persistence/reference/physical');
+  return referenceFields.recordtype;
+}
+
 export namespace Services {
   /**
-   * WorkflowSteps related functions...
+   * Record type definitions and concurrency policy.
    *
    * Author: <a href='https://github.com/shilob' target='_blank'>Shilo Banihit</a>
    *
@@ -71,79 +82,99 @@ export namespace Services {
     protected recordTypes!: RecordTypeModel[];
 
     public async bootstrap(defBrand: BrandingModel): Promise<RecordTypeModel[]> {
-      let recordTypes: RecordTypeModel[] = (await getReferenceRepositories().recordTypes.listForBrand(defBrand.id)) as unknown as RecordTypeModel[];
-      if (sails.config.appmode.bootstrapAlways) {
-        await getReferenceRepositories().recordTypes.removeForBrand(defBrand.id);
-        recordTypes = [];
-      }
-      if (_.isUndefined(recordTypes)) {
-        recordTypes = [];
-      }
-      sails.log.debug(
-        `RecordTypes found: ${recordTypes} and boostrapAlways set to: ${sails.config.appmode.bootstrapAlways}`
-      );
-      if (_.isEmpty(recordTypes)) {
-        // var rTypesObs = [];
-        sails.log.verbose('Bootstrapping record type definitions... ');
-        // _.forOwn(sails.config.recordtype, (config, recordType) => {
-        //   recordTypes.push(recordType);
-        //   var obs = this.create(defBrand, recordType, config);
-        //   rTypesObs.push(obs);
-        // });
-
-        const configuredRecordTypes: Array<readonly [string, RecordTypeModel]> = [];
-        for (const recordType in sails.config.recordtype) {
-          const config: RecordTypeModel = sails.config.recordtype[recordType] as unknown as RecordTypeModel;
-          configuredRecordTypes.push([recordType, config]);
+      const branding = defBrand.id;
+      const { recordTypes: repository, workflows } = getReferenceRepositories();
+      let recordTypes = ((await repository.listForBrand(branding)) ?? []) as unknown as PersistedRecordType[];
+      const { bootstrapAlways, refreshConfiguredDefinitions } = sails.config.appmode;
+      if (bootstrapAlways || refreshConfiguredDefinitions || !recordTypes.length) {
+        const definitions = Object.entries(sails.config.recordtype).map(([name, config]) =>
+          [name, this.configuredValues(name, config as unknown as RecordTypeModel)] as const
+        );
+        this.assertStrictStorageCapabilities(definitions.map(([, values]) => values));
+        if (bootstrapAlways && !refreshConfiguredDefinitions) {
+          await repository.removeForBrand(branding);
+          recordTypes = [];
         }
-        for (const [recordType, config] of configuredRecordTypes) {
-          this.assertRecordSchemaConfig(recordType, config.recordSchema);
+        if (refreshConfiguredDefinitions) {
+          recordTypes = await collapseDuplicateDefinitions(repository, recordTypes, row => row.name, async (kept, removedIds) => {
+            // Moving first could violate the partial unique index on managed steps.
+            const steps = await workflows.listForRecordTypes([kept.id, ...removedIds]);
+            const survivors = await collapseDuplicateDefinitions(workflows, steps, step => step.name);
+            for (const step of survivors) {
+              if (step.recordType !== kept.id && !await workflows.reviseDefinition(step.id, { recordType: kept.id })) {
+                throw new Error('Workflow step disappeared during record type repair.');
+              }
+            }
+          });
+          // Repair a legacy winner after its duplicate releases the canonical key.
+          // Check every survivor so an interrupted repair can finish on the next lift.
+          for (const row of recordTypes) {
+            const key = `${branding}_${row.name}`;
+            if (row.key === key) continue;
+            const updated = await repository.reviseDefinition(row.id, { key });
+            if (!updated) throw new Error(`Record type '${row.name}' disappeared during key repair.`);
+            Object.assign(row, updated);
+          }
         }
-        const rTypes = [];
-        for (const [recordType, config] of configuredRecordTypes) {
-          rTypes.push(await firstValueFrom(this.create(defBrand, recordType, config)));
+        const existing = new Map(recordTypes.map(row => [row.name, row]));
+        const refreshed: PersistedRecordType[] = [];
+        for (const [name, values] of definitions) {
+          const row = existing.get(name);
+          if (row) {
+            // Clear declared settings removed from config while preserving identity and associations.
+            const declared = recordTypeFields();
+            const changes = Object.fromEntries(
+              Object.keys(row).filter(key => !recordTypeIdentity.has(key) && Object.hasOwn(declared, key)).map(key => [
+                key, declared[key].type === 'string' ? '' : null,
+              ])
+            );
+            Object.assign(changes, values);
+            const updated = Object.entries(changes).some(([key, value]) => !isDeepStrictEqual(Reflect.get(row, key), value))
+              ? await repository.reviseDefinition(row.id, changes)
+              : row;
+            if (!updated) throw new Error(`Record type '${name}' disappeared during bootstrap.`);
+            refreshed.push(updated as PersistedRecordType);
+            existing.delete(name);
+          } else {
+            const created = refreshConfiguredDefinitions
+              ? await createRefreshManagedDefinition(repository, { branding, name }, values, () => repository.findByName(branding, name))
+              : await firstValueFrom(this.create(defBrand, name, values));
+            refreshed.push(created as unknown as PersistedRecordType);
+          }
         }
-        this.recordTypes = rTypes;
-        this.assertStrictStorageCapabilities(rTypes);
-        return rTypes;
+        recordTypes = refreshConfiguredDefinitions ? [...refreshed, ...existing.values()] : refreshed;
       }
-      sails.log.verbose('Default recordTypes definition(s) exist.');
       this.assertRecordSchemaConfigs(recordTypes);
-      sails.log.verbose(JSON.stringify(recordTypes));
-      this.recordTypes = recordTypes;
       this.assertStrictStorageCapabilities(recordTypes);
+      this.recordTypes = recordTypes;
       return recordTypes;
     }
 
-    /**
-     * Persist a record type from configuration.  Concurrency policy is
-     * normalized here, at the boundary where configuration enters storage, so
-     * a malformed mode fails the lift instead of being discovered by the first
-     * conditional write.
-     */
-    public create(
-      brand: BrandingModel,
-      name: string,
-      config: RecordTypeModel & { dashboard?: unknown }
-    ): Observable<RecordTypeModel> {
+    private configuredValues(name: string, config: Partial<RecordTypeModel>) {
       this.assertRecordSchemaConfig(name, config.recordSchema);
-      const concurrentModification = resolveRecordConcurrentModificationConfig(config.concurrentModification);
+      const declared = recordTypeFields();
+      const fields: Record<string, unknown> = {};
+      const definitionSettings = { ...config.definitionSettings };
+      for (const [key, value] of Object.entries(config)) {
+        if (recordTypeIdentity.has(key) || value === undefined) continue;
+        if (Object.hasOwn(declared, key)) fields[key] = value;
+        else definitionSettings[key] = value;
+      }
+      return {
+        packageType: '',
+        searchCore: 'default',
+        searchable: true,
+        ...fields,
+        definitionSettings,
+        concurrentModification: resolveRecordConcurrentModificationConfig(config.concurrentModification),
+        recordSchema: config.recordSchema ?? {},
+      };
+    }
+
+    public create(brand: BrandingModel, name: string, config: Partial<RecordTypeModel> & { dashboard?: unknown }): Observable<RecordTypeModel> {
+      const values = this.configuredValues(name, config);
       return super.getObservable(
-        () => getReferenceRepositories().recordTypes.createDefinition({
-          name: name,
-          branding: brand.id,
-          packageType: config.packageType,
-          searchCore: config.searchCore,
-          searchFilters: config.searchFilters,
-          hooks: config.hooks,
-          transferResponsibility: config.transferResponsibility,
-          relatedTo: config.relatedTo,
-          searchable: config.searchable,
-          dashboard: config.dashboard,
-          recordValidation: config.recordValidation,
-          concurrentModification,
-          recordSchema: config.recordSchema,
-        })
+        () => getReferenceRepositories().recordTypes.createDefinition({ ...values, name, branding: brand.id })
       );
     }
 
@@ -177,11 +208,11 @@ export namespace Services {
       for (const [index, recordType] of recordTypes.entries()) {
         const runtimeRecordType: { readonly name?: unknown; readonly recordSchema?: unknown } = recordType;
         const name = typeof runtimeRecordType.name === 'string' ? runtimeRecordType.name : `index-${index}`;
-        this.assertRecordSchemaConfig(name, runtimeRecordType.recordSchema);
+        this.assertRecordSchemaConfig(name, runtimeRecordType.recordSchema ?? undefined);
       }
     }
 
-    private assertStrictStorageCapabilities(recordTypes: RecordTypeModel[]): void {
+    private assertStrictStorageCapabilities(recordTypes: readonly Pick<RecordTypeModel, 'concurrentModification'>[]): void {
       for (const recordType of recordTypes) {
         const policy = resolveRecordConcurrentModificationConfig(recordType.concurrentModification);
         this.assertConcurrentModificationCapability(policy.mode);

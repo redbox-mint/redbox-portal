@@ -1,3 +1,4 @@
+import type { PersistenceOwner } from '../owner';
 import { createHash } from 'node:crypto';
 import ConnectionString from 'mongodb-connection-string-url';
 import { MongoClient } from 'mongodb';
@@ -112,13 +113,13 @@ export function resolveDatastore(config: Record<string, unknown>): ResolvedDatas
     const db = candidate.db().databaseName;
     // Compare normalized options, including effective authSource/TLS/pool/read/write
     // policy. Default authSource may depend on DB, so equal server text is insufficient.
-    // These fields contain driver-generated functions/process metadata, not
+    // These fields include the driver-provided toJSON redactor and process metadata, not
     // connection policy. User-provided rich options are refused below instead
     // of accidentally pooling unequal callback/certificate policies.
     stable(options, true);
     const policy = Object.fromEntries(
       Object.entries(effective).filter(
-        ([key]) => !['dbName', 'pkFactory', 'mongoLoggerOptions', 'metadata', 'runtime'].includes(key)
+        ([key]) => !['dbName', 'pkFactory', 'mongoLoggerOptions', 'metadata', 'runtime', 'toJSON'].includes(key)
       )
     );
     const poolKey = createHash('sha256').update(stable(policy)).digest('hex');
@@ -132,7 +133,7 @@ export function resolveDatastore(config: Record<string, unknown>): ResolvedDatas
   }
 }
 
-export function resolveApplicationDatastore(app: Sails.Application, name: string): ResolvedDatastore {
+export function resolveApplicationDatastore(app: PersistenceOwner, name: string): ResolvedDatastore {
   const config: unknown = app.config.datastores?.[name];
   if (typeof config !== 'object' || config === null)
     throw new PersistenceError(
@@ -152,7 +153,7 @@ export function resolveSessionDatastore(config: Record<string, unknown>): Resolv
     const candidate = new MongoClient(url, options);
     const policy = Object.fromEntries(
       Object.entries(candidate.options).filter(
-        ([key]) => !['dbName', 'pkFactory', 'mongoLoggerOptions', 'metadata', 'runtime'].includes(key)
+        ([key]) => !['dbName', 'pkFactory', 'mongoLoggerOptions', 'metadata', 'runtime', 'toJSON'].includes(key)
       )
     );
     const database = typeof config.dbName === 'string' ? config.dbName : candidate.db().databaseName;
