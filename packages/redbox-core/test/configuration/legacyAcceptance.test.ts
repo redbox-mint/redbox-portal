@@ -4,12 +4,14 @@ import lodash from 'lodash';
 import { createTransport } from 'nodemailer';
 import SMTPTransport from 'nodemailer/lib/smtp-transport';
 import { ConfigurationError, loadPortalConfiguration } from '../../src/configuration';
+import { Services as Sanitizer } from '../../src/services/DomSanitizerService';
+import { Services as Navigation } from '../../src/services/NavigationService';
 import { Services } from '../../src/services/EmailService';
 import { emailTemplateDefinition } from '../../src/services/EmailTemplateService';
 import { Services as UserServices } from '../../src/services/UsersService';
 
 describe('baseline configuration acceptance and production consumers', () => {
-  const load = (emailnotification: unknown) =>
+  const load = (config: Record<string, unknown>) =>
     loadPortalConfiguration({
       env: { REDBOX_SESSION_SECRET: 'fixture-configuration-secret-at-least-32-characters' },
       extensions: {
@@ -17,14 +19,147 @@ describe('baseline configuration acceptance and production consumers', () => {
           {
             name: 'institution',
             root: __dirname,
-            declaration: { apiVersion: 1, config: { emailnotification } },
+            declaration: { apiVersion: 1, config },
           },
         ],
       },
     });
 
+  async function withGlobals<T>(values: Record<string, unknown>, action: () => T | Promise<T>): Promise<T> {
+    const previous = Object.keys(values).map(key => [key, Object.getOwnPropertyDescriptor(globalThis, key)] as const);
+    try {
+      for (const [key, value] of Object.entries(values)) {
+        Object.defineProperty(globalThis, key, { configurable: true, value });
+      }
+      return await action();
+    } finally {
+      for (const [key, descriptor] of previous) {
+        if (descriptor) Object.defineProperty(globalThis, key, descriptor);
+        else Reflect.deleteProperty(globalThis, key);
+      }
+    }
+  }
+
+  it('restores absent and accessor globals after a consumer fails', async () => {
+    await withGlobals({ sails: undefined, _: undefined }, async () => {
+      Reflect.deleteProperty(globalThis, 'sails');
+      const get = () => lodash;
+      Object.defineProperty(globalThis, '_', { configurable: true, enumerable: true, get });
+      const before = Object.getOwnPropertyDescriptor(globalThis, '_');
+      await assert.rejects(
+        withGlobals({ sails: {}, _: lodash }, async () => {
+          throw new Error('consumer failed');
+        }),
+        /consumer failed/
+      );
+      assert.equal(Object.getOwnPropertyDescriptor(globalThis, 'sails'), undefined);
+      assert.deepEqual(Object.getOwnPropertyDescriptor(globalThis, '_'), before);
+    });
+  });
+
+  function withSanitizer<T>(config: unknown, action: (service: Sanitizer.DomSanitizer) => T) {
+    return withGlobals({ _: lodash, sails: { config, log: nothingLogger } }, () =>
+      action(new Sanitizer.DomSanitizer())
+    );
+  }
+
+  it('applies a configured SVG byte limit before sanitization', async () => {
+    const config = await load({ record: { form: { svgMaxBytes: 32 } } });
+    await withSanitizer(config, sanitizer => {
+      assert(sanitizer.sanitize('<svg>' + ' '.repeat(33) + '</svg>').errors.includes('too-large'));
+    });
+  });
+
+  it('applies custom URI flags like a native RegExp without mutating startup data', async () => {
+    const rule = { source: '^https://allowed[.]example[.]invalid/', flags: 'i' };
+    const config = await load({ dompurify: { profiles: { html: { ALLOWED_URI_REGEXP: rule } } } });
+    const { profiles } = config.dompurify;
+    const loaded = profiles.html.ALLOWED_URI_REGEXP;
+    assert(Object.isFrozen(loaded));
+    const native = { ...profiles.html, ALLOWED_URI_REGEXP: /^https:\/\/allowed[.]example[.]invalid\//i };
+    const links =
+      '<a href="https://ALLOWED.example.invalid/yes">yes</a><a href="https://other.example.invalid/no">no</a>';
+    const sanitize = (service: Sanitizer.DomSanitizer) => service.sanitizeWithProfile(links, 'html');
+    const expected = await withSanitizer(
+      { dompurify: { ...config.dompurify, profiles: { ...profiles, html: native } } },
+      sanitize
+    );
+    assert(expected.includes('ALLOWED.example.invalid') && !expected.includes('other.example.invalid'));
+    assert.equal(await withSanitizer(config, sanitize), expected);
+    assert.equal(profiles.html.ALLOWED_URI_REGEXP, loaded);
+    assert.deepEqual(loaded, rule);
+  });
+
+  it('rejects invalid URI sources and stateful flags during startup', async () => {
+    for (const rule of [
+      { source: '[', flags: 'i' },
+      { source: 'a', flags: 'g' },
+    ]) {
+      await assert.rejects(
+        load({ dompurify: { profiles: { html: { ALLOWED_URI_REGEXP: rule } } } }),
+        ConfigurationError
+      );
+    }
+  });
+
+  it('retains institution feature flags used by navigation', async () => {
+    for (const workspaces of [true, false]) {
+      const { appmode } = await load({ appmode: { institution: { workspaces } } });
+      const menu = {
+        items: [
+          { labelKey: 'workspaces', href: '/workspaces', requiresAuth: false, featureFlag: 'institution.workspaces' },
+        ],
+        showSearch: false,
+      };
+      await withGlobals(
+        {
+          _: lodash,
+          sails: { config: { appmode, brandingAware: () => ({ menu }) }, log: nothingLogger },
+          BrandingService: {
+            getBrandNameFromReq: () => 'default',
+            getBrand: () => null,
+            getBrandAndPortalPath: () => '/default/rdmp',
+          },
+          TranslationService: { t: (key: string) => key },
+        },
+        async () => {
+          const request: Sails.Req = Object.create(null);
+          Object.assign(request, { path: '/', isAuthenticated: () => false, user: null });
+          const result = await new Navigation.Navigation().resolveMenu(request);
+          assert.equal(result.showSearch, false);
+          assert.equal(result.items.length, workspaces ? 1 : 0);
+        }
+      );
+    }
+  });
+
+  it('accepts native Mongo index declarations', async () => {
+    const config = await load({
+      storage: {
+        mongodb: {
+          indices: [{ key: { 'metadata.title': 'text' }, name: 'institution-title', sparse: true }],
+          deletedRecordIndices: [],
+          recordIdentityIndices: [{ key: { redboxOid: 1 }, unique: true }],
+        },
+      },
+    });
+    assert.equal(config.storage.mongodb?.indices?.[0].name, 'institution-title');
+  });
+
+  it('accepts uppercase API methods used by baseline fixtures', async () => {
+    const config = await load({ record: { api: { search: { method: 'GET' } } } });
+    assert.equal(config.record.api.search.method, 'GET');
+  });
+
+  it('accepts native Mongo session serialization settings', async () => {
+    const config = await load({ redboxSession: { stringify: false } });
+    assert.equal(config.redboxSession.stringify, false);
+  });
+
+  const loadEmail = (emailnotification: unknown) => load({ emailnotification });
+
   it('accepts sparse email templates and native transport data without changing fallback behavior', async () => {
-    const { emailnotification } = await load({
+    const { emailnotification } = await loadEmail({
       templates: { institution: { subject: 'Institution subject' } },
       settings: { serverOptions: { jsonTransport: true } },
       defaults: {
@@ -70,7 +205,7 @@ describe('baseline configuration acceptance and production consumers', () => {
     ['smtps://mail.example.invalid:465', 465, true],
   ] as const) {
     it(`retains native email URL transport ${url.split(':')[0]}`, async () => {
-      const config = await load({ settings: { serverOptions: url } });
+      const config = await loadEmail({ settings: { serverOptions: url } });
       const serverOptions = config.emailnotification.settings.serverOptions;
       assert.equal(serverOptions, url);
       assert(typeof serverOptions === 'string');
@@ -110,7 +245,7 @@ describe('baseline configuration acceptance and production consumers', () => {
     'nesting limit': { settings: { maxTemplateNesting: '10' } },
   })) {
     it(`rejects invalid email ${name}`, async () => {
-      await assert.rejects(load(invalid), ConfigurationError);
+      await assert.rejects(loadEmail(invalid), ConfigurationError);
     });
   }
 

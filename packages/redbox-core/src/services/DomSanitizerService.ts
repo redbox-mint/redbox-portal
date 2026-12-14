@@ -413,7 +413,10 @@ export namespace Services {
       // Merge profile settings with global settings
       return {
         ...globalSettings,
-        ...profile
+        ...profile,
+        ...(profile.ALLOWED_URI_REGEXP && !(profile.ALLOWED_URI_REGEXP instanceof RegExp)
+          ? { ALLOWED_URI_REGEXP: new RegExp(profile.ALLOWED_URI_REGEXP.source, profile.ALLOWED_URI_REGEXP.flags) }
+          : {})
       };
     }
 
