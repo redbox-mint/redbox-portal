@@ -99,6 +99,50 @@ describe('persistence preflight ownership', () => {
     assert.deepEqual(owner.config, {});
   });
 
+  for (const refusal of ['frozen', 'readonly', 'throwing', 'ignored']) {
+    it(`keeps cache and direct host startup unavailable after a ${refusal} shutdown hook until repaired`, async () => {
+      const { Sails: Application } = require('sails');
+      const app: Sails.Application = new Application();
+      const config = {};
+      const observed: boolean[] = [];
+      if (refusal === 'frozen') Object.freeze(config);
+      else if (refusal === 'readonly') Object.defineProperty(config, 'beforeShutdown', { writable: false });
+      else Object.defineProperty(config, 'beforeShutdown', {
+        set() {
+          observed.push(runtime.persistenceReady(app));
+          if (refusal === 'throwing') throw new Error('private setter failure');
+        },
+      });
+      Reflect.set(app, 'config', config);
+      const close = sandbox.stub().resolves();
+      runtime.registerPersistenceResource(app, 'existing', { close });
+      try {
+        for (const start of [cache.inspectCachePersistence, cache.ensureCachePersistenceIndex, runtime.initializePersistence]) {
+          await assert.rejects(start(app), {
+            code: 'lifecycle',
+            message: 'Could not install persistence shutdown hooks.',
+          });
+          assert.equal(runtime.persistenceReady(app), false);
+          assert.equal(runtime.persistenceStatus(app).ready, false);
+          sinon.assert.notCalled(inspectCollections);
+          sinon.assert.notCalled(close);
+        }
+        if (refusal === 'throwing' || refusal === 'ignored') assert.deepEqual(observed, [false, false, false]);
+        Reflect.set(app, 'config', {});
+        await runtime.initializePersistence(app);
+        assert.equal(runtime.persistenceReady(app), true);
+        assert.equal((await cache.ensureCachePersistenceIndex(app)).index, 'ready');
+        const shutdown = app.config.beforeShutdown;
+        assert(shutdown);
+        await new Promise<void>((resolve, reject) => shutdown(error => error ? reject(error) : resolve()));
+        assert.equal(runtime.persistenceReady(app), false);
+        sinon.assert.calledOnce(close);
+      } finally {
+        await runtime.cleanupPersistence(app);
+      }
+    });
+  }
+
   it('chains the legacy Sails shutdown hook once per startup and preserves it on restart', async () => {
     const { Sails: Application } = require('sails');
     const app: Sails.Application = new Application();

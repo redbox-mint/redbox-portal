@@ -107,6 +107,10 @@ function stateFor(app: PersistenceOwner): Runtime {
 
 /** Offline initialization; clients are acquired only by concrete operation owners. */
 export function initializeOwnedPersistence(app: PersistenceOwner): void {
+  initializeRuntime(app);
+}
+
+function initializeRuntime(app: PersistenceOwner, setupShutdown?: (state: Runtime) => void): void {
   const state = stateFor(app);
   if (state.closing)
     throw new PersistenceError('lifecycle', 'Persistence is shutting down. Await cleanup before initialization.');
@@ -114,6 +118,8 @@ export function initializeOwnedPersistence(app: PersistenceOwner): void {
     throw new PersistenceError('lifecycle', 'Finish failed persistence cleanup before reinitializing.');
   if (state.ready) return;
   assertPersistenceConfiguration(app.config);
+  // A failed host registration must never admit a later cache operation.
+  setupShutdown?.(state);
   state.ready = true;
   state.closed = false;
   state.quiescing = false;
@@ -133,31 +139,40 @@ export function prepareCachePreflight(app: PersistenceOwner): void {
 }
 
 function initializeHostPersistence(app: ShutdownHost): void {
-  const state = stateFor(app);
-  if (state.ready && !state.closing && !state.needsCleanup) return;
-  initializeOwnedPersistence(app);
-  guardSailsShutdown(app);
-  if (!state.shutdownRegistered) {
-    const previous = app.config.beforeShutdown;
-    app.config.beforeShutdown = cb => {
-      let called = false;
-      const finish = (error?: unknown): void => {
-        if (called) return;
-        called = true;
-        cleanupPersistence(app).then(
-          () => cb(error),
-          failure => cb(error ?? failure)
-        );
-      };
-      try {
-        if (previous) previous(finish);
-        else finish();
-      } catch (error) {
-        finish(error);
+  initializeRuntime(app, state => {
+    try {
+      if (!state.shutdownRegistered) {
+        registerShutdownHook(app);
+        state.shutdownRegistered = true;
       }
+      guardSailsShutdown(app);
+    } catch {
+      throw new PersistenceError('lifecycle', 'Could not install persistence shutdown hooks.');
+    }
+  });
+}
+
+function registerShutdownHook(app: ShutdownHost): void {
+  const previous = app.config.beforeShutdown;
+  const shutdown: NonNullable<ShutdownHost['config']['beforeShutdown']> = cb => {
+    let called = false;
+    const finish = (error?: unknown): void => {
+      if (called) return;
+      called = true;
+      cleanupPersistence(app).then(
+        () => cb(error),
+        failure => cb(error ?? failure)
+      );
     };
-    state.shutdownRegistered = true;
-  }
+    try {
+      if (previous) previous(finish);
+      else finish();
+    } catch (error) {
+      finish(error);
+    }
+  };
+  app.config.beforeShutdown = shutdown;
+  if (app.config.beforeShutdown !== shutdown) throw new Error('Shutdown hook was not retained.');
 }
 
 /** App-owned queue/session/blob resources; callbacks expose no driver types. */
