@@ -1,18 +1,65 @@
-import { initializePersistence } from './runtime';
+import type { AgendaQueueOptions } from '../config/agendaQueue.config';
+import type { PersistenceOwner } from './owner';
+import {
+  canBootstrapPersistence,
+  initializeOwnedPersistence,
+  initializePersistence,
+  runAcceptedPersistenceWork,
+} from './runtime';
 import { PersistenceError } from './errors';
 import type { PersistenceGroup } from './types';
 import type { PersistenceIndexInspection } from './indexes';
 
-interface IndexReport extends Omit<PersistenceIndexInspection, 'datastore'> {
-  group: PersistenceGroup | 'cache';
+export interface IndexReport extends Omit<PersistenceIndexInspection, 'datastore'> {
+  group: PersistenceGroup | 'cache' | 'agenda' | 'sessions';
 }
 
-/** One entry per group; inspect every group before any explicit DDL. */
+export interface StorageIndexPreparation {
+  inspectPrismaStagedStorage(app: PersistenceOwner): Promise<PersistenceIndexInspection[]>;
+  ensurePrismaStagedStorageIndexes(app: PersistenceOwner): Promise<unknown>;
+}
+
+interface Selection {
+  storage: StorageIndexPreparation;
+  agenda?: AgendaQueueOptions;
+  session?: Record<string, unknown>;
+}
+
+type Mode = 'inspect' | 'ensure';
+
+function storageProvider(selected?: Selection): StorageIndexPreparation {
+  try {
+    const provider: StorageIndexPreparation = selected
+      ? selected.storage
+      : require('@researchdatabox/sails-hook-redbox-storage-mongo/dist/persistence/preflight');
+    const { inspectPrismaStagedStorage, ensurePrismaStagedStorageIndexes } = provider;
+    if (typeof inspectPrismaStagedStorage !== 'function' || typeof ensurePrismaStagedStorageIndexes !== 'function')
+      throw new TypeError();
+    return {
+      inspectPrismaStagedStorage: inspectPrismaStagedStorage.bind(provider),
+      ensurePrismaStagedStorageIndexes: ensurePrismaStagedStorageIndexes.bind(provider),
+    };
+  } catch {
+    throw new PersistenceError('configuration', 'Storage index preparation methods are unavailable.');
+  }
+}
+
+/** The caller owns cleanup. Hold admission through the final inspection. */
 export async function prepareSelectedPersistenceIndexes(
-  app: Sails.Application,
-  mode: 'inspect' | 'ensure'
+  ...args: [app: Sails.Application, mode: Mode] | [app: PersistenceOwner, mode: Mode, selected: Selection]
 ): Promise<{ mode: string; ready: boolean; groups: IndexReport[] }> {
-  await initializePersistence(app);
+  const [app, mode, selected] = args;
+  if (!canBootstrapPersistence(app)) throw new PersistenceError('lifecycle', 'Persistence is unavailable or draining.');
+  if (args.length === 2) await initializePersistence(args[0]);
+  else {
+    if (!selected) throw new PersistenceError('configuration', 'Storage index preparation is required.');
+    initializeOwnedPersistence(app);
+  }
+  return runAcceptedPersistenceWork(app, () => prepareIndexes(app, mode, selected));
+}
+
+async function prepareIndexes(app: PersistenceOwner, mode: Mode, selected?: Selection) {
+  const hook = storageProvider(selected);
   const cache = require('./cache/preflight') as typeof import('./cache/preflight');
   const migration = require('./migration/preflight') as typeof import('./migration/preflight');
   const reference = require('./reference/preflight') as typeof import('./reference/preflight');
@@ -26,22 +73,21 @@ export async function prepareSelectedPersistenceIndexes(
   const branding = require('./branding/preflight') as typeof import('./branding/preflight');
   const identity = require('./identity/preflight') as typeof import('./identity/preflight');
   const storage = require('./storage/preflight') as typeof import('./storage/preflight');
-  const hook = require('@researchdatabox/sails-hook-redbox-storage-mongo/dist/persistence/preflight') as {
-    inspectPrismaStagedStorage(app: Sails.Application): Promise<PersistenceIndexInspection[]>;
-    ensurePrismaStagedStorageIndexes(app: Sails.Application): Promise<unknown>;
-  };
   const email = require('./email/preflight') as typeof import('./email/preflight');
   const exportJob = require('./export-job/preflight') as typeof import('./export-job/preflight');
   const renditionJob = require('./rendition-job/preflight') as typeof import('./rendition-job/preflight');
   const generationModel = require('./generation-model/preflight') as typeof import('./generation-model/preflight');
   const knowledge = require('./knowledge/preflight') as typeof import('./knowledge/preflight');
-  const generationProfile = require('./generation-profile/preflight') as typeof import('./generation-profile/preflight');
+  const generationProfile =
+    require('./generation-profile/preflight') as typeof import('./generation-profile/preflight');
   const generationRun = require('./generation-run/preflight') as typeof import('./generation-run/preflight');
-  const generationProvenance = require('./generation-provenance/preflight') as typeof import('./generation-provenance/preflight');
+  const generationProvenance =
+    require('./generation-provenance/preflight') as typeof import('./generation-provenance/preflight');
   const scopes: Array<{
     group: IndexReport['group'];
-    inspect(app: Sails.Application): Promise<Omit<IndexReport, 'group'>[]>;
-    ensure(app: Sails.Application): Promise<unknown>;
+    inspect(app: PersistenceOwner): Promise<Omit<IndexReport, 'group'>[]>;
+    preflight?(app: PersistenceOwner): Promise<unknown>;
+    ensure(app: PersistenceOwner): Promise<unknown>;
   }> = [
     {
       group: 'cache',
@@ -153,6 +199,24 @@ export async function prepareSelectedPersistenceIndexes(
       ensure: email.ensureEmailPersistenceIndexes,
     },
   ];
+  const { agenda, session } = selected ?? {};
+  if (agenda) {
+    const { prepareAgendaIndexes } = require('../queues/indexes') as typeof import('../queues/indexes');
+    scopes.push({
+      group: 'agenda',
+      inspect: app => prepareAgendaIndexes(app, agenda, 'inspect'),
+      preflight: app => prepareAgendaIndexes(app, agenda, 'preflight'),
+      ensure: app => prepareAgendaIndexes(app, agenda, 'ensure'),
+    });
+  }
+  if (session) {
+    const { prepareSessionIndexes } = require('./sessions/indexes') as typeof import('./sessions/indexes');
+    scopes.push({
+      group: 'sessions',
+      inspect: app => prepareSessionIndexes(app, session, 'inspect'),
+      ensure: app => prepareSessionIndexes(app, session, 'ensure'),
+    });
+  }
   const inspect = async (): Promise<IndexReport[]> => {
     const reports: IndexReport[] = [];
     try {
@@ -169,7 +233,14 @@ export async function prepareSelectedPersistenceIndexes(
   };
   let groups = await inspect();
   if (mode === 'ensure' && !groups.some(report => report.index === 'conflicting' || report.duplicateKeyGroups)) {
-    for (const scope of scopes) await scope.ensure(app);
+    try {
+      // Agenda readiness checks definitions only. Audit missing keys before any scope writes.
+      for (const scope of scopes) await scope.preflight?.(app);
+      for (const scope of scopes) await scope.ensure(app);
+    } catch (error) {
+      if (error instanceof PersistenceError) throw error;
+      throw new PersistenceError('index-ensure', 'Persistence index preparation failed. Check data and permissions.');
+    }
     groups = await inspect();
   }
   return { mode, ready: groups.every(report => report.index === 'ready' && !report.duplicateKeyGroups), groups };

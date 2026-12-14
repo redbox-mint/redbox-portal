@@ -134,16 +134,17 @@ export async function agendaDatabase(owner: PersistenceOwner, options: AgendaQue
 export async function prepareAgendaIndexes(
   owner: PersistenceOwner,
   options: AgendaQueueOptions,
-  mode: 'inspect' | 'ensure'
+  mode: 'inspect' | 'preflight' | 'ensure'
 ) {
   const db = await agendaDatabase(owner, options);
   const collection = options.collection || 'agendaJobs';
   const before = await inspectAgendaIndexes(db, collection);
-  if (mode !== 'ensure') return before;
+  if (mode === 'inspect') return before;
   if (before.some(report => report.index === 'conflicting'))
     throw new Error('Conflicting Agenda indexes; review before ensure.');
   const missing = definitions.filter((_, position) => before[position].index === 'missing');
   await preflight(db, collection, missing);
+  if (mode !== 'ensure') return before;
   for (const { keys, name, partialFilterExpression } of missing) {
     await db.collection(collection).createIndex(keys, {
       name,

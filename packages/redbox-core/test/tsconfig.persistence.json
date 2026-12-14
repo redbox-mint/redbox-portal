@@ -31,6 +31,8 @@
     "./unit/agenda-index-options.test.ts",
     "./unit/session-index-options.test.ts",
     "./unit/persistence-index-preflight.test.ts",
+    "./unit/persistence-maintenance.test.ts",
+    "./unit/persistence-index-fixture.test.ts",
     "./unit/persistence-index-options.test.ts",
     "./unit/identity-persistence.test.ts",
     "./unit/storage-named-query.test.ts",
