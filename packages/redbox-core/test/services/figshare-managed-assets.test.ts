@@ -4,6 +4,7 @@ import { createRequire } from 'node:module';
 import type { FigshareSyncModel } from '../../src/model/storage/FigshareSyncModel';
 import type { FigshareFile } from '../../src/services/figshare-v2/types';
 const requireTest = createRequire(__filename);
+const { fc, budget }: typeof import('./figshare-v2/properties') = requireTest('./figshare-v2/properties');
 const { createMockSails } = requireTest('./testHelper');
 const { FigsharePublishing } = requireTest('../../src/configmodels/FigsharePublishing');
 const { mirrorManagedAssets, cleanupProjection } = requireTest('../../src/services/figshare-v2/managed-assets');
@@ -14,6 +15,7 @@ describe('Figshare managed asset receipts and retained-byte cleanup', () => {
   let state: FigshareSyncModel;
   let bytes: Buffer;
   let files: FigshareFile[];
+  let links: string[];
   let uploads: number;
   let initialisations: number;
   let deleted: string[];
@@ -27,10 +29,13 @@ describe('Figshare managed asset receipts and retained-byte cleanup', () => {
   const checkpoint = async (change: (s: FigshareSyncModel) => void) => { change(state); return state; };
   const record = () => ({ redboxOid: 'oid', metadata: { dataLocations: [{ type: 'attachment', fileId: 'local', name: 'same.txt', selected: true }] } });
   const client = () => ({
-    listArticleFiles: async () => files,
-    createArticleFile: async (_articleId: string, payload: { name: string; size: number }) => {
+    listArticleFiles: async () => structuredClone(files),
+    createArticleFile: async (_articleId: string, payload: { name: string; size: number; md5: string } | { link: string }) => {
       initialisations++; const id = 100 + initialisations;
-      files.push({ id, name: payload.name, size: payload.size, status: 'created', download_url: `https://files.test/${id}` });
+      if ('link' in payload) {
+        links.push(payload.link);
+        files.push({ id, name: payload.link, size: 0, is_link_only: true, download_url: payload.link });
+      } else files.push({ id, name: payload.name, size: payload.size, computed_md5: payload.md5, status: 'created', download_url: `https://files.test/${id}` });
       if (failInit) throw new Error('Response lost after initialisation');
       return { location: `https://api.test/account/articles/51/files/${id}`, entity_id: id };
     },
@@ -42,14 +47,18 @@ describe('Figshare managed asset receipts and retained-byte cleanup', () => {
     deleteArticleFile: async (_articleId: string, id: string) => { deleted.push(id); files = files.filter(f => String(f.id) !== id); return {}; },
     getPublicArticle: async () => ({ id: 51, files })
   });
-  beforeEach(() => {
-    savedSails = Reflect.get(globalThis, 'sails');
-    Reflect.set(globalThis, 'sails', createMockSails());
-    config = new FigsharePublishing(); bytes = Buffer.from('first content'); initialisations = 0; uploads = 0; deleted = []; failInit = false; pending = false;
+  function resetAssets() {
+    staged.clear();
+    config = new FigsharePublishing(); bytes = Buffer.from('first content'); initialisations = 0; links = []; uploads = 0; deleted = []; failInit = false; pending = false;
     files = [{ id: 9, name: 'same.txt', size: bytes.length, status: 'available', download_url: 'https://files.test/9' }];
     const work = () => ({ requested: 0, processed: 0, sourceGeneration: 0, dueAt: null, policies: [], requestedBy: '' });
     state = { oid: 'oid', brandId: 'brand', revision: 0, importedGeneration: 0, work: { sync: work(), cleanup: work(), observe: work() },
       nextActionAt: null, dispatchUntil: 0, leaseOwner: null, leaseUntil: 0, receipts: [], checkpoints: {}, status: 'running' };
+  }
+  beforeEach(() => {
+    savedSails = Reflect.get(globalThis, 'sails');
+    Reflect.set(globalThis, 'sails', createMockSails());
+    resetAssets();
     const disk = {
       putStream: async (key: string, stream: Readable) => { const chunks: Buffer[] = []; for await (const chunk of stream) chunks.push(Buffer.from(chunk)); staged.set(key, Buffer.concat(chunks)); },
       getMetaData: async (key: string) => ({ contentLength: staged.get(key)!.length }),
@@ -61,6 +70,121 @@ describe('Figshare managed asset receipts and retained-byte cleanup', () => {
     Reflect.set(sails, 'services', { teststreams: { getDatastream: async () => ({ size: bytes.length, readstream: Readable.from(bytes) }), removeDatastream: async () => { throw new Error('Local bytes must never be deleted'); } } });
   });
   afterEach(() => { Reflect.set(globalThis, 'StorageManagerService', savedManager); Reflect.set(sails, 'services', savedServices); staged.clear(); Reflect.set(globalThis, 'sails', savedSails); });
+  const url = 'https://example.org/0';
+  const selectedLink = (location: string) => ({ type: 'url', selected: true, location });
+  const syncLinks = (...urls: string[]) => mirrorManagedAssets(client(), config,
+    { redboxOid: 'oid', metadata: { dataLocations: urls.map(selectedLink) } }, '51', state, checkpoint);
+
+  for (const urls of [[url], [url, url], [url, url + '/']]) {
+    it(`mirrors exact links once per selection: ${urls.join(', ')}`, async () => {
+      files = [];
+      const expected = [...new Set(urls)];
+      await syncLinks(...urls);
+      assert.deepEqual(links, expected);
+      assert.deepEqual(state.receipts.map(r => r.link), expected);
+      assert.deepEqual(files.map(f => f.download_url), expected);
+      await syncLinks(...urls);
+      await syncLinks(...expected);
+      assert.deepEqual(links, expected);
+      assert.deepEqual(deleted, []);
+      await syncLinks();
+      await syncLinks();
+      assert.deepEqual(deleted, expected.map((_, i) => String(101 + i)));
+      assert.deepEqual(files, []);
+    });
+  }
+  it('checks the first duplicate against existing receipts even after a lost link reply or missing file', async () => {
+    failInit = true;
+    await assert.rejects(syncLinks(url, url), /Response lost/);
+    failInit = false;
+    await assert.rejects(syncLinks(url, url), FigshareRepairRequired);
+    state.receipts[0].fileId = '101';
+    state.receipts[0].state = 'available';
+    files = [];
+    await assert.rejects(syncLinks(url, url), FigshareRepairRequired);
+    assert.deepEqual(links, [url]);
+    assert.deepEqual(deleted, []);
+  });
+  it('generates exact URL selections with foreign links and hosted precedence', async function () {
+    this.timeout(30000);
+    const row = fc.record({
+      type: fc.constant('url'), selected: fc.boolean(), ignore: fc.boolean(),
+      location: fc.constantFrom(url, url + '/', url + '?a', url + '?A', url + '?a=1&b=2', url + '?b=2&a=1')
+    });
+    await fc.assert(fc.asyncProperty(fc.array(row, { maxLength: 10 }), fc.boolean(), fc.boolean(), async (rows, attachment, enabled) => {
+      resetAssets();
+      config.assets.enableHostedFiles = enabled;
+      files.push({ id: 77, name: 'legacy', size: 0, is_link_only: true, download_url: url });
+      const foreign = structuredClone(files);
+      const repeated = [...rows, ...rows].map(row => ({ ...row }));
+      const dataLocations = attachment ? [...repeated, ...record().metadata.dataLocations] : repeated;
+      const source = { redboxOid: 'oid', metadata: { dataLocations } };
+      const original = structuredClone(source);
+      const expected = attachment && enabled ? [] :
+        [...new Set(rows.filter(r => r.selected && !r.ignore && r.location !== url).map(r => r.location))];
+      for (let pass = 0; pass < 2; pass++) {
+        await mirrorManagedAssets(client(), config, source, '51', state, checkpoint);
+        assert.deepEqual(source, original);
+        assert.deepEqual(links, expected);
+        assert.deepEqual(files.filter(f => f.is_link_only).map(f => f.download_url), [url, ...expected]);
+        assert.equal(initialisations, expected.length + Number(attachment && enabled));
+        assert.deepEqual(deleted, []);
+      }
+      await syncLinks();
+      assert.deepEqual(files, foreign);
+      assert.equal(deleted.length, initialisations);
+    }), budget());
+  });
+  it('generates interrupted uploads, byte changes and public cleanup evidence', async function () {
+    this.timeout(30000);
+    await fc.assert(fc.asyncProperty(
+      fc.uint8Array({ minLength: 2, maxLength: 64 }), fc.constantFrom('init', 'part', 'none'),
+      fc.constantFrom('private', 'embargo', 'missing', 'size', 'digest', 'public embargo', 'local', 'accessible'),
+      async (input, failure, access) => {
+        resetAssets();
+        bytes = Buffer.from(input);
+        const current = record();
+        const remote = client();
+        const sync = () => mirrorManagedAssets(remote, config, current, '51', state, checkpoint);
+        if (failure === 'init') {
+          failInit = true;
+          await assert.rejects(sync(), /Response lost/);
+          failInit = false;
+          await assert.rejects(sync(), FigshareRepairRequired);
+          assert.equal(initialisations, 1);
+          assert.deepEqual(deleted, []);
+          assert.deepEqual(bytes, Buffer.from(input));
+          return;
+        }
+        if (failure === 'part') {
+          const upload = remote.uploadFilePart;
+          remote.uploadFilePart = async () => { throw new Error('interrupted part'); };
+          await assert.rejects(sync(), /interrupted part/);
+          remote.uploadFilePart = upload;
+        }
+        await sync();
+        await sync();
+        assert.equal(initialisations, 1);
+        bytes[0] ^= 1;
+        await sync();
+        assert.equal(initialisations, 2);
+        assert.equal(uploads, 2);
+        assert.deepEqual(deleted, ['101']);
+        assert.deepEqual(files.map(f => f.id), [9, 102]);
+        if (access === 'missing') files.pop();
+        if (access === 'size') files[1].size = bytes.length + 1;
+        if (access === 'digest') files[1].computed_md5 = 'wrong';
+        if (access === 'public embargo') remote.getPublicArticle = async () => ({ id: 51, files, is_embargoed: true });
+        if (access === 'local') bytes[1] ^= 1;
+        const local = Buffer.from(bytes);
+        const article = { id: 51, is_public: access !== 'private', published_date: '2026-01-01', is_embargoed: access === 'embargo' };
+        const project = () => cleanupProjection(remote, config, current, article, state);
+        if (access === 'accessible') assert.equal((await project())[0].location, 'https://files.test/102');
+        else await assert.rejects(project(), FigshareWaiting);
+        assert.deepEqual(bytes, local);
+        assert.equal(staged.size, 0);
+      }), budget());
+  });
   it('replaces changed content with the same filename while preserving foreign files', async () => {
     const current = record(); const remote = client();
     await mirrorManagedAssets(remote, config, current, '51', state, checkpoint);
@@ -158,6 +282,22 @@ describe('Figshare managed asset receipts and retained-byte cleanup', () => {
     assert.equal(locations[0].type, 'url'); assert.equal(locations[0].localBytesRetained, true); assert.equal(bytes.toString(), 'first content');
     await mirrorManagedAssets(remote, config, { ...current, metadata: { dataLocations: locations } }, '51', state, checkpoint);
     assert.deepEqual(deleted, []); assert.equal(initialisations, 1);
+  });
+  it('retains two local bytes when the public digest differs or public access is embargoed', async () => {
+    bytes = Buffer.from([0, 0]);
+    const current = record();
+    const remote = client();
+    await mirrorManagedAssets(remote, config, current, '51', state, checkpoint);
+    const article = { id: 51, is_public: true, published_date: '2026-01-01' };
+    for (const file of [{ computed_md5: 'wrong' }, { computed_md5: undefined }, { is_link_only: true }]) {
+      const publicFile = { ...files[1], ...file };
+      const mismatch = { ...remote, getPublicArticle: async () => ({ id: 51, files: [publicFile] }) };
+      await assert.rejects(cleanupProjection(mismatch, config, current, article, state), FigshareWaiting);
+    }
+    const embargo = { ...remote, getPublicArticle: async () => ({ id: 51, files, is_embargoed: true }) };
+    await assert.rejects(cleanupProjection(embargo, config, current, article, state), FigshareWaiting);
+    assert.deepEqual(bytes, Buffer.from([0, 0]));
+    assert.equal(current.metadata.dataLocations[0].type, 'attachment');
   });
   it('defers cleanup for embargo, unavailable public files and changed local bytes', async () => {
     const current = record(); const remote = client();

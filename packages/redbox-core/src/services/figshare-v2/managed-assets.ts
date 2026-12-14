@@ -126,6 +126,8 @@ export async function mirrorManagedAssets(client: FigshareClient, config: Figsha
     const link = String(entry.location ?? '');
     if (!/^https?:\/\//i.test(link)) throw new Error('Selected Figshare link must use HTTP or HTTPS');
     const key = createHash('sha256').update(`link:${link}`).digest('hex');
+    // The file list predates any links created in this pass. Verify the first occurrence only.
+    if (desired.has(key)) continue;
     desired.add(key);
     const receipt = state.receipts.find(r => r.key === key && r.state !== 'removed');
     if (receipt) {
@@ -159,6 +161,7 @@ export async function mirrorManagedAssets(client: FigshareClient, config: Figsha
 export async function cleanupProjection(client: FigshareClient, config: FigsharePublishingConfigData, record: RecordModel, article: FigshareArticle, state: FigshareSyncModel): Promise<DataLocationEntry[]> {
   if (!observedPublished(article) || article.is_embargoed === true || !client.getPublicArticle) throw new FigshareWaiting('replacement_access');
   const publicArticle = await client.getPublicArticle(String(article.id));
+  if (String(publicArticle.id) !== String(article.id) || publicArticle.is_embargoed === true) throw new FigshareWaiting('replacement_access');
   const publicFiles = Array.isArray(publicArticle.files) ? publicArticle.files as Array<Record<string, unknown>> : [];
   const entries = (getRecordField(record, config.record.dataLocationsPath) ?? []) as DataLocationEntry[];
   let pending = false;
@@ -167,7 +170,8 @@ export async function cleanupProjection(client: FigshareClient, config: Figshare
     if (entry.type !== 'attachment') { replacements.push(entry); continue; }
     const receipt = state.receipts.find(r => r.localId === entry.fileId && r.articleId === String(article.id) && r.desired && r.state === 'available');
     if (!receipt) { replacements.push(entry); continue; } // Unmanaged/unselected local attachments are retained.
-    const remote = publicFiles.find(f => String(f.id) === receipt.fileId && Number(f.size) === receipt.size);
+    const remote = publicFiles.find(f => String(f.id) === receipt.fileId && Number(f.size) === receipt.size &&
+      f.is_link_only !== true && !!receipt.md5 && String(f.computed_md5 ?? '').toLowerCase() === receipt.md5);
     if (!remote || typeof remote.download_url !== 'string' || !/^https?:\/\//.test(remote.download_url)) { pending = true; replacements.push(entry); continue; }
     const source = await getAttachmentStream(record.redboxOid, String(entry.fileId));
     const digest = createHash('sha256');
