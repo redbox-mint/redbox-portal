@@ -293,12 +293,12 @@ describe('AppConfig per-brand JSON bundles', function () {
     const attemptsBeforeTest = process.env.AWS_MAX_ATTEMPTS;
     process.env.AWS_MAX_ATTEMPTS = '1';
     const store = scenario.creatingField
-      ? (service as unknown as { secretStore: AppConfigSecrets }).secretStore
+      ? service['application']['secretStore']
       : new AppConfigSecrets(sails.config.appConfigSecrets);
     const client = (store as unknown as { client: SecretsManagerClient }).client;
     client.config.endpointProvider = () => ({ url: new URL(`http://127.0.0.1:${(server.address() as AddressInfo).port}`) });
     client.config.credentials = async () => ({ accessKeyId: 'test', secretAccessKey: 'test' });
-    (service as unknown as { secretStore: AppConfigSecrets }).secretStore = store;
+    service['application']['secretStore'] = store;
     if (!scenario.creatingField) {
       rows.push({ branding: 'brand1', configKey: 'first', configData: { connection: {
         token: { $appConfigSecret: { provider: 'aws-secrets-manager', arn: 'arn:aws:secretsmanager:ap-southeast-2:123456789012:secret:legacy-123456' } }

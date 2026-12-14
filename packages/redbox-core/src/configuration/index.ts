@@ -18,3 +18,4 @@ export {
 export * from './ConfigModelRegistry';
 export * from './AppConfigSecrets';
 export * from './brand';
+export * from './AppConfigs';

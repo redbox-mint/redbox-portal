@@ -1326,7 +1326,7 @@ describe('SIEM secret-header policy', () => {
     ],
   };
   it('masks arbitrary secret headers regardless of casing and keeps Accept public', () => {
-    const masked = Reflect.apply(Reflect.get(service, 'maskSecretFields'), service, ['siem', stored]);
+    const masked = Reflect.apply(Reflect.get(service['application'], 'maskSecretFields'), service['application'], ['siem', stored]);
     expect(masked.destinations[0].headers.Authorization).to.equal(APP_CONFIG_SECRET_MASK);
     expect(masked.destinations[0].headers['X-Api-Key']).to.equal(APP_CONFIG_SECRET_MASK);
     expect(masked.destinations[0].headers['X-Private']).to.equal(APP_CONFIG_SECRET_MASK);
@@ -1335,7 +1335,7 @@ describe('SIEM secret-header policy', () => {
     expect(masked.destinations[1].headers.authorization).to.equal(APP_CONFIG_SECRET_MASK);
   });
   it('matches preserved headers by destination ID and case after reordering; explicitly clears secrets', () => {
-    const merged = Reflect.apply(Reflect.get(service, 'mergeSecretFields'), service, [
+    const merged = Reflect.apply(Reflect.get(service['application'], 'mergeSecretFields'), service['application'], [
       'siem',
       {
         destinations: [
@@ -1559,7 +1559,7 @@ describe('SIEM credentials remain bound to their collector target', () => {
     expect(updateOne.called).to.equal(false);
   });
   it('rejects retained SIEM credentials when the destination target changes', () => {
-    expect(() => Reflect.get(service, 'mergeSecretFields').call(service, 'siem', {
+    expect(() => Reflect.get(service['application'], 'mergeSecretFields').call(service['application'], 'siem', {
       destinations: [{ ...target, endpointUrl: 'https://edited.example/ingest',
         token: APP_CONFIG_SECRET_RETAIN_PREFIX + JSON.stringify(['destinations', '0', 'token']) }],
     }, stored)).to.throw('Replace or explicitly clear');
