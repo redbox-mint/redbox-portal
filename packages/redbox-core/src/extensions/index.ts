@@ -1,4 +1,9 @@
-export { bindExtensionFactory, bindExtensionWork } from './composition';
+export {
+  bindExtensionFactory,
+  bindExtensionWork,
+  composeExtensionApplication,
+  type ExtensionBindings,
+} from './composition';
 export * from './contract';
 export {
   discoverInstalledExtensions,

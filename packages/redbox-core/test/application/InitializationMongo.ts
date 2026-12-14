@@ -1,4 +1,10 @@
 import assert from 'node:assert/strict';
+import {
+  bindExtensionFactory,
+  bindExtensionWork,
+  composeExtensionApplication,
+  resolveExtensions,
+} from '../../src/extensions';
 import { MongoClient, ObjectId } from 'mongodb';
 import { ApplicationRuntime, runApplicationMigrations } from '../../src/application';
 import { initializeOwnedMigrationPersistence } from '../../src/persistence/migration/runtime';
@@ -45,6 +51,142 @@ describe('ordered startup with the real migration ledger', function () {
     await ensureReferencePersistenceIndexes(owner);
     return owner;
   }
+  function assertReleased(selectedOwner: Awaited<ReturnType<typeof owner>>) {
+    const status = persistenceStatus(selectedOwner);
+    assert.equal(status.pools, 0);
+    assert.equal(status.prismaClients, 0);
+    assert.deepEqual(status.resources, []);
+  }
+  function extensionGraph(selectedOwner: Awaited<ReturnType<typeof owner>>, failMigration: boolean, events: string[]) {
+    const brand = new ObjectId().toHexString();
+    const write = async (name: string) => {
+      await getReferenceRepositories(selectedOwner).recordTypes.createDefinition({
+        branding: brand,
+        name,
+        packageType: 'dataset',
+      });
+      events.push(name);
+    };
+    const resolved = resolveExtensions(
+      [
+        {
+          name: 'core',
+          root: '.',
+          declaration: {
+            apiVersion: 1,
+            modules: [
+              {
+                name: 'reference',
+                create: () => ({
+                  initialize: () => initializeOwnedReferencePersistence(selectedOwner),
+                  close: async () => {},
+                }),
+              },
+            ],
+            bootstrap: [{ name: 'recordtypes', requires: ['reference'], run: async () => write('core') }],
+          },
+        },
+        {
+          name: 'high',
+          root: '.',
+          declaration: {
+            apiVersion: 1,
+            migrations: [
+              {
+                name: '002-second',
+                requires: ['reference'],
+                run: async () => {
+                  await write('partial');
+                  if (failMigration) throw Error('migration body failed');
+                },
+              },
+            ],
+            bootstrap: [{ name: 'high-bootstrap', requires: ['reference'], run: async () => write('high') }],
+          },
+        },
+        {
+          name: 'low',
+          root: '.',
+          declaration: {
+            apiVersion: 1,
+            migrations: [{ name: '001-first', requires: ['reference'], run: async () => write('first') }],
+            bootstrap: [{ name: 'low-bootstrap', requires: ['reference'], run: async () => write('low') }],
+          },
+        },
+      ],
+      ['high']
+    );
+    const { application } = composeExtensionApplication(
+      selectedOwner,
+      resolved,
+      {
+        module: registration => bindExtensionFactory(registration.declaration, undefined),
+        work: registration => bindExtensionWork(registration.declaration, undefined),
+      },
+      {
+        appVersion: 'p3-test',
+        postBootstrap: [{ name: 'dashboard-schema', requires: ['reference'], run: async () => write('post') }],
+      }
+    );
+    apps.push(application);
+    return { application, brand };
+  }
+  it('composed extensions persist migrations lexically before core/ordered hooks/post-bootstrap and skips completed bodies on a fresh owner', async () => {
+    const selectedOwner = await owner();
+    const events: string[] = [];
+    const { application } = extensionGraph(selectedOwner, false, events);
+    const init = application.initialize();
+    assert.equal(application.initialize(), init);
+    await init;
+    assert.deepEqual(events, ['first', 'partial', 'core', 'low', 'high', 'post']);
+    assert.deepEqual(await getMigrationLedgerRepository(selectedOwner).executedNames(), ['001-first', '002-second']);
+    assert.equal(application.status().ready, false);
+    await application.stop();
+    assertReleased(selectedOwner);
+    const database = native.db(new URL(selectedOwner.config.datastores.mongodb.url).pathname.slice(1));
+    assert.deepEqual(
+      await database
+        .collection('migration')
+        .find({}, { projection: { _id: 0, name: 1, source: 1, appVersion: 1 } })
+        .sort({ name: 1 })
+        .toArray(),
+      [
+        { name: '001-first', source: 'low', appVersion: 'p3-test' },
+        { name: '002-second', source: 'high', appVersion: 'p3-test' },
+      ]
+    );
+    const fresh = { config: selectedOwner.config, log: quiet };
+    const restarted: string[] = [];
+    const next = extensionGraph(fresh, false, restarted);
+    await next.application.initialize();
+    assert.deepEqual(restarted, ['core', 'low', 'high', 'post']);
+    await next.application.stop();
+    assertReleased(fresh);
+  });
+  it('composed extensions keep partial body writes without recording failure as success, closes clients and blocks all bootstrap/activation', async () => {
+    const selectedOwner = await owner();
+    const events: string[] = [];
+    const { application, brand } = extensionGraph(selectedOwner, true, events);
+    await assert.rejects(application.initialize(), /002-second/);
+    assert.deepEqual(events, ['first', 'partial']);
+    assert.equal(application.status().failure?.stage, 'migrations');
+    assert.equal(application.status().ready, false);
+    await assert.rejects(application.activate());
+    assertReleased(selectedOwner);
+    const database = native.db(new URL(selectedOwner.config.datastores.mongodb.url).pathname.slice(1));
+    assert.equal(await database.collection('recordtype').countDocuments({ branding: new ObjectId(brand) }), 2);
+    assert.deepEqual(
+      (await database.collection('migration').find().toArray()).map(row => row.name),
+      ['001-first']
+    );
+    const fresh = { config: selectedOwner.config, log: quiet };
+    const retried: string[] = [];
+    const retry = extensionGraph(fresh, false, retried);
+    await retry.application.initialize();
+    assert.deepEqual(retried, ['partial', 'core', 'low', 'high', 'post']);
+    await retry.application.stop();
+    assertReleased(fresh);
+  });
   function graph(selectedOwner: Awaited<ReturnType<typeof owner>>, failMigration: boolean, events: string[]) {
     const brand = new ObjectId().toHexString();
     const write = async (name: string) => {
