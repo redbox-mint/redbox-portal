@@ -93,6 +93,17 @@ describe('Figshare managed asset receipts and retained-byte cleanup', () => {
       assert.deepEqual(files, []);
     });
   }
+  it('never uses an active receipt from another article to accept or delete a file with the same ID', async () => {
+    const row = { type: 'url', location: 'https://example.org/data', selected: true };
+    const current = { redboxOid: 'oid', metadata: { dataLocations: [row] } };
+    await mirrorManagedAssets(client(), config, current, '51', state, checkpoint);
+    await assert.rejects(mirrorManagedAssets(client(), config, current, '52', state, checkpoint), FigshareRepairRequired);
+    current.metadata.dataLocations = [];
+    await assert.rejects(mirrorManagedAssets(client(), config, current, '52', state, checkpoint), FigshareRepairRequired);
+    assert.deepEqual(deleted, []);
+    assert.equal(state.receipts[0].state, 'available');
+    assert.equal(initialisations, 1);
+  });
   it('checks the first duplicate against existing receipts even after a lost link reply or missing file', async () => {
     failInit = true;
     await assert.rejects(syncLinks(url, url), /Response lost/);
@@ -282,6 +293,15 @@ describe('Figshare managed asset receipts and retained-byte cleanup', () => {
     assert.equal(locations[0].type, 'url'); assert.equal(locations[0].localBytesRetained, true); assert.equal(bytes.toString(), 'first content');
     await mirrorManagedAssets(remote, config, { ...current, metadata: { dataLocations: locations } }, '51', state, checkpoint);
     assert.deepEqual(deleted, []); assert.equal(initialisations, 1);
+  });
+  it('accepts an uppercase receipt checksum for the same public bytes', async () => {
+    const current = record();
+    const remote = client();
+    await mirrorManagedAssets(remote, config, current, '51', state, checkpoint);
+    state.receipts[0].md5 = state.receipts[0].md5!.toUpperCase();
+    const article = { id: 51, is_public: true, published_date: '2026-01-01' };
+    const locations = await cleanupProjection(remote, config, current, article, state);
+    assert.equal(locations[0].type, 'url');
   });
   it('retains two local bytes when the public digest differs or public access is embargoed', async () => {
     bytes = Buffer.from([0, 0]);

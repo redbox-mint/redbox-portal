@@ -1047,6 +1047,16 @@ mongoDescribe('Figshare durable worker against Mongo and controlled HTTP', funct
   });
   const admin = (action: string, apply = false) => figshareAdmin({ action, oid: 'record-1', username: 'admin', apply });
   const createPosts = () => requests.filter(r => r.method === 'POST' && r.path === '/account/articles').length;
+  it('verifies the provisional title and account for a queued fixture draft without live HTTP', async () => {
+    Object.assign(sails.config, { environment: 'test', figshareDev: { enabled: true, mode: 'fixture' } });
+    await run();
+    const state = await store.get('record-1');
+    assert.match(state.binding.articleId ?? '', /^\d+$/);
+    assert.equal(state.create.verifiedId, state.binding.articleId);
+    assert.equal(state.binding.ownerId, '101');
+    assert.equal(state.work.sync.processed, 1);
+    assert.deepEqual(requests, []);
+  });
   it('completes assets for duplicate selected URLs and reuses the link on re-save', async () => {
     const row = { type: 'url', selected: true, location: 'https://example.org/0' };
     published = true;

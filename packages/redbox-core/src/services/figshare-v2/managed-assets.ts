@@ -15,6 +15,10 @@ const available = (status: unknown): boolean => ['available', 'completed'].inclu
 
 /** Only receipts confer deletion authority; a filename never does. */
 export async function mirrorManagedAssets(client: FigshareClient, config: FigsharePublishingConfigData, record: RecordModel, articleId: string, state: FigshareSyncModel, checkpoint: AssetCheckpoint): Promise<void> {
+  // A receipt only grants authority within its original article, even if file IDs coincide.
+  if (state.receipts.some(r => r.state !== 'removed' && r.articleId !== articleId)) {
+    throw new FigshareRepairRequired('Reconcile managed files from the previous article before synchronising');
+  }
   const selected = getSelectedDataLocations(config, record);
   const hosted = selected.filter(e => e.type === 'attachment' || typeof e.figshareReceipt === 'string');
   const links = config.assets.enableHostedFiles && hosted.length ? [] : selected.filter(e => e.type === 'url' && !e.ignore && !e.figshareReceipt);
@@ -171,7 +175,7 @@ export async function cleanupProjection(client: FigshareClient, config: Figshare
     const receipt = state.receipts.find(r => r.localId === entry.fileId && r.articleId === String(article.id) && r.desired && r.state === 'available');
     if (!receipt) { replacements.push(entry); continue; } // Unmanaged/unselected local attachments are retained.
     const remote = publicFiles.find(f => String(f.id) === receipt.fileId && Number(f.size) === receipt.size &&
-      f.is_link_only !== true && !!receipt.md5 && String(f.computed_md5 ?? '').toLowerCase() === receipt.md5);
+      f.is_link_only !== true && !!receipt.md5 && String(f.computed_md5 ?? '').toLowerCase() === receipt.md5.toLowerCase());
     if (!remote || typeof remote.download_url !== 'string' || !/^https?:\/\//.test(remote.download_url)) { pending = true; replacements.push(entry); continue; }
     const source = await getAttachmentStream(record.redboxOid, String(entry.fileId));
     const digest = createHash('sha256');
