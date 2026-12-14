@@ -21,10 +21,11 @@ export { isPinoLogger } from '../utilities/PinoLoggerUtils';
 declare const sails: Sails.Application;
 
 /**
- * The sails log levels.
+ * The application log levels.
  * Retained for compatibility; equivalent to {@link AvailableLogLevels}.
  */
-export type SailsLogLevel = AvailableLogLevels;
+export type ApplicationLogLevel = AvailableLogLevels;
+export type SailsLogLevel = ApplicationLogLevel;
 
 const initialLogLevel = 'verbose' as const;
 
@@ -44,7 +45,7 @@ const customLevelMap: Record<'blank' | 'crit' | 'log' | 'verbose' | 'silly', num
 export interface LogConfig {
   custom: ILogger; // Use ILogger instead of custom interface
   inspect: boolean;
-  level: SailsLogLevel;
+  level: ApplicationLogLevel;
   customLogger: ILogger;
   createNamespaceLogger: typeof createNamespaceLogger;
   createPinoLogger: typeof createPinoLogger;
@@ -119,7 +120,7 @@ function createPinoLogger(level?: AvailableLogLevels, destination?: DestinationS
 /**
  * Create a namespaced logger using the pino 'childlogger' feature.
  */
-function createNamespaceLogger(
+export function createNamespaceLogger(
   name: string,
   parentLogger: ILogger,
   prefix?: string,
@@ -134,16 +135,11 @@ function createNamespaceLogger(
     );
   }
 
-  let calcLevel: string | null = level ?? null;
-  if (!calcLevel && typeof sails !== 'undefined') {
-    calcLevel = sails.config?.lognamespace?.[name] ?? calcLevel;
-  }
-
   const bindings = { name: name };
   const options: Record<string, unknown> = {};
 
-  if (calcLevel !== null) {
-    options['level'] = calcLevel;
+  if (level != null) {
+    options['level'] = level;
   }
   if (prefix) {
     options['msgPrefix'] = prefix;
@@ -164,7 +160,13 @@ export const log: LogConfig = {
   inspect: false,
   level: initialLogLevel,
   customLogger: customLogger,
-  createNamespaceLogger: createNamespaceLogger,
+  // Existing Sails consumers resolve namespace settings on each call.
+  createNamespaceLogger(name, parentLogger, prefix, level) {
+    if (!level && typeof sails !== 'undefined') {
+      level = sails.config?.lognamespace?.[name] ?? level;
+    }
+    return createNamespaceLogger(name, parentLogger, prefix, level);
+  },
   createPinoLogger: createPinoLogger,
   requestChronicle: { ...defaultRequestChronicleSettings },
 };

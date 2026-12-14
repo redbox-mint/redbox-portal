@@ -1,3 +1,4 @@
+export { bindExtensionFactory, bindExtensionWork } from './composition';
 export * from './contract';
 export {
   discoverInstalledExtensions,
