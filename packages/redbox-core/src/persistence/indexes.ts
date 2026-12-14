@@ -80,7 +80,9 @@ export function inspectPersistenceIndex(
         return index.name === descriptor.name || ordered(index.key) === ordered(descriptor.keys);
       }
     );
+    const refresh = descriptor.name === 'refresh_managed_definition' && descriptor.partialFilter?.refreshManaged === true;
     const compatible = (index: (typeof indexes)[number]): boolean =>
+      !(refresh && index.hidden) &&
       ordered(index.key) === ordered(descriptor.keys) &&
       Boolean(index.unique) === Boolean(descriptor.unique) &&
       Boolean(index.sparse) === Boolean(descriptor.sparse) &&
@@ -111,10 +113,10 @@ export function inspectPersistenceIndex(
       : relevant.some(compatible)
         ? 'ready'
         : 'missing';
-    // Plain full unique keys only: partial/sparse/expression semantics need an
-    // operation-specific audit rather than an incorrect generic duplicate count.
+    // Refresh uses a simple equality predicate. Audit exactly the rows covered
+    // by that constraint, leaving unmarked legacy duplicates for reconciliation.
     let duplicates: number | undefined;
-    if (descriptor.unique && !descriptor.sparse && !descriptor.partialFilter) {
+    if (descriptor.unique && !descriptor.sparse && (!descriptor.partialFilter || refresh)) {
       // A non-sparse unique key indexes a missing component as null. Grouping
       // raw field paths would distinguish missing from an explicit BSON null.
       const group = Object.fromEntries(
@@ -123,6 +125,7 @@ export function inspectPersistenceIndex(
       let result: { groups: number } | undefined | null;
       {
         const pipeline = [
+          ...(refresh ? [{ $match: { refreshManaged: true } }] : []),
           { $group: { _id: group, count: { $sum: 1 } } },
           { $match: { count: { $gt: 1 } } },
           { $count: 'groups' },

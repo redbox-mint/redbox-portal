@@ -203,10 +203,12 @@ test('YAML loaders, glob expansion, temporary files and Moment preserve consumer
   for (const consumer of [root, core]) {
     for (const loader of ['mocha', '@istanbuljs/load-nyc-config']) {
       const yaml = createRequire(consumer.resolve(`${loader}/package.json`))('js-yaml');
-      const result = yaml.load('defaults: &defaults\n  enabled: true\nrecord:\n  <<: *defaults\n  title: example\n');
+      // YAML 1.2 treats merge keys as ordinary strings. Exercise merges explicitly on modern loaders.
+      const options = yaml.YAML11_SCHEMA ? { schema: yaml.YAML11_SCHEMA } : {};
+      const result = yaml.load('defaults: &defaults\n  enabled: true\nrecord:\n  <<: *defaults\n  title: example\n', options);
       assert.deepEqual(result.record, { enabled: true, title: 'example' });
       const emptyMerges = 'arr: &arr [' + Array(20).fill('{}').join(',') + ']\ntargets:\n  - <<: *arr\n  - <<: *arr\n';
-      assert.throws(() => yaml.load(emptyMerges, { maxTotalMergeKeys: 10 }), /merge/i);
+      assert.throws(() => yaml.load(emptyMerges, { ...options, maxTotalMergeKeys: 10 }), /merge/i);
     }
     const moment = consumer('moment');
     assert.equal(moment.utc('2026-11-05').format('YYYY-MM-DD'), '2026-11-05');

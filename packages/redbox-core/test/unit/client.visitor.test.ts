@@ -19,8 +19,10 @@ import {
   VocabInlineFormConfigVisitor,
   ClientFormConfigVisitor,
   ConstructFormConfigVisitor,
+  JsonTypeDefSchemaFormConfigVisitor,
   buildRelatedObjectsFieldDefinition,
 } from '../../src';
+import { FormSaveInputError, mergeFormSaveMetadata } from '../../src/utilities/FormSaveMetadata';
 
 let expect: Chai.ExpectStatic;
 import('chai').then(mod => (expect = mod.expect));
@@ -737,12 +739,13 @@ describe('Client Visitor', async () => {
     const constructAndVisit = async (
       data: FormConfigFrame,
       record: Record<string, unknown>,
-      userRoles: string[] = []
+      userRoles: string[] = [],
+      formMode: 'edit' | 'view' = 'view'
     ): Promise<FormConfigFrame> => {
       const constructor = new ConstructFormConfigVisitor(consoleLogger);
       const constructed = await constructor.start({
         data,
-        formMode: 'view',
+        formMode,
         reusableFormDefs: reusableFormDefinitions,
         record,
       });
@@ -750,11 +753,109 @@ describe('Client Visitor', async () => {
       const visitor = new ClientFormConfigVisitor(consoleLogger);
       return await visitor.start({
         form: constructed,
-        formMode: 'view',
+        formMode,
         userRoles,
         reusableFormDefs: reusableFormDefinitions,
       });
     };
+
+    it('projects free-text and selected grants in edit and view repeatable groups', async () => {
+      const mintText = ['string', 'null', { items: ['string'] }] as const;
+      const data = buildData('entries', [{
+        name: 'foaf:fundedBy_vivo:Grant',
+        component: {
+          class: 'TypeaheadInputComponent',
+          config: {
+            sourceType: 'namedQuery',
+            queryId: 'activity_title',
+            labelField: 'title',
+            valueField: 'dc_title',
+            requireSelection: false,
+            valueMode: 'optionObject',
+            freeTextValueMode: 'string',
+            optionObjectFields: {
+              title: 'title', folio: 'folio', description: 'description', summary: 'summary',
+              refId: 'refId', keyword: 'keyword', startDate: 'startDate', endDate: 'endDate',
+              organization: 'organization', fundingSource: 'fundingSource', rmId: 'rmId', dc_title: 'dc_title',
+            },
+            optionObjectPropertyTypes: {
+              grant_number: mintText, foaf_name: mintText, dc_identifier: mintText,
+              known_ids: mintText, repository_name: mintText, label: mintText,
+            },
+          },
+        },
+        model: { class: 'TypeaheadInputModel' },
+      }]);
+      const field = 'foaf:fundedBy_vivo:Grant';
+      const selected = { title: 'Selected grant', dc_title: 'Historical title', grant_number: ['G-1'] };
+      const entries = [{ [field]: 'Manual grant' }, { [field]: { ...selected, unlisted: 'omit' } }];
+      const expected = [{ [field]: 'Manual grant' }, { [field]: selected }];
+
+      const edit = await constructAndVisit(data, { entries }, [], 'edit');
+      expect(edit.componentDefinitions[0].model?.config?.value).to.deep.equal(expected);
+
+      const view = await constructAndVisit(data, { entries });
+      const { content, template } = view.componentDefinitions[0].component.config as { content: unknown; template: string };
+      expect(content).to.deep.equal(expected);
+      const rendered = handlebarsCompile(template)({ content });
+      expect(rendered).to.contain('Manual grant').and.to.contain('Selected grant');
+    });
+
+    it('saves and reopens declared hidden contributor values in edit and view repeatable groups', async () => {
+      const data = buildData('entries', [{
+        name: 'contributor',
+        component: {
+          class: 'SimpleInputComponent',
+          config: { type: 'hidden', hiddenValueTypes: ['string', 'object', 'null'] },
+        },
+        model: { class: 'SimpleInputModel' },
+      }]);
+      const constructed = await new ConstructFormConfigVisitor(consoleLogger).start({ data, formMode: 'edit' });
+      const saveSchema = await new JsonTypeDefSchemaFormConfigVisitor(consoleLogger).start({ form: constructed, forFormSave: true });
+      const submitted = { entries: [{ contributor: { name: 'A' } }, { contributor: 'text' }] };
+      const stored = mergeFormSaveMetadata(undefined, submitted, saveSchema);
+      expect(stored).to.deep.equal(submitted);
+
+      const edit = await constructAndVisit(data, stored, [], 'edit');
+      expect(edit.componentDefinitions[0].model?.config?.value).to.deep.equal(submitted.entries);
+
+      const view = await constructAndVisit(data, stored);
+      expect(view.componentDefinitions[0].component.config).to.have.property('content').that.deep.equals(submitted.entries);
+      expect(() => mergeFormSaveMetadata(undefined, { entries: [{ contributor: 42 }] }, saveSchema))
+        .to.throw(FormSaveInputError, 'entries.0.contributor');
+    });
+
+    it('keeps an unchanged historical hidden row when an unrelated field is edited', async () => {
+      const data: FormConfigFrame = {
+        name: 'hidden-direct-element',
+        componentDefinitions: [
+          { name: 'title', component: { class: 'SimpleInputComponent', config: {} }, model: { class: 'SimpleInputModel', config: {} } },
+          {
+            name: 'contributors',
+            component: {
+              class: 'RepeatableComponent',
+              config: {
+                elementTemplate: {
+                  name: '',
+                  component: { class: 'SimpleInputComponent', config: { type: 'hidden', hiddenValueTypes: ['object', 'null'] } },
+                  model: { class: 'SimpleInputModel', config: {} },
+                },
+              },
+            },
+            model: { class: 'RepeatableModel', config: {} },
+          },
+        ],
+      } as FormConfigFrame;
+      const constructed = await new ConstructFormConfigVisitor(consoleLogger).start({ data, formMode: 'edit' });
+      const saveSchema = await new JsonTypeDefSchemaFormConfigVisitor(consoleLogger).start({ form: constructed, forFormSave: true });
+      // Stored before the field declared object-only values.
+      const stored = { title: 'Old', contributors: ['legacy string'] };
+
+      expect(mergeFormSaveMetadata(stored, { title: 'New', contributors: ['legacy string'] }, saveSchema))
+        .to.deep.equal({ title: 'New', contributors: ['legacy string'] });
+      expect(() => mergeFormSaveMetadata(stored, { title: 'New', contributors: ['legacy string', 'new string'] }, saveSchema))
+        .to.throw(FormSaveInputError);
+    });
 
     it('should retain grouped repeatable row data when transforming to content in view mode', async function () {
       const actual = await constructAndVisit(buildData(), { entries: recordRows });
