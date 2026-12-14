@@ -90,6 +90,7 @@
     "zone.js": "0.15.1"
   },
   "overrides": {
+    "css-what": "8.1.0",
     "@tiptap/core": "3.35.1",
     "@tiptap/extension-blockquote": "3.32.0",
     "@tiptap/extension-bold": "3.32.0",
@@ -117,13 +118,13 @@
     "@tiptap/pm": "3.35.1",
     "@researchdatabox/sails-ng-common": {
       "mocha": {
-        "minimatch": "11.0.9"
+        "minimatch": "11.0.13"
       }
     },
     "follow-redirects": "1.16.2",
     "hono": "4.12.34",
     "mocha": {
-      "minimatch": "11.0.9"
+      "minimatch": "11.0.13"
     },
     "postcss": "8.5.23",
     "uuid": "14.0.0",
