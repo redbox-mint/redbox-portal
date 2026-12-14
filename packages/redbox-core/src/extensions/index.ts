@@ -1,4 +1,10 @@
 export * from './contract';
-export * from './loading';
+export {
+  discoverInstalledExtensions,
+  ExtensionError,
+  extensionRegistration,
+  type InstalledExtension,
+  loadExtensionModule,
+} from './loading';
 export * from './exports';
 export * from './resolution';

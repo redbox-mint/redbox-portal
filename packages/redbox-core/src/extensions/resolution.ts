@@ -1,7 +1,13 @@
 import path from 'node:path';
 import { parse, pathToRegexp, TokenData, type Token } from 'path-to-regexp';
 import type { RedboxExtension, ExtensionFactory, ExtensionRoute, ExtensionWork } from './contract';
-import { discoverInstalledExtensions, extensionRegistration, ExtensionError, loadExtensionModule } from './loading';
+import {
+  discoverInstalledExtensions,
+  extensionRegistration,
+  ExtensionError,
+  loadExtensionModule,
+  normalizeHookLoadPriority,
+} from './loading';
 
 export interface ExtensionProvider {
   readonly name: string;
@@ -280,9 +286,7 @@ export function orderExtensionProviders(
 ): readonly ExtensionProvider[] {
   providers.forEach(validate);
   if (new Set(providers.map(item => item.name)).size !== providers.length) fail('installation', 'duplicate provider');
-  if (!Array.isArray(hookLoadPriority) || hookLoadPriority.some(name => typeof name !== 'string' || !name.trim()))
-    fail('installation', 'hookLoadPriority must contain package names');
-  const priority = new Map(hookLoadPriority.map((name, index) => [name, index]));
+  const priority = new Map(normalizeHookLoadPriority(hookLoadPriority).map((name, index) => [name, index]));
   for (const name of priority.keys())
     if (!providers.some(provider => provider.name === name))
       fail('installation', 'hookLoadPriority references an undiscovered extension');

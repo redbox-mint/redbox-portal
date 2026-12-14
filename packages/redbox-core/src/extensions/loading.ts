@@ -94,10 +94,19 @@ export async function discoverInstalledExtensions(
       throw new ExtensionError(name, 'redbox.extension must name a public package export ("." or "./extension")');
     extensions.push({ name, root, specifier: name + (entry === '.' ? '' : entry.slice(1)), parentURL });
   }
-  const priority = manifest.hookLoadPriority === undefined ? [] : manifest.hookLoadPriority;
-  if (!Array.isArray(priority) || priority.some(name => typeof name !== 'string' || !name.trim()))
-    throw new ExtensionError('installation', 'hookLoadPriority must contain package names');
-  return { extensions, hookLoadPriority: [...new Set(priority.map(name => name.trim()))] };
+  return { extensions, hookLoadPriority: normalizeHookLoadPriority(manifest.hookLoadPriority) };
+}
+
+/** Preserve the first (highest-priority) occurrence across manifest and offline callers. */
+export function normalizeHookLoadPriority(value: unknown = []): string[] {
+  const names = new Set<string>();
+  if (!Array.isArray(value)) throw new ExtensionError('installation', 'hookLoadPriority must be an array');
+  for (const name of value) {
+    if (typeof name !== 'string' || !name.trim())
+      throw new ExtensionError('installation', 'hookLoadPriority must contain package names');
+    names.add(name.trim());
+  }
+  return [...names];
 }
 
 /** Native import preserves TLA and ESM-only dependencies; no require() interop shortcut. */
@@ -121,13 +130,21 @@ export async function loadExtensionModule(extension: InstalledExtension): Promis
 }
 
 export function extensionRegistration(module: Record<string, unknown>, provider: string): () => unknown {
-  const named = module.registerRedboxExtension;
-  const fallback =
-    typeof module.default === 'function'
-      ? module.default
-      : module.default && typeof module.default === 'object'
-        ? Reflect.get(module.default, 'registerRedboxExtension')
-        : undefined;
+  let named: unknown;
+  let fallback: unknown;
+  try {
+    named = module.registerRedboxExtension;
+    const defaultExport = module.default;
+    fallback =
+      typeof defaultExport === 'function'
+        ? defaultExport
+        : defaultExport && typeof defaultExport === 'object'
+          ? Reflect.get(defaultExport, 'registerRedboxExtension')
+          : undefined;
+  } catch {
+    // Export getters execute package code, even when they throw our own error type.
+    throw new ExtensionError(provider, 'could not read registerRedboxExtension exports');
+  }
   if (named && fallback && named !== fallback)
     throw new ExtensionError(provider, 'ambiguous named/default registerRedboxExtension exports');
   const registration = named ?? fallback;
