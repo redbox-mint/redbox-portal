@@ -1,0 +1,357 @@
+import _ from 'lodash';
+import { defer, firstValueFrom, from, map, Observable, of } from 'rxjs';
+import type { ILogger } from '@researchdatabox/sails-ng-common';
+import type { AuthenticationAccounts } from '../authentication/Accounts';
+import type { BrandingModel } from '../model/storage/BrandingModel';
+import type { IdentityRepositories, IdentityRows, Values } from '../persistence/identity/IdentityRepositories';
+import { safeIdentityValue } from '../persistence/identity/safety';
+import type { UserAttributes, UserLinkAttributes } from '../persistence/rows';
+
+type User = IdentityRows['user'];
+type Primary = Pick<UserAttributes, 'id' | 'username' | 'loginDisabled'>;
+type ModelId = string | number;
+type Membership = Pick<UserAttributes, 'roles'>;
+
+export interface UserAdministrationInput {
+  readonly repository: Pick<IdentityRepositories, 'list' | 'one' | 'memberships'>;
+  readonly accounts: AuthenticationAccounts;
+  readonly log: ILogger;
+  defaultBrand(): BrandingModel;
+}
+
+function field(value: unknown, key: string): unknown {
+  return isRecord(value) ? value[key] : undefined;
+}
+
+function inBrand(role: unknown, brandId: string): boolean {
+  const brand = field(role, 'branding');
+  return !!brandId && String((typeof brand === 'object' ? field(brand, 'id') : brand) ?? '') === brandId;
+}
+
+function active(link: UserLinkAttributes, brandId?: string): boolean {
+  return link.status === 'active' && (!brandId || String(link.brandId) === brandId);
+}
+
+export async function requireUserInBrand(
+  userId: string,
+  brandId: string,
+  input: {
+    getUserWithId(id: string): Observable<UserAttributes | null>;
+    repository: Pick<IdentityRepositories, 'one'>;
+  }
+): Promise<UserAttributes | null> {
+  if (!brandId || !userId) return null;
+  const user = await firstValueFrom(input.getUserWithId(userId));
+  if (!user) return null;
+  if (user.roles?.some(role => inBrand(role, brandId))) return copyUser(user);
+  // Unlike listing, a targeted read permits either endpoint of an active link.
+  const link = await input.repository.one('userlink', {
+    brandId,
+    status: 'active',
+    or: [{ primaryUserId: userId }, { secondaryUserId: userId }],
+  });
+  return link &&
+    active(link, brandId) &&
+    (String(link.primaryUserId) === userId || String(link.secondaryUserId) === userId)
+    ? copyUser(user)
+    : null;
+}
+
+function ids(values: readonly unknown[]): ModelId[] {
+  const unique = new Map<string, ModelId>();
+  for (const id of values) {
+    if ((typeof id === 'string' && id !== '') || (typeof id === 'number' && Number.isFinite(id))) {
+      if (!unique.has(String(id))) unique.set(String(id), id);
+    }
+  }
+  return [...unique.values()];
+}
+
+async function batches<T>(values: readonly unknown[], read: (batch: ModelId[]) => Promise<T[]>): Promise<T[]> {
+  const result: T[] = [];
+  for (const batch of _.chunk(ids(values), 5000)) {
+    for (const row of await read(batch)) result.push(row);
+  }
+  return result;
+}
+
+export function mergeBrandRoleIds(user: Membership, brandId: string, brandRoleIds: readonly ModelId[]): ModelId[] {
+  const foreign = (user.roles ?? []).filter(role => !inBrand(role, brandId));
+  return ids([...foreign.map(role => field(role, 'id')), ...brandRoleIds]);
+}
+
+export function hasForeignBrandRoles(user: Membership, brandId: string): boolean {
+  return !!user.roles?.some(role => !inBrand(role, brandId));
+}
+
+// These historical list queries start on first subscription and share the pending read.
+function readOnce<T>(read: () => Promise<T>): Observable<T> {
+  let pending: Promise<T> | undefined;
+  return defer(() => (pending ??= Promise.resolve().then(read)));
+}
+
+function isRecord(value: unknown): value is Values {
+  return value !== null && typeof value === 'object' && !Array.isArray(value);
+}
+
+function safeAccount(user: Values | null): Values | null {
+  const safe = safeIdentityValue(user);
+  return isRecord(safe) ? safe : null;
+}
+
+// Enrichment also accepts caller-provided rows outside the repository boundary.
+function copyUser<T extends UserAttributes>(user: T): T {
+  const row = { ...user };
+  delete row.password;
+  delete row.token;
+  if (row.additionalAttributes) {
+    const attributes = safeIdentityValue(row.additionalAttributes, true);
+    if (isRecord(attributes)) row.additionalAttributes = attributes;
+    else delete row.additionalAttributes;
+  }
+  return row;
+}
+
+function summary(user: Values, linkedAt?: string | Date) {
+  return {
+    id: String(user.id ?? ''),
+    username: String(user.username ?? ''),
+    name: String(user.name ?? ''),
+    email: String(user.email ?? ''),
+    type: String(user.type ?? ''),
+    accountLinkState: String(user.accountLinkState || 'active'),
+    linkedAt,
+  };
+}
+
+export namespace Services {
+  export class Users {
+    public constructor(protected readonly input: UserAdministrationInput) {}
+
+    public getUserWithUsername = (username: string) => this.input.accounts.getUserWithUsername(username);
+    public getUserWithId = (id: ModelId) => this.input.accounts.getUserWithId(id);
+    public getEffectiveUser = (userOrId: unknown) =>
+      this.input.accounts.getEffectiveUser(userOrId).pipe(map(safeAccount));
+
+    public checkAuthorizedEmail(email: string, branding: string, authType: string): boolean {
+      return this.input.accounts.checkAuthorizedEmail(email, branding, authType);
+    }
+
+    public requireUserInBrand(userId: string, brandId: string) {
+      return requireUserInBrand(userId, brandId, {
+        getUserWithId: this.getUserWithId,
+        repository: this.input.repository,
+      });
+    }
+
+    public mergeBrandRoleIds(user: Membership, brandId: string, brandRoleIds: readonly ModelId[]) {
+      return mergeBrandRoleIds(user, brandId, brandRoleIds);
+    }
+
+    public getUsers = () => readOnce(() => this.input.repository.list('user', {}, { populate: ['roles'] }));
+
+    private async hydrate(users: User[]): Promise<User[]> {
+      const repository = this.input.repository;
+      const byId = new Map<string, User>();
+      for (const user of users) {
+        const key = String(user.id ?? '');
+        if (key && !byId.has(key)) byId.set(key, { ...user, roles: [] });
+      }
+      const rows = [...byId.values()];
+      const memberships = await batches(
+        rows.map(user => user.id),
+        batch => repository.memberships('user_roles', batch)
+      );
+      const members = new Map<string, Set<User>>();
+      const roleIds: ModelId[] = [];
+      for (const { user_roles, role_users } of memberships) {
+        const user = byId.get(String(user_roles));
+        const key = String(role_users ?? '');
+        if (!user || !key) continue;
+        if (!members.has(key)) roleIds.push(role_users);
+        const group = members.get(key) ?? new Set<User>();
+        group.add(user);
+        members.set(key, group);
+      }
+      const roles = await batches(roleIds, id => repository.list('role', { id }));
+      roles.sort((a, b) => String(a.id).localeCompare(String(b.id)));
+      for (const role of roles) {
+        for (const user of members.get(String(role.id)) ?? []) user.roles?.push(role);
+      }
+      return rows;
+    }
+
+    public getUsersForBrand = (
+      brand: Pick<BrandingModel, 'id'> | string,
+      signIn?: string,
+      activeLinks?: readonly UserLinkAttributes[]
+    ): Observable<User[]> => {
+      const brandId = typeof brand === 'string' ? brand : String(brand?.id ?? '');
+      if (!brandId) return of([]);
+      const repository = this.input.repository;
+      return defer(async () => {
+        const [matching, roles, links] = await Promise.all([
+          signIn ? repository.list('user', { type: signIn }) : null,
+          signIn ? [] : repository.list('role', { branding: brandId }),
+          activeLinks ?? repository.list('userlink', { brandId, status: 'active' }),
+        ]);
+        const aliases = ids(links.filter(link => active(link, brandId)).map(link => link.secondaryUserId));
+        const secondary = new Set(aliases.map(String));
+        let users = matching;
+        if (!users) {
+          const memberships = await batches(
+            roles.map(role => role.id),
+            batch => repository.memberships('role_users', batch)
+          );
+          users = await batches([...memberships.map(row => row.user_roles), ...aliases], id =>
+            repository.list('user', { id })
+          );
+        }
+        // A role or association can disappear between the two membership reads.
+        return (await this.hydrate(users)).filter(
+          user => secondary.has(String(user.id)) || user.roles?.some(role => inBrand(role, brandId))
+        );
+      });
+    };
+
+    private async primaries(keys: readonly unknown[]): Promise<ReadonlyMap<string, Primary>> {
+      const rows = await batches(keys, id => this.input.repository.list('user', { id }));
+      return new Map(rows.map(row => [String(row.id), row]));
+    }
+
+    public async enrichUsersWithLinkMetadata<T extends UserAttributes>(
+      users: readonly T[],
+      brandId?: string,
+      activeLinks?: readonly UserLinkAttributes[],
+      primaryUsersById?: ReadonlyMap<string, Primary>
+    ): Promise<T[]> {
+      const links =
+        activeLinks ??
+        (await this.input.repository.list('userlink', {
+          status: 'active',
+          ...(brandId ? { brandId } : {}),
+        }));
+      const counts = new Map<string, number>();
+      for (const link of links) {
+        const key = String(link.primaryUserId ?? '');
+        if (key && active(link, brandId)) counts.set(key, (counts.get(key) ?? 0) + 1);
+      }
+      const primaries = primaryUsersById ?? (await this.primaries([...counts.keys()]));
+      return users.map(user => {
+        const key = String(user.linkedPrimaryUserId ?? '');
+        const row = copyUser(user);
+        row.accountLinkState ||= 'active';
+        row.linkedAccountCount = counts.get(String(user.id)) ?? 0;
+        row.effectivePrimaryUsername = (counts.has(key) && primaries.get(key)?.username) || user.username;
+        return row;
+      });
+    }
+
+    public async enrichUsersWithEffectiveDisabledState<T extends UserAttributes>(
+      users: readonly T[],
+      primaryUsersById?: ReadonlyMap<string, Primary>
+    ): Promise<T[]> {
+      const primaries = primaryUsersById ?? (await this.primaries(users.map(user => user.linkedPrimaryUserId)));
+      return users.map(user => {
+        const row = copyUser(user);
+        row.effectiveLoginDisabled = user.loginDisabled === true;
+        delete row.disabledByPrimaryUserId;
+        delete row.disabledByPrimaryUsername;
+        const key = String(user.linkedPrimaryUserId ?? '');
+        const primary = key ? primaries.get(key) : undefined;
+        if (!row.effectiveLoginDisabled && primary?.loginDisabled === true) {
+          row.effectiveLoginDisabled = true;
+          row.disabledByPrimaryUserId = String(primary.id);
+          row.disabledByPrimaryUsername = primary.username;
+        }
+        return row;
+      });
+    }
+
+    public getLinkedAccounts = (primaryUserId: string | UserAttributes, brandId?: string) =>
+      from(
+        (async () => {
+          const primary = await firstValueFrom(this.getEffectiveUser(primaryUserId));
+          if (!primary)
+            throw new Error(
+              `No such user with id:${typeof primaryUserId === 'string' ? primaryUserId : primaryUserId.id}`
+            );
+          const primaryId = String(primary.id ?? '');
+          const links = (
+            await this.input.repository.list('userlink', {
+              primaryUserId: primaryId,
+              ...(brandId ? { brandId } : {}),
+              status: 'active',
+            })
+          ).filter(link => active(link, brandId) && String(link.primaryUserId) === primaryId);
+          const users = await batches(
+            links.map(link => link.secondaryUserId),
+            id => this.input.repository.list('user', { id })
+          );
+          const byId = new Map(users.map(user => [String(user.id), user]));
+          return {
+            primary: summary(primary),
+            linkedAccounts: links.flatMap(link => {
+              const user = byId.get(String(link.secondaryUserId));
+              return user ? [summary(user, link.createdAt)] : [];
+            }),
+          };
+        })()
+      );
+
+    public searchLinkCandidates = (query: string, brandId: string, excludeUserId?: string) =>
+      from(
+        (async () => {
+          const contains = _.trim(query);
+          const where: Values = { accountLinkState: 'active', loginDisabled: { '!=': true } };
+          if (excludeUserId) where.id = { '!=': excludeUserId };
+          if (contains) where.or = [{ username: { contains } }, { name: { contains } }, { email: { contains } }];
+          const repository = this.input.repository;
+          const users = await this.hydrate(await repository.list('user', where));
+          const enriched = await this.enrichUsersWithEffectiveDisabledState(users);
+          // A primary in any brand cannot become a secondary.
+          const links = await batches(
+            users.map(user => user.id),
+            primaryUserId => repository.list('userlink', { status: 'active', primaryUserId })
+          );
+          const primaries = new Set(links.filter(link => active(link)).map(link => String(link.primaryUserId)));
+          const candidates = enriched.filter(
+            user =>
+              !user.effectiveLoginDisabled &&
+              String(user.id) !== excludeUserId &&
+              (!user.accountLinkState || user.accountLinkState === 'active') &&
+              !primaries.has(String(user.id)) &&
+              (!user.roles?.length || user.roles.some(role => inBrand(role, brandId)))
+          );
+          return _.sortBy(
+            candidates.map(user => summary(user)),
+            ['name', 'username']
+          );
+        })()
+      );
+
+    public hasRole(user: unknown, targetRole: unknown): unknown {
+      const roles = field(user, 'roles');
+      const id = field(targetRole, 'id');
+      if (Array.isArray(roles) && id != null) return roles.find(role => String(field(role, 'id')) === String(id));
+      return undefined;
+    }
+
+    public findUsersWithName(name: string, brandId: string, source: unknown = null) {
+      return this.findUsersWithQuery({ name: { contains: name } }, brandId, source);
+    }
+
+    public findUsersWithEmail(email: string, brandId: string | null, source: unknown = null) {
+      return this.findUsersWithQuery({ email: { contains: email } }, brandId, source);
+    }
+
+    public findUsersWithQuery(query: unknown, brandId: string | null, source: unknown = null) {
+      const where: Values = query && typeof query === 'object' ? { ...query } : {};
+      if (!_.isEmpty(source)) where.type = source;
+      return readOnce(async () => {
+        const users = await this.input.repository.list('user', where, { populate: ['roles'] });
+        return brandId ? users.filter(user => user.roles?.some(role => inBrand(role, brandId))) : users;
+      });
+    }
+  }
+}

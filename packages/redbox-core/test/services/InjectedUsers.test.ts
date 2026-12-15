@@ -1,0 +1,321 @@
+import assert from 'node:assert/strict';
+import * as sinon from 'sinon';
+import { firstValueFrom as first } from 'rxjs';
+import { AuthenticationAccounts } from '../../src/authentication/Accounts';
+import { Services, hasForeignBrandRoles, mergeBrandRoleIds, requireUserInBrand } from '../../src/identity/Users';
+import { BrandingModel } from '../../src/model/storage/BrandingModel';
+import type { UserAttributes, UserLinkAttributes } from '../../src/persistence/rows';
+import { createSinonStubLogger } from '../logger.test';
+
+function user(id: string, fields: Partial<UserAttributes> = {}): UserAttributes {
+  return Object.freeze({ id, username: id, name: id, email: id + '@example.invalid', type: 'local', ...fields });
+}
+
+function link(secondaryUserId: string, brandId = 'b', primaryUserId = 'p'): UserLinkAttributes {
+  return Object.freeze({
+    id: secondaryUserId,
+    primaryUserId,
+    secondaryUserId,
+    brandId,
+    status: 'active',
+    primaryUsername: primaryUserId,
+    secondaryUsername: secondaryUserId,
+    createdBy: 'admin',
+  });
+}
+
+function fixture() {
+  const repository = {
+    one: sinon.stub().resolves(null),
+    list: sinon.stub().resolves([]),
+    memberships: sinon.stub().resolves([]),
+    create: sinon.stub(),
+    update: sinon.stub(),
+    replaceMemberships: sinon.stub(),
+    verifyPassword: sinon.stub(),
+  };
+  const log = createSinonStubLogger(sinon);
+  const brand = new BrandingModel();
+  brand.id = 'b';
+  const defaultBrand = () => brand;
+  const accounts = new AuthenticationAccounts({
+    repository,
+    log,
+    defaultBrand,
+    getBrand: defaultBrand,
+    authConfig: () => ({}),
+    defaultAuthenticatedRole: () => undefined,
+    nestedRoles: () => [],
+    resolveHook: sinon.stub(),
+    authorizedEmails: () => ({ enabled: true, domainsOidc: ['example.invalid'] }),
+    event: sinon.stub(),
+  });
+  return { ...repository, brand, service: new Services.Users({ repository, accounts, log, defaultBrand }) };
+}
+
+const local = Object.freeze({ id: '1', branding: { id: 'b' } });
+const foreign = Object.freeze({ id: 2, branding: 'other' });
+
+describe('Injected user reads', () => {
+  it('delegates cold populated lookups, resolves aliases and checks email through accounts', async () => {
+    const { service, one } = fixture();
+    const alias = user('a', { linkedPrimaryUserId: 'p' });
+    one.withArgs('user', { username: 'a' }).resolves(alias);
+    one.withArgs('user', { id: 'p' }).resolves(user('p'));
+    const read = service.getUserWithUsername('a');
+    assert.equal(one.callCount, 0);
+    assert.equal(await first(read), alias);
+    assert.deepEqual(one.firstCall.args, ['user', { username: 'a' }, { populate: ['roles'] }]);
+    assert.equal(await first(service.getUserWithId(17)), null);
+    assert.deepEqual(one.secondCall.args, ['user', { id: 17 }, { populate: ['roles'] }]);
+    assert.equal((await first(service.getEffectiveUser('a')))?.id, 'p');
+    assert.deepEqual(await first(service.getEffectiveUser({ ...user('a'), password: 'x', token: 'x' })), {
+      ...user('a'),
+      accountLinkState: 'active',
+    });
+    assert.equal(service.checkAuthorizedEmail('a@example.invalid', 'b', 'oidc'), true);
+    assert.equal(service.checkAuthorizedEmail('a@other.invalid', 'b', 'oidc'), false);
+  });
+
+  it('shares the populated list on repeated subscriptions and propagates lookup errors', async () => {
+    const { service, list, one } = fixture();
+    list.resolves([user('u')]);
+    const read = service.getUsers();
+    assert.equal(list.callCount, 0);
+    assert.deepEqual(await first(read), [user('u')]);
+    await first(read);
+    assert.deepEqual(list.args, [['user', {}, { populate: ['roles'] }]]);
+    const failure = new Error('read failed');
+    one.rejects(failure);
+    await assert.rejects(service.requireUserInBrand('u', 'b'), failure);
+  });
+
+  it('preserves foreign role ids and compares populated and scalar brands', () => {
+    const { service } = fixture();
+    const row = user('u', { roles: [local, foreign, { id: '2', branding: 'other' }] });
+    assert.equal(service.hasRole(row, { id: 1 }), local);
+    assert.equal(service.hasRole(row, { id: 3 }), undefined);
+    assert.deepEqual(mergeBrandRoleIds(row, 'b', ['3', 3]), [2, '3']);
+    assert.deepEqual(service.mergeBrandRoleIds(row, 'other', []), ['1']);
+    assert(hasForeignBrandRoles(row, 'b'));
+    assert(hasForeignBrandRoles({ roles: [null] }, 'b'));
+    assert(!hasForeignBrandRoles({ roles: [local, { branding: 'b' }] }, 'b'));
+  });
+
+  it('checks either active endpoint for a single target without listing', async () => {
+    const { service, one, list } = fixture();
+    one.withArgs('user', { id: 'u' }).resolves(user('u', { roles: [local] }));
+    assert.equal((await service.requireUserInBrand('u', 'b'))?.id, 'u');
+    assert.equal(one.callCount, 1);
+    for (const id of ['p', 'a']) {
+      one.withArgs('user', { id }).resolves(user(id));
+      one.withArgs('userlink').resolves(link('a'));
+      assert.equal(
+        (await requireUserInBrand(id, 'b', { repository: { one }, getUserWithId: service.getUserWithId }))?.id,
+        id
+      );
+      assert.deepEqual(one.lastCall.args, [
+        'userlink',
+        { brandId: 'b', status: 'active', or: [{ primaryUserId: id }, { secondaryUserId: id }] },
+      ]);
+      one.withArgs('userlink').resolves(link('a', 'other'));
+      assert.equal(await service.requireUserInBrand(id, 'b'), null);
+    }
+    assert.equal(await service.requireUserInBrand('missing', 'b'), null);
+    assert.equal(list.callCount, 0);
+  });
+
+  it('rechecks stale associations, includes roleless aliases and hydrates all roles in order', async () => {
+    const { service, list, memberships, brand } = fixture();
+    list.onFirstCall().resolves([local]);
+    list.onSecondCall().resolves([link('u'), link('a')]);
+    list.onThirdCall().resolves([user('u'), user('stale'), user('a')]);
+    list.onCall(3).resolves([foreign, local]);
+    memberships.onFirstCall().resolves([{ user_roles: 'u' }, { user_roles: 'stale' }, { user_roles: '' }]);
+    memberships.onSecondCall().resolves([2, '1', '2'].map(role_users => ({ user_roles: 'u', role_users })));
+    assert.deepEqual(await first(service.getUsersForBrand(brand)), [
+      user('u', { roles: [local, foreign] }),
+      user('a', { roles: [] }),
+    ]);
+    assert.deepEqual(list.args, [
+      ['role', { branding: 'b' }],
+      ['userlink', { brandId: 'b', status: 'active' }],
+      ['user', { id: ['u', 'stale', 'a'] }],
+      ['role', { id: [2, '1'] }],
+    ]);
+    assert.deepEqual(memberships.args, [
+      ['role_users', ['1']],
+      ['user_roles', ['u', 'stale', 'a']],
+    ]);
+  });
+
+  it('uses exact sign-in and ignores inactive and foreign supplied links', async () => {
+    const { service, list, memberships } = fixture();
+    list.resolves(['a', 'foreign', 'inactive', 'p'].map(id => user(id)));
+    const inactive = link('inactive');
+    const links = Object.freeze([
+      link('a'),
+      link('foreign', 'other'),
+      Object.assign({}, inactive, { status: String('inactive') }),
+    ]);
+    const rows = await first(service.getUsersForBrand('b', 'local', links));
+    assert.deepEqual(
+      rows.map(row => row.id),
+      ['a']
+    );
+    assert.deepEqual(list.args, [['user', { type: 'local' }]]);
+    assert.equal(memberships.callCount, 1);
+    assert.deepEqual(await first(service.getUsersForBrand('')), []);
+    assert.equal(list.callCount, 1);
+  });
+
+  it('chunks both membership directions, users and roles at 5000 normalized ids', async () => {
+    const { service, list, memberships } = fixture();
+    const keys = Array.from({ length: 5001 }, (_, i) => i);
+    list.callsFake(async (entity: string, query: { id?: number[] }) =>
+      entity === 'role'
+        ? (query.id ?? [...keys, 0]).map(id => ({ id, branding: 'b' }))
+        : query.id?.map(id => user(String(id)))
+    );
+    memberships.callsFake(async (_: string, batch: number[]) => batch.map(id => ({ role_users: id, user_roles: id })));
+    const rows = await first(service.getUsersForBrand('b', undefined, [link('0')]));
+    assert.equal(rows.length, 5001);
+    assert.deepEqual(rows[5000].roles, [{ id: '5000', branding: 'b' }]);
+    assert.deepEqual(
+      memberships.args.map(([key, batch]) => [key, batch.length]),
+      [
+        ['role_users', 5000],
+        ['role_users', 1],
+        ['user_roles', 5000],
+        ['user_roles', 1],
+      ]
+    );
+    assert.deepEqual(
+      list.args.map(([name, q]) => [name, q.id?.length]),
+      [
+        ['role', undefined],
+        ['user', 5000],
+        ['user', 1],
+        ['role', 5000],
+        ['role', 1],
+      ]
+    );
+  });
+
+  it('uses preloaded maps without reads, including disabled and missing primaries', async () => {
+    const { service, list } = fixture();
+    const primary = user('p', {
+      loginDisabled: true,
+      password: 'x',
+      token: 'x',
+      additionalAttributes: { secret: 'x' },
+    });
+    const rows = Object.freeze([
+      primary,
+      user('a', { linkedPrimaryUserId: 'p' }),
+      user('m', { linkedPrimaryUserId: 'missing' }),
+    ]);
+    const map = new Map([['p', primary]]);
+    const metadata = await service.enrichUsersWithLinkMetadata(rows, 'b', [link('a'), link('f', 'foreign')], map);
+    const result = await service.enrichUsersWithEffectiveDisabledState(metadata, map);
+    assert(!('password' in metadata[0] || 'token' in metadata[0]));
+    assert.deepEqual(metadata[0].additionalAttributes, {});
+    assert.equal(result[0].linkedAccountCount, 1);
+    assert.equal(result[0].disabledByPrimaryUsername, undefined);
+    assert.equal(result[1].effectivePrimaryUsername, 'p');
+    assert.equal(result[1].disabledByPrimaryUserId, 'p');
+    assert.equal(result[1].disabledByPrimaryUsername, 'p');
+    assert.deepEqual(
+      result.map(row => row.effectiveLoginDisabled),
+      [true, true, false]
+    );
+    assert.equal(result[2].effectivePrimaryUsername, 'm');
+    assert.equal(list.callCount, 0);
+  });
+
+  it('batches disabled-state reads, discards empty keys and avoids stale attribution', async () => {
+    const { service, list } = fixture();
+    const rows = Array.from({ length: 5001 }, (_, i) => user(String(i), { linkedPrimaryUserId: String(i) }));
+    const result = await service.enrichUsersWithEffectiveDisabledState([
+      ...rows,
+      rows[0],
+      user('empty', { linkedPrimaryUserId: '', disabledByPrimaryUsername: 'old' }),
+    ]);
+    assert.deepEqual(
+      list.args.map(([, q]) => q.id.length),
+      [5000, 1]
+    );
+    assert.equal(result.at(-1)?.disabledByPrimaryUsername, undefined);
+  });
+
+  it('lists scoped linked summaries in link order, skipping missing users and private fields', async () => {
+    const { service, list } = fixture();
+    list.onFirstCall().resolves([{ ...link('z'), createdAt: 'then' }, link('missing'), link('a'), link('f', 'other')]);
+    list.onSecondCall().resolves([user('a'), user('z', { password: 'x', token: 'x' })]);
+    const result = await first(service.getLinkedAccounts(user('p'), 'b'));
+    assert.deepEqual(
+      result.linkedAccounts.map(row => row.id),
+      ['z', 'a']
+    );
+    assert.equal(result.linkedAccounts[0].linkedAt, 'then');
+    assert(!('password' in result.linkedAccounts[0] || 'token' in result.linkedAccounts[0]));
+    assert.deepEqual(list.args, [
+      ['userlink', { primaryUserId: 'p', brandId: 'b', status: 'active' }],
+      ['user', { id: ['z', 'missing', 'a'] }],
+    ]);
+    await assert.rejects(first(service.getLinkedAccounts('missing')), /No such user/);
+  });
+
+  it('searches without populate, excluding foreign roles, disabled aliases and global primaries', async () => {
+    const { service, list, memberships } = fixture();
+    list.onFirstCall().resolves([user('z'), user('a'), user('f'), user('p'), user('d', { linkedPrimaryUserId: 'p' })]);
+    memberships.resolves([
+      { user_roles: 'f', role_users: 2 },
+      { user_roles: 'a', role_users: '1' },
+    ]);
+    list.onSecondCall().resolves([foreign, local]);
+    list.onThirdCall().resolves([user('p', { loginDisabled: true })]);
+    list.onCall(3).resolves([link('other', 'other')]);
+    const matches = await first(service.searchLinkCandidates(' ab ', 'b', 'self'));
+    assert.deepEqual(
+      matches.map(row => row.id),
+      ['a', 'z']
+    );
+    assert.deepEqual(list.firstCall.args, [
+      'user',
+      {
+        accountLinkState: 'active',
+        loginDisabled: { '!=': true },
+        id: { '!=': 'self' },
+        or: [{ username: { contains: 'ab' } }, { name: { contains: 'ab' } }, { email: { contains: 'ab' } }],
+      },
+    ]);
+    assert.deepEqual(list.lastCall.args, ['userlink', { status: 'active', primaryUserId: ['z', 'a', 'f', 'p', 'd'] }]);
+    assert.equal(list.callCount, 4);
+    assert.equal(memberships.callCount, 1);
+  });
+
+  it('keeps find queries immutable and limits brand searches to role holders', async () => {
+    const { service, list } = fixture();
+    const rows = Object.freeze([user('u', { roles: [local] }), user('alias')]);
+    list.resolves(rows);
+    const query = Object.freeze({ name: { contains: 'u' } });
+    assert.deepEqual(await first(service.findUsersWithQuery(query, 'b', 'local')), [rows[0]]);
+    assert.deepEqual(await first(service.findUsersWithName('u', 'b')), [rows[0]]);
+    assert.deepEqual(await first(service.findUsersWithEmail('u', null)), rows);
+    assert.deepEqual(
+      list.args.map(([, q]) => q),
+      [{ ...query, type: 'local' }, query, { email: { contains: 'u' } }]
+    );
+  });
+
+  it('propagates membership and primary lookup failures', async () => {
+    const { service, list, memberships } = fixture();
+    const failure = new Error('unavailable');
+    list.resolves([local]);
+    memberships.rejects(failure);
+    await assert.rejects(first(service.getUsersForBrand('b', undefined, [])), failure);
+    list.rejects(failure);
+    await assert.rejects(service.enrichUsersWithLinkMetadata([user('a')], 'b', [link('a')]), failure);
+  });
+});
