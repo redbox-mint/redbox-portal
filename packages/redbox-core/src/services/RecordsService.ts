@@ -3146,7 +3146,7 @@ export namespace Services {
         problemCode,
         resolution: result.concurrency?.resolution ?? tracker.context.concurrency?.resolution,
         ...(error === undefined ? {} : { errorType: safeExceptionType(error) }),
-      });
+      }, sails.log);
     }
 
     private postCommitAuditActor(user: AnyRecord): RecordPostCommitReconciliationData['actor'] {
@@ -5862,7 +5862,7 @@ export namespace Services {
             problemKind: 'conflict',
             problemCode: 'record-revision-stale',
             resolution: 'internal',
-          });
+          }, sails.log);
         }
         if (!revisionConflict || attempt === maxAttempts) {
           return response;
@@ -9306,7 +9306,7 @@ export namespace Services {
             currentRevision: tombstone.revision,
             precondition: 'matching',
             resolution: 'internal',
-          });
+          }, sails.log);
         }
       }
       return result;
