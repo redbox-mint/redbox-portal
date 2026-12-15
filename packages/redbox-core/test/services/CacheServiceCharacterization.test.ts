@@ -1,3 +1,7 @@
+import { createSinonStubLogger } from '../logger.test';
+import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import assert from 'node:assert/strict';
 import sinon from 'sinon';
 import NodeCache from 'node-cache';
@@ -8,8 +12,8 @@ import { createMockSails, setupServiceTestGlobals } from './testHelper';
 import { MongoNetworkError } from 'mongodb';
 
 class CharacterizedCache extends Services.Cache {
-  constructor() {
-    super();
+  constructor(input?: ConstructorParameters<typeof Services.Cache>[0]) {
+    super(input);
     this.cache = new NodeCache({ stdTTL: 60, checkperiod: 0 });
   }
   memory(): NodeCache {
@@ -19,7 +23,10 @@ class CharacterizedCache extends Services.Cache {
 
 const settled = () => new Promise<void>(resolve => setImmediate(resolve));
 
-describe('CacheService persistence characterization (P0)', function () {
+describe('CacheService persistence characterization (P0)', () => characterize(false));
+describe('Injected CacheService without ambient globals', () => characterize(true));
+
+function characterize(injected: boolean) {
   let cache: CharacterizedCache;
   let find: sinon.SinonStub;
   let create: sinon.SinonStub;
@@ -31,14 +38,26 @@ describe('CacheService persistence characterization (P0)', function () {
   beforeEach(function () {
     savedGlobals = Object.getOwnPropertyDescriptors(globalThis);
     sinon.useFakeTimers({ now: now * 1000, toFake: ['Date'] });
-    const mockSails = createMockSails({ config: { custom_cache: { cacheExpiry: 60 } } });
-    errors = mockSails.log.error;
-    setupServiceTestGlobals(mockSails);
     const repo = stubCacheEntryRepository();
     find = repo.findByName;
     create = repo.create;
     update = repo.updateByName;
-    cache = new CharacterizedCache();
+    if (injected) {
+      Reflect.deleteProperty(globalThis, 'sails');
+      Reflect.deleteProperty(globalThis, '_');
+      const log = createSinonStubLogger(sinon);
+      errors = log.error;
+      cache = new CharacterizedCache({
+        entries: () => repo,
+        config: { appPath: '/app', custom_cache: { cacheExpiry: 60 } },
+        log,
+      });
+    } else {
+      const mockSails = createMockSails({ config: { custom_cache: { cacheExpiry: 60 } } });
+      errors = mockSails.log.error;
+      setupServiceTestGlobals(mockSails);
+      cache = new CharacterizedCache();
+    }
   });
 
   afterEach(async function () {
@@ -265,4 +284,40 @@ describe('CacheService persistence characterization (P0)', function () {
     assert.deepEqual(errors.secondCall.args, [{ name: 'Error', message: 'Cache persistence operation failed.' }]);
     assert.doesNotMatch(JSON.stringify(errors.args), /synthetic-private-cache-payload/);
   });
-});
+
+  if (injected) {
+    it('defers repository resolution and discovers admin styles and both Angular hash variants', async () => {
+      const appPath = mkdtempSync(join(tmpdir(), 'cache-assets-'));
+      const entries = sinon.spy(() => {
+        throw new Error('repository unavailable');
+      });
+      const service = new CharacterizedCache({
+        entries,
+        config: { appPath, custom_cache: { cacheExpiry: 60 } },
+        log: createSinonStubLogger(sinon),
+      });
+      try {
+        const angular = join(appPath, 'assets/angular/form/browser');
+        const styles = join(appPath, '.tmp/public/default/default/styles');
+        mkdirSync(angular, { recursive: true });
+        mkdirSync(styles, { recursive: true });
+        writeFileSync(join(angular, 'main-ASDF.js'), '');
+        writeFileSync(join(angular, 'styles.987654.css'), '');
+        const stylesheet = 'admin-initial.012345abcdef.min.css';
+        writeFileSync(join(styles, stylesheet), '');
+        service.memory().close();
+        await service.bootstrap();
+        assert.equal(service.getAdminInitialStylesheet(), stylesheet);
+        assert.equal(service.getNgAppFileHash('form', 'main', '-', '.js'), '-ASDF.js');
+        assert.equal(service.getNgAppFileHash('form', 'styles'), '987654');
+        const read = service.get('missing');
+        sinon.assert.notCalled(entries);
+        await assert.rejects(firstValueFrom(read), /repository unavailable/);
+        sinon.assert.calledOnce(entries);
+      } finally {
+        service.memory().close();
+        rmSync(appPath, { recursive: true, force: true });
+      }
+    });
+  }
+}
