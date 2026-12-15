@@ -1,4 +1,10 @@
-import { MongoAndExpr, MongoOrExpr, MongoExistsExpr, MongoFieldFilter } from '@prisma/orm-mongo/query-ast';
+import {
+  MongoAndExpr,
+  MongoNotExpr,
+  MongoOrExpr,
+  MongoExistsExpr,
+  MongoFieldFilter,
+} from '@prisma/orm-mongo/query-ast';
 import type { MongoFilterExpr } from '@prisma/orm-mongo/query-ast';
 import { MongoParamRef } from '@prisma/orm-mongo/value';
 import { MONGO_OBJECTID_CODEC_ID } from '@prisma/orm-mongo/target/codec-ids';
@@ -263,6 +269,42 @@ export function prismaIdentityRepositories(
           result.push(after);
         }
         return result;
+      }),
+    markLinkedAlias: (expected, primaryUserId) =>
+      identityOperation(async () => {
+        if (!expected || typeof expected !== 'object' || Array.isArray(expected))
+          throw new PersistenceError('identity-value', 'Invalid secondary identity.');
+        const { id: secondaryId, username, email } = expected;
+        const secondary = id(secondaryId);
+        const primary = id(primaryUserId);
+        if (
+          secondary === primary ||
+          typeof username !== 'string' ||
+          !username.trim() ||
+          typeof email !== 'string' ||
+          !email.trim()
+        )
+          throw new PersistenceError('identity-value', 'Invalid alias transition.');
+
+        const where = MongoAndExpr.of([
+          MongoFieldFilter.eq('_id', secondary),
+          MongoFieldFilter.eq('username', username),
+          MongoFieldFilter.eq('email', email),
+          // Null also matches absent fields on legacy rows.
+          MongoFieldFilter.in('accountLinkState', ['active', '', null]),
+          MongoFieldFilter.in('linkedPrimaryUserId', ['', null]),
+          // Mongo equality and membership also match individual elements of arrays.
+          ...['username', 'email', 'accountLinkState', 'linkedPrimaryUserId'].map(
+            field => new MongoNotExpr(MongoFieldFilter.of(field, '$type', 'array'))
+          ),
+        ]);
+        const patch = prepare(
+          'user',
+          { token: '', accountLinkState: 'linked-alias', linkedPrimaryUserId: primary },
+          true
+        );
+        const updated = await client.orm.user.where(where).update(patch);
+        return updated ? decode(updated, 'user') : null;
       }),
     remove: (entity, criteria) =>
       identityOperation(async () => {

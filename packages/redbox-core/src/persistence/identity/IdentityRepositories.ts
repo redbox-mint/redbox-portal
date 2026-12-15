@@ -31,6 +31,11 @@ export interface IdentityRepositories {
   ): Promise<IdentityRows[K] | null>;
   create<K extends IdentityCollection>(entity: K, values: Values): Promise<IdentityRows[K]>;
   update<K extends IdentityCollection>(entity: K, criteria: Values, values: Values): Promise<IdentityRows[K][]>;
+  /** Guard only the secondary row. The linking service owns scoped record reassignment. */
+  markLinkedAlias?(
+    expected: { readonly id: string; readonly username: string; readonly email: string },
+    primaryUserId: string
+  ): Promise<IdentityRows['user'] | null>;
   remove(entity: IdentityCollection, criteria: Values): Promise<void>;
   findOrCreateWorkspace(criteria: Values, values: Values): Promise<WorkspaceAppAttributes>;
   memberships(key: 'user_roles' | 'role_users', ids: readonly (string | number)[]): Promise<{user_roles: string; role_users: string}[]>;
