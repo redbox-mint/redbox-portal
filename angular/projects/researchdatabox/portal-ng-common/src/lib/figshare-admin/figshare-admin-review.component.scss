@@ -15,6 +15,8 @@
   .actions { justify-content: flex-end; }
   button { min-height: 40px; height: auto; white-space: normal; overflow-wrap: anywhere; }
   .form-control { border-color: var(--admin-control-border, #858a93); }
+  .binding .is-invalid { border-color: #a52834; }
+  .binding .invalid-feedback { color: #a52834; font-size: 14px; }
   .binding.compare { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1rem; }
   .binding input { width: 100%; min-width: 0; min-height: 40px; font-size: max(16px, 1rem); }
   .form-check-input {
@@ -29,6 +31,7 @@
     margin-bottom: 1rem;
     th, td { padding: .4rem; white-space: normal; vertical-align: top; border-bottom: 1px solid var(--admin-line, #c4c7ce); }
     thead { background: var(--admin-surface, #f5f5f5); }
+    tr.unchanged :is(th, td) { color: var(--admin-muted, #51565c); font-weight: 400; }
     td.changed { font-weight: 700; background: color-mix(in srgb, var(--admin-primary, #0d6efd) 8%, var(--admin-bg, #fff)); }
     td span[aria-hidden] { display: none; }
   }

@@ -40,6 +40,9 @@ function inspection(oid = 'oid#1'): FigshareInspection {
 
 function translations() {
   return getStubTranslationService({
+    'figshare-admin-review-revise-field': 'review-revise-field {{field}}',
+    'figshare-admin-review-retry-field': 'review-retry-field {{field}}',
+    'figshare-admin-review-change-field': 'review-change-field {{field}}',
     'figshare-admin-ack-uploaderStopped': 'Stopped uploader for {{fileId}} on {{articleId}}',
     'figshare-admin-ack-changeBinding': 'Replace {{articleId}} with {{proposedArticleId}}',
     'figshare-admin-ack-providerConfirmed': 'Provider confirmed article {{articleId}}',
@@ -178,6 +181,9 @@ describe('Figshare administration HTTP boundary', () => {
     expect(query('.rb-fs-diff').querySelectorAll('td.changed:last-child .visually-hidden').length).toBe(2);
     expect(query('td.changed .visually-hidden').textContent).toContain('figshare-admin-review-changed');
     expect(query('td:first-of-type.changed, tr:nth-child(3) td.changed')).toBeNull();
+    const rows = query('.rb-fs-diff').querySelectorAll('tbody tr');
+    expect(Array.from(rows, row => row.classList.contains('unchanged'))).toEqual([false, false, true, true, true, true]);
+    expect(query('tr.unchanged .changed')).toBeNull();
     expect(document.activeElement).toBe(query('.rb-fs-review h3'));
     click(edit);
     expect(document.activeElement).toBe(query('.rb-fs-review h3'));
@@ -242,6 +248,8 @@ describe('Figshare administration HTTP boundary', () => {
       else enter('Support 23');
       const origin = click(selector);
       expect(query('[role=alertdialog]')).toBeTruthy();
+      expect(query('[role=alertdialog] .modal-body').textContent).toContain(action === 'back'
+        ? 'figshare-admin-review-discard-dashboard' : 'figshare-admin-review-discard-description');
       http.expectNone(url);
       http.expectNone(url + '/reconcile');
       expect(back).not.toHaveBeenCalled();
@@ -698,12 +706,15 @@ describe('Figshare administration HTTP boundary', () => {
       const data = files();
       data.summary.status = 'queued';
       data.receipts[0].resumeApproved = true;
+      data.actionBlocks.relink = 'active_receipts_block_relink';
       const wait = () => {
         http.expectOne(url).flush({ data });
         fixture.detectChanges();
-        expect(content()).toContain('figshare-admin-upload-queued');
+        expect(query('.card-body > .rb-fs-guidance.alert-info').textContent).toContain('figshare-admin-upload-queued');
+        expect(query('.rb-fs-guidance .fa-hourglass-half')).toBeTruthy();
+        expect(content().match(/figshare-admin-upload-queued/g)?.length).toBe(1);
+        expect(content()).not.toContain('figshare-admin-block-active-receipts-block-relink');
         expect(content()).not.toContain('figshare-admin-upload-choice');
-        expect(query('.rb-fs-guidance')).toBeNull();
         expect(query(bind)).toBeNull();
         expect(query(upload)).toBeNull();
       };
@@ -716,9 +727,11 @@ describe('Figshare administration HTTP boundary', () => {
       click('.card-body button');
       const repair = files();
       repair.receipts[0].resumeApproved = true;
+      repair.actionBlocks.relink = 'active_receipts_block_relink';
       http.expectOne(url).flush({ data: repair });
       fixture.detectChanges();
       expect(content()).not.toContain('figshare-admin-upload-queued');
+      expect(content()).toContain('figshare-admin-block-active-receipts-block-relink');
       expect(content()).toContain('figshare-admin-upload-choice');
       expect(query(bind)).toBeTruthy();
       expect(query(upload)).toBeTruthy();
@@ -908,6 +921,9 @@ describe('Figshare administration HTTP boundary', () => {
       fill(article, '51');
       fill(owner, '202');
       expect(content()).toContain('figshare-admin-error-same-article');
+      expect(query(article).classList.contains('is-invalid')).toBeTrue();
+      expect(query('.binding .invalid-feedback[role=alert] .fa-exclamation-triangle')).toBeTruthy();
+      expect(content()).not.toContain('figshare-admin-binding-help-articleId');
       expect(query(box).disabled).toBeTrue();
       fill(article, '55');
       expect(content()).toContain('Replace 51 with 55');
@@ -1032,9 +1048,15 @@ describe('Figshare administration HTTP boundary', () => {
       expect(query(owner).getAttribute('aria-invalid')).toBe('true');
       const help = document.getElementById(query(owner).getAttribute('aria-describedby')!)!;
       expect(help.textContent).toContain('figshare-admin-error-owner-account');
+      expect(help.textContent).not.toContain('figshare-admin-binding-help-ownerId');
+      expect(help.querySelector('.invalid-feedback .fa-exclamation-triangle')).toBeTruthy();
+      expect(query(owner).classList.contains('is-invalid')).toBeTrue();
+      expect(query('[role=alert]').textContent).toContain('review-revise-field figshare-admin-argument-ownerId');
       expect(fixture.nativeElement.querySelectorAll('[role=alert]').length).toBe(1);
       fill(owner, '303');
       expect(query(owner).getAttribute('aria-invalid')).toBe('false');
+      expect(query(owner).classList.contains('is-invalid')).toBeFalse();
+      expect(help.textContent).toContain('figshare-admin-binding-help-ownerId');
       expect(query(box).disabled).toBeTrue();
       click(primary);
       http.expectNone(url + '/previews');
@@ -1066,10 +1088,54 @@ describe('Figshare administration HTTP boundary', () => {
       click(edit);
     }));
 
+    it('clears a server refusal on a fresh inspection and accepts the same owner for rechecking', fakeAsync(() => {
+      applyChange().flush({ errors: [{ code: 'owner_mismatch' }] }, { status: 422, statusText: 'Refused' });
+      expectRejectedChange('error-owner-account');
+      click('.card-body button');
+      http.expectOne(url).error(new ProgressEvent('error'));
+      fixture.detectChanges();
+      expect(query(owner).getAttribute('aria-invalid')).toBe('true');
+      click('.card-body button');
+      http.expectOne(url).flush({ data: { ...binding('relink'), snapshot: 'fresh' } });
+      fixture.detectChanges();
+      expect(query('[role=alert]').textContent).toContain('review-retry-field figshare-admin-argument-ownerId');
+      expect(query(owner).value).toBe('202');
+      expect(query(owner).getAttribute('aria-invalid')).toBe('false');
+      expect(query('.binding .invalid-feedback')).toBeNull();
+      expect(query(box).disabled).toBeFalse();
+      expect(query(box).matches(':checked')).toBeFalse();
+      click(box);
+      click(primary);
+      post('previews', { action: 'relink', snapshot: 'fresh', reason: 'Support 23',
+        arguments: argumentsForChange, acknowledgements: { changeBinding: true } })
+        .flush({ data: verified('relink', 1) });
+      fixture.detectChanges();
+      expect(query('.rb-fs-diff')).toBeTruthy();
+      click(edit);
+    }));
+
+    it('clears an article refusal on retyping the same value, but not on blur alone', fakeAsync(() => {
+      proposeChange();
+      previewChange().flush({ errors: [{ code: 'duplicate_binding' }] }, { status: 422, statusText: 'Refused' });
+      fixture.detectChanges();
+      expect(query('[role=alert]').textContent).toContain('review-change-field figshare-admin-argument-articleId');
+      query(article).dispatchEvent(new Event('blur'));
+      fixture.detectChanges();
+      expect(query(article).getAttribute('aria-invalid')).toBe('true');
+      fill(article, '55');
+      expect(query(article).getAttribute('aria-invalid')).toBe('false');
+      expect(query('[role=alert]')).toBeNull();
+      expect(query('.binding .invalid-feedback')).toBeNull();
+      expect(query(box).matches(':checked')).toBeFalse();
+      click(box);
+      expect(query(primary).disabled).toBeFalse();
+    }));
+
     it('requires a fresh selection when inspection returns a different bound article', fakeAsync(() => {
       applyChange().flush({ errors: [{ code: 'duplicate_binding' }] }, { status: 422, statusText: 'Refused' });
       fixture.detectChanges();
       expect(query(article).getAttribute('aria-invalid')).toBe('true');
+      expect(query('[role=alert]').textContent).toContain('review-revise-field figshare-admin-argument-articleId');
       click('.card-body button');
       const data = binding('relink');
       data.summary.articleId = '66';
@@ -1322,6 +1388,65 @@ describe('Figshare administration HTTP boundary', () => {
     data.availableActions = ['inspect', 'resume', returnAction];
     return data;
   }
+
+  it('keeps the curator warning and waits after Resume and on reopen until publication needs repair again', fakeAsync(() => {
+    const data = publication();
+    data.summary.nextAction = 'resume';
+    click('button');
+    http.expectOne(url).flush({ data });
+    fixture.detectChanges();
+    expect(query(trigger).classList.contains('btn-primary')).toBeTrue();
+    click(trigger);
+    enter('Support 23');
+    const before = { status: 'repair_required', syncRequested: 3, pendingCreation: false, pendingPublication: true,
+      pendingMetadata: false, fileReceipts: 0 };
+    requestPreview().flush({ data: {
+      previewId, expiresAt: new Date(Date.now() + 600000).toISOString(), action: 'resume',
+      target: data.summary, actor: 'Operator', before, after: { ...before, status: 'queued', syncRequested: 4 },
+      checks: ['record_access'], warnings: ['evidence_retained'], work: { kind: 'sync', increment: 1 }, nextStep: 'await_worker'
+    } });
+    fixture.detectChanges();
+    apply().flush({ data: { state: 'applied', effect: 'sync_queued', correctionRef, refresh: true } });
+    flushMicrotasks();
+    const wait = () => {
+      http.expectOne(url).flush({ data: { ...data, summary: { ...data.summary, status: 'queued' } } });
+      fixture.detectChanges();
+      const guidance = query('.rb-fs-guidance.alert-warning');
+      expect(guidance.textContent).toContain('figshare-admin-condition-uncertain_publication');
+      expect(guidance.textContent).toContain('figshare-admin-block-publication-queued');
+      expect(guidance.textContent).toContain('figshare-admin-upload-queued');
+      expect(guidance.textContent).not.toContain('figshare-admin-block-uncertain-publication');
+      expect(guidance.textContent).not.toContain('figshare-admin-next');
+      expect(query(trigger).textContent).toContain('figshare-admin-action-resume');
+      expect(query(trigger).disabled).toBeFalse();
+      expect(query(trigger).classList.contains('btn-outline-secondary')).toBeTrue();
+      expect(query('.card-body > .btn-primary, .card-body > .btn-danger')).toBeNull();
+    };
+    wait();
+    expect(query('.alert-success h3')).toBeTruthy();
+    click('.card-header button');
+    click('.card-header button');
+    wait();
+    expect(query('.alert-success')).toBeNull();
+    click('.card-body button');
+    http.expectOne(url).flush({ data });
+    fixture.detectChanges();
+    expect(query('.rb-fs-guidance').textContent).toContain('figshare-admin-block-uncertain-publication');
+    expect(query('.rb-fs-guidance').textContent).toContain('figshare-admin-next');
+    expect(content()).not.toContain('figshare-admin-upload-queued');
+    expect(query(trigger).classList.contains('btn-primary')).toBeTrue();
+  }));
+
+  it('keeps the return suggestion for a rejected publication even if sync is queued', fakeAsync(() => {
+    const data = publication(true);
+    data.summary.status = 'queued';
+    click('button');
+    http.expectOne(url).flush({ data });
+    fixture.detectChanges();
+    expect(query(returnButton)).toBeTruthy();
+    expect(query('.rb-fs-guidance').textContent).toContain('figshare-admin-block-rejected');
+    expect(content()).not.toContain('figshare-admin-upload-queued');
+  }));
 
   function startReturn(data = publication()) {
     click('button');

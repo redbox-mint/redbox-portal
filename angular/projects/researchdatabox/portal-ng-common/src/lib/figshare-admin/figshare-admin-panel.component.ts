@@ -60,10 +60,16 @@ export class FigshareAdminPanelComponent implements OnInit, OnChanges, OnDestroy
     });
   });
   protected readonly queuedRepair = computed(() => this.files().some(row => row.queued));
+  protected readonly waitingForWorker = computed(() => {
+    const summary = this.inspection()?.summary;
+    if (summary?.status !== 'queued') return false;
+    if (summary.blockingReason === 'uncertain_publication') return summary.nextAction === 'resume';
+    return this.queuedRepair() && (!summary.blockingReason || summary.blockingReason === 'interrupted_upload');
+  });
   protected readonly result = signal<DraftReconciliation | null>(null);
   protected readonly suggested = computed(() => {
     const summary = this.inspection()?.summary;
-    if (!summary || this.selection() || this.queuedRepair() || summary.blockingReason === 'interrupted_upload') return null;
+    if (!summary || this.selection() || this.waitingForWorker() || this.queuedRepair() || summary.blockingReason === 'interrupted_upload') return null;
     const draft = this.result();
     if (draft) return draft.outcome === 'unique' ? 'resume' : null;
     return summary.nextAction;
@@ -235,8 +241,10 @@ export class FigshareAdminPanelComponent implements OnInit, OnChanges, OnDestroy
         if (prior && selected) {
           const next = refreshedSelection(prior, data, selected);
           this.refreshRequired = false;
-          if (next && !pending) this.selection.set(next);
-          else {
+          if (next && !pending) {
+            this.selection.set(next);
+            this.review()?.clearFieldFailure();
+          } else {
             this.closeReview();
             this.clearFailure();
             if (!pending) this.refused({ ...figshareAdminError(null), key: 'figshare-admin-review-target-changed', warning: true });

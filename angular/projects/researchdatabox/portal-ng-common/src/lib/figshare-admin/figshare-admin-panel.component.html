@@ -63,7 +63,11 @@
               }
               @if (refreshError) { <span class="d-block">{{ refreshError | i18next }}</span> }
               @if (correctionFailed && failure.refused && !failure.invalidate && !changeAction() && failure.key !== 'figshare-admin-error-preview-expired') {
-                <span class="d-block">{{ (refreshRequired ? 'figshare-admin-review-revise' : selection() ? 'figshare-admin-review-retry' : 'figshare-admin-review-refresh') | i18next }}</span>
+                @if (review()?.fieldForError(failure.key); as field) {
+                  <span class="d-block">{{ (refreshRequired ? 'figshare-admin-review-revise-field' : 'figshare-admin-review-retry-field') | i18next:{ field: ('figshare-admin-argument-' + field | i18next) } }}</span>
+                } @else {
+                  <span class="d-block">{{ (refreshRequired ? 'figshare-admin-review-revise' : selection() ? 'figshare-admin-review-retry' : 'figshare-admin-review-refresh') | i18next }}</span>
+                }
               }
               @if (failure.correlationId) {
                 <small class="d-block">{{ 'figshare-admin-error-correlation' | i18next:{ correlationId: failure.correlationId } }}</small>
@@ -88,8 +92,12 @@
         }
         @if (data) {
           @let s = data.summary;
-          @let waitingForUpload = queuedRepair() && s.blockingReason === 'interrupted_upload';
-          @if (!correctionFailed && !waitingForUpload && s.blockingReason; as reason) {
+          @let waiting = waitingForWorker();
+          @if (!correctionFailed && waiting && s.blockingReason !== 'uncertain_publication') {
+            <p class="rb-fs-guidance alert alert-info">
+              <i class="fa fa-fw fa-hourglass-half" aria-hidden="true"></i> {{ 'figshare-admin-upload-queued' | i18next }}
+            </p>
+          } @else if (!correctionFailed && s.blockingReason; as reason) {
             @let rejected = reason === 'uncertain_publication' && data.publish?.outcome === 'rejected';
             @let guidance = guidanceStyle(s);
             <div [class]="'rb-fs-guidance alert alert-' + guidance.tone">
@@ -97,8 +105,10 @@
                 <i [class]="'fa fa-fw fa-' + guidance.icon" aria-hidden="true"></i>
                 {{ 'figshare-admin-condition-' + (rejected ? 'rejected' : reason) | i18next }}
               </h3>
-              <p class="mb-0">{{ (rejected ? 'figshare-admin-block-rejected' : reasonKey(reason)) | i18next }}</p>
-              @if (!selection() && reason === 'interrupted_upload') {
+              <p class="mb-0">{{ (waiting ? 'figshare-admin-block-publication-queued' : rejected ? 'figshare-admin-block-rejected' : reasonKey(reason)) | i18next }}</p>
+              @if (waiting) {
+                <p class="mt-2 mb-0">{{ 'figshare-admin-upload-queued' | i18next }}</p>
+              } @else if (!selection() && reason === 'interrupted_upload') {
                 <p class="mt-2 mb-0">{{ 'figshare-admin-upload-choice' | i18next }}</p>
               } @else if (suggested() && suggested() !== 'inspect' && suggested() !== 'reconcile' && !result()) {
                 <p class="mt-2 mb-0">{{ 'figshare-admin-next' | i18next }} <strong>{{ 'figshare-admin-action-' + s.nextAction | i18next }}</strong></p>
@@ -191,13 +201,14 @@
                 @if (details.danger) { <i class="fa fa-exclamation-triangle" aria-hidden="true"></i> }
                 {{ 'figshare-admin-action-' + details.action | i18next }}
               </button>
-            } @else if (!selection() && !success() && block && block !== s.blockingReason) {
+            } @else if (!selection() && !success() && block && block !== s.blockingReason &&
+              !(waiting && block === 'active_receipts_block_relink')) {
               <p><strong>{{ 'figshare-admin-action-' + details.action | i18next }}</strong> · {{ reasonKey(block) | i18next }}</p>
             }
           }
           @if (selection(); as selected) {
             <rb-figshare-admin-review [details]="selected" [inspection]="data" [dirty]="hasUnsavedChanges"
-              [refreshRequired]="refreshRequired" [portal]="portal!" [recovery]="recovery"
+              [dashboard]="hostMode === 'dashboard'" [refreshRequired]="refreshRequired" [portal]="portal!" [recovery]="recovery"
               (previewing)="clearFailure()" (cancelled)="restoreFocus()" (applied)="recorded(selected, $event)" (refused)="refused($event)">
               @if (selected.facts; as facts) {
                 <ng-container [ngTemplateOutlet]="{ publication: publicationFacts, metadata: metadataFacts }[facts]" />
@@ -269,9 +280,9 @@
                   </dd></div>
                   <div><dt>{{ 'figshare-admin-state' | i18next }}</dt><dd><rb-figshare-admin-status-badge [status]="file.state" /></dd></div>
                 </dl>
-                @if (row.queued) {
+                @if (row.queued && (!waiting || files().length > 1)) {
                   <p class="alert alert-info">{{ 'figshare-admin-upload-queued' | i18next }}</p>
-                } @else if (waitingForUpload && row.actions.length && !selection()) {
+                } @else if (waiting && row.actions.length && !selection()) {
                   <p>{{ 'figshare-admin-upload-choice' | i18next }}</p>
                 }
                 @for (block of row.blocks; track block) {

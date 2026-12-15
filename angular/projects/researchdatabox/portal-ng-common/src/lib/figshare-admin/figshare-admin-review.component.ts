@@ -25,6 +25,7 @@ export class FigshareAdminReviewComponent implements OnInit, OnDestroy {
   readonly recovery = input<PendingCorrection>();
   readonly inspection = input.required<FigshareInspection>();
   readonly details = input.required<CorrectionDetails>();
+  readonly dashboard = input(false);
   readonly refreshRequired = input(false);
   readonly dirty = input.required<boolean>();
   readonly cancelled = output<void>();
@@ -96,9 +97,9 @@ export class FigshareAdminReviewComponent implements OnInit, OnDestroy {
   }
 
   protected setArgument(key: FigshareArgument, value: string) {
-    if (this.fields[key] === value) return;
+    if (this.fields[key] === value && this.fieldFailure?.field !== key) return;
     this.fields[key] = value;
-    if (this.fieldFailure?.field === key) this.fieldFailure = undefined;
+    if (this.fieldFailure?.field === key) this.clearFieldFailure();
     this.confirmations = {};
     this.failure.set(null);
   }
@@ -220,13 +221,23 @@ export class FigshareAdminReviewComponent implements OnInit, OnDestroy {
     }));
   }
 
-  private markField({ key }: Failure) {
-    if (['figshare-admin-error-owner-account', 'figshare-admin-block-owner-required'].includes(key)) {
-      this.fieldFailure = { field: 'ownerId', key };
-    } else if (['figshare-admin-block-duplicate-binding', 'figshare-admin-error-same-article',
-      'figshare-admin-binding-inaccessible'].includes(key)) {
-      this.fieldFailure = { field: 'articleId', key };
+  fieldForError(key: string) {
+    const fields = this.details().fields;
+    if (fields.includes('ownerId') && ['figshare-admin-error-owner-account', 'figshare-admin-block-owner-required'].includes(key)) {
+      return 'ownerId';
     }
+    if (fields.includes('articleId') && ['figshare-admin-block-duplicate-binding', 'figshare-admin-error-same-article',
+      'figshare-admin-binding-inaccessible'].includes(key)) return 'articleId';
+    return null;
+  }
+
+  private markField({ key }: Failure) {
+    const field = this.fieldForError(key);
+    if (field) this.fieldFailure = { field, key };
+  }
+
+  clearFieldFailure() {
+    this.fieldFailure = undefined;
   }
 
   private reject(failure: Failure) {

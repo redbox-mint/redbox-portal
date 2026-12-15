@@ -31,6 +31,9 @@
       @if (phase() === 'pending') { {{ 'figshare-admin-review-pending' | i18next }} }
       @if (failure(); as error) {
         {{ error.key | i18next }}
+        @if (fieldFailure; as problem) {
+          <span class="d-block">{{ 'figshare-admin-review-change-field' | i18next:{ field: ('figshare-admin-argument-' + problem.field | i18next) } }}</span>
+        }
         @if (error.correlationId) {
           <small class="d-block">{{ 'figshare-admin-error-correlation' | i18next:{ correlationId: error.correlationId } }}</small>
         }
@@ -60,10 +63,11 @@
         </tr></thead>
         <tbody role="rowgroup">
           @for (row of details().comparison; track row.field) {
-            <tr role="row">
+            @let unchanged = row.value(preview.before) === row.value(preview.after);
+            <tr role="row" [class.unchanged]="unchanged">
               <th scope="row" role="rowheader">{{ 'figshare-admin-review-' + row.field | i18next }}</th>
               @for (state of [preview.before, preview.after]; track $index) {
-                @let changed = $last && row.value(preview.before) !== row.value(preview.after);
+                @let changed = $last && !unchanged;
                 <td role="cell" [class.changed]="changed">
                   @if (changed) { <span class="visually-hidden">{{ 'figshare-admin-review-changed' | i18next }}</span> }
                   <span aria-hidden="true">{{ ($first ? 'figshare-admin-review-before' : 'figshare-admin-review-after') | i18next }}</span>
@@ -159,13 +163,15 @@
               </label>
               <!-- Keep native pattern validity out of the surrounding record form. -->
               <input #field type="text" form="" class="form-control" inputmode="numeric" pattern="[0-9]+" autocomplete="off"
-                [id]="id" [disabled]="checking" [value]="fields[key] ?? ''" aria-required="true" [attr.aria-invalid]="!!error"
+                [id]="id" [class.is-invalid]="!!error" [disabled]="checking" [value]="fields[key] ?? ''" aria-required="true" [attr.aria-invalid]="!!error"
                 [attr.aria-describedby]="id + '-help'" (keydown.enter)="$event.preventDefault()"
-                (input)="setArgument(key, field.value)" (blur)="setArgument(key, field.value.trim())">
+                (input)="setArgument(key, field.value)" (blur)="field.value !== field.value.trim() && setArgument(key, field.value.trim())">
               <div class="small mb-3" [id]="id + '-help'">
-                @if (error && fieldFailure?.field === key) { <strong class="d-block">{{ error | i18next }}</strong> }
-                @else if (error) { <div class="alert alert-danger" role="alert">{{ error | i18next }}</div> }
-                {{ 'figshare-admin-binding-help-' + key | i18next }}
+                @if (error) {
+                  <div class="invalid-feedback d-block" [attr.role]="fieldFailure?.field === key ? null : 'alert'">
+                    <i class="fa fa-exclamation-triangle" aria-hidden="true"></i> {{ error | i18next }}
+                  </div>
+                } @else { {{ 'figshare-admin-binding-help-' + key | i18next }} }
               </div>
             }
             @if (!inspection().summary.ownerIdRequiredForLink) {
@@ -214,6 +220,7 @@
   }
 </section>
 @if (discard(); as leave) {
-  <rb-admin-discard-dialog titleKey="figshare-admin-review-discard-title" descriptionKey="figshare-admin-review-discard-description"
+  <rb-admin-discard-dialog titleKey="figshare-admin-review-discard-title"
+    [descriptionKey]="dashboard() ? 'figshare-admin-review-discard-dashboard' : 'figshare-admin-review-discard-description'"
     discardKey="figshare-admin-review-discard" (keepEditing)="discard.set(null)" (discard)="leave()" />
 }
