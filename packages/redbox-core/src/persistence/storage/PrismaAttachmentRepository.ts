@@ -1,6 +1,12 @@
 import { PersistenceError } from '../errors';
 import { prismaModelRow } from '../prisma/modelRow';
-import { normalizeMetadataRow, optionalIdentifier, normalizeAccessEvent, optionalString } from './attachmentValues';
+import {
+  normalizeMetadataRow,
+  optionalIdentifier,
+  normalizeAccessEvent,
+  optionalString,
+  stagingIdentifier,
+} from './attachmentValues';
 import { createHash, randomUUID } from 'node:crypto';
 import type { Document } from 'mongodb';
 import type { CorePrismaClient } from '../prisma/client';
@@ -18,6 +24,12 @@ import type {
   AttachmentStagingCleanupClaim,
   AttachmentMutationState,
 } from './StorageRepositories';
+
+function stagingOwnership(row: AttachmentMetadataAttributes) {
+  const actorId = stagingIdentifier(row.stagingActorId);
+  const brandId = stagingIdentifier(row.stagingBrandId);
+  return { ...(actorId && { actorId }), ...(brandId && { brandId }) };
+}
 
 export namespace Services {
   const STAGING_COORDINATOR_OID = '__global_attachment_staging__';
@@ -365,7 +377,8 @@ export namespace Services {
             lastSafeErrorCode: undefined,
           }
         );
-        if (claimed) claims.push({ oid, attachmentId, fileId, generation, token, phase: 'checking' });
+        if (claimed)
+          claims.push({ oid, attachmentId, fileId, generation, token, phase: 'checking', ...stagingOwnership(row) });
       }
       const staleRows = await this.metadataRows(
         {
@@ -403,7 +416,7 @@ export namespace Services {
             lastAttemptAt: new Date().toISOString(),
           }
         );
-        if (reclaimed) claims.push({ oid, attachmentId, fileId, generation, token, phase });
+        if (reclaimed) claims.push({ oid, attachmentId, fileId, generation, token, phase, ...stagingOwnership(row) });
       }
       return claims;
     }

@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { normalizeMetadataRow } from '../../src/persistence/storage/attachmentValues';
 import { encodeAttachment } from '../../src/persistence/storage/attachmentPhysical';
 let expect: Chai.ExpectStatic;
 
@@ -21,6 +22,22 @@ describe('AttachmentMetadata normalization', function () {
       storageKey: ' oid-1/file-1 ',
     };
   }
+
+  it('trims bounded staging identities and omits missing or invalid patch fields', function () {
+    const actor = 'a'.repeat(128);
+    const row = normalizeMetadataRow({ ...valid(), stagingActorId: ' ' + actor, stagingBrandId: ' brand_1 ' });
+    const stored = encodeAttachment(row, false);
+    assert.equal(stored.stagingActorId, actor);
+    assert.equal(stored.stagingBrandId, 'brand_1');
+    for (const key of ['stagingActorId', 'stagingBrandId']) {
+      assert.equal(encodeAttachment({ [key]: 'new-id' }, true)[key], 'new-id');
+      for (const value of [undefined, '', '  ', '../private', 'x'.repeat(129), 123, ['id']]) {
+        const patch = normalizeMetadataRow({ ...valid(), [key]: value });
+        assert.equal(Object.hasOwn(patch, key), false);
+        assert.equal(Object.hasOwn(encodeAttachment(patch, true), key), false);
+      }
+    }
+  });
 
   it('normalizes journal metadata and access counters on create', function () {
     const result = runHook('beforeCreate', {

@@ -824,6 +824,20 @@
                   "kind": "scalar"
                 }
               },
+              "stagingActorId": {
+                "nullable": true,
+                "type": {
+                  "codecId": "mongo/string@1",
+                  "kind": "scalar"
+                }
+              },
+              "stagingBrandId": {
+                "nullable": true,
+                "type": {
+                  "codecId": "mongo/string@1",
+                  "kind": "scalar"
+                }
+              },
               "storageKey": {
                 "nullable": true,
                 "type": {
@@ -924,6 +938,12 @@
                 },
                 "operation": {
                   "field": "operation"
+                },
+                "stagingActorId": {
+                  "field": "stagingActorId"
+                },
+                "stagingBrandId": {
+                  "field": "stagingBrandId"
                 },
                 "storageKey": {
                   "field": "storageKey"
@@ -10286,6 +10306,18 @@
                         "string"
                       ]
                     },
+                    "stagingActorId": {
+                      "bsonType": [
+                        "null",
+                        "string"
+                      ]
+                    },
+                    "stagingBrandId": {
+                      "bsonType": [
+                        "null",
+                        "string"
+                      ]
+                    },
                     "storageKey": {
                       "bsonType": [
                         "null",
@@ -16589,7 +16621,7 @@
         "kind": "mongo-database"
       }
     },
-    "storageHash": "6386e19b2bb5b16fc12c5aef2b97ea9943d24312b68ec120646c258584017229"
+    "storageHash": "ea6c75bcf5700ca52967e143168e00aa67f7293dd9a5bfbb3cd17ebdcb3a1f0d"
   },
   "capabilities": {},
   "extensions": {},

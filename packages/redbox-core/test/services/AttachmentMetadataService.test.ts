@@ -428,6 +428,57 @@ describe('AttachmentMetadataService mutation journal', function () {
     });
   });
 
+  for (const state of ['cancelled', 'cleanup-pending', 'cleanup-checking', 'cleanup-removing']) {
+    it(`projects only valid staging ownership after winning a ${state} claim`, async function () {
+      const row = {
+        id: '0915b0773a08030bc1713d7e',
+        oid: 'doc',
+        attachmentId: 'attachment',
+        mutationFileId: 'staged:a.1',
+        generation: 'gen',
+        storageKey: '/private/path',
+        uploadedBy: 'unrelated',
+        mutationState: state,
+        coordinationToken: 'old',
+        coordinationLeaseExpiresAt: '2001-01-01T00:00:00.000Z',
+      };
+      const set = sinon.stub();
+      model.updateOne.returns({ set });
+      for (const [ownership, expected] of [
+        [
+          { stagingActorId: ' actor_1 ', stagingBrandId: 'brand-1' },
+          { actorId: 'actor_1', brandId: 'brand-1' },
+        ],
+        [{ stagingActorId: '../private', stagingBrandId: 'brand' }, { brandId: 'brand' }],
+        [{ stagingActorId: 'actor', stagingBrandId: 'x'.repeat(129) }, { actorId: 'actor' }],
+        [{ stagingActorId: '', stagingBrandId: null }, {}],
+        [{}, {}],
+      ]) {
+        const candidate = { ...row, ...ownership };
+        model.find.callsFake(({ mutationState }: { mutationState: unknown }) => ({
+          sort: () => ((typeof mutationState === 'string') === (state === 'cancelled') ? [candidate] : []),
+        }));
+        set.resolves(candidate);
+        const claims = await service.claimExpiredStagingCleanup('2026-01-01');
+        expect(claims).to.deep.equal([
+          {
+            oid: row.oid,
+            attachmentId: row.attachmentId,
+            fileId: row.mutationFileId,
+            generation: row.generation,
+            token: set.lastCall.args[0].coordinationToken,
+            phase: state === 'cleanup-removing' ? 'removing' : 'checking',
+            ...expected,
+          },
+        ]);
+      }
+      model.find.resetBehavior();
+      model.find.returns({ sort: () => [{ ...row, stagingActorId: 'actor', stagingBrandId: 'brand' }] });
+      set.resolves(null);
+      expect(await service.claimExpiredStagingCleanup('2026-01-01')).to.deep.equal([]);
+    });
+  }
+
   it('claims only bounded expired cancelled rows and exposes no storage path', async function () {
     const limit = sinon.stub().resolves([
       {
