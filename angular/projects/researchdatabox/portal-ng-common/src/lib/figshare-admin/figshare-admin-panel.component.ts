@@ -25,6 +25,7 @@ export class FigshareAdminPanelComponent implements OnInit, OnChanges, OnDestroy
 
   private readonly injector = inject(Injector);
   private readonly element = inject<ElementRef<HTMLElement>>(ElementRef);
+  private readonly heading = viewChild<ElementRef<HTMLElement>>('heading');
   private readonly failureAlert = viewChild<ElementRef<HTMLElement>>('failureAlert');
   private readonly api = inject(FigshareAdminApiService);
   private readonly context = this.api.portalContext$.pipe(takeUntilDestroyed());
@@ -48,6 +49,9 @@ export class FigshareAdminPanelComponent implements OnInit, OnChanges, OnDestroy
   protected refreshedAt = '';
 
   ngOnInit() {
+    if (this.hostMode === 'dashboard') {
+      afterNextRender(() => this.heading()?.nativeElement.focus(), { injector: this.injector });
+    }
     this.context.subscribe(portal => {
       this.portal = portal;
       this.reset();

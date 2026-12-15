@@ -1,0 +1,207 @@
+@if (selectedOid(); as oid) {
+  <rb-figshare-admin-panel [oid]="oid" hostMode="dashboard" [collapsedByDefault]="false" (backToQueue)="back()" />
+} @else {
+  @let result = page();
+  @let loading = busy() && !result;
+  <div class="rb-admin-stats">
+    @for (group of groups; track group.key) {
+      <button type="button" class="rb-admin-stat" [attr.aria-pressed]="draft.status === group.status"
+        [attr.aria-disabled]="busy()" (click)="filterStatus(group.status)">
+        @if (result?.counts; as counts) { <b>{{ counts[group.key] }}</b> }
+        <span>
+          <i [class]="'fa fa-fw fa-' + group.icon" aria-hidden="true"></i>
+          {{ 'figshare-admin-queue-group-' + group.key | i18next }}
+        </span>
+      </button>
+    }
+  </div>
+  <div class="card">
+    <div class="card-header">
+      <h2 #heading tabindex="-1" id="queue-title">{{ 'figshare-admin-queue-title' | i18next }}</h2>
+      <div role="status" aria-live="polite" aria-atomic="true">
+        @if (busy()) {
+          <span aria-busy="true">
+            <i class="fa fa-spinner fa-spin" aria-hidden="true"></i>
+            {{ (loading ? 'figshare-admin-queue-loading' : 'figshare-admin-queue-refreshing') | i18next }}
+          </span>
+        } @else if (result) {
+          @if (refreshed) { <span class="visually-hidden">{{ 'figshare-admin-queue-refreshed' | i18next }}</span> }
+          @if (result.total != null) {
+            {{ result.total | adminCount:'record' }}
+          } @else {
+            {{ 'figshare-admin-queue-showing' | i18next:{ count: result.rows.length } }}
+          }
+        }
+      </div>
+    </div>
+    <form class="rb-admin-filter-bar" rbAdminAutoFilter (rbAdminFilter)="applyFilters()" autocomplete="off">
+      <div class="rb-admin-field rb-admin-field-grow">
+        <label for="queue-search">{{ 'figshare-admin-queue-search' | i18next }}</label>
+        <input #search id="queue-search" name="query" type="search" maxlength="256" class="form-control"
+          [placeholder]="'figshare-admin-queue-placeholder-search' | i18next" [(ngModel)]="draft.query" [readOnly]="loading">
+      </div>
+      <div class="rb-admin-field">
+        <label for="queue-status">{{ 'figshare-admin-queue-status' | i18next }}</label>
+        <select id="queue-status" name="status" class="form-select" [(ngModel)]="draft.status" [disabled]="loading">
+          <option value="">{{ 'figshare-admin-queue-all-statuses' | i18next }}</option>
+          @for (status of statuses; track status) {
+            <option [value]="status">{{ 'figshare-admin-status-' + status | i18next }}</option>
+          }
+        </select>
+      </div>
+      <div class="rb-admin-field">
+        <label for="queue-operation">{{ 'figshare-admin-queue-operation' | i18next }}</label>
+        <select id="queue-operation" name="operation" class="form-select" [(ngModel)]="draft.operation" [disabled]="loading">
+          <option value="">{{ 'figshare-admin-queue-all-operations' | i18next }}</option>
+          @for (operation of operations; track operation) {
+            <option [value]="operation">{{ 'figshare-admin-queue-operation-' + operation | i18next }}</option>
+          }
+        </select>
+      </div>
+      <div class="rb-admin-field">
+        <label for="queue-publication">{{ 'figshare-admin-publication' | i18next }}</label>
+        <select id="queue-publication" name="publication" class="form-select" [(ngModel)]="draft.publication" [disabled]="loading">
+          <option value="">{{ 'figshare-admin-queue-all-publications' | i18next }}</option>
+          @for (publication of publications; track publication) {
+            <option [value]="publication">{{ 'figshare-admin-publication-' + publication | i18next }}</option>
+          }
+        </select>
+      </div>
+      <div class="rb-admin-field">
+        <label for="queue-category">{{ 'figshare-admin-queue-category' | i18next }}</label>
+        <select id="queue-category" name="errorCategory" class="form-select" [(ngModel)]="draft.errorCategory" [disabled]="loading">
+          <option value="">{{ 'figshare-admin-queue-all-categories' | i18next }}</option>
+          @for (category of categories; track category) {
+            <option [value]="category">{{ 'figshare-admin-queue-category-' + category | i18next }}</option>
+          }
+        </select>
+      </div>
+      @if (filtered) {
+        <button type="button" class="btn rb-admin-ghost" [disabled]="loading" (click)="clear()">
+          {{ 'figshare-admin-queue-clear' | i18next }}
+        </button>
+      }
+    </form>
+    @if (error(); as failure) {
+      <div class="alert alert-danger m-3" role="alert">
+        <i class="fa fa-exclamation-triangle" aria-hidden="true"></i> {{ failure.key | i18next }}
+        @if (failure.correlationId) {
+          <small>{{ 'figshare-admin-error-correlation' | i18next:{ correlationId: failure.correlationId } }}</small>
+        }
+        @if (failure.restart) {
+          <button type="button" class="btn btn-outline-secondary" (click)="applyFilters('page')">
+            {{ 'figshare-admin-queue-start-over' | i18next }}
+          </button>
+        } @else {
+          @if (cursors.length) {
+            <button type="button" class="btn btn-outline-secondary" (click)="move(false)">
+              {{ 'figshare-admin-queue-previous' | i18next }}
+            </button>
+          }
+          <button type="button" class="btn btn-outline-secondary" (click)="refresh()">{{ 'figshare-admin-retry' | i18next }}</button>
+        }
+      </div>
+    } @else if (result) {
+      @if (result.partial || !result.counts) {
+        <div class="alert alert-info m-3">
+          <i class="fa fa-info-circle" aria-hidden="true"></i>
+          @if (result.partial) { {{ 'figshare-admin-queue-partial' | i18next }} }
+          @if (!result.counts) { {{ 'figshare-admin-queue-counts-unavailable' | i18next }} }
+        </div>
+      }
+      @if (result.rows.length) {
+        <div #table class="table-responsive">
+          <table class="table table-hover" aria-labelledby="queue-title">
+            <thead>
+              <tr>
+                <th scope="col">{{ 'figshare-admin-queue-record' | i18next }}</th>
+                <th scope="col">{{ 'figshare-admin-queue-status' | i18next }}</th>
+                <th scope="col" class="queue-detail">{{ 'figshare-admin-queue-operation-publication-heading' | i18next }}</th>
+                <th scope="col" class="queue-detail">{{ 'figshare-admin-observed' | i18next }}</th>
+                <th scope="col" class="rb-admin-actions-col">{{ 'figshare-admin-queue-actions' | i18next }}</th>
+              </tr>
+            </thead>
+            <tbody>
+              @for (row of result.rows; track row.oid) {
+                <tr>
+                  <td>
+                    <button type="button" class="rb-admin-list-name" (click)="open(row.oid)">
+                      {{ row.title || ('figshare-admin-unknown' | i18next) }}
+                    </button>
+                    <div class="rb-admin-sub">
+                      <code>{{ row.oid }}</code> ·
+                      @if (row.articleId) { {{ 'figshare-admin-article' | i18next }} <code>{{ row.articleId }}</code> }
+                      @else { {{ 'figshare-admin-queue-no-article' | i18next }} }
+                    </div>
+                  </td>
+                  <td>
+                    <rb-figshare-admin-status-badge [status]="row.status" />
+                    @if (row.blockingReason) {
+                      <div class="rb-admin-sub">{{ 'figshare-admin-condition-' + row.blockingReason | i18next }}</div>
+                    }
+                  </td>
+                  <td class="queue-detail">
+                    {{ (row.operation ? 'figshare-admin-queue-operation-' + row.operation : 'figshare-admin-none') | i18next }}
+                    · {{ 'figshare-admin-publication-' + row.publication | i18next }}
+                  </td>
+                  <td class="queue-detail">
+                    @if (row.observedAt) { <time [attr.datetime]="row.observedAt">{{ row.observedAt | adminDate:false:true }}</time> }
+                    @else { {{ 'figshare-admin-never-observed' | i18next }} }
+                  </td>
+                  <td class="rb-admin-actions-col">
+                    <button #openRow type="button" class="btn btn-sm btn-outline-secondary" [value]="row.oid"
+                      [attr.aria-label]="'figshare-admin-queue-open-label' | i18next:{ oid: row.oid }" (click)="open(row.oid)">
+                      {{ 'figshare-admin-queue-open' | i18next }}
+                    </button>
+                  </td>
+                </tr>
+              }
+            </tbody>
+          </table>
+        </div>
+      } @else {
+        <div class="rb-admin-empty">
+          @if (filtered || cursors.length) {
+            <i class="fa fa-filter" aria-hidden="true"></i>
+            <p>{{ (cursors.length ? 'figshare-admin-queue-empty-page' : 'figshare-admin-queue-no-match') | i18next }}</p>
+            @if (filtered) {
+              <button type="button" class="btn rb-admin-ghost" (click)="clear()">{{ 'figshare-admin-queue-clear' | i18next }}</button>
+            }
+            @if (lookupOid; as oid) {
+              <button type="button" class="btn btn-outline-primary" (click)="open(oid, true)">
+                {{ 'figshare-admin-queue-inspect' | i18next:{ oid } }}
+              </button>
+            }
+          } @else {
+            <i class="fa fa-check-circle" aria-hidden="true"></i>
+            <p>{{ 'figshare-admin-queue-empty' | i18next }}</p>
+            <p>{{ 'figshare-admin-queue-legacy' | i18next }}</p>
+          }
+        </div>
+      }
+      <div class="card-footer">
+        <span>{{ 'figshare-admin-queue-page' | i18next:{ page: cursors.length + 1, count: result.rows.length } }}</span>
+        <label class="d-flex gap-2 align-items-center">
+          {{ 'figshare-admin-queue-limit' | i18next }}
+          <select class="form-select" #size [value]="limit" (change)="changeLimit(size.value)">
+            <option>25</option><option>50</option><option>100</option>
+          </select>
+        </label>
+        <nav [attr.aria-label]="'figshare-admin-queue-pagination' | i18next">
+          <ul class="pagination">
+            <li class="page-item">
+              <button type="button" class="page-link" [disabled]="busy() || !cursors.length" (click)="move(false)">
+                <i class="fa fa-angle-left" aria-hidden="true"></i> {{ 'figshare-admin-queue-previous' | i18next }}
+              </button>
+            </li>
+            <li class="page-item">
+              <button type="button" class="page-link" [disabled]="busy() || !result.nextCursor" (click)="move(true)">
+                {{ 'figshare-admin-queue-next' | i18next }} <i class="fa fa-angle-right" aria-hidden="true"></i>
+              </button>
+            </li>
+          </ul>
+        </nav>
+      </div>
+    }
+  </div>
+}

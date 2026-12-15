@@ -1,6 +1,6 @@
 import { TestBed } from '@angular/core/testing';
-import { TranslationService } from '@researchdatabox/portal-ng-common';
-import { EMPTY } from 'rxjs';
+import { FigshareAdminApiService, TranslationService } from '@researchdatabox/portal-ng-common';
+import { EMPTY, NEVER, of } from 'rxjs';
 import { AdminFigshareSyncComponent } from './admin-figshare-sync.component';
 
 describe('Figshare synchronisation page', () => {
@@ -14,7 +14,9 @@ describe('Figshare synchronisation page', () => {
   async function mount(migration?: string) {
     TestBed.configureTestingModule({
       imports: [AdminFigshareSyncComponent],
-      providers: [{ provide: TranslationService, useValue: {
+      providers: [{ provide: FigshareAdminApiService, useValue: {
+        portalContext$: of(base), queue: () => NEVER
+      } }, { provide: TranslationService, useValue: {
         brandingAndPortalUrl: base, waitForInit: async () => {}, isInitializing: () => false,
         translationChanges$: EMPTY, t: (key: string) => labels[key] ?? key
       } }]
@@ -36,7 +38,7 @@ describe('Figshare synchronisation page', () => {
     expect(host.querySelectorAll('[role=tab]').length).toBe(1);
     expect(host.querySelector('[role=tab]')?.textContent?.trim()).toBe('Sync queue');
     expect(host.querySelectorAll('[role=tabpanel]').length).toBe(1);
-    expect(host.querySelector('[role=tabpanel]')?.textContent).toContain('figshare-admin-queue-placeholder');
+    expect(host.querySelector('[role=tabpanel]')?.textContent).toContain('figshare-admin-queue-loading');
   });
 
   it('omits the migration tab and panel for an explicit false flag', async () => {

@@ -81,3 +81,25 @@ export interface FigshareInspection {
 
 export type DraftReconciliation = { outcome: 'none' } | { outcome: 'unique'; articleId: string } |
   { outcome: 'ambiguous'; count: number };
+
+export interface FigshareQueueRow extends Pick<FigshareAdminRecordSummary,
+  'oid' | 'title' | 'hasSyncRow' | 'status' | 'articleId' | 'publication' | 'observedAt' | 'blockingReason'> {
+  operation: 'publication' | 'metadata' | 'files' | 'binding' | null;
+  errorCategory: 'repair' | 'configuration' | 'provider' | 'permissions' | null;
+}
+
+export interface FigshareQueueFilters {
+  query?: string;
+  status?: FigshareWorkerStatus | 'configuration_error' | 'needs_repair';
+  operation?: NonNullable<FigshareQueueRow['operation']>;
+  publication?: FigshareQueueRow['publication'];
+  errorCategory?: NonNullable<FigshareQueueRow['errorCategory']>;
+}
+
+export interface FigshareQueuePage {
+  rows: FigshareQueueRow[];
+  nextCursor: string | null;
+  partial: boolean;
+  total?: number;
+  counts?: { all: number; needsRepair: number; waiting: number; synced: number };
+}

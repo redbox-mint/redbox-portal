@@ -4,7 +4,7 @@
 @let none = 'figshare-admin-none' | i18next;
 <section class="rb-fs-admin card" [attr.aria-labelledby]="'rb-fs-title-' + oid">
   <div class="card-header rb-fs-row">
-    <h2 class="h5 mb-0" [id]="'rb-fs-title-' + oid">
+    <h2 #heading class="h5 mb-0" [attr.tabindex]="hostMode === 'dashboard' ? -1 : null" [id]="'rb-fs-title-' + oid">
       <i class="fa fa-wrench fa-fw" aria-hidden="true"></i>
       {{ 'figshare-admin-panel-title' | i18next }}
     </h2>

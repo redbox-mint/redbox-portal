@@ -1,0 +1,49 @@
+:host { display: block; }
+.rb-admin-stats { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+.rb-admin-stat {
+  min-width: 0;
+  text-align: start;
+  border-color: var(--admin-control-border);
+  &[aria-pressed="true"] {
+    background: var(--admin-brand-tint);
+    box-shadow: inset 0 0 0 2px var(--admin-brand);
+    font-weight: bold;
+  }
+  .fa-exclamation-triangle { color: var(--admin-danger-ink); }
+  .fa-clock { color: color-mix(in srgb, var(--admin-warning) 40%, var(--admin-ink)); }
+  .fa-check-circle { color: var(--admin-success); }
+}
+button, .btn { min-width: 32px; min-height: 32px; white-space: normal; overflow-wrap: anywhere; }
+button:disabled, button[aria-disabled="true"] { cursor: default; opacity: .65; }
+.rb-admin-filter-bar {
+  .rb-admin-field { flex: 1 1 180px; }
+  .rb-admin-field-grow { flex: 2 1 240px; }
+  .btn { height: auto; }
+  .form-control::placeholder { color: var(--admin-muted); opacity: 1; }
+}
+.table .rb-admin-list-name, .rb-admin-empty .btn-outline-primary {
+  color: color-mix(in srgb, var(--admin-primary) 70%, var(--admin-ink));
+}
+// Override the portal's narrow-screen nowrap rule, including long record identifiers.
+.table-responsive .table {
+  th, td, code { white-space: normal; overflow-wrap: anywhere; }
+  td:first-child { width: 30%; }
+  .rb-admin-actions-col { width: 88px; }
+  .rb-admin-actions-col button { min-width: 60px; }
+}
+h2:focus-visible { outline: 2px solid currentColor; outline-offset: 3px; }
+
+@media (max-width: 991.98px) {
+  .rb-admin-stats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .rb-admin-filter-bar .rb-admin-field-grow { flex-basis: 100%; }
+}
+@media (max-width: 575.98px) {
+  .rb-admin-filter-bar .rb-admin-field { flex-basis: 100%; }
+  .queue-detail { display: none; }
+  .table :is(th, td) { padding-inline: 6px; }
+  .table-responsive .table {
+    td:first-child { width: 38%; }
+    .rb-admin-actions-col { width: 72px; }
+  }
+}
+@media (prefers-reduced-motion: reduce) { .fa-spin { animation: none; } }

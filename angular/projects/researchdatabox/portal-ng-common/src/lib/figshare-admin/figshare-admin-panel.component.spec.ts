@@ -78,6 +78,28 @@ describe('Figshare administration HTTP boundary', () => {
     return button;
   }
 
+  it('requests scoped queue pages, omits absent parameters and hides provisional titles', fakeAsync(() => {
+    const api = TestBed.inject(FigshareAdminApiService);
+    const records = portal + '/api/figshare-admin/records';
+    api.queue({}, 25).subscribe(page => {
+      expect(page.rows[0].title).toBeNull();
+      expect(page.total).toBeUndefined();
+    });
+    flushMicrotasks();
+    const first = http.expectOne(records + '?limit=25');
+    expect(first.request.method).toBe('GET');
+    first.flush({ data: { rows: [{ oid: 'one', title: 'ReDBox draft secret' }], nextCursor: 'next', partial: true } });
+    const read = api.queue({ query: 'A & B', status: 'needs_repair' }, 50, 'next').subscribe();
+    flushMicrotasks();
+    const second = http.expectOne(req => req.url === records);
+    expect(second.request.params.get('query')).toBe('A & B');
+    expect(second.request.params.get('status')).toBe('needs_repair');
+    expect(second.request.params.get('cursor')).toBe('next');
+    expect(second.request.params.get('limit')).toBe('50');
+    read.unsubscribe();
+    expect(second.cancelled).toBeTrue();
+  }));
+
   it('defers reads, inspects a legacy record and keeps refresh local under the portal base path', fakeAsync(() => {
     http.expectNone(url);
     const data = inspection();

@@ -22,6 +22,11 @@
       <a class="btn btn-outline-secondary" [href]="brandingAndPortalUrl + '/admin/appconfig/edit/figsharePublishing'">
         {{ 'figshare-vocab-publishing-settings' | i18next }}
       </a>
+      @if (activeTab() === 'queue' && !queue.selectedOid()) {
+        <button type="button" class="btn btn-outline-secondary" [attr.aria-disabled]="queue.busy()" (click)="queue.refresh()">
+          <i class="fa fa-refresh" aria-hidden="true"></i> {{ 'figshare-admin-queue-refresh' | i18next }}
+        </button>
+      }
     </div>
   </header>
   <div class="nav nav-tabs mb-3" role="tablist" rbAdminTabs aria-labelledby="figshare-sync-heading">
@@ -40,7 +45,7 @@
   </div>
   <section role="tabpanel" id="figshare-panel-queue" aria-labelledby="figshare-tab-queue" tabindex="0"
     [hidden]="activeTab() !== 'queue'">
-    <p class="rb-admin-empty">{{ 'figshare-admin-queue-placeholder' | i18next }}</p>
+    <rb-figshare-queue #queue />
   </section>
   @if (migrationEnabled) {
     <section role="tabpanel" id="figshare-panel-migration" aria-labelledby="figshare-tab-migration" tabindex="0"

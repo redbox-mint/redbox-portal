@@ -5,7 +5,7 @@ import { defer, distinctUntilChanged, map, Observable, switchMap } from 'rxjs';
 import { ConfigService } from '../config.service';
 import { HttpClientService } from '../httpClient.service';
 import { UtilityService } from '../utility.service';
-import { DraftReconciliation, FigshareInspection } from './figshare-admin.models';
+import { DraftReconciliation, FigshareInspection, FigshareQueueFilters, FigshareQueuePage } from './figshare-admin.models';
 
 @Injectable({ providedIn: 'root' })
 export class FigshareAdminApiService extends HttpClientService {
@@ -22,6 +22,18 @@ export class FigshareAdminApiService extends HttpClientService {
   }
 
   // Keep HttpClient's subscription cancellable, including while config is loading.
+  queue(filters: FigshareQueueFilters, limit: number, cursor?: string): Observable<FigshareQueuePage> {
+    const params = { ...filters, limit, ...(cursor ? { cursor } : {}) };
+    return defer(() => this.waitForInit()).pipe(
+      switchMap(() => this.http.get<{ data: FigshareQueuePage }>(this.recordsUrl(), { params, context: this.httpContext })),
+      map(({ data }) => {
+        if (!Array.isArray(data?.rows) || typeof data.partial !== 'boolean') throw new Error();
+        const rows = data.rows.map(row => /ReDBox draft /i.test(row.title ?? '') ? { ...row, title: null } : row);
+        return { ...data, rows };
+      })
+    );
+  }
+
   inspect(oid: string): Observable<FigshareInspection> {
     return defer(() => this.waitForInit()).pipe(
       switchMap(() => this.http.get<{ data: FigshareInspection }>(this.recordUrl(oid), { context: this.httpContext })),
@@ -55,8 +67,12 @@ export class FigshareAdminApiService extends HttpClientService {
     );
   }
 
+  private recordsUrl() {
+    return `${this.brandingAndPortalUrl}/api/figshare-admin/records`;
+  }
+
   private recordUrl(oid: string) {
-    return `${this.brandingAndPortalUrl}/api/figshare-admin/records/${encodeURIComponent(oid)}`;
+    return `${this.recordsUrl()}/${encodeURIComponent(oid)}`;
   }
 }
 

@@ -1,10 +1,12 @@
 import { Component, ElementRef, inject, signal } from '@angular/core';
 import { AdminTabsDirective, BaseComponent, I18NextPipe, TranslationService } from '@researchdatabox/portal-ng-common';
 
+import { QueueTabComponent } from './queue-tab.component';
+
 @Component({
   selector: 'admin-figshare-sync',
   standalone: true,
-  imports: [AdminTabsDirective, I18NextPipe],
+  imports: [AdminTabsDirective, I18NextPipe, QueueTabComponent],
   templateUrl: './admin-figshare-sync.component.html'
 })
 export class AdminFigshareSyncComponent extends BaseComponent {

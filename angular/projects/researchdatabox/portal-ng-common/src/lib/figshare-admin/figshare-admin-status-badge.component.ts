@@ -9,7 +9,7 @@ export function figshareStatusStyle(status: Status) {
     case 'failed': case 'repair_required': case 'configuration_error':
       return { tone: 'danger', icon: 'exclamation-triangle' };
     case 'waiting': case 'retrying': case 'deleting':
-      return { tone: 'warning', icon: 'clock-o' };
+      return { tone: 'warning', icon: 'clock' };
     case 'running': case 'uploading': case 'completing':
       return { tone: 'info', icon: 'spinner fa-spin' };
     case 'queued': case 'initialising':
