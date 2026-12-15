@@ -321,9 +321,11 @@
             } @empty { <p>{{ 'figshare-admin-no-corrections' | i18next }}</p> }
             <h3 class="h6 mt-3">{{ 'figshare-admin-worker' | i18next }}</h3>
             @if (data.history.workerObservation; as worker) {
-              @if (worker.observedAt) { <time [attr.datetime]="worker.observedAt">{{ worker.observedAt | adminDate:false:true }}</time> }
-              @else { {{ 'figshare-admin-never-observed' | i18next }} }
-              <rb-figshare-admin-status-badge [status]="worker.status" />
+              <div class="d-flex flex-wrap align-items-center gap-2">
+                @if (worker.observedAt) { <time [attr.datetime]="worker.observedAt">{{ worker.observedAt | adminDate:false:true }}</time> }
+                @else { <span>{{ 'figshare-admin-never-observed' | i18next }}</span> }
+                <rb-figshare-admin-status-badge [status]="worker.status" />
+              </div>
               @if (worker.waitingReason) { <p>{{ reasonKey(worker.waitingReason) | i18next }}</p> }
               @if (worker.errorCategory) { <p>{{ 'figshare-admin-category-' + worker.errorCategory | i18next }}</p> }
             } @else { {{ 'figshare-admin-never-observed' | i18next }} }
