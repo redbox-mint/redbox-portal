@@ -37,6 +37,8 @@ import { assertRecordFieldPaths } from '../RecordWriteOptions';
 // with this program; if not, write to the Free Software Foundation, Inc.,
 // 51 Franklin Street, Fifth Floor, Boston, MA 02110-1301 USA.
 
+import * as createAccess from '../records/RecordCreateAuthorization';
+import { workflowRoleGrants } from '../records/RecordCreateAuthorization';
 import * as recordAccess from '../records/access';
 import { recordRoleNames } from '../reporting/authorization';
 import { of, from, mergeMap as flatMap, firstValueFrom, throwError } from 'rxjs';
@@ -392,27 +394,6 @@ export namespace Services {
     readonly config?: AnyRecord;
   } & AnyRecord;
   type WorkflowGuardDecision = { problem?: RecordSaveProblem; rule?: WorkflowTransitionRule };
-
-  function workflowRoleGrants(
-    current: AnyRecord,
-    configured: AnyRecord,
-    managedRoles: readonly string[] | undefined,
-    phase: 'initial' | 'transition'
-  ) {
-    const grants = (key: 'viewRoles' | 'editRoles') => {
-      const existing = current[key];
-      const roles = configured[key];
-      // Preserve the legacy precedence of explicit record grants on unconfigured types.
-      if (!managedRoles) return existing ?? _.cloneDeep(roles);
-      if (phase === 'initial') return _.cloneDeep(roles);
-      if (!Array.isArray(roles)) return existing;
-      return _.union(
-        roles.filter(role => managedRoles.includes(role)),
-        Array.isArray(existing) ? existing.filter(role => !managedRoles.includes(role)) : []
-      );
-    };
-    return { viewRoles: grants('viewRoles'), editRoles: grants('editRoles') };
-  }
 
   type WorkflowTargetDiagnosticCode =
     | typeof RECORD_VALIDATION_DIAGNOSTIC_CODES.workflowStepReferenceMalformed
@@ -2521,26 +2502,7 @@ export namespace Services {
     }
 
     private hasConfiguredRecordCreatorEditPermission(recordType: RecordTypeLike): boolean {
-      const declarations = _.get(recordType, 'hooks.onCreate.pre');
-      if (!Array.isArray(declarations)) return false;
-
-      return declarations.some(declaration => {
-        const hook = this.recordObject(declaration);
-        const hookFunction = String(hook.function ?? '').trim();
-        if (
-          hookFunction !== 'sails.services.rdmpservice.assignPermissions' &&
-          hookFunction !== 'sails.services.rdmpservice.complexAssignPermissions'
-        ) {
-          return false;
-        }
-
-        const options = this.recordObject(hook.options);
-        // A conditional hook cannot be treated as an unconditional create
-        // capability before the candidate exists and the hook has run.
-        if (String(options.triggerCondition ?? '').trim()) return false;
-        const creatorPermissions = String(options.recordCreatorPermissions ?? '').trim();
-        return creatorPermissions === 'edit' || creatorPermissions === 'view&edit';
-      });
+      return createAccess.creatorCanEdit(recordType, 'sails.services.rdmpservice');
     }
 
     /**
@@ -2554,19 +2516,9 @@ export namespace Services {
       recordType?: RecordTypeLike,
       user?: AnyRecord
     ): AnyRecord {
-      const projection = { authorization: {} } as AnyRecord;
-      const authorization = projection.authorization as AnyRecord;
-      for (const [index, workflowStep] of workflowSteps.entries()) {
-        const configured = this.recordObject(workflowStep.config?.authorization);
-        Object.assign(authorization, workflowRoleGrants(
-          authorization, configured, recordType?.workflowGuards?.managedRoles, index === 0 ? 'initial' : 'transition'
-        ));
-      }
-      if (recordType && user && this.hasConfiguredRecordCreatorEditPermission(recordType)) {
-        const username = String(user.username ?? '').trim();
-        if (username) authorization.edit = [username];
-      }
-      return projection;
+      return createAccess.projectAuthorization(
+        type => this.hasConfiguredRecordCreatorEditPermission(type), workflowSteps, recordType, user
+      );
     }
 
     /** Authorize schema-only create discovery against the same workflow ACL projection as a normal create. */
@@ -2577,38 +2529,22 @@ export namespace Services {
       recordTypeName: string,
       workflowStepName: string
     ): Promise<boolean> {
-      const brandObj = brand as BrandingModel;
-      const normalizedRecordType = String(recordTypeName ?? '').trim();
-      const normalizedWorkflowStep = String(workflowStepName ?? '').trim();
-      if (!String(brandObj?.id ?? '').trim() || !normalizedRecordType || !normalizedWorkflowStep) return false;
-
-      const recordType = (await firstValueFrom(
-        RecordTypesService.get(brandObj, normalizedRecordType)
-      )) as RecordTypeLike | null;
-      if (!recordType) return false;
-      const initialStages = recordType.workflowGuards?.initialStages;
-      if (initialStages && !initialStages.includes(normalizedWorkflowStep)) return false;
-      const startingStep = (await firstValueFrom(WorkflowStepsService.getFirst(recordType))) as WorkflowStepLike | null;
-      if (!startingStep) return false;
-      const workflowSteps: WorkflowStepLike[] = [startingStep];
-      const startStage = this.workflowStepName(startingStep);
-      if (normalizedWorkflowStep !== startStage) {
-        const targetStep = (await firstValueFrom(
-          WorkflowStepsService.get(recordType, normalizedWorkflowStep)
-        )) as WorkflowStepLike | null;
-        if (this.resolvedWorkflowTargetDiagnostic(targetStep, normalizedWorkflowStep)) return false;
-        if (!this.hasTransitionRoleAuthorization(targetStep, user, brandObj)) return false;
-        if (this.authorizeWorkflowTransition(recordType, startStage, normalizedWorkflowStep, brandObj, user, 'pre-save').problem) {
-          return false;
-        }
-        workflowSteps.push(targetStep as WorkflowStepLike);
-      }
-      return this.hasEditAccess(
-        brandObj,
-        user,
-        roles,
-        this.createAuthorizationProjection(workflowSteps, recordType, user)
-      );
+      return createAccess.checkCreateAccess({
+        recordTypes: { get: (activeBrand, name) => RecordTypesService.get(activeBrand, name) },
+        workflows: {
+          getFirst: type => WorkflowStepsService.getFirst(type),
+          get: (type, name) => WorkflowStepsService.get(type, name),
+        },
+        hasTransitionRoleAuthorization: (step, actor, activeBrand) => this.hasTransitionRoleAuthorization(step, actor, activeBrand),
+        hasEditAccess: (activeBrand, actor, memberships, record) => this.hasEditAccess(activeBrand, actor, memberships, record),
+      }, {
+        workflowStepName: step => this.workflowStepName(step as WorkflowStepLike),
+        resolvedWorkflowTargetDiagnostic: (step, name) => this.resolvedWorkflowTargetDiagnostic(step, name),
+        allowsTransition: (type, source, target, activeBrand, actor) =>
+          !this.authorizeWorkflowTransition(type, source, target, activeBrand, actor, 'pre-save').problem,
+        createAuthorizationProjection: (steps, type, actor) =>
+          this.createAuthorizationProjection(steps as WorkflowStepLike[], type, actor),
+      }, brand, user, roles, recordTypeName, workflowStepName);
     }
 
     public hasTransitionRoleAuthorization(step: unknown, user: AnyRecord | null | undefined, brand: BrandingModel): boolean {
@@ -2622,7 +2558,7 @@ export namespace Services {
       phase: 'pre-save' | 'post-save'
     ): WorkflowGuardDecision {
       if (rule === true) return {};
-      if (!rule || !hasBrandRole(brand, user, rule.roles)) {
+      if (!createAccess.guardAllows(rule, brand, user, (activeBrand, name) => RolesService.getRole(activeBrand, name))) {
         return { problem: this.validationProblem('authorization', phase, RECORD_VALIDATION_SAVE_CODES.transitionUnauthorized) };
       }
       return { rule };
@@ -2658,18 +2594,15 @@ export namespace Services {
       user: AnyRecord,
       phase: 'pre-save' | 'post-save'
     ): WorkflowGuardDecision {
-      const guards = recordType?.workflowGuards;
-      if (!guards?.transitions) return {};
-      if (source && source === target) return { problem: this.concurrencyProblem(phase, 'record-revision-stale') };
-      const rules = source && Object.hasOwn(guards.transitions, source) ? guards.transitions[source] : undefined;
-      const rule = rules && target && Object.hasOwn(rules, target) ? rules[target] : undefined;
+      const transitions = recordType?.workflowGuards?.transitions;
+      if (!transitions) return {};
+      const rule = createAccess.transitionRule(transitions, source, target);
+      if (rule === 'stale') return { problem: this.concurrencyProblem(phase, 'record-revision-stale') };
       return this.authorizeWorkflowGuard(rule, brand, user, phase);
     }
 
     private workflowStepName(step: WorkflowStepLike | undefined): string | undefined {
-      const value = step?.name ?? _.get(step, 'config.workflow.stage');
-      const normalized = String(value ?? '').trim();
-      return normalized || undefined;
+      return createAccess.stageName(step);
     }
 
     private candidateWorkflowStep(record: AnyRecord): string | undefined {
@@ -2716,25 +2649,7 @@ export namespace Services {
       step: unknown,
       expectedName: string
     ): WorkflowTargetDiagnosticCode | undefined {
-      if (!step || typeof step !== 'object' || Array.isArray(step)) {
-        return RECORD_VALIDATION_DIAGNOSTIC_CODES.workflowStepNotFound;
-      }
-      const candidate = step as WorkflowStepLike;
-      const stepName = typeof candidate.name === 'string' ? candidate.name.trim() : '';
-      if (!RECORD_VALIDATION_REFERENCE_PATTERN.test(stepName) || stepName !== expectedName) {
-        return RECORD_VALIDATION_DIAGNOSTIC_CODES.workflowStepNotFound;
-      }
-      if (!candidate.config || typeof candidate.config !== 'object' || Array.isArray(candidate.config)) {
-        return RECORD_VALIDATION_DIAGNOSTIC_CODES.workflowStepReferenceMalformed;
-      }
-      const form = candidate.config.form;
-      if (typeof form !== 'string' || !form.trim()) {
-        return RECORD_VALIDATION_DIAGNOSTIC_CODES.workflowStepFormMissing;
-      }
-      if (!RECORD_VALIDATION_REFERENCE_PATTERN.test(form.trim())) {
-        return RECORD_VALIDATION_DIAGNOSTIC_CODES.formReferenceMalformed;
-      }
-      return undefined;
+      return createAccess.resolvedWorkflowTargetDiagnostic(step, expectedName);
     }
 
     private workflowTargetProblem(
