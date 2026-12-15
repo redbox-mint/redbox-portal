@@ -1,10 +1,12 @@
+import { persistenceStateHolder, type PersistenceOwner } from '../persistence/owner';
 import {
+  drainAcceptedPersistenceWork,
+  hasActivePersistenceWork,
   registerPersistenceResource,
   mongoDatabase,
   mongoResourceDatabase,
   persistenceOperation,
 } from '../persistence/runtime';
-/// <reference path="../sails.ts" />
 import { createHash } from 'node:crypto';
 import { basename, posix } from 'node:path';
 import { Readable, type Writable } from 'node:stream';
@@ -65,43 +67,59 @@ const gridfsCacheKey: unique symbol = Symbol.for('@researchdatabox/redbox-core/g
 interface GridFSCache {
   connections: Map<string, Promise<Db>>;
   active: Set<Promise<unknown>>;
-  registered: boolean;
-  closing: boolean;
+  disposing: boolean;
   closed: boolean;
 }
-type GridFSApplication = Sails.Application & { [gridfsCacheKey]?: GridFSCache };
+interface GridFSSlot {
+  current: GridFSCache;
+  registered: boolean;
+  quiescing: boolean;
+}
+
+function createCache(): GridFSCache {
+  return { connections: new Map(), active: new Set(), disposing: false, closed: false };
+}
+
+function slotFor(app: PersistenceOwner): GridFSSlot {
+  const holder: { [gridfsCacheKey]?: GridFSSlot } = persistenceStateHolder(app, gridfsCacheKey);
+  if (!Object.hasOwn(holder, gridfsCacheKey)) {
+    Object.defineProperty(holder, gridfsCacheKey, {
+      value: { current: createCache(), registered: false, quiescing: false },
+    });
+  }
+  return holder[gridfsCacheKey]!;
+}
 
 export class GridFSDriver {
   private static offlineState?: GridFSCache;
   private readonly state: GridFSCache;
 
-  private static stateFor(app?: Sails.Application): GridFSCache {
-    const create = (registered = false): GridFSCache => ({
-      connections: new Map(),
-      active: new Set(),
-      registered,
-      closing: false,
-      closed: false,
-    });
+  private static stateFor(app?: PersistenceOwner): GridFSCache {
     if (!app) {
-      if (!this.offlineState || this.offlineState.closed) this.offlineState = create();
+      if (!this.offlineState || this.offlineState.closed) this.offlineState = createCache();
       return this.offlineState;
     }
-    const holder = app as GridFSApplication;
-    if (!holder[gridfsCacheKey]) Object.defineProperty(holder, gridfsCacheKey, { value: create(), writable: true });
-    if (holder[gridfsCacheKey]!.closed) holder[gridfsCacheKey] = create(holder[gridfsCacheKey]!.registered);
-    const state = holder[gridfsCacheKey]!;
-    if (!state.registered) {
+    // The slot survives freezing and manual replacement. Handles retain only their generation.
+    const slot = slotFor(app);
+    if (!slot.registered) {
+      slot.quiescing = false;
       registerPersistenceResource(app, 'gridfs', {
-        drain: () => GridFSDriver.drain(app),
+        quiesce: () => {
+          slot.quiescing = true;
+        },
+        drain: async () => {
+          await drainAcceptedPersistenceWork(app);
+          await GridFSDriver.drain(slot.current);
+        },
         close: async () => {
           await GridFSDriver.dispose(app);
-          holder[gridfsCacheKey]!.registered = false;
+          slot.registered = false;
         },
       });
-      state.registered = true;
+      slot.registered = true;
     }
-    return state;
+    if (slot.current.closed && !slot.quiescing) slot.current = createCache();
+    return slot.current;
   }
 
   public readonly options: Required<GridFSDriverOptions>;
@@ -115,7 +133,7 @@ export class GridFSDriver {
     options: GridFSDriverOptions = {},
     bucketFactory: GridFSBucketFactory = (db, bucketOptions) => new GridFSBucket(db, bucketOptions),
     dbFactory: MongoDbFactory = resolvedOptions => GridFSDriver.connectDb(resolvedOptions, this.state, this.app),
-    private readonly app = typeof sails === 'undefined' ? undefined : sails
+    private readonly app: PersistenceOwner | undefined = typeof sails === 'undefined' ? undefined : sails
   ) {
     this.options = GridFSDriver.resolveOptions(options);
     this.bucketFactory = bucketFactory;
@@ -321,29 +339,32 @@ export class GridFSDriver {
   }
 
   public bucket(bucketName: string): GridFSDriver {
-    if (this.state.closing || this.state.closed) throw new Error('GridFSDriver: storage is draining or closed');
+    if (!this.canStart()) throw new Error('GridFSDriver: storage is draining or closed');
     return new GridFSDriver({ ...this.options, bucketName }, this.bucketFactory, this.dbFactory, this.app);
   }
 
-  private static async drain(app?: Sails.Application): Promise<void> {
-    const state = app ? (app as GridFSApplication)[gridfsCacheKey] : this.offlineState;
-    if (!state) return;
-    state.closing = true;
+  private canStart(): boolean {
+    if (this.state.closed || this.state.disposing) return false;
+    return !this.app || !slotFor(this.app).quiescing || hasActivePersistenceWork(this.app);
+  }
+
+  private static async drain(state: GridFSCache): Promise<void> {
     // An accepted getStream may register its stream while its own promise settles.
     while (state.active.size) await Promise.allSettled(state.active);
   }
 
-  public static async dispose(app?: Sails.Application): Promise<void> {
-    const state = app ? (app as GridFSApplication)[gridfsCacheKey] : this.offlineState;
+  public static async dispose(app?: PersistenceOwner): Promise<void> {
+    const state = app ? slotFor(app).current : this.offlineState;
     if (!state) return;
-    await this.drain(app);
+    state.disposing = true;
+    await this.drain(state);
     await Promise.allSettled(state.connections.values());
     state.connections.clear();
     state.closed = true;
   }
 
   private operation<T>(operation: () => Promise<T>): Promise<T> {
-    if (this.state.closing || this.state.closed)
+    if (!this.canStart())
       return Promise.reject(new Error('GridFSDriver: storage is draining or closed'));
     return this.track(this.app ? persistenceOperation(this.app, operation) : Promise.resolve().then(operation));
   }
@@ -414,7 +435,7 @@ export class GridFSDriver {
   private static async connectDb(
     options: Required<GridFSDriverOptions>,
     state: GridFSCache,
-    app?: Sails.Application
+    app?: PersistenceOwner
   ): Promise<Db> {
     if (!app) throw new Error('GridFSDriver requires an application-owned persistence runtime.');
     const key = createHash('sha256')
