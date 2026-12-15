@@ -717,6 +717,7 @@ export namespace Services {
       return new RecordHookCoordinator({
         operation,
         dependencies: this.hookExecutionDependencies(),
+        resolutionMode: 'legacy-expression',
         resolveHook: (hook, mode, phase) => this.configuredHookFunction(hook, mode, phase),
         ...(enforceAuthoritativeOid && operation.mode !== 'onDelete'
           ? {
@@ -4154,8 +4155,11 @@ export namespace Services {
 
     private validateHookConfiguration(recordType: unknown, modes: readonly string[]): void {
       try {
-        validateRecordHookConfiguration(recordType, modes, (hook, mode, phase) =>
-          this.configuredHookFunction(hook, mode, phase)
+        validateRecordHookConfiguration(
+          recordType,
+          modes,
+          (hook, mode, phase) => this.configuredHookFunction(hook, mode, phase),
+          'legacy-expression'
         );
       } catch (error) {
         if (RBValidationError.isRBValidationError(error)) {

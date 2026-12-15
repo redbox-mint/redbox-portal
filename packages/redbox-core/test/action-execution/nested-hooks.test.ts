@@ -1,0 +1,120 @@
+import assert from 'node:assert/strict';
+import { createActionExecutionOperation, createActionExecutionSupervisor } from '../../src/action-execution';
+import { ActionConfigurationError } from '../../src/action-execution/failure';
+import { Services } from '../../src/services/RecordsService';
+import {
+  RecordHookConfigurationError,
+  RecordHookCoordinator,
+  type RecordHookResolver,
+  validateRecordHookConfiguration,
+} from '../../src/services/record-hooks/coordinator';
+
+const hook = (name: string, options: Record<string, unknown> = {}) => ({ function: name, options });
+const config = (pre: unknown[]) => ({ hooks: { onUpdate: { pre, postSync: pre, post: pre } } });
+
+function fixture() {
+  const resolved: string[] = [];
+  const called: string[] = [];
+  const warnings: unknown[][] = [];
+  const resolveHook: RecordHookResolver = definition => {
+    const name = (definition as { function: string }).function;
+    resolved.push(name);
+    if (name === 'missing') throw new RecordHookConfigurationError('private lookup details');
+    return (_oid, record) => {
+      called.push(name);
+      return record;
+    };
+  };
+  const operation = createActionExecutionOperation('onUpdate');
+  const supervisor = createActionExecutionSupervisor();
+  const dependencies = { supervisor, logger: { warn: (...args: unknown[]) => { warnings.push(args); } } };
+  const coordinator = new RecordHookCoordinator({ operation, resolveHook, dependencies });
+  return { coordinator, resolveHook, operation, dependencies, supervisor, resolved, called, warnings };
+}
+
+describe('nested record hook planning', () => {
+  it('resolves frozen shared children in separate id scopes without invoking them or reading templates', async () => {
+    const child = Object.freeze({ ...hook('child'), id: 'same' });
+    const children = Object.freeze([child]);
+    const options = Object.freeze({
+      hooks: children, onNotifySuccess: children, triggerConfiguration: child,
+      get template(): never { throw new Error('unrelated template'); },
+    });
+    const type = config([{ ...hook('parent', options), id: 'same' }]);
+    const { coordinator, resolveHook, resolved, called } = fixture();
+    validateRecordHookConfiguration(type, ['onUpdate'], resolveHook);
+    assert.deepEqual(resolved, ['parent', 'child', 'child', 'child']);
+    assert.deepEqual(called, []);
+    await coordinator.runPre('oid', {}, type, 'onUpdate', {});
+    assert.deepEqual(called, ['parent']);
+    assert.equal(resolved.filter(name => name === 'child').length, 6);
+  });
+
+  it('limits standalone validation to pre hooks of selected modes', () => {
+    const { resolveHook, resolved } = fixture();
+    const invalid = [hook('parent', { hooks: [hook('missing')] })];
+    validateRecordHookConfiguration({ hooks: {
+      onUpdate: { pre: [hook('ok')], postSync: invalid, post: invalid }, onCreate: { pre: invalid },
+    } }, ['onUpdate'], resolveHook);
+    assert.deepEqual(resolved, ['ok']);
+  });
+
+  const cycle = hook('loop');
+  cycle.options.triggerConfiguration = hook('next', { hooks: [cycle] });
+  const repeated = { ...hook('child'), id: 'same' };
+  const invalid: Record<string, unknown[]> = {
+    'unknown grandchild': [hook('parent', { triggerConfiguration: hook('child', { onNotifySuccess: [hook('missing')] }) })],
+    'duplicate siblings': [hook('parent', { hooks: [repeated, repeated] })],
+    'invalid policy': [hook('parent', { hooks: [{ ...repeated, execution: { timeoutMs: -1 } }] })],
+    'non-string name': [hook('parent', { triggerConfiguration: { function: 1 } })],
+    'null trigger': [hook('parent', { triggerConfiguration: null })],
+    'non-array children': [hook('parent', { hooks: repeated })],
+    'sparse children': [hook('parent', { onNotifySuccess: new Array(1) })],
+    'sparse roots': new Array(1),
+    cycle: [cycle],
+  };
+  for (const [name, roots] of Object.entries(invalid)) {
+    it(`rejects ${name} before any selected root runs`, async () => {
+      const { coordinator, resolveHook, called } = fixture();
+      const type = config(([hook('first')] as unknown[]).concat(roots));
+      const error = name === 'invalid policy' ? ActionConfigurationError : RecordHookConfigurationError;
+      assert.throws(() => validateRecordHookConfiguration(type, ['onUpdate'], resolveHook), error);
+      await assert.rejects(coordinator.runPre('oid', {}, type, 'onUpdate', {}), error);
+      await assert.rejects(coordinator.runPostSync('oid', {}, type, 'onUpdate', {}, {}), error);
+      assert.deepEqual(called, []);
+    });
+  }
+
+  for (const recover of [false, true]) {
+    it(`skips only invalid selected entries during ${recover ? 'recovery' : 'detached dispatch'}`, async () => {
+      const { coordinator, called, warnings, supervisor, resolved } = fixture();
+      const type = config([
+        hook('excluded', { includeSavedRevision: !recover, hooks: [hook('missing')] }),
+        { ...hook('bad', { includeSavedRevision: recover, hooks: [hook('missing')] }), id: 'reuse' },
+        { ...hook('later', { includeSavedRevision: recover }), id: 'reuse' },
+      ]);
+      if (recover) await coordinator.recoverSavedRevisionPost('oid', {}, type, 'onUpdate', {}, 4);
+      else {
+        coordinator.dispatchPost('oid', {}, type, 'onUpdate', {}, 4, true);
+        await supervisor.drain();
+      }
+      assert.deepEqual(called, ['later']);
+      assert.ok(!resolved.includes('excluded'));
+      assert.deepEqual(warnings.map(args => args[0]), ['record_hook_detached_action_skipped']);
+      assert.ok(!JSON.stringify(warnings).includes('private lookup details'));
+    });
+  }
+
+  it('keeps both Sails expression resolution sites at the top level', async () => {
+    const { resolveHook, operation, dependencies, resolved, called } = fixture();
+    const service = Object.assign(Object.create(Services.Records.prototype), {
+      configuredHookFunction: resolveHook,
+      hookExecutionDependencies: () => dependencies,
+    });
+    const type = config([hook('parent', { hooks: [hook('missing')] })]);
+    service.validateHookConfiguration(type, ['onUpdate']);
+    await service.hookCoordinator(operation).runPre('oid', {}, type, 'onUpdate', {});
+    assert.deepEqual(resolved, ['parent', 'parent', 'parent']);
+    assert.deepEqual(called, ['parent']);
+  });
+});
