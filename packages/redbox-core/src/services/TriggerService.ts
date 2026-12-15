@@ -19,6 +19,7 @@
 
 import { Observable, of, from } from 'rxjs';
 import { concatMap, last } from 'rxjs/operators';
+import { hasFieldEditPermission } from '../records/FieldEditPermission';
 import { normalizeCalendarDate } from '../CalendarDate';
 import { RBValidationError, type RBValidationProblemKind } from '../model/RBValidationError';
 import { IntegrationAuditAction, IntegrationAuditName } from '../model/storage/IntegrationAuditModel';
@@ -303,11 +304,7 @@ export namespace Services {
     ) {
       // mandatory
       const fieldDBNames = _.get(options, 'fieldDBNames', []) as string[];
-      // Allow a certain user to edit
-      const userWithPermissionToEdit = _.get(options, 'userWithPermissionToEdit', '') as string;
-      const roleEditPermission = _.get(options, 'roleEditPermission', '') as string;
-
-      if (user.username != userWithPermissionToEdit && !this.userHasRoleEditPermission(user, roleEditPermission)) {
+      if (!hasFieldEditPermission(user, options)) {
         const previousRecord = await RecordsService.getMeta(oid);
         for (const fieldDBName of fieldDBNames) {
           const previousData = _.get(previousRecord, fieldDBName);
@@ -320,15 +317,6 @@ export namespace Services {
       }
 
       return record;
-    }
-
-    private userHasRoleEditPermission(user: { roles?: Array<{ name: string }> }, roleEditPermission: string) {
-      for (const role of user.roles ?? []) {
-        if (role.name === roleEditPermission) {
-          return true;
-        }
-      }
-      return false;
     }
 
     private _matchesTriggerCondition(
