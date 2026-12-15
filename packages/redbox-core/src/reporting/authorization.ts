@@ -1,4 +1,4 @@
-import { isRoleId, type BrandRoleLookup } from '../BrandRoleAuthorization';
+import { actorRoleIdReader, isRoleId, type BrandRoleLookup } from '../BrandRoleAuthorization';
 import type { BrandingModel } from '../model';
 import type { ReportingPrincipal, ReportingUser } from './types';
 import { ReportingError } from './types';
@@ -32,6 +32,7 @@ export function recordHasAccess(
     record.authorization && typeof record.authorization === 'object'
       ? (record.authorization as Record<string, unknown>)
       : undefined;
+  const actorRoleId = actorRoleIdReader();
   const permission = (name: string) => values(auth ? auth[name] : record[`authorization_${name}`]);
   return (
     (typeof username === 'string' && username.trim().length > 0 &&
@@ -41,10 +42,10 @@ export function recordHasAccess(
         // The grid also stores numeric and boolean JSON scalars as role names.
         if (typeof value !== 'boolean' && !isRoleId(value)) return false;
         const id = resolveRole(brand, String(value))?.id;
-        return isRoleId(id) && Array.isArray(roles) && roles.some((owned: unknown) =>
-          owned && typeof owned === 'object' && !Array.isArray(owned) && 'id' in owned &&
-          isRoleId(owned.id) && String(owned.id) === String(id)
-        );
+        return isRoleId(id) && Array.isArray(roles) && roles.some(owned => {
+          const ownedId = actorRoleId(owned);
+          return isRoleId(ownedId) && String(ownedId) === String(id);
+        });
       })
     )
   );

@@ -89,6 +89,56 @@ for (const mode of ['owned', 'host']) {
       assert(api.hasTransitionRoleAuthorization(allowed, { roles: [{ id: 7 }] }, numeric));
     });
 
+    for (const initialMatch of [false, true]) {
+      const outcome = initialMatch ? 'grants' : 'denies';
+      it(outcome + ' view and edit using the first membership ID across grants', () => {
+        for (const method of ['hasViewAccess', 'hasEditAccess'] as const) {
+          let reads = 0;
+          const membership = Object.freeze({
+            get id() {
+              return (++reads === 1) === initialMatch ? editor.id : other.id;
+            },
+          });
+          const grants = { authorization: { editRoles: ['Editor', 'Editor'] } };
+          assert.equal(api[method](brand, {}, [membership], grants), initialMatch);
+          assert.equal(reads, 1);
+        }
+      });
+
+      it(outcome + ' transitions using the validated name without rereading the list', () => {
+        let reads = 0;
+        const names = Object.freeze(Object.defineProperty([], '0', {
+          get() {
+            return (++reads === 1) === initialMatch ? 'Editor' : 'Viewer';
+          },
+        }));
+        assert.equal(api.hasTransitionRoleAuthorization(step(names), { roles: [editor] }, brand), initialMatch);
+        assert.equal(reads, 1);
+      });
+
+      it(outcome + ' transitions using the first membership ID across grants', () => {
+        let reads = 0;
+        const membership = {
+          get id() {
+            return (++reads === 1) === initialMatch ? editor.id : other.id;
+          },
+        };
+        const user = { roles: [membership] };
+        assert.equal(api.hasTransitionRoleAuthorization(step(['Editor', 'Editor']), user, brand), initialMatch);
+        assert.equal(reads, 1);
+      });
+    }
+
+    it('skips membership reads for direct grants and rejects sparse transition lists', () => {
+      const unused = { get id(): string { throw new Error('Unexpected membership read'); } };
+      const direct = { authorization: { edit: 'Sam', editRoles: ['Editor'] } };
+      assert(api.hasEditAccess(brand, { username: 'Sam' }, [unused], direct));
+      assert(api.hasViewAccess(brand, { username: 'Sam' }, [unused], direct));
+      const sparse = ['Editor'];
+      sparse.length = 2;
+      assert(!api.hasTransitionRoleAuthorization(step(sparse), { roles: [editor] }, brand));
+    });
+
     it('honours injected lookups and resolves the current host receiver at call time', () => {
       const hook = {
         getRole(active: BrandingModel, name: string) {
