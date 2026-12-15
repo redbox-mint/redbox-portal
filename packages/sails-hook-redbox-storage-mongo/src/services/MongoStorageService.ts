@@ -34,6 +34,7 @@ import {
   DatastreamService,
   StorageService,
   type FigshareArticleScope,
+  MongoFigshareAdminPreviewStore,
   isRecordFilterFieldPath,
   type RecordQueryOptions,
   StorageServiceResponse,
@@ -395,6 +396,7 @@ export namespace Services {
       'getLifecycleTombstones',
       'getMeta',
       'setRecordFields',
+      'getFigshareAdminPreviewStore',
       'scanFigshareRecords',
       'findFigshareArticleRecords',
       'hasFigshareArticleReference',
@@ -1016,6 +1018,7 @@ export namespace Services {
         { ...indexBuildOptions, partialFilterExpression: { 'savedRevisionHookIntent.token': { $exists: true } } }
       );
       await this.createIndices(this.db);
+      await this.getFigshareAdminPreviewStore().ensureIndexes();
       this.gridFsBucket = new GridFSBucket(this.db);
       this.recordCol = recordCol;
       this.deletedRecordCol = this.db.collection<MongoRecordDocument>(DeletedRecord.tableName);
@@ -2331,6 +2334,10 @@ export namespace Services {
         .find({ lifecycleState: { $in: normalizedStates } })
         .limit(boundedLimit)
         .toArray()) as unknown as DeletedRecordModel[];
+    }
+
+    public getFigshareAdminPreviewStore() {
+      return new MongoFigshareAdminPreviewStore(this.db);
     }
 
     public async scanFigshareRecords(afterOid: string, limit: number): Promise<RecordModel[]> {

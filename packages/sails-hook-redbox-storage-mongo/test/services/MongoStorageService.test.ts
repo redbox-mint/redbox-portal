@@ -342,6 +342,7 @@ describe('MongoStorageService', function () {
       createIndex: sandbox.stub().resolves(),
       createIndexes: sandbox.stub().resolves([]),
     };
+    const previewCollection = { createIndexes: sandbox.stub().resolves([]) };
     const deletedCollection = {
       createIndexes: sandbox.stub().resolves([]),
     };
@@ -365,6 +366,7 @@ describe('MongoStorageService', function () {
         return recordCollection;
       }
       if (name === 'deletedrecord') return deletedCollection;
+      if (name === 'figshareadminpreview') return previewCollection;
       if (name === 'recordidentity') return identityCollection;
       if (name === 'recordschemaartifact') {
         return artifactCollection;
@@ -390,6 +392,7 @@ describe('MongoStorageService', function () {
         { socketTimeoutMS: 0, maxTimeMS: 0 }
       )
     ).to.be.true;
+    expect(previewCollection.createIndexes.calledOnce).to.be.true;
     expect(recordCollection.createIndexes.calledOnceWith(mockSails.config.storage.mongodb.indices)).to.be.true;
     expect(deletedCollection.createIndexes.calledOnceWith(mockSails.config.storage.mongodb.deletedRecordIndices)).to.be
       .true;

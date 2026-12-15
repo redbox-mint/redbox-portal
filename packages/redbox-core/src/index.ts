@@ -303,6 +303,7 @@ export * from './api-routes';
 export * from './reporting';
 export * from './RecordWriteOptions';
 export * from './model/storage/FigshareSyncModel';
+export { MongoFigshareAdminPreviewStore, type FigshareAdminPreviewStore } from './services/figshare-v2/admin-preview-store';
 export { EmailTemplateError, EmailTemplateConflictError } from './services/EmailTemplateService';
 export type { EmailTemplateContent, ResolvedEmailTemplate, EmailTemplateErrorCode } from './services/EmailTemplateService';
 export type { EmailRenderContext } from './services/EmailService';
