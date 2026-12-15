@@ -112,7 +112,13 @@
           }
         </dd>
         <dt>{{ 'figshare-admin-next' | i18next }}</dt>
-        <dd>{{ (preview.work.kind === 'observe' ? 'figshare-admin-binding-next' : 'figshare-admin-step-' + preview.nextStep) | i18next }}</dd>
+        <dd>
+          @if (action === 'confirm-publication-return' && preview.before.status === 'queued') {
+            {{ 'figshare-admin-return-queued' | i18next }}
+          } @else {
+            {{ (preview.work.kind === 'observe' ? 'figshare-admin-binding-next' : 'figshare-admin-step-' + preview.nextStep) | i18next }}
+          }
+        </dd>
         <dt>{{ reasonKey | i18next }}</dt>
         <dd>{{ reason.trim() }}</dd>
       </dl>
@@ -123,7 +129,11 @@
       @let rejected = request?.outcome === 'rejected';
       @let info = action === 'resume' || action === 'link' || action === 'bind-file' || rejected;
       <p class="alert" [class.alert-info]="info" [class.alert-warning]="!info">
-        {{ (rejected ? 'figshare-admin-impact-rejected' : 'figshare-admin-impact-' + action) | i18next }}
+        @if (action === 'confirm-publication-return' && inspection().summary.status === 'queued') {
+          {{ (rejected ? 'figshare-admin-impact-rejected-queued' : 'figshare-admin-impact-return-queued') | i18next }}
+        } @else {
+          {{ (rejected ? 'figshare-admin-impact-rejected' : 'figshare-admin-impact-' + action) | i18next }}
+        }
       </p>
       <p>{{ 'figshare-admin-review-pause' | i18next }}</p>
       @if (file) {

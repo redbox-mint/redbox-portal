@@ -85,9 +85,9 @@
         @if (success(); as saved) {
           <div role="status" class="alert alert-success">
             <h3 class="h6" tabindex="-1" #outcome>{{ 'figshare-admin-outcome-' + saved.action | i18next }}</h3>
-            <p>{{ 'figshare-admin-outcome-' + saved.action + '-next' | i18next }}</p>
+            @if (successNext(); as next) { <p>{{ next | i18next }}</p> }
             <p>{{ 'figshare-admin-review-reference' | i18next }} <code>{{ saved.reference }}</code></p>
-            <button type="button" class="btn btn-outline-secondary" (click)="restoreFocus()">{{ 'figshare-admin-review-dismiss' | i18next }}</button>
+            <button type="button" class="btn btn-outline-secondary mt-2" (click)="restoreFocus()">{{ 'figshare-admin-review-dismiss' | i18next }}</button>
           </div>
         }
         @if (data) {
@@ -105,7 +105,8 @@
                 <i [class]="'fa fa-fw fa-' + guidance.icon" aria-hidden="true"></i>
                 {{ 'figshare-admin-condition-' + (rejected ? 'rejected' : reason) | i18next }}
               </h3>
-              <p class="mb-0">{{ (waiting ? 'figshare-admin-block-publication-queued' : rejected ? 'figshare-admin-block-rejected' : reasonKey(reason)) | i18next }}</p>
+              @let rejection = s.status === 'queued' ? 'figshare-admin-block-rejected-queued' : 'figshare-admin-block-rejected';
+              <p class="mb-0">{{ (waiting ? 'figshare-admin-block-publication-queued' : rejected ? rejection : reasonKey(reason)) | i18next }}</p>
               @if (waiting) {
                 <p class="mt-2 mb-0">{{ 'figshare-admin-upload-queued' | i18next }}</p>
               } @else if (!selection() && reason === 'interrupted_upload') {

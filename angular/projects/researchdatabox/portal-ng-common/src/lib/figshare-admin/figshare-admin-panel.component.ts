@@ -47,6 +47,17 @@ export class FigshareAdminPanelComponent implements OnInit, OnChanges, OnDestroy
   protected readonly expanded = signal(false);
   protected readonly busy = signal<'inspect' | 'reconcile' | null>(null);
   protected readonly inspection = signal<FigshareInspection | null>(null);
+  protected readonly successNext = computed(() => {
+    const saved = this.success();
+    if (!saved) return null;
+    if (saved.action === 'confirm-publication-return') {
+      const data = this.inspection();
+      if (!data) return null;
+      if (data.summary.status === 'queued') return 'figshare-admin-return-queued';
+      if (data.summary.leaseActive || data.actionBlocks.resume || !data.availableActions.includes('resume')) return null;
+    }
+    return 'figshare-admin-outcome-' + saved.action + '-next';
+  });
   protected readonly files = computed(() => {
     const data = this.inspection();
     if (!data) return [];
@@ -236,7 +247,8 @@ export class FigshareAdminPanelComponent implements OnInit, OnChanges, OnDestroy
       next: ({ data, pending }) => {
         if (sequence !== this.sequence || oid !== this.oid) return;
         const corrections = correctionsFor(data);
-        this.corrections = corrections.filter(item => !item.hidden);
+        const returnQueued = this.success()?.action === 'confirm-publication-return' && data.summary.status === 'queued';
+        this.corrections = corrections.filter(item => !item.hidden && !(returnQueued && item.action === 'resume'));
         const selected = this.selection();
         if (prior && selected) {
           const next = refreshedSelection(prior, data, selected);

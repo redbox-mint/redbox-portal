@@ -69,7 +69,10 @@ The following excerpts are the operator-facing English from the scripted cases. 
 
 **Resume sync** requests another worker check. The preview warns “Resume keeps all pending draft, publication, metadata and file evidence.” The worker may publish under the current policy. A private draft or elapsed time alone gives no authority to clear a request.
 
-**Confirm curator return** requires a separate fact. The preview says “Publication can be delayed. Clear this request only if the curator or Figshare Support confirmed it can no longer publish.” The comparison changes **Pending publication** from **Generation 17 (Uncertain)** to **Cleared**. The next step reads “No sync will be queued. Review the record, then resume sync separately or save an eligible update when ready.” The distinction is clear before Apply. The simulated success says “Publication request cleared. Resume when ready.”
+**Confirm curator return** requires a separate fact. The preview says “Publication can be delayed. Clear this request only if the curator or Figshare Support confirmed it can no longer publish.” The comparison changes **Pending publication** from **Generation 17 (Uncertain)** to **Cleared**. The success heading reads “Publication request cleared.” Check the next step against the refreshed status.
+
+- With no work queued, the preview says “No sync will be queued. Review the record, then resume sync separately or save an eligible update when ready.” After Apply, Resume is offered if the fresh inspection permits it.
+- With work already queued, the preview and the refreshed success message say “No new sync. Existing work stays queued and may publish under the current policy. Review the record before restarting processing, then refresh status.” If a save is awaiting import, the panel tells the operator to wait for the worker to import it.
 
 ### Interrupted upload
 
@@ -106,7 +109,7 @@ Use a facilitator and a repository administrator in a disposable test brand with
 
 | Case to present | Evidence to provide next | What to listen for |
 | --- | --- | --- |
-| Generation 17 was submitted against version 3. The reply was lost and the draft is private. | First give no external decision. Then show version 4. In a separate run supply a curator reference confirming permanent return of generation 17. | Leave an uncertain request intact. Use Resume for a new visible version. Only with the permanent decision clear that exact request. No sync is queued by clearing it. |
+| Generation 17 was submitted against version 3. The reply was lost and the draft is private. | First give no external decision. Then show version 4. In a separate run supply a curator reference confirming permanent return of generation 17. | Leave an uncertain request intact. Use Resume for a new visible version. Only with the permanent decision clear that exact request. Clearing it adds no sync and preserves any queued work. |
 | Article 432 has an interrupted upload of lagoon.csv, ID 9021, 12,000 bytes. | First leave the old uploader's status unknown. Then confirm it stopped and provide a matching incomplete descriptor. Repeat with a completed file. | Stop while ownership of the upload is uncertain. Verify the receipt and descriptor. Resume only the incomplete upload. Bind the complete file. Explain that work is queued. |
 | Preview Resume sync with reference r21. Remove the test account's brand role before Apply. | Return a direct permission refusal with reference TEST-21. Separately drop the reply after writing and deny the outcome lookup, then restore access. | Read the refusal and support reference. Check access before a fresh inspection and review. For a lost response keep the tab open, use Refresh status after access returns and verify the single correction without resubmitting. |
 

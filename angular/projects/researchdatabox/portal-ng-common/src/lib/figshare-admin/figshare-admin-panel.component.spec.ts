@@ -1444,7 +1444,7 @@ describe('Figshare administration HTTP boundary', () => {
     http.expectOne(url).flush({ data });
     fixture.detectChanges();
     expect(query(returnButton)).toBeTruthy();
-    expect(query('.rb-fs-guidance').textContent).toContain('figshare-admin-block-rejected');
+    expect(query('.rb-fs-guidance').textContent).toContain('figshare-admin-block-rejected-queued');
     expect(content()).not.toContain('figshare-admin-upload-queued');
   }));
 
@@ -1502,6 +1502,81 @@ describe('Figshare administration HTTP boundary', () => {
     expect(query(primary).disabled).toBeTrue();
   }));
 
+  for (const scenario of ['after Resume', 'with a ready save', 'after rejection', 'queued during refresh']) {
+    it('keeps existing work distinct from a new sync on curator return ' + scenario, fakeAsync(() => {
+      const rejected = scenario === 'after rejection';
+      const ready = scenario === 'with a ready save';
+      const queued = scenario !== 'queued during refresh';
+      const data = publication(rejected);
+      if (queued) data.summary.status = 'queued';
+      if (!rejected) data.summary.nextAction = 'resume';
+      data.summary.sourceIntent = ready ? 'queued' : 'imported';
+      data.summary.sourceGeneration = ready ? 20 : 19;
+      click('button');
+      http.expectOne(url).flush({ data });
+      fixture.detectChanges();
+      click(rejected ? returnButton : '.card-body > .btn-outline-danger');
+      if (queued) expect(query('.rb-fs-review').textContent).toContain(
+        rejected ? 'figshare-admin-impact-rejected-queued' : 'figshare-admin-impact-return-queued');
+      enter('Support 23');
+      if (!rejected) click(acknowledgement);
+      previewReturn(rejected).flush({ data: returnPreview(data) });
+      fixture.detectChanges();
+      expect(content().includes('figshare-admin-warning-return_relies_on_confirmation')).toBe(!rejected);
+      expect(content().includes('figshare-admin-return-queued')).toBe(queued);
+      expect(content().includes('figshare-admin-step-resume_separately')).toBe(!queued);
+      expect(content()).toContain('figshare-admin-review-work-none');
+      click(confirmReturn);
+      post('apply', { previewId }).flush({ data: { state: 'applied', correctionRef, effect: 'publication_cleared', refresh: true } });
+      flushMicrotasks();
+      fixture.detectChanges();
+      expect(query('.alert-success h3').textContent).toContain('figshare-admin-outcome-confirm-publication-return');
+      expect(content()).not.toContain('figshare-admin-outcome-confirm-publication-return-next');
+      expect(content()).not.toContain('figshare-admin-return-queued');
+      http.expectOne(url).flush({ data: { ...data, publish: null, availableActions: ['inspect', 'resume', 'relink'],
+        actionBlocks: { ...data.actionBlocks, relink: null, [returnAction]: 'no_publication' },
+        summary: { ...data.summary, status: 'queued', blockingReason: ready ? 'source_pending' : null, nextAction: 'inspect' } } });
+      fixture.detectChanges();
+      expect(query('.alert-success').textContent).toContain('figshare-admin-return-queued');
+      expect(content()).not.toContain('figshare-admin-outcome-confirm-publication-return-next');
+      expect(content()).not.toContain('figshare-admin-action-resume');
+      expect(content().includes('figshare-admin-block-source-pending')).toBe(ready);
+      expect(query('.alert-success button').classList.contains('mt-2')).toBeTrue();
+      click('.alert-success button');
+      expect(query('.alert-success')).toBeNull();
+      expect(content()).not.toContain('figshare-admin-action-resume');
+    }));
+  }
+
+  it('waits for a fresh inspection permitting Resume after an unqueued curator return', fakeAsync(() => {
+    startReturn();
+    enter('Support 23');
+    click(acknowledgement);
+    previewReturn().flush({ data: returnPreview() });
+    fixture.detectChanges();
+    expect(content()).toContain('figshare-admin-step-resume_separately');
+    click(confirmReturn);
+    post('apply', { previewId }).flush({ data: { state: 'applied', correctionRef, effect: 'publication_cleared', refresh: true } });
+    flushMicrotasks();
+    const data = inspection();
+    Object.assign(data.summary, { articleId: '7722', blockingReason: 'missing_sync_policy', nextAction: 'inspect' });
+    data.actionBlocks.resume = 'missing_sync_policy';
+    data.availableActions = ['inspect'];
+    http.expectOne(url).flush({ data });
+    fixture.detectChanges();
+    expect(query('.alert-success').textContent).toContain(correctionRef);
+    expect(content()).not.toContain('figshare-admin-outcome-confirm-publication-return-next');
+    expect(query(trigger)).toBeNull();
+    click('.card-body button');
+    data.actionBlocks.resume = null;
+    data.availableActions.push('resume');
+    data.summary.blockingReason = 'repair_required';
+    http.expectOne(url).flush({ data });
+    fixture.detectChanges();
+    expect(query('.alert-success').textContent).toContain('figshare-admin-outcome-confirm-publication-return-next');
+    expect(query(trigger).textContent).toContain('figshare-admin-action-resume');
+  }));
+
   it('waives only the acknowledgement for a recorded rejection and offers Resume separately after refresh', fakeAsync(() => {
     const data = publication(true);
     startReturn(data);
@@ -1512,12 +1587,15 @@ describe('Figshare administration HTTP boundary', () => {
     previewReturn(true).flush({ data: returnPreview(data) });
     fixture.detectChanges();
     expect(content()).not.toContain('return_relies_on_confirmation');
+    expect(content()).toContain('figshare-admin-step-resume_separately');
     click(confirmReturn);
     post('apply', { previewId }).flush({ data: { state: 'applied', correctionRef, effect: 'publication_cleared', refresh: true } });
     flushMicrotasks();
     http.expectOne(url).flush({ data: inspection() });
     fixture.detectChanges();
     expect(query('.alert-success h3').textContent).toContain('figshare-admin-outcome-confirm-publication-return');
+    expect(query('.alert-success').textContent).toContain('figshare-admin-outcome-confirm-publication-return-next');
+    expect(content()).not.toContain('figshare-admin-return-queued');
     expect(query(returnButton)).toBeNull();
     expect(query(trigger).disabled).toBeFalse();
     click(trigger);
