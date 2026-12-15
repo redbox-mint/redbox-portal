@@ -5,11 +5,14 @@ function identifier(value: unknown): value is string {
   return typeof value === 'string' && value.length > 0 && value.trim() === value;
 }
 
-function identity(record: Record<string, unknown> | undefined) {
+function identity(
+  record: Record<string, unknown> | undefined,
+  captured?: { meta: object; brandId: string; type: string }
+) {
   const oid = record?.redboxOid;
   const meta = record?.metaMetadata;
   if (!record || !meta || typeof meta !== 'object' || !('brandId' in meta) || !('type' in meta)) return;
-  const { brandId, type } = meta;
+  const { brandId, type } = captured?.meta === meta ? captured : meta;
   if (!identifier(brandId) || !identifier(type)) return;
 
   // Lodash paths may resolve a literal dotted key before the nested property.
@@ -39,7 +42,7 @@ export function checkedSavedRecord(
   unavailableErrorLanguageCode = '@record-unavailable'
 ): RecordModel {
   const original = identity(saved);
-  const candidate = saved === record ? original : identity(record);
+  const candidate = saved === record || !original ? original : identity(record, original);
   if (
     !identifier(oid) ||
     !saved ||

@@ -25,7 +25,14 @@ for (const mode of ['host', 'owned']) {
   describe(`Workflow fields (${mode})`, () => {
     let service: Pick<
       Services.Trigger,
-      'preserveSavedFields' | 'patchRecordFields' | 'rejectOperation' | 'normalizeDateOnlyFields' | 'runHooksSync'
+      | 'preserveSavedFields'
+      | 'patchRecordFields'
+      | 'rejectOperation'
+      | 'normalizeDateOnlyFields'
+      | 'runHooksSync'
+      | 'applyFieldLevelPermissions'
+      | 'validateFieldUsingRegex'
+      | 'validateFieldMapUsingRegex'
     >;
     let restore: () => void;
     let getMeta: sinon.SinonStub;
@@ -75,6 +82,104 @@ for (const mode of ['host', 'owned']) {
         cleanupServiceTestGlobals();
       }
     });
+
+    for (const method of ['preserveSavedFields', 'applyFieldLevelPermissions'] as const) {
+      it(`${method} uses configured array and quoted paths on both records`, async () => {
+        const path = 'metadata.rows[0]["custom.name/~"]';
+        const make = (value: string) => ({
+          ...sample(),
+          metadata: { rows: [{ 'custom.name/~': value }] },
+          [path]: 'decoy ' + value,
+        });
+        const record = make('submitted');
+        getMeta.resolves(make('saved'));
+        await service[method]('id', record, { fields: [path], fieldDBNames: [path] }, {});
+        assert.equal(record.metadata.rows[0]['custom.name/~'], 'saved');
+        assert.equal(record[path], 'decoy submitted');
+      });
+    }
+
+    it('removes an absent saved field despite matching literal keys', async () => {
+      const record = { ...sample(), 'metadata.value': 'decoy' };
+      getMeta.resolves({ ...sample(), metadata: {}, 'metadata.value': 'other' });
+      await service.preserveSavedFields('id', record, { fields: ['metadata.value'] });
+      assert(!Object.hasOwn(record.metadata, 'value'));
+      assert.equal(record['metadata.value'], 'decoy');
+    });
+
+    it('patches, normalizes and unsets nested fields without changing literal keys', async () => {
+      const record = { ...sample(), 'metadata.value': 'decoy', 'metadata.date': 'invalid' };
+      await service.patchRecordFields('id', record, { patch: '{"metadata.value":{"count":5}}' });
+      assert.equal(record.metadata.value.count, 5);
+      service.normalizeDateOnlyFields('id', record, dateOptions);
+      assert.equal(record.metadata.date, '2026-11-27');
+      await service.patchRecordFields('id', record, { unset: ['metadata.value'] });
+      assert(!Object.hasOwn(record.metadata, 'value'));
+      assert.equal(record['metadata.value'], 'decoy');
+      assert.equal(record['metadata.date'], 'invalid');
+    });
+
+    it('writes cleaned string arrays back to the validated path', async () => {
+      const record = { metadata: { codes: [' ok ', ' '] }, 'metadata.codes': [' ok '] };
+      await service.validateFieldUsingRegex('id', record, {
+        fieldDBName: 'metadata.codes',
+        arrayOfStrings: true,
+        regexPattern: '^ok$',
+        stripBlankEntries: true,
+        trimLeadingAndTrailingSpacesBeforeValidation: true,
+      });
+      assert.deepEqual(record.metadata.codes, ['ok']);
+      assert.deepEqual(record['metadata.codes'], [' ok ']);
+    });
+
+    for (const method of ['validateFieldUsingRegex', 'validateFieldMapUsingRegex'] as const) {
+      it(`${method} checks and trims nested row fields despite valid decoys`, async () => {
+        const row = { details: { code: 'wrong' }, 'details.code': ' ok ' };
+        const record = { metadata: { rows: [row] }, 'metadata.rows': [{ details: { code: 'ok' } }] };
+        const field = { name: 'rows', arrayObjFieldDBName: 'details.code', regexPattern: '^ok$', allowNulls: false };
+        const options = {
+          ...field,
+          fieldDBName: 'metadata.rows',
+          trimLeadingAndTrailingSpacesBeforeValidation: true,
+          forceRun: true,
+          fieldObjectList: [field],
+          errorLanguageCode: '@invalid',
+        };
+        await assert.rejects(service[method]('id', record, options), RBValidationError);
+        row.details.code = ' ok ';
+        await service[method]('id', record, options);
+        assert.equal(row.details.code, 'ok');
+        assert.equal(row['details.code'], ' ok ');
+      });
+    }
+
+    for (const method of ['preserveSavedFields', 'patchRecordFields'] as const) {
+      it(`${method} captures shared metadata once and checks each outer identity independently`, async () => {
+        const saved = sample();
+        const brand = sinon.stub().returns('test brand');
+        const type = sinon.stub().returns('test type');
+        Object.defineProperties(saved.metaMetadata, { brandId: { get: brand }, type: { get: type } });
+        getMeta.resolves(saved);
+        const record = { ...sample(), metaMetadata: saved.metaMetadata };
+        record.metadata.value.count = 5;
+        const options = { ...patch, fields: ['metadata.value'] };
+        await service[method]('id', record, options);
+        assert.equal(brand.callCount, 1);
+        assert.equal(type.callCount, 1);
+        if (method === 'patchRecordFields') {
+          assert.deepEqual(Reflect.get(record.metadata, 'copy'), ['id', 'test brand', 'test type']);
+        } else assert.equal(record.metadata.value.count, 1);
+        for (const conflict of [
+          { redboxOid: 'other' },
+          { 'metaMetadata.brandId': 'other' },
+          { 'metaMetadata.type': 'other' },
+        ]) {
+          await assert.rejects(service[method]('id', { ...record, ...conflict }, options), RBValidationError);
+        }
+        assert.equal(brand.callCount, 4);
+        assert.equal(type.callCount, 4);
+      });
+    }
 
     it('restores isolated data, clears absent paths and accepts an omitted candidate OID', async () => {
       const saved = sample();

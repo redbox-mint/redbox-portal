@@ -187,10 +187,11 @@ export namespace Services {
       if (!hasFieldEditPermission(user, options)) {
         const previousRecord = await this.input.records.getMeta(oid);
         for (const fieldDBName of fieldDBNames) {
-          const previousData = _.get(previousRecord, fieldDBName);
+          const path = _.toPath(fieldDBName);
+          const previousData = _.get(previousRecord, path);
 
           if (previousData != null && String(previousData).trim() != '') {
-            _.set(record, fieldDBName, previousData);
+            _.set(record, path, previousData);
             this.updateChronicle({ triggerRestoredField: true });
           }
         }
@@ -287,8 +288,8 @@ export namespace Services {
       const hasValue = function (data: unknown) {
         return data !== '' && data !== null && data !== undefined;
       };
-      const evaluate = function (element: Record<string, unknown>, fieldName: string) {
-        let value = String(_.get(element, fieldName, ''));
+      const evaluate = function (element: Record<string, unknown>, path: string[]) {
+        let value = String(_.get(element, path, ''));
 
         if (trimLeadingAndTrailingSpacesBeforeValidation) {
           value = _.trim(value);
@@ -303,14 +304,15 @@ export namespace Services {
         }
 
         if (trimLeadingAndTrailingSpacesBeforeValidation) {
-          _.set(element, fieldName, value);
+          _.set(element, path, value);
         }
 
         return true;
       };
 
       // get the data
-      const data = _.get(record, fieldDBName);
+      const fieldPath = _.toPath(fieldDBName);
+      const data = _.get(record, fieldPath);
 
       // early checks
       if (!hasValue(data) && !allowNulls) {
@@ -329,8 +331,9 @@ export namespace Services {
       // evaluate the record field against the regex
       if (_.isArray(data)) {
         if (arrayObjFieldDBName) {
+          const innerPath = _.toPath(arrayObjFieldDBName);
           for (const row of data as Array<Record<string, unknown>>) {
-            if (!evaluate(row, arrayObjFieldDBName)) {
+            if (!evaluate(row, innerPath)) {
               throw getError();
             }
           }
@@ -373,11 +376,11 @@ export namespace Services {
             throw getError(emptyErrorLanguageCode || undefined);
           }
           if (stripBlankEntries || trimLeadingAndTrailingSpacesBeforeValidation) {
-            _.set(record as Record<string, unknown>, fieldDBName, cleaned);
+            _.set(record as Record<string, unknown>, fieldPath, cleaned);
           }
         }
       } else {
-        if (!evaluate(record as Record<string, unknown>, fieldDBName)) {
+        if (!evaluate(record as Record<string, unknown>, fieldPath)) {
           throw getError();
         }
       }
@@ -453,11 +456,12 @@ export namespace Services {
           regexPattern: string,
           caseSensitive: boolean
         ) {
+          const path = _.toPath(fieldName);
           let value = '';
           if (_.isString(element) && fieldName == '') {
             value = element;
           } else if (fieldName != '') {
-            value = _.get(element, fieldName);
+            value = _.get(element, path);
           }
 
           if (trim) {
@@ -473,7 +477,7 @@ export namespace Services {
           }
 
           if (trim && _.isObject(element) && fieldName != '') {
-            _.set(element, fieldName, value);
+            _.set(element, path, value);
           }
 
           return true;
@@ -487,7 +491,7 @@ export namespace Services {
           const fieldLabel = String(_.get(field, 'label', ''));
           const fieldErrorLabel = String(_.get(field, 'errorLabel', ''));
           // get the data
-          const data = _.get(record, 'metadata.' + fieldName);
+          const data = _.get(record, _.toPath('metadata.' + fieldName));
           // caseSensitive default is true - is only false when set to bool false or string 'false'
           const caseSensitive = String(_.get(field, 'caseSensitive', true)) !== 'false';
 
@@ -536,7 +540,8 @@ export namespace Services {
 
       const saved = await this.matchingSavedRecord(oid, record, unavailableErrorLanguageCode);
 
-      for (const fieldPath of fields) {
+      for (const field of fields) {
+        const fieldPath = _.toPath(field);
         if (_.has(saved, fieldPath)) {
           _.set(record, fieldPath, structuredClone(_.get(saved, fieldPath)));
         } else {
@@ -568,9 +573,9 @@ export namespace Services {
           ? await this.matchingSavedRecord(oid, record)
           : undefined;
         const patch = JSON.parse(_.template(options.patch)({ record, original }));
-        for (const [path, value] of Object.entries(patch)) _.set(record, path, value);
+        for (const [path, value] of Object.entries(patch)) _.set(record, _.toPath(path), value);
       }
-      for (const path of options.unset ?? []) _.unset(record, path);
+      for (const path of options.unset ?? []) _.unset(record, _.toPath(path));
       return record;
     }
 
@@ -616,7 +621,8 @@ export namespace Services {
       errorCode: string;
     }) {
       for (const path of options.fields) {
-        const value: unknown = _.get(record, path);
+        const segments = _.toPath(path);
+        const value: unknown = _.get(record, segments);
         if (value == null || value === '') continue;
         const day = normalizeCalendarDateInZone(value, this.input.calendarTimeZone);
         if (!day) {
@@ -626,7 +632,7 @@ export namespace Services {
             displayErrors: [{ detail, code: detail.replace(/^@/, ''), source: { pointer: toJsonPointer(path) } }],
           });
         }
-        _.set(record, path, day);
+        _.set(record, segments, day);
       }
       return record;
     }
