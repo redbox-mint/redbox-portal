@@ -36,6 +36,23 @@ A hook with a requester-dependent `triggerCondition` needs a separate, user-inde
 
 Without an explicit `policyId`, a hook's default ID is its event, phase and function name (for example `onUpdate.pre.validateFigshareRecord`), so rearranging other hooks keeps queued work eligible. Assign explicit `policyId` values when the same Figshare hook function appears more than once in a phase; a warning is logged until you do. Source authorisation is recorded at save time; workers resolve that policy against the current hook configuration and current record. The service identity is not used to reauthorise the original requester. Explicit maintenance writes preserve pending intent without originating new requests.
 
+## Enable the administration page
+
+Sign in as an Admin for the brand. Under **Admin → Integrations → Figshare publishing**, select **Enable Figshare administration for this brand** (`figsharePublishing.administrationEnabled`) and save. This setting defaults to false and does not start or pause the worker.
+
+Brands using the default sidebar now see **Integrations → Figshare synchronisation**. If the brand has saved its own sidebar, open **Admin → Site & content → Admin sidebar** and add the following item to the **Integrations** section. Keep the existing items and save. The portal adds the deployment, brand and portal path to the URL.
+
+```json
+{
+  "id": "figshare-sync",
+  "labelKey": "admin-nav-figshare-sync",
+  "href": "/admin/integrations/figshare/sync",
+  "requiredRoles": ["Admin"]
+}
+```
+
+Only a signed-in Admin for this brand can use the page. Clearing the administration setting hides the link and returns a missing-page response for bookmarks. The queue is a placeholder. The separate `figsharePublishing.migrationEnabled` setting defaults to false and only shows the Migration placeholder. Continue to use the operator commands below.
+
 ## Processing settings
 
 | Setting | Default | Meaning |

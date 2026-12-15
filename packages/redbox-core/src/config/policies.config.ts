@@ -166,6 +166,11 @@ export const policies: PoliciesConfig = {
     renderFont: ['contentSecurityPolicy'],
   },
   ...contractApiPolicies,
+  AdminController: {
+    ...(contractApiPolicies.AdminController as ControllerPolicies),
+    figshareSyncIndex: ['noCache', 'figshareAdminSession',
+      ...defaultPolicies.filter(policy => policy !== 'isWebServiceAuthenticated')],
+  },
   GenerationProfileAdminController: {
     ...(contractApiPolicies.GenerationProfileAdminController as ControllerPolicies),
     page: ['noCache', ...defaultPolicies.filter(policy => policy !== 'isWebServiceAuthenticated'), 'generationModelAdmin'],

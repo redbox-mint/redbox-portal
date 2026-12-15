@@ -902,6 +902,85 @@
         }
       }
     },
+    "@researchdatabox/admin-figshare-sync": {
+      "projectType": "application",
+      "schematics": {
+        "@schematics/angular:component": {
+          "style": "scss"
+        }
+      },
+      "root": "projects/researchdatabox/admin-figshare-sync",
+      "sourceRoot": "projects/researchdatabox/admin-figshare-sync/src",
+      "prefix": "admin-figshare-sync",
+      "architect": {
+        "build": {
+          "builder": "@angular-devkit/build-angular:application",
+          "options": {
+            "outputPath": {
+              "base": "../assets/angular/admin-figshare-sync"
+            },
+            "index": "projects/researchdatabox/admin-figshare-sync/src/index.html",
+            "polyfills": ["zone.js"],
+            "tsConfig": "projects/researchdatabox/admin-figshare-sync/tsconfig.app.json",
+            "styles": ["projects/researchdatabox/admin-figshare-sync/src/styles.scss"],
+            "scripts": [],
+            "browser": "projects/researchdatabox/admin-figshare-sync/src/main.ts"
+          },
+          "configurations": {
+            "production": {
+              "budgets": [
+                {
+                  "type": "initial",
+                  "maximumWarning": "500kb",
+                  "maximumError": "10mb"
+                },
+                {
+                  "type": "anyComponentStyle",
+                  "maximumWarning": "2kb",
+                  "maximumError": "4kb"
+                }
+              ],
+              "outputHashing": "all"
+            },
+            "development": {
+              "optimization": false,
+              "extractLicenses": false,
+              "sourceMap": true,
+              "namedChunks": true
+            }
+          },
+          "defaultConfiguration": "production"
+        },
+        "serve": {
+          "builder": "@angular-devkit/build-angular:dev-server",
+          "configurations": {
+            "production": {
+              "buildTarget": "@researchdatabox/admin-figshare-sync:build:production"
+            },
+            "development": {
+              "buildTarget": "@researchdatabox/admin-figshare-sync:build:development"
+            }
+          },
+          "defaultConfiguration": "development"
+        },
+        "extract-i18n": {
+          "builder": "@angular-devkit/build-angular:extract-i18n",
+          "options": {
+            "buildTarget": "@researchdatabox/admin-figshare-sync:build"
+          }
+        },
+        "test": {
+          "builder": "@angular-devkit/build-angular:karma",
+          "options": {
+            "polyfills": ["zone.js", "zone.js/testing"],
+            "karmaConfig": "projects/researchdatabox/admin-figshare-sync/karma.conf.js",
+            "tsConfig": "projects/researchdatabox/admin-figshare-sync/tsconfig.spec.json",
+            "styles": ["projects/researchdatabox/admin-figshare-sync/src/styles.scss"],
+            "scripts": []
+          }
+        }
+      }
+    },
     "@researchdatabox/dashboard-config-editor": {
       "projectType": "application",
       "schematics": {

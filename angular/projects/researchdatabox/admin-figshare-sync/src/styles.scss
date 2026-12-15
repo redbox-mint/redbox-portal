@@ -1,0 +1,14 @@
+admin-figshare-sync {
+  display: block;
+  overflow-wrap: anywhere;
+
+  .nav-tabs .nav-link {
+    white-space: normal;
+    min-height: 32px;
+  }
+
+  [role="tabpanel"]:focus-visible {
+    outline: 2px solid var(--admin-primary, #0d6efd);
+    outline-offset: 3px;
+  }
+}

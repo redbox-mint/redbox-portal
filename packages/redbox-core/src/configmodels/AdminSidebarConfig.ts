@@ -287,6 +287,7 @@ export const DEFAULT_ADMIN_SIDEBAR_CONFIG: AdminSidebarConfigData = {
         { id: 'ai-profiles', labelKey: 'admin-nav-ai-profiles', href: '/admin/ai-profiles', requiredRoles: ['Admin'] },
         { id: 'mcp-connect', labelKey: 'mcp-connect-title', href: '/admin/mcp', requiredRoles: ['Admin', 'Librarians'] },
         { id: 'figsharepublishing', labelKey: 'admin-nav-figsharepublishing', requiredRoles: ['Admin'], href: '/admin/appconfig/edit/figsharePublishing' },
+        { id: 'figshare-sync', labelKey: 'admin-nav-figshare-sync', requiredRoles: ['Admin'], href: '/admin/integrations/figshare/sync' },
         { id: 'onipublishing', labelKey: 'admin-nav-onipublishing', requiredRoles: ['Admin'], href: '/admin/appconfig/edit/oniPublishing' },
         { id: 'doipublishing', labelKey: 'admin-nav-doipublishing', requiredRoles: ['Admin'], href: '/admin/appconfig/edit/doiPublishing' },
         { id: 'raidpublishing', labelKey: 'admin-nav-raidpublishing', requiredRoles: ['Admin'], href: '/admin/appconfig/edit/raidPublishing' },

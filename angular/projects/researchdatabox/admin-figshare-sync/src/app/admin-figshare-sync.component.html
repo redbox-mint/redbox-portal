@@ -1,0 +1,51 @@
+@if (loadError) {
+  <div class="alert alert-danger" role="alert">
+    {{ loadError }}
+    <button type="button" class="btn btn-outline-secondary" [disabled]="loadPending" (click)="retryLoad()">
+      {{ 'admin-retry' | i18next }}
+    </button>
+  </div>
+} @else if (isReady) {
+  <nav class="rb-admin-crumbs" [attr.aria-label]="'admin-breadcrumb-label' | i18next">
+    <ol>
+      <li><a [href]="brandingAndPortalUrl + '/admin'">{{ 'menu-admin' | i18next }}</a></li>
+      <li>{{ 'admin-nav-integrations' | i18next }}</li>
+      <li><span aria-current="page">{{ 'admin-nav-figshare-sync' | i18next }}</span></li>
+    </ol>
+  </nav>
+  <header class="rb-admin-page-header">
+    <div>
+      <h1 id="figshare-sync-heading">{{ 'admin-nav-figshare-sync' | i18next }}</h1>
+      <p>{{ 'figshare-admin-page-description' | i18next }}</p>
+    </div>
+    <div class="rb-admin-page-actions">
+      <a class="btn btn-outline-secondary" [href]="brandingAndPortalUrl + '/admin/appconfig/edit/figsharePublishing'">
+        {{ 'figshare-vocab-publishing-settings' | i18next }}
+      </a>
+    </div>
+  </header>
+  <div class="nav nav-tabs mb-3" role="tablist" rbAdminTabs aria-labelledby="figshare-sync-heading">
+    <button class="nav-link" type="button" role="tab" id="figshare-tab-queue" aria-controls="figshare-panel-queue"
+      [class.active]="activeTab() === 'queue'" [attr.aria-selected]="activeTab() === 'queue'"
+      [tabIndex]="activeTab() === 'queue' ? 0 : -1" (click)="activeTab.set('queue')">
+      {{ 'figshare-admin-tab-queue' | i18next }}
+    </button>
+    @if (migrationEnabled) {
+      <button class="nav-link" type="button" role="tab" id="figshare-tab-migration" aria-controls="figshare-panel-migration"
+        [class.active]="activeTab() === 'migration'" [attr.aria-selected]="activeTab() === 'migration'"
+        [tabIndex]="activeTab() === 'migration' ? 0 : -1" (click)="activeTab.set('migration')">
+        {{ 'figshare-admin-tab-migration' | i18next }}
+      </button>
+    }
+  </div>
+  <section role="tabpanel" id="figshare-panel-queue" aria-labelledby="figshare-tab-queue" tabindex="0"
+    [hidden]="activeTab() !== 'queue'">
+    <p class="rb-admin-empty">{{ 'figshare-admin-queue-placeholder' | i18next }}</p>
+  </section>
+  @if (migrationEnabled) {
+    <section role="tabpanel" id="figshare-panel-migration" aria-labelledby="figshare-tab-migration" tabindex="0"
+      [hidden]="activeTab() !== 'migration'">
+      <p class="rb-admin-empty">{{ 'figshare-admin-migration-placeholder' | i18next }}</p>
+    </section>
+  }
+}
