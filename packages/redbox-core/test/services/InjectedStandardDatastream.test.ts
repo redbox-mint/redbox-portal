@@ -54,6 +54,85 @@ describe('Injected StandardDatastream', function () {
 
   afterEach(() => sinon.restore());
 
+  for (const operation of ['save', 'read']) {
+    describe(`${operation} recovery`, () => {
+      const recover = () =>
+        operation === 'save'
+          ? service.addDatastream('record', file, undefined, authority)
+          : service.getDatastream('record', 'file', authority);
+      const prefix = '.tus/file/parts/';
+      const part = (offset: string) => prefix + offset.padStart(20, '0');
+
+      async function expectRetained() {
+        await assert.rejects(recover());
+        sinon.assert.notCalled(mockPrimaryDisk.putStream);
+        sinon.assert.notCalled(mockPrimaryDisk.put);
+        sinon.assert.notCalled(mockStagingDisk.getStream);
+        sinon.assert.notCalled(mockStagingDisk.delete);
+        sinon.assert.notCalled(mockStagingDisk.deleteAll);
+      }
+
+      it('retains a truncated final object despite a complete sidecar', async () => {
+        mockStagingDisk.getMetaData.resolves({ contentLength: 8 });
+        await expectRetained();
+      });
+
+      for (const [scenario, offset, length] of [
+        ['missing tail', '4', 3],
+        ['stale tail', '4', 6],
+        ['gap', '5', 5],
+        ['overlap', '3', 5],
+        ['malformed offset', '4x', 5],
+        ['empty part', '4', 0],
+        ['unsafe length', '4', Number.MAX_SAFE_INTEGER + 1],
+      ] as const) {
+        it(`retains parts with ${scenario} on the last page`, async () => {
+          mockStagingDisk.exists.withArgs('file').resolves(false);
+          mockStagingDisk.listAll.callsFake(async (path: string, options: { paginationToken?: string }) => {
+            if (path !== prefix) return { objects: [] };
+            return options.paginationToken
+              ? { objects: [{ key: part(offset) }] }
+              : { objects: [{ key: part('0') }], paginationToken: 'next' };
+          });
+          mockStagingDisk.getMetaData.withArgs(part('0')).resolves({ contentLength: 4 });
+          mockStagingDisk.getMetaData.withArgs(part(offset)).resolves({ contentLength: length });
+          await expectRetained();
+        });
+      }
+
+      it('rejects a pagination cycle without opening the parts', async () => {
+        mockStagingDisk.exists.withArgs('file').resolves(false);
+        mockStagingDisk.listAll.resolves({ objects: [], paginationToken: 'same' });
+        await expectRetained();
+        sinon.assert.calledTwice(mockStagingDisk.listAll);
+      });
+
+      it('streams all normalized pages in offset order and checks both prefixes independently', async () => {
+        mockStagingDisk.exists.withArgs('file').resolves(false);
+        const first = part('0').slice(1),
+          second = part('4').slice(1);
+        mockStagingDisk.listAll.callsFake(async (_path: string, options: { paginationToken?: string }) =>
+          options.paginationToken === 'next'
+            ? { objects: [{ name: first }] }
+            : { objects: [{ key: second }], paginationToken: 'next' }
+        );
+        mockStagingDisk.getMetaData.withArgs(first).resolves({ contentLength: 4 });
+        mockStagingDisk.getMetaData.withArgs(second).resolves({ contentLength: 5 });
+        mockStagingDisk.getStream.withArgs(first).callsFake(async () => Readable.from(['test']));
+        mockStagingDisk.getStream.withArgs(second).callsFake(async () => Readable.from(['-data']));
+        let body = '';
+        mockPrimaryDisk.putStream.callsFake(async (_key: string, stream: Readable) => {
+          for await (const chunk of stream) body += chunk;
+        });
+        await recover();
+        assert.equal(body, 'test-data');
+        sinon.assert.callCount(mockStagingDisk.listAll, 4);
+        sinon.assert.calledOnce(mockPrimaryDisk.putStream);
+        sinon.assert.calledTwice(mockStagingDisk.deleteAll);
+      });
+    });
+  }
+
   for (const binding of [
     undefined,
     { redboxActor: 'other', redboxBrand: 'brand', redboxRecord: 'record' },
@@ -120,6 +199,7 @@ describe('Injected StandardDatastream', function () {
       mockStagingDisk.listAll.callsFake(async (prefix: string) => ({
         objects: sidecars && prefix === '.tus/file/parts/' ? [{ key: prefix + '00000000000000000000' }] : [],
       }));
+      mockStagingDisk.getMetaData.resolves({ contentLength: 4 });
       mockStagingDisk.getStream.callsFake(async () => Readable.from(Buffer.from('body')));
       mockStagingDisk.deleteAll.callsFake(async () => {
         sidecars = false;

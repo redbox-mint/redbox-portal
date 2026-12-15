@@ -22,8 +22,9 @@ type PrimaryObjectCheck = {
   via: 'exists' | 'metadata' | 'missing';
 };
 type TusPartPrefixSelection = {
-  prefix?: string;
   partKeys: string[];
+  contentLength: number;
+  signature: string[];
 };
 
 type RecordWithMetadata = {
@@ -308,7 +309,9 @@ export namespace Services {
       }
       // Retain standalone errors from legacy disk adapters.
       if (storageError.cause) return depth < 5 && this.isStorageNotFoundError(storageError.cause, depth + 1);
-      return !!this.host && !storageError.code && /^(file not found|not found|enoent)$/i.test(storageError.message ?? '');
+      return (
+        !!this.host && !storageError.code && /^(file not found|not found|enoent)$/i.test(storageError.message ?? '')
+      );
     }
 
     private isStorageAlreadyExistsError(err: unknown): boolean {
@@ -368,9 +371,11 @@ export namespace Services {
       const legacy = this.host && requestContext?.actorId === undefined && requestContext?.brandId === undefined;
       if (!legacy && (!requestContext?.actorId || !requestContext.brandId)) return false;
       const stagingDisk = this.input.disks.stagingDisk();
+      let expectedSize: number | undefined;
       try {
-        if (!legacy && requestContext)
-          await this.assertStagingOwnership(oid, fileId, stagingDisk, requestContext, false);
+        if (!legacy && requestContext) {
+          expectedSize = await this.assertStagingOwnership(oid, fileId, stagingDisk, requestContext, false);
+        }
       } catch (error) {
         // Another authorized reader can finish promotion and consume the tus
         // sidecars after our initial absence probe. Durable primary reads need
@@ -383,7 +388,7 @@ export namespace Services {
         return inFlightPromotion;
       }
 
-      const promotionPromise = this.promoteFromStaging(oid, fileId, destKey, stagingDisk, primaryDisk);
+      const promotionPromise = this.promoteFromStaging(oid, fileId, destKey, stagingDisk, primaryDisk, expectedSize);
       this.promotionGuards.set(destKey, promotionPromise);
 
       try {
@@ -400,7 +405,8 @@ export namespace Services {
       fileId: string,
       destKey: string,
       stagingDisk: IDisk,
-      primaryDisk: IDisk
+      primaryDisk: IDisk,
+      expectedSize?: number
     ): Promise<boolean> {
       const primaryCheck = await this.checkPrimaryObject(primaryDisk, destKey);
       if (primaryCheck.available) {
@@ -413,12 +419,13 @@ export namespace Services {
       const existsInStaging = await stagingDisk.exists(fileId);
       if (!existsInStaging) {
         return (
-          (await this.promoteTusPartsFromStaging(stagingDisk, primaryDisk, fileId, destKey)) ||
+          (await this.promoteTusPartsFromStaging(stagingDisk, primaryDisk, fileId, destKey, expectedSize)) ||
           (await this.checkPrimaryObject(primaryDisk, destKey)).available
         );
       }
 
       const metadata = await stagingDisk.getMetaData(fileId);
+      this.checkStagedLength(metadata.contentLength, expectedSize);
       const readable = await stagingDisk.getStream(fileId);
 
       try {
@@ -458,14 +465,13 @@ export namespace Services {
       stagingDisk: IDisk,
       primaryDisk: IDisk,
       fileId: string,
-      destKey: string
+      destKey: string,
+      expectedSize?: number
     ): Promise<boolean> {
-      const partKeys = await this.listTusPartKeys(stagingDisk, fileId);
-      if (!partKeys.length) {
-        return false;
-      }
+      const selection = await this.selectTusPartPrefix(stagingDisk, fileId, expectedSize);
+      if (!selection) return false;
 
-      const contentLength = await this.sumDiskObjectContentLength(stagingDisk, partKeys);
+      const { partKeys, contentLength } = selection;
       const readable = Readable.from(this.streamDiskObjects(stagingDisk, partKeys));
       try {
         await primaryDisk.putStream(destKey, readable, { contentLength });
@@ -490,63 +496,79 @@ export namespace Services {
       return true;
     }
 
-    private async listTusPartKeys(stagingDisk: IDisk, fileId: string): Promise<string[]> {
-      return (await this.selectTusPartPrefix(stagingDisk, fileId)).partKeys;
+    private checkStagedLength(actual: number, expected?: number): void {
+      if (expected !== undefined && actual !== expected) {
+        throw new Error('Staged attachment length does not match the completed upload');
+      }
     }
 
-    private async selectTusPartPrefix(stagingDisk: IDisk, fileId: string): Promise<TusPartPrefixSelection> {
-      const populatedPrefixes: TusPartPrefixSelection[] = [];
+    private async listTusPartKeys(disk: IDisk, prefix: string) {
+      const keys = new Set<string>();
+      const tokens = new Set<string>();
+      let paginationToken: string | undefined;
+      // Flydrive can normalize ".tus/" to "tus/". Keep the actual listed keys
+      // for metadata and body reads, without accepting another upload's path.
+      const normalized = prefix.replace(/^\./, '');
+      let actualPrefix: string | undefined;
+      do {
+        const page = await disk.listAll(prefix, { recursive: true, paginationToken });
+        for (const object of page.objects) {
+          const key = this.listedObjectKey(object);
+          actualPrefix ??= key?.startsWith(prefix) ? prefix : normalized;
+          if (!key || !key.startsWith(actualPrefix) || keys.has(key)) {
+            throw new Error('Invalid or duplicate TUS part key');
+          }
+          keys.add(key);
+        }
+        paginationToken = page.paginationToken;
+        if (paginationToken) {
+          if (tokens.has(paginationToken)) throw new Error('Repeated TUS pagination token');
+          tokens.add(paginationToken);
+        }
+      } while (paginationToken);
+      return { partKeys: [...keys], actualPrefix: actualPrefix ?? prefix };
+    }
+
+    private async selectTusPartPrefix(
+      disk: IDisk,
+      fileId: string,
+      expectedSize?: number
+    ): Promise<TusPartPrefixSelection | undefined> {
+      let selection: TusPartPrefixSelection | undefined;
       for (const prefix of this.tusPartPrefixes(fileId)) {
-        const listed = await stagingDisk.listAll(prefix, { recursive: true });
-        const partKeys = _.uniq(
-          Array.from(listed.objects)
-            .map(object => this.listedObjectKey(object))
-            .filter(
-              (key): key is string => typeof key === 'string' && key.startsWith(prefix) && key.length > prefix.length
-            )
-        ).sort((left, right) => left.localeCompare(right));
-        if (partKeys.length) {
-          populatedPrefixes.push({ prefix, partKeys });
-        }
-      }
-      if (populatedPrefixes.length > 1) {
-        const [firstSelection, ...otherSelections] = populatedPrefixes;
-        const firstSignature = await this.tusPartSelectionSignature(stagingDisk, firstSelection);
-        const allEquivalent = (
-          await Promise.all(
-            otherSelections.map(async selection =>
-              _.isEqual(firstSignature, await this.tusPartSelectionSignature(stagingDisk, selection))
-            )
-          )
-        ).every(Boolean);
-        if (!allEquivalent) {
-          throw new Error(
-            `Ambiguous TUS upload parts for fileId '${fileId}': found parts in ${populatedPrefixes
-              .map(selection => `'${selection.prefix}'`)
-              .join(', ')}`
-          );
-        }
-        this.logger.verbose(
-          `${this.logHeader} selectTusPartPrefix() -> Equivalent TUS part prefixes found for ${fileId}; using '${firstSelection.prefix}'`
+        const { partKeys, actualPrefix } = await this.listTusPartKeys(disk, prefix);
+        if (!partKeys.length) continue;
+
+        const suffix = (key: string) => key.slice(actualPrefix.length);
+        // Legacy trusted callers use lexical order. Owned recovery checks byte
+        // offsets before opening any part, even when the total happens to match.
+        partKeys.sort((a, b) =>
+          expectedSize === undefined ? a.localeCompare(b) : Number(suffix(a)) - Number(suffix(b))
         );
-        return firstSelection;
+        let contentLength = 0;
+        const signature: string[] = [];
+        for (const key of partKeys) {
+          const offset = suffix(key);
+          if (expectedSize !== undefined && (!/^\d+$/.test(offset) || Number(offset) !== contentLength)) {
+            throw new Error('Invalid TUS part offset');
+          }
+          const { contentLength: length } = await disk.getMetaData(key);
+          if (
+            expectedSize !== undefined &&
+            (!Number.isSafeInteger(length) || length <= 0 || length > expectedSize - contentLength)
+          ) {
+            throw new Error('Invalid TUS part length');
+          }
+          contentLength += length;
+          signature.push(`${offset}:${length}`);
+        }
+        this.checkStagedLength(contentLength, expectedSize);
+        if (selection && !_.isEqual(selection.signature, signature)) {
+          throw new Error(`Ambiguous TUS upload parts for fileId '${fileId}'`);
+        }
+        selection ??= { partKeys, contentLength, signature };
       }
-      return populatedPrefixes[0] ?? { partKeys: [] };
-    }
-
-    private async tusPartSelectionSignature(stagingDisk: IDisk, selection: TusPartPrefixSelection): Promise<string[]> {
-      const signature = [];
-      for (const partKey of selection.partKeys) {
-        const metadata = await stagingDisk.getMetaData(partKey);
-        signature.push(`${this.tusPartRelativeKey(partKey)}:${metadata.contentLength}`);
-      }
-      return signature.sort((left, right) => left.localeCompare(right));
-    }
-
-    private tusPartRelativeKey(partKey: string): string {
-      const partsMarker = '/parts/';
-      const partsMarkerIndex = partKey.indexOf(partsMarker);
-      return partsMarkerIndex >= 0 ? partKey.substring(partsMarkerIndex + partsMarker.length) : partKey;
+      return selection;
     }
 
     private listedObjectKey(object: unknown): string | undefined {
@@ -561,15 +583,6 @@ export namespace Services {
         return candidate.name;
       }
       return undefined;
-    }
-
-    private async sumDiskObjectContentLength(stagingDisk: IDisk, keys: string[]): Promise<number> {
-      let total = 0;
-      for (const key of keys) {
-        const metadata = await stagingDisk.getMetaData(key);
-        total += metadata.contentLength;
-      }
-      return total;
     }
 
     private tusBasePrefixes(fileId: string): string[] {
@@ -749,6 +762,7 @@ export namespace Services {
       const primaryDisk = this.input.disks.primaryDisk();
       const destKey = this.storageKey(oid, fileId);
 
+      let expectedSize: number | undefined;
       if (requestContext !== undefined) {
         if (!requestContext) throw new Error('Invalid staging ownership context');
         if (!fileId || normalizeAttachmentStagingFileId(fileId) !== fileId) throw new Error('Invalid staging identity');
@@ -760,7 +774,7 @@ export namespace Services {
           return { success: true, key: destKey };
         }
         try {
-          await this.assertStagingOwnership(oid, fileId, effectiveStagingDisk, requestContext, true);
+          expectedSize = await this.assertStagingOwnership(oid, fileId, effectiveStagingDisk, requestContext, true);
         } catch (error) {
           // A concurrent authorized reader/save can consume the tus sidecars.
           // Repair only independently confirmed durable bytes at this record key.
@@ -794,7 +808,8 @@ export namespace Services {
           effectiveStagingDisk,
           primaryDisk,
           fileId,
-          destKey
+          destKey,
+          expectedSize
         );
         if (!promotedTusParts) {
           // Re-check primary: a concurrent request may have promoted the file
@@ -824,6 +839,7 @@ export namespace Services {
         return { success: true, key: destKey };
       }
       const metadata = await effectiveStagingDisk.getMetaData(fileId);
+      this.checkStagedLength(metadata.contentLength, expectedSize);
       const readable = await effectiveStagingDisk.getStream(fileId);
       try {
         await this.putStagedObject(
@@ -853,7 +869,7 @@ export namespace Services {
       context: DatastreamRequestContext,
       allowPending: boolean,
       requireComplete = true
-    ): Promise<void> {
+    ): Promise<number | undefined> {
       if (!fileId || normalizeAttachmentStagingFileId(fileId) !== fileId) throw new Error('Invalid staging identity');
       const upload = await new TusStorageManagerDataStore({ disk, logger: this.logger }).getUpload(fileId);
       if (
@@ -872,6 +888,7 @@ export namespace Services {
       ) {
         throw new Error('Staged attachment upload is not complete');
       }
+      return upload.size;
     }
 
     private async putStagedObject(
