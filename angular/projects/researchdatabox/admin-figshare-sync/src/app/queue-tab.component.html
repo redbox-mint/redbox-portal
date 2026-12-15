@@ -3,15 +3,12 @@
 } @else {
   @let result = page();
   @let loading = busy() && !result;
-  <div class="rb-admin-stats">
+  <div class="rb-admin-stats" [class.segmented]="!result?.counts">
     @for (group of groups; track group.key) {
       <button type="button" class="rb-admin-stat" [attr.aria-pressed]="draft.status === group.status"
         [attr.aria-disabled]="busy()" (click)="filterStatus(group.status)">
         @if (result?.counts; as counts) {
           <b>{{ counts[group.key] }}</b>
-        } @else {
-          <b class="unavailable" aria-hidden="true">—</b>
-          <span class="visually-hidden">{{ 'figshare-admin-queue-count-unavailable' | i18next }}</span>
         }
         <span>
           <i [class]="'fa fa-fw fa-' + group.icon" aria-hidden="true"></i>
@@ -20,6 +17,13 @@
       </button>
     }
   </div>
+  @if (result && !error() && (result.partial || !result.counts)) {
+    <div class="alert alert-info">
+      <i class="fa fa-info-circle" aria-hidden="true"></i>
+      @if (result.partial) { {{ 'figshare-admin-queue-partial' | i18next }} }
+      @if (!result.counts) { {{ 'figshare-admin-queue-counts-unavailable' | i18next }} }
+    </div>
+  }
   <div class="card">
     <div class="card-header">
       <h2 #heading tabindex="-1" id="queue-title">{{ 'figshare-admin-queue-title' | i18next }}</h2>
@@ -119,13 +123,6 @@
         }
       </div>
     } @else if (result) {
-      @if (result.partial || !result.counts) {
-        <div class="alert alert-info m-3">
-          <i class="fa fa-info-circle" aria-hidden="true"></i>
-          @if (result.partial) { {{ 'figshare-admin-queue-partial' | i18next }} }
-          @if (!result.counts) { {{ 'figshare-admin-queue-counts-unavailable' | i18next }} }
-        </div>
-      }
       @if (result.rows.length) {
         <div #table class="table-responsive">
           <table class="table table-hover" aria-labelledby="queue-title">
@@ -156,11 +153,18 @@
                   </td>
                   <td>
                     <rb-figshare-admin-status-badge [status]="row.status" />
-                    @if (row.errorCategory) {
-                      <div class="rb-admin-sub">{{ 'figshare-admin-queue-category-' + row.errorCategory | i18next }}</div>
-                    }
-                    @if (row.blockingReason) {
-                      <div class="rb-admin-sub">{{ 'figshare-admin-condition-' + row.blockingReason | i18next }}</div>
+                    @if (row.blockingReason === 'duplicate_binding') {
+                      <div class="rb-admin-sub">
+                        <strong>{{ 'figshare-admin-condition-duplicate_binding' | i18next }}</strong>
+                        {{ 'figshare-admin-block-duplicate-binding' | i18next }}
+                      </div>
+                    } @else {
+                      @if (row.errorCategory) {
+                        <div class="rb-admin-sub">{{ 'figshare-admin-queue-category-' + row.errorCategory | i18next }}</div>
+                      }
+                      @if (row.blockingReason) {
+                        <div class="rb-admin-sub">{{ 'figshare-admin-condition-' + row.blockingReason | i18next }}</div>
+                      }
                     }
                   </td>
                   <td class="queue-detail">
@@ -173,7 +177,7 @@
                   </td>
                   <td class="rb-admin-actions-col">
                     <button #openRow type="button" class="btn btn-sm btn-outline-secondary" [value]="row.oid"
-                      [attr.aria-label]="'figshare-admin-queue-open-label' | i18next:{ record: row.title || row.oid }" (click)="open(row.oid)">
+                      [attr.aria-label]="'figshare-admin-queue-open-label' | i18next:{ record: row.title || row.oid, oid: row.title || row.oid }" (click)="open(row.oid)">
                       {{ 'figshare-admin-queue-open' | i18next }}
                     </button>
                   </td>

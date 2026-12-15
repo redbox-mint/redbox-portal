@@ -39,6 +39,7 @@
     background: var(--admin-panel, #f5f5f5);
     color: var(--admin-panel-text, #25272b);
     h2 { color: inherit; width: fit-content; max-width: 100%; }
+    h2:focus:not(:focus-visible) { outline: none; }
     h2:focus-visible { outline-color: currentColor; }
     .btn-outline-secondary {
       color: inherit;
@@ -53,7 +54,8 @@
   .card-header.rb-fs-row { gap: 12px; }
   .rb-fs-row > * { min-width: 0; }
   .rb-fs-facts { display: grid; gap: .8rem; grid-template-columns: repeat(4, minmax(0, 1fr)); }
-  dt, small { color: var(--admin-muted, #51565c); }
+  dt, small, .rb-fs-unavailable { color: var(--admin-muted, #51565c); }
+  .rb-fs-unavailable ul { padding-inline-start: 1.25rem; margin-top: .25rem; }
   dd { margin: 0; }
   details { border-top: 1px solid var(--admin-line, #c4c7ce); padding-block: .4rem; }
   summary { display: list-item; list-style: disclosure-closed inside; cursor: pointer; padding-block: .4rem; font-weight: 600; }

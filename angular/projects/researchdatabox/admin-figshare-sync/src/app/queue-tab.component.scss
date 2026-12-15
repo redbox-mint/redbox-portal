@@ -10,9 +10,25 @@
     font-weight: bold;
   }
   .fa-exclamation-triangle { color: var(--admin-danger-ink); }
-  b.unavailable { color: var(--admin-muted); }
   .fa-clock { color: color-mix(in srgb, var(--admin-warning) 40%, var(--admin-ink)); }
   .fa-check-circle { color: var(--admin-success); }
+}
+.rb-admin-stats.segmented {
+  gap: 1px;
+  padding: 1px;
+  border-radius: var(--admin-radius);
+  background: var(--admin-control-border);
+  margin-bottom: .75rem;
+  .rb-admin-stat {
+    min-height: 40px;
+    padding: .375rem .5rem;
+    border: 0;
+    border-radius: 0;
+    text-align: center;
+    &:hover:not([aria-pressed="true"]) { background: var(--admin-surface); }
+    &:focus-visible { z-index: 1; }
+    span { color: var(--admin-ink); font-size: 14px; }
+  }
 }
 button, .btn { min-width: 32px; min-height: 32px; white-space: normal; overflow-wrap: anywhere; }
 button:disabled, button[aria-disabled="true"] { cursor: default; opacity: .65; }

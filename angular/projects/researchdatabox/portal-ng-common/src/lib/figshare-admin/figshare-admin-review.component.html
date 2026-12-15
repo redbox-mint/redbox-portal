@@ -89,6 +89,9 @@
                   @else if (value === null) { {{ (row.field === 'embargoed' || row.field === 'name' ? 'figshare-admin-unknown' : 'figshare-admin-none') | i18next }} }
                   @else if (row.field === 'size') { <ng-container [ngTemplateOutlet]="fileSizeDisplay" /> }
                   @else if (row.field === 'publication') { {{ 'figshare-admin-publication-' + value | i18next }} }
+                  @else if ($last && row.field === 'status' && (action === 'link' || action === 'relink')) {
+                    {{ 'figshare-admin-review-worker-check' | i18next }}
+                  }
                   @else if (row.field === 'status' || row.field === 'state') { {{ 'figshare-admin-status-' + value | i18next }} }
                   @else if (value === true || value === false) { {{ (value ? 'figshare-admin-yes' : 'figshare-admin-no') | i18next }} }
                   @else { {{ value }} }
@@ -230,10 +233,7 @@
     @if (hint) {
       <p [id]="hint">
         @if (refreshRequired()) { {{ 'figshare-admin-review-refresh-first' | i18next }} }
-        @if (missingArguments.includes('articleId')) { {{ 'figshare-admin-review-missing-article' | i18next }} }
-        @if (missingArguments.includes('ownerId')) { {{ 'figshare-admin-review-missing-owner' | i18next }} }
-        @if (missingAcknowledgement) { {{ 'figshare-admin-review-missing-ack' | i18next }} }
-        @if (!validReason) { {{ 'figshare-admin-review-missing-reason' | i18next }} }
+        @else { {{ 'figshare-admin-review-missing' | i18next:{ items: missingItems } }} }
       </p>
     }
     <div class="actions">

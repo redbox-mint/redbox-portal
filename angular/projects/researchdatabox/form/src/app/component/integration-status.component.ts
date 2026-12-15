@@ -184,7 +184,7 @@ import { RecordService, IntegrationStatusItem, TranslationService } from '@resea
                         <a href="https://doi.org/{{doi}}" target="_blank" rel="noopener noreferrer" class="ms-2">{{doi}} <i class="fa fa-external-link fa-fw" aria-hidden="true"></i></a>
                       </div>
                     }
-                    @if (getKeyResult(item, 'articleId'); as articleId) {
+                    @if (technicalArticleId(item); as articleId) {
                       <div class="rb-int-meta mt-2 ms-1 ps-3 border-start">
                         <strong>{{ '@integration-status-keyresult-figshare' | i18next }}</strong>
                         <span class="rb-int-article">{{articleId}}</span>
@@ -193,6 +193,9 @@ import { RecordService, IntegrationStatusItem, TranslationService } from '@resea
                     @if (item.message) {
                       <div class="rb-int-meta mt-2 ms-1 ps-3 border-start" [ngClass]="item.status === 'failed' ? 'border-danger text-danger' : 'text-muted'">
                         <i class="fa fa-info-circle fa-fw" aria-hidden="true"></i>
+                        @if (failureCategory(item); as category) {
+                          <strong>{{ 'figshare-admin-category-' + category | i18next }}.</strong>
+                        }
                         {{ item.message }}
                       </div>
                     }
@@ -497,6 +500,24 @@ export class IntegrationStatusComponent extends FormFieldBaseComponent<undefined
     ));
     if (visible.length) {
       this.seenInProgress.update(previous => new Set([...previous, ...visible.map(item => item.traceId)]));
+    }
+  }
+
+  private readonly figshareReport = computed(() => this.displayIntegrations().find(item => item.integrationName === 'figshare'));
+
+  protected technicalArticleId(item: IntegrationStatusItem) {
+    const articleId = this.getKeyResult(item, 'articleId');
+    const report = this.figshareReport();
+    return report && item.integrationName === 'figshare' && articleId === this.getKeyResult(report, 'articleId') ? null : articleId;
+  }
+
+  protected failureCategory(item: IntegrationStatusItem) {
+    // Separate attempts can share the same last article observation. Use only the report's own status.
+    if (item.status !== 'failed' || !this.liveFigshareLabel(item)) return null;
+    switch (item.outcome?.state) {
+      case 'repair_required': return 'repair';
+      case 'configuration_error': return 'configuration_or_operation';
+      default: return null;
     }
   }
 

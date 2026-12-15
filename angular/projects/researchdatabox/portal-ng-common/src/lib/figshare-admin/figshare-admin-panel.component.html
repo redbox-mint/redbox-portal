@@ -118,7 +118,9 @@
                       @if (file.fileId) { <code>{{ file.fileId }}</code> }
                       @else { {{ 'figshare-admin-file-id-unknown' | i18next }} }
                     </dd></div>
-                    <div><dt>{{ 'figshare-admin-state' | i18next }}</dt><dd><rb-figshare-admin-status-badge [status]="file.state" /></dd></div>
+                    <div><dt>{{ 'figshare-admin-state' | i18next }}</dt><dd>
+                      <rb-figshare-admin-status-badge [status]="s.blockingReason === 'interrupted_upload' && row.actions.length ? 'interrupted_upload' : file.state" />
+                    </dd></div>
                   </dl>
                   @if (row.queued && (!waiting || files().length > 1)) {
                     <p class="alert alert-info">{{ 'figshare-admin-upload-queued' | i18next }}</p>
@@ -156,7 +158,7 @@
                 {{ 'figshare-admin-condition-' + (rejected ? 'rejected' : reason) | i18next }}
               </h3>
               @let rejection = s.status === 'queued' ? 'figshare-admin-block-rejected-queued' : 'figshare-admin-block-rejected';
-              @if (failed) {
+              @if (failed && reason !== 'duplicate_binding') {
                 <p class="mb-2">
                   @if (category && !(category === 'repair' && reason === 'repair_required')) {
                     <strong>{{ 'figshare-admin-category-' + category | i18next }}.</strong>
@@ -268,10 +270,20 @@
                 @if (details.danger) { <i class="fa fa-exclamation-triangle" aria-hidden="true"></i> }
                 {{ 'figshare-admin-action-' + details.action | i18next }}
               </button>
-            } @else if (!selection() && !success() && block && block !== s.blockingReason &&
-              !(waiting && block === 'active_receipts_block_relink')) {
-              <p><strong>{{ 'figshare-admin-action-' + details.action | i18next }}</strong> · {{ reasonKey(block) | i18next }}</p>
+              @if (details.action === 'resume' && suggested() === 'reconcile' && canResume && !result()) {
+                <p>{{ 'figshare-admin-reconcile-recheck' | i18next }}</p>
+              }
             }
+          }
+          @if (unavailable().length) {
+            <div class="rb-fs-unavailable small">
+              <strong>{{ 'figshare-admin-not-available' | i18next }}</strong>
+              <ul>
+                @for (note of unavailable(); track note.action) {
+                  <li><strong>{{ 'figshare-admin-action-' + note.action | i18next }}</strong> · {{ reasonKey(note.block) | i18next }}</li>
+                }
+              </ul>
+            </div>
           }
           @if (selection(); as selected) {
             <rb-figshare-admin-review [details]="selected" [inspection]="data" [dirty]="hasUnsavedChanges"

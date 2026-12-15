@@ -36,14 +36,15 @@ function cursors({ user, brandId }: FigshareAdminPrincipal, { cursor, ...filters
 }
 
 function project(summary: ReturnType<typeof queueSummary>, state: FigshareSyncModel | null): QueueRow {
-  const { blocked, queued, ...row } = summary;
+  const { blocked, queued, duplicate, ...row } = summary;
   const waiting = waitingReason.safeParse(state?.waitingReason).data;
   const publication = state?.publish && state.publish.outcome !== 'observed';
   const publicationWait = row.status === 'waiting' && waiting &&
     publicationWaits.includes(waiting);
   const files = state?.receipts.filter(receipt => receipt.articleId === row.articleId &&
     !['available', 'removed'].includes(receipt.state));
-  const binding = !row.articleId && (state?.create || waiting === 'duplicate_binding' || waiting === 'uncertain_legacy_create');
+  const binding = duplicate || (!row.articleId &&
+    (state?.create || waiting === 'duplicate_binding' || waiting === 'uncertain_legacy_create'));
   const operation = binding ? 'binding' : state?.pendingMetadata ? 'metadata' :
     publication || publicationWait ? 'publication' : files?.length || waiting === 'uploads' ? 'files' : null;
   function errorCategory(): QueueRow['errorCategory'] {
@@ -56,6 +57,7 @@ function project(summary: ReturnType<typeof queueSummary>, state: FigshareSyncMo
     return /^http:(?:transport|[0-9]{3})$/.test(category ?? '') ? 'provider' : null;
   }
   function blockingReason(): QueueRow['blockingReason'] {
+    if (duplicate) return 'duplicate_binding';
     if (blocked) return blocked;
     if (binding) return state?.create ? 'unresolved_create' : waiting ?? null;
     if (state?.pendingMetadata) return 'pending_metadata';
@@ -66,7 +68,8 @@ function project(summary: ReturnType<typeof queueSummary>, state: FigshareSyncMo
     if (files?.some(file => file.state === 'deleting')) return 'pending_file_delete';
     if (files?.some(file => file.kind === 'hosted' && ['initialising', 'uploading'].includes(file.state)))
       return 'interrupted_upload';
-    if (waiting && ['waiting', 'repair_required'].includes(row.status)) return waiting;
+    if (waiting && (!row.articleId || waiting !== 'duplicate_binding') &&
+        ['waiting', 'repair_required'].includes(row.status)) return waiting;
     return row.status === 'failed' || row.status === 'repair_required' ? row.status : null;
   }
   return { ...row, operation, errorCategory: errorCategory(), blockingReason: blockingReason() };

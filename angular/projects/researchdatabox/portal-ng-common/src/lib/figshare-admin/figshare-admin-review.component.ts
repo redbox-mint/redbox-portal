@@ -4,6 +4,7 @@ import { afterNextRender, Component, computed, ElementRef, inject, Injector, inp
 import { Subscription, take } from 'rxjs';
 import { AdminDatePipe } from '../admin-date.pipe';
 import { AdminDiscardDialogComponent } from '../admin-discard-dialog.component';
+import { TranslationService } from '../translation.service';
 import { I18NextPipe } from '../i18next.pipe';
 import { FigshareAdminApiService, figshareAdminError } from './figshare-admin-api.service';
 import { CorrectionDetails, fileSize } from './figshare-admin-actions';
@@ -34,6 +35,7 @@ export class FigshareAdminReviewComponent implements OnInit, OnDestroy {
   readonly applied = output<FigshareApplied>();
   readonly refused = output<Failure & { keepDraft?: boolean }>();
 
+  private readonly translations = inject(TranslationService);
   private readonly api = inject(FigshareAdminApiService);
   private readonly injector = inject(Injector);
   private readonly zone = inject(NgZone);
@@ -97,6 +99,14 @@ export class FigshareAdminReviewComponent implements OnInit, OnDestroy {
 
   protected get missingArguments() {
     return this.details().fields.filter(key => !this.fields[key]?.trim() || this.fieldError(key));
+  }
+
+  protected get missingItems() {
+    const items: string[] = this.missingArguments.map(key => key === 'articleId' ? 'article' : 'owner');
+    if (this.missingAcknowledgement) items.push('ack');
+    if (!this.validReason) items.push('reason');
+    return new Intl.ListFormat(this.translations.getCurrentLanguage?.() || 'en')
+      .format(items.map(item => String(this.translations.t('figshare-admin-review-input-' + item))));
   }
 
   protected get missingAcknowledgement() {

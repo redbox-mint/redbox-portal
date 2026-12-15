@@ -124,9 +124,9 @@ describe('Figshare synchronisation queue', () => {
     render();
     expect(find('[role=status]').textContent).toContain('figshare-admin-queue-refreshing');
     respond(first);
-    expect(host.querySelectorAll('.rb-admin-stat b[aria-hidden=true]').length).toBe(4);
-    expect(find('.rb-admin-stat b').textContent).toBe('—');
-    expect(find('.rb-admin-stat .visually-hidden').textContent).toContain('figshare-admin-queue-count-unavailable');
+    expect(host.querySelectorAll('.segmented .rb-admin-stat[aria-pressed] i').length).toBe(4);
+    expect(find('.rb-admin-stat b, .rb-admin-stat .visually-hidden')).toBeNull();
+    expect(find('.segmented + .alert-info')).toBeTruthy();
     expect(find('.alert-info').textContent).toContain('figshare-admin-queue-partial');
     expect(find('[role=status][aria-atomic=true]').textContent).toMatch(/partial-announcement.*queue-showing/s);
     expect(find('.alert-info').textContent).toContain('figshare-admin-queue-counts-unavailable');
@@ -140,6 +140,25 @@ describe('Figshare synchronisation queue', () => {
     expect(find(open).getAttribute('aria-label')).toContain('Saved title');
     expect(api.reconcile).not.toHaveBeenCalled();
   }));
+
+  for (const placeholder of ['record', 'oid']) {
+    it('names each Open button with the ' + placeholder + ' placeholder and explains duplicate bindings', fakeAsync(() => {
+      TestBed.overrideProvider(TranslationService, { useValue: {
+        isInitializing: () => false, translationChanges$: EMPTY,
+        t: (key: string, options: Record<string, string>) =>
+          key === 'figshare-admin-queue-open-label' ? 'Open ' + options[placeholder] : key
+      } });
+      mount();
+      respond({ ...first, rows: [
+        { ...row, operation: 'binding', blockingReason: 'duplicate_binding' },
+        { ...row, oid: 'other', title: 'Another record' },
+        { ...row, oid: 'no-title', title: null }
+      ] });
+      expect(Array.from(host.querySelectorAll(open), button => button.getAttribute('aria-label')))
+        .toEqual(['Open Saved title', 'Open Another record', 'Open no-title']);
+      expect(find('tbody tr').textContent).toMatch(/condition-duplicate_binding.*block-duplicate-binding/s);
+    }));
+  }
 
   it('combines the repair group, operation, publication, category and debounced title without leaking filters into the URL', fakeAsync(() => {
     mount();

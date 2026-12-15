@@ -303,24 +303,26 @@ function localStatus(view: LocalView) {
   const blocked: PanelBlock = leaseActive ? 'lease_active' : context;
   const articleId = canonicalArticleId(state?.binding?.articleId);
   const status = effectiveStatus(state, !!queued, context);
-  return { pending, queued, leaseActive, context, blocked, articleId, status };
+  // A conflict alone can also mean an invalid ID. Refine the advice only, never the action guards.
+  const duplicate = state?.bindingConflict === true && state.waitingReason === 'duplicate_binding';
+  return { pending, queued, leaseActive, context, blocked, articleId, status, duplicate };
 }
 
 /** Same status precedence and redaction as inspection, without snapshots, history or receipt choices. */
 export function queueSummary(view: LocalView) {
   const { record, state } = view;
-  const { status, blocked, articleId, queued } = localStatus(view);
+  const { status, blocked, articleId, queued, duplicate } = localStatus(view);
   return safeResult(view, {
     oid: record.redboxOid, title: displayText(view)(record.metadata?.title), hasSyncRow: !!state,
     status, articleId, publication: state?.publication ?? 'unknown', observedAt: instant(state?.observedAt),
-    blocked, queued
+    blocked, queued, duplicate
   });
 }
 
 export async function inspectFigshareAdmin(principal: FigshareAdminPrincipal, oid: string): Promise<FigshareInspection> {
   const view = await loadAdminView(principal, oid);
   const { record, state, snapshot } = view;
-  const { pending, queued, leaseActive, context, blocked, articleId, status } = localStatus(view);
+  const { pending, queued, leaseActive, context, blocked, articleId, status, duplicate } = localStatus(view);
   const intent = record.figshareSyncIntent;
   const unresolved = !!state?.create && !articleId;
   const legacy = view.config?.record;
@@ -354,6 +356,7 @@ export async function inspectFigshareAdmin(principal: FigshareAdminPrincipal, oi
     function suggest(blockingReason: FigshareInspection['summary']['blockingReason'], action: RecordCommand['action'] = 'inspect') {
       return { blockingReason, nextAction: actionBlocks[action] ? 'inspect' as const : action };
     }
+    if (duplicate) return suggest('duplicate_binding');
     if (blocked) return suggest(blocked);
     if (legacyCreate) return suggest('uncertain_legacy_create');
     if (unresolved) return suggest('unresolved_create', 'reconcile');
@@ -365,7 +368,8 @@ export async function inspectFigshareAdmin(principal: FigshareAdminPrincipal, oi
     if (receipts.some(r => r.state === 'deleting')) return suggest('pending_file_delete');
     if (receipts.some(r => r.kind === 'hosted' && ['initialising', 'uploading'].includes(r.state)))
       return suggest('interrupted_upload', 'bind-file');
-    if (waiting && ['waiting', 'repair_required'].includes(status)) return suggest(waiting);
+    if (waiting && (!articleId || waiting !== 'duplicate_binding') &&
+        ['waiting', 'repair_required'].includes(status)) return suggest(waiting);
     if (status === 'failed' || status === 'repair_required')
       return suggest(policy ?? status, status === 'failed' ? 'resume' : 'inspect');
     return suggest(null);

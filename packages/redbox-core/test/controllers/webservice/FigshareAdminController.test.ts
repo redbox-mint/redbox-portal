@@ -1821,6 +1821,39 @@ mongoDescribe('Figshare administration web authority', function () {
       assert.ok(disabled.rows.every(r => r.errorCategory === 'configuration'));
     });
 
+    for (const source of ['memory', 'Mongo']) {
+      it('keeps a bound duplicate under Binding, but excludes invalid IDs and stale waits via ' + source, async () => {
+        const id = oid.observed;
+        const filter = { operation: 'binding', query: id };
+        const record = await f.records.findOne({ redboxOid: id });
+        assert.ok(record);
+        if (source === 'memory') {
+          Object.assign(f.services.RecordsService.getFigshareIntentStorage(), {
+            figshareQueueRecords: async () => [{ record, state: await f.store.get(id) }]
+          });
+        }
+        await f.store.collection.updateOne({ oid: id }, { $set: {
+          status: 'repair_required', bindingConflict: true, waitingReason: 'duplicate_binding'
+        } });
+        const { rows, counts } = await page(filter);
+        assert.deepEqual(counts, { all: 1, needsRepair: 1, waiting: 0, synced: 0 });
+        assert.equal(rows.length, 1);
+        assert.equal(rows[0].articleId, '53');
+        assert.equal(rows[0].operation, 'binding');
+        assert.equal(rows[0].blockingReason, 'duplicate_binding');
+        await f.store.collection.updateOne({ oid: id }, { $unset: { bindingConflict: '' } });
+        const filtered = await page(filter);
+        assert.deepEqual(filtered.rows, []);
+        assert.deepEqual(filtered.counts, { all: 0, needsRepair: 0, waiting: 0, synced: 0 });
+        const [cleared] = (await page({ query: id })).rows;
+        assert.equal(cleared.operation, null);
+        assert.equal(cleared.blockingReason, 'repair_required');
+        await f.store.collection.updateOne({ oid: id }, { $set: { bindingConflict: true, waitingReason: 'invalid_article_id' } });
+        assert.deepEqual((await page(filter)).rows, []);
+        assert.equal((await page({ query: id })).rows[0].blockingReason, 'evidence_unmet');
+      });
+    }
+
     it('limits exact ID and scoped literal title matches to visible, editable records including a missing row by OID', async () => {
       assert.deepEqual((await page({ query: ' 51 ' })).rows.map(r => r.oid), [oid.publication]);
       assert.equal(reads.length, 1);
@@ -2947,6 +2980,35 @@ mongoDescribe('Figshare administration web authority', function () {
       } finally {
         require.cache[id] = cached;
       }
+    });
+
+    it('distinguishes a confirmed duplicate from invalid IDs without relaxing correction blocks', async () => {
+      const oid = adminOids.observed;
+      await f.store.collection.updateOne({ oid }, { $set: {
+        bindingConflict: true, status: 'repair_required', waitingReason: 'duplicate_binding'
+      } });
+      const duplicate = await inspect(oid);
+      assert.equal(duplicate.summary.blockingReason, 'duplicate_binding');
+      assert.equal(duplicate.summary.nextAction, 'inspect');
+      assert.deepEqual(duplicate.availableActions, ['inspect']);
+      assert.equal(duplicate.actionBlocks.relink, 'evidence_unmet');
+      await f.store.collection.updateOne({ oid }, { $set: { waitingReason: 'invalid_article_id', 'binding.articleId': '053' } });
+      const invalid = await inspect(oid);
+      assert.equal(invalid.summary.blockingReason, 'evidence_unmet');
+      assert.deepEqual(invalid.actionBlocks, duplicate.actionBlocks);
+    });
+
+    it('keeps a cleared duplicate in worker history without warning about the bound article', async () => {
+      const oid = adminOids.observed;
+      await f.store.collection.updateOne({ oid }, { $set: { status: 'repair_required', waitingReason: 'duplicate_binding' } });
+      const cleared = await inspect(oid);
+      assert.equal(cleared.summary.blockingReason, 'repair_required');
+      assert.equal(cleared.history.workerObservation?.waitingReason, 'duplicate_binding');
+      assert.deepEqual(cleared.availableActions, ['inspect', 'resume', 'relink']);
+
+      // Migration also records duplicate waits on unbound articles, without a conflict flag.
+      await f.store.collection.updateOne({ oid }, { $unset: { binding: '', articleId: '' } });
+      assert.equal((await inspect(oid)).summary.blockingReason, 'duplicate_binding');
     });
 
     it('directs uncertain legacy creates to investigation with and without a sync row', async () => {

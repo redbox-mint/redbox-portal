@@ -9,6 +9,7 @@
   @include shared.controls;
   :focus-visible { outline: 2px solid currentColor; outline-offset: 3px; }
   button:focus-visible, .form-control:focus-visible { outline-color: var(--admin-ink, #25272b); }
+  > h3.h5 { font-size: max(1.1rem, 18px); margin-bottom: .75rem; }
   .steps, .actions { display: flex; gap: .75rem; flex-wrap: wrap; }
   .steps { padding: 0; list-style-position: inside; }
   [aria-current] { font-weight: bold; text-decoration: underline; text-underline-offset: .25em; }

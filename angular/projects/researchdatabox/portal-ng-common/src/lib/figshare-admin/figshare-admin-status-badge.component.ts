@@ -2,12 +2,14 @@ import { Component, computed, input } from '@angular/core';
 import { I18NextPipe } from '../i18next.pipe';
 import { FigshareAdminRecordSummary, FigshareReceipt } from './figshare-admin.models';
 
-type Status = FigshareAdminRecordSummary['status'] | FigshareReceipt['state'];
+type Status = FigshareAdminRecordSummary['status'] | FigshareReceipt['state'] | 'interrupted_upload';
 
 export function figshareStatusStyle(status: Status) {
   switch (status) {
     case 'failed': case 'repair_required': case 'configuration_error':
       return { tone: 'danger', icon: 'exclamation-triangle' };
+    case 'interrupted_upload':
+      return { tone: 'warning', icon: 'exclamation-triangle' };
     case 'waiting': case 'retrying': case 'deleting':
       return { tone: 'warning', icon: 'clock' };
     case 'running': case 'uploading': case 'completing':

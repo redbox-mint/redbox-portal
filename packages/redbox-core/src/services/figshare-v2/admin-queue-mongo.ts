@@ -57,6 +57,7 @@ function candidateFilters({ filters, configurationError }: QueueRead): Document[
     { 'state.receipts': { $elemMatch: { state: { $nin: ['available', 'removed'] } } } },
     { 'state.waitingReason': 'uploads' }
   ] });
+  // Keep duplicate candidates even with an article ID. Projection checks the current conflict flag.
   if (operation === 'binding') clauses.push({ $or: [{ 'state.create': { $ne: null } },
     { 'state.waitingReason': { $in: ['duplicate_binding', 'uncertain_legacy_create'] } }] });
   if (operation === 'publication') clauses.push({ $or: [{ 'state.publish': { $ne: null } },

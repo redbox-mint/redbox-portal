@@ -346,9 +346,55 @@ describe('IntegrationStatusComponent', () => {
       expect(badge.textContent).toContain('@figshare-live-running');
     }
     expect(root.querySelector('.rb-int-article')?.textContent).toBe('42');
+    expect(root.querySelector('#integration-technical-details .rb-int-article')).toBeNull();
     expect(root.querySelector('.rb-int-badge[role=status]')).toBeNull();
     expect(root.querySelectorAll('.rb-int-badge.text-bg-success').length).toBe(2);
   });
+
+  it('uses categories supplied by each Figshare report and preserves different historical article IDs', async () => {
+    const live = { integrationName: 'figshare', status: 'failed', traceId: 'live', startedAt: '', message: 'Check the binding',
+      outcome: { state: 'repair_required', severity: 'error' as const, labelKey: '@figshare-live-repair_required' },
+      keyResult: { articleId: '42' } };
+    mockRecordService.getRecordIntegrationStatus.and.resolveTo({ integrations: [
+      live, { ...live, traceId: 'prior', keyResult: { articleId: '41' }, message: 'Missing configuration',
+        outcome: { state: 'configuration_error', severity: 'error', labelKey: '@figshare-live-configuration_error' } }
+    ] });
+    const { fixture } = await loadAdminForm({ names: ['figshare'] });
+    const root: HTMLElement = fixture.nativeElement;
+    root.querySelector<HTMLButtonElement>('.rb-int-technical-toggle button')!.click();
+    fixture.detectChanges();
+    const rows = root.querySelectorAll('#integration-technical-details li');
+    expect(rows[0].querySelector('.rb-int-article')).toBeNull();
+    expect(rows[1].querySelector('.rb-int-article')?.textContent).toBe('41');
+    expect(rows[0].textContent).toMatch(/figshare-admin-category-repair\.\s*Check the binding/);
+    expect(rows[1].textContent).toMatch(/figshare-admin-category-configuration_or_operation\.\s*Missing configuration/);
+    expect(admin.inspect).not.toHaveBeenCalled();
+  });
+
+  for (const observedAt of [null, '2026-10-01T10:00:00.000Z']) {
+    it('does not attach a later transport error to a 403 report sharing observation ' + observedAt, async () => {
+      mockRecordService.getRecordIntegrationStatus.and.resolveTo({ integrations: [{
+        integrationName: 'figshare', status: 'failed', traceId: 'previous', startedAt: '', message: 'HTTP 403 Forbidden',
+        outcome: { state: 'failed', severity: 'error', labelKey: '@figshare-live-failed' },
+        keyResult: { articleId: '42', lastObservation: observedAt }
+      }] });
+      admin.inspect.and.returnValue(of({
+        snapshot: 'snapshot', summary: { oid: 'stored', articleId: '42', observedAt, status: 'failed',
+          blockingReason: 'failed', nextAction: 'resume', publication: 'private', sourceIntent: 'imported' },
+        actionBlocks: { resume: null }, availableActions: ['resume'], receipts: [],
+        history: { corrections: [], limit: 50, workerObservation: { status: 'failed', observedAt, errorCategory: 'transport' } }
+      }));
+      const { fixture } = await loadAdminForm({ names: ['figshare'] });
+      const root: HTMLElement = fixture.nativeElement;
+      root.querySelector<HTMLButtonElement>('.rb-int-technical-toggle button')!.click();
+      fixture.detectChanges();
+      root.querySelector<HTMLButtonElement>('rb-figshare-admin-panel button')!.click();
+      fixture.detectChanges();
+      expect(admin.inspect).toHaveBeenCalledOnceWith('stored');
+      expect(root.querySelector('.rb-fs-guidance')?.textContent).toContain('figshare-admin-category-transport');
+      expect(root.querySelector('#integration-technical-details .text-danger')?.textContent?.trim()).toBe('HTTP 403 Forbidden');
+    });
+  }
 
   it('stays outside repeated attempts and technical details and clears the panel on a host brand change', async () => {
     mockRecordService.getRecordIntegrationStatus.and.resolveTo({ integrations: ['one', 'two'].map(traceId => ({
