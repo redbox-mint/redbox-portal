@@ -1,7 +1,11 @@
 import assert from 'node:assert/strict';
-import { firstValueFrom, of } from 'rxjs';
+import { firstValueFrom, Observable, of } from 'rxjs';
 import * as sinon from 'sinon';
 import { Services } from '../../src/identity/Roles';
+import { Services as Host } from '../../src/services/RolesService';
+import { assertJsonValue } from '../../src/persistence/cache/validation';
+import * as identity from '../../src/persistence/identity/runtime';
+import { captureGlobals } from './testHelper';
 import { BrandingModel } from '../../src/model/storage/BrandingModel';
 import { RoleModel } from '../../src/model/storage/RoleModel';
 import { UserModel } from '../../src/model/storage/UserModel';
@@ -123,5 +127,59 @@ describe('injected roles', () => {
     }
     repository.update.resolves([]);
     await assert.rejects(roles.updateDescription(brand, 'foreign', 'change'), /not found/);
+  });
+});
+
+describe('role service compatibility', () => {
+  it('passes the original populated JSON rows through both services', async () => {
+    const { roles, brand, repository } = fixture();
+    const rows = [{ id: 'r', name: 'Admin', branding: brand.id, users: [{ id: 'u', name: 'Example' }] }];
+    repository.list.resolves(rows);
+    const getRepository = sinon.stub(identity, 'getIdentityRepositories').returns(repository);
+    try {
+      for (const service of [roles, new Host.Roles()]) {
+        const result = await firstValueFrom(service.getRolesWithBrand(brand));
+        assertJsonValue(result);
+        assert.equal(result, rows);
+        assert.equal(result[0], rows[0]);
+        assert.equal(Object.hasOwn(result[0], 'description'), false);
+      }
+    } finally {
+      getRepository.restore();
+    }
+  });
+
+  it('keeps hook config extensions and resolves new host roles to the brand after refresh', async () => {
+    class Hook extends Host.Roles {
+      description() {
+        return this.getConfigRole('Admin')['description'];
+      }
+    }
+    const { brand, repository, refreshBrand } = fixture();
+    const restore = captureGlobals('sails', 'BrandingService');
+    const getRepository = sinon.stub(identity, 'getIdentityRepositories').returns(repository);
+    try {
+      Reflect.set(globalThis, 'sails', { log: createSinonStubLogger(sinon), config: { auth: { roles: [{ name: 'Admin', description: 'Extended' }] } } });
+      Reflect.set(globalThis, 'BrandingService', { refreshBrandingCache: refreshBrand });
+      const hook = new Hook();
+      assert.equal(hook.description(), 'Extended');
+      const refresh = Promise.withResolvers<void>();
+      refreshBrand.returns(refresh.promise);
+      const creation: Promise<BrandingModel | Observable<BrandingModel>> = hook.createRoleWithBrand(brand, 'New');
+      let finished = false;
+      const completion = creation.then(result => { finished = true; return result; });
+      await new Promise(resolve => setImmediate(resolve));
+      sinon.assert.calledOnceWithExactly(refreshBrand, brand.id);
+      assert.equal(finished, false);
+      refresh.resolve();
+      assert.equal(await completion, brand);
+      const existing = await hook.createRoleWithBrand(brand, 'Guest');
+      assert.ok(existing instanceof Observable);
+      assert.equal(await firstValueFrom(existing), brand);
+      sinon.assert.calledOnce(refreshBrand);
+    } finally {
+      getRepository.restore();
+      restore();
+    }
   });
 });

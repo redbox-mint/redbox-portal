@@ -70,7 +70,6 @@ export async function coreBootstrap(): Promise<void> {
     sails.services.rolesservice.getRolesWithBrand(sails.services.brandingservice.getDefault()) as Observable<unknown>
   );
   sails.log.verbose('Roles service, bootstrapped.');
-  sails.log.verbose(defRoles);
 
   const defUserAndDefRoles: { defUser: unknown; defRoles: unknown } = await lastValueFrom(
     sails.services.usersservice.bootstrap(defRoles) as Observable<{ defUser: unknown; defRoles: unknown }>

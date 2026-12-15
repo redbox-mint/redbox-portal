@@ -77,8 +77,9 @@ export namespace Services {
     public getDefUnathenticatedRole = this.operations.getDefUnathenticatedRole;
     public getNestedRoles = this.operations.getNestedRoles;
 
-    public createRoleWithBrand(brand: BrandingModel, roleName: string) {
-      return this.operations.createRoleWithBrand(brand, roleName);
+    public async createRoleWithBrand(brand: BrandingModel, roleName: string): Promise<BrandingModel | Observable<BrandingModel>> {
+      // Assignment completes without a value. Return the brand after the shared cache refresh.
+      return (await this.operations.createRoleWithBrand(brand, roleName)) ?? brand;
     }
 
     public updateDescription(brand: BrandingModel, roleId: string, description: string) {

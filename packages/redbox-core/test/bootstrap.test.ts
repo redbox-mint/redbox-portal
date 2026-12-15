@@ -571,6 +571,30 @@ describe('record schema bootstrap lifecycle', function () {
     for (const value of [false, 'false', '0', 'no', '', undefined, null, 1]) expect(normalizeRefreshConfiguredDefinitions(value)).to.equal(false);
   });
 
+  it('passes populated roles to user bootstrap without logging member data', async function () {
+    const email = 'private-marker@example.invalid';
+    const rows = [{ id: 'admin', name: 'Admin', users: [{ id: 'member', email }] }];
+    const stop = new Error('stop at user bootstrap');
+    const bootstrap = sinon.stub().throws(stop);
+    const log = createSinonStubLogger(sinon);
+    Reflect.set(globalThis, 'sails', {
+      config: {},
+      log,
+      services: {
+        emailtemplateservice: { bootstrap: async () => undefined },
+        emailservice: { validateExposedConfig: () => undefined },
+        brandingservice: { bootstrap: () => of({ id: 'one' }), getDefault: () => ({ id: 'one' }) },
+        rolesservice: { bootstrap: () => of([]), getRolesWithBrand: () => of(rows) },
+        reportsservice: { bootstrapData: async () => undefined },
+        usersservice: { bootstrap },
+      },
+    });
+
+    await rejects(coreBootstrap(), error => error === stop);
+    sinon.assert.calledOnceWithExactly(bootstrap, sinon.match.same(rows));
+    expect(JSON.stringify(log.verbose.args)).not.to.include(email);
+  });
+
   it('keeps the real core bootstrap pending until record-schema startup finishes after storage readiness', async function () {
     sinon.stub(require('../src/persistence/reference/runtime'), 'getReferenceRepositories').returns({});
     const events: string[] = [];

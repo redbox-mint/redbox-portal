@@ -21,11 +21,13 @@ import type { ILogger } from '@researchdatabox/sails-ng-common';
 import { defer, firstValueFrom, from, last, mergeMap, Observable, of } from 'rxjs';
 import type { IdentityRepositories } from '../persistence/identity/IdentityRepositories';
 import type { BrandingModel } from '../model/storage/BrandingModel';
-import { RoleModel } from '../model/storage/RoleModel';
+import type { RoleModel } from '../model/storage/RoleModel';
+import type { RoleAttributes } from '../persistence/rows';
 
 export namespace Services {
   export interface AuthRoleConfig {
     name: string;
+    [property: string]: unknown;
   }
 
   interface AuthBrandConfig {
@@ -40,7 +42,7 @@ export namespace Services {
     repository: IdentityRepositories;
     log: ILogger;
     auth(brand: string): AuthBrandConfig;
-    roles(): AuthRoleConfig[];
+    roles(): { name: string }[];
     defaultBrand(): BrandingModel;
     refreshBrand(id: string): Promise<unknown>;
     loadBrands(): Observable<BrandingModel>;
@@ -51,7 +53,9 @@ export namespace Services {
 
   /** Internal calls go through the live service so hook overrides participate. */
   export class RoleOperations {
-    constructor(private readonly input: Input, private readonly hooks: Hooks = this) {}
+    constructor(private readonly input: Input, private readonly hooks: Hooks = this) {
+      this.getRolesWithBrand = this.getRolesWithBrand.bind(this);
+    }
 
     public getSignInMethods(brand: BrandingModel): string[] {
       const auth = this.input.auth(brand.name);
@@ -121,15 +125,14 @@ export namespace Services {
       return this.hooks.getRoleWithName(brand.roles, this.hooks.getConfigRole(defaultRole).name);
     }
 
-    public getRolesWithBrand = (brand: BrandingModel): Observable<RoleModel[]> => {
-      // Start on first subscription and retain even a rejected operation for later subscribers.
-      let pending: Promise<RoleModel[]> | undefined;
-      const list = async () => {
-        const rows = await this.input.repository.list('role', { branding: brand.id }, { populate: ['users'] });
-        return rows.map(row => Object.assign(new RoleModel(), row));
-      };
+    // Keep the service's RoleModel contract. Persistence returns plain rows with
+    // unpopulated branding IDs, so preserve the exact fields and associations.
+    public getRolesWithBrand(brand: BrandingModel): Observable<RoleModel[]>;
+    public getRolesWithBrand(brand: BrandingModel): Observable<RoleAttributes[]> {
+      let pending: Promise<RoleAttributes[]> | undefined;
+      const list = async () => this.input.repository.list('role', { branding: brand.id }, { populate: ['users'] });
       return defer(() => pending ??= list());
-    };
+    }
 
     public getRoleIds = (roles: RoleModel[], names: string[]) =>
       roles.filter(role => names.includes(role.name)).map(role => role.id);
