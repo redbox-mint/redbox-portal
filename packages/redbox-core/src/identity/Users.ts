@@ -43,6 +43,19 @@ function inBrand(role: unknown, brandId: string): boolean {
   return !!brandId && String((typeof brand === 'object' ? field(brand, 'id') : brand) ?? '') === brandId;
 }
 
+function brandMembershipIds(user: Membership, brandId: string): ModelId[] {
+  return ids(
+    (user.roles ?? [])
+      .filter(role => inBrand(role, brandId))
+      .map(role => field(role, 'id'))
+      .filter(validId)
+  );
+}
+
+function checkCurrentGrants(current: ModelId[], allowed: Set<string>) {
+  if (!current.every(id => allowed.has(String(id)))) throw new Error('Membership changed; reload before retrying');
+}
+
 function active(link: UserLinkAttributes, brandId?: string): boolean {
   return link.status === 'active' && (!brandId || String(link.brandId) === brandId);
 }
@@ -258,31 +271,29 @@ export namespace Services {
       if (!repository.removeMemberships || !repository.addMemberships)
         throw new Error('Missing removeMemberships or addMemberships');
       const roles = await repository.list('role', { branding: brandId });
-      const allowed = ids(
-        roles
-          .filter(role => inBrand(role, String(brandId)))
-          .map(role => role.id)
-          .filter(validId)
+      const scope = String(brandId);
+      const allowed = new Set(
+        roles.filter(role => inBrand(role, scope) && validId(role.id)).map(role => String(role.id))
       );
-      const keys = new Set(allowed.map(String));
-      if (!selected.every(id => keys.has(String(id)))) throw new Error('Unknown role for brand');
-      await this.assertAdminRoleRetained(user, selected, String(brandId));
-      // Never replay foreign grants. These writes are not transactional: an add can fail
-      // after removal, and concurrent admin edits can race the preceding eligibility check.
-      await repository.removeMemberships('user', user.id, allowed);
-      await repository.addMemberships('user', user.id, selected);
+      if (!selected.every(id => allowed.has(String(id)))) throw new Error('Unknown role for brand');
+      const current = brandMembershipIds(user, scope);
+      checkCurrentGrants(current, allowed);
+      const held = new Set(current.map(String));
+      const requested = new Set(selected.map(String));
+      const additions = selected.filter(id => !held.has(String(id)));
+      const removals = current.filter(id => !requested.has(String(id)));
+      await this.assertAdminRoleRetained(user, selected, scope);
+      // Keep retained grants in place. These writes can race other editors and partially
+      // succeed, but a failed addition must never trigger removal of an existing grant.
+      if (additions.length) await repository.addMemberships('user', user.id, additions);
+      if (removals.length) await repository.removeMemberships('user', user.id, removals);
     }
 
     private async brandMembership(brand: BrandingModel, userId: ModelId, message: string) {
       if (!validId(brand?.id)) throw new Error('Invalid brand');
       if (!validId(userId)) throw new Error(message);
       const user = await firstValueFrom(this.getUserWithId(userId));
-      const current = ids(
-        (user?.roles ?? [])
-          .filter(role => inBrand(role, String(brand.id)))
-          .map(role => field(role, 'id'))
-          .filter(validId)
-      );
+      const current = user ? brandMembershipIds(user, String(brand.id)) : [];
       if (
         !user ||
         !validId(user.id) ||
@@ -323,6 +334,7 @@ export namespace Services {
       const { user, current } = await this.brandMembership(brand, userId, missing);
       if (!validId(roleId) || !current.some(id => String(id) === String(roleId))) throw new Error(missing);
       const roles = await this.brandRoles(brand);
+      checkCurrentGrants(current, new Set(roles.map(role => String(role.id))));
       const remaining = current.filter(id => String(id) !== String(roleId));
       const { repository, roles: operations } = this.input;
       if (!repository.changeMembership) throw new Error('Missing changeMembership');

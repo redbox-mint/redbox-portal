@@ -533,7 +533,7 @@ describe('Injected user role assignments', () => {
     const row = await first(update);
     assert.deepEqual(row.roles, [{ ...guest, users: [{}] }]);
     assert(!('token' in row));
-    assert.deepEqual(f.removeMemberships.args, [['user', 'u', ['1', 3, '4']]]);
+    assert(!f.removeMemberships.called);
     assert.deepEqual(f.addMemberships.args, [['user', 'u', ['3']]]);
     assert(!f.replaceMemberships.called);
   });
@@ -582,6 +582,47 @@ describe('Injected user role assignments', () => {
     assert.deepEqual([...grants], ['another', '3']);
     assert(!f.replaceMemberships.called);
   });
+
+  for (const mode of ['ids', 'names']) {
+    function replace(f: ReturnType<typeof setup>) {
+      return mode === 'ids'
+        ? first(f.service.updateUserRoles('u', [1, '1', 3, '3'], 'b'))
+        : f.service.updateUserRolesForBrand(f.brand, 'u', ['Admin', 'Guest', 'Guest']);
+    }
+
+    it(`preserves the sole Admin and all prior grants when adding by ${mode} fails`, async () => {
+      const f = setup([admin, member, foreign]);
+      const failure = new Error('addition failed');
+      f.addMemberships.rejects(failure);
+      await assert.rejects(replace(f), failure);
+      assert.deepEqual(f.addMemberships.args, [['user', 'u', [3]]]);
+      assert(!f.removeMemberships.called && !f.replaceMemberships.called);
+    });
+
+    it(`adds only missing grants before removing obsolete ones by ${mode} and skips repeated writes`, async () => {
+      const f = setup([admin, member, foreign]);
+      await replace(f);
+      sinon.assert.callOrder(f.addMemberships, f.removeMemberships);
+      assert.deepEqual(f.addMemberships.args, [['user', 'u', [3]]]);
+      assert.deepEqual(f.removeMemberships.args, [['user', 'u', ['4']]]);
+      f.one.resolves(user('u', { roles: [admin, guest, foreign] }));
+      await replace(f);
+      sinon.assert.calledOnce(f.addMemberships);
+      sinon.assert.calledOnce(f.removeMemberships);
+      assert(!f.replaceMemberships.called);
+    });
+  }
+
+  for (const missing of [member, guest]) {
+    it(`rejects removal when the refreshed catalogue no longer places ${missing.name} in the brand`, async () => {
+      const f = setup([member, guest, foreign]);
+      f.roles.getRolesWithBrand.returns(
+        of([member, guest].map(role => (role === missing ? { ...role, branding: 'other' } : role)))
+      );
+      await assert.rejects(f.service.removeRoleForBrand(f.brand, 'u', 4), /reload/);
+      assert(!f.changeMembership.called && !f.roles.getDefUnathenticatedRole.called);
+    });
+  }
 
   it('rejects missing, foreign-only and linked accounts for named edits and removal', async () => {
     const f = setup();
