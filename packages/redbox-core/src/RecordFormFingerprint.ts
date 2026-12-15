@@ -187,6 +187,14 @@ export async function resolveRecordFormFingerprint(
       config: step.config ?? {},
     }))
     .sort((first, second) => first.name.localeCompare(second.name));
+  // The cache key and its declarations must observe the same provider values.
+  const sourceConfiguration = form.configuration;
+  const configuration = sourceConfiguration ? { ...sourceConfiguration } : sourceConfiguration;
+  if (configuration) {
+    configuration.type = String(configuration.type ?? '').trim() ||
+      String(metaMetadata.type ?? recordType.name ?? '').trim();
+  }
+  const reusableFormDefinitions = input.reusableFormDefinitions ?? {};
   const fingerprintInput = {
     recordType: String(recordType.name ?? '').trim(),
     recordValidation: recordType.recordValidation,
@@ -199,24 +207,17 @@ export async function resolveRecordFormFingerprint(
       // Bootstrap can replace this row with identical configuration.
       name: form.name,
       branding: form.branding,
-      configuration: form.configuration
-        ? {
-            ...form.configuration,
-            type:
-              String(form.configuration.type ?? '').trim() ||
-              String(metaMetadata.type ?? recordType.name ?? '').trim(),
-          }
-        : form.configuration,
+      configuration,
     },
-    reusableFormDefinitions: input.reusableFormDefinitions ?? {},
+    reusableFormDefinitions,
     validatorDefinitions: input.validatorDefinitions ?? [],
   };
   const configurationFingerprint = formatRecordFormFingerprint(fingerprintInput);
   if (!configurationFingerprint) return undefined;
   const declarations = cachedRelatedDisplayDeclarations(
     configurationFingerprint,
-    form.configuration as FormConfigFrame,
-    (input.reusableFormDefinitions ?? {}) as ReusableFormDefinitions
+    configuration as FormConfigFrame,
+    reusableFormDefinitions as ReusableFormDefinitions
   );
   // Legacy forms return the exact existing digest, without a second hash or compilation.
   if (!declarations) return configurationFingerprint;

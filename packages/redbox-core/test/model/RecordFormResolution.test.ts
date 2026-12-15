@@ -108,6 +108,69 @@ describe('Record form fingerprint resolution', () => {
     await assert.rejects(digest(relation, relation), /ambiguous/i);
   });
 
+  for (const property of ['configuration', 'componentDefinitions', 'type', 'reusableFormDefinitions']) {
+    it(`uses a single ${property} snapshot for the digest and cached declarations`, async () => {
+      const { record, type, form, input } = fixture();
+      const name = `snapshot-${property}`;
+      record.metaMetadata.form = name;
+      const fields: NonNullable<FormAttributes['configuration']>['componentDefinitions'] = [{
+        name: 'title',
+        component: { class: 'SimpleInputComponent' },
+        relatedDisplay: { relationId: 'items' },
+      }];
+      const reusable = property === 'reusableFormDefinitions';
+      const definitions = reusable ? { fields } : {};
+      const configuration: NonNullable<FormAttributes['configuration']> = {
+        name,
+        type: 'plan',
+        componentDefinitions: reusable ? [{
+          name: 'wrapper',
+          component: { class: 'ReusableComponent', config: { componentDefinitions: [] } },
+          overrides: { reusableFormName: 'fields' },
+        }] : fields,
+      };
+      const stableForm = { ...form, name, configuration };
+      const stableInput = { ...input, reusableFormDefinitions: definitions };
+      const changingForm = { ...stableForm, configuration: { ...configuration } };
+      const changingInput = { ...stableInput };
+      let reads = 0;
+      function alternate(target: object, first: unknown, next: unknown) {
+        Object.defineProperty(target, property, {
+          enumerable: true,
+          get: () => ++reads === 1 ? first : next,
+        });
+      }
+      switch (property) {
+        case 'configuration':
+          alternate(changingForm, configuration, { ...configuration, componentDefinitions: [] });
+          break;
+        case 'componentDefinitions':
+          alternate(changingForm.configuration, configuration.componentDefinitions, []);
+          break;
+        case 'type':
+          alternate(changingForm.configuration, configuration.type, 'other');
+          break;
+        case 'reusableFormDefinitions':
+          alternate(changingInput, definitions, {});
+          break;
+      }
+
+      await assert.rejects(resolve(changingInput, record, type, changingForm), /missing/i);
+      assert.equal(reads, 1);
+      await assert.rejects(resolve(stableInput, record, type, stableForm), /missing/i);
+      const digest = (field: string) => resolve(stableInput, record, {
+        ...type,
+        relatedTo: [{
+          id: 'items', localField: 'metadata.items', foreignField: 'redboxOid',
+          recordType: 'activity', resolution: { metadataFields: [field] },
+        }],
+      }, stableForm);
+      const original = await digest('/title');
+      assert.match(original ?? '', /^sha256:/);
+      assert.notEqual(await digest('/date'), original);
+    });
+  }
+
   it('forwards Sails edit mode, brand, hidden steps and current configuration', async () => {
     const { record, type, form, steps, input } = fixture();
     const service: Services.Records = Object.create(Services.Records.prototype);
