@@ -12,7 +12,10 @@ import { csrfToken, loginSession } from '../helpers/admin-session';
 /** Exercise the generated shims, real Passport sessions, CSRF and contract policies. */
 describe('Figshare administration HTTP routes', function () {
   this.timeout(60_000);
-  const root = '/default/rdmp/api/figshare-admin/records/fa-absent';
+  const records = '/default/rdmp/api/figshare-admin/records';
+  const root = records + '/fa-absent';
+  // Preview storage follows the record adapter, which can use a separate database from FigshareSync.
+  const previews = () => Record.getDatastore().manager.collection('figshareadminpreview');
   const cases = [
     ['reconcile', { snapshot: 'snapshot' }],
     ['previews', { snapshot: 'snapshot', action: 'resume', reason: 'Case', arguments: {}, acknowledgements: {} }],
@@ -38,12 +41,44 @@ describe('Figshare administration HTTP routes', function () {
     config.administrationEnabled = false;
     const anonymous = supertest.agent(sails.hooks.http.app);
     const missing = await anonymous.get('/default/rdmp/api/missing-fa-route').accept('json').expect(404);
-    const disabled = await anonymous.get(root).accept('json').expect(404);
-    assert.equal(disabled.text, missing.text);
+    for (const url of [records, root]) {
+      for (const session of [anonymous, admin]) {
+        const disabled = await session.get(url).accept('json').expect(404);
+        assert.equal(disabled.text, missing.text);
+        assert.match(disabled.headers['cache-control'], /no-store/);
+      }
+    }
     for (const [suffix] of cases) {
       const response = await admin.post(root + '/' + suffix).accept('json').send({ apply: true }).expect(404);
       assert.equal(response.text, missing.text);
       assert.match(response.headers['cache-control'], /no-store/);
+    }
+  });
+
+  it('hides a foreign record even with explicit edit rights on the queue and all record routes', async () => {
+    const oid = 'fa20-hidden-' + Date.now();
+    const url = records + '/' + oid;
+    const search = async () => (await admin.get(records).query({ query: oid }).expect(200)).body.data;
+    const absent = await search();
+    assert.deepEqual(absent.rows, []);
+    await Record.create({
+      redboxOid: oid, metaMetadata: { brandId: 'foreign-brand', type: 'rdmp' },
+      metadata: { title: 'Synthetic restricted title' },
+      authorization: { view: ['admin'], edit: ['admin'], viewRoles: [], editRoles: [] }
+    });
+    try {
+      assert.deepEqual(await search(), absent);
+      const responses = [await admin.get(url).expect(404)];
+      for (const [suffix, body] of cases) {
+        responses.push(await admin.post(url + '/' + suffix).set('X-CSRF-Token', csrf).send(body).expect(404));
+      }
+      for (const response of responses) {
+        assert.equal(response.body.errors[0].code, 'record_not_found');
+        assert.doesNotMatch(response.text, /foreign-brand|fa20-hidden|restricted title/);
+        assert.match(response.headers['cache-control'], /no-store/);
+      }
+    } finally {
+      await Record.destroy({ redboxOid: oid });
     }
   });
 
@@ -127,7 +162,7 @@ describe('Figshare administration HTTP routes', function () {
     }
   });
 
-  it('reviews and queues one resume, then recovers the result by ID without replay', async () => {
+  it('queues one resume when two session requests apply the same preview under a live lease', async () => {
     const oid = 'fa08-review-' + Date.now();
     const url = '/default/rdmp/api/figshare-admin/records/' + oid;
     const post = (suffix: string, body: object) => admin.post(url + '/' + suffix).set('X-CSRF-Token', csrf).send(body);
@@ -135,8 +170,15 @@ describe('Figshare administration HTTP routes', function () {
     const brandId = BrandingService.getDefault().id;
     const calls: string[] = [];
     let limited = false;
-    const server = createServer((req, res) => {
+    const leasedRead = Promise.withResolvers<void>();
+    const release = Promise.withResolvers<void>();
+    const server = createServer(async (req, res) => {
       calls.push(req.method + ' ' + req.url);
+      // The first account read is Preview. Hold the leased Apply read while the second request arrives.
+      if (calls.length === 2) {
+        leasedRead.resolve();
+        await release.promise;
+      }
       res.setHeader('Content-Type', 'application/json');
       res.statusCode = limited ? 429 : 200;
       res.end(JSON.stringify(limited ? { message: 'synthetic-provider-error' } : { id: 1 }));
@@ -181,7 +223,19 @@ describe('Figshare administration HTTP routes', function () {
       await post('outcome', { previewId, reason: input.reason }).expect(400);
       const pending = await post('outcome', { previewId }).expect(200);
       assert.deepEqual(pending.body.data, { state: 'pending' });
-      const applied = await post('apply', { previewId }).expect(200);
+      const first = Promise.resolve(post('apply', { previewId }).expect(200));
+      try {
+        await Promise.race([leasedRead.promise, first.then(() => assert.fail('Apply skipped its leased account read'))]);
+        const duplicate = await post('apply', { previewId }).expect(200);
+        assert.deepEqual(duplicate.body.data, { state: 'pending' });
+        assert.equal((await store.get(oid))?.work.sync.requested, 1);
+        const claimed = await previews().findOne({ _id: previewId, oid });
+        assert.equal(claimed?.state, 'applying');
+        assert.equal(claimed.review, undefined);
+      } finally {
+        release.resolve();
+      }
+      const applied = await first;
       const outcome = await post('outcome', { previewId }).expect(200);
       assert.deepEqual(outcome.body.data, { state: 'applied', correctionRef: previewId, effect: 'sync_queued', refresh: true });
       assert.deepEqual(applied.body, outcome.body);
@@ -212,7 +266,7 @@ describe('Figshare administration HTTP routes', function () {
       config.connection.token = '';
       config.connection.baseUrl = '';
       server.close();
-      await FigshareSync.getDatastore().manager.collection('figshareadminpreview').deleteMany({ oid });
+      await previews().deleteMany({ oid });
       await store.collection.deleteOne({ oid });
       await Record.destroy({ redboxOid: oid });
     }
@@ -295,7 +349,7 @@ describe('Figshare administration HTTP routes', function () {
       config.connection.token = '';
       config.connection.baseUrl = '';
       server.close();
-      await FigshareSync.getDatastore().manager.collection('figshareadminpreview').deleteMany({ oid });
+      await previews().deleteMany({ oid });
       await store.collection.deleteOne({ oid });
       await Record.destroy({ redboxOid: oid });
     }
@@ -369,13 +423,13 @@ describe('Figshare administration HTTP routes', function () {
       config.connection.token = '';
       config.connection.baseUrl = '';
       server.close();
-      await FigshareSync.getDatastore().manager.collection('figshareadminpreview').deleteMany({ oid });
+      await previews().deleteMany({ oid });
       await store.collection.deleteOne({ oid });
       await Record.destroy({ redboxOid: oid });
     }
   });
 
-  it('verifies a stopped upload and directs a completed upload to Bind existing file through the session routes', async () => {
+  it('recovers a lost resume-upload response by ID and directs a completed upload to Bind existing file', async () => {
     const oid = 'fa13-files-' + Date.now();
     const url = '/default/rdmp/api/figshare-admin/records/' + oid;
     const post = (suffix: string, body: object) => admin.post(url + '/' + suffix).set('X-CSRF-Token', csrf).send(body);
@@ -434,7 +488,21 @@ describe('Figshare administration HTTP routes', function () {
       assert.equal(review.before.fileId, '93');
       assert.equal(review.after.fileId, '93');
       assert.equal(review.after.resumeApproved, true);
-      assert.equal((await post('apply', { previewId: review.previewId }).expect(200)).body.data.effect, 'sync_queued');
+      // Lose the body at the HTTP client after the server has sent success headers.
+      const upload = { previewId: review.previewId };
+      const lost = post('apply', upload).parse((response, done) => {
+        response.destroy();
+        done(new Error('Dropped Apply response ' + response.statusCode));
+      });
+      await assert.rejects(lost, /Dropped Apply response 200/);
+      const recovered = await post('outcome', upload).expect(200);
+      assert.deepEqual(recovered.body.data, {
+        state: 'applied', correctionRef: upload.previewId, effect: 'sync_queued', refresh: true
+      });
+      const resumed = await store.get(oid);
+      assert.equal(resumed?.work.sync.requested, 2);
+      assert.equal(resumed?.corrections?.length, 1);
+      assert.equal(resumed?.corrections?.[0].correctionRef, upload.previewId);
       await store.dispatchClaim(oid, 60000, true);
       const current = await inspect();
       input.snapshot = current.snapshot;
@@ -461,7 +529,7 @@ describe('Figshare administration HTTP routes', function () {
       config.connection.token = '';
       config.connection.baseUrl = '';
       server.close();
-      await FigshareSync.getDatastore().manager.collection('figshareadminpreview').deleteMany({ oid });
+      await previews().deleteMany({ oid });
       await store.collection.deleteOne({ oid });
       await Record.destroy({ redboxOid: oid });
     }
@@ -597,7 +665,7 @@ describe('Figshare administration HTTP routes', function () {
       config.connection.token = '';
       config.connection.baseUrl = '';
       server.close();
-      await FigshareSync.getDatastore().manager.collection('figshareadminpreview').deleteMany({ oid });
+      await previews().deleteMany({ oid });
       await store.collection.deleteMany({ oid: { $in: [oid, other] } });
       await Record.destroy({ redboxOid: oid });
     }
@@ -623,7 +691,11 @@ describe('Figshare administration HTTP routes', function () {
   });
 
   it('requires a browser session and rejects missing or invalid CSRF on every POST', async () => {
-    await supertest(sails.hooks.http.app).get(root).set('Authorization', 'Bearer synthetic').expect(401);
+    for (const url of [records, root]) {
+      const response = await supertest(sails.hooks.http.app).get(url).set('Authorization', 'Bearer synthetic').expect(401);
+      assert.equal(response.body.errors[0].code, 'unauthenticated');
+      assert.match(response.headers['cache-control'], /no-store/);
+    }
     for (const [suffix, body] of cases) {
       const anonymous = await supertest(sails.hooks.http.app).post(root + '/' + suffix).send(body).expect(401);
       assert.equal(anonymous.body.errors[0].code, 'unauthenticated');
@@ -645,6 +717,11 @@ describe('Figshare administration HTTP routes', function () {
       await firstValueFrom(UsersService.updateUserRoles(id, RolesService.getRoleIds(BrandingService.getDefault().roles, ['Researcher'])));
       const researcher = await loginSession(name, 'Testing123!');
       const token = await csrfToken(researcher);
+      for (const url of [records, root]) {
+        const response = await researcher.get(url).expect(403);
+        assert.equal(response.body.errors[0].code, 'forbidden_role');
+        assert.match(response.headers['cache-control'], /no-store/);
+      }
       for (const [suffix, body] of cases) {
         const response = await researcher.post(root + '/' + suffix).set('X-ReDBox-Api-Version', '2.0')
           .set('X-CSRF-Token', token).send(body).expect(403);

@@ -5,8 +5,12 @@ import path from 'node:path';
 import { parseArgs, type ParseArgsConfig } from 'node:util';
 import { Script } from 'node:vm';
 import { MongoClient, type Db } from 'mongodb';
+import { figshareAdminPreviewInput } from '../../src/api-routes/groups/figshare-admin';
 import type { FigshareSyncModel } from '../../src/model/storage/FigshareSyncModel';
 import { figshareAdmin } from '../../src/services/figshare-v2/admin';
+import { applyFigshareAdmin, reviewFigshareAdmin } from '../../src/services/figshare-v2/admin-commit';
+import { inspectFigshareAdmin } from '../../src/services/figshare-v2/admin-inspection';
+import { MongoFigshareAdminPreviewStore } from '../../src/services/figshare-v2/admin-preview-store';
 import { adminOids as oid, installFigshareAdminFixture } from '../fixtures/figshare-admin.fixtures';
 
 const directory = path.resolve(__dirname, '../../../../support/figshare');
@@ -431,6 +435,58 @@ mongoDescribe('Figshare administration CLI baseline', function () {
   function completeFile() {
     Object.assign(f.remote.file, { status: 'available', computed_md5: f.receipt.md5, supplied_md5: 'ignored' });
   }
+
+  // Compare persisted worker inputs, excluding wall-clock times and the intentionally different audit formats.
+  function effects(row: FigshareSyncModel) {
+    const { status, binding, articleId, namespace, create, pendingMetadata, publish, publication, receipts } = row;
+    const work = Object.fromEntries(Object.entries(row.work).map(([kind, request]) =>
+      [kind, { ...request, dueAt: request.dueAt !== null }]));
+    return { status, binding, articleId, namespace, create, pendingMetadata, publish, publication, receipts,
+      work, scheduled: row.nextActionAt !== null };
+  }
+
+  for (const [action, id, acknowledgements, cliArgs] of [
+    ['resume', oid.metadata, {}, () => command('resume', oid.metadata)],
+    ['confirm-publication-return', oid.publication, { permanentReturn: true },
+      async () => command('reset-publish', oid.publication, '--confirmed-return', (await state(oid.publication)).publish!.submittedAt)],
+    ['confirm-metadata-settlement', oid.metadata, { workerStopped: true, providerConfirmed: true },
+      async () => command('resume', oid.metadata, '--settled-metadata', (await state(oid.metadata)).pendingMetadata!.attempt)],
+    ['link', oid.noRow, {}, () => command('link', oid.noRow, '--article-id', '55', '--owner-id', '101')],
+    ['relink', oid.observed, { changeBinding: true }, () => command('relink', oid.observed, '--article-id', '55', '--owner-id', '101')],
+    ['bind-file', oid.upload, {}, () => fileCommand('bind-file')],
+    ['resume-upload', oid.upload, { uploaderStopped: true }, () => fileCommand('resume-upload')]
+  ] as const) {
+    it(`matches the reviewed web effect for ${action} from the same initial row`, async () => {
+      f.config.administrationEnabled = true;
+      const previews = new MongoFigshareAdminPreviewStore(db);
+      await previews.ensureIndexes();
+      Object.assign(f.services.RecordsService.getFigshareIntentStorage(), { getFigshareAdminPreviewStore: () => previews });
+      const principal = { user: f.users.admin, brandId: f.home.id };
+      const initial = await f.store.collection.findOne({ oid: id });
+      if (action === 'bind-file') completeFile();
+      const panel = await inspectFigshareAdmin(principal, id);
+      const article = action === 'link' || action === 'relink';
+      const file = action === 'bind-file' || action === 'resume-upload';
+      const input = figshareAdminPreviewInput.parse({
+        action, snapshot: panel.snapshot, reason: 'Parity case 20', acknowledgements,
+        arguments: article ? { articleId: '55', ownerId: '101' } :
+          file ? { receiptRef: panel.receipts[0].receiptRef, fileId: '91' } : {}
+      });
+      const review = await reviewFigshareAdmin(principal, id, input);
+      assert.equal((await applyFigshareAdmin(principal, id, review.previewId)).state, 'applied');
+      const web = await state(id);
+      assert.equal(web.corrections?.length, 1);
+
+      // Reset just this disposable target, including absence for link. Keep the same provider and namespace.
+      await f.store.collection.deleteOne({ oid: id });
+      if (initial) await f.store.collection.insertOne(initial);
+      await cli([...await cliArgs(), '--apply']);
+      const saved = await state(id);
+      assert.equal(saved.corrections?.length, 1);
+      assert.deepEqual(effects(saved), effects(web));
+    });
+  }
+
   it('bind-file verifies completed bytes and queues sync', async () => {
     completeFile();
     await f.store.change(oid.upload, s => { s.receipts[0].state = 'initialising'; delete s.receipts[0].fileId; });
