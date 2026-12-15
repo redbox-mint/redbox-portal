@@ -1,3 +1,5 @@
+import { createHash } from 'node:crypto';
+import { hash } from 'bcryptjs';
 import _ from 'lodash';
 import { defer, firstValueFrom, from, map, Observable, of } from 'rxjs';
 import type { ILogger } from '@researchdatabox/sails-ng-common';
@@ -17,7 +19,7 @@ type ModelId = string | number;
 type Membership = Pick<UserAttributes, 'roles'>;
 
 export interface UserAdministrationInput {
-  readonly repository: Pick<IdentityRepositories, 'list' | 'one' | 'memberships'>;
+  readonly repository: Pick<IdentityRepositories, 'list' | 'one' | 'memberships' | 'create' | 'update'>;
   readonly accounts: AuthenticationAccounts;
   readonly log: ILogger;
   defaultBrand(): BrandingModel;
@@ -141,6 +143,50 @@ export namespace Services {
     public getUserWithId = (id: ModelId) => this.input.accounts.getUserWithId(id);
     public getEffectiveUser = (userOrId: unknown) =>
       this.input.accounts.getEffectiveUser(userOrId).pipe(map(safeAccount));
+
+    public addLocalUser = (username: string, name: string, email: string, password: string): Observable<SafeUser> =>
+      defer(async () => {
+        if (await firstValueFrom(this.getUserWithUsername(username))) throw new Error('Username already exists');
+        if (email && (await firstValueFrom(this.findUsersWithEmail(email, null))).length) {
+          throw new Error('Email already exists, it must be unique');
+        }
+        // The repository hashes new passwords. Form field aliases never select storage fields.
+        const created = await this.input.repository.create('user', {
+          type: 'local',
+          username,
+          name,
+          ...(email ? { email } : {}),
+          password,
+        });
+        return copyUser(created);
+      });
+
+    private async requireExistingUser(id: ModelId): Promise<void> {
+      // An omitted or multi-value predicate can select more than one account.
+      if (typeof id === 'string' ? !id.trim() : !Number.isFinite(id)) {
+        throw new Error('No such user with id: invalid');
+      }
+      if (!(await firstValueFrom(this.getUserWithId(id)))) throw new Error('No such user with id:' + id);
+    }
+
+    public updateUserDetails = (id: ModelId, name: string, email: string, password: string): Observable<SafeUser[]> =>
+      defer(async () => {
+        await this.requireExistingUser(id);
+        const patch: Values = { name };
+        if (email) patch.email = email;
+        if (password) patch.password = await hash(password, 10);
+        const users = await this.input.repository.update('user', { id }, patch);
+        return users.map(copyUser);
+      });
+
+    public setUserKey = (id: ModelId, uuid: string | null): Observable<SafeUser> =>
+      defer(async () => {
+        await this.requireExistingUser(id);
+        const token = uuid ? createHash('sha256').update(uuid).digest('base64') : null;
+        const [user] = await this.input.repository.update('user', { id }, { token });
+        if (!user) throw new Error('No such user with id:' + id);
+        return copyUser(user);
+      });
 
     public checkAuthorizedEmail(email: string, branding: string, authType: string): boolean {
       return this.input.accounts.checkAuthorizedEmail(email, branding, authType);

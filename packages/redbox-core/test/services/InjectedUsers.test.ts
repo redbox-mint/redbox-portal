@@ -1,4 +1,6 @@
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
+import { compare, getRounds } from 'bcryptjs';
 import * as sinon from 'sinon';
 import { firstValueFrom as first } from 'rxjs';
 import { AuthenticationAccounts } from '../../src/authentication/Accounts';
@@ -43,7 +45,7 @@ function fixture() {
     log,
     defaultBrand,
     getBrand: defaultBrand,
-    authConfig: () => ({}),
+    authConfig: () => ({ local: { usernameField: 'name', passwordField: 'email' } }),
     defaultAuthenticatedRole: () => undefined,
     nestedRoles: () => [],
     resolveHook: sinon.stub(),
@@ -378,5 +380,125 @@ describe('Injected user reads', () => {
       assert(!('password' in result || 'token' in result || 'roles' in result || 'lastLogin' in result));
     }
     assert.equal(row.disabledByPrimaryUsername, 'old');
+  });
+});
+
+describe('Injected user writes', () => {
+  const email = 'new@example.invalid';
+  const password = 'synthetic-password';
+  const stored = user('new', { password: 'private-hash', token: 'private-token' });
+
+  it('creates one local account lazily with canonical fields and leaves hashing to storage', async () => {
+    const { service, one, list, create } = fixture();
+    create.resolves({ ...stored, profile: { password, token: 'private-token', visible: true } });
+    const result = service.addLocalUser('new', 'Name', email, password);
+    sinon.assert.notCalled(one);
+    sinon.assert.notCalled(create);
+    assert.deepEqual(await first(result), { ...user('new'), profile: { visible: true } });
+    sinon.assert.calledOnceWithExactly(list, 'user', { email: { contains: email } }, { populate: ['roles'] });
+    sinon.assert.calledOnceWithExactly(create, 'user', {
+      username: 'new',
+      name: 'Name',
+      email,
+      password,
+      type: 'local',
+    });
+  });
+
+  it('omits an absent email without matching every existing account', async () => {
+    const { service, list, create } = fixture();
+    list.resolves([user('other')]);
+    create.resolves(stored);
+    await first(service.addLocalUser('new', 'Name', '', password));
+    sinon.assert.calledOnceWithExactly(create, 'user', { username: 'new', name: 'Name', password, type: 'local' });
+  });
+
+  it('stops at a duplicate username before querying email and rejects an email match before creating', async () => {
+    const { service, one, list, create } = fixture();
+    one.onFirstCall().resolves(stored);
+    list.resolves([user('other', { email })]);
+    const add = () => first(service.addLocalUser('new', 'Name', email, password));
+    await assert.rejects(add(), /Username already exists/);
+    sinon.assert.notCalled(list);
+    await assert.rejects(add(), /Email already exists, it must be unique/);
+    sinon.assert.notCalled(create);
+  });
+
+  it('updates only profile fields with one bcrypt digest and returns sanitized rows', async () => {
+    const { service, one, update } = fixture();
+    one.resolves(stored);
+    update.resolves([stored]);
+    assert.deepEqual(await first(service.updateUserDetails(7, 'Name', email, password)), [user('new')]);
+    sinon.assert.calledOnceWithExactly(one, 'user', { id: 7 }, { populate: ['roles'] });
+    sinon.assert.calledOnceWithExactly(
+      update,
+      'user',
+      { id: 7 },
+      { name: 'Name', email, password: sinon.match.string }
+    );
+    const digest = update.firstCall.args[2].password;
+    assert.equal(getRounds(digest), 10);
+    assert.ok(await compare(password, digest));
+  });
+
+  it('preserves blank email and password fields and passes through an empty profile result', async () => {
+    const { service, one, update } = fixture();
+    one.resolves(stored);
+    update.resolves([]);
+    assert.deepEqual(await first(service.updateUserDetails('new', 'Renamed', '', '')), []);
+    sinon.assert.calledOnceWithExactly(update, 'user', { id: 'new' }, { name: 'Renamed' });
+  });
+
+  it('stores a SHA256 base64 digest and revokes with either empty string or null', async () => {
+    const { service, one, update } = fixture();
+    one.resolves(stored);
+    update.resolves([stored]);
+    for (const key of ['synthetic-key', '', null]) {
+      const token = key ? createHash('sha256').update(key).digest('base64') : null;
+      assert.deepEqual(await first(service.setUserKey('new', key)), user('new'));
+      sinon.assert.calledOnceWithExactly(update, 'user', { id: 'new' }, { token });
+      update.resetHistory();
+    }
+  });
+
+  it('rejects missing and non-scalar IDs before constructing repository predicates', async () => {
+    const { service, one, update } = fixture();
+    one.resolves(stored);
+    for (const id of [undefined, null, '', '  ', NaN, Infinity, false, ['new'], { in: ['new'] }]) {
+      // @ts-expect-error Exercise malformed IDs from untyped callers.
+      await assert.rejects(first(service.updateUserDetails(id, 'Name', '', '')), /No such user with id:/);
+      // @ts-expect-error Exercise malformed IDs from untyped callers.
+      await assert.rejects(first(service.setUserKey(id, null)), /No such user with id:/);
+    }
+    sinon.assert.notCalled(one);
+    sinon.assert.notCalled(update);
+  });
+
+  it('rejects missing accounts before updating and a missing result after token assignment', async () => {
+    const { service, one, update } = fixture();
+    const missing = /No such user with id:7/;
+    await assert.rejects(first(service.updateUserDetails(7, 'Name', email, password)), missing);
+    await assert.rejects(first(service.setUserKey(7, null)), missing);
+    sinon.assert.notCalled(update);
+    one.resolves(stored);
+    update.resolves([]);
+    await assert.rejects(first(service.setUserKey(7, null)), missing);
+  });
+
+  it('propagates lookup and write failures without retrying or continuing past failed checks', async () => {
+    const { service, list, one, create, update } = fixture();
+    const failure = new Error('storage unavailable');
+    list.onFirstCall().rejects(failure);
+    create.rejects(failure);
+    update.rejects(failure);
+    const add = () => first(service.addLocalUser('new', 'Name', email, password));
+    await assert.rejects(add(), failure);
+    sinon.assert.notCalled(create);
+    await assert.rejects(add(), failure);
+    sinon.assert.calledOnce(create);
+    one.resolves(stored);
+    await assert.rejects(first(service.updateUserDetails('new', 'Name', '', '')), failure);
+    await assert.rejects(first(service.setUserKey('new', null)), failure);
+    sinon.assert.calledTwice(update);
   });
 });
