@@ -52,6 +52,7 @@ export interface FigshareInspection {
     generation: number;
     submittedAt: string | null;
     previousVersion: number;
+    confirmationRequired: boolean;
     observedVersion: number | null;
     outcome: 'submitted' | 'accepted' | 'uncertain' | 'rejected' | 'observed';
   } | null;

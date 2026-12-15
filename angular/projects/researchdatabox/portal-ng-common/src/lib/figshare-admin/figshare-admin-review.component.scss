@@ -13,6 +13,12 @@
   .actions { justify-content: flex-end; }
   button { min-height: 40px; height: auto; white-space: normal; overflow-wrap: anywhere; }
   button.btn-outline-secondary, textarea.form-control { border-color: var(--admin-control-border, #858a93); }
+  .btn-danger { background: #a52834; border-color: #a52834; color: #fff; }
+  .btn-danger:hover, .btn-danger:focus-visible { background: #842029; border-color: #842029; }
+  .form-check-input {
+    border-color: var(--admin-muted, #51565c);
+    &:focus-visible { outline-color: var(--admin-ink, #25272b); }
+  }
   textarea { height: auto; resize: vertical; }
   .rb-fs-diff {
     width: 100%;

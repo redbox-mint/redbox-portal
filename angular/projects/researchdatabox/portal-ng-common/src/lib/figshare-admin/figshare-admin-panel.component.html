@@ -125,11 +125,29 @@
               </div>
             </div>
           }
+          <ng-template #publicationFacts>
+            @if (data.publish; as pub) {
+              <dl class="rb-fs-facts">
+                <div><dt>{{ 'figshare-admin-article' | i18next }}</dt><dd><code>{{ s.articleId ?? none }}</code></dd></div>
+                <div><dt>{{ 'figshare-admin-generation' | i18next }}</dt><dd>{{ pub.generation }}</dd></div>
+                <div><dt>{{ 'figshare-admin-submitted' | i18next }}</dt><dd>
+                  @if (pub.submittedAt) { <time [attr.datetime]="pub.submittedAt">{{ pub.submittedAt | adminDate:false:true }}</time> }
+                  @else { {{ unknown }} }
+                </dd></div>
+                <div><dt>{{ 'figshare-admin-previous' | i18next }}</dt><dd>{{ pub.previousVersion }}</dd></div>
+                <div><dt>{{ 'figshare-admin-version' | i18next }}</dt><dd>{{ pub.observedVersion ?? ('figshare-admin-none-observed' | i18next) }}</dd></div>
+                <div><dt>{{ 'figshare-admin-outcome' | i18next }}</dt><dd>{{ 'figshare-admin-publish-' + pub.outcome | i18next }}</dd></div>
+              </dl>
+            }
+          </ng-template>
           @for (details of corrections; track details.action) {
             @let block = data.actionBlocks[details.action];
             @if (!s.leaseActive && block === null && data.availableActions.includes(details.action)) {
-              <button #trigger type="button" class="btn btn-primary mb-3" [disabled]="!!busy() || !!selection()"
+              @let isReturn = details.action === 'confirm-publication-return';
+              <button #trigger type="button" class="btn mb-3" [class.btn-primary]="!isReturn"
+                [class.btn-outline-danger]="isReturn" [disabled]="!!busy() || !!selection()"
                 [hidden]="!!selection()" (click)="start(details, trigger)">
+                @if (isReturn) { <i class="fa fa-exclamation-triangle" aria-hidden="true"></i> }
                 {{ 'figshare-admin-action-' + details.action | i18next }}
               </button>
             } @else if (block && block !== s.blockingReason) {
@@ -139,7 +157,11 @@
           @if (selection(); as selected) {
             <rb-figshare-admin-review [details]="selected" [inspection]="data" [dirty]="hasUnsavedChanges"
               [portal]="portal!" [recovery]="recovery"
-              (cancelled)="restoreFocus()" (applied)="recorded(selected, $event)" (refused)="refused($event)" />
+              (cancelled)="restoreFocus()" (applied)="recorded(selected, $event)" (refused)="refused($event)">
+              @if (selected.action === 'confirm-publication-return') {
+                <ng-container [ngTemplateOutlet]="publicationFacts" />
+              }
+            </rb-figshare-admin-review>
           }
           <dl class="rb-fs-facts">
             <div><dt>{{ 'figshare-admin-status' | i18next }}</dt><dd>
@@ -174,19 +196,10 @@
               <div><dt>{{ 'figshare-admin-access' | i18next }}</dt><dd>{{ s.accessible === null ? unknown : ((s.accessible ? 'figshare-admin-accessible' : 'figshare-admin-inaccessible') | i18next) }}</dd></div>
             }
           </dl>
-          @if (data.publish; as pub) {
+          @if (data.publish && selection()?.action !== 'confirm-publication-return') {
             <details [open]="s.blockingReason === 'uncertain_publication'">
               <summary>{{ 'figshare-admin-publication-details' | i18next }}</summary>
-              <dl class="rb-fs-facts">
-                <div><dt>{{ 'figshare-admin-generation' | i18next }}</dt><dd>{{ pub.generation }}</dd></div>
-                <div><dt>{{ 'figshare-admin-submitted' | i18next }}</dt><dd>
-                  @if (pub.submittedAt) { <time [attr.datetime]="pub.submittedAt">{{ pub.submittedAt | adminDate:false:true }}</time> }
-                  @else { {{ unknown }} }
-                </dd></div>
-                <div><dt>{{ 'figshare-admin-previous' | i18next }}</dt><dd>{{ pub.previousVersion }}</dd></div>
-                <div><dt>{{ 'figshare-admin-version' | i18next }}</dt><dd>{{ pub.observedVersion ?? ('figshare-admin-none-observed' | i18next) }}</dd></div>
-                <div><dt>{{ 'figshare-admin-outcome' | i18next }}</dt><dd>{{ 'figshare-admin-publish-' + pub.outcome | i18next }}</dd></div>
-              </dl>
+              <ng-container [ngTemplateOutlet]="publicationFacts" />
             </details>
           }
           @if (data.pendingMetadata) {

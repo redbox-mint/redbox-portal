@@ -6,7 +6,7 @@ import { ConfigService } from '../config.service';
 import { HttpClientService } from '../httpClient.service';
 import { UtilityService } from '../utility.service';
 import { CorrectionDetails } from './figshare-admin-actions';
-import { DraftReconciliation, FigshareInspection, FigshareOutcome, FigsharePreview, FigsharePreviewInput,
+import { DraftReconciliation, FigshareCorrection, FigshareInspection, FigshareOutcome, FigsharePreview, FigsharePreviewInput,
   FigshareQueueFilters, FigshareQueuePage } from './figshare-admin.models';
 
 @Injectable({ providedIn: 'root' })
@@ -147,15 +147,23 @@ const errorKeys = new Map<string, string>([
   ['missing_sync_policy', 'block-missing-sync-policy'], ['unresolved_create', 'block-uncertain-legacy-create'],
   ['action_unavailable', 'error-action-unavailable'], ['service_unavailable', 'error-unavailable'],
   ['stale_snapshot', 'error-stale'], ['evidence_unmet', 'error-evidence-unmet'],
+  ['no_publication', 'block-no-publication'], ['return_unconfirmed', 'error-return-unconfirmed'],
+  ['newer_version_visible', 'error-newer-version-visible'], ['curation_locked', 'block-curation'],
+  ['article_mismatch', 'error-article-mismatch'],
   ['account_mismatch', 'block-account-mismatch'], ['owner_mismatch', 'block-owner-mismatch'],
   ['duplicate_binding', 'block-duplicate-binding'], ['article_inaccessible', 'error-inaccessible'],
   ['configuration_unavailable', 'block-config-unavailable'], ['provider_unavailable', 'error-provider-unavailable'],
   ['feature_disabled', 'error-disabled'], ['rate_limited', 'error-rate-limited']
 ]);
 
-export function figshareAdminError(error: unknown, rejectedCode?: string) {
+const returnErrors = new Map<string, string>([
+  ['evidence_unmet', 'error-return-evidence'], ['article_inaccessible', 'error-return-inaccessible']
+]);
+
+export function figshareAdminError(error: unknown, rejectedCode?: string, action?: FigshareCorrection) {
   const response = error instanceof HttpErrorResponse ? error : undefined;
   const code = rejectedCode ?? response?.error?.errors?.[0]?.code;
+  const publicationError = action === 'confirm-publication-return' ? returnErrors.get(code) : undefined;
   const reference = response?.error?.meta?.correlationId;
   const status = response?.status ?? 0;
   const fallback: Record<number, string> = {
@@ -166,7 +174,7 @@ export function figshareAdminError(error: unknown, rejectedCode?: string) {
     status,
     refused: [400, 401, 403, 404, 409, 422, 429].includes(status) ||
       (status === 503 && ['provider_unavailable', 'action_unavailable', 'configuration_unavailable', 'feature_disabled'].includes(code)),
-    key: 'figshare-admin-' + (errorKeys.get(code) ?? fallback[status] ?? 'error-unavailable'),
+    key: 'figshare-admin-' + (publicationError ?? errorKeys.get(code) ?? fallback[status] ?? 'error-unavailable'),
     correlationId: typeof reference === 'string' && /^[\w-]{1,100}$/.test(reference) ? reference : null,
     retry: status !== 401 && status !== 403,
     invalidate: [401, 403, 404, 409].includes(status) || code === 'feature_disabled',

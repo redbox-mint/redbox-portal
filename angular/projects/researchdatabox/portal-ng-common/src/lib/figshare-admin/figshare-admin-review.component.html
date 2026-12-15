@@ -1,4 +1,8 @@
 @let action = details().action;
+@let returning = action === 'confirm-publication-return';
+@let request = returning ? inspection().publish : null;
+@let ackParams = { generation: request?.generation, submittedAt: (request?.submittedAt | adminDate:false:true) };
+@let reasonKey = returning ? 'figshare-admin-return-reference' : 'figshare-admin-review-reason';
 @let oid = inspection().summary.oid;
 @let checking = phase() === 'previewing';
 @let preview = review();
@@ -38,6 +42,7 @@
       <button type="button" class="btn btn-primary" (click)="checkOutcome()">{{ 'figshare-admin-review-check-outcome' | i18next }}</button>
     }
   } @else {
+    <ng-content />
     @if (preview) {
       <dl>
         <dt>{{ 'figshare-admin-review-target' | i18next }}</dt>
@@ -61,7 +66,12 @@
                 <td>
                   <span aria-hidden="true">{{ ($first ? 'figshare-admin-review-before' : 'figshare-admin-review-after') | i18next }}</span>
                   @let value = row.value(state);
-                  @if (value === null) { {{ 'figshare-admin-none' | i18next }} }
+                  @if (returning && row.field === 'pendingPublication') {
+                    @if (state.publish; as pub) {
+                      {{ 'figshare-admin-generation' | i18next }} {{ value }} ({{ 'figshare-admin-publish-' + pub.outcome | i18next }})
+                    } @else { {{ 'figshare-admin-review-cleared' | i18next }} }
+                  }
+                  @else if (value === null) { {{ 'figshare-admin-none' | i18next }} }
                   @else if (row.field === 'status') { {{ 'figshare-admin-status-' + value | i18next }} }
                   @else if (value === true || value === false) { {{ (value ? 'figshare-admin-yes' : 'figshare-admin-no') | i18next }} }
                   @else { {{ value }} }
@@ -87,15 +97,16 @@
         <dd>{{ 'figshare-admin-review-work-' + preview.work.kind | i18next:{ increment: preview.work.increment } }}</dd>
         <dt>{{ 'figshare-admin-next' | i18next }}</dt>
         <dd>{{ 'figshare-admin-step-' + preview.nextStep | i18next }}</dd>
-        <dt>{{ 'figshare-admin-review-reason' | i18next }}</dt>
+        <dt>{{ reasonKey | i18next }}</dt>
         <dd>{{ reason.trim() }}</dd>
       </dl>
       @for (key of details().acknowledgements; track key) {
-        <p><i class="fa fa-check" aria-hidden="true"></i> {{ 'figshare-admin-ack-' + key | i18next }}</p>
+        <p><i class="fa fa-check" aria-hidden="true"></i> {{ 'figshare-admin-ack-' + key | i18next:ackParams }}</p>
       }
     } @else {
-      <p class="alert" [class.alert-info]="action === 'resume'" [class.alert-warning]="action !== 'resume'">
-        {{ 'figshare-admin-impact-' + action | i18next }}
+      @let rejected = request?.outcome === 'rejected';
+      <p class="alert" [class.alert-info]="action === 'resume' || rejected" [class.alert-warning]="action !== 'resume' && !rejected">
+        {{ (rejected ? 'figshare-admin-impact-rejected' : 'figshare-admin-impact-' + action) | i18next }}
       </p>
       <p>{{ 'figshare-admin-review-pause' | i18next }}</p>
       @for (key of details().fields; track key) {
@@ -105,14 +116,14 @@
         </label>
       }
       @for (key of details().acknowledgements; track key) {
-        <div class="form-check">
-          <input #box type="checkbox" class="form-check-input" [id]="key + oid" [disabled]="checking"
+        <div class="form-check mb-3">
+          <input #box type="checkbox" aria-required="true" class="form-check-input" [id]="key + oid" [disabled]="checking"
             autocomplete="off" [checked]="!!confirmations[key]" (change)="confirm(key, box.checked)">
-          <label class="form-check-label" [for]="key + oid">{{ 'figshare-admin-ack-' + key | i18next }}</label>
+          <label class="form-check-label" [for]="key + oid">{{ 'figshare-admin-ack-' + key | i18next:ackParams }}</label>
         </div>
       }
       <label [for]="'rb-fs-reason-' + oid" class="form-label">
-        {{ 'figshare-admin-review-reason' | i18next }} {{ 'figshare-admin-review-required' | i18next }}
+        {{ reasonKey | i18next }} {{ 'figshare-admin-review-required' | i18next }}
       </label>
       <textarea #note class="form-control" rows="3" maxlength="400" autocomplete="off" [disabled]="checking"
         [id]="'rb-fs-reason-' + oid" [attr.aria-describedby]="'rb-fs-help-' + oid" aria-required="true"

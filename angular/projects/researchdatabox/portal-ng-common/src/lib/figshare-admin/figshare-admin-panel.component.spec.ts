@@ -8,11 +8,11 @@ import { CsrfInterceptor } from '../csrf.interceptor';
 import { getStubTranslationService } from '../helper.spec';
 import { TranslationService } from '../translation.service';
 import { UtilityService } from '../utility.service';
-import { CorrectionDetails, resume } from './figshare-admin-actions';
+import { publicationReturn, resume } from './figshare-admin-actions';
 import { FigshareAdminApiService } from './figshare-admin-api.service';
 import { FigshareAdminReviewComponent } from './figshare-admin-review.component';
 import { FigshareAdminPanelComponent } from './figshare-admin-panel.component';
-import { DraftReconciliation, FigshareInspection } from './figshare-admin.models';
+import { DraftReconciliation, FigshareInspection, FigsharePreview } from './figshare-admin.models';
 
 const portal = '/context/brand/portal';
 const url = portal + '/api/figshare-admin/records/oid%231';
@@ -40,6 +40,7 @@ function inspection(oid = 'oid#1'): FigshareInspection {
 
 function translations() {
   return getStubTranslationService({
+    'figshare-admin-ack-permanentReturn': 'Generation {{generation}} at {{submittedAt}}',
     'figshare-admin-retention': '{{count}} corrections, limit {{limit}}',
     'figshare-admin-ambiguous': '{{count}} candidates',
     'figshare-admin-error-correlation': 'Reference {{correlationId}}'
@@ -330,24 +331,175 @@ describe('Figshare administration HTTP boundary', () => {
     expect(query('a')).toBeNull();
   }));
 
-  it('accepts a non-queueing correction through its own definition and rejects a mismatched effect', fakeAsync(() => {
-    const api = TestBed.inject(FigshareAdminApiService);
-    const details: CorrectionDetails = {
-      action: 'confirm-publication-return', fields: [], acknowledgements: ['permanentReturn'],
-      effect: 'publication_cleared',
-      comparison: [{ field: 'publication', value: state => state.publish?.generation ?? null }],
-      validate: data => data.work.kind === 'none' && data.work.increment === 0 && data.after.publish === null &&
-        data.nextStep === 'resume_separately'
-    };
-    const draft = { arguments: {}, acknowledgements: { permanentReturn: true as const },
-      snapshot: 'private-snapshot', reason: 'Support 23' };
-    const state = { status: 'repair_required', syncRequested: 2 };
-    const data = {
-      action: details.action, actor: 'Operator', target: inspection().summary, previewId,
-      expiresAt: new Date(Date.now() + 600000).toISOString(), checks: [], warnings: [],
-      before: { ...state, publish: { generation: 19 } }, after: { ...state, publish: null },
+  const returnButton = '.card-body > button.btn-outline-danger';
+  const confirmReturn = '.actions .btn-danger';
+  const acknowledgement = '.rb-fs-review input[type=checkbox]';
+  const returnAction = 'confirm-publication-return';
+
+  function publication(rejected = false) {
+    const data = inspection();
+    Object.assign(data.summary, { articleId: '7722', blockingReason: 'uncertain_publication', nextAction: returnAction });
+    data.publish = { generation: 19, submittedAt: instant, previousVersion: 3, observedVersion: null,
+      outcome: rejected ? 'rejected' : 'uncertain', confirmationRequired: !rejected };
+    data.actionBlocks.reconcile = 'no_unresolved_create';
+    data.actionBlocks[returnAction] = null;
+    data.availableActions = ['inspect', 'resume', returnAction];
+    return data;
+  }
+
+  function startReturn(data = publication()) {
+    click('button');
+    http.expectOne(url).flush({ data });
+    fixture.detectChanges();
+    expect(query(trigger).textContent).toContain('figshare-admin-action-resume');
+    click(returnButton);
+  }
+
+  function returnPreview(data = publication()) {
+    const state = { status: data.summary.status, syncRequested: 2 };
+    return {
+      action: returnAction, actor: 'Operator', target: data.summary, previewId,
+      expiresAt: new Date(Date.now() + 600000).toISOString(),
+      checks: ['record_access', 'account_verified', 'article_verified', 'no_newer_version', 'curation_unlocked'],
+      warnings: data.publish?.confirmationRequired ? ['return_relies_on_confirmation'] : [],
+      before: { ...state, publish: data.publish }, after: { ...state, publish: null },
       work: { kind: 'none', increment: 0 }, nextStep: 'resume_separately'
     };
+  }
+
+  function previewReturn(rejected = false) {
+    click(primary);
+    return post('previews', { action: returnAction, reason: 'Support 23', snapshot: 'private-snapshot',
+      arguments: {}, acknowledgements: rejected ? {} : { permanentReturn: true } });
+  }
+
+  it('identifies the exact request and requires a fresh permanent return acknowledgement after editing', fakeAsync(() => {
+    startReturn();
+    const facts = query('.rb-fs-review .rb-fs-facts');
+    expect(facts.textContent).toMatch(/7722.*19.*previous.*3.*none-observed.*publish-uncertain/s);
+    const time = facts.querySelector('time')!;
+    expect(time.dateTime).toBe(instant);
+    expect(time.textContent).toMatch(/\d\d:\d\d \S+/);
+    expect(query('.form-check-label').textContent).toContain('Generation 19 at ' + time.textContent);
+    expect(query('.rb-fs-review .alert-warning').textContent).toContain('impact-confirm-publication-return');
+    expect(query('.form-label').textContent).toContain('figshare-admin-return-reference');
+    const box = () => fixture.nativeElement.querySelector(acknowledgement) as HTMLInputElement;
+    expect(box().checked).toBeFalse();
+    enter(' Support 23 ');
+    expect(query(primary).disabled).toBeTrue();
+    click(acknowledgement);
+    expect(query(primary).disabled).toBeFalse();
+    previewReturn().flush({ data: returnPreview() });
+    fixture.detectChanges();
+    expect(query('.rb-fs-diff').textContent).toMatch(/pendingPublication.*19.*publish-uncertain.*review-cleared/s);
+    for (const key of ['check-curation_unlocked', 'check-no_newer_version', 'warning-return_relies_on_confirmation',
+      'review-work-none', 'step-resume_separately']) expect(content()).toContain('figshare-admin-' + key);
+    expect(query(confirmReturn)).toBeTruthy();
+    expect(query(primary)).toBeNull();
+    click(edit);
+    expect(box().checked).toBeFalse();
+    expect(query(primary).disabled).toBeTrue();
+  }));
+
+  it('waives only the acknowledgement for a recorded rejection and offers Resume separately after refresh', fakeAsync(() => {
+    const data = publication(true);
+    startReturn(data);
+    expect(query(acknowledgement)).toBeNull();
+    expect(query('.rb-fs-review .alert-info').textContent).toContain('impact-rejected');
+    expect(query(primary).disabled).toBeTrue();
+    enter('Support 23');
+    previewReturn(true).flush({ data: returnPreview(data) });
+    fixture.detectChanges();
+    expect(content()).not.toContain('return_relies_on_confirmation');
+    click(confirmReturn);
+    post('apply', { previewId }).flush({ data: { state: 'applied', correctionRef, effect: 'publication_cleared', refresh: true } });
+    flushMicrotasks();
+    http.expectOne(url).flush({ data: inspection() });
+    fixture.detectChanges();
+    expect(query('.alert-success h3').textContent).toContain('figshare-admin-outcome-confirm-publication-return');
+    expect(query(returnButton)).toBeNull();
+    expect(query(trigger).disabled).toBeFalse();
+    click(trigger);
+    expect(query('.rb-fs-review h3').textContent).toContain('figshare-admin-action-resume');
+    expect(query('textarea').value).toBe('');
+    expect(query(primary).disabled).toBeTrue();
+  }));
+
+  it('recovers a curator return after Apply cleared the submission while the panel was closed', fakeAsync(() => {
+    startReturn();
+    enter('Support 23');
+    click(acknowledgement);
+    previewReturn().flush({ data: returnPreview() });
+    fixture.detectChanges();
+    click(confirmReturn);
+    const write = post('apply', { previewId });
+    changeRecord('other');
+    expect(write.cancelled).toBeTrue();
+    changeRecord('oid#1');
+    http.expectOne(portal + '/user/info').flush({ user: { username: 'Operator' } });
+    fixture.detectChanges();
+    flushMicrotasks();
+    expect(query(trigger).disabled).toBeTrue();
+    post('outcome', { previewId }).flush({ data: { state: 'applied', correctionRef, effect: 'publication_cleared', refresh: true } });
+    flushMicrotasks();
+    http.expectOne(url).flush({ data: inspection() });
+    fixture.detectChanges();
+    expect(query('.alert-success h3').textContent).toContain('figshare-admin-outcome-confirm-publication-return');
+    expect(query(trigger).disabled).toBeFalse();
+  }));
+
+  for (const [code, key] of Object.entries({
+    curation_locked: 'block-curation', return_unconfirmed: 'error-return-unconfirmed',
+    newer_version_visible: 'error-newer-version-visible', article_mismatch: 'error-article-mismatch',
+    no_publication: 'block-no-publication', evidence_unmet: 'error-return-evidence',
+    article_inaccessible: 'error-return-inaccessible', account_mismatch: 'block-account-mismatch',
+    owner_mismatch: 'block-owner-mismatch'
+  })) {
+    it('explains a publication refusal at preview and after Apply for ' + code, fakeAsync(() => {
+      startReturn();
+      enter('Support 23');
+      click(acknowledgement);
+      previewReturn().flush({ errors: [{ code, title: 'private content' }] }, { status: 422, statusText: 'Refused' });
+      fixture.detectChanges();
+      expect(query('[role=alert]').textContent).toContain('figshare-admin-' + key);
+      expect(content()).not.toContain('private content');
+      previewReturn().flush({ data: returnPreview() });
+      fixture.detectChanges();
+      click(confirmReturn);
+      post('apply', { previewId }).error(new ProgressEvent('error'));
+      flushMicrotasks();
+      post('outcome', { previewId }).flush({ data: { state: 'rejected', code } });
+      fixture.detectChanges();
+      expect(query('[role=alert]').textContent).toContain('figshare-admin-' + key);
+      expect(query(trigger)).toBeNull();
+    }));
+  }
+
+  it('withholds a blocked return and refuses a preview for a replaced submission, different article or queued sync', fakeAsync(() => {
+    const data = publication();
+    data.actionBlocks[returnAction] = 'no_publication';
+    click('button');
+    http.expectOne(url).flush({ data });
+    fixture.detectChanges();
+    expect(query(returnButton)).toBeNull();
+    expect(content()).toContain('figshare-admin-block-no-publication');
+    const details = publicationReturn(publication());
+    const preview = returnPreview();
+    const request = preview.before.publish!;
+    for (const changed of [
+      { before: { ...preview.before, publish: { ...request, submittedAt: '2026-12-02T00:00:00.000Z' } } },
+      { before: { ...preview.before, publish: { ...request, confirmationRequired: false } } },
+      { target: { ...preview.target, articleId: '55' } }, { after: { ...preview.after, syncRequested: 3 } },
+      { work: { kind: 'sync', increment: 1 } }
+    ]) expect(details.validate({ ...preview, ...changed } as FigsharePreview)).toBeFalse();
+  }));
+
+  it('accepts a non-queueing correction through its own definition and rejects a mismatched effect', fakeAsync(() => {
+    const api = TestBed.inject(FigshareAdminApiService);
+    const details = publicationReturn(publication());
+    const draft = { arguments: {}, acknowledgements: { permanentReturn: true as const },
+      snapshot: 'private-snapshot', reason: 'Support 23' };
+    const data = returnPreview();
     const result = jasmine.createSpy('result');
     api.preview('oid#1', details, draft).subscribe(value => {
       result([details.comparison[0].value(value.before), details.comparison[0].value(value.after)]);
@@ -631,7 +783,7 @@ describe('Figshare administration HTTP boundary', () => {
 
 describe('Figshare correction details', () => {
   it('starts acknowledgements unchecked, requires them and resets them on Edit while keeping the arguments', () => {
-    // Exercise the reusable fields without registering a second live action on the panel.
+    // Exercise the reusable fields without registering relink on the panel.
     const preview = jasmine.createSpy('preview').and.returnValue(of({
       previewId: 'synthetic', expiresAt: new Date(Date.now() + 600000).toISOString(),
       target: inspection().summary, actor: 'Reviewer', before: {}, after: {}, checks: [], warnings: [],
@@ -763,7 +915,7 @@ describe('Figshare administration record panel', () => {
     Object.assign(data.summary, { articleId: '77', blockingReason: 'uncertain_publication',
       nextAction: 'confirm-publication-return' });
     data.actionBlocks.reconcile = 'no_unresolved_create';
-    data.publish = { submittedAt: instant, generation: 12, previousVersion: 3, observedVersion: null, outcome: 'rejected' };
+    data.publish = { submittedAt: instant, generation: 12, previousVersion: 3, observedVersion: null, outcome: 'rejected', confirmationRequired: false };
     click();
     expect(root.textContent).toContain('figshare-admin-condition-rejected');
     expect(root.textContent).not.toContain('figshare-admin-block-uncertain-publication');

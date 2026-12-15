@@ -122,7 +122,7 @@ export class FigshareAdminReviewComponent implements OnInit, OnDestroy {
         this.watchExpiry(Date.parse(result.expiresAt));
       },
       error: err => {
-        const failure = figshareAdminError(err);
+        const failure = figshareAdminError(err, undefined, this.details().action);
         if (failure.invalidate) return this.refused.emit(failure);
         this.phase.set('details');
         this.failure.set(failure);
@@ -165,7 +165,7 @@ export class FigshareAdminReviewComponent implements OnInit, OnDestroy {
     this.requests.add(this.api.apply(review.target.oid, review.previewId, this.details()).pipe(take(1)).subscribe({
       next: result => this.resolve(result),
       error: err => {
-        const failure = figshareAdminError(err);
+        const failure = figshareAdminError(err, undefined, this.details().action);
         if (failure.refused) {
           this.finish();
           this.refused.emit(failure);
@@ -181,7 +181,7 @@ export class FigshareAdminReviewComponent implements OnInit, OnDestroy {
     this.requests.add(this.api.outcome(this.inspection().summary.oid, this.submission.previewId, this.details()).pipe(take(1)).subscribe({
       next: result => this.resolve(result),
       error: err => {
-        const message = figshareAdminError(err);
+        const message = figshareAdminError(err, undefined, this.details().action);
         if (message.invalidate) return this.refused.emit(message);
         this.failure.set(message);
         this.phase.set('lost');
@@ -200,7 +200,7 @@ export class FigshareAdminReviewComponent implements OnInit, OnDestroy {
     switch (result.state) {
       case 'applied': return this.applied.emit(result);
       case 'expired': return this.refused.emit(figshareAdminError(null, 'preview_expired'));
-      case 'rejected': return this.refused.emit(figshareAdminError(null, result.code));
+      case 'rejected': return this.refused.emit(figshareAdminError(null, result.code, this.details().action));
       case 'unresolved':
         return this.refused.emit({ ...figshareAdminError(null), key: 'figshare-admin-review-unresolved',
           correlationId: this.submission?.previewId ?? null });

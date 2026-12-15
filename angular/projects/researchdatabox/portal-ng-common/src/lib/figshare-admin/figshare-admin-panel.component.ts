@@ -1,4 +1,4 @@
-import { DecimalPipe } from '@angular/common';
+import { DecimalPipe, NgTemplateOutlet } from '@angular/common';
 import { afterNextRender, Component, ElementRef, inject, Injector, Input, OnChanges, OnDestroy, OnInit, output, signal, SimpleChanges, viewChild } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { map, Subscription, switchMap } from 'rxjs';
@@ -6,7 +6,7 @@ import { AdminDatePipe } from '../admin-date.pipe';
 import { I18NextPipe } from '../i18next.pipe';
 import { FigshareAdminApiService, figshareAdminError } from './figshare-admin-api.service';
 import { DraftReconciliation, FigshareAdminRecordSummary, FigshareApplied, FigshareCorrection, FigshareInspection } from './figshare-admin.models';
-import { CorrectionDetails, corrections } from './figshare-admin-actions';
+import { CorrectionDetails, correctionsFor } from './figshare-admin-actions';
 import { FigshareAdminPendingService, PendingCorrection } from './figshare-admin-pending.service';
 import { FigshareAdminReviewComponent } from './figshare-admin-review.component';
 import { FigshareAdminStatusBadgeComponent, figshareStatusStyle } from './figshare-admin-status-badge.component';
@@ -14,7 +14,7 @@ import { FigshareAdminStatusBadgeComponent, figshareStatusStyle } from './figsha
 @Component({
   selector: 'rb-figshare-admin-panel',
   standalone: true,
-  imports: [AdminDatePipe, DecimalPipe, I18NextPipe, FigshareAdminStatusBadgeComponent, FigshareAdminReviewComponent],
+  imports: [AdminDatePipe, DecimalPipe, NgTemplateOutlet, I18NextPipe, FigshareAdminStatusBadgeComponent, FigshareAdminReviewComponent],
   templateUrl: './figshare-admin-panel.component.html',
   styleUrl: './figshare-admin-panel.component.scss'
 })
@@ -35,7 +35,7 @@ export class FigshareAdminPanelComponent implements OnInit, OnChanges, OnDestroy
   private readonly api = inject(FigshareAdminApiService);
   private readonly context = this.api.portalContext$.pipe(takeUntilDestroyed());
   protected readonly review = viewChild(FigshareAdminReviewComponent);
-  protected readonly corrections = corrections;
+  protected corrections: readonly CorrectionDetails[] = [];
   protected readonly selection = signal<CorrectionDetails | null>(null);
   protected readonly success = signal<{ action: FigshareCorrection; reference: string } | null>(null);
   private readonly outcome = viewChild<ElementRef<HTMLElement>>('outcome');
@@ -165,6 +165,8 @@ export class FigshareAdminPanelComponent implements OnInit, OnChanges, OnDestroy
     ).subscribe({
       next: ({ data, pending }) => {
         if (sequence !== this.sequence || oid !== this.oid) return;
+        const corrections = correctionsFor(data);
+        this.corrections = corrections.filter(item => !item.hidden);
         if (pending) {
           const details = corrections.find(item => item.action === pending.action);
           if (!details) return this.failed(sequence, new Error());

@@ -13,6 +13,11 @@
 
   :focus-visible { outline: 2px solid var(--admin-primary, #0d6efd); outline-offset: 3px; }
   button, summary { min-height: 36px; min-width: 32px; white-space: normal; }
+  .btn-outline-danger {
+    color: #a52834;
+    border-color: currentColor;
+    &:hover, &:focus-visible { color: #fff; background: #a52834; border-color: #a52834; }
+  }
   button[aria-disabled="true"] { cursor: wait; }
   code { color: inherit; font-family: var(--admin-mono, monospace); }
   .card-body .btn-outline-secondary { border-color: var(--admin-control-border, #858a93); }
@@ -55,6 +60,9 @@
 
 @container (max-width: 800px) {
   .rb-fs-admin .rb-fs-facts { grid-template-columns: repeat(auto-fit, minmax(min(100%, 170px), 1fr)); }
+}
+@container (min-width: 481px) {
+  .rb-fs-admin .card-body > button + button { margin-inline-start: .75rem; }
 }
 @container (max-width: 480px) {
   .rb-fs-admin .rb-fs-facts { grid-template-columns: repeat(auto-fit, minmax(min(100%, 135px), 1fr)); }
