@@ -378,7 +378,7 @@ export namespace Services {
           }
         );
         if (claimed)
-          claims.push({ oid, attachmentId, fileId, generation, token, phase: 'checking', ...stagingOwnership(row) });
+          claims.push({ oid, attachmentId, fileId, generation, token, phase: 'checking', ...stagingOwnership(claimed) });
       }
       const staleRows = await this.metadataRows(
         {
@@ -416,7 +416,7 @@ export namespace Services {
             lastAttemptAt: new Date().toISOString(),
           }
         );
-        if (reclaimed) claims.push({ oid, attachmentId, fileId, generation, token, phase, ...stagingOwnership(row) });
+        if (reclaimed) claims.push({ oid, attachmentId, fileId, generation, token, phase, ...stagingOwnership(reclaimed) });
       }
       return claims;
     }

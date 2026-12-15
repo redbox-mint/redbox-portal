@@ -429,19 +429,47 @@ describe('AttachmentMetadataService mutation journal', function () {
   });
 
   for (const state of ['cancelled', 'cleanup-pending', 'cleanup-checking', 'cleanup-removing']) {
+    const row = {
+      id: '0915b0773a08030bc1713d7e',
+      oid: 'doc',
+      attachmentId: 'attachment',
+      mutationFileId: 'staged:a.1',
+      generation: 'gen',
+      storageKey: '/private/path',
+      uploadedBy: 'unrelated',
+      mutationState: state,
+      coordinationToken: 'old',
+      coordinationLeaseExpiresAt: '2001-01-01T00:00:00.000Z',
+    };
+
+    for (const change of ['replaced', 'cleared']) {
+      it(`uses the updated row when ownership is ${change} during a ${state} claim`, async function () {
+        const scanned = { ...row, stagingActorId: 'old_actor', stagingBrandId: 'old_brand' };
+        const updated =
+          change === 'replaced'
+            ? { ...row, stagingActorId: 'new_actor', stagingBrandId: 'new_brand' }
+            : { ...row, stagingActorId: null, stagingBrandId: null };
+        model.find.returns({ sort: () => [] });
+        model.find.onCall(state === 'cancelled' ? 0 : 1).returns({ sort: () => [scanned] });
+        const set = sinon.stub().resolves(updated);
+        model.updateOne.returns({ set });
+
+        const claims = await service.claimExpiredStagingCleanup('2026-01-01');
+        expect(claims).to.deep.equal([
+          {
+            oid: row.oid,
+            attachmentId: row.attachmentId,
+            fileId: row.mutationFileId,
+            generation: row.generation,
+            token: set.firstCall.args[0].coordinationToken,
+            phase: state === 'cleanup-removing' ? 'removing' : 'checking',
+            ...(change === 'replaced' ? { actorId: 'new_actor', brandId: 'new_brand' } : {}),
+          },
+        ]);
+      });
+    }
+
     it(`projects only valid staging ownership after winning a ${state} claim`, async function () {
-      const row = {
-        id: '0915b0773a08030bc1713d7e',
-        oid: 'doc',
-        attachmentId: 'attachment',
-        mutationFileId: 'staged:a.1',
-        generation: 'gen',
-        storageKey: '/private/path',
-        uploadedBy: 'unrelated',
-        mutationState: state,
-        coordinationToken: 'old',
-        coordinationLeaseExpiresAt: '2001-01-01T00:00:00.000Z',
-      };
       const set = sinon.stub();
       model.updateOne.returns({ set });
       for (const [ownership, expected] of [
