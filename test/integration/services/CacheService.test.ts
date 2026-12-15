@@ -1,3 +1,13 @@
+import { expect } from 'chai';
+import { CacheService as CacheModule, getCacheEntryRepository } from '@researchdatabox/redbox-core';
+import { firstValueFrom } from 'rxjs';
+
+class CacheReader extends CacheModule.Services.Cache {
+  close(): void {
+    this.cache?.close();
+  }
+}
+
 describe('The CacheService', function () {
   before(function (done) {
     CacheService.set('fresh', 'data');
@@ -15,10 +25,26 @@ describe('The CacheService', function () {
   });
 
   it('persists best-effort creates and updates for a separate cache instance', async function () {
-    const { getCacheEntryRepository, CacheService: CacheModule } = require('@researchdatabox/redbox-core');
-    const { firstValueFrom } = require('rxjs');
-    const repository = getCacheEntryRepository();
+    const repository = getCacheEntryRepository(sails);
     const name = 'p2-service-persistence';
+    const readers: CacheReader[] = [];
+    async function readPersisted(injected: boolean) {
+      let selected = false;
+      const reader = injected ? new CacheReader({
+        entries: () => {
+          selected = true;
+          return repository;
+        },
+        config: sails.config,
+        log: sails.log,
+      }) : new CacheReader();
+      readers.push(reader);
+      await reader.bootstrap();
+      const data = await firstValueFrom(reader.get(name));
+      expect(selected).to.equal(injected);
+      return data;
+    }
+
     async function waitForData(expected: unknown) {
       const deadline = Date.now() + 5000;
       while (Date.now() < deadline) {
@@ -31,19 +57,18 @@ describe('The CacheService', function () {
     try {
       expect(CacheService.set(name, 'first')).to.equal(undefined);
       await waitForData('first');
-      const reader = new CacheModule.Services.Cache();
-      await reader.bootstrap();
-      expect(await firstValueFrom(reader.get(name))).to.equal('first');
+      expect(await readPersisted(false)).to.equal('first');
+      expect(await readPersisted(true)).to.equal('first');
       expect(CacheService.set(name, false)).to.equal(undefined);
       await waitForData(false);
-      const falsyReader = new CacheModule.Services.Cache();
-      await falsyReader.bootstrap();
-      expect(await firstValueFrom(falsyReader.get(name))).to.equal(false);
+      expect(await readPersisted(false)).to.equal(false);
+      expect(await readPersisted(true)).to.equal(false);
       CacheService.set(name, null, 0);
       const row = await waitForData(null);
       expect(typeof row.id).to.equal('string');
       expect(typeof row.ts_added).to.equal('number');
     } finally {
+      for (const reader of readers) reader.close();
       const row = await repository.findByName(name);
       if (row) await repository.deleteById(row.id);
     }

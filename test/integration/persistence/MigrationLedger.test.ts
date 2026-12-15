@@ -1,3 +1,4 @@
+import { runApplicationMigrations, type ApplicationMigration } from '@researchdatabox/redbox-core/application';
 import assert from 'node:assert/strict';
 import {
   getMigrationLedgerRepository,
@@ -78,6 +79,44 @@ describe('Migration ledger in the loaded portal', function () {
       if (previous === undefined) delete process.env.REDBOX_SKIP_MIGRATIONS;
       else process.env.REDBOX_SKIP_MIGRATIONS = previous;
       for (const suffix of ['01', '02', '03']) await repository.removeExecution(prefix + suffix);
+    }
+  });
+
+  it('does not replay logged bodies and resumes failures after read-only inspection', async () => {
+    const ledger = getMigrationLedgerRepository(sails);
+    const prefix = '20990101T000000-application-';
+    const calls: string[] = [];
+    const failure = new Error('injected application body failure');
+    let fail = true;
+    const migrations: ApplicationMigration<typeof sails>[] = ['03', '02', '01'].map(suffix => ({
+      name: prefix + suffix,
+      source: 'test',
+      up: async params => {
+        assert.equal(params?.context, sails);
+        calls.push(suffix);
+        if (suffix === '03' && fail) throw failure;
+      },
+    }));
+    const run = () => runApplicationMigrations(migrations, { ledger, context: sails, log: sails.log });
+    const history = async () => (await ledger.executedNames()).filter(name => name.startsWith(prefix)).sort();
+
+    assert.deepEqual(await history(), []);
+    try {
+      for (const { name } of migrations) assert.equal(await ledger.isExecuted(name), false);
+      assert.deepEqual(await history(), []);
+      assert.deepEqual(calls, []);
+      await assert.rejects(run(), (error: unknown) => error instanceof Error && error.cause === failure);
+      assert.deepEqual(calls, ['01', '02', '03']);
+      assert.deepEqual(await history(), [prefix + '01', prefix + '02']);
+      assert.equal(await ledger.isExecuted(prefix + '03'), false);
+
+      fail = false;
+      await run();
+      assert.deepEqual(await history(), [prefix + '01', prefix + '02', prefix + '03']);
+      await run();
+      assert.deepEqual(calls, ['01', '02', '03', '03']);
+    } finally {
+      for (const { name } of migrations) await ledger.removeExecution(name);
     }
   });
 });
