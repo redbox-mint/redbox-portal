@@ -1,7 +1,7 @@
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
 import type { RecordModel } from './types';
 import type { FigshareSyncModel } from '../../model/storage/FigshareSyncModel';
-import { checkAdminState, FigshareAdminError, figshareAdminId, hasSyncPolicy, returnablePublication, settleableMetadata,
+import { bindingBlock, checkAdminState, FigshareAdminError, figshareAdminId, hasSyncPolicy, returnablePublication, settleableMetadata,
   type CorrectionEffect, type FigshareAdminAction, type FigshareAdminPrincipal } from './admin-decision';
 import { inspectionSchema, reviewDetails, snapshotReference, panelAction, waitingReason, type FigshareInspection, type PanelBlock,
   type DraftReconciliation } from './admin-panel';
@@ -11,6 +11,7 @@ import { sanitizeFigshareText } from './diagnostics';
 import { FigshareRepairRequired } from './execution';
 import { FigshareHttpError } from './http';
 import { apiNamespace, findCreatedArticles, provisionalTitle, verifyCreateContext } from './identity';
+import { canonicalArticleId, invalidLegacyArticle } from './binding-identity';
 import { getRecordField } from './types';
 import { getSyncStore } from './worker';
 
@@ -69,7 +70,9 @@ export function configurationUnavailable(config: View['config']) {
     (!config.connection.token || !config.connection.baseUrl));
 }
 
-export function contextBlock({ config, state }: LocalView) {
+export function contextBlock({ record, config, state }: LocalView) {
+  if (state?.bindingConflict || [state?.articleId, state?.binding?.articleId].some(id => id != null && !canonicalArticleId(id)) ||
+      (config && invalidLegacyArticle(getRecordField(record, config.record.articleIdPath)))) return 'evidence_unmet';
   if (!config || configurationUnavailable(config)) return 'configuration_unavailable';
   const binding = state?.binding;
   if (binding && binding.namespace !== apiNamespace(config)) return 'account_mismatch';
@@ -141,14 +144,34 @@ function metadataDetails(state: FigshareSyncModel | null) {
     generation: generation != null && Number.isSafeInteger(generation) && generation >= 0 ? generation : null };
 }
 
+export function ownerIdRequiredForLink(config: View['config']) {
+  return config?.impersonation?.enabled === true && config.impersonation.operations.read === 'owner';
+}
+
 export function projectReview(view: View, username: string, effect: CorrectionEffect) {
   const { record, state } = view;
   const text = displayText(view);
   const actor = text(username, 'actor');
   if (!actor) throw new FigshareAdminError('evidence_unmet');
+  const target = { oid: record.redboxOid, title: text(record.metadata?.title), articleId: state?.binding?.articleId ?? null };
+  const current = { status: localStatus(view).status, syncRequested: state?.work.sync.requested ?? 0 };
+  if (effect.action === 'link' || effect.action === 'relink') {
+    const observeRequested = state?.work.observe.requested ?? 0;
+    const increment = effect.work === 'observe' ? 1 : 0;
+    return safeResult(view, reviewDetails.parse({
+      action: effect.action, actor, target,
+      before: { ...current, observeRequested, articleId: target.articleId,
+        ownerId: target.articleId ? state?.binding?.ownerId : null, publication: state?.publication ?? 'unknown',
+        embargoed: state?.embargoed ?? null },
+      after: { status: 'synced', syncRequested: current.syncRequested, observeRequested: observeRequested + increment,
+        articleId: providerId(effect.articleId), ownerId: effect.ownerId,
+        publication: effect.publication ? 'published' : 'private', embargoed: effect.embargoed },
+      checks: ['record_access', 'account_verified', 'target_verified', 'binding_exclusive'],
+      warnings: effect.action === 'relink' ? ['binding_replaced', 'binding_observation_only'] : ['binding_observation_only'],
+      work: { kind: 'observe', increment }, nextStep: 'await_worker'
+    }));
+  }
   if (!state) throw new FigshareAdminError('action_unavailable');
-  const target = { oid: record.redboxOid, title: text(record.metadata?.title), articleId: state.binding?.articleId ?? null };
-  const current = { status: localStatus(view).status, syncRequested: state.work.sync.requested };
   if (effect.action === 'confirm-publication-return') {
     return safeResult(view, reviewDetails.parse({
       action: effect.action, actor, target,
@@ -258,7 +281,7 @@ function localStatus(view: LocalView) {
   const leaseActive = !!state && (!Number.isFinite(state.leaseUntil) || state.leaseUntil > Date.now());
   const context: PanelBlock = contextBlock(view);
   const blocked: PanelBlock = leaseActive ? 'lease_active' : context;
-  const articleId = figshareAdminId.safeParse(state?.binding?.articleId).data ?? null;
+  const articleId = canonicalArticleId(state?.binding?.articleId);
   const status = effectiveStatus(state, !!queued, context);
   return { pending, queued, leaseActive, context, blocked, articleId, status };
 }
@@ -293,15 +316,14 @@ export async function inspectFigshareAdmin(principal: FigshareAdminPrincipal, oi
   const receipts = receiptChoices(view, text, blocked);
   const fileBlock = (action: 'bind-file' | 'resume-upload') =>
     receipts.some(r => !r.actionBlocks[action]) ? null : receipts[0]?.actionBlocks[action] ?? 'receipt_mismatch';
-  const bindingBlock = blocked ?? (legacyCreate ? 'uncertain_legacy_create' : unresolved ? 'unresolved_create' : metadata ? 'pending_metadata' : null);
+  const binding = blocked ?? (legacyCreate ? 'uncertain_legacy_create' : null);
   const actionBlocks: Record<FigshareAdminAction, PanelBlock> = {
     inspect: null, reconcile: context ?? (unresolved ? null : 'no_unresolved_create'),
     resume: blocked ?? (legacyCreate ? 'uncertain_legacy_create' : policy),
     'confirm-publication-return': blocked ?? (returnablePublication(state) ? null : 'no_publication'),
     'confirm-metadata-settlement': blocked ?? (details ? policy : 'metadata_mismatch'),
-    link: bindingBlock ?? (articleId ? 'relink_required' : null),
-    relink: bindingBlock ?? (!articleId ? 'no_binding' : unobserved ? 'uncertain_publication' :
-      state?.receipts.some(r => r.state !== 'removed') ? 'active_receipts_block_relink' : null),
+    link: binding ?? bindingBlock(state, 'link'),
+    relink: binding ?? bindingBlock(state, 'relink'),
     'bind-file': blocked ?? fileBlock('bind-file'), 'resume-upload': blocked ?? fileBlock('resume-upload'),
     migrate: 'migration_disabled'
   };
@@ -334,6 +356,7 @@ export async function inspectFigshareAdmin(principal: FigshareAdminPrincipal, oi
     summary: {
       oid, title: text(record.metadata?.title), hasSyncRow: !!state, articleId, status,
       ownerId: articleId ? figshareAdminId.safeParse(state?.binding?.ownerId).data ?? null : null,
+      ownerIdRequiredForLink: ownerIdRequiredForLink(view.config),
       publication: state?.publication ?? 'unknown', embargoed: state?.embargoed ?? null, accessible: state?.accessible ?? null,
       observedAt: instant(state?.observedAt), nextCheckAt: instant(state?.nextActionAt),
       leaseActive, leaseUntil: leaseActive ? instant(state?.leaseUntil) : null,

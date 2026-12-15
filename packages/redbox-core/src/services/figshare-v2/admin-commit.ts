@@ -1,14 +1,13 @@
-import { MongoServerError } from 'mongodb';
-import { checkAdminState, FigshareAdminError, figshareAdminId, hasSyncPolicy, returnablePublication, settleableMetadata,
+import { bindingBlock, checkAdminState, FigshareAdminError, figshareAdminId, hasSyncPolicy, returnablePublication, settleableMetadata,
   type Correction, type FigshareAdminPrincipal } from './admin-decision';
-import { adminView, contextBlock, loadAdminView, projectReview, resolveAdminReceipt } from './admin-inspection';
+import { adminView, contextBlock, loadAdminView, ownerIdRequiredForLink, projectReview, resolveAdminReceipt } from './admin-inspection';
 import { reviewSchema } from './admin-panel';
 import { adminPreviews } from './admin-preview';
 import type { FigsharePreviewOutcome, FigshareReview } from './admin-preview-store';
 import { commitCorrection, currentFigshareAdmin, loadFigshareAdminRecord, providerFailure, reviewCorrection } from './admin-record';
 import { FigshareRepairRequired } from './execution';
 import { FigshareHttpError } from './http';
-import { FigshareLeaseLost } from './sync-store';
+import { FigshareBindingConflict, FigshareLeaseLost } from './sync-store';
 import { getRecordField } from './types';
 import { getSyncStore } from './worker';
 
@@ -33,7 +32,7 @@ function correction(view: View, input: FigshareReview['input']): Correction {
   checkAdminState(state, record.metaMetadata.brandId, action);
   const block = contextBlock(view);
   if (block || !config) throw new FigshareAdminError(block ?? 'configuration_unavailable');
-  if ((action === 'resume' || action === 'link') && !state?.binding?.articleId && !state?.create &&
+  if ((action === 'resume' || action === 'link' || action === 'relink') && !state?.binding?.articleId && !state?.create &&
       (state?.waitingReason === 'uncertain_legacy_create' || (getRecordField(record, config.record.syncStatePath) &&
         !figshareAdminId.safeParse(String(getRecordField(record, config.record.articleIdPath))).success)))
     throw new FigshareAdminError('unresolved_create');
@@ -58,10 +57,10 @@ function correction(view: View, input: FigshareReview['input']): Correction {
     }
     case 'link':
     case 'relink': {
-      const bound = state?.binding?.articleId;
-      if (action === 'link' && bound) throw new FigshareAdminError('relink_required');
-      if (action === 'relink' && (!bound || input.arguments.articleId === bound))
-        throw new FigshareAdminError('article_mismatch');
+      const refusal = bindingBlock(state, action);
+      if (refusal) throw new FigshareAdminError(refusal);
+      if (input.arguments.articleId === state?.binding?.articleId) throw new FigshareAdminError('same_article');
+      if (ownerIdRequiredForLink(config) && !input.arguments.ownerId) throw new FigshareAdminError('owner_id_required');
       return { action, oid, ...input.arguments };
     }
     case 'bind-file':
@@ -87,10 +86,20 @@ export async function reviewFigshareAdmin(principal: FigshareAdminPrincipal, oid
     throw new FigshareAdminError('action_unavailable');
   }
   const view = await loadAdminView(principal, oid, input.snapshot);
-  const verified = await reviewCorrection(view.record, view.state, correction(view, input));
-  // Reauthorise after the provider read. create() compares the same snapshot again before saving.
-  const current = await refresh(principal);
-  if (current.user.username !== principal.user.username) throw new FigshareAdminError('stale_snapshot');
+  const request = correction(view, input);
+  async function reauthorise() {
+    const current = await refresh(principal);
+    if (current.user.username !== principal.user.username) throw new FigshareAdminError('stale_snapshot');
+    await loadAdminView(current, oid, input.snapshot);
+    return current;
+  }
+  let verified;
+  let current;
+  try {
+    verified = await reviewCorrection(view.record, view.state, request, reauthorise);
+  } finally {
+    current = await reauthorise();
+  }
   const details = projectReview(view, current.user.username, verified.effect);
   const { previewId, expiresAt } = await adminPreviews(current, oid).create(input, verified);
   return reviewSchema.parse({ ...details, previewId, expiresAt: expiresAt.toISOString() });
@@ -174,8 +183,8 @@ export async function applyFigshareAdmin(principal: FigshareAdminPrincipal, oid:
     const code = error instanceof FigshareAdminError ? error.code :
       error instanceof FigshareLeaseLost ? 'stale_snapshot' :
       error instanceof FigshareHttpError ? providerFailure(error) :
-      error instanceof FigshareRepairRequired ? 'evidence_unmet' :
-      error instanceof MongoServerError && error.code === 11000 ? 'duplicate_binding' : null;
+      error instanceof FigshareBindingConflict ? 'duplicate_binding' :
+      error instanceof FigshareRepairRequired ? 'evidence_unmet' : null;
     if (!code) return figshareAdminOutcome(principal, oid, previewId);
     const result = await finish(previews, previewId, { state: 'rejected', code });
     if (code === 'record_not_found' || code === 'forbidden_role') throw error;

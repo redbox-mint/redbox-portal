@@ -5,6 +5,7 @@ import type { AddressInfo } from 'node:net';
 import type { Db, MongoClient as MongoClientType } from 'mongodb';
 import type { Agenda } from 'agenda';
 import { of } from 'rxjs';
+import { articleReferenceLookup } from '../fixtures/figshare-admin.fixtures';
 import { applyFigshareAdmin, reviewFigshareAdmin } from '../../src/services/figshare-v2/admin-commit';
 import { inspectFigshareAdmin } from '../../src/services/figshare-v2/admin-inspection';
 import { MongoFigshareAdminPreviewStore } from '../../src/services/figshare-v2/admin-preview-store';
@@ -14,7 +15,7 @@ import type { FigsharePublishingConfigData } from '../../src/configmodels/Figsha
 const requireTest = createRequire(__filename);
 const { fc, budget }: typeof import('./figshare-v2/properties') = requireTest('./figshare-v2/properties');
 const { createMockSails } = requireTest('./testHelper');
-const { MongoClient } = requireTest('mongodb');
+const { MongoClient, Long, Int32, Double, Decimal128 } = requireTest('mongodb');
 const { FigshareSyncStore, FigshareLeaseLost } = requireTest('../../src/services/figshare-v2/sync-store');
 const { FigsharePublishing } = requireTest('../../src/configmodels/FigsharePublishing');
 const { Services } = requireTest('../../src/services/FigshareService');
@@ -238,13 +239,14 @@ mongoDescribe('Figshare durable worker against Mongo and controlled HTTP', funct
       acknowledgeFigshareIntent: async (oid: string, generation: number) => (await records.updateOne({ redboxOid: oid, 'figshareSyncIntent.generation': generation }, { $set: { 'figshareSyncIntent.pending': false } })).matchedCount === 1,
       pendingFigshareIntents: async (limit: number, afterOid = '') => records.find({ redboxOid: { $gt: afterOid }, 'figshareSyncIntent.pending': true, 'figshareSyncIntent.readiness': 'ready' }).sort({ redboxOid: 1 }).limit(limit).toArray(),
       scanFigshareRecords: async (afterOid: string, limit: number) => records.find({ redboxOid: { $gt: afterOid } }).sort({ redboxOid: 1 }).limit(limit).toArray(),
-      findFigshareArticleRecords: async (path: string, id: string) => records.find({ [path]: id }).toArray()
+      findFigshareArticleRecords: async (path: string, id: string) => records.find({ [path]: id }).toArray(),
+      hasFigshareArticleReference: articleReferenceLookup(db)
     };
     const adminRole = { id: 'brand-1-admin', name: 'Admin' };
     assignGlobals({
       sails: createMockSails(),
       AppConfigService: { getAppConfigurationForBrand: () => ({ figsharePublishing: config }) },
-      BrandingService: { getBrandById: () => ({ id: 'brand-1', name: 'brand', roles: [adminRole] }), getBrand: () => ({ id: 'brand-1', name: 'brand' }) },
+      BrandingService: { getAvailable: () => ['brand'], getBrandById: () => ({ id: 'brand-1', name: 'brand', roles: [adminRole] }), getBrand: () => ({ id: 'brand-1', name: 'brand' }) },
       RecordTypesService: { get: () => ({ toPromise: async () => ({ hooks: { onUpdate: { pre: [{ function: 'sails.services.figshareservice.validateFigshareRecord', options: { triggerCondition: '<%= record.workflow.stage === "queued" %>' } }, { function: 'requestFigshareCleanup' }] } } }) }) },
       RolesService: { getAdminFromRoles: (roles: typeof adminRole[]) => roles.find(r => r.name === 'Admin') },
       AgendaQueueService: { scheduleUnique: async () => {} },
@@ -757,10 +759,103 @@ mongoDescribe('Figshare durable worker against Mongo and controlled HTTP', funct
     assert.equal((await store.get('record-1')).status, 'repair_required'); assert.equal(articles.length, 0);
     await run(); assert.equal(articles.length, 0);
   });
+  async function historicalBinding(oid: string, articleId: unknown) {
+    const namespace = config.connection.baseUrl;
+    await store.initialise(oid, 'brand-1');
+    await db.collection('figsharesync').updateOne({ oid }, { $set: {
+      namespace, articleId, binding: { articleId, namespace, accountId: '1', ownerId: '1' }, nextActionAt: 1
+    } });
+  }
+
+  it('retains safe Int32, Long and Double storage types across observation requests and worker leases', async () => {
+    for (const value of [new Int32(55), Long.fromString('9007199254740991'), new Double(57)]) {
+      const oid = String(value);
+      await historicalBinding(oid, value);
+      await store.ensureIndexes();
+      await store.request(oid, 'observe', 1);
+      const locked = await store.claim(oid, 'brand-1', 'worker', 60000);
+      assert.equal(locked.binding.articleId, oid);
+      await store.change(oid, () => {}, 'worker');
+      const saved = await db.collection('figsharesync').findOne({ oid }, { promoteValues: false });
+      assert.equal(saved?.articleKey, oid);
+      for (const id of [saved?.articleId, saved?.binding.articleId]) {
+        assert.equal(id._bsontype, value._bsontype);
+        assert.equal(String(id), oid);
+      }
+    }
+  });
+
+  for (const value of [Long.fromString('9007199254740992'), Long.fromString('9007199254740993'), new Double(2 ** 53),
+    Decimal128.fromString('55'), new Double(55.5)]) {
+    it('quarantines historical ' + value._bsontype + ' ' + value + ' without rewriting its type or allowing a competing publish', async () => {
+      await historicalBinding('prior', value);
+      await store.ensureIndexes();
+      await assert.rejects(store.request('prior', 'observe'), /binding conflict/);
+      const saved = await db.collection('figsharesync').findOne({ oid: 'prior' }, { promoteValues: false });
+      assert.equal(saved?.articleKey, undefined);
+      assert.equal(saved?.status, 'repair_required');
+      assert.match(saved?.error.message, /safe integer/);
+      for (const id of [saved?.articleId, saved?.binding.articleId]) {
+        assert.equal(id._bsontype, value._bsontype);
+        assert.equal(String(id), String(value));
+      }
+      articles.push({ id: 55, account_id: 1, files: [], version: 1, is_public: false });
+      await db.collection('records').updateOne({ redboxOid: 'record-1' }, { $set: { [config.record.articleIdPath]: String(value) } });
+      await run();
+      const current = await store.get('record-1');
+      assert.equal(current.status, 'repair_required');
+      assert.equal(current.binding, undefined);
+      assert.ok(requests.every(request => request.method === 'GET'));
+    });
+  }
+
+  for (const ids of [['055', '55'], ['55', '055']]) {
+    it('reserves 55 and blocks both historical rows in order ' + ids.join(', '), async () => {
+      for (const id of ids) await historicalBinding(id, id);
+      await store.ensureIndexes();
+      assert.equal(await store.collection.countDocuments({ articleKey: '55' }), 1);
+      for (const oid of ids) {
+        const row = await store.get(oid);
+        assert.equal(row.status, 'repair_required');
+        assert.equal(row.bindingConflict, true);
+        assert.equal(row.articleId, oid);
+        assert.equal(await store.claim(oid, 'brand-1', 'worker', 60000), null);
+      }
+    });
+  }
+
+  it('reserves a padded historical ID against a fresh worker importing its canonical ID', async () => {
+    await historicalBinding('prior', '055');
+    articles.push({ id: 55, account_id: 1, files: [], version: 1, is_public: false });
+    await db.collection('records').updateOne({ redboxOid: 'record-1' }, { $set: { [config.record.articleIdPath]: '55' } });
+    await run();
+    const prior = await store.get('prior');
+    assert.equal(prior.articleKey, '55');
+    assert.equal(prior.status, 'repair_required');
+    const competing = await store.get('record-1');
+    assert.equal(competing.status, 'repair_required');
+    assert.equal(competing.binding, undefined);
+    assert.ok(requests.every(request => request.method === 'GET'));
+  });
+
+  it('refuses to publish an existing binding whose record contains a padded legacy reference', async () => {
+    await historicalBinding('record-1', '55');
+    await db.collection('records').updateOne({ redboxOid: 'record-1' }, { $set: { [config.record.articleIdPath]: '055' } });
+    await run();
+    assert.equal((await store.get('record-1')).status, 'repair_required');
+    assert.ok(requests.every(request => request.method === 'GET'));
+  });
+
   it('excludes unbound rows from exclusive namespace/article binding and prevents owner-based duplicates', async () => {
     await store.initialise('a', 'brand-1'); await store.initialise('b', 'brand-1');
-    await store.change('a', (s: FigshareSyncModel) => { s.namespace = 'api'; s.articleId = '51'; });
-    await assert.rejects(store.change('b', (s: FigshareSyncModel) => { s.namespace = 'api'; s.articleId = '51'; }), /duplicate key/);
+    await store.change('a', (s: FigshareSyncModel) => { s.namespace = 'HTTPS://EXAMPLE.ORG:443/api/'; s.articleId = '51'; });
+    await assert.rejects(store.change('b', (s: FigshareSyncModel) => {
+      s.namespace = 'https://example.org/api'; s.articleId = '51';
+    }), /duplicate key/);
+    assert.equal((await store.get('a')).namespaceKey, 'https://example.org/api');
+    await store.change('a', (s: FigshareSyncModel) => { delete s.articleId; });
+    assert.equal((await store.get('a')).namespaceKey, undefined);
+    await store.change('b', (s: FigshareSyncModel) => { s.namespace = 'https://example.org/api'; s.articleId = '51'; });
   });
   it('replays imported generations idempotently after an acknowledgment crash', async () => {
     const record = await seed(); await store.importSource('record-1', 'brand-1', record.figshareSyncIntent);

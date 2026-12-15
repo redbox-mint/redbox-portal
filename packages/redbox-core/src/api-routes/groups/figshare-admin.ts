@@ -1,4 +1,4 @@
-import { figshareAdminId } from '../../services/figshare-v2/admin-decision';
+import { figshareArticleId, figshareAdminId } from '../../services/figshare-v2/admin-decision';
 import { applySchema, inspectionSchema, outcomeSchema, queueInput, queueSchema, reconciliationSchema, reviewSchema } from '../../services/figshare-v2/admin-panel';
 import { defineApiRoute } from '../define';
 import { responseField } from '../schemas/common';
@@ -15,7 +15,7 @@ const empty = z.strictObject({});
 const reference = z.string().min(1).max(256).regex(/^[A-Za-z0-9_-]+$/);
 export const figshareAdminSnapshotInput = z.strictObject({ snapshot: reference });
 export const figshareAdminPreviewIdInput = z.strictObject({ previewId: reference });
-const article = z.strictObject({ articleId: figshareAdminId, ownerId: figshareAdminId.optional() });
+const article = z.strictObject({ articleId: figshareArticleId, ownerId: figshareAdminId.optional() });
 const file = z.strictObject({ receiptRef: reference, fileId: figshareAdminId });
 const review = {
   snapshot: reference,

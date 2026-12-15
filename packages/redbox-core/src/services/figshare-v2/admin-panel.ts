@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { figshareAdminId, type FigshareAdminAction } from './admin-decision';
+import { figshareArticleId, figshareAdminId, type FigshareAdminAction } from './admin-decision';
 
 /** Closed wire types. Never serialize a worker document, provider response or CLI result. */
 export const panelAction = z.enum([
@@ -34,7 +34,7 @@ export const inspectionSchema = z.strictObject({
   summary: z.strictObject({
     oid: z.string(), title: z.string().nullable(), hasSyncRow: z.boolean(),
     status: status.or(z.literal('no_row')).or(z.literal('configuration_error')),
-    articleId: figshareAdminId.nullable(), ownerId: figshareAdminId.nullable(),
+    articleId: figshareArticleId.nullable(), ownerId: figshareAdminId.nullable(), ownerIdRequiredForLink: z.boolean(),
     publication: z.enum(['private', 'pending', 'published', 'unknown']),
     embargoed: z.boolean().nullable(), accessible: z.boolean().nullable(),
     observedAt: date, nextCheckAt: date, leaseActive: z.boolean(), leaseUntil: date,
@@ -48,7 +48,7 @@ export const inspectionSchema = z.strictObject({
     outcome: z.enum(['submitted', 'accepted', 'uncertain', 'rejected', 'observed']), confirmationRequired: z.boolean()
   }).nullable(),
   pendingMetadata: z.boolean(),
-  metadata: z.strictObject({ articleId: figshareAdminId, startedAt: date, generation: count.nullable() }).nullable(),
+  metadata: z.strictObject({ articleId: figshareArticleId, startedAt: date, generation: count.nullable() }).nullable(),
   actionBlocks: z.strictObject({
     inspect: block, reconcile: block, resume: block, 'confirm-publication-return': block,
     'confirm-metadata-settlement': block, link: block, relink: block, 'bind-file': block,
@@ -72,7 +72,7 @@ export const inspectionSchema = z.strictObject({
 export type FigshareInspection = z.infer<typeof inspectionSchema>;
 export const reconciliationSchema = z.discriminatedUnion('outcome', [
   z.strictObject({ outcome: z.literal('none') }),
-  z.strictObject({ outcome: z.literal('unique'), articleId: figshareAdminId }),
+  z.strictObject({ outcome: z.literal('unique'), articleId: figshareArticleId }),
   z.strictObject({ outcome: z.literal('ambiguous'), count: count.min(2) })
 ]);
 export type DraftReconciliation = z.infer<typeof reconciliationSchema>;
@@ -115,13 +115,32 @@ const settlementReview = resumeReview.extend({
   checks: z.array(z.enum(['record_access', 'sync_policy', 'account_verified', 'metadata_matched'])),
   warnings: z.array(z.enum(['settlement_relies_on_confirmation', 'repair_possible']))
 });
-export const reviewDetails = z.discriminatedUnion('action', [resumeReview, publicationReview, settlementReview]);
+const bindingState = inspectionSchema.shape.summary.pick({
+  status: true, articleId: true, ownerId: true, publication: true, embargoed: true
+}).extend({ syncRequested: count, observeRequested: count });
+const linkReview = z.strictObject({
+  ...reviewTarget, action: z.literal('link'),
+  before: bindingState,
+  after: bindingState.extend({
+    status: z.literal('synced'), articleId: figshareArticleId, ownerId: figshareAdminId,
+    publication: z.enum(['private', 'published']), embargoed: z.boolean()
+  }),
+  checks: z.array(z.enum(['record_access', 'account_verified', 'target_verified', 'binding_exclusive'])),
+  warnings: z.array(z.enum(['binding_observation_only', 'binding_replaced'])),
+  work: z.strictObject({ kind: z.literal('observe'), increment: z.union([z.literal(0), z.literal(1)]) }),
+  nextStep: z.literal('await_worker')
+});
+const relinkReview = linkReview.extend({ action: z.literal('relink') });
+export const reviewDetails = z.discriminatedUnion('action', [
+  resumeReview, publicationReview, settlementReview, linkReview, relinkReview
+]);
 const reviewReference = { previewId, expiresAt: z.iso.datetime() };
 export const reviewSchema = z.discriminatedUnion('action', [
-  resumeReview.extend(reviewReference), publicationReview.extend(reviewReference), settlementReview.extend(reviewReference)
+  resumeReview.extend(reviewReference), publicationReview.extend(reviewReference), settlementReview.extend(reviewReference),
+  linkReview.extend(reviewReference), relinkReview.extend(reviewReference)
 ]);
 const applied = z.strictObject({
-  state: z.literal('applied'), correctionRef: previewId, effect: z.enum(['sync_queued', 'publication_cleared']), refresh: z.literal(true)
+  state: z.literal('applied'), correctionRef: previewId, effect: z.enum(['sync_queued', 'publication_cleared', 'article_bound']), refresh: z.literal(true)
 });
 const pending = z.strictObject({ state: z.literal('pending') });
 const unresolved = z.strictObject({ state: z.literal('unresolved') });
@@ -132,6 +151,8 @@ export const outcomeSchema = z.discriminatedUnion('state', [
     'stale_snapshot', 'lease_active', 'missing_sync_policy', 'metadata_mismatch', 'unresolved_create', 'configuration_unavailable',
     'account_mismatch', 'owner_mismatch', 'evidence_unmet', 'provider_unavailable', 'service_unavailable',
     'record_not_found', 'forbidden_role', 'invalid_input', 'duplicate_binding', 'rate_limited',
+    'owner_id_required', 'no_binding', 'same_article', 'relink_required',
+    'pending_metadata', 'uncertain_publication', 'active_receipts_block_relink',
     'no_publication', 'return_unconfirmed', 'newer_version_visible', 'curation_locked', 'article_inaccessible', 'article_mismatch'
   ]) })
 ]);

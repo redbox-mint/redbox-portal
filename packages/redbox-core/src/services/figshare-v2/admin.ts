@@ -39,6 +39,8 @@ const messages: Record<FigshareAdminReason, string> = {
   owner_change: 'Supplied owner differs from the verified binding; linking cannot transfer ownership',
   owner_id_required: 'Owner-based verification of an unbound or different article requires --owner-id ACCOUNT_ID',
   owner_mismatch: 'Remote article owner does not match the supplied or previously verified owner account',
+  no_binding: 'There is no current article binding to change',
+  same_article: 'Enter a different article ID to change the binding',
   article_mismatch: 'Remote article returned a different identity',
   duplicate_binding: 'Article is already bound to another record',
   duplicate_legacy_binding: 'Duplicate legacy bindings must be resolved first',

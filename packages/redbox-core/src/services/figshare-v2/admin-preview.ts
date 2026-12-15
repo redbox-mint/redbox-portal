@@ -27,7 +27,11 @@ export function adminPreviews(principal: FigshareAdminPrincipal, oid: string) {
       }
       if (!verified) return store.insert(scope, review);
       if (verified.effect.action !== command.action) throw new FigshareAdminError('invalid_input');
-      return store.insert(scope, { ...review, accountId: verified.accountId, ...(verified.binding && { binding: verified.binding }) });
+      const { accountId, binding, effect } = verified;
+      return store.insert(scope, { ...review, accountId,
+        ...(effect.action === 'link' || effect.action === 'relink' ? {
+          binding, observation: { publication: effect.publication, embargoed: effect.embargoed }
+        } : {}) });
     },
 
     /** Internal recovery lookup. Never return the review itself in an HTTP outcome. */

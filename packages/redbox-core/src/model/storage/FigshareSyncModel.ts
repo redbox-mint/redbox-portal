@@ -89,6 +89,9 @@ export interface FigshareSyncModel {
   binding?: FigshareBinding;
   /** Denormalised solely for the exclusive partial index. */
   namespace?: string;
+  namespaceKey?: string;
+  articleKey?: string;
+  bindingConflict?: boolean;
   articleId?: string;
   create?: FigshareCreateOperation;
   createGeneration?: number;

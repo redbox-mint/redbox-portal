@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { createHmac, randomBytes, randomUUID } from 'node:crypto';
 import Ajv from 'ajv';
-import { MongoClient, ObjectId, type CommandStartedEvent, type Db, type Document } from 'mongodb';
+import { Decimal128, Double, Int32, Long, MongoClient, ObjectId, type CommandStartedEvent, type Db, type Document } from 'mongodb';
 import { of } from 'rxjs';
 import sinon from 'sinon';
 import {
@@ -136,7 +136,11 @@ describe('Figshare administration web contracts', () => {
       if (Object.keys(args).length) assert.ok(!accepts('preview', { ...input, arguments: {} }));
     }
     for (const id of [1, '0', '01', '-1', '1'.repeat(21), '1.2', ' 1']) {
-      assert.ok(!accepts('preview', { ...resume, action: 'link', arguments: { articleId: id } }));
+      for (const action of ['link', 'relink']) {
+        const acknowledgements = action === 'link' ? {} : { changeBinding: true };
+        for (const key of ['articleId', 'ownerId'])
+          assert.ok(!accepts('preview', { ...resume, action, acknowledgements, arguments: { ...article, [key]: id } }));
+      }
       assert.ok(!accepts('preview', { ...resume, action: 'bind-file', arguments: { ...file, fileId: id } }));
     }
     const known = new Set<string>(examples.map(([action]) => action));
@@ -719,8 +723,7 @@ mongoDescribe('Figshare administration web authority', function () {
 
     it('keeps later corrections unavailable even if an internal preview already exists', async () => {
       const oid = adminOids.metadata;
-      const command = { ...await input(oid), action: 'relink' as const, arguments: { articleId: '55' },
-        acknowledgements: { changeBinding: true as const } };
+      const command = { ...await input(oid), action: 'bind-file' as const, arguments: { receiptRef: 'choice', fileId: '91' } };
       const result = await call('preview', { oid, body: command });
       assert.equal(result.status, 503);
       assert.equal(result.code, 'action_unavailable');
@@ -732,6 +735,408 @@ mongoDescribe('Figshare administration web authority', function () {
       assert.deepEqual(await f.store.get(oid), before);
       assert.deepEqual(f.requests, []);
     });
+  });
+
+  describe('reviewed article bindings', () => {
+    const { noRow, observed, other } = adminOids;
+    beforeEach(() => { readsAllowed = true; });
+    async function inspect(oid: string) {
+      return inspectionSchema.parse((await call('inspect', { oid })).body?.data);
+    }
+    async function preview(oid: string, action: 'link' | 'relink', args: object = { articleId: '55' }) {
+      const { snapshot } = await inspect(oid);
+      const acknowledgements = action === 'link' ? {} : { changeBinding: true };
+      return call('preview', { oid, body: { ...resume, snapshot, action, arguments: args, acknowledgements } });
+    }
+    const apply = (oid: string, previewId: string) => call('apply', { oid, body: { previewId } });
+    const outcome = (oid: string, previewId: string) => call('outcome', { oid, body: { previewId } });
+
+    for (const [action, oid] of [['link', noRow], ['relink', observed]] as const) {
+      it(action + ' verifies the proposed owner twice, schedules only observation and returns a replayable result', async () => {
+        f.config.impersonation.enabled = true;
+        f.config.impersonation.operations.read = 'owner';
+        Object.assign(f.remote.articles.target, { title: 'private-provider-title', email: 'private@example.invalid',
+          is_embargoed: true, authors: [{ user_id: 787878 }] });
+        const panel = await inspect(oid);
+        assert.equal(panel.summary.ownerIdRequiredForLink, true);
+        assert.equal(panel.actionBlocks[action], null);
+        assert.equal((await preview(oid, action)).code, 'owner_id_required');
+        assert.equal(f.requests.length, 0);
+        const before = await f.store.get(oid);
+        const source = await f.records.findOne({ redboxOid: oid });
+        const result = await preview(oid, action, { articleId: '55', ownerId: '101' });
+        assert.equal(result.status, 200, result.code);
+        const review = reviewSchema.parse(result.body?.data);
+        assert.equal(review.action, action);
+        assert.equal(review.target.articleId, panel.summary.articleId);
+        assert.deepEqual(review.before, {
+          articleId: panel.summary.articleId, ownerId: panel.summary.ownerId, publication: panel.summary.publication,
+          status: panel.summary.status, embargoed: null, syncRequested: before?.work.sync.requested ?? 0, observeRequested: 0
+        });
+        assert.deepEqual(review.after, { articleId: '55', ownerId: '101', publication: 'private', embargoed: true,
+          status: 'synced', syncRequested: review.before.syncRequested, observeRequested: 1 });
+        assert.deepEqual(review.work, { kind: 'observe', increment: 1 });
+        assert.deepEqual(review.checks, ['record_access', 'account_verified', 'target_verified', 'binding_exclusive']);
+        assert.deepEqual(review.warnings, action === 'link' ? ['binding_observation_only'] :
+          ['binding_replaced', 'binding_observation_only']);
+        assert.deepEqual(await f.store.get(oid), before);
+        const { previewId } = review;
+        const applied = await apply(oid, previewId);
+        assert.deepEqual(applied.body?.data, { state: 'applied', correctionRef: previewId, effect: 'article_bound', refresh: true });
+        assert.deepEqual((await apply(oid, previewId)).body?.data, applied.body?.data);
+        const recovered = await outcome(oid, previewId);
+        assert.deepEqual(recovered.body?.data, applied.body?.data);
+        const saved = await f.store.get(oid);
+        assert.deepEqual(saved?.binding, { namespace: f.config.connection.baseUrl, accountId: '1', ownerId: '101', articleId: '55' });
+        assert.equal(saved?.publish, undefined);
+        assert.equal(saved?.work.sync.requested, review.before.syncRequested);
+        assert.equal(saved?.work.observe.requested, 1);
+        assert.ok(saved?.work.observe.dueAt && saved.nextActionAt === saved.work.observe.dueAt);
+        assert.equal(saved.corrections?.length, 1);
+        assert.deepEqual(saved.corrections[0].attestations, action === 'link' ? [] : ['changeBinding']);
+        assert.deepEqual(await f.records.findOne({ redboxOid: oid }), source);
+        assert.deepEqual(f.requests.map(r => [r.path, r.owner]), Array(2).fill([['/account', null], ['/account/articles/55', '101']]).flat());
+        const { paths } = buildOpenApiDocument(figshareAdminApiRoutes, { title: 'Figshare', version: '1' });
+        const ajv = new Ajv({ validateFormats: false });
+        for (const [route, response] of [['preview', result], ['apply', applied], ['outcome', recovered]] as const) {
+          const path = routeFor(route).path.replace(/:(\w+)/g, '{$1}');
+          const operation = paths[path].post as {
+            responses: Record<string, { content: { 'application/json': { schema: object } } }>;
+          };
+          assert.ok(ajv.validate(operation.responses[200].content['application/json'].schema, response.body), ajv.errorsText());
+          assert.doesNotMatch(JSON.stringify(response.body), /private-provider|example.invalid|787878|accountId|namespace|synthetic-/);
+        }
+      });
+
+      it(action + ' rejects a binding taken by another brand between preview and apply', async () => {
+        const before = await f.store.get(oid);
+        const { previewId } = reviewSchema.parse((await preview(oid, action)).body?.data);
+        await f.store.initialise(other, f.other.id);
+        await f.store.change(other, row => {
+          row.articleId = '55';
+          row.namespace = f.config.connection.baseUrl;
+          row.binding = { namespace: row.namespace, articleId: '55', accountId: '707070', ownerId: '606060' };
+        });
+        const conflict = await f.store.get(other);
+        for (const result of [await preview(oid, action), await apply(oid, previewId)]) {
+          assert.equal(result.status, 422);
+          assert.equal(result.code, 'duplicate_binding');
+          assert.doesNotMatch(JSON.stringify(result.body), /fa-other|brand-south|707070|606060/);
+        }
+        assert.deepEqual((await outcome(oid, previewId)).body?.data, { state: 'rejected', code: 'duplicate_binding' });
+        const saved = await f.store.get(oid);
+        assert.deepEqual(saved?.binding, before?.binding);
+        assert.equal(saved?.corrections, undefined);
+        assert.equal(saved?.work.observe.requested, 0);
+        assert.deepEqual(await f.store.get(other), conflict);
+      });
+    }
+
+    it('requires an existing different target for relink and matching acknowledgement', async () => {
+      assert.equal((await preview(noRow, 'relink')).code, 'no_binding');
+      assert.equal((await preview(observed, 'link')).code, 'relink_required');
+      assert.equal((await preview(observed, 'relink', { articleId: '53' })).code, 'same_article');
+      const body = { ...resume, action: 'relink', arguments: { articleId: '55' }, snapshot: (await inspect(observed)).snapshot };
+      assert.equal((await call('preview', { oid: observed, body })).code, 'invalid_input');
+      assert.deepEqual(f.requests, []);
+    });
+
+    for (const [oid, code] of [[adminOids.publication, 'uncertain_publication'], [adminOids.metadata, 'pending_metadata'],
+      [adminOids.upload, 'active_receipts_block_relink'], [adminOids.draft, 'unresolved_create']] as const) {
+      it('blocks both actions even without the current article for ' + code, async () => {
+        for (const unbound of [false, true]) {
+          if (unbound) await f.store.change(oid, row => { delete row.articleId; delete row.binding; delete row.namespace; });
+          const before = await f.store.get(oid);
+          const panel = await inspect(oid);
+          for (const action of ['link', 'relink'] as const) {
+            assert.equal(panel.actionBlocks[action], code);
+            assert.equal((await preview(oid, action)).code, code);
+          }
+          assert.deepEqual(await f.store.get(oid), before);
+        }
+        assert.deepEqual(f.requests, []);
+      });
+    }
+
+    it('blocks a legacy create without a verified article before either action reads Figshare', async () => {
+      await f.records.updateOne({ redboxOid: noRow }, { $set: { 'metadata.figshareSyncState': { status: 'syncing' } } });
+      const panel = await inspect(noRow);
+      for (const action of ['link', 'relink'] as const) {
+        assert.equal(panel.actionBlocks[action], 'uncertain_legacy_create');
+        assert.equal((await preview(noRow, action)).code, 'unresolved_create');
+      }
+      assert.deepEqual(f.requests, []);
+    });
+
+    for (const [action, oid] of [['link', noRow], ['relink', observed]] as const) {
+      it(action + ' preserves operations that appear after preview even without a revision increment', async () => {
+        await f.store.initialise(oid, f.home.id);
+        for (const [source, field] of [[adminOids.draft, 'create'], [adminOids.publication, 'publish'],
+          [adminOids.metadata, 'pendingMetadata'], [adminOids.upload, 'receipts']] as const) {
+          const original = await f.store.get(oid);
+          const { previewId } = reviewSchema.parse((await preview(oid, action)).body?.data);
+          const evidence = (await f.store.get(source))![field];
+          await f.store.collection.updateOne({ oid }, { $set: { [field]: evidence } });
+          const changed = await f.store.get(oid);
+          const requests = f.requests.length;
+          assert.equal((await apply(oid, previewId)).code, 'stale_snapshot');
+          assert.equal(f.requests.length, requests);
+          assert.deepEqual(await f.store.get(oid), changed);
+          await f.store.collection.replaceOne({ oid }, original!);
+        }
+      });
+    }
+
+    it('checks every active receipt and preserves removed receipts and an already scheduled observation', async () => {
+      for (const state of ['initialising', 'uploading', 'completing', 'available', 'deleting', 'removed'] as const) {
+        await f.store.change(observed, row => { row.receipts = [{ ...f.receipt, state, kind: 'link' }]; });
+        if (state !== 'removed') assert.equal((await preview(observed, 'relink')).code, 'active_receipts_block_relink');
+      }
+      await f.store.request(observed, 'observe', Date.now() + 60000);
+      const before = await f.store.get(observed);
+      const review = reviewSchema.parse((await preview(observed, 'relink')).body?.data);
+      assert.deepEqual(review.work, { kind: 'observe', increment: 0 });
+      assert.equal((await apply(observed, review.previewId)).status, 200);
+      const saved = await f.store.get(observed);
+      assert.deepEqual(saved?.work, before?.work);
+      assert.deepEqual(saved?.receipts, before?.receipts);
+    });
+
+    it('refuses token account drift before reading the target and changed namespaces', async () => {
+      assert.equal((await inspect(noRow)).summary.ownerIdRequiredForLink, false);
+      const { previewId } = reviewSchema.parse((await preview(noRow, 'link')).body?.data);
+      f.remote.account.id++;
+      assert.equal((await apply(noRow, previewId)).code, 'account_mismatch');
+      assert.equal((await preview(observed, 'relink')).code, 'account_mismatch');
+      assert.deepEqual(f.requests.map(r => r.path), ['/account', '/account/articles/55', '/account', '/account']);
+      f.remote.account.id--;
+      await f.store.collection.updateOne({ oid: observed }, { $set: { 'binding.namespace': 'https://elsewhere.invalid' } });
+      assert.equal((await preview(observed, 'relink')).code, 'account_mismatch');
+      assert.equal((await f.store.get(noRow))?.binding, undefined);
+      assert.equal((await f.store.get(observed))?.binding?.articleId, '53');
+    });
+
+    it('verifies and preserves the replacement owner without transferring either article', async () => {
+      f.config.impersonation.enabled = true;
+      f.config.impersonation.operations.read = 'owner';
+      f.remote.articles.target.account_id = 202;
+      const args = { articleId: '55', ownerId: '202' };
+      const review = reviewSchema.parse((await preview(observed, 'relink', args)).body?.data);
+      assert.equal(review.action, 'relink');
+      assert.equal(review.before.ownerId, '101');
+      assert.equal(review.after.ownerId, '202');
+      assert.equal((await apply(observed, review.previewId)).status, 200);
+      const saved = await f.store.get(observed);
+      assert.deepEqual(saved?.binding, { namespace: f.config.connection.baseUrl, articleId: '55', accountId: '1', ownerId: '202' });
+      assert.deepEqual(f.requests.map(r => [r.method, r.path, r.owner]),
+        Array(2).fill([['GET', '/account', null], ['GET', '/account/articles/55', '202']]).flat());
+    });
+
+    it('rejects replacement owner drift even when the optional owner input is omitted', async () => {
+      f.remote.articles.target.account_id = 202;
+      const review = reviewSchema.parse((await preview(observed, 'relink')).body?.data);
+      f.remote.articles.target.account_id = 101;
+      assert.equal((await apply(observed, review.previewId)).code, 'stale_snapshot');
+      assert.equal((await f.store.get(observed))?.binding?.articleId, '53');
+    });
+
+    for (const source of ['sync', 'legacy']) {
+      it('withholds owner, author and token identity for an inaccessible ' + source + ' conflict', async () => {
+        if (source === 'sync') {
+          await f.store.initialise(other, f.other.id);
+          await f.store.change(other, row => { row.articleId = '55'; row.namespace = f.config.connection.baseUrl; });
+        } else await f.records.updateOne({ redboxOid: other }, { $set: { 'metadata.figshare_article_id': '55' } });
+        f.remote.articles.target.authors = [{ user_id: 887766 }];
+        const lookup = sinon.spy(f.services.RecordsService.getFigshareIntentStorage(), 'hasFigshareArticleReference');
+        for (const ownerId of [undefined, '101', String(f.remote.account.user_id), '887766', '887765']) {
+          lookup.resetHistory();
+          f.requests.length = 0;
+          const result = await preview(noRow, 'link', { articleId: '55', ...(ownerId && { ownerId }) });
+          assert.equal(result.status, 422);
+          assert.equal(result.code, 'duplicate_binding');
+          assert.doesNotMatch(JSON.stringify(result.body), /brand-south|fa-other|887766|887765/);
+          assert.deepEqual(f.requests.map(r => r.path), ['/account']);
+          assert.equal(lookup.callCount, 2);
+        }
+        assert.equal(await db.collection('figshareadminpreview').countDocuments(), 0);
+      });
+    }
+
+    for (const stage of ['preview', 'apply']) {
+      it('gives revocation during a conflicting legacy read priority at ' + stage, async () => {
+        const { previewId } = reviewSchema.parse((await preview(noRow, 'link')).body?.data);
+        const storage = f.services.RecordsService.getFigshareIntentStorage();
+        const original = storage.hasFigshareArticleReference;
+        await f.records.updateOne({ redboxOid: other }, { $set: { 'metadata.figshare_article_id': '55' } });
+        storage.hasFigshareArticleReference = async (...args) => {
+          const found = await original(...args);
+          if (found) f.users.admin.loginDisabled = true;
+          return found;
+        };
+        const result = stage === 'preview' ? await preview(noRow, 'link') : await apply(noRow, previewId);
+        assert.equal(result.status, 403);
+        assert.equal(result.code, 'forbidden_role');
+        const state = await f.store.get(noRow);
+        assert.ok(!state?.leaseOwner && !state?.binding);
+      });
+    }
+
+    it('reauthorises after the account read before previewing the proposed article', async () => {
+      Object.assign(f.remote.account, { toJSON() { f.users.admin.loginDisabled = true; return { id: 1 }; } });
+      assert.equal((await preview(noRow, 'link')).code, 'forbidden_role');
+      assert.deepEqual(f.requests.map(r => r.path), ['/account']);
+    });
+
+    it('returns generic account guidance for any incorrect owner input', async () => {
+      f.remote.articles.target.authors = [{ user_id: 12345 }, { id: 676767 }];
+      for (const ownerId of ['12345', '676767', String(f.remote.account.user_id)]) {
+        const result = await preview(noRow, 'link', { articleId: '55', ownerId });
+        assert.equal(result.code, 'owner_mismatch');
+        assert.ok(!JSON.stringify(result.body).includes(ownerId));
+      }
+      assert.equal((await preview(noRow, 'link', { articleId: '55', ownerId: '909' })).code, 'owner_mismatch');
+      delete f.remote.articles.target.account_id;
+      assert.equal((await preview(noRow, 'link')).code, 'evidence_unmet');
+      assert.equal(await f.store.get(noRow), null);
+    });
+
+    for (const field of ['articleId', 'binding.articleId', 'metadata.figshare_article_id']) {
+      it('blocks exact numeric and ambiguous ' + field + ' references without rounding neighbouring integers', async () => {
+        const collection = db.collection('figsharesync');
+        for (const [id, stored] of [
+          ['55', new Int32(55)], ['55', new Double(55)], ['55', '055'], ['55', new Double(55.2)],
+          ['55', new Double(2 ** 53)], ['55', Long.fromString('9007199254740992')], ['55', Long.fromString('9007199254740993')],
+          ['9007199254740991', Long.fromString('9007199254740991')], ['55', Decimal128.fromString('56')],
+          ['55', Decimal128.fromString('99999999999999999999')]
+        ] as const) {
+          f.remote.articles.target.id = id;
+          const args = { articleId: id };
+          const review = reviewSchema.parse((await preview(noRow, 'link', args)).body?.data);
+          const namespace = f.config.connection.baseUrl;
+          if (field.startsWith('metadata')) {
+            await f.records.updateOne({ redboxOid: other }, { $set: { [field]: stored } });
+          } else {
+            await f.store.initialise(other, f.other.id);
+            await collection.updateOne({ oid: other }, { $set: { [field]: stored, namespace, 'binding.namespace': namespace } });
+          }
+          assert.equal((await preview(noRow, 'link', args)).code, 'duplicate_binding', String(stored));
+          assert.equal((await apply(noRow, review.previewId)).code, 'duplicate_binding', String(stored));
+          assert.equal((await f.store.get(noRow))?.articleId, undefined);
+          await collection.deleteOne({ oid: other });
+          await f.records.updateOne({ redboxOid: other }, { $unset: { [field]: '' } });
+        }
+        const neighbour = Long.fromString('9007199254740990');
+        const namespace = f.config.connection.baseUrl;
+        if (field.startsWith('metadata')) await f.records.updateOne({ redboxOid: other }, { $set: { [field]: neighbour } });
+        else {
+          await f.store.initialise(other, f.other.id);
+          await collection.updateOne({ oid: other }, { $set: { [field]: neighbour, namespace, 'binding.namespace': namespace } });
+        }
+        f.remote.articles.target.id = '9007199254740991';
+        const review = reviewSchema.parse((await preview(noRow, 'link', { articleId: '9007199254740991' })).body?.data);
+        assert.equal((await apply(noRow, review.previewId)).status, 200);
+      });
+    }
+
+    it('scopes malformed sync evidence to the proposed API before the two-row limit', async () => {
+      const initial = reviewSchema.parse((await preview(noRow, 'link')).body?.data);
+      for (const [oid, articleId] of [['first', '022'], ['second', '034']]) {
+        const namespace = 'https://' + oid + '.invalid/api';
+        await f.store.initialise(oid, f.other.id);
+        await f.store.change(oid, state => {
+          state.articleId = articleId;
+          state.namespace = namespace;
+          state.binding = { namespace, articleId, ownerId: '1', accountId: '1' };
+        });
+        assert.equal((await f.store.get(oid))?.namespaceKey, namespace);
+      }
+      for (const oid of ['third', 'fourth']) {
+        const namespace = 'https://' + oid + '.invalid/api';
+        await f.store.initialise(oid, f.other.id);
+        await db.collection('figsharesync').updateOne({ oid }, { $set: { namespace, articleId: Decimal128.fromString('55') } });
+      }
+      await f.store.ensureIndexes();
+      assert.equal((await preview(noRow, 'link')).status, 200);
+      assert.equal((await apply(noRow, initial.previewId)).status, 200);
+    });
+
+    it('blocks malformed local metadata and quarantined historical rows without provider reads', async () => {
+      const path = f.config.record.articleIdPath;
+      for (const id of ['055', 1.5, Long.fromString('9007199254740992'), Decimal128.fromString('55')]) {
+        await f.records.updateOne({ redboxOid: noRow }, { $set: { [path]: id } });
+        assert.equal((await inspect(noRow)).actionBlocks.link, 'evidence_unmet');
+        assert.equal((await preview(noRow, 'link')).code, 'evidence_unmet');
+      }
+      await db.collection('figsharesync').updateOne({ oid: observed }, {
+        $unset: { namespaceKey: '', articleKey: '' },
+        $set: { articleId: '053', 'binding.articleId': '053' }
+      });
+      await f.store.ensureIndexes();
+      assert.equal((await inspect(observed)).actionBlocks.relink, 'evidence_unmet');
+      assert.equal((await preview(observed, 'relink')).code, 'evidence_unmet');
+      assert.deepEqual(f.requests, []);
+    });
+
+    it('compares safe numeric stored IDs as strings across review and the guarded replacement', async () => {
+      await db.collection('figsharesync').updateOne({ oid: observed }, {
+        $set: { articleId: Long.fromString('53'), 'binding.articleId': new Double(53) }
+      });
+      const review = reviewSchema.parse((await preview(observed, 'relink')).body?.data);
+      assert.equal(review.action, 'relink');
+      assert.equal(review.before.articleId, '53');
+      assert.equal((await apply(observed, review.previewId)).status, 200);
+      assert.equal((await f.store.get(observed))?.articleId, '55');
+    });
+
+    it('accepts a safe article ID and a 20-digit account string and refuses unsafe article inputs', async () => {
+      for (const articleId of ['055', '9007199254740992', '9007199254740993', '99999999999999999999'])
+        assert.equal((await preview(noRow, 'link', { articleId })).code, 'invalid_input');
+      assert.deepEqual(f.requests, []);
+      const articleId = '9007199254740991';
+      const ownerId = '88888888888888888888';
+      Object.assign(f.remote.articles.target, { id: articleId, account_id: ownerId });
+      const review = reviewSchema.parse((await preview(noRow, 'link', { articleId, ownerId })).body?.data);
+      assert.equal((await apply(noRow, review.previewId)).status, 200);
+      assert.equal((await f.store.get(noRow))?.binding?.articleId, articleId);
+      Object.assign(f.remote.articles.target, { id: 55, account_id: Number(ownerId) });
+      assert.equal((await preview(observed, 'relink')).code, 'evidence_unmet');
+    });
+
+    for (const [change, code] of [['legacy', 'duplicate_binding'], ['unavailable', 'service_unavailable'],
+      ['timeout', 'service_unavailable'], ['identity', 'article_mismatch'], ['inaccessible', 'article_inaccessible'],
+      ['publication', 'stale_snapshot'], ['embargo', 'stale_snapshot']] as const) {
+      it('rechecks the reviewed target under the lease after ' + change, async () => {
+        const { previewId } = reviewSchema.parse((await preview(observed, 'relink')).body?.data);
+        const storage = f.services.RecordsService.getFigshareIntentStorage();
+        const path = '/account/articles/55';
+        if (change === 'legacy') {
+          const disabled = new FigsharePublishing();
+          disabled.enabled = false;
+          disabled.connection.baseUrl = f.config.connection.baseUrl.replace('http:', 'HTTP:') + '/';
+          disabled.record.articleIdPath = 'metadata.custom_article_id';
+          f.services.AppConfigService.getAppConfigurationForBrand = name => ({
+            figsharePublishing: name === f.other.name ? disabled : f.config
+          });
+          await f.records.updateOne({ redboxOid: other }, { $set: { 'metadata.custom_article_id': 55 } });
+        }
+        if (change === 'unavailable') Reflect.deleteProperty(storage, 'hasFigshareArticleReference');
+        if (change === 'timeout') storage.hasFigshareArticleReference = async () => { throw new Error('sensitive storage details'); };
+        if (change === 'identity') f.remote.failures.set(path, { status: 200, body: { id: 56, account_id: 101 } });
+        if (change === 'inaccessible') f.remote.failures.set(path, { status: 403, body: { message: 'private-provider' } });
+        if (change === 'publication') Object.assign(f.remote.articles.target, { is_public: true, published_date: f.intent.requestedAt });
+        if (change === 'embargo') f.remote.articles.target.is_embargoed = true;
+        if (code !== 'stale_snapshot') assert.equal((await preview(observed, 'relink')).code, code);
+        const response = await apply(observed, previewId);
+        assert.equal(response.code, code);
+        assert.doesNotMatch(JSON.stringify(response.body), /fa-other|brand-south|private-provider/);
+        assert.deepEqual((await outcome(observed, previewId)).body?.data, { state: 'rejected', code });
+        const saved = await f.store.get(observed);
+        assert.equal(saved?.binding?.articleId, '53');
+        assert.equal(saved?.publish?.observedVersion, 4);
+        assert.equal(saved?.corrections, undefined);
+        assert.equal(saved?.work.observe.requested, 0);
+      });
+    }
   });
 
   describe('reviewed metadata settlement', () => {
@@ -1168,7 +1573,7 @@ mongoDescribe('Figshare administration web authority', function () {
         metadata: { title: 'Unrelated' }, authorization: { edit: ['admin'] } })));
       await f.store.collection.insertMany(unrelated.map((id, index) => {
         const articleId = String(1000 + index);
-        return { ...template, _id: new ObjectId(), oid: id, articleId, binding: { ...template.binding!, articleId } };
+        return { ...template, _id: new ObjectId(), oid: id, articleId, articleKey: articleId, binding: { ...template.binding!, articleId } };
       }));
       const timedOut = f.records.aggregate();
       sinon.stub(timedOut, 'hasNext').rejects(Object.assign(new Error('MaxTimeMSExpired'), { code: 50 }));
@@ -1241,7 +1646,7 @@ mongoDescribe('Figshare administration web authority', function () {
     async function insert(ids: string[], status: 'synced' | 'waiting' | 'repair_required', authorization: object = { edit: ['admin'] }) {
       const source = await f.store.get(oid.observed);
       await f.store.collection.insertMany(ids.map(id => ({
-        ...source!, _id: new ObjectId(), oid: id, status, binding: undefined, namespace: undefined, articleId: undefined,
+        ...source!, _id: new ObjectId(), oid: id, status, binding: undefined, namespace: undefined, articleId: undefined, namespaceKey: undefined, articleKey: undefined,
         publish: undefined, publication: 'private' as const
       })));
       await f.records.insertMany(ids.map(id => ({ redboxOid: id, metaMetadata: { brandId: f.home.id },

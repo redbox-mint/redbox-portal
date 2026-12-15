@@ -11,6 +11,7 @@ import type { RoleModel } from '../../src/model/storage/RoleModel';
 import { UserModel } from '../../src/model/storage/UserModel';
 import { recordHasAccess } from '../../src/reporting/authorization';
 import { provisionalTitle } from '../../src/services/figshare-v2/identity';
+import { figshareArticleReference } from '../../src/services/figshare-v2/binding-identity';
 import { FigshareSyncStore } from '../../src/services/figshare-v2/sync-store';
 import type { FigshareArticle, FigshareFile } from '../../src/services/figshare-v2/types';
 import { createMockSails } from '../services/testHelper';
@@ -47,6 +48,17 @@ export const adminOids = {
   noRow: 'fa-no-row', other: 'fa-other', draft: 'fa-draft', publication: 'fa-publication',
   metadata: 'fa-metadata', observed: 'fa-observed', upload: 'fa-upload'
 } as const;
+
+export function articleReferenceLookup(db: Db) {
+  return async (id: string, exceptOid: string, scopes: readonly FigshareArticleScope[]) =>
+    !!await db.collection('records').findOne({
+      redboxOid: { $ne: exceptOid },
+      $or: scopes.map(scope => ({
+        'metaMetadata.brandId': 'brandId' in scope ? scope.brandId : { $nin: scope.excludeBrandIds },
+        ...figshareArticleReference(scope.path, id)
+      }))
+    }, { projection: { _id: 1 }, maxTimeMS: 5000 });
+}
 
 /** Supply an empty disposable DB. Call close() after each test to restore the Sails globals and stop HTTP. */
 export async function installFigshareAdminFixture(db: Db) {
@@ -170,15 +182,8 @@ export async function installFigshareAdminFixture(db: Db) {
       scanFigshareRecords: (after: string, limit: number) =>
         records.find({ redboxOid: { $gt: after } }).sort({ redboxOid: 1 }).limit(limit).toArray(),
       findFigshareArticleRecords: (path: string, id: string) =>
-        records.find({ [path]: { $in: [id, Number(id)] } }).toArray(),
-      hasFigshareArticleReference: async (id: string, exceptOid: string, scopes: readonly FigshareArticleScope[]) =>
-        !!await records.findOne({
-          redboxOid: { $ne: exceptOid },
-          $or: scopes.map(scope => ({
-            'metaMetadata.brandId': 'brandId' in scope ? scope.brandId : { $nin: scope.excludeBrandIds },
-            [scope.path]: { $in: [id, Number(id)] }
-          }))
-        }, { projection: { _id: 1 }, maxTimeMS: 5000 })
+        records.find(figshareArticleReference(path, id)).toArray(),
+      hasFigshareArticleReference: articleReferenceLookup(db)
     };
     const access = (edit: boolean) => (brand: BrandingModel, actor: UserModel, roles: RoleModel[], record: Record<string, unknown>) =>
       recordHasAccess(brand, actor.username, roles, record, edit);

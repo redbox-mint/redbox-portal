@@ -1,18 +1,20 @@
 import { z } from 'zod';
 import type { FigshareSyncModel } from '../../model/storage/FigshareSyncModel';
 import type { UserModel } from './types';
+import { articleIdPattern, canonicalArticleId } from './binding-identity';
 
 // Internal commands. Attempt and receipt identities must be resolved server-side by the web adapter.
 const reference = z.string().regex(/^[^\p{Cc}]+$/u).refine(value => value.trim().length > 0);
 const submissionTime = z.iso.datetime();
 export const figshareAdminId = z.string().regex(/^[1-9][0-9]{0,19}$/);
+export const figshareArticleId = z.string().regex(articleIdPattern).refine(id => canonicalArticleId(id) === id);
 const command = z.discriminatedUnion('action', [
   z.strictObject({ action: z.literal('inspect'), oid: reference }),
   z.strictObject({ action: z.literal('reconcile'), oid: reference }),
   z.strictObject({ action: z.literal('resume'), oid: reference }),
   z.strictObject({ action: z.literal('confirm-publication-return'), oid: reference, submittedAt: reference.optional() }),
   z.strictObject({ action: z.literal('confirm-metadata-settlement'), oid: reference, attempt: reference }),
-  z.strictObject({ action: z.enum(['link', 'relink']), oid: reference, articleId: figshareAdminId, ownerId: figshareAdminId.optional() }),
+  z.strictObject({ action: z.enum(['link', 'relink']), oid: reference, articleId: figshareArticleId, ownerId: figshareAdminId.optional() }),
   z.strictObject({ action: z.enum(['bind-file', 'resume-upload']), oid: reference, receipt: reference, fileId: figshareAdminId }),
   z.strictObject({ action: z.literal('migrate'), ownerId: figshareAdminId.optional() })
 ]);
@@ -35,6 +37,7 @@ export type FigshareAdminReason =
   | 'no_publication' | 'newer_version_visible' | 'curation_locked' | 'return_unconfirmed'
   | 'pending_file_delete' | 'receipt_mismatch' | 'file_descriptor_mismatch' | 'file_not_completed'
   | 'file_id_mismatch' | 'owner_change' | 'owner_id_required' | 'owner_mismatch' | 'article_mismatch'
+  | 'no_binding' | 'same_article'
   | 'duplicate_binding' | 'duplicate_legacy_binding' | 'relink_required' | 'pending_metadata'
   | 'uncertain_publication' | 'active_receipts_block_relink';
 
@@ -82,6 +85,8 @@ export type FigshareAdminResult =
 /** The lease acquisition itself still has to match the brand and expiry atomically. */
 export function checkAdminState(state: FigshareSyncModel | null, brandId: string, action: FigshareAdminAction): void {
   if (state && state.brandId !== brandId) throw new FigshareAdminError('record_not_found');
+  if (action !== 'inspect' && (state?.bindingConflict ||
+      [state?.articleId, state?.binding?.articleId].some(id => id != null && !canonicalArticleId(id)))) throw new FigshareAdminError('evidence_unmet');
   if (state && action !== 'inspect' && action !== 'reconcile' &&
       (!Number.isFinite(state.leaseUntil) || state.leaseUntil > Date.now()))
     throw new FigshareAdminError('lease_active');
@@ -96,7 +101,7 @@ export function hasSyncPolicy(state: FigshareSyncModel | null) {
 export function settleableMetadata(state: FigshareSyncModel | null) {
   const pending = state?.pendingMetadata;
   if (!pending || !reference.safeParse(pending.attempt).success || !reference.safeParse(pending.hash).success ||
-      !figshareAdminId.safeParse(pending.articleId).success || pending.articleId !== state.binding?.articleId ||
+      !figshareArticleId.safeParse(pending.articleId).success || pending.articleId !== state.binding?.articleId ||
       (state.articleId != null && state.articleId !== pending.articleId)) return null;
   return pending;
 }
@@ -105,15 +110,32 @@ export function settleableMetadata(state: FigshareSyncModel | null) {
 export function returnablePublication(state: FigshareSyncModel | null) {
   const publish = state?.publish;
   if (!publish || publish.outcome === 'observed' || publish.observedVersion != null ||
-      !figshareAdminId.safeParse(state?.binding?.articleId).success ||
+      !figshareArticleId.safeParse(state?.binding?.articleId).success ||
       !submissionTime.safeParse(publish.submittedAt).success ||
       !Number.isSafeInteger(publish.generation) || publish.generation < 0 ||
       !Number.isSafeInteger(publish.previousVersion) || publish.previousVersion < 0) return null;
   return publish;
 }
 
+/** Outstanding operations remain blockers even if a damaged row has lost the article ID. */
+export function bindingBlock(state: FigshareSyncModel | null, action: 'link' | 'relink') {
+  const binding = state?.binding;
+  if (state?.create && (!binding?.articleId || !figshareArticleId.safeParse(state.create.verifiedId).success))
+    return 'unresolved_create';
+  if (state?.pendingMetadata) return 'pending_metadata';
+  if (state?.publish && state.publish.outcome !== 'observed') return 'uncertain_publication';
+  if (state?.receipts.some(r => r.state !== 'removed')) return 'active_receipts_block_relink';
+  if (state?.namespace != null && state.namespace !== binding?.namespace) return 'account_mismatch';
+  if ((state?.articleId != null && state.articleId !== binding?.articleId) ||
+      (binding?.articleId != null && !figshareArticleId.safeParse(binding.articleId).success) ||
+      (binding && !figshareAdminId.safeParse(binding.ownerId).success)) return 'evidence_unmet';
+  if (action === 'link' && binding?.articleId) return 'relink_required';
+  if (action === 'relink' && !binding?.articleId) return 'no_binding';
+  return null;
+}
+
 /** Local prerequisites, evaluated before proposing a correction and inside every store.change retry. */
-export function planCorrection(request: Correction, state: FigshareSyncModel | null) {
+export function planCorrection(request: Correction, state: FigshareSyncModel | null, adapter: 'web' | 'cli' = 'web') {
   const articleId = state?.binding?.articleId;
   const policies = state?.work.sync.policies;
   const hasPolicy = hasSyncPolicy(state);
@@ -131,18 +153,17 @@ export function planCorrection(request: Correction, state: FigshareSyncModel | n
     }
     case 'link':
     case 'relink': {
-      if (state?.create && !articleId) throw new FigshareAdminError('unresolved_create');
-      if (articleId === request.articleId && request.ownerId && state?.binding?.ownerId !== request.ownerId)
-        throw new FigshareAdminError('owner_change');
-      if (articleId !== request.articleId && state?.pendingMetadata) throw new FigshareAdminError('pending_metadata');
-      if (articleId && articleId !== request.articleId) {
-        if (request.action !== 'relink') throw new FigshareAdminError('relink_required');
-        if (state?.publish && state.publish.outcome !== 'observed') throw new FigshareAdminError('uncertain_publication');
-        if (state?.receipts.some(r => r.state !== 'removed')) throw new FigshareAdminError('active_receipts_block_relink');
-      }
       const existing = articleId === request.articleId ? state?.binding : undefined;
+      // Only the CLI can re-verify the same article without changing the binding.
+      if (adapter === 'cli' && existing) {
+        if (request.ownerId && existing.ownerId !== request.ownerId) throw new FigshareAdminError('owner_change');
+      } else {
+        const block = bindingBlock(state, request.action);
+        if (block) throw new FigshareAdminError(block);
+        if (existing) throw new FigshareAdminError('same_article');
+      }
       return { ...request, ownerId: request.ownerId ?? existing?.ownerId, existing,
-        clearPublication: !!articleId && !existing, observe: state?.work.observe.dueAt == null };
+        clearPublication: !existing && !!(articleId || state?.publish), observe: state?.work.observe.dueAt == null };
     }
     case 'bind-file':
     case 'resume-upload': {

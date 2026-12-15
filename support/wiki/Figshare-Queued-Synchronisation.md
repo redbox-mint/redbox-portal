@@ -77,6 +77,16 @@ Creation first persists a unique provisional-title token and original API/accoun
 
 Bindings are exclusive by API namespace and article ID, independent of owner. CI changes do not transfer an article. Changing the API environment or token account requires reconciliation. JSON mutations carry impersonation in the body; GET/DELETE use query parameters. Account discovery uses the token identity. Binary uploader traffic receives neither API credentials nor impersonation parameters.
 
+### Upgrading the exclusive binding index
+
+Pause publication, worker and CLI activity across all brands and drain old processes before deploying the new writers. Keep independent writers of legacy article fields paused during migration and repairs. A legacy reference inserted after the last lookup is outside the atomic update of the sync row.
+
+The first sync-store index check builds a unique index on `namespaceKey` and `articleKey` in `figsharesync`. It derives the keys for existing bindings and preserves the original API URL and article fields. Equivalent URL spellings such as different host case, default ports and trailing slashes share one key. New worker, CLI and portal writes maintain it.
+
+Enter an article ID as decimal digits from 1 through 9007199254740991 without leading zeros. Existing numeric IDs must be safe integers stored as Int32, Int64 or Double. The worker preserves their BSON types. Decimal128, fractional, unsafe and malformed IDs require repair. A padded value such as `055` reserves `55` while the row remains blocked. A conflicting historical `55` also remains blocked. If the identity cannot be determined, new bindings in that API can be refused until the evidence is reconciled.
+
+If the log reports **Figshare binding conflict**, inspect all `figsharesync` rows with `bindingConflict: true` under the maintenance pause. Both sides of an existing collision are blocked, and the index reserves the disputed key. Verify the intended record, API, account, owner and article against the provider and check legacy references across brands. Resolve inconsistent or ambiguous stored IDs with the data owner. Keep unresolved rows blocked. After an approved repair, clear the affected rows’ derived keys and conflict markers together under the pause and rerun the index check. Verify the bindings and logs before resuming processing. The upgrade does not select a winner or change either article.
+
 ## Worker, files and publication
 
 Every mutation checks lease ownership, current source generation, current configuration, current policy eligibility and the remote curation lock. Heartbeats run through slow HTTP calls and multipart parts. Losing ownership aborts transport where possible and prevents further checkpoints or mutations. Since a remote call can finish despite cancellation, the successor reconciles persisted operation evidence.

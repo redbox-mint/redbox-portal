@@ -3,6 +3,7 @@ import { FigsharePublishing } from '@researchdatabox/redbox-core';
 import { FigshareSyncStore } from '@researchdatabox/redbox-core/dist/services/figshare-v2/sync-store';
 import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
+import { Decimal128, Long } from 'mongodb';
 import sinon from 'sinon';
 import { firstValueFrom } from 'rxjs';
 import supertest from 'supertest';
@@ -365,6 +366,142 @@ describe('Figshare administration HTTP routes', function () {
       server.close();
       await FigshareSync.getDatastore().manager.collection('figshareadminpreview').deleteMany({ oid });
       await store.collection.deleteOne({ oid });
+      await Record.destroy({ redboxOid: oid });
+    }
+  });
+
+  it('quarantines invalid portal BSON values and retains the raw Long type for safe observations', async () => {
+    const manager = FigshareSync.getDatastore().manager;
+    const store = new FigshareSyncStore(manager);
+    const collection = manager.collection('figsharesync');
+    const namespace = 'https://fa12.invalid/api';
+    const prefix = 'fa12-bson-' + Date.now();
+    const values = [Decimal128.fromString('55'), Long.fromString('9007199254740992'), Long.fromString('9007199254740991')];
+    const oids = values.map((_, index) => prefix + '-' + index);
+    try {
+      for (const [index, articleId] of values.entries()) {
+        const oid = oids[index];
+        await store.initialise(oid, 'other-brand');
+        await collection.updateOne({ oid }, { $set: {
+          namespace, articleId, binding: { namespace, articleId, ownerId: '103', accountId: '2' }
+        } });
+      }
+      await store.ensureIndexes();
+      for (const [index, value] of values.entries()) {
+        const oid = oids[index];
+        if (index < 2) await assert.rejects(store.request(oid, 'observe'), /binding conflict/);
+        else await store.request(oid, 'observe', Date.now() + 3600000);
+        const row = await collection.findOne({ oid }, { promoteValues: false });
+        assert.equal(row?.articleId._bsontype, value._bsontype);
+        assert.equal(row?.binding.articleId._bsontype, value._bsontype);
+        assert.equal(String(row?.articleId), String(value));
+        assert.equal(row?.articleKey, index < 2 ? undefined : String(value));
+        if (index < 2) assert.equal(row?.status, 'repair_required');
+      }
+    } finally {
+      await store.collection.deleteMany({ oid: { $in: oids } });
+    }
+  });
+
+  it('links and changes an article through owner reads, resisting a competing brand after review', async () => {
+    const oid = 'fa12-link-' + Date.now();
+    const other = oid + '-hidden';
+    const url = '/default/rdmp/api/figshare-admin/records/' + oid;
+    const post = (suffix: string, body: object) => admin.post(url + '/' + suffix).set('X-CSRF-Token', csrf).send(body);
+    const store = new FigshareSyncStore(FigshareSync.getDatastore().manager);
+    const brandId = BrandingService.getDefault().id;
+    const calls: string[] = [];
+    let compete = false;
+    const server = createServer(async (req, res) => {
+      const path = new URL(req.url!, 'http://localhost');
+      // The target GET follows the final exclusivity lookup. Only the unique index can reject this race.
+      if (compete && path.pathname.endsWith('/81007')) {
+        compete = false;
+        await store.change(other, row => {
+          row.articleId = '81007';
+          row.namespace = config.connection.baseUrl.replace('http:', 'HTTP:');
+          row.binding = { namespace: row.namespace, articleId: row.articleId, ownerId: '103', accountId: '2' };
+        });
+      }
+      calls.push(req.method + ' ' + req.url);
+      res.setHeader('Content-Type', 'application/json');
+      res.end(JSON.stringify(path.pathname === '/account' ? { id: 1, user_id: 77777 } :
+        { id: path.pathname.split('/').pop(), account_id: path.pathname.endsWith('/81007') ? 202 : 103,
+          title: 'private-provider-title', is_public: false }));
+    });
+    await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
+    config.enabled = true;
+    config.connection.token = 'synthetic-loopback';
+    config.connection.baseUrl = 'http://127.0.0.1:' + (server.address() as AddressInfo).port;
+    const original = config.impersonation;
+    config.impersonation = { ...original, enabled: true, operations: { ...original.operations, read: 'owner' } };
+    try {
+      await Record.create({
+        redboxOid: oid, metaMetadata: { brandId, type: 'rdmp' }, metadata: { title: 'Binding fixture' },
+        authorization: { view: ['admin'], edit: ['admin'], viewRoles: [], editRoles: [] }
+      });
+      const initial = (await admin.get(url).expect(200)).body.data;
+      assert.equal(initial.summary.ownerIdRequiredForLink, true);
+      const input = { snapshot: initial.snapshot, action: 'link', arguments: { articleId: '81006', ownerId: '103' },
+        reason: 'Case 212', acknowledgements: {} };
+      for (const args of [{ articleId: 81006 }, { articleId: '81006', ownerId: 103 }])
+        await post('previews', { ...input, arguments: args }).expect(400);
+      const missing = await post('previews', { ...input, arguments: { articleId: '81006' } }).expect(422);
+      assert.equal(missing.body.errors[0].code, 'owner_id_required');
+      assert.match(missing.body.errors[0].title, /author user ID/);
+      assert.deepEqual(calls, []);
+      const link = (await post('previews', input).expect(200)).body.data;
+      assert.equal(link.before.articleId, null);
+      assert.equal(link.after.ownerId, '103');
+      assert.equal(await store.get(oid), null);
+      const id = { previewId: link.previewId };
+      const applied = await post('apply', id).expect(200);
+      assert.deepEqual(applied.body.data, { state: 'applied', correctionRef: id.previewId, effect: 'article_bound', refresh: true });
+      assert.deepEqual((await post('outcome', id).expect(200)).body.data, applied.body.data);
+      // Keep the live dispatcher from changing the revision while testing a different brand's claim.
+      await store.dispatchClaim(oid, 60000, true);
+      const snapshot = (await admin.get(url).expect(200)).body.data.snapshot;
+      const change = { ...input, snapshot, action: 'relink', acknowledgements: { changeBinding: true } };
+      assert.equal((await post('previews', change).expect(422)).body.errors[0].code, 'same_article');
+      change.arguments.articleId = '81007';
+      change.arguments.ownerId = '202';
+      await post('previews', { ...change, acknowledgements: {} }).expect(400);
+      const first = (await post('previews', change).expect(200)).body.data;
+      await store.initialise(other, 'other-brand');
+      compete = true;
+      const conflict = await post('apply', { previewId: first.previewId }).expect(422);
+      assert.equal(compete, false);
+      assert.equal(conflict.body.errors[0].code, 'duplicate_binding');
+      assert.deepEqual((await post('outcome', { previewId: first.previewId }).expect(200)).body.data,
+        { state: 'rejected', code: 'duplicate_binding' });
+      assert.doesNotMatch(conflict.text, /hidden|other-brand/);
+      assert.equal((await store.get(oid))?.binding?.articleId, '81006');
+      await store.collection.deleteOne({ oid: other });
+      change.snapshot = (await admin.get(url).expect(200)).body.data.snapshot;
+      const verified = (await post('previews', change).expect(200)).body.data;
+      assert.equal(verified.before.articleId, '81006');
+      assert.equal(verified.after.articleId, '81007');
+      assert.equal(verified.before.ownerId, '103');
+      assert.equal(verified.after.ownerId, '202');
+      assert.doesNotMatch(JSON.stringify([link, verified]), /private-provider|77777|accountId|synthetic-/);
+      await post('apply', { previewId: verified.previewId }).expect(200);
+      const saved = await store.get(oid);
+      assert.equal(saved?.binding?.articleId, '81007');
+      assert.equal(saved?.binding?.ownerId, '202');
+      assert.equal(saved?.work.observe.requested, 1);
+      assert.equal(saved?.work.sync.requested, 0);
+      assert.equal(saved?.publish, undefined);
+      const firstOwner = ['GET /account', 'GET /account/articles/81006?impersonate=103'];
+      const replacement = ['GET /account', 'GET /account/articles/81007?impersonate=202'];
+      assert.deepEqual(calls, [...firstOwner, ...firstOwner, ...replacement, ...replacement, ...replacement, ...replacement]);
+    } finally {
+      config.impersonation = original;
+      config.enabled = false;
+      config.connection.token = '';
+      config.connection.baseUrl = '';
+      server.close();
+      await FigshareSync.getDatastore().manager.collection('figshareadminpreview').deleteMany({ oid });
+      await store.collection.deleteMany({ oid: { $in: [oid, other] } });
       await Record.destroy({ redboxOid: oid });
     }
   });

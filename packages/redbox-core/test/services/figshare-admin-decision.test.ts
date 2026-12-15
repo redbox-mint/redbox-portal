@@ -51,11 +51,14 @@ describe('Figshare administration command validation', () => {
       invalid({ action: 'migrate', ownerId: value });
       invalid({ ...file, fileId: value });
     };
+    for (const value of ['9007199254740992', '9007199254740993', '99999999999999999999']) invalid({ ...link, articleId: value });
     for (const value of ['0', '-2', ' 7', '8\n', '1e2', '1.0', '1'.repeat(21), null, true, ['1'], 9]) checkInvalid(value);
     fc.assert(fc.property(fc.oneof(fc.string(), fc.integer(), fc.stringMatching(/^[1-9][0-9]{0,25}$/)), value => {
       if (typeof value !== 'string' || value.length > 20 || !value.length || value[0] === '0' ||
           [...value].some(c => c < '0' || c > '9')) return checkInvalid(value);
-      for (const request of [{ ...link, ownerId: value, articleId: value }, { ...file, fileId: value }])
+      if (!Number.isSafeInteger(Number(value))) invalid({ ...link, articleId: value });
+      else assert.equal(parseFigshareAdminCommand({ ...link, articleId: value }).action, 'link');
+      for (const request of [{ ...link, ownerId: value }, { ...file, fileId: value }])
         assert.deepEqual(parseFigshareAdminCommand(request), request);
     }), budget());
   });
@@ -170,8 +173,19 @@ mongoDescribe('Figshare administration decisions', function () {
     const link = { action: 'link', oid: oid.noRow, articleId: '51' } as const;
     assert.deepEqual(await preview({ action: 'resume', oid: oid.noRow }), { ok: false, reason: 'missing_sync_policy' });
     assert.deepEqual(await preview(link), { ok: false, reason: 'duplicate_binding' });
-    assert.deepEqual(await preview({ ...link, articleId: '999' }), { ok: false, reason: 'provider_unavailable' });
+    assert.deepEqual(await preview({ ...link, articleId: '999' }), { ok: false, reason: 'article_inaccessible' });
     f.services.RecordsService.getMeta = async () => { throw new Error('private storage diagnostics'); };
     assert.deepEqual(await preview(link), { ok: false, reason: 'service_unavailable' });
+  });
+
+  it('refuses same-ID relinks and verifies the proposed owner for a different article', async () => {
+    const command = { action: 'relink', oid: oid.observed, articleId: '53' } as const;
+    assert.deepEqual(await preview(command), { ok: false, reason: 'same_article' });
+    assert.equal(f.requests.length, 0);
+    assert.deepEqual(await preview({ ...command, articleId: '55', ownerId: '202' }), { ok: false, reason: 'owner_mismatch' });
+    f.remote.articles.target.account_id = 202;
+    const result = await preview({ ...command, articleId: '55' });
+    assert.ok(result.ok && result.decision.action === 'relink');
+    assert.equal(result.decision.ownerId, '202');
   });
 });

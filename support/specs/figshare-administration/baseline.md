@@ -57,6 +57,16 @@ Local verification on 15 December 2026 passed all 27 CLI cases with the source s
 - Dry-run omits some apply checks, including the lease, ordinary resume policy, receipt article association and changed-binding blockers. File checks block a deleting target ID but do not generally require an interrupted hosted receipt, a matching previous file ID or proof that the uploader stopped. A completed descriptor can pass resume-upload. Bind-file has no explicit source-policy prerequisite. These differences must be addressed before exposing web actions.
 - Raw CLI output includes operation evidence and provisional titles. Keep it private. Neither confirmation flag verifies provider settlement. Both rely on a truthful operator.
 
+## FA-12 binding checks after the baseline
+
+Single-record CLI and portal links now require verified remote owner evidence and a namespace-wide lookup, including legacy references on other brands’ configured paths. Missing lookup support blocks the correction. The separate CLI migration still uses its original two-pass scan.
+
+Article IDs are positive safe integers. The CLI and portal accept the decimal string from `1` to `9007199254740991` without leading zeros. The numeric account ID input retains its separate 20-digit bound. An invalid historical article ID blocks the row for repair. A padded safe ID reserves its canonical value to prevent another writer taking the same article.
+
+The portal requires an unbound record for `link`. For `relink` it requires a different article ID and an explicit change acknowledgement. The CLI retains its same-ID verification behaviour. Both interfaces verify the replacement article’s own owner in the original API and token account. The new article can have a different owner. Neither operation transfers ownership. A pending creation, publication, metadata write or active file receipt blocks a new binding. A successful change requests observation only if none is already scheduled.
+
+The portal checks exclusivity before reading the proposed article. A conflicting reference gives the same refusal for every supplied owner. Incorrect owner IDs receive generic account guidance without identifying authors or the token user. The reviewed owner must still match at apply.
+
 ## Open questions for the operator
 
 1. Which portal build, compiled core worker and CLI, Mongo hook, CQU hook, MongoDB and stored per-brand AppConfig revisions are actually deployed? Have all older consumers been drained, including in-flight HTTP calls, and has the deployed CLI been checked for disabled abandonment and both attempt flags?

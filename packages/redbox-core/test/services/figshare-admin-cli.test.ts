@@ -361,6 +361,19 @@ mongoDescribe('Figshare administration CLI baseline', function () {
     await legacy(oid.other, 55);
     await refuse(command('link', oid.noRow, '--article-id', '55'), /Duplicate legacy/);
   });
+  it('link and relink refuse unavailable namespace checks and missing owner evidence', async () => {
+    const storage = f.services.RecordsService.getFigshareIntentStorage();
+    const lookup = storage.hasFigshareArticleReference;
+    for (const [action, id] of [['link', oid.noRow], ['relink', oid.observed]]) {
+      const args = command(action, id, '--article-id', '55');
+      Reflect.deleteProperty(storage, 'hasFigshareArticleReference');
+      await refuse(args, /unavailable/);
+      storage.hasFigshareArticleReference = lookup;
+      delete f.remote.articles.target.account_id;
+      await refuse(args, /verify Figshare evidence/);
+      f.remote.articles.target.account_id = 101;
+    }
+  });
   it('relink accepts the same ID and retains an outstanding publication', async () => {
     const before = await state(oid.publication);
     const saved = await repair(command('relink', oid.publication, '--article-id', '51'),
@@ -378,6 +391,15 @@ mongoDescribe('Figshare administration CLI baseline', function () {
     assert.equal(saved.work.observe.requested, 1);
     assert.ok(saved.work.observe.dueAt);
     assert.equal(saved.work.sync.dueAt, null);
+  });
+  it('relink verifies the replacement owner in the original token account with GET only', async () => {
+    f.config.impersonation.enabled = true;
+    f.config.impersonation.operations.read = 'owner';
+    f.remote.articles.target.account_id = 202;
+    const saved = await repair(command('relink', oid.observed, '--article-id', '55', '--owner-id', '202'),
+      { ...target, ownerId: '202' });
+    assert.deepEqual(saved.binding, { namespace: f.config.connection.baseUrl, articleId: '55', accountId: '1', ownerId: '202' });
+    assert.deepEqual(f.requests.map(r => [r.method, r.owner]), Array(3).fill([['GET', null], ['GET', '202']]).flat());
   });
   it('relink refuses pending operations and receipts at preview and apply', async () => {
     for (const [id, reason] of [[oid.metadata, /outstanding metadata/], [oid.publication, /outstanding publication/],

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
-import { MongoClient, type CommandStartedEvent } from 'mongodb';
+import { Decimal128, Double, Int32, Long, MongoClient, type CommandStartedEvent } from 'mongodb';
 import { Services } from '../../src/services/MongoStorageService';
 import { RecordWriteConflict, type RecordWriteOptions } from '@researchdatabox/redbox-core';
 
@@ -77,6 +77,23 @@ describeMongo('Atomic Figshare source intent and guarded record writes', functio
     } finally {
       client.off('commandStarted', capture);
     }
+  });
+  it('matches exact legacy BSON integers and fails closed on ambiguous article IDs', async () => {
+    const path = 'metadata.figshare_article_id';
+    const scopes = [{ path, brandId: brand.id }];
+    for (const [id, stored, conflict] of [
+      ['55', '55', true], ['55', '055', true], ['55', new Int32(55), true], ['55', new Double(55), true],
+      ['55', new Double(55.1), true], ['55', new Double(2 ** 53), true], ['55', '55\n', true],
+      ['9007199254740991', Long.fromString('9007199254740991'), true],
+      ['9007199254740991', Long.fromString('9007199254740990'), false],
+      ['55', Long.fromString('9007199254740992'), true], ['55', '9007199254740992', true],
+      ['55', Decimal128.fromString('56'), true], ['55', Decimal128.fromString('99999999999999999999'), true],
+    ] as const) {
+      await service.recordCol.updateOne({ redboxOid: 'record' }, { $set: { [path]: stored } });
+      assert.equal(await service.hasFigshareArticleReference(id, 'other', scopes), conflict, String(stored));
+      assert.equal((await service.findFigshareArticleRecords(path, id)).length, conflict ? 1 : 0);
+    }
+    await assert.rejects(service.hasFigshareArticleReference('055', 'other', scopes));
   });
   it('commits source content and obligation together and atomically increments concurrent generations', async () => {
     await Promise.all(

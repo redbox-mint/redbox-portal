@@ -1,9 +1,10 @@
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import axios from 'axios';
-import { MongoClient, type Db } from 'mongodb';
+import { Long, MongoClient, type Db } from 'mongodb';
+import { FigsharePublishing } from '../../src/configmodels/FigsharePublishing';
 import { figshareAdmin } from '../../src/services/figshare-v2/admin';
-import { applyFigshareAdmin, figshareAdminOutcome } from '../../src/services/figshare-v2/admin-commit';
+import { applyFigshareAdmin, figshareAdminOutcome, reviewFigshareAdmin } from '../../src/services/figshare-v2/admin-commit';
 import type { FigshareAdminPrincipal } from '../../src/services/figshare-v2/admin-decision';
 import { inspectFigshareAdmin, loadAdminView } from '../../src/services/figshare-v2/admin-inspection';
 import { adminPreviews } from '../../src/services/figshare-v2/admin-preview';
@@ -75,6 +76,104 @@ mongoDescribe('Guarded Figshare corrections', function () {
       return original(target);
     };
   }
+
+  it('admits only one simultaneous apply across brands using HTTP and http for the same API', async () => {
+    f.users.admin.roles.push(f.other.roles[0]);
+    const second = { user: f.users.admin, brandId: f.other.id };
+    await f.records.updateOne({ redboxOid: ids.other }, { $set: { 'authorization.edit': ['admin'] } });
+    const connection = { ...f.config.connection, baseUrl: f.config.connection.baseUrl.replace('http:', 'HTTP:') };
+    const otherConfig = Object.assign(new FigsharePublishing(), f.config, { connection });
+    f.services.AppConfigService.getAppConfigurationForBrand = name => ({
+      figsharePublishing: name === f.other.name ? otherConfig : f.config
+    });
+    const review = async (actor: FigshareAdminPrincipal, id: string) => reviewFigshareAdmin(actor, id, {
+      action: 'link', snapshot: (await inspectFigshareAdmin(actor, id)).snapshot, reason,
+      arguments: { articleId: '55' }, acknowledgements: {}
+    });
+    const firstReview = await review(principal, ids.noRow);
+    const secondReview = await review(second, ids.other);
+    // Hold each writer after the last lookup until both see an unbound target.
+    const { promise, resolve } = Promise.withResolvers<void>();
+    const records = f.services.RecordsService;
+    const storage = records.getFigshareIntentStorage();
+    const original = storage.hasFigshareArticleReference;
+    const getMeta = records.getMeta;
+    const reads = new Map<string, number>();
+    const waiting = new Set<string>();
+    storage.hasFigshareArticleReference = async (id, record, scopes) => {
+      const found = await original(id, record, scopes);
+      reads.set(record, (reads.get(record) ?? 0) + 1);
+      return found;
+    };
+    records.getMeta = async id => {
+      if (reads.get(id) === 2) {
+        waiting.add(id);
+        if (waiting.size === 2) resolve();
+        await promise;
+      }
+      return getMeta(id);
+    };
+    const results = await Promise.all([applyFigshareAdmin(principal, ids.noRow, firstReview.previewId),
+      applyFigshareAdmin(second, ids.other, secondReview.previewId)]);
+    assert.equal(waiting.size, 2);
+    assert.equal(results.filter(result => result.state === 'applied').length, 1);
+    assert.ok(results.some(result => result.state === 'rejected' && result.code === 'duplicate_binding'));
+    const rows = await f.store.collection.find({ articleId: '55' }).toArray();
+    assert.equal(rows.length, 1);
+    assert.equal(rows[0].namespaceKey, f.config.connection.baseUrl);
+    assert.equal(rows[0].bindingConflict, undefined);
+  });
+
+  it('rejects an apply if another writer binds the canonical API after the last uniqueness read', async () => {
+    const previewId = await link();
+    await f.store.initialise(ids.other, f.other.id);
+    duringLease(ids.noRow, async () => {
+      await f.store.change(ids.other, state => {
+        state.namespace = f.config.connection.baseUrl.replace('http:', 'HTTP:') + '/';
+        state.articleId = '55';
+      });
+    }, 3);
+    assert.deepEqual(await applyFigshareAdmin(principal, ids.noRow, previewId), { state: 'rejected', code: 'duplicate_binding' });
+    assert.equal((await row(ids.noRow)).binding, undefined);
+    assert.equal((await row(ids.other)).namespaceKey, f.config.connection.baseUrl);
+  });
+
+  it('indexes exact old IDs and blocks both historical API aliases without rewriting either binding', async () => {
+    const raw = db.collection('figsharesync');
+    const legacy = [
+      [ids.observed, 'HTTP://EXAMPLE.ORG:80/api/', '55'],
+      [ids.other, 'http://example.org/api', Long.fromString('55')],
+      [ids.noRow, 'http://example.org/api', Long.fromString('9007199254740991')]
+    ] as const;
+    for (const [id, namespace, articleId] of legacy) {
+      await f.store.initialise(id, f.home.id);
+      await raw.updateOne({ oid: id }, {
+        $unset: { namespaceKey: '', articleKey: '' },
+        $set: { namespace, articleId, binding: { namespace, articleId, accountId: '1', ownerId: '101' }, nextActionAt: 1 }
+      });
+    }
+    const log = f.services.sails.log.error;
+    await f.store.ensureIndexes();
+    assert.match(String(log.firstCall.args[0]), /bindingConflict=true/);
+    const indexed = await raw.find().sort({ oid: 1 }).toArray();
+    await f.store.ensureIndexes();
+    assert.deepEqual(await raw.find().sort({ oid: 1 }).toArray(), indexed);
+    for (const [id, namespace, articleId] of legacy) {
+      const saved = await row(id);
+      assert.equal(saved.binding?.namespace, namespace);
+      assert.equal(String(saved.binding?.articleId), String(articleId));
+      if (id === ids.noRow) {
+        assert.equal(saved.articleKey, '9007199254740991');
+        assert.ok(await f.store.claim(id, f.home.id, 'worker', 1000));
+        continue;
+      }
+      assert.equal(saved.bindingConflict, true);
+      assert.equal(await f.store.claim(id, f.home.id, 'worker', 1000), null);
+      assert.equal(await f.store.claimAdmin(id, f.home.id, saved.revision, 'admin', 1000), null);
+      await assert.rejects(f.store.request(id, 'sync'), /binding conflict/);
+    }
+    assert.equal((await inspectFigshareAdmin(principal, ids.observed)).actionBlocks.relink, 'evidence_unmet');
+  });
 
   it('admits one of sixteen duplicate submits and returns the same correction on replay', async () => {
     const previewId = await resume();

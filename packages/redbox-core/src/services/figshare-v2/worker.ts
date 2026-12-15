@@ -13,6 +13,7 @@ import { getRecordField, setRecordField } from './types';
 import { DEFAULT_FIGSHARE_PROCESSING, type FigshareOperation } from '../../configmodels/FigsharePublishing';
 import { resolveFigsharePublishingConfig, type ResolvedFigsharePublishingConfigData } from './config';
 import { FigshareSyncStore, FigshareLeaseLost } from './sync-store';
+import { canonicalArticleId, canonicalNamespace, invalidArticleReason, invalidLegacyArticle } from './binding-identity';
 import {
   figshareExecution,
   workerClient,
@@ -185,6 +186,7 @@ export async function runFigshareWorker(
   if (settings.heartbeatMs <= 0 || settings.leaseMs < settings.heartbeatMs * 3)
     throw new Error('Figshare lease must cover at least three heartbeat intervals');
   await store.ensureIndexes();
+  if ((await store.get(oid))?.bindingConflict) return;
   await importRecordIntent(store, record);
   const owner = randomUUID();
   const claimed = await store.claim(oid, brandId, owner, settings.leaseMs);
@@ -385,11 +387,14 @@ export async function runFigshareWorker(
         throw new FigshareRepairRequired('Figshare API environment or token account changed');
       if (state.pendingMetadata)
         throw new FigshareRepairRequired('An earlier metadata PUT may still be in flight. Confirm settlement before resuming.');
+      const reference = getRecordField(record, config.record.articleIdPath);
+      if (invalidLegacyArticle(reference) || [state.articleId, state.binding?.articleId].some(id => id != null && !canonicalArticleId(id)))
+        throw new FigshareRepairRequired(invalidArticleReason);
       execution.binding = state.binding;
       if (state.binding?.articleId) {
         article = await rawClient.getArticle(state.binding.articleId);
       } else {
-        const legacyId = String(getRecordField(record, config.record.articleIdPath) ?? '');
+        const legacyId = canonicalArticleId(reference);
         if (state.create) verifyCreateContext(state.create, apiNamespace(config), accountId, state.binding);
         else if (legacyId) {
           const lookup = RecordsService.getFigshareIntentStorage().findFigshareArticleRecords;
@@ -403,16 +408,17 @@ export async function runFigshareWorker(
             matching.some(
               other =>
                 other.redboxOid !== oid &&
-                resolveFigsharePublishingConfig(other)?.connection.baseUrl.replace(/\/+$/, '') === apiNamespace(config)
+                canonicalNamespace(resolveFigsharePublishingConfig(other)?.connection.baseUrl) === canonicalNamespace(apiNamespace(config))
             )
           )
             throw new FigshareRepairRequired('Duplicate legacy article bindings require repair before mutation');
           article = await rawClient.getArticle(legacyId);
+          if (canonicalArticleId(article.id) !== legacyId) throw new FigshareRepairRequired('Figshare returned a different article ID.');
           const binding: FigshareBinding = {
             namespace: apiNamespace(config),
             accountId,
             ownerId: String(article.account_id ?? accountId),
-            articleId: String(article.id),
+            articleId: legacyId,
           };
           await checkpoint(s => {
             s.binding = binding;
@@ -524,6 +530,7 @@ export async function runFigshareWorker(
                 title: provisionalTitle(operation.token),
               });
               if (response.id == null) throw new Error('Create response did not contain an article identity');
+              if (!canonicalArticleId(response.id)) throw new FigshareRepairRequired(invalidArticleReason);
               article = await recovery(() => rawClient.getArticle(String(response.id)));
               verifyCreatedArticle(article, String(response.id), operation);
               const id = String(article.id);

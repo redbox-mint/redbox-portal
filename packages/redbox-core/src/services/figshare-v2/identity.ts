@@ -5,6 +5,7 @@ import type { FigshareClient } from './http';
 import { FigshareHttpError } from './http';
 import { getRecordField, type RecordModel, type FigshareArticle } from './types';
 import { FigshareRepairRequired } from './execution';
+import { canonicalArticleId, invalidArticleReason } from './binding-identity';
 
 export function apiNamespace(config: FigsharePublishingConfigData): string { return config.connection.baseUrl.replace(/\/+$/, ''); }
 export async function resolveCreationOwner(client: FigshareClient, config: FigsharePublishingConfigData, record: RecordModel, accountId: string): Promise<string> {
@@ -43,7 +44,7 @@ export function verifyCreateContext(operation: FigshareCreateOperation, namespac
   }
 }
 export function verifyCreatedArticle(article: FigshareArticle, expectedId: string, operation: FigshareCreateOperation): void {
-  if (!/^\d+$/.test(expectedId) || String(article.id) !== expectedId || article.title !== provisionalTitle(operation.token) ||
+  if (canonicalArticleId(article.id) !== expectedId || article.title !== provisionalTitle(operation.token) ||
       String(article.account_id) !== operation.binding.ownerId) {
     throw new FigshareRepairRequired('Could not verify the created article ID, owner and token. Reconcile with institutional support.');
   }
@@ -57,6 +58,7 @@ export async function findCreatedArticles(client: Pick<FigshareClient, 'listArti
     const articles = await client.listArticles(page, 100);
     for (const candidate of articles) {
       if (candidate.title !== provisionalTitle(operation.token)) continue;
+      if (!canonicalArticleId(candidate.id)) throw new FigshareRepairRequired(invalidArticleReason);
       const verified = await client.getArticle(String(candidate.id));
       verifyCreatedArticle(verified, String(candidate.id), operation);
       matches.push(verified);

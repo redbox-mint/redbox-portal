@@ -36,6 +36,7 @@ import {
   type FigshareArticleScope,
   MongoFigshareAdminPreviewStore,
   ensureFigshareQueueIndexes,
+  figshareArticleReference,
   mongoQueueRecords,
   type FigshareQueueRead,
   isRecordFilterFieldPath,
@@ -2358,7 +2359,7 @@ export namespace Services {
     }
     public async findFigshareArticleRecords(path: string, articleId: string): Promise<RecordModel[]> {
       assertRecordFieldPaths({ [path]: articleId }, [path]);
-      return this.recordCol.find<RecordModel>({ [path]: { $in: [articleId, Number(articleId)] } }).toArray();
+      return this.recordCol.find<RecordModel>(figshareArticleReference(path, articleId)).toArray();
     }
     public async hasFigshareArticleReference(
       articleId: string,
@@ -2368,7 +2369,7 @@ export namespace Services {
       const clauses = scopes.map(scope => {
         assertRecordFieldPaths({ [scope.path]: articleId }, [scope.path]);
         const brand = 'brandId' in scope ? scope.brandId : { $nin: scope.excludeBrandIds };
-        return { $and: [{ 'metaMetadata.brandId': brand }, { [scope.path]: { $in: [articleId, Number(articleId)] } }] };
+        return { $and: [{ 'metaMetadata.brandId': brand }, figshareArticleReference(scope.path, articleId)] };
       });
       const match = await this.recordCol.findOne(
         { redboxOid: { $ne: exceptOid }, $or: clauses },
