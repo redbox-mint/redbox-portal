@@ -1111,3 +1111,167 @@ for (const method of ['disableUser', 'enableUser'] as const) {
     });
   });
 }
+
+describe('Injected pending record access', () => {
+  const id = '0123456789abcdef01234567';
+  const pending = ' Pending@example.invalid ';
+  const rows = Object.freeze(['a', 'b', 'c'].map(redboxOid => Object.freeze({ redboxOid })));
+  function setup() {
+    const { one, input } = fixture();
+    one.resolves(user(id, { username: 'direct', accountLinkState: 'active', linkedPrimaryUserId: '' }));
+    const find = sinon.stub().resolves(rows);
+    const grant = sinon.stub().resolves({ wasPersisted: () => true, requestId: 'saved' });
+    const recordAccess = {
+      storage: { records: { find } },
+      records: { mutateMetaInternal: sinon.stub().throws(), provideUserAccessAndRemovePendingAccess: grant },
+    };
+    return { one, input, find, grant, recordAccess, service: new Services.Users({ ...input, recordAccess }) };
+  }
+
+  it('queries both exact pending paths and waits for each persisted grant including warnings', async () => {
+    const { one, find, grant, service } = setup();
+    const entered = Promise.withResolvers<void>();
+    const release = Promise.withResolvers<void>();
+    grant.onFirstCall().callsFake(async () => {
+      entered.resolve();
+      await release.promise;
+      return { wasPersisted: () => true, warnings: ['delayed'], requestId: 'saved' };
+    });
+    const result = service.findAndAssignAccessToRecords(pending, id);
+    await Promise.race([entered.promise, result]);
+    assert.equal(grant.callCount, 1);
+    release.resolve();
+    assert.equal(await result, 3);
+    assert.deepEqual(one.args, [['user', { id }]]);
+    assert.deepEqual(find.args, [
+      [{ $or: [{ 'authorization.editPending': pending }, { 'authorization.viewPending': pending }] }],
+    ]);
+    assert.deepEqual(
+      grant.args,
+      rows.map(row => [row.redboxOid, 'direct', pending])
+    );
+  });
+
+  it('resolves an ordinary username and returns zero for an empty search', async () => {
+    const { service, one, find, grant } = setup();
+    find.resolves([]);
+    assert.equal(await service.findAndAssignAccessToRecords(pending, 'direct'), 0);
+    assert.deepEqual(one.args, [['user', { username: 'direct' }]]);
+    assert.equal(find.callCount, 1);
+    assert.equal(grant.callCount, 0);
+  });
+
+  it('grants only to the resolved primary of a linked user', async () => {
+    const { service, one, grant } = setup();
+    one.onFirstCall().resolves(user(id, { accountLinkState: 'linked-alias', linkedPrimaryUserId: 'p' }));
+    one.onSecondCall().resolves(user('p', { username: 'primary', linkedPrimaryUserId: '' }));
+    assert.equal(await service.findAndAssignAccessToRecords(pending, id), 3);
+    assert.deepEqual(one.secondCall.args, ['user', { id: 'p' }]);
+    assert.deepEqual(
+      grant.args,
+      rows.map(row => [row.redboxOid, 'primary', pending])
+    );
+  });
+
+  it('fails before lookup when either record dependency is unavailable', async () => {
+    const { one, input, recordAccess, find } = setup();
+    await assert.rejects(new Services.Users(input).findAndAssignAccessToRecords(pending, id), /mutation provider/);
+    for (const key of ['storage', 'records']) {
+      const partial = { ...recordAccess };
+      Reflect.deleteProperty(partial, key);
+      await assert.rejects(
+        new Services.Users({ ...input, recordAccess: partial }).findAndAssignAccessToRecords(pending, id),
+        /mutation provider/
+      );
+    }
+    assert.equal(one.callCount + find.callCount, 0);
+  });
+
+  it('rejects blanks and nonscalars before any account lookup', async () => {
+    const { one, service } = setup();
+    for (const bad of [null, undefined, [], {}, 42, '', '  ']) {
+      for (const args of [
+        [bad, id],
+        [pending, bad],
+      ]) {
+        await assert.rejects(Reflect.apply(service.findAndAssignAccessToRecords, service, args), /Invalid pending/);
+      }
+    }
+    assert.equal(one.callCount, 0);
+  });
+
+  it('never substitutes a same-text username for an absent Mongo ID', async () => {
+    const { service, one, find } = setup();
+    one.withArgs('user', { id }).resolves(null);
+    one.withArgs('user', { username: id }).resolves(user('other', { username: id }));
+    await assert.rejects(service.findAndAssignAccessToRecords(pending, id), /User not found/);
+    assert.deepEqual(one.args, [['user', { id }]]);
+    assert.equal(find.callCount, 0);
+  });
+
+  it('rejects mismatched accounts, absent usernames and empty names', async () => {
+    const { service, one, find } = setup();
+    for (const row of [user('wrong'), { id }, user(id, { username: ' ' })]) {
+      one.resolves(row);
+      await assert.rejects(service.findAndAssignAccessToRecords(pending, id), /User not found/);
+    }
+    await assert.rejects(service.findAndAssignAccessToRecords(pending, 'missing'), /User not found/);
+    assert.equal(find.callCount, 0);
+  });
+
+  it('rejects missing, self-referential and malformed primary references', async () => {
+    const { service, one, find } = setup();
+    for (const linkedPrimaryUserId of [undefined, null, id, '', ' ', ['p'], 42]) {
+      one.resolves({ id, username: 'alias', accountLinkState: 'linked-alias', linkedPrimaryUserId });
+      await assert.rejects(service.findAndAssignAccessToRecords(pending, id), /Invalid linked/);
+    }
+    assert.equal(one.callCount, 7);
+    assert.equal(find.callCount, 0);
+  });
+
+  it('rejects unresolved, mismatched, unnamed and nested primary accounts', async () => {
+    const { service, one, find } = setup();
+    one.withArgs('user', { id }).resolves(user(id, { linkedPrimaryUserId: 'p' }));
+    for (const primary of [
+      null,
+      user('wrong'),
+      user('p', { username: ' ' }),
+      user('p', { accountLinkState: 'linked-alias' }),
+      user('p', { linkedPrimaryUserId: 'q' }),
+    ]) {
+      one.withArgs('user', { id: 'p' }).resolves(primary);
+      await assert.rejects(service.findAndAssignAccessToRecords(pending, id), /Invalid linked/);
+    }
+    assert.equal(find.callCount, 0);
+  });
+
+  it('checks every oid before starting the first grant', async () => {
+    const { service, find, grant } = setup();
+    for (const redboxOid of [undefined, null, 42, [], ' ']) {
+      find.resolves([rows[0], { redboxOid }]);
+      await assert.rejects(service.findAndAssignAccessToRecords(pending, id), /Invalid pending record oid/);
+    }
+    assert.equal(grant.callCount, 0);
+  });
+
+  it('stops on a nonpersisted result and reports only the request identifier', async () => {
+    const { service, grant } = setup();
+    grant.onSecondCall().resolves({ wasPersisted: () => false, requestId: 'request-2', message: pending });
+    await assert.rejects(service.findAndAssignAccessToRecords(pending, id), {
+      message: 'Pending record access mutation failed (request request-2).',
+    });
+    assert.equal(grant.callCount, 2);
+  });
+
+  it('propagates lookup, search and mutation errors without retry or further grants', async () => {
+    for (const stage of ['one', 'find', 'grant'] as const) {
+      const f = setup();
+      const error = new Error(stage);
+      f[stage].onCall(stage === 'grant' ? 1 : 0).rejects(error);
+      await assert.rejects(f.service.findAndAssignAccessToRecords(pending, id), reason => reason === error);
+      assert.equal(f.one.callCount, 1);
+      assert.equal(f.find.callCount, stage === 'one' ? 0 : 1);
+      assert.equal(f.grant.callCount, stage === 'grant' ? 2 : 0);
+    }
+  });
+});

@@ -6,6 +6,9 @@ import type { ILogger } from '@researchdatabox/sails-ng-common';
 import type { AuthenticationAccounts } from '../authentication/Accounts';
 import type { BrandingModel } from '../model/storage/BrandingModel';
 import type { IdentityRepositories, IdentityRows, Values } from '../persistence/identity/IdentityRepositories';
+import type { StorageRepositories } from '../persistence/storage/StorageRepositories';
+import type { RecordsService } from '../RecordsService';
+import type { RecordSaveResponse } from '../RecordSaveResponse';
 import { safeIdentityValue } from '../persistence/identity/safety';
 import type { RoleAttributes, UserAttributes, UserLinkAttributes } from '../persistence/rows';
 import { recordServiceChronicle } from '../utilities/serviceChronicle';
@@ -28,9 +31,23 @@ export interface UserAdministrationInput {
     >;
   readonly roles?: Pick<RoleServices.Roles, 'getRolesWithBrand' | 'getDefUnathenticatedRole'>;
   readonly accounts: AuthenticationAccounts;
+  readonly recordAccess?: {
+    readonly storage: { readonly records: Pick<StorageRepositories['records'], 'find'> };
+    readonly records: Pick<RecordsService, 'mutateMetaInternal'> & {
+      provideUserAccessAndRemovePendingAccess(
+        oid: string,
+        userid: unknown,
+        pendingValue: unknown
+      ): Promise<Pick<RecordSaveResponse, 'requestId' | 'wasPersisted'>>;
+    };
+  };
   readonly log: ILogger;
   emitSecurityEvent?(actor: Values, action: string, context: Values): Promise<unknown>;
   defaultBrand(): BrandingModel;
+}
+
+function nonblank(value: unknown): value is string {
+  return typeof value === 'string' && !!value.trim();
 }
 
 function validId(value: unknown): value is ModelId {
@@ -188,6 +205,55 @@ export namespace Services {
       }
       return result;
     };
+
+    private async pendingAccessUsername(userid: string): Promise<string> {
+      // Portal callbacks supply Mongo IDs. A missing ID must never fall back to a same-named account.
+      const key = /^[a-f\d]{24}$/i.test(userid) ? 'id' : 'username';
+      const { repository } = this.input;
+      const user = await repository.one('user', { [key]: userid });
+      if (!user || user[key] !== userid || !nonblank(user.username)) throw new Error('User not found');
+
+      const primaryId = user.linkedPrimaryUserId;
+      // Active rows can store an empty string for an unset primary.
+      if ((primaryId == null || primaryId === '') && user.accountLinkState !== 'linked-alias') return user.username;
+      if (!nonblank(primaryId) || primaryId === user.id) throw new Error('Invalid linked account');
+      const primary = await repository.one('user', { id: primaryId });
+      if (
+        primary?.id !== primaryId ||
+        primary.accountLinkState === 'linked-alias' ||
+        (primary.linkedPrimaryUserId != null && primary.linkedPrimaryUserId !== '') ||
+        !nonblank(primary.username)
+      )
+        throw new Error('Invalid linked account');
+      return primary.username;
+    }
+
+    public async findAndAssignAccessToRecords(pendingValue: string, userid: string): Promise<number> {
+      if (!nonblank(pendingValue) || !nonblank(userid)) throw new Error('Invalid pending access input');
+      const access = this.input.recordAccess;
+      if (
+        typeof access?.storage?.records?.find !== 'function' ||
+        typeof access.records?.provideUserAccessAndRemovePendingAccess !== 'function'
+      )
+        throw new Error('Pending record access requires record storage and a mutation provider.');
+
+      const username = await this.pendingAccessUsername(userid);
+      const records = await access.storage.records.find({
+        $or: [{ 'authorization.editPending': pendingValue }, { 'authorization.viewPending': pendingValue }],
+      });
+      const oids = records.map(record => {
+        const oid = record?.redboxOid;
+        if (!nonblank(oid)) throw new Error('Invalid pending record oid');
+        return oid;
+      });
+      for (const oid of oids) {
+        const response = await access.records.provideUserAccessAndRemovePendingAccess(oid, username, pendingValue);
+        if (!response.wasPersisted()) {
+          throw new Error(`Pending record access mutation failed (request ${response.requestId}).`);
+        }
+      }
+      return oids.length;
+    }
 
     public disableUser(userId: string, actor: string, brandId: string): Promise<void> {
       return this.setLoginDisabled(userId, actor, brandId, true);
