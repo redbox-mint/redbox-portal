@@ -1,9 +1,11 @@
+import { EventEmitter } from 'node:events';
 import { expect } from 'chai';
 import express from 'express';
 import session from 'express-session';
 import { createServer, get, type ClientRequest, type ServerResponse } from 'node:http';
 import { of } from 'rxjs';
 import { Controllers } from '../../src/CoreController';
+import * as lifetime from '../../src/middleware/requestLifetime';
 import { redboxSession } from '../../src/middleware/redboxSession';
 import {
   cleanupPersistence,
@@ -79,7 +81,9 @@ async function fixture(
   const action = controller.exports().run as (req: Sails.Req, res: Sails.Res) => unknown;
   let returned: unknown;
   let response: ServerResponse | undefined;
-  web.use((_req, res, next) => {
+  let releases = 0;
+  web.use((req, res, next) => {
+    lifetime.beginHttpRequest(req, res, () => releases++, app);
     response = res;
     res.once('close', closed.resolve);
     next();
@@ -132,6 +136,7 @@ async function fixture(
       app.config.beforeShutdown!(error => {
         if (error) reject(error);
         else {
+          if (releases !== 1) return reject(new Error(`Unexpected host release count: ${releases}`));
           shutdownComplete = true;
           resolve();
         }
@@ -164,6 +169,67 @@ async function fixture(
   };
 }
 
+describe('Shared HTTP lifetime', () => {
+  it('joins across module copies and releases each owner once, including late joins', async () => {
+    const path = require.resolve('../../src/middleware/requestLifetime');
+    const original = require.cache[path];
+    delete require.cache[path];
+    let other: typeof lifetime;
+    try {
+      other = require(path);
+    } finally {
+      require.cache[path] = original;
+    }
+    expect(other.beginHttpRequest).not.to.equal(lifetime.beginHttpRequest);
+    const app = {};
+    const request = {};
+    const response = new EventEmitter() as express.Response;
+    response.end = () => response;
+    const calls: string[] = [];
+    const host = () => calls.push('host');
+    lifetime.beginHttpRequest(request, response, host, app);
+    const end = response.end;
+    other.beginHttpRequest(request, response, host, app);
+    other.beginHttpRequest(
+      request,
+      response,
+      () => {
+        throw new Error('observer failed');
+      },
+      app
+    );
+    other.beginHttpRequest(request, response, () => calls.push('session'), app);
+    expect(() => other.beginHttpRequest(request, response, host, {})).to.throw('different application');
+    expect(response.end).to.equal(end);
+    expect(response.listenerCount('finish')).to.equal(1);
+    expect(response.listenerCount('close')).to.equal(1);
+
+    const held = deferred();
+    const stale = deferred();
+    const admission = other.runHttpRequestHandler(request, async () => {
+      expect(lifetime.hasActiveHttpRequest(app)).to.equal(true);
+      expect(lifetime.hasActiveHttpRequest(Object.create(app))).to.equal(false);
+      await lifetime.retainHttpRequestFollowup(app, held.promise);
+      return { later: stale.promise.then(() => other.hasActiveHttpRequest(app)) };
+    });
+    response.emit('close');
+    const result = await admission;
+    await turn();
+    expect(calls).to.deep.equal([]);
+    held.resolve();
+    await turn();
+    response.emit('finish');
+    other.beginHttpRequest(request, response, host, app);
+    other.beginHttpRequest(request, response, () => calls.push('late'), app);
+    expect(calls).to.deep.equal(['host', 'session', 'late']);
+    expect(response.listenerCount('finish')).to.equal(0);
+    expect(response.listenerCount('close')).to.equal(0);
+    stale.resolve();
+    expect(await result!.later).to.equal(false);
+    expect(lifetime.runHttpRequestHandler(request, () => 'unexpected')).to.equal(undefined);
+  });
+});
+
 describe('HTTP controller lifetime during persistence shutdown', () => {
   let original: Sails.Application;
   let app: Sails.Application;
@@ -176,6 +242,63 @@ describe('HTTP controller lifetime during persistence shutdown', () => {
   afterEach(async () => {
     await cleanupPersistence(app);
     Reflect.set(global, 'sails', original);
+  });
+
+  it('skips session lookup and downstream dispatch after a disconnected host releases the request', async () => {
+    const { store, cookie } = storedSession();
+    const arrived = deferred();
+    const released = deferred();
+    const attempted = deferred();
+    let reads = 0;
+    let forwarded = 0;
+    store.get = (_id, callback) => {
+      reads++;
+      callback(null, null);
+    };
+    const web = express();
+    const sessions = redboxSession({ secret: 'request-lifetime-fixture', store });
+    web.use((req, res, next) => {
+      lifetime.beginHttpRequest(req, res, released.resolve, app);
+      arrived.resolve();
+      void released.promise.then(() => next());
+    });
+    web.use((req, res, next) => {
+      sessions(req, res, next);
+      attempted.resolve();
+    });
+    web.use((_req, res) => {
+      forwarded++;
+      res.end();
+    });
+    const server = createServer(web);
+    await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
+    const address = server.address();
+    if (!address || typeof address === 'string') throw Error('Missing fixture listener');
+    const request = get(`http://127.0.0.1:${address.port}/`, { agent: false, headers: { cookie } });
+    request.on('error', () => {});
+    try {
+      await arrived.promise;
+      request.destroy();
+      await attempted.promise;
+      await lifetime.drainHttpRequests(app);
+      await turn();
+      expect(reads).to.equal(0);
+      expect(forwarded).to.equal(0);
+    } finally {
+      request.destroy();
+      server.closeAllConnections();
+      await new Promise<void>(resolve => server.close(() => resolve()));
+    }
+  });
+
+  it('does not strand session drain when a different application already owns the request', async () => {
+    const req = {} as express.Request;
+    const res = new EventEmitter() as express.Response;
+    const sessionMiddleware = redboxSession({ secret: 'request-lifetime-fixture' });
+    lifetime.beginHttpRequest(req, res, () => {}, {});
+    expect(() => sessionMiddleware(req, res, () => {})).to.throw('different application');
+    await lifetime.drainHttpRequests(app);
+    res.emit('close');
   });
 
   it('waits for an aborted async action and its final persistence write', async () => {

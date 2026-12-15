@@ -23,14 +23,14 @@ export class DropdownInputModel extends FormFieldModel<DropdownInputModelValueTy
         [formControl]="formControl"
         class="form-select"
         [class.is-valid]="showValidState"
-        [class.is-invalid]="!isValid"
+        [class.is-invalid]="showInvalidState"
         [title]="tooltip | i18next"
       >
         @if (placeholder) {
           <option [value]="''" disabled>{{ placeholder | i18next }}</option>
         }
         @for (opt of options; track opt.value) {
-          <option [value]="opt.value" [disabled]="opt.disabled === true">{{ opt.label | i18next }}</option>
+          <option [value]="opt.value" [disabled]="isOptionDisabled(opt)">{{ opt.label | i18next }}</option>
         }
       </select>
       <ng-container *ngTemplateOutlet="getTemplateRef('after')" />

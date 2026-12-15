@@ -1,7 +1,13 @@
 import path from 'node:path';
 import { parse, pathToRegexp, TokenData, type Token } from 'path-to-regexp';
 import type { RedboxExtension, ExtensionFactory, ExtensionRoute, ExtensionWork } from './contract';
-import { discoverInstalledExtensions, extensionRegistration, ExtensionError, loadExtensionModule } from './loading';
+import {
+  discoverInstalledExtensions,
+  extensionRegistration,
+  ExtensionError,
+  loadExtensionModule,
+  normalizeHookLoadPriority,
+} from './loading';
 
 export interface ExtensionProvider {
   readonly name: string;
@@ -84,7 +90,7 @@ function validate(provider: ExtensionProvider): void {
       if (
         entry.requires !== undefined &&
         (!Array.isArray(entry.requires) ||
-          entry.requires.some(name => typeof name !== 'string' || !identifier.test(name)))
+          Array.from(entry.requires).some(name => typeof name !== 'string' || !identifier.test(name)))
       )
         fail(provider.name, `${field} have invalid prerequisites`);
       if (entry.replaces !== undefined && entry.replaces !== true)
@@ -95,7 +101,8 @@ function validate(provider: ExtensionProvider): void {
         fail(provider.name, `${field} require run(input)`);
       if (field === 'routes') {
         if (
-          !['get', 'post', 'put', 'patch', 'delete', 'head', 'options'].includes(String(entry.method)) ||
+          typeof entry.method !== 'string' ||
+          !['get', 'post', 'put', 'patch', 'delete', 'head', 'options'].includes(entry.method) ||
           typeof entry.path !== 'string' ||
           !entry.path.startsWith('/') ||
           typeof entry.handler !== 'string'
@@ -105,13 +112,15 @@ function validate(provider: ExtensionProvider): void {
           entry.access !== 'public' &&
           (!Array.isArray(entry.access) ||
             entry.access.length === 0 ||
-            entry.access.some(policy => typeof policy !== 'string' || !identifier.test(policy)))
+            Array.from(entry.access).some(policy => typeof policy !== 'string' || !identifier.test(policy)))
         )
           fail(provider.name, 'route requires explicit public access or policy names');
       }
       if (
         field === 'middleware' &&
-        (!['beforeRoutes', 'afterRoutes'].includes(String(entry.stage)) || typeof entry.handler !== 'string')
+        (typeof entry.stage !== 'string' ||
+          !['beforeRoutes', 'afterRoutes'].includes(entry.stage) ||
+          typeof entry.handler !== 'string')
       )
         fail(provider.name, 'invalid middleware declaration');
       if (field === 'contributors' && typeof entry.module !== 'string')
@@ -125,7 +134,7 @@ function validate(provider: ExtensionProvider): void {
     if (
       directories !== undefined &&
       (!Array.isArray(directories) ||
-        directories.some(
+        Array.from(directories).some(
           directory =>
             typeof directory !== 'string' ||
             !directory ||
@@ -183,7 +192,11 @@ type FlatRouteToken = Exclude<Token, { type: 'group' }>;
  * Express loosens declaration slashes, except for the root, before parsing them.
  */
 function httpRoutePath(routePath: string): { patterns: string[]; identity: string } {
-  const loosened = routePath === '/' ? routePath : routePath.replace(/\/+$/, '');
+  let end = routePath.length;
+  if (routePath !== '/') {
+    while (end > 0 && routePath[end - 1] === '/') end--;
+  }
+  const loosened = routePath.slice(0, end);
   // Validate exactly what Express compiles, including its 256-alternative bound.
   pathToRegexp(loosened);
   const expand = (tokens: Token[]): FlatRouteToken[][] => {
@@ -251,11 +264,11 @@ function orderModules(modules: readonly ResolvedRegistration<ExtensionFactory>[]
   function visit(item: ResolvedRegistration<ExtensionFactory>) {
     const name = item.declaration.name;
     if (visited.has(name)) return;
-    if (visiting.has(name)) fail(item.provider, `module dependency cycle at ${name}`);
+    if (visiting.has(name)) fail(item.provider, 'module dependency cycle');
     visiting.add(name);
     for (const dependency of item.declaration.requires ?? []) {
       const target = byName.get(dependency);
-      if (!target) fail(item.provider, `module ${name} requires missing ${dependency}`);
+      if (!target) fail(item.provider, 'module requires missing prerequisite');
       visit(target);
     }
     visiting.delete(name);
@@ -273,7 +286,7 @@ export function orderExtensionProviders(
 ): readonly ExtensionProvider[] {
   providers.forEach(validate);
   if (new Set(providers.map(item => item.name)).size !== providers.length) fail('installation', 'duplicate provider');
-  const priority = new Map(hookLoadPriority.map((name, index) => [name, index]));
+  const priority = new Map(normalizeHookLoadPriority(hookLoadPriority).map((name, index) => [name, index]));
   for (const name of priority.keys())
     if (!providers.some(provider => provider.name === name))
       fail('installation', 'hookLoadPriority references an undiscovered extension');
@@ -338,7 +351,7 @@ export function resolveExtensions(
   const handlerNames = new Set(handlers.map(item => item.declaration.name));
   for (const item of [...handlers, ...integrations, ...migrations, ...bootstrap])
     for (const dependency of item.declaration.requires ?? [])
-      if (!moduleNames.has(dependency)) fail(item.provider, `missing module prerequisite ${dependency}`);
+      if (!moduleNames.has(dependency)) fail(item.provider, 'missing module prerequisite');
   for (const item of [...routes, ...middleware])
     if (!handlerNames.has(item.declaration.handler)) fail(item.provider, 'missing HTTP handler');
   for (const provider of ordered)
@@ -387,13 +400,13 @@ export async function loadInstalledExtensionProviders(
     : [];
   const entrypoints = new Map<string, Record<string, unknown>>();
   for (const extension of installed.extensions) {
+    const entrypoint = await loadExtensionModule(extension);
+    entrypoints.set(extension.name, entrypoint);
+    const register = extensionRegistration(entrypoint, extension.name);
     let declaration: RedboxExtension;
     try {
-      const entrypoint = await loadExtensionModule(extension);
-      entrypoints.set(extension.name, entrypoint);
-      declaration = (await extensionRegistration(entrypoint, extension.name)()) as RedboxExtension;
-    } catch (error) {
-      if (error instanceof ExtensionError) throw error;
+      declaration = (await register()) as RedboxExtension;
+    } catch {
       throw new ExtensionError(extension.name, 'registration failed; declarations must be offline');
     }
     providers.push({ name: extension.name, root: extension.root, declaration });

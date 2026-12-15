@@ -1,0 +1,37 @@
+meta {
+  name: AI Generation 6 - Read result
+  type: http
+  seq: 65
+}
+
+get {
+  url: {{host}}/default/rdmp/generation/runs/{{generationRunId}}
+  body: none
+  auth: none
+}
+
+headers {
+  Origin: {{host}}
+  X-Source: jsclient
+  X-ReDBox-Api-Version: 2.0
+}
+
+script:pre-request {
+  await new Promise((resolve) => setTimeout(resolve, 8000));
+  const bruHelper = require("./bruno-helpers.js");
+  bruHelper.setCookies({bru, req});
+}
+
+tests {
+  test("Returns a validated candidate", function () {
+    expect(res.getStatus()).to.equal(200);
+    const data = res.getBody().data;
+    expect(data.status).to.equal("completed");
+    expect(data.result.items).to.have.length(9);
+    // sharingAccess falls back to guidance text; the four "May suggest" fields are always marked for review.
+    expect(data.result.items.filter((item) => item.reviewRequired).map((item) => item.fieldId).sort()).to.deep.equal(
+      ["ethicsStatement", "retentionDisposal", "sensitivityClassification", "sharingAccess", "storageApproach"]);
+    bru.setEnvVar("generationCandidateDigest", data.result.candidateDigest);
+    bru.setEnvVar("generationAppliedFieldIds", JSON.stringify(data.result.items.map((item) => item.fieldId)));
+  });
+}

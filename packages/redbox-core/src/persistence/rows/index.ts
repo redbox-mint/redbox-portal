@@ -17,7 +17,7 @@ import type { FormConfigFrame } from '@researchdatabox/sails-ng-common';
 import type { HarvestOperation, HarvestOutcome } from '../../model/storage/HarvestRunModel';
 import type { HarvestRunStatus } from '../../model/storage/HarvestRunModel';
 import type { HarvestChunkStatus } from '../../model/storage/HarvestRunModel';
-import type { RecordTypeValidationConfig } from '../../config/recordtype.config';
+import type { RecordTypeValidationConfig, RecordTypeIntegrationStatusConfig, RecordTypeWorkflowGuards } from '../../config/recordtype.config';
 import type { RecordConcurrentModificationConfig } from '@researchdatabox/sails-ng-common';
 import type { RecordTypeRecordSchemaConfig } from '../../config/recordSchema.config';
 export type JsonMap = Record<string, unknown>;
@@ -109,11 +109,14 @@ export interface BrandingConfigAttributes extends PersistenceRow {
   variables?: Record<string, string>;
   version?: number;
   typeface?: BrandingTypefaceState | null;
+  draftImages?: import('../../model/BrandingImages').BrandingImages | null;
+  imageCleanup?: string[];
   draftTypeface?: BrandingTypefaceState | null;
   draftRevision?: number;
 }
 
 export interface BrandingConfigHistoryAttributes extends PersistenceRow {
+  images?: import('../../model/BrandingImages').BrandingImages;
   branding: string | number | BrandingConfigAttributes;
   css?: string;
   dateCreated?: string;
@@ -195,6 +198,7 @@ export interface FigshareVocabularySyncRunAttributes extends Omit<
 }
 
 export interface FormAttributes extends PersistenceRow {
+  refreshManaged?: boolean;
   name: string;
   branding: string | number | BrandingConfigAttributes;
   configuration?: FormConfigFrame;
@@ -238,6 +242,8 @@ export interface HarvestRunAttributes extends PersistenceRow {
   failed?: number;
   chunksProcessed?: number;
   duplicateChunks?: number;
+  activeSubmissions?: number;
+  historyRetention?: import('../../model/storage/HarvestRunModel').HarvestHistoryRetention;
   metadata?: Record<string, unknown>;
 }
 
@@ -299,19 +305,7 @@ export interface MigrationAttributes extends PersistenceRow {
   executedBy?: string;
 }
 
-export interface NamedQueryAttributes extends PersistenceRow {
-  brandIdFieldPath?: string;
-  branding: string | number | BrandingConfigAttributes;
-  collectionName: string;
-  key?: string;
-  mongoQuery: string;
-  name: string;
-  queryParams: string;
-  resultObjectMapping: string;
-  sort?: string;
-  expandRelations?: boolean;
-  relatedRecordFilters?: string;
-}
+export interface NamedQueryAttributes extends RowFields<import('../reference/ReferenceRepositories').NamedQueryDefinitionRow> {}
 
 export interface PathRuleAttributes extends PersistenceRow {
   branding: string | number | BrandingConfigAttributes;
@@ -335,6 +329,12 @@ export interface ReportAttributes extends PersistenceRow {
 }
 
 export interface RecordTypeAttributes extends PersistenceRow {
+  refreshManaged?: boolean;
+  packageName?: string;
+  definitionSettings?: Record<string, unknown>;
+  deleteRoles?: string[];
+  integrationStatus?: RecordTypeIntegrationStatusConfig;
+  workflowGuards?: RecordTypeWorkflowGuards;
   branding: string | number | BrandingConfigAttributes;
   dashboard?: Record<string, unknown>;
   hooks?: Record<string, unknown>;
@@ -353,6 +353,7 @@ export interface RecordTypeAttributes extends PersistenceRow {
 }
 
 export interface RoleAttributes extends PersistenceRow {
+  description?: string;
   branding?: string | number | BrandingConfigAttributes;
   name: string;
   users?: unknown[];
@@ -462,6 +463,7 @@ export interface VocabularyEntryAttributes extends Omit<RowFields<EntryRow>, 'ch
 }
 
 export interface WorkflowStepAttributes extends PersistenceRow {
+  refreshManaged?: boolean;
   config: Record<string, unknown>;
   form?: string | number | FormAttributes;
   hidden?: boolean;
@@ -499,6 +501,8 @@ export interface WorkspaceTypeAttributes extends PersistenceRow {
 }
 
 export interface ReportColumn {
+  format?: 'text' | 'date' | 'datetime';
+  valueLabels?: { value: string; label: string }[];
   label: string;
   property: string;
   exportTemplate?: string;

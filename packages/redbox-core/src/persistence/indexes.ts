@@ -73,9 +73,16 @@ export function inspectPersistenceIndex(
     );
     const indexes = info ? await inspection.listIndexes(new commands.ListIndexesCommand(descriptor.collection)) : [];
     const relevant = indexes.filter(
-      index => index.name === descriptor.name || ordered(index.key) === ordered(descriptor.keys)
+      index => {
+        // The legacy namespace-only claim constraint coexists with the full cache name index.
+        if (descriptor.collection === 'cacheentry' && descriptor.name === 'cacheentry_name_unique' &&
+            index.name === 'lookup_claim_name_unique' && index.unique && index.partialFilterExpression) return false;
+        return index.name === descriptor.name || ordered(index.key) === ordered(descriptor.keys);
+      }
     );
+    const refresh = descriptor.name === 'refresh_managed_definition' && descriptor.partialFilter?.refreshManaged === true;
     const compatible = (index: (typeof indexes)[number]): boolean =>
+      !(refresh && index.hidden) &&
       ordered(index.key) === ordered(descriptor.keys) &&
       Boolean(index.unique) === Boolean(descriptor.unique) &&
       Boolean(index.sparse) === Boolean(descriptor.sparse) &&
@@ -106,22 +113,20 @@ export function inspectPersistenceIndex(
       : relevant.some(compatible)
         ? 'ready'
         : 'missing';
-    // Plain full unique keys only: partial/sparse/expression semantics need an
-    // operation-specific audit rather than an incorrect generic duplicate count.
+    // Refresh uses a simple equality predicate. Audit exactly the rows covered
+    // by that constraint, leaving unmarked legacy duplicates for reconciliation.
     let duplicates: number | undefined;
-    if (descriptor.unique && !descriptor.sparse && !descriptor.partialFilter) {
+    if (descriptor.unique && !descriptor.sparse && (!descriptor.partialFilter || refresh)) {
       // A non-sparse unique key indexes a missing component as null. Grouping
       // raw field paths would distinguish missing from an explicit BSON null.
       const group = Object.fromEntries(
         Object.keys(descriptor.keys).map((key, index) => [`k${index}`, { $ifNull: [`$${key}`, null] }])
       );
-      // Index maintenance accepts explicit collection scopes, including ones
-      // outside the generated business-model catalog. Like catalog inspection
-      // above, this read-only audit borrows the owner's native connection; it
-      // never registers a model, writes documents or opens another pool.
+      // Explicit maintenance scopes can include collections outside the Prisma catalog.
       const result = await db
         .collection(descriptor.collection)
         .aggregate<{ groups: number }>([
+          ...(refresh ? [{ $match: { refreshManaged: true } }] : []),
           { $group: { _id: group, count: { $sum: 1 } } },
           { $match: { count: { $gt: 1 } } },
           { $count: 'groups' },

@@ -3,7 +3,7 @@ import type {
   OniPublishingSiteConfig,
   OniSiteStorageConfig,
 } from '../../configmodels/OniPublishing';
-import type { Readable } from 'node:stream';
+import type { ReadableStream } from 'node:stream/web';
 
 export type AnyRecord = Record<string, unknown>;
 
@@ -62,6 +62,8 @@ export interface OniCrateBuildResult {
   rootCollectionId: string;
   dataRecordOid: string;
   attachments: OniAttachment[];
+  excludedByClassification?: number;
+  invalidUrlCount?: number;
   crateJson: AnyRecord;
 }
 
@@ -116,6 +118,8 @@ export interface OcflStorageAdapter {
 }
 
 export interface OcflObjectAdapter {
+  readonly inventory?: { files(): Iterable<{ logicalPath: string }> };
+  getFile(logicalPath: string): { text(): Promise<string> } | undefined;
   load(): Promise<void>;
   update(updater: (transaction: OcflTransactionAdapter) => Promise<void>, mode?: 'MERGE' | 'REPLACE'): Promise<void>;
 }
@@ -123,7 +127,7 @@ export interface OcflObjectAdapter {
 export interface OcflTransactionAdapter {
   write(
     logicalPath: string,
-    data: string | Uint8Array | Readable,
+    data: string | Uint8Array | ReadableStream,
     options?: Record<string, unknown> | string
   ): Promise<void>;
 }

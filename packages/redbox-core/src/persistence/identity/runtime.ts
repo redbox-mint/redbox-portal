@@ -1,34 +1,56 @@
 import type { IdentityRepositories } from './IdentityRepositories';
 import { definePersistenceGroup } from '../groupRuntime';
-import { prismaDatabase } from '../runtime';
 import type { PersistenceOwner } from '../owner';
+import { prismaDatabase } from '../runtime';
 
 export interface IdentityPersistenceInput {
   assignPendingAccess(user: Record<string, unknown>): Promise<unknown>;
 }
-const inputKey = Symbol.for('@researchdatabox/redbox-core/identity-persistence-input/v1');
-type IdentityOwner = PersistenceOwner & { readonly [inputKey]?: IdentityPersistenceInput };
 
-const group = definePersistenceGroup<IdentityRepositories>('identity', async app => {
-  const { inspectIdentityPersistence } = require('./preflight') as typeof import('./preflight');
-  const { requirePersistenceIndex } = require('../indexes') as typeof import('../indexes');
-  (await inspectIdentityPersistence(app)).forEach(requirePersistenceIndex);
-  const { prismaIdentityRepositories } =
-    require('./PrismaIdentityRepositories') as typeof import('./PrismaIdentityRepositories');
-  const repository: IdentityRepositories = prismaIdentityRepositories(
-    await prismaDatabase(app, 'mongodb'),
-    async user => (app as IdentityOwner)[inputKey]?.assignPendingAccess(user),
-    async id => (require('../runtime') as typeof import('../runtime')).getBrandingRepository(app).getBrand({ id })
-  );
-  return repository;
-});
+const host = Symbol.for('@researchdatabox/redbox-core/identity-host/v1');
+const matches = Symbol.for('@researchdatabox/redbox-core/identity-effects-match/v1');
+type Binding = IdentityPersistenceInput | typeof host | undefined;
+type BoundRepositories = IdentityRepositories & { [matches]?: (candidate: Binding) => boolean };
 
-/** Bind application effects before acquisition; maintenance/read-only owners need no record writer. */
-export function initializeIdentityPersistence(app: PersistenceOwner, input?: IdentityPersistenceInput): Promise<void> {
-  const previous = (app as IdentityOwner)[inputKey];
-  if (input && previous && previous !== input)
-    return Promise.reject(new Error('Identity persistence effects are already bound to this application.'));
-  if (input && !previous) Object.defineProperty(app, inputKey, { value: input });
-  return group.initialize(app);
+function identityGroup(binding: Binding) {
+  return definePersistenceGroup<BoundRepositories, PersistenceOwner>('identity', async app => {
+    const { inspectIdentityPersistence } = require('./preflight') as typeof import('./preflight');
+    const { requirePersistenceIndex } = require('../indexes') as typeof import('../indexes');
+    (await inspectIdentityPersistence(app)).forEach(requirePersistenceIndex);
+    const { prismaIdentityRepositories } =
+      require('./PrismaIdentityRepositories') as typeof import('./PrismaIdentityRepositories');
+    const repository = prismaIdentityRepositories(
+      await prismaDatabase(app, 'mongodb'),
+      async user => {
+        if (binding !== host) return binding?.assignPendingAccess(user);
+        if (typeof UsersService !== 'undefined')
+          await UsersService.findAndAssignAccessToRecords(String(user.email), String(user.username));
+      },
+      async id => (require('../runtime') as typeof import('../runtime')).getBrandingRepository(app).getBrand({ id })
+    );
+    // Joining callers share the admitted repository, including across module reloads.
+    return Object.defineProperty(repository, matches, { value: (candidate: Binding) => candidate === binding });
+  });
 }
-export const getIdentityRepositories = group.get;
+
+const group = identityGroup(host);
+
+function checkBinding(owner: PersistenceOwner, binding: Binding): void {
+  if (!group.get(owner)[matches]?.(binding))
+    throw new Error('Identity persistence effects are already bound to this application.');
+}
+
+export async function initializeIdentityPersistence(app: Sails.Application): Promise<void> {
+  await group.initialize(app);
+  checkBinding(app, host);
+}
+
+export async function initializeOwnedIdentityPersistence(
+  owner: PersistenceOwner,
+  input?: IdentityPersistenceInput
+): Promise<void> {
+  await identityGroup(input).initializeOwned(owner);
+  checkBinding(owner, input);
+}
+
+export const getIdentityRepositories: (owner?: PersistenceOwner) => IdentityRepositories = group.get;

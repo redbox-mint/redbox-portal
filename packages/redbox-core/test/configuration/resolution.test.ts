@@ -1,9 +1,8 @@
 import assert from 'node:assert/strict';
 import { z } from 'zod';
-import { portalSchema, portalDefaults } from '../../src/configuration/portal';
 import { execFileSync } from 'node:child_process';
 import { loadStartupConfiguration } from '../../src/configuration/loading';
-import { ConfigurationError, resolveStartupConfiguration } from '../../src/configuration';
+import { ConfigurationError, portalDefaults, portalSchema, resolveStartupConfiguration } from '../../src/configuration';
 import { resolveExtensions, type ExtensionProvider } from '../../src/extensions';
 
 const schema = z
@@ -67,6 +66,8 @@ describe('Startup configuration', () => {
         schema: portalSchema,
         core: portalDefaults(),
         executablePaths: [
+          'agendaQueue.jobs.RecordsService-RecoverRecordAudit.options.backoff',
+          'agendaQueue.jobs.RecordsService-ReconcilePostCommitSave.options.backoff',
           'dompurify.hooks.afterSanitizeAttributes',
           'dompurify.hooks.beforeSanitizeElements',
           'dompurify.hooks.afterSanitizeElements',
@@ -292,5 +293,156 @@ describe('offline awaited configuration loading', () => {
     } finally {
       await rm(directory, { recursive: true });
     }
+  });
+});
+
+describe('configuration data boundaries', () => {
+  const dataSchema = z.object({ data: z.unknown() });
+  const snapshot = (data: unknown) =>
+    resolveStartupConfiguration({ schema: dataSchema, core: { source: 'fixture', values: { data } } });
+  const redacted = (error: unknown) =>
+    error instanceof ConfigurationError && !String(error.stack).includes('private-value') && !error.cause;
+
+  it('owns repeated references and nested arrays without freezing the caller or schema defaults', () => {
+    const shared = { value: 1 };
+    const data = { toString: [shared], hasOwnProperty: shared };
+    const result = snapshot(data).data as typeof data;
+    shared.value = 2;
+    assert.equal(result.hasOwnProperty.value, 1);
+    assert(Object.isFrozen(result.toString) && Object.isFrozen(result.toString[0]));
+    assert(!Object.isFrozen(data.toString));
+    const transformed = resolveStartupConfiguration({
+      schema: z.object({}).transform(() => ({ shared })),
+      core: { source: 'core', values: {} },
+    });
+    assert(Object.isFrozen(transformed.shared));
+    assert(!Object.isFrozen(shared));
+  });
+
+  it('rejects accessors, cycles, sparse arrays and non-data values even under unknown schemas', () => {
+    const cycle: Record<string, unknown> = {};
+    cycle.self = cycle;
+    const sparse = [1];
+    sparse.length = 2;
+    const unreadable = Object.defineProperty({}, 'nested', {
+      enumerable: true,
+      get() {
+        throw Error('private-value');
+      },
+    });
+    for (const data of [cycle, sparse, unreadable, new Date(), new Map(), Symbol(), 1n, NaN, { [Symbol()]: true }])
+      assert.throws(() => snapshot(data), redacted);
+  });
+
+  it('rejects reserved names in nested records, named jobs and mapped paths before parsing', () => {
+    for (const key of ['__proto__', 'prototype', 'constructor']) {
+      assert.throws(() => snapshot([{ [key]: true }]), redacted);
+      assert.throws(
+        () =>
+          resolveStartupConfiguration({
+            schema,
+            core,
+            executablePaths,
+            local: { source: 'local', values: { agendaQueue: { jobs: [{ name: key, fnName: 'run' }] } } },
+          }),
+        redacted
+      );
+    }
+    let calls = 0;
+    for (const path of [
+      [],
+      [''],
+      ['server', ' '],
+      ['__proto__', 'x'],
+      ['server', 'constructor'],
+      ['prototype'],
+      Array<string>(1),
+    ]) {
+      const input = {
+        path,
+        parse() {
+          calls++;
+          return 1;
+        },
+      };
+      assert.throws(
+        () =>
+          resolveStartupConfiguration({
+            schema,
+            core,
+            executablePaths,
+            env: { REDBOX_X: 'private-value' },
+            environmentInputs: { REDBOX_X: input },
+          }),
+        redacted
+      );
+      assert.throws(
+        () =>
+          resolveStartupConfiguration({
+            schema,
+            core,
+            executablePaths,
+            argv: ['--x=private-value'],
+            commandLineInputs: { x: input },
+          }),
+        redacted
+      );
+    }
+    assert.equal(calls, 0);
+  });
+
+  it('requires own input bindings and rejects malformed or unsupported flags', () => {
+    const inherited = Object.create({ REDBOX_PORT: { path: ['server', 'port'], parse: Number } });
+    assert.throws(
+      () =>
+        resolveStartupConfiguration({
+          schema,
+          core,
+          executablePaths,
+          env: { REDBOX_PORT: '2' },
+          environmentInputs: inherited,
+        }),
+      redacted
+    );
+    for (const flag of ['--toString=private-value', '--__proto__=private-value', '--port', '--=private-value', '-- =1'])
+      assert.throws(() => resolveStartupConfiguration({ schema, core, executablePaths, argv: [flag] }), redacted);
+  });
+
+  it('validates each layer even when the next one replaces its invalid value', () => {
+    assert.throws(
+      () =>
+        resolveStartupConfiguration({
+          schema,
+          core,
+          executablePaths,
+          application: { source: 'app', values: { server: { port: -1 } } },
+          local: { source: 'local', values: { server: { port: 5 } } },
+        }),
+      (error: unknown) => error instanceof ConfigurationError && error.source === 'app' && error.path === 'server.port'
+    );
+  });
+
+  it('merges workflows and jobs in provider order before application overrides', () => {
+    const extensions = resolveExtensions(
+      ['high', 'low'].map(name => ({
+        name,
+        root: '.',
+        declaration: {
+          apiVersion: 1 as const,
+          workflows: { shared: { owner: name, [name]: true } },
+          jobs: { old: { fnName: name } },
+        },
+      })),
+      ['high']
+    );
+    const result = resolveStartupConfiguration({
+      schema: schema.extend({ workflow: z.unknown().optional() }),
+      core,
+      extensions,
+      executablePaths,
+      application: { source: 'app', values: { workflow: { shared: { app: true } } } },
+    });
+    assert.deepEqual(result.workflow, { shared: { owner: 'high', high: true, low: true, app: true } });
+    assert.equal(result.agendaQueue.jobs.old.fnName, 'high');
   });
 });

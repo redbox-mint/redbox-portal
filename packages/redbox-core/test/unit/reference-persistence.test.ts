@@ -1,8 +1,10 @@
 import { firstValueFrom } from 'rxjs';
+import { Services } from '../../src/CoreService';
 import { Services as Progress } from '../../src/progress/Asynchs';
 import type { PersistenceOwner } from '../../src/persistence/owner';
 import assert from 'node:assert/strict';
 import {
+  type NamedQueryTargetMetadata,
   namedQueryCriteria,
   namedQueryScalar,
   namedQueryFieldType,
@@ -43,24 +45,85 @@ describe('reference persistence domain boundaries', () => {
     ]);
   });
   it('keeps repository-backed service Observables cold and shares the first result/error', async () => {
-    let execute: () => Promise<Record<string, unknown>[]>;
-    const bridge = new Progress.Asynchs({ listProgress: () => execute() } as never);
+    class Bridge extends Services.Core.Service {
+      operation<T>(execute: () => Promise<T>) {
+        return this.getObservable<T>(execute);
+      }
+    }
+    const bridge = new Bridge();
     let calls = 0;
-    execute = async () => [{ calls: ++calls }];
-    const result = bridge.get({});
+    const result = bridge.operation(async () => ++calls);
     assert.equal(calls, 0);
-    assert.deepEqual(await firstValueFrom(result), [{ calls: 1 }]);
-    assert.deepEqual(await firstValueFrom(result), [{ calls: 1 }]);
+    assert.equal(await firstValueFrom(result), 1);
+    assert.equal(await firstValueFrom(result), 1);
     assert.equal(calls, 1);
     const failure = new Error('repository failure');
-    execute = async () => {
+    const failed = bridge.operation(async () => {
       calls++;
       throw failure;
-    };
-    const failed = bridge.get({});
+    });
     await assert.rejects(firstValueFrom(failed), error => error === failure);
     await assert.rejects(firstValueFrom(failed), error => error === failure);
     assert.equal(calls, 2);
+  });
+
+  it('keeps progress reads cold and shares each result or failure across subscriptions', async () => {
+    let calls = 0;
+    const failure = new Error('repository failure');
+    const row = { id: '1', name: 'import', branding: 'north', started_by: 'user' };
+    const progress = new Progress.Asynchs({
+      async listProgress() {
+        if (++calls > 1) throw failure;
+        return [row];
+      },
+      async startProgress() {
+        return assert.fail('unexpected start');
+      },
+      async reviseProgress() {
+        return assert.fail('unexpected revision');
+      },
+    });
+    const result = progress.get({});
+    assert.equal(calls, 0);
+    assert.deepEqual(await firstValueFrom(result), [row]);
+    assert.deepEqual(await firstValueFrom(result), [row]);
+    const failed = progress.get({});
+    assert.equal(calls, 1);
+    await assert.rejects(firstValueFrom(failed), error => error === failure);
+    await assert.rejects(firstValueFrom(failed), error => error === failure);
+    assert.equal(calls, 2);
+  });
+
+  it('isolates institution target metadata, tenant scope and paging by persistence owner', async () => {
+    const name = 'institution';
+    const owners = [
+      { owner: application(), fieldPath: 'branding', tenant: 'north', start: 1, rows: 2 },
+      { owner: application(), fieldPath: 'organisation', tenant: 'south', start: 3, rows: 1 },
+    ];
+    for (const { owner, fieldPath, tenant, start, rows } of owners) {
+      const metadata: NamedQueryTargetMetadata = { name, scope: { type: 'field', fieldPath } };
+      registerNamedQueryTarget(owner, {
+        metadata,
+        async execute(request) {
+          assert.equal(request.tenant, tenant);
+          assert.deepEqual(request.expression, { [fieldPath]: tenant });
+          assert.equal(request.start, start);
+          assert.equal(request.rows, rows);
+          const records = Array.from({ length: 5 }, (_, index) => ({ tenant, index }));
+          return { total: records.length, records: records.slice(request.start, request.start + rows) };
+        },
+      });
+      metadata.scope.fieldPath = 'changed';
+      namedQueryTarget(owner, name).scope.fieldPath = 'changed';
+    }
+    for (const { owner, fieldPath, tenant, start, rows } of owners) {
+      assert.deepEqual(namedQueryTarget(owner, name), { name, scope: { type: 'field', fieldPath } });
+      const expression = { [fieldPath]: 'foreign' };
+      const page = await executeNamedQuery(owner, { target: name, tenant, expression, start, rows });
+      assert.equal(page.total, 5);
+      assert.deepEqual(page.records, Array.from({ length: rows }, (_, offset) => ({ tenant, index: start + offset })));
+      assert.deepEqual(expression, { [fieldPath]: 'foreign' });
+    }
   });
 
   it('requires explicit named-query target metadata rather than attribute discovery', () => {

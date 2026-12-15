@@ -108,3 +108,33 @@ describe('deployment conversion', () => {
     );
   });
 });
+
+describe('deployment data boundaries', () => {
+  it('retains datastore socket limits and both auxiliary disks', async () => {
+    const config = await loadDeploymentConfiguration();
+    assert.equal(config.datastores.mongodb.socketTimeoutMS, 120000);
+    assert.equal(config.datastores.redboxStorage.socketTimeoutMS, 120000);
+    assert.deepEqual(config.storage.disks?.exports, {
+      driver: 'gridfs',
+      config: { datastore: 'mongodb', bucketName: 'adminExports', visibility: 'private' },
+    });
+    assert.deepEqual(config.storage.disks?.['figshare-staging'], {
+      driver: 'fs',
+      config: { root: '/attachments/figshare-staging' },
+    });
+  });
+  it('rejects dangerous legacy keys and unreadable properties without invoking getters', () => {
+    for (const key of ['__proto__', 'constructor', 'prototype']) {
+      assert.throws(() => convertLegacyDeployment({ storage: { disks: { [key]: {} } } }), /unsafe/);
+      assert.throws(() => convertLegacyEnvironment({ [key]: 'secret' }), /unsafe/);
+    }
+    const unreadable = Object.defineProperty({}, 'sails_port', {
+      enumerable: true,
+      get() {
+        throw Error('private-value');
+      },
+    });
+    assert.throws(() => convertLegacyEnvironment(unreadable), /data property/);
+    assert.throws(() => convertLegacyDeployment({ auth: unreadable }), /data property/);
+  });
+});

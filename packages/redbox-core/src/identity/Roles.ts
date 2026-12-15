@@ -1,7 +1,3 @@
-import type { IdentityRepositories } from '../persistence/identity/IdentityRepositories';
-import type { ILogger } from '@researchdatabox/sails-ng-common';
-import _ from 'lodash';
-import { defer } from 'rxjs';
 // Copyright (c) 2017 Queensland Cyber Infrastructure Foundation (http://www.qcif.edu.au/)
 //
 // GNU GENERAL PUBLIC LICENSE
@@ -21,202 +17,165 @@ import { defer } from 'rxjs';
 // with this program; if not, write to the Free Software Foundation, Inc.,
 // 51 Franklin Street, Fifth Floor, Boston, MA 02110-1301 USA.
 
-import { Observable, of, from, firstValueFrom } from 'rxjs';
-import { mergeMap as flatMap, last, map } from 'rxjs/operators';
-
-import { BrandingModel } from '../model/storage/BrandingModel';
-import { RoleModel } from '../model/storage/RoleModel';
+import type { ILogger } from '@researchdatabox/sails-ng-common';
+import { defer, firstValueFrom, from, last, mergeMap, Observable, of } from 'rxjs';
+import type { IdentityRepositories } from '../persistence/identity/IdentityRepositories';
+import type { BrandingModel } from '../model/storage/BrandingModel';
+import type { RoleModel } from '../model/storage/RoleModel';
+import type { RoleAttributes } from '../persistence/rows';
 
 export namespace Services {
-  interface AuthRoleConfig {
+  export interface AuthRoleConfig {
     name: string;
-    [key: string]: unknown;
+    [property: string]: unknown;
   }
 
   interface AuthBrandConfig {
+    active?: string[];
     aaf?: { defaultRole?: string };
     defaultRole?: string;
   }
 
   type ConfigRoleResult = AuthRoleConfig | Record<string, AuthRoleConfig | Record<string, unknown>>;
 
-  /**
-   * Roles services
-   *
-   *
-   * Author: <a href='https://github.com/shilob' target='_blank'>Shilo Banihit</a>
-   *
-   */
-  export class Roles {
-    public constructor(
-      private readonly input: {
-        repository: IdentityRepositories;
-        log: ILogger;
-        auth(brand: string): AuthBrandConfig;
-        roles(): AuthRoleConfig[];
-        defaultBrand(): BrandingModel;
-        refreshBrand(id: string): Promise<unknown>;
-        loadBrands(): Observable<BrandingModel>;
+  interface Input {
+    repository: IdentityRepositories;
+    log: ILogger;
+    auth(brand: string): AuthBrandConfig;
+    roles(): { name: string }[];
+    defaultBrand(): BrandingModel;
+    refreshBrand(id: string): Promise<unknown>;
+    loadBrands(): Observable<BrandingModel>;
+  }
+
+  type Hooks = Pick<RoleOperations, 'getRoleWithName' | 'getRole' | 'getAdmin' | 'getConfigRole' |
+    'getDefUnathenticatedRole' | 'getRolesWithBrand'> & { getConfigRoles(): AuthRoleConfig[] };
+
+  /** Internal calls go through the live service so hook overrides participate. */
+  export class RoleOperations {
+    constructor(private readonly input: Input, private readonly hooks: Hooks = this) {
+      this.getRolesWithBrand = this.getRolesWithBrand.bind(this);
+    }
+
+    public getSignInMethods(brand: BrandingModel): string[] {
+      const auth = this.input.auth(brand.name);
+      return Array.from(new Set((auth?.active ?? []).filter(method => ['local', 'aaf', 'oidc'].includes(method))));
+    }
+
+    public adminRoleSummary(brand: BrandingModel, roles: RoleModel[]) {
+      const defaultRole = this.hooks.getDefUnathenticatedRole({ ...brand, roles });
+      return roles.map(role => ({
+        id: role.id, name: role.name, description: role.description || '',
+        descriptionKey: ['Admin', 'Librarians', 'Researcher', 'Guest'].includes(role.name)
+          ? `admin-roles-description-${role.name.toLowerCase()}` : null,
+        isDefault: role.id === defaultRole?.id,
+      }));
+    }
+
+    public async updateDescription(brand: BrandingModel, roleId: string, description: string): Promise<void> {
+      if (typeof description !== 'string' || description.length > 500 || /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/.test(description)) {
+        throw new Error('Description must be plain text of at most 500 characters');
       }
-    ) {}
-    private observe<T>(operation: () => Promise<unknown>, _method?: string, _type?: string): Observable<T> {
-      let pending: Promise<T> | undefined;
-      return defer(() => (pending ??= Promise.resolve().then(operation) as Promise<T>));
+      const [role] = await this.input.repository.update('role', { id: roleId, branding: brand.id }, { description: description.trim() });
+      if (!role) throw new Error('Role not found in this brand');
     }
 
     public getRoleWithName = (roles: RoleModel[], roleName: string): RoleModel | undefined => {
-      return _.find(roles, (o: RoleModel) => {
-        return o.name == roleName;
-      });
-    };
+      return roles?.find(role => role.name === roleName);
+    }
 
     public getRole = (brand: BrandingModel, roleName: string): RoleModel | undefined => {
-      return this.getRoleWithName(brand.roles, roleName);
-    };
+      return this.hooks.getRoleWithName(brand.roles, roleName);
+    }
 
     public getRoleByName = (brand: BrandingModel, roleName: string): RoleModel | undefined => {
-      return this.getRoleWithName(brand.roles, this.getConfigRole(roleName).name);
-    };
+      return this.hooks.getRoleWithName(brand.roles, this.hooks.getConfigRole(roleName).name);
+    }
 
     public getAdmin = (brand: BrandingModel): RoleModel | undefined => {
-      return this.getRole(brand, this.getConfigRole('Admin').name);
-    };
+      return this.hooks.getRole(brand, this.hooks.getConfigRole('Admin').name);
+    }
 
     public getAdminFromBrand = (brand: BrandingModel): RoleModel | undefined => {
-      return this.getAdmin(brand);
-    };
+      return this.hooks.getAdmin(brand);
+    }
 
     public getAdminFromRoles = (roles: RoleModel[]): RoleModel | undefined => {
-      return this.getRoleWithName(roles, this.getConfigRole('Admin').name);
-    };
+      return this.hooks.getRoleWithName(roles, this.hooks.getConfigRole('Admin').name);
+    }
 
     public getDefAuthenticatedRole = (brand: BrandingModel): RoleModel | undefined => {
-      const authConfig = (this.input.auth(brand.name) as AuthBrandConfig) ?? {};
+      const authConfig = this.input.auth(brand.name) ?? {};
       const defaultRole = authConfig.aaf?.defaultRole ?? 'Researcher';
-      this.input.log.verbose(this.getRoleWithName(brand.roles, this.getConfigRole(defaultRole).name));
-      return this.getRoleWithName(brand.roles, this.getConfigRole(defaultRole).name);
-    };
+      return this.hooks.getRoleWithName(brand.roles, this.hooks.getConfigRole(defaultRole).name);
+    }
 
     public getNestedRoles = (role: string, brandRoles: RoleModel[]): Array<RoleModel | undefined> => {
-      const hierarchy = ['Admin', 'Maintainer', 'Researcher', 'Guest'];
+      const hierarchy = ["Admin", "Maintainer", "Researcher", "Guest"];
       const roleIndex = hierarchy.indexOf(role);
       if (roleIndex === -1) {
         return [];
       }
-      return hierarchy.slice(roleIndex).map((roleName: string) => this.getRoleWithName(brandRoles, roleName));
-    };
-
-    public getDefUnathenticatedRole = (brand: BrandingModel): RoleModel | undefined => {
-      const authConfig = (this.input.auth(brand.name) as AuthBrandConfig) ?? {};
-      const defaultRole = authConfig.defaultRole ?? 'Guest';
-      return this.getRoleWithName(brand.roles, this.getConfigRole(defaultRole).name);
-    };
-
-    public getRolesWithBrand = (brand: BrandingModel): Observable<RoleModel[]> => {
-      return this.observe<RoleModel[]>(() =>
-        this.input.repository.list('role', { branding: brand.id }, { populate: ['users'] })
-      );
-    };
-
-    public getRoleIds = (fromRoles: RoleModel[], roleNames: string[]) => {
-      this.input.log.verbose('Getting id of role names...');
-      return _.map(
-        _.filter(fromRoles, (role: RoleModel) => {
-          return _.includes(roleNames, role.name);
-        }),
-        'id'
-      );
-    };
-
-    public async createRoleWithBrand(brand: BrandingModel, roleName: string) {
-      const roleConfig = {
-        name: roleName,
-        branding: brand.id,
-      };
-      this.input.log.verbose('createRoleWithBrand - brand.id ' + brand.id);
-      const rolesRespPromise = await firstValueFrom(
-        this.getRolesWithBrand(brand).pipe(map(roles => ({ roles: _.map(roles) })))
-      );
-
-      this.input.log.verbose(rolesRespPromise);
-      const roleToCreate = _.find(rolesRespPromise.roles, ['name', roleName]);
-      if (_.isUndefined(roleToCreate)) {
-        this.input.log.verbose('createRoleWithBrand - roleConfig ' + JSON.stringify(roleConfig));
-        const newRole = await this.input.repository.create('role', roleConfig);
-        this.input.log.verbose('createRoleWithBrand - adding role to brand ' + newRole.id);
-        const q = () => this.input.repository.assignBrandRoles(brand.id, [newRole.id]);
-        const result = await firstValueFrom(this.observe<BrandingModel>(q, 'exec', 'simplecb'));
-        // Subsequent user mutations resolve role names from the cached brand.
-        // Publish the new role there before acknowledging its creation.
-        await this.input.refreshBrand(brand.id);
-        return result;
-      } else {
-        this.input.log.verbose('createRoleWithBrand - role ' + roleName + ' exists');
-        return of(brand);
-      }
+      return hierarchy.slice(roleIndex).map((roleName: string) => this.hooks.getRoleWithName(brandRoles, roleName));
     }
 
-    public bootstrap = (defBrand: BrandingModel) => {
-      const adminRole = this.getAdmin(defBrand);
-      if (adminRole == null) {
-        this.input.log.verbose('Creating default admin, and other roles...');
-        return from(this.getConfigRoles()).pipe(
-          flatMap((roleConfig: AuthRoleConfig) => {
-            return this.observe<RoleModel>(() => this.input.repository.create('role', roleConfig)).pipe(
-              flatMap((newRole: RoleModel) => {
-                this.input.log.verbose('Adding role to brand:' + newRole.id);
-                const brand: BrandingModel = this.input.defaultBrand() as unknown as BrandingModel;
-                // START Sails 1.0 upgrade
-                // brand.roles.add(newRole.id);
-                const q = () => this.input.repository.assignBrandRoles(brand.id, [newRole.id]);
-                // return this.observe(brand, 'save', 'simplecb');
-                return this.observe<BrandingModel>(q, 'exec', 'simplecb');
-                // END Sails 1.0 upgrade
-              })
-            );
-          }),
-          last(),
-          flatMap((_brand: BrandingModel) => {
-            return this.input.loadBrands() as unknown as Observable<BrandingModel>;
-          })
-        );
-      } else {
-        this.input.log.verbose('Admin role exists.');
-        return of(defBrand);
-      }
+    public getDefUnathenticatedRole = (brand: BrandingModel): RoleModel | undefined => {
+      const authConfig = this.input.auth(brand.name) ?? {};
+      const defaultRole = authConfig.defaultRole ?? 'Guest';
+      return this.hooks.getRoleWithName(brand.roles, this.hooks.getConfigRole(defaultRole).name);
+    }
+
+    // Keep the service's RoleModel contract. Persistence returns plain rows with
+    // unpopulated branding IDs, so preserve the exact fields and associations.
+    public getRolesWithBrand(brand: BrandingModel): Observable<RoleModel[]>;
+    public getRolesWithBrand(brand: BrandingModel): Observable<RoleAttributes[]> {
+      let pending: Promise<RoleAttributes[]> | undefined;
+      const list = async () => this.input.repository.list('role', { branding: brand.id }, { populate: ['users'] });
+      return defer(() => pending ??= list());
+    }
+
+    public getRoleIds = (roles: RoleModel[], names: string[]) =>
+      roles.filter(role => names.includes(role.name)).map(role => role.id);
+
+    public async createRoleWithBrand(brand: BrandingModel, roleName: string) {
+      const roles = await firstValueFrom(this.hooks.getRolesWithBrand(brand));
+      if (roles.some(role => role.name === roleName)) return of(brand);
+
+      const role = await this.input.repository.create('role', { name: roleName, branding: brand.id });
+      const result = await this.input.repository.assignBrandRoles(brand.id, [role.id]);
+      // Subsequent user mutations resolve names from the cached brand.
+      await this.input.refreshBrand(brand.id);
+      return result;
+    }
+
+    public bootstrap = (brand: BrandingModel) => {
+      if (this.hooks.getAdmin(brand) != null) return of(brand);
+      this.input.log.verbose('Creating default admin and other roles...');
+      return from(this.hooks.getConfigRoles()).pipe(
+        mergeMap(async config => {
+          const role = await this.input.repository.create('role', { ...config });
+          await this.input.repository.assignBrandRoles(this.input.defaultBrand().id, [role.id]);
+        }),
+        last(),
+        mergeMap(() => this.input.loadBrands())
+      );
     };
 
-    protected getConfigRole = (roleName: string): AuthRoleConfig => {
-      const rolesConfig = this.input.roles() as AuthRoleConfig[];
-      return (_.find(rolesConfig, (o: AuthRoleConfig) => {
-        return o.name == roleName;
-      }) ?? { name: roleName }) as AuthRoleConfig;
-    };
+    public getConfigRole = (name: string): AuthRoleConfig =>
+      this.input.roles().find(role => role.name === name) ?? { name };
 
-    protected getConfigRoles(): AuthRoleConfig[];
-    protected getConfigRoles(
-      roleProp: string,
-      customObj?: Record<string, unknown> | null
-    ): Array<Record<string, AuthRoleConfig | Record<string, unknown>>>;
-    protected getConfigRoles(
-      roleProp: string | null = null,
-      customObj: Record<string, unknown> | null = null
-    ): ConfigRoleResult[] {
-      const rolesConfig = this.input.roles() as AuthRoleConfig[];
-      let retVal: ConfigRoleResult[] = rolesConfig;
-      if (roleProp) {
-        retVal = [];
-        _.map(rolesConfig, (o: AuthRoleConfig) => {
-          const newObj: Record<string, AuthRoleConfig | Record<string, unknown>> = {};
-          newObj[roleProp] = o;
-          if (customObj) {
-            newObj['custom'] = customObj;
-          }
-          retVal.push(newObj);
-        });
-      }
-      this.input.log.verbose(retVal);
-      return retVal;
+    public getConfigRoles(): AuthRoleConfig[];
+    public getConfigRoles(roleProp: string, customObj?: Record<string, unknown> | null): Array<Record<string, AuthRoleConfig | Record<string, unknown>>>;
+    public getConfigRoles(roleProp?: string, customObj?: Record<string, unknown> | null): ConfigRoleResult[] {
+      const roles = this.input.roles();
+      if (!roleProp) return roles;
+      return roles.map(role => customObj ? { [roleProp]: role, custom: customObj } : { [roleProp]: role });
+    }
+  }
+
+  export class Roles extends RoleOperations {
+    constructor(input: Input) {
+      super(input);
     }
   }
 }

@@ -1,8 +1,10 @@
+import type { RelatedMetadata, RelatedMetadataRequest } from '@researchdatabox/sails-ng-common';
+import type { RelatedRecordReadContext } from './related-records/types';
 import type { RecordFieldWriteResult } from './RecordWriteOptions';
 import StorageServiceResponse from './StorageServiceResponse';
 import { cloneDeep, isEqual } from 'lodash';
 import { DatastreamRequestContext } from './DatastreamService';
-import { DeletedRecordModel, RecordModel, UserModel } from './model';
+import { BrandingModel, DeletedRecordModel, RecordModel, UserModel } from './model';
 import type { FormAttributes } from './persistence/rows';
 import { NormalizedRecordRelation } from './config/recordtype.config';
 import type { RecordSaveContext, RecordSaveResponse } from './RecordSaveResponse';
@@ -34,11 +36,15 @@ export interface InternalRecordSnapshotSaveOptions {
   readonly targetStep?: unknown;
   /** Internal integration write-back must not schedule a fresh source intent. */
   readonly maintenance?: boolean;
+  /** Apply record-type `workflowGuards.saves` to a service write made on behalf of `user`, such as an API harvest. */
+  readonly enforceWorkflowGuards?: boolean;
   readonly metadata?: AnyRecord;
   readonly metadataMode?: 'merge' | 'replace' | 'pre-applied';
   readonly operation?: 'update' | 'transition';
   /** Trusted transport schema facts to retain while concurrency remains internal and revision-based. */
   readonly context?: RecordSaveContext;
+  /** An authorized transfer may amend only the protected paths configured for this role. */
+  readonly transferResponsibilityRole?: string;
   /** Diagnostic causation only; never an idempotency key. */
   readonly causedByRequestId?: string;
 }
@@ -181,13 +187,26 @@ export function createRecordMetadataDelta(
   return delta;
 }
 
+/** Trusted server lifecycle facts; never populated from HTTP request parameters. */
+export interface RelatedMetadataOperationOptions {
+  /** Previously loaded authoritative root; its ACL is checked again during resolution. */
+  readonly loadedRoot?: RecordModel;
+  /** Shared operation start, including root/configuration lookups before resolution. */
+  readonly startedAt?: number;
+}
+
 /**
  * Service interface for Records operations.
  * Note: This interface uses `unknown` types extensively for backward compatibility.
  * Type safety will be improved incrementally in future phases.
  */
 export interface RecordsService {
-  provideUserAccessAndRemovePendingAccess(oid: string, userid: unknown, pendingValue: unknown): Promise<RecordSaveResponse>;
+  /** Explicit fresh resolution from the supplied candidate, including unsaved references. */
+  resolveRelatedMetadata(record: Readonly<RecordModel>, context: RelatedRecordReadContext, request: RelatedMetadataRequest, options?: RelatedMetadataOperationOptions): Promise<RelatedMetadata>;
+  /** Return a detached enriched view without mutating the candidate. */
+  enrichWithRelatedMetadata(record: Readonly<RecordModel>, context: RelatedRecordReadContext, request: RelatedMetadataRequest): Promise<RecordModel>;
+  /** Load the root once and explicitly enrich it; ordinary getMeta remains raw. */
+  getMetaWithRelatedMetadata(oid: string, context: RelatedRecordReadContext, request: RelatedMetadataRequest): Promise<RecordModel>;
   triggerPreSaveTriggers(
     oid: string,
     record: RecordInput,
@@ -218,7 +237,7 @@ export interface RecordsService {
     workflowStepName: string
   ): Promise<boolean>;
   hasEditAccess(brand: unknown, user: UserInput, roles: AnyRecord[], record: RecordInput): boolean;
-  hasTransitionRoleAuthorization(step: unknown, user: UserInput): boolean;
+  hasTransitionRoleAuthorization(step: unknown, user: UserInput, brand: BrandingModel): boolean;
   hasViewAccess(brand: unknown, user: UserInput, roles: object[], record: RecordInput): boolean;
   appendToRecord(
     targetRecordOid: string,
@@ -276,8 +295,12 @@ export interface RecordsService {
     sort: unknown,
     fieldNames?: unknown,
     filterString?: unknown,
-    filterMode?: unknown
+    filterMode?: unknown,
+    deletionFilters?: { deletedWithin?: string; deletedBy?: string }
   ): Promise<StorageServiceResponse>;
+  /** Detached, authorized consumer presentation only; never use for persistence. */
+  getConsumerView(record: AnyRecord, brand: unknown, user: unknown): Promise<AnyRecord>;
+  getRecordsForDisplay(...args: Parameters<RecordsService['getRecords']>): Promise<StorageServiceResponse>;
   getRecords(
     workflowState: unknown,
     recordType: unknown,
@@ -380,7 +403,8 @@ export interface RecordsService {
     format: unknown,
     modBefore: unknown,
     modAfter: unknown,
-    recType: unknown
+    recType: unknown,
+    checkpoint?: () => Promise<void>
   ): unknown;
   bootstrapData(): Promise<void>;
   // Probably to be retired or reimplemented in a different service

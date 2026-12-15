@@ -1,3 +1,4 @@
+import { CheckboxDetailFieldDirective, CheckboxWithDetailsComponent } from './component/checkbox-with-details.component';
 // Copyright (c) 2023 Queensland Cyber Infrastructure Foundation (http://www.qcif.edu.au/)
 //
 // GNU GENERAL PUBLIC LICENSE
@@ -45,6 +46,7 @@ import { RelatedObjectDataComponent } from './component/related-object-data.comp
 import { SaveButtonComponent } from './component/save-button.component';
 import { SaveStatusComponent } from './component/save-status.component';
 import { IntegrationStatusComponent } from './component/integration-status.component';
+import { VersionedPdfDownloadComponent } from './component/versioned-pdf-download.component';
 import { WorkspaceSelectorComponent } from './component/workspace.component';
 import { CancelButtonComponent } from './component/cancel-button.component';
 import { DeleteButtonComponent } from './component/delete-button.component';
@@ -82,6 +84,10 @@ import { ConfirmationDialogService } from './confirmation-dialog.service';
 import { ConfirmationDialogComponent } from './component/confirmation-dialog.component';
 import { RecordAuditLauncherComponent } from './record-audit/record-audit-launcher.component';
 import { FormConflictPresenterComponent } from './component/form-conflict-presenter.component';
+import { FormRuntimeActionsComponent } from './generation/form-runtime-actions.component';
+import { GenerationSidePanelComponent } from './generation/generation-side-panel.component';
+import { GenerationProvenanceBadgeComponent } from './generation/generation-provenance-badge.component';
+import { provideGenerationFeature } from './generation/state/providers';
 
 // Angular replaces ngDevMode with false in optimized builds, removing the provider and its code.
 declare const ngDevMode: boolean;
@@ -124,6 +130,8 @@ declare const ngDevMode: boolean;
     AccordionPanelComponent,
     DropdownInputComponent,
     CheckboxInputComponent,
+    CheckboxWithDetailsComponent,
+    CheckboxDetailFieldDirective,
     RadioInputComponent,
     DateInputComponent,
     QuestionTreeComponent,
@@ -142,6 +150,9 @@ declare const ngDevMode: boolean;
     ConfirmationDialogComponent,
     FormConflictPresenterComponent,
     RecordAuditLauncherComponent,
+    FormRuntimeActionsComponent,
+    GenerationSidePanelComponent,
+    GenerationProvenanceBadgeComponent,
   ],
   imports: [
     CommonModule,
@@ -150,6 +161,7 @@ declare const ngDevMode: boolean;
     RedboxPortalCoreServicesModule,
     RedboxPortalRecordsModule,
     I18NextPipe,
+    VersionedPdfDownloadComponent,
     BrowserAnimationsModule,
     BsDatepickerModule,
     TypeaheadModule,
@@ -170,8 +182,13 @@ declare const ngDevMode: boolean;
     provideStore(),
     provideEffects(),
     provideFormFeature(),
-    ...((typeof ngDevMode === 'undefined' || ngDevMode) ? [provideStoreDevtools({ maxAge: 25 })] : []),
+    provideGenerationFeature(),
+    ...(typeof ngDevMode === 'undefined' || ngDevMode ? [provideStoreDevtools({ maxAge: 25 })] : []),
   ],
   bootstrap: [FormComponent],
 })
 export class FormModule {}
+
+// Integration contract only: an SPA host must register this on its form route.
+export { formConflictCanDeactivateGuard } from './form-conflict-navigation.guard';
+export type { ConflictNavigationAwareForm } from './form-conflict-navigation.guard';

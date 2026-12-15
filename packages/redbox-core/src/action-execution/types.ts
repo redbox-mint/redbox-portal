@@ -98,7 +98,10 @@ export type RetryScheduleConfig =
     };
 
 export interface ActionExecutionDependencies {
-  /** Fork an explicitly owned legacy hook lifetime before invoking its body. */
+  /**
+   * Admit once and retain the returned lifetime through settlement, or reject
+   * without invoking. Without this owner, interruption tears down the adapter.
+   */
   runLegacyWork?<T>(operation: () => Promise<T>): Promise<T>;
   now?: () => Date;
   random?: () => number;
