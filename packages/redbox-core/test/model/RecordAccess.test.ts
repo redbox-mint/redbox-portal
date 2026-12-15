@@ -91,6 +91,40 @@ for (const mode of ['owned', 'host']) {
 
     for (const initialMatch of [false, true]) {
       const outcome = initialMatch ? 'grants' : 'denies';
+      it(outcome + ' using the same canonical role list for validation and lookup', () => {
+        const user = { roles: [editor] };
+        for (const method of ['hasViewAccess', 'hasEditAccess', 'hasTransitionRoleAuthorization'] as const) {
+          let reads = 0;
+          const active = {
+            id: brand.id,
+            get roles() {
+              const first = ++reads === 1;
+              return first === initialMatch ? [editor, other] : [other, editor];
+            },
+          } as BrandingModel;
+          const granted = method === 'hasTransitionRoleAuthorization'
+            ? api[method](step(['Editor']), user, active)
+            : api[method](active, user, user.roles, record);
+          assert.equal(granted, initialMatch);
+          assert.equal(reads, 1);
+        }
+      });
+
+      it(outcome + ' using the first nested authorization even when flat grants differ', () => {
+        for (const method of ['hasViewAccess', 'hasEditAccess'] as const) {
+          let reads = 0;
+          const source = {
+            authorization_edit: initialMatch ? 'other' : 'Sam',
+            get authorization() {
+              const first = ++reads === 1;
+              return { edit: first === initialMatch ? 'Sam' : 'other' };
+            },
+          };
+          assert.equal(api[method](brand, { username: 'Sam' }, [], source), initialMatch);
+          assert.equal(reads, 1);
+        }
+      });
+
       it(outcome + ' view and edit using the first membership ID across grants', () => {
         for (const method of ['hasViewAccess', 'hasEditAccess'] as const) {
           let reads = 0;

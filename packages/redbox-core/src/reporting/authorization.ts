@@ -17,8 +17,10 @@ export function recordRoleNames(brand: BrandingModel, roles: readonly RoleIdenti
   });
 }
 const values = (value: unknown): unknown[] => (Array.isArray(value) ? value : value == null ? [] : [value]);
-export const canonicalBrandRole: BrandRoleLookup = (brand, name) =>
-  Array.isArray(brand?.roles) ? brand.roles.find(role => role?.name === name) : undefined;
+export const canonicalBrandRole: BrandRoleLookup = (brand, name) => {
+  const roles = brand?.roles;
+  return Array.isArray(roles) ? roles.find(role => role?.name === name) : undefined;
+};
 
 export function recordHasAccess(
   brand: BrandingModel,
@@ -28,10 +30,8 @@ export function recordHasAccess(
   editOnly = false,
   resolveRole: BrandRoleLookup = canonicalBrandRole
 ): boolean {
-  const auth =
-    record.authorization && typeof record.authorization === 'object'
-      ? (record.authorization as Record<string, unknown>)
-      : undefined;
+  const { authorization } = record;
+  const auth = authorization && typeof authorization === 'object' ? (authorization as Record<string, unknown>) : undefined;
   const actorRoleId = actorRoleIdReader();
   const permission = (name: string) => values(auth ? auth[name] : record[`authorization_${name}`]);
   return (
