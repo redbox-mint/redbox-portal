@@ -22,7 +22,7 @@ import { relatedMetadataSchema } from '../../api-routes/groups/related-records';
 // with this program; if not, write to the Free Software Foundation, Inc.,
 // 51 Franklin Street, Fifth Floor, Boston, MA 02110-1301 USA.
 
-import { deletedRecordSummary } from '../../DeletedRecordSummary';
+import { RecordLists } from '../../records/RecordLists';
 import { pipeline } from 'node:stream/promises';
 import { firstValueFrom, from } from 'rxjs';
 import * as path from 'path';
@@ -91,7 +91,6 @@ import {
   parsePublicRecordConcurrencyRequest,
   recordConcurrencyRequestFailureResponse,
   recordRepresentationConcurrency,
-  recordRepresentationRevision,
   recordSaveResultHeaderOption,
   recordSaveResultHeaders,
 } from '../../RecordHttpConcurrency';
@@ -1481,16 +1480,7 @@ export namespace Controllers {
      */
 
     private getDocMetadata(doc: { [key: string]: unknown }) {
-      const metadata: { [key: string]: unknown } = {};
-      for (const key in doc) {
-        if (key.indexOf('authorization_') != 0 && key.indexOf('metaMetadata_') != 0) {
-          metadata[key] = doc[key];
-        }
-        if (key == 'authorization_editRoles') {
-          metadata[key] = doc[key];
-        }
-      }
-      return metadata;
+      return RecordLists.docMetadata(doc);
     }
 
     protected async getRecords(
@@ -1507,25 +1497,16 @@ export namespace Controllers {
       fieldNames: unknown = undefined,
       filterString: unknown = undefined
     ) {
-      const username = (user as globalThis.Record<string, unknown>).username;
-      if (!_.isUndefined(recordType) && !_.isEmpty(recordType)) {
-        recordType = (recordType as string).split(',');
-      }
-      if (packageType != null && !_.isEmpty(packageType)) {
-        packageType = (packageType as string).split(',');
-      }
-      if (start == null) {
-        start = 0;
-      }
-      if (rows == undefined) {
-        rows = 10;
-      }
-      const results = await this.RecordsService.getRecords(
+      const lists = new RecordLists({
+        records: this.RecordsService,
+        log: sails.log,
+      });
+      return lists.api(
         workflowState,
         recordType,
         start,
         rows,
-        username,
+        user,
         roles,
         brand,
         editAccessOnly,
@@ -1534,35 +1515,6 @@ export namespace Controllers {
         fieldNames,
         filterString
       );
-      sails.log.debug(results);
-      const apiReponse: ListAPIResponse<unknown> = new ListAPIResponse();
-      const totalItems = results.totalItems;
-      const startIndex = start as number;
-      const noItems = rows as number;
-      const pageNumber = Math.floor(startIndex / noItems + 1);
-
-      apiReponse.summary.numFound = totalItems;
-      apiReponse.summary.start = startIndex;
-      apiReponse.summary.page = pageNumber;
-
-      const items = [];
-      const docs = results['items'];
-
-      for (let i = 0; i < docs.length; i++) {
-        const doc = docs[i] as globalThis.Record<string, unknown>;
-        const item: { [key: string]: unknown } = {};
-        item['oid'] = doc['redboxOid'];
-        item['revision'] = recordRepresentationRevision(doc);
-        const docMetadata = (doc['metadata'] ?? {}) as globalThis.Record<string, unknown>;
-        item['title'] = docMetadata['title'];
-        item['metadata'] = docMetadata;
-        item['dateCreated'] = doc['dateCreated'];
-        item['dateModified'] = doc['lastSaveDate'];
-        item['hasEditAccess'] = this.RecordsService.hasEditAccess(brand, user, roles, doc);
-        items.push(item);
-      }
-      apiReponse.records = items;
-      return apiReponse;
     }
 
     protected async getDeletedRecords(
@@ -1580,25 +1532,17 @@ export namespace Controllers {
       filterString: unknown = undefined,
       deletionFilters?: { deletedWithin?: string; deletedBy?: string }
     ) {
-      const username = (user as globalThis.Record<string, unknown>).username;
-      if (!_.isUndefined(recordType) && !_.isEmpty(recordType)) {
-        recordType = (recordType as string).split(',');
-      }
-      if (packageType != null && !_.isEmpty(packageType)) {
-        packageType = (packageType as string).split(',');
-      }
-      if (start == null) {
-        start = 0;
-      }
-      if (rows == undefined) {
-        rows = 10;
-      }
-      const results = await this.RecordsService.getDeletedRecords(
+      const lists = new RecordLists({
+        records: this.RecordsService,
+        log: sails.log,
+        translate: key => TranslationService.t(key),
+      });
+      return lists.apiDeleted(
         workflowState,
         recordType,
         start,
         rows,
-        username,
+        user,
         roles,
         brand,
         editAccessOnly,
@@ -1606,51 +1550,8 @@ export namespace Controllers {
         sort,
         fieldNames,
         filterString,
-        undefined,
         deletionFilters
       );
-      sails.log.debug(results);
-      const apiReponse: ListAPIResponse<unknown> = new ListAPIResponse();
-      const totalItems = results.totalItems;
-      const startIndex = start as number;
-      const noItems = rows as number;
-      const pageNumber = Math.floor(startIndex / noItems + 1);
-
-      apiReponse.summary.numFound = totalItems;
-      apiReponse.summary.start = startIndex;
-      apiReponse.summary.page = pageNumber;
-
-      const items = [];
-      const docs = results['items'];
-
-      for (let i = 0; i < docs.length; i++) {
-        const doc = docs[i] as globalThis.Record<string, unknown>;
-        const item: { [key: string]: unknown } = {};
-        const deletedRecord = (doc['deletedRecordMetadata'] ?? {}) as globalThis.Record<string, unknown>;
-        const deletedRecordMetadata = (deletedRecord['metadata'] ?? {}) as globalThis.Record<string, unknown>;
-        Object.assign(item, deletedRecordSummary(doc, (brand as BrandingModel).id, key => TranslationService.t(key)));
-        item['oid'] = doc['redboxOid'];
-        item['revision'] = recordRepresentationRevision(doc);
-        item['lifecycleState'] = doc['lifecycleState'] ?? 'deleted';
-        const lifecycleOperation = (doc['lifecycleOperation'] ?? {}) as globalThis.Record<string, unknown>;
-        if (Object.keys(lifecycleOperation).length > 0) {
-          item['lifecycle'] = {
-            kind: lifecycleOperation['kind'],
-            attempts: lifecycleOperation['attempts'],
-            startedAt: lifecycleOperation['startedAt'],
-            updatedAt: lifecycleOperation['updatedAt'],
-            ...(lifecycleOperation['errorCode'] ? { errorCode: lifecycleOperation['errorCode'] } : {}),
-          };
-        }
-        item['title'] = deletedRecordMetadata['title'];
-        item['deletedRecord'] = deletedRecord;
-        item['dateCreated'] = doc['dateCreated'];
-        item['dateModified'] = doc['lastSaveDate'];
-        item['dateDeleted'] = doc['dateDeleted'];
-        items.push(item);
-      }
-      apiReponse.records = items;
-      return apiReponse;
     }
 
     public listRecords(req: Sails.Req, res: Sails.Res) {
