@@ -1,5 +1,5 @@
 import { figshareAdminId } from '../../services/figshare-v2/admin-decision';
-import { inspectionSchema, reconciliationSchema } from '../../services/figshare-v2/admin-panel';
+import { inspectionSchema, queueInput, queueSchema, reconciliationSchema } from '../../services/figshare-v2/admin-panel';
 import { defineApiRoute } from '../define';
 import { responseField } from '../schemas/common';
 import { z } from '../zod-openapi';
@@ -39,8 +39,15 @@ export const figshareAdminPreviewInput = z.discriminatedUnion('action', [
 ]);
 export type FigshareAdminPreviewInput = z.infer<typeof figshareAdminPreviewInput>;
 
+const brandParams = z.strictObject({ branding: z.string().min(1), portal: z.string().min(1) });
+const recordParams = brandParams.extend({
+  // oxlint-disable-next-line no-control-regex -- reject C0 and C1 controls in decoded OIDs
+  oid: z.string().min(1).max(256).regex(/^[^\x00-\x1f\x7f-\x9f\s/\\]+$/)
+});
+
 function recordRoute(action: string, suffix: string, summary: string, body?: z.ZodType) {
-  const result = action === 'inspect' ? inspectionSchema : action === 'reconcile' ? reconciliationSchema : null;
+  const queue = action === 'queue';
+  const result = queue ? queueSchema : action === 'inspect' ? inspectionSchema : action === 'reconcile' ? reconciliationSchema : null;
   const responses: Record<number, ReturnType<typeof responseField>> = {};
   if (result) responses[200] = responseField(z.object({ data: result, meta: z.object({}) }), summary);
   if (action === 'reconcile') {
@@ -49,7 +56,7 @@ function recordRoute(action: string, suffix: string, summary: string, body?: z.Z
   }
   return defineApiRoute({
     method: body ? 'post' : 'get',
-    path: '/:branding/:portal/api/figshare-admin/records/:oid' + suffix,
+    path: '/:branding/:portal/api/figshare-admin/records' + (queue ? '' : '/:oid' + suffix),
     controller: 'webservice/FigshareAdminController', action,
     // Sails' global CSRF hook runs before policies. figshareAdminSession spends the
     // same session token after the disabled-brand 404 and before any account lookup.
@@ -60,10 +67,8 @@ function recordRoute(action: string, suffix: string, summary: string, body?: z.Z
     description: 'Brand Admin browser session and current record view and edit rights required. All POSTs require a session CSRF header. Responses are no-store.',
     request: {
       strictInput: true,
-      params: z.strictObject({ branding: z.string().min(1), portal: z.string().min(1),
-        // oxlint-disable-next-line no-control-regex -- reject C0 and C1 controls in decoded OIDs
-        oid: z.string().min(1).max(256).regex(/^[^\x00-\x1f\x7f-\x9f\s/\\]+$/) }),
-      query: empty,
+      params: queue ? brandParams : recordParams,
+      query: queue ? queueInput : empty,
       ...(body ? {
         headers: z.object({ 'content-type': jsonContentType }),
         body: { required: true, content: { 'application/json': { schema: body } } },
@@ -82,6 +87,7 @@ function recordRoute(action: string, suffix: string, summary: string, body?: z.Z
 }
 
 export const figshareAdminApiRoutes = [
+  recordRoute('queue', '', 'List authorised local Figshare synchronisation records'),
   recordRoute('inspect', '', 'Inspect local Figshare synchronisation'),
   recordRoute('reconcile', '/reconcile', 'Reconcile draft evidence', figshareAdminSnapshotInput),
   recordRoute('preview', '/previews', 'Review a Figshare correction', figshareAdminPreviewInput),

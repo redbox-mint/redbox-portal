@@ -35,6 +35,9 @@ import {
   StorageService,
   type FigshareArticleScope,
   MongoFigshareAdminPreviewStore,
+  ensureFigshareQueueIndexes,
+  mongoQueueRecords,
+  type FigshareQueueRead,
   isRecordFilterFieldPath,
   type RecordQueryOptions,
   StorageServiceResponse,
@@ -397,6 +400,7 @@ export namespace Services {
       'getMeta',
       'setRecordFields',
       'getFigshareAdminPreviewStore',
+      'figshareQueueRecords',
       'scanFigshareRecords',
       'findFigshareArticleRecords',
       'hasFigshareArticleReference',
@@ -1019,6 +1023,7 @@ export namespace Services {
       );
       await this.createIndices(this.db);
       await this.getFigshareAdminPreviewStore().ensureIndexes();
+      await ensureFigshareQueueIndexes(this.db, Record.tableName);
       this.gridFsBucket = new GridFSBucket(this.db);
       this.recordCol = recordCol;
       this.deletedRecordCol = this.db.collection<MongoRecordDocument>(DeletedRecord.tableName);
@@ -2338,6 +2343,10 @@ export namespace Services {
 
     public getFigshareAdminPreviewStore() {
       return new MongoFigshareAdminPreviewStore(this.db);
+    }
+
+    public async figshareQueueRecords(request: FigshareQueueRead) {
+      return mongoQueueRecords(this.recordCol, request);
     }
 
     public async scanFigshareRecords(afterOid: string, limit: number): Promise<RecordModel[]> {

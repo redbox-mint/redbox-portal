@@ -7,6 +7,7 @@ import { assertRecordFieldPaths } from '../../RecordWriteOptions';
 import type { FigshareSyncModel, FigshareBinding } from '../../model/storage/FigshareSyncModel';
 import type { RecordModel, UserModel } from './types';
 import type { BrandingModel } from '../../model/storage/BrandingModel';
+import type { FigshareReview } from './admin-preview-store';
 import { getSyncStore } from './worker';
 import { resolveFigsharePublishingConfig, type ResolvedFigsharePublishingConfigData } from './config';
 import { createRunContext } from './context';
@@ -69,9 +70,9 @@ function configuration(record: RecordModel) {
 }
 
 export function readOnly<T>(binding: FigshareBinding | undefined, read: () => Promise<T>,
-  options: Pick<FigshareExecution, 'recovery' | 'rejectRedirects'> = {}) {
+  options: Partial<Pick<FigshareExecution, 'recovery' | 'rejectRedirects' | 'signal'>> = {}) {
   const refuse = async (): Promise<never> => { throw new FigshareAdminError('invalid_input'); };
-  return figshareExecution.run({ binding, ...options, signal: new AbortController().signal, guard: refuse, metadata: refuse }, read);
+  return figshareExecution.run({ binding, signal: new AbortController().signal, ...options, guard: refuse, metadata: refuse }, read);
 }
 
 export function providerId(value: unknown): string {
@@ -158,10 +159,12 @@ async function verifyWebReferences(brandId: string, namespace: string, oid: stri
 
 async function verifyCorrection(
   plan: CorrectionPlan, binding: FigshareBinding | undefined, { config, accountId, client }: Verification,
-  legacyBindingsCounted: boolean
+  legacy: Parameters<typeof verifyExclusiveArticle>[3], signal?: AbortSignal
 ): Promise<CorrectionEffect> {
   const namespace = apiNamespace(config);
   const { action } = plan;
+  const read = <T>(target: FigshareBinding | undefined, get: () => Promise<T>) =>
+    readOnly(target, get, signal ? { signal } : {});
   switch (action) {
     case 'resume':
       return { action, work: 'sync', policyRequired: true };
@@ -169,7 +172,7 @@ async function verifyCorrection(
       return { action, work: 'sync', policyRequired: true, clearPendingMetadata: true };
     case 'confirm-publication-return': {
       const { publish, articleId } = plan;
-      const article = await readOnly(binding, () => client.getArticle(articleId));
+      const article = await read(binding, () => client.getArticle(articleId));
       if (providerId(article.id) !== articleId) throw new FigshareAdminError('article_mismatch');
       if (observedPublished(article) && Number(article.version ?? 0) > publish.previousVersion)
         throw new FigshareAdminError('newer_version_visible');
@@ -184,7 +187,7 @@ async function verifyCorrection(
     case 'resume-upload': {
       const { receiptIndex, receipt, fileId, articleId } = plan;
       const url = `${namespace}/account/articles/${providerId(articleId)}/files/${fileId}`;
-      const descriptor = await readOnly(binding, () => client.getLocation(url));
+      const descriptor = await read(binding, () => client.getLocation(url));
       const available = ['available', 'completed'].includes(String(descriptor.status).toLowerCase());
       const checksum = available ? descriptor.computed_md5 : descriptor.supplied_md5;
       if (Number(descriptor.size) !== receipt.size || !receipt.md5 || String(checksum).toLowerCase() !== receipt.md5)
@@ -200,13 +203,13 @@ async function verifyCorrection(
       if (config.impersonation?.enabled && config.impersonation.operations.read === 'owner' && !ownerId)
         throw new FigshareAdminError('owner_id_required');
       const target = ownerId ? { namespace, accountId, ownerId, articleId } : undefined;
-      const article = await readOnly(target, () => client.getArticle(articleId));
+      const article = await read(target, () => client.getArticle(articleId));
       if (providerId(article.id) !== articleId) throw new FigshareAdminError('article_mismatch');
       if (ownerId && String(article.account_id ?? '') !== ownerId) throw new FigshareAdminError('owner_mismatch');
-      const verifiedOwner = providerId(article.account_id ?? accountId);
+      const verifiedOwner = providerId(typeof legacy === 'object' ? article.account_id : article.account_id ?? accountId);
       if (existing && existing.ownerId !== verifiedOwner) throw new FigshareAdminError('owner_change');
       // The CLI migration's first pass has already counted the legacy references.
-      await verifyExclusiveArticle(config, oid, articleId, legacyBindingsCounted ? 'counted' : 'optional');
+      await verifyExclusiveArticle(config, oid, articleId, legacy);
       return { action, work: plan.observe ? 'observe' : 'none',
         clearPublication: plan.clearPublication, articleId: article.id, ownerId: verifiedOwner,
         publication: observedPublished(article), embargoed: article.is_embargoed === true };
@@ -261,43 +264,116 @@ function applyEffect(state: FigshareSyncModel, effect: CorrectionEffect, config:
   }
 }
 
-/** A CLI apply performs its own verification. Never accept a caller-supplied decision for commit. */
-async function commitCorrection(
-  principal: FigshareAdminPrincipal, request: Correction, before: FigshareSyncModel | null,
-  verification: Verification, plan: CorrectionPlan, effect: CorrectionEffect, commit: Commit
+async function verifyAccount(record: RecordModel, config: ResolvedFigsharePublishingConfigData,
+  state: FigshareSyncModel | null, signal?: AbortSignal) {
+  const client = adminClient(record, config);
+  const account = await readOnly(undefined, () => client.getAccount!(), signal ? { signal } : {});
+  const accountId = providerId(account.id);
+  const namespace = apiNamespace(config);
+  if (state?.binding && (state.binding.namespace !== namespace || state.binding.accountId !== accountId))
+    throw new FigshareAdminError('account_mismatch');
+  if (state?.create && !state.binding?.articleId) verifyCreateContext(state.create, namespace, accountId, state.binding);
+  return { client, accountId, config };
+}
+
+function bindingEvidence(effect: CorrectionEffect, verified: Verification): NonNullable<FigshareReview['binding']> {
+  if (effect.action !== 'link' && effect.action !== 'relink') throw new FigshareAdminError('invalid_input');
+  return { namespace: apiNamespace(verified.config), accountId: verified.accountId,
+    articleId: providerId(effect.articleId), ownerId: effect.ownerId };
+}
+
+/** The same account, owner and article checks run when creating the review and under the lease. */
+export async function reviewArticleBinding(record: RecordModel, state: FigshareSyncModel | null,
+  request: Extract<Correction, { action: 'link' | 'relink' }>) {
+  const brandId = record.metaMetadata.brandId;
+  checkAdminState(state, brandId, request.action);
+  const plan = planCorrection(request, state);
+  try {
+    const verified = await verifyAccount(record, configuration(record), state);
+    const effect = await verifyCorrection(plan, state?.binding, verified, { brandId });
+    return bindingEvidence(effect, verified);
+  } catch (error) {
+    if (error instanceof FigshareHttpError) throw new FigshareAdminError('provider_unavailable');
+    if (error instanceof FigshareRepairRequired) throw new FigshareAdminError('evidence_unmet');
+    throw error;
+  }
+}
+
+type GuardedCommit = Commit & (
+  | { cli: { verification: Verification; effect: CorrectionEffect; legacy: 'counted' | 'optional'; record: RecordModel } }
+  | { previewId: string; review: FigshareReview; checkRecord: (record: RecordModel) => void }
+);
+
+/** Both adapters re-derive the effect under the lease. A review authorises only its original target. */
+export async function commitCorrection(
+  principal: FigshareAdminPrincipal, request: Correction, before: FigshareSyncModel | null, commit: GuardedCommit
 ): Promise<FigshareSyncModel> {
   const { oid } = request;
   const { brandId, user } = principal;
   const store = getSyncStore();
   await store.ensureIndexes();
-  await store.initialise(oid, brandId);
   const owner = `admin:${randomUUID()}`;
-  const lock = await store.collection.updateOne({ oid, brandId, leaseUntil: { $lte: Date.now() } },
-    { $set: { leaseOwner: owner, leaseUntil: Date.now() + 120000 }, $inc: { revision: 1 } });
-  if (!lock.matchedCount) throw new FigshareAdminError('lease_active');
+  const revision = 'cli' in commit ? before?.revision ?? null : commit.review.syncRevision;
+  const locked = await store.claimAdmin(oid, brandId, revision, owner, 120000);
+  if (!locked) throw new FigshareAdminError('stale_snapshot');
   try {
-    const current = await commit.reloadUser();
-    if (current.id !== user.id || current.username !== user.username) throw new FigshareAdminError('stale_snapshot');
-    const fresh = await loadRecord(oid, current, brandId);
-    const latest = configuration(fresh);
-    if (!isDeepStrictEqual(latest, verification.config)) throw new FigshareAdminError('stale_snapshot');
-    return await store.change(oid, state => {
-      const currentPlan = planCorrection(request, state);
-      if (state.brandId !== brandId || !isDeepStrictEqual(state.binding, before?.binding) ||
-          !isDeepStrictEqual(state.create, before?.create) || !isDeepStrictEqual(state.pendingMetadata, before?.pendingMetadata) ||
-          !isDeepStrictEqual(currentPlan, plan) ||
-          ('file' in effect && !isDeepStrictEqual(state.receipts, before?.receipts)))
+    if (before && !isDeepStrictEqual(locked, { ...before, revision: before.revision + 1,
+      leaseOwner: owner, leaseUntil: locked.leaseUntil })) throw new FigshareAdminError('stale_snapshot');
+
+    async function reload() {
+      const current = await commit.reloadUser();
+      if (current.id !== user.id || current.username !== user.username) throw new FigshareAdminError('stale_snapshot');
+      const fresh = await loadRecord(oid, current, brandId);
+      if ('cli' in commit) {
+        const { record, verification } = commit.cli;
+        if (fresh.recordVersion !== record.recordVersion || fresh.incarnationId !== record.incarnationId ||
+            !isDeepStrictEqual(fresh.figshareSyncIntent, record.figshareSyncIntent) ||
+            !isDeepStrictEqual(configuration(fresh), verification.config)) throw new FigshareAdminError('stale_snapshot');
+      } else commit.checkRecord(fresh);
+      return fresh;
+    }
+
+    return await store.change(oid, async state => {
+      if (!isDeepStrictEqual(state, locked)) {
+        // Preserve the CLI's action-specific refusal when a prerequisite was removed.
+        if ('cli' in commit) planCorrection(request, state);
         throw new FigshareAdminError('stale_snapshot');
-      applyEffect(state, effect, latest, verification.accountId);
+      }
+      const plan = planCorrection(request, state);
+      const fresh = await reload();
+      const remaining = locked.leaseUntil - Date.now();
+      if (remaining <= 0) throw new FigshareAdminError('stale_snapshot');
+      const signal = AbortSignal.timeout(remaining);
+      const verified = await verifyAccount(fresh, configuration(fresh), state, signal);
+      // Check access again before reading the article, including after a slow account read.
+      if (request.action === 'confirm-publication-return') await reload();
+      const effect = await verifyCorrection(plan, state.binding, verified, 'cli' in commit ? commit.cli.legacy : { brandId }, signal);
+      if ('cli' in commit) {
+        if (verified.accountId !== commit.cli.verification.accountId || !isDeepStrictEqual(effect, commit.cli.effect))
+          throw new FigshareAdminError('stale_snapshot');
+      } else if (effect.action === 'link' || effect.action === 'relink') {
+        if (!isDeepStrictEqual(commit.review.binding, bindingEvidence(effect, verified)))
+          throw new FigshareAdminError('stale_snapshot');
+      } else if (effect.action === 'resume-upload' && effect.file.available) {
+        throw new FigshareAdminError('receipt_mismatch');
+      }
+      // A save or a permission/configuration change can occur during the provider reads.
+      await reload();
+      applyEffect(state, effect, verified.config, verified.accountId);
       const confirmedAttempt = request.action === 'confirm-metadata-settlement' ? request.attempt :
         request.action === 'confirm-publication-return' ? request.submittedAt : undefined;
       state.corrections = [...(state.corrections ?? []).slice(-49), {
-        at: new Date().toISOString(), actor: current.username, action: commit.auditAction,
-        articleId: state.binding?.articleId, confirmedAttempt
+        at: new Date().toISOString(), actor: user.username, action: commit.auditAction,
+        articleId: state.binding?.articleId, confirmedAttempt,
+        ...('cli' in commit ? {} : {
+          correctionRef: commit.previewId, actorId: user.id, reason: commit.review.input.reason,
+          attestations: Object.keys(commit.review.input.acknowledgements),
+          ...('fileId' in request ? { fileId: request.fileId, receiptKey: request.receipt } : {})
+        })
       }];
-    }, owner);
+    }, owner, locked);
   } catch (error) {
-    if (error instanceof FigshareAdminError && ['forbidden_role', 'record_not_found'].includes(error.code))
+    if ('cli' in commit && error instanceof FigshareAdminError && ['forbidden_role', 'record_not_found'].includes(error.code))
       throw new FigshareAdminError('stale_snapshot');
     throw error;
   } finally { await store.release(oid, owner); }
@@ -319,22 +395,19 @@ async function runRecord(
     ({ decision, state: row, sourceIntent: record.figshareSyncIntent });
   if (action === 'inspect') return result({ action, target, work: 'none' });
   const config = configuration(record);
-  const client = adminClient(record, config);
-  const accountId = providerId((await client.getAccount!()).id);
-  const namespace = apiNamespace(config);
-  if (state?.binding && (state.binding.namespace !== namespace || state.binding.accountId !== accountId))
-    throw new FigshareAdminError('account_mismatch');
-  if (state?.create && !state.binding?.articleId) verifyCreateContext(state.create, namespace, accountId, state.binding);
+  const verification = await verifyAccount(record, config, state);
+  const { client } = verification;
   if (action === 'reconcile') {
     const create = state?.create;
     const match = create && await readOnly(create.binding, () => recoverCreate(client, create), { recovery: true });
     if (match) providerId(match.id);
     return result({ action, target, work: 'none', candidateId: match?.id });
   }
-  const verification = { config, client, accountId };
+  const legacy = legacyBindingsCounted ? 'counted' : 'optional';
   const plan = planCorrection(request, state);
-  const effect = await verifyCorrection(plan, state?.binding, verification, legacyBindingsCounted);
-  const row = commit ? await commitCorrection({ user, brandId }, request, state, verification, plan, effect, commit) : state;
+  const effect = await verifyCorrection(plan, state?.binding, verification, legacy);
+  const row = commit ? await commitCorrection({ user, brandId }, request, state,
+    { ...commit, cli: { verification, effect, legacy, record } }) : state;
   return result({ target, accountVerified: true, ...effect }, row);
 }
 

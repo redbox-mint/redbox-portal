@@ -75,3 +75,27 @@ export const reconciliationSchema = z.discriminatedUnion('outcome', [
   z.strictObject({ outcome: z.literal('ambiguous'), count: count.min(2) })
 ]);
 export type DraftReconciliation = z.infer<typeof reconciliationSchema>;
+
+const operation = z.enum(['publication', 'metadata', 'files', 'binding']);
+const errorCategory = z.enum(['repair', 'configuration', 'provider', 'permissions']);
+const cursor = z.string().min(40).max(2048).regex(/^[A-Za-z0-9_-]+$/);
+const summary = inspectionSchema.shape.summary;
+export const queueInput = z.strictObject({
+  // oxlint-disable-next-line no-control-regex -- reject controls before trimming
+  query: z.string().max(256).regex(/^[^\x00-\x1f\x7f-\x9f]+$/).trim().min(1).optional(),
+  status: z.enum([...status.options, 'configuration_error', 'needs_repair']).optional(),
+  operation: operation.optional(), publication: summary.shape.publication.optional(), errorCategory: errorCategory.optional(),
+  cursor: cursor.optional(), limit: z.string().regex(/^(?:[1-9][0-9]?|100)$/).optional()
+});
+export type QueueInput = z.infer<typeof queueInput>;
+export const queueRow = summary.pick({
+  oid: true, title: true, hasSyncRow: true, status: true, articleId: true, publication: true,
+  observedAt: true, blockingReason: true
+}).extend({ operation: operation.nullable(), errorCategory: errorCategory.nullable() });
+export type QueueRow = z.infer<typeof queueRow>;
+export const queueSchema = z.strictObject({
+  rows: z.array(queueRow).max(100), nextCursor: cursor.nullable(), partial: z.boolean(),
+  total: count.optional(),
+  counts: z.strictObject({ all: count, needsRepair: count, waiting: count, synced: count }).optional()
+});
+export type QueuePage = z.infer<typeof queueSchema>;

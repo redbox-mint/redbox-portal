@@ -86,3 +86,33 @@ The fixed mirror recovers the unique receipt before selecting entries. Ambiguity
 With Node 24.22.1, OpenJDK 21.0.13.1 and the pinned tools, TLC exhausted 47 distinct states for publication, 74 for handover and 24 for cleanup without violating `safe`. All six previous counterexamples reproduced under `unsafeStep`. The eight deterministic examples passed.
 
 The [Mongo and HTTP tests](../../../packages/redbox-core/test/services/figshare-queued.test.ts) cover delayed replies, competing work, pre-send refusals and attempt-specific admin recovery. The [asset tests](../../../packages/redbox-core/test/services/figshare-managed-assets.test.ts) cover deletion during reselection and the receipt key disappearing from a projected URL. The fixtures do not establish live provider behavior or which form serializers lose keys.
+
+### Reviewed administration corrections
+
+[Preview.qnt](Preview.qnt) covers the separate preview and sync writes in
+[admin-commit.ts](../../../packages/redbox-core/src/services/figshare-v2/admin-commit.ts).
+A claim spends one review. The lease advances the reviewed revision once, including
+an exclusive insert for reviewed absence. A competing writer can advance the
+revision after verification, or the lease can expire. The sync CAS records work
+and correction evidence together. A crash can leave the preview applying, and
+the bounded correction history can later evict that evidence. Recovery reads
+the correction without starting another attempt.
+
+Two callers compete for one review and one target. An independent worker can
+claim the lease before either caller or take over an expired lease. One source
+import may also change the revision. Expiry and lease loss remain in the safety
+history even if a later transition changes the preview state. Only a successful
+claim enables work. Either caller can recover a committed result. The model
+combines successful release with commit. It cannot establish atomicity
+between a separate record or provider read and the sync CAS, or eventual resolution
+after a crash. The [Mongo tests](../../../packages/redbox-core/test/services/figshare-admin-commit.test.ts)
+exercise real claims, the exclusive insert, changed evidence, late publication
+visibility and failures on either side of the outcome write.
+
+TLC exhausted 154 distinct states at depth 10 for `safe` (505 generated).
+Each preview produced at most one effect, and no invalidated review changed
+the target. The two negative controls reproduced duplicate work after replay
+and a stale write. The five deterministic examples cover recovery, eviction,
+a competing import, worker takeover and an expired claim that violates safety.
+In separate mutation checks, allowing an expired claim, allowing a second
+claim during apply and removing the final owner check each violated `safe`.

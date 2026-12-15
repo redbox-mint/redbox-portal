@@ -1,6 +1,7 @@
 import { createHash, randomBytes } from 'node:crypto';
 import type { Collection, Db } from 'mongodb';
 import type { FigshareAdminPreviewInput } from '../../api-routes/groups/figshare-admin';
+import type { FigshareBinding } from '../../model/storage/FigshareSyncModel';
 import type { FigshareAdminReason } from './admin-decision';
 
 const reviewMs = 10 * 60 * 1000;
@@ -16,6 +17,8 @@ export interface FigshareReview {
   readonly input: Readonly<FigshareAdminPreviewInput>;
   /** Null requires an exclusive first insert. The snapshot also covers the record, policies and configuration. */
   readonly syncRevision: number | null;
+  /** Provider evidence captured by the server for link and relink, even if the operator omitted the owner. */
+  readonly binding?: Readonly<Required<Pick<FigshareBinding, 'namespace' | 'articleId' | 'accountId' | 'ownerId'>>>;
 }
 
 export type FigsharePreviewOutcome =
@@ -114,6 +117,7 @@ export class MongoFigshareAdminPreviewStore implements FigshareAdminPreviewStore
         Object.freeze(row.review.input.arguments);
         Object.freeze(row.review.input.acknowledgements);
         Object.freeze(row.review.input);
+        if (row.review.binding) Object.freeze(row.review.binding);
         const review = Object.freeze(row.review);
         if (row.state === 'ready') return { state: row.state, review, expiresAt: row.expiresAt };
         return row.claimedAt ? { state: row.state, review, claimedAt: row.claimedAt } : null;

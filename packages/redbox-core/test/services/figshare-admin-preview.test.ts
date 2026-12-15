@@ -40,7 +40,7 @@ mongoDescribe('Figshare administration previews', function () {
   afterEach(async () => {
     await fixture.close();
     await db.dropDatabase();
-    assert.deepEqual(fixture.requests, []);
+    assert.ok(fixture.requests.every(r => r.method === 'GET' && ['/account', '/account/articles/55'].includes(r.path)));
   });
   after(async () => { await client.close(); });
 
@@ -62,6 +62,11 @@ mongoDescribe('Figshare administration previews', function () {
     assert.deepEqual(claimed, ready.review);
     assert.ok(Object.isFrozen(claimed.input) && Object.isFrozen(claimed.input.arguments));
     assert.ok(Object.isFrozen(claimed.input.acknowledgements));
+    assert.deepEqual(claimed.binding, {
+      namespace: fixture.config.connection.baseUrl, accountId: '1', ownerId: '101', articleId: '55'
+    });
+    assert.ok(Object.isFrozen(claimed.binding));
+    assert.deepEqual(fixture.requests.map(r => r.path), ['/account', '/account/articles/55', '/account', '/account/articles/55']);
     assert.equal(await fixture.store.get(oid), null);
     assert.equal((await fixture.records.findOne({ redboxOid: oid }))!.recordVersion, 17);
   });
@@ -106,6 +111,12 @@ mongoDescribe('Figshare administration previews', function () {
     } }), false);
     // Even a change before the scoped lookup invalidates the opaque ID.
     await collection().updateOne({ _id: previewId }, { $set: { 'review.input.arguments.articleId': '77' } });
+    assert.equal(await previews().claim(previewId), null);
+  });
+
+  it('invalidates a review if its verified binding evidence is edited', async () => {
+    const { previewId } = await previews().create(await input());
+    await collection().updateOne({ _id: previewId }, { $set: { 'review.binding.ownerId': '202' } });
     assert.equal(await previews().claim(previewId), null);
   });
 

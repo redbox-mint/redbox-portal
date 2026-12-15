@@ -12,7 +12,9 @@ sha256=8ac8488422c30d552735bae11b92a2d014d8e02e8608702acc08f9a2d8a9abb2
 cache=${XDG_CACHE_HOME:-"$HOME/.cache"}/figshare-model
 archive="$cache/apalache-$version.tgz"
 work=$(mktemp -d)
-trap 'rm -rf "$work"' EXIT
+if [[ -z "${FIGSHARE_MODEL_KEEP_WORK:-}" ]]; then
+  trap 'rm -rf "$work"' EXIT
+fi
 export QUINT_HOME="$work/quint"
 dist="$QUINT_HOME/apalache-dist-$version"
 mkdir -p "$cache" "$dist"
@@ -66,3 +68,4 @@ checkModel() {
 checkModel Publish atomicPublication noFalseConfirmation noDuplicateReset
 checkModel Handover metadataCurrent filePresent
 checkModel Cleanup preserveSelection
+checkModel Preview atMostOnce noInvalidatedWrite

@@ -108,5 +108,18 @@ export interface FigshareSyncModel {
   error?: { kind?: FigshareIntentKind; category: string; message: string; count: number; firstAt: string; lastAt: string; terminal: boolean };
   audit?: IntegrationAuditContext | null;
   auditClosed?: boolean;
-  corrections?: Array<{ at: string; actor: string; action: string; articleId?: string; confirmedAttempt?: string }>;
+  corrections?: Array<{
+    at: string;
+    actor: string;
+    action: string;
+    articleId?: string;
+    confirmedAttempt?: string;
+    /** Restricted administration evidence. Legacy CLI corrections have no preview reference. */
+    correctionRef?: string;
+    actorId?: string;
+    reason?: string;
+    attestations?: string[];
+    fileId?: string;
+    receiptKey?: string;
+  }>;
 }

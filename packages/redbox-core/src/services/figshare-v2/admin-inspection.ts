@@ -1,4 +1,5 @@
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
+import type { RecordModel } from './types';
 import type { FigshareSyncModel } from '../../model/storage/FigshareSyncModel';
 import { checkAdminState, FigshareAdminError, figshareAdminId, hasSyncPolicy,
   type FigshareAdminAction, type FigshareAdminPrincipal } from './admin-decision';
@@ -28,6 +29,12 @@ function checkedReference(actual: string, expected: string) {
 export async function loadAdminView(principal: FigshareAdminPrincipal, oid: string, expected?: string) {
   const record = await loadFigshareAdminRecord(principal, oid);
   const state = await getSyncStore().get(oid);
+  return adminView(principal, oid, record, state, expected);
+}
+
+/** Commit reuses the reviewed, pre-lease row after checking the exact leased row separately. */
+export function adminView(principal: FigshareAdminPrincipal, oid: string, record: RecordModel,
+  state: FigshareSyncModel | null, expected?: string) {
   checkAdminState(state, principal.brandId, 'inspect');
   const config = resolveFigsharePublishingConfig(record, { requireToken: false, includeDisabled: true });
   if (expected !== undefined && !snapshotReference.safeParse(expected).success)
@@ -55,9 +62,15 @@ export function resolveAdminReceipt(view: View, receiptRef: string) {
   return view.state!.receipts[index];
 }
 
-function contextBlock({ config, state }: View) {
-  if (!config?.enabled || config.processingError || (config.runtime.mode === 'live' &&
-      (!config.connection.token || !config.connection.baseUrl))) return 'configuration_unavailable';
+type LocalView = Pick<View, 'record' | 'state' | 'config'>;
+
+export function configurationUnavailable(config: View['config']) {
+  return !config?.enabled || !!config.processingError || (config.runtime.mode === 'live' &&
+    (!config.connection.token || !config.connection.baseUrl));
+}
+
+function contextBlock({ config, state }: LocalView) {
+  if (!config || configurationUnavailable(config)) return 'configuration_unavailable';
   const binding = state?.binding;
   if (binding && binding.namespace !== apiNamespace(config)) return 'account_mismatch';
   if (state?.create && !binding?.articleId) {
@@ -71,13 +84,13 @@ function contextBlock({ config, state }: View) {
   return null;
 }
 
-function credentials({ state, config }: View) {
+function credentials({ state, config }: LocalView) {
   return [config?.connection.token, state?.create?.token].filter((value): value is string => !!value);
 }
 
 // Text is redacted in place below. Fail closed on a collision in any remaining
 // projected field (for example an OID or provider-supplied numeric identifier).
-function safeResult<T>(view: View, result: T): T {
+function safeResult<T>(view: LocalView, result: T): T {
   const secrets = credentials(view);
   function check(value: unknown): void {
     if (value && typeof value === 'object') Object.values(value).forEach(check);
@@ -90,7 +103,7 @@ function safeResult<T>(view: View, result: T): T {
 
 const compactJwt = /eyJ[\w-]*\.[\w-]+\.[\w-]+/;
 
-function displayText(view: View) {
+function displayText(view: LocalView) {
   const { state, record } = view;
   const intent = record.figshareSyncIntent;
   const secrets = [
@@ -130,10 +143,10 @@ function history(state: FigshareSyncModel | null, text: ReturnType<typeof displa
       const mapped = entry.action === 'reset-publish' ? 'confirm-publication-return' :
         entry.action === 'resume' && entry.confirmedAttempt ? 'confirm-metadata-settlement' : entry.action;
       const action = panelAction.safeParse(mapped).data ?? null;
-      const storedReason = 'reason' in entry && entry.reason;
+      const storedReason = entry.reason;
       const legacy = typeof storedReason !== 'string' || !storedReason.trim();
       const reason = text(storedReason);
-      const correctionRef = text('correctionRef' in entry && entry.correctionRef);
+      const correctionRef = text(entry.correctionRef);
       return {
         at: instant(entry.at), actor: text(entry.actor), action, reason, correctionRef, legacy,
         result: action === 'confirm-publication-return' ? 'publication_cleared' :
@@ -179,16 +192,35 @@ function effectiveStatus(state: FigshareSyncModel | null, queued: boolean, conte
   return state.status;
 }
 
-export async function inspectFigshareAdmin(principal: FigshareAdminPrincipal, oid: string): Promise<FigshareInspection> {
-  const view = await loadAdminView(principal, oid);
-  const { record, state, snapshot } = view;
+function localStatus(view: LocalView) {
+  const { record, state } = view;
   const intent = record.figshareSyncIntent;
   const pending = intent?.pending && intent.generation > (state?.importedGeneration ?? 0);
   const queued = pending && intent.readiness === 'ready';
   const leaseActive = !!state && (!Number.isFinite(state.leaseUntil) || state.leaseUntil > Date.now());
-  const context = contextBlock(view);
-  const blocked = leaseActive ? 'lease_active' : context;
+  const context: PanelBlock = contextBlock(view);
+  const blocked: PanelBlock = leaseActive ? 'lease_active' : context;
   const articleId = figshareAdminId.safeParse(state?.binding?.articleId).data ?? null;
+  const status = effectiveStatus(state, !!queued, context);
+  return { pending, queued, leaseActive, context, blocked, articleId, status };
+}
+
+/** Same status precedence and redaction as inspection, without snapshots, history or receipt choices. */
+export function queueSummary(view: LocalView) {
+  const { record, state } = view;
+  const { status, blocked, articleId, queued } = localStatus(view);
+  return safeResult(view, {
+    oid: record.redboxOid, title: displayText(view)(record.metadata?.title), hasSyncRow: !!state,
+    status, articleId, publication: state?.publication ?? 'unknown', observedAt: instant(state?.observedAt),
+    blocked, queued
+  });
+}
+
+export async function inspectFigshareAdmin(principal: FigshareAdminPrincipal, oid: string): Promise<FigshareInspection> {
+  const view = await loadAdminView(principal, oid);
+  const { record, state, snapshot } = view;
+  const { pending, queued, leaseActive, context, blocked, articleId, status } = localStatus(view);
+  const intent = record.figshareSyncIntent;
   const unresolved = !!state?.create && !articleId;
   const legacy = view.config?.record;
   const legacyCreate = !articleId && !unresolved && (state?.waitingReason === 'uncertain_legacy_create' ||
@@ -215,7 +247,6 @@ export async function inspectFigshareAdmin(principal: FigshareAdminPrincipal, oi
     migrate: 'migration_disabled'
   };
   const availableActions = panelAction.options.filter(action => !actionBlocks[action]);
-  const status = effectiveStatus(state, !!queued, context);
   const recent = history(state, text);
   const waiting = recent.workerObservation?.waitingReason;
   // Prioritise unsettled operations over generic worker status. Never recommend a blocked command.
@@ -247,7 +278,7 @@ export async function inspectFigshareAdmin(principal: FigshareAdminPrincipal, oi
       publication: state?.publication ?? 'unknown', embargoed: state?.embargoed ?? null, accessible: state?.accessible ?? null,
       observedAt: instant(state?.observedAt), nextCheckAt: instant(state?.nextActionAt),
       leaseActive, leaseUntil: leaseActive ? instant(state?.leaseUntil) : null,
-      sourceIntent: queued ? 'queued' : pending && intent.readiness === 'initialising' ? 'initialising' :
+      sourceIntent: queued ? 'queued' : pending && intent?.readiness === 'initialising' ? 'initialising' :
         intent && intent.readiness !== 'abandoned' ? 'imported' : 'none', sourceGeneration: intent?.generation ?? null,
       ...guidance()
     },

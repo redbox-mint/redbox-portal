@@ -2,7 +2,7 @@ import { figshareAdminPreviewInput, type FigshareAdminPreviewInput } from '../..
 import { FigshareAdminError, type FigshareAdminPrincipal } from './admin-decision';
 import { loadAdminView } from './admin-inspection';
 import type { FigsharePreviewOutcome } from './admin-preview-store';
-import { loadFigshareAdminRecord } from './admin-record';
+import { loadFigshareAdminRecord, reviewArticleBinding } from './admin-record';
 
 /** Use a refreshed session principal. A preview ID alone confers no authority. */
 export function adminPreviews(principal: FigshareAdminPrincipal, oid: string) {
@@ -10,12 +10,17 @@ export function adminPreviews(principal: FigshareAdminPrincipal, oid: string) {
   if (!store) throw new FigshareAdminError('service_unavailable');
   const scope = { userId: principal.user.id, brandId: principal.brandId, oid };
   return {
-    /** Persist only after action-specific preflight. This boundary performs no provider reads or work requests. */
+    /** Link preflight captures the verified target in the review. No action requests work here. */
     async create(input: FigshareAdminPreviewInput) {
       const parsed = figshareAdminPreviewInput.safeParse(input);
       if (!parsed.success) throw new FigshareAdminError('invalid_input');
-      const { state } = await loadAdminView(principal, oid, parsed.data.snapshot);
-      return store.insert(scope, { input: parsed.data, syncRevision: state?.revision ?? null });
+      const command = parsed.data;
+      const { record, state } = await loadAdminView(principal, oid, command.snapshot);
+      const review = { input: command, syncRevision: state?.revision ?? null };
+      if (command.action !== 'link' && command.action !== 'relink') return store.insert(scope, review);
+      const binding = await reviewArticleBinding(record, state, { oid, action: command.action, ...command.arguments });
+      await loadAdminView(principal, oid, command.snapshot);
+      return store.insert(scope, { ...review, binding });
     },
 
     /** Internal recovery lookup. Never return the review itself in an HTTP outcome. */

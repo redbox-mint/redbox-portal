@@ -133,6 +133,10 @@ export interface StorageService {
   /** Bounded recovery scan; callers still condition every mutation by operation identity. */
   getLifecycleTombstones?(states: readonly string[], limit?: number): Promise<DeletedRecordModel[]>;
   getFigshareAdminPreviewStore?(): import('./services/figshare-v2/admin-preview-store').FigshareAdminPreviewStore;
+  /** Internal queue candidates only. Callers must check view and edit rights before projection. */
+  figshareQueueRecords?(
+    request: import('./services/figshare-v2/admin-queue-mongo').QueueRead
+  ): Promise<AsyncIterable<import('./services/figshare-v2/admin-queue-mongo').QueueCandidate>>;
   scanFigshareRecords?(afterOid: string, limit: number): Promise<RecordModel[]>;
   findFigshareArticleRecords?(path: string, articleId: string): Promise<RecordModel[]>;
   hasFigshareArticleReference?(articleId: string, exceptOid: string, scopes: readonly FigshareArticleScope[]): Promise<boolean>;

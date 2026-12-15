@@ -147,8 +147,9 @@ function normalizedList(input: unknown, type: GridScalar): Document {
     },
   };
 }
-function permissions(request: GridStorageRequest): Document {
-  const { caller } = request;
+export function recordMongoPermissions(
+  caller: Pick<GridStorageRequest['caller'], 'brand' | 'user' | 'roles'>, editOnly = false
+): Document {
   if (
     !caller?.brand?.id ||
     typeof caller.user?.username !== 'string' ||
@@ -169,7 +170,8 @@ function permissions(request: GridStorageRequest): Document {
       ...(name === 'true' ? [true] : name === 'false' ? [false] : []),
     ];
   });
-  const clauses = ['edit', 'view', 'editRoles', 'viewRoles'].map(name => {
+  const grants = editOnly ? ['edit', 'editRoles'] : ['edit', 'view', 'editRoles', 'viewRoles'];
+  const clauses = grants.map(name => {
     const roleGrant = name.endsWith('Roles');
     const raw = {
       $cond: [
@@ -231,7 +233,7 @@ export function compileCollectionPipeline(request: GridStorageRequest): Document
     )
   )
     gridError('INVALID_SCOPE', 'Invalid collection query.');
-  const auth = permissions(request);
+  const auth = recordMongoPermissions(caller);
   if (
     request.contracts.some(
       contract => contract.context.brand !== caller.brand.name || contract.context.portal !== caller.portal

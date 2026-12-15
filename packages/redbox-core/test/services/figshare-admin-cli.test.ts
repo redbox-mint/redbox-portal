@@ -233,7 +233,7 @@ mongoDescribe('Figshare administration CLI baseline', function () {
       const reason = change === 'policy' ? /No authorised/ : change === 'publication' ? /outstanding publication/ : /changed during verification/;
       await assert.rejects(cli([...args, '--apply']), reason);
       const after = await state(id);
-      assert.equal(lookups, 2);
+      assert.equal(lookups, change === 'role' || change === 'loginDisabled' ? 2 : 3);
       assert.equal(after.leaseOwner, null);
       assert.equal(after.corrections, undefined);
       assert.equal(after.work.sync.requested, before.work.sync.requested);
@@ -251,7 +251,7 @@ mongoDescribe('Figshare administration CLI baseline', function () {
       for (const key of ['binding', 'create', 'publish', 'pendingMetadata', 'receipts'] as const)
         assert.deepEqual(saved[key], before[key]);
     }
-    assert.deepEqual(f.requests.map(r => r.path), Array(8).fill('/account'));
+    assert.deepEqual(f.requests.map(r => r.path), Array(12).fill('/account'));
   });
   it('resume without policy refuses preview and apply without initialising a row', async () => {
     await refuse(command('resume', oid.noRow), /No authorised source sync policy/);
@@ -268,7 +268,7 @@ mongoDescribe('Figshare administration CLI baseline', function () {
     assert.equal(saved.pendingMetadata, undefined);
     assert.equal(saved.corrections![0].confirmedAttempt, attempt);
     assert.deepEqual(saved.binding, before.binding);
-    assert.deepEqual(f.requests.map(r => r.path), ['/account', '/account']);
+    assert.deepEqual(f.requests.map(r => r.path), ['/account', '/account', '/account']);
   });
   it('settlement refuses a stale attempt or changed article', async () => {
     const args = command('resume', oid.metadata, '--settled-metadata');
@@ -286,7 +286,7 @@ mongoDescribe('Figshare administration CLI baseline', function () {
     assert.deepEqual(saved.work, before.work);
     assert.equal(saved.publication, 'pending');
     assert.equal(saved.status, 'repair_required');
-    assert.deepEqual(f.requests.map(r => r.path), ['/account', '/account/articles/51', '/account', '/account/articles/51']);
+    assert.deepEqual(f.requests.map(r => r.path), Array(3).fill(['/account', '/account/articles/51']).flat());
   });
   it('reset accepts definitive rejection without a flag', async () => {
     await f.store.change(oid.publication, s => { s.publish!.outcome = 'rejected'; });
@@ -325,7 +325,7 @@ mongoDescribe('Figshare administration CLI baseline', function () {
     assert.equal(saved.work.observe.requested, 1);
     assert.ok(saved.work.observe.dueAt);
     assert.equal(saved.work.sync.requested, 0);
-    assert.deepEqual(f.requests.map(r => r.owner), [null, '101', null, '101']);
+    assert.deepEqual(f.requests.map(r => r.owner), [null, '101', null, '101', null, '101']);
   });
   it('link refuses unresolved creation, missing owner and conflicting references', async () => {
     const args = command('link', oid.noRow, '--article-id', '55');
@@ -396,7 +396,7 @@ mongoDescribe('Figshare administration CLI baseline', function () {
     const saved = await repair(fileCommand('bind-file'), { file: { id: '91', available: true } });
     queued(saved);
     assert.deepEqual(saved.receipts, [{ ...f.receipt, state: 'available', resumeApproved: false }]);
-    assert.deepEqual(f.requests.map(r => r.path), ['/account', '/account/articles/54/files/91', '/account', '/account/articles/54/files/91']);
+    assert.deepEqual(f.requests.map(r => r.path), Array(3).fill(['/account', '/account/articles/54/files/91']).flat());
   });
   it('bind-file refuses incomplete or mismatched bytes', async () => {
     await refuse(fileCommand('bind-file'), /Use resume-upload/);
@@ -466,7 +466,8 @@ mongoDescribe('Figshare administration CLI baseline', function () {
     }
     assert.deepEqual(f.requests.filter(r => r.path !== '/account').map(r => [r.path, r.owner]), [
       ['/account/articles/55', '101'], ['/account/articles/53', '101'],
-      ['/account/articles/55', '101'], ['/account/articles/53', '101']
+      ['/account/articles/55', '101'], ['/account/articles/55', '101'],
+      ['/account/articles/53', '101'], ['/account/articles/53', '101']
     ]);
   });
   it('migrate rejects malformed owner IDs and reports mismatched owners without binding', async () => {

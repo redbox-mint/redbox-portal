@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { createHmac, randomBytes, randomUUID } from 'node:crypto';
 import Ajv from 'ajv';
-import { MongoClient, type CommandStartedEvent, type Db } from 'mongodb';
+import { MongoClient, ObjectId, type CommandStartedEvent, type Db, type Document } from 'mongodb';
 import { of } from 'rxjs';
 import sinon from 'sinon';
 import {
@@ -12,7 +12,9 @@ import { WebserviceControllerExports, WebserviceControllerNames } from '../../..
 import { figshareAdminSession, getFigshareAdminPrincipal } from '../../../src/policies/figshareAdminSession';
 import { validateApiContractRequest } from '../../../src/policies/validateApiContractRequest';
 import { adminOids, installFigshareAdminFixture } from '../../fixtures/figshare-admin.fixtures';
-import { inspectionSchema, reconciliationSchema } from '../../../src/services/figshare-v2/admin-panel';
+import { ensureFigshareQueueIndexes } from '../../../src/services/figshare-v2/admin-queue-indexes';
+import { mongoQueueRecords, type QueueRead } from '../../../src/services/figshare-v2/admin-queue-mongo';
+import { inspectionSchema, queueSchema, reconciliationSchema } from '../../../src/services/figshare-v2/admin-panel';
 import { loadAdminView, resolveAdminReceipt } from '../../../src/services/figshare-v2/admin-inspection';
 import { figshareLiveSummary } from '../../../src/services/figshare-v2/status';
 import { fc, budget } from '../../services/figshare-v2/properties';
@@ -22,8 +24,8 @@ const inputs = {
   inspect: {}, reconcile: { snapshot: 'view-1' }, preview: resume,
   apply: { previewId: 'preview-1' }, outcome: { previewId: 'preview-1' },
 };
-type Action = keyof typeof inputs;
-const actions = Object.keys(inputs) as Action[];
+type Action = keyof typeof inputs | 'queue';
+const actions = Object.keys(inputs) as (keyof typeof inputs)[];
 const params = { branding: 'north', portal: 'rdmp', oid: adminOids.draft };
 function routeFor(action: Action) {
   return figshareAdminApiRoutes.find(route => route.action === action)!;
@@ -33,17 +35,34 @@ function accepts(action: Action, body: unknown, query = {}) {
 }
 
 describe('Figshare administration web contracts', () => {
-  it('registers only the five record routes, exported session actions and Admin metadata', () => {
+  it('registers the queue and five record routes, exported session actions and Admin metadata', () => {
     const routes = registerCoreApiRoutes().filter(r => r.path.includes('/api/figshare-admin/'));
     assert.deepEqual(routes, figshareAdminApiRoutes);
-    assert.deepEqual(routes.map(r => r.action), actions);
+    assert.deepEqual(routes.map(r => r.action), ['queue', ...actions]);
     assert.ok(WebserviceControllerNames.includes('FigshareAdminController'));
     for (const route of routes) {
       assert.equal(typeof Reflect.get(WebserviceControllerExports.FigshareAdminController as object, route.action), 'function');
       assert.deepEqual(route.extensions?.['x-redbox-roles'], ['Admin']);
       assert.deepEqual(route.security, [{ sessionAuth: [] }]);
-      assert.ok(accepts(route.action as Action, inputs[route.action as Action]));
+      assert.ok(accepts(route.action as Action, route.action === 'queue' ? {} : inputs[route.action as keyof typeof inputs]));
     }
+  });
+
+  it('validates queue filters as closed strings with bounded limits, text and encoded cursors', () => {
+    const valid = (query: object) => accepts('queue', {}, query);
+    assert.ok(valid({ query: 'data', operation: 'files', publication: 'unknown', errorCategory: 'provider',
+      status: 'needs_repair', limit: '100' }));
+    assert.ok(!accepts('queue', { username: 'spoof' }));
+    for (const field of ['username', 'roles', 'brandId', 'oid', 'apply', '__proto__', 'providerUrl'])
+      assert.ok(!valid({ [field]: 'spoof' }));
+    for (const query of ['', ' ', 'a\nb', 'q'.repeat(257)]) assert.ok(!valid({ query }));
+    fc.assert(fc.property(fc.integer({ min: -20, max: 150 }), n => valid({ limit: String(n) }) === (n > 0 && n <= 100)), budget());
+    fc.assert(fc.property(fc.constantFrom('query', 'limit', 'cursor', 'status', 'operation', 'publication', 'errorCategory'),
+      fc.jsonValue().filter(value => typeof value !== 'string'), (key, value) => !valid({ [key]: value })), budget());
+    fc.assert(fc.property(fc.string(), text => {
+      for (const key of ['status', 'operation', 'publication', 'errorCategory', 'limit', 'cursor'])
+        assert.ok(!valid({ [key]: '!' + text }));
+    }), budget());
   });
 
   it('rejects framed inspect bodies even when the parser supplies no fields', () => {
@@ -67,15 +86,21 @@ describe('Figshare administration web contracts', () => {
         responses: Record<string, Json>;
       };
       const parameters = new Map(operation.parameters.map(p => [p.name, p.schema]));
-      assert.ok(ajv.validate(parameters.get('oid')!, 'fa-absent'));
-      assert.ok(!ajv.validate(parameters.get('oid')!, 'bad/oid'));
+      if (route.action === 'queue') {
+        assert.ok(!parameters.has('oid'));
+        assert.ok(ajv.validate(parameters.get('limit')!, '100'));
+        assert.ok(!ajv.validate(parameters.get('limit')!, '101'));
+      } else {
+        assert.ok(ajv.validate(parameters.get('oid')!, 'fa-absent'));
+        assert.ok(!ajv.validate(parameters.get('oid')!, 'bad/oid'));
+      }
       if (route.method === 'post') {
         const mediaType = parameters.get('content-type')!;
         assert.ok(ajv.validate(mediaType, 'application/json'));
         assert.ok(ajv.validate(mediaType, 'Application/JSON; charset=utf-8'));
         assert.ok(!ajv.validate(mediaType, 'text/plain'));
         const schema = operation.requestBody!.content['application/json'].schema;
-        assert.ok(ajv.validate(schema, inputs[route.action as Action]), ajv.errorsText());
+        assert.ok(ajv.validate(schema, inputs[route.action as keyof typeof inputs]), ajv.errorsText());
         if (route.action === 'preview') assert.ok(!ajv.validate(schema, { ...resume, reason: 'Case\n123' }));
       }
       const error = operation.responses[400].content['application/json'].schema;
@@ -201,7 +226,8 @@ mongoDescribe('Figshare administration web authority', function () {
     const path = route.path.replace(':branding', brand).replace(':portal', 'rdmp').replace(':oid', oid);
     const req = {
       method: route.method.toUpperCase(), path, url: path, route: { path: route.path },
-      params: { ...params, branding: brand, oid }, query: options.query ?? {}, body: options.body ?? inputs[action],
+      params: { branding: brand, portal: 'rdmp', ...(action === 'queue' ? {} : { oid }) },
+      query: options.query ?? {}, body: options.body ?? (action === 'queue' ? {} : inputs[action]),
       session: options.noSession ? {} : { passport: { user: id } },
       // A stale session Admin role must never grant authority.
       user: { id, username: 'stale', roles: f.users.admin.roles }, isAuthenticated: () => account !== 'anonymous',
@@ -245,7 +271,7 @@ mongoDescribe('Figshare administration web authority', function () {
 
   it('hides disabled routes before authentication, validation and store access', async () => {
     f.config.administrationEnabled = false;
-    for (const action of actions) {
+    for (const action of ['queue', ...actions] as const) {
       const result = await call(action, { account: 'anonymous', csrf: '', body: { apply: true } });
       assert.equal(result.status, 404);
       assert.equal(result.code, undefined);
@@ -306,6 +332,339 @@ mongoDescribe('Figshare administration web authority', function () {
     }
     assert.equal(view.callCount, actions.length - 2);
     assert.equal(edit.callCount, actions.length - 2);
+  });
+
+  describe('authorised Figshare queue', () => {
+    const oid = adminOids;
+    const reads: CommandStartedEvent[] = [];
+    const capture = (event: CommandStartedEvent) => {
+      if (['aggregate', 'getMore', 'find'].includes(event.commandName)) reads.push(event);
+    };
+    beforeEach(async () => {
+      readsAllowed = true;
+      await ensureFigshareQueueIndexes(db, 'records');
+      await f.records.createIndex({ redboxOid: 1 }, { unique: true });
+      const storage = f.services.RecordsService.getFigshareIntentStorage();
+      Object.assign(storage, {
+        figshareQueueRecords: async (request: QueueRead) => mongoQueueRecords(f.records, request)
+      });
+      client.on('commandStarted', capture);
+    });
+    afterEach(() => {
+      client.off('commandStarted', capture);
+      assert.equal(records.callCount, 0, 'per-record getMeta reads');
+      assert.deepEqual(f.requests, [], 'queue refresh contacted the Figshare provider');
+    });
+
+    async function page(query = {}, account: 'admin' | 'viewer' = 'admin') {
+      reads.length = 0;
+      const response = await call('queue', { query, account });
+      assert.equal(response.status, 200, response.code);
+      return queueSchema.parse(response.body!.data);
+    }
+
+    it('enforces the session, brand role and strict query before any queue reads', async () => {
+      assert.equal((await call('queue', { noSession: true })).status, 401);
+      assert.equal((await call('queue', { account: 'researcher' })).status, 403);
+      assert.equal((await call('queue', { brand: 'south' })).status, 403);
+      assert.equal((await call('queue', { query: { brandId: 'south' } })).status, 400);
+      assert.equal((await call('queue', { query: { limit: ['20'] } })).status, 400);
+      assert.equal(sync.callCount, 0);
+    });
+
+    it('validates a real paginated queue response against the generated OpenAPI contract', async () => {
+      const { paths } = buildOpenApiDocument(figshareAdminApiRoutes, { title: 'Figshare', version: '1' });
+      const path = routeFor('queue').path.replace(/:(\w+)/g, '{$1}');
+      const operation = paths[path].get as {
+        responses: Record<string, { content: { 'application/json': { schema: object } } }>;
+      };
+      const schema = operation.responses[200].content['application/json'].schema;
+      const ajv = new Ajv({ validateFormats: false });
+      const response = await call('queue', { query: { limit: '1' } });
+      assert.ok(ajv.validate(schema, response.body), ajv.errorsText());
+    });
+
+    it('orders all statuses by immutable OID and combines closed operation, publication and error filters', async () => {
+      const first = await page();
+      assert.deepEqual(first.counts, { all: 5, needsRepair: 4, waiting: 0, synced: 1 });
+      assert.deepEqual(first.rows.map(r => r.oid), [oid.draft, oid.metadata, oid.observed, oid.publication, oid.upload]);
+      assert.deepEqual(first.rows.map(r => r.operation), ['binding', 'metadata', null, 'publication', 'files']);
+      assert.equal(first.partial, false);
+      assert.equal(first.total, 5);
+      assert.equal(reads.length, 1);
+      assert.deepEqual((await page({ operation: 'publication', publication: 'pending', errorCategory: 'repair',
+        status: 'needs_repair' })).rows.map(r => r.oid), [oid.publication]);
+      assert.deepEqual((await page({ status: 'synced' })).rows.map(r => r.oid), [oid.observed]);
+      for (const operation of ['metadata', 'files', 'binding', 'publication'])
+        assert.deepEqual((await page({ operation })).rows, first.rows.filter(row => row.operation === operation));
+      assert.ok(!JSON.stringify(first).includes('synthetic-'));
+    });
+
+    it('folds ready work in once, preserves unresolved failures and prioritises configuration errors', async () => {
+      const ready = { ...f.intent, generation: 18, pending: true };
+      await f.records.updateMany({ redboxOid: { $in: [oid.draft, oid.noRow, oid.observed] } },
+        { $set: { figshareSyncIntent: ready } });
+      await f.records.updateOne({ redboxOid: oid.metadata }, { $set: { figshareSyncIntent: { ...ready, generation: 17 } } });
+      await f.records.updateOne({ redboxOid: oid.upload }, { $set: { figshareSyncIntent: { ...ready, readiness: 'initialising' } } });
+      await f.store.change(oid.publication, state => {
+        state.status = 'waiting';
+        state.error = { kind: 'sync', terminal: true, count: 1, firstAt: '', lastAt: '', category: 'http:403', message: 'hidden' };
+      });
+      const result = await page();
+      assert.equal(result.total, 6);
+      assert.deepEqual(result.rows.map(r => r.status), ['queued', 'repair_required', 'queued', 'queued', 'failed', 'repair_required']);
+      const queued = await page({ status: 'queued' });
+      assert.deepEqual(queued.rows.map(r => r.oid), [oid.draft, oid.noRow, oid.observed]);
+      assert.equal(reads.length, 1);
+      const paged: string[] = [];
+      let cursor: string | null = null;
+      do {
+        const current = await page({ limit: '2', ...(cursor ? { cursor } : {}) });
+        paged.push(...current.rows.map(row => row.oid));
+        cursor = current.nextCursor;
+      } while (cursor && paged.length <= 6);
+      assert.deepEqual(paged, result.rows.map(row => row.oid));
+      assert.deepEqual((await page({ errorCategory: 'permissions' })).rows.map(r => r.oid), [oid.publication]);
+      f.config.enabled = false;
+      const disabled = await page({ status: 'configuration_error' });
+      assert.equal(disabled.total, 6);
+      assert.deepEqual((await page({ status: 'needs_repair', errorCategory: 'configuration' })).rows, disabled.rows);
+      assert.ok(disabled.rows.every(r => r.errorCategory === 'configuration'));
+    });
+
+    it('limits exact ID and scoped literal title matches to visible, editable records including a missing row by OID', async () => {
+      assert.deepEqual((await page({ query: ' 51 ' })).rows.map(r => r.oid), [oid.publication]);
+      assert.equal(reads.length, 1);
+      assert.deepEqual((await page({ query: 'FA-PUB' })).rows.map(r => r.oid), [oid.publication]);
+      assert.equal(reads.length, 1);
+      assert.equal((await page({ query: '.*' })).total, 0);
+      assert.equal((await page({ query: oid.noRow, publication: 'unknown' })).rows[0].status, 'no_row');
+      assert.equal((await page({ query: oid.other })).total, 0);
+      assert.equal((await page({ query: oid.noRow }, 'viewer')).total, 0);
+      await f.records.updateOne({ redboxOid: oid.draft }, { $set: { 'metadata.title': f.remote.articles.draft.title } });
+      assert.equal((await page({ query: 'synthetic-hidden' })).total, 0);
+      await f.records.updateOne({ redboxOid: oid.publication }, { $set: { 'authorization.edit': [] } });
+      assert.deepEqual((await page()).counts, { all: 4, needsRepair: 3, waiting: 0, synced: 1 });
+      for (const query of [oid.publication, '51', 'FA-PUB']) assert.equal((await page({ query })).total, 0);
+      f.services.RecordsService.hasViewAccess = () => false;
+      assert.equal((await page()).total, 0);
+    });
+
+    it('does not reveal wrong-brand state, stale title matches or totals through the queue', async () => {
+      await f.store.collection.updateOne({ oid: oid.metadata }, { $set: { brandId: f.other.id } });
+      assert.equal((await page({ query: oid.metadata })).total, 0);
+      Object.assign(f.services.RecordsService.getFigshareIntentStorage(), {
+        figshareQueueRecords: async (request: QueueRead) => mongoQueueRecords(f.records, { ...request, filters: {} })
+      });
+      assert.equal((await page({ query: 'obsolete' })).total, 0);
+      assert.deepEqual((await page({}, 'viewer')).counts, { all: 0, needsRepair: 0, waiting: 0, synced: 0 });
+    });
+
+    it('uses indexed OID and article lookups on a sparse hit after the title scan times out', async () => {
+      const unrelated = Array.from({ length: 1000 }, (_, i) => 'unrelated-' + i);
+      const template = (await f.store.get(oid.publication))!;
+      await f.records.insertMany(unrelated.map(redboxOid => ({ redboxOid, metaMetadata: { brandId: f.home.id },
+        metadata: { title: 'Unrelated' }, authorization: { edit: ['admin'] } })));
+      await f.store.collection.insertMany(unrelated.map((id, index) => {
+        const articleId = String(1000 + index);
+        return { ...template, _id: new ObjectId(), oid: id, articleId, binding: { ...template.binding!, articleId } };
+      }));
+      const timedOut = f.records.aggregate();
+      sinon.stub(timedOut, 'hasNext').rejects(Object.assign(new Error('MaxTimeMSExpired'), { code: 50 }));
+      const aggregate = sinon.stub(f.records, 'aggregate').callThrough();
+      aggregate.onFirstCall().returns(timedOut);
+      const result = await page({ query: '51' });
+      assert.deepEqual(result.rows.map(r => r.oid), [oid.publication]);
+      assert.ok(result.partial);
+      assert.equal(result.total, undefined);
+      assert.equal(result.counts, undefined);
+      assert.equal(aggregate.callCount, 2);
+      assert.ok(JSON.stringify(aggregate.firstCall.args[0]).includes('metadata.title'));
+      const fallback = reads[0].command.pipeline;
+      assert.ok(!JSON.stringify(fallback).includes('metadata.title'));
+      const explain = await f.records.aggregate(fallback, { collation: { locale: 'simple' } }).explain('executionStats');
+      const stages: Document[] = explain.stages;
+      const byOid = stages.find(stage => stage.$cursor)!.$cursor;
+      const byArticle = stages.find(stage => stage.$unionWith)!.$unionWith.pipeline[0].$cursor;
+      assert.ok(byOid.executionStats.totalDocsExamined <= 1);
+      assert.ok(byOid.executionStats.totalKeysExamined <= 1);
+      assert.ok(JSON.stringify(byArticle.queryPlanner.winningPlan).includes('brandId_1_binding.articleId_1_oid_1'));
+      assert.equal(byArticle.executionStats.totalKeysExamined, 1);
+      assert.ok(byArticle.executionStats.totalDocsExamined <= 1);
+      const joins = stages.filter(stage => stage.$lookup);
+      assert.equal(joins.length, 2);
+      assert.ok(joins.every(stage => stage.totalDocsExamined === 1 && stage.collectionScans === 0));
+    });
+
+    it('merges numeric OID, title and binding-only hits across namespaces once in authorised order', async () => {
+      await insert(['51', 'a', 'b', 'hidden'], 'synced');
+      await f.records.updateMany({ redboxOid: { $in: ['a', 'hidden'] } }, { $set: { 'metadata.title': 'Unrelated' } });
+      await f.records.updateOne({ redboxOid: 'hidden' }, { $set: { authorization: {} } });
+      for (const id of ['51', 'a', 'hidden']) {
+        const binding = { articleId: '51', namespace: 'https://' + id + '.invalid', accountId: '1', ownerId: '2' };
+        await f.store.collection.updateOne({ oid: id }, { $set: { binding } });
+      }
+      const first = await page({ query: '51', limit: '2' });
+      assert.deepEqual(first.rows.map(row => row.oid), ['51', 'a']);
+      assert.equal(first.rows[1].blockingReason, 'account_mismatch');
+      const second = await page({ query: '51', limit: '2', cursor: first.nextCursor });
+      assert.deepEqual(second.rows.map(row => row.oid), ['b', oid.publication]);
+      assert.equal(second.nextCursor, null);
+      assert.equal((await page({ query: '51' })).total, 4);
+      await f.records.insertOne({ redboxOid: '123', metaMetadata: { brandId: f.home.id }, authorization: { edit: ['admin'] } });
+      assert.equal((await page({ query: '123' })).rows[0].status, 'no_row');
+    });
+
+    it('binds the cursor to filters, page size, brand and actor and rechecks access on every page', async () => {
+      const first = await page({ limit: '2' });
+      const cursor = first.nextCursor!;
+      assert.ok(cursor);
+      assert.equal(first.counts, undefined);
+      assert.equal(first.total, undefined);
+      const changed = cursor.startsWith('a') ? 'b' : 'a';
+      for (const query of [{ cursor: changed + cursor.slice(1), limit: '2' }, { cursor, limit: '3' },
+        { cursor, limit: '2', status: 'needs_repair' }]) assert.equal((await call('queue', { query })).status, 400);
+      const query = { cursor, limit: '2' };
+      assert.equal((await call('queue', { query, account: 'viewer' })).status, 400);
+      f.users.admin.roles.push(f.other.roles[0]);
+      assert.equal((await call('queue', { query, brand: 'south' })).status, 400);
+      f.users.admin.roles.pop();
+      assert.deepEqual((await page(query)).rows.map(r => r.oid), [oid.observed, oid.publication]);
+      await f.records.updateOne({ redboxOid: oid.publication }, { $set: { 'authorization.edit': [] } });
+      const refreshed = await page(query);
+      assert.deepEqual(refreshed.rows.map(r => r.oid), [oid.observed, oid.upload]);
+      assert.equal(refreshed.nextCursor, null);
+      assert.equal(refreshed.total, undefined);
+    });
+
+    async function insert(ids: string[], status: 'synced' | 'waiting' | 'repair_required', authorization: object = { edit: ['admin'] }) {
+      const source = await f.store.get(oid.observed);
+      await f.store.collection.insertMany(ids.map(id => ({
+        ...source!, _id: new ObjectId(), oid: id, status, binding: undefined, namespace: undefined, articleId: undefined,
+        publish: undefined, publication: 'private' as const
+      })));
+      await f.records.insertMany(ids.map(id => ({ redboxOid: id, metaMetadata: { brandId: f.home.id },
+        metadata: { title: 'Study 51' }, authorization })));
+    }
+
+    it('keeps 199 and 200 hidden repairs and 99 view-only title hits indistinguishable from absence', async () => {
+      const before = await page();
+      const ids = Array.from({ length: 199 }, (_, i) => 'a' + i);
+      await insert(ids, 'repair_required', {});
+      assert.deepEqual(await page(), before);
+      await insert(['another-hidden'], 'repair_required', {});
+      assert.deepEqual(await page(), before);
+      await insert(ids.slice(0, 99).map(id => 'view-' + id), 'synced', { view: ['admin'] });
+      assert.deepEqual(await page({ query: 'Study' }), await page({ query: 'Nothing' }));
+      assert.equal((await page({ query: 'Study' })).total, 0);
+    });
+
+    it('does not change an empty filtered search when an inaccessible article joins 98 editable title hits', async () => {
+      await insert(Array.from({ length: 98 }, (_, i) => 'title-' + i), 'synced');
+      const query = { query: '51', publication: 'published' };
+      // The fixture already has article 51. Remove its access and add the hidden binding only after the first read.
+      await f.records.updateOne({ redboxOid: oid.publication }, { $set: { authorization: {} } });
+      await f.store.change(oid.publication, state => { delete state.binding; });
+      const before = await page(query);
+      assert.equal(before.total, 0);
+      assert.equal(before.nextCursor, null);
+      await f.store.change(oid.publication, state => {
+        state.binding = { articleId: '51', namespace: f.config.connection.baseUrl, accountId: '1', ownerId: '101' };
+        state.publication = 'published';
+      });
+      assert.deepEqual(await page(query), before);
+    });
+
+    it('never repeats an earlier repair when a ready save changes its status between pages', async () => {
+      await insert(['a', 'b'], 'repair_required');
+      const first = await page({ limit: '1', query: 'Study' });
+      assert.deepEqual(first.rows.map(r => r.oid), ['a']);
+      await f.records.updateOne({ redboxOid: 'a' }, { $set: { figshareSyncIntent: { ...f.intent, generation: 18, pending: true } } });
+      const second = await page({ limit: '1', query: 'Study', cursor: first.nextCursor });
+      assert.deepEqual(second.rows.map(r => r.oid), ['b']);
+      assert.equal(second.nextCursor, null);
+      assert.equal((await page({ query: 'Study' })).rows[0].status, 'queued');
+    });
+
+    it('keeps waiting and repair OIDs in place across pages and during a joined read', async () => {
+      await insert(['b'], 'repair_required');
+      await insert(['a', 'c'], 'waiting');
+      const filters = { limit: '1', query: 'Study' };
+      const first = await page(filters);
+      assert.deepEqual(first.rows.map(r => r.oid), ['a']);
+      for (const id of ['a', 'c']) await f.store.change(id, state => { state.status = 'repair_required'; });
+      const second = await page({ ...filters, cursor: first.nextCursor });
+      const third = await page({ ...filters, cursor: second.nextCursor });
+      assert.deepEqual([...second.rows, ...third.rows].map(r => r.oid), ['b', 'c']);
+      assert.equal(third.nextCursor, null);
+
+      await f.store.change('a', state => { state.status = 'waiting'; });
+      const storage = f.services.RecordsService.getFigshareIntentStorage();
+      Object.assign(storage, { figshareQueueRecords: async (request: QueueRead) => {
+        await f.store.change('a', state => { state.status = 'repair_required'; });
+        return mongoQueueRecords(f.records, request);
+      } });
+      const changed = await page({ query: 'Study' });
+      assert.deepEqual(changed.rows.map(r => r.oid), ['a', 'b', 'c']);
+      assert.equal(changed.total, 3);
+    });
+
+    it('continues after a module restart without a shared key and strictly validates the plain position', async () => {
+      const first = await page({ limit: '1' });
+      const position = JSON.parse(Buffer.from(first.nextCursor!, 'base64url').toString());
+      assert.equal(position.oid, first.rows[0].oid);
+      for (const extra of [{ oid: 'changed' }, { oid: 'x'.repeat(257) }, { version: 2 }, { arbitrary: true }]) {
+        const cursor = Buffer.from(JSON.stringify({ ...position, ...extra })).toString('base64url');
+        assert.equal((await call('queue', { query: { cursor, limit: '1' } })).status, 400);
+      }
+      const path = require.resolve('../../../src/services/figshare-v2/admin-queue');
+      const cached = require.cache[path];
+      try {
+        delete require.cache[path];
+        const fresh: typeof import('../../../src/services/figshare-v2/admin-queue') = require(path);
+        const next = await fresh.listFigshareQueue({ user: f.users.admin, brandId: f.home.id },
+          { limit: '1', cursor: first.nextCursor });
+        assert.equal(next.rows[0].oid, oid.metadata);
+      } finally { require.cache[path] = cached; }
+    });
+
+    it('includes manual publication and preserves actual waiting reasons for accepted publication', async () => {
+      const reasons = ['manual_publication', 'review', 'curation', 'publication_confirmation'];
+      await insert(reasons, 'waiting');
+      const publish = (await f.store.get(oid.publication))!.publish!;
+      for (const reason of reasons) await f.store.change(reason, state => {
+        state.waitingReason = reason;
+        if (reason !== 'manual_publication') state.publish = { ...publish, outcome: 'accepted' };
+      });
+      const filtered = await page({ operation: 'publication', status: 'waiting' });
+      assert.equal(filtered.total, 4);
+      for (const row of filtered.rows) assert.equal(row.blockingReason, row.oid);
+    });
+
+    it('streams bounded batches and rechecks permissions before deciding whether there is another page', async () => {
+      const ids = Array.from({ length: 430 }, (_, i) => 'a' + String(i).padStart(4, '0'));
+      await insert(ids, 'repair_required');
+      const first = await page();
+      assert.equal(reads.length, 1);
+      assert.equal(reads[0].command.cursor.batchSize, 100);
+      assert.equal(first.rows.length, 25);
+      assert.equal(first.total, undefined);
+      assert.ok(first.partial && first.nextCursor);
+      const next = await page({ cursor: first.nextCursor });
+      assert.deepEqual(next.rows.map(r => r.oid), ids.slice(25, 50));
+      assert.equal((await page({ limit: '100' })).rows.length, 100);
+      assert.equal(reads.length, 2);
+      assert.deepEqual((await page({ status: 'synced' })).rows.map(row => row.oid), [oid.observed]);
+      assert.equal(reads.length, 1);
+      await f.records.updateMany({ redboxOid: { $lt: ids[322] } }, { $set: { 'authorization.edit': [] } });
+      const sparse = await page();
+      assert.equal(reads.length, 1);
+      assert.deepEqual(sparse.rows.map(r => r.oid), ids.slice(322, 347));
+      f.services.RecordsService.hasEditAccess = (_brand, _user, _roles, record) => record.redboxOid === ids[322];
+      const single = await page({ limit: '1' });
+      assert.equal(single.total, 1);
+      assert.equal(single.nextCursor, null);
+    });
   });
 
   describe('local inspection and read-only draft reconciliation', () => {

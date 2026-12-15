@@ -22,30 +22,66 @@ export class FigshareSyncStore {
     });
     await this.collection.createIndex({ nextActionAt: 1, dispatchUntil: 1 });
   }
-  async initialise(oid: string, brandId: string): Promise<void> {
-    const initial: FigshareSyncModel = {
+  private initial(oid: string, brandId: string): FigshareSyncModel {
+    return {
       oid, brandId, revision: 0, importedGeneration: 0,
       work: { sync: emptyWork(), cleanup: emptyWork(), observe: emptyWork() },
       nextActionAt: null, dispatchUntil: 0, leaseOwner: null, leaseUntil: 0,
       receipts: [], checkpoints: {}, status: 'queued'
     };
+  }
+  async initialise(oid: string, brandId: string): Promise<void> {
+    const initial = this.initial(oid, brandId);
     try { await this.collection.updateOne({ oid }, { $setOnInsert: initial }, { upsert: true }); }
     catch (e) { if (!(e instanceof Error && 'code' in e && e.code === 11000)) throw e; }
     const saved = await this.get(oid);
     if (saved?.brandId !== brandId) throw new Error('Figshare record brand changed; administrative reconciliation required');
   }
   get(oid: string) { return this.collection.findOne({ oid }); }
-  async change(oid: string, fn: (state: FigshareSyncModel) => void, owner?: string): Promise<FigshareSyncModel> {
+  /** An admin may review idle work or explicit absence. Never adopt a competing insert.
+   * Failed first corrections leave only the normal empty initial row after release.
+   * No binding, request, policy or due time is installed by acquisition.
+   */
+  async claimAdmin(oid: string, brandId: string, revision: number | null, owner: string, leaseMs: number) {
+    const now = Date.now();
+    const lease = { leaseOwner: owner, leaseUntil: now + leaseMs };
+    if (revision !== null) {
+      return this.collection.findOneAndUpdate({
+        oid, brandId, revision, leaseUntil: { $lte: now }, $expr: { $lte: ['$leaseUntil', { $toLong: '$$NOW' }] }
+      },
+        { $set: lease, $inc: { revision: 1 } }, { returnDocument: 'after', includeResultMetadata: false });
+    }
+    const initial = { ...this.initial(oid, brandId), ...lease, revision: 1 };
+    try {
+      const { insertedId } = await this.collection.insertOne(initial);
+      return { _id: insertedId, ...initial };
+    } catch (error) {
+      if (error instanceof Error && 'code' in error && error.code === 11000) return null;
+      throw error;
+    }
+  }
+
+  async change(oid: string, fn: (state: FigshareSyncModel) => void | Promise<void>, owner?: string,
+    reviewed?: FigshareSyncModel): Promise<FigshareSyncModel> {
     for (let attempt = 0; attempt < 30; attempt++) {
-      const state = await this.get(oid);
+      const state = reviewed ? await this.collection.findOne({
+        oid, leaseOwner: owner, $expr: { $gt: ['$leaseUntil', { $toLong: '$$NOW' }] }
+      }) : await this.get(oid);
+      if (reviewed && !state) throw new FigshareLeaseLost();
       if (!state) throw new Error(`Missing Figshare state for ${oid}`);
       if (owner && (state.leaseOwner !== owner || state.leaseUntil <= Date.now())) throw new FigshareLeaseLost();
       const revision = state.revision;
-      fn(state);
+      const pending = fn(state);
+      if (pending) await pending;
       state.nextActionAt = nextAction(state.work);
       state.revision++;
       const filter: Filter<FigshareSyncModel> = { oid, revision };
       if (owner) { filter.leaseOwner = owner; filter.leaseUntil = { $gt: Date.now() }; }
+      // Guard the reviewed document even against an unversioned edit during provider reads.
+      if (reviewed) filter.$expr = { $and: [
+        { $eq: ['$$ROOT', { $literal: reviewed }] },
+        { $gt: ['$leaseUntil', { $toLong: '$$NOW' }] }
+      ] };
       // Preserve Mongo's _id and unset optional fields by replacing under CAS.
       const result = await this.collection.replaceOne(filter, state);
       if (result.matchedCount) return state;
