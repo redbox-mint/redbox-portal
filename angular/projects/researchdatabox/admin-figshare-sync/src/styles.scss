@@ -2,6 +2,12 @@ admin-figshare-sync {
   display: block;
   overflow-wrap: anywhere;
 
+  .rb-admin-page-actions .btn.btn-outline-secondary,
+  rb-figshare-queue > .card .btn.btn-outline-secondary,
+  rb-figshare-queue .pagination .page-link {
+    border-color: var(--admin-control-border);
+  }
+
   .nav-tabs .nav-link {
     white-space: normal;
     min-height: 32px;

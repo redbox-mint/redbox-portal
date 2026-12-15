@@ -25,7 +25,14 @@
             {{ (loading ? 'figshare-admin-queue-loading' : 'figshare-admin-queue-refreshing') | i18next }}
           </span>
         } @else if (result) {
-          @if (refreshed) { <span class="visually-hidden">{{ 'figshare-admin-queue-refreshed' | i18next }}</span> }
+          @if (refreshed) {
+            <span class="visually-hidden">
+              {{ 'figshare-admin-queue-refreshed' | i18next }}
+              @if (changedStatus) {
+                {{ 'figshare-admin-queue-status-changed' | i18next:{ status: ('figshare-admin-status-' + changedStatus | i18next) } }}
+              }
+            </span>
+          }
           @if (result.total != null) {
             {{ result.total | adminCount:'record' }}
           } @else {
@@ -161,9 +168,15 @@
         </div>
       } @else {
         <div class="rb-admin-empty">
-          @if (filtered || cursors.length) {
+          @if (filtered || cursors.length || result.partial) {
             <i class="fa fa-filter" aria-hidden="true"></i>
-            <p>{{ (cursors.length ? 'figshare-admin-queue-empty-page' : 'figshare-admin-queue-no-match') | i18next }}</p>
+            @if (result.nextCursor || (result.partial && !cursors.length)) {
+              <p>{{ 'figshare-admin-queue-empty-range' | i18next }}</p>
+            } @else if (cursors.length) {
+              <p>{{ 'figshare-admin-queue-empty-page' | i18next }}</p>
+            } @else {
+              <p>{{ 'figshare-admin-queue-no-match' | i18next }}</p>
+            }
             @if (filtered) {
               <button type="button" class="btn rb-admin-ghost" (click)="clear()">{{ 'figshare-admin-queue-clear' | i18next }}</button>
             }

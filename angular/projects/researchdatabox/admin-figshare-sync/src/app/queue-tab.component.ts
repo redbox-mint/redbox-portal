@@ -1,12 +1,12 @@
 import { HttpErrorResponse } from '@angular/common/http';
 import {
-  afterNextRender, Component, ElementRef, inject, Injector, OnDestroy, OnInit, signal, viewChild, viewChildren
+  afterNextRender, Component, ElementRef, HostListener, inject, Injector, OnDestroy, OnInit, signal, viewChild, viewChildren
 } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { FormsModule } from '@angular/forms';
 import {
   AdminAutoFilterDirective, AdminCountPipe, AdminDatePipe, FigshareAdminApiService, figshareAdminError,
-  FigshareAdminPanelComponent, FigshareAdminStatusBadgeComponent, FigshareQueueFilters, FigshareQueuePage, I18NextPipe
+  FigshareAdminPanelComponent, FigshareAdminStatusBadgeComponent, FigshareQueueFilters, FigshareQueuePage, FigshareQueueRow, I18NextPipe
 } from '@researchdatabox/portal-ng-common';
 import { Subscription } from 'rxjs';
 
@@ -51,8 +51,11 @@ export class QueueTabComponent implements OnInit, OnDestroy {
   private readonly heading = viewChild<ElementRef<HTMLElement>>('heading');
   private read?: Subscription;
   private portal: string | null = null;
+  private readonly scrollRestoration = history.scrollRestoration;
+  private returning = false;
   private origin?: { oid: string | null; top: number; left: number };
   private applied: FigshareQueueFilters = {};
+  private refreshFrom?: { hadRows: boolean; row?: Pick<FigshareQueueRow, 'oid' | 'status'> };
 
   readonly selectedOid = signal(linkedOid());
   readonly busy = signal(true);
@@ -73,8 +76,11 @@ export class QueueTabComponent implements OnInit, OnDestroy {
   protected cursors: string[] = [];
   protected limit = 25;
   protected refreshed = false;
+  protected changedStatus?: FigshareQueueRow['status'];
 
   ngOnInit() {
+    // Both views restore their own focus and scroll after Angular renders.
+    history.scrollRestoration = 'manual';
     this.context.subscribe(portal => {
       this.read?.unsubscribe();
       this.autoFilter()?.cancel();
@@ -85,7 +91,9 @@ export class QueueTabComponent implements OnInit, OnDestroy {
       this.applied = {};
       this.cursors = [];
       this.limit = 25;
+      this.returning = false;
       this.origin = undefined;
+      this.refreshFrom = undefined;
       this.select(this.portal ? null : this.selectedOid());
       this.portal = portal;
       if (portal && !this.selectedOid()) this.load();
@@ -93,6 +101,7 @@ export class QueueTabComponent implements OnInit, OnDestroy {
   }
 
   ngOnDestroy() {
+    history.scrollRestoration = this.scrollRestoration;
     this.read?.unsubscribe();
   }
 
@@ -152,17 +161,41 @@ export class QueueTabComponent implements OnInit, OnDestroy {
     else this.load('refresh');
   }
 
-  private load(reason: 'filter' | 'page' | 'refresh' = 'filter') {
+  private load(reason: 'filter' | 'page' | 'refresh' = 'filter', originOid?: string | null) {
     if (!this.portal || this.selectedOid()) return;
     this.autoFilter()?.cancel();
     this.read?.unsubscribe();
     this.error.set(null);
     this.busy.set(true);
     this.refreshed = false;
-    if (reason !== 'refresh') this.page.set(null);
+    this.changedStatus = undefined;
+    const previous = this.page();
+    if (reason !== 'refresh') {
+      this.refreshFrom = undefined;
+      this.page.set(null);
+    } else if (previous) {
+      // A failed refresh discards the rows. Keep only what a retry needs to
+      // recognise a vanished page or announce the returning record's status.
+      const row = previous.rows.find(item => item.oid === originOid);
+      this.refreshFrom = { hadRows: previous.rows.length > 0, row: row && { oid: row.oid, status: row.status } };
+    }
     const focused = document.activeElement;
     this.read = this.api.queue(this.applied, this.limit, this.cursors.at(-1)).subscribe({
       next: page => {
+        const refresh = this.refreshFrom;
+        this.refreshFrom = undefined;
+        // A correction can remove the last match on the final page. Step back
+        // once, but never skip an empty scan range that still has a continuation.
+        if (refresh?.hadRows && this.cursors.length && !page.rows.length && !page.nextCursor) {
+          this.cursors.pop();
+          this.load('page');
+          return;
+        }
+        const origin = refresh?.row;
+        if (origin) {
+          const status = page.rows.find(row => row.oid === origin.oid)?.status;
+          if (status !== origin.status) this.changedStatus = status;
+        }
         const active = document.activeElement;
         const rowRemoved = this.openButtons().some(button => button.nativeElement === active &&
           !page.rows.some(row => row.oid === button.nativeElement.value));
@@ -193,24 +226,43 @@ export class QueueTabComponent implements OnInit, OnDestroy {
   }
 
   // Only the OID belongs in a shareable URL. Keep the list and its position in this component.
-  private select(oid: string | null) {
+  private select(oid: string | null, push = false) {
     this.selectedOid.set(oid);
     const url = location.pathname + (oid ? '?oid=' + encodeURIComponent(oid) : '');
-    if (url !== location.pathname + location.search + location.hash) history.replaceState(null, '', url);
+    if (push) history.pushState(null, '', url);
+    else if (url !== location.pathname + location.search + location.hash) history.replaceState(null, '', url);
   }
 
-  protected open(oid: string, lookup = false) {
+  @HostListener('window:popstate')
+  protected navigate() {
+    this.returning = false;
+    const oid = linkedOid();
+    if (oid === this.selectedOid()) return this.select(oid);
+    if (!oid) return this.showQueue();
+    this.open(oid, !this.page()?.rows.some(row => row.oid === oid), false);
+  }
+
+  protected open(oid: string, lookup = false, push = true) {
     if (!validOid(oid)) return;
     this.read?.unsubscribe();
     this.origin = { oid: lookup ? null : oid, top: window.scrollY, left: this.table()?.nativeElement.scrollLeft ?? 0 };
     this.draft.query = this.applied.query ?? '';
-    this.select(oid);
+    this.select(oid, push);
   }
 
   protected back() {
+    // Direct links have no in-app entry to traverse.
+    if (!this.origin) return this.showQueue();
+    if (this.returning) return;
+    this.returning = true;
+    history.back();
+  }
+
+  private showQueue() {
     const origin = this.origin;
+    this.origin = undefined;
     this.select(null);
-    this.load('refresh');
+    this.load('refresh', origin?.oid);
     afterNextRender(() => {
       const button = this.openButtons().find(ref => ref.nativeElement.value === origin?.oid);
       const target = button?.nativeElement ?? this.search()?.nativeElement;
@@ -218,7 +270,13 @@ export class QueueTabComponent implements OnInit, OnDestroy {
       if (origin) {
         const table = this.table()?.nativeElement;
         if (table) table.scrollLeft = origin.left;
-        window.scrollTo({ top: origin.top, behavior: 'instant' });
+        // A smooth keyboard scroll to Back can still be finishing during
+        // popstate. Restore on the next frame, unless focus has moved on.
+        requestAnimationFrame(() => {
+          if (!target?.isConnected || document.activeElement !== target) return;
+          if (button) window.scrollTo({ top: origin.top, behavior: 'instant' });
+          else target.scrollIntoView({ block: 'nearest', behavior: 'instant' });
+        });
       }
     }, { injector: this.injector });
   }

@@ -29,6 +29,10 @@ describe('Figshare synchronisation queue', () => {
 
   beforeEach(() => {
     originalUrl = location.href;
+    // Keep Karma on its own history entry. Exercise the same popstate handler
+    // for the panel button and for simulated browser traversal.
+    spyOn(history, 'pushState').and.callFake((state, title, url) => history.replaceState(state, title, url));
+    spyOn(history, 'back').and.callFake(() => traverse(''));
     context = new BehaviorSubject<string | null>(portal);
     api = jasmine.createSpyObj('FigshareAdminApiService', ['queue', 'inspect', 'reconcile', 'preview', 'apply', 'outcome'], { portalContext$: context });
     api.queue.and.callFake(() => request = new Subject());
@@ -45,6 +49,10 @@ describe('Figshare synchronisation queue', () => {
   });
   afterEach(() => history.replaceState(null, '', originalUrl));
 
+  function traverse(suffix: string) {
+    history.replaceState(null, '', location.pathname + suffix);
+    window.dispatchEvent(new PopStateEvent('popstate'));
+  }
   function render() {
     fixture.detectChanges();
     flushMicrotasks();
@@ -57,8 +65,9 @@ describe('Figshare synchronisation queue', () => {
     render();
   }
   function respond(page: FigshareQueuePage) {
-    request.next(page);
-    request.complete();
+    const current = request;
+    current.next(page);
+    current.complete();
     render();
   }
   function find<T extends HTMLElement = HTMLButtonElement>(selector: string) {
@@ -203,10 +212,12 @@ describe('Figshare synchronisation queue', () => {
     expect(find('table')).toBeNull();
     expect(document.activeElement).toBe(find('rb-figshare-admin-panel h2'));
     click(back);
+    expect(history.back).toHaveBeenCalledTimes(1);
     expect(inspection.observed).toBeFalse();
     expect(location.search).toBe('');
     expect(api.queue.calls.mostRecent().args).toEqual([{ status: 'needs_repair' }, 25, 'cursor-one']);
     expect(find('#queue-status').value).toBe('needs_repair');
+    tick(16);
     expect(scroll).toHaveBeenCalledWith({ top: 640, behavior: 'instant' });
     expect(document.activeElement).toBe(find(open));
     respond({ ...last, rows: [{ ...row, status: 'failed', observedAt: '2026-12-01T00:00:00Z' }] });
@@ -215,14 +226,131 @@ describe('Figshare synchronisation queue', () => {
     expect(find('time').textContent).toMatch(/\d\d:\d\d .+/);
     expect(find(previous).disabled).toBeFalse();
     expect(find('[role=status]').textContent).toContain('figshare-admin-queue-refreshed');
+    expect(find('[role=status]').textContent).toContain('figshare-admin-status-failed');
     click(open);
     click(back);
     respond({ ...last, rows: [] });
+    expect(api.queue.calls.mostRecent().args).toEqual([{ status: 'needs_repair' }, 25, undefined]);
+    respond({ ...last, rows: [{ ...row, oid: 'other' }] });
     expect(document.activeElement).toBe(find('#queue-title'));
-    expect(find(previous).disabled).toBeFalse();
+    expect(find(previous).disabled).toBeTrue();
+    expect(find(open).value).toBe('other');
   }));
 
-  it('recovers one lost apply, opens refreshed history and returns to the filtered queue with only the OID in the link', fakeAsync(() => {
+  it('keeps empty split-store ranges navigable even on return from a repair', fakeAsync(() => {
+    mount();
+    respond({ ...first, rows: [] });
+    expect(find('.rb-admin-empty').textContent).toContain('figshare-admin-queue-empty-range');
+    expect(find(next).disabled).toBeFalse();
+    click(next);
+    respond(last);
+    click(open);
+    click(back);
+    respond({ ...first, rows: [], nextCursor: 'scan-boundary' });
+    expect(find('.rb-admin-empty').textContent).toContain('figshare-admin-queue-empty-range');
+    expect(document.activeElement).toBe(find('#queue-title'));
+    expect(find(previous).disabled).toBeFalse();
+    click(next);
+    expect(api.queue.calls.mostRecent().args).toEqual([{}, 25, 'scan-boundary']);
+    respond(last);
+    search('legacy-1');
+    respond({ ...last, rows: [] });
+    expect(find('.rb-admin-empty').textContent).toContain('figshare-admin-queue-empty-range');
+    expect(find('.rb-admin-empty .btn-outline-primary')).toBeTruthy();
+  }));
+
+  for (const continuation of [null, 'scan-boundary']) {
+    it('remembers a populated cursor after 503 and ' + (continuation ? 'keeps an empty scan range' : 'backs up from a vanished page'), fakeAsync(() => {
+      mount();
+      respond(first);
+      click('.rb-admin-stat:nth-child(2)');
+      respond(first);
+      click(next);
+      respond(last);
+      click(open);
+      click(back);
+      request.error(new HttpErrorResponse({ status: 503 }));
+      render();
+      expect(find('table')).toBeNull();
+      click('[role=alert] button:last-child');
+      expect(api.queue.calls.mostRecent().args).toEqual([{ status: 'needs_repair' }, 25, 'cursor-one']);
+      respond({ ...last, rows: [], nextCursor: continuation });
+      if (continuation) {
+        expect(find(previous).disabled).toBeFalse();
+        expect(find('.rb-admin-empty').textContent).toContain('figshare-admin-queue-empty-range');
+        click(next);
+        expect(api.queue.calls.mostRecent().args).toEqual([{ status: 'needs_repair' }, 25, continuation]);
+      } else {
+        expect(api.queue.calls.mostRecent().args).toEqual([{ status: 'needs_repair' }, 25, undefined]);
+        respond({ ...last, rows: [{ ...row, oid: 'other' }] });
+        expect(find(previous).disabled).toBeTrue();
+        expect(find(open).value).toBe('other');
+      }
+      expect(find('#queue-status').value).toBe('needs_repair');
+      expect(find('[role=status]').textContent).not.toContain('figshare-admin-queue-status-changed');
+    }));
+  }
+
+  it('announces only the returning record’s changed status once, including after Retry', fakeAsync(() => {
+    mount();
+    respond(last);
+    click(open);
+    click(back);
+    request.error(new HttpErrorResponse({ status: 503 }));
+    render();
+    click('[role=alert] button:last-child');
+    const updated: FigshareQueuePage = { ...last, rows: [
+      { ...row, oid: 'other', status: 'failed' }, { ...row, status: 'queued' }
+    ] };
+    respond(updated);
+    const message = find('[role=status]').textContent!;
+    expect(message).toContain('figshare-admin-queue-status-changed');
+    expect(message.match(/figshare-admin-status-queued/g)?.length).toBe(1);
+    expect(message).not.toContain('figshare-admin-status-failed');
+    click(open);
+    click(back);
+    respond(updated);
+    expect(find('[role=status]').textContent).not.toContain('figshare-admin-queue-status-changed');
+  }));
+
+  it('traverses Back and Forward without another history entry or a stale read', fakeAsync(() => {
+    mount();
+    respond(first);
+    change('#queue-operation', 'publication');
+    respond(first);
+    click(next);
+    respond(last);
+    click(open);
+    const record = location.search;
+    expect(history.pushState).toHaveBeenCalledOnceWith(null, '', location.pathname + record);
+    traverse('');
+    render();
+    const interrupted = request;
+    expect(document.activeElement).toBe(find(open));
+    traverse(record);
+    render();
+    expect(interrupted.observed).toBeFalse();
+    expect(api.inspect).toHaveBeenCalledTimes(2);
+    expect(document.activeElement).toBe(find('rb-figshare-admin-panel h2'));
+    click(back);
+    expect(history.pushState).toHaveBeenCalledTimes(1);
+    expect(api.queue.calls.mostRecent().args).toEqual([{ operation: 'publication' }, 25, 'cursor-one']);
+    respond(last);
+    expect(document.activeElement).toBe(find(open));
+    expect(find('#queue-operation').value).toBe('publication');
+  }));
+
+  it('returns from a direct link without navigating away from the dashboard', fakeAsync(() => {
+    mount('?oid=legacy');
+    click(back);
+    expect(history.back).not.toHaveBeenCalled();
+    expect(location.search).toBe('');
+    expect(api.queue).toHaveBeenCalledOnceWith({}, 25, undefined);
+    respond(empty);
+    expect(document.activeElement).toBe(find('#queue-search'));
+  }));
+
+  function submitReviewedResume() {
     const data: FigshareInspection = {
       snapshot: 'snapshot',
       summary: { ...row, ownerId: null, ownerIdRequiredForLink: false, embargoed: null, accessible: true, nextCheckAt: null, leaseActive: false,
@@ -246,10 +374,6 @@ describe('Figshare synchronisation queue', () => {
     const applying = new Subject<FigshareOutcome>();
     api.apply.and.returnValue(applying);
     api.outcome.and.returnValue(of({ state: 'applied', correctionRef, effect: 'sync_queued', refresh: true }));
-    mount();
-    respond(first);
-    click('.rb-admin-stat:nth-child(2)');
-    respond(first);
     click(open);
     inspection.next(data);
     inspection.complete();
@@ -265,6 +389,44 @@ describe('Figshare synchronisation queue', () => {
     expect(history.state).toBeNull();
     click('.actions .btn-primary');
     expect(find(back).disabled).toBeTrue();
+    return { applying, data, previewId, correctionRef };
+  }
+
+  it('applies a reviewed correction and refreshes the same filtered cursor page on browser Back', fakeAsync(() => {
+    mount();
+    respond(first);
+    search('Saved title');
+    respond(first);
+    click(next);
+    respond(last);
+    const { applying, data, correctionRef } = submitReviewedResume();
+    applying.next({ state: 'applied', correctionRef, effect: 'sync_queued', refresh: true });
+    inspection.next({ ...data, summary: { ...data.summary, status: 'queued' } });
+    render();
+    expect(api.outcome).not.toHaveBeenCalled();
+    expect(find('.alert-success h3')).toBeTruthy();
+    traverse('');
+    render();
+    expect(api.queue.calls.mostRecent().args).toEqual([{ query: 'Saved title' }, 25, 'cursor-one']);
+    respond({ ...last, rows: [{ ...row, status: 'queued' }] });
+    expect(find('tbody').textContent).toContain('figshare-admin-status-queued');
+    expect(find('#queue-search').value).toBe('Saved title');
+    expect(document.activeElement).toBe(find(open));
+    expect(find(previous).disabled).toBeFalse();
+    traverse('?oid=record%232');
+    render();
+    expect(api.inspect).toHaveBeenCalledTimes(3);
+    expect(api.apply).toHaveBeenCalledTimes(1);
+    expect(host.textContent).not.toContain('Support 23');
+  }));
+
+  it('recovers one lost apply, opens refreshed history and updates filtered counts with only the OID in the link', fakeAsync(() => {
+    mount();
+    respond(first);
+    change('#queue-operation', 'publication');
+    respond({ ...empty, rows: [row], total: 1, counts: { ...empty.counts, all: 1, needsRepair: 1 } });
+    expect(find('.rb-admin-stat:nth-child(2) b').textContent).toBe('1');
+    const { applying, data, previewId } = submitReviewedResume();
     applying.error(new HttpErrorResponse({ status: 0 }));
     render();
     expect(api.apply).toHaveBeenCalledOnceWith(row.oid, previewId, jasmine.objectContaining({ action: 'resume' }));
@@ -278,8 +440,11 @@ describe('Figshare synchronisation queue', () => {
     expect(find('rb-figshare-admin-panel').textContent).toContain('figshare-admin-status-queued');
     expect(location.search).toBe('?oid=record%232');
     click(back);
-    expect(api.queue.calls.mostRecent().args).toEqual([{ status: 'needs_repair' }, 25, undefined]);
-    respond(empty);
+    expect(api.queue.calls.mostRecent().args).toEqual([{ operation: 'publication' }, 25, undefined]);
+    respond({ ...empty, rows: [{ ...row, status: 'queued' }], total: 1, counts: { ...empty.counts, all: 1 } });
+    expect(find('.rb-admin-stat:nth-child(2) b').textContent).toBe('0');
+    expect(find('tbody').textContent).toContain('figshare-admin-status-queued');
+    expect(document.activeElement).toBe(find(open));
     expect(location.search).toBe('');
     expect(host.textContent).not.toContain('Support 23');
   }));
@@ -303,6 +468,12 @@ describe('Figshare synchronisation queue', () => {
     click(back);
     expect(document.activeElement).toBe(find('#queue-search'));
     expect(find('#queue-search').value).toBe('legacy-1');
+    const reveal = spyOn(find('#queue-search'), 'scrollIntoView');
+    const scroll = spyOn(window, 'scrollTo');
+    respond(empty);
+    tick(16);
+    expect(reveal).toHaveBeenCalledOnceWith({ block: 'nearest', behavior: 'instant' });
+    expect(scroll).not.toHaveBeenCalled();
   }));
 
   it('opens a deep link without reading the queue, strips unrelated state and clears the OID on brand change', fakeAsync(() => {
