@@ -103,3 +103,50 @@ export interface FigshareQueuePage {
   total?: number;
   counts?: { all: number; needsRepair: number; waiting: number; synced: number };
 }
+
+export type FigshareCorrection = Exclude<FigshareAdminAction, 'inspect' | 'reconcile' | 'migrate'>;
+export type FigshareArgument = 'articleId' | 'ownerId' | 'receiptRef' | 'fileId';
+export type FigshareAcknowledgement = 'permanentReturn' | 'workerStopped' | 'providerConfirmed' |
+  'changeBinding' | 'uploaderStopped';
+
+export interface FigsharePreviewInput {
+  snapshot: string;
+  action: FigshareCorrection;
+  arguments: Partial<Record<FigshareArgument, string>>;
+  acknowledgements: Partial<Record<FigshareAcknowledgement, true>>;
+  reason: string;
+}
+
+export interface FigshareReviewState {
+  status: FigshareAdminRecordSummary['status'];
+  syncRequested: number;
+  pendingCreation?: boolean;
+  pendingPublication?: boolean;
+  pendingMetadata?: boolean;
+  fileReceipts?: number;
+  publish?: FigshareInspection['publish'];
+}
+
+export interface FigsharePreview {
+  previewId: string;
+  expiresAt: string;
+  action: FigshareCorrection;
+  actor: string;
+  target: Pick<FigshareAdminRecordSummary, 'oid' | 'title' | 'articleId'>;
+  before: FigshareReviewState;
+  after: FigshareReviewState;
+  checks: string[];
+  warnings: string[];
+  work: { kind: 'sync'; increment: 1 } | { kind: 'none'; increment: 0 };
+  nextStep: 'await_worker' | 'resume_separately';
+}
+
+export interface FigshareApplied {
+  state: 'applied';
+  effect: 'sync_queued' | 'publication_cleared';
+  correctionRef: string;
+  refresh: true;
+}
+
+export type FigshareOutcome = FigshareApplied | { state: 'pending' | 'unresolved' | 'expired' } |
+  { state: 'rejected'; code: string };

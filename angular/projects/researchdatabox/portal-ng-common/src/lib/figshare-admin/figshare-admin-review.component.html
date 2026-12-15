@@ -1,0 +1,147 @@
+@let action = details().action;
+@let oid = inspection().summary.oid;
+@let checking = phase() === 'previewing';
+@let preview = review();
+<section class="rb-fs-review" [attr.aria-labelledby]="'rb-fs-review-' + oid">
+  <h3 #heading tabindex="-1" class="h5" [id]="'rb-fs-review-' + oid">{{ 'figshare-admin-action-' + action | i18next }}</h3>
+  <ol class="steps">
+    <li [attr.aria-current]="!preview && !locked() ? 'step' : null">{{ 'figshare-admin-review-details' | i18next }}</li>
+    <li [attr.aria-current]="preview ? 'step' : null">{{ 'figshare-admin-review-preview' | i18next }}</li>
+    <li [attr.aria-current]="locked() ? 'step' : null">{{ 'figshare-admin-review-result' | i18next }}</li>
+  </ol>
+  <div role="status" aria-live="polite">
+    @if (phase() === 'applying' || phase() === 'checking' || checking) {
+      <p><i class="fa fa-spinner fa-spin" aria-hidden="true"></i>
+        {{ (checking ? 'figshare-admin-checking' : 'figshare-admin-review-' + phase()) | i18next }}</p>
+    } @else if (preview) {
+      <p class="alert alert-info">
+        <strong>{{ 'figshare-admin-review-dry-run' | i18next }}</strong><br>
+        {{ 'figshare-admin-review-expires' | i18next }}
+        <time [attr.datetime]="preview.expiresAt">{{ preview.expiresAt | adminDate:false:true }}</time>
+        @if (expiresSoon()) { <strong class="d-block">{{ 'figshare-admin-review-soon' | i18next }}</strong> }
+      </p>
+    } @else if (edited && !locked()) { <p>{{ 'figshare-admin-review-edited' | i18next }}</p> }
+  </div>
+  @if (phase() === 'pending' || failure()) {
+    <div #alert tabindex="-1" role="alert" class="alert" [class.alert-info]="phase() === 'pending'" [class.alert-danger]="!!failure()">
+      @if (phase() === 'pending' || phase() === 'lost') { {{ 'figshare-admin-review-' + phase() | i18next }} }
+      @if (failure(); as error) {
+        {{ error.key | i18next }}
+        @if (error.correlationId) {
+          <small class="d-block">{{ 'figshare-admin-error-correlation' | i18next:{ correlationId: error.correlationId } }}</small>
+        }
+      }
+    </div>
+  }
+  @if (locked()) {
+    @if (phase() === 'pending' || phase() === 'lost') {
+      <button type="button" class="btn btn-primary" (click)="checkOutcome()">{{ 'figshare-admin-review-check-outcome' | i18next }}</button>
+    }
+  } @else {
+    @if (preview) {
+      <dl>
+        <dt>{{ 'figshare-admin-review-target' | i18next }}</dt>
+        <dd>{{ preview.target.title || ('figshare-admin-unknown' | i18next) }} · <code>{{ preview.target.oid }}</code></dd>
+        <dt>{{ 'figshare-admin-article' | i18next }}</dt>
+        <dd>{{ preview.target.articleId ?? ('figshare-admin-none' | i18next) }}</dd>
+        <dt>{{ 'figshare-admin-review-actor' | i18next }}</dt>
+        <dd>{{ preview.actor }} · {{ 'figshare-admin-review-admin' | i18next }}</dd>
+      </dl>
+      <table class="rb-fs-diff">
+        <thead><tr>
+          <th scope="col">{{ 'figshare-admin-review-field' | i18next }}</th>
+          <th scope="col">{{ 'figshare-admin-review-before' | i18next }}</th>
+          <th scope="col">{{ 'figshare-admin-review-after' | i18next }}</th>
+        </tr></thead>
+        <tbody>
+          @for (row of details().comparison; track row.field) {
+            <tr>
+              <th scope="row">{{ 'figshare-admin-review-' + row.field | i18next }}</th>
+              @for (state of [preview.before, preview.after]; track $index) {
+                <td>
+                  <span aria-hidden="true">{{ ($first ? 'figshare-admin-review-before' : 'figshare-admin-review-after') | i18next }}</span>
+                  @let value = row.value(state);
+                  @if (value === null) { {{ 'figshare-admin-none' | i18next }} }
+                  @else if (row.field === 'status') { {{ 'figshare-admin-status-' + value | i18next }} }
+                  @else if (value === true || value === false) { {{ (value ? 'figshare-admin-yes' : 'figshare-admin-no') | i18next }} }
+                  @else { {{ value }} }
+                </td>
+              }
+            </tr>
+          }
+        </tbody>
+      </table>
+      <h4 class="h6">{{ 'figshare-admin-review-checks' | i18next }}</h4>
+      <ul class="list-unstyled">
+        @for (check of preview.checks; track check) {
+          <li><i class="fa fa-check" aria-hidden="true"></i> {{ 'figshare-admin-check-' + check | i18next }}</li>
+        }
+      </ul>
+      @if (preview.warnings.length) {
+        <div class="alert alert-warning">
+          @for (warning of preview.warnings; track warning) { <div>{{ 'figshare-admin-warning-' + warning | i18next }}</div> }
+        </div>
+      }
+      <dl>
+        <dt>{{ 'figshare-admin-review-work' | i18next }}</dt>
+        <dd>{{ 'figshare-admin-review-work-' + preview.work.kind | i18next:{ increment: preview.work.increment } }}</dd>
+        <dt>{{ 'figshare-admin-next' | i18next }}</dt>
+        <dd>{{ 'figshare-admin-step-' + preview.nextStep | i18next }}</dd>
+        <dt>{{ 'figshare-admin-review-reason' | i18next }}</dt>
+        <dd>{{ reason.trim() }}</dd>
+      </dl>
+      @for (key of details().acknowledgements; track key) {
+        <p><i class="fa fa-check" aria-hidden="true"></i> {{ 'figshare-admin-ack-' + key | i18next }}</p>
+      }
+    } @else {
+      <p class="alert" [class.alert-info]="action === 'resume'" [class.alert-warning]="action !== 'resume'">
+        {{ 'figshare-admin-impact-' + action | i18next }}
+      </p>
+      <p>{{ 'figshare-admin-review-pause' | i18next }}</p>
+      @for (key of details().fields; track key) {
+        <label class="d-block">{{ 'figshare-admin-argument-' + key | i18next }}
+          <input #field type="text" class="form-control" autocomplete="off" [disabled]="checking" [value]="fields[key] ?? ''"
+            (keydown.enter)="$event.preventDefault()" (input)="fields[key] = field.value">
+        </label>
+      }
+      @for (key of details().acknowledgements; track key) {
+        <div class="form-check">
+          <input #box type="checkbox" class="form-check-input" [id]="key + oid" [disabled]="checking"
+            autocomplete="off" [checked]="!!confirmations[key]" (change)="confirm(key, box.checked)">
+          <label class="form-check-label" [for]="key + oid">{{ 'figshare-admin-ack-' + key | i18next }}</label>
+        </div>
+      }
+      <label [for]="'rb-fs-reason-' + oid" class="form-label">
+        {{ 'figshare-admin-review-reason' | i18next }} {{ 'figshare-admin-review-required' | i18next }}
+      </label>
+      <textarea #note class="form-control" rows="3" maxlength="400" autocomplete="off" [disabled]="checking"
+        [id]="'rb-fs-reason-' + oid" [attr.aria-describedby]="'rb-fs-help-' + oid" aria-required="true"
+        [attr.aria-invalid]="!!reason && !validReason" [value]="reason" (input)="reason = note.value"></textarea>
+      <div [id]="'rb-fs-help-' + oid" class="small mb-3">
+        <div class="text-end">{{ reason.trim().length }} / 400</div>
+        @if (reason && !validReason) { <p role="alert" class="alert alert-danger">{{ 'figshare-admin-review-invalid' | i18next }}</p> }
+        {{ 'figshare-admin-review-privacy' | i18next }}
+      </div>
+    }
+    <div class="actions">
+      <button type="button" class="btn btn-outline-secondary" (click)="cancel()">{{ 'figshare-admin-review-cancel-btn' | i18next }}</button>
+      @if (preview) {
+        <button type="button" class="btn btn-outline-secondary" (click)="edit()">{{ 'figshare-admin-review-edit-btn' | i18next }}</button>
+        <button type="button" class="btn" [class.btn-danger]="override()" [class.btn-primary]="!override()"
+          (click)="apply()" [disabled]="dirty()">
+          @if (override()) { <i class="fa fa-exclamation-triangle" aria-hidden="true"></i> }
+          {{ 'figshare-admin-review-apply-btn' | i18next }}
+        </button>
+      } @else {
+        <button type="button" class="btn btn-primary" (click)="requestPreview()" [disabled]="!ready">
+          @if (checking) { <i class="fa fa-spinner fa-spin" aria-hidden="true"></i> }
+          {{ (checking ? 'figshare-admin-checking' : 'figshare-admin-review-preview-btn') | i18next }}
+        </button>
+      }
+    </div>
+  }
+</section>
+@if (discard()) {
+  <rb-admin-discard-dialog titleKey="figshare-admin-review-discard-title" descriptionKey="figshare-admin-review-discard-description"
+    discardKey="figshare-admin-review-discard" (keepEditing)="discard.set(false)" (discard)="cancelled.emit()" />
+}

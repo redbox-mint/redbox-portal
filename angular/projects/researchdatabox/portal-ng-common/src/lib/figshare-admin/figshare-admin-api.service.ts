@@ -1,11 +1,13 @@
 import { APP_BASE_HREF } from '@angular/common';
 import { HttpClient, HttpErrorResponse } from '@angular/common/http';
 import { Inject, Injectable } from '@angular/core';
-import { defer, distinctUntilChanged, map, Observable, switchMap } from 'rxjs';
+import { defer, distinctUntilChanged, map, Observable, switchMap, timeout } from 'rxjs';
 import { ConfigService } from '../config.service';
 import { HttpClientService } from '../httpClient.service';
 import { UtilityService } from '../utility.service';
-import { DraftReconciliation, FigshareInspection, FigshareQueueFilters, FigshareQueuePage } from './figshare-admin.models';
+import { CorrectionDetails } from './figshare-admin-actions';
+import { DraftReconciliation, FigshareInspection, FigshareOutcome, FigsharePreview, FigsharePreviewInput,
+  FigshareQueueFilters, FigshareQueuePage } from './figshare-admin.models';
 
 @Injectable({ providedIn: 'root' })
 export class FigshareAdminApiService extends HttpClientService {
@@ -67,6 +69,50 @@ export class FigshareAdminApiService extends HttpClientService {
     );
   }
 
+  currentUsername(): Observable<string> {
+    return defer(() => this.waitForInit()).pipe(
+      switchMap(() => this.http.get<{ user: { username: string } }>(
+        this.brandingAndPortalUrl + '/user/info', { context: this.httpContext })),
+      timeout(60000),
+      map(data => {
+        const username = data?.user?.username;
+        if (typeof username !== 'string' || !username) throw new Error();
+        return username;
+      })
+    );
+  }
+
+  preview(oid: string, details: CorrectionDetails, draft: Omit<FigsharePreviewInput, 'action'>): Observable<FigsharePreview> {
+    const input = { ...draft, action: details.action };
+    return this.post<FigsharePreview>(oid, 'previews', input).pipe(map(data => {
+      if (data?.target?.oid !== oid || data.action !== input.action || typeof data.actor !== 'string' || !data.actor ||
+          !validReference(data.previewId) || !Number.isFinite(Date.parse(data.expiresAt)) ||
+          !data.before || !data.after || !Array.isArray(data.checks) || !Array.isArray(data.warnings) ||
+          !details.validate(data)) throw new Error();
+      if (/ReDBox draft /i.test(data.target.title ?? '')) {
+        return { ...data, target: { ...data.target, title: null } };
+      }
+      return data;
+    }));
+  }
+
+  apply(oid: string, previewId: string, details: CorrectionDetails) {
+    return this.post<FigshareOutcome>(oid, 'apply', { previewId }).pipe(map(data => validateOutcome(data, details)));
+  }
+
+  outcome(oid: string, previewId: string, details: CorrectionDetails) {
+    return this.post<FigshareOutcome>(oid, 'outcome', { previewId }).pipe(map(data => validateOutcome(data, details)));
+  }
+
+  private post<T>(oid: string, operation: string, body: object) {
+    return defer(() => this.waitForInit()).pipe(
+      switchMap(() => this.http.post<{ data: T }>(
+        this.recordUrl(oid) + '/' + operation, body, { context: this.httpContext })),
+      timeout(60000),
+      map(({ data }) => data)
+    );
+  }
+
   private recordsUrl() {
     return `${this.brandingAndPortalUrl}/api/figshare-admin/records`;
   }
@@ -76,9 +122,30 @@ export class FigshareAdminApiService extends HttpClientService {
   }
 }
 
+function validReference(value: string) {
+  return typeof value === 'string' && /^[A-Za-z0-9_-]{43}$/.test(value);
+}
+
+function validateOutcome(data: FigshareOutcome, details: CorrectionDetails) {
+  switch (data?.state) {
+    case 'applied':
+      if (data.effect === details.effect && data.refresh === true && validReference(data.correctionRef)) return data;
+      break;
+    case 'rejected':
+    case 'expired':
+    case 'pending':
+    case 'unresolved': return data;
+  }
+  // An unreadable apply response is ambiguous. Look it up just like a lost response.
+  throw new Error();
+}
+
 const errorKeys = new Map<string, string>([
   ['invalid_input', 'error-invalid-input'], ['unauthenticated', 'error-session-expired'],
   ['csrf_invalid', 'error-csrf'], ['forbidden_role', 'error-forbidden'], ['record_not_found', 'error-not-found'],
+  ['preview_expired', 'error-preview-expired'], ['lease_active', 'block-lease-active'],
+  ['missing_sync_policy', 'block-missing-sync-policy'], ['unresolved_create', 'block-uncertain-legacy-create'],
+  ['action_unavailable', 'error-action-unavailable'], ['service_unavailable', 'error-unavailable'],
   ['stale_snapshot', 'error-stale'], ['evidence_unmet', 'error-evidence-unmet'],
   ['account_mismatch', 'block-account-mismatch'], ['owner_mismatch', 'block-owner-mismatch'],
   ['duplicate_binding', 'block-duplicate-binding'], ['article_inaccessible', 'error-inaccessible'],
@@ -86,9 +153,9 @@ const errorKeys = new Map<string, string>([
   ['feature_disabled', 'error-disabled'], ['rate_limited', 'error-rate-limited']
 ]);
 
-export function figshareAdminError(error: unknown) {
+export function figshareAdminError(error: unknown, rejectedCode?: string) {
   const response = error instanceof HttpErrorResponse ? error : undefined;
-  const code = response?.error?.errors?.[0]?.code;
+  const code = rejectedCode ?? response?.error?.errors?.[0]?.code;
   const reference = response?.error?.meta?.correlationId;
   const status = response?.status ?? 0;
   const fallback: Record<number, string> = {
@@ -96,6 +163,9 @@ export function figshareAdminError(error: unknown) {
     404: 'error-not-found', 409: 'error-stale', 422: 'error-evidence-unmet', 429: 'error-rate-limited'
   };
   return {
+    status,
+    refused: [400, 401, 403, 404, 409, 422, 429].includes(status) ||
+      (status === 503 && ['provider_unavailable', 'action_unavailable', 'configuration_unavailable', 'feature_disabled'].includes(code)),
     key: 'figshare-admin-' + (errorKeys.get(code) ?? fallback[status] ?? 'error-unavailable'),
     correlationId: typeof reference === 'string' && /^[\w-]{1,100}$/.test(reference) ? reference : null,
     retry: status !== 401 && status !== 403,

@@ -10,13 +10,13 @@
     </h2>
     @if (data) { <rb-figshare-admin-status-badge [status]="data.summary.status" /> }
     @if (hostMode === 'embedded') {
-      <button type="button" class="btn btn-sm btn-outline-secondary ms-auto" (click)="toggle()"
+      <button type="button" class="btn btn-sm btn-outline-secondary ms-auto" (click)="toggle()" [disabled]="review()?.locked()"
         [attr.aria-expanded]="expanded()" [attr.aria-controls]="'rb-fs-admin-body-' + oid">
         {{ (expanded() ? 'figshare-admin-panel-hide' : 'figshare-admin-panel-show') | i18next }}
         <i class="fa fa-fw" [class.fa-chevron-up]="expanded()" [class.fa-chevron-down]="!expanded()" aria-hidden="true"></i>
       </button>
     } @else {
-      <button type="button" class="btn btn-outline-secondary ms-auto" (click)="backToQueue.emit()">
+      <button type="button" class="btn btn-outline-secondary ms-auto" (click)="backToQueue.emit()" [disabled]="review()?.locked()">
         <i class="fa fa-arrow-left" aria-hidden="true"></i> {{ 'figshare-admin-back' | i18next }}
       </button>
     }
@@ -44,15 +44,32 @@
             </div>
           </div>
           @if (!failure || failure.retry) {
-            <button type="button" class="btn btn-outline-secondary ms-auto" (click)="refresh()" [attr.aria-disabled]="!!busy()">
+            <button type="button" class="btn btn-outline-secondary ms-auto"
+              #refreshButton (click)="refresh()" [attr.aria-disabled]="!!busy() || !!review()?.locked()" [disabled]="review()?.locked()">
               <i class="fa fa-refresh" aria-hidden="true"></i>
-              {{ (failure && !data ? 'figshare-admin-retry' : 'figshare-admin-action-refresh') | i18next }}
+              {{ (failure && !data && !correctionFailed ? 'figshare-admin-retry' : 'figshare-admin-action-refresh') | i18next }}
             </button>
           }
         </div>
+        @if (success(); as saved) {
+          <div role="status" class="alert alert-success">
+            <h3 class="h6" tabindex="-1" #outcome>{{ 'figshare-admin-outcome-' + saved.action | i18next }}</h3>
+            <p>{{ 'figshare-admin-outcome-' + saved.action + '-next' | i18next }}</p>
+            <p>{{ 'figshare-admin-review-reference' | i18next }} <code>{{ saved.reference }}</code></p>
+            <button type="button" class="btn btn-outline-secondary" (click)="restoreFocus()">{{ 'figshare-admin-review-dismiss' | i18next }}</button>
+          </div>
+        }
         @if (failure) {
           <div class="alert" [class.alert-danger]="!failure.warning" [class.alert-warning]="failure.warning" role="alert" tabindex="-1" #failureAlert>
             <i class="fa fa-exclamation-triangle" aria-hidden="true"></i> {{ failure.key | i18next }}
+            @if (failure.status === 401) {
+              @if (signInDestination(); as destination) {
+                <a class="rb-fs-login" [href]="destination">{{ 'figshare-admin-review-login' | i18next }}</a>
+              }
+            }
+            @if (correctionFailed && !failure.invalidate && failure.key !== 'figshare-admin-error-preview-expired') {
+              <span class="d-block">{{ 'figshare-admin-review-refresh' | i18next }}</span>
+            }
             @if (failure.correlationId) {
               <small class="d-block">{{ 'figshare-admin-error-correlation' | i18next:{ correlationId: failure.correlationId } }}</small>
             }
@@ -77,7 +94,8 @@
           @if (canReconcile(data)) {
             <div class="mb-3">
               <p class="mb-2" [id]="'rb-fs-query-' + oid">{{ 'figshare-admin-query' | i18next }}</p>
-              <button type="button" class="btn btn-primary" (click)="reconcile()" [attr.aria-disabled]="!!busy()"
+              <button type="button" class="btn btn-primary" (click)="reconcile()"
+                [attr.aria-disabled]="!!busy() || !!review()?.locked()" [disabled]="review()?.locked()"
                 [attr.aria-busy]="busy() === 'reconcile'" [attr.aria-describedby]="'rb-fs-query-' + oid">
                 @if (busy() === 'reconcile') {
                   <i class="fa fa-spinner fa-spin" aria-hidden="true"></i> {{ 'figshare-admin-checking' | i18next }}
@@ -107,7 +125,22 @@
               </div>
             </div>
           }
-          <!-- FA-09 inserts the standalone correction review here, outside the record model. -->
+          @for (details of corrections; track details.action) {
+            @let block = data.actionBlocks[details.action];
+            @if (!s.leaseActive && block === null && data.availableActions.includes(details.action)) {
+              <button #trigger type="button" class="btn btn-primary mb-3" [disabled]="!!busy() || !!selection()"
+                [hidden]="!!selection()" (click)="start(details, trigger)">
+                {{ 'figshare-admin-action-' + details.action | i18next }}
+              </button>
+            } @else if (block && block !== s.blockingReason) {
+              <p><strong>{{ 'figshare-admin-action-' + details.action | i18next }}</strong> · {{ reasonKey(block) | i18next }}</p>
+            }
+          }
+          @if (selection(); as selected) {
+            <rb-figshare-admin-review [details]="selected" [inspection]="data" [dirty]="hasUnsavedChanges"
+              [portal]="portal!" [recovery]="recovery"
+              (cancelled)="restoreFocus()" (applied)="recorded(selected, $event)" (refused)="refused($event)" />
+          }
           <dl class="rb-fs-facts">
             <div><dt>{{ 'figshare-admin-status' | i18next }}</dt><dd>
               <rb-figshare-admin-status-badge [status]="s.status" />
@@ -191,7 +224,7 @@
               </div>
             } @empty { <p>{{ 'figshare-admin-no-files' | i18next }}</p> }
           </details>
-          <details>
+          <details [open]="!!success()">
             <summary>{{ 'figshare-admin-history' | i18next }}</summary>
             <p class="small">{{ 'figshare-admin-retention' | i18next:{ count: data.history.corrections.length, limit: data.history.limit } }}</p>
             <h3 class="h6">{{ 'figshare-admin-corrections' | i18next }}</h3>

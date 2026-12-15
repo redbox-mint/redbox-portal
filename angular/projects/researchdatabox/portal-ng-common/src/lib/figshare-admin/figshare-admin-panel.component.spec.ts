@@ -1,14 +1,16 @@
 import { APP_BASE_HREF } from '@angular/common';
 import { HTTP_INTERCEPTORS, HttpErrorResponse, provideHttpClient, withInterceptorsFromDi } from '@angular/common/http';
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
-import { ComponentFixture, fakeAsync, flushMicrotasks, TestBed } from '@angular/core/testing';
+import { ComponentFixture, fakeAsync, flushMicrotasks, TestBed, tick } from '@angular/core/testing';
 import { BehaviorSubject, of, Subject } from 'rxjs';
 import { ConfigService } from '../config.service';
 import { CsrfInterceptor } from '../csrf.interceptor';
 import { getStubTranslationService } from '../helper.spec';
 import { TranslationService } from '../translation.service';
 import { UtilityService } from '../utility.service';
+import { CorrectionDetails, resume } from './figshare-admin-actions';
 import { FigshareAdminApiService } from './figshare-admin-api.service';
+import { FigshareAdminReviewComponent } from './figshare-admin-review.component';
 import { FigshareAdminPanelComponent } from './figshare-admin-panel.component';
 import { DraftReconciliation, FigshareInspection } from './figshare-admin.models';
 
@@ -77,6 +79,454 @@ describe('Figshare administration HTTP boundary', () => {
     fixture.detectChanges();
     return button;
   }
+
+  const previewId = 'p'.repeat(43);
+  const correctionRef = 'c'.repeat(43);
+  const trigger = '.card-body > button.btn-primary';
+  const primary = '.actions .btn-primary';
+  const cancel = '.actions button:first-child';
+  const edit = '.actions button:nth-child(2)';
+  const query = (selector: string) => fixture.nativeElement.querySelector(selector) as HTMLButtonElement;
+  const content = () => fixture.nativeElement.textContent as string;
+
+  function open() {
+    click('button');
+    http.expectOne(url).flush({ data: inspection() });
+    fixture.detectChanges();
+    return click(trigger);
+  }
+
+  function enter(value: string) {
+    const note = fixture.nativeElement.querySelector('textarea') as HTMLTextAreaElement;
+    note.value = value;
+    note.dispatchEvent(new Event('input'));
+    fixture.detectChanges();
+    return note;
+  }
+
+  function post(suffix: string, body: object, csrf = 'synthetic') {
+    const request = http.expectOne(url + '/' + suffix);
+    expect(request.request.method).toBe('POST');
+    expect(request.request.headers.get('X-CSRF-Token')).toBe(csrf);
+    expect(request.request.body).toEqual(body);
+    return request;
+  }
+
+  function requestPreview() {
+    click(primary);
+    return post('previews', { action: 'resume', reason: 'Support 23', snapshot: 'private-snapshot',
+      arguments: {}, acknowledgements: {} });
+  }
+
+  function review(id = previewId, lifetime = 600000) {
+    enter(' Support 23 ');
+    const before = { status: 'repair_required', syncRequested: 4, pendingCreation: true, pendingPublication: false,
+      pendingMetadata: false, fileReceipts: 2 };
+    requestPreview().flush({ data: {
+      previewId: id, expiresAt: new Date(Date.now() + lifetime).toISOString(), action: 'resume',
+      target: { oid: 'oid#1', title: 'Verified target', articleId: null }, actor: 'Operator',
+      before, after: { ...before, status: 'queued', syncRequested: 5 },
+      checks: ['record_access', 'sync_policy', 'account_verified'], warnings: ['evidence_retained', 'repair_possible'],
+      work: { kind: 'sync', increment: 1 }, nextStep: 'await_worker'
+    } });
+    fixture.detectChanges();
+  }
+
+  function apply(id = previewId) {
+    const button = query(primary);
+    button.click();
+    button.click();
+    flushMicrotasks();
+    fixture.detectChanges();
+    expect(query(primary)).toBeNull();
+    expect(query('.card-header button').disabled).toBeTrue();
+    return post('apply', { previewId: id });
+  }
+
+  it('requires a trimmed reason, rejects C0/C1 controls and restores focus when cancelling an untouched draft', fakeAsync(() => {
+    const button = open();
+    expect(document.activeElement).toBe(query('.rb-fs-review h3'));
+    expect(query(primary).disabled).toBeTrue();
+    expect(content()).toContain('figshare-admin-review-pause');
+    expect(query('input[type=checkbox]')).toBeNull();
+    for (const reason of ['  ', '\tdecision', 'two\nlines', 'text\x7f', 'text\x85', 'a'.repeat(401)]) {
+      expect(enter(reason).getAttribute('aria-invalid')).toBe('true');
+      expect(query(primary).disabled).toBeTrue();
+    }
+    enter('x'.repeat(400));
+    expect(query(primary).disabled).toBeFalse();
+    enter('');
+    click(cancel);
+    expect(document.activeElement).toBe(button);
+    expect(query('textarea')).toBeNull();
+  }));
+
+  it('edits require another preview, with verified differences, actor, checks and reason shown before apply', fakeAsync(() => {
+    open();
+    review();
+    for (const label of ['Verified target', 'Operator', 'Support 23', 'figshare-admin-check-account_verified',
+      'figshare-admin-warning-repair_possible', 'figshare-admin-step-await_worker']) expect(content()).toContain(label);
+    expect(content()).not.toContain(previewId);
+    expect(query('.rb-fs-diff tbody tr:nth-child(2)').textContent).toMatch(/4.*5/s);
+    expect(document.activeElement).toBe(query('.rb-fs-review h3'));
+    click(edit);
+    expect(document.activeElement).toBe(query('.rb-fs-review h3'));
+    expect(query('textarea').value).toBe(' Support 23 ');
+    expect(content()).not.toContain('figshare-admin-review-apply-btn');
+    const newId = 'n'.repeat(43);
+    review(newId);
+    apply(newId).flush({ data: { state: 'pending' } });
+    fixture.detectChanges();
+    expect(content()).toContain('figshare-admin-review-pending');
+  }));
+
+  it('confirms discard of a preview, keeps the record intact and returns focus to Resume', fakeAsync(() => {
+    const button = open();
+    review();
+    click(cancel);
+    click('[role=alertdialog] .btn-outline-secondary');
+    tick();
+    expect(query('.rb-fs-diff')).toBeTruthy();
+    click(cancel);
+    click('[role=alertdialog] .rb-admin-danger-confirm');
+    tick();
+    expect(document.activeElement).toBe(button);
+    expect(content()).not.toContain('Support 23');
+    expect(content()).toContain('Saved record');
+    http.expectNone(url + '/apply');
+  }));
+
+  it('cancels in-flight preview on Cancel and clears drafts on a brand or OID change', fakeAsync(() => {
+    open();
+    enter('Support 23');
+    const request = requestPreview();
+    click(cancel);
+    expect(request.cancelled).toBeTrue();
+    click('[role=alertdialog] .btn-outline-secondary');
+    tick();
+    review();
+    fixture.componentRef.setInput('oid', 'other');
+    fixture.detectChanges();
+    expect(query('.rb-fs-review')).toBeNull();
+    fixture.componentRef.setInput('oid', 'oid#1');
+    fixture.detectChanges();
+    open();
+    review();
+    const applying = apply();
+    void config.refreshConfig();
+    expect(applying.cancelled).toBeTrue();
+    fixture.detectChanges();
+    expect(content()).not.toContain('Support 23');
+    expect(query('.rb-fs-review')).toBeNull();
+    http.expectOne(config.csrfTokenUrl).flush({ _csrf: 'rotated' });
+    http.expectOne(config.configUrl).flush({ baseUrl: '', branding: 'new', portal: 'portal' });
+  }));
+
+  function changeRecord(oid: string) {
+    fixture.componentRef.setInput('oid', oid);
+    fixture.detectChanges();
+    click('.card-header button');
+    http.expectOne(portal + '/api/figshare-admin/records/' + encodeURIComponent(oid)).flush({ data: inspection(oid) });
+    flushMicrotasks();
+    fixture.detectChanges();
+  }
+
+  it('checks an interrupted Apply on return to the same OID before offering another correction', fakeAsync(() => {
+    open();
+    review();
+    const write = apply();
+    changeRecord('other');
+    expect(write.cancelled).toBeTrue();
+    expect(query(trigger).disabled).toBeFalse();
+    expect(content()).not.toContain('Support 23');
+    http.expectNone(portal + '/user/info');
+    changeRecord('oid#1');
+    expect(query(trigger)).toBeNull();
+    http.expectOne(portal + '/user/info').flush({ user: { username: 'Operator' } });
+    fixture.detectChanges();
+    flushMicrotasks();
+    fixture.detectChanges();
+    expect(query(trigger).disabled).toBeTrue();
+    expect(query('textarea')).toBeNull();
+    expect(content()).not.toContain('Support 23');
+    post('outcome', { previewId }).flush({ data: { state: 'pending' } });
+    fixture.detectChanges();
+    expect(query(trigger).disabled).toBeTrue();
+    click('.rb-fs-review button');
+    post('outcome', { previewId }).flush({ data: { state: 'applied', correctionRef, effect: 'sync_queued', refresh: true } });
+    flushMicrotasks();
+    http.expectOne(url).flush({ data: inspection() });
+    fixture.detectChanges();
+    expect(query('.alert-success').textContent).toContain(correctionRef);
+    expect(query('details:last-child[open]')).toBeTruthy();
+    expect(query(trigger).disabled).toBeFalse();
+    http.expectNone(url + '/apply');
+    http.expectNone(portal + '/user/info');
+  }));
+
+  it('scopes pending references to the server actor and portal across panel destruction and brand changes', fakeAsync(() => {
+    open();
+    review();
+    const write = apply();
+    fixture.destroy();
+    expect(write.cancelled).toBeTrue();
+    fixture = TestBed.createComponent(FigshareAdminPanelComponent);
+    fixture.componentRef.setInput('oid', 'oid#1');
+    fixture.detectChanges();
+    const brand = (branding: string) => {
+      void config.refreshConfig();
+      http.expectOne(config.csrfTokenUrl).flush({ _csrf: 'rotated' });
+      http.expectOne(config.configUrl).flush({ baseUrl: '', branding, portal: 'portal' });
+      fixture.detectChanges();
+      click('.card-header button');
+      http.expectOne(url.replace('/brand/', '/' + branding + '/')).flush({ data: inspection() });
+      flushMicrotasks();
+      fixture.detectChanges();
+    };
+    brand('other');
+    expect(query(trigger).disabled).toBeFalse();
+    http.expectNone(req => req.url.endsWith('/outcome') || req.url.endsWith('/user/info'));
+    brand('brand');
+    http.expectOne(portal + '/user/info').flush({ user: { username: 'Different' } });
+    fixture.detectChanges();
+    expect(query(trigger).disabled).toBeFalse();
+    http.expectNone(url + '/outcome');
+    click('.card-body button');
+    http.expectOne(url).flush({ data: inspection() });
+    flushMicrotasks();
+    http.expectOne(portal + '/user/info').flush({ user: { username: 'Operator' } });
+    fixture.detectChanges();
+    flushMicrotasks();
+    post('outcome', { previewId }, 'rotated').flush({ data: { state: 'expired' } });
+    fixture.detectChanges();
+    expect(content()).toContain('figshare-admin-error-preview-expired');
+    expect(content()).not.toContain('Support 23');
+    http.expectNone(url + '/apply');
+  }));
+
+  it('uses a protected same-portal record path to sign in with only an encoded OID', fakeAsync(() => {
+    const oid = 'record?redirUrl=elsewhere&action=resume#fragment';
+    fixture.componentRef.setInput('oid', oid);
+    fixture.detectChanges();
+    click('.card-header button');
+    const path = portal + '/api/figshare-admin/records/' + encodeURIComponent(oid);
+    http.expectOne(path).flush({}, { status: 401, statusText: 'Expired' });
+    fixture.detectChanges();
+    const href = new URL(query('a').getAttribute('href')!, location.origin);
+    expect(href.origin).toBe(location.origin);
+    expect(href.pathname).toBe(portal + '/record/edit/' + encodeURIComponent(oid));
+    expect(href.search).toBe('');
+    expect(href.hash).toBe('');
+  }));
+
+  it('never makes a sign-in return link for an off-origin portal', fakeAsync(() => {
+    void config.refreshConfig();
+    http.expectOne(config.csrfTokenUrl).flush({ _csrf: 'rotated' });
+    http.expectOne(config.configUrl).flush({ baseUrl: 'https://other.invalid', branding: 'brand', portal: 'portal' });
+    fixture.detectChanges();
+    click('.card-header button');
+    http.expectOne('https://other.invalid' + url).flush({}, { status: 401, statusText: 'Expired' });
+    fixture.detectChanges();
+    expect(query('a')).toBeNull();
+  }));
+
+  it('accepts a non-queueing correction through its own definition and rejects a mismatched effect', fakeAsync(() => {
+    const api = TestBed.inject(FigshareAdminApiService);
+    const details: CorrectionDetails = {
+      action: 'confirm-publication-return', fields: [], acknowledgements: ['permanentReturn'],
+      effect: 'publication_cleared',
+      comparison: [{ field: 'publication', value: state => state.publish?.generation ?? null }],
+      validate: data => data.work.kind === 'none' && data.work.increment === 0 && data.after.publish === null &&
+        data.nextStep === 'resume_separately'
+    };
+    const draft = { arguments: {}, acknowledgements: { permanentReturn: true as const },
+      snapshot: 'private-snapshot', reason: 'Support 23' };
+    const state = { status: 'repair_required', syncRequested: 2 };
+    const data = {
+      action: details.action, actor: 'Operator', target: inspection().summary, previewId,
+      expiresAt: new Date(Date.now() + 600000).toISOString(), checks: [], warnings: [],
+      before: { ...state, publish: { generation: 19 } }, after: { ...state, publish: null },
+      work: { kind: 'none', increment: 0 }, nextStep: 'resume_separately'
+    };
+    const result = jasmine.createSpy('result');
+    api.preview('oid#1', details, draft).subscribe(value => {
+      result([details.comparison[0].value(value.before), details.comparison[0].value(value.after)]);
+    });
+    flushMicrotasks();
+    post('previews', { ...draft, action: details.action }).flush({ data });
+    expect(result).toHaveBeenCalledOnceWith([19, null]);
+    const applied = { state: 'applied', correctionRef, effect: 'publication_cleared', refresh: true };
+    api.apply('oid#1', previewId, details).subscribe(result);
+    flushMicrotasks();
+    post('apply', { previewId }).flush({ data: applied });
+    expect(result).toHaveBeenCalledWith(applied);
+    const invalid = jasmine.createSpy('invalid');
+    api.outcome('oid#1', previewId, details).subscribe({ error: invalid });
+    flushMicrotasks();
+    post('outcome', { previewId }).flush({ data: { ...applied, effect: 'sync_queued' } });
+    expect(invalid).toHaveBeenCalledTimes(1);
+  }));
+
+  it('recovers a dropped response by the same ID and refreshes history after one apply despite a double click', fakeAsync(() => {
+    open();
+    review();
+    apply().error(new ProgressEvent('error'));
+    flushMicrotasks();
+    post('outcome', { previewId }).flush({ data: { state: 'applied', correctionRef, effect: 'sync_queued', refresh: true } });
+    flushMicrotasks();
+    fixture.detectChanges();
+    expect(document.activeElement).toBe(query('.alert-success h3'));
+    const updated = inspection();
+    updated.summary.status = 'queued';
+    updated.history.corrections.push({ action: 'resume', result: 'sync_queued', reason: 'Support 23',
+      correctionRef, actor: 'Operator', at: instant, legacy: false });
+    http.expectOne(url).flush({ data: updated });
+    fixture.detectChanges();
+    expect(query('.alert-success[role=status]').textContent).toContain('figshare-admin-outcome-resume');
+    expect(query('.alert-success').textContent).toContain(correctionRef);
+    expect(query('details:last-child[open]').textContent).toContain('Support 23');
+    expect(content()).not.toContain('figshare-admin-publication-published');
+    expect(query('.rb-fs-review')).toBeNull();
+    http.expectNone(url + '/apply');
+  }));
+
+  it('only permits outcome lookups after a timeout, failed lookup and pending outcome', fakeAsync(() => {
+    open();
+    review();
+    const write = apply();
+    tick(60001);
+    expect(write.cancelled).toBeTrue();
+    post('outcome', { previewId }).error(new ProgressEvent('error'));
+    fixture.detectChanges();
+    expect(content()).toContain('figshare-admin-review-lost');
+    click('.rb-fs-review button');
+    post('outcome', { previewId }).flush({ data: { state: 'pending' } });
+    fixture.detectChanges();
+    click('.rb-fs-review button');
+    post('outcome', { previewId }).flush({ data: { state: 'unresolved' } });
+    fixture.detectChanges();
+    expect(content()).toContain('figshare-admin-review-unresolved');
+    expect(content()).toContain(previewId);
+    expect(query(trigger)).toBeNull();
+    http.expectNone(url + '/apply');
+  }));
+
+  it('keeps the draft after a rate-limited preview and requires a fresh inspection after a rate-limited apply', fakeAsync(() => {
+    open();
+    enter('Support 23');
+    const error = { errors: [{ code: 'rate_limited', title: 'private' }], meta: { correlationId: 'ref-23' } };
+    requestPreview().flush(error, { status: 429, statusText: 'Limited' });
+    fixture.detectChanges();
+    expect(document.activeElement).toBe(query('[role=alert]'));
+    expect(content()).toContain('figshare-admin-error-rate-limited');
+    expect(query('textarea').value).toContain('Support 23');
+    review();
+    apply().flush(error, { status: 429, statusText: 'Limited' });
+    fixture.detectChanges();
+    expect(content()).toContain('figshare-admin-error-rate-limited');
+    expect(content()).toContain('ref-23');
+    expect(content()).not.toContain('private');
+    expect(query('.rb-fs-review')).toBeNull();
+    expect(query(trigger)).toBeNull();
+  }));
+
+  for (const [status, code, key] of [
+    [401, 'unauthenticated', 'error-session-expired'], [403, 'csrf_invalid', 'error-csrf'],
+    [404, 'record_not_found', 'error-not-found'], [409, 'stale_snapshot', 'error-stale'],
+    [409, 'lease_active', 'block-lease-active'], [409, 'preview_expired', 'error-preview-expired'],
+    [422, 'missing_sync_policy', 'block-missing-sync-policy'], [422, 'account_mismatch', 'block-account-mismatch']
+  ] as const) {
+    it('discards reviewed intent after ' + code + ' and focuses the safe reason', fakeAsync(() => {
+      open();
+      review();
+      apply().flush({ errors: [{ code }] }, { status, statusText: 'Refused' });
+      fixture.detectChanges();
+      expect(document.activeElement).toBe(query('[role=alert]'));
+      expect(content()).toContain('figshare-admin-' + key);
+      expect(content()).not.toContain('Support 23');
+      expect(query(trigger)).toBeNull();
+      if (status === 401) expect(query('a').getAttribute('href')).toBe(portal + '/record/edit/oid%231');
+      click('.card-body button');
+      http.expectOne(url).flush({ data: inspection() });
+      fixture.detectChanges();
+      expect(query(trigger)).toBeTruthy();
+    }));
+  }
+
+  it('refuses a preview for another record, then clears a stale review on a new inspection', fakeAsync(() => {
+    open();
+    enter('Support 23');
+    requestPreview().flush({ data: { action: 'resume', target: { oid: 'other', title: 'Wrong record' } } });
+    fixture.detectChanges();
+    expect(content()).not.toContain('Wrong record');
+    expect(query('.rb-fs-diff')).toBeNull();
+    review();
+    fixture.componentRef.setInput('hasUnsavedChanges', true);
+    fixture.detectChanges();
+    click('.card-body button');
+    http.expectOne(url).flush({ data: inspection() });
+    fixture.detectChanges();
+    expect(query('.rb-fs-review')).toBeNull();
+    expect(content()).toContain('figshare-admin-dirty');
+    expect(content()).not.toContain('Support 23');
+  }));
+
+  it('shows a temporary resume block and never offers an action solely because a block is absent', fakeAsync(() => {
+    const data = inspection();
+    data.availableActions = ['inspect', 'link'];
+    data.actionBlocks.resume = 'missing_sync_policy';
+    click('button');
+    http.expectOne(url).flush({ data });
+    fixture.detectChanges();
+    expect(content()).toContain('figshare-admin-block-missing-sync-policy');
+    expect(query(trigger)).toBeNull();
+    data.actionBlocks.resume = null;
+    click('.card-body button');
+    http.expectOne(url).flush({ data });
+    fixture.detectChanges();
+    expect(query(trigger)).toBeNull();
+  }));
+
+  it('announces a direct queued result even if the following read fails', fakeAsync(() => {
+    open();
+    review();
+    apply().flush({ data: { state: 'applied', correctionRef, effect: 'sync_queued', refresh: true } });
+    flushMicrotasks();
+    http.expectOne(url).error(new ProgressEvent('error'));
+    fixture.detectChanges();
+    expect(query('.alert-success').textContent).toContain(correctionRef);
+    expect(query('[role=alert]').textContent).toContain('figshare-admin-error-unavailable');
+    expect(query(trigger)).toBeNull();
+    http.expectNone(url + '/outcome');
+  }));
+
+  for (const result of [{ state: 'expired' }, { state: 'rejected', code: 'stale_snapshot' }]) {
+    it('discards a lost review on ' + result.state + ' outcome without replaying', fakeAsync(() => {
+      open();
+      review();
+      apply().flush('Unreadable reply');
+      flushMicrotasks();
+      post('outcome', { previewId }).flush({ data: result });
+      fixture.detectChanges();
+      expect(query('[role=alert]').textContent).toContain(result.state === 'expired'
+        ? 'figshare-admin-error-preview-expired' : 'figshare-admin-error-stale');
+      expect(query('.rb-fs-review')).toBeNull();
+      expect(query(trigger)).toBeNull();
+      http.expectNone(url + '/apply');
+    }));
+  }
+
+  it('warns before expiry and refuses apply even if the tab was suspended', fakeAsync(() => {
+    open();
+    review(previewId, 90000);
+    expect(content()).toContain('figshare-admin-review-soon');
+    const later = Date.now() + 100000;
+    spyOn(Date, 'now').and.returnValue(later);
+    click(primary);
+    expect(content()).toContain('figshare-admin-error-preview-expired');
+    expect(query('.rb-fs-review')).toBeNull();
+    http.expectNone(url + '/apply');
+  }));
 
   it('requests scoped queue pages, omits absent parameters and hides provisional titles', fakeAsync(() => {
     const api = TestBed.inject(FigshareAdminApiService);
@@ -177,6 +627,50 @@ describe('Figshare administration HTTP boundary', () => {
     fixture.destroy();
     expect(current.cancelled).toBeTrue();
   }));
+});
+
+describe('Figshare correction details', () => {
+  it('starts acknowledgements unchecked, requires them and resets them on Edit while keeping the arguments', () => {
+    // Exercise the reusable fields without registering a second live action on the panel.
+    const preview = jasmine.createSpy('preview').and.returnValue(of({
+      previewId: 'synthetic', expiresAt: new Date(Date.now() + 600000).toISOString(),
+      target: inspection().summary, actor: 'Reviewer', before: {}, after: {}, checks: [], warnings: [],
+      work: { kind: 'sync', increment: 1 }, nextStep: 'await_worker'
+    }));
+    TestBed.configureTestingModule({ providers: [
+      { provide: FigshareAdminApiService, useValue: { preview } },
+      { provide: TranslationService, useValue: translations() }
+    ] });
+    const fixture = TestBed.createComponent(FigshareAdminReviewComponent);
+    fixture.componentRef.setInput('inspection', inspection());
+    fixture.componentRef.setInput('dirty', false);
+    fixture.componentRef.setInput('portal', portal);
+    fixture.componentRef.setInput('details', { ...resume, action: 'relink', fields: ['articleId'], acknowledgements: ['changeBinding'] });
+    fixture.detectChanges();
+    const find = (selector: string) => fixture.nativeElement.querySelector(selector) as HTMLInputElement;
+    const enter = (selector: string, value: string) => {
+      find(selector).value = value;
+      find(selector).dispatchEvent(new Event('input'));
+      fixture.detectChanges();
+    };
+    enter('input[type=text]', '123');
+    enter('textarea', 'Support 23');
+    expect(find('input[type=checkbox]').checked).toBeFalse();
+    expect(find('.btn-primary').disabled).toBeTrue();
+    find('input[type=checkbox]').click();
+    fixture.detectChanges();
+    find('.btn-primary').click();
+    fixture.detectChanges();
+    expect(preview).toHaveBeenCalledOnceWith('oid#1', jasmine.objectContaining({ action: 'relink' }), { snapshot: 'private-snapshot',
+      reason: 'Support 23', arguments: { articleId: '123' }, acknowledgements: { changeBinding: true } });
+    expect(find('.btn-danger')).toBeTruthy();
+    find('.actions button:nth-child(2)').click();
+    fixture.detectChanges();
+    expect(find('input[type=text]').value).toBe('123');
+    expect(find('textarea').value).toBe('Support 23');
+    expect(find('input[type=checkbox]').checked).toBeFalse();
+    expect(find('.btn-primary').disabled).toBeTrue();
+  });
 });
 
 describe('Figshare administration record panel', () => {

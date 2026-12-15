@@ -1,17 +1,20 @@
 import { DecimalPipe } from '@angular/common';
 import { afterNextRender, Component, ElementRef, inject, Injector, Input, OnChanges, OnDestroy, OnInit, output, signal, SimpleChanges, viewChild } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
-import { Subscription } from 'rxjs';
+import { map, Subscription, switchMap } from 'rxjs';
 import { AdminDatePipe } from '../admin-date.pipe';
 import { I18NextPipe } from '../i18next.pipe';
 import { FigshareAdminApiService, figshareAdminError } from './figshare-admin-api.service';
-import { DraftReconciliation, FigshareAdminRecordSummary, FigshareInspection } from './figshare-admin.models';
+import { DraftReconciliation, FigshareAdminRecordSummary, FigshareApplied, FigshareCorrection, FigshareInspection } from './figshare-admin.models';
+import { CorrectionDetails, corrections } from './figshare-admin-actions';
+import { FigshareAdminPendingService, PendingCorrection } from './figshare-admin-pending.service';
+import { FigshareAdminReviewComponent } from './figshare-admin-review.component';
 import { FigshareAdminStatusBadgeComponent, figshareStatusStyle } from './figshare-admin-status-badge.component';
 
 @Component({
   selector: 'rb-figshare-admin-panel',
   standalone: true,
-  imports: [AdminDatePipe, DecimalPipe, I18NextPipe, FigshareAdminStatusBadgeComponent],
+  imports: [AdminDatePipe, DecimalPipe, I18NextPipe, FigshareAdminStatusBadgeComponent, FigshareAdminReviewComponent],
   templateUrl: './figshare-admin-panel.component.html',
   styleUrl: './figshare-admin-panel.component.scss'
 })
@@ -27,15 +30,25 @@ export class FigshareAdminPanelComponent implements OnInit, OnChanges, OnDestroy
   private readonly element = inject<ElementRef<HTMLElement>>(ElementRef);
   private readonly heading = viewChild<ElementRef<HTMLElement>>('heading');
   private readonly failureAlert = viewChild<ElementRef<HTMLElement>>('failureAlert');
+  private readonly pending = inject(FigshareAdminPendingService);
+  protected recovery?: PendingCorrection;
   private readonly api = inject(FigshareAdminApiService);
   private readonly context = this.api.portalContext$.pipe(takeUntilDestroyed());
-  private portal: string | null = null;
+  protected readonly review = viewChild(FigshareAdminReviewComponent);
+  protected readonly corrections = corrections;
+  protected readonly selection = signal<CorrectionDetails | null>(null);
+  protected readonly success = signal<{ action: FigshareCorrection; reference: string } | null>(null);
+  private readonly outcome = viewChild<ElementRef<HTMLElement>>('outcome');
+  private readonly refreshButton = viewChild<ElementRef<HTMLButtonElement>>('refreshButton');
+  private trigger?: HTMLButtonElement;
+  protected portal: string | null = null;
   private read?: Subscription;
   private sequence = 0;
   protected readonly expanded = signal(false);
   protected readonly busy = signal<'inspect' | 'reconcile' | null>(null);
   protected readonly inspection = signal<FigshareInspection | null>(null);
   protected readonly result = signal<DraftReconciliation | null>(null);
+  protected correctionFailed = false;
   protected readonly error = signal<ReturnType<typeof figshareAdminError> | null>(null);
   protected guidanceStyle(summary: FigshareAdminRecordSummary) {
     if (summary.leaseActive) return figshareStatusStyle('waiting');
@@ -72,11 +85,55 @@ export class FigshareAdminPanelComponent implements OnInit, OnChanges, OnDestroy
     this.busy.set(null);
   }
 
+  protected start(details: CorrectionDetails, button: HTMLButtonElement) {
+    if (this.busy() || this.selection()) return;
+    this.trigger = button;
+    this.success.set(null);
+    this.error.set(null);
+    this.selection.set(details);
+  }
+
+  private closeReview() {
+    this.review()?.stop();
+    this.selection.set(null);
+    this.recovery = undefined;
+    this.trigger = undefined;
+  }
+
+  protected restoreFocus() {
+    const button = this.trigger;
+    this.closeReview();
+    this.success.set(null);
+    afterNextRender(() => {
+      (button?.isConnected ? button : this.refreshButton()?.nativeElement)?.focus();
+    }, { injector: this.injector });
+  }
+
+  protected recorded(action: CorrectionDetails, result: FigshareApplied) {
+    this.closeReview();
+    this.success.set({ action: action.action, reference: result.correctionRef });
+    this.refresh();
+    afterNextRender(() => this.outcome()?.nativeElement.focus(), { injector: this.injector });
+  }
+
+  protected refused(message: ReturnType<typeof figshareAdminError>) {
+    this.closeReview();
+    this.inspection.set(null);
+    this.result.set(null);
+    this.correctionFailed = true;
+    this.error.set({ ...message, retry: true, warning: message.warning || message.status === 409 ||
+      message.key === 'figshare-admin-error-preview-expired' });
+    afterNextRender(() => this.failureAlert()?.nativeElement.focus(), { injector: this.injector });
+  }
+
   private reset() {
+    this.closeReview();
+    this.success.set(null);
     this.cancel();
     this.inspection.set(null);
     this.result.set(null);
     this.error.set(null);
+    this.correctionFailed = false;
     this.refreshedAt = '';
     this.expanded.set(this.hostMode === 'dashboard' || !this.collapsedByDefault);
     if (this.expanded()) this.refresh();
@@ -85,20 +142,35 @@ export class FigshareAdminPanelComponent implements OnInit, OnChanges, OnDestroy
   protected toggle() {
     this.expanded.update(open => !open);
     if (this.expanded()) this.refresh();
-    else this.cancel();
+    else {
+      this.closeReview();
+      this.success.set(null);
+      this.cancel();
+    }
   }
 
   protected refresh() {
-    if (!this.portal || !this.oid || this.busy()) return;
+    if (!this.portal || !this.oid || this.busy() || (this.selection() && this.review()?.locked())) return;
+    if (this.selection()) this.closeReview();
+    this.correctionFailed = false;
     const sequence = ++this.sequence;
     const oid = this.oid;
     this.inspection.set(null);
     this.error.set(null);
     this.result.set(null);
     this.busy.set('inspect');
-    this.read = this.api.inspect(oid).subscribe({
-      next: data => {
+    const portal = this.portal;
+    this.read = this.api.inspect(oid).pipe(
+      switchMap(data => this.pending.lookup(portal, oid).pipe(map(pending => ({ data, pending }))))
+    ).subscribe({
+      next: ({ data, pending }) => {
         if (sequence !== this.sequence || oid !== this.oid) return;
+        if (pending) {
+          const details = corrections.find(item => item.action === pending.action);
+          if (!details) return this.failed(sequence, new Error());
+          this.recovery = pending;
+          this.selection.set(details);
+        }
         this.refreshedAt = new Date().toISOString();
         this.inspection.set(data);
         this.busy.set(null);
@@ -108,6 +180,16 @@ export class FigshareAdminPanelComponent implements OnInit, OnChanges, OnDestroy
     });
   }
 
+  protected signInDestination() {
+    // The protected edit route runs checkAuth, which saves the local URL in
+    // the session before redirecting to login. The dashboard itself returns 401.
+    if (!this.portal) return null;
+    const base = new URL(this.portal, location.origin);
+    if (base.origin !== location.origin || base.pathname.startsWith('//')) return null;
+    if (!this.oid || this.oid === '.' || this.oid === '..' || /[\/\\]/.test(this.oid)) return null;
+    return base.pathname + '/record/edit/' + encodeURIComponent(this.oid);
+  }
+
   protected canReconcile(data: FigshareInspection) {
     return !data.summary.leaseActive && data.actionBlocks.reconcile === null &&
       data.availableActions.includes('reconcile');
@@ -115,7 +197,8 @@ export class FigshareAdminPanelComponent implements OnInit, OnChanges, OnDestroy
 
   protected reconcile() {
     const data = this.inspection();
-    if (!data || this.busy() || !this.canReconcile(data)) return;
+    if (!data || this.busy() || this.review()?.locked() || !this.canReconcile(data)) return;
+    this.closeReview();
     const sequence = ++this.sequence;
     this.error.set(null);
     this.result.set(null);
@@ -149,7 +232,6 @@ export class FigshareAdminPanelComponent implements OnInit, OnChanges, OnDestroy
   }
 
   protected reasonKey(reason: NonNullable<FigshareAdminRecordSummary['blockingReason']>) {
-    // FA-09 through FA-13 also use these translations for action-specific blocks during review and recovery.
     if (reason === 'configuration_unavailable') return 'figshare-admin-block-config-unavailable';
     if (reason === 'evidence_unmet') return 'figshare-admin-error-evidence-unmet';
     return 'figshare-admin-block-' + reason.replaceAll('_', '-');

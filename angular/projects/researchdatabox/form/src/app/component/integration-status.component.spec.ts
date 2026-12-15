@@ -19,7 +19,7 @@ const componentConfig = {
 let formConfig: FormConfigFrame;
 
 describe('IntegrationStatusComponent', () => {
-  let admin: { inspect: jasmine.Spy; reconcile: jasmine.Spy };
+  let admin: { inspect: jasmine.Spy; reconcile: jasmine.Spy; preview: jasmine.Spy; apply: jasmine.Spy };
   let formHost: jasmine.Spy;
   let activeBrandRoles: string[] | undefined;
   let mockRecordService: jasmine.SpyObj<RecordService>;
@@ -36,9 +36,11 @@ describe('IntegrationStatusComponent', () => {
       inspect: jasmine.createSpy('inspect').and.returnValue(of({
         snapshot: 'snapshot', summary: { oid: 'stored', title: 'Saved title', status: 'repair_required',
           blockingReason: 'unresolved_create', nextAction: 'reconcile', publication: 'unknown', sourceIntent: 'imported' },
-        actionBlocks: { reconcile: null }, availableActions: ['reconcile', 'resume'],
+        actionBlocks: { reconcile: null, resume: null }, availableActions: ['reconcile', 'resume'],
         receipts: [], history: { corrections: [], limit: 50, workerObservation: null }
       })),
+      preview: jasmine.createSpy('preview'),
+      apply: jasmine.createSpy('apply'),
       reconcile: jasmine.createSpy('reconcile').and.returnValue(of({ outcome: 'unique', articleId: '123' }))
     };
     await createTestbedModule({
@@ -147,6 +149,58 @@ describe('IntegrationStatusComponent', () => {
     } finally {
       container.replaceWith(root);
     }
+  });
+
+  it('blocks preview and apply on dirty records without saving, submitting or changing the form model', async () => {
+    const { fixture, formComponent } = await loadAdminForm();
+    const panel = fixture.nativeElement.querySelector('rb-figshare-admin-panel') as HTMLElement;
+    const button = (selector: string) => panel.querySelector<HTMLButtonElement>(selector)!;
+    const click = (selector: string) => { button(selector).click(); fixture.detectChanges(); };
+    const primary = '.actions .btn-primary';
+    const form = formComponent.form!;
+    const values = formComponent.getDebugFormValue();
+    const controls = Object.keys(form.controls);
+    const submit = jasmine.createSpy('submit');
+    fixture.nativeElement.addEventListener('submit', submit);
+    const before = { status: 'repair_required', syncRequested: 0, pendingCreation: true,
+      pendingMetadata: false, pendingPublication: false, fileReceipts: 0 };
+    admin.preview.and.returnValue(of({
+      previewId: 'review', action: 'resume', expiresAt: new Date(Date.now() + 600000).toISOString(),
+      actor: 'Operator', target: { oid: 'stored', title: 'Saved title', articleId: null },
+      before, after: { ...before, status: 'queued', syncRequested: 1 }, checks: [], warnings: [],
+      work: { kind: 'sync', increment: 1 }, nextStep: 'await_worker'
+    }));
+    form.markAsDirty();
+    click('button');
+    click('.card-body > button.btn-primary');
+    const note = panel.querySelector('textarea')!;
+    note.value = ' Support 23 ';
+    note.dispatchEvent(new Event('input', { bubbles: true }));
+    fixture.detectChanges();
+    expect(button(primary).disabled).toBeTrue();
+    click(primary);
+    expect(admin.preview).not.toHaveBeenCalled();
+    expect(form.dirty).toBeTrue();
+    form.markAsPristine();
+    fixture.detectChanges();
+    click(primary);
+    expect(admin.preview).toHaveBeenCalledOnceWith('stored', jasmine.objectContaining({ action: 'resume' }), { arguments: {},
+      acknowledgements: {}, reason: 'Support 23', snapshot: 'snapshot' });
+    expect(form.pristine).toBeTrue();
+    expect(panel.querySelector('.rb-fs-diff')).toBeTruthy();
+    form.markAsDirty();
+    fixture.detectChanges();
+    expect(button(primary).disabled).toBeTrue();
+    click(primary);
+    expect(admin.apply).not.toHaveBeenCalled();
+    expect(form.dirty).toBeTrue();
+    expect(formComponent.getDebugFormValue()).toEqual(values);
+    expect(Object.keys(form.controls)).toEqual(controls);
+    expect(submit).not.toHaveBeenCalled();
+    expect(panel.querySelector('form, button:not([type=button])')).toBeNull();
+    formComponent.branding.set('another');
+    fixture.detectChanges();
+    expect(fixture.nativeElement.textContent).not.toContain('Support 23');
   });
 
   it('stays outside repeated attempts and technical details and clears the panel on a host brand change', async () => {

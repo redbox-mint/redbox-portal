@@ -1,4 +1,4 @@
-import { Component, EventEmitter, Output } from '@angular/core';
+import { Component, EventEmitter, input, Output } from '@angular/core';
 import { A11yModule } from '@angular/cdk/a11y';
 import { AdminModalDirective } from './admin-modal.directive';
 import { I18NextPipe } from './i18next.pipe';
@@ -8,6 +8,7 @@ import { I18NextPipe } from './i18next.pipe';
   selector: 'rb-admin-discard-dialog',
   standalone: true,
   imports: [A11yModule, AdminModalDirective, I18NextPipe],
+  styles: [`.modal-footer .btn-outline-secondary { border-color: var(--admin-control-border, #858a93); }`],
   template: `
     <div class="modal-backdrop show rb-admin-discard-backdrop"></div>
     <div class="modal d-block rb-admin-discard-modal" role="alertdialog" aria-modal="true"
@@ -15,17 +16,20 @@ import { I18NextPipe } from './i18next.pipe';
       (keydown.escape)="$event.stopPropagation(); keepEditing.emit()">
       <div class="modal-dialog modal-dialog-centered" rbAdminModal cdkTrapFocus [cdkTrapFocusAutoCapture]="true">
         <div class="modal-content rb-admin">
-          <div class="modal-header"><h2 class="modal-title" [id]="titleId">{{ 'admin-discard-title' | i18next }}</h2></div>
-          <div class="modal-body"><p [id]="titleId + '-description'">{{ 'admin-discard-description' | i18next }}</p></div>
+          <div class="modal-header"><h2 class="modal-title" [id]="titleId">{{ titleKey() | i18next }}</h2></div>
+          <div class="modal-body"><p [id]="titleId + '-description'">{{ descriptionKey() | i18next }}</p></div>
           <div class="modal-footer">
             <button type="button" class="btn btn-outline-secondary" cdkFocusInitial (click)="keepEditing.emit()">{{ 'admin-keep-editing' | i18next }}</button>
-            <button type="button" class="btn rb-admin-danger-confirm" (click)="discard.emit()">{{ 'admin-discard-changes' | i18next }}</button>
+            <button type="button" class="btn rb-admin-danger-confirm" (click)="discard.emit()">{{ discardKey() | i18next }}</button>
           </div>
         </div>
       </div>
     </div>`
 })
 export class AdminDiscardDialogComponent {
+  readonly titleKey = input('admin-discard-title');
+  readonly descriptionKey = input('admin-discard-description');
+  readonly discardKey = input('admin-discard-changes');
   private static nextId = 0;
   readonly titleId = `admin-discard-${AdminDiscardDialogComponent.nextId++}`;
   @Output() keepEditing = new EventEmitter<void>();

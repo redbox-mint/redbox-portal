@@ -1,9 +1,9 @@
 import { HttpErrorResponse } from '@angular/common/http';
 import { ComponentFixture, fakeAsync, flushMicrotasks, TestBed, tick } from '@angular/core/testing';
 import {
-  FigshareAdminApiService, FigshareInspection, FigshareQueuePage, FigshareQueueRow, TranslationService
+  FigshareAdminApiService, FigshareInspection, FigshareOutcome, FigshareQueuePage, FigshareQueueRow, TranslationService
 } from '@researchdatabox/portal-ng-common';
-import { BehaviorSubject, EMPTY, Subject } from 'rxjs';
+import { BehaviorSubject, EMPTY, of, Subject } from 'rxjs';
 import { QueueTabComponent } from './queue-tab.component';
 
 describe('Figshare synchronisation queue', () => {
@@ -30,7 +30,7 @@ describe('Figshare synchronisation queue', () => {
   beforeEach(() => {
     originalUrl = location.href;
     context = new BehaviorSubject<string | null>(portal);
-    api = jasmine.createSpyObj('FigshareAdminApiService', ['queue', 'inspect', 'reconcile'], { portalContext$: context });
+    api = jasmine.createSpyObj('FigshareAdminApiService', ['queue', 'inspect', 'reconcile', 'preview', 'apply', 'outcome'], { portalContext$: context });
     api.queue.and.callFake(() => request = new Subject());
     api.inspect.and.callFake(() => inspection = new Subject());
     TestBed.configureTestingModule({
@@ -220,6 +220,68 @@ describe('Figshare synchronisation queue', () => {
     respond({ ...last, rows: [] });
     expect(document.activeElement).toBe(find('#queue-title'));
     expect(find(previous).disabled).toBeFalse();
+  }));
+
+  it('recovers one lost apply, opens refreshed history and returns to the filtered queue with only the OID in the link', fakeAsync(() => {
+    const data: FigshareInspection = {
+      snapshot: 'snapshot',
+      summary: { ...row, ownerId: null, embargoed: null, accessible: true, nextCheckAt: null, leaseActive: false,
+        leaseUntil: null, sourceIntent: 'imported', sourceGeneration: 4, nextAction: 'resume' },
+      publish: null, pendingMetadata: false, receipts: [], availableActions: ['inspect', 'resume'],
+      actionBlocks: { inspect: null, reconcile: 'no_unresolved_create', resume: null,
+        'confirm-publication-return': 'no_publication', 'confirm-metadata-settlement': 'metadata_mismatch',
+        link: 'relink_required', relink: 'uncertain_publication', 'bind-file': 'receipt_mismatch',
+        'resume-upload': 'receipt_mismatch', migrate: 'migration_disabled' },
+      history: { limit: 50, corrections: [], workerObservation: null }
+    };
+    const before = { status: row.status, pendingCreation: false, pendingPublication: true, pendingMetadata: false,
+      fileReceipts: 1, syncRequested: 4 };
+    const previewId = 'p'.repeat(43);
+    const correctionRef = 'c'.repeat(43);
+    api.preview.and.returnValue(of({ action: 'resume', actor: 'Operator', target: row, previewId,
+      expiresAt: new Date(Date.now() + 600000).toISOString(), before,
+      after: { ...before, status: 'queued', syncRequested: 5 },
+      checks: ['account_verified'], warnings: ['evidence_retained'],
+      work: { kind: 'sync', increment: 1 }, nextStep: 'await_worker' }));
+    const applying = new Subject<FigshareOutcome>();
+    api.apply.and.returnValue(applying);
+    api.outcome.and.returnValue(of({ state: 'applied', correctionRef, effect: 'sync_queued', refresh: true }));
+    mount();
+    respond(first);
+    click('.rb-admin-stat:nth-child(2)');
+    respond(first);
+    click(open);
+    inspection.next(data);
+    inspection.complete();
+    render();
+    click('.card-body > button.btn-primary');
+    const note = find<HTMLTextAreaElement>('textarea');
+    note.value = 'Support 23';
+    note.dispatchEvent(new Event('input'));
+    render();
+    click('.actions .btn-primary');
+    expect(find('.actions .btn-danger')).toBeNull();
+    expect(location.search).toBe('?oid=record%232');
+    expect(history.state).toBeNull();
+    click('.actions .btn-primary');
+    expect(find(back).disabled).toBeTrue();
+    applying.error(new HttpErrorResponse({ status: 0 }));
+    render();
+    expect(api.apply).toHaveBeenCalledOnceWith(row.oid, previewId, jasmine.objectContaining({ action: 'resume' }));
+    expect(api.outcome).toHaveBeenCalledOnceWith(row.oid, previewId, jasmine.objectContaining({ action: 'resume' }));
+    expect(api.inspect).toHaveBeenCalledTimes(2);
+    expect(find('.alert-success h3').textContent).toContain('figshare-admin-outcome-resume');
+    expect(document.activeElement).toBe(find('.alert-success h3'));
+    inspection.next({ ...data, summary: { ...data.summary, status: 'queued' } });
+    render();
+    expect(find('details:last-child[open]')).toBeTruthy();
+    expect(find('rb-figshare-admin-panel').textContent).toContain('figshare-admin-status-queued');
+    expect(location.search).toBe('?oid=record%232');
+    click(back);
+    expect(api.queue.calls.mostRecent().args).toEqual([{ status: 'needs_repair' }, 25, undefined]);
+    respond(empty);
+    expect(location.search).toBe('');
+    expect(host.textContent).not.toContain('Support 23');
   }));
 
   it('finds an authorised record without a sync row and offers direct inspection for an empty filtered OID result', fakeAsync(() => {
