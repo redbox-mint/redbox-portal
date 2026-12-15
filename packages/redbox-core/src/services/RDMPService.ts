@@ -27,6 +27,7 @@ import { QueueService } from '../QueueService';
 import { RBValidationError } from '../model/RBValidationError';
 import { StorageServiceResponse } from '../StorageServiceResponse';
 import { momentShim as moment } from '../shims/momentShim';
+import { mergeSubmittedGrants, restoreUserGrants, stripUserGrants } from '../records/RecordTriggerGrants';
 import numeral from 'numeral';
 
 // removed duplicate isObservable import
@@ -542,6 +543,7 @@ export namespace Services {
         viewContributorEmails = this.populateContribList(viewContributorProperties as unknown[], record, emailProperty, viewContributorEmails);
 
         const preserveSubmitted = _.get(optionsObj, 'preserveSubmittedGrants') === true;
+        if (preserveSubmitted && !Object.hasOwn(record, 'authorization')) record.authorization = {};
         const submitted = preserveSubmitted ? { ...record.authorization } : undefined;
         const assigned = this.assignContributorRecordPermissions(
           oid, record, recordCreatorPermissions,
@@ -551,13 +553,8 @@ export namespace Services {
         );
         if (!submitted) return assigned;
 
-        const grantList = (value: unknown): unknown[] =>
-          Array.isArray(value) ? value : typeof value === 'string' ? [value] : [];
         return assigned.pipe(map(result => {
-          const authorization = result.authorization ??= {};
-          for (const key of ['view', 'edit', 'viewPending', 'editPending']) {
-            authorization[key] = [...new Set([...grantList(submitted[key]), ...grantList(authorization[key])])];
-          }
+          mergeSubmittedGrants(result.authorization ??= {}, submitted);
           return result;
         }));
       }
@@ -689,72 +686,19 @@ export namespace Services {
 
     public stripUserBasedPermissions(oid: string, record: RecordWithMeta, options: unknown, _user: unknown) {
       const optionsObj = options as AnyRecord;
-      const auth = (record.authorization ?? {}) as AnyRecord;
+      const auth = Object.hasOwn(record, 'authorization') ? record.authorization ?? {} : {};
       record.authorization = auth;
       if (this.metTriggerCondition(oid, record, optionsObj) === "true") {
-        let mode = optionsObj.permissionTypes;
-        if (mode == null) {
-          mode = "edit"
-        }
-        const stored = (auth.stored ?? {}) as AnyRecord;
-        auth.stored = stored;
-        if (stored == undefined) {
-          auth.stored = {};
-        }
-        if (mode == "edit" || mode == "view&edit") {
-
-          stored.edit = (auth.edit as AnyRecord[] ?? []).slice()
-
-          if (auth.editPending != undefined) {
-            stored.editPending = (auth.editPending as AnyRecord[]).slice()
-          }
-
-          auth.edit = [];
-          if (auth.editPending != undefined) {
-            auth.editPending = [];
-          }
-        }
-
-        if (mode == "view" || mode == "view&edit") {
-
-          if (auth.view != undefined) {
-            stored.view = (auth.view as AnyRecord[]).slice()
-          }
-
-          if (auth.viewPending != undefined) {
-            stored.viewPending = (auth.viewPending as AnyRecord[]).slice()
-          }
-
-          auth.view = [];
-          if (auth.viewPending != undefined) {
-            auth.viewPending = [];
-          }
-        }
+        stripUserGrants(auth, optionsObj.permissionTypes);
       }
       return of(record);
     }
 
     public restoreUserBasedPermissions(oid: string, record: RecordWithMeta, options: unknown, _user: unknown) {
-      const auth = (record.authorization ?? {}) as AnyRecord;
+      const auth = Object.hasOwn(record, 'authorization') ? record.authorization ?? {} : {};
       record.authorization = auth;
       if (this.metTriggerCondition(oid, record, options as AnyRecord) === "true") {
-        const stored = (auth.stored ?? {}) as AnyRecord;
-        auth.stored = stored;
-        if (!_.isEmpty(stored)) {
-          if (stored.edit != undefined) {
-            auth.edit = _.map(stored.edit as AnyRecord[], _.clone);
-          }
-          if (stored.view != undefined) {
-            auth.view = _.map(stored.view as AnyRecord[], _.clone);
-          }
-          if (stored.editPending != undefined) {
-            auth.editPending = _.map(stored.editPending as AnyRecord[], _.clone);
-          }
-          if (stored.viewPending != undefined) {
-            auth.viewPending = _.map(stored.viewPending as AnyRecord[], _.clone);
-          }
-          delete auth.stored;
-        }
+        restoreUserGrants(auth);
       }
       return of(record);
     }
