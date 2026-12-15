@@ -74,6 +74,7 @@ import {
 } from '../../index';
 import type { RecordSchemaService } from '../../index';
 import { RecordRelationshipExpandOptions, RecordRelationshipGraph } from '../../RecordsService';
+import { filterRelationshipGraph, relationshipOptions } from '../../records/relationships';
 import {
   createRecordSaveContext,
   normalizeRecordValidationRequestFacts,
@@ -440,29 +441,15 @@ export namespace Controllers {
     }
 
     private parseRelationshipExpandOptions(req: Sails.Req, defaultDepth = 1): RecordRelationshipExpandOptions {
-      const parseCsv = (value: unknown): string[] | undefined => {
-        const normalized = String(value ?? '').trim();
-        if (!normalized) {
-          return undefined;
-        }
-        return normalized
-          .split(',')
-          .map(item => item.trim())
-          .filter(Boolean);
-      };
-
-      const depthValue = req.param('relationshipDepth') ?? req.query.relationshipDepth;
-      const parsedDepth = Number(depthValue);
-      const fields = String(req.param('fields') ?? req.query.fields ?? '')
-        .trim()
-        .toLowerCase();
-
-      return {
-        depth: Number.isFinite(parsedDepth) && parsedDepth >= 0 ? parsedDepth : defaultDepth,
-        includeRelationIds: parseCsv(req.param('relationshipIds') ?? req.query.relationshipIds),
-        includeRecordTypes: parseCsv(req.param('recordTypes') ?? req.query.recordTypes),
-        fields: fields === 'summary' ? 'summary' : 'full',
-      };
+      return relationshipOptions(
+        {
+          relationshipDepth: req.param('relationshipDepth') ?? req.query.relationshipDepth,
+          fields: req.param('fields') ?? req.query.fields,
+          relationshipIds: req.param('relationshipIds') ?? req.query.relationshipIds,
+          recordTypes: req.param('recordTypes') ?? req.query.recordTypes,
+        },
+        defaultDepth
+      );
     }
 
     private hasViewAccess(
@@ -490,46 +477,13 @@ export namespace Controllers {
       user: globalThis.Record<string, unknown> | undefined,
       graph: RecordRelationshipGraph
     ): Promise<RecordRelationshipGraph> {
-      const filteredRelatedObjects: globalThis.Record<string, unknown[]> = {};
-      const allowedTargetOids = new Set<string>();
-      const omittedByAccess: globalThis.Record<string, number> = {
-        ...((graph.omittedByAccess ?? {}) as globalThis.Record<string, number>),
-      };
-
-      for (const [recordType, records] of Object.entries(graph.relatedObjects ?? {})) {
-        const keptRecords: unknown[] = [];
-        for (const recordValue of (records ?? []) as unknown[]) {
-          const record = (recordValue ?? {}) as globalThis.Record<string, unknown>;
-          const recordOid = String(record.redboxOid ?? '').trim();
-          if (!recordOid) {
-            continue;
-          }
-          const hasAccess = recordOid === graph.rootOid || (await this.hasViewAccess(brand, user, record));
-          if (hasAccess) {
-            allowedTargetOids.add(recordOid);
-            keptRecords.push(record);
-          }
-        }
-
-        if (keptRecords.length > 0) {
-          filteredRelatedObjects[recordType] = keptRecords;
-        }
-      }
-
-      const filteredEdges = (graph.edges ?? []).filter((edge: RecordRelationshipGraph['edges'][number]) => {
-        if (allowedTargetOids.has(edge.targetOid) || edge.targetOid === graph.rootOid) {
-          return true;
-        }
-        omittedByAccess[edge.relationId] = Number(omittedByAccess[edge.relationId] ?? 0) + 1;
-        return false;
-      });
-
-      return {
-        rootOid: graph.rootOid,
-        edges: filteredEdges,
-        relatedObjects: filteredRelatedObjects,
-        omittedByAccess,
-      };
+      return filterRelationshipGraph(
+        brand,
+        user,
+        graph,
+        async (activeBrand, actor, record) => this.hasViewAccess(activeBrand, actor, record),
+        'legacy-api'
+      );
     }
 
     private async requireRecordInBrand(oid: string, brand: BrandingModel): Promise<RecordModel | null> {

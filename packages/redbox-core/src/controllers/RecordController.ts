@@ -64,6 +64,7 @@ import * as FormPayloadPrehydrateServiceModule from '../services/FormPayloadPreh
 import { normalizeRecordRelations } from '../config/recordtype.config';
 import type { DashboardViewDefinition, DashboardViewStepDefinition } from '../config/dashboardview.config';
 import { RecordRelationshipExpandOptions, RecordRelationshipGraph } from '../RecordsService';
+import { filterRelationshipGraph, relationshipOptions } from '../records/relationships';
 import { TusStorageManagerDataStore } from '../storage/TusStorageManagerDataStore';
 import {
   FormModesConfig,
@@ -623,29 +624,15 @@ export namespace Controllers {
     }
 
     private parseRelationshipExpandOptions(req: Sails.Req, defaultDepth = 1): RecordRelationshipExpandOptions {
-      const parseCsv = (value: unknown): string[] | undefined => {
-        const normalized = String(value ?? '').trim();
-        if (!normalized) {
-          return undefined;
-        }
-        return normalized
-          .split(',')
-          .map(item => item.trim())
-          .filter(Boolean);
-      };
-
-      const depthValue = req.param('relationshipDepth') ?? req.query.relationshipDepth;
-      const parsedDepth = Number(depthValue);
-      const fields = String(req.param('fields') ?? req.query.fields ?? '')
-        .trim()
-        .toLowerCase();
-
-      return {
-        depth: Number.isFinite(parsedDepth) && parsedDepth >= 0 ? parsedDepth : defaultDepth,
-        includeRelationIds: parseCsv(req.param('relationshipIds') ?? req.query.relationshipIds),
-        includeRecordTypes: parseCsv(req.param('recordTypes') ?? req.query.recordTypes),
-        fields: fields === 'summary' ? 'summary' : 'full',
-      };
+      return relationshipOptions(
+        {
+          relationshipDepth: req.param('relationshipDepth') ?? req.query.relationshipDepth,
+          fields: req.param('fields') ?? req.query.fields,
+          relationshipIds: req.param('relationshipIds') ?? req.query.relationshipIds,
+          recordTypes: req.param('recordTypes') ?? req.query.recordTypes,
+        },
+        defaultDepth
+      );
     }
 
     private async filterRelationshipGraphByAccess(
@@ -653,48 +640,9 @@ export namespace Controllers {
       user: AnyRecord | undefined,
       graph: RecordRelationshipGraph
     ): Promise<RecordRelationshipGraph> {
-      const filteredRelatedObjects: globalThis.Record<string, unknown[]> = {};
-      const allowedTargetOids = new Set<string>();
-      const omittedByAccess: globalThis.Record<string, number> = {
-        ...((graph.omittedByAccess ?? {}) as globalThis.Record<string, number>),
-      };
-
-      for (const [recordType, records] of Object.entries(graph.relatedObjects ?? {})) {
-        const keptRecords: unknown[] = [];
-        for (const recordValue of records ?? []) {
-          const record = (recordValue ?? {}) as AnyRecord;
-          const recordOid = String(record.redboxOid ?? '').trim();
-          if (!recordOid) {
-            continue;
-          }
-          if (!brand?.id || _.get(record, 'metaMetadata.brandId') !== brand.id) {
-            continue;
-          }
-          const hasAccess = await firstValueFrom(this.hasViewAccess(brand, user, record));
-          if (hasAccess) {
-            keptRecords.push(record);
-            allowedTargetOids.add(recordOid);
-          }
-        }
-        if (keptRecords.length > 0) {
-          filteredRelatedObjects[recordType] = keptRecords;
-        }
-      }
-
-      const filteredEdges = (graph.edges ?? []).filter((edge: RecordRelationshipGraph['edges'][number]) => {
-        if (allowedTargetOids.has(edge.sourceOid) && allowedTargetOids.has(edge.targetOid)) {
-          return true;
-        }
-        omittedByAccess[edge.relationId] = Number(omittedByAccess[edge.relationId] ?? 0) + 1;
-        return false;
-      });
-
-      return {
-        rootOid: graph.rootOid,
-        edges: filteredEdges,
-        relatedObjects: filteredRelatedObjects,
-        omittedByAccess,
-      };
+      return filterRelationshipGraph(brand, user, graph, (activeBrand, actor, record) =>
+        firstValueFrom(this.hasViewAccess(activeBrand, actor, record))
+      );
     }
 
     private buildLegacyRelatedRecordsResponse(graph: RecordRelationshipGraph) {
