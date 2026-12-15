@@ -7454,8 +7454,21 @@ export namespace Services {
       userid: unknown,
       pendingValue: unknown
     ): Promise<RecordSaveResponse> {
-      const normalizedUserId = String(userid ?? '').trim();
-      const normalizedPendingValue = String(pendingValue ?? '').trim();
+      if (
+        typeof oid !== 'string' ||
+        !RECORD_VALIDATION_REFERENCE_PATTERN.test(oid) ||
+        typeof userid !== 'string' ||
+        !userid ||
+        userid !== userid.trim() ||
+        typeof pendingValue !== 'string' ||
+        !pendingValue.trim()
+      ) {
+        return this.internalMutationFailure(
+          typeof oid === 'string' ? oid : '',
+          'system',
+          'internal-record-mutation-contract-invalid'
+        );
+      }
       return await this.mutateMetaInternal({
         actor: { kind: 'service', id: 'UsersService.assignPendingRecordAccess' },
         authorization: { kind: 'service' },
@@ -7466,18 +7479,15 @@ export namespace Services {
           const candidate = snapshot as unknown as AnyRecord;
           const authorization = this.recordObject(candidate.authorization);
           const rewrite = (pendingName: 'editPending' | 'viewPending', accessName: 'edit' | 'view'): void => {
-            const pending = this.asArray(authorization[pendingName]) ?? [];
+            const pending = this.asArray(authorization[pendingName]);
+            if (!pending?.includes(pendingValue)) return;
+
+            authorization[pendingName] = pending.filter(value => value !== pendingValue);
             const access = this.asArray(authorization[accessName]) ?? [];
-            const remaining = pending.filter(value => value !== normalizedPendingValue);
-            authorization[pendingName] = remaining;
-            authorization[accessName] =
-              remaining.length < pending.length && normalizedUserId
-                ? _.uniq([...access, normalizedUserId])
-                : _.uniq(access);
+            if (!access.includes(userid)) authorization[accessName] = [...access, userid];
           };
           rewrite('editPending', 'edit');
           rewrite('viewPending', 'view');
-          candidate.authorization = authorization;
           return candidate;
         },
         retry: {
