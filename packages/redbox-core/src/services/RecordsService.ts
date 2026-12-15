@@ -37,6 +37,7 @@ import { assertRecordFieldPaths } from '../RecordWriteOptions';
 // with this program; if not, write to the Free Software Foundation, Inc.,
 // 51 Franklin Street, Fifth Floor, Boston, MA 02110-1301 USA.
 
+import { DeletedRecordReader } from '../records/DeletedRecordReader';
 import * as createAccess from '../records/RecordCreateAuthorization';
 import { workflowRoleGrants } from '../records/RecordCreateAuthorization';
 import * as recordAccess from '../records/access';
@@ -8836,29 +8837,7 @@ export namespace Services {
 
     /** Metadata of a soft deleted record, or null when no deleted record exists for the oid. */
     async getDeletedRecordMeta(oid: string, brand?: BrandingModel): Promise<RecordModel | null> {
-      if (_.isEmpty(oid)) return null;
-      if (typeof this.storageService.getTombstone === 'function') {
-        const tombstone = await this.storageService.getTombstone(brand, oid);
-        if (!tombstone?.deletedRecordMetadata) return null;
-        const operation = tombstone.lifecycleOperation;
-        return {
-          ..._.cloneDeep(tombstone.deletedRecordMetadata),
-          revision: tombstone.revision,
-          lifecycleState: tombstone.lifecycleState,
-          ...(operation
-            ? {
-                lifecycle: {
-                  kind: operation.kind,
-                  attempts: operation.attempts,
-                  startedAt: operation.startedAt,
-                  updatedAt: operation.updatedAt,
-                  ...(operation.errorCode ? { errorCode: operation.errorCode } : {}),
-                },
-              }
-            : {}),
-        } as RecordModel;
-      }
-      return await this.storageService.getDeletedRecordMeta(oid);
+      return new DeletedRecordReader(this.storageService).getDeletedRecordMeta(oid, brand);
     }
 
     private lifecycleRecoveryContext(operation: DeletedRecordLifecycleOperation): RecordSaveContext {
