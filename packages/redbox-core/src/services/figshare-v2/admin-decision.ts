@@ -1,0 +1,136 @@
+import { z } from 'zod';
+import type { FigshareSyncModel } from '../../model/storage/FigshareSyncModel';
+import type { UserModel } from './types';
+
+// Internal commands. Attempt and receipt identities must be resolved server-side by the web adapter.
+const reference = z.string().regex(/^[^\p{Cc}]+$/u).refine(value => value.trim().length > 0);
+export const figshareAdminId = z.string().regex(/^[1-9][0-9]{0,19}$/);
+const command = z.discriminatedUnion('action', [
+  z.strictObject({ action: z.literal('inspect'), oid: reference }),
+  z.strictObject({ action: z.literal('reconcile'), oid: reference }),
+  z.strictObject({ action: z.literal('resume'), oid: reference }),
+  z.strictObject({ action: z.literal('confirm-publication-return'), oid: reference, submittedAt: reference.optional() }),
+  z.strictObject({ action: z.literal('confirm-metadata-settlement'), oid: reference, attempt: reference }),
+  z.strictObject({ action: z.enum(['link', 'relink']), oid: reference, articleId: figshareAdminId, ownerId: figshareAdminId.optional() }),
+  z.strictObject({ action: z.enum(['bind-file', 'resume-upload']), oid: reference, receipt: reference, fileId: figshareAdminId }),
+  z.strictObject({ action: z.literal('migrate'), ownerId: figshareAdminId.optional() })
+]);
+
+export type FigshareAdminCommand = z.infer<typeof command>;
+export type FigshareAdminAction = FigshareAdminCommand['action'];
+export type RecordCommand = Exclude<FigshareAdminCommand, { action: 'migrate' }>;
+export type Correction = Exclude<RecordCommand, { action: 'inspect' | 'reconcile' }>;
+
+/** A refreshed account and the trusted route brand. Never hydrate this from request parameters. */
+export interface FigshareAdminPrincipal {
+  readonly user: UserModel;
+  readonly brandId: string;
+}
+
+export type FigshareAdminReason =
+  | 'invalid_input' | 'forbidden_role' | 'record_not_found' | 'lease_active' | 'stale_snapshot'
+  | 'configuration_unavailable' | 'provider_unavailable' | 'service_unavailable' | 'evidence_unmet'
+  | 'account_mismatch' | 'unresolved_create' | 'missing_sync_policy' | 'metadata_mismatch'
+  | 'no_publication' | 'newer_version_visible' | 'curation_locked' | 'return_unconfirmed'
+  | 'pending_file_delete' | 'receipt_mismatch' | 'file_descriptor_mismatch' | 'file_not_completed'
+  | 'file_id_mismatch' | 'owner_change' | 'owner_id_required' | 'owner_mismatch' | 'article_mismatch'
+  | 'duplicate_binding' | 'duplicate_legacy_binding' | 'relink_required' | 'pending_metadata'
+  | 'uncertain_publication' | 'active_receipts_block_relink';
+
+export class FigshareAdminError extends Error {
+  constructor(readonly code: FigshareAdminReason) { super(code); }
+}
+
+export function parseFigshareAdminCommand(input: unknown): FigshareAdminCommand {
+  const result = command.safeParse(input);
+  if (!result.success) throw new FigshareAdminError('invalid_input');
+  return result.data;
+}
+
+export interface AdminTarget {
+  oid: string;
+  brandId: string;
+  recordVersion?: number;
+  sourceGeneration?: number;
+  syncRevision: number | null;
+  articleId?: string;
+}
+
+// Only checked facts and permitted effects leave verification. No raw responses, tokens,
+// receipt keys, checksums, operation identifiers or authorisation policies.
+export type CorrectionEffect =
+  | { action: 'resume'; work: 'sync'; policyRequired: true }
+  | { action: 'confirm-metadata-settlement'; work: 'sync'; policyRequired: true; clearPendingMetadata: true }
+  | { action: 'confirm-publication-return'; work: 'none'; clearPublication: true; generation: number;
+      confirmationRequired: boolean; newerVersionVisible: false; curationLocked: false }
+  | { action: 'link' | 'relink'; work: 'observe' | 'none'; clearPublication: boolean;
+      articleId: string | number; ownerId: string; publication: boolean; embargoed: boolean }
+  | { action: 'bind-file' | 'resume-upload'; work: 'sync'; policyRequired: boolean; receiptIndex: number;
+      file: { id: string; available: boolean }; sizeMatches: true; checksumMatches: true };
+
+export type FigshareAdminDecision = { target: AdminTarget } & (
+  | { action: 'inspect'; work: 'none' }
+  | { action: 'reconcile'; work: 'none'; candidateId?: string | number }
+  | (CorrectionEffect & { accountVerified: true })
+);
+
+export type FigshareAdminResult =
+  | { ok: true; decision: FigshareAdminDecision }
+  | { ok: false; reason: FigshareAdminReason };
+
+/** The lease acquisition itself still has to match the brand and expiry atomically. */
+export function checkAdminState(state: FigshareSyncModel | null, brandId: string, action: FigshareAdminAction): void {
+  if (state && state.brandId !== brandId) throw new FigshareAdminError('record_not_found');
+  if (state && action !== 'inspect' && action !== 'reconcile' &&
+      (!Number.isFinite(state.leaseUntil) || state.leaseUntil > Date.now()))
+    throw new FigshareAdminError('lease_active');
+}
+
+/** Local prerequisites, evaluated before proposing a correction and inside every store.change retry. */
+export function planCorrection(request: Correction, state: FigshareSyncModel | null) {
+  const articleId = state?.binding?.articleId;
+  const policies = state?.work.sync.policies;
+  const hasPolicy = Array.isArray(policies) && policies.some(policy => policy.kind === 'sync');
+  switch (request.action) {
+    case 'resume':
+    case 'confirm-metadata-settlement':
+      if (request.action === 'confirm-metadata-settlement' &&
+          (!articleId || state?.pendingMetadata?.attempt !== request.attempt || state.pendingMetadata.articleId !== articleId))
+        throw new FigshareAdminError('metadata_mismatch');
+      if (!hasPolicy) throw new FigshareAdminError('missing_sync_policy');
+      return { ...request, policies };
+    case 'confirm-publication-return':
+      if (!articleId || !state?.publish?.submittedAt || state.publish.outcome === 'observed')
+        throw new FigshareAdminError('no_publication');
+      return { ...request, articleId, publish: state.publish };
+    case 'link':
+    case 'relink': {
+      if (state?.create && !articleId) throw new FigshareAdminError('unresolved_create');
+      if (articleId === request.articleId && request.ownerId && state?.binding?.ownerId !== request.ownerId)
+        throw new FigshareAdminError('owner_change');
+      if (articleId !== request.articleId && state?.pendingMetadata) throw new FigshareAdminError('pending_metadata');
+      if (articleId && articleId !== request.articleId) {
+        if (request.action !== 'relink') throw new FigshareAdminError('relink_required');
+        if (state?.publish && state.publish.outcome !== 'observed') throw new FigshareAdminError('uncertain_publication');
+        if (state?.receipts.some(r => r.state !== 'removed')) throw new FigshareAdminError('active_receipts_block_relink');
+      }
+      const existing = articleId === request.articleId ? state?.binding : undefined;
+      return { ...request, ownerId: request.ownerId ?? existing?.ownerId, existing,
+        clearPublication: !!articleId && !existing, observe: state?.work.observe.dueAt == null };
+    }
+    case 'bind-file':
+    case 'resume-upload': {
+      if (state?.receipts.some(r => r.state === 'deleting' && r.fileId === request.fileId))
+        throw new FigshareAdminError('pending_file_delete');
+      const receiptIndex = state?.receipts.findIndex(r => r.key === request.receipt) ?? -1;
+      const receipt = state?.receipts[receiptIndex];
+      if (!articleId || !receipt || receipt.articleId !== articleId) throw new FigshareAdminError('receipt_mismatch');
+      if (request.action === 'resume-upload' && !hasPolicy) throw new FigshareAdminError('missing_sync_policy');
+      return { ...request, articleId, receiptIndex, receipt, policies };
+    }
+    default:
+      throw new FigshareAdminError('invalid_input');
+  }
+}
+
+export type CorrectionPlan = ReturnType<typeof planCorrection>;

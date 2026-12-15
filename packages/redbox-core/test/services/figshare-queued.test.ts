@@ -236,16 +236,17 @@ mongoDescribe('Figshare durable worker against Mongo and controlled HTTP', funct
       scanFigshareRecords: async (afterOid: string, limit: number) => records.find({ redboxOid: { $gt: afterOid } }).sort({ redboxOid: 1 }).limit(limit).toArray(),
       findFigshareArticleRecords: async (path: string, id: string) => records.find({ [path]: id }).toArray()
     };
+    const adminRole = { id: 'brand-1-admin', name: 'Admin' };
     assignGlobals({
       sails: createMockSails(),
       AppConfigService: { getAppConfigurationForBrand: () => ({ figsharePublishing: config }) },
-      BrandingService: { getBrandById: () => ({ id: 'brand-1', name: 'brand' }), getBrand: () => ({ id: 'brand-1', name: 'brand' }) },
+      BrandingService: { getBrandById: () => ({ id: 'brand-1', name: 'brand', roles: [adminRole] }), getBrand: () => ({ id: 'brand-1', name: 'brand' }) },
       RecordTypesService: { get: () => ({ toPromise: async () => ({ hooks: { onUpdate: { pre: [{ function: 'sails.services.figshareservice.validateFigshareRecord', options: { triggerCondition: '<%= record.workflow.stage === "queued" %>' } }, { function: 'requestFigshareCleanup' }] } } }) }) },
-      RolesService: { getAdminFromRoles: () => true },
+      RolesService: { getAdminFromRoles: (roles: typeof adminRole[]) => roles.find(r => r.name === 'Admin') },
       AgendaQueueService: { scheduleUnique: async () => {} },
-      UsersService: { getUserWithUsername: (username: string) => ({ toPromise: async () => ({ username, type: 'local', roles: [] }) }) },
+      UsersService: { getUserWithUsername: (username: string) => ({ toPromise: async () => ({ id: username, username, type: 'local', roles: username === 'admin' ? [adminRole] : [] }) }) },
       RecordsService: { getMeta: (oid: string) => records.findOne({ redboxOid: oid }), getFigshareIntentStorage: () => storage,
-        hasEditAccess: async () => true,
+        hasViewAccess: async () => true, hasEditAccess: async () => true,
         setRecordFields: async (oid: string, fields: Record<string, unknown>, version: number) => ({ updated: (await records.updateOne({ redboxOid: oid, recordVersion: version }, { $set: fields, $inc: { recordVersion: 1 } })).matchedCount === 1 }) },
       IntegrationAuditService: {
         startAudit: () => { traceStarts++; return { traceId: `trace-${traceStarts}`, spanId: 'span', startedAt: new Date().toISOString() }; },

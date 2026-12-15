@@ -11,9 +11,10 @@ const { values, positionals } = parseArgs({ allowPositionals: true, options: {
   oid: { type: 'string' }, username: { type: 'string' }, 'article-id': { type: 'string' }, 'owner-id': { type: 'string' }, receipt: { type: 'string' }, 'file-id': { type: 'string' }, apply: { type: 'boolean', default: false }, help: { type: 'boolean' }
 } });
 const action = positionals[0];
-if (values.help || !['inspect', 'reconcile', 'abandon-create', 'link', 'relink', 'resume', 'reset-publish', 'migrate', 'bind-file', 'resume-upload'].includes(action) || !values.username) {
+if (values.help || positionals.length !== 1 || !['inspect', 'reconcile', 'abandon-create', 'link', 'relink', 'resume', 'reset-publish', 'migrate', 'bind-file', 'resume-upload'].includes(action) || !values.username) {
   console.log('node support/figshare/admin.js <inspect|reconcile|link|relink|resume|reset-publish|migrate|bind-file|resume-upload> --username ADMIN [--oid OID] [--article-id ID --owner-id ACCOUNT_ID] [--receipt KEY --file-id ID] [--confirmed-return SUBMITTED_AT | --settled-metadata ATTEMPT] [--apply]');
   console.log('Changes default to dry-run. Pause Figshare workers before applying migration or repairs. No command publishes or transfers ownership.');
+  console.log('Migration scans all records. --oid and --article-id do not limit its scope. --owner-id ACCOUNT_ID applies to every legacy article verification.');
   console.log('Only confirm a specific attempt after the provider confirms permanent return or settlement. A private read is insufficient.');
   console.log('For unresolved creates use reconcile, then resume a unique match or contact institutional support. abandon-create is disabled.');
   process.exit(values.help ? 0 : 1);
