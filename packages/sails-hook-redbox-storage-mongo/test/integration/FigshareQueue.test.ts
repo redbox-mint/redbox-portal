@@ -62,7 +62,13 @@ describeMongo('Figshare queue record batches', function () {
       { oid: 'a', brandId: brand.id }, { oid: 'b', brandId: brand.id }, { oid: 'g', brandId: 'south' }
     ]);
     assert.equal(typeof service.exports().figshareQueueRecords, 'function');
-    const candidates = await service.figshareQueueRecords({ brand, user, after: '', filters: {} });
+    const saved = Object.getOwnPropertyDescriptor(globalThis, 'FigshareSync');
+    const manager = service.recordCol.db;
+    Reflect.set(globalThis, 'FigshareSync', { getDatastore: () => ({ manager }) });
+    const candidates = await service.figshareQueueRecords({ brand, user, after: '', filters: {} }).finally(() => {
+      if (saved) Object.defineProperty(globalThis, 'FigshareSync', saved);
+      else Reflect.deleteProperty(globalThis, 'FigshareSync');
+    });
     const rows = [];
     for await (const { record, state } of candidates) {
       assert.ok(!('_id' in record));

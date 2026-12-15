@@ -22,10 +22,10 @@ describe('Figshare synchronisation page', () => {
       assert.ok(chain.includes(policy));
   });
 
-  it('defaults administration and migration off and registers an Admin-only Integrations link', () => {
+  it('defaults administration off and registers an Admin-only Integrations link', () => {
     const config = new FigsharePublishing();
     assert.equal(config.administrationEnabled, false);
-    assert.equal(config.migrationEnabled, false);
+    assert.ok(!FigsharePublishing.getFieldOrder().includes('migrationEnabled'));
     const section = DEFAULT_ADMIN_SIDEBAR_CONFIG.sections.find(s => s.id === 'integrations');
     assert.deepEqual(section?.items.find(item => item.id === 'figshare-sync'), {
       id: 'figshare-sync', labelKey: 'admin-nav-figshare-sync', requiredRoles: ['Admin'], href
@@ -42,14 +42,14 @@ describe('Figshare synchronisation page', () => {
         assert.equal(app, 'admin-figshare-sync');
         return prefix + file.toUpperCase();
       } },
-      contentSecurityPolicyNonce: 'test-nonce', migrationEnabled: false
+      contentSecurityPolicyNonce: 'test-nonce'
     });
     const dom = new JSDOM(html);
     try {
       const document = dom.window.document;
       const mount = document.querySelector('main .rb-admin-wrap > admin-figshare-sync')!;
       assert.equal(mount.getAttribute('ngCspNonce'), 'test-nonce');
-      assert.equal(mount.getAttribute('data-migration-enabled'), 'false');
+      assert.ok(!mount.hasAttribute('data-migration-enabled'));
       assert.equal(mount.querySelector('img')?.src, '/repository/images/loading.svg');
       const base = '/repository/angular/admin-figshare-sync/browser/';
       assert.deepEqual(Array.from(document.querySelectorAll('script[type=module]'), node => node.getAttribute('src')),

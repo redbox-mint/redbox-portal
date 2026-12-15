@@ -1811,6 +1811,357 @@ mongoDescribe('Figshare administration web authority', function () {
       assert.deepEqual((await page({}, 'viewer')).counts, { all: 0, needsRepair: 0, waiting: 0, synced: 0 });
     });
 
+    it('uses authoritative split state for membership, filters, draft redaction and exact fallback', async () => {
+      const remote = client.db('split_' + randomUUID());
+      try {
+        const states = remote.collection('figsharesync');
+        const draft = await f.store.get(oid.draft);
+        assert.ok(draft?.create);
+        await states.insertMany(await f.store.collection.find().toArray());
+        await f.records.updateOne({ redboxOid: oid.draft }, { $set: { 'metadata.title': 'Project ' + draft.create.token } });
+        await f.store.collection.deleteMany({});
+        await f.store.initialise(oid.noRow, f.home.id);
+        f.services.FigshareSync.getDatastore = () => ({ manager: remote });
+        const exact = await page({ query: oid.draft });
+        assert.equal(exact.rows[0].hasSyncRow, true);
+        assert.equal(exact.rows[0].title, null);
+        assert.doesNotMatch(JSON.stringify(exact), /synthetic-hidden-draft/);
+        assert.deepEqual((await page({ operation: 'binding' })).rows, exact.rows);
+        assert.equal((await page({ query: 'synthetic-hidden' })).total, 0);
+        assert.equal((await page({ query: oid.noRow })).rows[0].hasSyncRow, false);
+        assert.equal((await page()).total, 5);
+        await f.records.updateOne({ redboxOid: oid.noRow }, { $set: { figshareSyncIntent: { ...f.intent, pending: true } } });
+        assert.deepEqual((await page({ status: 'queued' })).rows.map(row => row.oid), [oid.noRow]);
+        await states.updateOne({ oid: oid.noRow }, { $set: { brandId: f.other.id, revision: 1 } }, { upsert: true });
+        assert.equal((await page({ query: oid.noRow })).total, 0);
+        await f.records.updateOne({ redboxOid: oid.observed }, { $set: {
+          'metadata.title': 'Study 51', figshareSyncIntent: { ...f.intent, generation: 18, pending: true }
+        } });
+        const search = sinon.stub(f.records, 'find').callThrough();
+        search.onFirstCall().throws(new Error('title timeout'));
+        const fallback = await page({ query: '51' });
+        assert.equal(fallback.partial, true);
+        assert.deepEqual(fallback.rows.map(row => row.oid), [oid.publication]);
+        search.restore();
+        await states.insertOne({ oid: oid.draft, brandId: f.home.id, revision: 2 });
+        assert.equal((await call('queue', { query: { query: oid.draft } })).status, 503);
+        await states.deleteMany({ oid: oid.draft });
+        await states.insertOne({ oid: oid.draft, brandId: f.home.id, revision: 'malformed' });
+        assert.equal((await page({ query: oid.draft })).total, 0);
+        sinon.stub(remote, 'collection').returns(states);
+        sinon.stub(states, 'find').throws(new Error('synthetic read failure'));
+        const failed = await call('queue', { query: { query: oid.draft } });
+        assert.equal(failed.status, 503);
+        assert.doesNotMatch(JSON.stringify(failed.body), /synthetic|Project/);
+      } finally {
+        await remote.dropDatabase();
+      }
+    });
+
+    it('filters imported and superseded generations before shared Mongo cursor batches', async () => {
+      const ids = Array.from({ length: 5100 }, (_, i) => 'intent-' + i);
+      await insert(ids, 'synced');
+      for (const [generation, status] of [[17, 'queued'], [18, 'synced']] as const) {
+        await f.records.updateMany({ redboxOid: /^intent-/ }, {
+          $set: { figshareSyncIntent: { ...f.intent, generation, pending: true } }
+        });
+        const result = await page({ query: 'Study', status, limit: '1' });
+        assert.equal(result.total, 0);
+        assert.deepEqual(reads.map(read => read.commandName), ['aggregate']);
+        const opposite = await page({ query: 'Study', status: status === 'queued' ? 'synced' : 'queued', limit: '1' });
+        assert.equal(opposite.rows.length, 1);
+        assert.ok(opposite.nextCursor);
+      }
+    });
+
+    it('filters completed receipts before shared Mongo cursor batches and retains upload waits', async () => {
+      const ids = Array.from({ length: 5100 }, (_, i) => 'file-' + i);
+      await insert(ids, 'synced');
+      const upload = (await f.store.get(oid.upload))!;
+      const receipt = upload.receipts[0];
+      const files = { operation: 'files', query: 'Study', limit: '1' };
+      for (const state of ['available', 'removed'] as const) {
+        await f.store.collection.updateMany({ oid: /^file-/ }, { $set: {
+          receipts: [{ ...receipt, state }], ...(state === 'removed' && { binding: upload.binding })
+        } });
+        assert.equal((await page(files)).total, 0);
+        assert.deepEqual(reads.map(read => read.commandName), ['aggregate']);
+      }
+      await f.store.collection.updateOne({ oid: ids[0] }, { $set: { waitingReason: 'uploads' } });
+      assert.deepEqual((await page(files)).rows.map(row => row.oid), [ids[0]]);
+    });
+
+    describe('split queue discovery and hydration', () => {
+      let remote: Db;
+      beforeEach(async () => {
+        remote = client.db('split_' + randomUUID());
+        await remote.collection('figsharesync').insertMany(await f.store.collection.find().toArray());
+        await ensureFigshareQueueIndexes(db, 'records', remote);
+      });
+      afterEach(async () => { await remote.dropDatabase(); });
+
+      for (const split of [true, false]) it('finds historical numeric article IDs without a title hit, split=' + split, async () => {
+        const manager = split ? remote : db;
+        f.services.FigshareSync.getDatastore = () => ({ manager });
+        const states = manager.collection('figsharesync');
+        for (const articleId of [new Int32(53), Long.fromNumber(53), new Double(53)]) {
+          await states.updateOne({ oid: oid.observed }, { $set: { articleId, 'binding.articleId': articleId } });
+          const exact = await page({ query: oid.observed });
+          assert.equal(exact.rows[0].articleId, '53');
+          assert.deepEqual((await page({ query: '53' })).rows, exact.rows);
+        }
+        await states.updateOne({ oid: oid.observed }, { $set: { 'binding.articleId': '053' } });
+        assert.equal((await page({ query: '53' })).total, 0);
+      });
+
+      it('makes a malformed article hit indistinguishable from absence without edit access', async () => {
+        f.services.FigshareSync.getDatastore = () => ({ manager: remote });
+        const query = { query: '813' };
+        const empty = await page(query);
+        const id = 'hidden';
+        await remote.collection('figsharesync').insertOne({
+          brandId: f.home.id, oid: id, binding: { articleId: '813' }, revision: 'invalid'
+        });
+        assert.deepEqual(await page(query), empty);
+        await f.records.insertOne({ redboxOid: id, metaMetadata: { brandId: f.home.id }, authorization: { edit: [] } });
+        assert.deepEqual(await page(query), empty);
+        await f.records.updateOne({ redboxOid: id }, { $set: { 'authorization.edit': ['admin'] } });
+        f.services.RecordsService.hasViewAccess = () => false;
+        assert.deepEqual(await page(query), empty);
+      });
+
+      const study = (i: number, title = 'Study 813') => ({
+        redboxOid: 'sample-' + String(i).padStart(5, '0'), metaMetadata: { brandId: f.home.id },
+        authorization: { edit: ['admin'] }, metadata: { title }
+      });
+
+      it('matches Unicode titles identically across split and shared storage', async () => {
+        for (const [title, query] of [['İstanbul', 'i\u0307stanbul'], ['Cafe\u0301', 'CAFÉ'], ['Kelvin', 'kelvin']]) {
+          await f.records.updateOne({ redboxOid: oid.observed }, { $set: { 'metadata.title': title } });
+          f.services.FigshareSync.getDatastore = () => ({ manager: remote });
+          const result = await page({ query });
+          assert.deepEqual(result.rows.map(row => row.oid), [oid.observed]);
+          f.services.FigshareSync.getDatastore = () => ({ manager: db });
+          assert.deepEqual(await page({ query }), result);
+        }
+      });
+
+      it('skips a malformed revision regardless of a hidden title hit on either layout', async () => {
+        for (const manager of [remote, db]) {
+          f.services.FigshareSync.getDatastore = () => ({ manager });
+          await manager.collection('figsharesync').updateOne({ oid: oid.draft }, { $set: { revision: -1 } });
+          const query = { query: 'secretword' };
+          await f.records.updateOne({ redboxOid: oid.draft }, { $set: { 'metadata.title': 'ReDBox draft otherword' } });
+          const empty = await page(query);
+          assert.equal(empty.total, 0);
+          await f.records.updateOne({ redboxOid: oid.draft }, { $set: { 'metadata.title': 'ReDBox draft secretword' } });
+          assert.deepEqual(await page(query), empty);
+          assert.equal((await page()).total, 4);
+        }
+      });
+
+      for (const early of [false, true]) it('restarts after the entire boundary loses access, early match=' + early, async () => {
+        f.services.FigshareSync.getDatastore = () => ({ manager: remote });
+        await f.records.deleteMany({});
+        const data = Array.from({ length: 1001 }, (_, i) => study(i, (early && i === 0) || i === 1000 ? 'Needle' : 'Other'));
+        await f.records.insertMany(data);
+        const source = (await f.store.get(oid.observed))!;
+        await remote.collection('figsharesync').insertMany(data.map(row => ({
+          ...source, _id: new ObjectId(), oid: row.redboxOid
+        })));
+        const find = f.records.find.bind(f.records);
+        const stub = sinon.stub(f.records, 'find').callsFake((filter, options) => {
+          const cursor = find(filter, options);
+          if (filter.redboxOid?.$in?.includes(data[999].redboxOid)) {
+            const read = cursor.toArray.bind(cursor);
+            cursor.toArray = async () => {
+              const records = await read();
+              await f.records.updateMany({ redboxOid: { $lt: data[1000].redboxOid } }, { $set: { authorization: {} } });
+              return records;
+            };
+          }
+          return cursor;
+        });
+        const result = await page({ query: 'Needle' });
+        stub.restore();
+        assert.deepEqual(result.rows.map(row => row.oid), [data[1000].redboxOid]);
+        assert.deepEqual(result, await page({ query: 'Needle' }));
+      });
+
+      it('retreats past a legacy OID that would invalidate the scan cursor', async () => {
+        f.services.FigshareSync.getDatastore = () => ({ manager: remote });
+        await f.records.deleteMany({});
+        const data = Array.from({ length: 10001 }, (_, i) => study(i));
+        data[9999].redboxOid += ' legacy';
+        await f.records.insertMany(data);
+        const source = (await f.store.get(oid.observed))!;
+        const last = data[10000].redboxOid;
+        await remote.collection('figsharesync').insertOne({ ...source, _id: new ObjectId(), oid: last, status: 'waiting' });
+        const filters = { query: 'Study', status: 'waiting' };
+        const first = await page(filters);
+        assert.ok(first.nextCursor);
+        assert.equal(JSON.parse(Buffer.from(first.nextCursor, 'base64url').toString()).oid, data[9998].redboxOid);
+        const next = await page({ ...filters, cursor: first.nextCursor });
+        assert.deepEqual(next.rows.map(row => row.oid), [last]);
+        assert.equal(next.nextCursor, null);
+      });
+
+      it('keeps a denied article hit out of the 1,000-candidate search budget', async () => {
+        f.services.FigshareSync.getDatastore = () => ({ manager: remote });
+        await f.records.insertMany(Array.from({ length: 1000 }, (_, i) => study(i)));
+        const query = { query: '813' };
+        const empty = await page(query);
+        const denied = study(1000, 'Other');
+        const access = f.services.RecordsService.hasViewAccess;
+        f.services.RecordsService.hasViewAccess = (...args) => args[3].redboxOid !== denied.redboxOid && access(...args);
+        await f.records.insertOne(denied);
+        assert.deepEqual(await page(query), empty);
+        await remote.collection('figsharesync').insertOne({
+          oid: denied.redboxOid, brandId: f.home.id, revision: 'invalid', binding: { articleId: '813' }
+        });
+        assert.deepEqual(await page(query), empty);
+      });
+
+      it('never charges a redacted draft title as an extra search hit at the budget boundary', async () => {
+        f.services.FigshareSync.getDatastore = () => ({ manager: remote });
+        await f.records.insertMany(Array.from({ length: 1000 }, (_, i) => study(i)));
+        const empty = await page({ query: '813' });
+        assert.equal(empty.total, 0);
+        const token = 'synthetic-hidden-813';
+        await remote.collection('figsharesync').updateOne({ oid: oid.draft }, { $set: { 'create.token': token } });
+        await f.records.updateOne({ redboxOid: oid.draft }, { $set: { 'metadata.title': 'Project ' + token } });
+        assert.equal((await page({ query: oid.draft })).rows[0].title, null);
+        assert.deepEqual(await page({ query: '813' }), empty);
+      });
+
+      it('does not fail or reveal the denied 1,000th key among 1,001 raw title matches', async () => {
+        f.services.FigshareSync.getDatastore = () => ({ manager: remote });
+        const rows = Array.from({ length: 1001 }, (_, i) => study(i));
+        const denied = rows.splice(999, 1)[0];
+        await f.records.insertMany(rows);
+        const empty = await page({ query: '813' });
+        assert.equal(empty.total, 0);
+        const access = f.services.RecordsService.hasViewAccess;
+        f.services.RecordsService.hasViewAccess = (...args) => args[3].redboxOid !== denied.redboxOid && access(...args);
+        await f.records.insertOne(denied);
+        assert.deepEqual(await page({ query: '813' }), empty);
+      });
+
+      it('redacts a pending attempt committed between binding discovery and record hydration', async () => {
+        f.services.FigshareSync.getDatastore = () => ({ manager: remote });
+        const attempt = randomUUID();
+        const find = f.records.find.bind(f.records);
+        const stub = sinon.stub(f.records, 'find').callsFake((filter, options) => {
+          const cursor = find(filter, options);
+          if (filter.redboxOid?.$in) {
+            const read = cursor.toArray.bind(cursor);
+            cursor.toArray = async () => {
+              await remote.collection('figsharesync').updateOne({ oid: oid.observed }, {
+                $inc: { revision: 1 }, $set: { pendingMetadata: { attempt, articleId: '53', hash: 'synthetic-hash' } }
+              });
+              await f.records.updateOne({ redboxOid: oid.observed }, { $set: { 'metadata.title': 'Project ' + attempt } });
+              return read();
+            };
+          }
+          return cursor;
+        });
+        const result = await page({ query: '53' });
+        stub.restore();
+        assert.equal(result.rows[0].operation, 'metadata');
+        assert.equal(result.rows[0].title, null);
+        assert.ok(!JSON.stringify(result).includes(attempt));
+        assert.deepEqual(await page({ query: '53' }), result);
+      });
+
+      it('bounds reads across 10,000 unrelated records and continues past an empty scan window', async () => {
+        f.services.FigshareSync.getDatastore = () => ({ manager: remote });
+        const data = Array.from({ length: 10200 }, (_, i) => ({
+          redboxOid: 'item-' + String(i).padStart(5, '0'), metaMetadata: { brandId: f.home.id },
+          authorization: { edit: ['admin'] }, metadata: { title: 'Other' }
+        }));
+        const filters = { status: 'waiting', limit: '1' };
+        await f.records.insertMany(data.slice(0, 10000));
+        assert.equal((await page(filters)).total, 0);
+        assert.ok(reads.length <= 12);
+        await f.records.insertMany(data.slice(10000));
+        const last = data.at(-1)!.redboxOid;
+        const source = (await f.store.get(oid.observed))!;
+        await remote.collection('figsharesync').insertOne({ ...source, _id: new ObjectId(), oid: last, status: 'waiting' });
+        const partial = await page(filters);
+        assert.ok(reads.length <= 13);
+        assert.ok(partial.partial && partial.nextCursor);
+        assert.deepEqual(partial.rows, []);
+        assert.equal(partial.total, undefined);
+        const next = await page({ ...filters, cursor: partial.nextCursor });
+        assert.deepEqual(next.rows.map(row => row.oid), [last]);
+        assert.equal(next.nextCursor, null);
+
+        // Exhaust ten hydration batches in the fifth key window, mid-group.
+        // An unimported ready intent is not itself a waiting result.
+        const candidates = [200, 2200, 4200, 6200, ...Array.from({ length: 601 }, (_, i) => 8200 + i)];
+        await f.records.updateMany({ redboxOid: { $in: candidates.map(i => data[i].redboxOid) } },
+          { $set: { figshareSyncIntent: { ...f.intent, pending: true } } });
+        const dense = await page(filters);
+        assert.ok(dense.partial && dense.nextCursor);
+        assert.equal(reads.length, 33);
+        assert.equal(JSON.parse(Buffer.from(dense.nextCursor, 'base64url').toString()).oid, data[8799].redboxOid);
+        const resumed = await page({ ...filters, cursor: dense.nextCursor });
+        assert.deepEqual(resumed.rows.map(row => row.oid), [last]);
+
+        // Revoke a matching boundary after it has passed discovery and hydration.
+        await remote.collection('figsharesync').insertOne({
+          ...source, _id: new ObjectId(), oid: data[8799].redboxOid, status: 'waiting',
+          namespaceKey: undefined, articleKey: undefined
+        });
+        const access = f.services.RecordsService.hasViewAccess;
+        let checks = 0;
+        f.services.RecordsService.hasViewAccess = (...args) =>
+          (args[3].redboxOid !== data[8799].redboxOid || ++checks < 3) && access(...args);
+        const revoked = await page(filters);
+        assert.ok(revoked.partial && revoked.nextCursor);
+        assert.deepEqual(revoked.rows, []);
+        assert.equal(JSON.parse(Buffer.from(revoked.nextCursor, 'base64url').toString()).oid, data[8798].redboxOid);
+        const continued = await page({ ...filters, cursor: revoked.nextCursor });
+        assert.deepEqual(continued.rows.map(row => row.oid), [last]);
+      });
+    });
+
+    it('merges 201 split article and title matches in OID order with one state read per hydrated batch', async () => {
+      const remote = client.db('split_' + randomUUID());
+      try {
+        const states = remote.collection('figsharesync');
+        await ensureFigshareQueueIndexes(db, 'records', remote);
+        const template = (await f.store.get(oid.observed))!;
+        const ids = Array.from({ length: 201 }, (_, i) => 'item-' + String(i).padStart(3, '0'));
+        await f.records.insertMany(ids.map((redboxOid, index) => ({
+          redboxOid, metaMetadata: { brandId: f.home.id }, authorization: { edit: ['admin'] },
+          metadata: { title: index % 3 ? 'Study' : 'Study 61' }
+        })).reverse());
+        await states.insertMany(ids.map((id, index) => ({
+          ...template, _id: new ObjectId(), oid: id,
+          binding: { ...template.binding!, articleId: index % 2 && !(index % 3) ? '53' : '61' }
+        })).reverse());
+        f.services.FigshareSync.getDatastore = () => ({ manager: remote });
+        let cursor: string | null = null;
+        const ordered: string[] = [];
+        for (const count of [2, 2, 1]) {
+          const result = await page({ query: '61', limit: '100', ...(cursor && { cursor }) });
+          const queries = reads.filter(event => event.databaseName === remote.databaseName && event.command.find);
+          assert.equal(queries.length, count + 1);
+          assert.deepEqual(queries[0].command.projection, { _id: 0, oid: 1 });
+          assert.ok(queries.slice(1).every(event => event.command.limit <= 101 && event.command.filter.oid.$in.length <= 100));
+          ordered.push(...result.rows.map(row => row.oid));
+          cursor = result.nextCursor;
+        }
+        assert.equal(cursor, null);
+        assert.deepEqual(ordered, ids);
+        await f.records.updateOne({ redboxOid: ids[0] }, { $set: { authorization: {} } });
+        assert.equal((await page({ query: '61', limit: '1' })).rows[0].oid, ids[1]);
+      } finally {
+        await remote.dropDatabase();
+      }
+    });
+
     it('uses indexed OID and article lookups on a sparse hit after the title scan times out', async () => {
       const unrelated = Array.from({ length: 1000 }, (_, i) => 'unrelated-' + i);
       const template = (await f.store.get(oid.publication))!;
@@ -1840,7 +2191,8 @@ mongoDescribe('Figshare administration web authority', function () {
       assert.ok(byOid.executionStats.totalDocsExamined <= 1);
       assert.ok(byOid.executionStats.totalKeysExamined <= 1);
       assert.ok(JSON.stringify(byArticle.queryPlanner.winningPlan).includes('brandId_1_binding.articleId_1_oid_1'));
-      assert.equal(byArticle.executionStats.totalKeysExamined, 1);
+      // Two indexed seeks cover the string ID and historical BSON numbers.
+      assert.ok(byArticle.executionStats.totalKeysExamined <= 3);
       assert.ok(byArticle.executionStats.totalDocsExamined <= 1);
       const joins = stages.filter(stage => stage.$lookup);
       assert.equal(joins.length, 2);
@@ -2066,7 +2418,8 @@ mongoDescribe('Figshare administration web authority', function () {
       assert.equal(panel.history.workerObservation, null);
       assert.deepEqual(panel.availableActions, ['inspect', 'link']);
       assert.equal(panel.actionBlocks.resume, 'missing_sync_policy');
-      assert.equal(Object.keys(panel.actionBlocks).length, 10);
+      assert.equal(Object.keys(panel.actionBlocks).length, 9);
+      assert.equal('migrate' in panel.actionBlocks, false);
       const intent = { ...f.intent, pending: true };
       await f.records.updateOne({ redboxOid: oid }, { $set: { figshareSyncIntent: intent } });
       const pending = await inspect(oid);

@@ -31,7 +31,7 @@ function inspection(oid = 'oid#1'): FigshareInspection {
     actionBlocks: {
       inspect: null, reconcile: null, resume: null, 'confirm-publication-return': 'no_publication',
       'confirm-metadata-settlement': 'metadata_mismatch', link: 'unresolved_create', relink: 'unresolved_create',
-      'bind-file': 'receipt_mismatch', 'resume-upload': 'receipt_mismatch', migrate: 'migration_disabled'
+      'bind-file': 'receipt_mismatch', 'resume-upload': 'receipt_mismatch'
     },
     receipts: [], publish: null, pendingMetadata: false, metadata: null,
     history: { limit: 50, corrections: [], workerObservation: null }

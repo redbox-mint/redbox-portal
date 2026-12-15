@@ -3,7 +3,7 @@
 **Status:** Implementation-ready design · **Date:** 15 December 2026  
 **Authoritative behaviour:** [design.md](design.md) · [implementation-plan.md](implementation-plan.md) · [tasks.md](tasks.md)  
 **Illustrative prototype:** [figshare-admin.html](../figshare-reliability/mocks/figshare-admin.html)  
-**Scope:** UI surfaces for **FA-05**, **FA-09**, **FA-10**, **FA-11**, **FA-12**, **FA-13**, **FA-16**, and **FA-19**.
+**Scope:** UI surfaces for **FA-05**, **FA-09**, **FA-10**, **FA-11**, **FA-12**, **FA-13** and **FA-16**.
 
 ---
 
@@ -23,8 +23,8 @@ The portal runs **Bootstrap 5.3.9**, **Font Awesome** (`fa fa-*`, `fa-fw`), **An
 | --- | --- | --- |
 | **Admin page shell** | `views/default/default/admin/layout/start.ejs` + `end.ejs` (same pattern as [`vocabularies.ejs`](../../../views/default/default/admin/integrations/figshare/vocabularies.ejs)) | Renders `<div class="rb-admin admin-layout">` with sidebar, skip link, `.rb-admin-main`, `.rb-admin-wrap` (max-width `1180px`), CSP nonce (`ngCspNonce`), and hashed Angular bundle scripts. |
 | **Admin CSS tokens** | `.rb-admin` custom properties (`--admin-brand`, `--admin-panel`, `--admin-bg`, `--admin-ink`, `--admin-heading`, `--admin-muted`, `--admin-control-border`, `--admin-line`, `--admin-soft-line`, `--admin-surface`, `--admin-primary`, `--admin-danger`, `--admin-danger-ink`, `--admin-success`, `--admin-warning`, `--admin-radius`, `--admin-mono`) | Used directly inside `admin-figshare-sync`. **Important:** the shared record panel also mounts inside `IntegrationStatusComponent` (outside `.rb-admin`), so the shared panel stylesheet defines `.rb-fs-admin` with `var(--admin-*, <fallback>)` tokens so both hosts look identical. |
-| **Admin layout classes** | `.rb-admin-crumbs`, `.rb-admin-page-header`, `.rb-admin-page-actions`, `.rb-admin-stats`, `.rb-admin-stat`, `.rb-admin-filter-bar`, `.rb-admin-field`, `.rb-admin-field-grow`, `.rb-admin-empty`, `.rb-admin-form-section`, `.rb-admin-form-section-header`, `.rb-admin-form-section-body`, `.rb-admin-form-grid`, `.rb-admin-hint`, `.rb-admin-ghost`, `.rb-admin-list-name`, `.rb-admin-mono`, `.rb-admin-code-wrap`, `.rb-admin-sub`, `.rb-admin-row-actions`, `.rb-admin-actions-col`, `.nav-tabs`, `.card`, `.card-header`, `.card-body`, `.card-footer`, `.table-responsive`, `.table-hover` | Direct reuse across dashboard, record panel, review flow, and migration tab. |
-| **Portal Angular primitives** (`portal-ng-common`) | `I18NextPipe`, `HttpClientService` + `csrf.interceptor.ts`, `BaseComponent`, `AdminTabsDirective` (`rbAdminTabs`), `AdminAutoFilterDirective` (`rbAdminAutoFilter`), `AdminModalDirective` (`rbAdminModal`), `AdminDiscardDialogComponent` (`rb-admin-discard-dialog`), `AdminDateService` / `AdminDatePipe` (with timezone extension—see §1.3 & §9), `AdminCountPipe` (only when exact authorised totals are available). | Reused directly. **Do not** reuse `rb-admin-pager` or `rb-admin-list-footer` for cursor-paged lists where total page count is unknown—see §6.3 & §9. |
+| **Admin layout classes** | `.rb-admin-crumbs`, `.rb-admin-page-header`, `.rb-admin-page-actions`, `.rb-admin-stats`, `.rb-admin-stat`, `.rb-admin-filter-bar`, `.rb-admin-field`, `.rb-admin-field-grow`, `.rb-admin-empty`, `.rb-admin-form-section`, `.rb-admin-form-section-header`, `.rb-admin-form-section-body`, `.rb-admin-form-grid`, `.rb-admin-hint`, `.rb-admin-ghost`, `.rb-admin-list-name`, `.rb-admin-mono`, `.rb-admin-code-wrap`, `.rb-admin-sub`, `.rb-admin-row-actions`, `.rb-admin-actions-col`, `.card`, `.card-header`, `.card-body`, `.card-footer`, `.table-responsive`, `.table-hover` | Direct reuse across dashboard, record panel and review flow. |
+| **Portal Angular primitives** (`portal-ng-common`) | `I18NextPipe`, `HttpClientService` + `csrf.interceptor.ts`, `BaseComponent`, `AdminAutoFilterDirective` (`rbAdminAutoFilter`), `AdminModalDirective` (`rbAdminModal`), `AdminDiscardDialogComponent` (`rb-admin-discard-dialog`), `AdminDateService` / `AdminDatePipe` (with timezone extension—see §1.3 & §8), `AdminCountPipe` (only when exact authorised totals are available). | Reused directly. **Do not** reuse `rb-admin-pager` or `rb-admin-list-footer` for cursor-paged lists where total page count is unknown—see §6.3 & §8. |
 | **Record form host** | [`IntegrationStatusComponent`](../../../angular/projects/researchdatabox/form/src/app/component/integration-status.component.ts) | Embeds `<rb-figshare-admin-panel>` once per record inside the Integrations panel, below the researcher summary and separate from Technical Details. |
 | **CSP constraint** | Portal CSP `style-src` disallows inline styles (see `form/src/styles.scss:58`). | **Never** use `style="..."` or `[style.*]` bindings (including progress bar widths—use native `<progress>` or stepped/CSS-class widths). All styling lives in component/global SCSS. |
 
@@ -34,10 +34,10 @@ Never communicate state by colour alone. Every status badge, alert, and stat ind
 
 | Semantic state | Portal classes | Icon (`aria-hidden="true"`) | Contrast & visual cue | Used for |
 | --- | --- | --- | --- | --- |
-| **Needs repair / Blocked** | `.badge.rb-admin-badge-danger` / `.alert.alert-danger` | `fa-exclamation-triangle` (or `fa-circle-exclamation`) | Darkened red ink (`color-mix(in srgb, --rb-danger 40%, --admin-ink)` ≈ `#7c1f28`) on 10% tint (`#fcf2f3`) — **≥7.5:1** on default theme; 1px border + triangle icon. | `repair_required`, `failed`, `configuration_error`, quarantine findings, apply errors. |
+| **Needs repair / Blocked** | `.badge.rb-admin-badge-danger` / `.alert.alert-danger` | `fa-exclamation-triangle` (or `fa-circle-exclamation`) | Darkened red ink (`color-mix(in srgb, --rb-danger 40%, --admin-ink)` ≈ `#7c1f28`) on 10% tint (`#fcf2f3`) — **≥7.5:1** on default theme; 1px border + triangle icon. | `repair_required`, `failed`, `configuration_error`, apply errors. |
 | **Waiting / Caution** | `.badge.rb-admin-badge-warning` / `.alert.alert-warning` | `fa-clock-o` (waiting) / `fa-exclamation-circle` (caution) | Darkened amber-charcoal ink (`color-mix(in srgb, --rb-warning 40%, --admin-ink)` ≈ `#5c4b14`) on 10% tint (`#fffdf2`) — **≥7.2:1**; never yellow text on white. | `waiting`, `retrying`, curation lock, active lease, dirty form lock, pause instructions, stale review. |
-| **Queued / In progress** | `.badge.rb-admin-badge-info` / `.alert.alert-info` | `fa-hourglass-half` (queued) / `fa-spinner fa-spin` (running; respects `prefers-reduced-motion`) | Darkened info-ink (`color-mix(in srgb, --rb-info 40%, --admin-ink)` ≈ `#165260`) on 10% tint — **≥7.4:1**. | `queued`, `running`, `Queued, awaiting worker`, dry-run preview banner, migration running. |
-| **Synced / Verified** | `.badge.rb-admin-badge-success` / `.alert.alert-success` | `fa-check-circle` | Darkened green ink (`color-mix(in srgb, --rb-success 40%, --admin-ink)` ≈ `#1f593f`) on 10% tint — **≥7.3:1**. | `synced`, unique draft match, verified file/binding, migration completed cleanly. |
+| **Queued / In progress** | `.badge.rb-admin-badge-info` / `.alert.alert-info` | `fa-hourglass-half` (queued) / `fa-spinner fa-spin` (running; respects `prefers-reduced-motion`) | Darkened info-ink (`color-mix(in srgb, --rb-info 40%, --admin-ink)` ≈ `#165260`) on 10% tint — **≥7.4:1**. | `queued`, `running`, `Queued, awaiting worker`, dry-run preview banner. |
+| **Synced / Verified** | `.badge.rb-admin-badge-success` / `.alert.alert-success` | `fa-check-circle` | Darkened green ink (`color-mix(in srgb, --rb-success 40%, --admin-ink)` ≈ `#1f593f`) on 10% tint — **≥7.3:1**. | `synced`, unique draft match, verified file/binding. |
 | **Neutral / Unbound / Unknown** | `.badge.rb-admin-badge-neutral` (`.badge` default in `admin.scss`) | `fa-minus-circle` (no row) / `fa-question-circle` (unknown) | `--admin-muted` (`78%` ink on bg ≈ `#5c5c5c`) on `--admin-surface` (`#f5f5f5`) — **≥5.8:1**. | `no_row` (no Figshare sync row yet), `cancelled`, `Unknown`, `Never observed`. |
 
 **Focus & touch targets (WCAG 2.2 AA):**
@@ -80,12 +80,11 @@ portal-ng-common/src/lib/figshare-admin/
 └── figshare-admin-panel.component.scss   # Self-contained tokens with var(--admin-*, fallback)
 ```
 
-Dashboard host (`FA-15`, `FA-16`, `FA-19`):
+Dashboard host (`FA-15`, `FA-16`):
 ```text
 angular/projects/researchdatabox/admin-figshare-sync/src/app/
-├── admin-figshare-sync.component.ts      # Page shell: breadcrumbs, header, Queue/Migration tabs
+├── admin-figshare-sync.component.ts      # Page shell: breadcrumbs, header and queue
 ├── queue-tab.component.ts                # FA-16: Status summary, filters, OID lookup, cursor table
-├── migration-tab.component.ts            # FA-19: Scan, findings, quarantine warning, apply/progress/stop
 └── admin-figshare-sync.component.scss
 ```
 
@@ -145,7 +144,7 @@ angular/projects/researchdatabox/admin-figshare-sync/src/app/
    - Rendered **first** before detail sections, using `.alert` with tone matching severity (`alert-danger` for repair/error, `alert-warning` for waiting/caution, `alert-info` for queued/active, `alert-success` for synced).
    - Structure:
      - Heading (`<h3>`): Concise condition title (e.g., `Publication outcome uncertain`, `Metadata update interrupted`, `Draft identity unresolved`, `No Figshare sync row`).
-     - Body (`<p>`): Plain-English explanation of **what happened**, **what is unknown**, and **safest next action** (exact copy in §8).
+     - Body (`<p>`): Plain-English explanation of **what happened**, **what is unknown**, and **safest next action** (exact copy in §7).
      - Inline action row: Safest next action button first (`.btn-primary`), followed by secondary safe action if applicable (e.g., `Resume sync` as `.btn-outline-secondary` alongside `Confirm curator return`, visually distinct per `design.md`).
 5. **Draft Reconciliation callout (shown when `create` is unresolved, or after clicking `Reconcile draft`):**
    - Explicit action button: `Reconcile draft` (`btn-primary` when unresolved create is the active blocker, `fa-search`). Helper text: *"Queries Figshare read-only under the original account and owner. Does not create a draft or change local state."*
@@ -153,7 +152,7 @@ angular/projects/researchdatabox/admin-figshare-sync/src/app/
      - **Unique verified match:** `.alert.alert-success` — *"One matching draft was found in the original account: Article `<code>12345591</code>`. No changes have been made yet."* + `Resume sync` button (`.btn-primary`) to verify and reuse it via the review flow.
      - **Zero matches:** `.alert.alert-warning` — *"No matching draft was found in the original account. The draft creation attempt has been left intact because a hidden or delayed draft may still exist. Do not create another draft; trace the request with Figshare Support."*
      - **Ambiguous (multiple matches):** `.alert.alert-danger` — *"Multiple possible drafts were found (`N` candidates). Automatic reconciliation cannot choose safely. Keep the record in repair and escalate to Figshare Support."*
-     - **Provider unavailable / wrong owner / inaccessible:** `.alert.alert-danger` — mapped from reason code (§8).
+     - **Provider unavailable / wrong owner / inaccessible:** `.alert.alert-danger` — mapped from reason code (§7).
    - **Redaction rule:** **Never** render a provisional title (may contain the create token), create token, or raw provider payload.
 6. **Collapsible detail sections (`<details class="rb-admin-form-section">`):**
    - **Publication recovery** (shown when an unconfirmed `publish` operation exists; `open` by default when it is the active blocker):
@@ -166,7 +165,7 @@ angular/projects/researchdatabox/admin-figshare-sync/src/app/
    - **Article binding** (`open` by default when unbound/no row or draft matched):
      - Shows current verified `Article ID` and `Owner account ID` (or `No verified article binding.`).
      - Button: `Link article` (when unbound) or `Change binding` (when bound).
-     - If blocked (unresolved create, active lease, pending publish/metadata, non-removed receipts): button is `disabled` with inline explanation from server block code (§8).
+     - If blocked (unresolved create, active lease, pending publish/metadata, non-removed receipts): button is `disabled` with inline explanation from server block code (§7).
    - **Managed files** (shows count badge e.g. `Managed files (2)`; `open` by default when a file upload/delete requires repair):
      - Responsive table/list per receipt:
        - **Name** (`receipt.name`)
@@ -196,7 +195,7 @@ angular/projects/researchdatabox/admin-figshare-sync/src/app/
 | **Dirty record form** | `hasUnsavedChanges === true` (embedded) | Warning banner at top of panel | Refresh, Reconcile draft (read-only) | All mutation actions (`disabled`) |
 | **Ready / Repairable** | `GET /records/:oid` succeeds, lease inactive, clean form | Full summary + blocking guidance + contextual primary CTA + detail sections | Permitted actions per server `availableActions` | Ineligible actions hidden or disabled with block reason |
 | **Reconciling** | User clicks `Reconcile draft` | Button shows spinner + `Checking Figshare…` (`aria-busy="true"`) | Collapse / Back | Reconcile, Refresh, mutation triggers |
-| **Load error (401/403/404/503/network)** | `GET /records/:oid` fails | `.alert.alert-danger` (`role="alert"`) with mapped message (§8) + `Retry` button (except 403/401 which prompts sign-in) | Retry / Sign in link | All mutation actions |
+| **Load error (401/403/404/503/network)** | `GET /records/:oid` fails | `.alert.alert-danger` (`role="alert"`) with mapped message (§7) + `Retry` button (except 403/401 which prompts sign-in) | Retry / Sign in link | All mutation actions |
 | **Config missing / disabled** | Server returns `feature_disabled` or `configuration_unavailable` | `.alert.alert-warning` explaining Figshare publishing config is unavailable for this record/brand | Refresh | All mutation actions |
 
 ### 3.4 Record Panel Responsive Layout
@@ -264,7 +263,7 @@ Displays the server-verified preview without modifying any business state:
 7. **Footer actions:**
    - `Cancel` (`btn btn-outline-secondary`)
    - `Edit` (`btn btn-outline-secondary` — returns to Step 1, invalidates preview, clears checkboxes)
-   - `Apply correction` (`btn btn-primary` for `resume`, `link`, `bind-file`, `resume-upload`; `btn btn-danger` with explicit icon `fa-exclamation-triangle` for higher-impact overrides `reset-publish`, `confirm-metadata-settlement`, `relink` — see §9 conflict note). Disabled immediately on click to prevent double submission (`Applying…`).
+   - `Apply correction` (`btn btn-primary` for `resume`, `link`, `bind-file`, `resume-upload`; `btn btn-danger` with explicit icon `fa-exclamation-triangle` for higher-impact overrides `reset-publish`, `confirm-metadata-settlement`, `relink` — see §8 conflict note). Disabled immediately on click to prevent double submission (`Applying…`).
 
 ### 4.4 Review & Apply Edge-Case States
 
@@ -274,7 +273,7 @@ Displays the server-verified preview without modifying any business state:
 | **Preview refused (400/422)** | Server rejects arguments or unmet evidence | Stay in Step 1; `.alert.alert-danger` (`role="alert"`) with mapped reason code + correlation ID; focus moves to alert | Fix inputs & retry preview, or Cancel |
 | **Preview stale / conflict (409)** | Record, sync row, or lease changed since inspect | Discard preview; `.alert.alert-warning` (`role="alert"`): *"This record changed while you were reviewing. Refresh the status before starting a new preview."* | `Refresh status` (primary), `Cancel` |
 | **Preview expired** | Client timer reaches `expiresAt` OR server returns `409 preview_expired` on apply | Disable `Apply correction`; `.alert.alert-warning`: *"This preview expired after 10 minutes. Refresh and run a new preview to apply."* | `Refresh status`, `Start new preview`, `Cancel` |
-| **Denied (401 / 403 / 404)** | Session expired, role/edit access revoked, or CSRF failed | Discard preview; `.alert.alert-danger`: mapped message (§8). On 401, show `Sign in again` link (preserves OID in URL only—never reason/preview ID). | `Sign in again` / `Refresh status` / `Cancel` |
+| **Denied (401 / 403 / 404)** | Session expired, role/edit access revoked, or CSRF failed | Discard preview; `.alert.alert-danger`: mapped message (§7). On 401, show `Sign in again` link (preserves OID in URL only—never reason/preview ID). | `Sign in again` / `Refresh status` / `Cancel` |
 | **Applying** | `POST /apply` in flight | All buttons disabled; status banner `Applying correction… Do not close this tab.` | None (prevents duplicate submit) |
 | **Lost response / network timeout** | `POST /apply` times out or drops connection | **Do NOT re-enable Apply or send a fresh command.** Show `.alert.alert-warning` (`role="alert"`): *"The connection dropped before the portal confirmed whether this correction was recorded. Check the outcome before retrying."* | `Check outcome` (calls `POST /records/:oid/outcome` with the same `previewId`) |
 | **Outcome: `pending`** | `POST /outcome` returns `pending` | `.alert.alert-info`: *"This correction is still being processed. Wait a moment and check again."* | `Check outcome again` |
@@ -385,15 +384,12 @@ All four sub-forms render inside Step 1 of `rb-figshare-admin-review` (above the
   - `.rb-admin-page-actions`:
     - Link to `Publishing settings` (`/admin/appconfig/edit/figsharePublishing`, `.btn.btn-outline-secondary`)
     - `Refresh` button (`.btn.btn-outline-secondary`, `fa-refresh`) — refreshes local queue only; **zero Figshare API calls**.
-- **Top-level tabs (`.nav.nav-tabs`, `role="tablist"`, `rbAdminTabs`):**
-  1. `Sync queue` (always shown when admin feature is enabled)
-  2. `Migration` (shown **only** when migration feature flag is also enabled for the brand)
 - **Deep linking & state preservation (`design.md` line 18):**
   - URL query parameter carries **OID only** (e.g. `?oid=abc123`).
   - **Never** put reasons, credentials, preview IDs, or actions in the URL or `localStorage`/`sessionStorage`.
   - Filter state, cursor history stack, and list scroll position are held in component memory so clicking `← Back to queue` from an opened record returns to the exact filtered page and scroll offset, and triggers a silent background refresh of that page so updated statuses appear immediately.
 
-### 6.2 Queue Tab Layout
+### 6.2 Queue Layout
 
 1. **Status summary bar (`.rb-admin-stats`):**
    - Four interactive filter tiles (`<button type="button" class="rb-admin-stat" [attr.aria-pressed]="...">`):
@@ -435,7 +431,7 @@ Because the API uses opaque cursor pagination (`cursor`, `limit`, default `25`, 
     - `‹ Previous` (enabled when client cursor stack has a previous cursor)
     - `Next ›` (enabled when server returned a non-null `nextCursor`)
 
-### 6.4 Queue Tab States & Responsive Behaviour
+### 6.4 Queue States & Responsive Behaviour
 
 | State | Presentation |
 | --- | --- |
@@ -451,59 +447,11 @@ Because the API uses opaque cursor pagination (`cursor`, `limit`, default `25`, 
 
 ---
 
-## 7. Surface 5 — Migration Tab (FA-19)
-
-Gated separately by the migration feature flag. Disabled when the storage adapter does not support scoped migration (`design.md` / `implementation-plan.md`).
-
-### 7.1 Lifecycle Views
-
-1. **Idle / Ready to scan:**
-   - Info banner (`.alert.alert-info`): *"Scan legacy records in this brand to classify existing Figshare article IDs before importing bindings. Scanning is read-only and makes no changes to records or Figshare."*
-   - Pause reminder (`.alert.alert-warning`): *"Before applying a migration report, pause Figshare publishing workers for this brand and allow active leases to drain."*
-   - Primary CTA: `Scan legacy records` (`btn btn-primary`, calls `POST /api/figshare-admin/migrations`).
-   - If a previous scan or job exists for this brand, automatically load its latest status (`GET /migrations/:id`) so leaving and reopening the tab never loses progress (`tasks.md` FA-19).
-2. **Scanning (HTTP 202 async job):**
-   - Status card (`role="status"`, `aria-live="polite"`, `aria-busy="true"`):
-     - Spinner + `Scanning legacy records…`
-     - Counts scanned so far (e.g. `{{processed}} records scanned`) + `Refresh status` button (manual refresh + polite bounded polling of local job status—never polls Figshare directly from the browser).
-3. **Report ready (Reviewed set):**
-   - Report metadata bar: `Report revision: <code>{{reportRevision}}</code>`, `Scanned at: <time>{{completedAt}}</time>`, `Expires at: <time>{{expiresAt}}</time>`.
-   - **Summary stat cards (`.rb-admin-stats`):**
-     - `Verified links` (green)
-     - `Duplicate IDs (quarantine)` (red)
-     - `Uncertain drafts (quarantine)` (red)
-     - `Already bound` (neutral)
-     - `Unavailable evidence` (amber — *"Read errors are never treated as proof that no article exists."*)
-     - `Skipped` (neutral)
-   - **Quarantine warning banner (`.alert.alert-danger` when duplicate IDs or uncertain drafts > 0):**
-     - *"{{quarantineCount}} records will be marked as Needs repair (quarantined) for manual reconciliation. Duplicate bindings may conflict with records in this or another brand; conflicting identities are not exposed. No articles will be published."*
-   - **Paged findings table (`.card` + cursor pagination):**
-     - Category filter tabs/select (`All findings`, `Quarantine`, `Verified links`, `Unavailable`, `Already bound`, `Skipped`).
-     - Columns: `Record (OID & Title)`, `Article ID`, `Classification` (badge), `Proposed action` (`Import verified binding`, `Quarantine for repair`, `No change`, `Skip`), `Detail` (safe reason code text, never raw provider error or other brand's OID).
-   - **Apply approval section (`.rb-admin-form-section`):**
-     - Disabled if `reportExpired === true` (with banner: *"This report has expired. Run a new scan before applying."*) or if another migration apply is active for this brand.
-     - Required unticked checkbox: `[ ] I have paused all Figshare publishing workers for this brand, reviewed the migration findings including quarantined records, and understand that stopping later cannot undo already committed rows.`
-     - Required Reason textarea (`1–400` trimmed chars, no control chars): `Reason or change reference`.
-     - Actions: `Run new scan` (`btn-outline-secondary`) and `Apply reviewed migration` (`btn-danger` with `fa-exclamation-triangle`, calls `POST /migrations/:id/apply` with `reportRevision`, `reason`, `pauseAcknowledged: true`).
-4. **Applying / Progress view (HTTP 202 async maintenance job):**
-   - Progress card (`role="status"`, `aria-live="polite"`):
-     - Native `<progress class="rb-fs-progress" [value]="appliedCount" [max]="totalTargetCount">` (CSP-safe, no inline width style) + text `{{appliedCount}} of {{totalTargetCount}} records processed`.
-     - Live breakdown badges: `Committed: N`, `Quarantined: N`, `Skipped: N`, `Failed: N`, `Remaining: N`.
-     - **Stop button:** `Stop after current record` (`btn btn-outline-danger`, calls `POST /migrations/:id/stop` with `jobRevision`).
-     - Once stop is requested: button disables with label `Stopping at safe boundary…` and info notice: *"Stop requested. Already committed rows remain saved; stopping cannot undo committed changes."*
-5. **Completed / Stopped / Partial results view:**
-   - **Clean completion:** `.alert.alert-success` — *"Migration finished. {{committed}} bindings imported, {{quarantined}} quarantined for review, {{skipped}} skipped."*
-   - **Stopped or partial completion (`failed > 0` or `remaining > 0`):** `.alert.alert-warning` — *"Migration stopped with partial results. {{committed}} committed, {{quarantined}} quarantined, {{skipped}} skipped, {{failed}} failed, {{remaining}} remaining. Committed rows are preserved; review skipped or failed rows below."*
-   - Paged results table with per-row outcome (`Committed`, `Quarantined`, `Skipped — busy`, `Skipped — changed`, `Skipped — access revoked`, `Failed`) and safe reason message.
-   - Footer actions: `Back to sync queue`, `Run new scan` (for remaining/new records).
-
----
-
-## 8. Server Reason Codes & Proposed Translation Keys
+## 7. Server Reason Codes & Proposed Translation Keys
 
 All user-facing text lives in `language-defaults/en/translation.json` under the `figshare-admin-*` namespace (no `@` prefix, matching `figshare-vocab-*` and `admin-*`).
 
-### 8.1 HTTP Status & Common Error Code Mapping
+### 7.1 HTTP Status & Common Error Code Mapping
 
 | HTTP / Server code | Translation key | Exact English copy |
 | --- | --- | --- |
@@ -516,15 +464,13 @@ All user-facing text lives in `language-defaults/en/translation.json` under the 
 | `409` / `lease_active` | `figshare-admin-error-lease-active` | `A worker is currently updating this record. Wait for the lease to release or pause processing, then refresh.` |
 | `409` / `preview_expired` | `figshare-admin-error-preview-expired` | `This preview expired after 10 minutes. Refresh the status and run a new preview.` |
 | `409` / `preview_consumed` | `figshare-admin-error-preview-consumed` | `This preview has already been used. Refresh the status to see the latest result.` |
-| `409` / `migration_active` | `figshare-admin-error-migration-active` | `Another migration job is already running for this brand.` |
 | `422` / `evidence_unmet` | `figshare-admin-error-evidence-unmet` | `Required verification checks did not pass. Review the details below before trying again.` |
 | `429` / `rate_limited` | `figshare-admin-error-rate-limited` | `Too many requests. Wait a moment and try again.` |
 | `503` / `provider_unavailable` | `figshare-admin-error-provider-unavailable` | `Figshare could not be reached. No local changes were made. Try again shortly.` |
 | `503` / `feature_disabled` | `figshare-admin-error-disabled` | `Figshare administration is not enabled for this brand.` |
-| `503` / `storage_unsupported` | `figshare-admin-error-migration-unsupported` | `Web migration is unavailable for the current storage configuration.` |
 | Correlation footer | `figshare-admin-error-correlation` | `Reference: {{correlationId}}` |
 
-### 8.2 Domain Block & Waiting Reason Code Mapping
+### 7.2 Domain Block & Waiting Reason Code Mapping
 
 | Server code | Translation key | Blocking condition & safest next action copy |
 | --- | --- | --- |
@@ -545,10 +491,9 @@ All user-facing text lives in `language-defaults/en/translation.json` under the 
 | `file_not_completed` | `figshare-admin-block-file-not-completed` | `This file is not completed on Figshare yet. Stop the previous uploader and use Resume upload instead of Bind existing file.` |
 | `configuration_unavailable` | `figshare-admin-block-config-unavailable` | `Figshare publishing configuration is missing or incomplete for this record.` |
 
-### 8.3 Core UI Labels & Navigation Keys (Summary)
+### 7.3 Core UI Labels & Navigation Keys (Summary)
 
 - Navigation: `admin-nav-figshare-sync`: `"Figshare synchronisation"`
-- Tabs: `figshare-admin-tab-queue`: `"Sync queue"`, `figshare-admin-tab-migration`: `"Migration"`
 - Panel header: `figshare-admin-panel-title`: `"Figshare administration"`, `figshare-admin-panel-show`: `"Show controls"`, `figshare-admin-panel-hide`: `"Hide controls"`
 - Actions: `figshare-admin-action-refresh`: `"Refresh status"`, `figshare-admin-action-reconcile`: `"Reconcile draft"`, `figshare-admin-action-resume`: `"Resume sync"`, `figshare-admin-action-reset-publish`: `"Confirm curator return"`, `figshare-admin-action-settle-metadata`: `"Confirm metadata settlement"`, `figshare-admin-action-link`: `"Link article"`, `figshare-admin-action-relink`: `"Change binding"`, `figshare-admin-action-bind-file`: `"Bind existing file"`, `figshare-admin-action-resume-upload`: `"Resume upload"`
 - Review: `figshare-admin-review-preview-btn`: `"Preview correction"`, `figshare-admin-review-edit-btn`: `"Edit"`, `figshare-admin-review-cancel-btn`: `"Cancel"`, `figshare-admin-review-apply-btn`: `"Apply correction"`, `figshare-admin-review-dry-run`: `"Dry run · No changes made yet"`, `figshare-admin-review-check-outcome`: `"Check outcome"`
@@ -556,13 +501,13 @@ All user-facing text lives in `language-defaults/en/translation.json` under the 
 
 ---
 
-## 9. Flagged Conflicts & Open Questions
+## 8. Flagged Conflicts & Open Questions
 
 Per the brief, conflicts between [`design.md`](design.md) (authoritative), [`figshare-admin.html`](../figshare-reliability/mocks/figshare-admin.html), and existing portal components are flagged here rather than silently resolved:
 
 1. **Prototype vs. `design.md` — `relink` acknowledgement:** The interactive prototype omits an attestation checkbox for `relink`, whereas `design.md` (line 29) requires explicit acknowledgement alongside the old/new comparison. **Design follows `design.md`** (§5.3).
 2. **Prototype vs. `design.md` — `reset-publish` when worker recorded definitive rejection:** The prototype always requires the return checkbox. `design.md` (line 44) waives external confirmation when the worker recorded `outcome === 'rejected'`. **Design follows `design.md`** (§5.1).
-3. **Prototype vs. `admin.scss` — Red danger button on all Apply actions:** The prototype styles Apply as `.danger` for every action including `resume`. In `assets/styles/admin.scss:207`, `.rb-admin-danger-confirm` is scoped to destructive modal dialogs only. **Design uses `.btn-primary` for standard/additive actions** (`resume`, `link`, `bind-file`, `resume-upload`) and **`.btn-danger` for state overrides/bulk actions** (`reset-publish`, `confirm-metadata-settlement`, `relink`, `migrate`). Confirm whether engineering wants `.btn-danger` or `.btn-primary` for overrides in inline review panels.
+3. **Prototype vs. `admin.scss` — Red danger button on all Apply actions:** The prototype styles Apply as `.danger` for every action including `resume`. In `assets/styles/admin.scss:207`, `.rb-admin-danger-confirm` is scoped to destructive modal dialogs only. **Design uses `.btn-primary` for standard/additive actions** (`resume`, `link`, `bind-file`, `resume-upload`) and **`.btn-danger` for state overrides** (`reset-publish`, `confirm-metadata-settlement`, `relink`). Confirm whether engineering wants `.btn-danger` or `.btn-primary` for overrides in inline review panels.
 4. **Existing `AdminDatePipe` vs. `design.md` timezone requirement:** `portal-ng-common`'s `AdminDateService` / `AdminDatePipe` formats `dd/MM/yyyy HH:mm` with **no timezone abbreviation**, whereas `design.md` (line 123) explicitly requires *"local dates with timezone"*. **Resolution needed in FA-05:** add a `figshareAdminDate` pipe (or optional `includeTimezone` parameter on `AdminDateService.format`) rather than altering all existing admin pages.
 5. **Existing `rb-admin-pager` / `rb-admin-list-footer` vs. cursor pagination:** Both existing components require numeric `page`, `totalPages`, and `total`. `design.md` (line 115) requires opaque cursor pagination and graceful operation when exact authorised totals are omitted. **Design specifies a dedicated cursor-pager footer** reusing `.card-footer` and `.pagination` styles (§6.3).
 6. **Web action key for metadata settlement:** `design.md` (line 103) states *"Represent ordinary resume and settlement as distinct web actions"*, while `admin.ts` uses `resume --settled-metadata`. Confirm exact API action enum string (`confirm-metadata-settlement` vs `settle-metadata`) during FA-02/FA-03 so FA-11 matches the backend schema.
@@ -572,8 +517,8 @@ Per the brief, conflicts between [`design.md`](design.md) (authoritative), [`fig
 
 1. **Relink acknowledgement.** Follow `design.md`: relink requires an explicit acknowledgement next to the old and new comparison.
 2. **Definitive rejection.** Follow `design.md`: when the worker recorded a definitive rejection, the return confirmation checkbox is not required.
-3. **Apply button tone.** Use `.btn-primary` for resume, reconcile follow-up, link, bind-file and resume-upload. Use `.btn-danger` for confirmed-return, metadata settlement, relink and migration apply.
+3. **Apply button tone.** Use `.btn-primary` for resume, reconcile follow-up, link, bind-file and resume-upload. Use `.btn-danger` for confirmed-return, metadata settlement and relink.
 4. **Timezones.** Add an opt-in timezone display to the existing `AdminDateService` / `AdminDatePipe`. Don't create a separate pipe.
 5. **Cursor paging.** Build a small cursor pager from the existing `.card-footer` and `.pagination` classes. Leave the numeric pagers unchanged.
-6. **Web action identifiers.** Use one closed set everywhere (API, client, translations): `inspect`, `reconcile`, `resume`, `confirm-publication-return`, `confirm-metadata-settlement`, `link`, `relink`, `bind-file`, `resume-upload`, `migrate`. Map these to the CLI commands and options in the service adapter. `abandon` is rejected at the boundary.
+6. **Web action identifiers.** Use one closed set everywhere (API, client, translations): `inspect`, `reconcile`, `resume`, `confirm-publication-return`, `confirm-metadata-settlement`, `link`, `relink`, `bind-file`, `resume-upload`. Map these to the CLI commands and options in the service adapter. `abandon` is rejected at the boundary.
 7. **Runbook.** Show pause and drain instructions inline only. Don't add a configurable link.

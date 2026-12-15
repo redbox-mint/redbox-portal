@@ -2,7 +2,7 @@ import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
 import type { RecordModel } from './types';
 import type { FigshareSyncModel } from '../../model/storage/FigshareSyncModel';
 import { bindingBlock, fileRepairBlock, checkAdminState, FigshareAdminError, figshareAdminId, hasSyncPolicy, returnablePublication, settleableMetadata,
-  type CorrectionEffect, type FigshareAdminAction, type FigshareAdminPrincipal } from './admin-decision';
+  type CorrectionEffect, type RecordCommand, type FigshareAdminPrincipal } from './admin-decision';
 import { inspectionSchema, reviewDetails, snapshotReference, panelAction, waitingReason, type FigshareInspection, type PanelBlock,
   type DraftReconciliation } from './admin-panel';
 import { adminClient, currentFigshareAdmin, loadFigshareAdminRecord, providerId, readOnly, verifyExclusiveArticle } from './admin-record';
@@ -336,22 +336,21 @@ export async function inspectFigshareAdmin(principal: FigshareAdminPrincipal, oi
   const fileBlock = (action: 'bind-file' | 'resume-upload') =>
     receipts.some(r => !r.actionBlocks[action]) ? null : receipts[0]?.actionBlocks[action] ?? 'receipt_mismatch';
   const binding = blocked ?? (legacyCreate ? 'uncertain_legacy_create' : null);
-  const actionBlocks: Record<FigshareAdminAction, PanelBlock> = {
+  const actionBlocks: Record<RecordCommand['action'], PanelBlock> = {
     inspect: null, reconcile: context ?? (unresolved ? null : 'no_unresolved_create'),
     resume: blocked ?? (legacyCreate ? 'uncertain_legacy_create' : policy),
     'confirm-publication-return': blocked ?? (returnablePublication(state) ? null : 'no_publication'),
     'confirm-metadata-settlement': blocked ?? (details ? policy : 'metadata_mismatch'),
     link: binding ?? bindingBlock(state, 'link'),
     relink: binding ?? bindingBlock(state, 'relink'),
-    'bind-file': blocked ?? fileBlock('bind-file'), 'resume-upload': blocked ?? fileBlock('resume-upload'),
-    migrate: 'migration_disabled'
+    'bind-file': blocked ?? fileBlock('bind-file'), 'resume-upload': blocked ?? fileBlock('resume-upload')
   };
   const availableActions = panelAction.options.filter(action => !actionBlocks[action]);
   const recent = history(state, text);
   const waiting = recent.workerObservation?.waitingReason;
   // Prioritise unsettled operations over generic worker status. Never recommend a blocked command.
   function guidance(): Pick<FigshareInspection['summary'], 'blockingReason' | 'nextAction'> {
-    function suggest(blockingReason: FigshareInspection['summary']['blockingReason'], action: FigshareAdminAction = 'inspect') {
+    function suggest(blockingReason: FigshareInspection['summary']['blockingReason'], action: RecordCommand['action'] = 'inspect') {
       return { blockingReason, nextAction: actionBlocks[action] ? 'inspect' as const : action };
     }
     if (blocked) return suggest(blocked);

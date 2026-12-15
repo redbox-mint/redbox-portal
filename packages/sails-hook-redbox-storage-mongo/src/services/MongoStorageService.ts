@@ -1024,7 +1024,8 @@ export namespace Services {
       );
       await this.createIndices(this.db);
       await this.getFigshareAdminPreviewStore().ensureIndexes();
-      await ensureFigshareQueueIndexes(this.db, Record.tableName);
+      await ensureFigshareQueueIndexes(this.db, Record.tableName,
+        typeof FigshareSync === 'undefined' ? undefined : FigshareSync.getDatastore().manager);
       this.gridFsBucket = new GridFSBucket(this.db);
       this.recordCol = recordCol;
       this.deletedRecordCol = this.db.collection<MongoRecordDocument>(DeletedRecord.tableName);

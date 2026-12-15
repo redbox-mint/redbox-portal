@@ -231,7 +231,7 @@ describe('Figshare synchronisation queue', () => {
       actionBlocks: { inspect: null, reconcile: 'no_unresolved_create', resume: null,
         'confirm-publication-return': 'no_publication', 'confirm-metadata-settlement': 'metadata_mismatch',
         link: 'relink_required', relink: 'uncertain_publication', 'bind-file': 'receipt_mismatch',
-        'resume-upload': 'receipt_mismatch', migrate: 'migration_disabled' },
+        'resume-upload': 'receipt_mismatch' },
       history: { limit: 50, corrections: [], workerObservation: null }
     };
     const before = { status: row.status, pendingCreation: false, pendingPublication: true, pendingMetadata: false,

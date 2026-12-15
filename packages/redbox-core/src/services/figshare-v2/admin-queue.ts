@@ -4,7 +4,7 @@ import type { FigshareSyncModel } from '../../model/storage/FigshareSyncModel';
 import { FigshareAdminError, type FigshareAdminPrincipal } from './admin-decision';
 import { configurationUnavailable, queueSummary } from './admin-inspection';
 import { queueInput, queueSchema, waitingReason, type QueueInput, type QueuePage, type QueueRow } from './admin-panel';
-import { publicationWaits, type QueueRead } from './admin-queue-mongo';
+import { publicationWaits, QueueBoundaryUnavailable, queueRecordAllowed, type QueueRead } from './admin-queue-mongo';
 import { hasFigshareBrandAdmin, requireFigshareAdmin } from './admin-record';
 import { resolveFigsharePublishingConfig } from './config';
 
@@ -72,11 +72,13 @@ function project(summary: ReturnType<typeof queueSummary>, state: FigshareSyncMo
   return { ...row, operation, errorCategory: errorCategory(), blockingReason: blockingReason() };
 }
 
+const searchText = (text: string) => text.normalize('NFC').toLowerCase().normalize('NFC');
+
 function matches(row: QueueRow, filters: QueueInput) {
   const { query, status, operation, publication, errorCategory } = filters;
   if (row.status === 'no_row' && query !== row.oid) return false;
   // A redacted title or stale binding cannot confirm a match.
-  if (query && query !== row.oid && query !== row.articleId && !row.title?.toLowerCase().includes(query.toLowerCase()))
+  if (query && query !== row.oid && query !== row.articleId && !(row.title && searchText(row.title).includes(searchText(query))))
     return false;
   return (!status || (status === 'needs_repair' ? needsRepair(row.status) : row.status === status)) &&
     (!operation || row.operation === operation) && (!publication || row.publication === publication) &&
@@ -88,6 +90,17 @@ function matches(row: QueueRow, filters: QueueInput) {
 const serviceInput = queueInput.extend({ cursor: queueInput.shape.cursor.nullable() });
 
 export async function listFigshareQueue(principal: FigshareAdminPrincipal, input: unknown): Promise<QueuePage> {
+  try {
+    return await readQueuePage(principal, input);
+  } catch (error) {
+    if (!(error instanceof QueueBoundaryUnavailable)) throw error;
+    // The entire scanned range lost access. Discard stale matches and retry
+    // once from the original cursor under the current permissions.
+    return readQueuePage(principal, input);
+  }
+}
+
+async function readQueuePage(principal: FigshareAdminPrincipal, input: unknown): Promise<QueuePage> {
   const parsed = serviceInput.safeParse(input);
   if (!parsed.success) throw new FigshareAdminError('invalid_input');
   const { brandId } = principal;
@@ -114,20 +127,31 @@ export async function listFigshareQueue(principal: FigshareAdminPrincipal, input
     candidates = await storage.figshareQueueRecords({ ...request, exactOnly });
   }
 
-  // Use one ordered join for all statuses. The aggregate is streamed in batches.
-  // Only a further authorised match can create a continuation. No skipped OID,
-  // raw candidate count or number of database batches affects the response.
+  // A split-store scan may stop at a verified editable key before finding
+  // another match. Such a page is partial and cannot supply exact totals.
   const rows: QueueRow[] = [];
   let last = request.after;
-  for await (const { record, state } of candidates) {
+  for await (const { record, state, scanBoundary } of candidates) {
     const oid = record.redboxOid;
-    if (typeof oid !== 'string' || Buffer.compare(Buffer.from(oid), Buffer.from(last)) <= 0)
+    // Never issue a position the next request would reject.
+    if (!position.shape.oid.safeParse(oid).success) continue;
+    if (!scanBoundary && Buffer.compare(Buffer.from(oid), Buffer.from(last)) <= 0)
       throw new FigshareAdminError('service_unavailable');
-    last = oid;
+    if (!scanBoundary) last = oid;
     if (record.metaMetadata?.brandId !== brandId || (state && (state.oid !== oid || state.brandId !== brandId))) continue;
-    const roles = user.roles.map(role => ({ ...role }));
-    if (!await RecordsService.hasViewAccess(brand, user, roles, record) ||
-        !await RecordsService.hasEditAccess(brand, user, roles, record)) continue;
+    const allowed = await queueRecordAllowed(request, record);
+    if (scanBoundary) {
+      // The reverse lookup can pass previously returned rows whose grants
+      // disappeared. Remove those rows before issuing the earlier cursor.
+      while (rows.length && Buffer.compare(Buffer.from(rows.at(-1)!.oid), Buffer.from(oid)) > 0) rows.pop();
+      if (!allowed) {
+        if (rows.at(-1)?.oid === oid) rows.pop();
+        continue;
+      }
+      return queueSchema.parse({ rows, nextCursor: cursor.write(oid), partial: true });
+    }
+    if (!allowed) continue;
+    if (state && (!Number.isSafeInteger(state.revision) || state.revision < 0)) continue;
     const row = project(queueSummary({ record, state, config }), state);
     if (!matches(row, filters)) continue;
     if (rows.length === limit) return queueSchema.parse({

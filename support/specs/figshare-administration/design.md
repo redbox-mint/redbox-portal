@@ -15,10 +15,10 @@ The design excludes forced publication, abandonment of a possibly submitted draf
 ### Entry points
 
 1. **Record form.** Offer a collapsed Figshare administration panel beside the Figshare result in [Integration Status](../../../angular/projects/researchdatabox/form/src/app/component/integration-status.component.ts). Render once per record, independent of how many audit events exist. Honour field visibility, record-type integration scope and configured integration filters. Exclude PDF and print contexts. Offer the panel to eligible administrators even when no sync row exists, so a legacy article can be linked.
-2. **Administration → Integrations → Figshare synchronisation.** Provide a searchable queue and a separate Migration tab. Opening a row loads the same record panel, with an explicit return to the previous filters and scroll position. Support direct lookup by OID even before first sync. Deep links carry the OID only. Never put reasons, credentials, preview identifiers or actions in URLs.
+2. **Administration → Integrations → Figshare synchronisation.** Provide a searchable queue. Opening a row loads the same record panel, with an explicit return to the previous filters and scroll position. Support direct lookup by OID even before first sync. Deep links carry the OID only. Never put reasons, credentials, preview identifiers or actions in URLs.
 3. **Shared behaviour.** Use a common Angular component and API client in [portal-ng-common](../../../angular/projects/researchdatabox/portal-ng-common/src/lib/). The form host supplies the persisted OID and an unsaved-changes signal. The admin host supplies the selected OID. Neither supplies record metadata, identity or permission decisions.
 
-The [prototype](../figshare-reliability/mocks/figshare-admin.html) demonstrates the queue, [record view](../figshare-reliability/mocks/figshare-admin.html#record), [confirmation](../figshare-reliability/mocks/figshare-admin.html#confirmation) and [migration report](../figshare-reliability/mocks/figshare-admin.html#migration). Its sample counts, user, receipt progress and remote checks are illustrative. Show upload part counts only when the provider actually supplies them. The production form uses the embedded panel instead of the prototype's record navigation tab.
+The [prototype](../figshare-reliability/mocks/figshare-admin.html) demonstrates the queue, [record view](../figshare-reliability/mocks/figshare-admin.html#record) and [confirmation](../figshare-reliability/mocks/figshare-admin.html#confirmation). Its sample counts, user, receipt progress and remote checks are illustrative. Show upload part counts only when the provider actually supplies them. The production form uses the embedded panel instead of the prototype's record navigation tab.
 
 ### Record panel
 
@@ -47,7 +47,6 @@ All mutations require the shared access, preview and lease checks below. The UI 
 | Change binding | `relink` | Require a different verified target. Block outstanding metadata, unobserved publication, unresolved creation or any non-removed receipt. Preserve ownership rules. |
 | Bind existing file | `bind-file` | Require a hosted receipt for the bound article, exact file ID, available descriptor, matching size and computed MD5. Block a pending delete. Record the verified binding and queue sync. |
 | Resume upload | `resume-upload` | Require a stopped uploader, interrupted hosted receipt, matching ID, size and supplied MD5, authorised policy and no pending delete. Prefer Bind for a completed file. Approve the verified file only and queue sync. |
-| Migrate legacy records | `migrate` | Review a scoped report, then apply the reviewed set through a resumable maintenance job. Verify each row again. |
 | Abandon draft | Disabled CLI operation | Omit the control and reject the action at the API boundary. |
 
 **Operator trust.** A checkbox records the administrator's assertion. It cannot establish what Figshare did. Ask for the provider or curator reference and the decision, never a token or correspondence containing private data. If evidence is unavailable, leave the record in repair. The model results assume truthful confirmations and no unrelated publisher advancing the version.
@@ -67,7 +66,7 @@ Example — RB-1042 has an uncertain generation 17 request based on version 3. A
 
 Keep [RecordAuditController](../../../packages/redbox-core/src/controllers/RecordAuditController.ts) and the [researcher summary](../../../packages/redbox-core/src/services/figshare-v2/status.ts) free of administration data. The existing technical-details role is insufficient. Use a separate session-only, brand Admin endpoint. Use the [source update route](../../../packages/redbox-core/src/api-routes/groups/figshare-source-update.ts) and [controller](../../../packages/redbox-core/src/controllers/webservice/FigshareVocabularyController.ts) as patterns for validation, CSRF and brand checks.
 
-Resolve the user from the authenticated session and reload the active account. Require the route brand's Admin role, record brand equality and current view and edit access. Check before returning identifiers or contacting Figshare and again at apply. Enforce the same checks for dashboard rows, operation history and migration results. A non-admin does not initiate admin requests through normal navigation. A forged request still fails. No browser-supplied username, role, brand ID, policy, provider URL, request timestamp, attempt ID or `apply` flag is authoritative.
+Resolve the user from the authenticated session and reload the active account. Require the route brand's Admin role, record brand equality and current view and edit access. Check before returning identifiers or contacting Figshare and again at apply. Enforce the same checks for dashboard rows and operation history. A non-admin does not initiate admin requests through normal navigation. A forged request still fails. No browser-supplied username, role, brand ID, policy, provider URL, request timestamp, attempt ID or `apply` flag is authoritative.
 
 Extract typed inspection, verification, decision and commit functions from [admin.ts](../../../packages/redbox-core/src/services/figshare-v2/admin.ts). Keep the CLI adapter and flags compatible. Never invoke the CLI from HTTP or forward arbitrary command options. The current CLI returns raw state on inspection, performs some checks only at apply and scans across brands during migration. Share the underlying rules and use purpose-specific web projections. Keep command validation identical across preview and commit wherever possible.
 
@@ -83,10 +82,8 @@ Base path `/:branding/:portal/api/figshare-admin`. Use the existing API response
 | POST `/records/:oid/previews` | Snapshot, action, typed arguments, reason and acknowledgements | Opaque preview ID, expiry, verified differences, warnings and next steps |
 | POST `/records/:oid/apply` | Preview ID only | Correction reference, committed effect and fresh summary or refresh instruction |
 | POST `/records/:oid/outcome` | Preview ID only | Pending, applied, rejected, expired or unresolved |
-| POST `/migrations` | Start scoped scan | HTTP 202 and job ID |
-| GET `/migrations/:id` | Cursor and limit | Progress, authorised counts, findings, expiry and reviewed report revision |
-| POST `/migrations/:id/apply` | Report revision, reason and pause acknowledgement | HTTP 202 and job ID. Repeated requests return the same run. |
-| POST `/migrations/:id/stop` | Job revision | Stop requested at next safe row boundary |
+
+For GET `/records`, `partial` means exact totals are unavailable. A scan can reach its budget even when the page is empty. Hidden or inaccessible candidates may have been scanned. The flag gives no information about those records or whether they matched. Follow `nextCursor` when present. Title searches compare redacted text using Unicode NFC normalisation and locale-independent lowercase.
 
 Example preview body for an uncertain publication. The snapshot is an opaque server reference, unrelated to any Figshare token.
 
@@ -110,16 +107,14 @@ Use a discriminated union. Accept only the fields meaningful to that action. Art
 - Atomically append a correction reference, preview ID, actor, time, safe action details, reason and attestation type with the local mutation. Preserve the existing bounded recent history. Retain the exact attempt server-side for support. Keep detailed reasons out of researcher history, analytics and request logs. Record rejected attempts separately with safe codes.
 - Treat the sync correction as commit evidence if the preview store update fails. A replay returns the recorded outcome without incrementing counters again. Never automatically reclaim an ambiguous in-progress apply. If evidence has aged out or cannot be read, report unresolved and require investigation. Proposed outcome retention is 24 hours, with sensitive preview inputs removed on completion or expiry.
 
-### Queue and migration
+### Queue
 
 **Queue.** Default to actionable repairs first, then stable OID order within each group. Support title, OID and article ID search, status totals and operation filters. Page by opaque cursor, default 25 and maximum 100. Apply brand and access checks before returning rows, counts, matches or suggestions. Use indexed sync-state queries and batched record loading. Use authorised record search for titles. Fold unimported ready intents into the effective status and deduplicate OIDs. If exact authorised counts or search are unavailable, label partial results and omit unavailable totals. Avoid fetching the entire database or contacting Figshare on list refresh.
 
-**Migration.** Use a dedicated maintenance job independent of paused publishing workers. Persist actor, brand, progress, immutable report revision, per-row expected evidence and result. Limit to one active apply per brand. Scan in batches using stable OID continuation. Check namespace and article uniqueness across all relevant records, including inaccessible ones, without exposing their identities. Only include editable records of the selected brand in the report. Separate verified links, duplicate IDs, uncertain creates, already correct rows, unavailable evidence and skipped rows.
-
-Apply only the reviewed set after explicit approval. Recheck permissions, binding uniqueness, record version, lease and current evidence per row, including quarantine writes. Skip changed or busy rows and report why. Never infer ownership from filenames or discard outstanding operations. Reuse verified link and quarantine logic. Preserve the worker's operation evidence and avoid publishing. Record each row's job ID and outcome atomically with its correction so retries skip committed rows. Stop between rows on operator request or lost authority. Resume remaining rows only after revalidation. New records require a new scan. Report partial completion honestly. Stopping or disabling the feature cannot undo committed rows.
+Legacy migration is a one-off upgrade step performed with the [CLI `migrate` command](../../wiki/Figshare-Queued-Synchronisation.md#operator-commands).
 
 ## Usability and release decisions
 
 Use the current admin design system, translated labels, local dates with timezone and text alongside status colours. Keep forms usable at 360 px, label inputs, associate errors, announce outcomes and restore focus after review. Provide loading, empty, missing configuration, stale, paused, disconnected and unavailable states. Do not poll remote Figshare automatically.
 
-Proposed defaults are a brand-level disabled feature, separately enabled migration, ten-minute reviews, 24-hour outcome lookup and a required restricted support reason. Confirm retention, institutional authority for external attestations, maintenance-job execution during a worker pause and the target queue size before rollout. Keep the CLI available during rollout and rollback. See [delivery gates](implementation-plan.md#release-and-rollback).
+Proposed defaults are a brand-level disabled feature, ten-minute reviews, 24-hour outcome lookup and a required restricted support reason. Confirm retention, institutional authority for external attestations and the target queue size before rollout. Keep the CLI available during rollout and rollback. See [delivery gates](implementation-plan.md#release-and-rollback).

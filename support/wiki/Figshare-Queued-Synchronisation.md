@@ -51,7 +51,7 @@ Brands using the default sidebar now see **Integrations → Figshare synchronisa
 }
 ```
 
-Only a signed-in Admin for this brand can use the page. Clearing the administration setting hides the link and returns a missing-page response for bookmarks. The queue is a placeholder. The separate `figsharePublishing.migrationEnabled` setting defaults to false and only shows the Migration placeholder. Continue to use the operator commands below.
+Only a signed-in Admin for this brand can use the page. Clearing the administration setting hides the link and returns a missing-page response for bookmarks. Use the queue to inspect records and review corrections. Legacy migration is a one-off upgrade step. Run the [CLI `migrate` command](#operator-commands) during cutover.
 
 ## Processing settings
 

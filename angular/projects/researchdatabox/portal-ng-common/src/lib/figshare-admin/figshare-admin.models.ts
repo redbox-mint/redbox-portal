@@ -1,12 +1,12 @@
 // Web projections from redbox-core/services/figshare-v2/admin-panel.
 // Provider objects and local sync documents never enter the client contract.
 export type FigshareAdminAction = 'inspect' | 'reconcile' | 'resume' | 'confirm-publication-return' |
-  'confirm-metadata-settlement' | 'link' | 'relink' | 'bind-file' | 'resume-upload' | 'migrate';
+  'confirm-metadata-settlement' | 'link' | 'relink' | 'bind-file' | 'resume-upload';
 export type FigshareBlock = 'configuration_unavailable' | 'lease_active' | 'no_unresolved_create' |
   'account_mismatch' | 'owner_mismatch' | 'evidence_unmet' | 'missing_sync_policy' | 'no_publication' |
   'metadata_mismatch' | 'unresolved_create' | 'relink_required' | 'no_binding' | 'pending_metadata' |
   'uncertain_publication' | 'active_receipts_block_relink' | 'receipt_mismatch' | 'pending_file_delete' |
-  'file_identity_unknown' | 'migration_disabled' | 'uncertain_legacy_create';
+  'file_identity_unknown' | 'uncertain_legacy_create';
 export type FigshareWaitingReason = 'eligibility' | 'cleanup_eligibility' | 'workflow_eligibility' |
   'replacement_access' | 'uploads' | 'curation' | 'newer_save' | 'newer_sync' | 'configuration_changed' |
   'record_changed' | 'review' | 'manual_publication' | 'publication_confirmation' |
@@ -110,7 +110,7 @@ export interface FigshareQueuePage {
   counts?: { all: number; needsRepair: number; waiting: number; synced: number };
 }
 
-export type FigshareCorrection = Exclude<FigshareAdminAction, 'inspect' | 'reconcile' | 'migrate'>;
+export type FigshareCorrection = Exclude<FigshareAdminAction, 'inspect' | 'reconcile'>;
 export type FigshareArgument = 'articleId' | 'ownerId' | 'receiptRef' | 'fileId';
 export type FigshareAcknowledgement = 'permanentReturn' | 'workerStopped' | 'providerConfirmed' |
   'changeBinding' | 'uploaderStopped';

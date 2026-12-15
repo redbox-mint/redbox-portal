@@ -58,6 +58,7 @@ describe('Figshare administration HTTP routes', function () {
     try {
       const allowed = await admin.get(url).expect(200);
       assert.equal(allowed.body.data.summary.oid, redboxOid);
+      assert.ok(!('migrate' in allowed.body.data.actionBlocks));
       assert.equal(allowed.body.data.summary.status, 'no_row');
       assert.equal(allowed.body.data.actionBlocks.link, 'configuration_unavailable');
       assert.match(allowed.headers['cache-control'], /no-store/);
@@ -93,7 +94,7 @@ describe('Figshare administration HTTP routes', function () {
     config.connection.baseUrl = 'http://127.0.0.1:' + (server.address() as AddressInfo).port;
     try {
       await Record.create({
-        redboxOid: oid, metaMetadata: { brandId, type: 'rdmp' }, metadata: { title: 'Local record title' },
+        redboxOid: oid, metaMetadata: { brandId, type: 'rdmp' }, metadata: { title: 'Project synthetic-fa04' },
         authorization: { view: ['admin'], edit: ['admin'], viewRoles: [], editRoles: [] }
       });
       await store.initialise(oid, brandId);
@@ -102,6 +103,10 @@ describe('Figshare administration HTTP routes', function () {
         state.create = { token: 'synthetic-fa04', binding: state.binding, startedAt: new Date().toISOString(), outcome: 'uncertain' };
       });
       const before = await store.get(oid);
+      const queue = await admin.get('/default/rdmp/api/figshare-admin/records').query({ query: oid }).expect(200);
+      assert.equal(queue.body.data.rows[0].hasSyncRow, true);
+      assert.equal(queue.body.data.rows[0].title, null);
+      assert.doesNotMatch(queue.text, /synthetic-fa04/);
       const panel = await admin.get(url).expect(200);
       assert.equal(panel.body.data.summary.blockingReason, 'unresolved_create');
       assert.deepEqual(calls, []);

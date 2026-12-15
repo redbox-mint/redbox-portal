@@ -2,7 +2,7 @@
 
 **Proposed** · [Design and HTTP contract](design.md) · [Delivery checklist](tasks.md) · [Mockups](../figshare-reliability/mocks/figshare-admin.html)
 
-Deliver in small, independently reviewable changes. Keep new web entry points disabled by default. The first useful release gives an authorised administrator inspection, draft reconciliation and ordinary resume from a record. Enable higher-impact repairs after their own tests, and migration last. The CLI remains usable throughout.
+Deliver in small, independently reviewable changes. Keep new web entry points disabled by default. The first useful release gives an authorised administrator inspection, draft reconciliation and ordinary resume from a record. Enable higher-impact repairs after their own tests. The CLI remains usable throughout.
 
 ## Starting point
 
@@ -62,15 +62,7 @@ Create an Angular host named `admin-figshare-sync` using the existing [admin vie
 
 **Exit gate.** Accessible records are discoverable by the proposed filters, inaccessible records cannot be inferred from counts, and opening a record from either host produces the same permitted actions.
 
-## Phase 5 · Maintenance migration
-
-**FA-17–FA-19.** Extract a streaming planner from the current two-pass CLI migration. Keep global duplicate detection separate from brand-scoped access. Verify that existing storage adapters can support this safely. Disable web migration when they cannot.
-
-Persist a job header and paged row results with unique job and OID keys. Run discovery outside an HTTP request. Bind each report to the principal, configuration, selection and immutable revision. Show proposed quarantine separately from successful binding. Never present an error reading the provider as proof that no article exists.
-
-Apply in a maintenance executor available while normal sync consumers are paused. Require an explicit review and pause acknowledgement. Ensure one active apply per brand and one owner per row. Recheck the live global binding index and legacy references before every link. Reuse the same per-record commit protocol for quarantine and link. Preserve successful results across restart and cancellation. Record failures per row and aggregate them without copying raw documents into reports. Define report expiry and a cleanup process before enabling the tab.
-
-**Exit gate.** A scan spanning more than 100 records, a conflicting binding in a different brand, permission revocation, a crash after commit and a stop request produce a correct report with no unauthorised changes or duplicate work.
+Legacy migration remains a one-off upgrade step using [CLI `migrate`](../../wiki/Figshare-Queued-Synchronisation.md#operator-commands).
 
 ## Verification strategy
 
@@ -92,6 +84,6 @@ Verify browser paths at 360 px, tablet and desktop widths with keyboard navigati
 
 ## Release and rollback
 
-**FA-20–FA-22.** Deploy additive storage and services first. Older rows have no new fields and must remain readable. Enable read-only access for one staging brand. Enable resume, then recovery actions and the dashboard. Keep migration separately disabled until an authorised private staging rehearsal. Require evidence for actual provider return semantics, lost replies and file descriptors before claiming live compatibility.
+**FA-20–FA-22.** Deploy additive storage and services first. Older rows have no new fields and must remain readable. Enable read-only access for one staging brand. Enable resume, then recovery actions and the dashboard. Require evidence for actual provider return semantics, lost replies and file descriptors before claiming live compatibility.
 
-Monitor preview, apply, conflict and unresolved counts by action, queue age, active lease conflicts and migration progress. Keep high-cardinality identifiers and support notes out of metrics. A spike in repeated corrections, unexplained new publications, unsafe duplicate bindings or data exposure triggers a pause. Disable affected endpoints and navigation together, stop maintenance jobs at a safe boundary, drain active operations, reconcile uncertain outcomes and retain all evidence. Roll back presentation independently. Never revert to a worker that ignores outstanding attempts, delete correction evidence or automatically undo committed migration rows.
+Monitor preview, apply, conflict and unresolved counts by action, queue age and active lease conflicts. Keep high-cardinality identifiers and support notes out of metrics. A spike in repeated corrections, unexplained new publications, unsafe duplicate bindings or data exposure triggers a pause. Disable affected endpoints and navigation together, drain active operations, reconcile uncertain outcomes and retain all evidence. Roll back presentation independently. Never revert to a worker that ignores outstanding attempts or delete correction evidence.

@@ -32,7 +32,8 @@ describe('Figshare synchronisation admin page', function () {
     assert.match(home.text, /Figshare synchronisation/);
     const response = await admin.get(page).expect(200);
     assert.match(response.headers['cache-control'], /no-store/);
-    assert.match(response.text, /<admin-figshare-sync data-migration-enabled="false"/);
+    assert.match(response.text, /<admin-figshare-sync[ >]/);
+    assert.doesNotMatch(response.text, /data-migration-enabled/);
     assert.ok(response.text.includes('href="' + page + '" aria-current="page"'));
     await supertest(sails.hooks.http.app).get(page).set('Authorization', 'Bearer synthetic').expect(401);
   });
@@ -65,14 +66,13 @@ describe('Figshare synchronisation admin page', function () {
     }
   });
 
-  it('scopes bundle URLs and navigation to a non-root deployment and passes only the migration switch', async () => {
-    config.migrationEnabled = true;
+  it('scopes bundle URLs and navigation to a non-root deployment without exposing publishing configuration', async () => {
     config.connection.token = 'synthetic-private-value';
     const previous = sails.config.http.rootContext;
     sails.config.http.rootContext = 'repository';
     try {
       const response = await admin.get(page).expect(200);
-      assert.match(response.text, /<admin-figshare-sync data-migration-enabled="true"/);
+      assert.match(response.text, /<admin-figshare-sync[ >]/);
       assert.doesNotMatch(response.text, /synthetic-private-value/);
       assert.ok(response.text.includes('href="/repository' + page + '"'));
       const base = '/repository/angular/admin-figshare-sync/browser/';

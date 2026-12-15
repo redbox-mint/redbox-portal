@@ -46,7 +46,7 @@ export function bindingKeys(row: FigshareSyncModel): BindingKeys {
   return { namespaceKey, articleKey };
 }
 
-function figshareArticleValues(articleId: string) {
+export function figshareArticleValues(articleId: string) {
   if (canonicalArticleId(articleId) !== articleId) throw new Error(invalidArticleReason);
   return [articleId, Number(articleId)];
 }

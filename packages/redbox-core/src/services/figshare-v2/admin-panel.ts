@@ -1,16 +1,16 @@
 import { z } from 'zod';
-import { figshareArticleId, figshareAdminId, type FigshareAdminAction } from './admin-decision';
+import { figshareArticleId, figshareAdminId, type RecordCommand } from './admin-decision';
 
 /** Closed wire types. Never serialize a worker document, provider response or CLI result. */
 export const panelAction = z.enum([
   'inspect', 'reconcile', 'resume', 'confirm-publication-return', 'confirm-metadata-settlement',
-  'link', 'relink', 'bind-file', 'resume-upload', 'migrate'
-] satisfies FigshareAdminAction[]);
+  'link', 'relink', 'bind-file', 'resume-upload'
+] satisfies RecordCommand['action'][]);
 const block = z.enum([
   'configuration_unavailable', 'lease_active', 'no_unresolved_create', 'account_mismatch', 'owner_mismatch',
   'evidence_unmet', 'missing_sync_policy', 'no_publication', 'metadata_mismatch', 'unresolved_create',
   'relink_required', 'no_binding', 'pending_metadata', 'uncertain_publication', 'active_receipts_block_relink',
-  'receipt_mismatch', 'file_identity_unknown', 'pending_file_delete', 'migration_disabled', 'uncertain_legacy_create'
+  'receipt_mismatch', 'file_identity_unknown', 'pending_file_delete', 'uncertain_legacy_create'
 ]).nullable();
 export type PanelBlock = z.infer<typeof block>;
 export const waitingReason = z.enum([
@@ -54,7 +54,7 @@ export const inspectionSchema = z.strictObject({
   actionBlocks: z.strictObject({
     inspect: block, reconcile: block, resume: block, 'confirm-publication-return': block,
     'confirm-metadata-settlement': block, link: block, relink: block, 'bind-file': block,
-    'resume-upload': block, migrate: block
+    'resume-upload': block
   }),
   availableActions: z.array(panelAction),
   receipts: z.array(receipt),
@@ -197,7 +197,8 @@ export const queueRow = summary.pick({
 }).extend({ operation: operation.nullable(), errorCategory: errorCategory.nullable() });
 export type QueueRow = z.infer<typeof queueRow>;
 export const queueSchema = z.strictObject({
-  rows: z.array(queueRow).max(100), nextCursor: cursor.nullable(), partial: z.boolean(),
+  rows: z.array(queueRow).max(100), nextCursor: cursor.nullable(),
+  partial: z.boolean().describe('Exact totals are unavailable. The scan budget can include hidden or inaccessible candidates. This flag identifies no record or match.'),
   total: count.optional(),
   counts: z.strictObject({ all: count, needsRepair: count, waiting: count, synced: count }).optional()
 });
