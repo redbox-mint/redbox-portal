@@ -235,7 +235,9 @@ export class FigshareAdminPanelComponent implements OnInit, OnChanges, OnDestroy
 
   protected reasonKey(reason: NonNullable<FigshareAdminRecordSummary['blockingReason']>) {
     if (reason === 'configuration_unavailable') return 'figshare-admin-block-config-unavailable';
-    if (reason === 'evidence_unmet') return 'figshare-admin-error-evidence-unmet';
+    if (reason === 'evidence_unmet') {
+      return this.inspection()?.actionBlocks.link === reason ? 'figshare-admin-binding-repair' : 'figshare-admin-error-evidence-unmet';
+    }
     return 'figshare-admin-block-' + reason.replaceAll('_', '-');
   }
 

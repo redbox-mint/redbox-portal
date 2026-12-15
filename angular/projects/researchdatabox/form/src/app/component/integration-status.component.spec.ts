@@ -151,6 +151,61 @@ describe('IntegrationStatusComponent', () => {
     }
   });
 
+  it('keeps binding IDs and their native validation outside record submission and blocks dirty previews', async () => {
+    admin.inspect.and.returnValue(of({
+      snapshot: 'snapshot', summary: { oid: 'stored', articleId: null, ownerIdRequiredForLink: true,
+        status: 'no_row', publication: 'unknown', nextAction: 'link', sourceIntent: 'none' },
+      actionBlocks: { link: null }, availableActions: ['link'], receipts: [], history: { corrections: [], limit: 50 }
+    }));
+    const { fixture, formComponent } = await loadAdminForm();
+    const root: HTMLElement = fixture.nativeElement;
+    const panel = root.querySelector('rb-figshare-admin-panel')!;
+    const form = document.createElement('form');
+    root.before(form);
+    form.appendChild(root);
+    const values = formComponent.getDebugFormValue();
+    const submit = jasmine.createSpy('submit');
+    form.addEventListener('submit', event => { event.preventDefault(); submit(); });
+    try {
+      for (const selector of ['button', '.card-body > button.btn-primary']) {
+        panel.querySelector<HTMLButtonElement>(selector)!.click();
+        fixture.detectChanges();
+      }
+      const fields = panel.querySelectorAll<HTMLInputElement>('input[type=text]');
+      expect(fields.length).toBe(2);
+      fields.forEach(field => {
+        field.value = 'invalid';
+        field.dispatchEvent(new Event('input', { bubbles: true }));
+        fixture.detectChanges();
+        expect(field.form).toBeNull();
+        expect(field.validity.patternMismatch).toBeTrue();
+        expect(field.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }))).toBeFalse();
+      });
+      expect(submit).not.toHaveBeenCalled();
+      form.requestSubmit();
+      expect(submit).toHaveBeenCalledTimes(1);
+      fields.forEach(field => {
+        field.value = '55';
+        field.dispatchEvent(new Event('input', { bubbles: true }));
+      });
+      const reason = panel.querySelector('textarea')!;
+      reason.value = 'Support 23';
+      reason.dispatchEvent(new Event('input', { bubbles: true }));
+      fixture.detectChanges();
+      const preview = panel.querySelector<HTMLButtonElement>('.actions .btn-primary')!;
+      expect(preview.disabled).toBeFalse();
+      expect(formComponent.form!.pristine).toBeTrue();
+      expect(formComponent.getDebugFormValue()).toEqual(values);
+      formComponent.form!.markAsDirty();
+      fixture.detectChanges();
+      expect(preview.disabled).toBeTrue();
+      preview.click();
+      expect(admin.preview).not.toHaveBeenCalled();
+    } finally {
+      form.replaceWith(root);
+    }
+  });
+
   it('blocks preview and apply on dirty records without saving, submitting or changing the form model', async () => {
     const { fixture, formComponent } = await loadAdminForm();
     const panel = fixture.nativeElement.querySelector('rb-figshare-admin-panel') as HTMLElement;

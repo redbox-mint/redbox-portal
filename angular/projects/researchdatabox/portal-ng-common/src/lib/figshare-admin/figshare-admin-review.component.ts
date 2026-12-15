@@ -7,7 +7,7 @@ import { I18NextPipe } from '../i18next.pipe';
 import { FigshareAdminApiService, figshareAdminError } from './figshare-admin-api.service';
 import { CorrectionDetails } from './figshare-admin-actions';
 import { FigshareAdminPendingService, PendingCorrection } from './figshare-admin-pending.service';
-import { FigshareAcknowledgement, FigshareApplied, FigshareInspection, FigshareOutcome,
+import { FigshareAcknowledgement, FigshareApplied, FigshareArgument, FigshareInspection, FigshareOutcome,
   FigsharePreview, FigsharePreviewInput } from './figshare-admin.models';
 
 type Failure = ReturnType<typeof figshareAdminError>;
@@ -82,9 +82,25 @@ export class FigshareAdminReviewComponent implements OnInit, OnDestroy {
     return length > 0 && length <= 400 && !/\p{Cc}/u.test(this.reason);
   }
 
+  protected fieldError(key: FigshareArgument) {
+    const value = this.fields[key];
+    return value === undefined ? null : this.details().argumentError?.(key, value);
+  }
+
+  protected get validArguments() {
+    return this.details().fields.every(key => this.fields[key]?.trim() && !this.fieldError(key));
+  }
+
+  protected setArgument(key: FigshareArgument, value: string) {
+    if (this.fields[key] === value) return;
+    this.fields[key] = value;
+    this.confirmations = {};
+    this.failure.set(null);
+  }
+
   protected get ready() {
     return this.phase() === 'details' && !this.dirty() && this.validReason &&
-      this.details().fields.every(key => this.fields[key]?.trim()) &&
+      this.validArguments &&
       this.details().acknowledgements.every(key => this.confirmations[key]);
   }
 

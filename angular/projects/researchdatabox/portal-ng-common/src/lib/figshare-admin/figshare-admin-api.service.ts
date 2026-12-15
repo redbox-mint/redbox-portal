@@ -5,7 +5,7 @@ import { defer, distinctUntilChanged, map, Observable, switchMap, timeout } from
 import { ConfigService } from '../config.service';
 import { HttpClientService } from '../httpClient.service';
 import { UtilityService } from '../utility.service';
-import { CorrectionDetails } from './figshare-admin-actions';
+import { CorrectionDetails, validArticleId } from './figshare-admin-actions';
 import { DraftReconciliation, FigshareCorrection, FigshareInspection, FigshareOutcome, FigsharePreview, FigsharePreviewInput,
   FigshareQueueFilters, FigshareQueuePage } from './figshare-admin.models';
 
@@ -57,7 +57,7 @@ export class FigshareAdminApiService extends HttpClientService {
         switch (data?.outcome) {
           case 'none': return { outcome: 'none' } as const;
           case 'unique':
-            if (typeof data.articleId === 'string' && /^[1-9][0-9]{0,19}$/.test(data.articleId)) {
+            if (validArticleId(data.articleId)) {
               return { outcome: 'unique', articleId: data.articleId } as const;
             }
             break;
@@ -88,7 +88,7 @@ export class FigshareAdminApiService extends HttpClientService {
       if (data?.target?.oid !== oid || data.action !== input.action || typeof data.actor !== 'string' || !data.actor ||
           !validReference(data.previewId) || !Number.isFinite(Date.parse(data.expiresAt)) ||
           !data.before || !data.after || !Array.isArray(data.checks) || !Array.isArray(data.warnings) ||
-          !details.validate(data)) throw new Error();
+          !details.validate(data, input.arguments)) throw new Error();
       if (/ReDBox draft /i.test(data.target.title ?? '')) {
         return { ...data, target: { ...data.target, title: null } };
       }
@@ -161,10 +161,21 @@ const returnErrors = new Map<string, string>([
   ['evidence_unmet', 'error-return-evidence'], ['article_inaccessible', 'error-return-inaccessible']
 ]);
 
+const bindingErrors = new Map<string, string>([
+  ['owner_mismatch', 'error-owner-account'], ['author_user_id', 'error-owner-account'],
+  ['owner_id_required', 'block-owner-required'], ['same_article', 'error-same-article'],
+  ['no_binding', 'block-no-binding'], ['relink_required', 'block-relink-required'],
+  ['unresolved_create', 'block-unresolved-create'], ['uncertain_legacy_create', 'block-uncertain-legacy-create'],
+  ['uncertain_publication', 'block-uncertain-publication'], ['active_receipts_block_relink', 'block-active-receipts-block-relink'],
+  ['invalid_article_id', 'binding-repair'], ['evidence_unmet', 'binding-repair'],
+  ['article_inaccessible', 'binding-inaccessible'], ['service_unavailable', 'binding-unavailable']
+]);
+
 export function figshareAdminError(error: unknown, rejectedCode?: string, action?: FigshareCorrection) {
   const response = error instanceof HttpErrorResponse ? error : undefined;
   const code = rejectedCode ?? response?.error?.errors?.[0]?.code;
-  const publicationError = action === 'confirm-publication-return' ? returnErrors.get(code) : undefined;
+  const actionError = action === 'confirm-publication-return' ? returnErrors.get(code) :
+    action === 'link' || action === 'relink' ? bindingErrors.get(code) : undefined;
   const reference = response?.error?.meta?.correlationId;
   const status = response?.status ?? 0;
   const fallback: Record<number, string> = {
@@ -175,7 +186,7 @@ export function figshareAdminError(error: unknown, rejectedCode?: string, action
     status,
     refused: [400, 401, 403, 404, 409, 422, 429].includes(status) ||
       (status === 503 && ['provider_unavailable', 'action_unavailable', 'configuration_unavailable', 'feature_disabled'].includes(code)),
-    key: 'figshare-admin-' + (publicationError ?? errorKeys.get(code) ?? fallback[status] ?? 'error-unavailable'),
+    key: 'figshare-admin-' + (actionError ?? errorKeys.get(code) ?? fallback[status] ?? 'error-unavailable'),
     correlationId: typeof reference === 'string' && /^[\w-]{1,100}$/.test(reference) ? reference : null,
     retry: status !== 401 && status !== 403,
     invalidate: [401, 403, 404, 409].includes(status) || code === 'feature_disabled',

@@ -1,6 +1,6 @@
 @let action = details().action;
 @let request = details().facts === 'publication' ? inspection().publish : null;
-@let ackParams = { articleId: inspection().summary.articleId, generation: request?.generation, submittedAt: (request?.submittedAt | adminDate:false:true) };
+@let ackParams = { articleId: inspection().summary.articleId, proposedArticleId: fields.articleId, generation: request?.generation, submittedAt: (request?.submittedAt | adminDate:false:true) };
 @let reasonKey = details().reasonKey ?? 'figshare-admin-review-reason';
 @let oid = inspection().summary.oid;
 @let checking = phase() === 'previewing';
@@ -73,7 +73,8 @@
                   @else if (row.format === 'presence') {
                     {{ (value ? 'figshare-admin-review-active' : 'figshare-admin-review-cleared') | i18next }}
                   }
-                  @else if (value === null) { {{ 'figshare-admin-none' | i18next }} }
+                  @else if (value === null) { {{ (row.field === 'embargoed' ? 'figshare-admin-unknown' : 'figshare-admin-none') | i18next }} }
+                  @else if (row.field === 'publication') { {{ 'figshare-admin-publication-' + value | i18next }} }
                   @else if (row.field === 'status') { {{ 'figshare-admin-status-' + value | i18next }} }
                   @else if (value === true || value === false) { {{ (value ? 'figshare-admin-yes' : 'figshare-admin-no') | i18next }} }
                   @else { {{ value }} }
@@ -96,9 +97,15 @@
       }
       <dl>
         <dt>{{ 'figshare-admin-review-work' | i18next }}</dt>
-        <dd>{{ (details().workKey ?? 'figshare-admin-review-work-' + preview.work.kind) | i18next:{ increment: preview.work.increment } }}</dd>
+        <dd>
+          @if (preview.work.kind === 'observe') {
+            {{ (preview.work.increment ? 'figshare-admin-binding-observe' : 'figshare-admin-binding-already-queued') | i18next }}
+          } @else {
+            {{ (details().workKey ?? 'figshare-admin-review-work-' + preview.work.kind) | i18next:{ increment: preview.work.increment } }}
+          }
+        </dd>
         <dt>{{ 'figshare-admin-next' | i18next }}</dt>
-        <dd>{{ 'figshare-admin-step-' + preview.nextStep | i18next }}</dd>
+        <dd>{{ (preview.work.kind === 'observe' ? 'figshare-admin-binding-next' : 'figshare-admin-step-' + preview.nextStep) | i18next }}</dd>
         <dt>{{ reasonKey | i18next }}</dt>
         <dd>{{ reason.trim() }}</dd>
       </dl>
@@ -107,21 +114,55 @@
       }
     } @else {
       @let rejected = request?.outcome === 'rejected';
-      <p class="alert" [class.alert-info]="action === 'resume' || rejected" [class.alert-warning]="action !== 'resume' && !rejected">
+      @let info = action === 'resume' || action === 'link' || rejected;
+      <p class="alert" [class.alert-info]="info" [class.alert-warning]="!info">
         {{ (rejected ? 'figshare-admin-impact-rejected' : 'figshare-admin-impact-' + action) | i18next }}
       </p>
       <p>{{ 'figshare-admin-review-pause' | i18next }}</p>
-      @for (key of details().fields; track key) {
-        <label class="d-block">{{ 'figshare-admin-argument-' + key | i18next }}
-          <input #field type="text" class="form-control" autocomplete="off" [disabled]="checking" [value]="fields[key] ?? ''"
-            (keydown.enter)="$event.preventDefault()" (input)="fields[key] = field.value">
-        </label>
+      @if (details().fields.length) {
+        <div class="binding" [class.compare]="action === 'relink'">
+          @if (action === 'relink') {
+            <div>
+              <h4 class="h6">{{ 'figshare-admin-binding-current' | i18next }}</h4>
+              <dl>
+                <dt>{{ 'figshare-admin-article' | i18next }}</dt>
+                <dd><code>{{ inspection().summary.articleId }}</code></dd>
+                <dt>{{ 'figshare-admin-owner' | i18next }}</dt>
+                <dd><code>{{ inspection().summary.ownerId ?? ('figshare-admin-unknown' | i18next) }}</code></dd>
+              </dl>
+            </div>
+          }
+          <div>
+            <h4 class="h6">{{ 'figshare-admin-binding-proposed' | i18next }}</h4>
+            @for (key of details().fields; track key) {
+              @let id = 'rb-fs-' + key + '-' + oid;
+              @let error = fieldError(key);
+              <label class="form-label" [for]="id">
+                {{ 'figshare-admin-argument-' + key | i18next }} {{ 'figshare-admin-review-required' | i18next }}
+              </label>
+              <!-- Keep native pattern validity out of the surrounding record form. -->
+              <input #field type="text" form="" class="form-control" inputmode="numeric" pattern="[0-9]+" autocomplete="off"
+                [id]="id" [disabled]="checking" [value]="fields[key] ?? ''" aria-required="true" [attr.aria-invalid]="!!error"
+                [attr.aria-describedby]="id + '-help'" (keydown.enter)="$event.preventDefault()"
+                (input)="setArgument(key, field.value)" (blur)="setArgument(key, field.value.trim())">
+              <div class="small mb-3" [id]="id + '-help'">
+                @if (error) { <div class="alert alert-danger" role="alert">{{ error | i18next }}</div> }
+                {{ 'figshare-admin-binding-help-' + key | i18next }}
+              </div>
+            }
+            @if (!inspection().summary.ownerIdRequiredForLink) {
+              <p class="small">{{ 'figshare-admin-binding-owner-check' | i18next }}</p>
+            }
+          </div>
+        </div>
       }
       @for (key of details().acknowledgements; track key) {
         <div class="form-check mb-3">
-          <input #box type="checkbox" aria-required="true" class="form-check-input" [id]="key + oid" [disabled]="checking"
+          <input #box type="checkbox" aria-required="true" class="form-check-input" [id]="key + oid" [disabled]="checking || !validArguments"
             autocomplete="off" [checked]="!!confirmations[key]" (change)="confirm(key, box.checked)">
-          <label class="form-check-label" [for]="key + oid">{{ 'figshare-admin-ack-' + key | i18next:ackParams }}</label>
+          <label class="form-check-label" [for]="key + oid">
+            {{ (key === 'changeBinding' && !validArguments ? 'figshare-admin-binding-confirm' : 'figshare-admin-ack-' + key) | i18next:ackParams }}
+          </label>
         </div>
       }
       <label [for]="'rb-fs-reason-' + oid" class="form-label">

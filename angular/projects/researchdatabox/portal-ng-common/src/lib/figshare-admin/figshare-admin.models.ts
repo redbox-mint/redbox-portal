@@ -21,6 +21,7 @@ export interface FigshareAdminRecordSummary {
   status: FigshareWorkerStatus | 'no_row' | 'configuration_error';
   articleId: string | null;
   ownerId: string | null;
+  ownerIdRequiredForLink: boolean;
   publication: 'private' | 'pending' | 'published' | 'unknown';
   embargoed: boolean | null;
   accessible: boolean | null;
@@ -122,6 +123,11 @@ export interface FigsharePreviewInput {
 export interface FigshareReviewState {
   status: FigshareAdminRecordSummary['status'];
   syncRequested: number;
+  articleId?: string | null;
+  ownerId?: string | null;
+  publication?: FigshareAdminRecordSummary['publication'];
+  embargoed?: boolean | null;
+  observeRequested?: number;
   pendingCreation?: boolean;
   pendingPublication?: boolean;
   pendingMetadata?: boolean;
@@ -140,13 +146,13 @@ export interface FigsharePreview {
   after: FigshareReviewState;
   checks: string[];
   warnings: string[];
-  work: { kind: 'sync'; increment: 1 } | { kind: 'none'; increment: 0 };
+  work: { kind: 'sync'; increment: 1 } | { kind: 'none'; increment: 0 } | { kind: 'observe'; increment: 0 | 1 };
   nextStep: 'await_worker' | 'resume_separately';
 }
 
 export interface FigshareApplied {
   state: 'applied';
-  effect: 'sync_queued' | 'publication_cleared';
+  effect: 'sync_queued' | 'publication_cleared' | 'article_bound';
   correctionRef: string;
   refresh: true;
 }

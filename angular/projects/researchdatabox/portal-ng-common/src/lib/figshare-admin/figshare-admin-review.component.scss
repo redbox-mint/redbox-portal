@@ -6,13 +6,15 @@
   overflow-wrap: anywhere;
   code { color: inherit; white-space: normal; }
   :focus-visible { outline: 2px solid currentColor; outline-offset: 3px; }
-  button:focus-visible, textarea:focus-visible { outline-color: var(--admin-ink, #25272b); }
+  button:focus-visible, .form-control:focus-visible { outline-color: var(--admin-ink, #25272b); }
   .steps, .actions { display: flex; gap: .75rem; flex-wrap: wrap; }
   .steps { padding: 0; list-style-position: inside; }
   [aria-current] { font-weight: bold; text-decoration: underline; text-underline-offset: .25em; }
   .actions { justify-content: flex-end; }
   button { min-height: 40px; height: auto; white-space: normal; overflow-wrap: anywhere; }
-  button.btn-outline-secondary, textarea.form-control { border-color: var(--admin-control-border, #858a93); }
+  button.btn-outline-secondary, .form-control { border-color: var(--admin-control-border, #858a93); }
+  .binding.compare { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1rem; }
+  .binding input { width: 100%; min-width: 0; min-height: 40px; font-size: max(16px, 1rem); }
   .btn-danger { background: #a52834; border-color: #a52834; color: #fff; }
   .btn-danger:hover, .btn-danger:focus-visible { background: #842029; border-color: #842029; }
   .form-check-input {
@@ -34,6 +36,7 @@
   .rb-fs-review {
     padding: .75rem;
     button { width: 100%; }
+    .binding.compare { grid-template-columns: minmax(0, 1fr); gap: 0; }
     .rb-fs-diff {
       thead { position: absolute; clip-path: inset(50%); width: 1px; height: 1px; overflow: hidden; }
       tbody, tr, th, td { display: block; }

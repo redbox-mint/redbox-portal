@@ -8,8 +8,8 @@ import { CsrfInterceptor } from '../csrf.interceptor';
 import { getStubTranslationService } from '../helper.spec';
 import { TranslationService } from '../translation.service';
 import { UtilityService } from '../utility.service';
-import { metadataSettlement, publicationReturn, resume } from './figshare-admin-actions';
-import { FigshareAdminApiService } from './figshare-admin-api.service';
+import { articleBinding, metadataSettlement, publicationReturn } from './figshare-admin-actions';
+import { FigshareAdminApiService, figshareAdminError } from './figshare-admin-api.service';
 import { FigshareAdminReviewComponent } from './figshare-admin-review.component';
 import { FigshareAdminPanelComponent } from './figshare-admin-panel.component';
 import { DraftReconciliation, FigshareInspection, FigsharePreview } from './figshare-admin.models';
@@ -23,7 +23,7 @@ function inspection(oid = 'oid#1'): FigshareInspection {
     snapshot: 'private-snapshot',
     summary: {
       oid, title: 'Saved record ' + oid, hasSyncRow: true, status: 'repair_required', articleId: null,
-      ownerId: null, publication: 'unknown', embargoed: null, accessible: null, observedAt: null,
+      ownerId: null, ownerIdRequiredForLink: false, publication: 'unknown', embargoed: null, accessible: null, observedAt: null,
       nextCheckAt: null, leaseActive: false, leaseUntil: null, sourceIntent: 'imported', sourceGeneration: 3,
       blockingReason: 'unresolved_create', nextAction: 'reconcile'
     },
@@ -40,6 +40,7 @@ function inspection(oid = 'oid#1'): FigshareInspection {
 
 function translations() {
   return getStubTranslationService({
+    'figshare-admin-ack-changeBinding': 'Replace {{articleId}} with {{proposedArticleId}}',
     'figshare-admin-ack-providerConfirmed': 'Provider confirmed article {{articleId}}',
     'figshare-admin-ack-permanentReturn': 'Generation {{generation}} at {{submittedAt}}',
     'figshare-admin-retention': '{{count}} corrections, limit {{limit}}',
@@ -331,6 +332,273 @@ describe('Figshare administration HTTP boundary', () => {
     fixture.detectChanges();
     expect(query('a')).toBeNull();
   }));
+
+  describe('article binding', () => {
+    const change = '.card-body > button.btn-outline-danger';
+    const article = 'input[id^=rb-fs-articleId]';
+    const owner = 'input[id^=rb-fs-ownerId]';
+    const box = 'input[id^=changeBinding]';
+    const danger = '.actions .btn-danger';
+    const argumentsForChange = { articleId: '55', ownerId: '202' };
+
+    function binding(action: 'link' | 'relink', required = true) {
+      const data = inspection();
+      Object.assign(data.summary, { blockingReason: null, nextAction: action, ownerIdRequiredForLink: required });
+      if (action === 'relink') Object.assign(data.summary, { articleId: '51', ownerId: '101', publication: 'private', embargoed: false });
+      data.actionBlocks[action] = null;
+      data.availableActions = ['inspect', action];
+      return data;
+    }
+
+    function inspectBinding(data: FigshareInspection) {
+      click('button');
+      http.expectOne(url).flush({ data });
+      fixture.detectChanges();
+    }
+
+    function fill(selector: string, value: string) {
+      const field = query(selector);
+      field.value = value;
+      field.dispatchEvent(new Event('input'));
+      fixture.detectChanges();
+      return field;
+    }
+
+    function proposeChange() {
+      inspectBinding(binding('relink'));
+      click(change);
+      fill(article, '55');
+      fill(owner, '202');
+      click(box);
+      enter('Support 23');
+    }
+
+    function previewChange() {
+      click(primary);
+      return post('previews', { action: 'relink', snapshot: 'private-snapshot', reason: 'Support 23',
+        arguments: argumentsForChange, acknowledgements: { changeBinding: true } });
+    }
+
+    function verified(action: 'link' | 'relink', increment: 0 | 1): FigsharePreview {
+      const { articleId, ownerId, publication, embargoed, status } = binding(action).summary;
+      return {
+        action, previewId, expiresAt: new Date(Date.now() + 600000).toISOString(), actor: 'Operator',
+        target: { articleId, oid: 'oid#1', title: 'Saved record' },
+        before: { articleId, ownerId, publication, embargoed, status, observeRequested: 3, syncRequested: 4 },
+        after: { ...argumentsForChange, publication: 'published', embargoed: true, status: 'synced',
+          observeRequested: 3 + increment, syncRequested: 4 },
+        checks: ['record_access', 'account_verified', 'target_verified', 'binding_exclusive'],
+        warnings: action === 'link' ? ['binding_observation_only'] : ['binding_replaced', 'binding_observation_only'],
+        work: { kind: 'observe', increment }, nextStep: 'await_worker'
+      };
+    }
+
+    it('validates canonical IDs as strings with separate article and account limits and trims only on blur', fakeAsync(() => {
+      inspectBinding(binding('link'));
+      click(trigger);
+      enter('Support 23');
+      expect(query(box)).toBeNull();
+      expect(query('.binding [role=alert]')).toBeNull();
+      expect(content()).toContain('figshare-admin-binding-help-ownerId');
+      for (const key of [article, owner]) {
+        expect(query(key).getAttribute('inputmode')).toBe('numeric');
+        expect(query(key).getAttribute('type')).toBe('text');
+        expect(query(key).getAttribute('autocomplete')).toBe('off');
+        fill(key, '1');
+      }
+      for (const key of [article, owner]) {
+        for (const invalid of ['', '0', '055', '+55', '-1', '5.1', '5e2', '1 2', '５', '1'.repeat(21)]) {
+          expect(fill(key, invalid).getAttribute('aria-invalid')).toBe('true');
+          expect(query(primary).disabled).toBeTrue();
+        }
+        expect(fill(key, ' 55 ').getAttribute('aria-invalid')).toBe('true');
+        query(key).dispatchEvent(new Event('blur'));
+        fixture.detectChanges();
+        expect(query(key).value).toBe('55');
+        expect(query(primary).disabled).toBeFalse();
+      }
+      fill(article, '9007199254740992');
+      expect(content()).toContain('figshare-admin-binding-invalid-article');
+      expect(query(primary).disabled).toBeTrue();
+      fill(article, '9007199254740991');
+      fill(owner, '9'.repeat(20));
+      click(primary);
+      post('previews', { action: 'link', snapshot: 'private-snapshot', reason: 'Support 23',
+        arguments: { articleId: '9007199254740991', ownerId: '9'.repeat(20) }, acknowledgements: {} })
+        .flush({ errors: [{ code: 'owner_mismatch' }] }, { status: 422, statusText: 'Refused' });
+    }));
+
+    it('omits an unnecessary owner, shows verified ownership and uses primary Apply for observation only', fakeAsync(() => {
+      inspectBinding(binding('link', false));
+      click(trigger);
+      expect(query(owner)).toBeNull();
+      expect(query(box)).toBeNull();
+      expect(content()).toContain('figshare-admin-binding-owner-check');
+      fill(article, '55');
+      enter('Support 23');
+      click(primary);
+      post('previews', { action: 'link', snapshot: 'private-snapshot', reason: 'Support 23',
+        arguments: { articleId: '55' }, acknowledgements: {} }).flush({ data: verified('link', 1) });
+      fixture.detectChanges();
+      expect(query('.rb-fs-diff').textContent).toMatch(/articleId.*none.*55.*ownerId.*none.*202.*embargoed.*unknown.*yes.*observeRequested.*3.*4/s);
+      expect(content()).toContain('figshare-admin-binding-observe');
+      expect(content()).toContain('figshare-admin-warning-binding_observation_only');
+      expect(query(danger)).toBeNull();
+      apply().flush({ data: { state: 'applied', effect: 'article_bound', correctionRef, refresh: true } });
+      flushMicrotasks();
+      http.expectOne(url).flush({ data: binding('relink') });
+      fixture.detectChanges();
+      expect(query('.alert-success h3').textContent).toContain('figshare-admin-outcome-link');
+    }));
+
+    it('compares owners, rejects the same article and requires fresh acknowledgement after changes or Edit', fakeAsync(() => {
+      inspectBinding(binding('relink'));
+      click(change);
+      expect(query('.binding.compare').textContent).toMatch(/binding-current.*51.*101.*binding-proposed/s);
+      const checked = () => (fixture.nativeElement.querySelector(box) as HTMLInputElement).checked;
+      enter('Support 23');
+      fill(article, '51');
+      fill(owner, '202');
+      expect(content()).toContain('figshare-admin-error-same-article');
+      expect(query(box).disabled).toBeTrue();
+      fill(article, '55');
+      expect(content()).toContain('Replace 51 with 55');
+      for (const key of [article, owner]) {
+        expect(checked()).toBeFalse();
+        expect(query(primary).disabled).toBeTrue();
+        click(box);
+        expect(query(primary).disabled).toBeFalse();
+        const old = query(key).value;
+        fill(key, '33');
+        expect(checked()).toBeFalse();
+        fill(key, old);
+      }
+      click(box);
+      previewChange().flush({ data: verified('relink', 0) });
+      fixture.detectChanges();
+      expect(query('.rb-fs-diff').textContent).toMatch(/51.*55.*101.*202.*publication-private.*publication-published.*embargoed.*no.*yes.*status-repair_required.*status-synced.*observeRequested.*3.*3/s);
+      expect(content()).toContain('figshare-admin-binding-already-queued');
+      expect(content()).toContain('figshare-admin-warning-binding_replaced');
+      expect(query(danger)).toBeTruthy();
+      click(edit);
+      expect(checked()).toBeFalse();
+      expect(query(primary).disabled).toBeTrue();
+      expect(query(owner).value).toBe('202');
+      expect(query(article).value).toBe('55');
+    }));
+
+    it('recovers lost relink Apply once and refreshes the new binding and history', fakeAsync(() => {
+      proposeChange();
+      previewChange().flush({ data: verified('relink', 1) });
+      fixture.detectChanges();
+      click(danger);
+      post('apply', { previewId }).error(new ProgressEvent('error'));
+      flushMicrotasks();
+      post('outcome', { previewId }).flush({ data: { state: 'applied', effect: 'article_bound', correctionRef, refresh: true } });
+      flushMicrotasks();
+      const updated = binding('relink');
+      Object.assign(updated.summary, argumentsForChange);
+      updated.history.corrections.push({ action: 'relink', actor: 'Operator', at: instant, reason: 'Support 23',
+        result: 'article_bound', legacy: false, correctionRef });
+      http.expectOne(url).flush({ data: updated });
+      fixture.detectChanges();
+      expect(query('.alert-success h3').textContent).toContain('figshare-admin-outcome-relink');
+      expect(query('details:last-child[open]').textContent).toContain('Support 23');
+      expect(content()).toContain('202');
+      http.expectNone(url + '/apply');
+    }));
+
+    it('rejects changed articles, owner drift, incomplete checks, missing warnings and unexpected work', () => {
+      const details = articleBinding(binding('relink'), 'relink');
+      const preview = verified('relink', 1);
+      const { before, after } = preview;
+      for (const mismatch of [
+        { before: { ...before, articleId: '90' } }, { before: { ...before, ownerId: '202' } },
+        { after: { ...after, articleId: '90' } }, { after: { ...after, ownerId: '101' } },
+        { after: { ...after, syncRequested: 5 } }, { after: { ...after, observeRequested: 3 } },
+        { after: { ...after, embargoed: null } }, { checks: ['record_access'] }, { warnings: ['binding_replaced'] },
+        { work: { kind: 'sync' as const, increment: 1 as const } }
+      ]) expect(details.validate({ ...preview, ...mismatch }, argumentsForChange)).toBeFalse();
+    });
+
+    function expectBindingAlert(key: string) {
+      fixture.detectChanges();
+      const alert = query('[role=alert]');
+      expect(document.activeElement).toBe(alert);
+      expect(alert.textContent).toContain('figshare-admin-' + key);
+      expect(content()).not.toContain('private record');
+    }
+
+    for (const [status, code, key] of [
+      [422, 'duplicate_binding', 'block-duplicate-binding'], [422, 'owner_mismatch', 'error-owner-account'],
+      [422, 'owner_id_required', 'block-owner-required'], [422, 'same_article', 'error-same-article'],
+      [422, 'unresolved_create', 'block-unresolved-create'], [422, 'uncertain_publication', 'block-uncertain-publication'],
+      [422, 'pending_metadata', 'block-pending-metadata'], [422, 'active_receipts_block_relink', 'block-active-receipts-block-relink'],
+      [422, 'account_mismatch', 'block-account-mismatch'], [422, 'evidence_unmet', 'binding-repair'],
+      [422, 'article_inaccessible', 'binding-inaccessible'], [503, 'service_unavailable', 'binding-unavailable']
+    ] as const) {
+      it('explains a binding preview refusal without revealing other records for ' + code, fakeAsync(() => {
+        proposeChange();
+        previewChange().flush({ errors: [{ code, title: 'private record' }] }, { status, statusText: 'Refused' });
+        expectBindingAlert(key);
+        http.expectNone(url + '/apply');
+      }));
+    }
+
+    it('maps fallback binding codes outside the controller refusal contract', () => {
+      for (const [code, key] of [
+        ['author_user_id', 'error-owner-account'], ['uncertain_legacy_create', 'block-uncertain-legacy-create'],
+        ['invalid_article_id', 'binding-repair']
+      ]) expect(figshareAdminError(null, code, 'relink').key).toBe('figshare-admin-' + key);
+    });
+
+    function applyChange() {
+      proposeChange();
+      previewChange().flush({ data: verified('relink', 1) });
+      fixture.detectChanges();
+      click(danger);
+      return post('apply', { previewId });
+    }
+
+    function expectRejectedChange(key: string) {
+      flushMicrotasks();
+      expectBindingAlert(key);
+      expect(query('.rb-fs-review')).toBeNull();
+      expect(query(change)).toBeNull();
+      http.expectNone(url + '/apply');
+      http.expectNone(url + '/outcome');
+    }
+
+    it('shows a duplicate binding refused by Apply over HTTP 422 without an outcome lookup', fakeAsync(() => {
+      applyChange().flush({ errors: [{ code: 'duplicate_binding', title: 'private record' }],
+        meta: { correlationId: 'case-23' } }, { status: 422, statusText: 'Unprocessable Entity' });
+      expectRejectedChange('block-duplicate-binding');
+      expect(query('[role=alert]').textContent).toContain('Reference case-23');
+    }));
+
+    it('checks the same preview after a lost Apply and shows the rejected owner check without replay', fakeAsync(() => {
+      applyChange().error(new ProgressEvent('error'));
+      flushMicrotasks();
+      post('outcome', { previewId }).flush({ data: { state: 'rejected', code: 'owner_mismatch' } });
+      expectRejectedChange('error-owner-account');
+    }));
+
+    it('checks the outcome of an ambiguous HTTP 503 Apply before reporting a rejected binding', fakeAsync(() => {
+      applyChange().flush({ errors: [{ code: 'service_unavailable', title: 'private record' }] },
+        { status: 503, statusText: 'Service Unavailable' });
+      flushMicrotasks();
+      post('outcome', { previewId }).flush({ data: { state: 'rejected', code: 'service_unavailable' } });
+      expectRejectedChange('binding-unavailable');
+    }));
+
+    it('withholds a damaged historical binding and explains the repair even if the action is listed', fakeAsync(() => {
+      const data = binding('link');
+      data.summary.blockingReason = data.actionBlocks.link = 'evidence_unmet';
+      inspectBinding(data);
+      expect(content()).toContain('figshare-admin-binding-repair');
+      expect(query(trigger)).toBeNull();
+    }));
+  });
 
   const settlementAction = 'confirm-metadata-settlement';
   const settlementButton = '.card-body > button.btn-outline-danger';
@@ -975,7 +1243,9 @@ describe('Figshare administration HTTP boundary', () => {
 
 describe('Figshare correction details', () => {
   it('starts acknowledgements unchecked, requires them and resets them on Edit while keeping the arguments', () => {
-    // Exercise the reusable fields without registering relink on the panel.
+    const data = inspection();
+    data.summary.articleId = '51';
+    data.summary.ownerId = '101';
     const preview = jasmine.createSpy('preview').and.returnValue(of({
       previewId: 'synthetic', expiresAt: new Date(Date.now() + 600000).toISOString(),
       target: inspection().summary, actor: 'Reviewer', before: {}, after: {}, checks: [], warnings: [],
@@ -986,10 +1256,10 @@ describe('Figshare correction details', () => {
       { provide: TranslationService, useValue: translations() }
     ] });
     const fixture = TestBed.createComponent(FigshareAdminReviewComponent);
-    fixture.componentRef.setInput('inspection', inspection());
+    fixture.componentRef.setInput('inspection', data);
     fixture.componentRef.setInput('dirty', false);
     fixture.componentRef.setInput('portal', portal);
-    fixture.componentRef.setInput('details', { ...resume, action: 'relink', danger: true, fields: ['articleId'], acknowledgements: ['changeBinding'] });
+    fixture.componentRef.setInput('details', articleBinding(data, 'relink'));
     fixture.detectChanges();
     const find = (selector: string) => fixture.nativeElement.querySelector(selector) as HTMLInputElement;
     const enter = (selector: string, value: string) => {

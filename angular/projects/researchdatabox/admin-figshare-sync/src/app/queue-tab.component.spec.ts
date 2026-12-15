@@ -225,7 +225,7 @@ describe('Figshare synchronisation queue', () => {
   it('recovers one lost apply, opens refreshed history and returns to the filtered queue with only the OID in the link', fakeAsync(() => {
     const data: FigshareInspection = {
       snapshot: 'snapshot',
-      summary: { ...row, ownerId: null, embargoed: null, accessible: true, nextCheckAt: null, leaseActive: false,
+      summary: { ...row, ownerId: null, ownerIdRequiredForLink: false, embargoed: null, accessible: true, nextCheckAt: null, leaseActive: false,
         leaseUntil: null, sourceIntent: 'imported', sourceGeneration: 4, nextAction: 'resume' },
       publish: null, pendingMetadata: false, metadata: null, receipts: [], availableActions: ['inspect', 'resume'],
       actionBlocks: { inspect: null, reconcile: 'no_unresolved_create', resume: null,
