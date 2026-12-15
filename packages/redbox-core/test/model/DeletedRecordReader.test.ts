@@ -87,12 +87,63 @@ for (const host of [true, false]) {
 
     for (const legacy of [false, true]) {
       const path = legacy ? 'fallback' : 'tombstone';
-      function load(record: RecordModel) {
+      function load(record: RecordModel, row = wrapper(record)) {
         return reader({
-          ...(!legacy && { async getTombstone() { return wrapper(record); } }),
+          ...(!legacy && { async getTombstone() { return row; } }),
           async getDeletedRecordMeta() { assert(legacy); return record; },
         });
       }
+
+      it('preserves hidden identity and rejects hidden conflicts on the ' + path, async () => {
+        const record = snapshot();
+        const row = wrapper(record);
+        row.brandId = brand.id;
+        Object.defineProperty(record, 'metaMetadata', { enumerable: false });
+        Object.defineProperty(record.metaMetadata, 'brandId', { enumerable: false });
+        const service = load(record, row);
+        const result = await service.getDeletedRecordMeta(oid, brand);
+        assert.equal(result?.metaMetadata.brandId, brand.id);
+        assert.equal(result.metaMetadata.type, 'plan');
+        record.metaMetadata.brandId = 'foreign';
+        assert.equal(await service.getDeletedRecordMeta(oid, brand), null);
+      });
+
+      it('materializes inherited identity once without inheriting lifecycle on the ' + path, async () => {
+        const record = snapshot();
+        const reads = { oid: 0, meta: 0, brand: 0 };
+        const meta = Object.create({
+          get brandId() { return ++reads.brand === 1 ? brand.id : 'foreign'; },
+        });
+        Object.setPrototypeOf(record, {
+          get redboxOid() { return ++reads.oid === 1 ? oid : 'other'; },
+          get metaMetadata() { reads.meta++; return meta; },
+          get lifecycle() { return operation; },
+          unrelated: 'private',
+        });
+        for (const key of ['redboxOid', 'metaMetadata', 'lifecycle']) Reflect.deleteProperty(record, key);
+        const row = wrapper(record);
+        delete row.lifecycleOperation;
+        const result = await load(record, row).getDeletedRecordMeta(oid, brand);
+        assert(result);
+        for (let i = 0; i < 2; i++) {
+          assert.equal(result.redboxOid, oid);
+          assert.equal(result.metaMetadata.brandId, brand.id);
+        }
+        assert.deepEqual(reads, { oid: 1, meta: 1, brand: 1 });
+        assert.equal(result.lifecycle, undefined);
+        assert.equal(result.unrelated, undefined);
+        assert.deepEqual(result.metadata.created, new Date(123));
+      });
+
+      it('keeps state strings and drops object-valued state on the ' + path, async () => {
+        const record = snapshot();
+        record.lifecycleState = 'restore-pending';
+        const row = wrapper(record);
+        const service = load(record, row);
+        assert.equal((await service.getDeletedRecordMeta(oid, brand))?.lifecycleState, legacy ? 'restore-pending' : 'deleted');
+        Object.defineProperty(legacy ? record : row, 'lifecycleState', { value: operation, enumerable: true });
+        assert.equal((await service.getDeletedRecordMeta(oid, brand))?.lifecycleState, undefined);
+      });
 
       it('isolates grants, dates and lifecycle on the ' + path, async () => {
         const record = snapshot();

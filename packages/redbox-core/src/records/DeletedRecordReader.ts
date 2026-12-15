@@ -36,26 +36,32 @@ export class DeletedRecordReader {
     }
     if (!source) return null;
 
-    // Validate the same detached values that callers will use for access checks.
-    const record = _.cloneDeep(source);
-    if (record.redboxOid !== oid) return null;
+    // Identity can come from non-enumerable properties or provider getters.
+    // Capture it once and copy only own enumerable data for everything else.
+    const { redboxOid, metaMetadata, ...fields } = source;
+    if (redboxOid !== oid) return null;
+    const { brandId: embedded, ...metaFields } = metaMetadata ?? {};
     if (brandId !== undefined) {
       const wrapper = tombstone?.brandId;
-      const embedded = record.metaMetadata?.brandId;
       if (wrapper === undefined && embedded === undefined) return null;
       if (wrapper !== undefined && wrapper !== brandId) return null;
       if (embedded !== undefined && embedded !== brandId) return null;
     }
 
-    const lifecycle = publicLifecycle(tombstone ? tombstone.lifecycleOperation : record.lifecycle);
-    delete record.lifecycle;
-    delete record.lifecycleOperation;
-    delete record.lifecycleOperationId;
-    if (lifecycle) record.lifecycle = lifecycle;
-    if (tombstone) {
-      record.revision = tombstone.revision;
-      record.lifecycleState = tombstone.lifecycleState;
-    }
-    return record;
+    const lifecycle = publicLifecycle(tombstone ? tombstone.lifecycleOperation : fields.lifecycle);
+    const state = tombstone ? tombstone.lifecycleState : fields.lifecycleState;
+    delete fields.lifecycle;
+    delete fields.lifecycleState;
+    delete fields.lifecycleOperation;
+    delete fields.lifecycleOperationId;
+
+    return _.cloneDeep({
+      ...fields,
+      redboxOid,
+      ...(metaMetadata !== undefined ? { metaMetadata: { ...metaFields, brandId: embedded } } : {}),
+      ...(tombstone ? { revision: tombstone.revision } : {}),
+      ...(typeof state === 'string' ? { lifecycleState: state } : {}),
+      ...(lifecycle ? { lifecycle } : {}),
+    } as RecordModel);
   }
 }
