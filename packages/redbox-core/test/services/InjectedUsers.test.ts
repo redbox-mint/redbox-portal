@@ -920,4 +920,77 @@ describe('Injected user audit', () => {
     assert.deepEqual(emitSecurityEvent.firstCall.args[2], { brandId: 'b' });
     assert.equal(context.body, '{"token":"private"');
   });
+
+  class AuditRequest {
+    brandId = 'b';
+    portalId = 'portal';
+    method = 'GET';
+    url = '/login?access_token=private&language=en';
+    originalUrl = '/login?id_token=private';
+    path = '/site/portal/preview/private.css';
+    headers = Object.freeze({ referer: 'https://example.invalid/login?code=private', host: 'example.invalid' });
+    rawHeaders = Object.freeze(['ReFeReR', '/login?key=private', 'Accept', 'application/json']);
+    query = Object.freeze({ code: 'private', KEY: 'private', language: 'en' });
+    data = JSON.stringify({ url: '/login?api_key=private', code: 'public' });
+  }
+
+  it('sanitizes request URLs before storage and event dispatch without changing frozen request details', async () => {
+    const f = fixture(),
+      emitSecurityEvent = sinon.stub().resolves();
+    const service = new Services.Users({ ...f.input, emitSecurityEvent });
+    const request = Object.freeze(new AuditRequest());
+    const before = JSON.stringify(request);
+    await service.addUserAuditEvent(user('u'), 'login', request);
+    assert.equal(JSON.stringify(request), before);
+    assert(!JSON.stringify([f.create.args, emitSecurityEvent.args]).includes('private'));
+    const stored = JSON.parse(f.create.firstCall.args[1].additionalContext);
+    assert.equal(stored.url, '/login?access_token=REDACTED&language=en');
+    assert.deepEqual(stored.query, { language: 'en' });
+    assert.deepEqual(stored.rawHeaders, ['ReFeReR', '/login?key=REDACTED', 'Accept', 'application/json']);
+    assert.deepEqual(JSON.parse(stored.data), { url: '/login?api_key=REDACTED', code: 'public' });
+    assert.deepEqual(emitSecurityEvent.firstCall.args[2], {
+      brandId: 'b',
+      portalId: 'portal',
+      method: 'GET',
+      path: '/site/portal/preview/REDACTED.css',
+    });
+  });
+
+  it('redacts historical request paths in raw and parsed direct and admin contexts while retaining subjects', async () => {
+    const request = Object.freeze(new AuditRequest());
+    const admin = {
+      ...login,
+      id: 'admin',
+      action: 'link-accounts',
+      additionalContext: { ...request, secondaryUserId: 'u' },
+    };
+    const f = history(
+      [{ ...login, additionalContext: JSON.stringify(request) }],
+      [admin, { ...admin, id: 'other', additionalContext: { ...request, secondaryUserId: 'other' } }]
+    );
+    const result = await f.service.getUserAudit('u', 'b');
+    assert.deepEqual(
+      result.records.map(row => row.id),
+      ['login', 'admin']
+    );
+    assert.match(result.records[1].details, /secondary alias/);
+    for (const row of result.records) {
+      assert(!JSON.stringify(row).includes('private'));
+      assert.equal(row.rawAdditionalContext, JSON.stringify(row.parsedAdditionalContext));
+      assert.match(row.rawAdditionalContext ?? '', /example.invalid/);
+      assert.match(row.rawAdditionalContext ?? '', /language/);
+    }
+    assert.equal(admin.additionalContext.path, '/site/portal/preview/private.css');
+  });
+
+  it('returns the committed audit even if the observer and its diagnostic both fail', async () => {
+    const f = fixture();
+    const saved = Object.freeze({ id: 'saved' });
+    f.create.resolves(saved);
+    f.input.log.error.throws(new Error('diagnostic failure'));
+    const service = new Services.Users({ ...f.input, emitSecurityEvent: sinon.stub().rejects(new Error('private')) });
+    assert.equal(await service.addUserAuditEvent(user('u'), 'logout', {}), saved);
+    sinon.assert.calledOnce(f.create);
+    sinon.assert.calledOnceWithExactly(f.input.log.error, 'Failed to emit user audit security event');
+  });
 });

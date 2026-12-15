@@ -180,7 +180,11 @@ export namespace Services {
       try {
         await this.input.emitSecurityEvent?.(actor, action, event);
       } catch {
-        log.error('Failed to emit user audit security event');
+        try {
+          await log.error('Failed to emit user audit security event');
+        } catch {
+          // A failed diagnostic cannot undo the persisted audit event.
+        }
       }
       return result;
     };

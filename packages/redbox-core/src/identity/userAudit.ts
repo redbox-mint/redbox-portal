@@ -1,4 +1,5 @@
 import type { Values } from '../persistence/identity/IdentityRepositories';
+import { sanitizeChroniclePath } from '../utilities/RequestChronicle';
 
 const sensitive =
   /password|passwd|token|secret|salt|cookie|authorization|^x-forwarded-|api[-_]?key|credential|sessionid|privatekey/i;
@@ -25,7 +26,12 @@ function clean(value: unknown, key = ''): unknown {
   if (object(value))
     return Object.fromEntries(
       Object.entries(value)
-        .filter(([name, item]) => !sensitive.test(name) && !['undefined', 'function', 'symbol'].includes(typeof item))
+        .filter(
+          ([name, item]) =>
+            !sensitive.test(name) &&
+            !(/^query$/i.test(key) && /^(code|key)$/i.test(name)) &&
+            !['undefined', 'function', 'symbol'].includes(typeof item)
+        )
         .map(([name, item]) => [name, clean(item, name)])
     );
   if (typeof value === 'string' && /^\s*[[{"]/.test(value)) {
@@ -34,6 +40,10 @@ function clean(value: unknown, key = ''): unknown {
     } catch {
       return invalid;
     }
+  }
+  // Matching must never collapse two distinct subject or brand identifiers.
+  if (typeof value === 'string' && !/^(brandId|userId|primaryUserId|secondaryUserId|id)$/.test(key)) {
+    return sanitizeChroniclePath(value);
   }
   return value;
 }
