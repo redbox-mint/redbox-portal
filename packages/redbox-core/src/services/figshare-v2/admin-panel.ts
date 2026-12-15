@@ -76,6 +76,36 @@ export const reconciliationSchema = z.discriminatedUnion('outcome', [
 ]);
 export type DraftReconciliation = z.infer<typeof reconciliationSchema>;
 
+const resumeState = z.strictObject({
+  status, syncRequested: count, pendingCreation: z.boolean(), pendingPublication: z.boolean(),
+  pendingMetadata: z.boolean(), fileReceipts: count
+});
+const previewId = z.string().regex(/^[A-Za-z0-9_-]{43}$/);
+export const reviewDetails = z.strictObject({
+  action: z.enum(['resume']), actor: z.string().min(1),
+  target: inspectionSchema.shape.summary.pick({ oid: true, title: true, articleId: true }),
+  before: resumeState, after: resumeState.extend({ status: z.literal('queued') }),
+  checks: z.array(z.enum(['record_access', 'sync_policy', 'account_verified'])),
+  warnings: z.array(z.enum(['evidence_retained', 'repair_possible'])),
+  work: z.strictObject({ kind: z.literal('sync'), increment: z.literal(1) }),
+  nextStep: z.literal('await_worker')
+});
+export const reviewSchema = reviewDetails.extend({ previewId, expiresAt: z.iso.datetime() });
+const applied = z.strictObject({
+  state: z.literal('applied'), correctionRef: previewId, effect: z.literal('sync_queued'), refresh: z.literal(true)
+});
+const pending = z.strictObject({ state: z.literal('pending') });
+const unresolved = z.strictObject({ state: z.literal('unresolved') });
+export const applySchema = z.discriminatedUnion('state', [applied, pending, unresolved]);
+export const outcomeSchema = z.discriminatedUnion('state', [
+  applied, pending, unresolved, z.strictObject({ state: z.literal('expired') }),
+  z.strictObject({ state: z.literal('rejected'), code: z.enum([
+    'stale_snapshot', 'lease_active', 'missing_sync_policy', 'unresolved_create', 'configuration_unavailable',
+    'account_mismatch', 'owner_mismatch', 'evidence_unmet', 'provider_unavailable', 'service_unavailable',
+    'record_not_found', 'forbidden_role', 'invalid_input', 'duplicate_binding', 'rate_limited'
+  ]) })
+]);
+
 const operation = z.enum(['publication', 'metadata', 'files', 'binding']);
 const errorCategory = z.enum(['repair', 'configuration', 'provider', 'permissions']);
 const cursor = z.string().min(40).max(2048).regex(/^[A-Za-z0-9_-]+$/);

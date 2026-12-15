@@ -95,7 +95,7 @@ mongoDescribe('Guarded Figshare corrections', function () {
     assert.equal(entry.actorId, principal.user.id);
     assert.equal(entry.actor, principal.user.username);
     assert.equal(entry.action, 'resume');
-    assert.equal(f.requests.length, 1);
+    assert.deepEqual(f.requests.map(r => r.path), ['/account', '/account']);
     const history = (await inspectFigshareAdmin(principal, oid)).history.corrections[0];
     assert.equal(history.correctionRef, previewId);
     assert.equal(history.reason, reason);
@@ -216,7 +216,7 @@ mongoDescribe('Guarded Figshare corrections', function () {
     assert.deepEqual(await apply(previewId), stale);
     assert.equal((await row()).leaseOwner, 'worker');
     assert.equal((await row()).corrections, undefined);
-    assert.deepEqual(f.requests, []);
+    assert.deepEqual(f.requests.map(r => r.path), ['/account']);
   });
 
   it('will not steal a live lease with an advanced application clock', async () => {
@@ -437,7 +437,12 @@ mongoDescribe('Guarded Figshare corrections', function () {
         assert.ok(retry.state === 'unresolved' || retry.state === 'pending');
         assert.equal(saved.work.sync.requested, 1);
         assert.equal(saved.corrections, undefined);
-        assert.equal((await adminPreviews(principal, oid).lookup(previewId))?.state, 'applying');
+        const claim = await adminPreviews(principal, oid).lookup(previewId);
+        assert.equal(claim?.state, 'applying');
+        assert.equal(claim.action, 'resume');
+        assert.ok(claim.claimedAt instanceof Date);
+        const stored = await db.collection<{ _id: string }>('figshareadminpreview').findOne({ _id: previewId });
+        assert.ok(stored && !('review' in stored) && !('nonce' in stored));
       }
     });
   }
@@ -454,7 +459,7 @@ mongoDescribe('Guarded Figshare corrections', function () {
     } finally { FigshareSyncStore.prototype.change = change; }
     assert.deepEqual(await apply(previewId), success(previewId));
     assert.equal((await row()).work.sync.requested, 2);
-    assert.equal(f.requests.length, 1);
+    assert.deepEqual(f.requests.map(r => r.path), ['/account', '/account']);
   });
 
   it('recovers a crash between the two stores from the atomic correction alone', async () => {
@@ -471,7 +476,7 @@ mongoDescribe('Guarded Figshare corrections', function () {
     assert.deepEqual(results, Array(3).fill(success(previewId)));
     assert.deepEqual(await adminPreviews(principal, oid).lookup(previewId), success(previewId));
     assert.deepEqual(await row(), saved);
-    assert.equal(f.requests.length, 1);
+    assert.deepEqual(f.requests.map(r => r.path), ['/account', '/account']);
   });
 
   it('keeps an ambiguous claim unresolved after the last 50 corrections displace its evidence', async () => {
@@ -506,6 +511,6 @@ mongoDescribe('Guarded Figshare corrections', function () {
     assert.deepEqual(await apply(previewId), { state: 'unresolved' });
     assert.deepEqual(await previews.lookup(previewId), before);
     assert.equal((await row()).corrections, undefined);
-    assert.deepEqual(f.requests, []);
+    assert.deepEqual(f.requests.map(r => r.path), ['/account']);
   });
 });

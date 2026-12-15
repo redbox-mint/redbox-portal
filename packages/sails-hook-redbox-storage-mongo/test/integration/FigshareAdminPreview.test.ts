@@ -25,7 +25,7 @@ describeMongo('Figshare administration preview storage', function () {
   const rejected = { state: 'rejected', code: 'stale_snapshot' } as const;
   const applied = { state: 'applied', correctionRef: 'ref-12', effect: 'sync_queued' } as const;
   const store = () => service.getFigshareAdminPreviewStore();
-  const rows = () => service.db.collection<{ _id: string; retainUntil?: Date }>('figshareadminpreview');
+  const rows = () => service.db.collection<{ _id: string; retainUntil?: Date; claimedAt?: Date }>('figshareadminpreview');
   before(async () => {
     client = await MongoClient.connect(process.env.MONGO_TEST_URL!);
     service = new Services.MongoStorageService();
@@ -37,7 +37,7 @@ describeMongo('Figshare administration preview storage', function () {
     await client.close();
   });
 
-  it('initializes both TTL indexes on repeated startup with existing previews before any insert', async () => {
+  it('initializes all TTL indexes on repeated startup with existing previews before any insert', async () => {
     const db = client.db('figshare_startup_' + randomUUID());
     const datastore = { manager: db, driver: { mongodb: { GridFSBucket } } };
     const globals = {
@@ -57,7 +57,8 @@ describeMongo('Figshare administration preview storage', function () {
       for (let startup = 0; startup < 2; startup++) {
         await new Services.MongoStorageService().init();
         const indexes = await existing.indexes();
-        assert.equal(indexes.length, 3);
+        assert.equal(indexes.length, 4);
+        assert.equal(indexes.find(index => index.key.claimedAt)?.expireAfterSeconds, 86400);
         assert.equal(indexes.find(index => index.key.expiresAt)?.expireAfterSeconds, 0);
         assert.equal(indexes.find(index => index.key.retainUntil)?.expireAfterSeconds, 0);
         assert.equal(await existing.countDocuments({ state: 'applying' }), 1);
@@ -87,6 +88,7 @@ describeMongo('Figshare administration preview storage', function () {
     assert.ok(await store().claim(scope, previewId, review));
     const claiming = await rows().findOne({ _id: previewId });
     assert.equal(claiming.retainUntil, undefined);
+    assert.ok(claiming.claimedAt instanceof Date && !('review' in claiming) && !('nonce' in claiming));
     await rows().updateOne({ _id: previewId }, { $set: { expiresAt: new Date(0) } });
     assert.equal((await store().lookup(scope, previewId))?.state, 'applying');
     const start = Date.now();

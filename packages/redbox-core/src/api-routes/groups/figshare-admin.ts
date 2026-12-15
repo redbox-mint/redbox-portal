@@ -1,5 +1,5 @@
 import { figshareAdminId } from '../../services/figshare-v2/admin-decision';
-import { inspectionSchema, queueInput, queueSchema, reconciliationSchema } from '../../services/figshare-v2/admin-panel';
+import { applySchema, inspectionSchema, outcomeSchema, queueInput, queueSchema, reconciliationSchema, reviewSchema } from '../../services/figshare-v2/admin-panel';
 import { defineApiRoute } from '../define';
 import { responseField } from '../schemas/common';
 import { z } from '../zod-openapi';
@@ -14,7 +14,7 @@ const jsonContentType = z.string().regex(/^[aA][pP][pP][lL][iI][cC][aA][tT][iI][
 const empty = z.strictObject({});
 const reference = z.string().min(1).max(256).regex(/^[A-Za-z0-9_-]+$/);
 export const figshareAdminSnapshotInput = z.strictObject({ snapshot: reference });
-const preview = z.strictObject({ previewId: reference });
+export const figshareAdminPreviewIdInput = z.strictObject({ previewId: reference });
 const article = z.strictObject({ articleId: figshareAdminId, ownerId: figshareAdminId.optional() });
 const file = z.strictObject({ receiptRef: reference, fileId: figshareAdminId });
 const review = {
@@ -45,15 +45,21 @@ const recordParams = brandParams.extend({
   oid: z.string().min(1).max(256).regex(/^[^\x00-\x1f\x7f-\x9f\s/\\]+$/)
 });
 
-function recordRoute(action: string, suffix: string, summary: string, body?: z.ZodType) {
+const results = {
+  queue: queueSchema, inspect: inspectionSchema, reconcile: reconciliationSchema,
+  preview: reviewSchema, apply: applySchema, outcome: outcomeSchema
+};
+
+function recordRoute(action: keyof typeof results, suffix: string, summary: string, body?: z.ZodType) {
   const queue = action === 'queue';
-  const result = queue ? queueSchema : action === 'inspect' ? inspectionSchema : action === 'reconcile' ? reconciliationSchema : null;
   const responses: Record<number, ReturnType<typeof responseField>> = {};
-  if (result) responses[200] = responseField(z.object({ data: result, meta: z.object({}) }), summary);
-  if (action === 'reconcile') {
-    responses[409] = responseField(adminError, 'Stale snapshot');
-    responses[422] = responseField(adminError, 'Draft evidence could not be verified');
+  responses[200] = responseField(z.object({ data: results[action], meta: z.object({}) }), summary);
+  if (action === 'reconcile' || action === 'preview' || action === 'apply') {
+    responses[409] = responseField(adminError, 'Stale snapshot, active lease or expired review');
+    responses[422] = responseField(adminError, 'Required evidence could not be verified');
   }
+  if (action === 'preview' || action === 'apply')
+    responses[429] = responseField(adminError, 'Figshare request limit reached');
   return defineApiRoute({
     method: body ? 'post' : 'get',
     path: '/:branding/:portal/api/figshare-admin/records' + (queue ? '' : '/:oid' + suffix),
@@ -91,6 +97,6 @@ export const figshareAdminApiRoutes = [
   recordRoute('inspect', '', 'Inspect local Figshare synchronisation'),
   recordRoute('reconcile', '/reconcile', 'Reconcile draft evidence', figshareAdminSnapshotInput),
   recordRoute('preview', '/previews', 'Review a Figshare correction', figshareAdminPreviewInput),
-  recordRoute('apply', '/apply', 'Apply a reviewed correction', preview),
-  recordRoute('outcome', '/outcome', 'Look up a reviewed correction outcome', preview),
+  recordRoute('apply', '/apply', 'Apply a reviewed correction', figshareAdminPreviewIdInput),
+  recordRoute('outcome', '/outcome', 'Look up a reviewed correction outcome', figshareAdminPreviewIdInput),
 ];

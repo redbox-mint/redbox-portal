@@ -29,7 +29,7 @@ export interface FigshareAdminPrincipal {
 
 export type FigshareAdminReason =
   | 'invalid_input' | 'forbidden_role' | 'record_not_found' | 'lease_active' | 'stale_snapshot'
-  | 'configuration_unavailable' | 'provider_unavailable' | 'service_unavailable' | 'evidence_unmet'
+  | 'configuration_unavailable' | 'provider_unavailable' | 'rate_limited' | 'service_unavailable' | 'action_unavailable' | 'evidence_unmet'
   | 'article_inaccessible' | 'account_mismatch' | 'unresolved_create' | 'missing_sync_policy' | 'metadata_mismatch'
   | 'no_publication' | 'newer_version_visible' | 'curation_locked' | 'return_unconfirmed'
   | 'pending_file_delete' | 'receipt_mismatch' | 'file_descriptor_mismatch' | 'file_not_completed'

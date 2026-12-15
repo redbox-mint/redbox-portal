@@ -2,8 +2,8 @@ import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
 import type { RecordModel } from './types';
 import type { FigshareSyncModel } from '../../model/storage/FigshareSyncModel';
 import { checkAdminState, FigshareAdminError, figshareAdminId, hasSyncPolicy,
-  type FigshareAdminAction, type FigshareAdminPrincipal } from './admin-decision';
-import { inspectionSchema, snapshotReference, panelAction, waitingReason, type FigshareInspection, type PanelBlock,
+  type CorrectionEffect, type FigshareAdminAction, type FigshareAdminPrincipal } from './admin-decision';
+import { inspectionSchema, reviewDetails, snapshotReference, panelAction, waitingReason, type FigshareInspection, type PanelBlock,
   type DraftReconciliation } from './admin-panel';
 import { adminClient, currentFigshareAdmin, loadFigshareAdminRecord, providerId, readOnly, verifyExclusiveArticle } from './admin-record';
 import { resolveFigsharePublishingConfig } from './config';
@@ -69,7 +69,7 @@ export function configurationUnavailable(config: View['config']) {
     (!config.connection.token || !config.connection.baseUrl));
 }
 
-function contextBlock({ config, state }: LocalView) {
+export function contextBlock({ config, state }: LocalView) {
   if (!config || configurationUnavailable(config)) return 'configuration_unavailable';
   const binding = state?.binding;
   if (binding && binding.namespace !== apiNamespace(config)) return 'account_mismatch';
@@ -115,14 +115,35 @@ function displayText(view: LocalView) {
     ...(state?.corrections ?? []).map(entry => entry.confirmedAttempt),
     ...(state?.receipts ?? []).flatMap(r => [r.key, r.localId, r.fingerprint, r.digest, r.md5, r.downloadUrl, r.link])
   ].filter((value): value is string => typeof value === 'string' && value.length > 0);
-  return (value: unknown, field: 'text' | 'filename' = 'text') => {
+  return (value: unknown, field: 'text' | 'filename' | 'actor' = 'text') => {
     if (typeof value !== 'string' || !value.trim() || /ReDBox draft |:\/\/|\p{Cc}|<%|[a-f0-9]{32,}/iu.test(value) ||
         secrets.some(secret => value.includes(secret)) || compactJwt.test(value)) return null;
-    // Shared diagnostics treat any three dotted segments as a JWT. For file names
-    // the encoded header check above distinguishes credentials from compound extensions.
-    if (field === 'filename' && /^[\w-]+\.[\w-]+\.[\w-]+$/.test(value.trim())) return value;
+    // Compound filenames and dotted usernames can resemble a JWT. The encoded
+    // header and private evidence checks above still apply to both.
+    if (field !== 'text' && /^[\w-]+\.[\w-]+\.[\w-]+$/.test(value.trim())) return value;
     return sanitizeFigshareText(value, value.length) === value.trim() ? value : null;
   };
+}
+
+export function projectReview(view: View, username: string, effect: CorrectionEffect) {
+  const { record, state } = view;
+  const text = displayText(view);
+  const actor = text(username, 'actor');
+  if (!actor) throw new FigshareAdminError('evidence_unmet');
+  if (effect.action !== 'resume' || !state) throw new FigshareAdminError('action_unavailable');
+  const before = {
+    status: localStatus(view).status, syncRequested: state.work.sync.requested,
+    pendingCreation: !!state.create && !state.binding?.articleId,
+    pendingPublication: !!state.publish && state.publish.outcome !== 'observed',
+    pendingMetadata: !!state.pendingMetadata, fileReceipts: state.receipts.length
+  };
+  return safeResult(view, reviewDetails.parse({
+    action: effect.action, actor,
+    target: { oid: record.redboxOid, title: text(record.metadata?.title), articleId: state.binding?.articleId ?? null },
+    before, after: { ...before, status: 'queued', syncRequested: before.syncRequested + 1 },
+    checks: ['record_access', 'sync_policy', 'account_verified'],
+    warnings: ['evidence_retained', 'repair_possible'], work: { kind: effect.work, increment: 1 }, nextStep: 'await_worker'
+  }));
 }
 
 function instant(value: unknown) {
@@ -148,7 +169,7 @@ function history(state: FigshareSyncModel | null, text: ReturnType<typeof displa
       const reason = text(storedReason);
       const correctionRef = text(entry.correctionRef);
       return {
-        at: instant(entry.at), actor: text(entry.actor), action, reason, correctionRef, legacy,
+        at: instant(entry.at), actor: text(entry.actor, 'actor'), action, reason, correctionRef, legacy,
         result: action === 'confirm-publication-return' ? 'publication_cleared' :
           action === 'link' || action === 'relink' ? 'article_bound' :
           action === 'resume' || action === 'confirm-metadata-settlement' || action === 'bind-file' ||

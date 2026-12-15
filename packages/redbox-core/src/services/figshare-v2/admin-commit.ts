@@ -1,9 +1,10 @@
 import { MongoServerError } from 'mongodb';
 import { checkAdminState, FigshareAdminError, figshareAdminId, hasSyncPolicy, type Correction, type FigshareAdminPrincipal } from './admin-decision';
-import { adminView, loadAdminView, resolveAdminReceipt } from './admin-inspection';
+import { adminView, contextBlock, loadAdminView, projectReview, resolveAdminReceipt } from './admin-inspection';
+import { reviewSchema } from './admin-panel';
 import { adminPreviews } from './admin-preview';
 import type { FigsharePreviewOutcome, FigshareReview } from './admin-preview-store';
-import { commitCorrection, currentFigshareAdmin } from './admin-record';
+import { commitCorrection, currentFigshareAdmin, loadFigshareAdminRecord, providerFailure, reviewCorrection } from './admin-record';
 import { FigshareRepairRequired } from './execution';
 import { FigshareHttpError } from './http';
 import { FigshareLeaseLost } from './sync-store';
@@ -29,13 +30,15 @@ function correction(view: View, input: FigshareReview['input']): Correction {
   const oid = record.redboxOid;
   const { action } = input;
   checkAdminState(state, record.metaMetadata.brandId, action);
-  if (!config?.enabled || config.processingError) throw new FigshareAdminError('configuration_unavailable');
+  const block = contextBlock(view);
+  if (block || !config) throw new FigshareAdminError(block ?? 'configuration_unavailable');
   if ((action === 'resume' || action === 'link') && !state?.binding?.articleId && !state?.create &&
       (state?.waitingReason === 'uncertain_legacy_create' || (getRecordField(record, config.record.syncStatePath) &&
         !figshareAdminId.safeParse(String(getRecordField(record, config.record.articleIdPath))).success)))
     throw new FigshareAdminError('unresolved_create');
   switch (action) {
     case 'resume':
+      if (!hasSyncPolicy(state)) throw new FigshareAdminError('missing_sync_policy');
       return { action, oid };
     case 'confirm-publication-return': {
       const publish = state?.publish;
@@ -67,6 +70,24 @@ function correction(view: View, input: FigshareReview['input']): Correction {
       return { action, oid, receipt: receipt.key, fileId };
     }
   }
+}
+
+/** The HTTP surface opens one correction at a time, independently of the CLI. */
+export const webCorrections: readonly Correction['action'][] = reviewSchema.shape.action.options;
+
+export async function reviewFigshareAdmin(principal: FigshareAdminPrincipal, oid: string, input: FigshareReview['input']) {
+  if (!webCorrections.includes(input.action)) {
+    await loadFigshareAdminRecord(principal, oid);
+    throw new FigshareAdminError('action_unavailable');
+  }
+  const view = await loadAdminView(principal, oid, input.snapshot);
+  const verified = await reviewCorrection(view.record, view.state, correction(view, input));
+  // Reauthorise after the provider read. create() compares the same snapshot again before saving.
+  const current = await refresh(principal);
+  if (current.user.username !== principal.user.username) throw new FigshareAdminError('stale_snapshot');
+  const details = projectReview(view, current.user.username, verified.effect);
+  const { previewId, expiresAt } = await adminPreviews(current, oid).create(input, verified);
+  return reviewSchema.parse({ ...details, previewId, expiresAt: expiresAt.toISOString() });
 }
 
 function applied(correctionRef: string, action: Correction['action']): FigsharePreviewOutcome {
@@ -109,7 +130,7 @@ export async function figshareAdminOutcome(principal: FigshareAdminPrincipal, oi
     case 'applying': {
       const row = await getSyncStore().get(oid).catch(() => null);
       if (!row || row.brandId !== current.brandId) return { state: 'unresolved' };
-      const { action } = preview.review.input;
+      const { action } = preview;
       const evidence = row.corrections?.find(entry => entry.correctionRef === previewId);
       if (evidence && evidence.actorId === current.user.id && evidence.action === action)
         return finish(previews, previewId, applied(previewId, action));
@@ -118,11 +139,12 @@ export async function figshareAdminOutcome(principal: FigshareAdminPrincipal, oi
   }
 }
 
-export async function applyFigshareAdmin(principal: FigshareAdminPrincipal, oid: string, previewId: string): Promise<Result> {
+export async function applyFigshareAdmin(principal: FigshareAdminPrincipal, oid: string, previewId: string,
+  enabledActions?: readonly Correction['action'][]): Promise<Result> {
   const previews = adminPreviews(principal, oid);
   let review;
   try {
-    review = await previews.claim(previewId);
+    review = await previews.claim(previewId, enabledActions);
   } catch (error) {
     if (error instanceof FigshareAdminError && error.code === 'stale_snapshot')
       return figshareAdminOutcome(principal, oid, previewId);
@@ -133,6 +155,8 @@ export async function applyFigshareAdmin(principal: FigshareAdminPrincipal, oid:
   try {
     const current = await refresh(principal);
     const view = await loadAdminView(current, oid, review.input.snapshot);
+    if (review.actor !== undefined && review.actor !== current.user.username)
+      throw new FigshareAdminError('stale_snapshot');
     const request = correction(view, review.input);
     await commitCorrection(current, request, view.state, {
       previewId, review, auditAction: request.action,
@@ -140,10 +164,10 @@ export async function applyFigshareAdmin(principal: FigshareAdminPrincipal, oid:
       checkRecord: record => adminView(current, oid, record, view.state, review.input.snapshot)
     });
   } catch (error) {
-    // Only definitive failures may erase the review. A lost Mongo reply could follow a successful CAS.
+    // Only definitive failures may record rejection. A lost Mongo reply could follow a successful CAS.
     const code = error instanceof FigshareAdminError ? error.code :
       error instanceof FigshareLeaseLost ? 'stale_snapshot' :
-      error instanceof FigshareHttpError ? 'provider_unavailable' :
+      error instanceof FigshareHttpError ? providerFailure(error) :
       error instanceof FigshareRepairRequired ? 'evidence_unmet' :
       error instanceof MongoServerError && error.code === 11000 ? 'duplicate_binding' : null;
     if (!code) return figshareAdminOutcome(principal, oid, previewId);

@@ -14,7 +14,8 @@ import { validateApiContractRequest } from '../../../src/policies/validateApiCon
 import { adminOids, installFigshareAdminFixture } from '../../fixtures/figshare-admin.fixtures';
 import { ensureFigshareQueueIndexes } from '../../../src/services/figshare-v2/admin-queue-indexes';
 import { mongoQueueRecords, type QueueRead } from '../../../src/services/figshare-v2/admin-queue-mongo';
-import { inspectionSchema, queueSchema, reconciliationSchema } from '../../../src/services/figshare-v2/admin-panel';
+import { inspectionSchema, queueSchema, reconciliationSchema, reviewSchema } from '../../../src/services/figshare-v2/admin-panel';
+import { MongoFigshareAdminPreviewStore } from '../../../src/services/figshare-v2/admin-preview-store';
 import { loadAdminView, resolveAdminReceipt } from '../../../src/services/figshare-v2/admin-inspection';
 import { figshareLiveSummary } from '../../../src/services/figshare-v2/status';
 import { fc, budget } from '../../services/figshare-v2/properties';
@@ -184,6 +185,7 @@ mongoDescribe('Figshare administration web authority', function () {
   let client: MongoClient;
   let db: Db;
   let f: Awaited<ReturnType<typeof installFigshareAdminFixture>>;
+  let previews: MongoFigshareAdminPreviewStore;
   let translation: unknown;
   let accounts: sinon.SinonSpy;
   let records: sinon.SinonSpy;
@@ -197,6 +199,8 @@ mongoDescribe('Figshare administration web authority', function () {
     readsAllowed = false;
     f = await installFigshareAdminFixture(db);
     f.config.administrationEnabled = true;
+    previews = new MongoFigshareAdminPreviewStore(db);
+    Object.assign(f.services.RecordsService.getFigshareIntentStorage(), { getFigshareAdminPreviewStore: () => previews });
     translation = Reflect.get(globalThis, 'TranslationService');
     Reflect.set(globalThis, 'TranslationService', { t: (value: string) => value });
     accounts = sinon.spy(f.services.UsersService, 'getUserWithId');
@@ -321,17 +325,413 @@ mongoDescribe('Figshare administration web authority', function () {
     assert.equal(result.code, 'service_unavailable');
   });
 
-  it('uses only a fresh session principal and checks each authorised record before the unavailable stub', async () => {
-    const view = sinon.spy(f.services.RecordsService, 'hasViewAccess');
-    const edit = sinon.spy(f.services.RecordsService, 'hasEditAccess');
-    for (const action of actions.slice(2)) {
-      const result = await call(action);
-      assert.equal(result.status, 503);
-      assert.equal(result.code, 'service_unavailable');
-      assert.deepEqual(getFigshareAdminPrincipal(result.req), { user: f.users.admin, brandId: f.home.id });
+  describe('reviewed resume', () => {
+    beforeEach(() => { readsAllowed = true; });
+    async function input(oid: string) {
+      const panel = await call('inspect', { oid });
+      return { ...resume, snapshot: inspectionSchema.parse(panel.body?.data).snapshot };
     }
-    assert.equal(view.callCount, actions.length - 2);
-    assert.equal(edit.callCount, actions.length - 2);
+    async function review(oid: string) {
+      const response = await call('preview', { oid, body: await input(oid) });
+      assert.equal(response.status, 200, response.code);
+      return reviewSchema.parse(response.body?.data);
+    }
+    const apply = (oid: string, previewId: string) => call('apply', { oid, body: { previewId } });
+    const outcome = (oid: string, previewId: string) => call('outcome', { oid, body: { previewId } });
+    const success = (correctionRef: string) => ({ state: 'applied', correctionRef, effect: 'sync_queued', refresh: true });
+
+    for (const failed of [false, true]) {
+      it('binds the reviewed provider account for unbound ' + (failed ? 'failed' : 'queued') + ' work', async () => {
+        const oid = adminOids.noRow;
+        await f.store.importSource(oid, f.home.id, f.intent);
+        if (failed) {
+          await f.records.updateOne({ redboxOid: oid }, { $set: { figshareSyncIntent: f.intent } });
+          await f.store.change(oid, row => { row.status = 'failed'; row.work.sync.dueAt = null; });
+        }
+        const before = await f.store.get(oid);
+        const data = await review(oid);
+        const stored = await previews.lookup({ userId: f.users.admin.id, brandId: f.home.id, oid }, data.previewId);
+        assert.equal(stored?.state, 'ready');
+        assert.equal(stored.review.accountId, String(f.remote.account.id));
+        assert.ok(Object.isFrozen(stored.review));
+        assert.doesNotMatch(JSON.stringify(data), /accountId|ownerId/);
+        f.remote.account.id++;
+        const denied = await apply(oid, data.previewId);
+        assert.equal(denied.status, 422);
+        assert.equal(denied.code, 'account_mismatch');
+        assert.deepEqual((await outcome(oid, data.previewId)).body?.data, { state: 'rejected', code: 'account_mismatch' });
+        const after = await f.store.get(oid);
+        assert.deepEqual(after?.work, before?.work);
+        assert.equal(after?.status, before?.status);
+        assert.equal(after?.nextActionAt, before?.nextActionAt);
+        assert.equal(after?.corrections, undefined);
+        assert.equal(after?.leaseOwner, null);
+        assert.deepEqual(f.requests.map(r => r.path), ['/account', '/account']);
+      });
+    }
+
+    for (const [providerStatus, payload, status, code] of [
+      [200, null, 422, 'evidence_unmet'],
+      [429, { message: 'private upstream error' }, 429, 'rate_limited']
+    ] as const) {
+      it('rejects ' + code + ' at preview and apply, scrubs the review and retains the outcome', async () => {
+        const oid = adminOids.metadata;
+        const before = await f.store.get(oid);
+        const { previewId } = await review(oid);
+        f.remote.failures.set('/account', { status: providerStatus, body: payload });
+        const preview = await call('preview', { oid, body: await input(oid) });
+        const applied = await apply(oid, previewId);
+        const result = await outcome(oid, previewId);
+        assert.deepEqual(result.body?.data, { state: 'rejected', code });
+        const { paths } = buildOpenApiDocument(figshareAdminApiRoutes, { title: 'Figshare', version: '1' });
+        const ajv = new Ajv({ validateFormats: false });
+        for (const [action, response] of [['preview', preview], ['apply', applied], ['outcome', result]] as const) {
+          if (action !== 'outcome') {
+            assert.equal(response.status, status);
+            assert.equal(response.code, code);
+          }
+          assert.doesNotMatch(JSON.stringify(response.body), /private upstream error|Case 123/);
+          const path = routeFor(action).path.replace(/:(\w+)/g, '{$1}');
+          const operation = paths[path].post as {
+            responses: Record<string, { content: { 'application/json': { schema: object } } }>;
+          };
+          assert.ok(ajv.validate(operation.responses[response.status].content['application/json'].schema, response.body),
+            ajv.errorsText());
+        }
+        const stored = await db.collection('figshareadminpreview').findOne({ oid });
+        assert.equal(stored?.state, 'rejected');
+        assert.ok(stored.retainUntil instanceof Date && stored.retainUntil.getTime() > Date.now());
+        assert.ok(!('review' in stored) && !('nonce' in stored));
+        assert.equal(await db.collection('figshareadminpreview').countDocuments(), 1);
+        const after = await f.store.get(oid);
+        assert.equal(after?.corrections, undefined);
+        assert.deepEqual(after?.work, before?.work);
+        assert.deepEqual(after?.pendingMetadata, before?.pendingMetadata);
+      });
+    }
+
+    it('shows a dotted username while withholding JWTs, credentials and dotted text in other fields', async () => {
+      const oid = adminOids.metadata;
+      const name = 'sam.jo.admin';
+      await f.records.updateOne({ redboxOid: oid }, { $set: { 'metadata.title': name } });
+      for (const username of [name, 'eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxIn0.signed', f.config.connection.token]) {
+        f.users.admin.username = username;
+        await f.records.updateOne({ redboxOid: oid }, { $set: { 'authorization.edit': [username] } });
+        const response = await call('preview', { oid, body: await input(oid) });
+        if (username === name) {
+          assert.equal(response.status, 200);
+          const data = reviewSchema.parse(response.body?.data);
+          assert.equal(data.actor, name);
+          assert.equal(data.target.title, null);
+          assert.deepEqual((await apply(oid, data.previewId)).body?.data, success(data.previewId));
+          const inspected = inspectionSchema.parse((await call('inspect', { oid })).body?.data);
+          assert.equal(inspected.history.corrections[0].actor, name);
+        } else {
+          assert.equal(response.code, 'evidence_unmet');
+          assert.ok(!JSON.stringify(response.body).includes(username));
+        }
+      }
+    });
+
+    it('uses the inspected effective status for an unimported save and an unfinished terminal repair', async () => {
+      await f.records.updateOne({ redboxOid: adminOids.observed }, {
+        $set: { 'figshareSyncIntent.generation': 18, 'figshareSyncIntent.pending': true }
+      });
+      await f.store.change(adminOids.publication, row => {
+        row.status = 'waiting';
+        row.error = { kind: 'sync', terminal: true, category: 'repair', message: 'synthetic failure',
+          count: 1, firstAt: f.intent.requestedAt, lastAt: f.intent.requestedAt };
+      });
+      for (const [oid, expected] of [[adminOids.observed, 'queued'], [adminOids.publication, 'repair_required']]) {
+        const panel = inspectionSchema.parse((await call('inspect', { oid })).body?.data);
+        assert.equal(panel.summary.status, expected);
+        const preview = await call('preview', { oid, body: { ...resume, snapshot: panel.snapshot } });
+        assert.equal(reviewSchema.parse(preview.body?.data).before.status, panel.summary.status);
+      }
+    });
+
+    it('requires a fresh review if the displayed actor changes even with the same user ID and access', async () => {
+      const oid = adminOids.metadata;
+      await f.records.updateOne({ redboxOid: oid }, { $set: { 'authorization.edit': ['admin', 'renamed'] } });
+      const { previewId } = await review(oid);
+      const before = await f.store.get(oid);
+      f.users.admin.username = 'renamed';
+      const response = await apply(oid, previewId);
+      assert.equal(response.status, 409);
+      assert.equal(response.code, 'stale_snapshot');
+      assert.deepEqual(await f.store.get(oid), before);
+    });
+
+    it('serialises two authorised operators reviewing the same revision through separate sessions', async () => {
+      const oid = adminOids.metadata;
+      await f.records.updateOne({ redboxOid: oid }, { $set: { 'authorization.edit': ['admin', 'viewer'] } });
+      const first = await review(oid);
+      const session = { oid, account: 'viewer' as const };
+      const { snapshot } = inspectionSchema.parse((await call('inspect', session)).body?.data);
+      const second = await call('preview', { ...session, body: { ...resume, snapshot } });
+      const { actor, previewId } = reviewSchema.parse(second.body?.data);
+      assert.equal(actor, 'viewer');
+      const results = await Promise.all([apply(oid, first.previewId), call('apply', { ...session, body: { previewId } })]);
+      assert.deepEqual(results.map(r => r.status).sort(), [200, 409]);
+      assert.equal(results.find(r => r.status === 409)?.code, 'stale_snapshot');
+      const row = await f.store.get(oid);
+      assert.equal(row?.work.sync.requested, 2);
+      assert.equal(row.corrections?.length, 1);
+      assert.equal(f.requests.length, 3);
+    });
+
+    for (const change of ['save', 'edit', 'role', 'edit during verification']) {
+      it('refuses changed access or record state after review on ' + change, async () => {
+        const oid = adminOids.metadata;
+        const { previewId } = await review(oid);
+        const before = await f.store.get(oid);
+        const revoke = () => f.records.updateOne({ redboxOid: oid }, { $set: { 'authorization.edit': [] } });
+        if (change === 'save') await f.records.updateOne({ redboxOid: oid }, { $inc: { recordVersion: 1 } });
+        if (change === 'role') f.users.admin.roles = [];
+        if (change === 'edit') await revoke();
+        if (change === 'edit during verification') {
+          const getMeta = f.services.RecordsService.getMeta;
+          f.services.RecordsService.getMeta = async target => {
+            if (f.requests.length === 2) await revoke();
+            return getMeta(target);
+          };
+        }
+        const response = await apply(oid, previewId);
+        assert.equal(response.status, change === 'save' ? 409 : change === 'role' ? 403 : 404);
+        const after = await f.store.get(oid);
+        assert.equal(after?.leaseOwner, null);
+        assert.equal(after?.corrections, undefined);
+        assert.deepEqual(after?.work, before?.work);
+        assert.equal(f.requests.length, change === 'edit during verification' ? 2 : 1);
+      });
+    }
+
+    it('keeps a known outcome indistinguishable from an unknown ID after a brand change', async () => {
+      const oid = adminOids.metadata;
+      const { previewId } = await review(oid);
+      assert.deepEqual((await apply(oid, previewId)).body?.data, success(previewId));
+      f.users.admin.roles.push(f.other.roles[0]);
+      await f.records.updateOne({ redboxOid: oid }, { $set: { 'metaMetadata.brandId': f.other.id } });
+      for (const id of [previewId, randomBytes(32).toString('base64url')]) {
+        const r = await call('outcome', { oid, brand: 'south', body: { previewId: id } });
+        assert.deepEqual(r.body?.data, { state: 'unresolved' });
+      }
+    });
+
+    it('projects the current actor and verified changes into closed OpenAPI envelopes', async () => {
+      const oid = adminOids.metadata;
+      const body = await input(oid);
+      const preview = await call('preview', { oid, body });
+      assert.deepEqual(getFigshareAdminPrincipal(preview.req), { user: f.users.admin, brandId: f.home.id });
+      const data = reviewSchema.parse(preview.body?.data);
+      assert.equal(data.actor, f.users.admin.username);
+      assert.ok(Date.parse(data.expiresAt) > Date.now());
+      assert.deepEqual(data.target, { oid, title: 'Synthetic ' + oid, articleId: '52' });
+      assert.deepEqual(data.before, { status: 'repair_required', syncRequested: 1, pendingCreation: false,
+        pendingPublication: false, pendingMetadata: true, fileReceipts: 0 });
+      assert.deepEqual(data.after, { ...data.before, status: 'queued', syncRequested: 2 });
+      assert.deepEqual(data.checks, ['record_access', 'sync_policy', 'account_verified']);
+      assert.deepEqual(data.warnings, ['evidence_retained', 'repair_possible']);
+      assert.deepEqual(data.work, { kind: 'sync', increment: 1 });
+      assert.equal(data.nextStep, 'await_worker');
+      const { previewId } = data;
+      for (const route of ['apply', 'outcome'] as const) {
+        assert.equal((await call(route, { oid, body: { ...body, previewId } })).status, 400);
+        assert.equal((await call(route, { oid, body: { previewId, reason: 'changed' } })).status, 400);
+      }
+      const pending = await outcome(oid, previewId);
+      assert.deepEqual(pending.body?.data, { state: 'pending' });
+      const saved = await apply(oid, previewId);
+      const recovered = await outcome(oid, previewId);
+      assert.deepEqual(saved.body?.data, success(previewId));
+      assert.deepEqual(recovered.body?.data, success(previewId));
+      const { paths } = buildOpenApiDocument(figshareAdminApiRoutes, { title: 'Figshare', version: '1' });
+      const ajv = new Ajv({ validateFormats: false });
+      for (const [action, response] of [['preview', preview], ['apply', saved], ['outcome', pending], ['outcome', recovered]] as const) {
+        const path = routeFor(action).path.replace(/:(\w+)/g, '{$1}');
+        const operation = paths[path].post as {
+          responses: Record<string, { content: { 'application/json': { schema: object } } }>;
+        };
+        const schema = operation.responses[200].content['application/json'].schema;
+        assert.ok(ajv.validate(schema, response.body), ajv.errorsText());
+        assert.doesNotMatch(JSON.stringify(response.body), /synthetic-|Case 123|policyId|attempt|condition|snapshot|accountId/);
+      }
+    });
+
+    for (const oid of [adminOids.draft, adminOids.publication, adminOids.metadata, adminOids.upload]) {
+      it('queues only sync and retains all evidence for ' + oid, async () => {
+        const record = await f.records.findOne({ redboxOid: oid });
+        const before = await f.store.get(oid);
+        assert.ok(before);
+        const { previewId } = await review(oid);
+        assert.deepEqual(await f.store.get(oid), before);
+        assert.deepEqual((await apply(oid, previewId)).body?.data, success(previewId));
+        const saved = await f.store.get(oid);
+        assert.ok(saved);
+        assert.equal(saved.status, 'queued');
+        assert.ok(saved.work.sync.dueAt);
+        assert.deepEqual(saved.work, { ...before.work, sync: { ...before.work.sync,
+          requested: before.work.sync.requested + 1, dueAt: saved.work.sync.dueAt } });
+        for (const key of ['binding', 'create', 'createGeneration', 'createRequest', 'publish', 'pendingMetadata', 'receipts'] as const)
+          assert.deepEqual(saved[key], before[key]);
+        assert.deepEqual(await f.records.findOne({ redboxOid: oid }), record);
+        assert.equal(saved.corrections?.length, 1);
+        assert.equal(saved.corrections[0].reason, resume.reason);
+        assert.deepEqual(f.requests.map(r => r.method + ' ' + r.path), ['GET /account', 'GET /account']);
+      });
+    }
+
+    it('commits once for simultaneous double submit and two tabs reviewing the same revision', async () => {
+      const oid = adminOids.metadata;
+      const [a, b] = await Promise.all([review(oid), review(oid)]);
+      const ids = [a.previewId, b.previewId];
+      const results = await Promise.all(ids.flatMap(id => [apply(oid, id), apply(oid, id)]));
+      assert.ok(results.every(r => r.status === 200 || r.code === 'stale_snapshot'));
+      const row = await f.store.get(oid);
+      assert.equal(row?.work.sync.requested, 2);
+      assert.equal(row.corrections?.length, 1);
+      const winner = row.corrections[0].correctionRef!;
+      assert.ok(ids.includes(winner));
+      assert.deepEqual((await apply(oid, winner)).body?.data, success(winner));
+      const loser = ids.find(id => id !== winner)!;
+      assert.equal((await apply(oid, loser)).status, 409);
+      assert.deepEqual((await outcome(oid, loser)).body?.data, { state: 'rejected', code: 'stale_snapshot' });
+      assert.deepEqual(await f.store.get(oid), row);
+      assert.equal(f.requests.length, 3);
+    });
+
+    it('refuses absent and cleanup-only policies and invalidates a review when sync policy disappears', async () => {
+      const oid = adminOids.metadata;
+      const stale = await input(oid);
+      const { previewId } = await review(oid);
+      await f.store.change(oid, row => { row.work.sync.policies[0].kind = 'cleanup'; });
+      const before = await f.store.get(oid);
+      assert.equal((await call('preview', { oid, body: stale })).code, 'stale_snapshot');
+      for (const target of [oid, adminOids.noRow]) {
+        const denied = await call('preview', { oid: target, body: await input(target) });
+        assert.equal(denied.status, 422);
+        assert.equal(denied.code, 'missing_sync_policy');
+      }
+      assert.equal((await apply(oid, previewId)).code, 'stale_snapshot');
+      assert.deepEqual(await f.store.get(oid), before);
+      assert.equal(await f.store.get(adminOids.noRow), null);
+      assert.equal(await db.collection('figshareadminpreview').countDocuments(), 1);
+      assert.equal(f.requests.length, 1);
+    });
+
+    it('refuses an existing policy-free review at apply even when its snapshot still matches', async () => {
+      const oid = adminOids.noRow;
+      const scope = { userId: f.users.admin.id, brandId: f.home.id, oid };
+      const { previewId } = await previews.insert(scope, {
+        input: { ...await input(oid), action: 'resume' }, syncRevision: null
+      });
+      const denied = await apply(oid, previewId);
+      assert.equal(denied.status, 422);
+      assert.equal(denied.code, 'missing_sync_policy');
+      assert.deepEqual((await outcome(oid, previewId)).body?.data, { state: 'rejected', code: 'missing_sync_policy' });
+      assert.equal(await f.store.get(oid), null);
+      assert.deepEqual(f.requests, []);
+    });
+
+    it('blocks a busy row and rechecks the account under the lease before queuing work', async () => {
+      const oid = adminOids.draft;
+      await f.store.change(oid, row => { row.leaseUntil = Date.now() + 60000; row.leaseOwner = 'worker'; });
+      const busy = await call('preview', { oid, body: await input(oid) });
+      assert.equal(busy.status, 409);
+      assert.equal(busy.code, 'lease_active');
+      assert.deepEqual(f.requests, []);
+      await f.store.release(oid, 'worker');
+      const { previewId } = await review(oid);
+      const before = await f.store.get(oid);
+      f.remote.account.id++;
+      const refused = await apply(oid, previewId);
+      assert.equal(refused.status, 422);
+      assert.equal(refused.code, 'account_mismatch');
+      assert.deepEqual((await outcome(oid, previewId)).body?.data, { state: 'rejected', code: 'account_mismatch' });
+      assert.equal((await call('preview', { oid, body: await input(oid) })).code, 'account_mismatch');
+      const after = await f.store.get(oid);
+      assert.deepEqual(after?.work, before?.work);
+      assert.deepEqual(after?.create, before?.create);
+      assert.equal(after?.corrections, undefined);
+      assert.equal(await db.collection('figshareadminpreview').countDocuments(), 1);
+    });
+
+    it('redacts draft evidence and provider diagnostics from reviews, failures and logs', async () => {
+      const oid = adminOids.draft;
+      const title = f.remote.articles.draft.title;
+      await f.records.updateOne({ redboxOid: oid }, { $set: { 'metadata.title': title } });
+      const data = await review(oid);
+      assert.equal(data.target.title, null);
+      const diagnostic = randomUUID();
+      f.remote.failures.set('/account', { status: 503, body: { code: diagnostic, message: title } });
+      const failed = await call('preview', { oid, body: await input(oid) });
+      const rejected = await apply(oid, data.previewId);
+      for (const response of [failed, rejected]) {
+        assert.equal(response.status, 503);
+        assert.equal(response.code, 'provider_unavailable');
+      }
+      const log = f.services.sails.log;
+      const visible = JSON.stringify([data, failed.body, rejected.body, log.debug.args, log.warn.args, log.error.args]);
+      for (const secret of [diagnostic, 'ReDBox draft', 'synthetic-hidden-draft', f.config.connection.token, resume.reason])
+        assert.ok(!visible.includes(secret));
+      assert.equal((await f.store.get(oid))?.corrections, undefined);
+    });
+
+    it('recovers a lost outcome write from the correction without another apply or provider call', async () => {
+      const oid = adminOids.publication;
+      const { previewId } = await review(oid);
+      sinon.stub(previews, 'finish').onFirstCall().rejects(new Error('lost reply')).callThrough();
+      assert.deepEqual((await apply(oid, previewId)).body?.data, { state: 'unresolved' });
+      const row = await f.store.get(oid);
+      assert.equal(row?.work.sync.requested, 2);
+      for (let i = 0; i < 2; i++) assert.deepEqual((await outcome(oid, previewId)).body?.data, success(previewId));
+      assert.deepEqual(await f.store.get(oid), row);
+      assert.equal(f.requests.length, 2);
+    });
+
+    it('limits outcome disclosure to the reviewing user and record with current edit rights', async () => {
+      const oid = adminOids.metadata;
+      await f.records.updateOne({ redboxOid: oid }, { $set: { 'authorization.edit': ['admin', 'viewer'] } });
+      const { previewId } = await review(oid);
+      for (const action of ['apply', 'outcome'] as const) {
+        for (const options of [{ oid, account: 'viewer' }, { oid: adminOids.upload }] as const) {
+          const result = await call(action, { ...options, body: { previewId } });
+          assert.deepEqual(result.body?.data, { state: 'unresolved' });
+        }
+      }
+      assert.deepEqual((await apply(oid, previewId)).body?.data, success(previewId));
+      await f.records.updateOne({ redboxOid: oid }, { $set: { 'authorization.edit': [] } });
+      assert.equal((await outcome(oid, previewId)).status, 404);
+      assert.equal((await apply(oid, previewId)).status, 404);
+    });
+
+    it('refuses expired reviews and reports their outcome without a claim', async () => {
+      const oid = adminOids.draft;
+      const { previewId } = await review(oid);
+      await db.collection<{ _id: string }>('figshareadminpreview').updateOne({ _id: previewId },
+        { $set: { expiresAt: new Date(Date.now() - 1000) } });
+      const result = await apply(oid, previewId);
+      assert.equal(result.status, 409);
+      assert.equal(result.code, 'preview_expired');
+      assert.deepEqual((await outcome(oid, previewId)).body?.data, { state: 'expired' });
+      assert.equal(f.requests.length, 1);
+    });
+
+    it('keeps later corrections unavailable even if an internal preview already exists', async () => {
+      const oid = adminOids.metadata;
+      const command = { ...await input(oid), action: 'confirm-metadata-settlement' as const,
+        acknowledgements: { workerStopped: true as const, providerConfirmed: true as const } };
+      const result = await call('preview', { oid, body: command });
+      assert.equal(result.status, 503);
+      assert.equal(result.code, 'action_unavailable');
+      const before = await f.store.get(oid);
+      const scope = { userId: f.users.admin.id, brandId: f.home.id, oid };
+      const { previewId } = await previews.insert(scope, { input: command, syncRevision: before!.revision });
+      assert.equal((await apply(oid, previewId)).code, 'action_unavailable');
+      assert.equal((await previews.lookup(scope, previewId))?.state, 'ready');
+      assert.deepEqual(await f.store.get(oid), before);
+      assert.deepEqual(f.requests, []);
+    });
   });
 
   describe('authorised Figshare queue', () => {

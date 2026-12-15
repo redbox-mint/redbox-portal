@@ -267,8 +267,8 @@ function applyEffect(state: FigshareSyncModel, effect: CorrectionEffect, config:
 async function verifyAccount(record: RecordModel, config: ResolvedFigsharePublishingConfigData,
   state: FigshareSyncModel | null, signal?: AbortSignal) {
   const client = adminClient(record, config);
-  const account = await readOnly(undefined, () => client.getAccount!(), signal ? { signal } : {});
-  const accountId = providerId(account.id);
+  const account = await readOnly(undefined, () => client.getAccount!(), { recovery: true, ...(signal ? { signal } : {}) });
+  const accountId = providerId(account?.id);
   const namespace = apiNamespace(config);
   if (state?.binding && (state.binding.namespace !== namespace || state.binding.accountId !== accountId))
     throw new FigshareAdminError('account_mismatch');
@@ -282,18 +282,22 @@ function bindingEvidence(effect: CorrectionEffect, verified: Verification): NonN
     articleId: providerId(effect.articleId), ownerId: effect.ownerId };
 }
 
+export function providerFailure(error: FigshareHttpError) {
+  return error.statusCode === 429 ? 'rate_limited' : 'provider_unavailable';
+}
+
 /** The same account, owner and article checks run when creating the review and under the lease. */
-export async function reviewArticleBinding(record: RecordModel, state: FigshareSyncModel | null,
-  request: Extract<Correction, { action: 'link' | 'relink' }>) {
+export async function reviewCorrection(record: RecordModel, state: FigshareSyncModel | null, request: Correction) {
   const brandId = record.metaMetadata.brandId;
   checkAdminState(state, brandId, request.action);
   const plan = planCorrection(request, state);
   try {
     const verified = await verifyAccount(record, configuration(record), state);
     const effect = await verifyCorrection(plan, state?.binding, verified, { brandId });
-    return bindingEvidence(effect, verified);
+    const binding = effect.action === 'link' || effect.action === 'relink' ? bindingEvidence(effect, verified) : undefined;
+    return { effect, accountId: verified.accountId, binding };
   } catch (error) {
-    if (error instanceof FigshareHttpError) throw new FigshareAdminError('provider_unavailable');
+    if (error instanceof FigshareHttpError) throw new FigshareAdminError(providerFailure(error));
     if (error instanceof FigshareRepairRequired) throw new FigshareAdminError('evidence_unmet');
     throw error;
   }
@@ -345,6 +349,9 @@ export async function commitCorrection(
       if (remaining <= 0) throw new FigshareAdminError('stale_snapshot');
       const signal = AbortSignal.timeout(remaining);
       const verified = await verifyAccount(fresh, configuration(fresh), state, signal);
+      // A failed first sync can have neither a binding nor a draft to identify its account.
+      if (!('cli' in commit) && request.action === 'resume' && verified.accountId !== commit.review.accountId)
+        throw new FigshareAdminError('account_mismatch');
       // Check access again before reading the article, including after a slow account read.
       if (request.action === 'confirm-publication-return') await reload();
       const effect = await verifyCorrection(plan, state.binding, verified, 'cli' in commit ? commit.cli.legacy : { brandId }, signal);
@@ -424,7 +431,7 @@ export async function previewFigshareAdmin(principal: FigshareAdminPrincipal, in
     return { ok: true, decision };
   } catch (error) {
     if (error instanceof FigshareAdminError) return { ok: false, reason: error.code };
-    if (error instanceof FigshareHttpError) return { ok: false, reason: 'provider_unavailable' };
+    if (error instanceof FigshareHttpError) return { ok: false, reason: providerFailure(error) };
     if (error instanceof FigshareRepairRequired) return { ok: false, reason: 'evidence_unmet' };
     return { ok: false, reason: 'service_unavailable' };
   }

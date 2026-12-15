@@ -2,7 +2,7 @@ import { figshareAdminPreviewInput, type FigshareAdminPreviewInput } from '../..
 import { FigshareAdminError, type FigshareAdminPrincipal } from './admin-decision';
 import { loadAdminView } from './admin-inspection';
 import type { FigsharePreviewOutcome } from './admin-preview-store';
-import { loadFigshareAdminRecord, reviewArticleBinding } from './admin-record';
+import { loadFigshareAdminRecord, reviewCorrection } from './admin-record';
 
 /** Use a refreshed session principal. A preview ID alone confers no authority. */
 export function adminPreviews(principal: FigshareAdminPrincipal, oid: string) {
@@ -10,17 +10,21 @@ export function adminPreviews(principal: FigshareAdminPrincipal, oid: string) {
   if (!store) throw new FigshareAdminError('service_unavailable');
   const scope = { userId: principal.user.id, brandId: principal.brandId, oid };
   return {
-    /** Link preflight captures the verified target in the review. No action requests work here. */
-    async create(input: FigshareAdminPreviewInput) {
+    /** HTTP has already verified the provider. Internal callers can also request a preflight here. */
+    async create(input: FigshareAdminPreviewInput, verified?: Awaited<ReturnType<typeof reviewCorrection>>) {
       const parsed = figshareAdminPreviewInput.safeParse(input);
       if (!parsed.success) throw new FigshareAdminError('invalid_input');
       const command = parsed.data;
       const { record, state } = await loadAdminView(principal, oid, command.snapshot);
-      const review = { input: command, syncRevision: state?.revision ?? null };
-      if (command.action !== 'link' && command.action !== 'relink') return store.insert(scope, review);
-      const binding = await reviewArticleBinding(record, state, { oid, action: command.action, ...command.arguments });
-      await loadAdminView(principal, oid, command.snapshot);
-      return store.insert(scope, { ...review, binding });
+      const review = { input: command, syncRevision: state?.revision ?? null, actor: principal.user.username };
+      if (!verified && (command.action === 'resume' || command.action === 'link' || command.action === 'relink')) {
+        verified = await reviewCorrection(record, state, command.action === 'resume' ? { oid, action: command.action } :
+          { oid, action: command.action, ...command.arguments });
+        await loadAdminView(principal, oid, command.snapshot);
+      }
+      if (!verified) return store.insert(scope, review);
+      if (verified.effect.action !== command.action) throw new FigshareAdminError('invalid_input');
+      return store.insert(scope, { ...review, accountId: verified.accountId, ...(verified.binding && { binding: verified.binding }) });
     },
 
     /** Internal recovery lookup. Never return the review itself in an HTTP outcome. */
@@ -29,7 +33,7 @@ export function adminPreviews(principal: FigshareAdminPrincipal, oid: string) {
       return store.lookup(scope, previewId);
     },
 
-    async claim(previewId: string) {
+    async claim(previewId: string, enabledActions?: readonly FigshareAdminPreviewInput['action'][]) {
       const current = await store.lookup(scope, previewId);
       if (current?.state !== 'ready') return null;
       const { review } = current;
@@ -44,6 +48,7 @@ export function adminPreviews(principal: FigshareAdminPrincipal, oid: string) {
           await store.cancel(scope, previewId);
         throw error;
       }
+      if (enabledActions && !enabledActions.includes(review.input.action)) throw new FigshareAdminError('action_unavailable');
       // Only this winner may attempt the lease. Recheck evidence again under the lease.
       return await store.claim(scope, previewId, review) ? review : null;
     },

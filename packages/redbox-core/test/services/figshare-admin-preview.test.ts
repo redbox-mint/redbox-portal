@@ -218,10 +218,12 @@ mongoDescribe('Figshare administration previews', function () {
     const { previewId } = await previews().create(await input());
     const attempts = await Promise.all(Array.from({ length: 16 }, () => previews().claim(previewId)));
     assert.equal(attempts.filter(Boolean).length, 1);
-    await collection().updateOne({ _id: previewId }, { $set: { expiresAt: new Date(0), claimedAt: new Date(1) } });
+    await collection().updateOne({ _id: previewId }, { $set: { expiresAt: new Date(0), claimedAt: new Date(Date.now() - 3600000) } });
     const applying = await previews().lookup(previewId);
     assert.equal(applying?.state, 'applying');
-    assert.deepEqual(applying.review, attempts.find(Boolean));
+    assert.equal(applying.action, 'link');
+    const stored = await collection().findOne({ _id: previewId });
+    assert.ok(stored && !('review' in stored) && !('nonce' in stored));
     assert.equal(await previews().claim(previewId), null);
     assert.equal(await previews().cancel(previewId), false);
     const result = { state: 'applied', correctionRef: 'correction-1', effect: 'article_bound' } as const;
@@ -229,6 +231,19 @@ mongoDescribe('Figshare administration previews', function () {
     assert.equal(await previews().finish(previewId, { state: 'rejected', code: 'lease_active' }), false);
     assert.deepEqual(await previews().lookup(previewId), result);
     assert.equal(await previews().claim(previewId), null);
+  });
+
+  it('expires abandoned claims after 24 hours even before Mongo TTL cleanup without allowing replay', async () => {
+    const { previewId } = await previews().create(await input());
+    assert.ok(await previews().claim(previewId));
+    const index = (await collection().indexes()).find(i => i.key.claimedAt);
+    assert.equal(index?.expireAfterSeconds, 86400);
+    assert.deepEqual(index?.partialFilterExpression, { state: 'applying' });
+    await collection().dropIndex('claimedAt_1');
+    await collection().updateOne({ _id: previewId }, { $set: { claimedAt: new Date(1) } });
+    assert.equal(await previews().lookup(previewId), null);
+    assert.equal(await previews().claim(previewId), null);
+    assert.equal(await previews().finish(previewId, { state: 'rejected', code: 'stale_snapshot' }), false);
   });
 
   it('rejects invalid reason or action fields before storing a command', async () => {

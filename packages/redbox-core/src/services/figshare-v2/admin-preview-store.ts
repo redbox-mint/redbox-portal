@@ -17,6 +17,9 @@ export interface FigshareReview {
   readonly input: Readonly<FigshareAdminPreviewInput>;
   /** Null requires an exclusive first insert. The snapshot also covers the record, policies and configuration. */
   readonly syncRevision: number | null;
+  /** Server-verified evidence, including the account for a resume with no binding yet. */
+  readonly accountId?: string;
+  readonly actor?: string;
   /** Provider evidence captured by the server for link and relink, even if the operator omitted the owner. */
   readonly binding?: Readonly<Required<Pick<FigshareBinding, 'namespace' | 'articleId' | 'accountId' | 'ownerId'>>>;
 }
@@ -27,7 +30,7 @@ export type FigsharePreviewOutcome =
 
 export type FigsharePreview =
   | { state: 'ready'; review: FigshareReview; expiresAt: Date }
-  | { state: 'applying'; review: FigshareReview; claimedAt: Date }
+  | { state: 'applying'; action: FigshareReview['input']['action']; claimedAt: Date }
   | { state: 'expired' | 'cancelled' }
   | FigsharePreviewOutcome;
 
@@ -47,6 +50,7 @@ interface PreviewDocument extends FigsharePreviewScope {
   nonce?: string;
   review?: FigshareReview;
   claimedAt?: Date;
+  action?: FigshareReview['input']['action'];
   outcome?: FigsharePreviewOutcome;
   retainUntil?: Date;
 }
@@ -67,6 +71,8 @@ const terminal = { $in: ['applied', 'rejected', 'cancelled', 'expired'] } as con
 const unexpired = { $expr: { $gt: ['$expiresAt', '$$NOW'] } };
 const removeReview = { $unset: ['review', 'nonce'] };
 const retainUntil = { $add: ['$$NOW', retentionMs] };
+// A claim is never retried. Give even a crashed claimant a bounded recovery window.
+const recoverable = { $expr: { $gt: ['$claimedAt', { $subtract: ['$$NOW', retentionMs] }] } };
 
 /** Constructed by the Mongo storage adapter. No joins with records, sync state or audit history. */
 export class MongoFigshareAdminPreviewStore implements FigshareAdminPreviewStore {
@@ -80,6 +86,7 @@ export class MongoFigshareAdminPreviewStore implements FigshareAdminPreviewStore
     // _id is the unique opaque reference. Only unclaimed inputs expire on the short clock.
     await this.collection.createIndexes([
       { key: { expiresAt: 1 }, expireAfterSeconds: 0, partialFilterExpression: { state: 'ready' } },
+      { key: { claimedAt: 1 }, expireAfterSeconds: retentionMs / 1000, partialFilterExpression: { state: 'applying' } },
       { key: { retainUntil: 1 }, expireAfterSeconds: 0, partialFilterExpression: { state: terminal } }
     ]);
   }
@@ -105,22 +112,25 @@ export class MongoFigshareAdminPreviewStore implements FigshareAdminPreviewStore
       { $set: { state: 'expired', retainUntil: { $add: ['$expiresAt', retentionMs] } } }, removeReview
     ]);
     const row = await this.collection.findOne({ ...filter, $or: [
-      { state: 'ready', ...unexpired }, { state: 'applying' },
+      { state: 'ready', ...unexpired }, { state: 'applying', ...recoverable },
       { state: terminal, $expr: { $gt: ['$retainUntil', '$$NOW'] } }
     ] });
     if (!row) return null;
     switch (row.state) {
-      case 'ready':
       case 'applying': {
+        // Older claims retained the review. Verify its identifier before extracting the action.
+        const action = row.action ?? (row.review && row.nonce && identifier(scope, row.nonce, row.review) === previewId
+          ? row.review.input.action : undefined);
+        return action && row.claimedAt ? { state: row.state, action, claimedAt: row.claimedAt } : null;
+      }
+      case 'ready': {
         if (!row.review || !row.nonce || identifier(scope, row.nonce, row.review) !== previewId) return null;
         // The closed request schema has only these two nested objects, both with scalar fields.
         Object.freeze(row.review.input.arguments);
         Object.freeze(row.review.input.acknowledgements);
         Object.freeze(row.review.input);
         if (row.review.binding) Object.freeze(row.review.binding);
-        const review = Object.freeze(row.review);
-        if (row.state === 'ready') return { state: row.state, review, expiresAt: row.expiresAt };
-        return row.claimedAt ? { state: row.state, review, claimedAt: row.claimedAt } : null;
+        return { state: row.state, review: Object.freeze(row.review), expiresAt: row.expiresAt };
       }
       case 'expired':
       case 'cancelled':
@@ -132,9 +142,10 @@ export class MongoFigshareAdminPreviewStore implements FigshareAdminPreviewStore
   }
 
   async claim(scope: FigsharePreviewScope, previewId: string, expected: FigshareReview) {
+    // The winner already holds the immutable review. Recovery needs only the action and scoped ID.
     const result = await this.collection.updateOne({
       ...key(scope, previewId), state: 'ready', ...unexpired, review: { $eq: expected }
-    }, { $set: { state: 'applying' }, $currentDate: { claimedAt: true } });
+    }, [{ $set: { state: 'applying', action: '$review.input.action', claimedAt: '$$NOW' } }, removeReview]);
     return result.matchedCount === 1;
   }
 
@@ -151,7 +162,7 @@ export class MongoFigshareAdminPreviewStore implements FigshareAdminPreviewStore
     const resultFields = outcome.state === 'applied' ?
       { state: outcome.state, correctionRef: outcome.correctionRef, effect: outcome.effect } :
       { state: outcome.state, code: outcome.code };
-    const result = await this.collection.updateOne({ ...key(scope, previewId), state: 'applying' }, [
+    const result = await this.collection.updateOne({ ...key(scope, previewId), state: 'applying', ...recoverable }, [
       { $set: { state: outcome.state, outcome: { $literal: resultFields }, retainUntil } }, removeReview
     ]);
     return result.matchedCount === 1;

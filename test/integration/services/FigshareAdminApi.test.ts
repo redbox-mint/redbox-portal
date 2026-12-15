@@ -121,6 +121,97 @@ describe('Figshare administration HTTP routes', function () {
     }
   });
 
+  it('reviews and queues one resume, then recovers the result by ID without replay', async () => {
+    const oid = 'fa08-review-' + Date.now();
+    const url = '/default/rdmp/api/figshare-admin/records/' + oid;
+    const post = (suffix: string, body: object) => admin.post(url + '/' + suffix).set('X-CSRF-Token', csrf).send(body);
+    const store = new FigshareSyncStore(FigshareSync.getDatastore().manager);
+    const brandId = BrandingService.getDefault().id;
+    const calls: string[] = [];
+    let limited = false;
+    const server = createServer((req, res) => {
+      calls.push(req.method + ' ' + req.url);
+      res.setHeader('Content-Type', 'application/json');
+      res.statusCode = limited ? 429 : 200;
+      res.end(JSON.stringify(limited ? { message: 'synthetic-provider-error' } : { id: 1 }));
+    });
+    await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
+    config.enabled = true;
+    config.connection.token = 'synthetic-loopback';
+    config.connection.baseUrl = 'http://127.0.0.1:' + (server.address() as AddressInfo).port;
+    try {
+      await Record.create({
+        redboxOid: oid, metaMetadata: { brandId, type: 'rdmp' }, metadata: { title: 'Resume fixture' },
+        authorization: { view: ['admin'], edit: ['admin'], viewRoles: [], editRoles: [] }
+      });
+      const review = async () => ({
+        ...cases[1][1], snapshot: (await admin.get(url).expect(200)).body.data.snapshot, reason: '  Support case 208  '
+      });
+      const denied = await post('previews', await review()).expect(422);
+      assert.equal(denied.body.errors[0].code, 'missing_sync_policy');
+      assert.equal(await store.get(oid), null);
+      assert.deepEqual(calls, []);
+      await store.importSource(oid, brandId, {
+        generation: 1, pending: false, readiness: 'ready', saveToken: 'synthetic-save',
+        requestedBy: 'admin', requestedAt: new Date().toISOString(),
+        intents: [{ kind: 'sync', policyId: 'fixture', condition: 'synthetic-policy' }]
+      });
+      await store.change(oid, state => {
+        state.status = 'repair_required';
+        state.work.sync.dueAt = null;
+        state.binding = { namespace: config.connection.baseUrl, accountId: '1', ownerId: '103', articleId: '81003' };
+        state.pendingMetadata = { articleId: '81003', attempt: 'synthetic-attempt', hash: 'synthetic-hash' };
+      });
+      const before = await store.get(oid);
+      const input = await review();
+      const preview = await post('previews', input).expect(200);
+      const { previewId, actor, after } = preview.body.data;
+      assert.match(previewId, /^[A-Za-z0-9_-]{43}$/);
+      assert.equal(actor, 'admin');
+      assert.equal(after.syncRequested, 2);
+      assert.equal(after.pendingMetadata, true);
+      assert.deepEqual(await store.get(oid), before);
+      await post('apply', { previewId, ...input }).expect(400);
+      await post('outcome', { previewId, reason: input.reason }).expect(400);
+      const pending = await post('outcome', { previewId }).expect(200);
+      assert.deepEqual(pending.body.data, { state: 'pending' });
+      const applied = await post('apply', { previewId }).expect(200);
+      const outcome = await post('outcome', { previewId }).expect(200);
+      assert.deepEqual(outcome.body.data, { state: 'applied', correctionRef: previewId, effect: 'sync_queued', refresh: true });
+      assert.deepEqual(applied.body, outcome.body);
+      for (const response of [preview, pending, applied, outcome]) {
+        assert.match(response.headers['cache-control'], /no-store/);
+        assert.doesNotMatch(response.text, /synthetic-|Support case/);
+      }
+      const saved = await store.get(oid);
+      assert.equal(saved?.work.sync.requested, 2);
+      assert.deepEqual(saved?.pendingMetadata, before?.pendingMetadata);
+      assert.equal(saved?.corrections?.length, 1);
+      assert.equal(saved?.corrections?.[0].reason, 'Support case 208');
+      assert.deepEqual(calls, ['GET /account', 'GET /account']);
+
+      const second = await post('previews', await review()).expect(200);
+      const secondId = { previewId: second.body.data.previewId };
+      limited = true;
+      const blocked = await post('apply', secondId).expect(429);
+      assert.equal(blocked.body.errors[0].code, 'rate_limited');
+      assert.equal(blocked.body.errors[0].title, 'Too many requests. Wait a moment and try again.');
+      assert.doesNotMatch(blocked.text, /synthetic-provider-error/);
+      const refusal = await post('outcome', secondId).expect(200);
+      assert.deepEqual(refusal.body.data, { state: 'rejected', code: 'rate_limited' });
+      assert.deepEqual((await store.get(oid))?.work, saved?.work);
+      assert.ok(calls.every(call => call === 'GET /account'));
+    } finally {
+      config.enabled = false;
+      config.connection.token = '';
+      config.connection.baseUrl = '';
+      server.close();
+      await FigshareSync.getDatastore().manager.collection('figshareadminpreview').deleteMany({ oid });
+      await store.collection.deleteOne({ oid });
+      await Record.destroy({ redboxOid: oid });
+    }
+  });
+
   it('handles malformed JSON without exposing parser details or disabled routes', async () => {
     for (const [suffix] of cases) {
       const post = () => admin.post(root + '/' + suffix).accept('json').type('json')
@@ -143,6 +234,8 @@ describe('Figshare administration HTTP routes', function () {
   it('requires a browser session and rejects missing or invalid CSRF on every POST', async () => {
     await supertest(sails.hooks.http.app).get(root).set('Authorization', 'Bearer synthetic').expect(401);
     for (const [suffix, body] of cases) {
+      const anonymous = await supertest(sails.hooks.http.app).post(root + '/' + suffix).send(body).expect(401);
+      assert.equal(anonymous.body.errors[0].code, 'unauthenticated');
       for (const token of ['', 'invalid']) {
         const request = admin.post(root + '/' + suffix).set('X-ReDBox-Api-Version', '2.0');
         if (token) request.set('X-CSRF-Token', token);
@@ -161,10 +254,12 @@ describe('Figshare administration HTTP routes', function () {
       await firstValueFrom(UsersService.updateUserRoles(id, RolesService.getRoleIds(BrandingService.getDefault().roles, ['Researcher'])));
       const researcher = await loginSession(name, 'Testing123!');
       const token = await csrfToken(researcher);
-      const response = await researcher.post(root + '/reconcile').set('X-ReDBox-Api-Version', '2.0')
-        .set('X-CSRF-Token', token).send({ snapshot: 'snapshot' }).expect(403);
-      assert.equal(response.body.errors[0].code, 'forbidden_role');
-      assert.match(response.headers['cache-control'], /no-store/);
+      for (const [suffix, body] of cases) {
+        const response = await researcher.post(root + '/' + suffix).set('X-ReDBox-Api-Version', '2.0')
+          .set('X-CSRF-Token', token).send(body).expect(403);
+        assert.equal(response.body.errors[0].code, 'forbidden_role');
+        assert.match(response.headers['cache-control'], /no-store/);
+      }
     } finally {
       await User.destroy({ id });
     }
