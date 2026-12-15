@@ -1,0 +1,394 @@
+import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
+import { readFileSync } from 'node:fs';
+import path from 'node:path';
+import { parseArgs, type ParseArgsConfig } from 'node:util';
+import { Script } from 'node:vm';
+import { MongoClient, type Db } from 'mongodb';
+import type { FigshareSyncModel } from '../../src/model/storage/FigshareSyncModel';
+import { figshareAdmin } from '../../src/services/figshare-v2/admin';
+import { adminOids as oid, installFigshareAdminFixture } from '../fixtures/figshare-admin.fixtures';
+
+const directory = path.resolve(__dirname, '../../../../support/figshare');
+const filename = path.join(directory, 'admin.js');
+const script = new Script(readFileSync(filename, 'utf8'), { filename });
+
+// Run the actual flag parser, adapter and JSON output. Substitute the source service for dist
+// and isolate the process and Sails bootstrap so no deployment configuration or queues are loaded.
+async function cli(args: string[]) {
+  const proc = { env: {} as Record<string, string>, chdir() {}, exitCode: 0 };
+  const modules: Record<string, unknown> = {
+    'node:path': path,
+    'node:util': { parseArgs: (options: ParseArgsConfig) => parseArgs({ ...options, args }) },
+    sails: { Sails: class {
+      load(_options: unknown, done: () => void) { done(); }
+      lower(done: () => void) { done(); }
+    } },
+    '@researchdatabox/redbox-core': { generateAllShims: async () => {} },
+    '@researchdatabox/redbox-core/dist/services/figshare-v2/admin': { figshareAdmin }
+  };
+  let output = '';
+  let error = '';
+  await script.runInNewContext({
+    __dirname: directory, process: proc, require: (id: string) => modules[id],
+    console: { log: (value: string) => { output = value; }, error: (message: string) => { error = message; } }
+  });
+  assert.equal(proc.env.REDBOX_FIGSHARE_ADMIN, 'true');
+  if (error) {
+    assert.equal(proc.exitCode, 1);
+    assert.equal(output, '');
+    throw new Error(error);
+  }
+  assert.equal(proc.exitCode, 0);
+  return JSON.parse(output);
+}
+
+const mongoDescribe = process.env.FIGSHARE_TEST_MONGO_URI ? describe : describe.skip;
+mongoDescribe('Figshare administration CLI baseline', function () {
+  this.timeout(20000);
+  let mongo: MongoClient;
+  let db: Db;
+  let f: Awaited<ReturnType<typeof installFigshareAdminFixture>>;
+  before(async () => {
+    mongo = await MongoClient.connect(process.env.FIGSHARE_TEST_MONGO_URI!);
+    db = mongo.db(`figshare_admin_test_${randomUUID()}`);
+  });
+  beforeEach(async () => { f = await installFigshareAdminFixture(db); });
+  afterEach(async () => {
+    await f.close();
+    await db.dropDatabase();
+    assert.deepEqual(f.requests.filter(r => r.method !== 'GET'), [], 'CLI must never mutate the provider');
+  });
+  after(async () => { await mongo.close(); });
+
+  const command = (action: string, id: string, ...flags: string[]) => [action, '--username', 'admin', '--oid', id, ...flags];
+  const snapshot = () => Promise.all([
+    f.store.collection.find().sort({ oid: 1 }).toArray(), f.records.find().sort({ redboxOid: 1 }).toArray()
+  ]);
+  const json = (value: unknown) => JSON.parse(JSON.stringify(value));
+  async function state(id: string) {
+    const row = await f.store.get(id);
+    assert.ok(row);
+    return row;
+  }
+  async function readOnly(args: string[], expected: unknown) {
+    const before = await snapshot();
+    for (const flags of [[], ['--apply']]) {
+      assert.deepEqual(await cli([...args, ...flags]), expected);
+      assert.deepEqual(await snapshot(), before);
+    }
+  }
+  async function refuse(args: string[], reason: RegExp) {
+    const before = await snapshot();
+    for (const flags of [[], ['--apply']]) {
+      await assert.rejects(cli([...args, ...flags]), reason);
+      assert.deepEqual(await snapshot(), before);
+    }
+  }
+  async function preview(args: string[], extra = {}) {
+    const before = await snapshot();
+    assert.deepEqual(await cli(args), { dryRun: true, oid: args[4], action: args[0], retainedLocalBytes: true, ...extra });
+    assert.deepEqual(await snapshot(), before);
+  }
+  async function repair(args: string[], extra = {}) {
+    await preview(args, extra);
+    const id = args[4];
+    const result = await cli([...args, '--apply']);
+    const saved = await state(id);
+    assert.equal(saved.leaseOwner, null);
+    assert.equal(saved.leaseUntil, 0);
+    assert.match(result.state.leaseOwner, /^admin:/);
+    assert.ok(result.state.leaseUntil > 0);
+    // The CLI omits undefined correction fields that the Mongo driver persists as null.
+    const committed = json(saved);
+    const correction = committed.corrections[0];
+    if (correction.articleId === null) delete correction.articleId;
+    if (correction.confirmedAttempt === null) delete correction.confirmedAttempt;
+    // CLI serialises the commit before finally releases the lease and increments revision.
+    assert.deepEqual(result, { oid: id, retainedLocalBytes: true, state: {
+      ...committed, revision: saved.revision - 1, leaseOwner: result.state.leaseOwner, leaseUntil: result.state.leaseUntil
+    } });
+    assert.equal(saved.corrections?.length, 1);
+    assert.equal(saved.corrections[0].actor, 'admin');
+    assert.equal(saved.corrections[0].action, args[0]);
+    return saved;
+  }
+  function queued(row: FigshareSyncModel) {
+    assert.equal(row.status, 'queued');
+    assert.equal(row.work.sync.requested, 2);
+    assert.equal(row.work.sync.processed, 0);
+    assert.ok(row.work.sync.dueAt);
+    assert.equal(row.nextActionAt, row.work.sync.dueAt);
+    assert.equal(row.work.observe.requested, 0);
+  }
+
+  it('inspect returns absence and raw attempt evidence', async () => {
+    await readOnly(command('inspect', oid.noRow), { oid: oid.noRow, state: null });
+    await readOnly(command('inspect', oid.publication), {
+      oid: oid.publication, sourceIntent: f.intent, state: json(await state(oid.publication))
+    });
+    assert.deepEqual(f.requests, []);
+  });
+  it('inspect refuses missing role or edit access', async () => {
+    const viewer = f.users.viewer;
+    const record = await f.services.RecordsService.getMeta(oid.draft);
+    assert.ok(record);
+    assert.ok(f.services.RecordsService.hasViewAccess(f.home, viewer, viewer.roles, record));
+    await refuse(['inspect', '--username', 'viewer', '--oid', oid.draft], /does not have access/);
+    await refuse(['inspect', '--username', 'researcher', '--oid', oid.draft], /administrator is required/);
+    await refuse(command('inspect', oid.other), /does not have access/);
+    assert.deepEqual(f.requests, []);
+  });
+  it('distinguishes the CLI disabled flag from loginDisabled', async () => {
+    const args = ['inspect', '--username', 'disabled', '--oid', oid.noRow];
+    // Existing CLI gap. The portal must enforce the actual UserModel field.
+    assert.equal(f.users.disabled.loginDisabled, true);
+    await readOnly(args, { oid: oid.noRow, state: null });
+    f.users.disabled.disabled = true;
+    await refuse(args, /administrator is required/);
+  });
+
+  it('reconcile preserves hidden and uniquely visible drafts', async () => {
+    const args = command('reconcile', oid.draft);
+    const original = json(await state(oid.draft));
+    await readOnly(args, { state: original, candidates: [] });
+    f.remote.hidden = false;
+    await readOnly(args, { state: original, candidates: [{ articleId: 50, title: f.remote.articles.draft.title }] });
+    assert.deepEqual(f.requests.map(r => [r.path, r.owner]), [
+      ...Array(2).fill([['/account', null], ['/account/articles', '101']]).flat(),
+      ...Array(2).fill([['/account', null], ['/account/articles', '101'], ['/account/articles/50', '101']]).flat()
+    ]);
+  });
+  it('reconcile refuses the wrong owner', async () => {
+    f.remote.hidden = false;
+    Object.assign(f.remote.articles.draft, { account_id: 909 });
+    await refuse(command('reconcile', oid.draft), /verify the created article ID, owner and token/);
+  });
+  it('abandon-create refuses a hidden draft', async () => {
+    await refuse(command('abandon-create', oid.draft), /Cannot abandon a possibly submitted create/);
+  });
+
+  it('resume queues once and preserves unresolved evidence', async () => {
+    for (const id of [oid.draft, oid.publication, oid.metadata, oid.upload]) {
+      const before = await state(id);
+      const saved = await repair(command('resume', id));
+      queued(saved);
+      for (const key of ['binding', 'create', 'publish', 'pendingMetadata', 'receipts'] as const)
+        assert.deepEqual(saved[key], before[key]);
+    }
+    assert.deepEqual(f.requests.map(r => r.path), Array(8).fill('/account'));
+  });
+  it('resume without policy passes dry-run but fails apply', async () => {
+    const args = command('resume', oid.noRow);
+    await preview(args);
+    await assert.rejects(cli([...args, '--apply']), /No authorised source sync policy/);
+    const saved = await state(oid.noRow);
+    assert.equal(saved.work.sync.requested, 0);
+    assert.equal(saved.nextActionAt, null);
+    assert.equal(saved.leaseOwner, null);
+    assert.equal(saved.corrections, undefined);
+  });
+  it('settlement clears only the current PUT and queues comparison', async () => {
+    const before = await state(oid.metadata);
+    const attempt = before.pendingMetadata!.attempt;
+    const saved = await repair(command('resume', oid.metadata, '--settled-metadata', attempt));
+    queued(saved);
+    assert.equal(saved.pendingMetadata, undefined);
+    assert.equal(saved.corrections![0].confirmedAttempt, attempt);
+    assert.deepEqual(saved.binding, before.binding);
+    assert.deepEqual(f.requests.map(r => r.path), ['/account', '/account']);
+  });
+  it('settlement refuses a stale attempt or changed article', async () => {
+    const args = command('resume', oid.metadata, '--settled-metadata');
+    await refuse([...args, 'earlier-put'], /current metadata attempt/);
+    const row = await f.store.change(oid.metadata, s => { s.pendingMetadata!.articleId = '999'; });
+    await refuse([...args, row.pendingMetadata!.attempt], /current metadata attempt/);
+  });
+
+  it('reset clears one submission without queuing sync', async () => {
+    const before = await state(oid.publication);
+    const submittedAt = before.publish!.submittedAt;
+    const saved = await repair(command('reset-publish', oid.publication, '--confirmed-return', submittedAt));
+    assert.equal(saved.publish, undefined);
+    assert.equal(saved.corrections![0].confirmedAttempt, submittedAt);
+    assert.deepEqual(saved.work, before.work);
+    assert.equal(saved.publication, 'pending');
+    assert.equal(saved.status, 'repair_required');
+    assert.deepEqual(f.requests.map(r => r.path), ['/account', '/account/articles/51', '/account', '/account/articles/51']);
+  });
+  it('reset accepts definitive rejection without a flag', async () => {
+    await f.store.change(oid.publication, s => { s.publish!.outcome = 'rejected'; });
+    const saved = await repair(command('reset-publish', oid.publication));
+    assert.equal(saved.publish, undefined);
+    assert.equal(saved.nextActionAt, null);
+  });
+  it('reset records a stale confirmation for a rejected request', async () => {
+    const stale = '2025-12-01T00:00:00.000Z';
+    const row = await f.store.change(oid.publication, s => { s.publish!.outcome = 'rejected'; });
+    assert.notEqual(row.publish!.submittedAt, stale);
+    const saved = await repair(command('reset-publish', oid.publication, '--confirmed-return', stale));
+    assert.equal(saved.publish, undefined);
+    assert.equal(saved.corrections![0].confirmedAttempt, stale);
+  });
+  it('reset refuses missing confirmation, curation and a newer publication', async () => {
+    const args = command('reset-publish', oid.publication);
+    await refuse(args, /confirmed-return/);
+    await refuse([...args, '--confirmed-return', 'stale'], /confirmed-return/);
+    const confirmed = [...args, '--confirmed-return', (await state(oid.publication)).publish!.submittedAt];
+    const article = f.remote.articles.publication;
+    article.status = 'curating';
+    await refuse(confirmed, /under curation/);
+    Object.assign(article, { status: 'public', is_public: true, published_date: '2026-02-01', version: 4 });
+    await refuse(confirmed, /published the article/);
+    await refuse(command('reset-publish', oid.observed), /No unconfirmed/);
+  });
+
+  const target = { articleId: 55, ownerId: '101', publication: false };
+  it('link verifies the owner and schedules observation', async () => {
+    f.config.impersonation.enabled = true;
+    f.config.impersonation.operations.read = 'owner';
+    const saved = await repair(command('link', oid.noRow, '--article-id', '55', '--owner-id', '101'), target);
+    assert.deepEqual(saved.binding, { namespace: f.config.connection.baseUrl, accountId: '1', ownerId: '101', articleId: '55' });
+    assert.equal(saved.publication, 'private');
+    assert.equal(saved.work.observe.requested, 1);
+    assert.ok(saved.work.observe.dueAt);
+    assert.equal(saved.work.sync.requested, 0);
+    assert.deepEqual(f.requests.map(r => r.owner), [null, '101', null, '101']);
+  });
+  it('link refuses unresolved creation, missing owner and conflicting references', async () => {
+    const args = command('link', oid.noRow, '--article-id', '55');
+    await refuse(command('link', oid.draft, '--article-id', '55'), /original create/);
+    await refuse(command('link', oid.noRow, '--article-id', '51'), /already bound/);
+    f.config.impersonation.enabled = true;
+    f.config.impersonation.operations.read = 'owner';
+    await refuse(args, /requires --owner-id/);
+    await refuse([...args, '--owner-id', '909'], /owner does not match/);
+    await legacy(oid.other, '55');
+    await refuse([...args, '--owner-id', '101'], /Duplicate legacy/);
+  });
+  it('link refuses a numeric legacy article ID in another brand', async () => {
+    await legacy(oid.other, 55);
+    await refuse(command('link', oid.noRow, '--article-id', '55'), /Duplicate legacy/);
+  });
+  it('relink accepts the same ID and retains an outstanding publication', async () => {
+    const before = await state(oid.publication);
+    const saved = await repair(command('relink', oid.publication, '--article-id', '51'),
+      { articleId: 51, ownerId: '101', publication: false });
+    assert.deepEqual(saved.binding, before.binding);
+    assert.deepEqual(saved.publish, before.publish);
+    assert.equal(saved.work.observe.requested, 1);
+  });
+  it('relink replaces an observed binding and schedules observation', async () => {
+    assert.equal((await state(oid.observed)).publish?.observedVersion, 4);
+    const saved = await repair(command('relink', oid.observed, '--article-id', '55'), target);
+    assert.equal(saved.binding?.articleId, '55');
+    assert.equal(saved.articleId, '55');
+    assert.equal(saved.publish, undefined);
+    assert.equal(saved.work.observe.requested, 1);
+    assert.ok(saved.work.observe.dueAt);
+    assert.equal(saved.work.sync.dueAt, null);
+  });
+  it('relink checks pending operations and receipts only on apply', async () => {
+    for (const [id, reason] of [[oid.metadata, /outstanding metadata/], [oid.publication, /outstanding publication/],
+      [oid.upload, /managed receipts/]] as const) {
+      const args = command('relink', id, '--article-id', '55');
+      const before = await state(id);
+      await preview(args, target);
+      await assert.rejects(cli([...args, '--apply']), reason);
+      const saved = await state(id);
+      assert.deepEqual(saved, { ...before, revision: before.revision + 2 });
+    }
+  });
+
+  const fileCommand = (action: string) => command(action, oid.upload, '--receipt', f.receipt.key, '--file-id', '91');
+  function completeFile() {
+    Object.assign(f.remote.file, { status: 'available', computed_md5: f.receipt.md5, supplied_md5: 'ignored' });
+  }
+  it('bind-file verifies completed bytes and queues sync', async () => {
+    completeFile();
+    await f.store.change(oid.upload, s => { s.receipts[0].state = 'initialising'; delete s.receipts[0].fileId; });
+    const saved = await repair(fileCommand('bind-file'), { file: { id: '91', available: true } });
+    queued(saved);
+    assert.deepEqual(saved.receipts, [{ ...f.receipt, state: 'available', resumeApproved: false }]);
+    assert.deepEqual(f.requests.map(r => r.path), ['/account', '/account/articles/54/files/91', '/account', '/account/articles/54/files/91']);
+  });
+  it('bind-file refuses incomplete or mismatched bytes', async () => {
+    await refuse(fileCommand('bind-file'), /Use resume-upload/);
+    completeFile();
+    f.remote.file.computed_md5 = 'wrong';
+    await refuse(fileCommand('bind-file'), /content evidence/);
+  });
+  it('resume-upload approves the interrupted file and queues sync', async () => {
+    const saved = await repair(fileCommand('resume-upload'), { file: { id: '91', available: false } });
+    queued(saved);
+    assert.deepEqual(saved.receipts, [{ ...f.receipt, resumeApproved: true }]);
+  });
+  it('resume-upload refuses missing policy or mismatched descriptors', async () => {
+    const args = fileCommand('resume-upload');
+    f.remote.file.id = 92;
+    await refuse(args, /different file identity/);
+    f.remote.file.id = 91;
+    f.remote.file.size = 0;
+    await refuse(args, /content evidence/);
+    f.remote.file.size = f.receipt.size;
+    f.remote.file.supplied_md5 = 'wrong';
+    await refuse(args, /content evidence/);
+    f.remote.file.supplied_md5 = f.receipt.md5;
+    await f.store.change(oid.upload, s => { s.work.sync.policies = []; });
+    await refuse(args, /authorised source/);
+  });
+  it('both file commands refuse a pending deletion', async () => {
+    await f.store.change(oid.upload, s => { s.receipts[0].state = 'deleting'; });
+    for (const action of ['bind-file', 'resume-upload']) await refuse(fileCommand(action), /unresolved deletion/);
+    assert.deepEqual(f.requests.map(r => r.path), Array(4).fill('/account'));
+  });
+
+  const migrate = ['migrate', '--username', 'admin'];
+  async function legacy(redboxOid: string, id?: string | number) {
+    const fields = id !== undefined ? { 'metadata.figshare_article_id': id } : { 'metadata.figshareSyncState': { status: 'failed' } };
+    await f.records.updateOne({ redboxOid }, { $set: fields });
+  }
+  it('migrate imports a verified legacy ID and quarantines uncertainty', async () => {
+    await legacy(oid.noRow, '55');
+    await legacy(oid.draft);
+    await f.store.request(oid.draft, 'observe');
+    const before = await snapshot();
+    const quarantine = { oid: oid.draft, status: 'uncertain_legacy_create' };
+    assert.deepEqual(await cli(migrate), [quarantine, { oid: oid.noRow, result: {
+      dryRun: true, action: 'link', oid: oid.noRow, retainedLocalBytes: true, ...target
+    } }]);
+    assert.deepEqual(await snapshot(), before);
+    const [first, second] = await cli([...migrate, '--apply']);
+    assert.deepEqual(first, quarantine);
+    assert.equal(second.oid, oid.noRow);
+    assert.equal(second.result.state.binding.articleId, '55');
+    assert.equal(second.result.retainedLocalBytes, true);
+    const saved = await state(oid.noRow);
+    assert.equal(saved.work.observe.requested, 1);
+    assert.equal(saved.work.sync.requested, 0);
+    assert.equal(saved.corrections?.[0].action, 'link');
+    const draft = await state(oid.draft);
+    assert.equal(draft.status, 'repair_required');
+    assert.equal(draft.waitingReason, quarantine.status);
+    assert.equal(draft.nextActionAt, null);
+    assert.ok(draft.create);
+    assert.equal(draft.corrections, undefined);
+  });
+  it('migrate refuses duplicate links across brands but quarantines both', async () => {
+    await legacy(oid.noRow, '55');
+    await legacy(oid.other, '55');
+    const report = [oid.noRow, oid.other].map(id => ({ oid: id, articleId: '55', status: 'duplicate_binding' }));
+    const before = await snapshot();
+    assert.deepEqual(await cli(migrate), report);
+    assert.deepEqual(await snapshot(), before);
+    assert.deepEqual(await cli([...migrate, '--apply']), report);
+    for (const id of [oid.noRow, oid.other]) {
+      const saved = await state(id);
+      assert.equal(saved.binding, undefined);
+      assert.equal(saved.waitingReason, 'duplicate_binding');
+      assert.equal(saved.status, 'repair_required');
+      assert.equal(saved.nextActionAt, null);
+    }
+    assert.deepEqual(f.requests, []);
+  });
+});
