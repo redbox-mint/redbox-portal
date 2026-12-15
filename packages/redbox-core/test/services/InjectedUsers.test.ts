@@ -318,4 +318,65 @@ describe('Injected user reads', () => {
     list.rejects(failure);
     await assert.rejects(service.enrichUsersWithLinkMetadata([user('a')], 'b', [link('a')]), failure);
   });
+
+  it('redacts populated users and app metadata recursively without serializing dates or changing frozen inputs', async () => {
+    const { service, one } = fixture();
+    const date = new Date('2026-01-01T12:00:00Z');
+    const member = user('nested', { password: 'private', token: 'private', lastLogin: date });
+    const role = Object.freeze({ ...local, users: Object.freeze([member]) });
+    const info = Object.freeze({ token: 'private', label: 'visible', dates: [date] });
+    const app = Object.freeze({ app: 'example', info });
+    const row = Object.freeze({
+      ...user('u', { lastLogin: date, roles: [role], workspaceApps: [app] }),
+      hasApiKey: true,
+      extension: { secret: 'private', count: 0 },
+    });
+    one.resolves(row);
+    const reads = [
+      await service.requireUserInBrand('u', 'b'),
+      (await service.enrichUsersWithLinkMetadata([row], 'b', [], new Map()))[0],
+      (await service.enrichUsersWithEffectiveDisabledState([row], new Map()))[0],
+      await first(service.getEffectiveUser(row)),
+    ];
+    for (const result of reads) {
+      assert(result);
+      assert.equal(result.hasApiKey, true);
+      assert.deepEqual(result.lastLogin, date);
+      assert.notEqual(result.lastLogin, date);
+      assert.deepEqual(result.roles, [{ ...local, users: [user('nested', { lastLogin: date })] }]);
+      assert.deepEqual(result.workspaceApps, [{ app: 'example', info: { label: 'visible', dates: [date] } }]);
+      assert(!JSON.stringify(result).includes('private'));
+      assert.deepEqual(Reflect.get(result, 'extension'), { count: 0 });
+    }
+    assert.equal(member.password, 'private');
+    assert.equal(info.token, 'private');
+    assert.equal(row.extension.secret, 'private');
+  });
+
+  it('exposes computed fields on narrow inputs and clears stale primary attribution', async () => {
+    const { service } = fixture();
+    const row = Object.freeze({
+      id: 'u',
+      username: 'user',
+      type: 'local',
+      name: 'User',
+      email: 'u@example.invalid',
+      password: 'private',
+      token: 'private',
+      disabledByPrimaryUsername: 'old',
+      disabledByPrimaryUserId: 'old',
+    });
+    const [metadata] = await service.enrichUsersWithLinkMetadata([row], 'b', [], new Map());
+    const [disabled] = await service.enrichUsersWithEffectiveDisabledState([row], new Map());
+    const count: number = metadata.linkedAccountCount;
+    const state: boolean = disabled.effectiveLoginDisabled;
+    assert.equal(count, 0);
+    assert.equal(metadata.effectivePrimaryUsername, row.username);
+    assert.equal(state, false);
+    assert(!('disabledByPrimaryUsername' in disabled || 'disabledByPrimaryUserId' in disabled));
+    for (const result of [metadata, disabled]) {
+      assert(!('password' in result || 'token' in result || 'roles' in result || 'lastLogin' in result));
+    }
+    assert.equal(row.disabledByPrimaryUsername, 'old');
+  });
 });

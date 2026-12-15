@@ -8,6 +8,10 @@ import { safeIdentityValue } from '../persistence/identity/safety';
 import type { UserAttributes, UserLinkAttributes } from '../persistence/rows';
 
 type User = IdentityRows['user'];
+type SafeUser = Omit<UserAttributes, 'password' | 'token'> & { hasApiKey?: boolean };
+type WithLinkMetadata = SafeUser &
+  Required<Pick<UserAttributes, 'accountLinkState' | 'linkedAccountCount' | 'effectivePrimaryUsername'>>;
+type WithDisabledState = SafeUser & { effectiveLoginDisabled: boolean };
 type Primary = Pick<UserAttributes, 'id' | 'username' | 'loginDisabled'>;
 type ModelId = string | number;
 type Membership = Pick<UserAttributes, 'roles'>;
@@ -39,7 +43,7 @@ export async function requireUserInBrand(
     getUserWithId(id: string): Observable<UserAttributes | null>;
     repository: Pick<IdentityRepositories, 'one'>;
   }
-): Promise<UserAttributes | null> {
+): Promise<SafeUser | null> {
   if (!brandId || !userId) return null;
   const user = await firstValueFrom(input.getUserWithId(userId));
   if (!user) return null;
@@ -94,22 +98,27 @@ function isRecord(value: unknown): value is Values {
   return value !== null && typeof value === 'object' && !Array.isArray(value);
 }
 
-function safeAccount(user: Values | null): Values | null {
-  const safe = safeIdentityValue(user);
+// The shared redactor serializes dates for storage. Restore only surviving values
+// on its fresh copy so that callers still receive dates in populated associations.
+function restoreDates(source: unknown, safe: unknown): unknown {
+  if (source instanceof Date && safe === source.toISOString()) return new Date(source.getTime());
+  if (Array.isArray(safe) && Array.isArray(source)) {
+    return safe.map((item, index) => restoreDates(source[index], item));
+  }
+  if (isRecord(safe) && isRecord(source)) {
+    for (const key of Object.keys(safe)) safe[key] = restoreDates(source[key], safe[key]);
+  }
+  return safe;
+}
+
+function safeAccount(user: unknown): Values | null {
+  const safe = restoreDates(user, safeIdentityValue(user));
   return isRecord(safe) ? safe : null;
 }
 
-// Enrichment also accepts caller-provided rows outside the repository boundary.
-function copyUser<T extends UserAttributes>(user: T): T {
-  const row = { ...user };
-  delete row.password;
-  delete row.token;
-  if (row.additionalAttributes) {
-    const attributes = safeIdentityValue(row.additionalAttributes, true);
-    if (isRecord(attributes)) row.additionalAttributes = attributes;
-    else delete row.additionalAttributes;
-  }
-  return row;
+function copyUser(user: UserAttributes): SafeUser {
+  const { id, username, name, email, type } = user;
+  return { id, username, name, email, type, ...safeAccount(user) };
 }
 
 function summary(user: Values, linkedAt?: string | Date) {
@@ -219,12 +228,12 @@ export namespace Services {
       return new Map(rows.map(row => [String(row.id), row]));
     }
 
-    public async enrichUsersWithLinkMetadata<T extends UserAttributes>(
-      users: readonly T[],
+    public async enrichUsersWithLinkMetadata(
+      users: readonly UserAttributes[],
       brandId?: string,
       activeLinks?: readonly UserLinkAttributes[],
       primaryUsersById?: ReadonlyMap<string, Primary>
-    ): Promise<T[]> {
+    ): Promise<WithLinkMetadata[]> {
       const links =
         activeLinks ??
         (await this.input.repository.list('userlink', {
@@ -239,22 +248,22 @@ export namespace Services {
       const primaries = primaryUsersById ?? (await this.primaries([...counts.keys()]));
       return users.map(user => {
         const key = String(user.linkedPrimaryUserId ?? '');
-        const row = copyUser(user);
-        row.accountLinkState ||= 'active';
-        row.linkedAccountCount = counts.get(String(user.id)) ?? 0;
-        row.effectivePrimaryUsername = (counts.has(key) && primaries.get(key)?.username) || user.username;
-        return row;
+        return {
+          ...copyUser(user),
+          accountLinkState: user.accountLinkState || 'active',
+          linkedAccountCount: counts.get(String(user.id)) ?? 0,
+          effectivePrimaryUsername: (counts.has(key) && primaries.get(key)?.username) || user.username,
+        };
       });
     }
 
-    public async enrichUsersWithEffectiveDisabledState<T extends UserAttributes>(
-      users: readonly T[],
+    public async enrichUsersWithEffectiveDisabledState(
+      users: readonly UserAttributes[],
       primaryUsersById?: ReadonlyMap<string, Primary>
-    ): Promise<T[]> {
+    ): Promise<WithDisabledState[]> {
       const primaries = primaryUsersById ?? (await this.primaries(users.map(user => user.linkedPrimaryUserId)));
       return users.map(user => {
-        const row = copyUser(user);
-        row.effectiveLoginDisabled = user.loginDisabled === true;
+        const row = { ...copyUser(user), effectiveLoginDisabled: user.loginDisabled === true };
         delete row.disabledByPrimaryUserId;
         delete row.disabledByPrimaryUsername;
         const key = String(user.linkedPrimaryUserId ?? '');
