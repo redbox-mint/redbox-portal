@@ -1,3 +1,4 @@
+import { DecimalPipe, NgTemplateOutlet } from '@angular/common';
 import { afterNextRender, Component, computed, ElementRef, inject, Injector, input, NgZone, OnDestroy, OnInit,
   output, signal, viewChild } from '@angular/core';
 import { Subscription, take } from 'rxjs';
@@ -5,7 +6,7 @@ import { AdminDatePipe } from '../admin-date.pipe';
 import { AdminDiscardDialogComponent } from '../admin-discard-dialog.component';
 import { I18NextPipe } from '../i18next.pipe';
 import { FigshareAdminApiService, figshareAdminError } from './figshare-admin-api.service';
-import { CorrectionDetails } from './figshare-admin-actions';
+import { CorrectionDetails, fileSize } from './figshare-admin-actions';
 import { FigshareAdminPendingService, PendingCorrection } from './figshare-admin-pending.service';
 import { FigshareAcknowledgement, FigshareApplied, FigshareArgument, FigshareInspection, FigshareOutcome,
   FigsharePreview, FigsharePreviewInput } from './figshare-admin.models';
@@ -16,7 +17,7 @@ type Phase = 'details' | 'previewing' | 'review' | 'applying' | 'checking' | 'pe
 @Component({
   selector: 'rb-figshare-admin-review',
   standalone: true,
-  imports: [AdminDatePipe, AdminDiscardDialogComponent, I18NextPipe],
+  imports: [DecimalPipe, NgTemplateOutlet, AdminDatePipe, AdminDiscardDialogComponent, I18NextPipe],
   templateUrl: './figshare-admin-review.component.html',
   styleUrl: './figshare-admin-review.component.scss'
 })
@@ -81,6 +82,8 @@ export class FigshareAdminReviewComponent implements OnInit, OnDestroy {
     this.requests.unsubscribe();
   }
 
+  protected readonly fileSize = fileSize;
+
   protected get validReason() {
     const length = this.reason.trim().length;
     return length > 0 && length <= 400 && !/\p{Cc}/u.test(this.reason);
@@ -92,8 +95,12 @@ export class FigshareAdminReviewComponent implements OnInit, OnDestroy {
     return value === undefined ? null : this.details().argumentError?.(key, value);
   }
 
-  protected get validArguments() {
-    return this.details().fields.every(key => this.fields[key]?.trim() && !this.fieldError(key));
+  protected get missingArguments() {
+    return this.details().fields.filter(key => !this.fields[key]?.trim() || this.fieldError(key));
+  }
+
+  protected get missingAcknowledgement() {
+    return this.details().acknowledgements.some(key => !this.confirmations[key]);
   }
 
   protected setArgument(key: FigshareArgument, value: string) {
@@ -104,10 +111,12 @@ export class FigshareAdminReviewComponent implements OnInit, OnDestroy {
     this.failure.set(null);
   }
 
+  protected get needsInput() {
+    return this.refreshRequired() || !this.validReason || this.missingArguments.length > 0 || this.missingAcknowledgement;
+  }
+
   protected get ready() {
-    return this.phase() === 'details' && !this.refreshRequired() && !this.dirty() && this.validReason &&
-      this.validArguments &&
-      this.details().acknowledgements.every(key => this.confirmations[key]);
+    return this.phase() === 'details' && !this.dirty() && !this.needsInput;
   }
 
   protected confirm(key: FigshareAcknowledgement, checked: boolean) {

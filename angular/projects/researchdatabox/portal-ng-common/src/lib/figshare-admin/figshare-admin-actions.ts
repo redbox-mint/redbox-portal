@@ -212,3 +212,8 @@ export function refreshedSelection(previous: FigshareInspection, current: Figsha
       metadata?.startedAt !== previous.metadata?.startedAt)) return null;
   return correctionsFor(current).find(item => item.action === action && !item.hidden) ?? null;
 }
+
+export function fileSize(bytes: number) {
+  const unit = bytes < 1000 ? 0 : Math.min(4, Math.floor(Math.log10(bytes) / 3));
+  return { value: bytes / 1000 ** unit, unit: ['B', 'kB', 'MB', 'GB', 'TB'][unit] };
+}

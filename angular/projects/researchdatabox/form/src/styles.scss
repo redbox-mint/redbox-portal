@@ -40,14 +40,32 @@
   justify-content: center;
 }
 
-.rb-integration-status .rb-int-meta {
-  font-size: 0.85rem;
-}
+.rb-integration-status {
+  .rb-int-summary { gap: 10px; overflow-wrap: anywhere; }
+  .rb-int-meta { font-size: 14px; line-height: 1.5; overflow-wrap: anywhere; }
+  .rb-int-article { margin-inline-start: 6px; }
+  .rb-int-figshare {
+    white-space: normal;
+    line-height: 1.4;
+    border: 1px solid currentColor;
+    padding: 4px 8px;
+    &.rb-int-danger { color: #7c1f28; background: #fcf2f3; }
+    &.rb-int-warning { color: #5c4b14; background: #fffdf2; }
+    &.rb-int-info { color: #165260; background: #edf9fc; }
+    &.rb-int-success { color: #1f593f; background: #effaf2; }
+    &.rb-int-secondary { color: #555; background: #f5f5f5; }
+  }
 
-/* Collapse toggle sits in the (branded) panel heading; the global theme already colours
-   .panel-heading .btn, so we only need layout tweaks here. */
-.rb-integration-status .rb-int-collapse {
-  line-height: 1;
+  .rb-int-collapse,
+  .rb-int-technical-toggle button {
+    min-height: 32px;
+    min-width: 32px;
+    &:focus-visible { outline: 2px solid #25272b; outline-offset: 2px; box-shadow: none; }
+  }
+  .rb-int-collapse {
+    line-height: 1;
+    &:focus-visible { outline-color: #fff; }
+  }
 }
 
 .rb-integration-status .rb-int-technical-toggle {

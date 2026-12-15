@@ -208,6 +208,43 @@ describe('IntegrationStatusComponent', () => {
     }
   });
 
+  it('preserves the entered reason and the completed preview across outer Integrations collapses', async () => {
+    const { fixture } = await loadAdminForm();
+    const root: HTMLElement = fixture.nativeElement;
+    const click = (selector: string) => {
+      root.querySelector<HTMLButtonElement>(selector)!.click();
+      fixture.detectChanges();
+    };
+    const collapseAndReopen = () => {
+      click('.rb-int-collapse');
+      expect(root.querySelector<HTMLElement>('#integration-status-body')!.hidden).toBeTrue();
+      click('.rb-int-collapse');
+      expect(root.querySelector<HTMLElement>('#integration-status-body')!.hidden).toBeFalse();
+    };
+    click('rb-figshare-admin-panel button');
+    click('rb-figshare-admin-panel .card-body > button.btn-outline-secondary');
+    const reason = root.querySelector('textarea')!;
+    reason.value = 'Support 23';
+    reason.dispatchEvent(new Event('input', { bubbles: true }));
+    collapseAndReopen();
+    expect(root.querySelector('textarea')?.value).toBe('Support 23');
+    admin.preview.and.returnValue(of({
+      previewId: 'review', action: 'resume', expiresAt: new Date(Date.now() + 600000).toISOString(),
+      actor: 'Operator', target: { oid: 'stored', title: 'Saved title', articleId: null },
+      before: { status: 'repair_required' }, after: { status: 'queued' }, checks: [], warnings: [],
+      work: { kind: 'sync', increment: 1 }, nextStep: 'await_worker'
+    }));
+    click('.actions .btn-primary');
+    const diff = root.querySelector('.rb-fs-diff');
+    expect(diff).toBeTruthy();
+    collapseAndReopen();
+    expect(root.querySelector('.rb-fs-diff')).toBe(diff);
+    expect(root.textContent).toContain('Support 23');
+    expect(admin.inspect).toHaveBeenCalledTimes(1);
+    expect(admin.preview).toHaveBeenCalledTimes(1);
+    expect(admin.apply).not.toHaveBeenCalled();
+  });
+
   it('blocks preview and apply on dirty records without saving, submitting or changing the form model', async () => {
     const { fixture, formComponent } = await loadAdminForm();
     const panel = fixture.nativeElement.querySelector('rb-figshare-admin-panel') as HTMLElement;
@@ -286,6 +323,32 @@ describe('IntegrationStatusComponent', () => {
       expect(root.textContent?.includes('@integration-status-outcome-figshare-error-help')).toBe(!grant);
     });
   }
+
+  it('uses the live Figshare label in both lists while keeping other integrations independent', async () => {
+    const fixture = TestBed.createComponent(IntegrationStatusComponent);
+    const component = fixture.componentInstance;
+    component.componentDefinition = componentConfig.component;
+    component['oid'].set('stored');
+    fixture.detectChanges();
+    await fixture.whenStable();
+    component['integrations'].set([
+      { integrationName: 'figshare', status: 'started', traceId: 'live', startedAt: '',
+        outcome: { state: 'running', severity: 'in-progress', labelKey: '@figshare-live-running' }, keyResult: { articleId: '42' } },
+      { integrationName: 'other', status: 'success', traceId: 'other', startedAt: '' }
+    ]);
+    fixture.detectChanges();
+    const root: HTMLElement = fixture.nativeElement;
+    root.querySelector<HTMLButtonElement>('.rb-int-technical-toggle button')!.click();
+    fixture.detectChanges();
+    expect(root.querySelectorAll('ul#integration-technical-details > li').length).toBe(2);
+    expect(root.querySelectorAll('.rb-int-figshare.rb-int-info').length).toBe(2);
+    for (const badge of Array.from(root.querySelectorAll('.rb-int-figshare'))) {
+      expect(badge.textContent).toContain('@figshare-live-running');
+    }
+    expect(root.querySelector('.rb-int-article')?.textContent).toBe('42');
+    expect(root.querySelector('.rb-int-badge[role=status]')).toBeNull();
+    expect(root.querySelectorAll('.rb-int-badge.text-bg-success').length).toBe(2);
+  });
 
   it('stays outside repeated attempts and technical details and clears the panel on a host brand change', async () => {
     mockRecordService.getRecordIntegrationStatus.and.resolveTo({ integrations: ['one', 'two'].map(traceId => ({
@@ -762,6 +825,7 @@ describe('IntegrationStatusComponent', () => {
     fixture.detectChanges();
 
     expect(component.isPolling()).toBe(false);
+    expect(fixture.nativeElement.querySelector('.rb-int-technical-toggle')).toBeNull();
   }));
 
   it('custom technicalDetailRoles respected', fakeAsync(() => {
@@ -821,7 +885,7 @@ describe('IntegrationStatusComponent', () => {
 
     expect(component.collapsed()).toBe(true);
     expect(collapseBtn.getAttribute('aria-expanded')).toBe('false');
-    expect(fixture.nativeElement.querySelector('#integration-status-body')).toBeFalsy();
+    expect(fixture.nativeElement.querySelector('#integration-status-body').hidden).toBeTrue();
     // Heading (with the toggle) remains so it can be re-expanded.
     expect(fixture.nativeElement.querySelector('.panel-heading')).toBeTruthy();
   }));

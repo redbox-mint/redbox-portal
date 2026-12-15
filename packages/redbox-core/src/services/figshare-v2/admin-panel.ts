@@ -68,7 +68,7 @@ export const inspectionSchema = z.strictObject({
     })),
     workerObservation: z.strictObject({
       observedAt: date, status, waitingReason: waitingReason.nullable(),
-      errorCategory: z.enum(['repair', 'configuration_or_operation', 'http', 'transport']).nullable()
+      errorCategory: z.enum(['repair', 'configuration_or_operation', 'permissions', 'http', 'transport']).nullable()
     }).nullable()
   })
 });

@@ -8,7 +8,12 @@ import { I18NextPipe } from './i18next.pipe';
   selector: 'rb-admin-discard-dialog',
   standalone: true,
   imports: [A11yModule, AdminModalDirective, I18NextPipe],
-  styles: [`.modal-footer .btn-outline-secondary { border-color: var(--admin-control-border, #858a93); }`],
+  styles: [`
+    .rb-admin-discard-modal .modal-title { font-size: 20px; line-height: 1.3; }
+    .modal-footer { display: flex; justify-content: flex-end; gap: 8px; }
+    .modal-footer .btn { margin: 0; }
+    .modal-footer .btn-outline-secondary { border-color: var(--admin-control-border, #858a93); }
+  `],
   template: `
     <div class="modal-backdrop show rb-admin-discard-backdrop"></div>
     <div class="modal d-block rb-admin-discard-modal" role="alertdialog" aria-modal="true"

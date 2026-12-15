@@ -237,6 +237,7 @@ function history(state: FigshareSyncModel | null, text: ReturnType<typeof displa
   const limit = 50;
   const error = state?.error?.category;
   const errorCategory = error === 'repair' || error === 'configuration_or_operation' ? error :
+    error === 'http:401' || error === 'http:403' ? 'permissions' :
     error === 'http:transport' ? 'transport' : /^http:\d{3}$/.test(error ?? '') ? 'http' : null;
   return {
     limit,

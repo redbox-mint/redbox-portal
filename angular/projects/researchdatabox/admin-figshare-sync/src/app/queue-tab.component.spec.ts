@@ -110,7 +110,7 @@ describe('Figshare synchronisation queue', () => {
     expect(bar.scrollWidth).toBeLessThanOrEqual(bar.clientWidth);
   }));
 
-  it('announces loading and exact zero counts, then omits unavailable totals on refresh', fakeAsync(() => {
+  it('announces loading and exact zero counts, then marks unavailable totals on refresh', fakeAsync(() => {
     mount();
     expect(api.queue).toHaveBeenCalledOnceWith({}, 25, undefined);
     expect(find('[role=status] [aria-busy=true]')).toBeTruthy();
@@ -124,7 +124,9 @@ describe('Figshare synchronisation queue', () => {
     render();
     expect(find('[role=status]').textContent).toContain('figshare-admin-queue-refreshing');
     respond(first);
-    expect(find('.rb-admin-stat b')).toBeNull();
+    expect(host.querySelectorAll('.rb-admin-stat b[aria-hidden=true]').length).toBe(4);
+    expect(find('.rb-admin-stat b').textContent).toBe('—');
+    expect(find('.rb-admin-stat .visually-hidden').textContent).toContain('figshare-admin-queue-count-unavailable');
     expect(find('.alert-info').textContent).toContain('figshare-admin-queue-partial');
     expect(find('[role=status][aria-atomic=true]').textContent).toMatch(/partial-announcement.*queue-showing/s);
     expect(find('.alert-info').textContent).toContain('figshare-admin-queue-counts-unavailable');
@@ -133,7 +135,9 @@ describe('Figshare synchronisation queue', () => {
     expect(host.querySelectorAll('th[scope=col]').length).toBe(5);
     expect(find('tbody').textContent).toContain('figshare-admin-never-observed');
     expect(find('tbody').textContent).toContain('figshare-admin-condition-uncertain_publication');
-    expect(find(open).getAttribute('aria-label')).toContain(row.oid);
+    expect(find('tbody').textContent).toContain('figshare-admin-queue-category-repair');
+    expect(host.querySelectorAll('tbody button').length).toBe(1);
+    expect(find(open).getAttribute('aria-label')).toContain('Saved title');
     expect(api.reconcile).not.toHaveBeenCalled();
   }));
 
@@ -239,7 +243,7 @@ describe('Figshare synchronisation queue', () => {
     respond(last);
     spyOnProperty(window, 'scrollY').and.returnValue(640);
     const scroll: jasmine.Spy = spyOn(window, 'scrollTo');
-    click('.rb-admin-list-name');
+    click(open);
     expect(api.inspect).toHaveBeenCalledOnceWith(row.oid);
     expect(location.search).toBe('?oid=record%232');
     expect(history.state).toBeNull();
@@ -420,16 +424,15 @@ describe('Figshare synchronisation queue', () => {
   it('keeps the full OID accessible and expands the abbreviated OID when a row button receives focus', fakeAsync(() => {
     mount();
     const oid = '11111111-2222-3333-4444-555555555555';
-    respond({ ...last, rows: [{ ...row, oid }] });
+    respond({ ...last, rows: [{ ...row, oid, title: null, operation: null }] });
+    expect(find('tbody .queue-detail').textContent).toContain('—');
     expect(find('.queue-oid .short').textContent).toBe('11111111…5555');
     expect(find('.queue-oid .short').getAttribute('aria-hidden')).toBe('true');
     expect(find('.queue-oid .full').textContent).toBe(oid);
     expect(find(open).getAttribute('aria-label')).toContain(oid);
-    for (const selector of ['tbody .rb-admin-list-name', open]) {
-      find(selector).focus();
-      expect(getComputedStyle(find('.queue-oid .short')).display).toBe('none');
-      expect(getComputedStyle(find('.queue-oid .full')).position).toBe('static');
-    }
+    find(open).focus();
+    expect(getComputedStyle(find('.queue-oid .short')).display).toBe('none');
+    expect(getComputedStyle(find('.queue-oid .full')).position).toBe('static');
   }));
 
   it('restores the history position for Keep editing, traverses once on Discard and allows Forward', fakeAsync(() => {

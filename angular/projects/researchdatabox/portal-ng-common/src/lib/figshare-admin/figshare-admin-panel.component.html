@@ -93,11 +93,61 @@
         @if (data) {
           @let s = data.summary;
           @let waiting = waitingForWorker();
+          @let failed = s.status === 'failed' || s.status === 'repair_required' ? s.status : null;
+          @let category = data.history.workerObservation?.errorCategory;
+          @let canResume = !s.leaseActive && data.actionBlocks.resume === null && data.availableActions.includes('resume');
+          @let prioritiseFiles = s.blockingReason === 'interrupted_upload' && !waiting;
+          <ng-template #managedFiles>
+            <details [open]="queuedRepair() || s.blockingReason === 'interrupted_upload' || s.blockingReason === 'pending_file_delete' || s.blockingReason === 'file_identity_unknown'">
+              <summary>{{ 'figshare-admin-files' | i18next }} ({{ data.receipts.length }})</summary>
+              @for (row of files(); track row.file.receiptRef) {
+                @let file = row.file;
+                @let label = 'rb-fs-file-' + oid + '-' + $index;
+                <div class="rb-fs-item">
+                  <h3 class="h6" [id]="label">{{ file.name ?? unknown }}</h3>
+                  <dl class="rb-fs-facts">
+                    <div><dt>{{ 'figshare-admin-kind' | i18next }}</dt><dd>{{ 'figshare-admin-kind-' + file.kind | i18next }}</dd></div>
+                    <div><dt>{{ 'figshare-admin-size' | i18next }}</dt><dd>
+                      @if (file.kind === 'link') { — }
+                      @else if (file.size !== null) {
+                        @let size = fileSize(file.size);
+                        {{ size.value | number:'1.0-1' }} {{ size.unit }}
+                      } @else { {{ unknown }} }
+                    </dd></div>
+                    <div><dt>{{ 'figshare-admin-file-id' | i18next }}</dt><dd [id]="label + '-id'">
+                      @if (file.fileId) { <code>{{ file.fileId }}</code> }
+                      @else { {{ 'figshare-admin-file-id-unknown' | i18next }} }
+                    </dd></div>
+                    <div><dt>{{ 'figshare-admin-state' | i18next }}</dt><dd><rb-figshare-admin-status-badge [status]="file.state" /></dd></div>
+                  </dl>
+                  @if (row.queued && (!waiting || files().length > 1)) {
+                    <p class="alert alert-info">{{ 'figshare-admin-upload-queued' | i18next }}</p>
+                  } @else if (waiting && row.hasChoice && !selection()) {
+                    <p>{{ 'figshare-admin-upload-choice' | i18next }}</p>
+                  }
+                  @for (block of row.blocks; track block) {
+                    @if (!selection() && !success() && block) { <p>{{ reasonKey(block) | i18next }}</p> }
+                  }
+                  @if (row.actions.length) {
+                    <div class="rb-fs-row">
+                      @for (details of row.actions; track details.action) {
+                        <button #fileTrigger type="button" class="btn btn-outline-secondary" [disabled]="correctionsDisabled"
+                          [attr.aria-describedby]="label + ' ' + label + '-id' + (dirtyBanner ? ' ' + dirtyBanner : '')"
+                          [hidden]="!!selection()" (click)="start(details, fileTrigger)">
+                          {{ 'figshare-admin-action-' + details.action | i18next }}
+                        </button>
+                      }
+                    </div>
+                  }
+                </div>
+              } @empty { <p>{{ 'figshare-admin-no-files' | i18next }}</p> }
+            </details>
+          </ng-template>
           @if (!correctionFailed && waiting && s.blockingReason !== 'uncertain_publication') {
             <p class="rb-fs-guidance alert alert-info">
               <i class="fa fa-fw fa-hourglass-half" aria-hidden="true"></i> {{ 'figshare-admin-upload-queued' | i18next }}
             </p>
-          } @else if (!correctionFailed && s.blockingReason; as reason) {
+          } @else if (!correctionFailed && (s.blockingReason || failed); as reason) {
             @let rejected = reason === 'uncertain_publication' && data.publish?.outcome === 'rejected';
             @let guidance = guidanceStyle(s);
             <div [class]="'rb-fs-guidance alert alert-' + guidance.tone">
@@ -106,16 +156,31 @@
                 {{ 'figshare-admin-condition-' + (rejected ? 'rejected' : reason) | i18next }}
               </h3>
               @let rejection = s.status === 'queued' ? 'figshare-admin-block-rejected-queued' : 'figshare-admin-block-rejected';
-              <p class="mb-0">{{ (waiting ? 'figshare-admin-block-publication-queued' : rejected ? rejection : reasonKey(reason)) | i18next }}</p>
+              @if (failed) {
+                <p class="mb-2">
+                  @if (category && !(category === 'repair' && reason === 'repair_required')) {
+                    <strong>{{ 'figshare-admin-category-' + category | i18next }}.</strong>
+                  }
+                  {{ 'figshare-admin-guidance-' + (category === 'transport' ? 'http' : category ?? 'unknown') | i18next }}
+                  @if (reason === 'failed' && s.nextAction === 'resume' && canResume &&
+                    (category === 'permissions' || category === 'http' || category === 'transport')) {
+                    {{ 'figshare-admin-guidance-resume' | i18next }}
+                  }
+                </p>
+              }
+              @if (reason !== 'interrupted_upload' && reason !== 'failed') {
+                <p class="mb-0">{{ (waiting ? 'figshare-admin-block-publication-queued' : rejected ? rejection : reasonKey(reason)) | i18next }}</p>
+              }
               @if (waiting) {
                 <p class="mt-2 mb-0">{{ 'figshare-admin-upload-queued' | i18next }}</p>
-              } @else if (!selection() && reason === 'interrupted_upload') {
+              } @else if (!selection() && reason === 'interrupted_upload' && hasUploadChoice()) {
                 <p class="mt-2 mb-0">{{ 'figshare-admin-upload-choice' | i18next }}</p>
-              } @else if (suggested() && suggested() !== 'inspect' && suggested() !== 'reconcile' && !result()) {
+              } @else if (suggested() && suggested() !== 'inspect' && suggested() !== 'reconcile' && !(reason === 'failed' && suggested() === 'resume') && !result()) {
                 <p class="mt-2 mb-0">{{ 'figshare-admin-next' | i18next }} <strong>{{ 'figshare-admin-action-' + s.nextAction | i18next }}</strong></p>
               }
             </div>
           }
+          @if (prioritiseFiles) { <ng-container [ngTemplateOutlet]="managedFiles" /> }
           @if (canReconcile(data)) {
             <div class="mb-3">
               <p class="mb-2" [id]="'rb-fs-query-' + oid">{{ 'figshare-admin-query' | i18next }}</p>
@@ -131,20 +196,21 @@
               </button>
               <div role="status" aria-live="polite">
                 @if (result(); as draft) {
+                  @let resumeAdvice = canResume ? 'figshare-admin-reconcile-recheck' : 'figshare-admin-reconcile-wait';
                   @switch (draft.outcome) {
                     @case ('unique') {
                       <p class="alert alert-success mt-2">
                         <i class="fa fa-check-circle" aria-hidden="true"></i> {{ 'figshare-admin-unique' | i18next }} <code>{{ draft.articleId }}</code>.
                         {{ 'figshare-admin-unchanged' | i18next }}
-                        @if (!selection() && data.availableActions.includes('resume')) { {{ 'figshare-admin-unique-next' | i18next }} }
+                        @if (!selection() && canResume) { {{ 'figshare-admin-unique-next' | i18next }} }
                         @else if (!selection() && data.actionBlocks.resume; as block) { {{ reasonKey(block) | i18next }} }
                       </p>
                     }
                     @case ('none') {
-                      <p class="alert alert-warning mt-2"><i class="fa fa-exclamation-circle" aria-hidden="true"></i> {{ 'figshare-admin-no-match' | i18next }}</p>
+                      <p class="alert alert-warning mt-2"><i class="fa fa-exclamation-circle" aria-hidden="true"></i> {{ 'figshare-admin-no-match' | i18next }} {{ resumeAdvice | i18next }}</p>
                     }
                     @case ('ambiguous') {
-                      <p class="alert alert-danger mt-2"><i class="fa fa-exclamation-triangle" aria-hidden="true"></i> {{ 'figshare-admin-ambiguous' | i18next:{ count: draft.count } }}</p>
+                      <p class="alert alert-danger mt-2"><i class="fa fa-exclamation-triangle" aria-hidden="true"></i> {{ 'figshare-admin-ambiguous' | i18next:{ count: draft.count } }} {{ resumeAdvice | i18next }}</p>
                     }
                   }
                 }
@@ -259,51 +325,8 @@
               <p>{{ 'figshare-admin-owner' | i18next }} <code>{{ s.ownerId ?? unknown }}</code></p>
             } @else { <p>{{ 'figshare-admin-unbound' | i18next }}</p> }
           </details>
-          <details [open]="queuedRepair() || s.blockingReason === 'interrupted_upload' || s.blockingReason === 'pending_file_delete' || s.blockingReason === 'file_identity_unknown'">
-            <summary>{{ 'figshare-admin-files' | i18next }} ({{ data.receipts.length }})</summary>
-            @for (row of files(); track row.file.receiptRef) {
-              @let file = row.file;
-              @let label = 'rb-fs-file-' + oid + '-' + $index;
-              <div class="rb-fs-item">
-                <h3 class="h6" [id]="label">{{ file.name ?? unknown }}</h3>
-                <dl class="rb-fs-facts">
-                  <div><dt>{{ 'figshare-admin-kind' | i18next }}</dt><dd>{{ 'figshare-admin-kind-' + file.kind | i18next }}</dd></div>
-                  <div><dt>{{ 'figshare-admin-size' | i18next }}</dt><dd>
-                    @if (file.kind === 'link') { — }
-                    @else if (file.size !== null) {
-                      @let size = fileSize(file.size);
-                      {{ size.value | number:'1.0-1' }} {{ size.unit }}
-                    } @else { {{ unknown }} }
-                  </dd></div>
-                  <div><dt>{{ 'figshare-admin-file-id' | i18next }}</dt><dd [id]="label + '-id'">
-                    @if (file.fileId) { <code>{{ file.fileId }}</code> }
-                    @else { {{ 'figshare-admin-file-id-unknown' | i18next }} }
-                  </dd></div>
-                  <div><dt>{{ 'figshare-admin-state' | i18next }}</dt><dd><rb-figshare-admin-status-badge [status]="file.state" /></dd></div>
-                </dl>
-                @if (row.queued && (!waiting || files().length > 1)) {
-                  <p class="alert alert-info">{{ 'figshare-admin-upload-queued' | i18next }}</p>
-                } @else if (waiting && row.actions.length && !selection()) {
-                  <p>{{ 'figshare-admin-upload-choice' | i18next }}</p>
-                }
-                @for (block of row.blocks; track block) {
-                  @if (!selection() && !success() && block) { <p>{{ reasonKey(block) | i18next }}</p> }
-                }
-                @if (row.actions.length) {
-                  <div class="rb-fs-row">
-                    @for (details of row.actions; track details.action) {
-                      <button #fileTrigger type="button" class="btn btn-outline-secondary" [disabled]="correctionsDisabled"
-                        [attr.aria-describedby]="label + ' ' + label + '-id' + (dirtyBanner ? ' ' + dirtyBanner : '')"
-                        [hidden]="!!selection()" (click)="start(details, fileTrigger)">
-                        {{ 'figshare-admin-action-' + details.action | i18next }}
-                      </button>
-                    }
-                  </div>
-                }
-              </div>
-            } @empty { <p>{{ 'figshare-admin-no-files' | i18next }}</p> }
-          </details>
-          <details [open]="!!success()">
+          @if (!prioritiseFiles) { <ng-container [ngTemplateOutlet]="managedFiles" /> }
+          <details [open]="!!success() || !!failed">
             <summary>{{ 'figshare-admin-history' | i18next }}</summary>
             <p class="small">{{ 'figshare-admin-retention' | i18next:{ count: data.history.corrections.length, limit: data.history.limit } }}</p>
             <h3 class="h6">{{ 'figshare-admin-corrections' | i18next }}</h3>

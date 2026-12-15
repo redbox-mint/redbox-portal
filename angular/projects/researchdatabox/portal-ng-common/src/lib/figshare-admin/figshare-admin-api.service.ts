@@ -175,7 +175,8 @@ export function figshareAdminError(error: unknown, rejectedCode?: string, action
   const response = error instanceof HttpErrorResponse ? error : undefined;
   const code = rejectedCode ?? response?.error?.errors?.[0]?.code;
   const actionError = action === 'confirm-publication-return' ? returnErrors.get(code) :
-    action === 'link' || action === 'relink' ? bindingErrors.get(code) : undefined;
+    action === 'link' || action === 'relink' ? bindingErrors.get(code) :
+    (action === 'bind-file' || action === 'resume-upload') && code === 'evidence_unmet' ? 'error-file-evidence' : undefined;
   const reference = response?.error?.meta?.correlationId;
   const status = response?.status ?? 0;
   const fallback: Record<number, string> = {

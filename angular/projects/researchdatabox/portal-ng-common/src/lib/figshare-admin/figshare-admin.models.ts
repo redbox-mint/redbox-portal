@@ -81,7 +81,7 @@ export interface FigshareInspection {
       observedAt: string | null;
       status: FigshareWorkerStatus;
       waitingReason: FigshareWaitingReason | null;
-      errorCategory: 'repair' | 'configuration_or_operation' | 'http' | 'transport' | null;
+      errorCategory: 'repair' | 'configuration_or_operation' | 'permissions' | 'http' | 'transport' | null;
     } | null;
   };
 }

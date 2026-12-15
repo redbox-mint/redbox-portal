@@ -46,6 +46,12 @@
     }
   } @else {
     <ng-content />
+    <ng-template #fileSizeDisplay>
+      @if (file) {
+        @let size = fileSize(file.size);
+        {{ size.value | number:'1.0-1' }} {{ size.unit }} ({{ file.size | number }} {{ 'figshare-admin-bytes' | i18next }})
+      }
+    </ng-template>
     @if (preview) {
       <dl>
         <dt>{{ 'figshare-admin-review-target' | i18next }}</dt>
@@ -81,6 +87,7 @@
                     {{ (value ? 'figshare-admin-review-active' : 'figshare-admin-review-cleared') | i18next }}
                   }
                   @else if (value === null) { {{ (row.field === 'embargoed' || row.field === 'name' ? 'figshare-admin-unknown' : 'figshare-admin-none') | i18next }} }
+                  @else if (row.field === 'size') { <ng-container [ngTemplateOutlet]="fileSizeDisplay" /> }
                   @else if (row.field === 'publication') { {{ 'figshare-admin-publication-' + value | i18next }} }
                   @else if (row.field === 'status' || row.field === 'state') { {{ 'figshare-admin-status-' + value | i18next }} }
                   @else if (value === true || value === false) { {{ (value ? 'figshare-admin-yes' : 'figshare-admin-no') | i18next }} }
@@ -135,7 +142,9 @@
           {{ (rejected ? 'figshare-admin-impact-rejected' : 'figshare-admin-impact-' + action) | i18next }}
         }
       </p>
-      <p>{{ 'figshare-admin-review-pause' | i18next }}</p>
+      @if (action !== 'resume' && action !== 'link') {
+        <p class="alert alert-warning">{{ 'figshare-admin-review-pause' | i18next }}</p>
+      }
       @if (file) {
         <dl>
           <dt>{{ 'figshare-admin-article' | i18next }}</dt>
@@ -143,7 +152,7 @@
           <dt>{{ 'figshare-admin-review-name' | i18next }}</dt>
           <dd>{{ file.name ?? ('figshare-admin-unknown' | i18next) }}</dd>
           <dt>{{ 'figshare-admin-review-size' | i18next }}</dt>
-          <dd>{{ file.size }}</dd>
+          <dd><ng-container [ngTemplateOutlet]="fileSizeDisplay" /></dd>
           <dt>{{ 'figshare-admin-file-id' | i18next }}</dt>
           <dd><code>{{ file.fileId }}</code></dd>
           <dt>{{ 'figshare-admin-review-state' | i18next }}</dt>
@@ -191,12 +200,17 @@
         </div>
       }
       @for (key of details().acknowledgements; track key) {
+        @let needsTarget = key === 'changeBinding' && missingArguments.length > 0;
         <div class="form-check mb-3">
-          <input #box type="checkbox" aria-required="true" class="form-check-input" [id]="key + oid" [disabled]="checking || refreshRequired() || !validArguments"
+          <input #box type="checkbox" aria-required="true" class="form-check-input" [id]="key + oid" [disabled]="checking || refreshRequired() || needsTarget"
+            [attr.aria-describedby]="needsTarget ? key + oid + '-help' : null"
             autocomplete="off" [checked]="!!confirmations[key]" (change)="confirm(key, box.checked)">
           <label class="form-check-label" [for]="key + oid">
-            {{ (key === 'changeBinding' && !validArguments ? 'figshare-admin-binding-confirm' : 'figshare-admin-ack-' + key) | i18next:ackParams }}
+            {{ (needsTarget ? 'figshare-admin-binding-confirm' : 'figshare-admin-ack-' + key) | i18next:ackParams }}
           </label>
+          @if (needsTarget) {
+            <div [id]="key + oid + '-help'">{{ 'figshare-admin-binding-enable' | i18next }}</div>
+          }
         </div>
       }
       <label [for]="'rb-fs-reason-' + oid" class="form-label">
@@ -211,6 +225,17 @@
         {{ 'figshare-admin-review-privacy' | i18next }}
       </div>
     }
+    @let hint = !preview && !checking && needsInput
+      ? 'rb-fs-missing-' + oid : null;
+    @if (hint) {
+      <p [id]="hint">
+        @if (refreshRequired()) { {{ 'figshare-admin-review-refresh-first' | i18next }} }
+        @if (missingArguments.includes('articleId')) { {{ 'figshare-admin-review-missing-article' | i18next }} }
+        @if (missingArguments.includes('ownerId')) { {{ 'figshare-admin-review-missing-owner' | i18next }} }
+        @if (missingAcknowledgement) { {{ 'figshare-admin-review-missing-ack' | i18next }} }
+        @if (!validReason) { {{ 'figshare-admin-review-missing-reason' | i18next }} }
+      </p>
+    }
     <div class="actions">
       <button type="button" class="btn btn-outline-secondary" (click)="cancel()">{{ 'figshare-admin-review-cancel-btn' | i18next }}</button>
       @if (preview) {
@@ -221,7 +246,8 @@
           {{ 'figshare-admin-review-apply-btn' | i18next }}
         </button>
       } @else {
-        <button type="button" class="btn btn-primary" (click)="requestPreview()" [disabled]="!ready" [attr.aria-describedby]="dirtyBanner">
+        <button type="button" class="btn btn-primary" (click)="requestPreview()" [disabled]="!ready"
+          [attr.aria-describedby]="hint && dirtyBanner ? hint + ' ' + dirtyBanner : hint || dirtyBanner">
           @if (checking) { <i class="fa fa-spinner fa-spin" aria-hidden="true"></i> }
           {{ (checking ? 'figshare-admin-checking' : 'figshare-admin-review-preview-btn') | i18next }}
         </button>

@@ -7,7 +7,12 @@
     @for (group of groups; track group.key) {
       <button type="button" class="rb-admin-stat" [attr.aria-pressed]="draft.status === group.status"
         [attr.aria-disabled]="busy()" (click)="filterStatus(group.status)">
-        @if (result?.counts; as counts) { <b>{{ counts[group.key] }}</b> }
+        @if (result?.counts; as counts) {
+          <b>{{ counts[group.key] }}</b>
+        } @else {
+          <b class="unavailable" aria-hidden="true">—</b>
+          <span class="visually-hidden">{{ 'figshare-admin-queue-count-unavailable' | i18next }}</span>
+        }
         <span>
           <i [class]="'fa fa-fw fa-' + group.icon" aria-hidden="true"></i>
           {{ 'figshare-admin-queue-group-' + group.key | i18next }}
@@ -137,9 +142,7 @@
               @for (row of result.rows; track row.oid) {
                 <tr>
                   <td>
-                    <button type="button" class="rb-admin-list-name" (click)="open(row.oid)">
-                      {{ row.title || ('figshare-admin-unknown' | i18next) }}
-                    </button>
+                    <strong>{{ row.title || ('figshare-admin-unknown' | i18next) }}</strong>
                     <div class="rb-admin-sub">
                       <code class="queue-oid" [class.abbreviated]="row.oid.length > 18">
                         <span class="full">{{ row.oid }}</span>
@@ -153,12 +156,15 @@
                   </td>
                   <td>
                     <rb-figshare-admin-status-badge [status]="row.status" />
+                    @if (row.errorCategory) {
+                      <div class="rb-admin-sub">{{ 'figshare-admin-queue-category-' + row.errorCategory | i18next }}</div>
+                    }
                     @if (row.blockingReason) {
                       <div class="rb-admin-sub">{{ 'figshare-admin-condition-' + row.blockingReason | i18next }}</div>
                     }
                   </td>
                   <td class="queue-detail">
-                    {{ (row.operation ? 'figshare-admin-queue-operation-' + row.operation : 'figshare-admin-none') | i18next }}
+                    {{ row.operation ? ('figshare-admin-queue-operation-' + row.operation | i18next) : '—' }}
                     · {{ 'figshare-admin-publication-' + row.publication | i18next }}
                   </td>
                   <td class="queue-detail">
@@ -167,7 +173,7 @@
                   </td>
                   <td class="rb-admin-actions-col">
                     <button #openRow type="button" class="btn btn-sm btn-outline-secondary" [value]="row.oid"
-                      [attr.aria-label]="'figshare-admin-queue-open-label' | i18next:{ oid: row.oid }" (click)="open(row.oid)">
+                      [attr.aria-label]="'figshare-admin-queue-open-label' | i18next:{ record: row.title || row.oid }" (click)="open(row.oid)">
                       {{ 'figshare-admin-queue-open' | i18next }}
                     </button>
                   </td>

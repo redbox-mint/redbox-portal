@@ -6,7 +6,7 @@ import { AdminDatePipe } from '../admin-date.pipe';
 import { I18NextPipe } from '../i18next.pipe';
 import { FigshareAdminApiService, figshareAdminError } from './figshare-admin-api.service';
 import { DraftReconciliation, FigshareAdminRecordSummary, FigshareApplied, FigshareCorrection, FigshareInspection } from './figshare-admin.models';
-import { CorrectionDetails, correctionsFor, fileRepair, queuedUpload, refreshedSelection } from './figshare-admin-actions';
+import { CorrectionDetails, correctionsFor, fileRepair, fileSize, queuedUpload, refreshedSelection } from './figshare-admin-actions';
 import { FigshareAdminPendingService, PendingCorrection } from './figshare-admin-pending.service';
 import { FigshareAdminReviewComponent } from './figshare-admin-review.component';
 import { FigshareAdminStatusBadgeComponent, figshareStatusStyle } from './figshare-admin-status-badge.component';
@@ -61,15 +61,24 @@ export class FigshareAdminPanelComponent implements OnInit, OnChanges, OnDestroy
   protected readonly files = computed(() => {
     const data = this.inspection();
     if (!data) return [];
-    return data.receipts.map(file => {
+    const rows = data.receipts.map(file => {
       const actions = [fileRepair(data, 'bind-file', file), fileRepair(data, 'resume-upload', file)];
       const blocks = new Set(Object.values(file.actionBlocks));
       if (file.state === 'deleting') blocks.add('pending_file_delete');
       // Completed, linked and removed files need no upload repair.
       if (file.kind !== 'hosted' || !['initialising', 'uploading'].includes(file.state)) blocks.delete('receipt_mismatch');
-      return { file, queued: queuedUpload(data, file), actions: actions.filter(item => !item.hidden), blocks: [...blocks].filter(Boolean) };
+      return {
+        file, queued: queuedUpload(data, file), blocks: [...blocks].filter(Boolean),
+        actions: actions.filter(item => !item.hidden), hasChoice: actions.every(item => !item.hidden)
+      };
     });
+    // Keep the interrupted receipts next to the decision, ahead of completed files.
+    if (data.summary.blockingReason === 'interrupted_upload' && !rows.some(row => row.queued)) {
+      rows.sort((a, b) => Number(b.actions.length > 0) - Number(a.actions.length > 0));
+    }
+    return rows;
   });
+  protected readonly hasUploadChoice = computed(() => this.files().some(row => row.hasChoice));
   protected readonly queuedRepair = computed(() => this.files().some(row => row.queued));
   protected readonly waitingForWorker = computed(() => {
     const summary = this.inspection()?.summary;
@@ -83,6 +92,10 @@ export class FigshareAdminPanelComponent implements OnInit, OnChanges, OnDestroy
     if (!summary || this.selection() || this.waitingForWorker() || this.queuedRepair() || summary.blockingReason === 'interrupted_upload') return null;
     const draft = this.result();
     if (draft) return draft.outcome === 'unique' ? 'resume' : null;
+    if (summary.nextAction === 'resume' && summary.status === 'failed') {
+      const category = this.inspection()?.history.workerObservation?.errorCategory;
+      if (category !== 'http' && category !== 'transport') return null;
+    }
     return summary.nextAction;
   });
   protected correctionFailed = false;
@@ -350,8 +363,5 @@ export class FigshareAdminPanelComponent implements OnInit, OnChanges, OnDestroy
     return 'figshare-admin-block-' + reason.replaceAll('_', '-');
   }
 
-  protected fileSize(bytes: number) {
-    const unit = bytes < 1000 ? 0 : Math.min(4, Math.floor(Math.log10(bytes) / 3));
-    return { value: bytes / 1000 ** unit, unit: ['B', 'kB', 'MB', 'GB', 'TB'][unit] };
-  }
+  protected readonly fileSize = fileSize;
 }

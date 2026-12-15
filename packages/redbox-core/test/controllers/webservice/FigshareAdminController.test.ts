@@ -2445,6 +2445,16 @@ mongoDescribe('Figshare administration web authority', function () {
       return read(adminOids.draft, snapshot);
     }
 
+    it('distinguishes permission failures from other HTTP and transport failures in worker history', async () => {
+      const oid = adminOids.observed;
+      for (const [category, expected] of [
+        ['http:401', 'permissions'], ['http:403', 'permissions'], ['http:500', 'http'], ['http:transport', 'transport']
+      ]) {
+        await f.store.collection.updateOne({ oid }, { $set: { 'error.category': category } });
+        assert.equal((await inspect(oid)).history.workerObservation?.errorCategory, expected);
+      }
+    });
+
     it('distinguishes absence, unimported ready work and imported generations without creating a row', async () => {
       const oid = adminOids.noRow;
       const panel = await inspect(oid);
