@@ -7,7 +7,8 @@ import type { AuthenticationAccounts } from '../authentication/Accounts';
 import type { BrandingModel } from '../model/storage/BrandingModel';
 import type { IdentityRepositories, IdentityRows, Values } from '../persistence/identity/IdentityRepositories';
 import { safeIdentityValue } from '../persistence/identity/safety';
-import type { UserAttributes, UserLinkAttributes } from '../persistence/rows';
+import type { RoleAttributes, UserAttributes, UserLinkAttributes } from '../persistence/rows';
+import type { Services as RoleServices } from './Roles';
 
 type User = IdentityRows['user'];
 type SafeUser = Omit<UserAttributes, 'password' | 'token'> & { hasApiKey?: boolean };
@@ -19,10 +20,18 @@ type ModelId = string | number;
 type Membership = Pick<UserAttributes, 'roles'>;
 
 export interface UserAdministrationInput {
-  readonly repository: Pick<IdentityRepositories, 'list' | 'one' | 'memberships' | 'create' | 'update'>;
+  readonly repository: Pick<IdentityRepositories, 'list' | 'one' | 'memberships' | 'create' | 'update'> &
+    Partial<
+      Pick<IdentityRepositories, 'replaceMemberships' | 'removeMemberships' | 'addMemberships' | 'changeMembership'>
+    >;
+  readonly roles?: Pick<RoleServices.Roles, 'getRolesWithBrand' | 'getDefUnathenticatedRole'>;
   readonly accounts: AuthenticationAccounts;
   readonly log: ILogger;
   defaultBrand(): BrandingModel;
+}
+
+function validId(value: unknown): value is ModelId {
+  return typeof value === 'string' ? !!value.trim() : typeof value === 'number' && Number.isFinite(value);
 }
 
 function field(value: unknown, key: string): unknown {
@@ -187,6 +196,162 @@ export namespace Services {
         if (!user) throw new Error('No such user with id:' + id);
         return copyUser(user);
       });
+
+    private async roleTarget(id: ModelId) {
+      if (!validId(id)) throw new Error('No such user with id: invalid');
+      const user = await firstValueFrom(this.getUserWithId(id));
+      if (!user || !validId(user.id) || String(user.id) !== String(id)) throw new Error('No such user with id:' + id);
+      return user;
+    }
+
+    private async assertAdminRoleRetained(user: User, selected: ModelId[], scope?: string) {
+      const retained = new Set(selected.map(String));
+      for (const role of user.roles ?? []) {
+        if (field(role, 'name') !== 'Admin' || (scope !== undefined && !inBrand(role, scope))) continue;
+        const id = field(role, 'id');
+        const brand = field(role, 'branding');
+        const brandId = isRecord(brand) ? brand.id : brand;
+        if (!validId(id) || !validId(brandId)) throw new Error('Invalid Admin membership');
+        if (retained.has(String(id))) continue;
+        const members = await firstValueFrom(this.getUsersForBrand(String(brandId)));
+        const enriched = await this.enrichUsersWithEffectiveDisabledState(members);
+        if (
+          !enriched.some(
+            member =>
+              validId(member.id) &&
+              String(member.id) !== String(user.id) &&
+              member.accountLinkState !== 'linked-alias' &&
+              !member.effectiveLoginDisabled &&
+              member.roles?.some(item => inBrand(item, String(brandId)) && String(field(item, 'id')) === String(id))
+          )
+        ) {
+          throw new Error('The last active Admin cannot be removed');
+        }
+      }
+    }
+
+    public updateUserRoles = (
+      userId: ModelId,
+      newRoleIds: readonly ModelId[],
+      brandId?: ModelId
+    ): Observable<SafeUser> =>
+      defer(async () => {
+        const user = await this.roleTarget(userId);
+        if (!Array.isArray(newRoleIds) || !newRoleIds.length || !Array.from(newRoleIds).every(validId)) {
+          throw new Error('Please assign at least one role');
+        }
+        const selected = ids(newRoleIds);
+        const { repository } = this.input;
+        if (brandId === undefined) {
+          if (!repository.replaceMemberships) throw new Error('Missing replaceMemberships');
+          await this.assertAdminRoleRetained(user, selected);
+          await repository.replaceMemberships('user', user.id, selected);
+        } else {
+          await this.replaceBrandRoles(user, selected, brandId);
+        }
+        return copyUser(await this.roleTarget(userId));
+      });
+
+    private async replaceBrandRoles(user: User, selected: ModelId[], brandId: ModelId) {
+      const { repository } = this.input;
+      if (!validId(brandId)) throw new Error('Invalid brand');
+      if (!repository.removeMemberships || !repository.addMemberships)
+        throw new Error('Missing removeMemberships or addMemberships');
+      const roles = await repository.list('role', { branding: brandId });
+      const allowed = ids(
+        roles
+          .filter(role => inBrand(role, String(brandId)))
+          .map(role => role.id)
+          .filter(validId)
+      );
+      const keys = new Set(allowed.map(String));
+      if (!selected.every(id => keys.has(String(id)))) throw new Error('Unknown role for brand');
+      await this.assertAdminRoleRetained(user, selected, String(brandId));
+      // Never replay foreign grants. These writes are not transactional: an add can fail
+      // after removal, and concurrent admin edits can race the preceding eligibility check.
+      await repository.removeMemberships('user', user.id, allowed);
+      await repository.addMemberships('user', user.id, selected);
+    }
+
+    private async brandMembership(brand: BrandingModel, userId: ModelId, message: string) {
+      if (!validId(brand?.id)) throw new Error('Invalid brand');
+      if (!validId(userId)) throw new Error(message);
+      const user = await firstValueFrom(this.getUserWithId(userId));
+      const current = ids(
+        (user?.roles ?? [])
+          .filter(role => inBrand(role, String(brand.id)))
+          .map(role => field(role, 'id'))
+          .filter(validId)
+      );
+      if (
+        !user ||
+        !validId(user.id) ||
+        String(user.id) !== String(userId) ||
+        user.accountLinkState === 'linked-alias' ||
+        !current.length
+      ) {
+        throw new Error(message);
+      }
+      return { user, current };
+    }
+
+    private async brandRoles(brand: BrandingModel) {
+      if (!this.input.roles?.getRolesWithBrand) throw new Error('Missing getRolesWithBrand');
+      const roles = await firstValueFrom(this.input.roles.getRolesWithBrand(brand));
+      return roles.filter(role => inBrand(role, String(brand.id)) && validId(role.id));
+    }
+
+    public async updateUserRolesForBrand(
+      brand: BrandingModel,
+      userId: ModelId,
+      names: readonly string[]
+    ): Promise<void> {
+      const { user } = await this.brandMembership(brand, userId, 'User not found in this brand or is a linked account');
+      const roles = await this.brandRoles(brand);
+      const invalid = 'Please assign at least one valid role for this brand';
+      if (!Array.isArray(names) || !names.length) throw new Error(invalid);
+      const selected = Array.from(names, name => {
+        const matches = roles.filter(role => role.name === name);
+        if (typeof name !== 'string' || !name.trim() || matches.length !== 1) throw new Error(invalid);
+        return matches[0].id;
+      });
+      await this.replaceBrandRoles(user, ids(selected), brand.id);
+    }
+
+    public async removeRoleForBrand(brand: BrandingModel, userId: ModelId, roleId: ModelId): Promise<RoleAttributes[]> {
+      const missing = 'User membership not found in this brand';
+      const { user, current } = await this.brandMembership(brand, userId, missing);
+      if (!validId(roleId) || !current.some(id => String(id) === String(roleId))) throw new Error(missing);
+      const roles = await this.brandRoles(brand);
+      const remaining = current.filter(id => String(id) !== String(roleId));
+      const { repository, roles: operations } = this.input;
+      if (!repository.changeMembership) throw new Error('Missing changeMembership');
+      if (!remaining.length) {
+        if (!operations?.getDefUnathenticatedRole) throw new Error('Missing getDefUnathenticatedRole');
+        const fallback = operations.getDefUnathenticatedRole({ ...brand, roles });
+        if (
+          !fallback ||
+          !validId(fallback.id) ||
+          String(fallback.id) === String(roleId) ||
+          !roles.some(role => String(role.id) === String(fallback.id))
+        ) {
+          throw new Error(
+            'Assign another role first; the only role is already the default role or the default is unavailable'
+          );
+        }
+        remaining.push(fallback.id);
+      }
+      await this.assertAdminRoleRetained(user, remaining, String(brand.id));
+      const changed = await repository.changeMembership(
+        String(user.id),
+        String(roleId),
+        current.length === 1 ? String(remaining[0]) : undefined
+      );
+      if (!changed) throw new Error('Membership changed; reload before retrying');
+      return roles
+        .filter(role => remaining.some(id => String(id) === String(role.id)))
+        .map(role => ({ id: role.id, name: role.name, ...safeAccount(role) }));
+    }
 
     public checkAuthorizedEmail(email: string, branding: string, authType: string): boolean {
       return this.input.accounts.checkAuthorizedEmail(email, branding, authType);

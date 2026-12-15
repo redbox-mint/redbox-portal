@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { compare, getRounds } from 'bcryptjs';
 import * as sinon from 'sinon';
-import { firstValueFrom as first } from 'rxjs';
+import { firstValueFrom as first, of } from 'rxjs';
 import { AuthenticationAccounts } from '../../src/authentication/Accounts';
 import { Services, hasForeignBrandRoles, mergeBrandRoleIds, requireUserInBrand } from '../../src/identity/Users';
 import { BrandingModel } from '../../src/model/storage/BrandingModel';
@@ -34,6 +34,9 @@ function fixture() {
     create: sinon.stub(),
     update: sinon.stub(),
     replaceMemberships: sinon.stub(),
+    addMemberships: sinon.stub().resolves(),
+    removeMemberships: sinon.stub().resolves(),
+    changeMembership: sinon.stub().resolves(true),
     verifyPassword: sinon.stub(),
   };
   const log = createSinonStubLogger(sinon);
@@ -52,7 +55,9 @@ function fixture() {
     authorizedEmails: () => ({ enabled: true, domainsOidc: ['example.invalid'] }),
     event: sinon.stub(),
   });
-  return { ...repository, brand, service: new Services.Users({ repository, accounts, log, defaultBrand }) };
+  const roles = { getRolesWithBrand: sinon.stub(), getDefUnathenticatedRole: sinon.stub() };
+  const input = { repository, accounts, log, defaultBrand };
+  return { ...repository, brand, input, roles, service: new Services.Users({ ...input, roles }) };
 }
 
 const local = Object.freeze({ id: '1', branding: { id: 'b' } });
@@ -500,5 +505,158 @@ describe('Injected user writes', () => {
     await assert.rejects(first(service.updateUserDetails('new', 'Name', '', '')), failure);
     await assert.rejects(first(service.setUserKey('new', null)), failure);
     sinon.assert.calledTwice(update);
+  });
+});
+
+describe('Injected user role assignments', () => {
+  const admin = { ...local, name: 'Admin' };
+  const guest = { id: 3, branding: 'b', name: 'Guest' };
+  const member = { id: '4', branding: 'b', name: 'Member' };
+  const elsewhere = { ...foreign, name: 'Admin' };
+
+  function setup(current: unknown[] = [member]) {
+    const f = fixture();
+    f.one.resolves(user('u', { roles: current }));
+    f.list.withArgs('role', { branding: 'b' }).resolves([admin, guest, member, elsewhere]);
+    f.roles.getRolesWithBrand.returns(of([admin, guest, member, elsewhere]));
+    f.roles.getDefUnathenticatedRole.returns(guest);
+    return f;
+  }
+
+  it('assigns scoped ids to a new account and emits a refreshed recursively safe row', async () => {
+    const f = setup([]);
+    f.one
+      .onSecondCall()
+      .resolves(user('u', { roles: [{ ...guest, users: [{ password: 'private' }] }], token: 'private' }));
+    const update = f.service.updateUserRoles('u', ['3', 3], 'b');
+    assert(!f.one.called);
+    const row = await first(update);
+    assert.deepEqual(row.roles, [{ ...guest, users: [{}] }]);
+    assert(!('token' in row));
+    assert.deepEqual(f.removeMemberships.args, [['user', 'u', ['1', 3, '4']]]);
+    assert.deepEqual(f.addMemberships.args, [['user', 'u', ['3']]]);
+    assert(!f.replaceMemberships.called);
+  });
+
+  it('keeps explicit unscoped replacement and reports a disappearing user', async () => {
+    const f = setup();
+    f.one.onSecondCall().resolves(null);
+    await assert.rejects(first(f.service.updateUserRoles('u', [2, '2', 3])), /No such user/);
+    assert.deepEqual(f.replaceMemberships.args, [['user', 'u', [2, 3]]]);
+  });
+
+  it('rejects malformed selections, targets and brands before membership writes', async () => {
+    const f = setup();
+    for (const selection of [[], [''], [' '], [NaN], [Infinity], Array<string>(2), [2]]) {
+      await assert.rejects(first(f.service.updateUserRoles('u', selection, 'b')));
+    }
+    for (const invalid of ['', ' ', NaN, Infinity]) {
+      await assert.rejects(first(f.service.updateUserRoles(invalid, [3])));
+      await assert.rejects(first(f.service.updateUserRoles('u', [3], invalid)));
+      await assert.rejects(f.service.removeRoleForBrand(f.brand, 'u', invalid));
+    }
+    for (const names of [[], ['Admin', 'invalid'], [' '], Array<string>(2)]) {
+      await assert.rejects(f.service.updateUserRolesForBrand(f.brand, 'u', names), /valid role/);
+    }
+    assert(
+      !f.replaceMemberships.called &&
+        !f.removeMemberships.called &&
+        !f.addMemberships.called &&
+        !f.changeMembership.called
+    );
+  });
+
+  it('does not replay foreign grants changed after the named lookup', async () => {
+    const f = setup([member, foreign]);
+    const grants = new Set(['4', '2']);
+    f.roles.getRolesWithBrand.callsFake(() => {
+      grants.delete('2');
+      grants.add('another');
+      return of([guest, elsewhere]);
+    });
+    f.removeMemberships.callsFake((_side, _user, selected: unknown[]) =>
+      selected.forEach(id => grants.delete(String(id)))
+    );
+    f.addMemberships.callsFake((_side, _user, selected: unknown[]) => selected.forEach(id => grants.add(String(id))));
+    await f.service.updateUserRolesForBrand(f.brand, 'u', ['Guest']);
+    assert.deepEqual([...grants], ['another', '3']);
+    assert(!f.replaceMemberships.called);
+  });
+
+  it('rejects missing, foreign-only and linked accounts for named edits and removal', async () => {
+    const f = setup();
+    for (const row of [
+      null,
+      user('u', { roles: [foreign] }),
+      user('u', { roles: [member], accountLinkState: 'linked-alias' }),
+    ]) {
+      f.one.resolves(row);
+      await assert.rejects(f.service.updateUserRolesForBrand(f.brand, 'u', ['Guest']), /not found/);
+      await assert.rejects(f.service.removeRoleForBrand(f.brand, 'u', 4), /not found/);
+    }
+    assert(!f.roles.getRolesWithBrand.called && !f.changeMembership.called && !f.removeMemberships.called);
+  });
+
+  it('exchanges the sole local grant for the configured default and rejects a stale exchange', async () => {
+    const f = setup([member, foreign]);
+    assert.deepEqual(await f.service.removeRoleForBrand(f.brand, 'u', 4), [guest]);
+    assert.deepEqual(f.changeMembership.args, [['u', '4', '3']]);
+    assert.deepEqual(f.roles.getDefUnathenticatedRole.firstCall.args[0].roles, [admin, guest, member]);
+    f.changeMembership.resolves(false);
+    await assert.rejects(f.service.removeRoleForBrand(f.brand, 'u', '4'), /Membership changed/);
+  });
+
+  it('removes one of several grants without consulting defaults and sanitizes remaining members', async () => {
+    const f = setup([guest, member]);
+    f.roles.getRolesWithBrand.returns(of([{ ...guest, users: [{ token: 'private' }] }, member]));
+    assert.deepEqual(await f.service.removeRoleForBrand(f.brand, 'u', 4), [{ ...guest, users: [{}] }]);
+    assert.deepEqual(f.changeMembership.args, [['u', '4', undefined]]);
+    assert(!f.roles.getDefUnathenticatedRole.called);
+  });
+
+  it('refuses missing, foreign or unchanged defaults and foreign removal', async () => {
+    const f = setup([guest, foreign]);
+    for (const role of [undefined, guest, elsewhere]) {
+      f.roles.getDefUnathenticatedRole.returns(role);
+      await assert.rejects(f.service.removeRoleForBrand(f.brand, 'u', 3), /Assign another/);
+    }
+    await assert.rejects(f.service.removeRoleForBrand(f.brand, 'u', 2), /not found/);
+    assert(!f.changeMembership.called);
+  });
+
+  it('guards all paths against losing the last effective local Admin', async () => {
+    const f = setup([admin, elsewhere]);
+    sinon.stub(f.service, 'getUsersForBrand').returns(
+      of([
+        { ...user('u'), roles: [admin] },
+        { ...user('alias'), accountLinkState: 'linked-alias', roles: [admin] },
+        { ...user('disabled'), loginDisabled: true, roles: [admin] },
+        { ...user('other'), roles: [{ ...admin, branding: 'other' }] },
+        { ...user('secondary'), linkedPrimaryUserId: 'p', roles: [admin] },
+      ])
+    );
+    f.list.withArgs('user', { id: ['p'] }).resolves([user('p', { loginDisabled: true })]);
+    await assert.rejects(first(f.service.updateUserRoles('u', [3], 'b')), /last active Admin/);
+    await assert.rejects(first(f.service.updateUserRoles('u', [1])), /last active Admin/);
+    await assert.rejects(f.service.updateUserRolesForBrand(f.brand, 'u', ['Guest']), /last active Admin/);
+    await assert.rejects(f.service.removeRoleForBrand(f.brand, 'u', 1), /last active Admin/);
+    assert(!f.changeMembership.called && !f.replaceMemberships.called && !f.removeMemberships.called);
+  });
+
+  it('allows another active local Admin to cover removal without checking untouched brands', async () => {
+    const f = setup([admin, elsewhere]);
+    const read = sinon.stub(f.service, 'getUsersForBrand').returns(of([{ ...user('active'), roles: [admin] }]));
+    await f.service.removeRoleForBrand(f.brand, 'u', 1);
+    assert.deepEqual(read.args, [['b']]);
+    assert.deepEqual(f.changeMembership.args, [['u', '1', '3']]);
+  });
+
+  it('requires optional dependencies before destructive writes', async () => {
+    const f = setup();
+    const { addMemberships, ...repository } = f.input.repository;
+    const service = new Services.Users({ ...f.input, repository });
+    await assert.rejects(first(service.updateUserRoles('u', [3], 'b')), /addMemberships/);
+    await assert.rejects(service.updateUserRolesForBrand(f.brand, 'u', ['Guest']), /getRolesWithBrand/);
+    assert(!f.removeMemberships.called && !addMemberships.called);
   });
 });
