@@ -89,10 +89,7 @@ export class TusStorageManagerDataStore extends DataStore {
   }
 
   public override async remove(id: string): Promise<void> {
-    const exists = await this.disk.exists(this.infoKey(id));
-    if (!exists) {
-      throw ERRORS.FILE_NOT_FOUND;
-    }
+    await this.requireUploadInfo(id);
     await this.deleteUploadKeys(id);
   }
 
@@ -304,20 +301,32 @@ export class TusStorageManagerDataStore extends DataStore {
     await this.disk.put(this.infoKey(id), JSON.stringify(upload), { contentType: 'application/json' });
   }
 
-  private async readStoredUpload(id: string): Promise<TusStoredUpload> {
+  private async requireUploadInfo(id: string): Promise<string> {
     const key = this.infoKey(id);
-    if (!(await this.disk.exists(key))) {
-      throw ERRORS.FILE_NOT_FOUND;
-    }
     try {
-      const raw = await this.disk.get(key);
-      return JSON.parse(raw) as TusStoredUpload;
+      if (await this.disk.exists(key)) {
+        return key;
+      }
+    } catch (error) {
+      if (!this.isDiskNotFound(error)) {
+        throw error;
+      }
+    }
+    throw ERRORS.FILE_NOT_FOUND;
+  }
+
+  private async readStoredUpload(id: string): Promise<TusStoredUpload> {
+    const key = await this.requireUploadInfo(id);
+    let raw: string;
+    try {
+      raw = await this.disk.get(key);
     } catch (error) {
       if (this.isDiskNotFound(error)) {
         throw ERRORS.FILE_NOT_FOUND;
       }
       throw error;
     }
+    return JSON.parse(raw) as TusStoredUpload;
   }
 
   private async materializeUpload(id: string, upload: TusStoredUpload, partKeys: string[]): Promise<void> {
@@ -513,29 +522,30 @@ export class TusStorageManagerDataStore extends DataStore {
       return false;
     }
 
-    const storageError = error as {
-      code?: string;
-      name?: string;
+    // Flydrive wraps the driver error once. Its message contains the caller's
+    // key, so only structured provider fields can establish absence.
+    const wrapper = error as { code?: unknown; cause?: unknown };
+    const provider = wrapper.code === 'E_CANNOT_READ_FILE'
+      || wrapper.code === 'E_CANNOT_CHECK_FILE_EXISTENCE'
+      || wrapper.code === 'E_CANNOT_DELETE_FILE'
+      ? wrapper.cause : error;
+    if (!provider || typeof provider !== 'object') {
+      return false;
+    }
+
+    const { code, name, status, statusCode, $metadata } = provider as {
+      code?: unknown;
+      name?: unknown;
       status?: number;
       statusCode?: number;
-      message?: string;
+      $metadata?: { httpStatusCode?: number };
     };
-    const code = storageError.code?.toLowerCase();
-    const name = storageError.name?.toLowerCase();
-    const message = storageError.message?.toLowerCase() ?? '';
-
-    return storageError.status === 404
-      || storageError.statusCode === 404
-      || code === 'enoent'
-      || code === 'nosuchkey'
-      || code === 'notfound'
-      || code === 'notfounderror'
-      || name === 'notfound'
-      || name === 'notfounderror'
-      || message.includes('not found')
-      || message.includes('no such')
-      || message.includes('does not exist')
-      || message.includes('enoent');
+    const httpStatus = $metadata?.httpStatusCode ?? statusCode ?? status;
+    if (httpStatus !== undefined) {
+      return httpStatus === 404;
+    }
+    return [code, name].some(value => typeof value === 'string'
+      && ['enoent', 'nosuchkey', 'notfound', 'notfounderror'].includes(value.toLowerCase()));
   }
 
   private isTusNotFound(error: unknown): boolean {

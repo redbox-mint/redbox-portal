@@ -895,6 +895,49 @@ describe('TusStorageManagerDataStore', function () {
     }
   });
 
+  it('maps a Flydrive filesystem GET race and explicit existence failures to FILE_NOT_FOUND', async function () {
+    const [{ Disk }, { FSDriver }] = await Promise.all([import('flydrive'), import('flydrive/drivers/fs')]);
+    const driver = new FSDriver({ location: __dirname, visibility: 'private' });
+    const disk = new Disk(driver);
+    const store = new TusStorageManagerDataStore({ disk });
+    const exists = sinon.stub(driver, 'exists').resolves(true);
+    const get = sinon.spy(driver, 'get');
+    await assert.rejects(store.getUpload('missing'), error => error === ERRORS.FILE_NOT_FOUND);
+    expect(get.calledOnce).to.equal(true);
+
+    exists.rejects(Object.assign(new Error('gone'), { code: 'ENOENT' }));
+    await assert.rejects(store.getUpload('missing'), error => error === ERRORS.FILE_NOT_FOUND);
+    await assert.rejects(store.remove('missing'), error => error === ERRORS.FILE_NOT_FOUND);
+    expect(get.calledOnce).to.equal(true);
+  });
+
+  it('preserves numeric provider errors, misleading messages and malformed metadata', async function () {
+    const { store, disk } = createStore();
+    const exists = sinon.stub(disk, 'exists');
+    const get = sinon.stub(disk, 'get');
+    exists.rejects(Object.assign(new Error('gone'), { code: 'ENOENT' }));
+    await assert.rejects(store.getUpload('missing'), error => error === ERRORS.FILE_NOT_FOUND);
+    exists.resolves(true);
+    for (const failure of [Object.assign(new Error('outage'), { code: 503 }), new Error('not found in cache')]) {
+      get.rejects(failure);
+      await assert.rejects(store.getUpload('enoent'), error => error === failure);
+    }
+    get.resolves('enoent is not JSON');
+    await assert.rejects(store.getUpload('bad'), SyntaxError);
+  });
+
+  it('propagates stale part deletion failures even when the key contains enoent', async function () {
+    const { store, disk } = createStore();
+    await store.create(createUpload('enoent', 1));
+    await disk.put('.tus/enoent/parts/00000000000000000000', 'x');
+    const failure = Object.assign(new Error('cannot delete enoent'), {
+      code: 'E_CANNOT_DELETE_FILE', cause: { statusCode: 503 },
+    });
+    sinon.stub(disk, 'delete').rejects(failure);
+    await assert.rejects(store.write(Readable.from(['a']), 'enoent', 0), error => error === failure);
+    expect((await store.getUpload('enoent')).offset).to.equal(0);
+  });
+
   it('maps backend-specific not-found errors to FILE_NOT_FOUND', async function () {
     const notFoundErrors = [
       Object.assign(new Error('No such key'), { code: 'NoSuchKey' }),
