@@ -1,5 +1,5 @@
 import { figshareAdminPreviewInput, type FigshareAdminPreviewInput } from '../../api-routes/groups/figshare-admin';
-import { FigshareAdminError, type FigshareAdminPrincipal } from './admin-decision';
+import { FigshareAdminError, settleableMetadata, type FigshareAdminPrincipal } from './admin-decision';
 import { loadAdminView } from './admin-inspection';
 import type { FigsharePreviewOutcome } from './admin-preview-store';
 import { loadFigshareAdminRecord, reviewCorrection } from './admin-record';
@@ -16,7 +16,10 @@ export function adminPreviews(principal: FigshareAdminPrincipal, oid: string) {
       if (!parsed.success) throw new FigshareAdminError('invalid_input');
       const command = parsed.data;
       const { record, state } = await loadAdminView(principal, oid, command.snapshot);
-      const review = { input: command, syncRevision: state?.revision ?? null, actor: principal.user.username };
+      const pending = command.action === 'confirm-metadata-settlement' ? settleableMetadata(state) : null;
+      if (command.action === 'confirm-metadata-settlement' && !pending) throw new FigshareAdminError('metadata_mismatch');
+      const review = { input: command, syncRevision: state?.revision ?? null, actor: principal.user.username,
+        ...(pending && { settlement: { attempt: pending.attempt, articleId: pending.articleId } }) };
       if (!verified && (command.action === 'resume' || command.action === 'link' || command.action === 'relink')) {
         verified = await reviewCorrection(record, state, command.action === 'resume' ? { oid, action: command.action } :
           { oid, action: command.action, ...command.arguments });

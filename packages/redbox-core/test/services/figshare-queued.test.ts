@@ -4,6 +4,10 @@ import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import type { Db, MongoClient as MongoClientType } from 'mongodb';
 import type { Agenda } from 'agenda';
+import { of } from 'rxjs';
+import { applyFigshareAdmin, reviewFigshareAdmin } from '../../src/services/figshare-v2/admin-commit';
+import { inspectFigshareAdmin } from '../../src/services/figshare-v2/admin-inspection';
+import { MongoFigshareAdminPreviewStore } from '../../src/services/figshare-v2/admin-preview-store';
 import type { FigshareSyncModel, FigshareSourceIntent } from '../../src/model/storage/FigshareSyncModel';
 import type { FigsharePublishingConfigData } from '../../src/configmodels/FigsharePublishing';
 
@@ -659,6 +663,72 @@ mongoDescribe('Figshare durable worker against Mongo and controlled HTTP', funct
     await resume(attempt); await run();
     assert.equal(articles[0].title, 'title-2');
     assert.equal((await store.get('record-1')).pendingMetadata, undefined);
+    assert.equal(publishPosts(), 1);
+  });
+  it('keeps a matching PUT through web resume, rejects the old review after handover and compares afresh after settlement', async () => {
+    const oid = 'record-1';
+    config.administrationEnabled = true;
+    const user = await UsersService.getUserWithUsername('admin').toPromise();
+    assert.ok(user);
+    const principal = { user, brandId: 'brand-1' };
+    assignGlobals({ UsersService: { ...UsersService, getUserWithId: () => of(user) } });
+    const previews = new MongoFigshareAdminPreviewStore(db);
+    Object.assign(RecordsService.getFigshareIntentStorage(), { getFigshareAdminPreviewStore: () => previews });
+    const inspect = () => inspectFigshareAdmin(principal, oid);
+    const settlement = async () => reviewFigshareAdmin(principal, oid, {
+      snapshot: (await inspect()).snapshot, action: 'confirm-metadata-settlement', arguments: {},
+      reason: 'Provider case 112', acknowledgements: { workerStopped: true, providerConfirmed: true }
+    });
+    const apply = (previewId: string) => applyFigshareAdmin(principal, oid, previewId);
+
+    delayMetadata = true;
+    await run();
+    const first = (await store.get(oid)).pendingMetadata;
+    assert.ok(Date.parse(first.startedAt));
+    deliverMetadata!();
+    const sent = requests.find(r => r.method === 'PUT');
+    assert.ok(sent);
+    assert.equal(sent.body.title, 'title-1');
+    const response = await fetch(config.connection.baseUrl + '/account/articles/51');
+    assert.partialDeepStrictEqual(await response.json(), sent.body);
+    const panel = await inspect();
+    assert.deepEqual(panel.metadata, { articleId: '51', startedAt: first.startedAt, generation: 1 });
+    const resume = await reviewFigshareAdmin(principal, oid, {
+      snapshot: panel.snapshot, action: 'resume', arguments: {}, reason: 'Recheck', acknowledgements: {}
+    });
+    assert.equal((await apply(resume.previewId)).state, 'applied');
+    await run();
+    const blocked = await store.get(oid);
+    assert.equal(blocked.status, 'repair_required');
+    assert.deepEqual(blocked.pendingMetadata, first);
+    assert.equal(blocked.checkpoints.metadata, undefined);
+    assert.equal(publishPosts(), 0);
+
+    // Another operator settles this PUT via CLI. The successor loses the next reply.
+    const old = await settlement();
+    await figshareAdmin({ action: 'resume', username: 'admin', oid, apply: true, settledMetadata: first.attempt });
+    await seed(2);
+    await run();
+    const replacement = await store.get(oid);
+    assert.equal(replacement.pendingMetadata.generation, 2);
+    assert.notEqual(replacement.pendingMetadata.attempt, first.attempt);
+    assert.deepEqual(await apply(old.previewId), { state: 'rejected', code: 'stale_snapshot' });
+    assert.deepEqual(await store.get(oid), replacement);
+
+    deliverMetadata!();
+    delayMetadata = false;
+    const fresh = await settlement();
+    assert.equal((await apply(fresh.previewId)).state, 'applied');
+    const queued = await store.get(oid);
+    assert.equal(queued.pendingMetadata, undefined);
+    assert.equal(queued.checkpoints.metadata, undefined);
+    assert.equal(queued.work.sync.requested, replacement.work.sync.requested + 1);
+    assert.equal(articles[0].title, 'title-2');
+    articles[0].title = 'Changed after settlement';
+    await run();
+    assert.equal(articles[0].title, 'title-2');
+    assert.deepEqual(requests.filter(r => r.method === 'PUT').map(r => r.body.title), ['title-1', 'title-2', 'title-2']);
+    assert.equal((await store.get(oid)).checkpoints.metadata, replacement.pendingMetadata.hash);
     assert.equal(publishPosts(), 1);
   });
   it('renews leases and queue visibility throughout a slow remote phase', async () => {

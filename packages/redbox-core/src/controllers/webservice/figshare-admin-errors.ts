@@ -13,6 +13,7 @@ const failures = {
   lease_active: [409, 'figshare-admin-block-lease-active'],
   preview_expired: [409, 'figshare-admin-error-preview-expired'],
   missing_sync_policy: [422, 'figshare-admin-block-missing-sync-policy'],
+  metadata_mismatch: [422, 'figshare-admin-block-metadata-mismatch'],
   unresolved_create: [422, 'figshare-admin-block-uncertain-legacy-create'],
   evidence_unmet: [422, 'figshare-admin-error-evidence-unmet'],
   account_mismatch: [422, 'figshare-admin-block-account-mismatch'],

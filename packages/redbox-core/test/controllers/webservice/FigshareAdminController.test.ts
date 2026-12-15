@@ -719,8 +719,8 @@ mongoDescribe('Figshare administration web authority', function () {
 
     it('keeps later corrections unavailable even if an internal preview already exists', async () => {
       const oid = adminOids.metadata;
-      const command = { ...await input(oid), action: 'confirm-metadata-settlement' as const,
-        acknowledgements: { workerStopped: true as const, providerConfirmed: true as const } };
+      const command = { ...await input(oid), action: 'relink' as const, arguments: { articleId: '55' },
+        acknowledgements: { changeBinding: true as const } };
       const result = await call('preview', { oid, body: command });
       assert.equal(result.status, 503);
       assert.equal(result.code, 'action_unavailable');
@@ -732,6 +732,137 @@ mongoDescribe('Figshare administration web authority', function () {
       assert.deepEqual(await f.store.get(oid), before);
       assert.deepEqual(f.requests, []);
     });
+  });
+
+  describe('reviewed metadata settlement', () => {
+    const oid = adminOids.metadata;
+    const action = 'confirm-metadata-settlement';
+    const acknowledgements = { workerStopped: true, providerConfirmed: true };
+    beforeEach(() => { readsAllowed = true; });
+    async function inspect() {
+      return inspectionSchema.parse((await call('inspect', { oid })).body?.data);
+    }
+    const input = (snapshot: string) => ({ ...resume, action, snapshot, acknowledgements });
+    const preview = (body: object) => call('preview', { oid, body });
+    const apply = (previewId: string) => call('apply', { oid, body: { previewId } });
+    const outcome = (previewId: string) => call('outcome', { oid, body: { previewId } });
+
+    it('requires both explicit confirmations and a reason and refuses caller-selected PUTs and articles', async () => {
+      const before = await f.store.get(oid);
+      const body = input((await inspect()).snapshot);
+      for (const invalid of [{}, { workerStopped: true }, { providerConfirmed: true },
+        { ...acknowledgements, providerConfirmed: false }, { ...acknowledgements, workerStopped: 'true' }])
+        assert.equal((await preview({ ...body, acknowledgements: invalid })).status, 400);
+      for (const extra of [{ attempt: before!.pendingMetadata!.attempt }, { articleId: '52' }, { settledMetadata: 'old' }]) {
+        assert.equal((await preview({ ...body, arguments: extra })).status, 400);
+        assert.equal((await preview({ ...body, ...extra })).status, 400);
+      }
+      assert.equal((await preview({ ...body, reason: '   ' })).status, 400);
+      assert.equal((await preview({ ...body, action: 'resume' })).status, 400);
+      assert.deepEqual(await f.store.get(oid), before);
+      assert.deepEqual(f.requests, []);
+      assert.equal(await db.collection('figshareadminpreview').countDocuments(), 0);
+    });
+
+    it('blocks missing or inconsistent markers and withholds the mismatched article', async () => {
+      for (const update of [{ articleId: '987654321' }, { articleId: '52', attempt: ' ' }, { attempt: 'put', hash: '' }, null]) {
+        await f.store.change(oid, row => {
+          if (update) Object.assign(row.pendingMetadata!, update);
+          else delete row.pendingMetadata;
+        });
+        const panel = await inspect();
+        assert.equal(panel.pendingMetadata, !!update);
+        assert.equal(panel.metadata, null);
+        assert.equal(panel.actionBlocks[action], 'metadata_mismatch');
+        assert.ok(!panel.availableActions.includes(action));
+        assert.doesNotMatch(JSON.stringify(panel), /987654321/);
+        const denied = await preview(input(panel.snapshot));
+        assert.equal(denied.status, 422);
+        assert.equal(denied.code, 'metadata_mismatch');
+      }
+      assert.deepEqual(f.requests, []);
+    });
+
+    it('binds the private PUT to a read-only review and queues just one comparison on replay', async () => {
+      const startedAt = '2026-01-10T00:00:00.000Z';
+      const before = await f.store.change(oid, row => {
+        Object.assign(row.pendingMetadata!, { startedAt, generation: 16 });
+        row.publish = { generation: 15, previousVersion: 2, outcome: 'uncertain', submittedAt: startedAt, hash: 'synthetic-other' };
+        row.receipts = [{ ...f.receipt, articleId: '52' }];
+        row.checkpoints.metadata = 'prior-checkpoint';
+      });
+      const panel = await inspect();
+      assert.deepEqual(panel.metadata, { articleId: '52', startedAt, generation: 16 });
+      assert.equal(panel.actionBlocks[action], null);
+      assert.ok(panel.availableActions.includes(action));
+      const response = await preview(input(panel.snapshot));
+      const data = reviewSchema.parse(response.body?.data);
+      assert.equal(data.action, action);
+      assert.equal(data.target.articleId, '52');
+      assert.deepEqual(data.before, { status: 'repair_required', syncRequested: 1, metadata: panel.metadata });
+      assert.deepEqual(data.after, { status: 'queued', syncRequested: 2, metadata: null });
+      assert.deepEqual(data.checks, ['record_access', 'sync_policy', 'account_verified', 'metadata_matched']);
+      assert.deepEqual(data.warnings, ['settlement_relies_on_confirmation', 'repair_possible']);
+      assert.deepEqual(data.work, { kind: 'sync', increment: 1 });
+      assert.equal(data.nextStep, 'await_worker');
+      const { paths } = buildOpenApiDocument(figshareAdminApiRoutes, { title: 'Figshare', version: '1' });
+      const operation = paths[routeFor('preview').path.replace(/:(\w+)/g, '{$1}')].post as {
+        responses: Record<string, { content: { 'application/json': { schema: object } } }>;
+      };
+      const ajv = new Ajv({ validateFormats: false });
+      assert.ok(ajv.validate(operation.responses[200].content['application/json'].schema, response.body), ajv.errorsText());
+      assert.deepEqual(await f.store.get(oid), before);
+      const { previewId } = data;
+      const stored = await previews.lookup({ userId: f.users.admin.id, brandId: f.home.id, oid }, previewId);
+      assert.ok(stored?.state === 'ready');
+      assert.deepEqual(stored.review.settlement, { attempt: before.pendingMetadata!.attempt, articleId: '52' });
+      const saved = await apply(previewId);
+      const result = await outcome(previewId);
+      assert.deepEqual(saved.body?.data, { state: 'applied', effect: 'sync_queued', correctionRef: previewId, refresh: true });
+      assert.deepEqual(result.body?.data, saved.body?.data);
+      assert.deepEqual((await apply(previewId)).body?.data, saved.body?.data);
+      const after = await f.store.get(oid);
+      assert.ok(after?.work.sync.dueAt);
+      assert.equal(after.pendingMetadata, undefined);
+      assert.equal(after.status, 'queued');
+      assert.deepEqual(after.work, { ...before.work, sync: { ...before.work.sync, requested: 2, dueAt: after.work.sync.dueAt } });
+      for (const key of ['publish', 'binding', 'receipts', 'checkpoints'] as const) assert.deepEqual(after[key], before[key]);
+      assert.equal(after.corrections?.length, 1);
+      assert.equal(after.corrections[0].confirmedAttempt, before.pendingMetadata!.attempt);
+      assert.equal(after.corrections[0].reason, resume.reason);
+      assert.deepEqual(after.corrections[0].attestations, Object.keys(acknowledgements));
+      const fresh = await inspect();
+      assert.equal(fresh.pendingMetadata, false);
+      assert.equal(fresh.metadata, null);
+      assert.equal(fresh.history.corrections[0].action, action);
+      assert.equal(fresh.history.corrections[0].result, 'sync_queued');
+      assert.doesNotMatch(JSON.stringify([panel, data, saved.body, result.body, fresh]), /synthetic-|prior-checkpoint|confirmedAttempt/);
+      assert.deepEqual(f.requests.map(r => r.path), ['/account', '/account']);
+    });
+
+    for (const change of ['attempt', 'article', 'policy']) {
+      it('invalidates inspection and review on an unversioned change of ' + change, async () => {
+        const panel = await inspect();
+        assert.deepEqual(panel.metadata, { articleId: '52', startedAt: null, generation: null });
+        const body = input(panel.snapshot);
+        const { previewId } = reviewSchema.parse((await preview(body)).body?.data);
+        const fields = change === 'attempt' ? { 'pendingMetadata.attempt': 'replacement' } :
+          change === 'article' ? { 'binding.articleId': '55' } : { 'work.sync.policies': [] };
+        await f.store.collection.updateOne({ oid }, { $set: fields });
+        const before = await f.store.get(oid);
+        assert.equal((await preview(body)).code, 'stale_snapshot');
+        assert.equal((await apply(previewId)).code, 'stale_snapshot');
+        assert.deepEqual((await outcome(previewId)).body?.data, { state: 'rejected', code: 'stale_snapshot' });
+        const fresh = await inspect();
+        if (change !== 'attempt') {
+          const code = change === 'article' ? 'metadata_mismatch' : 'missing_sync_policy';
+          assert.equal(fresh.actionBlocks[action], code);
+          assert.equal((await preview(input(fresh.snapshot))).code, code);
+        }
+        assert.deepEqual(await f.store.get(oid), before);
+        assert.equal(f.requests.length, 1);
+      });
+    }
   });
 
   describe('reviewed publication return', () => {

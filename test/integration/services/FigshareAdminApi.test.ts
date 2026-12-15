@@ -295,6 +295,80 @@ describe('Figshare administration HTTP routes', function () {
     }
   });
 
+  it('requires both attestations and settles only the reviewed metadata PUT through the session routes', async () => {
+    const oid = 'fa11-settle-' + Date.now();
+    const url = '/default/rdmp/api/figshare-admin/records/' + oid;
+    const post = (suffix: string, body: object) => admin.post(url + '/' + suffix).set('X-CSRF-Token', csrf).send(body);
+    const store = new FigshareSyncStore(FigshareSync.getDatastore().manager);
+    const brandId = BrandingService.getDefault().id;
+    const calls: string[] = [];
+    const server = createServer((req, res) => {
+      calls.push(req.method + ' ' + req.url);
+      res.setHeader('Content-Type', 'application/json');
+      res.end(JSON.stringify({ id: 1 }));
+    });
+    await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
+    config.enabled = true;
+    config.connection.token = 'synthetic-loopback';
+    config.connection.baseUrl = 'http://127.0.0.1:' + (server.address() as AddressInfo).port;
+    try {
+      await Record.create({
+        redboxOid: oid, metaMetadata: { brandId, type: 'rdmp' }, metadata: { title: 'Settlement fixture' },
+        authorization: { view: ['admin'], edit: ['admin'], viewRoles: [], editRoles: [] }
+      });
+      const startedAt = '2026-01-02T03:04:05.000Z';
+      await store.importSource(oid, brandId, {
+        generation: 1, pending: false, readiness: 'ready', saveToken: 'synthetic-save', requestedBy: 'admin',
+        requestedAt: startedAt, intents: [{ kind: 'sync', policyId: 'fixture', condition: 'synthetic-policy' }]
+      });
+      await store.change(oid, row => {
+        row.status = 'repair_required';
+        row.work.sync.dueAt = null;
+        row.binding = { namespace: config.connection.baseUrl, accountId: '1', ownerId: '103', articleId: '81005' };
+        row.pendingMetadata = { articleId: '81005', attempt: 'synthetic-first', hash: 'synthetic-hash', startedAt, generation: 1 };
+      });
+      const panel = (await admin.get(url).expect(200)).body.data;
+      const body = { snapshot: panel.snapshot, action: 'confirm-metadata-settlement', reason: 'Support case 211',
+        arguments: {}, acknowledgements: { workerStopped: true, providerConfirmed: true } };
+      assert.deepEqual(panel.metadata, { articleId: '81005', startedAt, generation: 1 });
+      for (const acknowledgements of [{ workerStopped: true }, { providerConfirmed: true }])
+        await post('previews', { ...body, acknowledgements }).expect(400);
+      await post('previews', { ...body, arguments: { attempt: 'synthetic-first' } }).expect(400);
+      const first = (await post('previews', body).expect(200)).body.data;
+      const next = await store.change(oid, row => { row.pendingMetadata!.attempt = 'synthetic-next'; });
+      const refused = await post('apply', { previewId: first.previewId }).expect(409);
+      assert.equal(refused.body.errors[0].code, 'stale_snapshot');
+      assert.deepEqual(await store.get(oid), next);
+      const snapshot = (await admin.get(url).expect(200)).body.data.snapshot;
+      const preview = (await post('previews', { ...body, snapshot }).expect(200)).body.data;
+      assert.deepEqual(preview.before.metadata, panel.metadata);
+      assert.equal(preview.after.metadata, null);
+      assert.deepEqual(preview.work, { kind: 'sync', increment: 1 });
+      const id = { previewId: preview.previewId };
+      const applied = await post('apply', id).expect(200);
+      assert.deepEqual(applied.body.data, { state: 'applied', correctionRef: id.previewId, effect: 'sync_queued', refresh: true });
+      assert.deepEqual((await post('outcome', id).expect(200)).body.data, applied.body.data);
+      assert.doesNotMatch(JSON.stringify([panel, first, preview, applied.body]), /synthetic-/);
+      const saved = await store.get(oid);
+      assert.equal(saved?.pendingMetadata, undefined);
+      assert.equal(saved?.work.sync.requested, next.work.sync.requested + 1);
+      assert.equal(saved?.corrections?.[0].confirmedAttempt, next.pendingMetadata!.attempt);
+      const after = (await admin.get(url).expect(200)).body.data;
+      const absent = await post('previews', { ...body, snapshot: after.snapshot }).expect(422);
+      assert.equal(absent.body.errors[0].code, 'metadata_mismatch');
+      assert.match(absent.body.errors[0].title, /stored metadata attempt/);
+      assert.deepEqual(calls, Array(3).fill('GET /account'));
+    } finally {
+      config.enabled = false;
+      config.connection.token = '';
+      config.connection.baseUrl = '';
+      server.close();
+      await FigshareSync.getDatastore().manager.collection('figshareadminpreview').deleteMany({ oid });
+      await store.collection.deleteOne({ oid });
+      await Record.destroy({ redboxOid: oid });
+    }
+  });
+
   it('handles malformed JSON without exposing parser details or disabled routes', async () => {
     for (const [suffix] of cases) {
       const post = () => admin.post(root + '/' + suffix).accept('json').type('json')

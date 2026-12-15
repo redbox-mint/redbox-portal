@@ -20,6 +20,8 @@ export interface FigshareReview {
   /** Server-verified evidence, including the account for a resume with no binding yet. */
   readonly accountId?: string;
   readonly actor?: string;
+  /** Private identity of the reviewed PUT. The snapshot also binds its payload and the complete binding. */
+  readonly settlement?: Readonly<{ attempt: string; articleId: string }>;
   /** Provider evidence captured by the server for link and relink, even if the operator omitted the owner. */
   readonly binding?: Readonly<Required<Pick<FigshareBinding, 'namespace' | 'articleId' | 'accountId' | 'ownerId'>>>;
 }
@@ -130,6 +132,7 @@ export class MongoFigshareAdminPreviewStore implements FigshareAdminPreviewStore
         Object.freeze(row.review.input.acknowledgements);
         Object.freeze(row.review.input);
         if (row.review.binding) Object.freeze(row.review.binding);
+        if (row.review.settlement) Object.freeze(row.review.settlement);
         return { state: row.state, review: Object.freeze(row.review), expiresAt: row.expiresAt };
       }
       case 'expired':

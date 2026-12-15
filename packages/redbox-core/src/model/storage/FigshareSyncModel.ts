@@ -95,7 +95,7 @@ export interface FigshareSyncModel {
   createRequest?: number;
   publish?: FigsharePublishOperation;
   /** A PUT can outlive its lease. A successor cannot infer completion from an article read. */
-  pendingMetadata?: { attempt: string; articleId: string; hash: string };
+  pendingMetadata?: { attempt: string; articleId: string; hash: string; startedAt?: string; generation?: number };
   receipts: FigshareAssetReceipt[];
   checkpoints: { metadata?: string; assets?: string; embargo?: string };
   status: 'queued' | 'running' | 'waiting' | 'retrying' | 'synced' | 'failed' | 'repair_required' | 'cancelled';

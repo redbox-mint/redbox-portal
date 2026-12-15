@@ -329,7 +329,7 @@ export async function runFigshareWorker(
       const attempt = randomUUID();
       await checkpoint(s => {
         if (s.pendingMetadata) throw new FigshareRepairRequired('An earlier metadata PUT may still be in flight');
-        s.pendingMetadata = { attempt, articleId: id, hash };
+        s.pendingMetadata = { attempt, articleId: id, hash, startedAt: new Date().toISOString(), generation: sourceGeneration };
       });
       let result: FigshareArticle;
       try {

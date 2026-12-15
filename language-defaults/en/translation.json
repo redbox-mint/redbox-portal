@@ -3498,6 +3498,8 @@
   "figshare-admin-check-article_verified": "The article and its owner match the stored binding.",
   "figshare-admin-check-no_newer_version": "No newer version is visible on Figshare.",
   "figshare-admin-check-curation_unlocked": "No curation lock was detected.",
+  "figshare-admin-check-metadata_matched": "The pending metadata update matches the bound article.",
+  "figshare-admin-warning-settlement_relies_on_confirmation": "A matching read cannot prove settlement. Proceed only if the previous worker has stopped and Figshare has confirmed this update can no longer change the article.",
   "figshare-admin-warning-return_relies_on_confirmation": "Publication can be delayed. Clear this request only if the curator or Figshare Support confirmed it can no longer publish.",
   "figshare-admin-step-resume_separately": "No sync will be queued. Review the record, then resume sync separately or save an eligible update when ready.",
   "figshare-admin-error-unavailable": "Figshare administration is unavailable. Try again later.",

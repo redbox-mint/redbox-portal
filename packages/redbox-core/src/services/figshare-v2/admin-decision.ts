@@ -92,6 +92,15 @@ export function hasSyncPolicy(state: FigshareSyncModel | null) {
   return Array.isArray(policies) && policies.some(policy => policy.kind === 'sync');
 }
 
+/** The PUT must still belong to this binding. Older worker markers have no timing or generation. */
+export function settleableMetadata(state: FigshareSyncModel | null) {
+  const pending = state?.pendingMetadata;
+  if (!pending || !reference.safeParse(pending.attempt).success || !reference.safeParse(pending.hash).success ||
+      !figshareAdminId.safeParse(pending.articleId).success || pending.articleId !== state.binding?.articleId ||
+      (state.articleId != null && state.articleId !== pending.articleId)) return null;
+  return pending;
+}
+
 /** Only an identifiable, unobserved worker submission can be reviewed for return. */
 export function returnablePublication(state: FigshareSyncModel | null) {
   const publish = state?.publish;
@@ -111,8 +120,7 @@ export function planCorrection(request: Correction, state: FigshareSyncModel | n
   switch (request.action) {
     case 'resume':
     case 'confirm-metadata-settlement':
-      if (request.action === 'confirm-metadata-settlement' &&
-          (!articleId || state?.pendingMetadata?.attempt !== request.attempt || state.pendingMetadata.articleId !== articleId))
+      if (request.action === 'confirm-metadata-settlement' && settleableMetadata(state)?.attempt !== request.attempt)
         throw new FigshareAdminError('metadata_mismatch');
       if (!hasPolicy) throw new FigshareAdminError('missing_sync_policy');
       return { ...request, policies };

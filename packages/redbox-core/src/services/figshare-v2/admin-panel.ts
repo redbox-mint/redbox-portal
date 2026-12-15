@@ -48,6 +48,7 @@ export const inspectionSchema = z.strictObject({
     outcome: z.enum(['submitted', 'accepted', 'uncertain', 'rejected', 'observed']), confirmationRequired: z.boolean()
   }).nullable(),
   pendingMetadata: z.boolean(),
+  metadata: z.strictObject({ articleId: figshareAdminId, startedAt: date, generation: count.nullable() }).nullable(),
   actionBlocks: z.strictObject({
     inspect: block, reconcile: block, resume: block, 'confirm-publication-return': block,
     'confirm-metadata-settlement': block, link: block, relink: block, 'bind-file': block,
@@ -93,23 +94,31 @@ const resumeReview = z.strictObject({
   work: z.strictObject({ kind: z.literal('sync'), increment: z.literal(1) }),
   nextStep: z.literal('await_worker')
 });
-const publicationState = resumeState.pick({ status: true, syncRequested: true });
+const workState = resumeState.pick({ status: true, syncRequested: true });
+// OpenAPI 3.0 needs a type alongside nullable. The enum permits only a cleared operation.
+const cleared = z.null().meta({ type: 'object', nullable: true, enum: [null] });
 const publicationReview = z.strictObject({
   ...reviewTarget, action: z.literal('confirm-publication-return'),
-  before: publicationState.extend({ publish: inspectionSchema.shape.publish.unwrap().extend({
+  before: workState.extend({ publish: inspectionSchema.shape.publish.unwrap().extend({
     submittedAt: z.iso.datetime(), outcome: z.enum(['submitted', 'accepted', 'uncertain', 'rejected'])
   }) }),
-  // OpenAPI 3.0 needs a type alongside nullable. The enum permits only a cleared request.
-  after: publicationState.extend({ publish: z.null().meta({ type: 'object', nullable: true, enum: [null] }) }),
+  after: workState.extend({ publish: cleared }),
   checks: z.array(z.enum(['record_access', 'account_verified', 'article_verified', 'no_newer_version', 'curation_unlocked'])),
   warnings: z.array(z.literal('return_relies_on_confirmation')),
   work: z.strictObject({ kind: z.literal('none'), increment: z.literal(0) }),
   nextStep: z.literal('resume_separately')
 });
-export const reviewDetails = z.discriminatedUnion('action', [resumeReview, publicationReview]);
+const settlementReview = resumeReview.extend({
+  action: z.literal('confirm-metadata-settlement'),
+  before: workState.extend({ metadata: inspectionSchema.shape.metadata.unwrap() }),
+  after: workState.extend({ status: z.literal('queued'), metadata: cleared }),
+  checks: z.array(z.enum(['record_access', 'sync_policy', 'account_verified', 'metadata_matched'])),
+  warnings: z.array(z.enum(['settlement_relies_on_confirmation', 'repair_possible']))
+});
+export const reviewDetails = z.discriminatedUnion('action', [resumeReview, publicationReview, settlementReview]);
 const reviewReference = { previewId, expiresAt: z.iso.datetime() };
 export const reviewSchema = z.discriminatedUnion('action', [
-  resumeReview.extend(reviewReference), publicationReview.extend(reviewReference)
+  resumeReview.extend(reviewReference), publicationReview.extend(reviewReference), settlementReview.extend(reviewReference)
 ]);
 const applied = z.strictObject({
   state: z.literal('applied'), correctionRef: previewId, effect: z.enum(['sync_queued', 'publication_cleared']), refresh: z.literal(true)
@@ -120,7 +129,7 @@ export const applySchema = z.discriminatedUnion('state', [applied, pending, unre
 export const outcomeSchema = z.discriminatedUnion('state', [
   applied, pending, unresolved, z.strictObject({ state: z.literal('expired') }),
   z.strictObject({ state: z.literal('rejected'), code: z.enum([
-    'stale_snapshot', 'lease_active', 'missing_sync_policy', 'unresolved_create', 'configuration_unavailable',
+    'stale_snapshot', 'lease_active', 'missing_sync_policy', 'metadata_mismatch', 'unresolved_create', 'configuration_unavailable',
     'account_mismatch', 'owner_mismatch', 'evidence_unmet', 'provider_unavailable', 'service_unavailable',
     'record_not_found', 'forbidden_role', 'invalid_input', 'duplicate_binding', 'rate_limited',
     'no_publication', 'return_unconfirmed', 'newer_version_visible', 'curation_locked', 'article_inaccessible', 'article_mismatch'

@@ -1,5 +1,5 @@
 import { MongoServerError } from 'mongodb';
-import { checkAdminState, FigshareAdminError, figshareAdminId, hasSyncPolicy, returnablePublication,
+import { checkAdminState, FigshareAdminError, figshareAdminId, hasSyncPolicy, returnablePublication, settleableMetadata,
   type Correction, type FigshareAdminPrincipal } from './admin-decision';
 import { adminView, contextBlock, loadAdminView, projectReview, resolveAdminReceipt } from './admin-inspection';
 import { reviewSchema } from './admin-panel';
@@ -49,9 +49,13 @@ function correction(view: View, input: FigshareReview['input']): Correction {
         throw new FigshareAdminError('return_unconfirmed');
       return { action, oid, submittedAt: publish.submittedAt };
     }
-    case 'confirm-metadata-settlement':
-      if (!state?.pendingMetadata?.attempt) throw new FigshareAdminError('metadata_mismatch');
-      return { action, oid, attempt: state.pendingMetadata.attempt };
+    case 'confirm-metadata-settlement': {
+      const pending = settleableMetadata(state);
+      if (!pending) throw new FigshareAdminError('metadata_mismatch');
+      if (input.acknowledgements.workerStopped !== true || input.acknowledgements.providerConfirmed !== true)
+        throw new FigshareAdminError('invalid_input');
+      return { action, oid, attempt: pending.attempt };
+    }
     case 'link':
     case 'relink': {
       const bound = state?.binding?.articleId;

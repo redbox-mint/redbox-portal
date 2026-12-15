@@ -361,6 +361,9 @@ export async function commitCorrection(
         throw new FigshareAdminError('stale_snapshot');
       }
       const plan = planCorrection(request, state);
+      if (!('cli' in commit) && plan.action === 'confirm-metadata-settlement' &&
+          (commit.review.settlement?.attempt !== plan.attempt || commit.review.settlement.articleId !== state.binding?.articleId))
+        throw new FigshareAdminError('stale_snapshot');
       const fresh = await reload();
       const remaining = locked.leaseUntil - Date.now();
       if (remaining <= 0) throw new FigshareAdminError('stale_snapshot');

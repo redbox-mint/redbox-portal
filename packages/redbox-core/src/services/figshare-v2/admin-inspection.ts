@@ -1,7 +1,7 @@
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
 import type { RecordModel } from './types';
 import type { FigshareSyncModel } from '../../model/storage/FigshareSyncModel';
-import { checkAdminState, FigshareAdminError, figshareAdminId, hasSyncPolicy, returnablePublication,
+import { checkAdminState, FigshareAdminError, figshareAdminId, hasSyncPolicy, returnablePublication, settleableMetadata,
   type CorrectionEffect, type FigshareAdminAction, type FigshareAdminPrincipal } from './admin-decision';
 import { inspectionSchema, reviewDetails, snapshotReference, panelAction, waitingReason, type FigshareInspection, type PanelBlock,
   type DraftReconciliation } from './admin-panel';
@@ -133,6 +133,14 @@ function publicationDetails(publish: FigshareSyncModel['publish']) {
   } : null;
 }
 
+function metadataDetails(state: FigshareSyncModel | null) {
+  const pending = settleableMetadata(state);
+  if (!pending) return null;
+  const { articleId, startedAt, generation } = pending;
+  return { articleId, startedAt: instant(startedAt),
+    generation: generation != null && Number.isSafeInteger(generation) && generation >= 0 ? generation : null };
+}
+
 export function projectReview(view: View, username: string, effect: CorrectionEffect) {
   const { record, state } = view;
   const text = displayText(view);
@@ -148,6 +156,16 @@ export function projectReview(view: View, username: string, effect: CorrectionEf
       checks: ['record_access', 'account_verified', 'article_verified', 'no_newer_version', 'curation_unlocked'],
       warnings: effect.confirmationRequired ? ['return_relies_on_confirmation'] : [],
       work: { kind: effect.work, increment: 0 }, nextStep: 'resume_separately'
+    }));
+  }
+  if (effect.action === 'confirm-metadata-settlement') {
+    return safeResult(view, reviewDetails.parse({
+      action: effect.action, actor, target,
+      before: { ...current, metadata: metadataDetails(state) },
+      after: { status: 'queued', syncRequested: current.syncRequested + 1, metadata: null },
+      checks: ['record_access', 'sync_policy', 'account_verified', 'metadata_matched'],
+      warnings: ['settlement_relies_on_confirmation', 'repair_possible'],
+      work: { kind: effect.work, increment: 1 }, nextStep: 'await_worker'
     }));
   }
   if (effect.action !== 'resume') throw new FigshareAdminError('action_unavailable');
@@ -270,6 +288,7 @@ export async function inspectFigshareAdmin(principal: FigshareAdminPrincipal, oi
   const publish = state?.publish;
   const unobserved = publish && publish.outcome !== 'observed';
   const metadata = state?.pendingMetadata;
+  const details = metadataDetails(state);
   const text = displayText(view);
   const receipts = receiptChoices(view, text, blocked);
   const fileBlock = (action: 'bind-file' | 'resume-upload') =>
@@ -279,7 +298,7 @@ export async function inspectFigshareAdmin(principal: FigshareAdminPrincipal, oi
     inspect: null, reconcile: context ?? (unresolved ? null : 'no_unresolved_create'),
     resume: blocked ?? (legacyCreate ? 'uncertain_legacy_create' : policy),
     'confirm-publication-return': blocked ?? (returnablePublication(state) ? null : 'no_publication'),
-    'confirm-metadata-settlement': blocked ?? (articleId && metadata?.attempt && metadata.articleId === articleId ? policy : 'metadata_mismatch'),
+    'confirm-metadata-settlement': blocked ?? (details ? policy : 'metadata_mismatch'),
     link: bindingBlock ?? (articleId ? 'relink_required' : null),
     relink: bindingBlock ?? (!articleId ? 'no_binding' : unobserved ? 'uncertain_publication' :
       state?.receipts.some(r => r.state !== 'removed') ? 'active_receipts_block_relink' : null),
@@ -323,7 +342,7 @@ export async function inspectFigshareAdmin(principal: FigshareAdminPrincipal, oi
       ...guidance()
     },
     publish: publicationDetails(publish),
-    pendingMetadata: !!metadata
+    pendingMetadata: !!metadata, metadata: details
   }));
 }
 

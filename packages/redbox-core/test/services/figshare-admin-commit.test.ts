@@ -365,11 +365,42 @@ mongoDescribe('Guarded Figshare corrections', function () {
     assert.deepEqual(saved.corrections?.[0].attestations, ['permanentReturn']);
   });
 
-  it('records the exact settled attempt and its attestations with one new comparison', async () => {
-    const entry = await adminPreviews(principal, oid).create({
-      action: 'confirm-metadata-settlement', snapshot: (await loadAdminView(principal, oid)).snapshot, reason,
-      arguments: {}, acknowledgements: { workerStopped: true, providerConfirmed: true }
+  const settlementInput = async () => ({
+    action: 'confirm-metadata-settlement', snapshot: (await loadAdminView(principal, oid)).snapshot, reason,
+    arguments: {}, acknowledgements: { workerStopped: true, providerConfirmed: true }
+  } as const);
+
+  it('refuses a settlement review without the exact private attempt and article even at the same revision', async () => {
+    for (const settlement of [undefined, { attempt: 'old', articleId: '52' }, { attempt: 'synthetic-put', articleId: '55' }]) {
+      const before = await row();
+      const { previewId } = await store.insert({ userId: principal.user.id, brandId: principal.brandId, oid }, {
+        input: await settlementInput(), syncRevision: before.revision, ...(settlement && { settlement })
+      });
+      assert.deepEqual(await apply(previewId), stale);
+      const saved = await row();
+      assert.deepEqual(saved.work, before.work);
+      assert.deepEqual(saved.pendingMetadata, before.pendingMetadata);
+      assert.equal(saved.corrections, undefined);
+    }
+    assert.deepEqual(f.requests, []);
+  });
+
+  it('preserves a replacement PUT arriving during leased settlement verification without a revision change', async () => {
+    const { previewId } = await adminPreviews(principal, oid).create(await settlementInput());
+    const before = await row();
+    duringLease(oid, async () => {
+      await f.store.collection.updateOne({ oid }, { $set: { 'pendingMetadata.attempt': 'replacement' } });
     });
+    assert.deepEqual(await apply(previewId), stale);
+    const saved = await row();
+    assert.deepEqual(saved.work, before.work);
+    assert.equal(saved.pendingMetadata?.attempt, 'replacement');
+    assert.equal(saved.corrections, undefined);
+    assert.equal(saved.leaseOwner, null);
+  });
+
+  it('records the exact settled attempt and its attestations with one new comparison', async () => {
+    const entry = await adminPreviews(principal, oid).create(await settlementInput());
     const before = await row();
     assert.deepEqual(await apply(entry.previewId), success(entry.previewId));
     const saved = await row();
