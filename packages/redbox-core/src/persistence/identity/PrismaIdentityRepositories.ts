@@ -293,8 +293,9 @@ export function prismaIdentityRepositories(
           // Null also matches absent fields on legacy rows.
           MongoFieldFilter.in('accountLinkState', ['active', '', null]),
           MongoFieldFilter.in('linkedPrimaryUserId', ['', null]),
+          MongoFieldFilter.in('loginDisabled', [false, null]),
           // Mongo equality and membership also match individual elements of arrays.
-          ...['username', 'email', 'accountLinkState', 'linkedPrimaryUserId'].map(
+          ...['username', 'email', 'accountLinkState', 'linkedPrimaryUserId', 'loginDisabled'].map(
             field => new MongoNotExpr(MongoFieldFilter.of(field, '$type', 'array'))
           ),
         ]);

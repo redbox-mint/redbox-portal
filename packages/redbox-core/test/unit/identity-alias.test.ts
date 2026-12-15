@@ -56,12 +56,26 @@ describe('secondary alias transition', () => {
         MongoFieldFilter.eq('email', expected.email),
         MongoFieldFilter.in('accountLinkState', ['active', '', null]),
         MongoFieldFilter.in('linkedPrimaryUserId', ['', null]),
-        ...['username', 'email', 'accountLinkState', 'linkedPrimaryUserId'].map(
+        MongoFieldFilter.in('loginDisabled', [false, null]),
+        ...['username', 'email', 'accountLinkState', 'linkedPrimaryUserId', 'loginDisabled'].map(
           field => new MongoNotExpr(MongoFieldFilter.of(field, '$type', 'array'))
         ),
       ])
     );
     sinon.assert.calledOnce(update);
+    sinon.assert.notCalled(pending);
+  });
+
+  it('preserves the enabled login flag without including it in the alias patch', async () => {
+    const { mark, update, pending } = fixture();
+    update.resolves({
+      _id: expected.id.toLowerCase(),
+      loginDisabled: false,
+      accountLinkState: 'linked-alias',
+      linkedPrimaryUserId: primary.toLowerCase(),
+    });
+    assert.equal((await mark(expected, primary))?.loginDisabled, false);
+    assert.ok(!Object.hasOwn(update.firstCall.args[0], 'loginDisabled'));
     sinon.assert.notCalled(pending);
   });
 

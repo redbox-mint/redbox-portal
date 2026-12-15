@@ -196,6 +196,47 @@ describe('Injected linkAccounts', () => {
     await assert.rejects(first(f.service.linkAccounts('p', 'p', 'operator', 'b')), UserAccountLinkError);
     f.untouched();
   });
+  it('rejects disabled and malformed secondary login flags before any effects', async () => {
+    for (const loginDisabled of [true, 'false', 0, [false], [null]]) {
+      const f = fixture();
+      Object.assign(f.secondary, { loginDisabled });
+      await assert.rejects(
+        f.run(),
+        error =>
+          error instanceof UserAccountLinkError && error.message === 'Cannot link accounts: secondary user is disabled'
+      );
+      f.untouched();
+      sinon.assert.notCalled(f.find);
+    }
+  });
+
+  it('accepts enabled and legacy secondaries with no inbound references', async () => {
+    for (const loginDisabled of [false, null, undefined]) {
+      const f = fixture();
+      if (loginDisabled !== undefined) Object.assign(f.secondary, { loginDisabled });
+      f.one.withArgs('user', { linkedPrimaryUserId: 'p' }).resolves({ id: 'unrelated' });
+      assert.equal((await f.run()).primary.id, 'p');
+      sinon.assert.calledOnce(f.markLinkedAlias);
+    }
+  });
+
+  for (const accountLinkState of ['linked-alias', 'active']) {
+    it(`rejects an inbound ${accountLinkState} reference without link history`, async () => {
+      const f = fixture();
+      f.one.withArgs('user', { linkedPrimaryUserId: 's' }).resolves({
+        id: 'child',
+        accountLinkState,
+        linkedPrimaryUserId: 's',
+      });
+      await assert.rejects(
+        f.run(),
+        error => error instanceof UserAccountLinkError && error.message === 'Secondary user already has linked accounts'
+      );
+      f.untouched();
+      sinon.assert.notCalled(f.find);
+    });
+  }
+
   it('rejects either identity already recorded as an active alias across brands', async () => {
     for (const secondaryUserId of ['p', 's']) {
       const f = fixture();
@@ -258,6 +299,7 @@ describe('Injected linkAccounts', () => {
       { linkedPrimaryUserId: 'other' },
       { accountLinkState: 'active' },
       { hasApiKey: true },
+      { loginDisabled: true },
     ]) {
       const f = fixture();
       f.markLinkedAlias.resolves(change && { ...f.alias, ...change });

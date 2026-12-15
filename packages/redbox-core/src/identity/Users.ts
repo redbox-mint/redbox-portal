@@ -714,6 +714,8 @@ export namespace Services {
         if (!unlinked(primary)) throw new UserAccountLinkError('Primary user cannot be a linked alias');
         if (primary.loginDisabled != null && primary.loginDisabled !== false)
           throw new UserAccountLinkError('Cannot link accounts: primary user is disabled');
+        if (secondary.loginDisabled != null && secondary.loginDisabled !== false)
+          throw new UserAccountLinkError('Cannot link accounts: secondary user is disabled');
         if (!unlinked(secondary)) {
           if (secondary.linkedPrimaryUserId && secondary.linkedPrimaryUserId !== primaryUserId)
             throw new UserAccountLinkError('Secondary user is already linked to another primary account');
@@ -724,7 +726,11 @@ export namespace Services {
         const transfer = linkGrants(secondary, brandId, 'Secondary');
         if (await repository.one('userlink', { secondaryUserId, status: 'active' }))
           throw new UserAccountLinkError('Secondary user is already linked');
-        if (await repository.one('userlink', { primaryUserId: secondaryUserId, status: 'active' }))
+        // Effective identity follows the user reference even if the alias claim outlived a failed history write.
+        if (
+          (await repository.one('userlink', { primaryUserId: secondaryUserId, status: 'active' })) ||
+          (await repository.one('user', { linkedPrimaryUserId: secondaryUserId }))
+        )
           throw new UserAccountLinkError('Secondary user already has linked accounts');
         if (await repository.one('userlink', { secondaryUserId: primaryUserId, status: 'active' }))
           throw new UserAccountLinkError('Primary user cannot be a linked alias');
@@ -780,6 +786,7 @@ export namespace Services {
           alias?.id !== secondaryUserId ||
           alias.username !== secondaryUsername ||
           alias.email !== email ||
+          (alias.loginDisabled != null && alias.loginDisabled !== false) ||
           alias.accountLinkState !== 'linked-alias' ||
           alias.linkedPrimaryUserId !== primaryUserId ||
           (alias.hasApiKey !== undefined && alias.hasApiKey !== false)
