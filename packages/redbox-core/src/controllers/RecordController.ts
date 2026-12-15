@@ -3080,7 +3080,12 @@ export namespace Controllers {
       secondarySort: unknown = undefined
     ) {
       const lists = new RecordLists({
-        records: this.recordsService,
+        records: {
+          getRecords: (...args) => this.recordsService.getRecords(...args),
+          getRecordsForDisplay: (...args) => this.recordsService.getRecordsForDisplay(...args),
+          getDeletedRecords: (...args) => this.recordsService.getDeletedRecords(...args),
+          hasEditAccess: (...args) => this.recordsService.hasEditAccess(...args),
+        },
         log: sails.log,
         getDocMetadata: doc => this.getDocMetadata(doc),
       });

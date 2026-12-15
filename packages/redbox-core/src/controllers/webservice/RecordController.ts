@@ -1498,7 +1498,11 @@ export namespace Controllers {
       filterString: unknown = undefined
     ) {
       const lists = new RecordLists({
-        records: this.RecordsService,
+        records: {
+          getRecords: (...args) => this.RecordsService.getRecords(...args),
+          getDeletedRecords: (...args) => this.RecordsService.getDeletedRecords(...args),
+          hasEditAccess: (...args) => this.RecordsService.hasEditAccess(...args),
+        },
         log: sails.log,
       });
       return lists.api(

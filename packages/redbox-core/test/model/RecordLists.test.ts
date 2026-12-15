@@ -139,3 +139,54 @@ describe('Short record list constructor', () => {
     assert.equal('recordTypeLabel' in (deleted.records[0] as object), false);
   });
 });
+
+describe('Active record list service dispatch', () => {
+  for (const browser of [true, false]) {
+    const provider = browser ? 'recordsService' : 'RecordsService';
+    const query = browser ? 'getRecordsForDisplay' : 'getRecords';
+
+    for (const phase of ['after the query', 'between rows']) {
+      it(`${browser ? 'Browser' : 'API'} uses the replacement service ${phase}`, async () => {
+        const controller = Object.create((browser ? Browser : Api).Record.prototype);
+        const result = new StorageServiceResponse();
+        result.success = true;
+        result.items = [{ redboxOid: 'first' }, { redboxOid: 'second' }];
+        const replacement = {
+          hasEditAccess() {
+            assert.equal(this, replacement);
+            return false;
+          },
+        };
+        const original = {
+          async [query](): Promise<StorageServiceResponse> {
+            assert.equal(this, original);
+            if (phase === 'after the query') controller[provider] = replacement;
+            return result;
+          },
+          hasEditAccess() {
+            assert.equal(this, original);
+            controller[provider] = replacement;
+            return true;
+          },
+        };
+        controller[provider] = original;
+        const page = await controller.getRecords(...args);
+        const rows = browser ? page.items : page.records;
+        assert.deepEqual(rows.map((row: { hasEditAccess: boolean }) => row.hasEditAccess), [phase === 'between rows', false]);
+      });
+    }
+  }
+
+  it('rejects a missing browser display hook before reading raw records', async () => {
+    const controller = Object.create(Browser.Record.prototype);
+    let reads = 0;
+    controller.recordsService = {
+      async getRecords() {
+        reads++;
+        return new StorageServiceResponse();
+      },
+    };
+    await assert.rejects(controller.getRecords(...args), TypeError);
+    assert.equal(reads, 0);
+  });
+});
