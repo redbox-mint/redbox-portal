@@ -19,6 +19,10 @@ export interface BootstrapRole {
   readonly name: string;
 }
 
+function validRoleId(id: unknown): id is string {
+  return typeof id === 'string' && /^[a-f\d]{24}$/i.test(id);
+}
+
 /**
  * Seed once, after the selected roles are loaded. Existing credentials and role
  * assignments belong to the operator; startup never resets or expands them.
@@ -33,10 +37,11 @@ export async function bootstrapDefaultAdministrator(input: {
   const config = input.auth.local;
   const username = config?.default?.adminUser;
   if (!username?.trim()) throw new Error('Default administrator username is required for identity bootstrap.');
-  // Validate the repository's ObjectId contract before creating a durable account.
-  const roleIds = input.roles.map(role => role.id);
-  if (roleIds.some(id => typeof id !== 'string' || !/^[a-f\d]{24}$/i.test(id)))
-    throw new Error('Selected bootstrap roles require valid role IDs.');
+  // Array.from visits sparse slots so missing entries fail before the first write.
+  const roleIds = Array.from(input.roles, role => {
+    if (!validRoleId(role?.id)) throw new Error('Selected bootstrap roles require valid role IDs.');
+    return role.id;
+  });
   if (!roleIds.includes(input.administrator.id))
     throw new Error('Default administrator role must belong to the selected bootstrap roles.');
   // Form field names describe incoming requests. Prisma identifies and hashes
@@ -85,9 +90,9 @@ export async function bootstrapPathRules(input: {
   roleId(name: string): string | undefined;
 }): Promise<void> {
   if ((await input.readRules()).length) return;
-  const rules = input.rules.map(rule => {
-    const role = input.roleId(rule.role);
-    if (!role) throw new Error('Path rule bootstrap references an unavailable role.');
+  const rules = Array.from(input.rules, rule => {
+    const role = rule && input.roleId(rule.role);
+    if (!validRoleId(role)) throw new Error('Path rule bootstrap references an unavailable role.');
     return { ...rule, role, branding: input.brandId };
   });
   // Resolve every role before the first write. Like the existing bootstrap,

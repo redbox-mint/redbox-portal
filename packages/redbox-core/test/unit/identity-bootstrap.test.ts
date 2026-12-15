@@ -116,6 +116,15 @@ describe('identity bootstrap', () => {
     sinon.assert.notCalled(addMemberships);
   });
 
+  it('rejects a sparse role selection before creating the account', async () => {
+    const { input, create, addMemberships } = fixture();
+    const selected = [...roles];
+    selected[3] = guest;
+    await assert.rejects(bootstrapDefaultAdministrator({ ...input, roles: Object.freeze(selected) }), /valid role IDs/);
+    sinon.assert.notCalled(create);
+    sinon.assert.notCalled(addMemberships);
+  });
+
   for (const step of ['one', 'create', 'addMemberships'] as const) {
     it(`propagates ${step} failure without retrying or continuing`, async () => {
       const f = fixture();
@@ -154,6 +163,21 @@ describe('identity bootstrap', () => {
       /read failed/
     );
     sinon.assert.notCalled(roleId);
+    sinon.assert.notCalled(create);
+  });
+
+  it('rejects a sparse policy before inserting its valid prefix', async () => {
+    const { seed, create } = policy();
+    const sparse = [...rules];
+    sparse[3] = rules[1];
+    await assert.rejects(bootstrapPathRules({ ...seed, rules: Object.freeze(sparse) }), /unavailable role/);
+    sinon.assert.notCalled(create);
+  });
+
+  it('rejects a malformed later role ID before inserting any policy', async () => {
+    const { seed, create } = policy();
+    const roleId = (name: string) => (name === 'Admin' ? administrator.id : 'z'.repeat(24));
+    await assert.rejects(bootstrapPathRules({ ...seed, roleId }), /unavailable role/);
     sinon.assert.notCalled(create);
   });
 
