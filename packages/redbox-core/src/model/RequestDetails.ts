@@ -1,5 +1,9 @@
 import type { Application, Request } from 'express';
 
+interface HostRequest extends Request {
+  param(name: string, defaultValue?: string): string | undefined | null;
+}
+
 export class RequestDetails {
   brandId: string | undefined;
   portalId: string;
@@ -27,7 +31,7 @@ export class RequestDetails {
   url: string;
   rawHeaders: string[];
 
-  constructor(...args: [req: Sails.Req] | [req: Request, context: { brandId?: string; portalId: string }]) {
+  constructor(...args: [req: HostRequest] | [req: Request, context: { brandId?: string; portalId: string }]) {
     if (args.length === 1) {
       this.brandId = BrandingService.getBrandFromReq(args[0])?.id;
       this.portalId = BrandingService.getPortalFromReq(args[0]);

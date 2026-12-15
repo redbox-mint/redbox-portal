@@ -38,6 +38,24 @@ describe('Standalone record contracts', () => {
       assert.equal(new RequestDetails(request, { brandId: '', portalId: '' }).brandId, '');
     });
 
+    it('requires context for plain Express requests and accepts a structural host request', () => {
+      type Args = ConstructorParameters<typeof RequestDetails>;
+      const acceptsPlainRequest: [Request] extends Args ? true : false = false;
+      assert.equal(acceptsPlainRequest, false);
+
+      const hostRequest = Object.assign({}, request, { param: (name: string) => 'test-' + name });
+      Object.defineProperty(globalThis, 'BrandingService', {
+        configurable: true,
+        value: {
+          getBrandFromReq: (req: typeof hostRequest) => ({ id: req.param('brand') }),
+          getPortalFromReq: (req: typeof hostRequest) => req.param('portal'),
+        },
+      });
+      const details = new RequestDetails(hostRequest);
+      assert.equal(details.brandId, 'test-brand');
+      assert.equal(details.portalId, 'test-portal');
+    });
+
     it('looks up the current host for each Sails request', () => {
       const req = request as Sails.Req;
       for (const id of ['first', 'second']) {
