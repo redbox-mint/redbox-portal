@@ -1,4 +1,4 @@
-import { Component, computed, effect, inject, signal, OnDestroy } from '@angular/core';
+import { Component, computed, effect, HostListener, inject, signal, OnDestroy } from '@angular/core';
 import { FormFieldBaseComponent } from '@researchdatabox/portal-ng-common';
 import { IntegrationStatusComponentName, IntegrationStatusFieldComponentConfigOutline } from '@researchdatabox/sails-ng-common';
 import { FormComponentEventBus, FormComponentEventType } from '../form-state';
@@ -9,7 +9,7 @@ import { RecordService, IntegrationStatusItem, IntegrationOutcome, TranslationSe
   template: `
     @if (isVisible && versionedPdf; as pdf) {
       <redbox-versioned-pdf-download [form]="formComponent" [config]="pdf" />
-    } @else if (isVisible && oid() && shouldRender()) {
+    } @else if (isVisible && oid() && (shouldRender() || showAdministration)) {
       <div class="rb-integration-status panel panel-default" role="region" [attr.aria-live]="hasError() ? 'assertive' : 'polite'" attr.aria-label="{{ headingText() | i18next }}">
         <div class="panel-heading d-flex align-items-center">
           <span class="panel-title flex-grow-1">{{ headingText() | i18next }}</span>
@@ -199,6 +199,10 @@ import { RecordService, IntegrationStatusItem, IntegrationOutcome, TranslationSe
             }
           }
         }
+        @if (showAdministration) {
+          <rb-figshare-admin-panel class="print-hidden" [oid]="oid()!"
+            [hasUnsavedChanges]="formComponent.hasChangesToSave() || !!formComponent.conflictState()" />
+        }
         </div>
         }
       </div>
@@ -211,6 +215,33 @@ export class IntegrationStatusComponent extends FormFieldBaseComponent<undefined
   private readonly eventBus = inject(FormComponentEventBus);
   private readonly recordService = inject(RecordService);
   private readonly translationService = inject(TranslationService);
+
+  // A form can configure multiple Integration Status fields. Only its first
+  // visible Figshare field hosts the disclosure, independently of audit rows.
+  private static readonly hosts = new WeakMap<object, Set<IntegrationStatusComponent>>();
+  private siblings?: Set<IntegrationStatusComponent>;
+  private formBrand?: string;
+  private readonly printing = signal(window.matchMedia('print').matches);
+
+  @HostListener('window:beforeprint')
+  protected beforePrint() { this.printing.set(true); }
+
+  @HostListener('window:afterprint')
+  protected afterPrint() { this.printing.set(false); }
+
+  private get permitsFigshare(): boolean {
+    const names = this.integrationNames;
+    return this.isVisible && !this.versionedPdf && (!names?.length || names.some(name => name.trim().toLowerCase() === 'figshare'));
+  }
+
+  protected get showAdministration(): boolean {
+    if (!this.siblings || this.printing() || !this.permitsFigshare) return false;
+    const host = this.formComponent;
+    const meta = host.formConfigMeta;
+    if (meta?.figshareAdministration !== true || meta.oid !== this.oid() ||
+        host.trimmedParams.oid() !== meta.oid || host.trimmedParams.branding() !== this.formBrand) return false;
+    return Array.from(this.siblings).find(field => field.permitsFigshare) === this;
+  }
 
   protected readonly oid = signal<string | null>(null);
   protected readonly integrations = signal<IntegrationStatusItem[]>([]);
@@ -346,7 +377,14 @@ export class IntegrationStatusComponent extends FormFieldBaseComponent<undefined
   private initRoleResolution(): void {
     try {
       // RecordController supplies only roles belonging to the active brand.
-      const roles = this.formComponent.getExpressionRuntimeContext()?.user?.roles;
+      const host = this.formComponent;
+      if (host.formConfigMeta?.figshareAdministration === true && !this.siblings) {
+        this.formBrand = host.trimmedParams.branding();
+        this.siblings = IntegrationStatusComponent.hosts.get(host) ?? new Set();
+        this.siblings.add(this);
+        IntegrationStatusComponent.hosts.set(host, this.siblings);
+      }
+      const roles = host.getExpressionRuntimeContext()?.user?.roles;
       this.canSeeTechnicalDetails.set(Array.isArray(roles) && roles.some(role => this.technicalDetailRoles.includes(role)));
     } catch {
       this.canSeeTechnicalDetails.set(false);
@@ -530,6 +568,7 @@ export class IntegrationStatusComponent extends FormFieldBaseComponent<undefined
   }
 
   ngOnDestroy(): void {
+    this.siblings?.delete(this);
     this.stopPolling();
     if (this.saveStatusTimeout !== null) {
       clearTimeout(this.saveStatusTimeout);

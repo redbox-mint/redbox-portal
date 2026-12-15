@@ -38,6 +38,7 @@ describe('Admin date display', () => {
     ] });
     const dates = TestBed.inject(AdminDateService);
     expect(dates.format('2026-11-05T18:36:00Z', false, 'UTC')).toBe('11/05/2026 18:36');
+    expect(dates.format('2026-11-05T18:36:00Z', false, 'UTC', true)).toMatch(/^11\/05\/2026 18:36 (UTC|GMT)$/);
     expect(dates.format('2026-11-05', true)).toBe('11/05/2026');
     expect(dates.placeholder).toBe('mm/dd/yyyy');
     expect(dates.pickerFormat).toBe('MM/DD/YYYY');

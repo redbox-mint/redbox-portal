@@ -1,0 +1,50 @@
+:host {
+  display: block;
+  min-width: 0;
+  margin-block: .75rem;
+  container-type: inline-size;
+}
+
+.rb-fs-admin {
+  color: var(--admin-ink, #25272b);
+  background: var(--admin-bg, #fff);
+  border-color: var(--admin-control-border, #858a93);
+  overflow-wrap: anywhere;
+
+  :focus-visible { outline: 2px solid var(--admin-primary, #0d6efd); outline-offset: 3px; }
+  button, summary { min-height: 36px; min-width: 32px; white-space: normal; }
+  button[aria-disabled="true"] { cursor: wait; }
+  code { color: inherit; font-family: var(--admin-mono, monospace); }
+  .card-header {
+    background: var(--admin-panel, #f5f5f5);
+    color: var(--admin-panel-text, #25272b);
+    h2 { color: inherit; }
+    .btn-outline-secondary {
+      color: inherit;
+      border-color: currentColor;
+      background: transparent;
+      &:hover, &:focus-visible { background: color-mix(in srgb, currentColor 12%, transparent); }
+      &:focus-visible { outline-color: currentColor; }
+    }
+  }
+  .rb-fs-item { background: var(--admin-surface, #f5f5f5); }
+  .rb-fs-row { display: flex; align-items: center; flex-wrap: wrap; gap: .6rem; }
+  .rb-fs-row > * { min-width: 0; }
+  .rb-fs-facts { display: grid; gap: .8rem; grid-template-columns: repeat(4, minmax(0, 1fr)); }
+  dt, small { color: var(--admin-muted, #51565c); }
+  dd { margin: 0; }
+  details { border-top: 1px solid var(--admin-line, #c4c7ce); padding-block: .4rem; }
+  summary { cursor: pointer; padding-block: .4rem; font-weight: 600; }
+  .rb-fs-item { padding: .75rem; margin-bottom: .5rem; border-radius: var(--admin-radius, .375rem); }
+  .rb-fs-item > :last-child { margin-bottom: 0; }
+}
+
+@container (max-width: 800px) {
+  .rb-fs-admin .rb-fs-facts { grid-template-columns: repeat(auto-fit, minmax(min(100%, 170px), 1fr)); }
+}
+@container (max-width: 480px) {
+  .rb-fs-admin .rb-fs-facts { grid-template-columns: repeat(auto-fit, minmax(min(100%, 135px), 1fr)); }
+  .rb-fs-admin button { width: 100%; min-height: 40px; }
+}
+@media (prefers-reduced-motion: reduce) { .fa-spin { animation: none; } }
+@media print { :host { display: none !important; } }

@@ -1,0 +1,223 @@
+@let data = inspection();
+@let failure = error();
+@let unknown = 'figshare-admin-unknown' | i18next;
+@let none = 'figshare-admin-none' | i18next;
+<section class="rb-fs-admin card" [attr.aria-labelledby]="'rb-fs-title-' + oid">
+  <div class="card-header rb-fs-row">
+    <h2 class="h5 mb-0" [id]="'rb-fs-title-' + oid">
+      <i class="fa fa-wrench fa-fw" aria-hidden="true"></i>
+      {{ 'figshare-admin-panel-title' | i18next }}
+    </h2>
+    @if (data) { <rb-figshare-admin-status-badge [status]="data.summary.status" /> }
+    @if (hostMode === 'embedded') {
+      <button type="button" class="btn btn-sm btn-outline-secondary ms-auto" (click)="toggle()"
+        [attr.aria-expanded]="expanded()" [attr.aria-controls]="'rb-fs-admin-body-' + oid">
+        {{ (expanded() ? 'figshare-admin-panel-hide' : 'figshare-admin-panel-show') | i18next }}
+        <i class="fa fa-fw" [class.fa-chevron-up]="expanded()" [class.fa-chevron-down]="!expanded()" aria-hidden="true"></i>
+      </button>
+    } @else {
+      <button type="button" class="btn btn-outline-secondary ms-auto" (click)="backToQueue.emit()">
+        <i class="fa fa-arrow-left" aria-hidden="true"></i> {{ 'figshare-admin-back' | i18next }}
+      </button>
+    }
+  </div>
+  <div [id]="'rb-fs-admin-body-' + oid" [hidden]="!expanded()">
+    @if (expanded()) {
+      <div class="card-body">
+        @if (hostMode === 'embedded' && hasUnsavedChanges) {
+          <p class="alert alert-warning" role="status">
+            <i class="fa fa-exclamation-circle" aria-hidden="true"></i> {{ 'figshare-admin-dirty' | i18next }}
+          </p>
+        }
+        <div class="rb-fs-row mb-3">
+          <div>
+            @if (data) { <strong class="d-block">{{ data.summary.title || unknown }}</strong> }
+            {{ 'figshare-admin-oid' | i18next }} <code>{{ oid }}</code>
+            <div role="status" aria-live="polite">
+              @if (busy() === 'inspect') {
+                <span class="rb-fs-loading" aria-busy="true">
+                  <i class="fa fa-spinner fa-spin" aria-hidden="true"></i> {{ 'figshare-admin-loading' | i18next }}
+                </span>
+              } @else if (data) {
+                <small>{{ 'figshare-admin-refreshed' | i18next }} <time [attr.datetime]="refreshedAt">{{ refreshedAt | adminDate:false:true }}</time></small>
+              }
+            </div>
+          </div>
+          @if (!failure || failure.retry) {
+            <button type="button" class="btn btn-outline-secondary ms-auto" (click)="refresh()" [attr.aria-disabled]="!!busy()">
+              <i class="fa fa-refresh" aria-hidden="true"></i>
+              {{ (failure && !data ? 'figshare-admin-retry' : 'figshare-admin-action-refresh') | i18next }}
+            </button>
+          }
+        </div>
+        @if (failure) {
+          <div class="alert" [class.alert-danger]="!failure.warning" [class.alert-warning]="failure.warning" role="alert" tabindex="-1" #failureAlert>
+            <i class="fa fa-exclamation-triangle" aria-hidden="true"></i> {{ failure.key | i18next }}
+            @if (failure.correlationId) {
+              <small class="d-block">{{ 'figshare-admin-error-correlation' | i18next:{ correlationId: failure.correlationId } }}</small>
+            }
+          </div>
+        }
+        @if (data) {
+          @let s = data.summary;
+          @if (s.blockingReason; as reason) {
+            @let rejected = reason === 'uncertain_publication' && data.publish?.outcome === 'rejected';
+            @let guidance = guidanceStyle(s);
+            <div [class]="'rb-fs-guidance alert alert-' + guidance.tone">
+              <h3 class="h6">
+                <i [class]="'fa fa-fw fa-' + guidance.icon" aria-hidden="true"></i>
+                {{ 'figshare-admin-condition-' + (rejected ? 'rejected' : reason) | i18next }}
+              </h3>
+              <p class="mb-0">{{ (rejected ? 'figshare-admin-block-rejected' : reasonKey(reason)) | i18next }}</p>
+              @if (s.nextAction !== 'inspect' && s.nextAction !== 'reconcile') {
+                <p class="mt-2 mb-0">{{ 'figshare-admin-next' | i18next }} <strong>{{ 'figshare-admin-action-' + s.nextAction | i18next }}</strong></p>
+              }
+            </div>
+          }
+          @if (canReconcile(data)) {
+            <div class="mb-3">
+              <p class="mb-2" [id]="'rb-fs-query-' + oid">{{ 'figshare-admin-query' | i18next }}</p>
+              <button type="button" class="btn btn-primary" (click)="reconcile()" [attr.aria-disabled]="!!busy()"
+                [attr.aria-busy]="busy() === 'reconcile'" [attr.aria-describedby]="'rb-fs-query-' + oid">
+                @if (busy() === 'reconcile') {
+                  <i class="fa fa-spinner fa-spin" aria-hidden="true"></i> {{ 'figshare-admin-checking' | i18next }}
+                } @else {
+                  <i class="fa fa-search" aria-hidden="true"></i> {{ 'figshare-admin-action-reconcile' | i18next }}
+                }
+              </button>
+              <div role="status" aria-live="polite">
+                @if (result(); as draft) {
+                  @switch (draft.outcome) {
+                    @case ('unique') {
+                      <p class="alert alert-success mt-2">
+                        <i class="fa fa-check-circle" aria-hidden="true"></i> {{ 'figshare-admin-unique' | i18next }} <code>{{ draft.articleId }}</code>.
+                        {{ 'figshare-admin-unchanged' | i18next }}
+                        @if (data.availableActions.includes('resume')) { {{ 'figshare-admin-unique-next' | i18next }} }
+                        @else if (data.actionBlocks.resume; as block) { {{ reasonKey(block) | i18next }} }
+                      </p>
+                    }
+                    @case ('none') {
+                      <p class="alert alert-warning mt-2"><i class="fa fa-exclamation-circle" aria-hidden="true"></i> {{ 'figshare-admin-no-match' | i18next }}</p>
+                    }
+                    @case ('ambiguous') {
+                      <p class="alert alert-danger mt-2"><i class="fa fa-exclamation-triangle" aria-hidden="true"></i> {{ 'figshare-admin-ambiguous' | i18next:{ count: draft.count } }}</p>
+                    }
+                  }
+                }
+              </div>
+            </div>
+          }
+          <!-- FA-09 inserts the standalone correction review here, outside the record model. -->
+          <dl class="rb-fs-facts">
+            <div><dt>{{ 'figshare-admin-status' | i18next }}</dt><dd>
+              <rb-figshare-admin-status-badge [status]="s.status" />
+              @if (!s.hasSyncRow && s.status !== 'no_row') {
+                <small class="d-block">{{ 'figshare-admin-status-no_row' | i18next }}</small>
+              }
+            </dd></div>
+            <div><dt>{{ 'figshare-admin-article' | i18next }}</dt><dd><code>{{ s.articleId ?? none }}</code></dd></div>
+            <div><dt>{{ 'figshare-admin-publication' | i18next }}</dt><dd>{{ 'figshare-admin-publication-' + s.publication | i18next }}</dd></div>
+            <div><dt>{{ 'figshare-admin-embargo' | i18next }}</dt><dd>{{ s.embargoed === null ? unknown : ((s.embargoed ? 'figshare-admin-yes' : 'figshare-admin-no') | i18next) }}</dd></div>
+            <div><dt>{{ 'figshare-admin-observed' | i18next }}</dt><dd>
+              @if (s.observedAt) { <time [attr.datetime]="s.observedAt">{{ s.observedAt | adminDate:false:true }}</time> }
+              @else { {{ 'figshare-admin-never-observed' | i18next }} }
+            </dd></div>
+            <div><dt>{{ 'figshare-admin-next-check' | i18next }}</dt><dd>
+              @if (s.nextCheckAt) { <time [attr.datetime]="s.nextCheckAt">{{ s.nextCheckAt | adminDate:false:true }}</time> }
+              @else { {{ 'figshare-admin-next-check-none' | i18next }} }
+            </dd></div>
+            <div><dt>{{ 'figshare-admin-lease' | i18next }}</dt><dd>
+              @if (s.leaseActive) {
+                {{ 'figshare-admin-lease-active' | i18next }}
+                @if (s.leaseUntil) { <time [attr.datetime]="s.leaseUntil">{{ s.leaseUntil | adminDate:false:true }}</time> }
+                @else { {{ unknown }} }
+              } @else { {{ 'figshare-admin-lease-inactive' | i18next }} }
+            </dd></div>
+            <div><dt>{{ 'figshare-admin-source' | i18next }}</dt><dd>
+              {{ 'figshare-admin-source-' + s.sourceIntent | i18next }}
+              @if (s.sourceGeneration !== null) { ({{ 'figshare-admin-generation' | i18next }} {{ s.sourceGeneration }}) }
+            </dd></div>
+            @if (s.articleId) {
+              <div><dt>{{ 'figshare-admin-access' | i18next }}</dt><dd>{{ s.accessible === null ? unknown : ((s.accessible ? 'figshare-admin-accessible' : 'figshare-admin-inaccessible') | i18next) }}</dd></div>
+            }
+          </dl>
+          @if (data.publish; as pub) {
+            <details [open]="s.blockingReason === 'uncertain_publication'">
+              <summary>{{ 'figshare-admin-publication-details' | i18next }}</summary>
+              <dl class="rb-fs-facts">
+                <div><dt>{{ 'figshare-admin-generation' | i18next }}</dt><dd>{{ pub.generation }}</dd></div>
+                <div><dt>{{ 'figshare-admin-submitted' | i18next }}</dt><dd>
+                  @if (pub.submittedAt) { <time [attr.datetime]="pub.submittedAt">{{ pub.submittedAt | adminDate:false:true }}</time> }
+                  @else { {{ unknown }} }
+                </dd></div>
+                <div><dt>{{ 'figshare-admin-previous' | i18next }}</dt><dd>{{ pub.previousVersion }}</dd></div>
+                <div><dt>{{ 'figshare-admin-version' | i18next }}</dt><dd>{{ pub.observedVersion ?? ('figshare-admin-none-observed' | i18next) }}</dd></div>
+                <div><dt>{{ 'figshare-admin-outcome' | i18next }}</dt><dd>{{ 'figshare-admin-publish-' + pub.outcome | i18next }}</dd></div>
+              </dl>
+            </details>
+          }
+          @if (data.pendingMetadata) {
+            <details [open]="s.blockingReason === 'pending_metadata'">
+              <summary>{{ 'figshare-admin-metadata' | i18next }}</summary>
+              <p>{{ 'figshare-admin-article' | i18next }} <code>{{ s.articleId ?? none }}</code> · {{ 'figshare-admin-settlement' | i18next }}</p>
+            </details>
+          }
+          <details [open]="!s.articleId">
+            <summary>{{ 'figshare-admin-binding' | i18next }}</summary>
+            @if (s.articleId) {
+              <p>{{ 'figshare-admin-article' | i18next }} <code>{{ s.articleId }}</code> · {{ 'figshare-admin-owner' | i18next }} <code>{{ s.ownerId ?? unknown }}</code></p>
+            } @else { <p>{{ 'figshare-admin-unbound' | i18next }}</p> }
+          </details>
+          <details [open]="s.blockingReason === 'interrupted_upload' || s.blockingReason === 'pending_file_delete'">
+            <summary>{{ 'figshare-admin-files' | i18next }} ({{ data.receipts.length }})</summary>
+            @for (file of data.receipts; track file.receiptRef) {
+              <div class="rb-fs-item">
+                <h4 class="h6">{{ file.name ?? unknown }}</h4>
+                <dl class="rb-fs-facts">
+                  <div><dt>{{ 'figshare-admin-kind' | i18next }}</dt><dd>{{ 'figshare-admin-kind-' + file.kind | i18next }}</dd></div>
+                  <div><dt>{{ 'figshare-admin-size' | i18next }}</dt><dd>
+                    @if (file.kind === 'link') { — }
+                    @else if (file.size !== null) {
+                      @let size = fileSize(file.size);
+                      {{ size.value | number:'1.0-1' }} {{ size.unit }}
+                    } @else { {{ unknown }} }
+                  </dd></div>
+                  <div><dt>{{ 'figshare-admin-file-id' | i18next }}</dt><dd><code>{{ file.fileId ?? none }}</code></dd></div>
+                  <div><dt>{{ 'figshare-admin-state' | i18next }}</dt><dd><rb-figshare-admin-status-badge [status]="file.state" /></dd></div>
+                </dl>
+                @if (file.state === 'deleting' || file.actionBlocks['bind-file'] === 'pending_file_delete') {
+                  <p>{{ 'figshare-admin-block-pending-file-delete' | i18next }}</p>
+                }
+              </div>
+            } @empty { <p>{{ 'figshare-admin-no-files' | i18next }}</p> }
+          </details>
+          <details>
+            <summary>{{ 'figshare-admin-history' | i18next }}</summary>
+            <p class="small">{{ 'figshare-admin-retention' | i18next:{ count: data.history.corrections.length, limit: data.history.limit } }}</p>
+            <h3 class="h6">{{ 'figshare-admin-corrections' | i18next }}</h3>
+            @for (entry of data.history.corrections; track $index) {
+              <div class="rb-fs-item">
+                @if (entry.at) { <time [attr.datetime]="entry.at">{{ entry.at | adminDate:false:true }}</time> }
+                @else { {{ unknown }} }
+                · {{ entry.actor ?? unknown }} · <strong>{{ entry.action ? ('figshare-admin-action-' + entry.action | i18next) : unknown }}</strong>
+                <p>{{ 'figshare-admin-result-' + entry.result | i18next }}
+                  @if (entry.correctionRef) { <code>{{ entry.correctionRef }}</code> }
+                </p>
+                @if (entry.legacy) { <em>{{ 'figshare-admin-legacy' | i18next }}</em> }
+                @else { {{ 'figshare-admin-reason' | i18next }} {{ entry.reason ?? unknown }} }
+              </div>
+            } @empty { <p>{{ 'figshare-admin-no-corrections' | i18next }}</p> }
+            <h3 class="h6 mt-3">{{ 'figshare-admin-worker' | i18next }}</h3>
+            @if (data.history.workerObservation; as worker) {
+              @if (worker.observedAt) { <time [attr.datetime]="worker.observedAt">{{ worker.observedAt | adminDate:false:true }}</time> }
+              @else { {{ 'figshare-admin-never-observed' | i18next }} }
+              <rb-figshare-admin-status-badge [status]="worker.status" />
+              @if (worker.waitingReason) { <p>{{ reasonKey(worker.waitingReason) | i18next }}</p> }
+              @if (worker.errorCategory) { <p>{{ 'figshare-admin-category-' + worker.errorCategory | i18next }}</p> }
+            } @else { {{ 'figshare-admin-never-observed' | i18next }} }
+          </details>
+        }
+      </div>
+    }
+  </div>
+</section>

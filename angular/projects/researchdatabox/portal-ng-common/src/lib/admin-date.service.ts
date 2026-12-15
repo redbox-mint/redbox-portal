@@ -36,8 +36,9 @@ export class AdminDateService {
   get placeholder(): string { return this.translations.t('admin-date-placeholder', 'dd/mm/yyyy'); }
   get pickerFormat(): string { return this.dateFormat.replace(/yyyy/g, 'YYYY').replace(/dd/g, 'DD'); }
 
-  format(value: string | number | Date | null | undefined, dateOnly = false, zone = 'local'): string {
-    return formatAdminDate(value, dateOnly ? this.dateFormat : this.dateTimeFormat,
+  format(value: string | number | Date | null | undefined, dateOnly = false, zone = 'local', includeTimezone = false): string {
+    const format = dateOnly ? this.dateFormat : this.dateTimeFormat;
+    return formatAdminDate(value, includeTimezone ? `${format} ZZZZ` : format,
       this.translations.getCurrentLanguage?.() || 'en', zone);
   }
 }

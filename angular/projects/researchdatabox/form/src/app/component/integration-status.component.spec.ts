@@ -4,7 +4,8 @@ import { createFormAndWaitForReady, createTestbedModule } from '../helpers.spec'
 import { IntegrationStatusComponent } from './integration-status.component';
 import { FormService } from '../form.service';
 import { SimpleInputComponent } from './simple-input.component';
-import { RecordService, UserService } from '@researchdatabox/portal-ng-common';
+import { of } from 'rxjs';
+import { FigshareAdminApiService, FigshareAdminPanelComponent, RecordService, UserService } from '@researchdatabox/portal-ng-common';
 import { FormComponentEventBus, createFormSaveSuccessEvent } from '../form-state';
 
 const componentConfig = {
@@ -18,6 +19,7 @@ const componentConfig = {
 let formConfig: FormConfigFrame;
 
 describe('IntegrationStatusComponent', () => {
+  let admin: { inspect: jasmine.Spy; reconcile: jasmine.Spy };
   let formHost: jasmine.Spy;
   let activeBrandRoles: string[] | undefined;
   let mockRecordService: jasmine.SpyObj<RecordService>;
@@ -30,13 +32,24 @@ describe('IntegrationStatusComponent', () => {
     mockRecordService = jasmine.createSpyObj('RecordService', ['getRecordIntegrationStatus']);
     mockRecordService.getRecordIntegrationStatus.and.returnValue(Promise.resolve({ integrations: [] }));
 
+    admin = {
+      inspect: jasmine.createSpy('inspect').and.returnValue(of({
+        snapshot: 'snapshot', summary: { oid: 'stored', title: 'Saved title', status: 'repair_required',
+          blockingReason: 'unresolved_create', nextAction: 'reconcile', publication: 'unknown', sourceIntent: 'imported' },
+        actionBlocks: { reconcile: null }, availableActions: ['reconcile', 'resume'],
+        receipts: [], history: { corrections: [], limit: 50, workerObservation: null }
+      })),
+      reconcile: jasmine.createSpy('reconcile').and.returnValue(of({ outcome: 'unique', articleId: '123' }))
+    };
     await createTestbedModule({
+      imports: { FigshareAdminPanelComponent },
       declarations: {
         "SimpleInputComponent": SimpleInputComponent,
         "IntegrationStatusComponent": IntegrationStatusComponent,
       },
       providers: [
         { provide: RecordService, useValue: mockRecordService },
+        { provide: FigshareAdminApiService, useValue: { ...admin, portalContext$: of('/context/brand/portal') } },
         {
           provide: UserService,
           useValue: {
@@ -67,6 +80,134 @@ describe('IntegrationStatusComponent', () => {
         componentConfig
       ]
     };
+  });
+
+  async function loadAdminForm(options: {
+    grant?: boolean; names?: string[]; visible?: boolean; duplicate?: boolean; oid?: string; roles?: string[];
+  } = {}) {
+    formHost.and.callThrough();
+    const service = TestBed.inject(FormService);
+    const createMap = service.createFormComponentsMap.bind(service);
+    const oid = options.oid ?? 'stored';
+    spyOn(service, 'createFormComponentsMap').and.callFake((config, paths, meta, mode, concurrency) =>
+      createMap(config, paths, { ...meta, oid, figshareAdministration: options.grant ?? true,
+        runtimeContext: { user: { roles: options.roles ?? ['Admin'] } } }, mode, concurrency));
+    const field = {
+      ...componentConfig,
+      component: { ...componentConfig.component, config: {
+        integrationNames: options.names, visible: options.visible ?? true, hideWhenInactive: true
+      } }
+    };
+    formConfig.componentDefinitions![1] = field;
+    if (options.duplicate) formConfig.componentDefinitions!.push({ ...field, name: 'second_status' });
+    return createFormAndWaitForReady(formConfig, { oid, editMode: true });
+  }
+
+  it('offers one collapsed panel without a sync row and isolates every read from ordinary submission', async () => {
+    const { fixture, formComponent } = await loadAdminForm({ duplicate: true });
+    const root: HTMLElement = fixture.nativeElement;
+    const panels = root.querySelectorAll('rb-figshare-admin-panel');
+    expect(panels.length).toBe(1);
+    const panel = panels[0];
+    const disclosure = panel.querySelector('button')!;
+    expect(disclosure.getAttribute('aria-expanded')).toBe('false');
+    expect(admin.inspect).not.toHaveBeenCalled();
+    const values = formComponent.getDebugFormValue();
+    const controls = Object.keys(formComponent.form!.controls);
+    const container = document.createElement('form');
+    root.before(container);
+    container.appendChild(root);
+    const submit = jasmine.createSpy('submit');
+    container.addEventListener('submit', event => { event.preventDefault(); submit(); });
+    try {
+      disclosure.click();
+      fixture.detectChanges();
+      expect(admin.inspect).toHaveBeenCalledOnceWith('stored');
+      panel.querySelector<HTMLButtonElement>('.btn-primary')!.click();
+      fixture.detectChanges();
+      expect(admin.reconcile).toHaveBeenCalledOnceWith('stored', 'snapshot');
+      panel.querySelector<HTMLButtonElement>('.card-body button')!.click();
+      fixture.detectChanges();
+      expect(admin.inspect).toHaveBeenCalledTimes(2);
+      expect(submit).not.toHaveBeenCalled();
+      expect(panel.querySelector('form,input,textarea,select')).toBeNull();
+      expect(formComponent.form!.pristine).toBeTrue();
+      expect(Object.keys(formComponent.form!.controls)).toEqual(controls);
+      expect(formComponent.getDebugFormValue()).toEqual(values);
+      formComponent.form!.markAsDirty();
+      fixture.detectChanges();
+      expect(panel.textContent).toContain('figshare-admin-dirty');
+      panel.querySelector<HTMLButtonElement>('.btn-primary')!.click();
+      fixture.detectChanges();
+      expect(admin.reconcile).toHaveBeenCalledTimes(2);
+      expect(formComponent.form!.dirty).toBeTrue();
+      expect(formComponent.getDebugFormValue()).toEqual(values);
+      container.requestSubmit();
+      expect(submit).toHaveBeenCalledTimes(1);
+    } finally {
+      container.replaceWith(root);
+    }
+  });
+
+  it('stays outside repeated attempts and technical details and clears the panel on a host brand change', async () => {
+    mockRecordService.getRecordIntegrationStatus.and.resolveTo({ integrations: ['one', 'two'].map(traceId => ({
+      integrationName: 'figshare', status: 'failed' as const, traceId, startedAt: new Date().toISOString()
+    })) });
+    const { fixture, formComponent } = await loadAdminForm({ names: ['doi', ' Figshare '] });
+    const root: HTMLElement = fixture.nativeElement;
+    root.querySelector<HTMLButtonElement>('.rb-int-technical-toggle button')!.click();
+    fixture.detectChanges();
+    expect(root.querySelectorAll('#integration-technical-details li').length).toBe(2);
+    expect(root.querySelectorAll('rb-figshare-admin-panel').length).toBe(1);
+    root.querySelector<HTMLButtonElement>('rb-figshare-admin-panel button')!.click();
+    fixture.detectChanges();
+    expect(root.textContent).toContain('Saved title');
+    formComponent.branding.set('another');
+    fixture.detectChanges();
+    expect(root.querySelector('rb-figshare-admin-panel')).toBeNull();
+    expect(root.textContent).not.toContain('Saved title');
+  });
+
+  for (const [scenario, options] of [
+    ['a researcher', { grant: false, roles: ['Researcher'] }],
+    ['a disabled feature or restricted record type', { grant: false }],
+    ['a DOI-only field', { names: ['doi'] }],
+    ['a hidden field', { visible: false }],
+    ['an unsaved record', { oid: '' }]
+  ] as const) {
+    it('does not mount or inspect for ' + scenario, async () => {
+      mockRecordService.getRecordIntegrationStatus.and.resolveTo({ integrations: [
+        { integrationName: 'doi', status: 'failed', traceId: 'failed', startedAt: new Date().toISOString() }
+      ] });
+      const { fixture } = await loadAdminForm(structuredClone(options) as Parameters<typeof loadAdminForm>[0]);
+      expect(fixture.nativeElement.querySelector('rb-figshare-admin-panel')).toBeNull();
+      expect(admin.inspect).not.toHaveBeenCalled();
+    });
+  }
+
+  it('excludes administration from PDF print media on initial render', async () => {
+    const media = window.matchMedia.bind(window);
+    spyOn(window, 'matchMedia').and.callFake(query => query === 'print' ? media('all') : media(query));
+    const { fixture } = await loadAdminForm();
+    expect(fixture.nativeElement.querySelector('rb-figshare-admin-panel')).toBeNull();
+    expect(admin.inspect).not.toHaveBeenCalled();
+  });
+
+  it('removes open administration from browser print and clears it when the persisted OID changes', async () => {
+    const { fixture, formComponent } = await loadAdminForm();
+    const root: HTMLElement = fixture.nativeElement;
+    root.querySelector<HTMLButtonElement>('rb-figshare-admin-panel button')!.click();
+    fixture.detectChanges();
+    window.dispatchEvent(new Event('beforeprint'));
+    fixture.detectChanges();
+    expect(root.querySelector('rb-figshare-admin-panel')).toBeNull();
+    window.dispatchEvent(new Event('afterprint'));
+    fixture.detectChanges();
+    expect(root.querySelector('rb-figshare-admin-panel button')?.getAttribute('aria-expanded')).toBe('false');
+    formComponent.oid.set('another');
+    fixture.detectChanges();
+    expect(root.querySelector('rb-figshare-admin-panel')).toBeNull();
+    expect(admin.inspect).toHaveBeenCalledTimes(1);
   });
 
   it('shows the starter and update time in technical details for an integration task', async () => {
