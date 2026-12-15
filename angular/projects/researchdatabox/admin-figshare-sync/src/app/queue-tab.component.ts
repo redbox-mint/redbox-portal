@@ -48,6 +48,7 @@ export class QueueTabComponent implements OnInit, OnDestroy {
   private readonly search = viewChild<ElementRef<HTMLInputElement>>('search');
   private readonly table = viewChild<ElementRef<HTMLElement>>('table');
   private readonly openButtons = viewChildren<ElementRef<HTMLButtonElement>>('openRow');
+  private readonly failureAlert = viewChild<ElementRef<HTMLElement>>('failureAlert');
   private readonly heading = viewChild<ElementRef<HTMLElement>>('heading');
   private read?: Subscription;
   private portal: string | null = null;
@@ -203,6 +204,9 @@ export class QueueTabComponent implements OnInit, OnDestroy {
         this.busy.set(false);
         this.refreshed = reason === 'refresh';
         afterNextRender(() => {
+          if (origin && active === document.activeElement && active instanceof HTMLButtonElement && active.value === origin.oid) {
+            this.revealButton(active);
+          }
           if (document.activeElement !== document.body) return;
           if (reason === 'page' || rowRemoved || (focused instanceof HTMLButtonElement && !focused.isConnected)) {
             this.heading()?.nativeElement.focus();
@@ -218,9 +222,7 @@ export class QueueTabComponent implements OnInit, OnDestroy {
         this.busy.set(false);
         this.page.set(null);
         this.error.set(queueFailure(error, this.cursors.length > 0));
-        afterNextRender(() => {
-          if (document.activeElement === document.body) this.heading()?.nativeElement.focus();
-        }, { injector: this.injector });
+        afterNextRender(() => this.failureAlert()?.nativeElement.focus(), { injector: this.injector });
       }
     });
   }
@@ -258,6 +260,14 @@ export class QueueTabComponent implements OnInit, OnDestroy {
     history.back();
   }
 
+  private revealButton(button: HTMLButtonElement) {
+    const rect = button.getBoundingClientRect();
+    // Leave room for the two-pixel outline and its offset.
+    if (rect.top < 5 || rect.bottom > window.innerHeight - 5 || rect.left < 5 || rect.right > window.innerWidth - 5) {
+      button.scrollIntoView({ block: 'nearest', behavior: 'instant' });
+    }
+  }
+
   private showQueue() {
     const origin = this.origin;
     this.origin = undefined;
@@ -274,8 +284,10 @@ export class QueueTabComponent implements OnInit, OnDestroy {
         // popstate. Restore on the next frame, unless focus has moved on.
         requestAnimationFrame(() => {
           if (!target?.isConnected || document.activeElement !== target) return;
-          if (button) window.scrollTo({ top: origin.top, behavior: 'instant' });
-          else target.scrollIntoView({ block: 'nearest', behavior: 'instant' });
+          if (button) {
+            window.scrollTo({ top: origin.top, behavior: 'instant' });
+            this.revealButton(button.nativeElement);
+          } else target.scrollIntoView({ block: 'nearest', behavior: 'instant' });
         });
       }
     }, { injector: this.injector });

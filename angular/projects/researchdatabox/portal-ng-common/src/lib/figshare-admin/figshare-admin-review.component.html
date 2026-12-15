@@ -11,8 +11,7 @@
   <h3 #heading tabindex="-1" class="h5" [id]="'rb-fs-review-' + oid">{{ 'figshare-admin-action-' + action | i18next }}</h3>
   <ol class="steps">
     <li [attr.aria-current]="!preview && !locked() ? 'step' : null">{{ 'figshare-admin-review-details' | i18next }}</li>
-    <li [attr.aria-current]="preview ? 'step' : null">{{ 'figshare-admin-review-preview' | i18next }}</li>
-    <li [attr.aria-current]="locked() ? 'step' : null">{{ 'figshare-admin-review-result' | i18next }}</li>
+    <li [attr.aria-current]="preview || locked() ? 'step' : null">{{ 'figshare-admin-review-preview' | i18next }}</li>
   </ol>
   <div role="status" aria-live="polite">
     @if (phase() === 'applying' || phase() === 'checking' || checking) {
@@ -64,7 +63,9 @@
             <tr>
               <th scope="row">{{ 'figshare-admin-review-' + row.field | i18next }}</th>
               @for (state of [preview.before, preview.after]; track $index) {
-                <td>
+                @let changed = $last && row.value(preview.before) !== row.value(preview.after);
+                <td [class.changed]="changed">
+                  @if (changed) { <span class="visually-hidden">{{ 'figshare-admin-review-changed' | i18next }}</span> }
                   <span aria-hidden="true">{{ ($first ? 'figshare-admin-review-before' : 'figshare-admin-review-after') | i18next }}</span>
                   @let value = row.value(state);
                   @if (row.format === 'publication') {
@@ -211,7 +212,7 @@
     </div>
   }
 </section>
-@if (discard()) {
+@if (discard(); as leave) {
   <rb-admin-discard-dialog titleKey="figshare-admin-review-discard-title" descriptionKey="figshare-admin-review-discard-description"
-    discardKey="figshare-admin-review-discard" (keepEditing)="discard.set(false)" (discard)="cancelled.emit()" />
+    discardKey="figshare-admin-review-discard" (keepEditing)="discard.set(null)" (discard)="leave()" />
 }

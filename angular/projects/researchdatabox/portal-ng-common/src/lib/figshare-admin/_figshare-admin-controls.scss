@@ -1,0 +1,28 @@
+@mixin controls {
+  code {
+    background: transparent;
+    color: inherit;
+    padding: 0;
+    font-size: inherit;
+    font-family: var(--admin-mono, monospace);
+    white-space: normal;
+  }
+  .alert :is(h3, h4) { color: inherit; }
+  .btn-outline-secondary, .btn-outline-danger {
+    font-family: inherit;
+    font-size: 14px;
+    font-weight: 600;
+    line-height: 1.2;
+    padding: 8px 14px;
+    border-radius: var(--admin-radius, 6px);
+    box-shadow: none;
+  }
+  .btn-outline-secondary {
+    color: var(--admin-ink, #333);
+    background: var(--admin-bg, #fff);
+    border: 1px solid var(--admin-control-border, #858a93);
+    &:hover, &:focus-visible { background: var(--admin-surface, #f7f7f7); }
+  }
+  .btn-danger { background: #a52834; border-color: #a52834; color: #fff; }
+  .btn-danger:hover, .btn-danger:focus-visible { background: #842029; border-color: #842029; }
+}

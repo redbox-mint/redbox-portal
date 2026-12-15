@@ -27,8 +27,9 @@ export class FigshareAdminReviewComponent implements OnInit, OnDestroy {
   readonly details = input.required<CorrectionDetails>();
   readonly dirty = input.required<boolean>();
   readonly cancelled = output<void>();
+  readonly previewing = output<void>();
   readonly applied = output<FigshareApplied>();
-  readonly refused = output<Failure>();
+  readonly refused = output<Failure & { keepDraft?: boolean }>();
 
   private readonly api = inject(FigshareAdminApiService);
   private readonly injector = inject(Injector);
@@ -46,7 +47,7 @@ export class FigshareAdminReviewComponent implements OnInit, OnDestroy {
   protected readonly review = signal<FigsharePreview | null>(null);
   protected readonly expiresSoon = signal(false);
   protected readonly failure = signal<Failure | null>(null);
-  protected readonly discard = signal(false);
+  protected readonly discard = signal<(() => void) | null>(null);
   protected reason = '';
   protected edited = false;
   protected fields: FigsharePreviewInput['arguments'] = {};
@@ -110,14 +111,18 @@ export class FigshareAdminReviewComponent implements OnInit, OnDestroy {
   }
 
   protected cancel() {
-    if (this.locked()) return;
+    this.confirmDiscard(() => this.cancelled.emit());
+  }
+
+  confirmDiscard(leave: () => void) {
+    if (this.locked() || this.discard()) return;
     if (this.phase() === 'previewing') {
       this.previewRequest?.unsubscribe();
       this.phase.set('details');
     }
-    if (this.reason || Object.values(this.fields).some(Boolean) || Object.keys(this.confirmations).length) {
-      this.discard.set(true);
-    } else this.cancelled.emit();
+    if (this.review() || this.reason || Object.values(this.fields).some(Boolean) || Object.keys(this.confirmations).length) {
+      this.discard.set(leave);
+    } else leave();
   }
 
   protected requestPreview() {
@@ -125,6 +130,7 @@ export class FigshareAdminReviewComponent implements OnInit, OnDestroy {
     const data = this.inspection();
     const file = this.details().file;
     this.failure.set(null);
+    this.previewing.emit();
     this.phase.set('previewing');
     this.previewRequest = this.api.preview(data.summary.oid, this.details(), {
       snapshot: data.snapshot, reason: this.reason.trim(),
@@ -139,7 +145,7 @@ export class FigshareAdminReviewComponent implements OnInit, OnDestroy {
       },
       error: err => {
         const failure = figshareAdminError(err, undefined, this.details().action);
-        if (failure.invalidate) return this.refused.emit(failure);
+        if (failure.invalidate) return this.refused.emit({ ...failure, refused: false });
         this.phase.set('details');
         this.failure.set(failure);
         this.focus(true);
@@ -188,7 +194,7 @@ export class FigshareAdminReviewComponent implements OnInit, OnDestroy {
           if (failure.status === 403 && err.error?.errors?.[0]?.code === 'forbidden_role') {
             failure.key = 'figshare-admin-apply-forbidden';
           }
-          this.refused.emit(failure);
+          this.reject(failure);
         } else this.checkOutcome();
       }
     }));
@@ -205,6 +211,17 @@ export class FigshareAdminReviewComponent implements OnInit, OnDestroy {
     }));
   }
 
+  private reject(failure: Failure) {
+    // A consumed preview cannot be reused. Keep only this tab's editable draft.
+    const keepDraft = !failure.invalidate && !this.recovery() && failure.key !== 'figshare-admin-error-preview-expired';
+    if (keepDraft) {
+      this.confirmations = {};
+      this.edited = false;
+      this.phase.set('details');
+    }
+    this.refused.emit({ ...failure, refused: true, keepDraft });
+  }
+
   private unresolved(correlationId: string | null = null) {
     this.refused.emit({ ...figshareAdminError(null), key: 'figshare-admin-review-unresolved', invalidate: true, correlationId });
   }
@@ -219,7 +236,7 @@ export class FigshareAdminReviewComponent implements OnInit, OnDestroy {
     switch (result.state) {
       case 'applied': return this.applied.emit(result);
       case 'expired': return this.refused.emit(figshareAdminError(null, 'preview_expired'));
-      case 'rejected': return this.refused.emit(figshareAdminError(null, result.code, this.details().action));
+      case 'rejected': return this.reject(figshareAdminError(null, result.code, this.details().action));
       case 'unresolved': return this.unresolved(this.submission?.previewId);
       case 'pending':
         this.phase.set('pending');

@@ -189,7 +189,7 @@ export function figshareAdminError(error: unknown, rejectedCode?: string, action
     key: 'figshare-admin-' + (actionError ?? errorKeys.get(code) ?? fallback[status] ?? 'error-unavailable'),
     correlationId: typeof reference === 'string' && /^[\w-]{1,100}$/.test(reference) ? reference : null,
     retry: status !== 401 && status !== 403,
-    invalidate: [401, 403, 404, 409].includes(status) || code === 'feature_disabled',
+    invalidate: [401, 403, 404, 409].includes(status) || ['feature_disabled', 'stale_snapshot', 'lease_active'].includes(code),
     warning: code === 'feature_disabled' || code === 'configuration_unavailable'
   };
 }

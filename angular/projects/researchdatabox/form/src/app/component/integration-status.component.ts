@@ -46,6 +46,10 @@ import { RecordService, IntegrationStatusItem, IntegrationOutcome, TranslationSe
           <ul class="list-group list-group-flush">
             @for (item of displayIntegrations(); track item.traceId) {
               <li class="list-group-item">
+                @let adminReport = showAdministration && item.integrationName === 'figshare';
+                @if (adminReport) {
+                  <strong class="d-block mb-2">{{ 'figshare-admin-last-report' | i18next }}</strong>
+                }
                 @if (item.outcome; as outcome) {
                   <div class="d-flex align-items-center gap-3">
                     <span class="badge rb-int-badge" [ngClass]="severityBadgeClass(outcome.severity)" role="status">
@@ -65,7 +69,7 @@ import { RecordService, IntegrationStatusItem, IntegrationOutcome, TranslationSe
                       }
                     </div>
                   </div>
-                  @if (outcome.helpKey) {
+                  @if (outcome.helpKey && !(adminReport && outcome.helpKey === '@integration-status-outcome-figshare-error-help')) {
                     <div class="rb-int-meta mt-2 ms-1 ps-3 border-start text-muted">
                       <i class="fa fa-info-circle fa-fw" aria-hidden="true"></i>
                       {{ outcome.helpKey | i18next }}

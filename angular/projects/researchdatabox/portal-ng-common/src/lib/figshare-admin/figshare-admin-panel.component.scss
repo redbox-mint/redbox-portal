@@ -1,3 +1,5 @@
+@use './figshare-admin-controls' as shared;
+
 :host {
   display: block;
   min-width: 0;
@@ -13,14 +15,14 @@
 
   :focus-visible { outline: 2px solid var(--admin-primary, #0d6efd); outline-offset: 3px; }
   button, summary { min-height: 36px; min-width: 32px; white-space: normal; }
-  .btn-outline-danger {
+  .card-body .btn-outline-danger {
+    background: var(--admin-bg, #fff);
     color: #a52834;
     border-color: currentColor;
     &:hover, &:focus-visible { color: #fff; background: #a52834; border-color: #a52834; }
   }
   button[aria-disabled="true"] { cursor: wait; }
-  code { color: inherit; font-family: var(--admin-mono, monospace); }
-  .card-body .btn-outline-secondary { border-color: var(--admin-control-border, #858a93); }
+  .card-body { @include shared.controls; }
   .alert .rb-fs-login {
     color: #23527c;
     text-decoration: underline;
@@ -53,7 +55,8 @@
   dt, small { color: var(--admin-muted, #51565c); }
   dd { margin: 0; }
   details { border-top: 1px solid var(--admin-line, #c4c7ce); padding-block: .4rem; }
-  summary { cursor: pointer; padding-block: .4rem; font-weight: 600; }
+  summary { display: list-item; list-style: disclosure-closed inside; cursor: pointer; padding-block: .4rem; font-weight: 600; }
+  details[open] > summary { list-style-type: disclosure-open; }
   .rb-fs-item { padding: .75rem; margin-bottom: .5rem; border-radius: var(--admin-radius, .375rem); }
   .rb-fs-item > :last-child { margin-bottom: 0; }
 }

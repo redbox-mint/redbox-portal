@@ -98,7 +98,7 @@ Keep the tab open. The panel attempts **Outcome** lookup after an ambiguous fail
 - **Applied** means a local correction was recorded. Check its reference and effect in history. Do not submit again.
 - **Pending** can mean an unclaimed review or work in progress. Wait and check the same outcome again.
 - **Rejected** or **expired** means this review cannot be applied. Address the refusal, refresh and preview again if still required.
-- **The correction outcome is unknown** can mean the write committed but recovery failed. A denial during Outcome lookup also leaves the original effect unknown. **Do not resubmit.** If access was lost, ask a brand Administrator to restore it. Use **Refresh status** in the same tab to check the original outcome again.
+- **Outcome unknown. Do not resubmit. Keep this tab open.** This can mean the write committed but recovery failed. A denial during Outcome lookup also leaves the original effect unknown. If access was lost, ask a brand Administrator to restore it. Use **Refresh status** in the same tab to check the original outcome again.
 
 If the result stays unknown or the tab lost its reference, contact support. Preserve any displayed reference privately. Compare history and CLI inspection with the stored correction, lease, work counters and provider evidence. An absent outcome cannot prove failure. Never issue a replacement command while the original effect is unknown.
 

@@ -22,7 +22,9 @@ button:disabled, button[aria-disabled="true"] { cursor: default; opacity: .65; }
   .btn { height: auto; }
   .form-control::placeholder { color: var(--admin-muted); opacity: 1; }
 }
-.table .rb-admin-list-name, .rb-admin-empty .btn-outline-primary {
+.rb-admin-filter-bar .btn-outline-secondary, .alert .btn-outline-secondary { border-color: var(--admin-control-border); }
+.alert[role="alert"] { overflow-wrap: anywhere; }
+.table .rb-admin-list-name {
   color: color-mix(in srgb, var(--admin-primary) 70%, var(--admin-ink));
 }
 // Override the portal's narrow-screen nowrap rule, including long record identifiers.
@@ -30,9 +32,9 @@ button:disabled, button[aria-disabled="true"] { cursor: default; opacity: .65; }
   th, td, code { white-space: normal; overflow-wrap: anywhere; }
   td:first-child { width: 30%; }
   .rb-admin-actions-col { width: 88px; }
-  .rb-admin-actions-col button { min-width: 60px; }
+  .rb-admin-actions-col button { min-width: 60px; scroll-margin: 5px; }
 }
-h2:focus-visible { outline: 2px solid currentColor; outline-offset: 3px; }
+h2:focus-visible, [role="alert"]:focus { outline: 2px solid currentColor; outline-offset: 3px; }
 
 @media (max-width: 991.98px) {
   .rb-admin-stats { grid-template-columns: repeat(2, minmax(0, 1fr)); }

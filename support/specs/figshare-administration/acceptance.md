@@ -73,7 +73,7 @@ The following excerpts are the operator-facing English from the scripted cases. 
 
 ### Interrupted upload
 
-> A managed file upload was interrupted. Stop the previous uploader, verify the file on Figshare, then bind a completed file or resume the upload.
+> A managed file upload was interrupted. Stop the previous uploader and check the file in Figshare. If complete, choose Bind existing file. If incomplete, choose Resume upload. If unsure, leave it in repair.
 
 The file ID, size and checksum checks identify the receipt. The administrator must separately attest “I have stopped the previous uploader and verified that file 9021 belongs to this receipt on article 432.” For **Resume upload**, the comparison changes **Resume approved** from **No** to **Yes** and **Sync requests** from **3** to **4**. The preview warns “ReDBox relies on your confirmation that the previous uploader has stopped. An active uploader could still change this file.” The outcome says “Upload resume approved. Sync queued.” This distinguishes approval from a completed upload. When the provider already has the complete file, **Bind existing file** changes the receipt to **Available** and queues sync.
 
@@ -84,7 +84,7 @@ The file ID, size and checksum checks identify the receipt. The administrator mu
 - **Access lost before the write.** Apply returns HTTP 403 with `forbidden_role`. The alert says “Correction refused. No changes were made. Ask a brand Administrator to check your access before starting a new review.” It includes “Reference TEST-21” in the fixture.
 - **Write may have completed.** An unresolved Apply or any failed Outcome lookup shows the same recovery instructions.
 
-> The correction outcome is unknown. Do not resubmit it. Keep this tab open. If needed, sign in again in another tab or ask a brand Administrator to restore your access. Use Refresh status in this tab to check the original outcome. If this tab was closed or the outcome remains unknown, contact support with the record OID.
+> Outcome unknown. Do not resubmit. Keep this tab open. Use Refresh status in this tab to check the original outcome. If needed, sign in again in another tab or ask a brand Administrator to restore your access. If this tab was closed or the outcome remains unknown, contact support with the record OID.
 
 A failed lookup keeps the preview ID private and removes the same-tab sign-in link. An authorised `unresolved` response includes the original preview ID as a reference. The pending reference is held in memory and does not survive a page reload. **Refresh status** recovered the single correction after the simulated failures on both hosts. **Check outcome** remains available for a `pending` response. A direct refusal allows a new review after a fresh inspection.
 

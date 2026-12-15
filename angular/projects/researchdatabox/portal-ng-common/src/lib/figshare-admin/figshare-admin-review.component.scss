@@ -1,10 +1,12 @@
+@use './figshare-admin-controls' as shared;
+
 :host { display: block; min-width: 0; margin-bottom: 1rem; }
 .rb-fs-review {
   padding: 1rem;
   border: 1px solid var(--admin-control-border, #858a93);
   border-radius: var(--admin-radius, .375rem);
   overflow-wrap: anywhere;
-  code { color: inherit; white-space: normal; }
+  @include shared.controls;
   :focus-visible { outline: 2px solid currentColor; outline-offset: 3px; }
   button:focus-visible, .form-control:focus-visible { outline-color: var(--admin-ink, #25272b); }
   .steps, .actions { display: flex; gap: .75rem; flex-wrap: wrap; }
@@ -12,11 +14,9 @@
   [aria-current] { font-weight: bold; text-decoration: underline; text-underline-offset: .25em; }
   .actions { justify-content: flex-end; }
   button { min-height: 40px; height: auto; white-space: normal; overflow-wrap: anywhere; }
-  button.btn-outline-secondary, .form-control { border-color: var(--admin-control-border, #858a93); }
+  .form-control { border-color: var(--admin-control-border, #858a93); }
   .binding.compare { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1rem; }
   .binding input { width: 100%; min-width: 0; min-height: 40px; font-size: max(16px, 1rem); }
-  .btn-danger { background: #a52834; border-color: #a52834; color: #fff; }
-  .btn-danger:hover, .btn-danger:focus-visible { background: #842029; border-color: #842029; }
   .form-check-input {
     border-color: var(--admin-muted, #51565c);
     &:focus-visible { outline-color: var(--admin-ink, #25272b); }
@@ -29,7 +29,8 @@
     margin-bottom: 1rem;
     th, td { padding: .4rem; white-space: normal; vertical-align: top; border-bottom: 1px solid var(--admin-line, #c4c7ce); }
     thead { background: var(--admin-surface, #f5f5f5); }
-    td span { display: none; }
+    td.changed { font-weight: 700; background: color-mix(in srgb, var(--admin-primary, #0d6efd) 8%, var(--admin-bg, #fff)); }
+    td span[aria-hidden] { display: none; }
   }
 }
 @container (max-width: 520px) {
@@ -41,7 +42,7 @@
       thead { position: absolute; clip-path: inset(50%); width: 1px; height: 1px; overflow: hidden; }
       tbody, tr, th, td { display: block; }
       th { background: var(--admin-surface, #f5f5f5); }
-      td span { display: inline-block; width: 58%; font-weight: 600; }
+      td span[aria-hidden] { display: inline-block; width: 58%; font-weight: 600; }
     }
   }
 }

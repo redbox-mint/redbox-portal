@@ -229,7 +229,7 @@ describe('IntegrationStatusComponent', () => {
     }));
     form.markAsDirty();
     click('button');
-    const resume = '.card-body > button.btn-primary';
+    const resume = '.card-body > button.btn-outline-secondary';
     expect(button(resume).disabled).toBeTrue();
     expect(button(resume).getAttribute('aria-describedby')).toBe('rb-fs-dirty-stored');
     click(resume);
@@ -271,6 +271,21 @@ describe('IntegrationStatusComponent', () => {
     fixture.detectChanges();
     expect(fixture.nativeElement.textContent).not.toContain('Support 23');
   });
+
+  for (const grant of [true, false]) {
+    it('distinguishes the last Figshare report from current status only with administration access (' + grant + ')', async () => {
+      mockRecordService.getRecordIntegrationStatus.and.resolveTo({ integrations: [{
+        integrationName: 'figshare', status: 'failed', traceId: 'audit', startedAt: '',
+        outcome: { state: 'error', severity: 'error', labelKey: 'report-error', helpKey: '@integration-status-outcome-figshare-error-help' }
+      }] });
+      const { fixture } = await loadAdminForm({ names: ['figshare'], grant, roles: grant ? ['Admin'] : ['Researcher'] });
+      const root: HTMLElement = fixture.nativeElement;
+      expect(root.textContent).toContain('report-error');
+      expect(root.textContent?.includes('figshare-admin-last-report')).toBe(grant);
+      expect(root.textContent?.includes('figshare-admin-panel-current')).toBe(grant);
+      expect(root.textContent?.includes('@integration-status-outcome-figshare-error-help')).toBe(!grant);
+    });
+  }
 
   it('stays outside repeated attempts and technical details and clears the panel on a host brand change', async () => {
     mockRecordService.getRecordIntegrationStatus.and.resolveTo({ integrations: ['one', 'two'].map(traceId => ({

@@ -60,6 +60,13 @@ export class FigshareAdminPanelComponent implements OnInit, OnChanges, OnDestroy
     });
   });
   protected readonly result = signal<DraftReconciliation | null>(null);
+  protected readonly suggested = computed(() => {
+    const summary = this.inspection()?.summary;
+    if (!summary || this.selection() || summary.blockingReason === 'interrupted_upload') return null;
+    const draft = this.result();
+    if (draft) return draft.outcome === 'unique' ? 'resume' : null;
+    return summary.nextAction;
+  });
   protected correctionFailed = false;
   protected readonly error = signal<ReturnType<typeof figshareAdminError> | null>(null);
   protected guidanceStyle(summary: FigshareAdminRecordSummary) {
@@ -101,7 +108,7 @@ export class FigshareAdminPanelComponent implements OnInit, OnChanges, OnDestroy
     if (this.hasUnsavedChanges || this.busy() || this.selection()) return;
     this.trigger = button;
     this.success.set(null);
-    this.error.set(null);
+    this.clearFailure();
     this.selection.set(details);
   }
 
@@ -115,6 +122,7 @@ export class FigshareAdminPanelComponent implements OnInit, OnChanges, OnDestroy
   protected restoreFocus() {
     const button = this.trigger;
     this.closeReview();
+    if (this.correctionFailed) this.clearFailure();
     this.success.set(null);
     afterNextRender(() => {
       if (!button?.isConnected || button.disabled) {
@@ -134,14 +142,21 @@ export class FigshareAdminPanelComponent implements OnInit, OnChanges, OnDestroy
     afterNextRender(() => this.outcome()?.nativeElement.focus(), { injector: this.injector });
   }
 
-  protected refused(message: ReturnType<typeof figshareAdminError>) {
-    this.closeReview();
-    this.inspection.set(null);
-    this.result.set(null);
+  protected refused(message: ReturnType<typeof figshareAdminError> & { keepDraft?: boolean }) {
+    if (!message.keepDraft) this.closeReview();
+    if (message.invalidate) {
+      this.inspection.set(null);
+      this.result.set(null);
+    }
     this.correctionFailed = true;
     this.error.set({ ...message, retry: true, warning: message.warning || message.status === 409 ||
       message.key === 'figshare-admin-error-preview-expired' });
     afterNextRender(() => this.failureAlert()?.nativeElement.focus(), { injector: this.injector });
+  }
+
+  protected clearFailure() {
+    this.error.set(null);
+    this.correctionFailed = false;
   }
 
   private reset() {
@@ -150,14 +165,23 @@ export class FigshareAdminPanelComponent implements OnInit, OnChanges, OnDestroy
     this.cancel();
     this.inspection.set(null);
     this.result.set(null);
-    this.error.set(null);
-    this.correctionFailed = false;
+    this.clearFailure();
     this.refreshedAt = '';
     this.expanded.set(this.hostMode === 'dashboard' || !this.collapsedByDefault);
     if (this.expanded()) this.refresh();
   }
 
-  protected toggle() {
+  protected requestExit(action: 'toggle' | 'back' | 'refresh' | 'reconcile') {
+    const leave = () => {
+      if (action === 'back') this.backToQueue.emit();
+      else this[action]();
+    };
+    const review = this.review();
+    if (review) review.confirmDiscard(leave);
+    else leave();
+  }
+
+  private toggle() {
     this.expanded.update(open => !open);
     if (this.expanded()) this.refresh();
     else {
@@ -167,15 +191,14 @@ export class FigshareAdminPanelComponent implements OnInit, OnChanges, OnDestroy
     }
   }
 
-  protected refresh() {
+  private refresh() {
     if (!this.portal || !this.oid || this.busy() || (this.selection() && this.review()?.locked())) return;
     if (this.selection()) this.closeReview();
-    this.correctionFailed = false;
     const sequence = ++this.sequence;
     const oid = this.oid;
     const previous = this.error();
     this.inspection.set(null);
-    this.error.set(null);
+    this.clearFailure();
     this.result.set(null);
     this.busy.set('inspect');
     const portal = this.portal;
@@ -222,12 +245,12 @@ export class FigshareAdminPanelComponent implements OnInit, OnChanges, OnDestroy
       data.availableActions.includes('reconcile');
   }
 
-  protected reconcile() {
+  private reconcile() {
     const data = this.inspection();
     if (!data || this.busy() || this.review()?.locked() || !this.canReconcile(data)) return;
     this.closeReview();
     const sequence = ++this.sequence;
-    this.error.set(null);
+    this.clearFailure();
     this.result.set(null);
     this.busy.set('reconcile');
     this.read = this.api.reconcile(this.oid, data.snapshot).subscribe({
@@ -243,16 +266,13 @@ export class FigshareAdminPanelComponent implements OnInit, OnChanges, OnDestroy
   private failed(sequence: number, error: unknown) {
     if (sequence !== this.sequence) return;
     const message = figshareAdminError(error);
-    // The disclosure and read buttons retain focus during normal requests.
-    // When a denial or stale response removes the focused control, focus the
-    // explanation without pulling the user back from elsewhere in the form.
-    if (message.invalidate && this.element.nativeElement.contains(document.activeElement)) {
-      afterNextRender(() => {
-        if (this.sequence === sequence && document.activeElement === document.body) {
-          this.failureAlert()?.nativeElement.focus();
-        }
-      }, { injector: this.injector });
-    }
+    // Keep recovery next in the tab order without interrupting edits elsewhere on the form.
+    afterNextRender(() => {
+      if (this.sequence !== sequence || this.success()) return;
+      if (document.activeElement === document.body || this.element.nativeElement.contains(document.activeElement)) {
+        this.failureAlert()?.nativeElement.focus();
+      }
+    }, { injector: this.injector });
     if (message.invalidate) this.inspection.set(null);
     this.error.set(message);
     this.busy.set(null);

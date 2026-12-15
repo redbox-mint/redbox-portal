@@ -126,6 +126,7 @@ describe('Figshare synchronisation queue', () => {
     respond(first);
     expect(find('.rb-admin-stat b')).toBeNull();
     expect(find('.alert-info').textContent).toContain('figshare-admin-queue-partial');
+    expect(find('[role=status][aria-atomic=true]').textContent).toMatch(/partial-announcement.*queue-showing/s);
     expect(find('.alert-info').textContent).toContain('figshare-admin-queue-counts-unavailable');
     expect(find('[role=status]').textContent).toContain('figshare-admin-queue-showing{"count":1}');
     expect(find('[role=status]').textContent).toContain('figshare-admin-queue-refreshed');
@@ -160,7 +161,7 @@ describe('Figshare synchronisation queue', () => {
     }, 25, undefined]);
     respond({ ...empty, counts: undefined });
     expect(find('.rb-admin-empty').textContent).toContain('figshare-admin-queue-no-match');
-    expect(find('.rb-admin-empty .btn-outline-primary')).toBeNull();
+    expect(find('.rb-admin-empty .btn-primary')).toBeNull();
     expect(location.search).toBe('');
     change('#queue-status', 'waiting');
     expect(find('.rb-admin-stat:nth-child(3)').getAttribute('aria-pressed')).toBe('true');
@@ -212,7 +213,7 @@ describe('Figshare synchronisation queue', () => {
     expect(partial.observed).toBeFalse();
     expect(api.queue.calls.mostRecent().args).toEqual([{ query: oid }, 25, undefined]);
     respond(empty);
-    expect(find('.rb-admin-empty .btn-outline-primary').textContent).toContain(oid);
+    expect(find('.rb-admin-empty .btn-primary').textContent).toContain(oid);
   }));
 
   it('applies pending search text before paging or refreshing and cancels the debounce', fakeAsync(() => {
@@ -250,11 +251,16 @@ describe('Figshare synchronisation queue', () => {
     expect(location.search).toBe('');
     expect(api.queue.calls.mostRecent().args).toEqual([{ status: 'needs_repair' }, 25, 'cursor-one']);
     expect(find('#queue-status').value).toBe('needs_repair');
+    const reveal = spyOn(find(open), 'scrollIntoView');
+    const bounds = spyOn(find(open), 'getBoundingClientRect').and.returnValue(new DOMRect(30, window.innerHeight, 60, 32));
     tick(16);
+    expect(reveal).toHaveBeenCalledOnceWith({ block: 'nearest', behavior: 'instant' });
+    bounds.and.returnValue(new DOMRect(30, 30, 60, 32));
     expect(scroll).toHaveBeenCalledWith({ top: 640, behavior: 'instant' });
     expect(document.activeElement).toBe(find(open));
     respond({ ...last, rows: [{ ...row, status: 'failed', observedAt: '2026-12-01T00:00:00Z' }] });
     expect(document.activeElement).toBe(find(open));
+    expect(reveal).toHaveBeenCalledTimes(1);
     expect(find('tbody').textContent).toContain('figshare-admin-status-failed');
     expect(find('time').textContent).toMatch(/\d\d:\d\d .+/);
     expect(find(previous).disabled).toBeFalse();
@@ -268,6 +274,20 @@ describe('Figshare synchronisation queue', () => {
     expect(document.activeElement).toBe(find('#queue-title'));
     expect(find(previous).disabled).toBeTrue();
     expect(find(open).value).toBe('other');
+  }));
+
+  it('preserves a visible return position and reveals Open if the refresh moves it off screen', fakeAsync(() => {
+    mount();
+    respond(first);
+    click(open);
+    click(back);
+    const reveal = spyOn(find(open), 'scrollIntoView');
+    const bounds = spyOn(find(open), 'getBoundingClientRect').and.returnValue(new DOMRect(30, 30, 60, 32));
+    tick(16);
+    expect(reveal).not.toHaveBeenCalled();
+    bounds.and.returnValue(new DOMRect(30, -10, 60, 32));
+    respond(last);
+    expect(reveal).toHaveBeenCalledOnceWith({ block: 'nearest', behavior: 'instant' });
   }));
 
   it('keeps empty split-store ranges navigable even on return from a repair', fakeAsync(() => {
@@ -289,7 +309,7 @@ describe('Figshare synchronisation queue', () => {
     search('legacy-1');
     respond({ ...last, rows: [] });
     expect(find('.rb-admin-empty').textContent).toContain('figshare-admin-queue-empty-range');
-    expect(find('.rb-admin-empty .btn-outline-primary')).toBeTruthy();
+    expect(find('.rb-admin-empty .btn-primary')).toBeTruthy();
   }));
 
   for (const continuation of [null, 'scan-boundary']) {
@@ -493,7 +513,10 @@ describe('Figshare synchronisation queue', () => {
     expect(api.inspect).toHaveBeenCalledWith('legacy-1');
     click(back);
     respond(empty);
-    click('.rb-admin-empty .btn-outline-primary');
+    expect(find('.rb-admin-filter-bar .btn-outline-secondary').textContent).toContain('queue-clear');
+    expect(host.textContent?.match(/figshare-admin-queue-clear/g)?.length).toBe(1);
+    expect(find('.rb-admin-empty button:only-of-type').textContent).toContain('queue-inspect');
+    click('.rb-admin-empty .btn-primary');
     expect(api.inspect).toHaveBeenCalledTimes(2);
     inspection.error(new HttpErrorResponse({ status: 404 }));
     render();
@@ -604,7 +627,8 @@ describe('Figshare synchronisation queue', () => {
       render();
       expect(find('table')).toBeNull();
       expect(find('[role=alert]').textContent).toContain('figshare-admin-error-' + key);
-      expect(find('[role=alert]').textContent).toContain('ref-42');
+      expect(document.activeElement).toBe(find('[role=alert][tabindex="-1"]'));
+      expect(find('[role=alert].d-flex.gap-2 small.d-block').textContent).toContain('ref-42');
       expect(host.textContent).not.toContain('private detail');
       click('[role=alert] button:last-child');
       expect(api.queue.calls.mostRecent().args).toEqual([{}, 25, 'cursor-one']);
