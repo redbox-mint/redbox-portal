@@ -84,6 +84,14 @@ function hookOptions(hook: unknown): AnyRecord {
   return options && typeof options === 'object' && !Array.isArray(options) ? (options as AnyRecord) : {};
 }
 
+// Named operations receive the original options. A structural getter could
+// return a different callback after planning, so only accept data properties.
+function checkDeclarationField(target: object, key: string | number, mode: string, phase: string): void {
+  if (!(key in target)) return;
+  const descriptor = Object.getOwnPropertyDescriptor(target, key);
+  if (!descriptor || !('value' in descriptor)) invalidConfiguration(mode, phase);
+}
+
 function configuredDefinitions(recordType: unknown, mode: string, phase: string): RecordHookDefinition[] {
   const configured = get(recordType, `hooks.${mode}.${phase}`) as unknown;
   if (configured === undefined) {
@@ -107,6 +115,16 @@ function parseHookDefinition(
   if (!hook || typeof hook !== 'object' || Array.isArray(hook)) {
     invalidConfiguration(mode, phase);
   }
+  const named = resolution.resolutionMode !== 'legacy-expression';
+  if (named) {
+    for (const key of ['function', 'id', 'execution', 'options']) {
+      checkDeclarationField(hook, key, mode, phase);
+    }
+  }
+  const options = named ? hook.options : undefined;
+  if (options !== undefined && (!options || typeof options !== 'object' || Array.isArray(options))) {
+    invalidConfiguration(mode, phase);
+  }
   const expression = hook.function;
   if (typeof expression !== 'string' || !expression.trim() || ancestors.has(hook)) {
     invalidConfiguration(mode, phase);
@@ -117,20 +135,22 @@ function parseHookDefinition(
   }
   validateActionExecutionPolicy(hook.execution);
   resolution.resolveHook(hook, mode, phase);
-  if (resolution.resolutionMode !== 'legacy-expression') {
+  if (options !== undefined) {
     // Track only this path. Separate sibling lists may share definitions and ids.
     ancestors.add(hook);
-    const options = hookOptions(hook);
     for (const key of ['hooks', 'onNotifySuccess']) {
+      checkDeclarationField(options, key, mode, phase);
       const children = options[key];
       if (children === undefined) continue;
       if (!Array.isArray(children)) invalidConfiguration(mode, phase);
       const childIds = new Set<string>();
       for (let i = 0; i < children.length; i++) {
         if (!Object.hasOwn(children, i)) invalidConfiguration(mode, phase);
+        checkDeclarationField(children, i, mode, phase);
         parseHookDefinition(children[i], mode, phase, i, childIds, resolution, ancestors);
       }
     }
+    checkDeclarationField(options, 'triggerConfiguration', mode, phase);
     const trigger = options.triggerConfiguration;
     if (trigger !== undefined) {
       parseHookDefinition(trigger as RecordHookDefinition, mode, phase, 0, new Set(), resolution, ancestors);
@@ -157,6 +177,7 @@ function planPhase(
   const plan = [];
   for (let index = 0; index < hooks.length; index++) {
     if (!Object.hasOwn(hooks, index)) invalidConfiguration(mode, phase);
+    if (resolution.resolutionMode !== 'legacy-expression') checkDeclarationField(hooks, index, mode, phase);
     plan.push(parseHookDefinition(hooks[index], mode, phase, index, seenIds, resolution));
   }
   return plan;
@@ -273,6 +294,7 @@ export class RecordHookCoordinator {
     for (let index = 0; index < configured.length; index++) {
       try {
         if (!Object.hasOwn(configured, index)) invalidConfiguration(mode, 'post');
+        if (this.options.resolutionMode !== 'legacy-expression') checkDeclarationField(configured, index, mode, 'post');
         const hook = configured[index];
         if (!include(hook)) continue;
         const parsed = parseHookDefinition(

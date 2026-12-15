@@ -67,6 +67,12 @@ describe('nested record hook planning', () => {
     'duplicate siblings': [hook('parent', { hooks: [repeated, repeated] })],
     'invalid policy': [hook('parent', { hooks: [{ ...repeated, execution: { timeoutMs: -1 } }] })],
     'non-string name': [hook('parent', { triggerConfiguration: { function: 1 } })],
+    'null root options': [{ function: 'parent', options: null }],
+    'array child options': [hook('parent', { hooks: [{ function: 'child', options: [] }] })],
+    'null notification options': [hook('parent', { onNotifySuccess: [{ function: 'child', options: null }] })],
+    'scalar grandchild options': [hook('parent', {
+      triggerConfiguration: hook('child', { hooks: [{ function: 'other', options: 'bad' }] }),
+    })],
     'null trigger': [hook('parent', { triggerConfiguration: null })],
     'non-array children': [hook('parent', { hooks: repeated })],
     'sparse children': [hook('parent', { onNotifySuccess: new Array(1) })],
@@ -81,6 +87,48 @@ describe('nested record hook planning', () => {
       assert.throws(() => validateRecordHookConfiguration(type, ['onUpdate'], resolveHook), error);
       await assert.rejects(coordinator.runPre('oid', {}, type, 'onUpdate', {}), error);
       await assert.rejects(coordinator.runPostSync('oid', {}, type, 'onUpdate', {}, {}), error);
+      assert.deepEqual(called, []);
+    });
+  }
+
+  it('preserves static options identity and allows omitted options on named hooks', async () => {
+    const options = Object.freeze({ hooks: Object.freeze([Object.freeze({ function: 'child' })]) });
+    const delivered: unknown[] = [];
+    const coordinator = new RecordHookCoordinator({
+      operation: createActionExecutionOperation('onUpdate'),
+      resolveHook: () => (_oid, record, value) => {
+        delivered.push(value);
+        return record;
+      },
+    });
+    await coordinator.runPre('oid', {}, config([hook('parent', options), { function: 'later' }]), 'onUpdate', {});
+    assert.equal(delivered[0], options);
+    assert.deepEqual(delivered[1], {});
+  });
+
+  for (const field of ['options', 'hooks', 'onNotifySuccess', 'triggerConfiguration', 'index', 'function']) {
+    it(`rejects a changing ${field} accessor without reading it or running a parent`, async () => {
+      const { coordinator, resolveHook, called } = fixture();
+      const child = hook('child');
+      const children = [child];
+      const parent = hook('parent', { hooks: children });
+      let reads = 0;
+      function changing(target: object, key: string, first: unknown, next: unknown) {
+        Object.defineProperty(target, key, { get: () => reads++ === 0 ? first : next });
+      }
+      const missing = hook('missing');
+      switch (field) {
+        case 'options': changing(parent, field, parent.options, { hooks: [missing] }); break;
+        case 'index': changing(children, '0', child, missing); break;
+        case 'function': changing(child, field, 'child', 'missing'); break;
+        case 'triggerConfiguration': changing(parent.options, field, child, missing); break;
+        default: changing(parent.options, field, children, [missing]);
+      }
+      const type = config([hook('first'), parent]);
+      assert.throws(() => validateRecordHookConfiguration(type, ['onUpdate'], resolveHook), RecordHookConfigurationError);
+      await assert.rejects(coordinator.runPre('oid', {}, type, 'onUpdate', {}), RecordHookConfigurationError);
+      await assert.rejects(coordinator.runPostSync('oid', {}, type, 'onUpdate', {}, {}), RecordHookConfigurationError);
+      assert.equal(reads, 0);
       assert.deepEqual(called, []);
     });
   }
