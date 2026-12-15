@@ -701,3 +701,223 @@ describe('Injected user role assignments', () => {
     assert(!f.removeMemberships.called && !addMemberships.called);
   });
 });
+
+describe('Injected user audit', () => {
+  function history(direct: unknown[], admin: unknown[] = []) {
+    const f = fixture();
+    f.one.resolves(user('u', { username: 'Alice' }));
+    f.list.onFirstCall().resolves(direct);
+    f.list.onSecondCall().resolves(admin);
+    return f;
+  }
+  const login = { id: 'login', action: 'login', user: { id: 'u', username: 'Alice' } };
+  const credentials = {
+    rawHEADERS: ['aUtHoRiZaTiOn', 'private', 'Accept', 'json', 'X-Forwarded-For', 'private'],
+    extra: JSON.stringify({ password: 'private', keep: true }),
+    nested: { cookie: 'private', apiToken: 'private', secret: 'private' },
+  };
+
+  it('scopes shared-account history before truncation and omits rows without a trusted brand', async () => {
+    const f = history([
+      { ...login, additionalContext: '{"brandId":"b"}', createdAt: new Date(0) },
+      ...Array.from({ length: 101 }, (_, i) => ({
+        ...login,
+        id: String(i),
+        createdAt: new Date(i + 1),
+        additionalContext: { brandId: 'foreign' },
+      })),
+      ...[{}, '{broken', { brandId: ['b'] }, { nested: { brandId: 'b' } }].map((additionalContext, i) => ({
+        ...login,
+        id: 'invalid' + i,
+        additionalContext,
+      })),
+    ]);
+    const result = await f.service.getUserAudit('u', 'b');
+    assert.deepEqual(
+      result.records.map(x => x.id),
+      ['login']
+    );
+    assert.deepEqual(result.summary, { returnedCount: 1, truncated: false });
+  });
+  it('uses stored identity before legacy names and targets both storage formats', async () => {
+    const f = history([
+      login,
+      { ...login, id: 'legacy', user: { username: 'ALICE' } },
+      { ...login, id: 'other', user: { id: 'v', username: 'Alice' } },
+      { ...login, id: 'blank', user: {} },
+      { ...login, id: 'wrong', action: 'disable-user' },
+    ]);
+    const result = await f.service.getUserAudit('u');
+    assert.deepEqual(
+      result.records.map(x => x.id),
+      ['login', 'legacy']
+    );
+    sinon.assert.calledTwice(f.list);
+    assert.deepEqual(f.list.firstCall.args, [
+      'useraudit',
+      { action: ['login', 'logout'], or: [{ 'user.id': 'u' }, { 'user.username': 'Alice' }] },
+    ]);
+    assert.deepEqual(f.list.secondCall.args, [
+      'useraudit',
+      {
+        action: ['disable-user', 'enable-user', 'link-accounts'],
+        or: [
+          ...['userId', 'primaryUserId', 'secondaryUserId'].map(key => ({
+            additionalContext: { contains: '"' + key + '":"u"' },
+          })),
+          ...['userId', 'primaryUserId', 'secondaryUserId'].map(key => ({ ['additionalContext.' + key]: 'u' })),
+        ],
+      },
+    ]);
+  });
+  it('deduplicates before taking the newest 100 with updatedAt fallback', async () => {
+    const rows = Array.from({ length: 101 }, (_, i) => ({
+      ...login,
+      id: String(i),
+      createdAt: 'bad',
+      updatedAt: new Date(i),
+    }));
+    const result = await history([...rows, rows[100]]).service.getUserAudit('u');
+    assert.deepEqual(result.summary, { returnedCount: 100, truncated: true });
+    assert.deepEqual(
+      result.records.map(x => x.id),
+      rows
+        .slice(1)
+        .reverse()
+        .map(x => x.id)
+    );
+    assert.equal(result.records[0].timestamp, new Date(100).toISOString());
+  });
+  it('matches exact admin subjects, describes link direction and sanitizes every action', async () => {
+    const admin = (action: string, key: string, id = 'u') => ({
+      id: action + key + id,
+      action,
+      user: { username: 'admin', name: 'Admin', email: 'a@example.invalid' },
+      additionalContext: JSON.stringify({ ...credentials, [key]: id, brandId: 'b' }),
+    });
+    const f = history(
+      [{ ...login, additionalContext: { ...credentials, brandId: 'b' } }],
+      [
+        admin('disable-user', 'userId'),
+        admin('enable-user', 'userId'),
+        admin('link-accounts', 'primaryUserId'),
+        admin('link-accounts', 'secondaryUserId'),
+        admin('disable-user', 'userId', 'uu'),
+        admin('link-accounts', 'userId'),
+      ]
+    );
+    const result = await f.service.getUserAudit('u', 'b');
+    assert.equal(result.records.length, 5);
+    assert.match(result.records[3].details, /primary account/);
+    assert.match(result.records[4].details, /secondary alias/);
+    assert.deepEqual(result.records[1].actor, { username: 'admin', name: 'Admin', email: 'a@example.invalid' });
+    assert(!JSON.stringify(result).includes('private'));
+    for (const row of result.records) {
+      assert.equal(row.rawAdditionalContext, JSON.stringify(row.parsedAdditionalContext));
+      assert.match(row.rawAdditionalContext ?? '', /Accept/);
+      assert.match(row.rawAdditionalContext ?? '', /keep/);
+    }
+  });
+  it('never returns malformed raw text or treats it as an admin subject', async () => {
+    const f = history(
+      [{ ...login, additionalContext: 'private' }],
+      [{ ...login, id: 'admin', action: 'disable-user', additionalContext: '{"userId":"u","private"' }]
+    );
+    const result = await f.service.getUserAudit('u');
+    assert.equal(result.records.length, 1);
+    assert(result.records[0].parseError);
+    assert.equal(result.records[0].parsedAdditionalContext, null);
+    assert(!JSON.stringify(result).includes('private'));
+  });
+  it('rejects invalid scopes and missing users before listing and never retries unbounded', async () => {
+    const f = fixture();
+    await assert.rejects(f.service.getUserAudit(' '));
+    await assert.rejects(f.service.getUserAudit('u', ''));
+    sinon.assert.notCalled(f.one);
+    await assert.rejects(f.service.getUserAudit('u'), /User not found/);
+    sinon.assert.notCalled(f.list);
+    f.one.resolves(user('u', { username: '' }));
+    f.list.rejects(new Error('private'));
+    await assert.rejects(f.service.getUserAudit('u'), /unbounded fallback/);
+    sinon.assert.calledOnceWithExactly(f.list, 'useraudit', { action: ['login', 'logout'], or: [{ 'user.id': 'u' }] });
+  });
+  it('snapshots frozen profiles and class contexts before storage and binds the observer', async () => {
+    class Details {
+      brandId = 'b';
+      portalId = 'portal';
+      rolesMerged = false;
+      recordsRewritten = 0;
+      headers = credentials;
+      path = '/login';
+      extra = 'local';
+    }
+    const details = new Details();
+    const attributes = { token: 'private', keep: 'before' };
+    const actor = Object.freeze({ ...user('u'), password: 'private', additionalAttributes: attributes });
+    const f = fixture();
+    const emitSecurityEvent = sinon.stub().resolves();
+    const input = { ...f.input, emitSecurityEvent };
+    const add = new Services.Users(input).addUserAuditEvent;
+    const saved = { id: 'saved' };
+    f.create.resolves(saved);
+    const pending = add(actor, 'login', details);
+    sinon.assert.notCalled(emitSecurityEvent);
+    attributes.keep = 'after';
+    details.path = '/changed';
+    assert.equal(await pending, saved);
+    assert.equal(actor.password, 'private');
+    sinon.assert.calledOn(emitSecurityEvent, input);
+    sinon.assert.calledOnceWithExactly(
+      emitSecurityEvent,
+      { id: 'u', username: 'u', email: actor.email, additionalAttributes: { keep: 'before' } },
+      'login',
+      { brandId: 'b', portalId: 'portal', rolesMerged: false, recordsRewritten: 0, path: '/login' }
+    );
+    const [, row] = f.create.firstCall.args;
+    assert.equal(row.user.additionalAttributes, '{"keep":"before"}');
+    assert.equal(JSON.parse(row.additionalContext).extra, 'local');
+    assert(!JSON.stringify(row).includes('private'));
+  });
+  it('skips absent users and never emits when persistence fails', async () => {
+    const f = fixture(),
+      emitSecurityEvent = sinon.stub();
+    const service = new Services.Users({ ...f.input, emitSecurityEvent });
+    assert.equal(await service.addUserAuditEvent(null, 'logout', {}), null);
+    sinon.assert.notCalled(f.create);
+    f.create.rejects(new Error('storage'));
+    await assert.rejects(service.addUserAuditEvent(user('u'), 'login', {}), /storage/);
+    sinon.assert.notCalled(emitSecurityEvent);
+  });
+  it('awaits the observer and isolates synchronous and asynchronous failures', async () => {
+    const f = fixture(),
+      emitSecurityEvent = sinon.stub();
+    const service = new Services.Users({ ...f.input, emitSecurityEvent });
+    const saved = { id: 'saved' };
+    f.create.resolves(saved);
+    emitSecurityEvent.onFirstCall().throws(new Error('private'));
+    let finished = false;
+    emitSecurityEvent.onSecondCall().callsFake(async () => {
+      await new Promise(resolve => setImmediate(resolve));
+      finished = true;
+      throw new Error('private');
+    });
+    for (let i = 0; i < 2; i++) assert.equal(await service.addUserAuditEvent(user('u'), 'logout', {}), saved);
+    assert(finished);
+    sinon.assert.calledTwice(f.input.log.error);
+    sinon.assert.alwaysCalledWithExactly(f.input.log.error, 'Failed to emit user audit security event');
+  });
+  it('sanitizes encoded attributes and malformed nested context without mutating input', async () => {
+    const f = fixture(),
+      emitSecurityEvent = sinon.stub().resolves();
+    const service = new Services.Users({ ...f.input, emitSecurityEvent });
+    const context = Object.freeze({ brandId: 'b', body: '{"token":"private"', method: ['GET'] });
+    await service.addUserAuditEvent(
+      { username: 'actor', additionalAttributes: JSON.stringify(credentials) },
+      'enable-user',
+      context
+    );
+    assert(!JSON.stringify([f.create.args, emitSecurityEvent.args]).includes('private'));
+    assert.deepEqual(emitSecurityEvent.firstCall.args[2], { brandId: 'b' });
+    assert.equal(context.body, '{"token":"private"');
+  });
+});

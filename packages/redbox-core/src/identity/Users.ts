@@ -8,6 +8,8 @@ import type { BrandingModel } from '../model/storage/BrandingModel';
 import type { IdentityRepositories, IdentityRows, Values } from '../persistence/identity/IdentityRepositories';
 import { safeIdentityValue } from '../persistence/identity/safety';
 import type { RoleAttributes, UserAttributes, UserLinkAttributes } from '../persistence/rows';
+import { recordServiceChronicle } from '../utilities/serviceChronicle';
+import { auditHistory, auditSnapshot } from './userAudit';
 import type { Services as RoleServices } from './Roles';
 
 type User = IdentityRows['user'];
@@ -27,6 +29,7 @@ export interface UserAdministrationInput {
   readonly roles?: Pick<RoleServices.Roles, 'getRolesWithBrand' | 'getDefUnathenticatedRole'>;
   readonly accounts: AuthenticationAccounts;
   readonly log: ILogger;
+  emitSecurityEvent?(actor: Values, action: string, context: Values): Promise<unknown>;
   defaultBrand(): BrandingModel;
 }
 
@@ -160,6 +163,52 @@ function summary(user: Values, linkedAt?: string | Date) {
 export namespace Services {
   export class Users {
     public constructor(protected readonly input: UserAdministrationInput) {}
+
+    public addUserAuditEvent = async (user: unknown, action: string, additionalContext: unknown) => {
+      const { repository, log } = this.input;
+      if (!isRecord(user) || !Object.keys(user).length) {
+        recordServiceChronicle(log, { usersAuditAction: action, usersAuditOutcome: 'no-user' });
+        return null;
+      }
+      const { actor, event, ...snapshot } = auditSnapshot(user, additionalContext);
+      recordServiceChronicle(log, {
+        usersAuditAction: action,
+        usersAuditUserId: validId(actor.id) ? actor.id : undefined,
+        usersAuditOutcome: 'submitted',
+      });
+      const result = await repository.create('useraudit', { ...snapshot, action });
+      try {
+        await this.input.emitSecurityEvent?.(actor, action, event);
+      } catch {
+        log.error('Failed to emit user audit security event');
+      }
+      return result;
+    };
+
+    public async getUserAudit(userId: string, brandId?: string) {
+      if (typeof userId !== 'string' || !userId.trim()) throw new Error('User not found');
+      if (brandId !== undefined && (typeof brandId !== 'string' || !brandId.trim()))
+        throw new Error('Invalid audit brand');
+      const { repository, log } = this.input;
+      const selected = await repository.one('user', { id: userId });
+      if (!selected || selected.id !== userId) throw new Error('User not found');
+      const username = typeof selected.username === 'string' ? selected.username : '';
+      const or: Values[] = [{ 'user.id': userId }];
+      if (username.trim()) or.push({ 'user.username': username });
+      const direct = await repository.list('useraudit', { action: ['login', 'logout'], or }).catch(() => {
+        recordServiceChronicle(log, { usersOperation: 'fetchDirectUserAuditRows', usersOutcome: 'failed' });
+        throw new Error('Unable to fetch direct audit records without an unbounded fallback query.');
+      });
+      const keys = ['userId', 'primaryUserId', 'secondaryUserId'];
+      const admin = await repository.list('useraudit', {
+        action: ['disable-user', 'enable-user', 'link-accounts'],
+        or: [
+          ...keys.map(key => ({ additionalContext: { contains: JSON.stringify(key) + ':' + JSON.stringify(userId) } })),
+          ...keys.map(key => ({ ['additionalContext.' + key]: userId })),
+        ],
+      });
+      return auditHistory(direct, admin, userId, username, brandId);
+    }
 
     public getUserWithUsername = (username: string) => this.input.accounts.getUserWithUsername(username);
     public getUserWithId = (id: ModelId) => this.input.accounts.getUserWithId(id);
