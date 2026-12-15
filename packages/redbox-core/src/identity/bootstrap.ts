@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import { missingLibrarianMetadata } from '../authorization/librarianMetadata';
 import type { IdentityRepositories, IdentityRows } from '../persistence/identity/IdentityRepositories';
 
 interface BootstrapAuth {
@@ -89,7 +90,13 @@ export async function bootstrapPathRules(input: {
   readRules(): Promise<readonly unknown[]>;
   roleId(name: string): string | undefined;
 }): Promise<void> {
-  if ((await input.readRules()).length) return;
+  const stored = await input.readRules();
+  if (!Array.isArray(stored)) throw new Error('Expected an array of path rules.');
+  if (stored.length) {
+    const grant = missingLibrarianMetadata(stored, input.rules, input.brandId, name => input.roleId(name), validRoleId);
+    if (grant) await input.repository.create('pathrule', grant);
+    return;
+  }
   const rules = Array.from(input.rules, rule => {
     const role = rule && input.roleId(rule.role);
     if (!validRoleId(role)) throw new Error('Path rule bootstrap references an unavailable role.');
