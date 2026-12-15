@@ -1278,16 +1278,12 @@ describe('Figshare administration HTTP boundary', () => {
     http.expectNone(url + '/apply');
   }));
 
-  it('only permits outcome lookups after a timeout, failed lookup and pending outcome', fakeAsync(() => {
+  it('only permits outcome lookups after a timeout and pending outcome', fakeAsync(() => {
     open();
     review();
     const write = apply();
     tick(60001);
     expect(write.cancelled).toBeTrue();
-    post('outcome', { previewId }).error(new ProgressEvent('error'));
-    fixture.detectChanges();
-    expect(content()).toContain('figshare-admin-review-lost');
-    click('.rb-fs-review button');
     post('outcome', { previewId }).flush({ data: { state: 'pending' } });
     fixture.detectChanges();
     click('.rb-fs-review button');
@@ -1318,8 +1314,63 @@ describe('Figshare administration HTTP boundary', () => {
     expect(query(trigger)).toBeNull();
   }));
 
+  for (const [status, code] of [
+    [200, 'unresolved Apply'], [401, 'unauthenticated'], [403, 'forbidden_role'], [403, 'csrf_invalid'],
+    [404, 'record_not_found'], [503, 'service_unavailable'], [0, 'network failure']
+  ] as const) {
+    it('keeps the original reference after ' + code + ' and checks it on refresh without resubmitting', fakeAsync(() => {
+      open();
+      review();
+      if (status === 200) {
+        apply().flush({ data: { state: 'unresolved' } });
+      } else {
+        apply().error(new ProgressEvent('error'));
+        flushMicrotasks();
+        const lookup = post('outcome', { previewId });
+        if (status === 0) lookup.error(new ProgressEvent('error'));
+        else lookup.flush({ errors: [{ code }], meta: { correlationId: 'lookup-ref' } }, { status, statusText: 'Failed' });
+      }
+      fixture.detectChanges();
+      expect(document.activeElement).toBe(query('[role=alert]'));
+      expect(query('[role=alert]').textContent).toContain('figshare-admin-review-unresolved');
+      expect(content()).not.toContain('figshare-admin-apply-forbidden');
+      expect(content()).not.toContain('figshare-admin-review-refresh');
+      expect(content()).not.toContain('figshare-admin-error-csrf');
+      expect(content()).not.toContain('lookup-ref');
+      expect(content().includes(previewId)).toBe(status === 200);
+      expect(query('a.rb-fs-login')).toBeNull();
+      expect(query('.card-body button').textContent).toContain('figshare-admin-action-refresh');
+      expect(query(trigger)).toBeNull();
+      expect(query('.rb-fs-review')).toBeNull();
+
+      if (status === 401) {
+        click('.card-body button');
+        http.expectOne(url).flush({ errors: [{ code }] }, { status, statusText: 'Expired' });
+        fixture.detectChanges();
+        expect(query('[role=alert]').textContent).toContain('figshare-admin-review-unresolved');
+        expect(query('a.rb-fs-login')).toBeNull();
+      }
+      click('.card-body button');
+      http.expectOne(url).flush({ data: inspection() });
+      flushMicrotasks();
+      http.expectOne(portal + '/user/info').flush({ user: { username: 'Operator' } });
+      fixture.detectChanges();
+      flushMicrotasks();
+      fixture.detectChanges();
+      expect(query(trigger).disabled).toBeTrue();
+      post('outcome', { previewId }).flush({ data: { state: 'applied', correctionRef, effect: 'sync_queued', refresh: true } });
+      flushMicrotasks();
+      http.expectOne(url).flush({ data: inspection() });
+      fixture.detectChanges();
+      expect(query('.alert-success').textContent).toContain(correctionRef);
+      expect(query(trigger).disabled).toBeFalse();
+      http.expectNone(url + '/apply');
+    }));
+  }
+
   for (const [status, code, key] of [
     [401, 'unauthenticated', 'error-session-expired'], [403, 'csrf_invalid', 'error-csrf'],
+    [403, 'forbidden_role', 'apply-forbidden'],
     [404, 'record_not_found', 'error-not-found'], [409, 'stale_snapshot', 'error-stale'],
     [409, 'lease_active', 'block-lease-active'], [409, 'preview_expired', 'error-preview-expired'],
     [422, 'missing_sync_policy', 'block-missing-sync-policy'], [422, 'account_mismatch', 'block-account-mismatch']

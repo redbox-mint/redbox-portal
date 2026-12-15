@@ -45,7 +45,7 @@
       <div class="rb-admin-field rb-admin-field-grow">
         <label for="queue-search">{{ 'figshare-admin-queue-search' | i18next }}</label>
         <input #search id="queue-search" name="query" type="search" maxlength="256" class="form-control"
-          [placeholder]="'figshare-admin-queue-placeholder-search' | i18next" [(ngModel)]="draft.query" [readOnly]="loading">
+          [placeholder]="'figshare-admin-queue-placeholder-search' | i18next" [(ngModel)]="draft.query">
       </div>
       <div class="rb-admin-field">
         <label for="queue-status">{{ 'figshare-admin-queue-status' | i18next }}</label>

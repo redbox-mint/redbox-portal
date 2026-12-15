@@ -173,6 +173,7 @@ export class FigshareAdminPanelComponent implements OnInit, OnChanges, OnDestroy
     this.correctionFailed = false;
     const sequence = ++this.sequence;
     const oid = this.oid;
+    const previous = this.error();
     this.inspection.set(null);
     this.error.set(null);
     this.result.set(null);
@@ -196,7 +197,13 @@ export class FigshareAdminPanelComponent implements OnInit, OnChanges, OnDestroy
         this.busy.set(null);
         this.stateChanged.emit(data.summary);
       },
-      error: error => this.failed(sequence, error)
+      error: error => {
+        // A premature refresh must not replace recovery guidance with a same-tab sign-in link.
+        if (previous?.key === 'figshare-admin-review-unresolved' && sequence === this.sequence) {
+          this.busy.set(null);
+          this.refused({ ...previous, correlationId: null });
+        } else this.failed(sequence, error);
+      }
     });
   }
 

@@ -182,7 +182,14 @@ export async function applyFigshareAdmin(principal: FigshareAdminPrincipal, oid:
       error instanceof FigshareHttpError ? providerFailure(error) :
       error instanceof FigshareBindingConflict ? 'duplicate_binding' :
       error instanceof FigshareRepairRequired ? 'evidence_unmet' : null;
-    if (!code) return figshareAdminOutcome(principal, oid, previewId);
+    if (!code) {
+      // Recovery can lose authorisation after the write. Its failure cannot prove a refusal.
+      try {
+        return await figshareAdminOutcome(principal, oid, previewId);
+      } catch {
+        return { state: 'unresolved' };
+      }
+    }
     const result = await finish(previews, previewId, { state: 'rejected', code });
     if (code === 'record_not_found' || code === 'forbidden_role') throw error;
     return result;

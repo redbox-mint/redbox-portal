@@ -10,7 +10,7 @@ import { RecordService, IntegrationStatusItem, IntegrationOutcome, TranslationSe
     @if (isVisible && versionedPdf; as pdf) {
       <redbox-versioned-pdf-download [form]="formComponent" [config]="pdf" />
     } @else if (isVisible && oid() && (shouldRender() || showAdministration)) {
-      <div class="rb-integration-status panel panel-default" role="region" [attr.aria-live]="hasError() ? 'assertive' : 'polite'" attr.aria-label="{{ headingText() | i18next }}">
+      <div class="rb-integration-status panel panel-default" role="region" attr.aria-label="{{ headingText() | i18next }}">
         <div class="panel-heading d-flex align-items-center">
           <span class="panel-title flex-grow-1">{{ headingText() | i18next }}</span>
           @if (isPolling()) {
@@ -26,6 +26,8 @@ import { RecordService, IntegrationStatusItem, IntegrationOutcome, TranslationSe
         </div>
         @if (!collapsed()) {
         <div id="integration-status-body">
+        <!-- The administration panel announces its own updates. Keep review edits out of the audit feed. -->
+        <div [attr.aria-live]="hasError() ? 'assertive' : 'polite'">
         @if (hasError() && canSeeTechnicalDetails()) {
           <div class="panel-body">
             <p class="text-danger rb-int-meta mb-0">
@@ -199,6 +201,7 @@ import { RecordService, IntegrationStatusItem, IntegrationOutcome, TranslationSe
             }
           }
         }
+        </div>
         @if (showAdministration) {
           <rb-figshare-admin-panel class="print-hidden" [oid]="oid()!"
             [hasUnsavedChanges]="formComponent.hasChangesToSave() || !!formComponent.conflictState()" />

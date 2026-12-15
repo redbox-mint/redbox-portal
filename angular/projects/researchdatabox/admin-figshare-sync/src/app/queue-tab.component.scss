@@ -16,7 +16,8 @@
 button, .btn { min-width: 32px; min-height: 32px; white-space: normal; overflow-wrap: anywhere; }
 button:disabled, button[aria-disabled="true"] { cursor: default; opacity: .65; }
 .rb-admin-filter-bar {
-  .rb-admin-field { flex: 1 1 180px; }
+  // Wrap filters using the width of their translated options, including the native arrow.
+  .rb-admin-field { flex: 1 1 auto; }
   .rb-admin-field-grow { flex: 2 1 240px; }
   .btn { height: auto; }
   .form-control::placeholder { color: var(--admin-muted); opacity: 1; }

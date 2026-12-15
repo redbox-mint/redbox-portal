@@ -11,7 +11,7 @@ import { FigshareAcknowledgement, FigshareApplied, FigshareArgument, FigshareIns
   FigsharePreview, FigsharePreviewInput } from './figshare-admin.models';
 
 type Failure = ReturnType<typeof figshareAdminError>;
-type Phase = 'details' | 'previewing' | 'review' | 'applying' | 'checking' | 'pending' | 'lost';
+type Phase = 'details' | 'previewing' | 'review' | 'applying' | 'checking' | 'pending';
 
 @Component({
   selector: 'rb-figshare-admin-review',
@@ -42,7 +42,7 @@ export class FigshareAdminReviewComponent implements OnInit, OnDestroy {
   private submission?: PendingCorrection;
 
   protected readonly phase = signal<Phase>('details');
-  readonly locked = computed(() => ['applying', 'checking', 'pending', 'lost'].includes(this.phase()));
+  readonly locked = computed(() => ['applying', 'checking', 'pending'].includes(this.phase()));
   protected readonly review = signal<FigsharePreview | null>(null);
   protected readonly expiresSoon = signal(false);
   protected readonly failure = signal<Failure | null>(null);
@@ -184,6 +184,10 @@ export class FigshareAdminReviewComponent implements OnInit, OnDestroy {
         const failure = figshareAdminError(err, undefined, this.details().action);
         if (failure.refused) {
           this.finish();
+          // Apply returns unresolved if access is lost during recovery after a possible write.
+          if (failure.status === 403 && err.error?.errors?.[0]?.code === 'forbidden_role') {
+            failure.key = 'figshare-admin-apply-forbidden';
+          }
           this.refused.emit(failure);
         } else this.checkOutcome();
       }
@@ -196,14 +200,13 @@ export class FigshareAdminReviewComponent implements OnInit, OnDestroy {
     this.failure.set(null);
     this.requests.add(this.api.outcome(this.inspection().summary.oid, this.submission.previewId, this.details()).pipe(take(1)).subscribe({
       next: result => this.resolve(result),
-      error: err => {
-        const message = figshareAdminError(err, undefined, this.details().action);
-        if (message.invalidate) return this.refused.emit(message);
-        this.failure.set(message);
-        this.phase.set('lost');
-        this.focus(true);
-      }
+      // A failed lookup says nothing about the write. Keep its reference private until access is verified.
+      error: () => this.unresolved()
     }));
+  }
+
+  private unresolved(correlationId: string | null = null) {
+    this.refused.emit({ ...figshareAdminError(null), key: 'figshare-admin-review-unresolved', invalidate: true, correlationId });
   }
 
   private finish() {
@@ -217,9 +220,7 @@ export class FigshareAdminReviewComponent implements OnInit, OnDestroy {
       case 'applied': return this.applied.emit(result);
       case 'expired': return this.refused.emit(figshareAdminError(null, 'preview_expired'));
       case 'rejected': return this.refused.emit(figshareAdminError(null, result.code, this.details().action));
-      case 'unresolved':
-        return this.refused.emit({ ...figshareAdminError(null), key: 'figshare-admin-review-unresolved',
-          correlationId: this.submission?.previewId ?? null });
+      case 'unresolved': return this.unresolved(this.submission?.previewId);
       case 'pending':
         this.phase.set('pending');
         this.focus(true);

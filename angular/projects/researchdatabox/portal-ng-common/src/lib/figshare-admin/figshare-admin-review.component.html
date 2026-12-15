@@ -4,6 +4,7 @@
 @let ackParams = { fileId: file?.fileId, articleId: inspection().summary.articleId, proposedArticleId: fields.articleId, generation: request?.generation, submittedAt: (request?.submittedAt | adminDate:false:true) };
 @let reasonKey = details().reasonKey ?? 'figshare-admin-review-reason';
 @let oid = inspection().summary.oid;
+@let dirtyBanner = dirty() ? 'rb-fs-dirty-' + oid : null;
 @let checking = phase() === 'previewing';
 @let preview = review();
 <section class="rb-fs-review" [attr.aria-labelledby]="'rb-fs-review-' + oid">
@@ -28,7 +29,7 @@
   </div>
   @if (phase() === 'pending' || failure()) {
     <div #alert tabindex="-1" role="alert" class="alert" [class.alert-info]="phase() === 'pending'" [class.alert-danger]="!!failure()">
-      @if (phase() === 'pending' || phase() === 'lost') { {{ 'figshare-admin-review-' + phase() | i18next }} }
+      @if (phase() === 'pending') { {{ 'figshare-admin-review-pending' | i18next }} }
       @if (failure(); as error) {
         {{ error.key | i18next }}
         @if (error.correlationId) {
@@ -38,7 +39,7 @@
     </div>
   }
   @if (locked()) {
-    @if (phase() === 'pending' || phase() === 'lost') {
+    @if (phase() === 'pending') {
       <button type="button" class="btn btn-primary" (click)="checkOutcome()">{{ 'figshare-admin-review-check-outcome' | i18next }}</button>
     }
   } @else {
@@ -197,12 +198,12 @@
       @if (preview) {
         <button type="button" class="btn btn-outline-secondary" (click)="edit()">{{ 'figshare-admin-review-edit-btn' | i18next }}</button>
         <button type="button" class="btn" [class.btn-danger]="details().danger" [class.btn-primary]="!details().danger"
-          (click)="apply()" [disabled]="dirty()">
+          (click)="apply()" [disabled]="dirty()" [attr.aria-describedby]="dirtyBanner">
           @if (details().danger) { <i class="fa fa-exclamation-triangle" aria-hidden="true"></i> }
           {{ 'figshare-admin-review-apply-btn' | i18next }}
         </button>
       } @else {
-        <button type="button" class="btn btn-primary" (click)="requestPreview()" [disabled]="!ready">
+        <button type="button" class="btn btn-primary" (click)="requestPreview()" [disabled]="!ready" [attr.aria-describedby]="dirtyBanner">
           @if (checking) { <i class="fa fa-spinner fa-spin" aria-hidden="true"></i> }
           {{ (checking ? 'figshare-admin-checking' : 'figshare-admin-review-preview-btn') | i18next }}
         </button>

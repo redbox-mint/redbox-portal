@@ -111,6 +111,8 @@ describe('IntegrationStatusComponent', () => {
     const panels = root.querySelectorAll('rb-figshare-admin-panel');
     expect(panels.length).toBe(1);
     const panel = panels[0];
+    expect(panel.closest('[aria-live]')).toBeNull();
+    expect(root.querySelector('.rb-int-meta')?.closest('[aria-live]')?.getAttribute('aria-live')).toBe('polite');
     const disclosure = panel.querySelector('button')!;
     expect(disclosure.getAttribute('aria-expanded')).toBe('false');
     expect(admin.inspect).not.toHaveBeenCalled();
@@ -242,6 +244,7 @@ describe('IntegrationStatusComponent', () => {
     note.dispatchEvent(new Event('input', { bubbles: true }));
     fixture.detectChanges();
     expect(button(primary).disabled).toBeTrue();
+    expect(button(primary).getAttribute('aria-describedby')).toBe('rb-fs-dirty-stored');
     click(primary);
     expect(admin.preview).not.toHaveBeenCalled();
     expect(form.dirty).toBeTrue();
@@ -252,9 +255,11 @@ describe('IntegrationStatusComponent', () => {
       acknowledgements: {}, reason: 'Support 23', snapshot: 'snapshot' });
     expect(form.pristine).toBeTrue();
     expect(panel.querySelector('.rb-fs-diff')).toBeTruthy();
+    expect(button(primary).hasAttribute('aria-describedby')).toBeFalse();
     form.markAsDirty();
     fixture.detectChanges();
     expect(button(primary).disabled).toBeTrue();
+    expect(button(primary).getAttribute('aria-describedby')).toBe('rb-fs-dirty-stored');
     click(primary);
     expect(admin.apply).not.toHaveBeenCalled();
     expect(form.dirty).toBeTrue();

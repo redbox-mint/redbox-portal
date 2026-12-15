@@ -94,6 +94,22 @@ describe('Figshare synchronisation queue', () => {
     render();
   }
 
+  it('wraps the filters before clipping a translated publication option', fakeAsync(() => {
+    mount();
+    respond(first);
+    // Reproduce the portal flex container and native select sizing in the isolated component.
+    const bar = find<HTMLElement>('.rb-admin-filter-bar');
+    bar.style.cssText = 'display:flex; flex-wrap:wrap; width:640px';
+    bar.querySelectorAll<HTMLElement>('.rb-admin-field').forEach(field => field.style.minWidth = '0');
+    const select = find<HTMLSelectElement>('#queue-publication');
+    select.options[0].text = 'All publication states for this repository';
+    select.style.cssText = 'font:16px monospace; width:max-content';
+    const intrinsic = select.offsetWidth;
+    select.style.width = '100%';
+    expect(select.offsetWidth).toBeGreaterThanOrEqual(intrinsic);
+    expect(bar.scrollWidth).toBeLessThanOrEqual(bar.clientWidth);
+  }));
+
   it('announces loading and exact zero counts, then omits unavailable totals on refresh', fakeAsync(() => {
     mount();
     expect(api.queue).toHaveBeenCalledOnceWith({}, 25, undefined);
@@ -180,6 +196,23 @@ describe('Figshare synchronisation queue', () => {
     respond(last);
     expect(find('tbody code:last-child').textContent).toBe('42');
     expect(find(previous).disabled).toBeTrue();
+  }));
+
+  it('keeps accepting the rest of an OID during a debounced search', fakeAsync(() => {
+    mount();
+    respond(first);
+    search('11111', false);
+    tick(400);
+    render();
+    const partial = request;
+    expect(partial.observed).toBeTrue();
+    expect(find<HTMLInputElement>('#queue-search').readOnly).toBeFalse();
+    const oid = '11111111-2222-3333-4444-555555555555';
+    search(oid);
+    expect(partial.observed).toBeFalse();
+    expect(api.queue.calls.mostRecent().args).toEqual([{ query: oid }, 25, undefined]);
+    respond(empty);
+    expect(find('.rb-admin-empty .btn-outline-primary').textContent).toContain(oid);
   }));
 
   it('applies pending search text before paging or refreshing and cancels the debounce', fakeAsync(() => {

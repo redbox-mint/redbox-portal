@@ -17,6 +17,7 @@ import { mongoQueueRecords, type QueueRead } from '../../../src/services/figshar
 import { inspectionSchema, queueSchema, reconciliationSchema, reviewSchema } from '../../../src/services/figshare-v2/admin-panel';
 import { MongoFigshareAdminPreviewStore } from '../../../src/services/figshare-v2/admin-preview-store';
 import { loadAdminView, resolveAdminReceipt } from '../../../src/services/figshare-v2/admin-inspection';
+import { FigshareSyncStore } from '../../../src/services/figshare-v2/sync-store';
 import { figshareLiveSummary } from '../../../src/services/figshare-v2/status';
 import { fc, budget } from '../../services/figshare-v2/properties';
 
@@ -679,6 +680,33 @@ mongoDescribe('Figshare administration web authority', function () {
       for (const secret of [diagnostic, 'ReDBox draft', 'synthetic-hidden-draft', f.config.connection.token, resume.reason])
         assert.ok(!visible.includes(secret));
       assert.equal((await f.store.get(oid))?.corrections, undefined);
+    });
+
+    it('reports unresolved when access is revoked after a committed correction loses its reply', async () => {
+      const oid = adminOids.metadata;
+      const { previewId } = await review(oid);
+      const roles = f.users.admin.roles;
+      const change = FigshareSyncStore.prototype.change;
+      try {
+        FigshareSyncStore.prototype.change = async function (...args) {
+          await change.call(this, ...args);
+          f.users.admin.roles = [];
+          throw new Error('lost sync response');
+        };
+        const result = await apply(oid, previewId);
+        assert.equal(result.status, 200);
+        assert.deepEqual(result.body?.data, { state: 'unresolved' });
+        assert.equal((await outcome(oid, previewId)).code, 'forbidden_role');
+      } finally {
+        FigshareSyncStore.prototype.change = change;
+        f.users.admin.roles = roles;
+      }
+      const saved = await f.store.get(oid);
+      assert.equal(saved?.work.sync.requested, 2);
+      assert.deepEqual(saved?.corrections?.map(entry => entry.correctionRef), [previewId]);
+      assert.deepEqual((await outcome(oid, previewId)).body?.data, success(previewId));
+      assert.deepEqual(await f.store.get(oid), saved);
+      assert.equal(f.requests.length, 2);
     });
 
     it('recovers a lost outcome write from the correction without another apply or provider call', async () => {
