@@ -68,6 +68,47 @@ for (const mode of ['brand-scoped', 'legacy-api'] as const) {
         assert.deepEqual(out.edges, []);
       });
 
+      it('accepts dotted and consistent brand tags on canonical identifiers', async () => {
+        const rows = [
+          { redboxOid: 'root', 'metaMetadata.brandId': brand.id },
+          { ...node('ok'), 'metaMetadata.brandId': brand.id },
+        ];
+        const input = graph(rows, [edge('root', 'ok')]);
+        const calls: string[] = [];
+        const out = await filter(input, oid => {
+          calls.push(oid);
+          return true;
+        });
+        assert.deepEqual(calls, legacy ? ['ok'] : ['root', 'ok']);
+        assert.deepEqual(out.relatedObjects, { plan: rows });
+        assert.deepEqual(out.edges, input.edges);
+      });
+
+      it('rejects either conflicting brand tag before root exemption or view checks', async () => {
+        for (const tags of [
+          { 'metaMetadata.brandId': 'other' },
+          { 'metaMetadata.brandId': 'other', metaMetadata: { brandId: brand.id } },
+          { 'metaMetadata.brandId': brand.id, metaMetadata: { brandId: 'other' } },
+        ]) {
+          const rows = ['root', 'other'].map(redboxOid => ({ redboxOid, ...tags }));
+          const out = await filter(graph(rows, [edge('root', 'other')]), () => assert.fail());
+          assert.deepEqual(out.relatedObjects, {});
+          assert.deepEqual(out.edges, []);
+        }
+      });
+
+      it('never converts malformed identifiers into authorized roots or endpoints', async () => {
+        const rows = [' root ', ['root'], 'ok ', ['ok'], 7, '', '  '].map(redboxOid => ({ ...node('ignored'), redboxOid }));
+        const input = graph([...rows, node('visible')], [edge('root', 'visible'), edge('visible', 'ok'), edge('7', 'visible')]);
+        const out = await filter(input, oid => {
+          assert.equal(oid, 'visible');
+          return true;
+        });
+        assert.deepEqual(out.relatedObjects, { plan: [node('visible')] });
+        assert.deepEqual(out.edges, []);
+        assert.deepEqual(out.omittedByAccess, { link: 5 });
+      });
+
       it('requires a nonblank active brand even for the root', async () => {
         for (const active of [{}, { id: '  ' }]) {
           const out = await filter(graph([node('root', '  ')], [edge('root', 'root')]), () => assert.fail(), active as BrandingModel);

@@ -21,11 +21,14 @@ export async function filterRelationshipGraph(
       const kept: unknown[] = [];
       for (const value of records ?? []) {
         const record = value as AnyRecord;
-        const oid = String(record?.redboxOid ?? '').trim();
-        if (!oid) continue;
+        const oid = record?.redboxOid;
+        if (typeof oid !== 'string' || !oid || oid.trim() !== oid) continue;
 
-        const storedBrand = (record.metaMetadata as AnyRecord | undefined)?.brandId;
-        if (storedBrand !== brandId && !(legacy && storedBrand === undefined)) continue;
+        const nestedBrand = (record.metaMetadata as AnyRecord | undefined)?.brandId;
+        const dottedBrand = record['metaMetadata.brandId'];
+        if (nestedBrand !== undefined && nestedBrand !== brandId) continue;
+        if (dottedBrand !== undefined && dottedBrand !== brandId) continue;
+        if (!legacy && nestedBrand === undefined && dottedBrand === undefined) continue;
 
         if ((legacy && oid === graph.rootOid) || (await canView(brand, user, record))) {
           visible.add(oid);
