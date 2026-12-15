@@ -227,7 +227,16 @@ describe('IntegrationStatusComponent', () => {
     }));
     form.markAsDirty();
     click('button');
-    click('.card-body > button.btn-primary');
+    const resume = '.card-body > button.btn-primary';
+    expect(button(resume).disabled).toBeTrue();
+    expect(button(resume).getAttribute('aria-describedby')).toBe('rb-fs-dirty-stored');
+    click(resume);
+    expect(panel.querySelector('textarea')).toBeNull();
+    form.markAsPristine();
+    fixture.detectChanges();
+    expect(button(resume).disabled).toBeFalse();
+    click(resume);
+    form.markAsDirty();
     const note = panel.querySelector('textarea')!;
     note.value = ' Support 23 ';
     note.dispatchEvent(new Event('input', { bubbles: true }));

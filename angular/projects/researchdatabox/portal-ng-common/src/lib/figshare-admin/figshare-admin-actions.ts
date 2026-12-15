@@ -1,11 +1,12 @@
 import { FigshareAcknowledgement, FigshareApplied, FigshareArgument, FigshareCorrection, FigshareInspection,
-  FigsharePreview, FigsharePreviewInput, FigshareReviewState } from './figshare-admin.models';
+  FigshareFileAction, FigsharePreview, FigsharePreviewInput, FigshareReceipt, FigshareReviewState } from './figshare-admin.models';
 
 export interface CorrectionDetails {
   action: FigshareCorrection;
   hidden?: boolean;
   danger?: boolean;
   facts?: 'publication' | 'metadata';
+  file?: FigshareReceipt & { fileId: string; size: number };
   reasonKey?: string;
   workKey?: string;
   fields: readonly FigshareArgument[];
@@ -92,8 +93,12 @@ export function metadataSettlement({ pendingMetadata, metadata, summary }: Figsh
   };
 }
 
-// Keep IDs as strings. Only article IDs have the safe integer ceiling.
-export function validArticleId(id: unknown): id is string {
+export function validReference(value: string) {
+  return typeof value === 'string' && /^[A-Za-z0-9_-]{43}$/.test(value);
+}
+
+// Article and file IDs share the safe integer ceiling. Keep IDs as strings.
+export function validFigshareId(id: unknown): id is string {
   return typeof id === 'string' && /^[1-9][0-9]{0,15}$/.test(id) && Number.isSafeInteger(Number(id));
 }
 
@@ -117,7 +122,7 @@ export function articleBinding({ summary }: FigshareInspection, action: 'link' |
     effect: 'article_bound',
     argumentError(field, value) {
       if (field === 'ownerId') return validOwnerId(value) ? null : 'figshare-admin-binding-invalid-owner';
-      if (!validArticleId(value)) return 'figshare-admin-binding-invalid-article';
+      if (!validFigshareId(value)) return 'figshare-admin-binding-invalid-article';
       return value === summary.articleId ? 'figshare-admin-error-same-article' : null;
     },
     validate(preview, args) {
@@ -125,7 +130,7 @@ export function articleBinding({ summary }: FigshareInspection, action: 'link' |
       return target.articleId === summary.articleId && before.articleId === summary.articleId &&
         before.ownerId === summary.ownerId && before.publication === summary.publication &&
         before.embargoed === summary.embargoed && before.status === summary.status &&
-        validArticleId(after.articleId) && after.articleId === args?.articleId && after.articleId !== before.articleId &&
+        validFigshareId(after.articleId) && after.articleId === args?.articleId && after.articleId !== before.articleId &&
         validOwnerId(after.ownerId) && (!ownerRequired || after.ownerId === args.ownerId) &&
         (after.publication === 'private' || after.publication === 'published') && typeof after.embargoed === 'boolean' &&
         after.status === 'synced' && Number.isSafeInteger(before.syncRequested) && before.syncRequested >= 0 &&
@@ -140,7 +145,43 @@ export function articleBinding({ summary }: FigshareInspection, action: 'link' |
   };
 }
 
+const fileFields = ['name', 'size', 'fileId', 'state', 'resumeApproved', 'status', 'syncRequested'] as const;
+
+export function fileRepair(data: FigshareInspection, action: FigshareFileAction, receipt?: FigshareReceipt): CorrectionDetails {
+  const { summary } = data;
+  const upload = action === 'resume-upload';
+  const checks = ['record_access', 'sync_policy', 'account_verified', 'article_verified',
+    'file_id_matched', 'file_size_matched', 'checksum_matched'];
+  const warnings = upload ? ['uploader_stop_relies_on_confirmation', 'repair_possible'] : ['repair_possible'];
+  const file = receipt?.kind === 'hosted' && (receipt.state === 'initialising' || receipt.state === 'uploading') &&
+    !summary.leaseActive && validFigshareId(summary.articleId) && validFigshareId(receipt.fileId) &&
+    validReference(receipt.receiptRef) && receipt.size !== null && Number.isSafeInteger(receipt.size) && receipt.size >= 0 &&
+    data.actionBlocks[action] === null && data.availableActions.includes(action) &&
+    receipt.actionBlocks[action] === null && receipt.availableActions?.includes(action)
+    ? { ...receipt, fileId: receipt.fileId, size: receipt.size } : undefined;
+  return {
+    action, file, hidden: !file,
+    fields: [],
+    acknowledgements: upload ? ['uploaderStopped'] : [],
+    effect: 'sync_queued',
+    validate({ target, before, after, work, nextStep, checks: verified, warnings: shown }, args) {
+      return !!file && args?.receiptRef === file.receiptRef && args.fileId === file.fileId &&
+        target.articleId === summary.articleId && before.status === summary.status &&
+        before.state === file.state && typeof before.resumeApproved === 'boolean' &&
+        after.state === (upload ? 'uploading' : 'available') && after.resumeApproved === upload &&
+        [before, after].every(state => state.name === file.name && state.size === file.size &&
+          state.fileId === file.fileId && Number.isSafeInteger(state.syncRequested)) &&
+        before.syncRequested >= 0 && after.status === 'queued' && after.syncRequested === before.syncRequested + 1 &&
+        work?.kind === 'sync' && work.increment === 1 && nextStep === 'await_worker' &&
+        verified.length === checks.length && checks.every(check => verified.includes(check)) &&
+        shown.length === warnings.length && warnings.every(warning => shown.includes(warning));
+    },
+    comparison: fileFields.map(field => ({ field, value: state => state[field] ?? null }))
+  };
+}
+
 // Keep hidden definitions available for interrupted Apply lookups even after the request was cleared.
 export function correctionsFor(data: FigshareInspection): readonly CorrectionDetails[] {
-  return [resume, publicationReturn(data), metadataSettlement(data), articleBinding(data, 'link'), articleBinding(data, 'relink')];
+  return [resume, publicationReturn(data), metadataSettlement(data), articleBinding(data, 'link'), articleBinding(data, 'relink'),
+    fileRepair(data, 'bind-file'), fileRepair(data, 'resume-upload')];
 }

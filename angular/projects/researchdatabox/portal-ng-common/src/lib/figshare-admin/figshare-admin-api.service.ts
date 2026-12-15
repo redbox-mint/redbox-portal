@@ -5,7 +5,7 @@ import { defer, distinctUntilChanged, map, Observable, switchMap, timeout } from
 import { ConfigService } from '../config.service';
 import { HttpClientService } from '../httpClient.service';
 import { UtilityService } from '../utility.service';
-import { CorrectionDetails, validArticleId } from './figshare-admin-actions';
+import { CorrectionDetails, validFigshareId, validReference } from './figshare-admin-actions';
 import { DraftReconciliation, FigshareCorrection, FigshareInspection, FigshareOutcome, FigsharePreview, FigsharePreviewInput,
   FigshareQueueFilters, FigshareQueuePage } from './figshare-admin.models';
 
@@ -57,7 +57,7 @@ export class FigshareAdminApiService extends HttpClientService {
         switch (data?.outcome) {
           case 'none': return { outcome: 'none' } as const;
           case 'unique':
-            if (validArticleId(data.articleId)) {
+            if (validFigshareId(data.articleId)) {
               return { outcome: 'unique', articleId: data.articleId } as const;
             }
             break;
@@ -122,10 +122,6 @@ export class FigshareAdminApiService extends HttpClientService {
   }
 }
 
-function validReference(value: string) {
-  return typeof value === 'string' && /^[A-Za-z0-9_-]{43}$/.test(value);
-}
-
 function validateOutcome(data: FigshareOutcome, details: CorrectionDetails) {
   switch (data?.state) {
     case 'applied':
@@ -150,6 +146,10 @@ const errorKeys = new Map<string, string>([
   ['no_publication', 'block-no-publication'], ['return_unconfirmed', 'error-return-unconfirmed'],
   ['newer_version_visible', 'error-newer-version-visible'], ['curation_locked', 'block-curation'],
   ['article_mismatch', 'error-article-mismatch'],
+  ['receipt_mismatch', 'block-receipt-mismatch'], ['pending_file_delete', 'block-pending-file-delete'],
+  ['file_identity_unknown', 'block-file-identity-unknown'], ['file_descriptor_mismatch', 'block-file-mismatch'],
+  ['file_id_mismatch', 'block-file-id-mismatch'], ['file_not_completed', 'block-file-not-completed'],
+  ['file_completed', 'block-file-completed'],
   ['metadata_mismatch', 'block-metadata-mismatch'], ['pending_metadata', 'block-pending-metadata'],
   ['account_mismatch', 'block-account-mismatch'], ['owner_mismatch', 'block-owner-mismatch'],
   ['duplicate_binding', 'block-duplicate-binding'], ['article_inaccessible', 'error-inaccessible'],

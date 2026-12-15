@@ -24,8 +24,10 @@
   <div [id]="'rb-fs-admin-body-' + oid" [hidden]="!expanded()">
     @if (expanded()) {
       <div class="card-body">
-        @if (hostMode === 'embedded' && hasUnsavedChanges) {
-          <p class="alert alert-warning" role="status">
+        @let dirtyBanner = hostMode === 'embedded' && hasUnsavedChanges ? 'rb-fs-dirty-' + oid : null;
+        @let correctionsDisabled = hasUnsavedChanges || !!busy() || !!selection();
+        @if (dirtyBanner) {
+          <p class="alert alert-warning" role="status" [id]="dirtyBanner">
             <i class="fa fa-exclamation-circle" aria-hidden="true"></i> {{ 'figshare-admin-dirty' | i18next }}
           </p>
         }
@@ -164,7 +166,7 @@
             @let block = data.actionBlocks[details.action];
             @if (!s.leaseActive && block === null && data.availableActions.includes(details.action)) {
               <button #trigger type="button" class="btn mb-3" [class.btn-primary]="!details.danger"
-                [class.btn-outline-danger]="details.danger" [disabled]="!!busy() || !!selection()"
+                [class.btn-outline-danger]="details.danger" [disabled]="correctionsDisabled" [attr.aria-describedby]="dirtyBanner"
                 [hidden]="!!selection()" (click)="start(details, trigger)">
                 @if (details.danger) { <i class="fa fa-exclamation-triangle" aria-hidden="true"></i> }
                 {{ 'figshare-admin-action-' + details.action | i18next }}
@@ -228,11 +230,13 @@
               <p>{{ 'figshare-admin-article' | i18next }} <code>{{ s.articleId }}</code> · {{ 'figshare-admin-owner' | i18next }} <code>{{ s.ownerId ?? unknown }}</code></p>
             } @else { <p>{{ 'figshare-admin-unbound' | i18next }}</p> }
           </details>
-          <details [open]="s.blockingReason === 'interrupted_upload' || s.blockingReason === 'pending_file_delete'">
+          <details [open]="s.blockingReason === 'interrupted_upload' || s.blockingReason === 'pending_file_delete' || s.blockingReason === 'file_identity_unknown'">
             <summary>{{ 'figshare-admin-files' | i18next }} ({{ data.receipts.length }})</summary>
-            @for (file of data.receipts; track file.receiptRef) {
+            @for (row of files(); track row.file.receiptRef) {
+              @let file = row.file;
+              @let label = 'rb-fs-file-' + oid + '-' + $index;
               <div class="rb-fs-item">
-                <h4 class="h6">{{ file.name ?? unknown }}</h4>
+                <h4 class="h6" [id]="label">{{ file.name ?? unknown }}</h4>
                 <dl class="rb-fs-facts">
                   <div><dt>{{ 'figshare-admin-kind' | i18next }}</dt><dd>{{ 'figshare-admin-kind-' + file.kind | i18next }}</dd></div>
                   <div><dt>{{ 'figshare-admin-size' | i18next }}</dt><dd>
@@ -242,11 +246,25 @@
                       {{ size.value | number:'1.0-1' }} {{ size.unit }}
                     } @else { {{ unknown }} }
                   </dd></div>
-                  <div><dt>{{ 'figshare-admin-file-id' | i18next }}</dt><dd><code>{{ file.fileId ?? none }}</code></dd></div>
+                  <div><dt>{{ 'figshare-admin-file-id' | i18next }}</dt><dd [id]="label + '-id'">
+                    @if (file.fileId) { <code>{{ file.fileId }}</code> }
+                    @else { {{ 'figshare-admin-file-id-unknown' | i18next }} }
+                  </dd></div>
                   <div><dt>{{ 'figshare-admin-state' | i18next }}</dt><dd><rb-figshare-admin-status-badge [status]="file.state" /></dd></div>
                 </dl>
-                @if (file.state === 'deleting' || file.actionBlocks['bind-file'] === 'pending_file_delete') {
-                  <p>{{ 'figshare-admin-block-pending-file-delete' | i18next }}</p>
+                @for (block of row.blocks; track block) {
+                  @if (block) { <p>{{ reasonKey(block) | i18next }}</p> }
+                }
+                @if (row.actions.length) {
+                  <div class="rb-fs-row">
+                    @for (details of row.actions; track details.action) {
+                      <button #fileTrigger type="button" class="btn btn-primary" [disabled]="correctionsDisabled"
+                        [attr.aria-describedby]="label + ' ' + label + '-id' + (dirtyBanner ? ' ' + dirtyBanner : '')"
+                        [hidden]="!!selection()" (click)="start(details, fileTrigger)">
+                        {{ 'figshare-admin-action-' + details.action | i18next }}
+                      </button>
+                    }
+                  </div>
                 }
               </div>
             } @empty { <p>{{ 'figshare-admin-no-files' | i18next }}</p> }

@@ -8,7 +8,7 @@ import { CsrfInterceptor } from '../csrf.interceptor';
 import { getStubTranslationService } from '../helper.spec';
 import { TranslationService } from '../translation.service';
 import { UtilityService } from '../utility.service';
-import { articleBinding, metadataSettlement, publicationReturn } from './figshare-admin-actions';
+import { articleBinding, fileRepair, metadataSettlement, publicationReturn } from './figshare-admin-actions';
 import { FigshareAdminApiService, figshareAdminError } from './figshare-admin-api.service';
 import { FigshareAdminReviewComponent } from './figshare-admin-review.component';
 import { FigshareAdminPanelComponent } from './figshare-admin-panel.component';
@@ -40,6 +40,7 @@ function inspection(oid = 'oid#1'): FigshareInspection {
 
 function translations() {
   return getStubTranslationService({
+    'figshare-admin-ack-uploaderStopped': 'Stopped uploader for {{fileId}} on {{articleId}}',
     'figshare-admin-ack-changeBinding': 'Replace {{articleId}} with {{proposedArticleId}}',
     'figshare-admin-ack-providerConfirmed': 'Provider confirmed article {{articleId}}',
     'figshare-admin-ack-permanentReturn': 'Generation {{generation}} at {{submittedAt}}',
@@ -332,6 +333,281 @@ describe('Figshare administration HTTP boundary', () => {
     fixture.detectChanges();
     expect(query('a')).toBeNull();
   }));
+
+  describe('managed file repair', () => {
+    const receiptRef = 'r'.repeat(43);
+    const fileId = '9007199254740991';
+    const file = { name: 'measurements.csv', size: 2300123, fileId };
+    const hidden = { key: 'private-receipt-key', md5: 'abc1'.repeat(8), path: '/private/file.csv',
+      downloadUrl: 'https://provider.invalid/?signature=private' };
+    const bind = '.rb-fs-item .btn-primary:first-child';
+    const upload = '.rb-fs-item .btn-primary:nth-child(2)';
+    const box = 'input[id^=uploaderStopped]';
+
+    function files() {
+      const data = inspection();
+      Object.assign(data.summary, { articleId: '54', blockingReason: 'interrupted_upload', nextAction: 'bind-file' });
+      data.availableActions = ['inspect', 'bind-file', 'resume-upload'];
+      data.actionBlocks['bind-file'] = data.actionBlocks['resume-upload'] = null;
+      data.receipts = [{ ...file, ...hidden, receiptRef, kind: 'hosted', state: 'uploading',
+        availableActions: ['bind-file', 'resume-upload'], actionBlocks: { 'bind-file': null, 'resume-upload': null } }];
+      return data;
+    }
+
+    function inspectFiles(data = files()) {
+      click('button');
+      http.expectOne(url).flush({ data });
+      fixture.detectChanges();
+    }
+
+    function expectPrivate() {
+      for (const value of [receiptRef, ...Object.values(hidden)]) expect(fixture.nativeElement.innerHTML).not.toContain(value);
+    }
+
+    function verified(resume: boolean): FigsharePreview {
+      const before = { ...file, status: 'repair_required' as const, syncRequested: 2, state: 'uploading' as const, resumeApproved: false };
+      return {
+        action: resume ? 'resume-upload' : 'bind-file', target: { articleId: '54', title: 'Saved record', oid: 'oid#1' },
+        previewId, actor: 'Operator', expiresAt: new Date(Date.now() + 600000).toISOString(),
+        before, after: { ...before, status: 'queued', syncRequested: 3, state: resume ? 'uploading' : 'available', resumeApproved: resume },
+        checks: ['record_access', 'sync_policy', 'account_verified', 'article_verified',
+          'file_id_matched', 'file_size_matched', 'checksum_matched'],
+        warnings: resume ? ['uploader_stop_relies_on_confirmation', 'repair_possible'] : ['repair_possible'],
+        work: { kind: 'sync', increment: 1 }, nextStep: 'await_worker'
+      };
+    }
+
+    function previewFile(resume: boolean) {
+      click(primary);
+      return post('previews', { action: resume ? 'resume-upload' : 'bind-file', reason: 'Support 23',
+        snapshot: 'private-snapshot', arguments: { receiptRef, fileId }, acknowledgements: resume ? { uploaderStopped: true } : {} });
+    }
+
+    function prepare(resume: boolean) {
+      inspectFiles();
+      click(resume ? upload : bind);
+      enter('Support 23');
+      if (resume) click(box);
+      return previewFile(resume);
+    }
+
+    function applyFile(resume = true) {
+      prepare(resume).flush({ data: verified(resume) });
+      fixture.detectChanges();
+      return apply();
+    }
+
+    for (const action of [bind, upload]) {
+      it('reopens Managed files and restores focus on Cancel for ' + (action === bind ? 'bind-file' : 'resume-upload'), fakeAsync(() => {
+        inspectFiles();
+        const button = click(action);
+        const disclosure = button.closest('details')!;
+        disclosure.open = false;
+        click(cancel);
+        expect(disclosure.open).toBeTrue();
+        expect(document.activeElement).toBe(button);
+      }));
+    }
+
+    it('returns focus to Refresh when the initiating file action disappears', fakeAsync(() => {
+      inspectFiles();
+      click(bind).remove();
+      click(cancel);
+      expect(document.activeElement).toBe(query('.card-body button'));
+    }));
+
+    it('returns focus to Refresh when the initiating action becomes disabled during review', fakeAsync(() => {
+      inspectFiles();
+      click(upload);
+      fixture.componentRef.setInput('hasUnsavedChanges', true);
+      fixture.detectChanges();
+      click(cancel);
+      expect(document.activeElement).toBe(query('.card-body button'));
+    }));
+
+    it('links disabled file and record actions to the dirty banner and preserves file context after edits clear', fakeAsync(() => {
+      const data = files();
+      data.availableActions.push('resume');
+      fixture.componentRef.setInput('hasUnsavedChanges', true);
+      inspectFiles(data);
+      const warning = query('p[role=status].alert-warning');
+      expect(warning.id).toBe('rb-fs-dirty-oid#1');
+      const actions = [query(trigger), query(bind), query(upload)];
+      const descriptions = (button: HTMLButtonElement) => button.getAttribute('aria-describedby')!.split(' ')
+        .map(id => document.getElementById(id)?.textContent?.trim());
+      for (const button of actions) {
+        expect(button.disabled).toBeTrue();
+        const context = button === actions[0] ? [] : [file.name, fileId];
+        expect(descriptions(button)).toEqual([...context, 'figshare-admin-dirty']);
+        button.click();
+      }
+      fixture.detectChanges();
+      expect(query('.rb-fs-review')).toBeNull();
+      expect(query('.card-body button').disabled).toBeFalse();
+      fixture.componentRef.setInput('hasUnsavedChanges', false);
+      fixture.detectChanges();
+      expect(warning.isConnected).toBeFalse();
+      expect(actions.every(button => !button.disabled)).toBeTrue();
+      expect(actions[0].hasAttribute('aria-describedby')).toBeFalse();
+      for (const button of actions.slice(1)) expect(descriptions(button)).toEqual([file.name, fileId]);
+    }));
+
+    it('offers only each receipt’s listed actions and binds the selected file without exposing private evidence', fakeAsync(() => {
+      const data = files();
+      data.receipts.unshift({ ...data.receipts[0], fileId: '91', receiptRef: 'q'.repeat(43), availableActions: ['resume-upload'] });
+      inspectFiles(data);
+      expect(query(bind).textContent).toContain('figshare-admin-action-resume-upload');
+      const button = click('.rb-fs-item:nth-of-type(2) .btn-primary');
+      expect(query('.rb-fs-review h3').textContent).toContain('figshare-admin-action-bind-file');
+      expect(query('.rb-fs-review dl').textContent).toContain(fileId);
+      expect(query('.rb-fs-review input')).toBeNull();
+      expectPrivate();
+      click(cancel);
+      expect(document.activeElement).toBe(button);
+      click('.rb-fs-item:nth-of-type(2) .btn-primary');
+      enter(' Support 23 ');
+      previewFile(false).flush({ data: { ...verified(false), ...hidden } });
+      fixture.detectChanges();
+      const diff = query('.rb-fs-diff').textContent!;
+      for (const value of [file.name, String(file.size), fileId, 'figshare-admin-status-uploading',
+        'figshare-admin-status-available', 'figshare-admin-review-resumeApproved', 'figshare-admin-no']) expect(diff).toContain(value);
+      for (const check of verified(false).checks) expect(content()).toContain('figshare-admin-check-' + check);
+      expect(content()).not.toContain('uploader_stop_relies_on_confirmation');
+      expectPrivate();
+      apply().flush({ data: { state: 'applied', correctionRef, effect: 'sync_queued', refresh: true } });
+      flushMicrotasks();
+      http.expectOne(url).flush({ data: inspection() });
+      fixture.detectChanges();
+      expect(query('.alert-success h3').textContent).toContain('figshare-admin-outcome-bind-file');
+    }));
+
+    it('requires a fresh stopped-uploader confirmation for the exact file after Edit and shows approval separately from completion', fakeAsync(() => {
+      inspectFiles();
+      click(upload);
+      enter('Support 23');
+      expect(query('.form-check-label').textContent).toContain('Stopped uploader for ' + fileId + ' on 54');
+      expect(query(box).matches(':checked')).toBeFalse();
+      expect(query(primary).disabled).toBeTrue();
+      click('.form-check-label');
+      expect(query(primary).disabled).toBeFalse();
+      previewFile(true).flush({ data: verified(true) });
+      fixture.detectChanges();
+      expect(content()).toContain('figshare-admin-warning-uploader_stop_relies_on_confirmation');
+      expect(query('.rb-fs-diff').textContent).toContain('figshare-admin-yes');
+      expect(query('.rb-fs-diff').textContent).not.toContain('figshare-admin-status-available');
+      expectPrivate();
+      click(edit);
+      expect(query(box).matches(':checked')).toBeFalse();
+      expect(query(primary).disabled).toBeTrue();
+      expect(query('textarea').value).toBe('Support 23');
+      click(box);
+      fixture.componentRef.setInput('hasUnsavedChanges', true);
+      fixture.detectChanges();
+      expect(query(primary).disabled).toBeTrue();
+    }));
+
+    it('explains missing identity, pending deletion and policy blocks even when another receipt is eligible', fakeAsync(() => {
+      const data = files();
+      for (const reason of ['file_identity_unknown', 'pending_file_delete', 'missing_sync_policy', 'receipt_mismatch'] as const) {
+        data.receipts.push({ ...data.receipts[0], name: null, receiptRef: reason.padEnd(43, 'r'),
+          fileId: reason === 'file_identity_unknown' ? null : String(data.receipts.length),
+          state: 'initialising', availableActions: [], actionBlocks: { 'bind-file': reason, 'resume-upload': reason } });
+      }
+      inspectFiles(data);
+      expect(fixture.nativeElement.querySelectorAll('.rb-fs-item button').length).toBe(2);
+      for (const code of ['file-identity-unknown', 'pending-file-delete', 'missing-sync-policy', 'receipt-mismatch']) {
+        expect(content()).toContain('figshare-admin-block-' + code);
+      }
+      expect(query('.rb-fs-item:nth-of-type(2) dd[id]').textContent).toContain('figshare-admin-file-id-unknown');
+      expect(content()).not.toContain('null');
+    }));
+
+    it('withholds repairs for an invalid ID, unsupported receipt, lease or absent record permission', () => {
+      const data = files();
+      const receipt = data.receipts[0];
+      for (const change of [{ fileId: null }, { fileId: '091' }, { fileId: '9007199254740992' }, { kind: 'link' },
+        { state: 'deleting' }, { state: 'removed' }, { state: 'available' }, { availableActions: [] }] satisfies Partial<typeof receipt>[]) {
+        expect(fileRepair(data, 'bind-file', { ...receipt, ...change }).hidden).toBeTrue();
+      }
+      data.summary.leaseActive = true;
+      expect(fileRepair(data, 'resume-upload', receipt).hidden).toBeTrue();
+      data.summary.leaseActive = false;
+      data.availableActions = ['inspect'];
+      expect(fileRepair(data, 'resume-upload', receipt).hidden).toBeTrue();
+    });
+
+    it('rejects a different file, article, work plan, missing checks or missing warning before Apply', () => {
+      const data = files();
+      const details = fileRepair(data, 'resume-upload', data.receipts[0]);
+      const preview = verified(true);
+      const args = { fileId, receiptRef };
+      expect(details.validate(preview, args)).toBeTrue();
+      expect(details.validate(preview, { ...args, receiptRef: 'q'.repeat(43) })).toBeFalse();
+      for (const mismatch of [
+        { target: { ...preview.target, articleId: '55' } }, { before: { ...preview.before, fileId: '92' } },
+        { before: { ...preview.before, state: 'initialising' as const } }, { after: { ...preview.after, size: 4 } },
+        { after: { ...preview.after, name: hidden.path } }, { after: { ...preview.after, resumeApproved: false } },
+        { after: { ...preview.after, syncRequested: 4 } }, { checks: preview.checks.slice(0, -1) },
+        { warnings: ['repair_possible'] }, { work: { kind: 'none' as const, increment: 0 as const } }
+      ]) expect(details.validate({ ...preview, ...mismatch }, args)).toBeFalse();
+    });
+
+    for (const [code, key] of Object.entries({
+      file_completed: 'file-completed', file_not_completed: 'file-not-completed', file_descriptor_mismatch: 'file-mismatch',
+      file_id_mismatch: 'file-id-mismatch', receipt_mismatch: 'receipt-mismatch', file_identity_unknown: 'file-identity-unknown',
+      pending_file_delete: 'pending-file-delete', missing_sync_policy: 'missing-sync-policy'
+    })) {
+      it('explains a refused file preview without exposing provider details for ' + code, fakeAsync(() => {
+        prepare(code !== 'file_not_completed').flush({ errors: [{ code, title: hidden.downloadUrl }], meta: { correlationId: 'case-23' } },
+          { status: 422, statusText: 'Unprocessable Entity' });
+        fixture.detectChanges();
+        expect(query('[role=alert]').textContent).toContain('figshare-admin-block-' + key);
+        expect(document.activeElement).toBe(query('[role=alert]'));
+        expectPrivate();
+        http.expectNone(url + '/apply');
+      }));
+    }
+
+    it('reports a pending deletion refused directly by Apply over HTTP 422 and requires refresh', fakeAsync(() => {
+      applyFile(false).flush({ errors: [{ code: 'pending_file_delete', title: hidden.path }], meta: { correlationId: 'case-23' } },
+        { status: 422, statusText: 'Unprocessable Entity' });
+      flushMicrotasks();
+      fixture.detectChanges();
+      expect(query('[role=alert]').textContent).toContain('figshare-admin-block-pending-file-delete');
+      expect(content()).toContain('Reference case-23');
+      expect(query('.rb-fs-review')).toBeNull();
+      expectPrivate();
+      http.expectNone(url + '/outcome');
+      http.expectNone(url + '/apply');
+    }));
+
+    it('checks a lost Apply by Outcome and reports a completed upload without replay', fakeAsync(() => {
+      applyFile().error(new ProgressEvent('error'));
+      flushMicrotasks();
+      post('outcome', { previewId }).flush({ data: { state: 'rejected', code: 'file_completed' } });
+      fixture.detectChanges();
+      expect(query('[role=alert]').textContent).toContain('figshare-admin-block-file-completed');
+      expect(query('.rb-fs-review')).toBeNull();
+      http.expectNone(url + '/apply');
+    }));
+
+    it('recovers a queued resume by Outcome after the receipt has disappeared from inspection', fakeAsync(() => {
+      const write = applyFile();
+      changeRecord('other');
+      expect(write.cancelled).toBeTrue();
+      changeRecord('oid#1');
+      http.expectOne(portal + '/user/info').flush({ user: { username: 'Operator' } });
+      fixture.detectChanges();
+      flushMicrotasks();
+      post('outcome', { previewId }).flush({ data: { state: 'applied', correctionRef, effect: 'sync_queued', refresh: true } });
+      flushMicrotasks();
+      http.expectOne(url).flush({ data: inspection() });
+      fixture.detectChanges();
+      expect(query('.alert-success h3').textContent).toContain('figshare-admin-outcome-resume-upload');
+      expect(query('details:last-child[open]')).toBeTruthy();
+      http.expectNone(url + '/apply');
+    }));
+  });
 
   describe('article binding', () => {
     const change = '.card-body > button.btn-outline-danger';
@@ -1329,7 +1605,7 @@ describe('Figshare administration record panel', () => {
       workerObservation: { observedAt: instant, status: 'waiting', waitingReason: 'uploads', errorCategory: 'transport' }
     };
     data.receipts = [{ name: 'data.csv', kind: 'hosted', size: 2300000, fileId: '111', receiptRef: 'private-ref',
-      state: 'deleting', actionBlocks: { 'bind-file': 'pending_file_delete', 'resume-upload': 'pending_file_delete' } }];
+      state: 'deleting', availableActions: [], actionBlocks: { 'bind-file': 'pending_file_delete', 'resume-upload': 'pending_file_delete' } }];
     click();
     const details = root.querySelectorAll('details');
     expect(details[1].open).toBeTrue();

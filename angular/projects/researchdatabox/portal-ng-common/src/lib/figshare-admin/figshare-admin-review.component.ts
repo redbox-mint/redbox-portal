@@ -123,11 +123,13 @@ export class FigshareAdminReviewComponent implements OnInit, OnDestroy {
   protected requestPreview() {
     if (!this.ready || this.discard()) return;
     const data = this.inspection();
+    const file = this.details().file;
     this.failure.set(null);
     this.phase.set('previewing');
     this.previewRequest = this.api.preview(data.summary.oid, this.details(), {
       snapshot: data.snapshot, reason: this.reason.trim(),
-      arguments: { ...this.fields }, acknowledgements: { ...this.confirmations }
+      arguments: file ? { receiptRef: file.receiptRef, fileId: file.fileId } : { ...this.fields },
+      acknowledgements: { ...this.confirmations }
     }).pipe(take(1)).subscribe({
       next: result => {
         this.review.set(result);

@@ -1,12 +1,12 @@
 import { DecimalPipe, NgTemplateOutlet } from '@angular/common';
-import { afterNextRender, Component, ElementRef, inject, Injector, Input, OnChanges, OnDestroy, OnInit, output, signal, SimpleChanges, viewChild } from '@angular/core';
+import { afterNextRender, Component, computed, ElementRef, inject, Injector, Input, OnChanges, OnDestroy, OnInit, output, signal, SimpleChanges, viewChild } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { map, Subscription, switchMap } from 'rxjs';
 import { AdminDatePipe } from '../admin-date.pipe';
 import { I18NextPipe } from '../i18next.pipe';
 import { FigshareAdminApiService, figshareAdminError } from './figshare-admin-api.service';
 import { DraftReconciliation, FigshareAdminRecordSummary, FigshareApplied, FigshareCorrection, FigshareInspection } from './figshare-admin.models';
-import { CorrectionDetails, correctionsFor } from './figshare-admin-actions';
+import { CorrectionDetails, correctionsFor, fileRepair } from './figshare-admin-actions';
 import { FigshareAdminPendingService, PendingCorrection } from './figshare-admin-pending.service';
 import { FigshareAdminReviewComponent } from './figshare-admin-review.component';
 import { FigshareAdminStatusBadgeComponent, figshareStatusStyle } from './figshare-admin-status-badge.component';
@@ -47,6 +47,18 @@ export class FigshareAdminPanelComponent implements OnInit, OnChanges, OnDestroy
   protected readonly expanded = signal(false);
   protected readonly busy = signal<'inspect' | 'reconcile' | null>(null);
   protected readonly inspection = signal<FigshareInspection | null>(null);
+  protected readonly files = computed(() => {
+    const data = this.inspection();
+    if (!data) return [];
+    return data.receipts.map(file => {
+      const actions = [fileRepair(data, 'bind-file', file), fileRepair(data, 'resume-upload', file)];
+      const blocks = new Set(Object.values(file.actionBlocks));
+      if (file.state === 'deleting') blocks.add('pending_file_delete');
+      // Completed, linked and removed files need no upload repair.
+      if (file.kind !== 'hosted' || !['initialising', 'uploading'].includes(file.state)) blocks.delete('receipt_mismatch');
+      return { file, actions: actions.filter(item => !item.hidden), blocks: [...blocks].filter(Boolean) };
+    });
+  });
   protected readonly result = signal<DraftReconciliation | null>(null);
   protected correctionFailed = false;
   protected readonly error = signal<ReturnType<typeof figshareAdminError> | null>(null);
@@ -86,7 +98,7 @@ export class FigshareAdminPanelComponent implements OnInit, OnChanges, OnDestroy
   }
 
   protected start(details: CorrectionDetails, button: HTMLButtonElement) {
-    if (this.busy() || this.selection()) return;
+    if (this.hasUnsavedChanges || this.busy() || this.selection()) return;
     this.trigger = button;
     this.success.set(null);
     this.error.set(null);
@@ -105,7 +117,13 @@ export class FigshareAdminPanelComponent implements OnInit, OnChanges, OnDestroy
     this.closeReview();
     this.success.set(null);
     afterNextRender(() => {
-      (button?.isConnected ? button : this.refreshButton()?.nativeElement)?.focus();
+      if (!button?.isConnected || button.disabled) {
+        this.refreshButton()?.nativeElement.focus();
+        return;
+      }
+      const disclosure = button.closest('details');
+      if (disclosure) disclosure.open = true;
+      button.focus();
     }, { injector: this.injector });
   }
 

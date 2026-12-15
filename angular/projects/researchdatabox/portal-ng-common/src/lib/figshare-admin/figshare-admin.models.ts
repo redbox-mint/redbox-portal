@@ -6,7 +6,7 @@ export type FigshareBlock = 'configuration_unavailable' | 'lease_active' | 'no_u
   'account_mismatch' | 'owner_mismatch' | 'evidence_unmet' | 'missing_sync_policy' | 'no_publication' |
   'metadata_mismatch' | 'unresolved_create' | 'relink_required' | 'no_binding' | 'pending_metadata' |
   'uncertain_publication' | 'active_receipts_block_relink' | 'receipt_mismatch' | 'pending_file_delete' |
-  'migration_disabled' | 'uncertain_legacy_create';
+  'file_identity_unknown' | 'migration_disabled' | 'uncertain_legacy_create';
 export type FigshareWaitingReason = 'eligibility' | 'cleanup_eligibility' | 'workflow_eligibility' |
   'replacement_access' | 'uploads' | 'curation' | 'newer_save' | 'newer_sync' | 'configuration_changed' |
   'record_changed' | 'review' | 'manual_publication' | 'publication_confirmation' |
@@ -36,6 +36,8 @@ export interface FigshareAdminRecordSummary {
   nextAction: FigshareAdminAction;
 }
 
+export type FigshareFileAction = 'bind-file' | 'resume-upload';
+
 export interface FigshareReceipt {
   receiptRef: string;
   name: string | null;
@@ -43,7 +45,8 @@ export interface FigshareReceipt {
   size: number | null;
   fileId: string | null;
   state: 'initialising' | 'uploading' | 'completing' | 'available' | 'deleting' | 'removed';
-  actionBlocks: Record<'bind-file' | 'resume-upload', FigshareBlock | null>;
+  availableActions: FigshareFileAction[];
+  actionBlocks: Record<FigshareFileAction, FigshareBlock | null>;
 }
 
 export interface FigshareInspection {
@@ -132,6 +135,11 @@ export interface FigshareReviewState {
   pendingPublication?: boolean;
   pendingMetadata?: boolean;
   fileReceipts?: number;
+  name?: string | null;
+  size?: number;
+  fileId?: string;
+  state?: FigshareReceipt['state'];
+  resumeApproved?: boolean;
   publish?: FigshareInspection['publish'];
   metadata?: FigshareInspection['metadata'];
 }

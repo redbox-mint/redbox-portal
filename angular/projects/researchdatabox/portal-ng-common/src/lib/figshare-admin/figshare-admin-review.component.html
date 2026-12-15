@@ -1,6 +1,7 @@
 @let action = details().action;
 @let request = details().facts === 'publication' ? inspection().publish : null;
-@let ackParams = { articleId: inspection().summary.articleId, proposedArticleId: fields.articleId, generation: request?.generation, submittedAt: (request?.submittedAt | adminDate:false:true) };
+@let file = details().file;
+@let ackParams = { fileId: file?.fileId, articleId: inspection().summary.articleId, proposedArticleId: fields.articleId, generation: request?.generation, submittedAt: (request?.submittedAt | adminDate:false:true) };
 @let reasonKey = details().reasonKey ?? 'figshare-admin-review-reason';
 @let oid = inspection().summary.oid;
 @let checking = phase() === 'previewing';
@@ -73,9 +74,9 @@
                   @else if (row.format === 'presence') {
                     {{ (value ? 'figshare-admin-review-active' : 'figshare-admin-review-cleared') | i18next }}
                   }
-                  @else if (value === null) { {{ (row.field === 'embargoed' ? 'figshare-admin-unknown' : 'figshare-admin-none') | i18next }} }
+                  @else if (value === null) { {{ (row.field === 'embargoed' || row.field === 'name' ? 'figshare-admin-unknown' : 'figshare-admin-none') | i18next }} }
                   @else if (row.field === 'publication') { {{ 'figshare-admin-publication-' + value | i18next }} }
-                  @else if (row.field === 'status') { {{ 'figshare-admin-status-' + value | i18next }} }
+                  @else if (row.field === 'status' || row.field === 'state') { {{ 'figshare-admin-status-' + value | i18next }} }
                   @else if (value === true || value === false) { {{ (value ? 'figshare-admin-yes' : 'figshare-admin-no') | i18next }} }
                   @else { {{ value }} }
                 </td>
@@ -114,11 +115,25 @@
       }
     } @else {
       @let rejected = request?.outcome === 'rejected';
-      @let info = action === 'resume' || action === 'link' || rejected;
+      @let info = action === 'resume' || action === 'link' || action === 'bind-file' || rejected;
       <p class="alert" [class.alert-info]="info" [class.alert-warning]="!info">
         {{ (rejected ? 'figshare-admin-impact-rejected' : 'figshare-admin-impact-' + action) | i18next }}
       </p>
       <p>{{ 'figshare-admin-review-pause' | i18next }}</p>
+      @if (file) {
+        <dl>
+          <dt>{{ 'figshare-admin-article' | i18next }}</dt>
+          <dd><code>{{ inspection().summary.articleId }}</code></dd>
+          <dt>{{ 'figshare-admin-review-name' | i18next }}</dt>
+          <dd>{{ file.name ?? ('figshare-admin-unknown' | i18next) }}</dd>
+          <dt>{{ 'figshare-admin-review-size' | i18next }}</dt>
+          <dd>{{ file.size }}</dd>
+          <dt>{{ 'figshare-admin-file-id' | i18next }}</dt>
+          <dd><code>{{ file.fileId }}</code></dd>
+          <dt>{{ 'figshare-admin-review-state' | i18next }}</dt>
+          <dd>{{ 'figshare-admin-status-' + file.state | i18next }}</dd>
+        </dl>
+      }
       @if (details().fields.length) {
         <div class="binding" [class.compare]="action === 'relink'">
           @if (action === 'relink') {
