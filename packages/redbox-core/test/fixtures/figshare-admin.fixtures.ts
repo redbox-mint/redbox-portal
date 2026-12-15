@@ -90,7 +90,7 @@ export async function installFigshareAdminFixture(db: Db) {
     failures: new Map<string, { status: number; body: unknown; location?: string }>(),
     articles: {
       draft: { ...article(50), title: provisionalTitle(createToken) },
-      publication: article(51), metadata: article(52),
+      publication: { ...article(51), status: 'private' }, metadata: article(52),
       observed: { ...article(53), is_public: true, published_date: timestamp, version: 4 },
       upload: article(54), target: article(55)
     },

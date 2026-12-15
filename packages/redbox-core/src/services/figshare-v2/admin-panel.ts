@@ -45,7 +45,7 @@ export const inspectionSchema = z.strictObject({
   }),
   publish: z.strictObject({
     generation: count, submittedAt: date, previousVersion: count, observedVersion: count.nullable(),
-    outcome: z.enum(['submitted', 'accepted', 'uncertain', 'rejected', 'observed'])
+    outcome: z.enum(['submitted', 'accepted', 'uncertain', 'rejected', 'observed']), confirmationRequired: z.boolean()
   }).nullable(),
   pendingMetadata: z.boolean(),
   actionBlocks: z.strictObject({
@@ -81,18 +81,38 @@ const resumeState = z.strictObject({
   pendingMetadata: z.boolean(), fileReceipts: count
 });
 const previewId = z.string().regex(/^[A-Za-z0-9_-]{43}$/);
-export const reviewDetails = z.strictObject({
-  action: z.enum(['resume']), actor: z.string().min(1),
+const reviewTarget = {
+  actor: z.string().min(1),
   target: inspectionSchema.shape.summary.pick({ oid: true, title: true, articleId: true }),
+};
+const resumeReview = z.strictObject({
+  ...reviewTarget, action: z.literal('resume'),
   before: resumeState, after: resumeState.extend({ status: z.literal('queued') }),
   checks: z.array(z.enum(['record_access', 'sync_policy', 'account_verified'])),
   warnings: z.array(z.enum(['evidence_retained', 'repair_possible'])),
   work: z.strictObject({ kind: z.literal('sync'), increment: z.literal(1) }),
   nextStep: z.literal('await_worker')
 });
-export const reviewSchema = reviewDetails.extend({ previewId, expiresAt: z.iso.datetime() });
+const publicationState = resumeState.pick({ status: true, syncRequested: true });
+const publicationReview = z.strictObject({
+  ...reviewTarget, action: z.literal('confirm-publication-return'),
+  before: publicationState.extend({ publish: inspectionSchema.shape.publish.unwrap().extend({
+    submittedAt: z.iso.datetime(), outcome: z.enum(['submitted', 'accepted', 'uncertain', 'rejected'])
+  }) }),
+  // OpenAPI 3.0 needs a type alongside nullable. The enum permits only a cleared request.
+  after: publicationState.extend({ publish: z.null().meta({ type: 'object', nullable: true, enum: [null] }) }),
+  checks: z.array(z.enum(['record_access', 'account_verified', 'article_verified', 'no_newer_version', 'curation_unlocked'])),
+  warnings: z.array(z.literal('return_relies_on_confirmation')),
+  work: z.strictObject({ kind: z.literal('none'), increment: z.literal(0) }),
+  nextStep: z.literal('resume_separately')
+});
+export const reviewDetails = z.discriminatedUnion('action', [resumeReview, publicationReview]);
+const reviewReference = { previewId, expiresAt: z.iso.datetime() };
+export const reviewSchema = z.discriminatedUnion('action', [
+  resumeReview.extend(reviewReference), publicationReview.extend(reviewReference)
+]);
 const applied = z.strictObject({
-  state: z.literal('applied'), correctionRef: previewId, effect: z.literal('sync_queued'), refresh: z.literal(true)
+  state: z.literal('applied'), correctionRef: previewId, effect: z.enum(['sync_queued', 'publication_cleared']), refresh: z.literal(true)
 });
 const pending = z.strictObject({ state: z.literal('pending') });
 const unresolved = z.strictObject({ state: z.literal('unresolved') });
@@ -102,7 +122,8 @@ export const outcomeSchema = z.discriminatedUnion('state', [
   z.strictObject({ state: z.literal('rejected'), code: z.enum([
     'stale_snapshot', 'lease_active', 'missing_sync_policy', 'unresolved_create', 'configuration_unavailable',
     'account_mismatch', 'owner_mismatch', 'evidence_unmet', 'provider_unavailable', 'service_unavailable',
-    'record_not_found', 'forbidden_role', 'invalid_input', 'duplicate_binding', 'rate_limited'
+    'record_not_found', 'forbidden_role', 'invalid_input', 'duplicate_binding', 'rate_limited',
+    'no_publication', 'return_unconfirmed', 'newer_version_visible', 'curation_locked', 'article_inaccessible', 'article_mismatch'
   ]) })
 ]);
 

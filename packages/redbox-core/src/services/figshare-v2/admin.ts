@@ -28,7 +28,7 @@ const messages: Record<FigshareAdminReason, string> = {
   missing_sync_policy: 'No authorised source sync policy exists; save through an eligible configured source first',
   metadata_mismatch: 'Confirm settlement of the current metadata attempt with resume',
   no_publication: 'No unconfirmed publication request exists for this record',
-  newer_version_visible: 'The request published the article; resume records the observation instead',
+  newer_version_visible: 'A newer version is visible. Use resume to check whether the request published the article.',
   curation_locked: 'The article is under curation; wait for the curator before resetting publication',
   return_unconfirmed: 'Confirm permanent rejection or curator return for this request with --confirmed-return SUBMITTED_AT',
   pending_file_delete: 'Cannot bind a file targeted by an unresolved deletion',

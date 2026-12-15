@@ -1,5 +1,6 @@
 import { MongoServerError } from 'mongodb';
-import { checkAdminState, FigshareAdminError, figshareAdminId, hasSyncPolicy, type Correction, type FigshareAdminPrincipal } from './admin-decision';
+import { checkAdminState, FigshareAdminError, figshareAdminId, hasSyncPolicy, returnablePublication,
+  type Correction, type FigshareAdminPrincipal } from './admin-decision';
 import { adminView, contextBlock, loadAdminView, projectReview, resolveAdminReceipt } from './admin-inspection';
 import { reviewSchema } from './admin-panel';
 import { adminPreviews } from './admin-preview';
@@ -41,8 +42,9 @@ function correction(view: View, input: FigshareReview['input']): Correction {
       if (!hasSyncPolicy(state)) throw new FigshareAdminError('missing_sync_policy');
       return { action, oid };
     case 'confirm-publication-return': {
-      const publish = state?.publish;
-      if (!publish?.submittedAt) throw new FigshareAdminError('no_publication');
+      // The snapshot covers the entire submission, including generation, timestamp and previous version.
+      const publish = returnablePublication(state);
+      if (!publish) throw new FigshareAdminError('no_publication');
       if (publish.outcome !== 'rejected' && !input.acknowledgements.permanentReturn)
         throw new FigshareAdminError('return_unconfirmed');
       return { action, oid, submittedAt: publish.submittedAt };
@@ -73,7 +75,7 @@ function correction(view: View, input: FigshareReview['input']): Correction {
 }
 
 /** The HTTP surface opens one correction at a time, independently of the CLI. */
-export const webCorrections: readonly Correction['action'][] = reviewSchema.shape.action.options;
+export const webCorrections: readonly Correction['action'][] = reviewSchema.options.map(schema => schema.shape.action.value);
 
 export async function reviewFigshareAdmin(principal: FigshareAdminPrincipal, oid: string, input: FigshareReview['input']) {
   if (!webCorrections.includes(input.action)) {

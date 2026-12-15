@@ -157,6 +157,10 @@ async function verifyWebReferences(brandId: string, namespace: string, oid: stri
     throw new FigshareAdminError('service_unavailable');
 }
 
+function usableCurationValue(value: unknown): value is string {
+  return typeof value === 'string' && value.length > 0 && value.trim() === value && !/\p{Cc}/u.test(value);
+}
+
 async function verifyCorrection(
   plan: CorrectionPlan, binding: FigshareBinding | undefined, { config, accountId, client }: Verification,
   legacy: Parameters<typeof verifyExclusiveArticle>[3], signal?: AbortSignal
@@ -172,14 +176,27 @@ async function verifyCorrection(
       return { action, work: 'sync', policyRequired: true, clearPendingMetadata: true };
     case 'confirm-publication-return': {
       const { publish, articleId } = plan;
-      const article = await read(binding, () => client.getArticle(articleId));
-      if (providerId(article.id) !== articleId) throw new FigshareAdminError('article_mismatch');
-      if (observedPublished(article) && Number(article.version ?? 0) > publish.previousVersion)
-        throw new FigshareAdminError('newer_version_visible');
+      const article = await read(binding, () => client.getArticle(articleId)).catch(error => {
+        if (error instanceof FigshareHttpError && [401, 403, 404].includes(error.statusCode ?? 0))
+          throw new FigshareAdminError('article_inaccessible');
+        throw error;
+      });
+      if (providerId(article?.id) !== articleId) throw new FigshareAdminError('article_mismatch');
+      if (providerId(article.account_id) !== binding?.ownerId) throw new FigshareAdminError('owner_mismatch');
+      // An absent or malformed status cannot establish that a protected article is unlocked.
+      const lock = config.article.curationLock;
+      if (lock?.enabled && (!usableCurationValue(lock.statusField) || !usableCurationValue(lock.targetValue) ||
+          !usableCurationValue(article[lock.statusField]))) throw new FigshareAdminError('evidence_unmet');
       if (isCurationLocked(config, article)) throw new FigshareAdminError('curation_locked');
+      // A stale read must not erase the version floor and let an old publication confirm a later request.
+      const version = typeof article.version === 'string' && /^\d+$/.test(article.version) ? Number(article.version) : article.version;
+      if (typeof version !== 'number' || !Number.isSafeInteger(version) || version < publish.previousVersion)
+        throw new FigshareAdminError('evidence_unmet');
+      if (version > publish.previousVersion) throw new FigshareAdminError('newer_version_visible');
       // A private read cannot disprove a delayed success.
       const confirmationRequired = publish.outcome !== 'rejected';
-      if (confirmationRequired && plan.submittedAt !== publish.submittedAt) throw new FigshareAdminError('return_unconfirmed');
+      if ((confirmationRequired || plan.submittedAt !== undefined) && plan.submittedAt !== publish.submittedAt)
+        throw new FigshareAdminError('return_unconfirmed');
       return { action, work: 'none', generation: publish.generation, clearPublication: true,
         confirmationRequired, newerVersionVisible: false, curationLocked: false };
     }
@@ -368,7 +385,7 @@ export async function commitCorrection(
       await reload();
       applyEffect(state, effect, verified.config, verified.accountId);
       const confirmedAttempt = request.action === 'confirm-metadata-settlement' ? request.attempt :
-        request.action === 'confirm-publication-return' ? request.submittedAt : undefined;
+        plan.action === 'confirm-publication-return' ? plan.publish.submittedAt : undefined;
       state.corrections = [...(state.corrections ?? []).slice(-49), {
         at: new Date().toISOString(), actor: user.username, action: commit.auditAction,
         articleId: state.binding?.articleId, confirmedAttempt,

@@ -4,6 +4,7 @@ import type { UserModel } from './types';
 
 // Internal commands. Attempt and receipt identities must be resolved server-side by the web adapter.
 const reference = z.string().regex(/^[^\p{Cc}]+$/u).refine(value => value.trim().length > 0);
+const submissionTime = z.iso.datetime();
 export const figshareAdminId = z.string().regex(/^[1-9][0-9]{0,19}$/);
 const command = z.discriminatedUnion('action', [
   z.strictObject({ action: z.literal('inspect'), oid: reference }),
@@ -91,6 +92,17 @@ export function hasSyncPolicy(state: FigshareSyncModel | null) {
   return Array.isArray(policies) && policies.some(policy => policy.kind === 'sync');
 }
 
+/** Only an identifiable, unobserved worker submission can be reviewed for return. */
+export function returnablePublication(state: FigshareSyncModel | null) {
+  const publish = state?.publish;
+  if (!publish || publish.outcome === 'observed' || publish.observedVersion != null ||
+      !figshareAdminId.safeParse(state?.binding?.articleId).success ||
+      !submissionTime.safeParse(publish.submittedAt).success ||
+      !Number.isSafeInteger(publish.generation) || publish.generation < 0 ||
+      !Number.isSafeInteger(publish.previousVersion) || publish.previousVersion < 0) return null;
+  return publish;
+}
+
 /** Local prerequisites, evaluated before proposing a correction and inside every store.change retry. */
 export function planCorrection(request: Correction, state: FigshareSyncModel | null) {
   const articleId = state?.binding?.articleId;
@@ -104,10 +116,11 @@ export function planCorrection(request: Correction, state: FigshareSyncModel | n
         throw new FigshareAdminError('metadata_mismatch');
       if (!hasPolicy) throw new FigshareAdminError('missing_sync_policy');
       return { ...request, policies };
-    case 'confirm-publication-return':
-      if (!articleId || !state?.publish?.submittedAt || state.publish.outcome === 'observed')
-        throw new FigshareAdminError('no_publication');
-      return { ...request, articleId, publish: state.publish };
+    case 'confirm-publication-return': {
+      const publish = returnablePublication(state);
+      if (!articleId || !publish) throw new FigshareAdminError('no_publication');
+      return { ...request, articleId, publish };
+    }
     case 'link':
     case 'relink': {
       if (state?.create && !articleId) throw new FigshareAdminError('unresolved_create');

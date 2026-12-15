@@ -212,6 +212,89 @@ describe('Figshare administration HTTP routes', function () {
     }
   });
 
+  it('rechecks the account article before clearing a reviewed return and never queues sync', async () => {
+    const oid = 'fa10-return-' + Date.now();
+    const url = '/default/rdmp/api/figshare-admin/records/' + oid;
+    const post = (suffix: string, body: object) => admin.post(url + '/' + suffix).set('X-CSRF-Token', csrf).send(body);
+    const store = new FigshareSyncStore(FigshareSync.getDatastore().manager);
+    const brandId = BrandingService.getDefault().id;
+    const calls: string[] = [];
+    const article = { id: 81004, account_id: 103, version: 3, is_public: true, published_date: '2026-01-01',
+      review_status: 'returned' };
+    const originalLock = config.article.curationLock;
+    config.article.curationLock = { enabled: true, statusField: 'review_status', targetValue: 'curating' };
+    const server = createServer((req, res) => {
+      calls.push(req.method + ' ' + req.url);
+      res.setHeader('Content-Type', 'application/json');
+      res.end(JSON.stringify(req.url === '/account' ? { id: 1 } : article));
+    });
+    await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
+    config.enabled = true;
+    config.connection.token = 'synthetic-loopback';
+    config.connection.baseUrl = 'http://127.0.0.1:' + (server.address() as AddressInfo).port;
+    try {
+      await Record.create({
+        redboxOid: oid, metaMetadata: { brandId, type: 'rdmp' }, metadata: { title: 'Return fixture' },
+        authorization: { view: ['admin'], edit: ['admin'], viewRoles: [], editRoles: [] }
+      });
+      await store.initialise(oid, brandId);
+      const before = await store.change(oid, row => {
+        row.status = 'repair_required';
+        row.binding = { namespace: config.connection.baseUrl, accountId: '1', ownerId: '103', articleId: '81004' };
+        row.publish = { generation: 17, previousVersion: 3, submittedAt: '2026-01-02T03:04:05.000Z',
+          outcome: 'uncertain', hash: 'synthetic-publication' };
+      });
+      const panel = (await admin.get(url).expect(200)).body.data;
+      const body = { snapshot: panel.snapshot, action: 'confirm-publication-return', reason: 'Support case 210',
+        arguments: {}, acknowledgements: { permanentReturn: true } };
+      assert.equal(panel.publish.confirmationRequired, true);
+      await post('previews', { ...body, arguments: { submittedAt: panel.publish.submittedAt } }).expect(400);
+      const refused = await post('previews', { ...body, acknowledgements: {} }).expect(422);
+      assert.equal(refused.body.errors[0].code, 'return_unconfirmed');
+      article.review_status = '';
+      assert.equal((await post('previews', body).expect(422)).body.errors[0].code, 'evidence_unmet');
+      article.review_status = 'returned';
+      article.version = 2;
+      assert.equal((await post('previews', body).expect(422)).body.errors[0].code, 'evidence_unmet');
+      article.version = 3;
+      const preview = (await post('previews', body).expect(200)).body.data;
+      assert.deepEqual(preview.before.publish, panel.publish);
+      assert.equal(preview.after.publish, null);
+      assert.deepEqual(preview.work, { kind: 'none', increment: 0 });
+      const id = { previewId: preview.previewId };
+      const applied = await post('apply', id).expect(200);
+      assert.deepEqual(applied.body.data, { state: 'applied', correctionRef: id.previewId, effect: 'publication_cleared', refresh: true });
+      assert.deepEqual((await post('outcome', id).expect(200)).body.data, applied.body.data);
+      const saved = await store.get(oid);
+      assert.equal(saved?.publish, undefined);
+      assert.deepEqual(saved?.work, before.work);
+      assert.equal(saved?.corrections?.[0].confirmedAttempt, before.publish!.submittedAt);
+
+      const next = await store.change(oid, row => {
+        row.publish = { ...before.publish!, submittedAt: '2026-01-03T03:04:05.000Z' };
+      });
+      const snapshot = (await admin.get(url).expect(200)).body.data.snapshot;
+      const second = await post('previews', { ...body, snapshot }).expect(200);
+      article.version++;
+      const secondId = { previewId: second.body.data.previewId };
+      const blocked = await post('apply', secondId).expect(422);
+      assert.equal(blocked.body.errors[0].code, 'newer_version_visible');
+      assert.match(blocked.body.errors[0].title, /A newer version is visible/);
+      assert.deepEqual((await post('outcome', secondId).expect(200)).body.data, { state: 'rejected', code: 'newer_version_visible' });
+      assert.deepEqual((await store.get(oid))?.publish, next.publish);
+      assert.deepEqual(calls, Array(6).fill(['GET /account', 'GET /account/articles/81004']).flat());
+    } finally {
+      config.article.curationLock = originalLock;
+      config.enabled = false;
+      config.connection.token = '';
+      config.connection.baseUrl = '';
+      server.close();
+      await FigshareSync.getDatastore().manager.collection('figshareadminpreview').deleteMany({ oid });
+      await store.collection.deleteOne({ oid });
+      await Record.destroy({ redboxOid: oid });
+    }
+  });
+
   it('handles malformed JSON without exposing parser details or disabled routes', async () => {
     for (const [suffix] of cases) {
       const post = () => admin.post(root + '/' + suffix).accept('json').type('json')

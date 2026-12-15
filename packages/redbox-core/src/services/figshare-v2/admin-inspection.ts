@@ -1,7 +1,7 @@
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
 import type { RecordModel } from './types';
 import type { FigshareSyncModel } from '../../model/storage/FigshareSyncModel';
-import { checkAdminState, FigshareAdminError, figshareAdminId, hasSyncPolicy,
+import { checkAdminState, FigshareAdminError, figshareAdminId, hasSyncPolicy, returnablePublication,
   type CorrectionEffect, type FigshareAdminAction, type FigshareAdminPrincipal } from './admin-decision';
 import { inspectionSchema, reviewDetails, snapshotReference, panelAction, waitingReason, type FigshareInspection, type PanelBlock,
   type DraftReconciliation } from './admin-panel';
@@ -125,21 +125,40 @@ function displayText(view: LocalView) {
   };
 }
 
+function publicationDetails(publish: FigshareSyncModel['publish']) {
+  return publish ? {
+    generation: publish.generation, submittedAt: instant(publish.submittedAt), previousVersion: publish.previousVersion,
+    observedVersion: publish.observedVersion ?? null, outcome: publish.outcome,
+    confirmationRequired: publish.outcome !== 'rejected' && publish.outcome !== 'observed'
+  } : null;
+}
+
 export function projectReview(view: View, username: string, effect: CorrectionEffect) {
   const { record, state } = view;
   const text = displayText(view);
   const actor = text(username, 'actor');
   if (!actor) throw new FigshareAdminError('evidence_unmet');
-  if (effect.action !== 'resume' || !state) throw new FigshareAdminError('action_unavailable');
+  if (!state) throw new FigshareAdminError('action_unavailable');
+  const target = { oid: record.redboxOid, title: text(record.metadata?.title), articleId: state.binding?.articleId ?? null };
+  const current = { status: localStatus(view).status, syncRequested: state.work.sync.requested };
+  if (effect.action === 'confirm-publication-return') {
+    return safeResult(view, reviewDetails.parse({
+      action: effect.action, actor, target,
+      before: { ...current, publish: publicationDetails(state.publish) }, after: { ...current, publish: null },
+      checks: ['record_access', 'account_verified', 'article_verified', 'no_newer_version', 'curation_unlocked'],
+      warnings: effect.confirmationRequired ? ['return_relies_on_confirmation'] : [],
+      work: { kind: effect.work, increment: 0 }, nextStep: 'resume_separately'
+    }));
+  }
+  if (effect.action !== 'resume') throw new FigshareAdminError('action_unavailable');
   const before = {
-    status: localStatus(view).status, syncRequested: state.work.sync.requested,
+    ...current,
     pendingCreation: !!state.create && !state.binding?.articleId,
     pendingPublication: !!state.publish && state.publish.outcome !== 'observed',
     pendingMetadata: !!state.pendingMetadata, fileReceipts: state.receipts.length
   };
   return safeResult(view, reviewDetails.parse({
-    action: effect.action, actor,
-    target: { oid: record.redboxOid, title: text(record.metadata?.title), articleId: state.binding?.articleId ?? null },
+    action: effect.action, actor, target,
     before, after: { ...before, status: 'queued', syncRequested: before.syncRequested + 1 },
     checks: ['record_access', 'sync_policy', 'account_verified'],
     warnings: ['evidence_retained', 'repair_possible'], work: { kind: effect.work, increment: 1 }, nextStep: 'await_worker'
@@ -259,7 +278,7 @@ export async function inspectFigshareAdmin(principal: FigshareAdminPrincipal, oi
   const actionBlocks: Record<FigshareAdminAction, PanelBlock> = {
     inspect: null, reconcile: context ?? (unresolved ? null : 'no_unresolved_create'),
     resume: blocked ?? (legacyCreate ? 'uncertain_legacy_create' : policy),
-    'confirm-publication-return': blocked ?? (articleId && unobserved && publish.submittedAt ? null : 'no_publication'),
+    'confirm-publication-return': blocked ?? (returnablePublication(state) ? null : 'no_publication'),
     'confirm-metadata-settlement': blocked ?? (articleId && metadata?.attempt && metadata.articleId === articleId ? policy : 'metadata_mismatch'),
     link: bindingBlock ?? (articleId ? 'relink_required' : null),
     relink: bindingBlock ?? (!articleId ? 'no_binding' : unobserved ? 'uncertain_publication' :
@@ -303,10 +322,7 @@ export async function inspectFigshareAdmin(principal: FigshareAdminPrincipal, oi
         intent && intent.readiness !== 'abandoned' ? 'imported' : 'none', sourceGeneration: intent?.generation ?? null,
       ...guidance()
     },
-    publish: publish ? {
-      generation: publish.generation, submittedAt: instant(publish.submittedAt), previousVersion: publish.previousVersion,
-      observedVersion: publish.observedVersion ?? null, outcome: publish.outcome
-    } : null,
+    publish: publicationDetails(publish),
     pendingMetadata: !!metadata
   }));
 }

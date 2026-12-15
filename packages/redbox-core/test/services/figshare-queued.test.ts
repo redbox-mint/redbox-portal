@@ -1353,6 +1353,43 @@ mongoDescribe('Figshare durable worker against Mongo and controlled HTTP', funct
       assert.equal(publishPosts(), 2);
     });
   }
+  it('retains the version floor through a refused reset and resume when an older publication reappears', async () => {
+    const oid = 'record-1';
+    published = true;
+    await run();
+    const first = { ...articles[0] };
+    assert.equal(first.version, 2);
+    published = false;
+    await seed(2);
+    await run();
+    const before = await store.get(oid);
+    assert.equal(before.publish.previousVersion, 2);
+    assert.equal(before.publish.outcome, 'accepted');
+
+    Object.assign(articles[0], { version: 1, is_public: false });
+    await assert.rejects(figshareAdmin({ action: 'reset-publish', oid, username: 'admin', apply: true,
+      confirmedReturn: before.publish.submittedAt }), /verify Figshare evidence/);
+    assert.deepEqual(await store.get(oid), before);
+    await admin('resume', true);
+    await run();
+    assert.deepEqual((await store.get(oid)).publish, before.publish);
+
+    Object.assign(articles[0], first);
+    await store.change(oid, (row: FigshareSyncModel) => { row.work.observe.dueAt = 1; });
+    await run();
+    assert.deepEqual((await store.get(oid)).publish, before.publish);
+    assert.equal(publishPosts(), 2);
+
+    // A genuinely newer version settles generation 2 and sets the next submission floor.
+    articles[0].version = 3;
+    await seed(3);
+    await run();
+    const next = (await store.get(oid)).publish;
+    assert.equal(next.generation, 3);
+    assert.equal(next.previousVersion, 3);
+    assert.equal(next.outcome, 'accepted');
+    assert.equal(publishPosts(), 3);
+  });
   it('resubmits after a curator returns a private article for changes', async () => {
     config.article.curationLock = { enabled: true, statusField: 'status', targetValue: 'curating' };
     await run();

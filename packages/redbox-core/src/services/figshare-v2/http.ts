@@ -226,8 +226,8 @@ async function requestWithRetry<T = Record<string, unknown>>(config: FigsharePub
       logEvent(retryable && attempt < attempts ? 'warn' : 'error', `Figshare V2 request failed ${method} ${path}`, runContext, {
         attempt,
         status,
-        // Administrative recovery errors can echo provisional titles and creation tokens.
-        ...(execution?.recovery && runContext.triggerSource === 'admin' ? {} :
+        // Administrative reads can echo private article details, provisional titles and creation tokens.
+        ...(runContext.triggerSource === 'admin' ? {} :
           describeFigshareHttpFailure(axiosErr, config.connection.token))
       });
       if (!retryable || attempt === attempts) {

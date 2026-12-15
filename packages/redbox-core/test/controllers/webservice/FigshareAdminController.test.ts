@@ -734,6 +734,176 @@ mongoDescribe('Figshare administration web authority', function () {
     });
   });
 
+  describe('reviewed publication return', () => {
+    const oid = adminOids.publication;
+    const action = 'confirm-publication-return';
+    const path = '/account/articles/51';
+    beforeEach(() => { readsAllowed = true; });
+    async function inspect(id: string = oid) {
+      return inspectionSchema.parse((await call('inspect', { oid: id })).body?.data);
+    }
+    const input = (snapshot: string) => ({ ...resume, action, snapshot, acknowledgements: { permanentReturn: true } });
+    async function review() {
+      const body = input((await inspect()).snapshot);
+      const result = await call('preview', { oid, body });
+      assert.equal(result.status, 200, result.code);
+      return reviewSchema.parse(result.body?.data);
+    }
+    const apply = (previewId: string) => call('apply', { oid, body: { previewId } });
+    const outcome = (previewId: string) => call('outcome', { oid, body: { previewId } });
+
+    it('rejects client submission details and requires a reason and permanent return for every ambiguous outcome', async () => {
+      for (const value of ['submitted', 'accepted', 'uncertain'] as const) {
+        await f.store.change(oid, state => { state.publish!.outcome = value; });
+        const panel = await inspect();
+        assert.equal(panel.publish?.confirmationRequired, true);
+        const body = input(panel.snapshot);
+        for (const extra of [{ submittedAt: panel.publish?.submittedAt }, { generation: 17 }, { previousVersion: 3 }]) {
+          assert.equal((await call('preview', { oid, body: { ...body, arguments: extra } })).status, 400);
+          assert.equal((await call('preview', { oid, body: { ...body, ...extra } })).status, 400);
+        }
+        assert.equal((await call('preview', { oid, body: { ...body, reason: '  ' } })).status, 400);
+        const refused = await call('preview', { oid, body: { ...body, acknowledgements: {} } });
+        assert.equal(refused.status, 422);
+        assert.equal(refused.code, 'return_unconfirmed');
+      }
+      assert.deepEqual(f.requests, []);
+      assert.equal(await db.collection('figshareadminpreview').countDocuments(), 0);
+    });
+
+    it('blocks observed and unbound requests locally, even with an acknowledgement', async () => {
+      await f.store.change(oid, row => { delete row.binding; });
+      for (const id of [oid, adminOids.observed]) {
+        const panel = await inspect(id);
+        assert.equal(panel.actionBlocks[action], 'no_publication');
+        assert.ok(!panel.availableActions.includes(action));
+        const denied = await call('preview', { oid: id, body: input(panel.snapshot) });
+        assert.equal(denied.status, 422);
+        assert.equal(denied.code, 'no_publication');
+      }
+      assert.deepEqual(f.requests, []);
+    });
+
+    for (const rejected of [false, true]) {
+      it('clears only the reviewed request after ' + (rejected ? 'worker rejection' : 'permanent return') + ', with resume separate', async () => {
+        f.config.impersonation.enabled = true;
+        f.config.impersonation.operations.read = 'owner';
+        await f.store.change(oid, row => {
+          if (rejected) row.publish!.outcome = 'rejected';
+          row.pendingMetadata = { attempt: 'synthetic-put', hash: 'synthetic-hash', articleId: '51' };
+          row.receipts = [{ ...f.receipt, articleId: '51' }];
+        });
+        const before = await f.store.get(oid);
+        assert.ok(before?.publish);
+        const panel = await inspect();
+        assert.equal(panel.actionBlocks[action], null);
+        assert.deepEqual(panel.publish, { generation: 17, previousVersion: 3, submittedAt: before.publish.submittedAt,
+          observedVersion: null, outcome: before.publish.outcome, confirmationRequired: !rejected });
+        const body = { ...input(panel.snapshot), acknowledgements: rejected ? {} : { permanentReturn: true } };
+        assert.equal((await call('preview', { oid, body: { ...body, reason: '' } })).status, 400);
+        const preview = await call('preview', { oid, body });
+        const data = reviewSchema.parse(preview.body?.data);
+        assert.equal(data.action, action);
+        assert.deepEqual(data.before, { status: before.status, syncRequested: 1, publish: panel.publish });
+        assert.deepEqual(data.after, { ...data.before, publish: null });
+        assert.deepEqual(data.work, { kind: 'none', increment: 0 });
+        assert.deepEqual(data.warnings, rejected ? [] : ['return_relies_on_confirmation']);
+        assert.equal(data.nextStep, 'resume_separately');
+        assert.deepEqual(await f.store.get(oid), before);
+        const { previewId } = data;
+        const saved = await apply(previewId);
+        const recovered = await outcome(previewId);
+        const expected = { state: 'applied', effect: 'publication_cleared', correctionRef: previewId, refresh: true };
+        assert.deepEqual(saved.body?.data, expected);
+        assert.deepEqual(recovered.body?.data, expected);
+        assert.deepEqual((await apply(previewId)).body?.data, expected);
+        const { paths } = buildOpenApiDocument(figshareAdminApiRoutes, { title: 'Figshare', version: '1' });
+        const ajv = new Ajv({ validateFormats: false });
+        for (const [route, response] of [['preview', preview], ['apply', saved], ['outcome', recovered]] as const) {
+          const operation = paths[routeFor(route).path.replace(/:(\w+)/g, '{$1}')].post as {
+            responses: Record<string, { content: { 'application/json': { schema: object } } }>;
+          };
+          assert.ok(ajv.validate(operation.responses[200].content['application/json'].schema, response.body), ajv.errorsText());
+          assert.doesNotMatch(JSON.stringify(response.body), /synthetic-|Case 123|policyId|attempt|condition|snapshot|accountId/);
+        }
+        assert.deepEqual(f.requests.map(r => [r.path, r.owner]), [
+          ['/account', null], [path, '101'], ['/account', null], [path, '101']
+        ]);
+        const after = await f.store.get(oid);
+        assert.ok(after);
+        const { publish, ...retained } = before;
+        assert.deepEqual(after, { ...retained, revision: after.revision, corrections: after.corrections });
+        assert.equal(after.corrections?.length, 1);
+        assert.equal(after.corrections[0].confirmedAttempt, publish.submittedAt);
+        assert.equal(after.corrections[0].reason, body.reason);
+        assert.deepEqual(after.corrections[0].attestations, rejected ? [] : ['permanentReturn']);
+        const fresh = await inspect();
+        assert.equal(fresh.publish, null);
+        assert.equal(fresh.history.corrections[0].result, 'publication_cleared');
+        const next = await call('preview', { oid, body: { ...resume, snapshot: fresh.snapshot } });
+        const nextId = reviewSchema.parse(next.body?.data).previewId;
+        assert.equal((await apply(nextId)).status, 200);
+        assert.equal((await f.store.get(oid))?.work.sync.requested, 2);
+      });
+    }
+
+    for (const change of [{ submittedAt: '2026-01-02T03:04:05.001Z' }, { generation: 18 }, { previousVersion: 4 }]) {
+      it('rejects a replacement with only ' + Object.keys(change)[0] + ' changed at the same revision', async () => {
+        const { previewId } = await review();
+        const before = await f.store.get(oid);
+        assert.ok(before?.publish);
+        const publish = { ...before.publish, ...change };
+        await f.store.collection.updateOne({ oid }, { $set: { publish } });
+        const result = await apply(previewId);
+        assert.equal(result.status, 409);
+        assert.equal(result.code, 'stale_snapshot');
+        assert.deepEqual((await outcome(previewId)).body?.data, { state: 'rejected', code: 'stale_snapshot' });
+        assert.deepEqual(await f.store.get(oid), { ...before, publish });
+        assert.deepEqual(f.requests.map(r => r.path), ['/account', path]);
+      });
+    }
+
+    for (const [code, change, status] of [
+      ['newer_version_visible', { version: 4, is_public: true, published_date: '2026-01-03' }, 200],
+      ['newer_version_visible', { version: 4 }, 200],
+      ['newer_version_visible', { version: '4' }, 200],
+      ['evidence_unmet', { version: 2 }, 200],
+      ['evidence_unmet', { version: '2' }, 200],
+      ['curation_locked', { status: 'curating' }, 200],
+      ['evidence_unmet', { status: undefined }, 200],
+      ['evidence_unmet', { status: null }, 200],
+      ['evidence_unmet', { status: { value: 'curating' } }, 200],
+      ['evidence_unmet', { status: ' ' }, 200],
+      ['evidence_unmet', { status: 'curating ' }, 200],
+      ['owner_mismatch', { account_id: 102 }, 200],
+      ['article_mismatch', { id: 52 }, 200],
+      ['article_inaccessible', {}, 403],
+      ['evidence_unmet', { version: null }, 200],
+      ['provider_unavailable', {}, 503]
+    ] as const) {
+      it('retains the request on ' + code + ' after preview ' + JSON.stringify(change), async () => {
+        const before = await f.store.get(oid);
+        const { previewId } = await review();
+        f.remote.failures.set(path, { status, body: { ...f.remote.articles.publication, ...change, message: 'private-provider-message' } });
+        const result = await apply(previewId);
+        assert.equal(result.status, status === 503 ? 503 : 422);
+        assert.equal(result.code, code);
+        const recovered = await outcome(previewId);
+        assert.deepEqual(recovered.body?.data, { state: 'rejected', code });
+        const after = await f.store.get(oid);
+        assert.deepEqual(after, { ...before, revision: after?.revision });
+        const blocked = await call('preview', { oid, body: input((await inspect()).snapshot) });
+        assert.equal(blocked.code, code);
+        assert.equal(blocked.status, result.status);
+        assert.equal(await db.collection('figshareadminpreview').countDocuments({ oid }), 1);
+        assert.deepEqual(await f.store.get(oid), after);
+        const log = f.services.sails.log;
+        assert.doesNotMatch(JSON.stringify([result.body, recovered.body, blocked.body, log.error.args, log.warn.args]),
+          /private-provider-message/);
+      });
+    }
+  });
+
   describe('authorised Figshare queue', () => {
     const oid = adminOids;
     const reads: CommandStartedEvent[] = [];

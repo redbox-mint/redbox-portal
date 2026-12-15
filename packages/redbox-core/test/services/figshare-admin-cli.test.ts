@@ -289,18 +289,17 @@ mongoDescribe('Figshare administration CLI baseline', function () {
     assert.deepEqual(f.requests.map(r => r.path), Array(3).fill(['/account', '/account/articles/51']).flat());
   });
   it('reset accepts definitive rejection without a flag', async () => {
-    await f.store.change(oid.publication, s => { s.publish!.outcome = 'rejected'; });
+    const before = await f.store.change(oid.publication, s => { s.publish!.outcome = 'rejected'; });
     const saved = await repair(command('reset-publish', oid.publication));
     assert.equal(saved.publish, undefined);
+    assert.equal(saved.corrections![0].confirmedAttempt, before.publish!.submittedAt);
     assert.equal(saved.nextActionAt, null);
   });
-  it('reset records a stale confirmation for a rejected request', async () => {
+  it('reset refuses a stale confirmation even for a rejected request', async () => {
     const stale = '2025-12-01T00:00:00.000Z';
     const row = await f.store.change(oid.publication, s => { s.publish!.outcome = 'rejected'; });
     assert.notEqual(row.publish!.submittedAt, stale);
-    const saved = await repair(command('reset-publish', oid.publication, '--confirmed-return', stale));
-    assert.equal(saved.publish, undefined);
-    assert.equal(saved.corrections![0].confirmedAttempt, stale);
+    await refuse(command('reset-publish', oid.publication, '--confirmed-return', stale), /confirmed-return/);
   });
   it('reset refuses missing confirmation, curation and a newer publication', async () => {
     const args = command('reset-publish', oid.publication);
@@ -313,6 +312,26 @@ mongoDescribe('Figshare administration CLI baseline', function () {
     Object.assign(article, { status: 'public', is_public: true, published_date: '2026-02-01', version: 4 });
     await refuse(confirmed, /published the article/);
     await refuse(command('reset-publish', oid.observed), /No unconfirmed/);
+  });
+  it('reset requires the same accessible owner and version evidence as the web review', async () => {
+    const args = command('reset-publish', oid.publication, '--confirmed-return', (await state(oid.publication)).publish!.submittedAt);
+    const article = f.remote.articles.publication;
+    const path = '/account/articles/51';
+    f.remote.failures.set(path, { status: 403, body: {} });
+    await refuse(args, /could not be accessed/);
+    for (const [change, reason] of [
+      [{ account_id: 102 }, /owner/],
+      [{ id: 52 }, /identity/],
+      [{ version: null }, /verify Figshare evidence/],
+      [{ version: 2 }, /verify Figshare evidence/],
+      [{ status: undefined }, /verify Figshare evidence/],
+      [{ status: null }, /verify Figshare evidence/],
+      [{ status: { value: 'curating' } }, /verify Figshare evidence/],
+      [{ version: 4 }, /published the article/]
+    ] as const) {
+      f.remote.failures.set(path, { status: 200, body: { ...article, ...change } });
+      await refuse(args, reason);
+    }
   });
 
   const target = { articleId: 55, ownerId: '101', publication: false };
