@@ -13,16 +13,26 @@ export function brandRoleNames(brand: { id?: unknown } | null | undefined, user:
   });
 }
 
+export type BrandRoleLookup = (brand: BrandingModel, name: string) => { id?: string | number } | null | undefined;
+
+export function isRoleId(value: unknown): value is string | number {
+  return typeof value === 'string' ? value.trim().length > 0 : typeof value === 'number' && Number.isFinite(value);
+}
+
 export function hasBrandRole(
   brand: BrandingModel,
   user: { roles?: unknown } | null | undefined,
-  allowedRoles?: readonly string[]
+  allowedRoles?: readonly string[],
+  resolveRole: BrandRoleLookup = (activeBrand, name) => RolesService.getRole(activeBrand, name)
 ): boolean {
   if (allowedRoles == null) return true;
-  if (!Array.isArray(allowedRoles) || !brand?.id || !Array.isArray(user?.roles)) return false;
+  if (!Array.isArray(allowedRoles) || !brand?.id || !isRoleId(brand.id) || !Array.isArray(user?.roles)) return false;
   const actorRoles: unknown[] = user.roles;
   return allowedRoles.some(name => {
-    const id = RolesService.getRole(brand, name)?.id;
-    return !!id && actorRoles.some(role => role && typeof role === 'object' && 'id' in role && role.id === id);
+    if (typeof name !== 'string' || !name.trim()) return false;
+    const id = resolveRole(brand, name)?.id;
+    return !!id && isRoleId(id) && actorRoles.some(role =>
+      role && typeof role === 'object' && !Array.isArray(role) && 'id' in role && role.id === id
+    );
   });
 }

@@ -1,3 +1,4 @@
+import { isRoleId, type BrandRoleLookup } from '../BrandRoleAuthorization';
 import type { BrandingModel } from '../model';
 import type { ReportingPrincipal, ReportingUser } from './types';
 import { ReportingError } from './types';
@@ -16,14 +17,16 @@ export function recordRoleNames(brand: BrandingModel, roles: readonly RoleIdenti
   });
 }
 const values = (value: unknown): unknown[] => (Array.isArray(value) ? value : value == null ? [] : [value]);
+export const canonicalBrandRole: BrandRoleLookup = (brand, name) =>
+  Array.isArray(brand?.roles) ? brand.roles.find(role => role?.name === name) : undefined;
+
 export function recordHasAccess(
   brand: BrandingModel,
-  username: string,
-  roles: readonly RoleIdentity[],
+  username: unknown,
+  roles: readonly unknown[],
   record: Record<string, unknown>,
   editOnly = false,
-  resolveRole: (brand: BrandingModel, name: string) => RoleIdentity | undefined = (activeBrand, name) =>
-    activeBrand.roles?.find(role => role.name === name)
+  resolveRole: BrandRoleLookup = canonicalBrandRole
 ): boolean {
   const auth =
     record.authorization && typeof record.authorization === 'object'
@@ -31,11 +34,17 @@ export function recordHasAccess(
       : undefined;
   const permission = (name: string) => values(auth ? auth[name] : record[`authorization_${name}`]);
   return (
-    ['edit', ...(editOnly ? [] : ['view'])].some(kind => permission(kind).some(value => value === username)) ||
+    (typeof username === 'string' && username.trim().length > 0 &&
+      ['edit', ...(editOnly ? [] : ['view'])].some(kind => permission(kind).some(value => value === username))) ||
     ['editRoles', ...(editOnly ? [] : ['viewRoles'])].some(kind =>
       permission(kind).some(value => {
-        const role = resolveRole(brand, String(value));
-        return role && roles.some(owned => String(owned.id) === String(role.id));
+        // The grid also stores numeric and boolean JSON scalars as role names.
+        if (typeof value !== 'boolean' && !isRoleId(value)) return false;
+        const id = resolveRole(brand, String(value))?.id;
+        return isRoleId(id) && Array.isArray(roles) && roles.some((owned: unknown) =>
+          owned && typeof owned === 'object' && !Array.isArray(owned) && 'id' in owned &&
+          isRoleId(owned.id) && String(owned.id) === String(id)
+        );
       })
     )
   );

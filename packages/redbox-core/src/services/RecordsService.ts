@@ -37,7 +37,8 @@ import { assertRecordFieldPaths } from '../RecordWriteOptions';
 // with this program; if not, write to the Free Software Foundation, Inc.,
 // 51 Franklin Street, Fifth Floor, Boston, MA 02110-1301 USA.
 
-import { recordHasAccess, recordRoleNames } from '../reporting/authorization';
+import * as recordAccess from '../records/access';
+import { recordRoleNames } from '../reporting/authorization';
 import { of, from, mergeMap as flatMap, firstValueFrom, throwError } from 'rxjs';
 import { concatMap, last, catchError } from 'rxjs/operators';
 
@@ -2611,11 +2612,7 @@ export namespace Services {
     }
 
     public hasTransitionRoleAuthorization(step: unknown, user: AnyRecord | null | undefined, brand: BrandingModel): boolean {
-      const configured = _.get(step, 'config.authorization.transitionRoles') as unknown;
-      // An empty transition list historically means unrestricted. A role name
-      // alone on the actor cannot establish membership in the active brand.
-      if (configured == null || (Array.isArray(configured) && configured.length === 0)) return true;
-      return Array.isArray(configured) && hasBrandRole(brand, user, configured.filter(role => typeof role === 'string'));
+      return recordAccess.hasTransitionRoleAuthorization(step, user, brand, (activeBrand, name) => RolesService.getRole(activeBrand, name));
     }
 
     private authorizeWorkflowGuard(
@@ -8405,10 +8402,7 @@ export namespace Services {
      *
      */
     public hasViewAccess(brand: unknown, user: AnyRecord, roles: object[], record: AnyRecord): boolean {
-      return recordHasAccess(
-        brand as BrandingModel, String(user.username ?? ''), roles as Array<{ id: string }>, record, false,
-        (activeBrand, name) => RolesService.getRole(activeBrand, name)
-      );
+      return recordAccess.hasViewAccess(brand, user, roles, record, (activeBrand, name) => RolesService.getRole(activeBrand, name));
     }
 
     /**
@@ -8416,10 +8410,7 @@ export namespace Services {
      *
      */
     public hasEditAccess(brand: unknown, user: AnyRecord, roles: AnyRecord[], record: AnyRecord): boolean {
-      return recordHasAccess(
-        brand as BrandingModel, String(user.username ?? ''), roles as Array<{ id: string }>, record, true,
-        (activeBrand, name) => RolesService.getRole(activeBrand, name)
-      );
+      return recordAccess.hasEditAccess(brand, user, roles, record, (activeBrand, name) => RolesService.getRole(activeBrand, name));
     }
 
     public searchFuzzy(
