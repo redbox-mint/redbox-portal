@@ -1,6 +1,6 @@
 import { figshareAdminPreviewInput, type FigshareAdminPreviewInput } from '../../api-routes/groups/figshare-admin';
 import { FigshareAdminError, settleableMetadata, type FigshareAdminPrincipal } from './admin-decision';
-import { loadAdminView } from './admin-inspection';
+import { loadAdminView, resolveAdminReceipt } from './admin-inspection';
 import type { FigsharePreviewOutcome } from './admin-preview-store';
 import { loadFigshareAdminRecord, reviewCorrection } from './admin-record';
 
@@ -15,11 +15,18 @@ export function adminPreviews(principal: FigshareAdminPrincipal, oid: string) {
       const parsed = figshareAdminPreviewInput.safeParse(input);
       if (!parsed.success) throw new FigshareAdminError('invalid_input');
       const command = parsed.data;
-      const { record, state } = await loadAdminView(principal, oid, command.snapshot);
+      const view = await loadAdminView(principal, oid, command.snapshot);
+      const { record, state } = view;
       const pending = command.action === 'confirm-metadata-settlement' ? settleableMetadata(state) : null;
       if (command.action === 'confirm-metadata-settlement' && !pending) throw new FigshareAdminError('metadata_mismatch');
       const review = { input: command, syncRevision: state?.revision ?? null, actor: principal.user.username,
         ...(pending && { settlement: { attempt: pending.attempt, articleId: pending.articleId } }) };
+      if (!verified && (command.action === 'bind-file' || command.action === 'resume-upload')) {
+        const receipt = resolveAdminReceipt(view, command.arguments.receiptRef);
+        verified = await reviewCorrection(record, state, { oid, action: command.action,
+          receipt: receipt.key, fileId: command.arguments.fileId });
+        await loadAdminView(principal, oid, command.snapshot);
+      }
       if (!verified && (command.action === 'resume' || command.action === 'link' || command.action === 'relink')) {
         verified = await reviewCorrection(record, state, command.action === 'resume' ? { oid, action: command.action } :
           { oid, action: command.action, ...command.arguments });
@@ -28,7 +35,7 @@ export function adminPreviews(principal: FigshareAdminPrincipal, oid: string) {
       if (!verified) return store.insert(scope, review);
       if (verified.effect.action !== command.action) throw new FigshareAdminError('invalid_input');
       const { accountId, binding, effect } = verified;
-      return store.insert(scope, { ...review, accountId,
+      return store.insert(scope, { ...review, accountId, ...(verified.file && { file: verified.file }),
         ...(effect.action === 'link' || effect.action === 'relink' ? {
           binding, observation: { publication: effect.publication, embargoed: effect.embargoed }
         } : {}) });

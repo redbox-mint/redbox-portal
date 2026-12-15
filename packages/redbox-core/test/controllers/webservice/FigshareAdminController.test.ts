@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { createHmac, randomBytes, randomUUID } from 'node:crypto';
+import { createHash, createHmac, randomBytes, randomUUID } from 'node:crypto';
 import Ajv from 'ajv';
 import { Decimal128, Double, Int32, Long, MongoClient, ObjectId, type CommandStartedEvent, type Db, type Document } from 'mongodb';
 import { of } from 'rxjs';
@@ -720,19 +720,264 @@ mongoDescribe('Figshare administration web authority', function () {
       assert.deepEqual((await outcome(oid, previewId)).body?.data, { state: 'expired' });
       assert.equal(f.requests.length, 1);
     });
+  });
 
-    it('keeps later corrections unavailable even if an internal preview already exists', async () => {
-      const oid = adminOids.metadata;
-      const command = { ...await input(oid), action: 'bind-file' as const, arguments: { receiptRef: 'choice', fileId: '91' } };
-      const result = await call('preview', { oid, body: command });
-      assert.equal(result.status, 503);
-      assert.equal(result.code, 'action_unavailable');
-      const before = await f.store.get(oid);
-      const scope = { userId: f.users.admin.id, brandId: f.home.id, oid };
-      const { previewId } = await previews.insert(scope, { input: command, syncRevision: before!.revision });
-      assert.equal((await apply(oid, previewId)).code, 'action_unavailable');
-      assert.equal((await previews.lookup(scope, previewId))?.state, 'ready');
-      assert.deepEqual(await f.store.get(oid), before);
+  describe('reviewed managed file repairs', () => {
+    const oid = adminOids.upload;
+    const actions = ['bind-file', 'resume-upload'] as const;
+    const inspect = async () => inspectionSchema.parse((await call('inspect', { oid })).body?.data);
+    const apply = (previewId: string) => call('apply', { oid, body: { previewId } });
+    const outcome = (previewId: string) => call('outcome', { oid, body: { previewId } });
+    async function input(action: typeof actions[number]) {
+      const { snapshot, receipts } = await inspect();
+      return { ...resume, snapshot, action, arguments: { receiptRef: receipts[0]?.receiptRef ?? 'missing', fileId: '91' },
+        acknowledgements: action === 'bind-file' ? {} : { uploaderStopped: true } };
+    }
+    function complete() {
+      Object.assign(f.remote.file, { status: 'completed', computed_md5: f.receipt.md5!.toUpperCase(), supplied_md5: 'ignored' });
+    }
+    beforeEach(() => { readsAllowed = true; });
+
+    for (const action of actions) {
+      it(action + ' verifies only the selected file twice and queues one sync with safe review outcomes', async () => {
+        const bind = action === 'bind-file';
+        if (bind) complete();
+        f.config.impersonation.enabled = true;
+        f.config.impersonation.operations.assets = 'owner';
+        f.config.impersonation.operations.read = 'owner';
+        const secret = 'https://private/upload?signed=secret';
+        Object.assign(f.remote.file, { upload_url: secret, download_url: secret });
+        const before = await f.store.change(oid, row => {
+          const selected = row.receipts[0];
+          selected.fingerprint = 'private-fingerprint';
+          selected.downloadUrl = secret;
+          selected.name = '/storage/private/name';
+          if (bind) selected.state = 'initialising';
+          row.receipts.push({ ...f.receipt, key: 'private-other-key', fileId: '92' });
+        });
+        const panel = await inspect();
+        assert.deepEqual(panel.receipts[0].availableActions, actions);
+        const body = await input(action);
+        const response = await call('preview', { oid, body });
+        assert.equal(response.status, 200, response.code);
+        const review = reviewSchema.parse(response.body?.data);
+        assert.equal(review.action, action);
+        assert.equal(review.target.articleId, '54');
+        assert.deepEqual(review.before, { status: 'repair_required', syncRequested: 1, name: null, size: f.receipt.size,
+          fileId: '91', state: bind ? 'initialising' : 'uploading', resumeApproved: false });
+        assert.deepEqual(review.after, { ...review.before, status: 'queued', syncRequested: 2, fileId: '91',
+          state: bind ? 'available' : 'uploading', resumeApproved: !bind });
+        assert.deepEqual(review.checks.slice(-3), ['file_id_matched', 'file_size_matched', 'checksum_matched']);
+        assert.deepEqual(review.work, { kind: 'sync', increment: 1 });
+        const { paths } = buildOpenApiDocument(figshareAdminApiRoutes, { title: 'Figshare', version: '1' });
+        const path = routeFor('preview').path.replace(/:(\w+)/g, '{$1}');
+        const operation = paths[path].post as { responses: Record<string, { content: { 'application/json': { schema: object } } }> };
+        const ajv = new Ajv({ validateFormats: false });
+        assert.ok(ajv.validate(operation.responses[200].content['application/json'].schema, response.body), ajv.errorsText());
+        assert.deepEqual(await f.store.get(oid), before);
+        const { previewId } = review;
+        const saved = await apply(previewId);
+        assert.deepEqual(saved.body?.data, { state: 'applied', correctionRef: previewId, effect: 'sync_queued', refresh: true });
+        assert.deepEqual((await apply(previewId)).body, saved.body);
+        assert.deepEqual((await outcome(previewId)).body, saved.body);
+        const row = await f.store.get(oid);
+        assert.deepEqual(row?.receipts, [{ ...before.receipts[0], fileId: '91', state: bind ? 'available' : 'uploading',
+          resumeApproved: !bind }, before.receipts[1]]);
+        assert.equal(row?.work.sync.requested, 2);
+        assert.ok(row.work.sync.dueAt);
+        assert.deepEqual(row.corrections?.[0].attestations, bind ? [] : ['uploaderStopped']);
+        const visible = JSON.stringify([panel, review, saved.body, await inspect()]);
+        for (const value of [secret, '/storage/', 'private-', f.receipt.key, f.receipt.md5!, f.receipt.digest])
+          assert.ok(!visible.includes(value));
+        const reads = ['/account', '/account/articles/54', '/account/articles/54/files/91'];
+        assert.deepEqual(f.requests.map(r => r.path), [...reads, ...reads]);
+        assert.ok(f.requests.filter(r => r.path !== '/account').every(r => r.owner === '101'));
+      });
+
+      it(action + ' refuses a different stored upload ID, a foreign selection and a missing policy before provider reads', async () => {
+        const body = await input(action);
+        const preview = (args: object) => call('preview', { oid, body: { ...body, arguments: args } });
+        assert.equal((await preview({ ...body.arguments, fileId: '92' })).code, 'receipt_mismatch');
+        assert.equal((await preview({ ...body.arguments, receiptRef: f.receipt.key })).code, 'receipt_mismatch');
+        const foreign = await inspect();
+        assert.equal((await preview({ ...body.arguments, receiptRef: foreign.receipts[0].receiptRef })).code, 'receipt_mismatch');
+        await f.store.change(oid, row => { row.work.sync.policies[0].kind = 'cleanup'; });
+        assert.equal((await inspect()).receipts[0].actionBlocks[action], 'missing_sync_policy');
+        assert.equal((await call('preview', { oid, body: await input(action) })).code, 'missing_sync_policy');
+        await f.store.change(oid, row => { row.receipts[0].articleId = '99'; });
+        assert.deepEqual((await inspect()).receipts, []);
+        assert.equal((await call('preview', { oid, body: await input(action) })).code, 'receipt_mismatch');
+        assert.deepEqual(f.requests, []);
+      });
+
+      it(action + ' cannot adopt a same-content curator file after losing the initialisation reply', async () => {
+        if (action === 'bind-file') complete();
+        Object.assign(f.remote.file, { name: 'independent-curator-copy.txt', article_id: 54 });
+        const before = await f.store.change(oid, row => {
+          row.receipts[0].state = 'initialising';
+          delete row.receipts[0].fileId;
+        });
+        const panel = await inspect();
+        assert.deepEqual(panel.receipts[0].availableActions, []);
+        assert.equal(panel.receipts[0].actionBlocks[action], 'file_identity_unknown');
+        assert.equal(panel.actionBlocks[action], 'file_identity_unknown');
+        assert.ok(!panel.availableActions.includes(action));
+        const refused = await call('preview', { oid, body: await input(action) });
+        assert.equal(refused.status, 422);
+        assert.equal(refused.code, 'file_identity_unknown');
+        assert.equal(await db.collection('figshareadminpreview').countDocuments({ oid }), 0);
+        assert.deepEqual(await f.store.get(oid), before);
+        assert.deepEqual(f.requests, []);
+      });
+
+      it(action + ' refuses an earlier review with a matching fingerprint but no recorded file ID under the lease', async () => {
+        const before = await f.store.change(oid, row => {
+          row.receipts[0].state = 'initialising';
+          delete row.receipts[0].fileId;
+        });
+        const { snapshot, receipts } = await inspect();
+        const command = { snapshot, reason: resume.reason, arguments: { receiptRef: receipts[0].receiptRef, fileId: '91' } };
+        const { previewId } = await previews.insert({ userId: f.users.admin.id, brandId: f.home.id, oid }, {
+          input: action === 'bind-file' ? { ...command, action, acknowledgements: {} } :
+            { ...command, action, acknowledgements: { uploaderStopped: true } },
+          syncRevision: before.revision, accountId: '1', actor: f.users.admin.username,
+          file: { articleId: '54', fileId: '91',
+            receiptFingerprint: createHash('sha256').update(JSON.stringify(before.receipts[0])).digest('base64url') }
+        });
+        assert.equal((await apply(previewId)).code, 'file_identity_unknown');
+        assert.deepEqual((await outcome(previewId)).body?.data, { state: 'rejected', code: 'file_identity_unknown' });
+        const saved = await f.store.get(oid);
+        assert.equal(saved?.leaseOwner, null);
+        assert.deepEqual(saved.receipts, before.receipts);
+        assert.deepEqual(saved.work, before.work);
+        assert.equal(saved.corrections, undefined);
+        assert.deepEqual(f.requests, []);
+      });
+
+      for (const state of ['deleting', 'available'] as const) {
+        it(action + ' blocks padded and numeric copies of a file ID on another ' + state + ' receipt', async () => {
+          const code = state === 'deleting' ? 'pending_file_delete' : 'receipt_mismatch';
+          for (const fileId of ['91', '091', 91, Long.fromNumber(91)]) {
+            await db.collection('figsharesync').updateOne({ oid }, {
+              $set: { receipts: [f.receipt, { ...f.receipt, key: 'other', fileId, state }] }
+            });
+            const panel = await inspect();
+            assert.deepEqual(panel.receipts[0].availableActions, []);
+            assert.equal(panel.receipts[0].actionBlocks[action], code);
+            assert.equal((await call('preview', { oid, body: await input(action) })).code, code);
+          }
+          assert.deepEqual(f.requests, []);
+        });
+      }
+
+      it(action + ' rejects unsafe or unrecognisable stored IDs on the selected or another receipt', async () => {
+        for (const fileId of ['0', 'abc', '9007199254740992', 91.5, Decimal128.fromString('91')]) {
+          const invalid = { ...f.receipt, key: 'invalid', fileId };
+          for (const receipts of [[invalid], [f.receipt, invalid]]) {
+            await db.collection('figsharesync').updateOne({ oid }, { $set: { receipts } });
+            assert.equal((await inspect()).receipts[0].actionBlocks[action], 'file_identity_unknown');
+            assert.equal((await call('preview', { oid, body: await input(action) })).code, 'file_identity_unknown');
+          }
+        }
+        assert.deepEqual(f.requests, []);
+      });
+
+      it(action + ' projects a safe numeric receipt ID as a string and preserves its identity on apply', async () => {
+        if (action === 'bind-file') complete();
+        await db.collection('figsharesync').updateOne({ oid }, { $set: { 'receipts.0.fileId': 91 } });
+        assert.equal((await inspect()).receipts[0].fileId, '91');
+        const review = reviewSchema.parse((await call('preview', { oid, body: await input(action) })).body?.data);
+        assert.ok(review.action === 'bind-file' || review.action === 'resume-upload');
+        assert.equal(review.before.fileId, '91');
+        assert.equal(review.after.fileId, '91');
+        assert.equal((await apply(review.previewId)).status, 200);
+        assert.equal((await f.store.get(oid))?.receipts[0].fileId, '91');
+      });
+
+      for (const change of ['receipt replacement', 'pending delete', 'policy loss', 'changed article']) {
+        it(action + ' rejects ' + change + ' between preview and apply without a revision bump', async () => {
+          if (action === 'bind-file') complete();
+          const { previewId } = reviewSchema.parse((await call('preview', { oid, body: await input(action) })).body?.data);
+          const edits = change === 'receipt replacement' ? { 'receipts.0.localId': 'new-source' } :
+            change === 'pending delete' ? { 'receipts.0.state': 'deleting' } :
+            change === 'policy loss' ? { 'work.sync.policies': [] } : { 'binding.articleId': '999' };
+          await db.collection('figsharesync').updateOne({ oid }, { $set: edits });
+          const before = await f.store.get(oid);
+          assert.equal((await apply(previewId)).code, 'stale_snapshot');
+          assert.deepEqual((await outcome(previewId)).body?.data, { state: 'rejected', code: 'stale_snapshot' });
+          assert.deepEqual(await f.store.get(oid), before);
+          assert.equal(f.requests.length, 3);
+        });
+      }
+
+      for (const [change, code] of [
+        ['id', 'file_id_mismatch'], ['size', 'file_descriptor_mismatch'], ['checksum', 'file_descriptor_mismatch'],
+        ['link', 'file_descriptor_mismatch'], ['unknown status', 'file_descriptor_mismatch'],
+        ['article', 'file_descriptor_mismatch'], ['owner', 'owner_mismatch'],
+        ['completion', action === 'bind-file' ? 'file_not_completed' : 'file_completed']
+      ] as const) {
+        it(action + ' rechecks ' + change + ' on the provider at preview and under the lease', async () => {
+          const bind = action === 'bind-file';
+          if (bind) complete();
+          const body = await input(action);
+          const { previewId } = reviewSchema.parse((await call('preview', { oid, body })).body?.data);
+          const file = f.remote.file;
+          if (change === 'id') file.id = 92;
+          if (change === 'size') file.size = f.receipt.size + 1;
+          if (change === 'link') file.is_link_only = true;
+          if (change === 'unknown status') file.status = 'failed';
+          if (change === 'article') file.article_id = 555;
+          if (change === 'owner') f.remote.articles.upload.account_id = 999;
+          if (change === 'checksum') {
+            file.computed_md5 = bind ? '0'.repeat(32) : f.receipt.md5;
+            file.supplied_md5 = bind ? f.receipt.md5 : '0'.repeat(32);
+          }
+          if (change === 'completion') {
+            if (bind) file.status = 'created';
+            else complete();
+          }
+          for (const rejection of [await call('preview', { oid, body }), await apply(previewId)]) {
+            assert.equal(rejection.status, 422);
+            assert.equal(rejection.code, code);
+          }
+          assert.deepEqual((await outcome(previewId)).body?.data, { state: 'rejected', code });
+          const row = await f.store.get(oid);
+          assert.equal(row?.leaseOwner, null);
+          assert.deepEqual(row?.receipts, [f.receipt]);
+          assert.equal(row?.work.sync.requested, 1);
+          assert.equal(row?.corrections, undefined);
+        });
+      }
+    }
+
+    it('refuses an unconfirmed uploader, a live worker lease and a stored review missing file evidence', async () => {
+      const body = await input('resume-upload');
+      for (const acknowledgements of [{}, { uploaderStopped: false }, { uploaderStopped: 'true' }])
+        assert.equal((await call('preview', { oid, body: { ...body, acknowledgements } })).status, 400);
+      const row = await f.store.get(oid);
+      const { previewId } = await previews.insert({ userId: f.users.admin.id, brandId: f.home.id, oid }, {
+        syncRevision: row!.revision, input: { ...body, action: 'bind-file', acknowledgements: {} }
+      });
+      assert.equal((await apply(previewId)).code, 'stale_snapshot');
+      await f.store.change(oid, row => { row.leaseOwner = 'worker'; row.leaseUntil = Date.now() + 60000; });
+      assert.equal((await call('preview', { oid, body: await input('resume-upload') })).code, 'lease_active');
+      assert.deepEqual(f.requests, []);
+    });
+
+    it('excludes unsupported and ambiguous receipts from inspection actions and direct submissions', async () => {
+      for (const state of ['available', 'completing', 'removed', 'deleting', 'uploading'] as const) {
+        await f.store.change(oid, row => {
+          row.receipts = [{ ...f.receipt, state }];
+          if (state === 'uploading') row.receipts.push({ ...f.receipt, fileId: '92' });
+        });
+        const panel = await inspect();
+        assert.deepEqual(panel.receipts[0].availableActions, []);
+        for (const action of actions) {
+          const code = state === 'deleting' ? 'pending_file_delete' : 'receipt_mismatch';
+          assert.equal(panel.receipts[0].actionBlocks[action], code);
+          assert.equal((await call('preview', { oid, body: await input(action) })).code, code);
+        }
+      }
       assert.deepEqual(f.requests, []);
     });
   });

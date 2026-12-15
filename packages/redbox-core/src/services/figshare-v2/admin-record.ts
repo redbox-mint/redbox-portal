@@ -1,4 +1,4 @@
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
 import { firstValueFrom } from 'rxjs';
 import { FigsharePublishing } from '../../configmodels/FigsharePublishing';
@@ -211,15 +211,35 @@ async function verifyCorrection(
     case 'bind-file':
     case 'resume-upload': {
       const { receiptIndex, receipt, fileId, articleId } = plan;
+      const web = plan.adapter === 'web';
+      if (web) {
+        await beforeArticle?.();
+        const article = await readArticle(binding, articleId);
+        if (providerId(article.account_id) !== binding?.ownerId) throw new FigshareAdminError('owner_mismatch');
+        await beforeArticle?.();
+      }
       const url = `${namespace}/account/articles/${providerId(articleId)}/files/${fileId}`;
       const descriptor = await read(binding, () => client.getLocation(url));
-      const available = ['available', 'completed'].includes(String(descriptor.status).toLowerCase());
-      const checksum = available ? descriptor.computed_md5 : descriptor.supplied_md5;
-      if (Number(descriptor.size) !== receipt.size || !receipt.md5 || String(checksum).toLowerCase() !== receipt.md5)
-        throw new FigshareAdminError('file_descriptor_mismatch');
-      if (action === 'bind-file' && !available) throw new FigshareAdminError('file_not_completed');
-      if (providerId(descriptor.id) !== fileId) throw new FigshareAdminError('file_id_mismatch');
-      return { action, work: 'sync', policyRequired: action === 'resume-upload', receiptIndex,
+      const status = typeof descriptor?.status === 'string' ? descriptor.status.toLowerCase() : '';
+      const available = status === 'available' || status === 'completed';
+      const checksum = available ? descriptor?.computed_md5 : descriptor?.supplied_md5;
+      if (web) {
+        if (!descriptor || (descriptor.is_link_only != null && descriptor.is_link_only !== false) ||
+            (descriptor.article_id != null && providerId(descriptor.article_id) !== articleId) ||
+            (!available && status !== 'created')) throw new FigshareAdminError('file_descriptor_mismatch');
+        if (providerId(descriptor.id) !== fileId) throw new FigshareAdminError('file_id_mismatch');
+        if (action === 'resume-upload' && available) throw new FigshareAdminError('file_completed');
+        if (action === 'bind-file' && !available) throw new FigshareAdminError('file_not_completed');
+        if ((descriptor.size !== receipt.size && descriptor.size !== String(receipt.size)) ||
+            typeof checksum !== 'string' || checksum.toLowerCase() !== receipt.md5?.toLowerCase())
+          throw new FigshareAdminError('file_descriptor_mismatch');
+      } else {
+        if (Number(descriptor.size) !== receipt.size || !receipt.md5 || String(checksum).toLowerCase() !== receipt.md5)
+          throw new FigshareAdminError('file_descriptor_mismatch');
+        if (action === 'bind-file' && !available) throw new FigshareAdminError('file_not_completed');
+        if (providerId(descriptor.id) !== fileId) throw new FigshareAdminError('file_id_mismatch');
+      }
+      return { action, work: 'sync', policyRequired: web || action === 'resume-upload', receiptIndex,
         file: { id: fileId, available }, sizeMatches: true, checksumMatches: true };
     }
     case 'link':
@@ -301,6 +321,12 @@ async function verifyAccount(record: RecordModel, config: ResolvedFigsharePublis
   return { client, accountId, config };
 }
 
+function fileEvidence(plan: CorrectionPlan): FigshareReview['file'] {
+  if (plan.action !== 'bind-file' && plan.action !== 'resume-upload') return undefined;
+  return { articleId: plan.articleId, fileId: plan.fileId,
+    receiptFingerprint: createHash('sha256').update(JSON.stringify(plan.receipt)).digest('base64url') };
+}
+
 function bindingEvidence(effect: CorrectionEffect, verified: Verification): NonNullable<FigshareReview['binding']> {
   if (effect.action !== 'link' && effect.action !== 'relink') throw new FigshareAdminError('invalid_input');
   return { namespace: apiNamespace(verified.config), accountId: verified.accountId,
@@ -323,7 +349,7 @@ export async function reviewCorrection(record: RecordModel, state: FigshareSyncM
     const verified = await verifyAccount(record, config, state);
     const effect = await verifyCorrection(plan, state?.binding, verified, { brandId }, undefined, beforeArticle);
     const binding = effect.action === 'link' || effect.action === 'relink' ? bindingEvidence(effect, verified) : undefined;
-    return { effect, accountId: verified.accountId, binding };
+    return { effect, accountId: verified.accountId, binding, file: fileEvidence(plan) };
   } catch (error) {
     if (error instanceof FigshareHttpError) throw new FigshareAdminError(providerFailure(error));
     if (error instanceof FigshareRepairRequired) throw new FigshareAdminError('evidence_unmet');
@@ -375,6 +401,8 @@ export async function commitCorrection(
       if (!('cli' in commit) && plan.action === 'confirm-metadata-settlement' &&
           (commit.review.settlement?.attempt !== plan.attempt || commit.review.settlement.articleId !== state.binding?.articleId))
         throw new FigshareAdminError('stale_snapshot');
+      if (!('cli' in commit) && !isDeepStrictEqual(commit.review.file, fileEvidence(plan)))
+        throw new FigshareAdminError('stale_snapshot');
       const fresh = await reload();
       const remaining = locked.leaseUntil - Date.now();
       if (remaining <= 0) throw new FigshareAdminError('stale_snapshot');
@@ -401,8 +429,6 @@ export async function commitCorrection(
             commit.review.observation?.publication !== effect.publication ||
             commit.review.observation.embargoed !== effect.embargoed)
           throw new FigshareAdminError('stale_snapshot');
-      } else if (effect.action === 'resume-upload' && effect.file.available) {
-        throw new FigshareAdminError('receipt_mismatch');
       }
       applyEffect(state, effect, verified.config, verified.accountId);
       const confirmedAttempt = request.action === 'confirm-metadata-settlement' ? request.attempt :

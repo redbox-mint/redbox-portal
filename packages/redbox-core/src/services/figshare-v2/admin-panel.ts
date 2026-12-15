@@ -10,7 +10,7 @@ const block = z.enum([
   'configuration_unavailable', 'lease_active', 'no_unresolved_create', 'account_mismatch', 'owner_mismatch',
   'evidence_unmet', 'missing_sync_policy', 'no_publication', 'metadata_mismatch', 'unresolved_create',
   'relink_required', 'no_binding', 'pending_metadata', 'uncertain_publication', 'active_receipts_block_relink',
-  'receipt_mismatch', 'pending_file_delete', 'migration_disabled', 'uncertain_legacy_create'
+  'receipt_mismatch', 'file_identity_unknown', 'pending_file_delete', 'migration_disabled', 'uncertain_legacy_create'
 ]).nullable();
 export type PanelBlock = z.infer<typeof block>;
 export const waitingReason = z.enum([
@@ -23,10 +23,12 @@ const count = z.number().int().nonnegative();
 const date = z.iso.datetime().nullable();
 export const snapshotReference = z.string().regex(/^[A-Za-z0-9_-]{86}$/);
 const receiptReference = z.string().regex(/^[A-Za-z0-9_-]{43}$/);
+const fileAction = z.enum(['bind-file', 'resume-upload']);
 const receipt = z.strictObject({
   receiptRef: receiptReference, name: z.string().nullable(), kind: z.enum(['hosted', 'link']),
-  size: count.nullable(), fileId: figshareAdminId.nullable(),
+  size: count.nullable(), fileId: figshareArticleId.nullable(),
   state: z.enum(['initialising', 'uploading', 'completing', 'available', 'deleting', 'removed']),
+  availableActions: z.array(fileAction),
   actionBlocks: z.strictObject({ 'bind-file': block, 'resume-upload': block })
 });
 export const inspectionSchema = z.strictObject({
@@ -131,13 +133,32 @@ const linkReview = z.strictObject({
   nextStep: z.literal('await_worker')
 });
 const relinkReview = linkReview.extend({ action: z.literal('relink') });
+const fileState = workState.extend({
+  name: z.string().nullable(), size: count, fileId: figshareArticleId,
+  state: z.enum(['initialising', 'uploading']), resumeApproved: z.boolean()
+});
+const bindReview = resumeReview.extend({
+  action: z.literal('bind-file'),
+  before: fileState,
+  after: fileState.extend({ status: z.literal('queued'),
+    state: z.literal('available'), resumeApproved: z.literal(false) }),
+  checks: z.array(z.enum(['record_access', 'sync_policy', 'account_verified', 'article_verified',
+    'file_id_matched', 'file_size_matched', 'checksum_matched'])),
+  warnings: z.array(z.literal('repair_possible'))
+});
+const uploadReview = bindReview.extend({
+  action: z.literal('resume-upload'),
+  after: bindReview.shape.after.extend({ state: z.literal('uploading'), resumeApproved: z.literal(true) }),
+  warnings: z.array(z.enum(['uploader_stop_relies_on_confirmation', 'repair_possible']))
+});
 export const reviewDetails = z.discriminatedUnion('action', [
-  resumeReview, publicationReview, settlementReview, linkReview, relinkReview
+  resumeReview, publicationReview, settlementReview, linkReview, relinkReview, bindReview, uploadReview
 ]);
 const reviewReference = { previewId, expiresAt: z.iso.datetime() };
 export const reviewSchema = z.discriminatedUnion('action', [
   resumeReview.extend(reviewReference), publicationReview.extend(reviewReference), settlementReview.extend(reviewReference),
-  linkReview.extend(reviewReference), relinkReview.extend(reviewReference)
+  linkReview.extend(reviewReference), relinkReview.extend(reviewReference),
+  bindReview.extend(reviewReference), uploadReview.extend(reviewReference)
 ]);
 const applied = z.strictObject({
   state: z.literal('applied'), correctionRef: previewId, effect: z.enum(['sync_queued', 'publication_cleared', 'article_bound']), refresh: z.literal(true)
@@ -153,6 +174,7 @@ export const outcomeSchema = z.discriminatedUnion('state', [
     'record_not_found', 'forbidden_role', 'invalid_input', 'duplicate_binding', 'rate_limited',
     'owner_id_required', 'no_binding', 'same_article', 'relink_required',
     'pending_metadata', 'uncertain_publication', 'active_receipts_block_relink',
+    'pending_file_delete', 'file_identity_unknown', 'receipt_mismatch', 'file_descriptor_mismatch', 'file_not_completed', 'file_completed', 'file_id_mismatch',
     'no_publication', 'return_unconfirmed', 'newer_version_visible', 'curation_locked', 'article_inaccessible', 'article_mismatch'
   ]) })
 ]);

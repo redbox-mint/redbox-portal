@@ -67,6 +67,17 @@ The portal requires an unbound record for `link`. For `relink` it requires a dif
 
 The portal checks exclusivity before reading the proposed article. A conflicting reference gives the same refusal for every supplied owner. Incorrect owner IDs receive generic account guidance without identifying authors or the token user. The reviewed owner must still match at apply.
 
+## FA-13 managed file repairs after the baseline
+
+The portal offers both repairs for an interrupted hosted receipt in `initialising` or `uploading` on the bound article. The receipt must already identify the file. If the initialisation reply was lost and the ID is missing, inspect the record and reconcile the file with Figshare first. A matching name, size or checksum cannot establish ownership or grant deletion authority. The submitted ID must match the recorded positive safe integer. Numeric and zero-padded copies of the same ID block conflicting repairs. A padded ID cannot authorise a repair, and an unrecognisable stored ID blocks repair until reconciled. Another active receipt cannot share that file, and a pending delete can still remove its target even while Figshare lists it. Wait for the deletion to settle. A link, a removed file, an available file or a receipt awaiting completion cannot be repaired here.
+
+Both web actions require a stored sync policy. Inspection is local. At preview and again under the lease, the portal checks the account, article, owner and exact hosted file descriptor. It checks the reviewed receipt fingerprint before committing. A changed receipt, policy or binding invalidates the review. A successful apply queues one sync. Only the worker can transfer bytes.
+
+- **Bind existing file** accepts `available` or `completed` with matching size and computed MD5. It marks the receipt available and clears any resume approval.
+- **Resume upload** accepts the worker's pending file status `created` with matching size and supplied MD5. Stop the previous uploader first. The portal blocks an active lease and requires an explicit acknowledgement. It cannot independently establish that an earlier request has stopped. Choose Bind existing file if the descriptor is complete. The worker consumes approval for the verified ID and skips completed multipart parts.
+
+The CLI keeps its original flags and descriptor checks. It can accept an ID when the receipt has none, a replacement ID or a completed descriptor during resume. It can bind without a sync policy. It does not enforce the portal's receipt state restrictions, separate article owner read or stopped-uploader acknowledgement. Operators using the CLI must verify those prerequisites themselves.
+
 ## Open questions for the operator
 
 1. Which portal build, compiled core worker and CLI, Mongo hook, CQU hook, MongoDB and stored per-brand AppConfig revisions are actually deployed? Have all older consumers been drained, including in-flight HTTP calls, and has the deployed CLI been checked for disabled abandonment and both attempt flags?

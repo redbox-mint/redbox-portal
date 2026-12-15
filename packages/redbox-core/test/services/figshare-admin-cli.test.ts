@@ -464,6 +464,20 @@ mongoDescribe('Figshare administration CLI baseline', function () {
     await f.store.change(oid.upload, s => { s.work.sync.policies = []; });
     await refuse(args, /authorised source/);
   });
+  it('retains CLI handling of completed uploads and supplied replacement IDs', async () => {
+    completeFile();
+    await f.store.change(oid.upload, row => { row.receipts[0].fileId = '90'; });
+    const saved = await repair(fileCommand('resume-upload'), { file: { id: '91', available: true } });
+    assert.deepEqual(saved.receipts, [{ ...f.receipt, state: 'available', resumeApproved: false }]);
+    queued(saved);
+  });
+  it('retains CLI binding without an authorised sync policy', async () => {
+    completeFile();
+    await f.store.change(oid.upload, row => { row.work.sync.policies = []; });
+    const saved = await repair(fileCommand('bind-file'), { file: { id: '91', available: true } });
+    assert.equal(saved.receipts[0].state, 'available');
+    queued(saved);
+  });
   it('both file commands refuse a pending deletion', async () => {
     await f.store.change(oid.upload, s => { s.receipts[0].state = 'deleting'; });
     for (const action of ['bind-file', 'resume-upload']) await refuse(fileCommand(action), /unresolved deletion/);

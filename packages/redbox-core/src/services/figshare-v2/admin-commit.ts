@@ -65,13 +65,10 @@ function correction(view: View, input: FigshareReview['input']): Correction {
     }
     case 'bind-file':
     case 'resume-upload': {
+      if (action === 'resume-upload' && input.acknowledgements.uploaderStopped !== true)
+        throw new FigshareAdminError('invalid_input');
       const receipt = resolveAdminReceipt(view, input.arguments.receiptRef);
       const { fileId } = input.arguments;
-      if (!receipt.key || receipt.kind !== 'hosted' || receipt.state === 'removed' || receipt.state === 'deleting' ||
-          (receipt.fileId && receipt.fileId !== fileId) || state?.receipts.filter(r => r.key === receipt.key).length !== 1 ||
-          (action === 'resume-upload' && !['initialising', 'uploading'].includes(receipt.state)))
-        throw new FigshareAdminError('receipt_mismatch');
-      if (!hasSyncPolicy(state)) throw new FigshareAdminError('missing_sync_policy');
       return { action, oid, receipt: receipt.key, fileId };
     }
   }

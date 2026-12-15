@@ -162,7 +162,7 @@ mongoDescribe('Figshare administration decisions', function () {
             articleId: 55, ownerId: '101', publication: false, embargoed: false });
           break;
         case 'resume-upload': case 'bind-file':
-          assert.deepEqual(facts, { action, work: 'sync', accountVerified: true, policyRequired: action === 'resume-upload',
+          assert.deepEqual(facts, { action, work: 'sync', accountVerified: true, policyRequired: true,
             receiptIndex: 0, file: { id: '91', available: action === 'bind-file' }, sizeMatches: true, checksumMatches: true });
           break;
       }

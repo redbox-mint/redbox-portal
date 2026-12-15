@@ -370,6 +370,98 @@ describe('Figshare administration HTTP routes', function () {
     }
   });
 
+  it('verifies a stopped upload and directs a completed upload to Bind existing file through the session routes', async () => {
+    const oid = 'fa13-files-' + Date.now();
+    const url = '/default/rdmp/api/figshare-admin/records/' + oid;
+    const post = (suffix: string, body: object) => admin.post(url + '/' + suffix).set('X-CSRF-Token', csrf).send(body);
+    const store = new FigshareSyncStore(FigshareSync.getDatastore().manager);
+    const brandId = BrandingService.getDefault().id;
+    const articleId = '81008';
+    const md5 = 'a'.repeat(32);
+    const file = { id: 93, size: 18, status: 'created', supplied_md5: md5, computed_md5: '', upload_url: 'https://private/signed' };
+    const calls: string[] = [];
+    const server = createServer((req, res) => {
+      const path = new URL(req.url!, 'http://localhost').pathname;
+      calls.push(req.method + ' ' + path);
+      res.setHeader('Content-Type', 'application/json');
+      res.end(JSON.stringify(path === '/account' ? { id: 1 } :
+        path === '/account/articles/81008' ? { id: articleId, account_id: 103 } : file));
+    });
+    await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
+    config.enabled = true;
+    config.connection.token = 'synthetic-loopback';
+    config.connection.baseUrl = 'http://127.0.0.1:' + (server.address() as AddressInfo).port;
+    try {
+      await Record.create({
+        redboxOid: oid, metaMetadata: { brandId, type: 'rdmp' }, metadata: { title: 'Managed files' },
+        authorization: { view: ['admin'], edit: ['admin'], viewRoles: [], editRoles: [] }
+      });
+      await store.importSource(oid, brandId, {
+        generation: 1, pending: false, readiness: 'ready', saveToken: 'synthetic-save', requestedBy: 'admin',
+        requestedAt: new Date().toISOString(), intents: [{ kind: 'sync', policyId: 'fixture', condition: 'synthetic-policy' }]
+      });
+      await store.change(oid, row => {
+        row.status = 'repair_required';
+        row.work.sync.dueAt = null;
+        row.binding = { namespace: config.connection.baseUrl, accountId: '1', ownerId: '103', articleId };
+        row.receipts = [{ key: 'synthetic-key', localId: 'synthetic-source', digest: 'synthetic-digest', md5,
+          articleId, state: 'initialising', name: 'example.txt', size: file.size, kind: 'hosted', desired: true }];
+      });
+      const inspect = async () => (await admin.get(url).expect(200)).body.data;
+      const panel = await inspect();
+      const input = { snapshot: panel.snapshot, reason: 'Support case 213', action: 'resume-upload',
+        arguments: { receiptRef: panel.receipts[0].receiptRef, fileId: '93' }, acknowledgements: { uploaderStopped: true } };
+      assert.deepEqual(panel.receipts[0].availableActions, []);
+      for (const command of [input, { ...input, action: 'bind-file', acknowledgements: {} }]) {
+        assert.equal(panel.receipts[0].actionBlocks[command.action], 'file_identity_unknown');
+        const missing = await post('previews', command).expect(422);
+        assert.equal(missing.body.errors[0].code, 'file_identity_unknown');
+        assert.match(missing.body.errors[0].title, /reconcile the file with Figshare/);
+      }
+      assert.deepEqual(calls, []);
+      await store.change(oid, row => { row.receipts[0].fileId = '93'; });
+      const identified = await inspect();
+      input.snapshot = identified.snapshot;
+      input.arguments.receiptRef = identified.receipts[0].receiptRef;
+      assert.deepEqual(identified.receipts[0].availableActions, ['bind-file', 'resume-upload']);
+      await post('previews', { ...input, acknowledgements: {} }).expect(400);
+      const review = (await post('previews', input).expect(200)).body.data;
+      assert.equal(review.before.fileId, '93');
+      assert.equal(review.after.fileId, '93');
+      assert.equal(review.after.resumeApproved, true);
+      assert.equal((await post('apply', { previewId: review.previewId }).expect(200)).body.data.effect, 'sync_queued');
+      await store.dispatchClaim(oid, 60000, true);
+      const current = await inspect();
+      input.snapshot = current.snapshot;
+      input.arguments.receiptRef = current.receipts[0].receiptRef;
+      file.status = 'available';
+      file.computed_md5 = md5;
+      const refused = await post('previews', input).expect(422);
+      assert.equal(refused.body.errors[0].code, 'file_completed');
+      assert.match(refused.body.errors[0].title, /Bind existing file/);
+      const bind = (await post('previews', { ...input, action: 'bind-file', acknowledgements: {} }).expect(200)).body.data;
+      assert.equal(bind.after.state, 'available');
+      assert.equal(bind.after.resumeApproved, false);
+      const result = await post('apply', { previewId: bind.previewId }).expect(200);
+      assert.deepEqual((await post('outcome', { previewId: bind.previewId }).expect(200)).body.data, result.body.data);
+      const saved = await store.get(oid);
+      assert.equal(saved?.receipts[0].state, 'available');
+      assert.equal(saved?.receipts[0].fileId, '93');
+      assert.equal(saved?.work.sync.requested, 3);
+      assert.deepEqual((await inspect()).receipts[0].availableActions, []);
+      assert.doesNotMatch(JSON.stringify([panel, current, review, bind, refused.body, result.body]), /synthetic-|a{32}|private\/signed/);
+      assert.deepEqual(calls, Array(5).fill(['GET /account', 'GET /account/articles/81008', 'GET /account/articles/81008/files/93']).flat());
+    } finally {
+      config.enabled = false;
+      config.connection.token = '';
+      config.connection.baseUrl = '';
+      server.close();
+      await FigshareSync.getDatastore().manager.collection('figshareadminpreview').deleteMany({ oid });
+      await store.collection.deleteOne({ oid });
+      await Record.destroy({ redboxOid: oid });
+    }
+  });
+
   it('quarantines invalid portal BSON values and retains the raw Long type for safe observations', async () => {
     const manager = FigshareSync.getDatastore().manager;
     const store = new FigshareSyncStore(manager);

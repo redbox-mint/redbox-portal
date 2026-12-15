@@ -1,7 +1,7 @@
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
 import type { RecordModel } from './types';
 import type { FigshareSyncModel } from '../../model/storage/FigshareSyncModel';
-import { bindingBlock, checkAdminState, FigshareAdminError, figshareAdminId, hasSyncPolicy, returnablePublication, settleableMetadata,
+import { bindingBlock, fileRepairBlock, checkAdminState, FigshareAdminError, figshareAdminId, hasSyncPolicy, returnablePublication, settleableMetadata,
   type CorrectionEffect, type FigshareAdminAction, type FigshareAdminPrincipal } from './admin-decision';
 import { inspectionSchema, reviewDetails, snapshotReference, panelAction, waitingReason, type FigshareInspection, type PanelBlock,
   type DraftReconciliation } from './admin-panel';
@@ -148,6 +148,11 @@ export function ownerIdRequiredForLink(config: View['config']) {
   return config?.impersonation?.enabled === true && config.impersonation.operations.read === 'owner';
 }
 
+function receiptName(text: ReturnType<typeof displayText>, value: string) {
+  const name = text(value, 'filename');
+  return name && !/[\\/?#]/.test(name) ? name : null;
+}
+
 export function projectReview(view: View, username: string, effect: CorrectionEffect) {
   const { record, state } = view;
   const text = displayText(view);
@@ -188,6 +193,21 @@ export function projectReview(view: View, username: string, effect: CorrectionEf
       after: { status: 'queued', syncRequested: current.syncRequested + 1, metadata: null },
       checks: ['record_access', 'sync_policy', 'account_verified', 'metadata_matched'],
       warnings: ['settlement_relies_on_confirmation', 'repair_possible'],
+      work: { kind: effect.work, increment: 1 }, nextStep: 'await_worker'
+    }));
+  }
+  if (effect.action === 'bind-file' || effect.action === 'resume-upload') {
+    const receipt = state.receipts[effect.receiptIndex];
+    const file = { name: receiptName(text, receipt.name), size: receipt.size };
+    return safeResult(view, reviewDetails.parse({
+      action: effect.action, actor, target,
+      before: { ...current, ...file, fileId: canonicalArticleId(receipt.fileId), state: receipt.state,
+        resumeApproved: receipt.resumeApproved === true },
+      after: { status: 'queued', syncRequested: current.syncRequested + 1, ...file, fileId: effect.file.id,
+        state: effect.file.available ? 'available' : 'uploading', resumeApproved: !effect.file.available },
+      checks: ['record_access', 'sync_policy', 'account_verified', 'article_verified',
+        'file_id_matched', 'file_size_matched', 'checksum_matched'],
+      warnings: effect.action === 'resume-upload' ? ['uploader_stop_relies_on_confirmation', 'repair_possible'] : ['repair_possible'],
       work: { kind: effect.work, increment: 1 }, nextStep: 'await_worker'
     }));
   }
@@ -246,19 +266,18 @@ function history(state: FigshareSyncModel | null, text: ReturnType<typeof displa
 function receiptChoices(view: View, text: ReturnType<typeof displayText>, blocked: PanelBlock) {
   const { state } = view;
   const articleId = state?.binding?.articleId;
-  const deleting = new Set(state?.receipts.filter(r => r.state === 'deleting' && r.fileId).map(r => r.fileId));
-  return (state?.receipts ?? []).flatMap((r, index) => {
-    if (!articleId || r.articleId !== articleId) return [];
-    const name = text(r.name, 'filename');
-    const local: PanelBlock = r.state === 'deleting' || deleting.has(r.fileId) ? 'pending_file_delete' :
-      r.kind !== 'hosted' || !r.md5 || !r.key || r.state === 'removed' ? 'receipt_mismatch' : null;
-    const resume: PanelBlock = !['initialising', 'uploading'].includes(r.state) ? 'receipt_mismatch' :
-      !hasSyncPolicy(state) ? 'missing_sync_policy' : null;
+  if (!state || !articleId) return [];
+  const fileBlock = fileRepairBlock(state);
+  return state.receipts.flatMap((r, index) => {
+    if (r.articleId !== articleId) return [];
+    const local = fileBlock(r);
+    const block = local === 'pending_file_delete' ? local : blocked ?? local;
     return [{
-      receiptRef: receiptReference(view, index), name: name && !/[\\/?#]/.test(name) ? name : null,
-      kind: r.kind, size: r.kind === 'hosted' ? r.size : null, state: r.state,
-      fileId: figshareAdminId.safeParse(r.fileId).data ?? null,
-      actionBlocks: { 'bind-file': blocked ?? local, 'resume-upload': blocked ?? local ?? resume }
+      receiptRef: receiptReference(view, index), name: receiptName(text, r.name),
+      kind: r.kind, size: r.kind === 'hosted' && Number.isSafeInteger(r.size) && r.size >= 0 ? r.size : null, state: r.state,
+      fileId: canonicalArticleId(r.fileId),
+      availableActions: block ? [] : ['bind-file', 'resume-upload'],
+      actionBlocks: { 'bind-file': block, 'resume-upload': block }
     }];
   });
 }

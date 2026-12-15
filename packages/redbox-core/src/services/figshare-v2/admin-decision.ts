@@ -1,7 +1,7 @@
 import { z } from 'zod';
-import type { FigshareSyncModel } from '../../model/storage/FigshareSyncModel';
+import type { FigshareSyncModel, FigshareAssetReceipt } from '../../model/storage/FigshareSyncModel';
 import type { UserModel } from './types';
-import { articleIdPattern, canonicalArticleId } from './binding-identity';
+import { articleIdPattern, canonicalArticleId, reservedFigshareId } from './binding-identity';
 
 // Internal commands. Attempt and receipt identities must be resolved server-side by the web adapter.
 const reference = z.string().regex(/^[^\p{Cc}]+$/u).refine(value => value.trim().length > 0);
@@ -35,8 +35,8 @@ export type FigshareAdminReason =
   | 'configuration_unavailable' | 'provider_unavailable' | 'rate_limited' | 'service_unavailable' | 'action_unavailable' | 'evidence_unmet'
   | 'article_inaccessible' | 'account_mismatch' | 'unresolved_create' | 'missing_sync_policy' | 'metadata_mismatch'
   | 'no_publication' | 'newer_version_visible' | 'curation_locked' | 'return_unconfirmed'
-  | 'pending_file_delete' | 'receipt_mismatch' | 'file_descriptor_mismatch' | 'file_not_completed'
-  | 'file_id_mismatch' | 'owner_change' | 'owner_id_required' | 'owner_mismatch' | 'article_mismatch'
+  | 'pending_file_delete' | 'file_identity_unknown' | 'receipt_mismatch' | 'file_descriptor_mismatch' | 'file_not_completed'
+  | 'file_completed' | 'file_id_mismatch' | 'owner_change' | 'owner_id_required' | 'owner_mismatch' | 'article_mismatch'
   | 'no_binding' | 'same_article'
   | 'duplicate_binding' | 'duplicate_legacy_binding' | 'relink_required' | 'pending_metadata'
   | 'uncertain_publication' | 'active_receipts_block_relink';
@@ -134,6 +134,45 @@ export function bindingBlock(state: FigshareSyncModel | null, action: 'link' | '
   return null;
 }
 
+/** Index once for the whole panel. A second receipt must never confer authority over the same file. */
+export function fileRepairBlock(state: FigshareSyncModel) {
+  const keys = new Set<string>();
+  const duplicateKeys = new Set<string>();
+  const files = new Map<string, FigshareAssetReceipt | null>();
+  const deleting = new Set<string>();
+  let unknownIdentity = false;
+  for (const receipt of state.receipts) {
+    if (keys.has(receipt.key)) duplicateKeys.add(receipt.key);
+    keys.add(receipt.key);
+    const stored = canonicalArticleId(receipt.fileId);
+    if (!stored && (receipt.fileId !== undefined || receipt.state === 'deleting')) unknownIdentity = true;
+    const id = stored ?? reservedFigshareId(receipt.fileId);
+    if (id && receipt.state !== 'removed') {
+      if (receipt.state === 'deleting') deleting.add(id);
+      files.set(id, files.has(id) ? null : receipt);
+    }
+  }
+  const binding = state.binding;
+  const policy = hasSyncPolicy(state);
+  return (receipt: FigshareAssetReceipt, requestedId?: string) => {
+    const id = canonicalArticleId(receipt.fileId);
+    if (receipt.state === 'deleting' || (id && deleting.has(id))) return 'pending_file_delete';
+    if (!binding?.articleId || !figshareArticleId.safeParse(binding.articleId).success ||
+        !figshareAdminId.safeParse(binding.ownerId).success || receipt.articleId !== binding.articleId ||
+        (state.articleId != null && state.articleId !== binding.articleId) ||
+        (state.namespace != null && state.namespace !== binding.namespace) ||
+        receipt.kind !== 'hosted' || !['initialising', 'uploading'].includes(receipt.state) ||
+        !reference.safeParse(receipt.key).success || duplicateKeys.has(receipt.key)) return 'receipt_mismatch';
+    // Matching content cannot grant deletion authority over an independently created file.
+    if (!id) return 'file_identity_unknown';
+    if ((requestedId !== undefined && requestedId !== id) || files.get(id) !== receipt) return 'receipt_mismatch';
+    if (unknownIdentity) return 'file_identity_unknown';
+    if (!Number.isSafeInteger(receipt.size) || receipt.size < 0 ||
+        typeof receipt.md5 !== 'string' || !/^[a-f0-9]{32}$/i.test(receipt.md5)) return 'receipt_mismatch';
+    return policy ? null : 'missing_sync_policy';
+  };
+}
+
 /** Local prerequisites, evaluated before proposing a correction and inside every store.change retry. */
 export function planCorrection(request: Correction, state: FigshareSyncModel | null, adapter: 'web' | 'cli' = 'web') {
   const articleId = state?.binding?.articleId;
@@ -167,13 +206,16 @@ export function planCorrection(request: Correction, state: FigshareSyncModel | n
     }
     case 'bind-file':
     case 'resume-upload': {
-      if (state?.receipts.some(r => r.state === 'deleting' && r.fileId === request.fileId))
+      if (adapter === 'cli' && state?.receipts.some(r => r.state === 'deleting' && r.fileId === request.fileId))
         throw new FigshareAdminError('pending_file_delete');
       const receiptIndex = state?.receipts.findIndex(r => r.key === request.receipt) ?? -1;
       const receipt = state?.receipts[receiptIndex];
       if (!articleId || !receipt || receipt.articleId !== articleId) throw new FigshareAdminError('receipt_mismatch');
-      if (request.action === 'resume-upload' && !hasPolicy) throw new FigshareAdminError('missing_sync_policy');
-      return { ...request, articleId, receiptIndex, receipt, policies };
+      if (adapter === 'web') {
+        const block = fileRepairBlock(state)(receipt, request.fileId);
+        if (block) throw new FigshareAdminError(block);
+      } else if (request.action === 'resume-upload' && !hasPolicy) throw new FigshareAdminError('missing_sync_policy');
+      return { ...request, articleId, receiptIndex, receipt, policies, adapter };
     }
     default:
       throw new FigshareAdminError('invalid_input');

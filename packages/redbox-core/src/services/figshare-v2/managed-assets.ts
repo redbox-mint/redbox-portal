@@ -4,6 +4,7 @@ import type { FigsharePublishingConfigData } from '../../configmodels/FigsharePu
 import type { FigshareClient } from './http';
 import type { RecordModel, DataLocationEntry, FigshareArticle } from './types';
 import { getRecordField } from './types';
+import { canonicalArticleId } from './binding-identity';
 import { selectDataLocations } from './plan';
 import { getAttachmentStream, getAttachmentFingerprint, getStagingDisk, buildStagingKey, stageAttachmentToDisk, readPartsSequentially } from './assets';
 import { listArticleFiles } from './runtime';
@@ -113,6 +114,13 @@ export async function mirrorManagedAssets(client: FigshareClient, config: Figsha
       try {
         const descriptor = await client.getLocation(location);
         const uploadFileId = String(descriptor.id);
+        if (resumeFileId && (uploadFileId !== resumeFileId ||
+            (typeof descriptor.id !== 'string' && !Number.isSafeInteger(descriptor.id)) ||
+            ('article_id' in descriptor && canonicalArticleId(descriptor.article_id) !== articleId))) {
+          // Consume the approval without transferring it to a replacement descriptor.
+          fileId = undefined;
+          throw new FigshareRepairRequired('The approved upload returned a different file or article ID');
+        }
         fileId = uploadFileId;
         state = await checkpoint(s => { Object.assign(s.receipts.find(r => r.key === key)!, { fileId: uploadFileId, state: 'uploading' }); });
         const parts = (await client.getLocation(descriptor.upload_url)).parts ?? [];

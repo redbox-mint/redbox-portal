@@ -15,6 +15,11 @@ export function canonicalArticleId(value: unknown): string | null {
   return Number.isSafeInteger(Number(value)) && Number(value) > 0 ? String(value) : null;
 }
 
+/** Padded IDs reserve an identity for conflict detection but cannot authorise an operation. */
+export function reservedFigshareId(value: unknown) {
+  return canonicalArticleId(typeof value === 'string' ? value.replace(/^0+/, '') : value);
+}
+
 export function invalidLegacyArticle(value: unknown) {
   return value != null && value !== '' && !canonicalArticleId(value);
 }
@@ -34,8 +39,7 @@ export function bindingKeys(row: FigshareSyncModel): BindingKeys {
   const namespaceKey = canonicalNamespace(row.namespace ?? row.binding?.namespace);
   if (!namespaceKey || (row.binding && canonicalNamespace(row.binding.namespace) !== namespaceKey))
     return { bindingConflict: true };
-  // A padded string can reserve the disputed identity but can never authorise a worker.
-  const keys = ids.map(id => canonicalArticleId(typeof id === 'string' ? id.replace(/^0+/, '') : id));
+  const keys = ids.map(reservedFigshareId);
   const articleKey = keys[0];
   if (!articleKey || keys.some(key => key !== articleKey)) return { namespaceKey, bindingConflict: true };
   if (ids.some(id => !canonicalArticleId(id))) return { namespaceKey, articleKey, bindingConflict: true };

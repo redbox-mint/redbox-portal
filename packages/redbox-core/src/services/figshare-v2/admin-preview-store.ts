@@ -22,6 +22,8 @@ export interface FigshareReview {
   readonly actor?: string;
   /** Private identity of the reviewed PUT. The snapshot also binds its payload and the complete binding. */
   readonly settlement?: Readonly<{ attempt: string; articleId: string }>;
+  /** Private target for a file repair. Never persist a descriptor or signed URL here. */
+  readonly file?: Readonly<{ articleId: string; fileId: string; receiptFingerprint: string }>;
   /** Provider evidence captured by the server for link and relink, even if the operator omitted the owner. */
   readonly binding?: Readonly<Required<Pick<FigshareBinding, 'namespace' | 'articleId' | 'accountId' | 'ownerId'>>>;
   readonly observation?: Readonly<{ publication: boolean; embargoed: boolean }>;
@@ -132,6 +134,7 @@ export class MongoFigshareAdminPreviewStore implements FigshareAdminPreviewStore
         Object.freeze(row.review.input.arguments);
         Object.freeze(row.review.input.acknowledgements);
         Object.freeze(row.review.input);
+        if (row.review.file) Object.freeze(row.review.file);
         if (row.review.binding) Object.freeze(row.review.binding);
         if (row.review.observation) Object.freeze(row.review.observation);
         if (row.review.settlement) Object.freeze(row.review.settlement);

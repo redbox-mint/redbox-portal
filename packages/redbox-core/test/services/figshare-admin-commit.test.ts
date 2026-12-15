@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
+import { Readable } from 'node:stream';
+import { buffer } from 'node:stream/consumers';
 import axios from 'axios';
 import { Long, MongoClient, type Db } from 'mongodb';
 import { FigsharePublishing } from '../../src/configmodels/FigsharePublishing';
@@ -7,6 +9,8 @@ import { figshareAdmin } from '../../src/services/figshare-v2/admin';
 import { applyFigshareAdmin, figshareAdminOutcome, reviewFigshareAdmin } from '../../src/services/figshare-v2/admin-commit';
 import type { FigshareAdminPrincipal } from '../../src/services/figshare-v2/admin-decision';
 import { inspectFigshareAdmin, loadAdminView } from '../../src/services/figshare-v2/admin-inspection';
+import { adminClient } from '../../src/services/figshare-v2/admin-record';
+import { mirrorManagedAssets } from '../../src/services/figshare-v2/managed-assets';
 import { adminPreviews } from '../../src/services/figshare-v2/admin-preview';
 import { MongoFigshareAdminPreviewStore } from '../../src/services/figshare-v2/admin-preview-store';
 import { figshareLiveSummary } from '../../src/services/figshare-v2/status';
@@ -517,6 +521,10 @@ mongoDescribe('Guarded Figshare corrections', function () {
       action: 'resume-upload', snapshot: inspected.snapshot, reason,
       arguments: { receiptRef: inspected.receipts[0].receiptRef, fileId: '91' }, acknowledgements: { uploaderStopped: true }
     });
+    const preview = await adminPreviews(principal, id).lookup(previewId);
+    assert.ok(preview?.state === 'ready' && preview.review.file);
+    assert.equal(preview.review.file.fileId, '91');
+    assert.ok(Object.isFrozen(preview.review.file));
     assert.deepEqual(await applyFigshareAdmin(principal, id, previewId), success(previewId));
     const saved = await row(id);
     assert.equal(saved.receipts[0].resumeApproved, true);
@@ -524,6 +532,81 @@ mongoDescribe('Guarded Figshare corrections', function () {
     assert.equal(saved.corrections?.[0].receiptKey, f.receipt.key);
     assert.ok(!JSON.stringify(await inspectFigshareAdmin(principal, id)).includes(f.receipt.key));
   });
+
+  it('resumes the reviewed file in the worker and sends only the remaining multipart bytes', async () => {
+    const id = ids.upload;
+    const inspected = await inspectFigshareAdmin(principal, id);
+    const { previewId } = await reviewFigshareAdmin(principal, id, {
+      action: 'resume-upload', snapshot: inspected.snapshot, reason,
+      arguments: { receiptRef: inspected.receipts[0].receiptRef, fileId: '91' }, acknowledgements: { uploaderStopped: true }
+    });
+    assert.deepEqual(await applyFigshareAdmin(principal, id, previewId), success(previewId));
+    const { config, record } = await loadAdminView(principal, id);
+    assert.ok(config);
+    const bytes = Buffer.from('synthetic attachment');
+    const upload = config.connection.baseUrl + '/upload/91';
+    f.remote.file.upload_url = upload;
+    f.remote.failures.set('/upload/91', { status: 200, body: { parts: [
+      { partNo: 1, startOffset: 0, endOffset: 4, status: 'COMPLETE' },
+      { partNo: 2, startOffset: 5, endOffset: 9, status: 'completed' },
+      { partNo: 3, startOffset: 10, endOffset: bytes.length - 1, status: 'PENDING' }
+    ] } });
+    const provider = adminClient(record, config);
+    provider.listArticleFiles = async () => [f.remote.file];
+    const sent: string[] = [];
+    provider.uploadFilePart = async (url, part, stream) => {
+      assert.ok(stream instanceof Readable);
+      sent.push([url, part, await buffer(stream)].join(' '));
+      return {};
+    };
+    provider.completeFileUpload = async (articleId, fileId) => {
+      assert.deepEqual([articleId, fileId], ['54', '91']);
+      return Object.assign(f.remote.file, { status: 'available' });
+    };
+    const disk = {
+      putStream: async (_key: string, source: Readable) => assert.deepEqual(await buffer(source), bytes),
+      getMetaData: async () => ({ contentLength: bytes.length }),
+      getStream: async () => Readable.from(bytes), delete: async () => {}
+    };
+    const previous = Reflect.get(globalThis, 'StorageManagerService');
+    Reflect.set(globalThis, 'StorageManagerService', { disk: () => disk, stagingDisk: () => disk });
+    try {
+      Object.assign(sails.config, { record: { datastreamService: 'attachments' } });
+      Reflect.set(sails, 'services', { attachments: { getDatastream: async () => ({ readstream: Readable.from(bytes) }) } });
+      await mirrorManagedAssets(provider, config, record, '54', await row(id), change => f.store.change(id, change));
+    } finally {
+      if (previous === undefined) Reflect.deleteProperty(globalThis, 'StorageManagerService');
+      else Reflect.set(globalThis, 'StorageManagerService', previous);
+    }
+    assert.deepEqual(sent, [upload + ' 3 attachment']);
+    const saved = await row(id);
+    assert.equal(saved.receipts.length, 1);
+    assert.equal(saved.receipts[0].fileId, '91');
+    assert.equal(saved.receipts[0].state, 'available');
+    assert.equal(saved.receipts[0].resumeApproved, false);
+  });
+
+  for (const field of ['state', 'fingerprint'] as const) {
+    it('refuses an unversioned receipt ' + field + ' change under the lease during descriptor verification', async () => {
+      const id = ids.upload;
+      const inspected = await inspectFigshareAdmin(principal, id);
+      const { previewId } = await reviewFigshareAdmin(principal, id, {
+        action: 'resume-upload', snapshot: inspected.snapshot, reason,
+        arguments: { receiptRef: inspected.receipts[0].receiptRef, fileId: '91' }, acknowledgements: { uploaderStopped: true }
+      });
+      const changed = field === 'state' ? 'deleting' : 'replacement';
+      duringLease(id, async () => {
+        await f.store.collection.updateOne({ oid: id }, { $set: { ['receipts.0.' + field]: changed } });
+      }, 3);
+      assert.deepEqual(await applyFigshareAdmin(principal, id, previewId), stale);
+      const saved = await row(id);
+      assert.equal(saved.receipts[0][field], changed);
+      assert.equal(saved.receipts[0].resumeApproved, undefined);
+      assert.equal(saved.work.sync.requested, 1);
+      assert.equal(saved.corrections, undefined);
+      assert.equal(saved.leaseOwner, null);
+    });
+  }
 
   for (const fault of ['claim', 'lease', 'before CAS', 'release', 'finish'] as const) {
     it(`does not repeat work after a lost response at ${fault}`, async () => {

@@ -230,6 +230,42 @@ describe('Figshare managed asset receipts and retained-byte cleanup', () => {
     assert.equal(state.receipts[0].state, 'available'); assert.equal(state.receipts[0].resumeApproved, false);
     assert.deepEqual(deleted, []);
   });
+  it('never transfers resume approval to a replacement descriptor returned to the worker', async () => {
+    failInit = true;
+    await assert.rejects(mirrorManagedAssets(client(), config, record(), '51', state, checkpoint), /Response lost/);
+    failInit = false;
+    Object.assign(state.receipts[0], { fileId: '101', state: 'uploading', resumeApproved: true });
+    const remote = { ...client(), getLocation: async () => ({ id: 102, upload_url: 'https://uploader.test/102' }) };
+    await assert.rejects(mirrorManagedAssets(remote, config, record(), '51', state, checkpoint), FigshareRepairRequired);
+    assert.equal(state.receipts[0].fileId, '101');
+    assert.equal(state.receipts[0].resumeApproved, false);
+    assert.equal(uploads, 0);
+    assert.equal(initialisations, 1);
+  });
+  it('consumes resume approval before reading parts if the descriptor contradicts the bound article', async () => {
+    failInit = true;
+    await assert.rejects(mirrorManagedAssets(client(), config, record(), '51', state, checkpoint), /Response lost/);
+    failInit = false;
+    const remote = client();
+    const getLocation = remote.getLocation;
+    let partReads = 0;
+    let completions = 0;
+    remote.completeFileUpload = async () => { completions++; return {}; };
+    for (const articleId of [52, '051', [51], null, '9007199254740992']) {
+      Object.assign(state.receipts[0], { fileId: '101', state: 'uploading', resumeApproved: true });
+      remote.getLocation = async location => {
+        if (location.startsWith('https://uploader.test/')) partReads++;
+        return { ...await getLocation(location), article_id: articleId };
+      };
+      await assert.rejects(mirrorManagedAssets(remote, config, record(), '51', state, checkpoint), FigshareRepairRequired);
+      assert.equal(state.receipts[0].state, 'uploading');
+      assert.equal(state.receipts[0].fileId, '101');
+      assert.equal(state.receipts[0].resumeApproved, false);
+      assert.equal(partReads, 0);
+      assert.equal(uploads, 0);
+      assert.equal(completions, 0);
+    }
+  });
   it('skips re-reading an unchanged attachment, and re-reads it once its stored bytes change', async () => {
     let reads = 0;
     const streams = Reflect.get(sails.services, 'teststreams');
