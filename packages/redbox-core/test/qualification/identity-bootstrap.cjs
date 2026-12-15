@@ -8,13 +8,18 @@ const runtime = require('../../dist/persistence/runtime');
 const { ensureBrandingPersistenceIndexes } = require('../../dist/persistence/branding/preflight');
 const branding = require('../../dist/persistence/branding/runtime');
 const identity = require('../../dist/persistence/identity/runtime');
-const { bootstrapDefaultAdministrator, bootstrapPathRules } = require('../../dist/identity/bootstrap');
+const { UserAdministration, Roles, bootstrapDefaultAdministrator, bootstrapPathRules } = require('../../dist/identity');
+const bootstrap = require('../../dist/identity/bootstrap');
 
 test(
   'owned identity bootstrap: awaited membership, restart, credentials and stored policy',
   { timeout: 30000 },
   async () => {
     assert.equal(global.sails, undefined);
+    assert.equal(UserAdministration.Users, require('../../dist/identity/Users').Services.Users);
+    assert.equal(Roles.Roles, require('../../dist/identity/Roles').Services.Roles);
+    assert.equal(bootstrapDefaultAdministrator, bootstrap.bootstrapDefaultAdministrator);
+    assert.equal(bootstrapPathRules, bootstrap.bootstrapPathRules);
     const url = process.env.SR_IDENTITY_BOOTSTRAP_MONGO_URL;
     assert(url, 'SR_IDENTITY_BOOTSTRAP_MONGO_URL is required; this qualification cannot skip');
     assert.equal(new URL(url).pathname, '/sr_p7_identity_bootstrap');
