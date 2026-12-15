@@ -816,3 +816,5 @@ export namespace Services {
 declare global {
   let RDMPService: Services.RDMPS;
 }
+
+export * from '../records/RecordTriggers';
