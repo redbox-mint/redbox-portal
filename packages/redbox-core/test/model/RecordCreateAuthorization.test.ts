@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { of, throwError } from 'rxjs';
 import type { BrandingModel } from '../../src/model/storage/BrandingModel';
 import { RecordTypeModel } from '../../src/model/storage/RecordTypeModel';
-import { RecordCreateAuthorization } from '../../src/records/RecordCreateAuthorization';
+import { RecordCreateAuthorization, resolvedWorkflowTargetDiagnostic } from '../../src/records/RecordCreateAuthorization';
 import { hasEditAccess, hasTransitionRoleAuthorization } from '../../src/records/access';
 import { Services } from '../../src/services/RecordsService';
 
@@ -102,6 +102,48 @@ for (const mode of ['owned', 'host']) {
       }
     });
 
+    for (const allowed of [true, false]) {
+      for (const field of ['name', 'config', 'authorization', 'starting config']) {
+        it(`keeps the first ${field} value when access starts ${allowed ? 'allowed' : 'denied'}`, async () => {
+          const { type, first, target, check } = fixture();
+          type.workflowGuards = { managedRoles: ['Editor', 'Reviewer'] };
+          let reads = 0;
+          const choose = () => (++reads === 1) === allowed;
+          const permit = { editRoles: ['Editor'], transitionRoles: ['Editor'] };
+          const deny = { editRoles: ['Reviewer'], transitionRoles: ['Editor'] };
+          const config = target.config;
+          config.authorization = permit;
+          const row = field === 'starting config' ? first : field === 'authorization' ? config : target;
+          Object.defineProperty(row, field === 'starting config' ? 'config' : field, {
+            enumerable: true,
+            get() {
+              assert.equal(this, row);
+              if (field === 'name') return choose() ? 'release' : 'other';
+              if (field === 'config') return choose() ? config : { form: 'public', authorization: deny };
+              const authorization = choose() ? permit : deny;
+              return field === 'authorization' ? authorization : { workflow: { stage: 'draft' }, authorization };
+            },
+          });
+          Object.freeze(config);
+          Object.freeze(target);
+          Object.freeze(first);
+          assert.equal(await check([editor], field === 'starting config' ? 'draft' : 'release'), allowed);
+          assert.equal(reads, 1);
+        });
+      }
+    }
+
+    it('skips unrelated fields and stops before permissions when the form is missing', async () => {
+      const { target, check } = fixture();
+      const unexpected = () => { throw new Error('Unexpected getter'); };
+      Object.defineProperty(target, 'unused', { enumerable: true, get: unexpected });
+      Object.defineProperty(target.config, 'unused', { enumerable: true, get: unexpected });
+      assert(await check([editor]));
+      target.config.form = '';
+      Object.defineProperty(target.config, 'authorization', { get: unexpected });
+      assert(!await check([editor]));
+    });
+
     it('propagates a failed target lookup unchanged', async () => {
       const { workflows, check } = fixture();
       const error = new Error('workflow lookup failed');
@@ -110,3 +152,17 @@ for (const mode of ['owned', 'host']) {
     });
   });
 }
+
+describe('Workflow target diagnostic', () => {
+  it('checks the first name and config from the provider', () => {
+    let names = 0;
+    let configs = 0;
+    const target = {
+      get name() { return ++names === 1 ? 'release' : 'other'; },
+      get config() { return ++configs === 1 ? { form: 'public' } : null; },
+    };
+    assert.equal(resolvedWorkflowTargetDiagnostic(target, 'release'), undefined);
+    assert.equal(names, 1);
+    assert.equal(configs, 1);
+  });
+});

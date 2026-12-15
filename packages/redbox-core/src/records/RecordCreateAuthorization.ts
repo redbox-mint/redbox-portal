@@ -112,14 +112,16 @@ export function resolvedWorkflowTargetDiagnostic(step: unknown, expectedName: st
     return RECORD_VALIDATION_DIAGNOSTIC_CODES.workflowStepNotFound;
   }
   const candidate = step as WorkflowStepLike;
-  const stepName = typeof candidate.name === 'string' ? candidate.name.trim() : '';
+  const name = candidate.name;
+  const stepName = typeof name === 'string' ? name.trim() : '';
   if (!RECORD_VALIDATION_REFERENCE_PATTERN.test(stepName) || stepName !== expectedName) {
     return RECORD_VALIDATION_DIAGNOSTIC_CODES.workflowStepNotFound;
   }
-  if (!candidate.config || typeof candidate.config !== 'object' || Array.isArray(candidate.config)) {
+  const config = candidate.config;
+  if (!config || typeof config !== 'object' || Array.isArray(config)) {
     return RECORD_VALIDATION_DIAGNOSTIC_CODES.workflowStepReferenceMalformed;
   }
-  const form: unknown = Reflect.get(candidate.config, 'form');
+  const form: unknown = Reflect.get(config, 'form');
   if (typeof form !== 'string' || !form.trim()) {
     return RECORD_VALIDATION_DIAGNOSTIC_CODES.workflowStepFormMissing;
   }
@@ -146,6 +148,30 @@ export function guardAllows(
   lookup: BrandRoleLookup
 ): boolean {
   return rule === true || (!!rule && hasBrandRole(brand, user, rule.roles, lookup));
+}
+
+/**
+ * Keep the first value of each decision field without eagerly reading permissions
+ * or invoking unrelated getters. Copy descriptors so frozen provider rows stay
+ * untouched and callbacks can still inspect the other fields.
+ */
+function captureStage(value: unknown): unknown {
+  function capture(row: unknown, keys: readonly string[]): unknown {
+    if (!row || typeof row !== 'object' || Array.isArray(row)) return row;
+    const descriptors = Object.getOwnPropertyDescriptors(row);
+    for (const key of keys) {
+      if (!(key in row)) continue;
+      descriptors[key] = {
+        enumerable: descriptors[key]?.enumerable ?? false,
+        get: _.once(() => {
+          const field: unknown = Reflect.get(row, key);
+          return key === 'config' ? capture(field, ['form', 'authorization']) : field;
+        }),
+      };
+    }
+    return Object.create(Object.getPrototypeOf(row), descriptors);
+  }
+  return capture(value, ['name', 'config']);
 }
 
 interface CreatePolicy {
@@ -176,14 +202,14 @@ export async function checkCreateAccess(
   if (!recordType) return false;
   const initialStages = recordType.workflowGuards?.initialStages;
   if (initialStages && !initialStages.includes(normalizedWorkflowStep)) return false;
-  const startingStep = await firstValueFrom(input.workflows.getFirst(recordType)) as WorkflowStepLike | null;
+  const startingStep = captureStage(await firstValueFrom(input.workflows.getFirst(recordType))) as WorkflowStepLike | null;
   if (!startingStep) return false;
   const workflowSteps: WorkflowStepLike[] = [startingStep];
   const startStage = policy.workflowStepName(startingStep);
   if (normalizedWorkflowStep !== startStage) {
-    const targetStep = await firstValueFrom(
+    const targetStep = captureStage(await firstValueFrom(
       input.workflows.get(recordType, normalizedWorkflowStep)
-    );
+    ));
     if (policy.resolvedWorkflowTargetDiagnostic(targetStep, normalizedWorkflowStep)) return false;
     if (!input.hasTransitionRoleAuthorization(targetStep, user, brandObj)) return false;
     if (!policy.allowsTransition(recordType, startStage, normalizedWorkflowStep, brandObj, user)) {
