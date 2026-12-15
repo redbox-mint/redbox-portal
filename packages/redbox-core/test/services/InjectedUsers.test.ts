@@ -994,3 +994,120 @@ describe('Injected user audit', () => {
     sinon.assert.calledOnceWithExactly(f.input.log.error, 'Failed to emit user audit security event');
   });
 });
+
+for (const method of ['disableUser', 'enableUser'] as const) {
+  describe('Injected ' + method, () => {
+    const loginDisabled = method === 'disableUser';
+    const action = loginDisabled ? 'disable-user' : 'enable-user';
+    const before = user('u', { loginDisabled: !loginDisabled });
+    const after = user('u', { loginDisabled });
+
+    function statusFixture() {
+      const f = fixture();
+      f.one.resolves(before);
+      f.update.resolves([after]);
+      const emit = sinon.stub().resolves();
+      const service = new Services.Users({ ...f.input, emitSecurityEvent: emit });
+      return { ...f, emit, service, change: () => service[method]('u', 'operator', 'b') };
+    }
+
+    it('updates only the legacy target and awaits audit storage before notifying the observer', async () => {
+      const f = statusFixture();
+      const saved = Promise.withResolvers<void>();
+      const started = Promise.withResolvers<void>();
+      f.create.callsFake(() => {
+        started.resolve();
+        return saved.promise;
+      });
+      f.emit.rejects(new Error('observer failed'));
+      const pending = f.change();
+      await started.promise;
+      sinon.assert.notCalled(f.emit);
+      sinon.assert.calledOnceWithExactly(f.one, 'user', { id: 'u' });
+      sinon.assert.calledOnceWithExactly(
+        f.update,
+        'user',
+        { id: 'u', accountLinkState: { '!=': 'linked-alias' } },
+        {
+          loginDisabled,
+        }
+      );
+      assert.equal(before.loginDisabled, !loginDisabled);
+      const [entity, row] = f.create.firstCall.args;
+      assert.equal(entity, 'useraudit');
+      assert.equal(row.user.username, 'operator');
+      assert.equal(row.action, action);
+      assert.deepEqual(JSON.parse(row.additionalContext), { userId: 'u', brandId: 'b' });
+      saved.resolve();
+      assert.equal(await pending, undefined);
+      sinon.assert.callOrder(f.one, f.update, f.create, f.emit);
+      sinon.assert.calledOnce(f.emit);
+      assert.deepEqual(f.emit.firstCall.args.slice(1), [action, { userId: 'u', brandId: 'b' }]);
+    });
+
+    it('rejects malformed target, actor and brand before reading or writing', async () => {
+      const f = statusFixture();
+      for (const value of [undefined, null, '', '  ', 1, true, ['u'], { id: 'u' }]) {
+        for (const args of [
+          [value, 'actor', 'b'],
+          ['u', value, 'b'],
+          ['u', 'actor', value],
+        ]) {
+          await assert.rejects(Reflect.apply(f.service[method], f.service, args));
+        }
+      }
+      for (const call of [f.one, f.update, f.create, f.emit]) sinon.assert.notCalled(call);
+    });
+
+    it('rejects a missing, mismatched or linked account before writing', async () => {
+      const f = statusFixture();
+      for (const row of [null, user('other')]) {
+        f.one.resolves(row);
+        await assert.rejects(f.change(), /User not found/);
+      }
+      f.one.resolves(user('u', { accountLinkState: 'linked-alias' }));
+      await assert.rejects(f.change(), {
+        message: loginDisabled
+          ? 'Cannot disable a linked alias user. Disable the primary account instead.'
+          : 'Cannot enable a linked alias user. Enable the primary account instead.',
+      });
+      for (const call of [f.update, f.create, f.emit]) sinon.assert.notCalled(call);
+    });
+
+    it('withholds success for a lost target, changed alias, wrong status, ID or count', async () => {
+      const f = statusFixture();
+      for (const rows of [
+        [],
+        [user('u', { loginDisabled, accountLinkState: 'linked-alias' })],
+        [before],
+        [user('other', { loginDisabled })],
+        [after, after],
+      ]) {
+        f.update.resolves(rows);
+        await assert.rejects(f.change(), /User not found/);
+      }
+      sinon.assert.notCalled(f.create);
+      sinon.assert.notCalled(f.emit);
+    });
+
+    it('does not audit a failed write', async () => {
+      const f = statusFixture();
+      const failure = new Error('update failed');
+      f.update.rejects(failure);
+      await assert.rejects(f.change(), failure);
+      sinon.assert.calledOnce(f.update);
+      sinon.assert.notCalled(f.create);
+      sinon.assert.notCalled(f.emit);
+    });
+
+    it('propagates audit failure without a retry, compensating write or notification', async () => {
+      const f = statusFixture();
+      const failure = new Error('audit failed');
+      f.create.rejects(failure);
+      await assert.rejects(f.change(), failure);
+      sinon.assert.calledOnce(f.update);
+      sinon.assert.calledOnce(f.create);
+      sinon.assert.notCalled(f.emit);
+    });
+  });
+}

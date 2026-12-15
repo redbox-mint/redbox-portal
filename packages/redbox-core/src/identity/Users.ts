@@ -189,6 +189,51 @@ export namespace Services {
       return result;
     };
 
+    public disableUser(userId: string, actor: string, brandId: string): Promise<void> {
+      return this.setLoginDisabled(userId, actor, brandId, true);
+    }
+
+    public enableUser(userId: string, actor: string, brandId: string): Promise<void> {
+      return this.setLoginDisabled(userId, actor, brandId, false);
+    }
+
+    private async setLoginDisabled(userId: string, actor: string, brandId: string, loginDisabled: boolean) {
+      if (typeof userId !== 'string' || !userId.trim()) throw new Error('User not found');
+      if (typeof actor !== 'string' || !actor.trim()) throw new Error('Invalid audit actor');
+      if (typeof brandId !== 'string' || !brandId.trim()) throw new Error('Invalid audit brand');
+
+      const { repository } = this.input;
+      const user = await repository.one('user', { id: userId });
+      if (!user || user.id !== userId) throw new Error('User not found');
+      if (user.accountLinkState === 'linked-alias') {
+        throw new Error(
+          loginDisabled
+            ? 'Cannot disable a linked alias user. Disable the primary account instead.'
+            : 'Cannot enable a linked alias user. Enable the primary account instead.'
+        );
+      }
+
+      // Recheck at write time while allowing legacy accounts without a link state.
+      const updated = await repository.update(
+        'user',
+        { id: userId, accountLinkState: { '!=': 'linked-alias' } },
+        { loginDisabled }
+      );
+      const [target] = updated;
+      if (
+        updated.length !== 1 ||
+        target?.id !== userId ||
+        target.accountLinkState === 'linked-alias' ||
+        target.loginDisabled !== loginDisabled
+      ) {
+        throw new Error('User not found');
+      }
+      await this.addUserAuditEvent({ username: actor }, loginDisabled ? 'disable-user' : 'enable-user', {
+        userId,
+        brandId,
+      });
+    }
+
     public async getUserAudit(userId: string, brandId?: string) {
       if (typeof userId !== 'string' || !userId.trim()) throw new Error('User not found');
       if (brandId !== undefined && (typeof brandId !== 'string' || !brandId.trim()))
