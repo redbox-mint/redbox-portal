@@ -19,7 +19,9 @@
 
 import { Observable, of, from } from 'rxjs';
 import { concatMap, last } from 'rxjs/operators';
-import { RBValidationError } from '../model/RBValidationError';
+import { checkedSavedRecord } from './SavedRecord';
+import { normalizeCalendarDateInZone } from '../CalendarDate';
+import { RBValidationError, type RBValidationProblemKind } from '../model/RBValidationError';
 import type { BrandingModel } from '../model/storage/BrandingModel';
 import type { RecordModel } from '../model/storage/RecordModel';
 import _ from 'lodash';
@@ -51,6 +53,15 @@ function nonBlankString(value: unknown): string | undefined {
   return trimmed.length > 0 ? trimmed : undefined;
 }
 
+function normalizeStringList(value: unknown): string[] {
+  if (typeof value === 'string') {
+    const trimmed = value.trim();
+    return trimmed ? [trimmed] : [];
+  }
+  if (!Array.isArray(value)) return [];
+  return value.map(item => (typeof item === 'string' ? item.trim() : '')).filter(Boolean);
+}
+
 function invalidHookConfiguration(message: string): RBValidationError {
   return new RBValidationError({
     message,
@@ -60,6 +71,7 @@ function invalidHookConfiguration(message: string): RBValidationError {
 }
 
 export interface WorkflowTriggersInput {
+  readonly calendarTimeZone?: string;
   readonly log: ILogger;
   readonly records: Pick<RecordsService, 'getMeta' | 'updateMetaInternal'>;
   readonly translation: {
@@ -80,7 +92,7 @@ export namespace Services {
     user: UserLike,
     response?: unknown,
     context?: RecordHookPreContext
-  ) => Observable<unknown> | Promise<unknown>;
+  ) => Observable<unknown> | Promise<unknown> | RecordLike;
 
   export class Trigger {
     constructor(protected readonly input: WorkflowTriggersInput) {}
@@ -156,7 +168,10 @@ export namespace Services {
       this.updateChronicle({ triggerHookCount: plan.length });
       if (!plan.length) return of(record);
       return from(plan).pipe(
-        concatMap(({ invoke, options }) => invoke(oid, record, options ?? {}, user, response, context)),
+        concatMap(({ invoke, options }) => {
+          const result = invoke(oid, record, options ?? {}, user, response, context);
+          return result === record ? of(record) : (result as Observable<unknown> | Promise<unknown>);
+        }),
         last()
       );
     }
@@ -494,6 +509,124 @@ export namespace Services {
           }
         }
         this.checkFields(errors, options);
+      }
+      return record;
+    }
+
+    private async matchingSavedRecord(oid: string, record: RecordLike, unavailableErrorLanguageCode?: string) {
+      const saved = await this.input.records.getMeta(oid);
+      return checkedSavedRecord(oid, record, saved, key => this.input.translation.t(key), unavailableErrorLanguageCode);
+    }
+
+    public async preserveSavedFields(
+      oid: string,
+      record: RecordLike,
+      options: Record<string, unknown>,
+      _user?: UserLike,
+      _response?: unknown,
+      context?: RecordHookPreContext
+    ) {
+      if (context?.operation === 'create' || !oid) {
+        return record;
+      }
+
+      const fields = normalizeStringList(_.get(options, 'fields'));
+      const unavailableErrorLanguageCode =
+        nonBlankString(_.get(options, 'unavailableErrorLanguageCode')) ?? '@record-unavailable';
+
+      const saved = await this.matchingSavedRecord(oid, record, unavailableErrorLanguageCode);
+
+      for (const fieldPath of fields) {
+        if (_.has(saved, fieldPath)) {
+          _.set(record, fieldPath, structuredClone(_.get(saved, fieldPath)));
+        } else {
+          _.unset(record, fieldPath);
+        }
+      }
+
+      return record;
+    }
+
+    public async patchRecordFields(
+      oid: string,
+      record: RecordLike,
+      options: {
+        triggerCondition?: string;
+        unset?: string[];
+        patch?: string;
+        readSavedRecord?: boolean;
+      },
+      user?: UserLike,
+      _response?: unknown,
+      context?: RecordHookPreContext
+    ) {
+      if (Object.hasOwn(options, 'triggerCondition') && !this._matchesTriggerCondition(oid, record, options, user)) {
+        return record;
+      }
+      if (options.patch) {
+        const original = options.readSavedRecord && oid && context?.operation !== 'create'
+          ? await this.matchingSavedRecord(oid, record)
+          : undefined;
+        const patch = JSON.parse(_.template(options.patch)({ record, original }));
+        for (const [path, value] of Object.entries(patch)) _.set(record, path, value);
+      }
+      for (const path of options.unset ?? []) _.unset(record, path);
+      return record;
+    }
+
+    /**
+     * Declarative pre-save or pre-transition guard that rejects the operation
+     * with an `RBValidationError` when `options.triggerCondition` is met (or
+     * unconditionally when omitted).
+     */
+    public async rejectOperation(
+      oid: string,
+      record: RecordLike,
+      options: Record<string, unknown>,
+      user?: UserLike
+    ) {
+      if (Object.hasOwn(options, 'triggerCondition') && !this._matchesTriggerCondition(oid, record, options, user)) {
+        return record;
+      }
+
+      const errorLanguageCode =
+        nonBlankString(_.get(options, 'errorLanguageCode')) ?? '@record-operation-rejected';
+      const errorCode = nonBlankString(_.get(options, 'errorCode')) ?? 'operation-rejected';
+      const problemKind = (nonBlankString(_.get(options, 'problemKind')) ?? 'validation') as RBValidationProblemKind;
+      const errorPointer = nonBlankString(_.get(options, 'errorPointer'));
+      const detail = this.input.translation.t(errorLanguageCode);
+
+      throw new RBValidationError({
+        message: detail,
+        problemKind,
+        displayErrors: [
+          {
+            code: errorCode,
+            title: errorLanguageCode.startsWith('@') ? errorLanguageCode : '@record-save-record-validation-failed',
+            detail,
+            ...(errorPointer ? { source: { pointer: errorPointer } } : {}),
+          },
+        ],
+      });
+    }
+
+    /** Accept date-only values and legacy ISO timestamps, then persist calendar dates. */
+    public normalizeDateOnlyFields(_oid: string, record: RecordLike, options: {
+      fields: string[];
+      errorCode: string;
+    }) {
+      for (const path of options.fields) {
+        const value: unknown = _.get(record, path);
+        if (value == null || value === '') continue;
+        const day = normalizeCalendarDateInZone(value, this.input.calendarTimeZone);
+        if (!day) {
+          const detail = options.errorCode;
+          throw new RBValidationError({
+            problemKind: 'validation',
+            displayErrors: [{ detail, code: detail.replace(/^@/, ''), source: { pointer: toJsonPointer(path) } }],
+          });
+        }
+        _.set(record, path, day);
       }
       return record;
     }

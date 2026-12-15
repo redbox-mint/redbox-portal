@@ -20,6 +20,7 @@
 import { Observable, of, from } from 'rxjs';
 import { concatMap, last } from 'rxjs/operators';
 import { hasFieldEditPermission } from '../records/FieldEditPermission';
+import { checkedSavedRecord } from '../records/SavedRecord';
 import { normalizeCalendarDate } from '../CalendarDate';
 import { RBValidationError, type RBValidationProblemKind } from '../model/RBValidationError';
 import { IntegrationAuditAction, IntegrationAuditName } from '../model/storage/IntegrationAuditModel';
@@ -141,33 +142,7 @@ async function matchingSavedRecord(
   unavailableErrorLanguageCode = '@record-unavailable'
 ): Promise<RecordModel> {
   const saved = await RecordsService.getMeta(oid);
-  const savedBrandId = nonBlankString(_.get(saved, 'metaMetadata.brandId'));
-  const recordBrandId = nonBlankString(_.get(record, 'metaMetadata.brandId'));
-  const savedType = nonBlankString(_.get(saved, 'metaMetadata.type'));
-  const recordType = nonBlankString(_.get(record, 'metaMetadata.type'));
-
-  if (
-    saved?.redboxOid !== oid ||
-    (record.redboxOid !== undefined && record.redboxOid !== oid) ||
-    !savedBrandId || savedBrandId !== recordBrandId ||
-    !savedType || savedType !== recordType
-  ) {
-    const detail = translateKey(unavailableErrorLanguageCode);
-    throw new RBValidationError({
-      message: detail,
-      problemKind: 'processing',
-      displayErrors: [
-        {
-          code: 'record-unavailable',
-          title: unavailableErrorLanguageCode.startsWith('@')
-            ? unavailableErrorLanguageCode
-            : '@record-save-pre-save-processing-failed',
-          detail,
-        },
-      ],
-    });
-  }
-  return saved;
+  return checkedSavedRecord(oid, record, saved, translateKey, unavailableErrorLanguageCode);
 }
 
 function wasInternalMutationPersisted(response: unknown): boolean {
@@ -193,7 +168,7 @@ export namespace Services {
     user: UserLike,
     response?: unknown,
     context?: RecordHookPreContext
-  ) => Observable<unknown> | Promise<unknown>;
+  ) => Observable<unknown> | Promise<unknown> | RecordLike;
   /**
    * Trigger related functions...
    *
@@ -287,7 +262,8 @@ export namespace Services {
       if (!_.isEmpty(hookFnDefArray)) {
         return from(hookFnDefArray).pipe(
           concatMap(hookDef => {
-            return hookDef.hookFn(oid, record, hookDef.hookOpt ?? {}, user, response, context);
+            const result = hookDef.hookFn(oid, record, hookDef.hookOpt ?? {}, user, response, context);
+            return result === record ? of(record) : (result as Observable<unknown> | Promise<unknown>);
           }),
           last()
         );
