@@ -99,7 +99,7 @@ export async function ensurePrismaStagedStorageIndexes(app: Sails.Application): 
 
 /** Effective configured native indexes for explicit maintenance and readiness. @internal */
 export function storageIndexes(app: Sails.Application): readonly PersistenceIndex[] {
-  const config = (app.config.storage as { mongodb?: typeof storage.mongodb })?.mongodb ?? storage.mongodb;
+  const config = app.config.storage?.mongodb ?? storage.mongodb;
   const groups: [string, import('mongodb').IndexDescription[]][] = [
     ['record', config.indices ?? []],
     ['deletedrecord', config.deletedRecordIndices ?? []],
