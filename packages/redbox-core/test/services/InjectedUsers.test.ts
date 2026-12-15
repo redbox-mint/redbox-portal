@@ -1245,6 +1245,72 @@ describe('Injected pending record access', () => {
     assert.equal(find.callCount, 0);
   });
 
+  for (const kind of ['direct', 'linked']) {
+    function withGrantee(username: string) {
+      const f = setup();
+      const target = kind === 'linked' ? 'primary' : id;
+      if (kind === 'linked') {
+        f.one
+          .withArgs('user', { id })
+          .resolves(user(id, { accountLinkState: 'linked-alias', linkedPrimaryUserId: target }));
+      }
+      f.one.withArgs('user', { id: target }).resolves(user(target, { username }));
+      return f;
+    }
+
+    it(`rejects padded ${kind} grantees before the writer can trim their names`, async () => {
+      for (const name of [' Member Name', 'Member Name\t']) {
+        const { service, grant } = withGrantee(name);
+        await assert.rejects(service.findAndAssignAccessToRecords(pending, id), {
+          message: 'Invalid pending access username',
+        });
+        assert.equal(grant.callCount, 0);
+      }
+    });
+
+    it(`returns zero for a padded ${kind} grantee without pending records`, async () => {
+      const { service, find, grant } = withGrantee(' Member Name ');
+      find.resolves([]);
+      assert.equal(await service.findAndAssignAccessToRecords(pending, id), 0);
+      assert.equal(grant.callCount, 0);
+    });
+
+    it(`preserves interior spaces in a ${kind} grantee's name`, async () => {
+      const { service, grant } = withGrantee('Member Name');
+      assert.equal(await service.findAndAssignAccessToRecords(pending, id), 3);
+      assert.deepEqual(
+        grant.args,
+        rows.map(row => [row.redboxOid, 'Member Name', pending])
+      );
+    });
+  }
+
+  for (const gap of [0, 1]) {
+    it(`rejects a sparse result at index ${gap} before granting any record`, async () => {
+      const { service, find, grant } = setup();
+      const sparse = [...rows];
+      delete sparse[gap];
+      find.resolves(Object.freeze(sparse));
+      await assert.rejects(service.findAndAssignAccessToRecords(pending, id), /Invalid pending record oid/);
+      assert.equal(grant.callCount, 0);
+    });
+  }
+
+  it('snapshots every oid before the first grant can change the search results', async () => {
+    const { service, find, grant } = setup();
+    const results = rows.map(row => ({ ...row }));
+    find.resolves(results);
+    grant.onFirstCall().callsFake(async () => {
+      results[1].redboxOid = 'changed';
+      return { wasPersisted: () => true, requestId: 'saved' };
+    });
+    assert.equal(await service.findAndAssignAccessToRecords(pending, id), 3);
+    assert.deepEqual(
+      grant.args,
+      rows.map(row => [row.redboxOid, 'direct', pending])
+    );
+  });
+
   it('checks every oid before starting the first grant', async () => {
     const { service, find, grant } = setup();
     for (const redboxOid of [undefined, null, 42, [], ' ']) {

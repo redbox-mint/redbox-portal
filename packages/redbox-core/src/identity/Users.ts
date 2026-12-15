@@ -241,7 +241,12 @@ export namespace Services {
       const records = await access.storage.records.find({
         $or: [{ 'authorization.editPending': pendingValue }, { 'authorization.viewPending': pendingValue }],
       });
-      const oids = records.map(record => {
+      if (!records.length) return 0;
+      // The writer trims usernames, which could grant access to a different account.
+      if (username !== username.trim()) throw new Error('Invalid pending access username');
+
+      // Array.from visits sparse slots too. Validate and snapshot the whole batch before writing.
+      const oids = Array.from(records, record => {
         const oid = record?.redboxOid;
         if (!nonblank(oid)) throw new Error('Invalid pending record oid');
         return oid;
