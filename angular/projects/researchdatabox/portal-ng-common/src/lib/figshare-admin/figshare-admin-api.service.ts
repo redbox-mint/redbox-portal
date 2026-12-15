@@ -150,6 +150,7 @@ const errorKeys = new Map<string, string>([
   ['no_publication', 'block-no-publication'], ['return_unconfirmed', 'error-return-unconfirmed'],
   ['newer_version_visible', 'error-newer-version-visible'], ['curation_locked', 'block-curation'],
   ['article_mismatch', 'error-article-mismatch'],
+  ['metadata_mismatch', 'block-metadata-mismatch'], ['pending_metadata', 'block-pending-metadata'],
   ['account_mismatch', 'block-account-mismatch'], ['owner_mismatch', 'block-owner-mismatch'],
   ['duplicate_binding', 'block-duplicate-binding'], ['article_inaccessible', 'error-inaccessible'],
   ['configuration_unavailable', 'block-config-unavailable'], ['provider_unavailable', 'error-provider-unavailable'],

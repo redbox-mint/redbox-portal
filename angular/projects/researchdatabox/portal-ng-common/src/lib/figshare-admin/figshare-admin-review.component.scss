@@ -19,6 +19,7 @@
     border-color: var(--admin-muted, #51565c);
     &:focus-visible { outline-color: var(--admin-ink, #25272b); }
   }
+  .form-check-label { display: block; min-height: 32px; }
   textarea { height: auto; resize: vertical; }
   .rb-fs-diff {
     width: 100%;

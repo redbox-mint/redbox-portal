@@ -227,7 +227,7 @@ describe('Figshare synchronisation queue', () => {
       snapshot: 'snapshot',
       summary: { ...row, ownerId: null, embargoed: null, accessible: true, nextCheckAt: null, leaseActive: false,
         leaseUntil: null, sourceIntent: 'imported', sourceGeneration: 4, nextAction: 'resume' },
-      publish: null, pendingMetadata: false, receipts: [], availableActions: ['inspect', 'resume'],
+      publish: null, pendingMetadata: false, metadata: null, receipts: [], availableActions: ['inspect', 'resume'],
       actionBlocks: { inspect: null, reconcile: 'no_unresolved_create', resume: null,
         'confirm-publication-return': 'no_publication', 'confirm-metadata-settlement': 'metadata_mismatch',
         link: 'relink_required', relink: 'uncertain_publication', 'bind-file': 'receipt_mismatch',

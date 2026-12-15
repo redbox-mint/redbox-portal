@@ -140,14 +140,33 @@
               </dl>
             }
           </ng-template>
+          <ng-template #lease>
+            @if (s.leaseActive) {
+              {{ 'figshare-admin-lease-active' | i18next }}
+              @if (s.leaseUntil) { <time [attr.datetime]="s.leaseUntil">{{ s.leaseUntil | adminDate:false:true }}</time> }
+              @else { {{ unknown }} }
+            } @else { {{ 'figshare-admin-lease-inactive' | i18next }} }
+          </ng-template>
+          <ng-template #metadataFacts>
+            @if (data.metadata; as update) {
+              <dl class="rb-fs-facts">
+                <div><dt>{{ 'figshare-admin-article' | i18next }}</dt><dd><code>{{ update.articleId }}</code></dd></div>
+                <div><dt>{{ 'figshare-admin-metadata-started' | i18next }}</dt><dd>
+                  @if (update.startedAt) { <time [attr.datetime]="update.startedAt">{{ update.startedAt | adminDate:false:true }}</time> }
+                  @else { {{ unknown }} }
+                </dd></div>
+                <div><dt>{{ 'figshare-admin-generation' | i18next }}</dt><dd>{{ update.generation ?? unknown }}</dd></div>
+                <div><dt>{{ 'figshare-admin-lease' | i18next }}</dt><dd><ng-container [ngTemplateOutlet]="lease" /></dd></div>
+              </dl>
+            } @else { <p>{{ 'figshare-admin-block-metadata-mismatch' | i18next }}</p> }
+          </ng-template>
           @for (details of corrections; track details.action) {
             @let block = data.actionBlocks[details.action];
             @if (!s.leaseActive && block === null && data.availableActions.includes(details.action)) {
-              @let isReturn = details.action === 'confirm-publication-return';
-              <button #trigger type="button" class="btn mb-3" [class.btn-primary]="!isReturn"
-                [class.btn-outline-danger]="isReturn" [disabled]="!!busy() || !!selection()"
+              <button #trigger type="button" class="btn mb-3" [class.btn-primary]="!details.danger"
+                [class.btn-outline-danger]="details.danger" [disabled]="!!busy() || !!selection()"
                 [hidden]="!!selection()" (click)="start(details, trigger)">
-                @if (isReturn) { <i class="fa fa-exclamation-triangle" aria-hidden="true"></i> }
+                @if (details.danger) { <i class="fa fa-exclamation-triangle" aria-hidden="true"></i> }
                 {{ 'figshare-admin-action-' + details.action | i18next }}
               </button>
             } @else if (block && block !== s.blockingReason) {
@@ -158,8 +177,8 @@
             <rb-figshare-admin-review [details]="selected" [inspection]="data" [dirty]="hasUnsavedChanges"
               [portal]="portal!" [recovery]="recovery"
               (cancelled)="restoreFocus()" (applied)="recorded(selected, $event)" (refused)="refused($event)">
-              @if (selected.action === 'confirm-publication-return') {
-                <ng-container [ngTemplateOutlet]="publicationFacts" />
+              @if (selected.facts; as facts) {
+                <ng-container [ngTemplateOutlet]="{ publication: publicationFacts, metadata: metadataFacts }[facts]" />
               }
             </rb-figshare-admin-review>
           }
@@ -181,13 +200,7 @@
               @if (s.nextCheckAt) { <time [attr.datetime]="s.nextCheckAt">{{ s.nextCheckAt | adminDate:false:true }}</time> }
               @else { {{ 'figshare-admin-next-check-none' | i18next }} }
             </dd></div>
-            <div><dt>{{ 'figshare-admin-lease' | i18next }}</dt><dd>
-              @if (s.leaseActive) {
-                {{ 'figshare-admin-lease-active' | i18next }}
-                @if (s.leaseUntil) { <time [attr.datetime]="s.leaseUntil">{{ s.leaseUntil | adminDate:false:true }}</time> }
-                @else { {{ unknown }} }
-              } @else { {{ 'figshare-admin-lease-inactive' | i18next }} }
-            </dd></div>
+            <div><dt>{{ 'figshare-admin-lease' | i18next }}</dt><dd><ng-container [ngTemplateOutlet]="lease" /></dd></div>
             <div><dt>{{ 'figshare-admin-source' | i18next }}</dt><dd>
               {{ 'figshare-admin-source-' + s.sourceIntent | i18next }}
               @if (s.sourceGeneration !== null) { ({{ 'figshare-admin-generation' | i18next }} {{ s.sourceGeneration }}) }
@@ -196,16 +209,17 @@
               <div><dt>{{ 'figshare-admin-access' | i18next }}</dt><dd>{{ s.accessible === null ? unknown : ((s.accessible ? 'figshare-admin-accessible' : 'figshare-admin-inaccessible') | i18next) }}</dd></div>
             }
           </dl>
-          @if (data.publish && selection()?.action !== 'confirm-publication-return') {
+          @if (data.publish && selection()?.facts !== 'publication') {
             <details [open]="s.blockingReason === 'uncertain_publication'">
               <summary>{{ 'figshare-admin-publication-details' | i18next }}</summary>
               <ng-container [ngTemplateOutlet]="publicationFacts" />
             </details>
           }
-          @if (data.pendingMetadata) {
+          @if (data.pendingMetadata && selection()?.facts !== 'metadata') {
             <details [open]="s.blockingReason === 'pending_metadata'">
               <summary>{{ 'figshare-admin-metadata' | i18next }}</summary>
-              <p>{{ 'figshare-admin-article' | i18next }} <code>{{ s.articleId ?? none }}</code> · {{ 'figshare-admin-settlement' | i18next }}</p>
+              <ng-container [ngTemplateOutlet]="metadataFacts" />
+              <p>{{ 'figshare-admin-settlement' | i18next }}</p>
             </details>
           }
           <details [open]="!s.articleId">

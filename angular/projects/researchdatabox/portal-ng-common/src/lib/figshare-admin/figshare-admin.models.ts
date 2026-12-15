@@ -57,6 +57,7 @@ export interface FigshareInspection {
     outcome: 'submitted' | 'accepted' | 'uncertain' | 'rejected' | 'observed';
   } | null;
   pendingMetadata: boolean;
+  metadata: { articleId: string; startedAt: string | null; generation: number | null } | null;
   actionBlocks: Record<FigshareAdminAction, FigshareBlock | null>;
   availableActions: FigshareAdminAction[];
   receipts: FigshareReceipt[];
@@ -126,6 +127,7 @@ export interface FigshareReviewState {
   pendingMetadata?: boolean;
   fileReceipts?: number;
   publish?: FigshareInspection['publish'];
+  metadata?: FigshareInspection['metadata'];
 }
 
 export interface FigsharePreview {

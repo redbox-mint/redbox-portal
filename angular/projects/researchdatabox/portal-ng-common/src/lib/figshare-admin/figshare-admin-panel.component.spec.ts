@@ -8,7 +8,7 @@ import { CsrfInterceptor } from '../csrf.interceptor';
 import { getStubTranslationService } from '../helper.spec';
 import { TranslationService } from '../translation.service';
 import { UtilityService } from '../utility.service';
-import { publicationReturn, resume } from './figshare-admin-actions';
+import { metadataSettlement, publicationReturn, resume } from './figshare-admin-actions';
 import { FigshareAdminApiService } from './figshare-admin-api.service';
 import { FigshareAdminReviewComponent } from './figshare-admin-review.component';
 import { FigshareAdminPanelComponent } from './figshare-admin-panel.component';
@@ -33,13 +33,14 @@ function inspection(oid = 'oid#1'): FigshareInspection {
       'confirm-metadata-settlement': 'metadata_mismatch', link: 'unresolved_create', relink: 'unresolved_create',
       'bind-file': 'receipt_mismatch', 'resume-upload': 'receipt_mismatch', migrate: 'migration_disabled'
     },
-    receipts: [], publish: null, pendingMetadata: false,
+    receipts: [], publish: null, pendingMetadata: false, metadata: null,
     history: { limit: 50, corrections: [], workerObservation: null }
   };
 }
 
 function translations() {
   return getStubTranslationService({
+    'figshare-admin-ack-providerConfirmed': 'Provider confirmed article {{articleId}}',
     'figshare-admin-ack-permanentReturn': 'Generation {{generation}} at {{submittedAt}}',
     'figshare-admin-retention': '{{count}} corrections, limit {{limit}}',
     'figshare-admin-ambiguous': '{{count}} candidates',
@@ -330,6 +331,197 @@ describe('Figshare administration HTTP boundary', () => {
     fixture.detectChanges();
     expect(query('a')).toBeNull();
   }));
+
+  const settlementAction = 'confirm-metadata-settlement';
+  const settlementButton = '.card-body > button.btn-outline-danger';
+  const workerBox = 'input[id^=workerStopped]';
+  const providerBox = 'input[id^=providerConfirmed]';
+  const settle = '.actions .btn-danger';
+
+  function interruptedUpdate() {
+    const data = inspection();
+    Object.assign(data.summary, { articleId: '7722', blockingReason: 'pending_metadata', nextAction: settlementAction });
+    data.pendingMetadata = true;
+    data.metadata = { articleId: '7722', startedAt: instant, generation: 2 };
+    data.actionBlocks.reconcile = 'no_unresolved_create';
+    data.actionBlocks[settlementAction] = null;
+    data.availableActions = ['inspect', 'resume', settlementAction];
+    return data;
+  }
+
+  function inspectUpdate(data = interruptedUpdate()) {
+    click('button');
+    http.expectOne(url).flush({ data });
+    fixture.detectChanges();
+  }
+
+  function settlementPreview(data = interruptedUpdate()): FigsharePreview {
+    return {
+      action: settlementAction, actor: 'Operator', target: data.summary, previewId,
+      expiresAt: new Date(Date.now() + 600000).toISOString(),
+      checks: ['record_access', 'sync_policy', 'account_verified', 'metadata_matched'],
+      warnings: ['settlement_relies_on_confirmation', 'repair_possible'],
+      before: { status: data.summary.status, syncRequested: 4, metadata: data.metadata },
+      after: { status: 'queued', syncRequested: 5, metadata: null },
+      work: { kind: 'sync', increment: 1 }, nextStep: 'await_worker'
+    };
+  }
+
+  function confirmSettlement() {
+    click(settlementButton);
+    enter(' Support 23 ');
+    click(workerBox);
+    click(providerBox);
+  }
+
+  function previewSettlement() {
+    click(primary);
+    return post('previews', { action: settlementAction, reason: 'Support 23', snapshot: 'private-snapshot',
+      arguments: {}, acknowledgements: { workerStopped: true, providerConfirmed: true } });
+  }
+
+  it('separates settlement from Resume and requires both fresh confirmations and a provider reference', fakeAsync(() => {
+    inspectUpdate();
+    expect(query(trigger).textContent).toContain('figshare-admin-action-resume');
+    expect(query(settlementButton).textContent).toContain('figshare-admin-action-confirm-metadata-settlement');
+    const facts = query('details[open] .rb-fs-facts');
+    expect(facts.textContent).toMatch(/7722.*metadata-started.*generation.*2.*lease-inactive/s);
+    const time = facts.querySelector('time')!;
+    expect(time.dateTime).toBe(instant);
+    expect(time.textContent).toMatch(/\d\d:\d\d \S+/);
+    click(trigger);
+    expect(query(acknowledgement)).toBeNull();
+    expect(content()).toContain('figshare-admin-impact-resume');
+    click(cancel);
+    click(settlementButton);
+    expect(query('.rb-fs-review .rb-fs-facts').textContent).toEqual(facts.textContent);
+    expect(query('.rb-fs-review .alert-warning').textContent).toContain('impact-confirm-metadata-settlement');
+    expect(query('.rb-fs-review').textContent).toMatch(/review-pause.*ack-workerStopped.*Provider confirmed article 7722/s);
+    expect(query('.form-label').textContent).toContain('figshare-admin-settlement-reference');
+    expect(content()).toContain('figshare-admin-review-privacy');
+    const boxes = () => Array.from(fixture.nativeElement.querySelectorAll(acknowledgement) as NodeListOf<HTMLInputElement>,
+      input => input.checked);
+    expect(boxes()).toEqual([false, false]);
+    enter(' Support 23 ');
+    click(workerBox);
+    expect(query(primary).disabled).toBeTrue();
+    click(workerBox);
+    click(providerBox);
+    expect(query(primary).disabled).toBeTrue();
+    click(workerBox);
+    enter('  ');
+    expect(query(primary).disabled).toBeTrue();
+    enter(' Support 23 ');
+    expect(query(primary).disabled).toBeFalse();
+    previewSettlement().flush({ data: settlementPreview() });
+    fixture.detectChanges();
+    expect(query('.rb-fs-diff').textContent).toMatch(/pendingMetadata.*review-active.*review-cleared.*syncRequested.*4.*5/s);
+    for (const key of ['check-metadata_matched', 'warning-settlement_relies_on_confirmation',
+      'review-work-comparison', 'step-await_worker']) expect(content()).toContain('figshare-admin-' + key);
+    expect(query(settle)).toBeTruthy();
+    expect(query(primary)).toBeNull();
+    click(edit);
+    expect(boxes()).toEqual([false, false]);
+    expect(query(primary).disabled).toBeTrue();
+    expect(query('textarea').value).toBe(' Support 23 ');
+  }));
+
+  it('shows Unknown for legacy attempt timing and generation and recovers a lost settlement without replay', fakeAsync(() => {
+    const data = interruptedUpdate();
+    data.metadata = { articleId: '7722', startedAt: null, generation: null };
+    inspectUpdate(data);
+    confirmSettlement();
+    const facts = query('.rb-fs-review .rb-fs-facts');
+    expect(facts.textContent).toMatch(/7722.*metadata-started.*unknown.*generation.*unknown/s);
+    expect(facts.querySelector('time')).toBeNull();
+    previewSettlement().flush({ data: settlementPreview(data) });
+    fixture.detectChanges();
+    click(settle);
+    post('apply', { previewId }).error(new ProgressEvent('error'));
+    flushMicrotasks();
+    post('outcome', { previewId }).flush({ data: { state: 'applied', correctionRef, effect: 'sync_queued', refresh: true } });
+    flushMicrotasks();
+    http.expectOne(url).flush({ data: inspection() });
+    fixture.detectChanges();
+    expect(query('.alert-success h3').textContent).toContain('figshare-admin-outcome-confirm-metadata-settlement');
+    expect(content()).not.toContain('figshare-admin-outcome-resume');
+    expect(query(settlementButton)).toBeNull();
+    expect(query(trigger).disabled).toBeFalse();
+    http.expectNone(url + '/apply');
+  }));
+
+  it('withholds settlement during a worker lease and shows when the lease expires', fakeAsync(() => {
+    const data = interruptedUpdate();
+    Object.assign(data.summary, { leaseActive: true, leaseUntil: instant, blockingReason: 'lease_active', nextAction: 'inspect' });
+    data.actionBlocks[settlementAction] = data.actionBlocks.resume = 'lease_active';
+    data.availableActions = ['inspect'];
+    inspectUpdate(data);
+    expect(content()).toContain('figshare-admin-block-lease-active');
+    expect(content()).toMatch(/figshare-admin-lease-active.*\d\d:\d\d \S+/s);
+    expect(query(settlementButton)).toBeNull();
+    expect(query(trigger)).toBeNull();
+    http.expectNone(url + '/previews');
+  }));
+
+  it('explains a mismatched marker without offering settlement or substituting the bound article', fakeAsync(() => {
+    const data = interruptedUpdate();
+    data.metadata = null;
+    data.actionBlocks[settlementAction] = 'metadata_mismatch';
+    data.availableActions = ['inspect', 'resume'];
+    data.summary.nextAction = 'inspect';
+    inspectUpdate(data);
+    expect(query(settlementButton)).toBeNull();
+    expect(query('details[open]').textContent).toContain('figshare-admin-block-metadata-mismatch');
+    expect(query('details[open]').textContent).not.toContain('7722');
+  }));
+
+  it('rejects settlement previews for changed evidence, retained metadata or anything except one fresh comparison', () => {
+    const details = metadataSettlement(interruptedUpdate());
+    const preview = settlementPreview();
+    const { before, after, target } = preview;
+    for (const change of [
+      { before: { ...before, metadata: { ...before.metadata!, startedAt: null } } },
+      { before: { ...before, metadata: { ...before.metadata!, generation: 3 } } },
+      { before: { ...before, metadata: { ...before.metadata!, articleId: '88' } } },
+      { target: { ...target, articleId: '88' } }, { after: { ...after, metadata: before.metadata } },
+      { after: { ...after, syncRequested: 6 } }, { work: { kind: 'none', increment: 0 } }
+    ] as const) expect(details.validate({ ...preview, ...change })).toBeFalse();
+  });
+
+  for (const [status, code, key] of [
+    [409, 'lease_active', 'block-lease-active'], [409, 'stale_snapshot', 'error-stale'],
+    [422, 'metadata_mismatch', 'block-metadata-mismatch'], [422, 'pending_metadata', 'block-pending-metadata'],
+    [422, 'missing_sync_policy', 'block-missing-sync-policy'], [422, 'account_mismatch', 'block-account-mismatch'],
+    [422, 'owner_mismatch', 'block-owner-mismatch'], [422, 'evidence_unmet', 'error-evidence-unmet'],
+    [429, 'rate_limited', 'error-rate-limited'], [503, 'configuration_unavailable', 'block-config-unavailable'],
+    [503, 'provider_unavailable', 'error-provider-unavailable']
+  ] as const) {
+    it('explains a settlement refusal at preview and outcome for ' + code, fakeAsync(() => {
+      inspectUpdate();
+      confirmSettlement();
+      previewSettlement().flush({ errors: [{ code, title: 'private content' }] }, { status, statusText: 'Refused' });
+      fixture.detectChanges();
+      expect(query('[role=alert]').textContent).toContain('figshare-admin-' + key);
+      expect(content()).not.toContain('private content');
+      if (status === 409) {
+        expect(query('.rb-fs-review')).toBeNull();
+        click('.card-body button');
+        http.expectOne(url).flush({ data: interruptedUpdate() });
+        fixture.detectChanges();
+        confirmSettlement();
+      }
+      previewSettlement().flush({ data: settlementPreview() });
+      fixture.detectChanges();
+      click(settle);
+      post('apply', { previewId }).error(new ProgressEvent('error'));
+      flushMicrotasks();
+      post('outcome', { previewId }).flush({ data: { state: 'rejected', code } });
+      fixture.detectChanges();
+      expect(query('[role=alert]').textContent).toContain('figshare-admin-' + key);
+      expect(query(trigger)).toBeNull();
+      expect(query(settlementButton)).toBeNull();
+    }));
+  }
 
   const returnButton = '.card-body > button.btn-outline-danger';
   const confirmReturn = '.actions .btn-danger';
@@ -797,7 +989,7 @@ describe('Figshare correction details', () => {
     fixture.componentRef.setInput('inspection', inspection());
     fixture.componentRef.setInput('dirty', false);
     fixture.componentRef.setInput('portal', portal);
-    fixture.componentRef.setInput('details', { ...resume, action: 'relink', fields: ['articleId'], acknowledgements: ['changeBinding'] });
+    fixture.componentRef.setInput('details', { ...resume, action: 'relink', danger: true, fields: ['articleId'], acknowledgements: ['changeBinding'] });
     fixture.detectChanges();
     const find = (selector: string) => fixture.nativeElement.querySelector(selector) as HTMLInputElement;
     const enter = (selector: string, value: string) => {

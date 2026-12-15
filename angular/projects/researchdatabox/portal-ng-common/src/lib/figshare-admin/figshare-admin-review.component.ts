@@ -43,8 +43,6 @@ export class FigshareAdminReviewComponent implements OnInit, OnDestroy {
 
   protected readonly phase = signal<Phase>('details');
   readonly locked = computed(() => ['applying', 'checking', 'pending', 'lost'].includes(this.phase()));
-  protected readonly override = computed(() =>
-    ['confirm-publication-return', 'confirm-metadata-settlement', 'relink'].includes(this.details().action));
   protected readonly review = signal<FigsharePreview | null>(null);
   protected readonly expiresSoon = signal(false);
   protected readonly failure = signal<Failure | null>(null);
