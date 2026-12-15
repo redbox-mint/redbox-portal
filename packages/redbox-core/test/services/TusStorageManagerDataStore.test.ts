@@ -1,3 +1,4 @@
+import assert from 'node:assert/strict';
 import { Readable } from 'node:stream';
 import { createRequire } from 'node:module';
 import * as sinon from 'sinon';
@@ -151,6 +152,89 @@ describe('TusStorageManagerDataStore', function () {
       size,
       offset: 0,
       metadata: { filename: 'ZmlsZS50eHQ=' },
+    });
+  }
+
+  it('validates each supplied limit before selecting the tighter chunk bound', function () {
+    for (const name of ['maxSize', 'maxChunkSize', 'maxChunkBytes']) {
+      for (const value of [null, false, '4', 0, -1, NaN, Infinity, 1.5, Number.MAX_SAFE_INTEGER + 1]) {
+        expect(() => createStore({ maxSize: 8, maxChunkSize: 3, maxChunkBytes: 3, [name]: value }))
+          .to.throw('positive safe integers');
+      }
+    }
+  });
+
+  for (const limits of [{ maxChunkBytes: 3 }, { maxChunkBytes: 3, maxChunkSize: 6 }, { maxChunkBytes: 6, maxChunkSize: 3 }]) {
+    it(`bounds fragmented deferred writes and resumes with ${JSON.stringify(limits)}`, async function () {
+      const options = { maxSize: 5, ...limits };
+      const { store, disk } = createStore(options);
+      await store.create(createUpload('resume'));
+      const put = sinon.spy(disk, 'put');
+      await assert.rejects(store.write(Readable.from(['é', 'x', 'y']), 'resume', 0),
+        error => error === ERRORS.ERR_MAX_SIZE_EXCEEDED);
+      expect(put.calledOnce).to.equal(true);
+      expect(Array.from((await disk.listAll('.tus/resume/parts/')).objects)).to.be.empty;
+      expect(await store.write(Readable.from(['é', 'x']), 'resume', 0)).to.equal(3);
+
+      const resumed = new TusStorageManagerDataStore({ disk, ...options });
+      await assert.rejects(resumed.write(Readable.from(['abc']), 'resume', 3),
+        error => error === ERRORS.ERR_MAX_SIZE_EXCEEDED);
+      expect((await resumed.getUpload('resume')).offset).to.equal(3);
+      await resumed.declareUploadLength('resume', 5);
+      expect(await resumed.write(Readable.from(['yz']), 'resume', 3)).to.equal(5);
+      expect(disk.bytes('resume').toString()).to.equal('éxyz');
+    });
+  }
+
+  it('skips GET for absent metadata and propagates unrelated storage failures', async function () {
+    const { store, disk } = createStore();
+    const failure = new Error('provider unavailable');
+    const get = sinon.stub(disk, 'get').rejects(failure);
+    await assert.rejects(store.getUpload('missing'), error => error === ERRORS.FILE_NOT_FOUND);
+    expect(get.called).to.equal(false);
+    const exists = sinon.stub(disk, 'exists').resolves(true);
+    await assert.rejects(store.getUpload('present'), error => error === failure);
+    exists.rejects(failure);
+    await assert.rejects(store.getUpload('unknown'), error => error === failure);
+    expect(get.calledOnce).to.equal(true);
+  });
+
+  for (const stage of ['part', 'metadata', 'composition', 'cleanup', 'stream']) {
+    it(`keeps ${stage} failure details out of logs`, async function () {
+      const { store, disk, logger } = createStore({ maxChunkBytes: 2 });
+      await store.create(createUpload('private', 2));
+      const failure = new Error('synthetic provider detail');
+      let body = Readable.from(['ab']);
+      if (stage === 'part') {
+        sinon.stub(disk, 'put').rejects(failure);
+      } else if (stage === 'metadata') {
+        sinon.stub(disk, 'put').callThrough().withArgs('.tus/private/info.json').rejects(failure);
+      } else if (stage === 'composition') {
+        sinon.stub(disk, 'putStream').rejects(failure);
+      } else if (stage === 'cleanup') {
+        sinon.stub(disk, 'deleteAll').rejects(failure);
+      } else {
+        sinon.stub(disk, 'delete').rejects(failure);
+        body = Readable.from((async function* () {
+          yield 'ab';
+          throw failure;
+        })());
+      }
+
+      const write = store.write(body, 'private', 0);
+      if (stage === 'cleanup') {
+        expect(await write).to.equal(2);
+      } else {
+        await assert.rejects(write, error => error === (stage === 'stream' ? failure : ERRORS.FILE_WRITE_ERROR));
+      }
+      expect(logger.error.called).to.equal(true);
+      if (stage === 'stream') {
+        expect(logger.error.calledTwice).to.equal(true);
+      }
+      for (const call of logger.error.getCalls()) {
+        expect(call.args).to.have.length(1);
+        expect(call.args[0]).to.be.a('string').and.not.contain(failure.message);
+      }
     });
   }
 
@@ -820,7 +904,8 @@ describe('TusStorageManagerDataStore', function () {
 
     for (const backendError of notFoundErrors) {
       const { store, disk } = createStore();
-      sinon.stub(disk, 'get').rejects(backendError);
+      sinon.stub(disk, 'exists').resolves(true);
+      const get = sinon.stub(disk, 'get').rejects(backendError);
 
       try {
         await store.getUpload('missing');
@@ -828,6 +913,7 @@ describe('TusStorageManagerDataStore', function () {
       } catch (error) {
         expect(error).to.equal(ERRORS.FILE_NOT_FOUND);
       }
+      expect(get.calledOnce).to.equal(true);
     }
   });
 });

@@ -1,12 +1,13 @@
 import { Readable } from 'node:stream';
 import { DataStore, Upload, ERRORS } from '@tus/server';
 import { record as defaultRecordConfig } from '../config/record.config';
-import type { Services } from '../services/StorageManagerService';
+import type { ILogger } from '@researchdatabox/sails-ng-common';
+import type { Services } from './StorageManager';
 
 const MAX_BUFFERED_PART_SIZE = 8 * 1024 * 1024;
 const PART_DELETE_CONCURRENCY = 8;
 
-type TusLogger = Pick<typeof sails.log, 'verbose' | 'warn' | 'error'>;
+type TusLogger = Pick<ILogger, 'verbose' | 'warn' | 'error'>;
 
 type TusStoredUpload = {
   id: string;
@@ -28,6 +29,8 @@ type TusOptions = {
   maxSize?: number;
   /** Maximum bytes in one PATCH (or creation-with-upload) body, not the internal buffer size. */
   maxChunkSize?: number;
+  /** Compatibility name for the same request limit. The smaller bound wins. */
+  maxChunkBytes?: number;
 };
 
 type ListedDiskObject = {
@@ -47,13 +50,14 @@ export class TusStorageManagerDataStore extends DataStore {
 
   public constructor(options: TusOptions) {
     super();
-    this.maxSize = options.maxSize ?? defaultRecordConfig.maxUploadSize;
-    this.maxChunkSize = options.maxChunkSize ?? this.maxSize;
-    for (const limit of [this.maxSize, this.maxChunkSize]) {
+    const { maxSize = defaultRecordConfig.maxUploadSize, maxChunkSize = maxSize, maxChunkBytes = maxSize } = options;
+    for (const limit of [maxSize, maxChunkSize, maxChunkBytes]) {
       if (!Number.isSafeInteger(limit) || limit <= 0) {
         throw new Error('TUS upload and chunk limits must be positive safe integers');
       }
     }
+    this.maxSize = maxSize;
+    this.maxChunkSize = Math.min(maxChunkSize, maxChunkBytes);
     this.disk = options.disk;
     this.prefix = this.normalizePrefix(options.prefix);
     this.logger = options.logger;
@@ -138,8 +142,8 @@ export class TusStorageManagerDataStore extends DataStore {
           writtenParts.push(partKey);
           try {
             await this.disk.put(partKey, part, { contentLength: part.length });
-          } catch (error) {
-            this.logger?.error(`TusStorageManagerDataStore: failed writing part '${partKey}'`, error);
+          } catch {
+            this.logger?.error(`TusStorageManagerDataStore: failed writing part '${partKey}'`);
             throw ERRORS.FILE_WRITE_ERROR;
           }
           newOffset += part.length;
@@ -150,11 +154,11 @@ export class TusStorageManagerDataStore extends DataStore {
             if (await this.disk.exists(key)) {
               await this.disk.delete(key);
             }
-          } catch (cleanupError) {
-            this.logger?.error(`TusStorageManagerDataStore: failed cleaning up part '${key}'`, cleanupError);
+          } catch {
+            this.logger?.error(`TusStorageManagerDataStore: failed cleaning up part '${key}'`);
           }
         }
-        this.logger?.error(`TusStorageManagerDataStore: failed writing upload '${id}'`, error);
+        this.logger?.error(`TusStorageManagerDataStore: failed writing upload '${id}'`);
         throw error;
       }
 
@@ -168,11 +172,11 @@ export class TusStorageManagerDataStore extends DataStore {
       }
       try {
         await this.writeUploadInfo(id, updatedUpload);
-      } catch (error) {
+      } catch {
         // A rejected PUT may have committed (e.g. a lost S3 response). Retain
         // every part: deleting them or rolling metadata back could destroy bytes
         // already advertised by HEAD. A retry reads the actual durable offset.
-        this.logger?.error(`TusStorageManagerDataStore: failed updating upload '${id}'`, error);
+        this.logger?.error(`TusStorageManagerDataStore: failed updating upload '${id}'`);
         throw ERRORS.FILE_WRITE_ERROR;
       }
       if (complete) {
@@ -301,8 +305,12 @@ export class TusStorageManagerDataStore extends DataStore {
   }
 
   private async readStoredUpload(id: string): Promise<TusStoredUpload> {
+    const key = this.infoKey(id);
+    if (!(await this.disk.exists(key))) {
+      throw ERRORS.FILE_NOT_FOUND;
+    }
     try {
-      const raw = await this.disk.get(this.infoKey(id));
+      const raw = await this.disk.get(key);
       return JSON.parse(raw) as TusStoredUpload;
     } catch (error) {
       if (this.isDiskNotFound(error)) {
@@ -326,8 +334,8 @@ export class TusStorageManagerDataStore extends DataStore {
       this.logger?.verbose(
         `TusStorageManagerDataStore: materialized id='${id}' finalKey='${this.finalKey(id)}' contentLength=${upload.offset}`
       );
-    } catch (error) {
-      this.logger?.error(`TusStorageManagerDataStore: failed composing upload '${id}'`, error);
+    } catch {
+      this.logger?.error(`TusStorageManagerDataStore: failed composing upload '${id}'`);
       throw ERRORS.FILE_WRITE_ERROR;
     } finally {
       // Some drivers reject before consuming the stream; release its part source.
@@ -338,10 +346,10 @@ export class TusStorageManagerDataStore extends DataStore {
   private async cleanupCompletedParts(id: string): Promise<void> {
     try {
       await this.disk.deleteAll(this.partsPrefix(id));
-    } catch (error) {
+    } catch {
       // Completion is already durable. Cleanup failure must not roll it back or
       // fail a successful upload after some of its committed parts were deleted.
-      this.logger?.error(`TusStorageManagerDataStore: failed cleaning completed upload '${id}'`, error);
+      this.logger?.error(`TusStorageManagerDataStore: failed cleaning completed upload '${id}'`);
     }
   }
 
