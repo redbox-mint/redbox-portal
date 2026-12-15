@@ -1,3 +1,4 @@
+import type { ILogger } from '@researchdatabox/sails-ng-common';
 import { Services as services } from '../CoreService';
 import type { StorageConfig, DiskConfig } from '../config/storage.config';
 import { GridFSDriver } from '../storage/GridFSDriver';
@@ -9,6 +10,27 @@ class HostStorage extends Storage.StorageManager {
   declare public _FSDriver: Storage.StorageManager['_FSDriver'];
   declare public _S3Driver: Storage.StorageManager['_S3Driver'];
   public override _GridFSDriver: Storage.StorageManager['_GridFSDriver'] = GridFSDriver;
+
+  public constructor(private readonly host: Services.StorageManager, getLogger: () => ILogger) {
+    super({
+      get config() {
+        return sails.config?.storage || {};
+      },
+      get log() {
+        return getLogger();
+      },
+    });
+  }
+
+  // Bootstrap and named settings must see hook overrides. A hook's super call
+  // enters the base merge directly so it cannot dispatch back into itself.
+  public override getMergedStorageConfig(): StorageConfig {
+    return this.host.getMergedStorageConfig();
+  }
+
+  public baseStorageConfig(): StorageConfig {
+    return super.getMergedStorageConfig();
+  }
 
   public loadDrivers(): Promise<void> {
     return this.processDynamicImports();
@@ -37,15 +59,7 @@ export namespace Services {
     declare private storage?: HostStorage;
 
     private get manager(): HostStorage {
-      const service = this;
-      return (this.storage ??= new HostStorage({
-        get config() {
-          return sails.config?.storage || {};
-        },
-        get log() {
-          return service.logger;
-        },
-      }));
+      return (this.storage ??= new HostStorage(this, () => this.logger));
     }
 
     private _initRegistered: boolean = false;
@@ -90,7 +104,7 @@ export namespace Services {
     }
 
     public getMergedStorageConfig(): StorageConfig {
-      return this.manager.getMergedStorageConfig();
+      return this.manager.baseStorageConfig();
     }
 
     public disk(name: string): IDisk {
@@ -98,7 +112,7 @@ export namespace Services {
     }
 
     public stagingDisk(): IDisk {
-      return this.manager.stagingDisk();
+      return this.disk(this.getMergedStorageConfig().stagingDisk ?? 'staging');
     }
 
     public getDiskConfig(name: string): DiskConfig {
@@ -106,11 +120,11 @@ export namespace Services {
     }
 
     public getStagingDiskConfig(): DiskConfig {
-      return this.manager.getStagingDiskConfig();
+      return this.getDiskConfig(this.getMergedStorageConfig().stagingDisk ?? 'staging');
     }
 
     public primaryDisk(): IDisk {
-      return this.manager.primaryDisk();
+      return this.disk(this.getMergedStorageConfig().primaryDisk ?? 'primary');
     }
 
     public isBootstrapped(): boolean {
