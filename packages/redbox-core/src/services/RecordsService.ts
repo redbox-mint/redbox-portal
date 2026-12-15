@@ -15,7 +15,6 @@ import {
 import { projectRelatedSource } from '../related-records/source-projection';
 import type { RelatedRecordReadContext } from '../related-records/types';
 import type { RelatedMetadata, RelatedMetadataRequest } from '@researchdatabox/sails-ng-common';
-import { cachedRelatedDisplayDeclarations, bindRelatedDisplayContract } from '../related-records/display-descriptors';
 import { stripRuntimeRecordProperties, withoutRuntimeRecordProperties } from '../related-records/runtime-record';
 import { prepareSourceIntent } from './figshare-v2/source-intent';
 import { assertRecordFieldPaths } from '../RecordWriteOptions';
@@ -148,7 +147,7 @@ import {
   type RecordConcurrencyResolution,
 } from '@researchdatabox/sails-ng-common';
 import { formatRecordEntityTag } from '../RecordEntityTag';
-import { formatRecordFormFingerprint } from '../RecordFormFingerprint';
+import { resolveRecordFormFingerprint } from '../RecordFormFingerprint';
 import { normalizeAttachmentStagingFileId } from '../AttachmentStagingIdentity';
 import {
   INITIAL_RECORD_REVISION,
@@ -2005,65 +2004,17 @@ export namespace Services {
       recordType: RecordTypeLike,
       sourceForm?: FormAttributes
     ): Promise<string | undefined> {
-      const metaMetadata = this.recordObject(record.metaMetadata);
-      const formName = String(metaMetadata.form ?? '').trim();
-      const brandId = String(metaMetadata.brandId ?? '').trim();
-      if (!formName || !brandId) return undefined;
-      const suppliedFormName = String(sourceForm?.name ?? '').trim();
-      const suppliedBrandId = String(sourceForm?.branding ?? '').trim();
-      if (sourceForm && (suppliedFormName !== formName || (!!suppliedBrandId && suppliedBrandId !== brandId))) {
-        return undefined;
-      }
-      const form = sourceForm ?? (await firstValueFrom(FormsService.getFormByName(formName, true, brandId)));
-      if (!form) return undefined;
-      const workflowSteps =
-        (await firstValueFrom(WorkflowStepsService.getAllForRecordTypeIncludingHidden(recordType))) ?? [];
-      const workflowFormContract = workflowSteps
-        .map(step => {
-          const workflowStep = step as unknown as WorkflowStepLike;
-          return {
-            name: String(workflowStep.name ?? '').trim(),
-            starting: workflowStep['starting'] === true,
-            hidden: workflowStep['hidden'] === true,
-            config: workflowStep.config ?? {},
-          };
-        })
-        .sort((first, second) => first.name.localeCompare(second.name));
-      const fingerprintInput = {
-        recordType: String(recordType.name ?? '').trim(),
-        recordValidation: recordType.recordValidation,
-        currentWorkflow: {
-          stage: this.candidateWorkflowStep(record),
-          form: String(metaMetadata.form ?? '').trim(),
+      return resolveRecordFormFingerprint(
+        {
+          loadForm: (name, brand) => firstValueFrom(FormsService.getFormByName(name, true, brand)),
+          loadWorkflowSteps: type => firstValueFrom(WorkflowStepsService.getAllForRecordTypeIncludingHidden(type)),
+          get reusableFormDefinitions() { return sails.config.reusableFormDefinitions; },
+          get validatorDefinitions() { return sails.config.validators?.definitions; },
         },
-        workflowFormContract,
-        form: {
-          // Bootstrap can replace this row with identical configuration.
-          name: form.name,
-          branding: form.branding,
-          configuration: form.configuration
-            ? {
-                ...form.configuration,
-                type:
-                  String(form.configuration.type ?? '').trim() ||
-                  String(metaMetadata.type ?? recordType.name ?? '').trim(),
-              }
-            : form.configuration,
-        },
-        reusableFormDefinitions: sails.config.reusableFormDefinitions ?? {},
-        validatorDefinitions: sails.config.validators?.definitions ?? [],
-      };
-      const configurationFingerprint = formatRecordFormFingerprint(fingerprintInput);
-      if (!configurationFingerprint) return undefined;
-      const declarations = cachedRelatedDisplayDeclarations(
-        configurationFingerprint,
-        form.configuration as import('@researchdatabox/sails-ng-common').FormConfigFrame,
-        sails.config.reusableFormDefinitions ?? {}
+        record,
+        recordType,
+        sourceForm
       );
-      // Legacy forms return the exact existing digest, without a second hash or compilation.
-      if (!declarations) return configurationFingerprint;
-      const relatedContract = bindRelatedDisplayContract(declarations, String(recordType.name ?? ''), recordType.relatedTo ?? []);
-      return formatRecordFormFingerprint({ ...fingerprintInput, relatedRecords: relatedContract });
     }
 
     private loadDisplayWriteForm(
