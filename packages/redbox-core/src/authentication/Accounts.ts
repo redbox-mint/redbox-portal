@@ -156,7 +156,12 @@ export class AuthenticationAccounts {
   }
   public checkAllTriggersSuccessOrFailure(user: object) {
     const outcomes: unknown = _.get(user, 'additionalInfoFound');
-    return !Array.isArray(outcomes) || outcomes.every(outcome => Boolean(_.get(outcome, 'isSuccess')));
+    if (!Array.isArray(outcomes)) return true;
+    // Every required result must be present. Array.every skips holes.
+    for (const outcome of outcomes) {
+      if (!_.get(outcome, 'isSuccess')) return false;
+    }
+    return true;
   }
   public async triggerPreSaveTriggers(
     user: AnyRecord,

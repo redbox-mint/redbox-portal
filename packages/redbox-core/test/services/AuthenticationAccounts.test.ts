@@ -157,7 +157,40 @@ describe('Injected authentication accounts', () => {
       assert.deepEqual(repository.update.firstCall.args[1], { id: 'created' });
     });
   }
+  it('allows absent, empty and successful pre-save outcomes and rejects explicit failures', () => {
+    const { accounts } = fixture();
+    const success = { isSuccess: true };
+    assert(accounts.checkAllTriggersSuccessOrFailure({}));
+    assert(accounts.checkAllTriggersSuccessOrFailure({ additionalInfoFound: [] }));
+    assert(accounts.checkAllTriggersSuccessOrFailure({ additionalInfoFound: [success, success] }));
+    for (const failure of [undefined, { isSuccess: false }]) {
+      assert(!accounts.checkAllTriggersSuccessOrFailure({ additionalInfoFound: [success, failure, success] }));
+    }
+  });
   for (const provider of ['local', 'oidc', 'aaf']) {
+    it(`rejects sparse ${provider} pre-save outcomes before writes and post hooks`, async () => {
+      const { accounts, repository, user, hooks, config, external } = fixture();
+      if (provider === 'local') repository.one.resolves(user);
+      const success = { isSuccess: true };
+      const outcomes = [success, success, success];
+      delete outcomes[1];
+      const after = sinon.stub();
+      hooks.set('check', row =>
+        Object.assign({}, row, { name: 'Enriched', additionalInfoFound: Object.freeze(outcomes) })
+      );
+      hooks.set('after', after);
+      config.hooks.onUpdate = config.hooks.onCreate = {
+        pre: [hook('check')],
+        post: [hook('after')],
+        postSync: [hook('after')],
+      };
+      const login = provider === 'local' ? accounts.authenticateLocal(user.username, 'synthetic') : external(provider);
+      await assert.rejects(login, AuthenticationRejected);
+      sinon.assert.notCalled(repository.create);
+      sinon.assert.notCalled(repository.update);
+      sinon.assert.notCalled(repository.replaceMemberships);
+      sinon.assert.notCalled(after);
+    });
     it(`attributes linked ${provider} sessions to the authenticated row despite hook mutations`, async () => {
       const { user, primary, config, hooks, repository, accounts, external } = fixture();
       const alias = Object.freeze({
