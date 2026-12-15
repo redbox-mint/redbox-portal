@@ -12,6 +12,7 @@ import type { RecordSaveResponse } from '../RecordSaveResponse';
 import { safeIdentityValue } from '../persistence/identity/safety';
 import type { RoleAttributes, UserAttributes, UserLinkAttributes } from '../persistence/rows';
 import { recordServiceChronicle } from '../utilities/serviceChronicle';
+import { prepareLinkedRecords } from './linkedRecords';
 import { auditHistory, auditSnapshot } from './userAudit';
 import type { Services as RoleServices } from './Roles';
 
@@ -27,7 +28,10 @@ type Membership = Pick<UserAttributes, 'roles'>;
 export interface UserAdministrationInput {
   readonly repository: Pick<IdentityRepositories, 'list' | 'one' | 'memberships' | 'create' | 'update'> &
     Partial<
-      Pick<IdentityRepositories, 'replaceMemberships' | 'removeMemberships' | 'addMemberships' | 'changeMembership'>
+      Pick<
+        IdentityRepositories,
+        'markLinkedAlias' | 'replaceMemberships' | 'removeMemberships' | 'addMemberships' | 'changeMembership'
+      >
     >;
   readonly roles?: Pick<RoleServices.Roles, 'getRolesWithBrand' | 'getDefUnathenticatedRole'>;
   readonly accounts: AuthenticationAccounts;
@@ -44,6 +48,28 @@ export interface UserAdministrationInput {
   readonly log: ILogger;
   emitSecurityEvent?(actor: Values, action: string, context: Values): Promise<unknown>;
   defaultBrand(): BrandingModel;
+}
+
+export class UserAccountLinkError extends Error {}
+
+function unlinked(user: User) {
+  const state: unknown = user.accountLinkState;
+  return (
+    (state == null || state === '' || state === 'active') &&
+    (user.linkedPrimaryUserId == null || user.linkedPrimaryUserId === '')
+  );
+}
+
+function linkGrants(user: User, brandId: string, side: 'Primary' | 'Secondary') {
+  if (!Array.isArray(user.roles)) throw new Error('Missing populated memberships');
+  for (const role of user.roles) {
+    const brand = field(role, 'branding');
+    const id = isRecord(brand) ? brand.id : brand;
+    if (!validId(id) || String(id) !== brandId)
+      throw new UserAccountLinkError(side + ' user belongs to a different brand and cannot be linked here');
+    if (!validId(field(role, 'id'))) throw new Error('Invalid role membership');
+  }
+  return brandMembershipIds(user, brandId);
 }
 
 function nonblank(value: unknown): value is string {
@@ -386,7 +412,12 @@ export namespace Services {
       return user;
     }
 
-    private async assertAdminRoleRetained(user: User, selected: ModelId[], scope?: string) {
+    private async assertAdminRoleRetained(
+      user: User,
+      selected: ModelId[],
+      scope?: string,
+      Failure: ErrorConstructor | typeof UserAccountLinkError = Error
+    ) {
       const retained = new Set(selected.map(String));
       for (const role of user.roles ?? []) {
         if (field(role, 'name') !== 'Admin' || (scope !== undefined && !inBrand(role, scope))) continue;
@@ -407,7 +438,7 @@ export namespace Services {
               member.roles?.some(item => inBrand(item, String(brandId)) && String(field(item, 'id')) === String(id))
           )
         ) {
-          throw new Error('The last active Admin cannot be removed');
+          throw new Failure('The last active Admin cannot be removed');
         }
       }
     }
@@ -668,6 +699,101 @@ export namespace Services {
         return row;
       });
     }
+
+    public linkAccounts = (primaryUserId: string, secondaryUserId: string, actor: string, brandId: string) =>
+      readOnce(async () => {
+        const { repository } = this.input;
+        if (!nonblank(primaryUserId) || !nonblank(secondaryUserId))
+          throw new UserAccountLinkError('Both primary and secondary users are required');
+        if (!nonblank(actor) || !nonblank(brandId)) throw new UserAccountLinkError('Invalid account link scope');
+        if (primaryUserId === secondaryUserId) throw new UserAccountLinkError('Cannot link a user to itself');
+        const primary = await repository.one('user', { id: primaryUserId }, { populate: ['roles'] });
+        const secondary = await repository.one('user', { id: secondaryUserId }, { populate: ['roles'] });
+        if (primary?.id !== primaryUserId || secondary?.id !== secondaryUserId)
+          throw new UserAccountLinkError('Both users must exist before linking');
+        if (!unlinked(primary)) throw new UserAccountLinkError('Primary user cannot be a linked alias');
+        if (primary.loginDisabled != null && primary.loginDisabled !== false)
+          throw new UserAccountLinkError('Cannot link accounts: primary user is disabled');
+        if (!unlinked(secondary)) {
+          if (secondary.linkedPrimaryUserId && secondary.linkedPrimaryUserId !== primaryUserId)
+            throw new UserAccountLinkError('Secondary user is already linked to another primary account');
+          throw new UserAccountLinkError('Secondary user is already linked');
+        }
+        const local = linkGrants(primary, brandId, 'Primary');
+        if (!local.length) throw new UserAccountLinkError('Primary user must already belong to the current brand');
+        const transfer = linkGrants(secondary, brandId, 'Secondary');
+        if (await repository.one('userlink', { secondaryUserId, status: 'active' }))
+          throw new UserAccountLinkError('Secondary user is already linked');
+        if (await repository.one('userlink', { primaryUserId: secondaryUserId, status: 'active' }))
+          throw new UserAccountLinkError('Secondary user already has linked accounts');
+        if (await repository.one('userlink', { secondaryUserId: primaryUserId, status: 'active' }))
+          throw new UserAccountLinkError('Primary user cannot be a linked alias');
+        const { username: primaryUsername } = primary;
+        const { username: secondaryUsername, email } = secondary;
+        if (
+          !nonblank(primaryUsername) ||
+          !nonblank(secondaryUsername) ||
+          !nonblank(email) ||
+          primaryUsername === secondaryUsername
+        )
+          throw new UserAccountLinkError('Invalid account identity');
+        const catalogue = await repository.list('role', { branding: brandId });
+        const allowed = catalogue.filter(role => {
+          const brand = isRecord(role.branding) ? role.branding.id : role.branding;
+          return validId(brand) && String(brand) === brandId && validId(role.id);
+        });
+        checkCurrentGrants([...local, ...transfer], new Set(allowed.map(role => String(role.id))));
+        const retained = new Set(local.map(String));
+        const missing = transfer.filter(id => !retained.has(String(id)));
+        if (
+          typeof this.input.accounts?.getEffectiveUser !== 'function' ||
+          typeof repository.markLinkedAlias !== 'function' ||
+          typeof repository.create !== 'function' ||
+          typeof repository.addMemberships !== 'function' ||
+          typeof repository.removeMemberships !== 'function'
+        )
+          throw new Error('Missing account linking repository operations');
+        // Claiming the alias immediately disables independent Admin access, even if the next write fails.
+        const moving = new Set(transfer.map(String));
+        await this.assertAdminRoleRetained(
+          { ...secondary, roles: allowed.filter(role => moving.has(String(role.id))) },
+          [],
+          brandId,
+          UserAccountLinkError
+        );
+        const rewrite = await prepareLinkedRecords(
+          this.input,
+          brandId,
+          actor,
+          primaryUsername,
+          secondaryUsername,
+          email
+        );
+
+        // Only the secondary transition is atomic. Concurrent edits to the primary or grants can race
+        // these reads. Later failures leave partial effects and must not replay the whole operation.
+        const alias = await repository.markLinkedAlias(
+          { id: secondaryUserId, username: secondaryUsername, email },
+          primaryUserId
+        );
+        if (
+          alias?.id !== secondaryUserId ||
+          alias.username !== secondaryUsername ||
+          alias.email !== email ||
+          alias.accountLinkState !== 'linked-alias' ||
+          alias.linkedPrimaryUserId !== primaryUserId ||
+          (alias.hasApiKey !== undefined && alias.hasApiKey !== false)
+        )
+          throw new Error('Secondary account changed during linking');
+        const link = { primaryUserId, primaryUsername, secondaryUserId, secondaryUsername, brandId };
+        await repository.create('userlink', { ...link, status: 'active', createdBy: actor });
+        if (missing.length) await repository.addMemberships('user', primaryUserId, missing);
+        if (transfer.length) await repository.removeMemberships('user', secondaryUserId, transfer);
+        const impact = { rolesMerged: missing.length, recordsRewritten: await rewrite() };
+        await this.addUserAuditEvent({ username: actor }, 'link-accounts', { ...link, ...impact });
+        const summary = await firstValueFrom(this.getLinkedAccounts(primary, brandId));
+        return { ...summary, impact };
+      });
 
     public getLinkedAccounts = (primaryUserId: string | UserAttributes, brandId?: string) =>
       from(
