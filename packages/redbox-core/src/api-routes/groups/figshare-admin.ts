@@ -50,6 +50,15 @@ const results = {
   preview: reviewSchema, apply: applySchema, outcome: outcomeSchema
 };
 
+const guidance = {
+  queue: 'Search by exact OID, exact article ID or redacted title substring. Pages follow OID order (default 25, maximum 100). partial means exact totals are unavailable, even on an empty or final page. Only nextCursor indicates continuation. Pass it as cursor with the same user, brand, filters and limit until null.',
+  inspect: 'Read the saved record and local sync evidence without contacting Figshare. Use the returned snapshot and receipt references for this inspection only. History covers up to 50 recent corrections.',
+  reconcile: 'Send the inspection snapshot to check the original draft with Figshare. Only a unique match returns an article ID. No result authorises a new draft. Resume is a separate correction.',
+  preview: 'Send the snapshot, action, arguments, acknowledgements and restricted reason. Review the checks, before and after values, warnings, work and next step. The ten-minute preview queues no work and holds no lease.',
+  apply: 'Send only the reviewed previewId. The server rechecks permissions and evidence under a record lease before committing a local correction. An applied effect does not confirm publication. For pending, unresolved or a lost reply, check Outcome with the same ID before any further action.',
+  outcome: 'Send only the original previewId as the same operator on the same record. Lookup never resubmits work. Check pending again later. Refresh after applied, rejected or expired. Investigate unresolved against correction history before any retry.',
+};
+
 function recordRoute(action: keyof typeof results, suffix: string, summary: string, body?: z.ZodType) {
   const queue = action === 'queue';
   const responses: Record<number, ReturnType<typeof responseField>> = {};
@@ -70,7 +79,11 @@ function recordRoute(action: keyof typeof results, suffix: string, summary: stri
     security: [{ sessionAuth: [] }],
     extensions: { 'x-redbox-roles': ['Admin'] },
     tags: ['Figshare administration'], summary,
-    description: 'Brand Admin browser session and current record view and edit rights required. All POSTs require a session CSRF header. Responses are no-store.',
+    description: [
+      'Requires figsharePublishing.administrationEnabled, a brand Admin browser session and current record view and edit rights. Send X-CSRF-Token on every POST. Responses are private, no-store.',
+      guidance[action],
+      'See the [Figshare administration API](https://github.com/redbox-mint/redbox-portal/wiki/Figshare-Administration-API) for error codes and recovery.',
+    ].join(' '),
     request: {
       strictInput: true,
       params: queue ? brandParams : recordParams,

@@ -8,6 +8,13 @@ The ReDBox Portal API facilitates comprehensive data and metadata management, su
 2. **User Creation**: Add a new local user, specifying the role required for API access.
 3. **Token Generation**: After the user is created. Generate a token for the user by clicking edit and then the Generate API Key button on the dialog that opens. This token serves as the bearer token for authenticating API requests.
 
+### Figshare administration
+
+The [Figshare administration API](Figshare-Administration-API.md) covers the queue,
+record inspection, draft reconciliation, previews, Apply and Outcome. These routes
+require a brand Admin browser session and CSRF on POST. The API key above cannot
+replace a session.
+
 ### User Management API Additions
 
 The Manage Users feature now exposes a small set of brand-admin endpoints for account administration:
