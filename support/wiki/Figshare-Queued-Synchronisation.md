@@ -94,6 +94,8 @@ For either file action the portal requires a stored sync policy and a hosted rec
 
 Keep the tab open. The panel attempts **Outcome** lookup after an ambiguous failure. Use **Check outcome** when offered. The original operator must use the same brand, record and preview ID. The panel keeps pending references in memory and a full page reload loses them.
 
+- After a refused Apply, use **Refresh status** before previewing again. For a retry of the same action, the panel keeps editable entries only when the target is unchanged. Confirm the checks again. If the refusal calls for another action, follow the instructions in the alert.
+- If an approved upload is still queued, wait for the worker and refresh before deciding on another repair.
 - **Correction refused** on a direct Apply role check means that request made no correction. Ask a brand Administrator to check access before a fresh review.
 - **Applied** means a local correction was recorded. Check its reference and effect in history. Do not submit again.
 - **Pending** can mean an unclaimed review or work in progress. Wait and check the same outcome again.

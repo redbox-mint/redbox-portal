@@ -45,6 +45,7 @@ export interface FigshareReceipt {
   size: number | null;
   fileId: string | null;
   state: 'initialising' | 'uploading' | 'completing' | 'available' | 'deleting' | 'removed';
+  resumeApproved: boolean;
   availableActions: FigshareFileAction[];
   actionBlocks: Record<FigshareFileAction, FigshareBlock | null>;
 }

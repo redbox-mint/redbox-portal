@@ -11,7 +11,7 @@ Successful responses use HTTP 200 with `{ data, meta }` and `Cache-Control: priv
 | Method and path below the base | Input | Result |
 | --- | --- | --- |
 | GET `/records` | Optional [queue parameters](#queue-parameters) | `rows`, `partial`, `nextCursor` and optional `total` and `counts`. |
-| GET `/records/:oid` | OID only | Local `summary`, opaque `snapshot`, `publish`, `pendingMetadata`, `metadata`, `actionBlocks`, `availableActions`, `receipts` with `receiptRef` and `history` with up to 50 corrections and a separate worker observation. An accessible unsynchronised record can have `hasSyncRow: false`. |
+| GET `/records/:oid` | OID only | Local `summary`, opaque `snapshot`, `publish`, `pendingMetadata`, `metadata`, `actionBlocks`, `availableActions`, `receipts` with `receiptRef` and boolean `resumeApproved` and `history` with up to 50 corrections and a separate worker observation. An accessible unsynchronised record can have `hasSyncRow: false`. |
 | POST `/records/:oid/reconcile` | `{ "snapshot": "…" }` from inspection | Read-only Figshare check. `outcome` is `none`, `unique` with `articleId`, or `ambiguous` with `count`. Nothing is bound or queued. |
 | POST `/records/:oid/previews` | [Correction request](#correction-request) | `previewId`, ISO `expiresAt`, `actor`, `target`, `action`, `before`, `after`, `checks`, `warnings`, `work` and `nextStep`. Checks can read Figshare. The review holds no lease and queues no work. |
 | POST `/records/:oid/apply` | `{ "previewId": "…" }` only | Claims the review and rechecks access and evidence under a record lease. Returns `state` of `applied`, `pending` or `unresolved`. Expiry and rejection use HTTP errors here. |
@@ -49,7 +49,7 @@ Every preview requires `snapshot` from the current inspection, `action`, `argume
 | `bind-file` | `receiptRef`, `fileId` | `{}` |
 | `resume-upload` | `receiptRef`, `fileId` | `uploaderStopped: true` |
 
-Use positive decimal ID **strings** without leading zeros. Article IDs are bounded by 9007199254740991. Owner and file inputs allow up to 20 digits. For owner-based reads supply the Figshare owner account ID. The file ID must match the stored safe integer on the selected interrupted hosted receipt. Copy the opaque receipt reference from the same inspection.
+Use positive decimal ID **strings** without leading zeros. Article IDs are bounded by 9007199254740991. Owner and file inputs allow up to 20 digits. For owner-based reads supply the Figshare owner account ID. The file ID must match the stored safe integer on the selected interrupted hosted receipt. Copy the opaque receipt reference from the same inspection. If `resumeApproved` is true, the receipt is still `uploading` and the summary status is `queued`, wait for the worker before deciding whether to repair the file again. After a refusal, inspect again before previewing. A lease can change the snapshot and receipt references even when no correction was made.
 
 ## Apply and Outcome recovery
 

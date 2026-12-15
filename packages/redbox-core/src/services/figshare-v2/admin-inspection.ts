@@ -275,7 +275,7 @@ function receiptChoices(view: View, text: ReturnType<typeof displayText>, blocke
     return [{
       receiptRef: receiptReference(view, index), name: receiptName(text, r.name),
       kind: r.kind, size: r.kind === 'hosted' && Number.isSafeInteger(r.size) && r.size >= 0 ? r.size : null, state: r.state,
-      fileId: canonicalArticleId(r.fileId),
+      fileId: canonicalArticleId(r.fileId), resumeApproved: r.resumeApproved === true,
       availableActions: block ? [] : ['bind-file', 'resume-upload'],
       actionBlocks: { 'bind-file': block, 'resume-upload': block }
     }];

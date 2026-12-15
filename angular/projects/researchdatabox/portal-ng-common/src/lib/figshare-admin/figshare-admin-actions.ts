@@ -147,13 +147,17 @@ export function articleBinding({ summary }: FigshareInspection, action: 'link' |
 
 const fileFields = ['name', 'size', 'fileId', 'state', 'resumeApproved', 'status', 'syncRequested'] as const;
 
+export function queuedUpload(data: FigshareInspection, receipt: FigshareReceipt) {
+  return data.summary.status === 'queued' && receipt.state === 'uploading' && receipt.resumeApproved;
+}
+
 export function fileRepair(data: FigshareInspection, action: FigshareFileAction, receipt?: FigshareReceipt): CorrectionDetails {
   const { summary } = data;
   const upload = action === 'resume-upload';
   const checks = ['record_access', 'sync_policy', 'account_verified', 'article_verified',
     'file_id_matched', 'file_size_matched', 'checksum_matched'];
   const warnings = upload ? ['uploader_stop_relies_on_confirmation', 'repair_possible'] : ['repair_possible'];
-  const file = receipt?.kind === 'hosted' && (receipt.state === 'initialising' || receipt.state === 'uploading') &&
+  const file = receipt?.kind === 'hosted' && !queuedUpload(data, receipt) && (receipt.state === 'initialising' || receipt.state === 'uploading') &&
     !summary.leaseActive && validFigshareId(summary.articleId) && validFigshareId(receipt.fileId) &&
     validReference(receipt.receiptRef) && receipt.size !== null && Number.isSafeInteger(receipt.size) && receipt.size >= 0 &&
     data.actionBlocks[action] === null && data.availableActions.includes(action) &&
@@ -184,4 +188,27 @@ export function fileRepair(data: FigshareInspection, action: FigshareFileAction,
 export function correctionsFor(data: FigshareInspection): readonly CorrectionDetails[] {
   return [resume, publicationReturn(data), metadataSettlement(data), articleBinding(data, 'link'), articleBinding(data, 'relink'),
     fileRepair(data, 'bind-file'), fileRepair(data, 'resume-upload')];
+}
+
+// A lease can change the snapshot and every opaque receipt reference without changing the target.
+export function refreshedSelection(previous: FigshareInspection, current: FigshareInspection, selected: CorrectionDetails) {
+  const { summary, publish, metadata } = current;
+  const { action, file } = selected;
+  if (previous.summary.oid !== summary.oid || previous.summary.articleId !== summary.articleId ||
+      previous.summary.ownerId !== summary.ownerId || previous.summary.ownerIdRequiredForLink !== summary.ownerIdRequiredForLink ||
+      summary.leaseActive || current.actionBlocks[action] !== null || !current.availableActions.includes(action)) return null;
+  if (action === 'bind-file' || action === 'resume-upload') {
+    if (!file) return null;
+    const matches = current.receipts.filter(item => item.fileId === file.fileId);
+    const [receipt] = matches;
+    if (matches.length !== 1 || receipt.name !== file.name || receipt.size !== file.size ||
+        receipt.kind !== file.kind || receipt.state !== file.state || receipt.resumeApproved !== file.resumeApproved) return null;
+    const choice = fileRepair(current, action, receipt);
+    return choice.hidden ? null : choice;
+  }
+  if (selected.facts === 'publication' && (publish?.generation !== previous.publish?.generation ||
+      publish?.submittedAt !== previous.publish?.submittedAt || publish?.outcome !== previous.publish?.outcome)) return null;
+  if (selected.facts === 'metadata' && (metadata?.generation !== previous.metadata?.generation ||
+      metadata?.startedAt !== previous.metadata?.startedAt)) return null;
+  return correctionsFor(current).find(item => item.action === action && !item.hidden) ?? null;
 }

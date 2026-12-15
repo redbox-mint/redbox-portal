@@ -61,8 +61,9 @@
                   <a class="rb-fs-login" [href]="destination">{{ 'figshare-admin-review-login' | i18next }}</a>
                 }
               }
-              @if (correctionFailed && !failure.invalidate && failure.key !== 'figshare-admin-error-preview-expired') {
-                <span class="d-block">{{ (selection() ? 'figshare-admin-review-revise' : 'figshare-admin-review-refresh') | i18next }}</span>
+              @if (refreshError) { <span class="d-block">{{ refreshError | i18next }}</span> }
+              @if (correctionFailed && failure.refused && !failure.invalidate && !changeAction() && failure.key !== 'figshare-admin-error-preview-expired') {
+                <span class="d-block">{{ (refreshRequired ? 'figshare-admin-review-revise' : selection() ? 'figshare-admin-review-retry' : 'figshare-admin-review-refresh') | i18next }}</span>
               }
               @if (failure.correlationId) {
                 <small class="d-block">{{ 'figshare-admin-error-correlation' | i18next:{ correlationId: failure.correlationId } }}</small>
@@ -87,7 +88,8 @@
         }
         @if (data) {
           @let s = data.summary;
-          @if (s.blockingReason; as reason) {
+          @let waitingForUpload = queuedRepair() && s.blockingReason === 'interrupted_upload';
+          @if (!correctionFailed && !waitingForUpload && s.blockingReason; as reason) {
             @let rejected = reason === 'uncertain_publication' && data.publish?.outcome === 'rejected';
             @let guidance = guidanceStyle(s);
             <div [class]="'rb-fs-guidance alert alert-' + guidance.tone">
@@ -141,7 +143,9 @@
           <ng-template #publicationFacts>
             @if (data.publish; as pub) {
               <dl class="rb-fs-facts">
-                <div><dt>{{ 'figshare-admin-article' | i18next }}</dt><dd>@if (s.articleId) { <code>{{ s.articleId }}</code> } @else { {{ none }} }</dd></div>
+                @if (selection()?.facts === 'publication') {
+                  <div><dt>{{ 'figshare-admin-article' | i18next }}</dt><dd>@if (s.articleId) { <code>{{ s.articleId }}</code> } @else { {{ none }} }</dd></div>
+                }
                 <div><dt>{{ 'figshare-admin-generation' | i18next }}</dt><dd>{{ pub.generation }}</dd></div>
                 <div><dt>{{ 'figshare-admin-submitted' | i18next }}</dt><dd>
                   @if (pub.submittedAt) { <time [attr.datetime]="pub.submittedAt">{{ pub.submittedAt | adminDate:false:true }}</time> }
@@ -163,7 +167,9 @@
           <ng-template #metadataFacts>
             @if (data.metadata; as update) {
               <dl class="rb-fs-facts">
-                <div><dt>{{ 'figshare-admin-article' | i18next }}</dt><dd><code>{{ update.articleId }}</code></dd></div>
+                @if (selection()?.facts === 'metadata' || update.articleId !== s.articleId) {
+                  <div><dt>{{ 'figshare-admin-article' | i18next }}</dt><dd><code>{{ update.articleId }}</code></dd></div>
+                }
                 <div><dt>{{ 'figshare-admin-metadata-started' | i18next }}</dt><dd>
                   @if (update.startedAt) { <time [attr.datetime]="update.startedAt">{{ update.startedAt | adminDate:false:true }}</time> }
                   @else { {{ unknown }} }
@@ -191,7 +197,7 @@
           }
           @if (selection(); as selected) {
             <rb-figshare-admin-review [details]="selected" [inspection]="data" [dirty]="hasUnsavedChanges"
-              [portal]="portal!" [recovery]="recovery"
+              [refreshRequired]="refreshRequired" [portal]="portal!" [recovery]="recovery"
               (previewing)="clearFailure()" (cancelled)="restoreFocus()" (applied)="recorded(selected, $event)" (refused)="refused($event)">
               @if (selected.facts; as facts) {
                 <ng-container [ngTemplateOutlet]="{ publication: publicationFacts, metadata: metadataFacts }[facts]" />
@@ -199,12 +205,9 @@
             </rb-figshare-admin-review>
           }
           <dl class="rb-fs-facts">
-            <div><dt>{{ 'figshare-admin-status' | i18next }}</dt><dd>
-              <rb-figshare-admin-status-badge [status]="s.status" />
-              @if (!s.hasSyncRow && s.status !== 'no_row') {
-                <small class="d-block">{{ 'figshare-admin-status-no_row' | i18next }}</small>
-              }
-            </dd></div>
+            @if (!s.hasSyncRow && s.status !== 'no_row') {
+              <div><dt>{{ 'figshare-admin-status' | i18next }}</dt><dd>{{ 'figshare-admin-status-no_row' | i18next }}</dd></div>
+            }
             <div><dt>{{ 'figshare-admin-article' | i18next }}</dt><dd>@if (s.articleId) { <code>{{ s.articleId }}</code> } @else { {{ none }} }</dd></div>
             <div><dt>{{ 'figshare-admin-publication' | i18next }}</dt><dd>{{ 'figshare-admin-publication-' + s.publication | i18next }}</dd></div>
             <div><dt>{{ 'figshare-admin-embargo' | i18next }}</dt><dd>{{ s.embargoed === null ? unknown : ((s.embargoed ? 'figshare-admin-yes' : 'figshare-admin-no') | i18next) }}</dd></div>
@@ -241,10 +244,10 @@
           <details [open]="!s.articleId">
             <summary>{{ 'figshare-admin-binding' | i18next }}</summary>
             @if (s.articleId) {
-              <p>{{ 'figshare-admin-article' | i18next }} <code>{{ s.articleId }}</code> · {{ 'figshare-admin-owner' | i18next }} <code>{{ s.ownerId ?? unknown }}</code></p>
+              <p>{{ 'figshare-admin-owner' | i18next }} <code>{{ s.ownerId ?? unknown }}</code></p>
             } @else { <p>{{ 'figshare-admin-unbound' | i18next }}</p> }
           </details>
-          <details [open]="s.blockingReason === 'interrupted_upload' || s.blockingReason === 'pending_file_delete' || s.blockingReason === 'file_identity_unknown'">
+          <details [open]="queuedRepair() || s.blockingReason === 'interrupted_upload' || s.blockingReason === 'pending_file_delete' || s.blockingReason === 'file_identity_unknown'">
             <summary>{{ 'figshare-admin-files' | i18next }} ({{ data.receipts.length }})</summary>
             @for (row of files(); track row.file.receiptRef) {
               @let file = row.file;
@@ -266,6 +269,11 @@
                   </dd></div>
                   <div><dt>{{ 'figshare-admin-state' | i18next }}</dt><dd><rb-figshare-admin-status-badge [status]="file.state" /></dd></div>
                 </dl>
+                @if (row.queued) {
+                  <p class="alert alert-info">{{ 'figshare-admin-upload-queued' | i18next }}</p>
+                } @else if (waitingForUpload && row.actions.length && !selection()) {
+                  <p>{{ 'figshare-admin-upload-choice' | i18next }}</p>
+                }
                 @for (block of row.blocks; track block) {
                   @if (!selection() && !success() && block) { <p>{{ reasonKey(block) | i18next }}</p> }
                 }

@@ -38,7 +38,7 @@
   .card-header {
     background: var(--admin-panel, #f5f5f5);
     color: var(--admin-panel-text, #25272b);
-    h2 { color: inherit; }
+    h2 { color: inherit; width: fit-content; max-width: 100%; }
     h2:focus-visible { outline-color: currentColor; }
     .btn-outline-secondary {
       color: inherit;

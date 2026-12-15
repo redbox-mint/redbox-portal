@@ -814,7 +814,17 @@ mongoDescribe('Figshare administration web authority', function () {
         assert.equal(row?.work.sync.requested, 2);
         assert.ok(row.work.sync.dueAt);
         assert.deepEqual(row.corrections?.[0].attestations, bind ? [] : ['uploaderStopped']);
-        const visible = JSON.stringify([panel, review, saved.body, await inspect()]);
+        const refreshed = await inspect();
+        assert.equal(refreshed.summary.status, 'queued');
+        assert.deepEqual(panel.receipts.map(r => r.resumeApproved), [false, false]);
+        assert.deepEqual(refreshed.receipts.map(r => r.resumeApproved), [!bind, false]);
+        const inspectPath = routeFor('inspect').path.replace(/:(\w+)/g, '{$1}');
+        const get = paths[inspectPath].get as typeof operation;
+        const schema = get.responses[200].content['application/json'].schema;
+        assert.ok(ajv.validate(schema, { data: refreshed, meta: {} }), ajv.errorsText());
+        const invalid = { ...refreshed, receipts: [{ ...refreshed.receipts[0], resumeApproved: 'true' }] };
+        assert.ok(!ajv.validate(schema, { data: invalid, meta: {} }));
+        const visible = JSON.stringify([panel, review, saved.body, refreshed]);
         for (const value of [secret, '/storage/', 'private-', f.receipt.key, f.receipt.md5!, f.receipt.digest])
           assert.ok(!visible.includes(value));
         const reads = ['/account', '/account/articles/54', '/account/articles/54/files/91'];

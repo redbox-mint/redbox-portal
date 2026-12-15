@@ -25,6 +25,7 @@ export class FigshareAdminReviewComponent implements OnInit, OnDestroy {
   readonly recovery = input<PendingCorrection>();
   readonly inspection = input.required<FigshareInspection>();
   readonly details = input.required<CorrectionDetails>();
+  readonly refreshRequired = input(false);
   readonly dirty = input.required<boolean>();
   readonly cancelled = output<void>();
   readonly previewing = output<void>();
@@ -50,6 +51,7 @@ export class FigshareAdminReviewComponent implements OnInit, OnDestroy {
   protected readonly discard = signal<(() => void) | null>(null);
   protected reason = '';
   protected edited = false;
+  protected fieldFailure?: { field: FigshareArgument; key: string };
   protected fields: FigsharePreviewInput['arguments'] = {};
   protected confirmations: FigsharePreviewInput['acknowledgements'] = {};
 
@@ -84,6 +86,7 @@ export class FigshareAdminReviewComponent implements OnInit, OnDestroy {
   }
 
   protected fieldError(key: FigshareArgument) {
+    if (this.fieldFailure?.field === key) return this.fieldFailure.key;
     const value = this.fields[key];
     return value === undefined ? null : this.details().argumentError?.(key, value);
   }
@@ -95,12 +98,13 @@ export class FigshareAdminReviewComponent implements OnInit, OnDestroy {
   protected setArgument(key: FigshareArgument, value: string) {
     if (this.fields[key] === value) return;
     this.fields[key] = value;
+    if (this.fieldFailure?.field === key) this.fieldFailure = undefined;
     this.confirmations = {};
     this.failure.set(null);
   }
 
   protected get ready() {
-    return this.phase() === 'details' && !this.dirty() && this.validReason &&
+    return this.phase() === 'details' && !this.refreshRequired() && !this.dirty() && this.validReason &&
       this.validArguments &&
       this.details().acknowledgements.every(key => this.confirmations[key]);
   }
@@ -114,13 +118,17 @@ export class FigshareAdminReviewComponent implements OnInit, OnDestroy {
     this.confirmDiscard(() => this.cancelled.emit());
   }
 
+  hasDraft() {
+    return !!this.review() || !!this.reason || Object.values(this.fields).some(Boolean) || !!Object.keys(this.confirmations).length;
+  }
+
   confirmDiscard(leave: () => void) {
     if (this.locked() || this.discard()) return;
     if (this.phase() === 'previewing') {
       this.previewRequest?.unsubscribe();
       this.phase.set('details');
     }
-    if (this.review() || this.reason || Object.values(this.fields).some(Boolean) || Object.keys(this.confirmations).length) {
+    if (this.hasDraft()) {
       this.discard.set(leave);
     } else leave();
   }
@@ -147,6 +155,7 @@ export class FigshareAdminReviewComponent implements OnInit, OnDestroy {
         const failure = figshareAdminError(err, undefined, this.details().action);
         if (failure.invalidate) return this.refused.emit({ ...failure, refused: false });
         this.phase.set('details');
+        this.markField(failure);
         this.failure.set(failure);
         this.focus(true);
       }
@@ -211,10 +220,20 @@ export class FigshareAdminReviewComponent implements OnInit, OnDestroy {
     }));
   }
 
+  private markField({ key }: Failure) {
+    if (['figshare-admin-error-owner-account', 'figshare-admin-block-owner-required'].includes(key)) {
+      this.fieldFailure = { field: 'ownerId', key };
+    } else if (['figshare-admin-block-duplicate-binding', 'figshare-admin-error-same-article',
+      'figshare-admin-binding-inaccessible'].includes(key)) {
+      this.fieldFailure = { field: 'articleId', key };
+    }
+  }
+
   private reject(failure: Failure) {
     // A consumed preview cannot be reused. Keep only this tab's editable draft.
     const keepDraft = !failure.invalidate && !this.recovery() && failure.key !== 'figshare-admin-error-preview-expired';
     if (keepDraft) {
+      this.markField(failure);
       this.confirmations = {};
       this.edited = false;
       this.phase.set('details');

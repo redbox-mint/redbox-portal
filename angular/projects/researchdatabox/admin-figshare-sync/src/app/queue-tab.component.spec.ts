@@ -403,8 +403,8 @@ describe('Figshare synchronisation queue', () => {
     expect(document.activeElement).toBe(find('#queue-search'));
   }));
 
-  function submitReviewedResume() {
-    const data: FigshareInspection = {
+  function resumeInspection(): FigshareInspection {
+    return {
       snapshot: 'snapshot',
       summary: { ...row, ownerId: null, ownerIdRequiredForLink: false, embargoed: null, accessible: true, nextCheckAt: null, leaseActive: false,
         leaseUntil: null, sourceIntent: 'imported', sourceGeneration: 4, nextAction: 'resume' },
@@ -415,6 +415,66 @@ describe('Figshare synchronisation queue', () => {
         'resume-upload': 'receipt_mismatch' },
       history: { limit: 50, corrections: [], workerObservation: null }
     };
+  }
+
+  it('keeps the full OID accessible and expands the abbreviated OID when a row button receives focus', fakeAsync(() => {
+    mount();
+    const oid = '11111111-2222-3333-4444-555555555555';
+    respond({ ...last, rows: [{ ...row, oid }] });
+    expect(find('.queue-oid .short').textContent).toBe('11111111…5555');
+    expect(find('.queue-oid .short').getAttribute('aria-hidden')).toBe('true');
+    expect(find('.queue-oid .full').textContent).toBe(oid);
+    expect(find(open).getAttribute('aria-label')).toContain(oid);
+    for (const selector of ['tbody .rb-admin-list-name', open]) {
+      find(selector).focus();
+      expect(getComputedStyle(find('.queue-oid .short')).display).toBe('none');
+      expect(getComputedStyle(find('.queue-oid .full')).position).toBe('static');
+    }
+  }));
+
+  it('restores the history position for Keep editing, traverses once on Discard and allows Forward', fakeAsync(() => {
+    mount();
+    respond(last);
+    click(open);
+    const record = location.search;
+    spyOn(history, 'forward').and.callFake(() => traverse(record));
+    inspection.next(resumeInspection());
+    render();
+    click('.card-body > button.btn-primary');
+    const note = find<HTMLTextAreaElement>('textarea');
+    note.value = 'Private draft';
+    note.dispatchEvent(new Event('input'));
+    render();
+    traverse('');
+    render();
+    click('[role=alertdialog] .btn-outline-secondary');
+    tick();
+    expect(find<HTMLTextAreaElement>('textarea')).toBe(note);
+    expect(note.value).toBe('Private draft');
+    expect(location.search).toBe(record);
+    expect(history.state).toBeNull();
+    expect(api.inspect).toHaveBeenCalledTimes(1);
+    expect(api.queue).toHaveBeenCalledTimes(1);
+    traverse('');
+    render();
+    click('[role=alertdialog] .rb-admin-danger-confirm');
+    tick();
+    expect(history.back).toHaveBeenCalledTimes(1);
+    expect(location.search).toBe('');
+    expect(api.queue).toHaveBeenCalledTimes(2);
+    respond(last);
+    history.forward();
+    render();
+    inspection.next(resumeInspection());
+    render();
+    expect(api.inspect).toHaveBeenCalledTimes(2);
+    expect(find('textarea')).toBeNull();
+    expect(history.pushState).toHaveBeenCalledOnceWith(null, '', location.pathname + record);
+    expect(history.state).toBeNull();
+  }));
+
+  function submitReviewedResume() {
+    const data = resumeInspection();
     const before = { status: row.status, pendingCreation: false, pendingPublication: true, pendingMetadata: false,
       fileReceipts: 1, syncRequested: 4 };
     const previewId = 'p'.repeat(43);

@@ -54,6 +54,8 @@ export class QueueTabComponent implements OnInit, OnDestroy {
   private portal: string | null = null;
   private readonly scrollRestoration = history.scrollRestoration;
   private returning = false;
+  private restoring = false;
+  private readonly panel = viewChild(FigshareAdminPanelComponent);
   private origin?: { oid: string | null; top: number; left: number };
   private applied: FigshareQueueFilters = {};
   private refreshFrom?: { hadRows: boolean; row?: Pick<FigshareQueueRow, 'oid' | 'status'> };
@@ -93,6 +95,7 @@ export class QueueTabComponent implements OnInit, OnDestroy {
       this.cursors = [];
       this.limit = 25;
       this.returning = false;
+      this.restoring = false;
       this.origin = undefined;
       this.refreshFrom = undefined;
       this.select(this.portal ? null : this.selectedOid());
@@ -237,8 +240,20 @@ export class QueueTabComponent implements OnInit, OnDestroy {
 
   @HostListener('window:popstate')
   protected navigate() {
-    this.returning = false;
     const oid = linkedOid();
+    if (this.restoring && oid === this.selectedOid()) {
+      this.restoring = false;
+      this.panel()?.requestExit('back');
+      return;
+    }
+    // A queue-opened record is one entry ahead. Restore it before asking so
+    // Keep editing needs no navigation and Discard follows the panel's Back path.
+    if (!oid && this.origin && !this.returning && this.panel()?.guardsHistoryBack()) {
+      this.restoring = true;
+      history.forward();
+      return;
+    }
+    this.returning = false;
     if (oid === this.selectedOid()) return this.select(oid);
     if (!oid) return this.showQueue();
     this.open(oid, !this.page()?.rows.some(row => row.oid === oid), false);

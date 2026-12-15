@@ -7,6 +7,8 @@
     font-family: var(--admin-mono, monospace);
     white-space: normal;
   }
+  .h6, dt, summary, .alert > strong.d-block { font-size: 16px; font-weight: 600; }
+  h3[tabindex] { width: fit-content; max-width: 100%; }
   .alert :is(h3, h4) { color: inherit; }
   .btn-outline-secondary, .btn-outline-danger {
     font-family: inherit;

@@ -52,19 +52,19 @@
         <dt>{{ 'figshare-admin-review-actor' | i18next }}</dt>
         <dd>{{ preview.actor }} · {{ 'figshare-admin-review-admin' | i18next }}</dd>
       </dl>
-      <table class="rb-fs-diff">
-        <thead><tr>
-          <th scope="col">{{ 'figshare-admin-review-field' | i18next }}</th>
-          <th scope="col">{{ 'figshare-admin-review-before' | i18next }}</th>
-          <th scope="col">{{ 'figshare-admin-review-after' | i18next }}</th>
+      <table class="rb-fs-diff" role="table">
+        <thead role="rowgroup"><tr role="row">
+          <th scope="col" role="columnheader">{{ 'figshare-admin-review-field' | i18next }}</th>
+          <th scope="col" role="columnheader">{{ 'figshare-admin-review-before' | i18next }}</th>
+          <th scope="col" role="columnheader">{{ 'figshare-admin-review-after' | i18next }}</th>
         </tr></thead>
-        <tbody>
+        <tbody role="rowgroup">
           @for (row of details().comparison; track row.field) {
-            <tr>
-              <th scope="row">{{ 'figshare-admin-review-' + row.field | i18next }}</th>
+            <tr role="row">
+              <th scope="row" role="rowheader">{{ 'figshare-admin-review-' + row.field | i18next }}</th>
               @for (state of [preview.before, preview.after]; track $index) {
                 @let changed = $last && row.value(preview.before) !== row.value(preview.after);
-                <td [class.changed]="changed">
+                <td role="cell" [class.changed]="changed">
                   @if (changed) { <span class="visually-hidden">{{ 'figshare-admin-review-changed' | i18next }}</span> }
                   <span aria-hidden="true">{{ ($first ? 'figshare-admin-review-before' : 'figshare-admin-review-after') | i18next }}</span>
                   @let value = row.value(state);
@@ -163,7 +163,8 @@
                 [attr.aria-describedby]="id + '-help'" (keydown.enter)="$event.preventDefault()"
                 (input)="setArgument(key, field.value)" (blur)="setArgument(key, field.value.trim())">
               <div class="small mb-3" [id]="id + '-help'">
-                @if (error) { <div class="alert alert-danger" role="alert">{{ error | i18next }}</div> }
+                @if (error && fieldFailure?.field === key) { <strong class="d-block">{{ error | i18next }}</strong> }
+                @else if (error) { <div class="alert alert-danger" role="alert">{{ error | i18next }}</div> }
                 {{ 'figshare-admin-binding-help-' + key | i18next }}
               </div>
             }
@@ -175,7 +176,7 @@
       }
       @for (key of details().acknowledgements; track key) {
         <div class="form-check mb-3">
-          <input #box type="checkbox" aria-required="true" class="form-check-input" [id]="key + oid" [disabled]="checking || !validArguments"
+          <input #box type="checkbox" aria-required="true" class="form-check-input" [id]="key + oid" [disabled]="checking || refreshRequired() || !validArguments"
             autocomplete="off" [checked]="!!confirmations[key]" (change)="confirm(key, box.checked)">
           <label class="form-check-label" [for]="key + oid">
             {{ (key === 'changeBinding' && !validArguments ? 'figshare-admin-binding-confirm' : 'figshare-admin-ack-' + key) | i18next:ackParams }}

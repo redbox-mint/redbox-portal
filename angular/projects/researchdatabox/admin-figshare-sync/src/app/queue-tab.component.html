@@ -141,7 +141,12 @@
                       {{ row.title || ('figshare-admin-unknown' | i18next) }}
                     </button>
                     <div class="rb-admin-sub">
-                      <code>{{ row.oid }}</code> ·
+                      <code class="queue-oid" [class.abbreviated]="row.oid.length > 18">
+                        <span class="full">{{ row.oid }}</span>
+                        @if (row.oid.length > 18) {
+                          <span class="short" aria-hidden="true">{{ row.oid.slice(0, 8) }}…{{ row.oid.slice(-4) }}</span>
+                        }
+                      </code>
                       @if (row.articleId) { {{ 'figshare-admin-article' | i18next }} <code>{{ row.articleId }}</code> }
                       @else { {{ 'figshare-admin-queue-no-article' | i18next }} }
                     </div>

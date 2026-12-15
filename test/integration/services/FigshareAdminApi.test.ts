@@ -482,6 +482,7 @@ describe('Figshare administration HTTP routes', function () {
       const identified = await inspect();
       input.snapshot = identified.snapshot;
       input.arguments.receiptRef = identified.receipts[0].receiptRef;
+      assert.equal(identified.receipts[0].resumeApproved, false);
       assert.deepEqual(identified.receipts[0].availableActions, ['bind-file', 'resume-upload']);
       await post('previews', { ...input, acknowledgements: {} }).expect(400);
       const review = (await post('previews', input).expect(200)).body.data;
@@ -505,6 +506,7 @@ describe('Figshare administration HTTP routes', function () {
       assert.equal(resumed?.corrections?.[0].correctionRef, upload.previewId);
       await store.dispatchClaim(oid, 60000, true);
       const current = await inspect();
+      assert.equal(current.receipts[0].resumeApproved, true);
       input.snapshot = current.snapshot;
       input.arguments.receiptRef = current.receipts[0].receiptRef;
       file.status = 'available';
@@ -521,7 +523,9 @@ describe('Figshare administration HTTP routes', function () {
       assert.equal(saved?.receipts[0].state, 'available');
       assert.equal(saved?.receipts[0].fileId, '93');
       assert.equal(saved?.work.sync.requested, 3);
-      assert.deepEqual((await inspect()).receipts[0].availableActions, []);
+      const bound = await inspect();
+      assert.equal(bound.receipts[0].resumeApproved, false);
+      assert.deepEqual(bound.receipts[0].availableActions, []);
       assert.doesNotMatch(JSON.stringify([panel, current, review, bind, refused.body, result.body]), /synthetic-|a{32}|private\/signed/);
       assert.deepEqual(calls, Array(5).fill(['GET /account', 'GET /account/articles/81008', 'GET /account/articles/81008/files/93']).flat());
     } finally {

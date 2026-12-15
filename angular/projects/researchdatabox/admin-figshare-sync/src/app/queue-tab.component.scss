@@ -31,6 +31,16 @@ button:disabled, button[aria-disabled="true"] { cursor: default; opacity: .65; }
 .table-responsive .table {
   th, td, code { white-space: normal; overflow-wrap: anywhere; }
   td:first-child { width: 30%; }
+  .queue-oid { display: block; font-size: 13px; }
+  // Keep the whole identifier in the accessibility tree and expose it for either row button.
+  tr:not(:hover, :focus-within) .abbreviated .full {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+  tr:is(:hover, :focus-within) .short { display: none; }
   .rb-admin-actions-col { width: 88px; }
   .rb-admin-actions-col button { min-width: 60px; scroll-margin: 5px; }
 }

@@ -28,6 +28,7 @@ const receipt = z.strictObject({
   receiptRef: receiptReference, name: z.string().nullable(), kind: z.enum(['hosted', 'link']),
   size: count.nullable(), fileId: figshareArticleId.nullable(),
   state: z.enum(['initialising', 'uploading', 'completing', 'available', 'deleting', 'removed']),
+  resumeApproved: z.boolean(),
   availableActions: z.array(fileAction),
   actionBlocks: z.strictObject({ 'bind-file': block, 'resume-upload': block })
 });

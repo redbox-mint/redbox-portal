@@ -6,7 +6,7 @@ import { AdminDatePipe } from '../admin-date.pipe';
 import { I18NextPipe } from '../i18next.pipe';
 import { FigshareAdminApiService, figshareAdminError } from './figshare-admin-api.service';
 import { DraftReconciliation, FigshareAdminRecordSummary, FigshareApplied, FigshareCorrection, FigshareInspection } from './figshare-admin.models';
-import { CorrectionDetails, correctionsFor, fileRepair } from './figshare-admin-actions';
+import { CorrectionDetails, correctionsFor, fileRepair, queuedUpload, refreshedSelection } from './figshare-admin-actions';
 import { FigshareAdminPendingService, PendingCorrection } from './figshare-admin-pending.service';
 import { FigshareAdminReviewComponent } from './figshare-admin-review.component';
 import { FigshareAdminStatusBadgeComponent, figshareStatusStyle } from './figshare-admin-status-badge.component';
@@ -56,18 +56,26 @@ export class FigshareAdminPanelComponent implements OnInit, OnChanges, OnDestroy
       if (file.state === 'deleting') blocks.add('pending_file_delete');
       // Completed, linked and removed files need no upload repair.
       if (file.kind !== 'hosted' || !['initialising', 'uploading'].includes(file.state)) blocks.delete('receipt_mismatch');
-      return { file, actions: actions.filter(item => !item.hidden), blocks: [...blocks].filter(Boolean) };
+      return { file, queued: queuedUpload(data, file), actions: actions.filter(item => !item.hidden), blocks: [...blocks].filter(Boolean) };
     });
   });
+  protected readonly queuedRepair = computed(() => this.files().some(row => row.queued));
   protected readonly result = signal<DraftReconciliation | null>(null);
   protected readonly suggested = computed(() => {
     const summary = this.inspection()?.summary;
-    if (!summary || this.selection() || summary.blockingReason === 'interrupted_upload') return null;
+    if (!summary || this.selection() || this.queuedRepair() || summary.blockingReason === 'interrupted_upload') return null;
     const draft = this.result();
     if (draft) return draft.outcome === 'unique' ? 'resume' : null;
     return summary.nextAction;
   });
   protected correctionFailed = false;
+  protected refreshRequired = false;
+  protected refreshError?: string;
+  protected readonly changeAction = computed(() => {
+    const key = this.error()?.key;
+    return key === 'figshare-admin-error-newer-version-visible' || key === 'figshare-admin-block-file-completed' ||
+      key === 'figshare-admin-block-file-not-completed';
+  });
   protected readonly error = signal<ReturnType<typeof figshareAdminError> | null>(null);
   protected guidanceStyle(summary: FigshareAdminRecordSummary) {
     if (summary.leaseActive) return figshareStatusStyle('waiting');
@@ -122,7 +130,8 @@ export class FigshareAdminPanelComponent implements OnInit, OnChanges, OnDestroy
   protected restoreFocus() {
     const button = this.trigger;
     this.closeReview();
-    if (this.correctionFailed) this.clearFailure();
+    if (this.refreshRequired && !this.busy()) this.refresh();
+    else if (this.correctionFailed) this.clearFailure();
     this.success.set(null);
     afterNextRender(() => {
       if (!button?.isConnected || button.disabled) {
@@ -149,6 +158,7 @@ export class FigshareAdminPanelComponent implements OnInit, OnChanges, OnDestroy
       this.result.set(null);
     }
     this.correctionFailed = true;
+    this.refreshRequired = !!message.keepDraft;
     this.error.set({ ...message, retry: true, warning: message.warning || message.status === 409 ||
       message.key === 'figshare-admin-error-preview-expired' });
     afterNextRender(() => this.failureAlert()?.nativeElement.focus(), { injector: this.injector });
@@ -157,6 +167,8 @@ export class FigshareAdminPanelComponent implements OnInit, OnChanges, OnDestroy
   protected clearFailure() {
     this.error.set(null);
     this.correctionFailed = false;
+    this.refreshRequired = false;
+    this.refreshError = undefined;
   }
 
   private reset() {
@@ -171,7 +183,13 @@ export class FigshareAdminPanelComponent implements OnInit, OnChanges, OnDestroy
     if (this.expanded()) this.refresh();
   }
 
-  protected requestExit(action: 'toggle' | 'back' | 'refresh' | 'reconcile') {
+  guardsHistoryBack() {
+    const review = this.review();
+    return review && (review.locked() || review.hasDraft());
+  }
+
+  requestExit(action: 'toggle' | 'back' | 'refresh' | 'reconcile') {
+    if (action === 'refresh' && this.refreshRequired && !this.changeAction()) return this.refresh(true);
     const leave = () => {
       if (action === 'back') this.backToQueue.emit();
       else this[action]();
@@ -191,14 +209,18 @@ export class FigshareAdminPanelComponent implements OnInit, OnChanges, OnDestroy
     }
   }
 
-  private refresh() {
+  private refresh(retainDraft = false) {
     if (!this.portal || !this.oid || this.busy() || (this.selection() && this.review()?.locked())) return;
-    if (this.selection()) this.closeReview();
+    const prior = retainDraft ? this.inspection() : null;
+    if (!prior && this.selection()) this.closeReview();
     const sequence = ++this.sequence;
     const oid = this.oid;
     const previous = this.error();
-    this.inspection.set(null);
-    this.clearFailure();
+    this.refreshError = undefined;
+    if (!prior) {
+      this.inspection.set(null);
+      this.clearFailure();
+    }
     this.result.set(null);
     this.busy.set('inspect');
     const portal = this.portal;
@@ -209,6 +231,17 @@ export class FigshareAdminPanelComponent implements OnInit, OnChanges, OnDestroy
         if (sequence !== this.sequence || oid !== this.oid) return;
         const corrections = correctionsFor(data);
         this.corrections = corrections.filter(item => !item.hidden);
+        const selected = this.selection();
+        if (prior && selected) {
+          const next = refreshedSelection(prior, data, selected);
+          this.refreshRequired = false;
+          if (next && !pending) this.selection.set(next);
+          else {
+            this.closeReview();
+            this.clearFailure();
+            if (!pending) this.refused({ ...figshareAdminError(null), key: 'figshare-admin-review-target-changed', warning: true });
+          }
+        }
         if (pending) {
           const details = corrections.find(item => item.action === pending.action);
           if (!details) return this.failed(sequence, new Error());
@@ -221,6 +254,17 @@ export class FigshareAdminPanelComponent implements OnInit, OnChanges, OnDestroy
         this.stateChanged.emit(data.summary);
       },
       error: error => {
+        if (prior && sequence === this.sequence && this.selection()) {
+          const failure = figshareAdminError(error);
+          if (!failure.invalidate) {
+            this.busy.set(null);
+            this.refreshError = failure.key;
+            this.failureAlert()?.nativeElement.focus();
+            return;
+          }
+          this.closeReview();
+          this.clearFailure();
+        }
         // A premature refresh must not replace recovery guidance with a same-tab sign-in link.
         if (previous?.key === 'figshare-admin-review-unresolved' && sequence === this.sequence) {
           this.busy.set(null);
