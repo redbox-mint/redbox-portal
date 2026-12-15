@@ -529,7 +529,11 @@ describe('AttachmentMetadataService mutation journal', function () {
     ]);
     const sort = sinon.stub().returns({ limit });
     model.find.returns({ sort });
-    const set = sinon.stub().resolves({ id: '0915b0773a08030bc1713d7e' });
+    const set = sinon.stub().resolves({
+      id: '0915b0773a08030bc1713d7e',
+      stagingActorId: 'saved-actor',
+      stagingBrandId: 'saved-brand',
+    });
     model.updateOne.returns({ set });
 
     const claims = await service.claimExpiredStagingCleanup('2026-08-01T00:00:00.000Z', 5_000);
@@ -556,6 +560,8 @@ describe('AttachmentMetadataService mutation journal', function () {
         generation: 'generation-1',
         token: set.firstCall.args[0].coordinationToken,
         phase: 'checking',
+        actorId: 'saved-actor',
+        brandId: 'saved-brand',
       },
     ]);
     expect(JSON.stringify(claims)).not.to.contain('private/staging');
@@ -592,6 +598,8 @@ describe('AttachmentMetadataService mutation journal', function () {
         storageKey: 'journal/oid-1/a/generation-1',
         attachmentId: 'a',
         operation: 'delete',
+        stagingActorId: 'saved-actor',
+        stagingBrandId: 'saved-brand',
         generation: 'generation-1',
       },
     ]);
@@ -604,6 +612,8 @@ describe('AttachmentMetadataService mutation journal', function () {
       mutationFileId: 'file-1',
       isJournal: true,
       mutationState: 'prepared',
+      stagingActorId: 'saved-actor',
+      stagingBrandId: 'saved-brand',
     });
     expect(model.create.secondCall.args[0].fileId).to.match(/^journal-a-generation-1-/);
   });

@@ -1,3 +1,4 @@
+import { nothingLogger } from '@researchdatabox/sails-ng-common';
 import { Services as services } from '../CoreService';
 import { getStorageRepositories } from '../persistence/storage/runtime';
 import type { AttachmentRepository } from '../persistence/storage/StorageRepositories';
@@ -34,7 +35,7 @@ export namespace Services {
       'recordAccess',
     ];
     constructor(private readonly repository?: AttachmentRepository) {
-      super();
+      super(repository ? nothingLogger : undefined);
     }
     public upsert = (...args: Parameters<AttachmentRepository['upsert']>): ReturnType<AttachmentRepository['upsert']> =>
       (this.repository ?? getStorageRepositories().attachments).upsert(...args);
