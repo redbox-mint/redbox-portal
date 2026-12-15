@@ -206,6 +206,45 @@ describe('Injected PathRules', function () {
       assert.equal(lookup(), null);
     });
 
+    it('rejects padded scalar and populated references without replacing any grants', async function () {
+      const grant = { ...row(), can_update: true };
+      const replacement = { ...row(), role: { id: guestId } };
+      read.resolves([grant]);
+      await service.loadRules();
+      for (const field of ['role', 'branding'] as const) {
+        const reference = grant[field];
+        for (const id of [' ' + reference.id, reference.id + '\t', '\t' + reference.id, reference.id + ' ']) {
+          for (const value of [id, { ...reference, id }]) {
+            read.resolves([replacement, { ...grant, [field]: value }]);
+            await assert.rejects(service.loadRules(), /role ID and branding ID/);
+            const retained = lookup();
+            assert.ok(retained);
+            assert.deepEqual(retained, [grant]);
+            assert(service.canRead(retained, [grant.role], branding.name));
+            assert(service.canWrite(retained, [grant.role], branding.name));
+            assert(!service.canRead(retained, [replacement.role], branding.name));
+            assert(!service.canRead(retained, [], branding.name));
+          }
+        }
+      }
+      read.resolves([replacement]);
+      await service.loadRules();
+      assert.deepEqual(lookup(), [replacement]);
+    });
+
+    it('keeps interior whitespace significant and never trims an ID into a grant', async function () {
+      const brand = { ...branding, id: 'brand one' };
+      const grant = { ...row(), branding: brand, role: 'local admin' };
+      read.resolves([grant]);
+      await service.loadRules();
+      const matches = service.getRulesFromPath('/foo', brand);
+      assert.ok(matches);
+      assert(service.canRead(matches, [{ id: grant.role }], brand.name));
+      assert(!service.canRead(matches, [{ id: 'localadmin' }], brand.name));
+      assert(!service.canRead(matches, [{ id: ' local admin' }], brand.name));
+      assert.equal(service.getRulesFromPath('/foo', { id: 'brand one ' }), null);
+    });
+
     it('isolates nested relationships and metadata from callers', async function () {
       const source = { ...row(), custom: { label: 'original' } };
       read.resolves([source]);

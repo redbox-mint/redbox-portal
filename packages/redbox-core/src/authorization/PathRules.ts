@@ -13,7 +13,7 @@ export interface RuleRole {
 
 function scalarId(id: unknown): string | undefined {
   if (typeof id === 'number' && Number.isSafeInteger(id)) return String(id);
-  return typeof id === 'string' && id.trim() ? id : undefined;
+  return typeof id === 'string' && id.length > 0 && id.trim() === id ? id : undefined;
 }
 
 function identifier(value: PathRule['role']): string | undefined {
