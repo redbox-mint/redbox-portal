@@ -93,7 +93,7 @@ Example preview body for an uncertain publication. The snapshot is an opaque ser
 ```json
 {
   "snapshot": "opaque-view-reference",
-  "action": "reset-publish",
+  "action": "confirm-publication-return",
   "arguments": {},
   "acknowledgements": { "permanentReturn": true },
   "reason": "Repository support case FS-483 confirmed permanent return"

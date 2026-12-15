@@ -17,6 +17,7 @@ import { brandingApiRoutes } from './groups/branding';
 import { dashboardConfigApiRoutes } from './groups/dashboard-config';
 import { exportApiRoutes } from './groups/export';
 import { figshareCrosswalkApiRoutes } from './groups/figshare-crosswalks';
+import { figshareAdminApiRoutes } from './groups/figshare-admin';
 import { figshareVocabularyApiRoutes } from './groups/figshare-vocabulary';
 import { formApiRoutes } from './groups/forms';
 import { harvestRunApiRoutes } from './groups/harvest-runs';
@@ -57,6 +58,7 @@ const coreApiRouteGroups = [
   formApiRoutes,
   harvestRunApiRoutes,
   vocabularyApiRoutes,
+  figshareAdminApiRoutes,
   figshareVocabularyApiRoutes,
   [updateFigshareSourceRoute],
   figshareCrosswalkApiRoutes,

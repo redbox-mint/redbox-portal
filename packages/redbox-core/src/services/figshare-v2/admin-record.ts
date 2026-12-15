@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
 import type { FigshareSyncModel, FigshareBinding } from '../../model/storage/FigshareSyncModel';
 import type { RecordModel, UserModel } from './types';
+import type { BrandingModel } from '../../model/storage/BrandingModel';
 import { getSyncStore } from './worker';
 import { resolveFigsharePublishingConfig, type ResolvedFigsharePublishingConfigData } from './config';
 import { createRunContext } from './context';
@@ -22,6 +23,17 @@ export function requireFigshareAdmin(user: UserModel | null | undefined): UserMo
   return user;
 }
 
+export function hasFigshareBrandAdmin(user: UserModel, brand: BrandingModel): boolean {
+  const admin = RolesService.getAdminFromRoles(brand.roles ?? []);
+  return !!admin?.id && user.roles.some(role => role.id === admin.id);
+}
+
+/** Re-read the record and both permissions for every web operation, including outcome lookup. */
+export function loadFigshareAdminRecord(principal: FigshareAdminPrincipal, oid: string): Promise<RecordModel> {
+  if (!principal?.brandId) throw new FigshareAdminError('forbidden_role');
+  return loadRecord(oid, principal.user, principal.brandId);
+}
+
 /** Only the CLI derives its brand from the record. Session callers supply the route brand. */
 async function loadRecord(oid: string, actor: UserModel, expectedBrand: string | null): Promise<RecordModel> {
   const user = requireFigshareAdmin(actor);
@@ -30,9 +42,8 @@ async function loadRecord(oid: string, actor: UserModel, expectedBrand: string |
   if (!record || record.redboxOid !== oid || !brandId || (expectedBrand !== null && expectedBrand !== brandId))
     throw new FigshareAdminError('record_not_found');
   const brand = BrandingService.getBrandById(brandId);
-  const admin = brand && RolesService.getAdminFromRoles(brand.roles ?? []);
   const roles = user.roles.map(role => ({ ...role }));
-  if (!brand || brand.id !== brandId || !admin?.id || !roles.some(role => role.id === admin.id) ||
+  if (!brand || brand.id !== brandId || !hasFigshareBrandAdmin(user, brand) ||
       !await RecordsService.hasViewAccess(brand, user, roles, record) ||
       !await RecordsService.hasEditAccess(brand, user, roles, record))
     throw new FigshareAdminError('record_not_found');
