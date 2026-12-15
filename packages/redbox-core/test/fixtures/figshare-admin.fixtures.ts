@@ -4,6 +4,7 @@ import type { AddressInfo } from 'node:net';
 import type { Db } from 'mongodb';
 import { of } from 'rxjs';
 import { FigsharePublishing } from '../../src/configmodels/FigsharePublishing';
+import type { FigshareArticleScope } from '../../src/StorageService';
 import type { BrandingModel } from '../../src/model/storage/BrandingModel';
 import type { FigshareAssetReceipt, FigshareSourceIntent } from '../../src/model/storage/FigshareSyncModel';
 import type { RoleModel } from '../../src/model/storage/RoleModel';
@@ -86,6 +87,7 @@ export async function installFigshareAdminFixture(db: Db) {
   const remote = {
     account: { id: 1, user_id: 999 },
     hidden: true,
+    failures: new Map<string, { status: number; body: unknown; location?: string }>(),
     articles: {
       draft: { ...article(50), title: provisionalTitle(createToken) },
       publication: article(51), metadata: article(52),
@@ -99,6 +101,13 @@ export async function installFigshareAdminFixture(db: Db) {
     const url = new URL(req.url!, 'http://localhost');
     const path = url.pathname;
     requests.push({ method: req.method!, path, owner: url.searchParams.get('impersonate') });
+    const failure = remote.failures.get(path);
+    if (failure) {
+      if (failure.location) res.setHeader('Location', failure.location);
+      res.writeHead(failure.status, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify(failure.body));
+      return;
+    }
     const articles = Object.values(remote.articles).filter(a => !remote.hidden || a !== remote.articles.draft);
     let body: unknown;
     if (path === '/account') body = remote.account;
@@ -161,19 +170,30 @@ export async function installFigshareAdminFixture(db: Db) {
       scanFigshareRecords: (after: string, limit: number) =>
         records.find({ redboxOid: { $gt: after } }).sort({ redboxOid: 1 }).limit(limit).toArray(),
       findFigshareArticleRecords: (path: string, id: string) =>
-        records.find({ [path]: { $in: [id, Number(id)] } }).toArray()
+        records.find({ [path]: { $in: [id, Number(id)] } }).toArray(),
+      hasFigshareArticleReference: async (id: string, exceptOid: string, scopes: readonly FigshareArticleScope[]) =>
+        !!await records.findOne({
+          redboxOid: { $ne: exceptOid },
+          $or: scopes.map(scope => ({
+            'metaMetadata.brandId': 'brandId' in scope ? scope.brandId : { $nin: scope.excludeBrandIds },
+            [scope.path]: { $in: [id, Number(id)] }
+          }))
+        }, { projection: { _id: 1 }, maxTimeMS: 5000 })
     };
     const access = (edit: boolean) => (brand: BrandingModel, actor: UserModel, roles: RoleModel[], record: Record<string, unknown>) =>
       recordHasAccess(brand, actor.username, roles, record, edit);
     const services = {
       sails: createMockSails(),
-      AppConfigService: { getAppConfigurationForBrand: () => ({ figsharePublishing: config }) },
+      AppConfigService: { getAppConfigurationForBrand: (_name: string) => ({ figsharePublishing: config }) },
       BrandingService: {
+        getAvailable: () => brands.map(brand => brand.name),
         getBrandById: (id: string) => brands.find(b => b.id === id),
         getBrand: (name: string) => brands.find(b => b.name === name)
       },
       RolesService: { getAdminFromRoles: (roles: RoleModel[]) => roles.find(r => r.name === 'Admin') },
-      UsersService: { getUserWithUsername: (name: string) => of(Object.values(users).find(u => u.username === name) ?? null) },
+      UsersService: {
+        getUserWithId: (id: string) => of(Object.values(users).find(u => u.id === id) ?? null),
+        getUserWithUsername: (name: string) => of(Object.values(users).find(u => u.username === name) ?? null) },
       RecordsService: {
         getMeta: (redboxOid: string) => records.findOne({ redboxOid }),
         getFigshareIntentStorage: () => storage,

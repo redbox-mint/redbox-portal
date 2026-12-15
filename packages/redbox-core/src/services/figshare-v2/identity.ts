@@ -48,7 +48,9 @@ export function verifyCreatedArticle(article: FigshareArticle, expectedId: strin
     throw new FigshareRepairRequired('Could not verify the created article ID, owner and token. Reconcile with institutional support.');
   }
 }
-export async function recoverCreate(client: FigshareClient, operation: FigshareCreateOperation): Promise<FigshareArticle | null> {
+/** The web panel reports ambiguity. Workers and the CLI still require a unique match. */
+export async function findCreatedArticles(client: Pick<FigshareClient, 'listArticles' | 'getArticle'>,
+  operation: FigshareCreateOperation): Promise<FigshareArticle[]> {
   if (!client.listArticles) throw new FigshareRepairRequired('Client cannot reconcile uncertain creation');
   const matches: FigshareArticle[] = [];
   for (let page = 1; ; page++) {
@@ -62,6 +64,10 @@ export async function recoverCreate(client: FigshareClient, operation: FigshareC
     if (articles.length < 100) break;
     if (page === 10000) throw new FigshareRepairRequired('Create reconciliation did not terminate');
   }
+  return matches;
+}
+export async function recoverCreate(client: FigshareClient, operation: FigshareCreateOperation): Promise<FigshareArticle | null> {
+  const matches = await findCreatedArticles(client, operation);
   if (matches.length > 1) throw new FigshareRepairRequired('Multiple articles match the exact create token');
   return matches[0] ?? null;
 }

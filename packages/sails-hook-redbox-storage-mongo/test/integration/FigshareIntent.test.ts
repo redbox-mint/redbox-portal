@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
-import { MongoClient } from 'mongodb';
+import { MongoClient, type CommandStartedEvent } from 'mongodb';
 import { Services } from '../../src/services/MongoStorageService';
 import { RecordWriteConflict, type RecordWriteOptions } from '@researchdatabox/redbox-core';
 
@@ -26,7 +26,7 @@ describeMongo('Atomic Figshare source intent and guarded record writes', functio
   before(async () => {
     previousRecord = Reflect.get(globalThis, 'Record');
     Reflect.set(globalThis, 'Record', {});
-    client = new MongoClient(process.env.MONGO_TEST_URL!);
+    client = new MongoClient(process.env.MONGO_TEST_URL!, { monitorCommands: true });
     await client.connect();
     service = new Services.MongoStorageService();
     service.recordCol = client.db(database).collection('record');
@@ -45,6 +45,38 @@ describeMongo('Atomic Figshare source intent and guarded record writes', functio
     Reflect.set(globalThis, 'Record', previousRecord);
     await client.db(database).dropDatabase();
     await client.close();
+  });
+  it('checks scoped legacy references with a single bounded projection and no record bodies', async () => {
+    const path = 'metadata.figshare_article_id';
+    const scopes = [{ path, brandId: brand.id }, { path: 'metadata.other', brandId: 'foreign' }];
+    await service.recordCol.insertMany(
+      Array.from({ length: 275 }, (_, i) => ({
+        redboxOid: 'hidden-' + i,
+        metaMetadata: { brandId: 'foreign' },
+        metadata: { figshare_article_id: '51', other: 50 },
+        authorization: { edit: [], view: [] },
+      }))
+    );
+    const reads: CommandStartedEvent[] = [];
+    const capture = (event: CommandStartedEvent) => {
+      if (event.commandName === 'find') reads.push(event);
+    };
+    client.on('commandStarted', capture);
+    try {
+      assert.equal(await service.hasFigshareArticleReference('50', 'record', scopes), true);
+      assert.equal(await service.hasFigshareArticleReference('51', 'record', scopes), false);
+      assert.equal(await service.hasFigshareArticleReference('51', 'another', scopes), true);
+      assert.equal(await service.hasFigshareArticleReference('51', 'record', [{ path, excludeBrandIds: ['brand'] }]), true);
+      await assert.rejects(service.hasFigshareArticleReference('51', 'record', [{ path: '$where', brandId: brand.id }]));
+      assert.equal(reads.length, 4);
+      for (const { command } of reads) {
+        assert.deepEqual(command.projection, { _id: 1 });
+        assert.equal(command.limit, 1);
+        assert.ok(command.maxTimeMS > 0);
+      }
+    } finally {
+      client.off('commandStarted', capture);
+    }
   });
   it('commits source content and obligation together and atomically increments concurrent generations', async () => {
     await Promise.all(

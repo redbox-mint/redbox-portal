@@ -196,6 +196,7 @@ async function requestWithRetry<T = Record<string, unknown>>(config: FigsharePub
           data: payload,
           params,
           signal: execution?.signal,
+          ...(execution?.rejectRedirects ? { maxRedirects: 0 } : {}),
           maxContentLength: options.maxContentLength,
           maxBodyLength: options.maxBodyLength
         });
@@ -210,7 +211,9 @@ async function requestWithRetry<T = Record<string, unknown>>(config: FigsharePub
       logEvent(retryable && attempt < attempts ? 'warn' : 'error', `Figshare V2 request failed ${method} ${path}`, runContext, {
         attempt,
         status,
-        ...describeFigshareHttpFailure(axiosErr, config.connection.token)
+        // Administrative recovery errors can echo provisional titles and creation tokens.
+        ...(execution?.recovery && runContext.triggerSource === 'admin' ? {} :
+          describeFigshareHttpFailure(axiosErr, config.connection.token))
       });
       if (!retryable || attempt === attempts) {
         // Wrap instead of rethrowing the raw AxiosError: axios errors carry the full

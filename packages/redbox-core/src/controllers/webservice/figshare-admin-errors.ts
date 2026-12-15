@@ -9,8 +9,20 @@ const failures = {
   csrf_invalid: [403, 'figshare-admin-error-csrf'],
   forbidden_role: [403, 'figshare-admin-error-forbidden'],
   record_not_found: [404, 'figshare-admin-error-not-found'],
+  stale_snapshot: [409, 'figshare-admin-error-stale'],
+  evidence_unmet: [422, 'figshare-admin-error-evidence-unmet'],
+  account_mismatch: [422, 'figshare-admin-block-account-mismatch'],
+  owner_mismatch: [422, 'figshare-admin-block-owner-mismatch'],
+  duplicate_binding: [422, 'figshare-admin-block-duplicate-binding'],
+  article_inaccessible: [422, 'figshare-admin-error-inaccessible'],
+  configuration_unavailable: [503, 'figshare-admin-block-config-unavailable'],
+  provider_unavailable: [503, 'figshare-admin-error-provider-unavailable'],
   service_unavailable: [503, 'figshare-admin-error-unavailable'],
 } as const;
+
+export function isAdminFailure(code: string): code is keyof typeof failures {
+  return Object.hasOwn(failures, code);
+}
 
 /** Policies and actions share the portal envelope. Never serialize Zod issues or upstream exceptions. */
 class FigshareAdminErrors extends Controllers.Core.Controller {

@@ -30,7 +30,7 @@ export interface FigshareAdminPrincipal {
 export type FigshareAdminReason =
   | 'invalid_input' | 'forbidden_role' | 'record_not_found' | 'lease_active' | 'stale_snapshot'
   | 'configuration_unavailable' | 'provider_unavailable' | 'service_unavailable' | 'evidence_unmet'
-  | 'account_mismatch' | 'unresolved_create' | 'missing_sync_policy' | 'metadata_mismatch'
+  | 'article_inaccessible' | 'account_mismatch' | 'unresolved_create' | 'missing_sync_policy' | 'metadata_mismatch'
   | 'no_publication' | 'newer_version_visible' | 'curation_locked' | 'return_unconfirmed'
   | 'pending_file_delete' | 'receipt_mismatch' | 'file_descriptor_mismatch' | 'file_not_completed'
   | 'file_id_mismatch' | 'owner_change' | 'owner_id_required' | 'owner_mismatch' | 'article_mismatch'
@@ -86,11 +86,16 @@ export function checkAdminState(state: FigshareSyncModel | null, brandId: string
     throw new FigshareAdminError('lease_active');
 }
 
+export function hasSyncPolicy(state: FigshareSyncModel | null) {
+  const policies = state?.work.sync.policies;
+  return Array.isArray(policies) && policies.some(policy => policy.kind === 'sync');
+}
+
 /** Local prerequisites, evaluated before proposing a correction and inside every store.change retry. */
 export function planCorrection(request: Correction, state: FigshareSyncModel | null) {
   const articleId = state?.binding?.articleId;
   const policies = state?.work.sync.policies;
-  const hasPolicy = Array.isArray(policies) && policies.some(policy => policy.kind === 'sync');
+  const hasPolicy = hasSyncPolicy(state);
   switch (request.action) {
     case 'resume':
     case 'confirm-metadata-settlement':

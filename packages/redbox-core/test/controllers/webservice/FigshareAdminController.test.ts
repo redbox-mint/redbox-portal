@@ -1,16 +1,20 @@
 import assert from 'node:assert/strict';
-import { randomUUID } from 'node:crypto';
+import { createHmac, randomBytes, randomUUID } from 'node:crypto';
 import Ajv from 'ajv';
-import { MongoClient, type Db } from 'mongodb';
+import { MongoClient, type CommandStartedEvent, type Db } from 'mongodb';
 import { of } from 'rxjs';
 import sinon from 'sinon';
 import {
   buildOpenApiDocument, figshareAdminApiRoutes, registerCoreApiRoutes, validateApiRouteRequest,
 } from '../../../src/api-routes';
+import { FigsharePublishing } from '../../../src/configmodels/FigsharePublishing';
 import { WebserviceControllerExports, WebserviceControllerNames } from '../../../src/controllers';
 import { figshareAdminSession, getFigshareAdminPrincipal } from '../../../src/policies/figshareAdminSession';
 import { validateApiContractRequest } from '../../../src/policies/validateApiContractRequest';
 import { adminOids, installFigshareAdminFixture } from '../../fixtures/figshare-admin.fixtures';
+import { inspectionSchema, reconciliationSchema } from '../../../src/services/figshare-v2/admin-panel';
+import { loadAdminView, resolveAdminReceipt } from '../../../src/services/figshare-v2/admin-inspection';
+import { figshareLiveSummary } from '../../../src/services/figshare-v2/status';
 import { fc, budget } from '../../services/figshare-v2/properties';
 
 const resume = { snapshot: 'view-1', action: 'resume', reason: 'Case 123', arguments: {}, acknowledgements: {} };
@@ -159,17 +163,18 @@ mongoDescribe('Figshare administration web authority', function () {
   let accounts: sinon.SinonSpy;
   let records: sinon.SinonSpy;
   let sync: sinon.SinonSpy;
+  let readsAllowed: boolean;
   before(async () => {
-    client = await MongoClient.connect(process.env.FIGSHARE_TEST_MONGO_URI!);
+    client = await MongoClient.connect(process.env.FIGSHARE_TEST_MONGO_URI!, { monitorCommands: true });
     db = client.db('fa03_' + randomUUID());
   });
   beforeEach(async () => {
+    readsAllowed = false;
     f = await installFigshareAdminFixture(db);
     f.config.administrationEnabled = true;
     translation = Reflect.get(globalThis, 'TranslationService');
     Reflect.set(globalThis, 'TranslationService', { t: (value: string) => value });
-    accounts = sinon.spy((id: string) => of(Object.values(f.users).find(u => u.id === id) ?? null));
-    Object.assign(f.services.UsersService, { getUserWithId: accounts });
+    accounts = sinon.spy(f.services.UsersService, 'getUserWithId');
     records = sinon.spy(f.services.RecordsService, 'getMeta');
     sync = sinon.spy(f.services.FigshareSync, 'getDatastore');
   });
@@ -178,8 +183,11 @@ mongoDescribe('Figshare administration web authority', function () {
     Reflect.set(globalThis, 'TranslationService', translation);
     await f.close();
     await db.dropDatabase();
-    assert.deepEqual(f.requests, [], 'guarded HTTP requests must not reach the loopback Figshare provider');
-    assert.equal(sync.callCount, 0);
+    assert.ok(f.requests.every(request => request.method === 'GET'), 'no provider mutations');
+    if (!readsAllowed) {
+      assert.deepEqual(f.requests, [], 'guarded HTTP requests must not reach the loopback Figshare provider');
+      assert.equal(sync.callCount, 0);
+    }
   });
   after(async () => { await client.close(); });
 
@@ -200,7 +208,7 @@ mongoDescribe('Figshare administration web authority', function () {
       headers: { 'x-redbox-api-version': '2.0', 'x-csrf-token': options.csrf ?? '' },
     } as unknown as Sails.Req;
     let status = 0;
-    let body: { errors: { code: string }[]; meta: { correlationId: string } } | undefined;
+    let body: { data?: unknown; errors?: { code: string }[]; meta: { correlationId?: string } } | undefined;
     const headers: Record<string, string> = {};
     const res = {
       status(value: number) { status = value; return this; },
@@ -226,11 +234,13 @@ mongoDescribe('Figshare administration web authority', function () {
     if (body) {
       assert.match(headers['Cache-Control'], /no-store/);
       assert.ok(!JSON.stringify(body).includes('sensitive storage details'));
-      assert.ok(body.meta.correlationId);
-      assert.equal(body.meta.correlationId, headers['X-Correlation-ID']);
-      assert.ok(!JSON.stringify(body).includes(oid));
+      if (status !== 200) {
+        assert.ok(body.meta.correlationId);
+        assert.equal(body.meta.correlationId, headers['X-Correlation-ID']);
+        assert.ok(!JSON.stringify(body).includes(oid));
+      }
     }
-    return { status, code: body?.errors[0]?.code, req };
+    return { status, code: body?.errors?.[0]?.code, req, body };
   }
 
   it('hides disabled routes before authentication, validation and store access', async () => {
@@ -288,13 +298,660 @@ mongoDescribe('Figshare administration web authority', function () {
   it('uses only a fresh session principal and checks each authorised record before the unavailable stub', async () => {
     const view = sinon.spy(f.services.RecordsService, 'hasViewAccess');
     const edit = sinon.spy(f.services.RecordsService, 'hasEditAccess');
-    for (const action of actions) {
+    for (const action of actions.slice(2)) {
       const result = await call(action);
       assert.equal(result.status, 503);
       assert.equal(result.code, 'service_unavailable');
       assert.deepEqual(getFigshareAdminPrincipal(result.req), { user: f.users.admin, brandId: f.home.id });
     }
-    assert.equal(view.callCount, actions.length);
-    assert.equal(edit.callCount, actions.length);
+    assert.equal(view.callCount, actions.length - 2);
+    assert.equal(edit.callCount, actions.length - 2);
+  });
+
+  describe('local inspection and read-only draft reconciliation', () => {
+    let originalQueue: unknown;
+    let enqueue: sinon.SinonSpy;
+    beforeEach(() => {
+      readsAllowed = true;
+      originalQueue = Reflect.get(globalThis, 'AgendaQueueService');
+      enqueue = sinon.spy();
+      Reflect.set(globalThis, 'AgendaQueueService', { scheduleUnique: enqueue });
+    });
+    afterEach(() => {
+      if (originalQueue === undefined) Reflect.deleteProperty(globalThis, 'AgendaQueueService');
+      else Reflect.set(globalThis, 'AgendaQueueService', originalQueue);
+      assert.equal(enqueue.callCount, 0);
+    });
+    const persisted = async () => ({
+      records: await f.records.find().sort({ redboxOid: 1 }).toArray(),
+      rows: await f.store.collection.find().sort({ oid: 1 }).toArray()
+    });
+    async function read(oid: string, snapshot?: string) {
+      const before = await persisted();
+      const at = f.requests.length;
+      const result = snapshot === undefined ? await call('inspect', { oid }) :
+        await call('reconcile', { oid, body: { snapshot } });
+      assert.deepEqual(await persisted(), before, 'inspection and reconciliation must preserve records, work counters and evidence');
+      if (snapshot === undefined) assert.equal(f.requests.length, at, 'local inspection contacted Figshare');
+      return result;
+    }
+    async function inspect(oid: string) {
+      const response = await read(oid);
+      assert.equal(response.status, 200, response.code);
+      return inspectionSchema.parse(response.body?.data);
+    }
+    async function reconcile() {
+      const { snapshot } = await inspect(adminOids.draft);
+      return read(adminOids.draft, snapshot);
+    }
+
+    it('distinguishes absence, unimported ready work and imported generations without creating a row', async () => {
+      const oid = adminOids.noRow;
+      const panel = await inspect(oid);
+      assert.equal(panel.summary.status, 'no_row');
+      assert.equal(panel.summary.observedAt, null);
+      assert.equal(panel.summary.publication, 'unknown');
+      assert.equal(panel.summary.nextAction, 'link');
+      assert.equal(panel.summary.sourceIntent, 'none');
+      assert.equal(panel.history.workerObservation, null);
+      assert.deepEqual(panel.availableActions, ['inspect', 'link']);
+      assert.equal(panel.actionBlocks.resume, 'missing_sync_policy');
+      assert.equal(Object.keys(panel.actionBlocks).length, 10);
+      const intent = { ...f.intent, pending: true };
+      await f.records.updateOne({ redboxOid: oid }, { $set: { figshareSyncIntent: intent } });
+      const pending = await inspect(oid);
+      assert.equal(pending.summary.status, 'queued');
+      assert.equal(pending.summary.hasSyncRow, false);
+      assert.equal(pending.summary.sourceIntent, 'queued');
+      assert.equal(pending.summary.sourceGeneration, 17);
+      assert.notEqual(panel.snapshot, pending.snapshot);
+      assert.equal(await f.store.get(oid), null);
+      await f.records.updateOne({ redboxOid: adminOids.observed }, { $set: { figshareSyncIntent: intent } });
+      assert.equal((await inspect(adminOids.observed)).summary.sourceIntent, 'imported');
+      await f.records.updateOne({ redboxOid: adminOids.observed }, { $inc: { 'figshareSyncIntent.generation': 1 } });
+      assert.equal((await inspect(adminOids.observed)).summary.status, 'queued');
+      await f.records.updateOne({ redboxOid: oid }, { $set: { 'figshareSyncIntent.readiness': 'initialising' } });
+      assert.equal((await inspect(oid)).summary.sourceIntent, 'initialising');
+      await f.records.updateOne({ redboxOid: oid }, { $set: { 'figshareSyncIntent.readiness': 'abandoned' } });
+      assert.equal((await inspect(oid)).summary.sourceIntent, 'none');
+    });
+
+    it('projects publication, metadata and lease blocks without returning attempts or lease owners', async () => {
+      const publication = await inspect(adminOids.publication);
+      assert.equal(publication.summary.articleId, '51');
+      assert.equal(publication.summary.blockingReason, 'uncertain_publication');
+      assert.equal(publication.actionBlocks.relink, 'uncertain_publication');
+      assert.equal(publication.actionBlocks['confirm-publication-return'], null);
+      assert.equal(publication.publish?.previousVersion, 3);
+      assert.equal((await inspect(adminOids.observed)).publish?.observedVersion, 4);
+      const metadata = await inspect(adminOids.metadata);
+      assert.equal(metadata.summary.nextAction, 'confirm-metadata-settlement');
+      assert.equal(metadata.actionBlocks.relink, 'pending_metadata');
+      assert.equal(metadata.pendingMetadata, true);
+      const until = Date.now() + 60000;
+      await f.store.change(adminOids.metadata, s => {
+        s.leaseOwner = 'private-worker';
+        s.leaseUntil = until;
+        s.work.observe.dueAt = until;
+      });
+      const busy = await inspect(adminOids.metadata);
+      assert.equal(busy.summary.leaseActive, true);
+      assert.equal(busy.summary.leaseUntil, new Date(until).toISOString());
+      assert.equal(busy.summary.nextCheckAt, new Date(until).toISOString());
+      assert.equal(busy.summary.blockingReason, 'lease_active');
+      assert.equal(busy.actionBlocks['confirm-metadata-settlement'], 'lease_active');
+      assert.deepEqual(busy.availableActions, ['inspect']);
+      assert.doesNotMatch(JSON.stringify([metadata, busy, publication]), /private-worker|synthetic-put|synthetic-payload|synthetic-publication/);
+    });
+
+    it('separates the last 50 local corrections from observation and keeps administration out of Integration Status', async () => {
+      const oid = adminOids.observed;
+      await f.store.change(oid, s => {
+        s.embargoed = true;
+        s.observedAt = f.intent.requestedAt;
+        s.corrections = Array.from({ length: 51 }, (_, i) => ({
+          at: f.intent.requestedAt, actor: 'operator-' + i, action: i ? 'reset-publish' : 'link',
+          confirmedAttempt: 'internal-attempt', articleId: '899994',
+          ...(i === 50 ? { reason: 'Support case 10', correctionRef: 'case-10' } : {})
+        }));
+      });
+      const panel = await inspect(oid);
+      assert.equal(panel.summary.embargoed, true);
+      assert.equal(panel.history.limit, 50);
+      assert.equal(panel.history.corrections.length, 50);
+      assert.equal(panel.history.corrections[0].reason, 'Support case 10');
+      assert.equal(panel.history.corrections[0].result, 'publication_cleared');
+      assert.equal(panel.history.corrections[1].legacy, true);
+      assert.equal(panel.history.workerObservation?.observedAt, f.intent.requestedAt);
+      assert.doesNotMatch(JSON.stringify(panel), /operator-0"|899994|internal-attempt/);
+      const publicSummary = await figshareLiveSummary(oid, (await f.records.findOne({ redboxOid: oid }))!);
+      assert.ok(publicSummary);
+      assert.doesNotMatch(JSON.stringify(publicSummary), /operator-|case-10|Support case|snapshot|corrections|receiptRef|availableActions|actionBlocks/);
+    });
+
+    it('distinguishes a redacted modern correction from a legacy entry without a stored reason', async () => {
+      const oid = adminOids.observed;
+      await f.store.change(oid, row => {
+        const correction = { at: f.intent.requestedAt, actor: 'operator', action: 'resume' };
+        row.corrections = [correction, {
+          ...correction, ...{ reason: 'Case https://private/support', correctionRef: 'case-23' }
+        }];
+      });
+      const [modern, legacy] = (await inspect(oid)).history.corrections;
+      assert.equal(modern.reason, null);
+      assert.equal(modern.correctionRef, 'case-23');
+      assert.equal(modern.legacy, false);
+      assert.equal(legacy.reason, null);
+      assert.equal(legacy.legacy, true);
+    });
+
+    it('suppresses independently signed JWTs embedded in titles, reasons and receipt names', async () => {
+      const oid = adminOids.upload;
+      function syntheticJwt() {
+        const encode = (value: object) => Buffer.from(JSON.stringify(value)).toString('base64url');
+        const body = encode({ alg: 'HS256', typ: 'JWT' }) + '.' + encode({ jti: randomUUID() });
+        return body + '.' + createHmac('sha256', randomBytes(32)).update(body).digest('base64url');
+      }
+      const title = syntheticJwt();
+      const reasons = ['JWT: ' + syntheticJwt(), 'Case 42, attached ' + syntheticJwt() + ' for review'];
+      const filename = syntheticJwt();
+      await f.records.updateOne({ redboxOid: oid }, { $set: { 'metadata.title': 'Case JWT: ' + title } });
+      await f.store.change(oid, row => {
+        row.corrections = reasons.map(reason => ({ at: f.intent.requestedAt, actor: 'operator', action: 'resume', reason }));
+        row.receipts[0].name = filename;
+      });
+      const panel = await inspect(oid);
+      assert.equal(panel.summary.title, null);
+      assert.deepEqual(panel.history.corrections.map(entry => entry.reason), [null, null]);
+      assert.equal(panel.receipts[0].name, null);
+    });
+
+    it('distinguishes equal-sized interrupted uploads by compound filename while hiding credentials and storage IDs', async () => {
+      const oid = adminOids.upload;
+      const localId = randomUUID();
+      const names = ['measurements.tar.gz', 'release.v2.csv', 'sample.csv',
+        localId + '.v2.csv', f.config.connection.token + '.tar.gz', 'private/release.v2.csv'];
+      await f.store.change(oid, row => {
+        row.receipts = names.map((name, index) => ({
+          ...f.receipt, name, state: 'initialising', key: randomUUID(), localId: index ? randomUUID() : localId, fileId: undefined
+        }));
+      });
+      const { receipts } = await inspect(oid);
+      assert.ok(receipts.every(r => r.fileId === null && r.size === f.receipt.size));
+      assert.deepEqual(receipts.map(r => r.name), [...names.slice(0, 3), null, null, null]);
+    });
+
+    it('scopes file choices to the snapshot and bound article and blocks deleting or ineligible files', async () => {
+      const oid = adminOids.upload;
+      const panel = await inspect(oid);
+      const choice = panel.receipts[0];
+      assert.equal(choice.name, 'sample.txt');
+      assert.equal(choice.fileId, '91');
+      assert.equal(panel.actionBlocks.relink, 'active_receipts_block_relink');
+      assert.deepEqual(choice.actionBlocks, { 'bind-file': null, 'resume-upload': null });
+      const actor = { user: f.users.admin, brandId: f.home.id };
+      const view = await loadAdminView(actor, oid, panel.snapshot);
+      assert.equal(resolveAdminReceipt(view, choice.receiptRef).key, f.receipt.key);
+      await f.store.change(adminOids.observed, s => { s.receipts = [{ ...f.receipt, articleId: '53' }]; });
+      const other = await loadAdminView(actor, adminOids.observed);
+      assert.throws(() => resolveAdminReceipt(other, choice.receiptRef), /receipt_mismatch/);
+      await f.store.change(oid, s => {
+        s.receipts[0].state = 'deleting';
+        s.receipts.push({ ...f.receipt, key: 'other-key', articleId: '587600', fileId: '876551' });
+      });
+      const changed = await inspect(oid);
+      assert.equal(changed.receipts.length, 1);
+      assert.notEqual(changed.receipts[0].receiptRef, choice.receiptRef);
+      assert.equal(changed.actionBlocks['bind-file'], 'pending_file_delete');
+      assert.equal(changed.actionBlocks['resume-upload'], 'pending_file_delete');
+      assert.doesNotMatch(JSON.stringify(changed), /587600|876551|other-key/);
+      await assert.rejects(loadAdminView(actor, oid, panel.snapshot), /stale_snapshot/);
+    });
+
+    it('blocks missing policy and excludes link or removed receipts from upload repair', async () => {
+      const oid = adminOids.upload;
+      await f.store.change(oid, state => {
+        state.work.sync.policies = [];
+        state.receipts.push(
+          { ...f.receipt, key: 'link-key', kind: 'link', fileId: '92', name: 'https://private/link' },
+          { ...f.receipt, key: 'removed-key', state: 'removed', fileId: '93' }
+        );
+      });
+      const panel = await inspect(oid);
+      assert.equal(panel.actionBlocks.resume, 'missing_sync_policy');
+      assert.equal(panel.actionBlocks['resume-upload'], 'missing_sync_policy');
+      assert.equal(panel.receipts[1].name, null);
+      assert.equal(panel.receipts[1].size, null);
+      for (const item of panel.receipts.slice(1)) {
+        assert.equal(item.actionBlocks['bind-file'], 'receipt_mismatch');
+        assert.equal(item.actionBlocks['resume-upload'], 'receipt_mismatch');
+      }
+    });
+
+    it('validates actual inspection and reconciliation envelopes against the OpenAPI success contracts', async () => {
+      const { paths } = buildOpenApiDocument(figshareAdminApiRoutes, { title: 'Figshare', version: '1' });
+      const ajv = new Ajv({ validateFormats: false });
+      for (const action of ['inspect', 'reconcile'] as const) {
+        const route = routeFor(action);
+        const path = route.path.replace(/:(\w+)/g, '{$1}');
+        const operation = paths[path][route.method] as {
+          responses: Record<string, { content: { 'application/json': { schema: object } } }>;
+        };
+        const schema = operation.responses[200].content['application/json'].schema;
+        const response = action === 'inspect' ? await read(adminOids.upload) : await reconcile();
+        assert.ok(ajv.validate(schema, response.body), ajv.errorsText());
+      }
+    });
+
+    it('rejects mismatched actors, records, source generations, configuration and revised evidence before provider reads', async () => {
+      const oid = adminOids.draft;
+      const { snapshot } = await inspect(oid);
+      assert.equal((await read(adminOids.noRow, snapshot)).status, 409);
+      await f.records.updateOne({ redboxOid: oid }, { $set: { 'authorization.edit': ['admin', 'viewer'] } });
+      assert.equal((await call('reconcile', { oid, account: 'viewer', body: { snapshot } })).code, 'stale_snapshot');
+      await f.records.updateOne({ redboxOid: oid }, { $inc: { 'figshareSyncIntent.generation': 1 } });
+      assert.equal((await read(oid, snapshot)).code, 'stale_snapshot');
+      const second = await inspect(oid);
+      f.config.connection.token = 'changed-credential';
+      assert.equal((await read(oid, second.snapshot)).code, 'stale_snapshot');
+      const third = await inspect(oid);
+      await f.store.change(oid, s => { s.create!.token = 'different-attempt'; });
+      assert.equal((await read(oid, third.snapshot)).code, 'stale_snapshot');
+      assert.deepEqual(f.requests, []);
+    });
+
+    it('keeps a hidden draft unresolved and returns only a unique verified ID under the original owner', async () => {
+      const panel = await inspect(adminOids.draft);
+      assert.equal(panel.summary.nextAction, 'reconcile');
+      assert.equal(panel.actionBlocks.link, 'unresolved_create');
+      assert.deepEqual((await reconcile()).body?.data, { outcome: 'none' });
+      f.remote.hidden = false;
+      const found = await reconcile();
+      assert.deepEqual(reconciliationSchema.parse(found.body?.data), { outcome: 'unique', articleId: '50' });
+      assert.deepEqual(f.requests.map(r => [r.path, r.owner]), [
+        ['/account', null], ['/account/articles', '101'],
+        ['/account', null], ['/account/articles', '101'], ['/account/articles/50', '101']
+      ]);
+    });
+
+    it('counts multiple verified drafts without exposing any candidate IDs', async () => {
+      f.remote.hidden = false;
+      f.remote.articles.target.title = f.remote.articles.draft.title;
+      assert.deepEqual((await reconcile()).body?.data, { outcome: 'ambiguous', count: 2 });
+    });
+
+    it('rejects the wrong namespace, token account, persisted owner or returned owner', async () => {
+      const base = f.config.connection.baseUrl;
+      f.config.connection.baseUrl += '/other';
+      assert.equal((await reconcile()).code, 'account_mismatch');
+      assert.equal(f.requests.length, 0);
+      f.config.connection.baseUrl = base;
+      f.remote.account.id = 2;
+      assert.equal((await reconcile()).code, 'account_mismatch');
+      assert.deepEqual(f.requests.map(r => r.path), ['/account']);
+      f.remote.account.id = 1;
+      f.remote.hidden = false;
+      Object.assign(f.remote.articles.draft, { account_id: 740561 });
+      const wrong = await reconcile();
+      assert.equal(wrong.code, 'owner_mismatch');
+      assert.equal(wrong.status, 422);
+      assert.doesNotMatch(JSON.stringify(wrong.body), /740561/);
+      Object.assign(f.remote.articles.draft, { account_id: 101 });
+      f.remote.failures.set('/account/articles/50', { status: 200, body: { ...f.remote.articles.draft, account_id: 740561 } });
+      assert.equal((await reconcile()).code, 'owner_mismatch');
+      const reads = f.requests.length;
+      await f.store.change(adminOids.draft, s => { s.binding!.ownerId = '2'; });
+      assert.equal((await reconcile()).code, 'owner_mismatch');
+      assert.equal(f.requests.length, reads);
+    });
+
+    it('stays in the original API even on redirects and rejects drift after provider access', async () => {
+      f.remote.failures.set('/account/articles', { status: 302, location: '/different-api', body: {} });
+      assert.equal((await reconcile()).code, 'provider_unavailable');
+      assert.deepEqual(f.requests.map(r => r.path), ['/account', '/account/articles']);
+      f.remote.failures.clear();
+      f.remote.hidden = false;
+      const { snapshot } = await inspect(adminOids.draft);
+      const getMeta = f.services.RecordsService.getMeta;
+      let count = 0;
+      f.services.RecordsService.getMeta = async oid => {
+        const record = await getMeta(oid);
+        return ++count === 1 ? record : { ...record!, recordVersion: 18 };
+      };
+      assert.equal((await read(adminOids.draft, snapshot)).code, 'stale_snapshot');
+    });
+
+    it('distinguishes inaccessible and unavailable reads and refuses evidence owned by another record', async () => {
+      f.remote.hidden = false;
+      const path = '/account/articles/50';
+      for (const status of [403, 404, 503]) {
+        f.remote.failures.set(path, { status, body: { error: 'private upstream diagnostics' } });
+        const response = await reconcile();
+        assert.equal(response.status, status === 503 ? 503 : 422);
+        assert.equal(response.code, status === 503 ? 'provider_unavailable' : 'article_inaccessible');
+        assert.doesNotMatch(JSON.stringify(response.body), /private upstream/);
+      }
+      f.remote.failures.clear();
+      await f.records.updateOne({ redboxOid: adminOids.other }, { $set: { 'metadata.figshare_article_id': 50 } });
+      assert.equal((await reconcile()).code, 'duplicate_binding');
+      await f.store.change(adminOids.observed, s => { s.articleId = '50'; });
+      assert.equal((await reconcile()).code, 'duplicate_binding');
+    });
+
+    it('checks other brands’ paths and disabled publishers and keeps distinct API namespaces separate', async () => {
+      f.remote.hidden = false;
+      const other = new FigsharePublishing();
+      other.connection.baseUrl = f.config.connection.baseUrl.replace('http:', 'HTTP:') + '/';
+      other.record.articleIdPath = 'metadata.custom_article_id';
+      f.services.AppConfigService.getAppConfigurationForBrand = name => ({
+        figsharePublishing: name === f.other.name ? other : f.config
+      });
+      await f.records.updateOne({ redboxOid: adminOids.other }, { $set: { 'metadata.custom_article_id': '50' } });
+      for (const enabled of [true, false]) {
+        other.enabled = enabled;
+        const response = await reconcile();
+        assert.equal(response.code, 'duplicate_binding');
+        assert.equal(response.body?.data, undefined);
+        assert.doesNotMatch(JSON.stringify(response.body), /fa-other|custom_article_id|brand-south/);
+      }
+      other.connection.baseUrl += 'other-api';
+      assert.deepEqual((await reconcile()).body?.data, { outcome: 'unique', articleId: '50' });
+      other.record.articleIdPath = f.config.record.articleIdPath;
+      other.connection.baseUrl = f.config.connection.baseUrl;
+      await f.records.updateOne({ redboxOid: adminOids.other }, { $set: { 'metadata.figshare_article_id': 50 } });
+      assert.equal((await reconcile()).code, 'duplicate_binding');
+      for (const invalid of ['', 'invalid namespace']) {
+        other.connection.baseUrl = invalid;
+        assert.equal((await reconcile()).code, 'service_unavailable');
+      }
+    });
+
+    it('uses the same bounded reads and public conflict for either hidden path and equivalent sync URLs', async () => {
+      f.remote.hidden = false;
+      const equivalent = f.config.connection.baseUrl.replace('http:', 'HTTP:');
+      const other = new FigsharePublishing();
+      other.connection.baseUrl = equivalent;
+      other.record.articleIdPath = 'metadata.custom_article_id';
+      f.services.AppConfigService.getAppConfigurationForBrand = name => ({
+        figsharePublishing: name === f.other.name ? other : f.config
+      });
+      const storage = f.services.RecordsService.getFigshareIntentStorage();
+      const fullRecords = sinon.spy(storage, 'findFigshareArticleRecords');
+      async function conflict() {
+        const reads: CommandStartedEvent[] = [];
+        const capture = (event: CommandStartedEvent) => {
+          const filter = event.command.filter;
+          if (event.commandName === 'find' && (filter.oid?.$ne || filter.redboxOid?.$ne)) reads.push(event);
+        };
+        client.on('commandStarted', capture);
+        try {
+          const response = await reconcile();
+          assert.equal(response.status, 422);
+          assert.equal(response.code, 'duplicate_binding');
+          assert.equal(response.body?.data, undefined);
+          assert.doesNotMatch(JSON.stringify(response.body), /hidden-|brand-south|custom_article_id|fa-other/);
+          assert.equal(fullRecords.callCount, 0);
+          assert.deepEqual(reads.map(e => e.command.find).sort(), ['figsharesync', 'records', 'records']);
+          for (const { command } of reads) {
+            assert.ok(command.maxTimeMS > 0);
+            if (command.find === 'figsharesync') {
+              assert.deepEqual(command.projection, { _id: 0, namespace: 1, 'binding.namespace': 1 });
+              assert.equal(command.limit, 2);
+            } else {
+              assert.deepEqual(command.projection, { _id: 1 });
+              assert.equal(command.limit, 1);
+            }
+          }
+          return reads.map(e => JSON.stringify(e.command.filter)).sort();
+        } finally {
+          client.off('commandStarted', capture);
+        }
+      }
+      const plans = [];
+      for (const [brandId, field] of [[f.home.id, 'figshare_article_id'], [f.other.id, 'custom_article_id']]) {
+        await f.records.insertMany(Array.from({ length: 275 }, (_, i) => ({
+          redboxOid: 'hidden-' + i, metaMetadata: { brandId }, metadata: { [field]: '50' },
+          authorization: { edit: [], view: [] }
+        })));
+        plans.push(await conflict());
+        await f.records.deleteMany({ redboxOid: /^hidden-/ });
+      }
+      await f.store.initialise(adminOids.other, f.other.id);
+      await f.store.change(adminOids.other, row => {
+        row.namespace = equivalent;
+        row.articleId = '50';
+        row.binding = { namespace: equivalent, accountId: '1', ownerId: '101', articleId: '50' };
+      });
+      assert.deepEqual(plans[0], plans[1]);
+      assert.deepEqual(await conflict(), plans[0]);
+      await f.store.change(adminOids.other, row => { delete row.articleId; delete row.namespace; });
+      assert.deepEqual(await conflict(), plans[0]);
+    });
+
+    it('withholds the ID when a bounded scan cannot rule out another equivalent binding', async () => {
+      f.remote.hidden = false;
+      for (const oid of [adminOids.metadata, adminOids.observed]) {
+        await f.store.change(oid, row => {
+          row.articleId = row.binding!.articleId = '50';
+          row.namespace = row.binding!.namespace = f.config.connection.baseUrl + '/' + oid;
+        });
+        if (oid === adminOids.metadata)
+          assert.deepEqual((await reconcile()).body?.data, { outcome: 'unique', articleId: '50' });
+      }
+      assert.equal((await reconcile()).code, 'service_unavailable');
+    });
+
+    it('ignores an unrelated catalogue number but fails closed for relevant unknown namespace or brand', async () => {
+      f.remote.hidden = false;
+      const other = new FigsharePublishing();
+      other.connection.baseUrl = '';
+      other.record.articleIdPath = 'metadata.custom_article_id';
+      f.services.AppConfigService.getAppConfigurationForBrand = name => ({
+        figsharePublishing: name === f.other.name ? other : f.config
+      });
+      const filter = { redboxOid: adminOids.other };
+      await f.records.updateOne(filter, { $set: { 'metadata.figshare_article_id': 50 } });
+      assert.deepEqual((await reconcile()).body?.data, { outcome: 'unique', articleId: '50' });
+      await f.records.updateOne(filter, { $set: { 'metadata.custom_article_id': '50' } });
+      assert.equal((await reconcile()).code, 'service_unavailable');
+      await f.records.updateOne(filter, { $set: { 'metaMetadata.brandId': 'retired' } });
+      other.connection.baseUrl = f.config.connection.baseUrl;
+      assert.equal((await reconcile()).code, 'service_unavailable');
+    });
+
+    it('withholds the candidate when a configured lookup cannot establish exclusivity', async () => {
+      f.remote.hidden = false;
+      const storage = f.services.RecordsService.getFigshareIntentStorage();
+      sinon.stub(storage, 'hasFigshareArticleReference').rejects(new Error('sensitive storage details'));
+      const response = await reconcile();
+      assert.equal(response.code, 'service_unavailable');
+      assert.equal(response.body?.data, undefined);
+    });
+
+    it('reloads the current account, brand role and record rights after remote and legacy reads', async () => {
+      f.remote.hidden = false;
+      const storage = f.services.RecordsService.getFigshareIntentStorage();
+      const search = storage.hasFigshareArticleReference;
+      let revoked = false;
+      let changes: object = {};
+      const lookup = sinon.spy(() => of({ ...f.users.admin, ...(revoked ? changes : {}) }));
+      Object.assign(f.services.UsersService, { getUserWithId: lookup });
+      storage.hasFigshareArticleReference = async (...args) => {
+        revoked = true;
+        return search(...args);
+      };
+      for (const update of [{ loginDisabled: true }, { roles: [] }, { roles: [f.other.roles[0]] }]) {
+        revoked = false;
+        changes = update;
+        const { snapshot } = await inspect(adminOids.draft);
+        lookup.resetHistory();
+        const response = await read(adminOids.draft, snapshot);
+        assert.equal(response.code, 'forbidden_role');
+        assert.equal(response.body?.data, undefined);
+        assert.equal(lookup.callCount, 2);
+      }
+      revoked = false;
+      changes = {};
+      f.services.RecordsService.hasEditAccess = () => !revoked;
+      assert.equal((await reconcile()).code, 'record_not_found');
+    });
+
+    it('keeps provider diagnostics and provisional titles out of administrative logs', async () => {
+      f.remote.hidden = false;
+      const log = f.services.sails.log;
+      const token = (await f.store.get(adminOids.draft))!.create!.token;
+      const diagnostic = randomUUID();
+      f.remote.failures.set('/account/articles/50', {
+        status: 403, body: { code: diagnostic, message: 'Read denied for ReDBox draft ' + token }
+      });
+      assert.equal((await reconcile()).code, 'article_inaccessible');
+      assert.ok(log.error.called);
+      const logged = JSON.stringify([log.debug.args, log.warn.args, log.error.args]);
+      for (const secret of [token, 'ReDBox draft', f.config.connection.token, diagnostic])
+        assert.ok(!logged.includes(secret));
+    });
+
+    it('recomputes opaque choices on independent nodes without a shared session signing secret', async () => {
+      const oid = adminOids.upload;
+      const actor = { user: f.users.admin, brandId: f.home.id };
+      const id = require.resolve('../../../src/services/figshare-v2/admin-inspection');
+      const cached = require.cache[id];
+      const config = f.services.sails.config;
+      config.session = false;
+      config.redboxSession = { secret: 'synthetic-session-one' };
+      const first = await inspect(oid);
+      const second = await inspect(oid);
+      assert.notEqual(first.snapshot, second.snapshot);
+      assert.notEqual(first.receipts[0].receiptRef, second.receipts[0].receiptRef);
+      try {
+        delete require.cache[id];
+        config.redboxSession.secret = 'synthetic-session-two';
+        const node: typeof import('../../../src/services/figshare-v2/admin-inspection') = require(id);
+        assert.notEqual(node.loadAdminView, loadAdminView);
+        const view = await node.loadAdminView(actor, oid, first.snapshot);
+        assert.equal(node.resolveAdminReceipt(view, first.receipts[0].receiptRef).key, f.receipt.key);
+        assert.throws(() => node.resolveAdminReceipt(view, second.receipts[0].receiptRef), /receipt_mismatch/);
+        const spliced = first.snapshot.slice(0, 43) + second.snapshot.slice(43);
+        await assert.rejects(node.loadAdminView(actor, oid, spliced), /stale_snapshot/);
+      } finally {
+        require.cache[id] = cached;
+      }
+    });
+
+    it('directs uncertain legacy creates to investigation with and without a sync row', async () => {
+      const oid = adminOids.noRow;
+      f.config.record.syncStatePath = 'metadata.oldSync';
+      await f.records.updateOne({ redboxOid: oid }, { $set: { 'metadata.oldSync': { status: 'failed' } } });
+      const unverified = await inspect(oid);
+      assert.equal(unverified.summary.hasSyncRow, false);
+      assert.equal(unverified.summary.blockingReason, 'uncertain_legacy_create');
+      assert.equal(unverified.summary.nextAction, 'inspect');
+      assert.equal(unverified.actionBlocks.link, 'uncertain_legacy_create');
+      await f.records.updateOne({ redboxOid: oid }, { $set: { 'metadata.figshare_article_id': 50 } });
+      assert.equal((await read(oid, unverified.snapshot)).code, 'stale_snapshot');
+      assert.equal((await inspect(oid)).actionBlocks.link, null);
+      await f.store.importSource(oid, f.home.id, f.intent);
+      await f.store.change(oid, state => {
+        state.status = 'repair_required';
+        state.waitingReason = 'uncertain_legacy_create';
+      });
+      const quarantined = await inspect(oid);
+      assert.equal(quarantined.summary.blockingReason, 'uncertain_legacy_create');
+      assert.deepEqual(quarantined.availableActions, ['inspect']);
+    });
+
+    it('redacts known credentials even when publishing is disabled or an ID collides with a token', async () => {
+      const oid = adminOids.upload;
+      const token = randomUUID();
+      f.config.enabled = false;
+      f.config.connection.token = token;
+      await f.records.updateOne({ redboxOid: oid }, { $set: { 'metadata.title': 'Case ' + token } });
+      await f.store.change(oid, state => { state.receipts[0].name = state.receipts[0].localId; });
+      const panel = await inspect(oid);
+      assert.equal(panel.summary.title, null);
+      assert.equal(panel.receipts[0].name, null);
+      f.config.enabled = true;
+      f.config.connection.token = '8506109102';
+      f.remote.hidden = false;
+      f.remote.articles.draft.id = f.config.connection.token;
+      const response = await reconcile();
+      assert.equal(response.code, 'evidence_unmet');
+      assert.ok(!JSON.stringify(response.body).includes(f.config.connection.token));
+    });
+
+    it('walks every response to exclude generated private evidence, provider errors and unowned IDs', async () => {
+      function walk(value: unknown, forbidden: string[]) {
+        if (value && typeof value === 'object') {
+          for (const [key, item] of Object.entries(value)) {
+            assert.doesNotMatch(key, /^(token|saveToken|policyId|condition|policies|key|localId|digest|md5|linkUrl|downloadUrl|attempt|hash|confirmedAttempt|leaseOwner|error|accountId)$/);
+            walk(item, forbidden);
+          }
+        } else {
+          for (const secret of forbidden) assert.ok(!String(value).includes(secret), 'response leaked private evidence');
+        }
+      }
+      const sensitive = fc.record({
+        api: fc.uuid(), create: fc.uuid(), policy: fc.uuid(), message: fc.uuid(), localId: fc.uuid(),
+        jsonAccess: fc.uuid(), tokenScheme: fc.uuid(), tokenAssignment: fc.uuid(), basic: fc.uuid(),
+        anotherLocalId: fc.uuid(), fingerprint: fc.uuid(), receiptKey: fc.uuid(),
+        bearer: fc.uuid(), access: fc.uuid(), attempt: fc.uuid(), provider: fc.uuid(), category: fc.uuid()
+      });
+      await fc.assert(fc.asyncProperty(sensitive, fc.constantFrom('none', 'unique', 'ambiguous', 'wrong', 'denied', 'offline'),
+        async (secret, outcome) => {
+          const title = 'ReDBox draft ' + secret.create;
+          const forbidden = [...Object.values(secret), 'ReDBox draft', 'https://', '89999401', '79999502',
+            'synthetic-save', 'synthetic-put', 'synthetic-payload', 'synthetic-publication', f.receipt.digest, f.receipt.md5!, f.receipt.key];
+          f.config.connection.token = secret.api;
+          await f.store.change(adminOids.draft, s => {
+            s.create!.token = secret.create;
+            s.work.sync.policies[0].condition = secret.policy;
+            s.waitingReason = secret.category;
+            s.error = { category: secret.category, message: secret.message, count: 1, terminal: true,
+              firstAt: f.intent.requestedAt, lastAt: f.intent.requestedAt };
+            s.corrections = [
+              { at: f.intent.requestedAt, actor: 'operator ' + secret.create, action: 'resume', articleId: '89999401',
+                confirmedAttempt: secret.attempt, ...{ reason: 'Case ' + secret.policy, correctionRef: 'Ref ' + secret.attempt } },
+              { at: f.intent.requestedAt, actor: 'operator', action: 'link', ...{ reason: 'Case ' + secret.message } },
+              { at: f.intent.requestedAt, actor: 'operator', action: 'link', ...{ reason: 'Ticket Bearer ' + secret.bearer } }
+            ];
+          });
+          await f.records.updateOne({ redboxOid: adminOids.draft }, { $set: { 'metadata.title': 'Case ' + secret.api } });
+          await f.records.updateOne({ redboxOid: adminOids.upload }, { $set: { 'metadata.title': 'Case ' + secret.localId } });
+          await f.records.updateOne({ redboxOid: adminOids.metadata }, { $set: { 'metadata.title': 'Case access_token=' + secret.access } });
+          await f.records.updateOne({ redboxOid: adminOids.publication }, {
+            $set: { 'metadata.title': JSON.stringify({ access_token: secret.jsonAccess }) }
+          });
+          await f.store.change(adminOids.upload, s => {
+            s.receipts = [
+              { ...f.receipt, localId: secret.localId, name: 'Report ' + secret.anotherLocalId, downloadUrl: 'https://private/download' },
+              { ...f.receipt, key: secret.receiptKey, localId: secret.anotherLocalId, fingerprint: secret.fingerprint }
+            ];
+            s.corrections = [
+              'Case token ' + secret.tokenScheme, 'Case token=' + secret.tokenAssignment, 'Case Basic ' + secret.basic,
+              'Case ' + secret.localId, 'Case ' + secret.fingerprint, 'Case ' + secret.receiptKey
+            ].map(reason => ({
+              at: f.intent.requestedAt, action: 'resume', reason,
+              actor: 'operator ' + secret.anotherLocalId, correctionRef: 'Ref ' + secret.localId
+            }));
+          });
+          f.remote.hidden = outcome === 'none';
+          f.remote.articles.draft.title = title;
+          Object.assign(f.remote.articles.draft, { account_id: outcome === 'wrong' ? 79999502 : 101 });
+          f.remote.articles.target.title = outcome === 'ambiguous' ? title : 'Other article';
+          f.remote.failures.clear();
+          if (outcome === 'denied' || outcome === 'offline')
+            f.remote.failures.set('/account/articles/50', { status: outcome === 'denied' ? 403 : 503, body: { message: secret.provider } });
+          for (const oid of [adminOids.draft, adminOids.upload, adminOids.publication, adminOids.metadata]) {
+            const inspected = await read(oid);
+            assert.equal(inspected.status, 200);
+            walk(inspected.body, forbidden);
+            if (oid === adminOids.draft) {
+              const response = await read(oid, inspectionSchema.parse(inspected.body?.data).snapshot);
+              assert.equal(response.status, outcome === 'offline' ? 503 : ['denied', 'wrong'].includes(outcome) ? 422 : 200);
+              walk(response.body, forbidden);
+            }
+          }
+        }), budget(true));
+    });
   });
 });

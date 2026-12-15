@@ -1,5 +1,9 @@
 import { randomUUID } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
+import { firstValueFrom } from 'rxjs';
+import { FigsharePublishing } from '../../configmodels/FigsharePublishing';
+import type { FigshareArticleScope } from '../../StorageService';
+import { assertRecordFieldPaths } from '../../RecordWriteOptions';
 import type { FigshareSyncModel, FigshareBinding } from '../../model/storage/FigshareSyncModel';
 import type { RecordModel, UserModel } from './types';
 import type { BrandingModel } from '../../model/storage/BrandingModel';
@@ -8,7 +12,7 @@ import { resolveFigsharePublishingConfig, type ResolvedFigsharePublishingConfigD
 import { createRunContext } from './context';
 import { FigshareHttpError, makeLiveClient, makeFixtureClient, type FigshareClient } from './http';
 import { verifyCreateContext, recoverCreate, apiNamespace, observedPublished } from './identity';
-import { figshareExecution, FigshareRepairRequired } from './execution';
+import { figshareExecution, FigshareRepairRequired, type FigshareExecution } from './execution';
 import { isCurationLocked } from './runtime';
 import {
   checkAdminState, figshareAdminId, FigshareAdminError, parseFigshareAdminCommand, planCorrection,
@@ -26,6 +30,14 @@ export function requireFigshareAdmin(user: UserModel | null | undefined): UserMo
 export function hasFigshareBrandAdmin(user: UserModel, brand: BrandingModel): boolean {
   const admin = RolesService.getAdminFromRoles(brand.roles ?? []);
   return !!admin?.id && user.roles.some(role => role.id === admin.id);
+}
+
+export async function currentFigshareAdmin(id: string, brand: BrandingModel): Promise<FigshareAdminPrincipal | undefined> {
+  const current = await firstValueFrom(UsersService.getUserWithId(id));
+  if (!current || current.id !== id) return undefined;
+  const user = requireFigshareAdmin(current);
+  if (!hasFigshareBrandAdmin(user, brand)) throw new FigshareAdminError('forbidden_role');
+  return { user, brandId: brand.id };
 }
 
 /** Re-read the record and both permissions for every web operation, including outcome lookup. */
@@ -56,12 +68,13 @@ function configuration(record: RecordModel) {
   return config;
 }
 
-function readOnly<T>(binding: FigshareBinding | undefined, read: () => Promise<T>, recovery = false) {
+export function readOnly<T>(binding: FigshareBinding | undefined, read: () => Promise<T>,
+  options: Pick<FigshareExecution, 'recovery' | 'rejectRedirects'> = {}) {
   const refuse = async (): Promise<never> => { throw new FigshareAdminError('invalid_input'); };
-  return figshareExecution.run({ binding, recovery, signal: new AbortController().signal, guard: refuse, metadata: refuse }, read);
+  return figshareExecution.run({ binding, ...options, signal: new AbortController().signal, guard: refuse, metadata: refuse }, read);
 }
 
-function providerId(value: unknown): string {
+export function providerId(value: unknown): string {
   if ((typeof value !== 'string' && !Number.isSafeInteger(value)) || !figshareAdminId.safeParse(String(value)).success)
     throw new FigshareAdminError('evidence_unmet');
   return String(value);
@@ -71,6 +84,76 @@ interface Verification {
   config: ResolvedFigsharePublishingConfigData;
   accountId: string;
   client: Pick<FigshareClient, 'getArticle' | 'getLocation'>;
+}
+
+export function adminClient(record: RecordModel, config: ResolvedFigsharePublishingConfigData) {
+  return config.runtime.mode === 'fixture' ? makeFixtureClient(config) :
+    makeLiveClient(config, createRunContext(record, config, undefined, 'admin'));
+}
+
+export async function verifyExclusiveArticle(config: ResolvedFigsharePublishingConfigData, oid: string, articleId: string,
+  legacy: 'counted' | 'optional' | { brandId: string }) {
+  const namespace = apiNamespace(config);
+  if (typeof legacy === 'object') return verifyWebReferences(legacy.brandId, namespace, oid, articleId);
+  const duplicate = await getSyncStore().collection.findOne({ namespace, articleId, oid: { $ne: oid } });
+  if (duplicate) throw new FigshareAdminError('duplicate_binding');
+  if (legacy === 'counted') return;
+  const storage = RecordsService.getFigshareIntentStorage();
+  const matches = await storage.findFigshareArticleRecords?.(config.record.articleIdPath, articleId);
+  if (matches?.some(r => r.redboxOid !== oid && resolveFigsharePublishingConfig(r)?.connection.baseUrl.replace(/\/+$/, '') === namespace))
+    throw new FigshareAdminError('duplicate_legacy_binding');
+}
+
+function canonicalNamespace(baseUrl: string | undefined) {
+  const url = baseUrl && URL.parse(baseUrl);
+  if (!url || !['http:', 'https:'].includes(url.protocol) || url.search || url.hash || url.username || url.password)
+    return null;
+  return url.href.replace(/\/+$/, '');
+}
+
+// Disabled publishers can still hold legacy references. Match each brand only at
+// its configured path, and keep unverifiable references separate from conflicts.
+async function verifyWebReferences(brandId: string, namespace: string, oid: string, articleId: string) {
+  const storage = RecordsService.getFigshareIntentStorage();
+  const names = BrandingService.getAvailable();
+  const target = canonicalNamespace(namespace);
+  if (!target || !storage.hasFigshareArticleReference || !names?.length) throw new FigshareAdminError('service_unavailable');
+  const defaults = new FigsharePublishing();
+  const brands = new Set<string>();
+  const paths = new Set<string>();
+  const relevant: FigshareArticleScope[] = [];
+  const uncertain: FigshareArticleScope[] = [];
+  for (const name of names) {
+    const brand = BrandingService.getBrand(name);
+    const app = AppConfigService.getAppConfigurationForBrand(name);
+    if (!brand?.id || !app || brands.has(brand.id)) throw new FigshareAdminError('service_unavailable');
+    const publishing = app.figsharePublishing;
+    const path = publishing?.record?.articleIdPath ?? defaults.record.articleIdPath;
+    assertRecordFieldPaths({ [path]: articleId }, [path]);
+    brands.add(brand.id);
+    paths.add(path);
+    const api = canonicalNamespace(publishing?.connection?.baseUrl);
+    if (api === target) relevant.push({ path, brandId: brand.id });
+    else if (!api) uncertain.push({ path, brandId: brand.id });
+  }
+  if (!relevant.some(scope => 'brandId' in scope && scope.brandId === brandId))
+    throw new FigshareAdminError('service_unavailable');
+  const excludeBrandIds = [...brands];
+  for (const path of paths) uncertain.push({ path, excludeBrandIds });
+
+  // Run the same reads for every candidate. A literal namespace filter would miss
+  // older spellings of the same URL. Never infer uniqueness from a truncated read.
+  const limit = 2;
+  const [bindings, legacy, unknown] = await Promise.all([
+    getSyncStore().collection.find({ oid: { $ne: oid }, $or: [{ articleId }, { 'binding.articleId': articleId }] },
+      { projection: { _id: 0, namespace: 1, 'binding.namespace': 1 }, maxTimeMS: 5000 }).limit(limit).toArray(),
+    storage.hasFigshareArticleReference(articleId, oid, relevant),
+    storage.hasFigshareArticleReference(articleId, oid, uncertain)
+  ]);
+  const apis = bindings.flatMap(row => [row.namespace, row.binding?.namespace].map(canonicalNamespace));
+  if (legacy === true || apis.includes(target)) throw new FigshareAdminError('duplicate_binding');
+  if (legacy !== false || unknown !== false || bindings.length === limit || apis.includes(null))
+    throw new FigshareAdminError('service_unavailable');
 }
 
 async function verifyCorrection(
@@ -122,15 +205,8 @@ async function verifyCorrection(
       if (ownerId && String(article.account_id ?? '') !== ownerId) throw new FigshareAdminError('owner_mismatch');
       const verifiedOwner = providerId(article.account_id ?? accountId);
       if (existing && existing.ownerId !== verifiedOwner) throw new FigshareAdminError('owner_change');
-      const duplicate = await getSyncStore().collection.findOne({ namespace, articleId, oid: { $ne: oid } });
-      if (duplicate) throw new FigshareAdminError('duplicate_binding');
       // The CLI migration's first pass has already counted the legacy references.
-      if (!legacyBindingsCounted) {
-        const storage = RecordsService.getFigshareIntentStorage();
-        const matches = await storage.findFigshareArticleRecords?.(config.record.articleIdPath, articleId) ?? [];
-        if (matches.some(r => r.redboxOid !== oid && resolveFigsharePublishingConfig(r)?.connection.baseUrl.replace(/\/+$/, '') === namespace))
-          throw new FigshareAdminError('duplicate_legacy_binding');
-      }
+      await verifyExclusiveArticle(config, oid, articleId, legacyBindingsCounted ? 'counted' : 'optional');
       return { action, work: plan.observe ? 'observe' : 'none',
         clearPublication: plan.clearPublication, articleId: article.id, ownerId: verifiedOwner,
         publication: observedPublished(article), embargoed: article.is_embargoed === true };
@@ -243,8 +319,7 @@ async function runRecord(
     ({ decision, state: row, sourceIntent: record.figshareSyncIntent });
   if (action === 'inspect') return result({ action, target, work: 'none' });
   const config = configuration(record);
-  const client = config.runtime.mode === 'fixture' ? makeFixtureClient(config) :
-    makeLiveClient(config, createRunContext(record, config, undefined, 'admin'));
+  const client = adminClient(record, config);
   const accountId = providerId((await client.getAccount!()).id);
   const namespace = apiNamespace(config);
   if (state?.binding && (state.binding.namespace !== namespace || state.binding.accountId !== accountId))
@@ -252,7 +327,7 @@ async function runRecord(
   if (state?.create && !state.binding?.articleId) verifyCreateContext(state.create, namespace, accountId, state.binding);
   if (action === 'reconcile') {
     const create = state?.create;
-    const match = create && await readOnly(create.binding, () => recoverCreate(client, create), true);
+    const match = create && await readOnly(create.binding, () => recoverCreate(client, create), { recovery: true });
     if (match) providerId(match.id);
     return result({ action, target, work: 'none', candidateId: match?.id });
   }

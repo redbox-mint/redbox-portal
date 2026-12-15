@@ -33,6 +33,7 @@ import {
   StorageManagerService as StorageManagerServiceTypes,
   DatastreamService,
   StorageService,
+  type FigshareArticleScope,
   isRecordFilterFieldPath,
   type RecordQueryOptions,
   StorageServiceResponse,
@@ -396,6 +397,7 @@ export namespace Services {
       'setRecordFields',
       'scanFigshareRecords',
       'findFigshareArticleRecords',
+      'hasFigshareArticleReference',
       'pendingSavedRevisionHooks',
       'markSavedRevisionHooksReady',
       'acknowledgeSavedRevisionHooks',
@@ -2341,6 +2343,22 @@ export namespace Services {
     public async findFigshareArticleRecords(path: string, articleId: string): Promise<RecordModel[]> {
       assertRecordFieldPaths({ [path]: articleId }, [path]);
       return this.recordCol.find<RecordModel>({ [path]: { $in: [articleId, Number(articleId)] } }).toArray();
+    }
+    public async hasFigshareArticleReference(
+      articleId: string,
+      exceptOid: string,
+      scopes: readonly FigshareArticleScope[]
+    ): Promise<boolean> {
+      const clauses = scopes.map(scope => {
+        assertRecordFieldPaths({ [scope.path]: articleId }, [scope.path]);
+        const brand = 'brandId' in scope ? scope.brandId : { $nin: scope.excludeBrandIds };
+        return { $and: [{ 'metaMetadata.brandId': brand }, { [scope.path]: { $in: [articleId, Number(articleId)] } }] };
+      });
+      const match = await this.recordCol.findOne(
+        { redboxOid: { $ne: exceptOid }, $or: clauses },
+        { projection: { _id: 1 }, maxTimeMS: 5000 }
+      );
+      return match !== null;
     }
     public async setRecordFields(
       oid: string,

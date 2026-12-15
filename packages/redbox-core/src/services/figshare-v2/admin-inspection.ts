@@ -1,0 +1,325 @@
+import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
+import type { FigshareSyncModel } from '../../model/storage/FigshareSyncModel';
+import { checkAdminState, FigshareAdminError, figshareAdminId, hasSyncPolicy,
+  type FigshareAdminAction, type FigshareAdminPrincipal } from './admin-decision';
+import { inspectionSchema, snapshotReference, panelAction, waitingReason, type FigshareInspection, type PanelBlock,
+  type DraftReconciliation } from './admin-panel';
+import { adminClient, currentFigshareAdmin, loadFigshareAdminRecord, providerId, readOnly, verifyExclusiveArticle } from './admin-record';
+import { resolveFigsharePublishingConfig } from './config';
+import { sanitizeFigshareText } from './diagnostics';
+import { FigshareRepairRequired } from './execution';
+import { FigshareHttpError } from './http';
+import { apiNamespace, findCreatedArticles, provisionalTitle, verifyCreateContext } from './identity';
+import { getRecordField } from './types';
+import { getSyncStore } from './worker';
+
+// References compare evidence only. The caller always has to re-authorise and reload
+// it. Keep the intermediate digest private so a receipt cannot be derived from a
+// public snapshot and a guessed index or tested against a guessed receipt key.
+function reference(evidence: Buffer, kind: 'snapshot' | 'receipt', index?: number) {
+  return createHash('sha256').update(kind).update(evidence).update(String(index ?? '')).digest('base64url');
+}
+
+function checkedReference(actual: string, expected: string) {
+  return Buffer.byteLength(actual) === expected.length && timingSafeEqual(Buffer.from(actual), Buffer.from(expected));
+}
+
+/** Re-authorise before comparing references. The digest covers absence and the complete operation evidence. */
+export async function loadAdminView(principal: FigshareAdminPrincipal, oid: string, expected?: string) {
+  const record = await loadFigshareAdminRecord(principal, oid);
+  const state = await getSyncStore().get(oid);
+  checkAdminState(state, principal.brandId, 'inspect');
+  const config = resolveFigsharePublishingConfig(record, { requireToken: false, includeDisabled: true });
+  if (expected !== undefined && !snapshotReference.safeParse(expected).success)
+    throw new FigshareAdminError('stale_snapshot');
+  const nonce = expected?.slice(0, 43) ?? randomBytes(32).toString('base64url');
+  const evidence = createHash('sha256').update('figshare-admin-v2').update(nonce).update(JSON.stringify([
+    principal.user.id, principal.brandId, oid, record.incarnationId, record.recordVersion, record.revision,
+    record.lastSaveDate, record.figshareSyncIntent, state, config,
+    config && getRecordField(record, config.record.syncStatePath),
+    config && getRecordField(record, config.record.articleIdPath)
+  ])).digest();
+  const snapshot = nonce + reference(evidence, 'snapshot');
+  if (expected !== undefined && !checkedReference(expected, snapshot)) throw new FigshareAdminError('stale_snapshot');
+  return { record, state, config, snapshot, evidence };
+}
+
+type View = Awaited<ReturnType<typeof loadAdminView>>;
+function receiptReference(view: View, index: number) {
+  return reference(view.evidence, 'receipt', index);
+}
+
+export function resolveAdminReceipt(view: View, receiptRef: string) {
+  const index = view.state?.receipts.findIndex((_, i) => checkedReference(receiptRef, receiptReference(view, i))) ?? -1;
+  if (index < 0) throw new FigshareAdminError('receipt_mismatch');
+  return view.state!.receipts[index];
+}
+
+function contextBlock({ config, state }: View) {
+  if (!config?.enabled || config.processingError || (config.runtime.mode === 'live' &&
+      (!config.connection.token || !config.connection.baseUrl))) return 'configuration_unavailable';
+  const binding = state?.binding;
+  if (binding && binding.namespace !== apiNamespace(config)) return 'account_mismatch';
+  if (state?.create && !binding?.articleId) {
+    const original = state.create.binding;
+    if (!original || original.namespace !== apiNamespace(config) ||
+        (binding && binding.accountId !== original.accountId)) return 'account_mismatch';
+    if (binding && binding.ownerId !== original.ownerId) return 'owner_mismatch';
+    if (!state.create.token || !figshareAdminId.safeParse(original.accountId).success ||
+        !figshareAdminId.safeParse(original.ownerId).success) return 'evidence_unmet';
+  }
+  return null;
+}
+
+function credentials({ state, config }: View) {
+  return [config?.connection.token, state?.create?.token].filter((value): value is string => !!value);
+}
+
+// Text is redacted in place below. Fail closed on a collision in any remaining
+// projected field (for example an OID or provider-supplied numeric identifier).
+function safeResult<T>(view: View, result: T): T {
+  const secrets = credentials(view);
+  function check(value: unknown): void {
+    if (value && typeof value === 'object') Object.values(value).forEach(check);
+    else if (typeof value === 'string' && secrets.some(secret => value.includes(secret)))
+      throw new FigshareAdminError('evidence_unmet');
+  }
+  check(result);
+  return result;
+}
+
+const compactJwt = /eyJ[\w-]*\.[\w-]+\.[\w-]+/;
+
+function displayText(view: View) {
+  const { state, record } = view;
+  const intent = record.figshareSyncIntent;
+  const secrets = [
+    ...credentials(view), state?.pendingMetadata?.attempt, state?.pendingMetadata?.hash,
+    state?.publish?.hash, state?.leaseOwner, state?.error?.message, state?.create?.error, intent?.saveToken,
+    ...(intent?.saves ?? []).flatMap(save => [save.saveToken, ...save.intents.map(policy => policy.condition)]),
+    ...(intent?.intents ?? []).map(policy => policy.condition),
+    ...Object.values(state?.work ?? {}).flatMap(work => work.policies.map(policy => policy.condition)),
+    ...(state?.corrections ?? []).map(entry => entry.confirmedAttempt),
+    ...(state?.receipts ?? []).flatMap(r => [r.key, r.localId, r.fingerprint, r.digest, r.md5, r.downloadUrl, r.link])
+  ].filter((value): value is string => typeof value === 'string' && value.length > 0);
+  return (value: unknown, field: 'text' | 'filename' = 'text') => {
+    if (typeof value !== 'string' || !value.trim() || /ReDBox draft |:\/\/|\p{Cc}|<%|[a-f0-9]{32,}/iu.test(value) ||
+        secrets.some(secret => value.includes(secret)) || compactJwt.test(value)) return null;
+    // Shared diagnostics treat any three dotted segments as a JWT. For file names
+    // the encoded header check above distinguishes credentials from compound extensions.
+    if (field === 'filename' && /^[\w-]+\.[\w-]+\.[\w-]+$/.test(value.trim())) return value;
+    return sanitizeFigshareText(value, value.length) === value.trim() ? value : null;
+  };
+}
+
+function instant(value: unknown) {
+  if (typeof value === 'string' && !/^\d{4}-\d\d-\d\dT/.test(value)) return null;
+  if (typeof value !== 'number' && typeof value !== 'string') return null;
+  const date = new Date(value);
+  return Number.isFinite(date.getTime()) ? date.toISOString() : null;
+}
+
+function history(state: FigshareSyncModel | null, text: ReturnType<typeof displayText>): FigshareInspection['history'] {
+  const limit = 50;
+  const error = state?.error?.category;
+  const errorCategory = error === 'repair' || error === 'configuration_or_operation' ? error :
+    error === 'http:transport' ? 'transport' : /^http:\d{3}$/.test(error ?? '') ? 'http' : null;
+  return {
+    limit,
+    corrections: (state?.corrections ?? []).slice(-limit).reverse().map(entry => {
+      const mapped = entry.action === 'reset-publish' ? 'confirm-publication-return' :
+        entry.action === 'resume' && entry.confirmedAttempt ? 'confirm-metadata-settlement' : entry.action;
+      const action = panelAction.safeParse(mapped).data ?? null;
+      const storedReason = 'reason' in entry && entry.reason;
+      const legacy = typeof storedReason !== 'string' || !storedReason.trim();
+      const reason = text(storedReason);
+      const correctionRef = text('correctionRef' in entry && entry.correctionRef);
+      return {
+        at: instant(entry.at), actor: text(entry.actor), action, reason, correctionRef, legacy,
+        result: action === 'confirm-publication-return' ? 'publication_cleared' :
+          action === 'link' || action === 'relink' ? 'article_bound' :
+          action === 'resume' || action === 'confirm-metadata-settlement' || action === 'bind-file' ||
+          action === 'resume-upload' ? 'sync_queued' : 'recorded'
+      };
+    }),
+    workerObservation: state ? {
+      observedAt: instant(state.observedAt), status: state.status,
+      waitingReason: waitingReason.safeParse(state.waitingReason).data ?? null, errorCategory
+    } : null
+  };
+}
+
+function receiptChoices(view: View, text: ReturnType<typeof displayText>, blocked: PanelBlock) {
+  const { state } = view;
+  const articleId = state?.binding?.articleId;
+  const deleting = new Set(state?.receipts.filter(r => r.state === 'deleting' && r.fileId).map(r => r.fileId));
+  return (state?.receipts ?? []).flatMap((r, index) => {
+    if (!articleId || r.articleId !== articleId) return [];
+    const name = text(r.name, 'filename');
+    const local: PanelBlock = r.state === 'deleting' || deleting.has(r.fileId) ? 'pending_file_delete' :
+      r.kind !== 'hosted' || !r.md5 || !r.key || r.state === 'removed' ? 'receipt_mismatch' : null;
+    const resume: PanelBlock = !['initialising', 'uploading'].includes(r.state) ? 'receipt_mismatch' :
+      !hasSyncPolicy(state) ? 'missing_sync_policy' : null;
+    return [{
+      receiptRef: receiptReference(view, index), name: name && !/[\\/?#]/.test(name) ? name : null,
+      kind: r.kind, size: r.kind === 'hosted' ? r.size : null, state: r.state,
+      fileId: figshareAdminId.safeParse(r.fileId).data ?? null,
+      actionBlocks: { 'bind-file': blocked ?? local, 'resume-upload': blocked ?? local ?? resume }
+    }];
+  });
+}
+
+function effectiveStatus(state: FigshareSyncModel | null, queued: boolean, context: PanelBlock): FigshareInspection['summary']['status'] {
+  if (!state && !queued) return 'no_row';
+  if (context === 'configuration_unavailable') return 'configuration_error';
+  if (queued || !state) return 'queued';
+  if (state.error?.terminal && (!state.error.kind || state.error.kind === 'sync') &&
+      state.work.sync.requested > state.work.sync.processed)
+    return state.error.category === 'repair' ? 'repair_required' : 'failed';
+  return state.status;
+}
+
+export async function inspectFigshareAdmin(principal: FigshareAdminPrincipal, oid: string): Promise<FigshareInspection> {
+  const view = await loadAdminView(principal, oid);
+  const { record, state, snapshot } = view;
+  const intent = record.figshareSyncIntent;
+  const pending = intent?.pending && intent.generation > (state?.importedGeneration ?? 0);
+  const queued = pending && intent.readiness === 'ready';
+  const leaseActive = !!state && (!Number.isFinite(state.leaseUntil) || state.leaseUntil > Date.now());
+  const context = contextBlock(view);
+  const blocked = leaseActive ? 'lease_active' : context;
+  const articleId = figshareAdminId.safeParse(state?.binding?.articleId).data ?? null;
+  const unresolved = !!state?.create && !articleId;
+  const legacy = view.config?.record;
+  const legacyCreate = !articleId && !unresolved && (state?.waitingReason === 'uncertain_legacy_create' ||
+    (legacy && !!getRecordField(record, legacy.syncStatePath) &&
+      !figshareAdminId.safeParse(String(getRecordField(record, legacy.articleIdPath))).success));
+  const policy = hasSyncPolicy(state) ? null : 'missing_sync_policy';
+  const publish = state?.publish;
+  const unobserved = publish && publish.outcome !== 'observed';
+  const metadata = state?.pendingMetadata;
+  const text = displayText(view);
+  const receipts = receiptChoices(view, text, blocked);
+  const fileBlock = (action: 'bind-file' | 'resume-upload') =>
+    receipts.some(r => !r.actionBlocks[action]) ? null : receipts[0]?.actionBlocks[action] ?? 'receipt_mismatch';
+  const bindingBlock = blocked ?? (legacyCreate ? 'uncertain_legacy_create' : unresolved ? 'unresolved_create' : metadata ? 'pending_metadata' : null);
+  const actionBlocks: Record<FigshareAdminAction, PanelBlock> = {
+    inspect: null, reconcile: context ?? (unresolved ? null : 'no_unresolved_create'),
+    resume: blocked ?? (legacyCreate ? 'uncertain_legacy_create' : policy),
+    'confirm-publication-return': blocked ?? (articleId && unobserved && publish.submittedAt ? null : 'no_publication'),
+    'confirm-metadata-settlement': blocked ?? (articleId && metadata?.attempt && metadata.articleId === articleId ? policy : 'metadata_mismatch'),
+    link: bindingBlock ?? (articleId ? 'relink_required' : null),
+    relink: bindingBlock ?? (!articleId ? 'no_binding' : unobserved ? 'uncertain_publication' :
+      state?.receipts.some(r => r.state !== 'removed') ? 'active_receipts_block_relink' : null),
+    'bind-file': blocked ?? fileBlock('bind-file'), 'resume-upload': blocked ?? fileBlock('resume-upload'),
+    migrate: 'migration_disabled'
+  };
+  const availableActions = panelAction.options.filter(action => !actionBlocks[action]);
+  const status = effectiveStatus(state, !!queued, context);
+  const recent = history(state, text);
+  const waiting = recent.workerObservation?.waitingReason;
+  // Prioritise unsettled operations over generic worker status. Never recommend a blocked command.
+  function guidance(): Pick<FigshareInspection['summary'], 'blockingReason' | 'nextAction'> {
+    function suggest(blockingReason: FigshareInspection['summary']['blockingReason'], action: FigshareAdminAction = 'inspect') {
+      return { blockingReason, nextAction: actionBlocks[action] ? 'inspect' as const : action };
+    }
+    if (blocked) return suggest(blocked);
+    if (legacyCreate) return suggest('uncertain_legacy_create');
+    if (unresolved) return suggest('unresolved_create', 'reconcile');
+    if (metadata) return suggest('pending_metadata', 'confirm-metadata-settlement');
+    if (unobserved) return suggest('uncertain_publication',
+      publish?.outcome === 'rejected' ? 'confirm-publication-return' : 'resume');
+    if (queued) return suggest('source_pending');
+    if (!state) return suggest('no_row', 'link');
+    if (receipts.some(r => r.state === 'deleting')) return suggest('pending_file_delete');
+    if (receipts.some(r => r.kind === 'hosted' && ['initialising', 'uploading'].includes(r.state)))
+      return suggest('interrupted_upload', 'bind-file');
+    if (waiting && ['waiting', 'repair_required'].includes(status)) return suggest(waiting);
+    if (status === 'failed' || status === 'repair_required')
+      return suggest(policy ?? status, status === 'failed' ? 'resume' : 'inspect');
+    return suggest(null);
+  }
+  return safeResult(view, inspectionSchema.parse({
+    snapshot, actionBlocks, availableActions, receipts, history: recent,
+    summary: {
+      oid, title: text(record.metadata?.title), hasSyncRow: !!state, articleId, status,
+      ownerId: articleId ? figshareAdminId.safeParse(state?.binding?.ownerId).data ?? null : null,
+      publication: state?.publication ?? 'unknown', embargoed: state?.embargoed ?? null, accessible: state?.accessible ?? null,
+      observedAt: instant(state?.observedAt), nextCheckAt: instant(state?.nextActionAt),
+      leaseActive, leaseUntil: leaseActive ? instant(state?.leaseUntil) : null,
+      sourceIntent: queued ? 'queued' : pending && intent.readiness === 'initialising' ? 'initialising' :
+        intent && intent.readiness !== 'abandoned' ? 'imported' : 'none', sourceGeneration: intent?.generation ?? null,
+      ...guidance()
+    },
+    publish: publish ? {
+      generation: publish.generation, submittedAt: instant(publish.submittedAt), previousVersion: publish.previousVersion,
+      observedVersion: publish.observedVersion ?? null, outcome: publish.outcome
+    } : null,
+    pendingMetadata: !!metadata
+  }));
+}
+
+export async function reconcileFigshareDraft(principal: FigshareAdminPrincipal, oid: string, snapshot: string): Promise<DraftReconciliation> {
+  const view = await loadAdminView(principal, oid, snapshot);
+  const { record, state, config } = view;
+  const context = contextBlock(view);
+  if (context) throw new FigshareAdminError(context);
+  const create = state?.create;
+  if (!config || !create || state.binding?.articleId) throw new FigshareAdminError('evidence_unmet');
+  try {
+    return safeResult(view, await readDraft(record, state, config, create, oid));
+  } finally {
+    // Re-read account, brand and record access after the listing and exclusivity reads.
+    const brand = BrandingService.getBrandById(principal.brandId);
+    if (!brand || brand.id !== principal.brandId ||
+        AppConfigService.getAppConfigurationForBrand(brand.name)?.figsharePublishing?.administrationEnabled !== true)
+      throw new FigshareAdminError('forbidden_role');
+    const current = await currentFigshareAdmin(principal.user.id, brand);
+    if (!current) throw new FigshareAdminError('forbidden_role');
+    await loadAdminView(current, oid, snapshot);
+  }
+}
+
+async function readDraft(record: View['record'], state: FigshareSyncModel, config: NonNullable<View['config']>,
+  create: NonNullable<FigshareSyncModel['create']>, oid: string): Promise<DraftReconciliation> {
+  const client = adminClient(record, config);
+  let matches;
+  try {
+    matches = await readOnly(create.binding, async () => {
+      const account = providerId((await client.getAccount!()).id);
+      if (account !== create.binding.accountId) throw new FigshareAdminError('account_mismatch');
+      verifyCreateContext(create, apiNamespace(config), account, state.binding);
+      return findCreatedArticles({
+        async listArticles(page, pageSize) {
+          const articles = await client.listArticles!(page, pageSize);
+          if (!Array.isArray(articles)) throw new FigshareAdminError('provider_unavailable');
+          for (const candidate of articles) {
+            if (candidate.title !== provisionalTitle(create.token)) continue;
+            providerId(candidate.id);
+            if (candidate.account_id != null && providerId(candidate.account_id) !== create.binding.ownerId)
+              throw new FigshareAdminError('owner_mismatch');
+          }
+          return articles;
+        },
+        async getArticle(id) {
+          const article = await client.getArticle(providerId(id));
+          if (providerId(article.account_id) !== create.binding.ownerId) throw new FigshareAdminError('owner_mismatch');
+          if (providerId(article.id) !== id) throw new FigshareAdminError('evidence_unmet');
+          return article;
+        }
+      }, create);
+    }, { recovery: true, rejectRedirects: true });
+  } catch (error) {
+    if (error instanceof FigshareAdminError) throw error;
+    if (error instanceof FigshareRepairRequired) throw new FigshareAdminError('evidence_unmet');
+    if (error instanceof FigshareHttpError && [401, 403, 404].includes(error.statusCode ?? 0))
+      throw new FigshareAdminError('article_inaccessible');
+    throw new FigshareAdminError('provider_unavailable');
+  }
+  if (!matches.length) return { outcome: 'none' };
+  if (matches.length > 1) return { outcome: 'ambiguous', count: matches.length };
+  const articleId = providerId(matches[0].id);
+  if (create.verifiedId && create.verifiedId !== articleId) throw new FigshareAdminError('evidence_unmet');
+  await verifyExclusiveArticle(config, oid, articleId, { brandId: state.brandId });
+  return { outcome: 'unique', articleId };
+}

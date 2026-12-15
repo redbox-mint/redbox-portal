@@ -93,7 +93,7 @@ export function legacyDelayMs(value: string): number {
   return result;
 }
 
-export function resolveFigsharePublishingConfig(record?: Record<string, unknown>, options: { requireToken?: boolean } = {}): ResolvedFigsharePublishingConfigData | null {
+export function resolveFigsharePublishingConfig(record?: Record<string, unknown>, options: { requireToken?: boolean; includeDisabled?: boolean } = {}): ResolvedFigsharePublishingConfigData | null {
   const brandName = getBrandName(record);
   const appConfigService = getAppConfigResolver();
   const brandConfig = appConfigService?.getAppConfigurationForBrand?.(brandName) ?? appConfigService?.getAppConfigurationForBrand?.('default');
@@ -102,7 +102,7 @@ export function resolveFigsharePublishingConfig(record?: Record<string, unknown>
   const figsharePublishingConfig = figsharePublishing != null && typeof figsharePublishing === 'object'
     ? figsharePublishing as Partial<FigsharePublishingConfigData>
     : undefined;
-  if (figsharePublishingConfig?.enabled === true) {
+  if (figsharePublishingConfig && (figsharePublishingConfig.enabled === true || options.includeDisabled)) {
     const resolvedConfig = _.merge(new FigsharePublishing(), _.cloneDeep(figsharePublishingConfig)) as unknown as ResolvedFigsharePublishingConfigData;
     if (resolvedConfig.processing?.enabled) {
       const errors: string[] = [];

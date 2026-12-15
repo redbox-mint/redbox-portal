@@ -151,6 +151,7 @@ export {
   isRecordFilterFieldPath,
 } from './StorageService';
 export type {
+  FigshareArticleScope,
   RecordQueryOptions,
   RecordRelationQuery,
   RecordRelationQueryResult,

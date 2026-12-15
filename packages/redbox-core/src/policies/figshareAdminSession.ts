@@ -1,8 +1,7 @@
-import { firstValueFrom } from 'rxjs';
 import type { BrandingModel } from '../model/storage/BrandingModel';
 import { figshareAdminErrors } from '../controllers/webservice/figshare-admin-errors';
 import { FigshareAdminError, type FigshareAdminPrincipal } from '../services/figshare-v2/admin-decision';
-import { hasFigshareBrandAdmin, requireFigshareAdmin } from '../services/figshare-v2/admin-record';
+import { currentFigshareAdmin } from '../services/figshare-v2/admin-record';
 
 const verifyCsrf: (req: Sails.Req, res: Sails.Res, done: (error?: unknown) => void) => void =
   require('@sailshq/csurf')({ ignoreMethods: [] });
@@ -25,14 +24,6 @@ function sessionUserId(req: Sails.Req): string | undefined {
   return undefined;
 }
 
-async function currentAdmin(id: string, brand: BrandingModel): Promise<FigshareAdminPrincipal | undefined> {
-  const current = await firstValueFrom(UsersService.getUserWithId(id));
-  if (!current || current.id !== id) return undefined;
-  const user = requireFigshareAdmin(current);
-  if (!hasFigshareBrandAdmin(user, brand)) throw new FigshareAdminError('forbidden_role');
-  return { user, brandId: brand.id };
-}
-
 /** Navigation may reuse an authorised request, but never grants authority to a controller. */
 export async function canShowFigshareAdministration(req: Sails.Req, brand: BrandingModel | null): Promise<boolean> {
   try {
@@ -40,7 +31,7 @@ export async function canShowFigshareAdministration(req: Sails.Req, brand: Brand
     if (!id || !brand?.id || !administrationEnabled(brand)) return false;
     const principal = principals.get(req);
     if (principal) return principal.brandId === brand.id && principal.user.id === id;
-    return !!await currentAdmin(id, brand);
+    return !!await currentFigshareAdmin(id, brand);
   } catch {
     return false;
   }
@@ -59,7 +50,7 @@ export async function figshareAdminSession(req: Sails.Req, res: Sails.Res, next:
       if (!valid) return figshareAdminErrors.send(req, res, 'csrf_invalid');
     }
 
-    const principal = await currentAdmin(id, brand);
+    const principal = await currentFigshareAdmin(id, brand);
     if (!principal) return figshareAdminErrors.send(req, res, 'unauthenticated');
     principals.set(req, principal);
   } catch (error) {

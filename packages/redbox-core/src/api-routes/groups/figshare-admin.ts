@@ -1,4 +1,5 @@
 import { figshareAdminId } from '../../services/figshare-v2/admin-decision';
+import { inspectionSchema, reconciliationSchema } from '../../services/figshare-v2/admin-panel';
 import { defineApiRoute } from '../define';
 import { responseField } from '../schemas/common';
 import { z } from '../zod-openapi';
@@ -12,7 +13,7 @@ const adminError = z.object({
 const jsonContentType = z.string().regex(/^[aA][pP][pP][lL][iI][cC][aA][tT][iI][oO][nN]\/[jJ][sS][oO][nN](?:\s*;|$)/).optional();
 const empty = z.strictObject({});
 const reference = z.string().min(1).max(256).regex(/^[A-Za-z0-9_-]+$/);
-const snapshot = z.strictObject({ snapshot: reference });
+export const figshareAdminSnapshotInput = z.strictObject({ snapshot: reference });
 const preview = z.strictObject({ previewId: reference });
 const article = z.strictObject({ articleId: figshareAdminId, ownerId: figshareAdminId.optional() });
 const file = z.strictObject({ receiptRef: reference, fileId: figshareAdminId });
@@ -39,6 +40,13 @@ export const figshareAdminPreviewInput = z.discriminatedUnion('action', [
 export type FigshareAdminPreviewInput = z.infer<typeof figshareAdminPreviewInput>;
 
 function recordRoute(action: string, suffix: string, summary: string, body?: z.ZodType) {
+  const result = action === 'inspect' ? inspectionSchema : action === 'reconcile' ? reconciliationSchema : null;
+  const responses: Record<number, ReturnType<typeof responseField>> = {};
+  if (result) responses[200] = responseField(z.object({ data: result, meta: z.object({}) }), summary);
+  if (action === 'reconcile') {
+    responses[409] = responseField(adminError, 'Stale snapshot');
+    responses[422] = responseField(adminError, 'Draft evidence could not be verified');
+  }
   return defineApiRoute({
     method: body ? 'post' : 'get',
     path: '/:branding/:portal/api/figshare-admin/records/:oid' + suffix,
@@ -63,6 +71,7 @@ function recordRoute(action: string, suffix: string, summary: string, body?: z.Z
     },
     includeDefaultResponses: false,
     responses: {
+      ...responses,
       400: responseField(adminError, 'Invalid input'),
       401: responseField(adminError, 'Authenticated session required'),
       403: responseField(adminError, 'Brand Admin role or CSRF verification failed'),
@@ -74,7 +83,7 @@ function recordRoute(action: string, suffix: string, summary: string, body?: z.Z
 
 export const figshareAdminApiRoutes = [
   recordRoute('inspect', '', 'Inspect local Figshare synchronisation'),
-  recordRoute('reconcile', '/reconcile', 'Reconcile draft evidence', snapshot),
+  recordRoute('reconcile', '/reconcile', 'Reconcile draft evidence', figshareAdminSnapshotInput),
   recordRoute('preview', '/previews', 'Review a Figshare correction', figshareAdminPreviewInput),
   recordRoute('apply', '/apply', 'Apply a reviewed correction', preview),
   recordRoute('outcome', '/outcome', 'Look up a reviewed correction outcome', preview),

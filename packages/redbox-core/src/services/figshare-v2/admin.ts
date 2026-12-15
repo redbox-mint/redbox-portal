@@ -20,6 +20,7 @@ const messages: Record<FigshareAdminReason, string> = {
   provider_unavailable: 'Figshare is unavailable',
   service_unavailable: 'The administration service is unavailable',
   evidence_unmet: 'Could not verify Figshare evidence',
+  article_inaccessible: 'The matching article could not be accessed',
   account_mismatch: 'Configured API environment/account differs from the persisted binding',
   unresolved_create: 'Resolve the original create first. Reconcile and resume a unique match.',
   missing_sync_policy: 'No authorised source sync policy exists; save through an eligible configured source first',
