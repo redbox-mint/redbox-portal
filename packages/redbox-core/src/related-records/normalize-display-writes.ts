@@ -1,6 +1,6 @@
 import { cloneDeep, get, has, isEqual, set, unset } from 'lodash';
 import { firstValueFrom } from 'rxjs';
-import { relatedDisplayPointerTokens, type RelatedFormDescriptors } from '@researchdatabox/sails-ng-common';
+import { relatedDisplayPointerTokens, type FormConfigFrame, type RelatedFormDescriptors } from '@researchdatabox/sails-ng-common';
 import type { RecordRelation } from '../config/recordtype.config';
 import { formatRecordFormFingerprint } from '../RecordFormFingerprint';
 import {
@@ -109,6 +109,14 @@ export interface DisplayRecordType {
   name?: string;
   relatedTo?: RecordRelation[];
 }
+
+/** Read the actual declarations once, including inherited or non-enumerable model accessors. */
+export function snapshotRelatedForm(form: FormConfigFrame | undefined): FormConfigFrame | undefined {
+  if (!form) return form;
+  const { componentDefinitions, ...rest } = form;
+  return { ...rest, componentDefinitions };
+}
+
 /** Uses RR-08's bounded configuration-digest cache; never expands forms per row/save. */
 export async function loadRelatedDisplayContract(
   recordType: DisplayRecordType | null | undefined,
@@ -125,7 +133,7 @@ export async function loadRelatedDisplayContract(
     sourceForm === undefined ? await firstValueFrom(input.forms.getFormByName(formName, true, brandId)) : sourceForm;
   if (!form) throw new RelatedDisplayWriteError('related-display-contract-invalid');
   const reusable = input.config.reusableFormDefinitions ?? {};
-  const configuration = form.configuration;
+  const configuration = snapshotRelatedForm(form.configuration);
   const digest = formatRecordFormFingerprint({ form: configuration, reusable });
   if (!digest) throw new RelatedDisplayWriteError('related-display-contract-invalid');
   const declarations = cachedRelatedDisplayDeclarations(digest, configuration!, reusable);
@@ -143,14 +151,27 @@ export async function assertRelatedDisplayBatchAllowed(
   data?: unknown,
   input: RelatedRecordFormsInput = sailsRelatedRecordForms()
 ): Promise<void> {
-  const brandOf = (row: unknown) => String(get(row, 'metaMetadata.brandId') ?? input.branding.getDefault()?.id ?? '');
   const rows = Array.isArray(type) ? type : Array.isArray(data) ? data : [];
-  const contracts = new Map<string, RelatedFormDescriptors[]>();
+  // Capture every selection before awaiting providers. Keep validation in the original row order.
+  const selections = [];
+  const rowForms = new Map<string, Set<string>>();
   for (const row of rows) {
-    const recordTypeName = typeof type === 'string' ? type : get(row, 'metaMetadata.type');
+    const meta = row?.metaMetadata;
+    const recordTypeName = typeof type === 'string' ? type : meta?.type;
     if (!recordTypeName) continue;
-    const brandId = brandOf(row);
+    const brandId = String(meta?.brandId ?? input.branding.getDefault()?.id ?? '');
     const key = JSON.stringify([brandId, recordTypeName]);
+    const form = meta?.form;
+    if (form) {
+      const names = rowForms.get(key) ?? new Set<string>();
+      names.add(form);
+      rowForms.set(key, names);
+    }
+    selections.push({ row, recordTypeName, brandId, key });
+  }
+
+  const contracts = new Map<string, RelatedFormDescriptors[]>();
+  for (const { row, recordTypeName, brandId, key } of selections) {
     let forms = contracts.get(key);
     if (!forms) {
       // Bare adapter tests and legacy bootstrap callers can lack model services.
@@ -165,13 +186,7 @@ export async function assertRelatedDisplayBatchAllowed(
       }
       const steps = await firstValueFrom(input.workflows.getAllForRecordType(recordType));
       const names = new Set(steps.map(step => String(get(step, 'config.form', ''))));
-      for (const candidate of rows) {
-        const candidateType = typeof type === 'string' ? type : get(candidate, 'metaMetadata.type');
-        const candidateBrand = brandOf(candidate);
-        if (candidateType === recordTypeName && candidateBrand === brandId && get(candidate, 'metaMetadata.form')) {
-          names.add(get(candidate, 'metaMetadata.form'));
-        }
-      }
+      for (const name of rowForms.get(key) ?? []) names.add(name);
       if (!names.size) throw new RelatedDisplayWriteError('related-display-contract-invalid');
       forms = [];
       for (const name of names) {

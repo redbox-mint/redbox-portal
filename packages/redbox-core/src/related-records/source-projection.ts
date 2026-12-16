@@ -4,6 +4,7 @@ import type { RecordModel } from '../model';
 import type { RecordsService } from '../RecordsService';
 import type { RelatedRecordReadContext } from './types';
 import { compileRelatedDisplayContract } from './display-descriptors';
+import { snapshotRelatedForm } from './normalize-display-writes';
 import { normalizeRelatedReferences } from './references';
 import { projectionTokens } from './projection';
 import { buildRelatedClientForm } from './effective-form';
@@ -27,7 +28,7 @@ export async function projectRelatedSource(
   // so projecting through its few model fields would hide data it already shows.
   if (!formName || formName === GENERATED_VIEW_ONLY_FORM) return record.metadata;
   const form = await firstValueFrom(input.forms.getFormByName(formName, true, String(context.brand.id)));
-  const configuration = form?.configuration;
+  const configuration = snapshotRelatedForm(form?.configuration);
   if (!configuration) throw new Error('Source form unavailable');
   const type = await firstValueFrom(input.recordTypes.get(context.brand, String(record.metaMetadata.type)));
   if (!type) throw new Error('Source type unavailable');

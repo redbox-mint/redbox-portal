@@ -209,3 +209,90 @@ describe('related form providers', () => {
     }
   });
 });
+
+describe('related form declaration and batch selection consistency', () => {
+  for (const populated of [true, false]) {
+    it(`distinguishes same-name accessor forms with the populated form ${populated ? 'first' : 'last'}`, async () => {
+      const f = fixture(`same-name-${populated}`);
+      const components = f.configuration.componentDefinitions;
+      for (const active of [populated, !populated]) {
+        let reads = 0;
+        const configuration = {
+          ...f.configuration,
+          get componentDefinitions() { return ++reads === 1 && active ? components : []; },
+        };
+        const source = { id: '1', branding: f.brand.id, name: configuration.name, configuration };
+        const result = await loadRelatedDisplayContract(f.type, f.brand.id, source.name, source, f.input);
+        assert.equal(result?.displayTargets[0].metadataPointer, active ? '/copy' : undefined);
+        assert.equal(reads, 1);
+      }
+    });
+  }
+
+  it('captures canonical declarations before a type lookup changes the form', async () => {
+    const f = fixture();
+    f.input.recordTypes.get = () => {
+      f.configuration.componentDefinitions = [];
+      return of(f.type);
+    };
+    await assert.rejects(f.project('api', '/copy'), UnsupportedCalculatedSource);
+  });
+
+  for (const kind of ['inherited', 'hidden']) {
+    it(`reads frozen ${kind} declarations once per lookup without replacing the effective client form`, async () => {
+      const f = fixture(kind);
+      const components = f.configuration.componentDefinitions;
+      let reads = 0;
+      const descriptor = { get() { reads++; return components; }, configurable: true };
+      if (kind === 'inherited') {
+        Reflect.deleteProperty(f.configuration, 'componentDefinitions');
+        Object.setPrototypeOf(f.configuration, Object.defineProperty({}, 'componentDefinitions', descriptor));
+      } else {
+        Object.defineProperty(f.configuration, 'componentDefinitions', { ...descriptor, enumerable: false });
+      }
+      Object.freeze(f.configuration);
+      const contract = await loadRelatedDisplayContract(f.type, f.brand.id, kind, undefined, f.input);
+      assert.equal(contract?.displayTargets[0].metadataPointer, '/copy');
+      await assert.rejects(f.project('api', '/copy'), UnsupportedCalculatedSource);
+      assert.deepEqual(await f.project(), { tag: kind, mode: 'view' });
+      assert.equal(reads, 3);
+    });
+  }
+
+  for (const typed of [false, true]) {
+    it(`captures mixed row selections before providers run with ${typed ? 'explicit' : 'row'} type`, async () => {
+      const f = fixture();
+      const generated = 'generated-view-only';
+      let defaults = 0, types = 0, forms = 0;
+      const first = { metaMetadata: { brandId: 'A', form: generated, type: f.type.name }, metadata: {} };
+      const second = {
+        metaMetadata: {
+          get type() { return ++types === 1 ? f.type.name : 'other'; },
+          get form() { return ++forms === 1 ? 'entry' : generated; },
+        },
+        metadata: f.record.metadata,
+      };
+      f.input.branding.getDefault = () => ({ id: ++defaults === 1 ? 'B' : 'A' });
+      f.input.recordTypes.get = () => {
+        assert.deepEqual([defaults, types, forms], [1, typed ? 0 : 1, 1]);
+        return of(f.type);
+      };
+      f.input.workflows.getAllForRecordType = () => of([{ config: { form: generated } }]);
+      const rows = [first, second];
+      await assert.rejects(typed
+        ? assertRelatedDisplayBatchAllowed(f.type.name, rows, f.input)
+        : assertRelatedDisplayBatchAllowed(rows, undefined, f.input),
+      { code: 'related-display-batch-not-supported' });
+      assert.deepEqual(f.calls, [['entry', true, 'B']]);
+      assert.deepEqual([defaults, types, forms], [1, typed ? 0 : 1, 1]);
+    });
+  }
+
+  it('skips missing types before requesting a default brand or reading a form', async () => {
+    const f = fixture();
+    f.input.branding.getDefault = () => assert.fail('unused default brand');
+    const row = { metaMetadata: { get form() { return assert.fail('unused form'); } } };
+    await assertRelatedDisplayBatchAllowed([row], undefined, f.input);
+    assert.equal(f.calls.length, 0);
+  });
+});
