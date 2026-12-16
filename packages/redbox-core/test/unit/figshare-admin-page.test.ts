@@ -53,7 +53,7 @@ describe('Figshare synchronisation page', () => {
       assert.equal(mount.querySelector('img')?.src, '/repository/images/loading.svg');
       const base = '/repository/angular/admin-figshare-sync/browser/';
       assert.deepEqual(Array.from(document.querySelectorAll('script[type=module]'), node => node.getAttribute('src')),
-        [base + 'polyfills-POLYFILLS.js', base + 'main-MAIN.js']);
+        [base + 'main-MAIN.js']);
       assert.equal(document.querySelector('link[rel=stylesheet]')?.getAttribute('href'), base + 'styles-STYLES.css');
     } finally {
       dom.window.close();
