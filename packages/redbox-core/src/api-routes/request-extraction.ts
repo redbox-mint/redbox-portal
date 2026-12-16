@@ -107,7 +107,7 @@ export function buildRequestSourceInput(
   schema?: ZodType
 ): unknown {
   const rawValue = getRequestSourceValue(req, request, source);
-  if (!schema) {
+  if (!schema || (request?.strictInput && (source === 'query' || source === 'body'))) {
     return rawValue;
   }
   const properties = getObjectSchemaShape(schema);

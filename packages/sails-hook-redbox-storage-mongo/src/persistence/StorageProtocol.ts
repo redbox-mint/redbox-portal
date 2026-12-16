@@ -1,3 +1,4 @@
+import { storageLifetime } from './FigshareStorage';
 import { prismaModelRow } from '@researchdatabox/redbox-core';
 import type { RecordDocuments } from './RecordDocuments';
 import { MongoRecordCollectionProvider, type GridStorageRequest } from '@researchdatabox/redbox-core';
@@ -290,6 +291,10 @@ type RelatedRecordsContext = {
 import {
   prismaDatabase,
   mongoDatabase,
+  figshareArticleReference,
+  mongoQueueRecords,
+  type FigshareQueueRead,
+  type FigshareArticleScope,
   prismaModelFilter,
   assertJsonValue,
   storageAuditFields,
@@ -1884,13 +1889,52 @@ export class PrismaStorage extends services.Core.Service implements StorageServi
     )) as unknown as DeletedRecordModel[];
   }
 
+  private lifetime?: ReturnType<typeof storageLifetime>;
+
+  /** @internal Shared by the guard and all the facades of this owner. */
+  public storageLifetime(app = this.binaryApp) {
+    if (app !== this.binaryApp) throw new PersistenceError('lifecycle', 'Storage belongs to another application.');
+    return (this.lifetime ??= storageLifetime(this.binaryApp));
+  }
+
+  public getFigshareAdminPreviewStore() {
+    return this.storageLifetime().previews;
+  }
+
+  public async figshareQueueRecords(request: FigshareQueueRead) {
+    const records = await mongoDatabase(this.binaryApp, 'redboxStorage');
+    const sync = await mongoDatabase(this.binaryApp, 'mongodb');
+    // Logical datastore names can resolve to distinct handles on the same pool.
+    const joined = records.client === sync.client && records.databaseName === sync.databaseName;
+    return mongoQueueRecords(records.collection('record'), request, joined ? records : sync);
+  }
+
   public async scanFigshareRecords(afterOid: string, limit: number): Promise<RecordModel[]> {
     return this.recordCol.list<RecordModel>({ redboxOid: { $gt: afterOid } }, { sort: { redboxOid: 1 }, limit: limit });
   }
 
   public async findFigshareArticleRecords(path: string, articleId: string): Promise<RecordModel[]> {
     assertRecordFieldPaths({ [path]: articleId }, [path]);
-    return this.recordCol.list<RecordModel>({ [path]: { $in: [articleId, Number(articleId)] } });
+    const db = await mongoDatabase(this.binaryApp, 'redboxStorage');
+    return db.collection('record').find<RecordModel>(figshareArticleReference(path, articleId)).toArray();
+  }
+
+  public async hasFigshareArticleReference(
+    articleId: string,
+    exceptOid: string,
+    scopes: readonly FigshareArticleScope[]
+  ): Promise<boolean> {
+    const clauses = scopes.map(scope => {
+      assertRecordFieldPaths({ [scope.path]: articleId }, [scope.path]);
+      const brand = 'brandId' in scope ? scope.brandId : { $nin: scope.excludeBrandIds };
+      return { $and: [{ 'metaMetadata.brandId': brand }, figshareArticleReference(scope.path, articleId)] };
+    });
+    const db = await mongoDatabase(this.binaryApp, 'redboxStorage');
+    const match = await db.collection('record').findOne(
+      { redboxOid: { $ne: exceptOid }, $or: clauses },
+      { projection: { _id: 1 }, maxTimeMS: 5000 }
+    );
+    return match !== null;
   }
 
   public async setRecordFields(

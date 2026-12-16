@@ -1,3 +1,4 @@
+import { figshareAdminErrors } from '../controllers/webservice/figshare-admin-errors';
 import { resolveApiRouteForRequest, validateApiRouteRequest, type ApiRouteDefinition } from '../api-routes';
 import { graphqlFailure } from '../services/RecordGraphqlService';
 import {
@@ -101,7 +102,9 @@ export function validateApiContractRequest(req: Sails.Req, res: Sails.Res, next:
 
     const validated = validateApiRouteRequest(req, route);
     if (!validated.valid) {
-      if (route.controller === 'webservice/RecordGraphqlController') {
+      if (route.controller === 'webservice/FigshareAdminController') {
+        figshareAdminErrors.send(req, res, 'invalid_input');
+      } else if (route.controller === 'webservice/RecordGraphqlController') {
         res.set({
           'Cache-Control': 'private, no-store',
           Vary: 'Authorization, Cookie, Accept',

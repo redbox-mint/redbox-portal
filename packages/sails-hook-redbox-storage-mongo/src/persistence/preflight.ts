@@ -49,6 +49,7 @@ export async function inspectPrismaStagedStorage(app: Sails.Application): Promis
       'record',
       'deletedrecord',
       'recordidentity',
+      'figshareadminpreview',
       'recordschemaartifact',
       'recordschemareference',
       'recordaudit',
@@ -100,8 +101,22 @@ export async function ensurePrismaStagedStorageIndexes(app: Sails.Application): 
 /** Effective configured native indexes for explicit maintenance and readiness. @internal */
 export function storageIndexes(app: Sails.Application): readonly PersistenceIndex[] {
   const config = (app.config.storage as { mongodb?: typeof storage.mongodb })?.mongodb ?? storage.mongodb;
+  const scope = { key: { 'metaMetadata.brandId': 1, redboxOid: 1 } } as const;
   const groups: [string, import('mongodb').IndexDescription[]][] = [
     ['record', config.indices ?? []],
+    ['record', config.indices?.some(index => indexKeysEqual(scope, index) && indexOptionsEqual(scope, index)) ? [] : [scope]],
+    [
+      'figshareadminpreview',
+      [
+        { key: { expiresAt: 1 }, expireAfterSeconds: 0, partialFilterExpression: { state: 'ready' } },
+        { key: { claimedAt: 1 }, expireAfterSeconds: 86400, partialFilterExpression: { state: 'applying' } },
+        {
+          key: { retainUntil: 1 },
+          expireAfterSeconds: 0,
+          partialFilterExpression: { state: { $in: ['applied', 'rejected', 'cancelled', 'expired'] } },
+        },
+      ],
+    ],
     ['deletedrecord', config.deletedRecordIndices ?? []],
     ['recordidentity', config.recordIdentityIndices ?? [{ key: { redboxOid: 1 }, unique: true }]],
     [
