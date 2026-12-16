@@ -22,11 +22,8 @@ import { BrandingModel } from '../model/storage/BrandingModel';
 import { RecordModel } from '../model/storage/RecordModel';
 import { RecordTypeModel } from '../model/storage/RecordTypeModel';
 import { UserModel } from '../model/storage/UserModel';
-import {
-  harvestRuns as defaultHarvestRuns,
-  type HarvestHistoryRetentionConfig,
-  type HarvestRunsConfig,
-} from '../config/harvestRuns.config';
+import type { HarvestHistoryRetentionConfig, HarvestRunsConfig } from '../config/harvestRuns.config';
+import { snapshotHarvestRetention } from './HarvestRetention';
 import { serializeRedboxCanonicalJsonV1 } from '../record-contract/canonical-json';
 import { recordRoleNames } from '../reporting/authorization';
 import { isRecordSchemaEnabled } from '../config/recordSchema.config';
@@ -140,10 +137,8 @@ export namespace Services {
       if (this.draining) throw new HarvestRunServiceError('Harvest submissions are draining.', 503);
       const provider = this.input.pruneHistory?.bind(this.input);
       if (!provider) throw new Error('Harvest history retention requires a pruneHistory provider.');
-      const config = { ...defaultHarvestRuns.retention, ...this.input.config.harvestRuns?.retention };
-      const { dryRun } = options;
-      const snapshot = dryRun === undefined ? {} : { dryRun };
-      return this.acceptSubmission(async () => complete(await provider(config, snapshot, heartbeat)));
+      const snapshot = snapshotHarvestRetention(this.input.config.harvestRuns?.retention, options);
+      return this.acceptSubmission(async () => complete(await provider(snapshot.config, snapshot.options, heartbeat)));
     }
 
     private resolveBrandId(brand: BrandingModel | string): string {

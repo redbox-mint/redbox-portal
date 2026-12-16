@@ -1,3 +1,4 @@
+import { snapshotHarvestRetention } from '../records/HarvestRetention';
 import { chunkOperations, TrackedHarvestChunk } from '../records/TrackedHarvestChunk';
 import * as _ from 'lodash';
 import { mongoDatabase } from '../persistence/runtime';
@@ -112,7 +113,8 @@ export namespace Services {
       options: HarvestHistoryRetentionOptions,
       heartbeat?: () => Promise<unknown>
     ): Promise<HarvestHistoryRetentionResult> {
-      return pruneHarvestHistory(await mongoDatabase(sails, 'mongodb'), this.harvestRunConfig().retention, options, heartbeat);
+      const snapshot = snapshotHarvestRetention(sails.config?.harvestRuns?.retention, options);
+      return pruneHarvestHistory(await mongoDatabase(sails, 'mongodb'), snapshot.config, snapshot.options, heartbeat);
     }
 
     private draining = false;

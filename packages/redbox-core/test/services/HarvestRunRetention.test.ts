@@ -1,3 +1,5 @@
+import * as sinon from 'sinon';
+import { cleanupServiceTestGlobals, createMockSails, setupServiceTestGlobals } from './testHelper';
 import { strict as assert } from 'node:assert';
 import { nothingLogger } from '@researchdatabox/sails-ng-common';
 import { harvestRuns } from '../../src/config/harvestRuns.config';
@@ -143,3 +145,82 @@ describe('Owned harvest history retention', () => {
     assert.equal(drained, true);
   });
 });
+
+for (const adapter of ['Sails', 'owned']) {
+  describe(`${adapter} harvest retention inputs`, () => {
+    const sandbox = sinon.createSandbox();
+    const dispatch = sandbox.stub().resolves(result);
+    let service: Pick<Services.HarvestRunService, 'pruneHistory' | 'pruneHistoryJob'>;
+    let settings: { retention?: unknown };
+    let database: sinon.SinonStub | undefined;
+
+    beforeEach(() => {
+      dispatch.resetHistory();
+      const fixture = owner(dispatch);
+      settings = fixture.input.config.harvestRuns!;
+      if (adapter === 'owned') {
+        service = fixture.service;
+        return;
+      }
+      const app = createMockSails();
+      app.config.harvestRuns = settings;
+      setupServiceTestGlobals(app);
+      const host: typeof import('../../src/services/HarvestRunService') = require('../../src/services/HarvestRunService');
+      service = new host.Services.HarvestRunService();
+      database = sandbox.stub(require('../../src/persistence/runtime'), 'mongoDatabase').resolves();
+      sandbox
+        .stub(require('../../src/utilities/HarvestHistoryRetention'), 'pruneHarvestHistory')
+        .callsFake((_: unknown, ...args: unknown[]) => dispatch(...args));
+    });
+
+    afterEach(() => {
+      sandbox.restore();
+      if (adapter === 'Sails') cleanupServiceTestGlobals();
+    });
+
+    it('rejects malformed policy and options before resolving storage or pruning', async () => {
+      for (const value of [false, null, [], 0, 'off', new Date()]) {
+        settings.retention = value;
+        await assert.rejects(service.pruneHistory(), /retention/i);
+        await assert.rejects(service.pruneHistoryJob(), /retention/i);
+        delete settings.retention;
+        await assert.rejects(Reflect.apply(service.pruneHistory, service, [value]), /options/i);
+      }
+      assert.equal(database?.callCount ?? 0, 0);
+      assert.equal(dispatch.callCount, 0);
+      await service.pruneHistory();
+      assert.deepEqual(dispatch.firstCall.args.slice(0, 2), [harvestRuns.retention, {}]);
+    });
+
+    it('captures disabled partial settings and a preview before yielding and refreshes both later', async () => {
+      const policy = Object.assign(Object.create(null), { enabled: false });
+      settings.retention = policy;
+      const options = { dryRun: true };
+      const manual = service.pruneHistory(options);
+      const job = service.pruneHistoryJob();
+      policy.enabled = true;
+      options.dryRun = false;
+      await Promise.all([manual, job]);
+      const disabled = { ...harvestRuns.retention, enabled: false };
+      assert.deepEqual(dispatch.firstCall.args.slice(0, 2), [disabled, { dryRun: true }]);
+      assert.deepEqual(dispatch.secondCall.args.slice(0, 2), [disabled, {}]);
+      await service.pruneHistory(options);
+      assert.deepEqual(dispatch.thirdCall.args.slice(0, 2), [harvestRuns.retention, { dryRun: false }]);
+    });
+
+    it('reads inherited dryRun once and recovers from a rejected dispatch', async () => {
+      let reads = 0;
+      class Preview {
+        get dryRun() {
+          return ++reads === 1;
+        }
+      }
+      dispatch.onFirstCall().rejects(new Error('storage unavailable'));
+      await assert.rejects(service.pruneHistory(new Preview()), /storage unavailable/);
+      assert.equal(reads, 1);
+      assert.deepEqual(dispatch.firstCall.args[1], { dryRun: true });
+      await service.pruneHistory();
+      assert.deepEqual(dispatch.secondCall.args[1], {});
+    });
+  });
+}
