@@ -60,6 +60,7 @@ import { Services as services } from '../CoreService';
 declare const RedboxJavaStorageService: unknown;
 import { StorageService } from '../StorageService';
 import { StorageMutationResponse, StorageServiceResponse } from '../StorageServiceResponse';
+import { RecordAuditReader } from '../queries/RecordAuditReader';
 import { RecordAuditParams } from '../RecordAuditParams';
 import { RBValidationError } from '../model/RBValidationError';
 import { RecordModel } from '../model/storage/RecordModel';
@@ -386,6 +387,19 @@ const RECORD_VALIDATION_SAVE_CODES = {
   bypassAuditFailed: 'record-validation-bypass-audit-failed',
   batchBypassAuditFailed: 'record-validation-batch-bypass-audit-failed',
 } as const;
+
+function auditReader(owner: Services.Records): RecordAuditReader {
+  return new RecordAuditReader({
+    storage: {
+      getRecordAudit: params => owner.storageService.getRecordAudit(params),
+      getMeta: (oid: string) => owner.getMeta(oid),
+    },
+    get log() {
+      return sails.log;
+    },
+    resolveUser: username => firstValueFrom(UsersService.getUserWithUsername(username)),
+  });
+}
 
 export namespace Services {
   type AnyRecord = Record<string, unknown>;
@@ -7132,99 +7146,11 @@ export namespace Services {
     }
 
     async getRecordAudit(params: RecordAuditParams): Promise<Record<string, unknown>[]> {
-      const audit = (await this.storageService.getRecordAudit(params)) as Record<string, unknown>[];
-      if (Array.isArray(audit) && audit.length === 0) {
-        const storageServiceAny = this.storageService as unknown as AnyRecord;
-        if (typeof storageServiceAny.createRecordAudit === 'function') {
-          try {
-            const data = new RecordAuditModel(params.oid, {}, {}, RecordAuditActionType.created);
-            await this.createRecordAudit({ ...data });
-            const refreshed = (await this.storageService.getRecordAudit(params)) as Record<string, unknown>[];
-            if (Array.isArray(refreshed) && refreshed.length > 0) {
-              return refreshed;
-            }
-          } catch (err) {
-            this.updateChronicle({ recordsOperation: 'getRecordAudit', recordsOperationOutcome: 'failed' }, [err]);
-          }
-        }
-        const fallbackDate = new Date();
-        const dateFrom = params.dateFrom instanceof Date ? params.dateFrom : null;
-        const dateTo = params.dateTo instanceof Date ? params.dateTo : null;
-        const inRange = (!dateFrom || fallbackDate >= dateFrom) && (!dateTo || fallbackDate <= dateTo);
-        if (!inRange) {
-          return [] as Record<string, unknown>[];
-        }
-        return [
-          {
-            redboxOid: params.oid,
-            action: RecordAuditActionType.created,
-            user: {},
-            record: {},
-            dateCreated: fallbackDate.toISOString(),
-          },
-        ] as Record<string, unknown>[];
-      }
-      const actionFilter = _.isString(params.action) ? params.action.trim().toLowerCase() : '';
-      const workflowStateFilter = _.isString(params.workflowState) ? params.workflowState.trim().toLowerCase() : '';
-
-      return audit.filter(auditRow => {
-        const action = String(auditRow['action'] ?? '')
-          .trim()
-          .toLowerCase();
-        const workflowStageLabel = String(_.get(auditRow, 'record.workflow.stageLabel', ''))
-          .trim()
-          .toLowerCase();
-        const actionMatches = _.isEmpty(actionFilter) || action === actionFilter;
-        const workflowMatches = _.isEmpty(workflowStateFilter) || workflowStageLabel.includes(workflowStateFilter);
-        return actionMatches && workflowMatches;
-      });
+      return auditReader(this).getRecordAudit(params);
     }
 
     public async getResolvedPermissionsSummary(oid: string) {
-      const record = await this.getMeta(oid);
-      if (_.isEmpty(record)) {
-        throw new Error(`Record not found: ${oid}`);
-      }
-
-      const authorization = ((record as unknown as RecordWithMeta).authorization ?? {}) as AnyRecord;
-      const resolveUsers = async (value: unknown) => {
-        const usernames = Array.isArray(value) ? value : [];
-        const resolvedUsers = [];
-        for (const usernameValue of usernames) {
-          const username = String(usernameValue ?? '');
-          if (_.isEmpty(username)) {
-            continue;
-          }
-          try {
-            const user = await firstValueFrom(UsersService.getUserWithUsername(username));
-            resolvedUsers.push({
-              username,
-              name: String(_.get(user, 'name', '')),
-              email: String(_.get(user, 'email', '')),
-            });
-          } catch (error) {
-            sails.log.warn(
-              `RecordsService.getResolvedPermissionsSummary could not resolve user '${username}' for record '${oid}'.`
-            );
-            sails.log.warn(error);
-            resolvedUsers.push({
-              username,
-              name: '',
-              email: '',
-            });
-          }
-        }
-        return resolvedUsers;
-      };
-
-      return {
-        edit: await resolveUsers(authorization.edit),
-        view: await resolveUsers(authorization.view),
-        editPending: _.castArray(authorization.editPending ?? []).map(value => String(value ?? '')),
-        viewPending: _.castArray(authorization.viewPending ?? []).map(value => String(value ?? '')),
-        editRoles: _.castArray(authorization.editRoles ?? []).map(value => String(value ?? '')),
-        viewRoles: _.castArray(authorization.viewRoles ?? []).map(value => String(value ?? '')),
-      };
+      return auditReader(this).getResolvedPermissionsSummary(oid);
     }
 
     /**
