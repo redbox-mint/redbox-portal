@@ -197,7 +197,7 @@
           @if (canReconcile(data)) {
             <div class="mb-3">
               <p class="mb-2" [id]="'rb-fs-query-' + oid">{{ 'figshare-admin-query' | i18next }}</p>
-              <button type="button" class="btn" [class.btn-primary]="suggestion === 'reconcile'"
+              <button #reconcileButton type="button" class="btn" [class.btn-primary]="suggestion === 'reconcile'"
                 [class.btn-outline-secondary]="suggestion !== 'reconcile'" (click)="requestExit('reconcile')"
                 [attr.aria-disabled]="!!busy() || !!review()?.locked()" [disabled]="review()?.locked()"
                 [attr.aria-busy]="busy() === 'reconcile'" [attr.aria-describedby]="'rb-fs-query-' + oid">
@@ -207,7 +207,7 @@
                   <i class="fa fa-search" aria-hidden="true"></i> {{ 'figshare-admin-action-reconcile' | i18next }}
                 }
               </button>
-              <div role="status" aria-live="polite">
+              <div #reconcileResult role="status" aria-live="polite">
                 @if (result(); as draft) {
                   @let resumeAdvice = canResume ? 'figshare-admin-reconcile-recheck' : 'figshare-admin-reconcile-wait';
                   @switch (draft.outcome) {

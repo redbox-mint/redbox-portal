@@ -78,4 +78,11 @@ h2:focus-visible, [role="alert"]:focus { outline: 2px solid currentColor; outlin
     .rb-admin-actions-col { width: 72px; }
   }
 }
+@media (max-width: 359.98px) {
+  // Reserve room for the full pending publication label and the native arrow.
+  .rb-admin-filter-bar {
+    padding-inline: 6px;
+    .form-select { padding-inline: 6px 24px; background-position: right 6px center; }
+  }
+}
 @media (prefers-reduced-motion: reduce) { .fa-spin { animation: none; } }

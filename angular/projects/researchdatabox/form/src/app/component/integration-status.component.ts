@@ -14,7 +14,7 @@ import { RecordService, IntegrationStatusItem, TranslationService } from '@resea
         <div class="panel-heading d-flex align-items-center">
           <span class="panel-title flex-grow-1">{{ headingText() | i18next }}</span>
           @if (isPolling()) {
-            <i class="fa fa-refresh fa-spin me-2" aria-hidden="true"></i>
+            <i class="fa fa-refresh me-2" aria-hidden="true"></i>
           }
           <button type="button" class="btn btn-link btn-sm p-0 text-decoration-none rb-int-collapse"
             [attr.aria-expanded]="!collapsed()"

@@ -40,6 +40,8 @@ export class FigshareAdminPanelComponent implements OnInit, OnChanges, OnDestroy
   protected readonly success = signal<{ action: FigshareCorrection; reference: string } | null>(null);
   private readonly outcome = viewChild<ElementRef<HTMLElement>>('outcome');
   private readonly refreshButton = viewChild<ElementRef<HTMLButtonElement>>('refreshButton');
+  private readonly reconcileButton = viewChild<ElementRef<HTMLButtonElement>>('reconcileButton');
+  private readonly reconcileResult = viewChild<ElementRef<HTMLElement>>('reconcileResult');
   private trigger?: HTMLButtonElement;
   protected portal: string | null = null;
   private read?: Subscription;
@@ -347,6 +349,15 @@ export class FigshareAdminPanelComponent implements OnInit, OnChanges, OnDestroy
         if (sequence !== this.sequence || data.summary.oid !== this.oid) return;
         this.result.set(result);
         this.busy.set(null);
+        afterNextRender(() => {
+          if (sequence !== this.sequence || document.activeElement !== this.reconcileButton()?.nativeElement) return;
+          const region = this.reconcileResult()?.nativeElement;
+          if (!region) return;
+          const { top, bottom } = region.getBoundingClientRect();
+          if (top < 0 || bottom > window.innerHeight) {
+            region.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'instant' });
+          }
+        }, { injector: this.injector });
       },
       error: error => this.failed(sequence, error)
     });

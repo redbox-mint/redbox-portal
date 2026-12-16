@@ -2395,6 +2395,31 @@ describe('Figshare administration record panel', () => {
     expect(root.querySelector('.rb-fs-unavailable')).toBeNull();
   });
 
+  for (const scenario of ['partially below the viewport', 'already visible', 'focus moved away']) {
+    it('reveals a reconciliation result only when needed: ' + scenario, () => {
+      click();
+      const button = root.querySelector<HTMLButtonElement>('button[aria-busy]')!;
+      const region = root.querySelector<HTMLElement>('button[aria-busy] + [role=status][aria-live=polite]')!;
+      const top = scenario === 'already visible' ? 0 : window.innerHeight - 5;
+      spyOn(region, 'getBoundingClientRect').and.returnValue(new DOMRect(0, top, 100, 80));
+      const scroll = spyOn(region, 'scrollIntoView');
+      button.focus();
+      click('button[aria-busy]');
+      const focus = scenario === 'focus moved away' ? root.querySelector<HTMLButtonElement>('.card-header button')! : button;
+      if (focus !== button) focus.focus();
+      draft.next({ outcome: 'none' });
+      expect(scroll).not.toHaveBeenCalled();
+      fixture.detectChanges();
+      expect(region.textContent).toContain('figshare-admin-no-match');
+      expect(document.activeElement).toBe(focus);
+      if (scenario === 'partially below the viewport') {
+        expect(scroll).toHaveBeenCalledOnceWith({ block: 'nearest', inline: 'nearest', behavior: 'instant' });
+      } else {
+        expect(scroll).not.toHaveBeenCalled();
+      }
+    });
+  }
+
   it('asks the operator to wait after reconciliation when resume is blocked', () => {
     data.actionBlocks.resume = 'missing_sync_policy';
     click();

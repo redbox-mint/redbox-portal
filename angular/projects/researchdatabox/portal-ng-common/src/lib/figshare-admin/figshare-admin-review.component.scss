@@ -59,9 +59,10 @@
     .binding.compare { grid-template-columns: minmax(0, 1fr); gap: 0; }
     .rb-fs-diff {
       thead { position: absolute; clip-path: inset(50%); width: 1px; height: 1px; overflow: hidden; }
-      tbody, tr, th, td { display: block; }
+      tbody, tr, th { display: block; }
       th { background: var(--admin-surface, #f5f5f5); }
-      td span[aria-hidden] { display: inline-block; width: 58%; font-weight: 600; }
+      td { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 3fr); gap: .5rem; }
+      td span[aria-hidden] { display: block; font-weight: 600; }
     }
   }
 }

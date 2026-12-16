@@ -954,6 +954,28 @@ describe('IntegrationStatusComponent', () => {
     expect(component.canSeeTechnicalDetails()).toBe(true);
   }));
 
+  it('keeps the polling glyph static with Integrations expanded or collapsed', async () => {
+    const fixture = TestBed.createComponent(IntegrationStatusComponent);
+    const component = fixture.componentInstance;
+    component.componentDefinition = componentConfig.component;
+    component['oid'].set('test-oid');
+    fixture.detectChanges();
+    mockRecordService.getRecordIntegrationStatus.and.resolveTo({ integrations: [
+      { integrationName: 'doi', traceId: 'active', status: 'started', startedAt: '' }
+    ] });
+    await component['fetchStatus']();
+    fixture.detectChanges();
+
+    const glyph = () => fixture.nativeElement.querySelector('.panel-heading .fa-refresh') as HTMLElement;
+    expect(glyph().classList.contains('fa-spin')).toBeFalse();
+    fixture.nativeElement.querySelector('.rb-int-collapse').click();
+    fixture.detectChanges();
+    expect(component['collapsed']()).toBeTrue();
+    expect(component['isPolling']()).toBeTrue();
+    expect(glyph().classList.contains('fa-spin')).toBeFalse();
+    fixture.destroy();
+  });
+
   it('collapse toggle hides the body and updates aria-expanded', fakeAsync(() => {
     mockRecordService.getRecordIntegrationStatus.and.returnValue(Promise.resolve({
       integrations: [{

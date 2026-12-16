@@ -166,6 +166,20 @@ describe('Figshare synchronisation queue', () => {
     expect(find('tbody tr:last-child .queue-detail').textContent?.trim()).toBe('figshare-admin-publication-private');
   }));
 
+  it('keeps Decision needed in the narrow status column only for a waiting rejection', fakeAsync(() => {
+    mount();
+    respond({ ...last, rows: [
+      { ...row, status: 'waiting', blockingReason: 'rejected', errorCategory: null },
+      { ...row, oid: 'curation', status: 'waiting', blockingReason: 'curation', errorCategory: null },
+      { ...row, oid: 'other', blockingReason: 'rejected' }
+    ] });
+    find('.table-responsive').style.width = '320px';
+    expect(find('tbody .queue-detail').offsetWidth).toBe(0);
+    const status = find('tbody td:nth-child(2)');
+    expect(status.innerText).toMatch(/figshare-admin-decision-needed\s*figshare-admin-condition-rejected/);
+    expect(find('tbody').textContent?.match(/figshare-admin-decision-needed/g)?.length).toBe(1);
+  }));
+
   it('returns a rejected article to Pending when a refresh reports an active curation wait', fakeAsync(() => {
     const waiting: FigshareQueueRow = { ...row, status: 'waiting', blockingReason: 'rejected', errorCategory: null };
     mount();

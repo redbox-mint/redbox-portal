@@ -164,7 +164,12 @@
                         <div class="rb-admin-sub">{{ 'figshare-admin-queue-category-' + row.errorCategory | i18next }}</div>
                       }
                       @if (row.blockingReason && !(row.status === 'failed' && row.errorCategory && row.blockingReason === 'failed')) {
-                        <div class="rb-admin-sub">{{ 'figshare-admin-condition-' + row.blockingReason | i18next }}</div>
+                        <div class="rb-admin-sub">
+                          @if (row.status === 'waiting' && row.blockingReason === 'rejected') {
+                            <strong class="d-block">{{ 'figshare-admin-decision-needed' | i18next }}</strong>
+                          }
+                          {{ 'figshare-admin-condition-' + row.blockingReason | i18next }}
+                        </div>
                       }
                     }
                   </td>
