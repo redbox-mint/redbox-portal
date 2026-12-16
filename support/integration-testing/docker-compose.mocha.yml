@@ -110,7 +110,7 @@ services:
       - solr-precreate
       - redbox
   keycloak:
-    image: quay.io/keycloak/keycloak:26.8.2-5
+    image: quay.io/keycloak/keycloak:26.8.3-0
     pull_policy: 'always'
     expose:
       - '8080'

@@ -190,6 +190,26 @@ describe('HTTP config security helpers', function () {
   });
 
   describe('body parser skip path helpers', function () {
+    it('defers malformed JSON to validation only on registered Figshare administration POST paths', async () => {
+      const previous = sails.config.http;
+      const app = express();
+      app.use(http.middleware.myBodyParser as express.RequestHandler);
+      app.use((req, res) => res.json({ discarded: req.body === undefined }));
+      app.use((_err: unknown, _req: express.Request, res: express.Response, _next: express.NextFunction) => {
+        res.status(400).json({ parserError: true });
+      });
+      try {
+        sails.config.http = { ...previous, rootContext: 'portal/root' };
+        for (const prefix of ['', '/portal/root']) {
+          const target = prefix + '/brand/portal/api/figshare-admin/records/oid/';
+          const request = (path: string) => supertest(app).post(path).type('json').send('{');
+          await request(target + 'apply').expect(200, { discarded: true });
+          await request(target + 'unregistered').expect(400, { parserError: true });
+          await request(target.replace('figshare-admin', 'other') + 'apply').expect(400, { parserError: true });
+        }
+      } finally { sails.config.http = previous; }
+    });
+
     it('keeps unrelated form and multipart routes containing the email substring on Skipper', async () => {
       const previous = sails.config.http;
       const app = express();

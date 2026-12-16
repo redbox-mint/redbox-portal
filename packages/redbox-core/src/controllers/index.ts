@@ -39,6 +39,7 @@ import * as WSAppConfigControllerModule from './webservice/AppConfigController';
 import * as WSBrandingControllerModule from './webservice/BrandingController';
 import * as WSExportControllerModule from './webservice/ExportController';
 import * as WSFigshareCrosswalkControllerModule from './webservice/FigshareCrosswalkController';
+import * as WSFigshareAdminControllerModule from './webservice/FigshareAdminController';
 import * as WSFigshareVocabularyControllerModule from './webservice/FigshareVocabularyController';
 import * as WSFormManagementControllerModule from './webservice/FormManagementController';
 import * as WSIntegrationAuditControllerModule from './webservice/IntegrationAuditController';
@@ -103,6 +104,7 @@ export const WebserviceControllerExports: Record<string, unknown> = {
     get BrandingController() { return getOrCreate('WS_BrandingController', () => new WSBrandingControllerModule.Controllers.Branding().exports()); },
     get ExportController() { return getOrCreate('WS_ExportController', () => new WSExportControllerModule.Controllers.Export().exports()); },
     get FigshareCrosswalkController() { return getOrCreate('WS_FigshareCrosswalkController', () => new WSFigshareCrosswalkControllerModule.Controllers.FigshareCrosswalk().exports()); },
+    get FigshareAdminController() { return getOrCreate('WS_FigshareAdminController', () => new WSFigshareAdminControllerModule.Controllers.FigshareAdmin().exports()); },
     get FigshareVocabularyController() { return getOrCreate('WS_FigshareVocabularyController', () => new WSFigshareVocabularyControllerModule.Controllers.FigshareVocabulary().exports()); },
     get FormManagementController() { return getOrCreate('WS_FormManagementController', () => new WSFormManagementControllerModule.Controllers.FormManagement().exports()); },
     get HarvestRunController() { return getOrCreate('WS_HarvestRunController', () => new WSHarvestRunControllerModule.Controllers.HarvestRun().exports()); },
@@ -161,6 +163,7 @@ export const WebserviceControllerNames = [
     'DashboardConfigController',
     'ExportController',
     'FigshareCrosswalkController',
+    'FigshareAdminController',
     'FigshareVocabularyController',
     'FormManagementController',
     'HarvestRunController',

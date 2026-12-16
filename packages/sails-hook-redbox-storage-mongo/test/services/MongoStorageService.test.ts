@@ -342,6 +342,8 @@ describe('MongoStorageService', function () {
       createIndex: sandbox.stub().resolves(),
       createIndexes: sandbox.stub().resolves([]),
     };
+    const syncCollection = { createIndexes: sandbox.stub().resolves([]) };
+    const previewCollection = { createIndexes: sandbox.stub().resolves([]) };
     const deletedCollection = {
       createIndexes: sandbox.stub().resolves([]),
     };
@@ -365,6 +367,8 @@ describe('MongoStorageService', function () {
         return recordCollection;
       }
       if (name === 'deletedrecord') return deletedCollection;
+      if (name === 'figshareadminpreview') return previewCollection;
+      if (name === 'figsharesync') return syncCollection;
       if (name === 'recordidentity') return identityCollection;
       if (name === 'recordschemaartifact') {
         return artifactCollection;
@@ -390,6 +394,8 @@ describe('MongoStorageService', function () {
         { socketTimeoutMS: 0, maxTimeMS: 0 }
       )
     ).to.be.true;
+    expect(previewCollection.createIndexes.calledOnce).to.be.true;
+    expect(syncCollection.createIndexes.calledOnce).to.be.true;
     expect(recordCollection.createIndexes.calledOnceWith(mockSails.config.storage.mongodb.indices)).to.be.true;
     expect(deletedCollection.createIndexes.calledOnceWith(mockSails.config.storage.mongodb.deletedRecordIndices)).to.be
       .true;
@@ -663,8 +669,9 @@ describe('MongoStorageService', function () {
 
     await service.performInit();
     await service.performInit();
-    expect(recordCollection.createIndex.callCount).to.equal(3);
-    expect(recordCollection.createIndex.lastCall.args).to.deep.equal([
+    expect(recordCollection.createIndex.callCount).to.equal(4);
+    expect(recordCollection.createIndex.lastCall.args).to.deep.equal([{ 'metaMetadata.brandId': 1, redboxOid: 1 }]);
+    expect(recordCollection.createIndex.getCall(2).args).to.deep.equal([
       { redboxOid: 1, 'savedRevisionHookIntent.token': 1 },
       { socketTimeoutMS: 0, maxTimeMS: 0, partialFilterExpression: { 'savedRevisionHookIntent.token': { $exists: true } } },
     ]);

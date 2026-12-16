@@ -33,12 +33,15 @@ describeMongo('MongoStorageService shared Mongo integration', function () {
 
     firstService = new Services.MongoStorageService();
     secondService = new Services.MongoStorageService();
-    firstService.recordCol = records;
-    firstService.deletedRecordCol = tombstones;
-    firstService.recordIdentityCol = identities;
-    secondService.recordCol = records;
-    secondService.deletedRecordCol = tombstones;
-    secondService.recordIdentityCol = identities;
+    // These tests run without lifted Waterline globals. Use the shared native
+    // collections directly, as in the adapter restart tests below.
+    for (const adapter of [firstService, secondService]) {
+      adapter.recordCol = records;
+      adapter.deletedRecordCol = tombstones;
+      adapter.recordIdentityCol = identities;
+      adapter.getNativeRecordCollection = () => records;
+      adapter.getNativeTombstoneCollection = () => tombstones;
+    }
   });
 
   after(async function () {
@@ -306,20 +309,22 @@ describeMongo('MongoStorageService shared Mongo integration', function () {
       },
     });
 
+    const purge = lifecycleOperation('purge', 5, 6);
     const claimed = await firstService.updateTombstone(
       { id: 'brand-1' },
       oid,
-      { lifecycleState: 'purge-pending' },
-      { precondition: { expectedRevision: 5, requireRevision: true } }
+      { lifecycleState: 'purge-pending', lifecycleOperation: purge },
+      { precondition: { expectedRevision: 5, requireRevision: true }, lifecycle: { expectedState: 'deleted' } }
     );
     const stale = await secondService.updateTombstone(
       { id: 'brand-1' },
       oid,
-      { lifecycleState: 'restore-pending' },
-      { precondition: { expectedRevision: 5, requireRevision: true } }
+      { lifecycleState: 'restore-pending', lifecycleOperation: lifecycleOperation('restore', 5, 6) },
+      { precondition: { expectedRevision: 5, requireRevision: true }, lifecycle: { expectedState: 'deleted' } }
     );
     const removed = await firstService.removeTombstone({ id: 'brand-1' }, oid, {
       precondition: { expectedRevision: 6, requireRevision: true },
+      lifecycle: { expectedState: 'purge-pending', operationId: purge.operationId },
     });
 
     expect(claimed).to.include({ applicationState: 'applied', committedRevision: 6 });

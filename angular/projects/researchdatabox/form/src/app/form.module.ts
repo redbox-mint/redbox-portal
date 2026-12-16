@@ -22,6 +22,7 @@ import { BrowserModule, Title } from '@angular/platform-browser';
 import { BrowserAnimationsModule } from '@angular/platform-browser/animations';
 import { ReactiveFormsModule } from '@angular/forms';
 import {
+  FigshareAdminPanelComponent,
   I18NextPipe,
   RedboxPortalCoreServicesModule,
   RedboxPortalRecordsModule,
@@ -162,6 +163,7 @@ declare const ngDevMode: boolean;
     RedboxPortalRecordsModule,
     I18NextPipe,
     VersionedPdfDownloadComponent,
+    FigshareAdminPanelComponent,
     BrowserAnimationsModule,
     BsDatepickerModule,
     TypeaheadModule,

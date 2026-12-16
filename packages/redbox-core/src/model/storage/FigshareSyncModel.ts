@@ -72,6 +72,7 @@ export interface FigsharePublishOperation {
   generation: number;
   hash: string;
   previousVersion: number;
+  observedVersion?: number;
   outcome: 'submitted' | 'accepted' | 'uncertain' | 'rejected' | 'observed';
   submittedAt: string;
 }
@@ -88,11 +89,16 @@ export interface FigshareSyncModel {
   binding?: FigshareBinding;
   /** Denormalised solely for the exclusive partial index. */
   namespace?: string;
+  namespaceKey?: string;
+  articleKey?: string;
+  bindingConflict?: boolean;
   articleId?: string;
   create?: FigshareCreateOperation;
   createGeneration?: number;
   createRequest?: number;
   publish?: FigsharePublishOperation;
+  /** A PUT can outlive its lease. A successor cannot infer completion from an article read. */
+  pendingMetadata?: { attempt: string; articleId: string; hash: string; startedAt?: string; generation?: number };
   receipts: FigshareAssetReceipt[];
   checkpoints: { metadata?: string; assets?: string; embargo?: string };
   status: 'queued' | 'running' | 'waiting' | 'retrying' | 'synced' | 'failed' | 'repair_required' | 'cancelled';
@@ -105,5 +111,18 @@ export interface FigshareSyncModel {
   error?: { kind?: FigshareIntentKind; category: string; message: string; count: number; firstAt: string; lastAt: string; terminal: boolean };
   audit?: IntegrationAuditContext | null;
   auditClosed?: boolean;
-  corrections?: Array<{ at: string; actor: string; action: string; articleId?: string }>;
+  corrections?: Array<{
+    at: string;
+    actor: string;
+    action: string;
+    articleId?: string;
+    confirmedAttempt?: string;
+    /** Restricted administration evidence. Legacy CLI corrections have no preview reference. */
+    correctionRef?: string;
+    actorId?: string;
+    reason?: string;
+    attestations?: string[];
+    fileId?: string;
+    receiptKey?: string;
+  }>;
 }

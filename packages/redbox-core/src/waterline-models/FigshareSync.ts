@@ -15,6 +15,9 @@ export class FigshareSyncClass {
   @Attr({ type: 'number' }) public leaseUntil!: number;
   @Attr({ type: 'json' }) public binding?: object;
   @Attr({ type: 'string' }) public namespace?: string;
+  @Attr({ type: 'string' }) public namespaceKey?: string;
+  @Attr({ type: 'string' }) public articleKey?: string;
+  @Attr({ type: 'boolean' }) public bindingConflict?: boolean;
   @Attr({ type: 'string' }) public articleId?: string;
   @Attr({ type: 'json' }) public create?: object;
   @Attr({ type: 'number' }) public createGeneration?: number;
