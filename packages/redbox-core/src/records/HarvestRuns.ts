@@ -1,3 +1,6 @@
+import { TrackedHarvestChunk } from './TrackedHarvestChunk';
+import { TrackedHarvestRecord } from './TrackedHarvestRecord';
+import type { HarvestRepositories } from '../persistence/harvest/HarvestRepositories';
 import { HarvestHistory } from '../queries/HarvestHistory';
 import _ from 'lodash';
 import { createHash } from 'node:crypto';
@@ -7,7 +10,11 @@ import type { ILogger } from '@researchdatabox/sails-ng-common';
 import type { RecordSchemaConfig } from '../config/recordSchema.config';
 import type { Services as Workflow } from '../services/WorkflowStepsService';
 import type { RecordsService as RecordsServiceContract } from '../RecordsService';
-import { HarvestRunService as HarvestRunServiceContract, HarvestRunServiceError } from '../HarvestRunService';
+import {
+  HarvestRunService as HarvestRunServiceContract,
+  HarvestRunServiceError,
+  type HarvestTrackedChunkResponse,
+} from '../HarvestRunService';
 import { APIHarvestResponse } from '../model/APIHarvestResponse';
 import { BrandingModel } from '../model/storage/BrandingModel';
 import { RecordModel } from '../model/storage/RecordModel';
@@ -46,6 +53,7 @@ type SubmissionService = Pick<
   | 'listRunEvents'
   | 'submitCompatibilityRecords'
   | 'submitLegacyRecords'
+  | 'submitChunk'
 >;
 
 export namespace Services {
@@ -55,11 +63,17 @@ export namespace Services {
       protected readonly input: {
         records: Pick<
           RecordsServiceContract,
-          'getMeta' | 'updateMetaInternal' | 'create' | 'setWorkflowStepRelatedMetadata' | 'hasEditAccess'
+          | 'getMeta'
+          | 'updateMetaInternal'
+          | 'create'
+          | 'setWorkflowStepRelatedMetadata'
+          | 'hasEditAccess'
+          | 'delete'
+          | 'restoreRecord'
         >;
         storage: Pick<StorageService, 'findHarvestRecords'>;
         workflows: Pick<Workflow.WorkflowSteps, 'get'>;
-        repository: ConstructorParameters<typeof HarvestHistory>[0];
+        repository: HarvestRepositories;
         config: { harvestRuns?: Partial<HarvestRunsConfig>; recordSchema?: RecordSchemaConfig };
         log: ILogger;
       }
@@ -238,7 +252,7 @@ export namespace Services {
         // Omitted fields are restored by the save merge. Explicit null
         // invalidates a prior legacy source after a compatibility write.
         // The raw delta can change while getMeta is pending. Sign the value passed to the writer.
-        record['harvestSource'] = legacy ? this.legacyHarvestSource(body, shouldMerge, brand, user) ?? null : null;
+        record['harvestSource'] = legacy ? (this.legacyHarvestSource(body, shouldMerge, brand, user) ?? null) : null;
 
         const response = await this.input.records.updateMetaInternal({
           actor: { kind: 'service', id: 'HarvestRunService.legacyUpdateHarvestRecord' },
@@ -442,6 +456,37 @@ export namespace Services {
         );
       }
       return responses;
+    }
+
+    public async submitChunk(
+      brand: BrandingModel,
+      recordTypeModel: RecordTypeModel,
+      requestBody: Record<string, unknown> | undefined,
+      user: UserModel,
+      context?: RecordSaveContext
+    ): Promise<HarvestTrackedChunkResponse> {
+      if (this.draining) throw new HarvestRunServiceError('Harvest submissions are draining.', 503);
+      const input = this.input;
+      const processor = new TrackedHarvestRecord({
+        get records() {
+          return input.records;
+        },
+        config: input.config,
+      });
+      const submission = new TrackedHarvestChunk(
+        {
+          brandId: this.resolveBrandId(brand),
+          recordTypeName: this.resolveRecordTypeName(recordTypeModel),
+          writePolicyError: this.harvestWritePolicyError(recordTypeModel),
+          saveContext: () => this.authoritativeHarvestContext(context),
+          storage: () => this.harvestStorage(),
+          repository: () => this.input.repository,
+          config: this.input.config.harvestRuns,
+          processTrackedRecord: (...args) => processor.processTrackedRecord(...args),
+        },
+        requestBody
+      );
+      return this.acceptSubmission(() => submission.submit(brand, recordTypeModel, user));
     }
 
     private history(): HarvestHistory {

@@ -1,4 +1,5 @@
 import * as _ from 'lodash';
+import { isDeepStrictEqual } from 'node:util';
 import type { HarvestRunsConfig } from '../config/harvestRuns.config';
 import { isRecordSchemaEnabled, type RecordSchemaConfig } from '../config/recordSchema.config';
 import type { HarvestTrackedRecordRequest, HarvestTrackedRecordResponse } from '../HarvestRunService';
@@ -215,6 +216,7 @@ export class TrackedHarvestRecord {
     brand: BrandingModel,
     checkedRecords: Records | undefined,
     metadata: AnyRecord,
+    capturedMetadata: AnyRecord,
     oid: string,
     user: UserModel,
     strategy: TrackedUpdateStrategy,
@@ -237,6 +239,8 @@ export class TrackedHarvestRecord {
         };
       }
 
+      // Keep the exact validation input unless the caller changed it during getMeta.
+      if (!isDeepStrictEqual(metadata, capturedMetadata)) metadata = _.cloneDeep(capturedMetadata);
       const previousRecord = _.cloneDeep(record);
       // Tracked metadata no longer corresponds to the prior legacy source.
       // Keep the original signature in previousRecord for compensation.
@@ -395,6 +399,8 @@ export class TrackedHarvestRecord {
     saveContext: RecordSaveContext | undefined,
     context: ProcessingContext
   ): Promise<ProcessTrackedRecordResult> {
+    // A failed asynchronous write must describe the request that was attempted.
+    const eventRequest = _.cloneDeep(request);
     const operation = this.normalizeTrackedOperation(request.operation);
     const harvestId = String(request.harvestId ?? '').trim();
     const finish = (result: ProcessTrackedRecordResult, failureCode?: string) => {
@@ -404,7 +410,7 @@ export class TrackedHarvestRecord {
           run,
           chunk,
           String(run.recordType ?? ''),
-          request,
+          eventRequest,
           response,
           response.status ? undefined : failureCode
         )
@@ -512,7 +518,16 @@ export class TrackedHarvestRecord {
         },
       });
     }
-    const updated = await this.updateTrackedRecord(brand, checkedRecords, metadata, oid, user, strategy, saveContext);
+    const updated = await this.updateTrackedRecord(
+      brand,
+      checkedRecords,
+      metadata,
+      this.normalizeMetadata(eventRequest.recordRequest),
+      oid,
+      user,
+      strategy,
+      saveContext
+    );
     return finish(
       {
         response: {
