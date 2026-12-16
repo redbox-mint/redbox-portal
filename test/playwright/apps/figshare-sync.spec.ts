@@ -18,14 +18,14 @@ test('A26 filters the Figshare synchronisation queue without changing records', 
   const filtered = adminPage.waitForResponse(response => {
     const url = new URL(response.url());
     return response.request().method() === 'GET' && url.pathname === queuePath &&
-      url.searchParams.get('status') === 'repair_required';
+      url.searchParams.get('status') === 'needs_repair';
   });
-  await status.selectOption('repair_required');
+  await status.selectOption('needs_repair');
   const filteredResponse = await filtered;
   expect(filteredResponse.ok()).toBeTruthy();
   const result = await filteredResponse.json();
   expect(Array.isArray(result.data.rows)).toBe(true);
-  expect(result.data.rows.every((row: { status: string }) => row.status === 'repair_required')).toBe(true);
-  await expect(status).toHaveValue('repair_required');
+  expect(result.data.rows.every((row: { status: string }) => row.status === 'needs_repair')).toBe(true);
+  await expect(status).toHaveValue('needs_repair');
   await expect(status).toBeEnabled();
 });

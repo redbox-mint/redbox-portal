@@ -905,7 +905,7 @@
               "base": "../assets/angular/admin-figshare-sync"
             },
             "index": "projects/researchdatabox/admin-figshare-sync/src/index.html",
-            "polyfills": ["zone.js"],
+            "polyfills": [],
             "tsConfig": "projects/researchdatabox/admin-figshare-sync/tsconfig.app.json",
             "styles": ["projects/researchdatabox/admin-figshare-sync/src/styles.scss"],
             "scripts": [],
