@@ -40,7 +40,6 @@ import {
 import type { RelatedRecordReadContext } from '../related-records/types';
 import type { RecordModel } from '../model/storage/RecordModel';
 import { Services as services } from '../CoreService';
-import type { RecordValidationConfig } from '../config/recordValidation.config';
 import {
   isRecordSchemaUnknownProperties,
   resolveRecordSchemaUnknownProperties,
@@ -76,8 +75,10 @@ import {
 import { getSanitizerState } from './DomSanitizerService';
 
 import { RECORD_VALIDATION_DIAGNOSTIC_CODES } from '../records/RecordValidationDiagnostics';
+import { resolveValidationMode } from '../records/RecordValidationMode';
 
-export { RECORD_VALIDATION_DIAGNOSTIC_CODES };
+export { RECORD_VALIDATION_DIAGNOSTIC_CODES, resolveValidationMode };
+export type { RecordValidationModeResolution } from '../records/RecordValidationMode';
 
 export type RecordValidationDiagnosticCode =
   (typeof RECORD_VALIDATION_DIAGNOSTIC_CODES)[keyof typeof RECORD_VALIDATION_DIAGNOSTIC_CODES];
@@ -277,57 +278,6 @@ export interface RecordValidationDiagnosticIdentity {
   readonly validatorClass?: string;
   readonly validatorCode?: string;
   readonly lineage?: string;
-}
-
-export interface RecordValidationModeResolution {
-  readonly mode: ValidationMode;
-  /** Number only: malformed configuration values must not enter diagnostics. */
-  readonly malformedModeCount: number;
-}
-
-type ValidationModeConfigLike = {
-  readonly mode?: unknown;
-  readonly operations?: unknown;
-};
-
-function operationMode(config: ValidationModeConfigLike | null | undefined, operation: string | undefined): unknown {
-  if (!operation || !config?.operations || typeof config.operations !== 'object' || Array.isArray(config.operations)) {
-    return undefined;
-  }
-  const operations = config.operations as Record<string, unknown>;
-  if (!Object.hasOwn(operations, operation)) return undefined;
-  const override = operations[operation];
-  return override && typeof override === 'object' && !Array.isArray(override)
-    ? (override as Record<string, unknown>).mode
-    : undefined;
-}
-
-/**
- * Resolve rollout mode with one shared precedence rule:
- * global -> global operation -> record type -> record-type operation.
- */
-export function resolveValidationMode(
-  globalConfig: Pick<RecordValidationConfig, 'mode' | 'operations'> | ValidationModeConfigLike | null | undefined,
-  recordTypeConfig: RecordTypeValidationConfig | ValidationModeConfigLike | null | undefined,
-  operation?: string
-): RecordValidationModeResolution {
-  const configuredValues = [
-    globalConfig?.mode,
-    operationMode(globalConfig, operation),
-    recordTypeConfig?.mode,
-    operationMode(recordTypeConfig, operation),
-  ];
-  let mode: ValidationMode = 'shadow';
-  let malformedModeCount = 0;
-  for (const configured of configuredValues) {
-    if (configured === undefined) continue;
-    if (configured === 'shadow' || configured === 'enforce') {
-      mode = configured;
-    } else {
-      malformedModeCount += 1;
-    }
-  }
-  return { mode, malformedModeCount };
 }
 
 interface RecordTypeLike {

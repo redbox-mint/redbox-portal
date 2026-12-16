@@ -181,14 +181,14 @@ import {
   type RecordHookPostSyncResult,
 } from './record-hooks/coordinator';
 import { classifyRecordWrite, recordWriteRequiresFormValidation } from '../RecordWriteClassification';
-import {
-  RECORD_VALIDATION_DIAGNOSTIC_CODES,
-  resolveValidationMode,
-  type Services as RecordValidationServices,
-  type RecordValidationCandidate,
-  type RecordValidationRequest,
-  type RecordValidationResult,
-  type RecordValidationWriteKind,
+import { RECORD_VALIDATION_DIAGNOSTIC_CODES } from '../records/RecordValidationDiagnostics';
+import { resolveValidationMode } from '../records/RecordValidationMode';
+import type {
+  Services as RecordValidationServices,
+  RecordValidationCandidate,
+  RecordValidationRequest,
+  RecordValidationResult,
+  RecordValidationWriteKind,
 } from './RecordValidationService';
 import {
   RECORD_SCHEMA_PROBLEM_CODES,
