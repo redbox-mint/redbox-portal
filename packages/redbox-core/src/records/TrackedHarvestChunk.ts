@@ -127,6 +127,11 @@ type ChunkInput = {
 
 /** One instance per admitted submission, including retries and guard release. */
 export class TrackedHarvestChunk {
+  /** Capture the model graph together so shared roles and their prototypes survive through compensation. */
+  static captureModels(brand: BrandingModel, recordTypeModel: RecordTypeModel, user: UserModel) {
+    return _.cloneDeep({ brand, recordTypeModel, user });
+  }
+
   private readonly request: HarvestTrackedChunkRequest;
   private readonly originals: HarvestTrackedRecordRequest[];
   private readonly repository: HarvestRepositories;

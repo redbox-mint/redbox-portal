@@ -1,7 +1,8 @@
 import { strict as assert } from 'node:assert';
 import * as sinon from 'sinon';
 import { nothingLogger } from '@researchdatabox/sails-ng-common';
-import type { BrandingModel } from '../../src/model/storage/BrandingModel';
+import { RoleModel } from '../../src/model/storage/RoleModel';
+import { BrandingModel } from '../../src/model/storage/BrandingModel';
 import { RecordTypeModel } from '../../src/model/storage/RecordTypeModel';
 import { UserModel } from '../../src/model/storage/UserModel';
 import { createRecordSaveContext } from '../../src/RecordSaveResponse';
@@ -111,6 +112,71 @@ for (const mode of ['host', 'owned'])
       ) => service.submitChunk(brand, recordType, body, actor, context);
       return { ...repo, service, submit, input, records, storage };
     }
+
+    function models() {
+      const role = Object.assign(new RoleModel(), { id: 'editor' });
+      const tenant = Object.assign(new BrandingModel(), { id: 'brand', roles: [role] });
+      role.branding = tenant;
+      const dataset = Object.assign(new RecordTypeModel(), {
+        name: 'sample',
+        definitionSettings: { enforceFormWritePolicy: false, mapping: { field: 'title' } },
+      });
+      const user = Object.assign(new UserModel(), { username: 'first', roles: [role] });
+      return { tenant, dataset, user, role };
+    }
+
+    it('uses the admitted model graph for run creation and sees later changes on the next call', async () => {
+      const f = fixture();
+      const { tenant, dataset, user, role } = models();
+      f.runs.findRun.resolves(null);
+      f.runs.createRun.callsFake(async values => ({ ...values, id: 'one' }));
+      const first = f.service.submitChunk(tenant, dataset, request('a'), user);
+      tenant.id = 'next';
+      dataset.name = 'restricted';
+      dataset.definitionSettings.enforceFormWritePolicy = true;
+      dataset.definitionSettings.mapping.field = 'other';
+      user.username = 'second';
+      role.id = 'viewer';
+      await first;
+      await f.service.submitChunk(tenant, dataset, request('a'), user);
+      assert.deepEqual(
+        f.runs.createRun.args.map(([run]) => [run.brandId, run.recordType, run.startedBy]),
+        [
+          ['brand', 'sample', 'first'],
+          ['next', 'restricted', 'second'],
+        ]
+      );
+      assert(f.records.create.calledOnce);
+      const [savedBrand, , savedType, savedUser] = f.records.create.firstCall.args;
+      assert(
+        savedBrand instanceof BrandingModel && savedUser instanceof UserModel && savedType instanceof RecordTypeModel
+      );
+      assert(savedUser.roles[0] instanceof RoleModel);
+      assert.equal(savedBrand.roles[0], savedUser.roles[0]);
+      assert.equal(savedUser.roles[0].branding, savedBrand);
+      assert.equal(savedUser.roles[0].id, 'editor');
+      assert.deepEqual(savedType.definitionSettings, { enforceFormWritePolicy: false, mapping: { field: 'title' } });
+      assert.equal(f.events.appendEvents.secondCall.args[0][0].errorCode, 'form-write-policy-unsupported');
+    });
+
+    it('retains nested settings and actor roles for compensation after an event append fails', async () => {
+      const f = fixture();
+      const { tenant, dataset, user, role } = models();
+      f.events.appendEvents.callsFake(async () => {
+        tenant.id = 'later';
+        role.id = 'viewer';
+        user.username = 'other';
+        dataset.definitionSettings.mapping.field = 'changed';
+        throw new Error('append refused');
+      });
+      await assert.rejects(f.service.submitChunk(tenant, dataset, request('a'), user), /append refused/);
+      const [, , , originalType, originalUser] = f.records.delete.firstCall.args;
+      assert.equal(originalType.definitionSettings.mapping.field, 'title');
+      assert.equal(originalUser.username, 'first');
+      assert.equal(originalUser.roles[0].id, 'editor');
+      assert.equal(originalUser.roles[0].branding.id, 'brand');
+      assert.equal(user.roles[0].branding.id, 'later');
+    });
 
     it('keeps overlapping submissions and competing-create recovery in their admitted repositories', async () => {
       const f = fixture(),

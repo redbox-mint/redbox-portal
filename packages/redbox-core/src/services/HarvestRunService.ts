@@ -675,13 +675,18 @@ export namespace Services {
     }
 
     public async submitChunk(
-      brand: BrandingModel,
-      recordTypeModel: RecordTypeModel,
+      submittedBrand: BrandingModel,
+      submittedType: RecordTypeModel,
       requestBody: Record<string, unknown> | undefined,
-      user: UserModel,
+      submittedUser: UserModel,
       context?: RecordSaveContext
     ): Promise<HarvestTrackedChunkResponse> {
       if (this.draining) throw new HarvestRunServiceError('Harvest submissions are draining.', 503);
+      const { brand, recordTypeModel, user } = TrackedHarvestChunk.captureModels(
+        submittedBrand,
+        submittedType,
+        submittedUser
+      );
       const submission = new TrackedHarvestChunk(
         {
           brandId: this.resolveBrandId(brand),
