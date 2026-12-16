@@ -1,3 +1,4 @@
+import type { RecordPipelineInput } from './records/Records';
 import { firstValueFrom } from 'rxjs';
 import { createHash } from 'node:crypto';
 import { Cookie } from 'express-session';
@@ -178,20 +179,22 @@ export async function routeFormAllowed(
   record: RecordModel,
   formName: string,
   canTransition: (step: unknown) => boolean,
-  targetStep?: string
+  targetStep?: string,
+  providers?: Pick<RecordPipelineInput, 'branding' | 'recordTypes' | 'workflows' | 'forms' | 'config' | 'log'>
 ): Promise<boolean> {
   const meta = record.metaMetadata;
   if (!meta?.brandId || !meta.type || !record.workflow?.stage) return false;
-  const brand = BrandingService.getBrandById(String(meta.brandId));
-  const recordType = await firstValueFrom(RecordTypesService.get(brand, String(meta.type)));
+  const brand = (providers ? providers.branding : BrandingService).getBrandById(String(meta.brandId));
+  if (!brand) return false;
+  const recordType = await firstValueFrom((providers ? providers.recordTypes : RecordTypesService).get(brand, String(meta.type)));
   if (!recordType) return false;
-  const steps = await firstValueFrom(WorkflowStepsService.getAllForRecordTypeIncludingHidden(recordType));
+  const steps = await firstValueFrom((providers ? providers.workflows : WorkflowStepsService).getAllForRecordTypeIncludingHidden(recordType));
   // Records persist config.workflow.stage, which can differ from the step name.
   // Missing configured stages retain the legacy name default. Never select an
   // unrelated same-name step, or guess between indistinguishable definitions.
   const current = resolvePersistedWorkflowStep(steps, String(record.workflow.stage), meta.form);
   if (!current) return false;
-  const form = await firstValueFrom(FormsService.getFormByName(formName, true, String(meta.brandId)));
+  const form = await firstValueFrom((providers ? providers.forms : FormsService).getFormByName(formName, true, String(meta.brandId)));
   const configuredType = String(form?.configuration?.type ?? '').trim();
   if (
     form?.name !== formName ||
@@ -217,9 +220,9 @@ export async function routeFormAllowed(
   // A hidden form can perform a direct transition without persisting its own
   // stage. Its server-configured save target must be reachable instead.
   if (!owners.some(step => step.hidden)) return false;
-  const constructed = await new ConstructFormConfigVisitor(sails.log).start({
+  const constructed = await new ConstructFormConfigVisitor(providers ? providers.log : sails.log).start({
     data: { ...form.configuration, name: formName },
-    reusableFormDefs: sails.config.reusableFormDefinitions,
+    reusableFormDefs: (providers ? providers.config : sails.config).reusableFormDefinitions,
     formMode: 'edit',
   });
   const targets = saveTargets(constructed);
