@@ -1,3 +1,0 @@
-export {};
-// Storage tests pass explicit owners and collaborators; bootstrap installs no globals.
-//# sourceMappingURL=data:application/json;base64,eyJ2ZXJzaW9uIjozLCJmaWxlIjoic2V0dXAuanMiLCJzb3VyY2VSb290IjoiIiwic291cmNlcyI6WyIuLi8uLi90ZXN0L3NldHVwLnRzIl0sIm5hbWVzIjpbXSwibWFwcGluZ3MiOiI7QUFBQSx1RkFBdUYiLCJzb3VyY2VzQ29udGVudCI6WyIvLyBTdG9yYWdlIHRlc3RzIHBhc3MgZXhwbGljaXQgb3duZXJzIGFuZCBjb2xsYWJvcmF0b3JzOyBib290c3RyYXAgaW5zdGFsbHMgbm8gZ2xvYmFscy5cbiJdfQ==
