@@ -1,20 +1,20 @@
-import { Component, computed, effect, inject, signal, OnDestroy } from '@angular/core';
-import { FormFieldBaseComponent } from '@researchdatabox/portal-ng-common';
+import { Component, computed, effect, HostListener, inject, signal, OnDestroy, viewChild } from '@angular/core';
+import { FigshareAdminPanelComponent, FormFieldBaseComponent } from '@researchdatabox/portal-ng-common';
 import { IntegrationStatusComponentName, IntegrationStatusFieldComponentConfigOutline } from '@researchdatabox/sails-ng-common';
 import { FormComponentEventBus, FormComponentEventType } from '../form-state';
-import { RecordService, IntegrationStatusItem, IntegrationOutcome, TranslationService } from '@researchdatabox/portal-ng-common';
+import { RecordService, IntegrationStatusItem, TranslationService } from '@researchdatabox/portal-ng-common';
 
 @Component({
   selector: 'redbox-form-integration-status',
   template: `
     @if (isVisible && versionedPdf; as pdf) {
       <redbox-versioned-pdf-download [form]="formComponent" [config]="pdf" />
-    } @else if (isVisible && oid() && shouldRender()) {
-      <div class="rb-integration-status panel panel-default" role="region" [attr.aria-live]="hasError() ? 'assertive' : 'polite'" attr.aria-label="{{ headingText() | i18next }}">
+    } @else if (isVisible && oid() && (shouldRender() || showAdministration)) {
+      <div class="rb-integration-status panel panel-default" role="region" attr.aria-label="{{ headingText() | i18next }}">
         <div class="panel-heading d-flex align-items-center">
           <span class="panel-title flex-grow-1">{{ headingText() | i18next }}</span>
           @if (isPolling()) {
-            <i class="fa fa-refresh fa-spin me-2" aria-hidden="true"></i>
+            <i class="fa fa-refresh me-2" aria-hidden="true"></i>
           }
           <button type="button" class="btn btn-link btn-sm p-0 text-decoration-none rb-int-collapse"
             [attr.aria-expanded]="!collapsed()"
@@ -24,8 +24,9 @@ import { RecordService, IntegrationStatusItem, IntegrationOutcome, TranslationSe
             <i class="fa" [ngClass]="collapsed() ? 'fa-chevron-down' : 'fa-chevron-up'" aria-hidden="true"></i>
           </button>
         </div>
-        @if (!collapsed()) {
-        <div id="integration-status-body">
+        <div id="integration-status-body" [hidden]="collapsed()">
+        <!-- The administration panel announces its own updates. Keep review edits out of the audit feed. -->
+        <div [attr.aria-live]="hasError() ? 'assertive' : 'polite'">
         @if (hasError() && canSeeTechnicalDetails()) {
           <div class="panel-body">
             <p class="text-danger rb-int-meta mb-0">
@@ -44,18 +45,24 @@ import { RecordService, IntegrationStatusItem, IntegrationOutcome, TranslationSe
           <ul class="list-group list-group-flush">
             @for (item of displayIntegrations(); track item.traceId) {
               <li class="list-group-item">
+                @let adminReport = showAdministration && item.integrationName === 'figshare';
+                @if (adminReport) {
+                  <strong class="d-block mb-2">{{ 'figshare-admin-last-report' | i18next }}</strong>
+                }
                 @if (item.outcome; as outcome) {
-                  <div class="d-flex align-items-center gap-3">
-                    <span class="badge rb-int-badge" [ngClass]="severityBadgeClass(outcome.severity)" role="status">
-                      @if (outcome.severity === 'in-progress') {
-                        <i class="fa fa-spinner fa-pulse fa-fw" aria-hidden="true"></i>
-                      } @else if (outcome.severity === 'success') {
-                        <i class="fa fa-check fa-fw" aria-hidden="true"></i>
-                      } @else if (outcome.severity === 'error' || outcome.severity === 'warning') {
-                        <i class="fa fa-exclamation-triangle fa-fw" aria-hidden="true"></i>
-                      }
-                      {{ outcome.labelKey | i18next }}
-                    </span>
+                  <div class="rb-int-summary d-flex flex-wrap align-items-center">
+                    @if (!adminReport || outcome.labelKey !== '@figshare-live-' + adminPanel()?.currentStatus()) {
+                      <span class="badge rb-int-badge" [ngClass]="reportBadge(item)">
+                        @if (outcome.severity === 'in-progress') {
+                          <i class="fa fa-spinner fa-pulse fa-fw" aria-hidden="true"></i>
+                        } @else if (outcome.severity === 'success') {
+                          <i class="fa fa-check fa-fw" aria-hidden="true"></i>
+                        } @else if (outcome.severity === 'error' || outcome.severity === 'warning') {
+                          <i class="fa fa-exclamation-triangle fa-fw" aria-hidden="true"></i>
+                        }
+                        {{ outcome.labelKey | i18next }}
+                      </span>
+                    }
                     <div>
                       <span class="fw-semibold d-block">{{ integrationLabel(item.integrationName) | i18next }}</span>
                       @if (!item.synthesized) {
@@ -63,14 +70,15 @@ import { RecordService, IntegrationStatusItem, IntegrationOutcome, TranslationSe
                       }
                     </div>
                   </div>
-                  @if (outcome.helpKey) {
+                  @if (outcome.helpKey && !(adminReport && outcome.helpKey === '@integration-status-outcome-figshare-error-help')) {
                     <div class="rb-int-meta mt-2 ms-1 ps-3 border-start text-muted">
                       <i class="fa fa-info-circle fa-fw" aria-hidden="true"></i>
                       {{ outcome.helpKey | i18next }}
                     </div>
                   }
                   @if (item.integrationName === 'figshare') {
-                    @if (getKeyResult(item, 'publication'); as publication) {
+                    @let publication = getKeyResult(item, 'publication');
+                    @if (publication && !(publication === 'pending' && outcome.state === 'publication_rejected')) {
                       <div class="rb-int-meta mt-2 ms-1 ps-3 border-start">{{ ('@figshare-publication-' + publication) | i18next }}</div>
                     }
                     @if (item.keyResult?.['embargoed'] === true) {
@@ -88,12 +96,12 @@ import { RecordService, IntegrationStatusItem, IntegrationOutcome, TranslationSe
                   @if (getKeyResult(item, 'articleId'); as articleId) {
                     <div class="rb-int-meta mt-2 ms-1 ps-3 border-start">
                       <strong>{{ '@integration-status-keyresult-figshare' | i18next }}</strong>
-                      <span class="ms-2">{{articleId}}</span>
+                      <span class="rb-int-article">{{articleId}}</span>
                     </div>
                   }
                 } @else {
-                  <div class="d-flex align-items-center gap-3">
-                    <span class="badge rb-int-badge" [ngClass]="badgeClass(item.status)" role="status">
+                  <div class="rb-int-summary d-flex flex-wrap align-items-center">
+                    <span class="badge rb-int-badge" [ngClass]="reportBadge(item, true)">
                       @if (item.status === 'started') {
                         <i class="fa fa-spinner fa-pulse fa-fw" aria-hidden="true"></i>
                       } @else if (item.status === 'success') {
@@ -117,7 +125,7 @@ import { RecordService, IntegrationStatusItem, IntegrationOutcome, TranslationSe
                   @if (getKeyResult(item, 'articleId'); as articleId) {
                     <div class="rb-int-meta mt-2 ms-1 ps-3 border-start">
                       <strong>{{ '@integration-status-keyresult-figshare' | i18next }}</strong>
-                      <span class="ms-2">{{articleId}}</span>
+                      <span class="rb-int-article">{{articleId}}</span>
                     </div>
                   }
                   @if (item.message && item.status === 'failed') {
@@ -130,9 +138,13 @@ import { RecordService, IntegrationStatusItem, IntegrationOutcome, TranslationSe
               </li>
             }
           </ul>
-          @if (canSeeTechnicalDetails()) {
+          @let report = technicalRows()[0];
+          @let repeatsSummary = technicalRows().length === 1 && displayIntegrations().length === 1 &&
+            displayIntegrations()[0] === report && liveFigshareLabel(report);
+          @if (canSeeTechnicalDetails() && technicalRows().length &&
+              (!repeatsSummary || report.updatedAt || report.startedBy || report.message || getKeyResult(report, 'doi'))) {
             <div class="rb-int-technical-toggle border-top py-2 px-3">
-              <button type="button" class="btn btn-sm btn-link text-decoration-none p-0"
+              <button type="button" class="btn btn-sm btn-link"
                 [attr.aria-expanded]="technicalOpen()"
                 aria-controls="integration-technical-details"
                 (click)="technicalOpen.set(!technicalOpen())">
@@ -141,12 +153,12 @@ import { RecordService, IntegrationStatusItem, IntegrationOutcome, TranslationSe
               </button>
             </div>
             @if (technicalOpen()) {
-              <div id="integration-technical-details" class="list-group list-group-flush">
-                @for (item of integrations(); track item.traceId) {
-                  @if (!item.synthesized) {
-                    <li class="list-group-item">
-                      <div class="d-flex align-items-center gap-3">
-                        <span class="badge rb-int-badge" [ngClass]="badgeClass(item.status)" role="status">
+              <ul id="integration-technical-details" class="list-group list-group-flush">
+                @for (item of technicalRows(); track item.traceId) {
+                  <li class="list-group-item">
+                    <div class="rb-int-summary d-flex flex-wrap align-items-center">
+                      @if (!repeatsSummary) {
+                        <span class="badge rb-int-badge" [ngClass]="reportBadge(item, true)">
                           @if (item.status === 'started') {
                             <i class="fa fa-spinner fa-pulse fa-fw" aria-hidden="true"></i>
                           } @else if (item.status === 'success') {
@@ -154,53 +166,62 @@ import { RecordService, IntegrationStatusItem, IntegrationOutcome, TranslationSe
                           } @else if (item.status === 'failed') {
                             <i class="fa fa-exclamation-triangle fa-fw" aria-hidden="true"></i>
                           }
-                          {{ statusLabel(item.status) | i18next }}
+                          {{ (liveFigshareLabel(item) || statusLabel(item.status)) | i18next }}
                         </span>
-                        <div>
+                      }
+                      <div>
+                        @if (!repeatsSummary) {
                           <span class="fw-semibold d-block">{{ integrationLabel(item.integrationName) | i18next }}</span>
                           <span class="text-muted rb-int-meta d-block">{{ timestampText(item) }}</span>
-                          @if (item.updatedAt) {
-                            @if (item.completedAt) {
-                              <span class="text-muted rb-int-meta d-block">
-                                {{ '@asynch-dateStarted' | i18next }} · {{ item.startedAt | date:'medium' }}
-                              </span>
-                            }
+                        }
+                        @if (item.updatedAt) {
+                          @if (item.completedAt) {
                             <span class="text-muted rb-int-meta d-block">
-                              {{ '@asynch-lastUpdate' | i18next }} · {{ item.updatedAt | date:'medium' }}
+                              {{ '@asynch-dateStarted' | i18next }} · {{ item.startedAt | date:'medium' }}
                             </span>
                           }
-                          @if (item.startedBy) {
-                            <span class="text-muted rb-int-meta d-block">{{ '@asynch-startedBy' | i18next }} · {{ item.startedBy }}</span>
-                          }
-                        </div>
+                          <span class="text-muted rb-int-meta d-block">
+                            {{ '@asynch-lastUpdate' | i18next }} · {{ item.updatedAt | date:'medium' }}
+                          </span>
+                        }
+                        @if (item.startedBy) {
+                          <span class="text-muted rb-int-meta d-block">{{ '@asynch-startedBy' | i18next }} · {{ item.startedBy }}</span>
+                        }
                       </div>
-                      @if (getKeyResult(item, 'doi'); as doi) {
-                        <div class="rb-int-meta mt-2 ms-1 ps-3 border-start">
-                          <strong>{{ '@integration-status-keyresult-doi' | i18next }}</strong>
-                          <a href="https://doi.org/{{doi}}" target="_blank" rel="noopener noreferrer" class="ms-2">{{doi}} <i class="fa fa-external-link fa-fw" aria-hidden="true"></i></a>
-                        </div>
-                      }
-                      @if (getKeyResult(item, 'articleId'); as articleId) {
-                        <div class="rb-int-meta mt-2 ms-1 ps-3 border-start">
-                          <strong>{{ '@integration-status-keyresult-figshare' | i18next }}</strong>
-                          <span class="ms-2">{{articleId}}</span>
-                        </div>
-                      }
-                      @if (item.message) {
-                        <div class="rb-int-meta mt-2 ms-1 ps-3 border-start" [ngClass]="item.status === 'failed' ? 'border-danger text-danger' : 'text-muted'">
-                          <i class="fa fa-info-circle fa-fw" aria-hidden="true"></i>
-                          {{ item.message }}
-                        </div>
-                      }
-                    </li>
-                  }
+                    </div>
+                    @if (getKeyResult(item, 'doi'); as doi) {
+                      <div class="rb-int-meta mt-2 ms-1 ps-3 border-start">
+                        <strong>{{ '@integration-status-keyresult-doi' | i18next }}</strong>
+                        <a href="https://doi.org/{{doi}}" target="_blank" rel="noopener noreferrer" class="ms-2">{{doi}} <i class="fa fa-external-link fa-fw" aria-hidden="true"></i></a>
+                      </div>
+                    }
+                    @if (technicalArticleId(item); as articleId) {
+                      <div class="rb-int-meta mt-2 ms-1 ps-3 border-start">
+                        <strong>{{ '@integration-status-keyresult-figshare' | i18next }}</strong>
+                        <span class="rb-int-article">{{articleId}}</span>
+                      </div>
+                    }
+                    @if (item.message) {
+                      <div class="rb-int-meta mt-2 ms-1 ps-3 border-start" [ngClass]="item.status === 'failed' ? 'border-danger text-danger' : 'text-muted'">
+                        <i class="fa fa-info-circle fa-fw" aria-hidden="true"></i>
+                        @if (failureCategory(item); as category) {
+                          <strong>{{ 'figshare-admin-category-' + category | i18next }}.</strong>
+                        }
+                        {{ item.message }}
+                      </div>
+                    }
+                  </li>
                 }
-              </div>
+              </ul>
             }
           }
         }
         </div>
+        @if (showAdministration) {
+          <rb-figshare-admin-panel class="print-hidden" [oid]="oid()!"
+            [hasUnsavedChanges]="formComponent.hasChangesToSave() || !!formComponent.conflictState()" />
         }
+        </div>
       </div>
     }
   `,
@@ -212,8 +233,37 @@ export class IntegrationStatusComponent extends FormFieldBaseComponent<undefined
   private readonly recordService = inject(RecordService);
   private readonly translationService = inject(TranslationService);
 
+  // A form can configure multiple Integration Status fields. Only its first
+  // visible Figshare field hosts the disclosure, independently of audit rows.
+  private static readonly hosts = new WeakMap<object, Set<IntegrationStatusComponent>>();
+  private siblings?: Set<IntegrationStatusComponent>;
+  private formBrand?: string;
+  private readonly printing = signal(window.matchMedia('print').matches);
+
+  @HostListener('window:beforeprint')
+  protected beforePrint() { this.printing.set(true); }
+
+  @HostListener('window:afterprint')
+  protected afterPrint() { this.printing.set(false); }
+
+  private get permitsFigshare(): boolean {
+    const names = this.integrationNames;
+    return this.isVisible && !this.versionedPdf && (!names?.length || names.some(name => name.trim().toLowerCase() === 'figshare'));
+  }
+
+  protected get showAdministration(): boolean {
+    if (!this.siblings || this.printing() || !this.permitsFigshare) return false;
+    const host = this.formComponent;
+    const meta = host.formConfigMeta;
+    if (meta?.figshareAdministration !== true || meta.oid !== this.oid() ||
+        host.trimmedParams.oid() !== meta.oid || host.trimmedParams.branding() !== this.formBrand) return false;
+    return Array.from(this.siblings).find(field => field.permitsFigshare) === this;
+  }
+
+  protected readonly adminPanel = viewChild(FigshareAdminPanelComponent);
   protected readonly oid = signal<string | null>(null);
   protected readonly integrations = signal<IntegrationStatusItem[]>([]);
+  protected readonly technicalRows = computed(() => this.integrations().filter(item => !item.synthesized));
   // Action-scoped responses include recent attempts, newest first. Keep the full
   // list for technical details and use one current attempt per integration elsewhere.
   private readonly currentIntegrations = computed(() => {
@@ -346,7 +396,14 @@ export class IntegrationStatusComponent extends FormFieldBaseComponent<undefined
   private initRoleResolution(): void {
     try {
       // RecordController supplies only roles belonging to the active brand.
-      const roles = this.formComponent.getExpressionRuntimeContext()?.user?.roles;
+      const host = this.formComponent;
+      if (host.formConfigMeta?.figshareAdministration === true && !this.siblings) {
+        this.formBrand = host.trimmedParams.branding();
+        this.siblings = IntegrationStatusComponent.hosts.get(host) ?? new Set();
+        this.siblings.add(this);
+        IntegrationStatusComponent.hosts.set(host, this.siblings);
+      }
+      const roles = host.getExpressionRuntimeContext()?.user?.roles;
       this.canSeeTechnicalDetails.set(Array.isArray(roles) && roles.some(role => this.technicalDetailRoles.includes(role)));
     } catch {
       this.canSeeTechnicalDetails.set(false);
@@ -458,23 +515,42 @@ export class IntegrationStatusComponent extends FormFieldBaseComponent<undefined
     }
   }
 
-  protected severityBadgeClass(severity: string): string {
-    switch (severity) {
-      case 'in-progress': return 'text-bg-info';
-      case 'success': return 'text-bg-success';
-      case 'error': return 'text-bg-danger';
-      case 'warning': return 'text-bg-warning';
-      case 'pending': return 'text-bg-warning';
-      default: return 'text-bg-secondary';
+  private readonly figshareReport = computed(() => this.displayIntegrations().find(item => item.integrationName === 'figshare'));
+
+  protected technicalArticleId(item: IntegrationStatusItem) {
+    const articleId = this.getKeyResult(item, 'articleId');
+    const report = this.figshareReport();
+    return report && item.integrationName === 'figshare' && articleId === this.getKeyResult(report, 'articleId') ? null : articleId;
+  }
+
+  protected failureCategory(item: IntegrationStatusItem) {
+    // Separate attempts can share the same last article observation. Use only the report's own status.
+    if (item.status !== 'failed' || !this.liveFigshareLabel(item)) return null;
+    switch (item.outcome?.state) {
+      case 'repair_required': return 'repair';
+      case 'configuration_error': return 'configuration_or_operation';
+      default: return null;
     }
   }
 
-  protected badgeClass(status: string): string {
-    switch (status) {
-      case 'started': return 'text-bg-info';
-      case 'success': return 'text-bg-success';
-      case 'failed': return 'text-bg-danger';
-      default: return 'text-bg-secondary';
+  protected liveFigshareLabel(item: IntegrationStatusItem) {
+    const label = item.outcome?.labelKey;
+    return item.integrationName === 'figshare' && label?.startsWith('@figshare-live-') ? label : null;
+  }
+
+  protected reportBadge(item: IntegrationStatusItem, technical = false): string {
+    const figshare = item.integrationName === 'figshare';
+    const live = this.liveFigshareLabel(item);
+    const outcome = technical && !live ? undefined : item.outcome;
+    const prefix = figshare ? 'rb-int-figshare rb-int-' : 'text-bg-';
+    if (live && outcome?.state === 'queued') return prefix + 'info';
+    if (!outcome && item.status === 'pending') return prefix + 'secondary';
+    switch (outcome?.severity ?? item.status) {
+      case 'started': case 'in-progress': return prefix + 'info';
+      case 'success': return prefix + 'success';
+      case 'failed': case 'error': return prefix + 'danger';
+      case 'pending': case 'warning': return prefix + 'warning';
+      default: return prefix + 'secondary';
     }
   }
 
@@ -530,6 +606,7 @@ export class IntegrationStatusComponent extends FormFieldBaseComponent<undefined
   }
 
   ngOnDestroy(): void {
+    this.siblings?.delete(this);
     this.stopPolling();
     if (this.saveStatusTimeout !== null) {
       clearTimeout(this.saveStatusTimeout);

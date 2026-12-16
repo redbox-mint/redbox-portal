@@ -18,6 +18,7 @@ export namespace Controllers {
      * Exported methods, accessible from internet.
      */
     protected override _exportedMethods: string[] = [
+        'figshareSyncIndex',
         'harvestRunsIndex',
         'rolesIndex',
         'usersIndex',
@@ -69,6 +70,12 @@ export namespace Controllers {
 
     public harvestRunsIndex(req: Sails.Req, res: Sails.Res) {
       return this.sendView(req, res, 'admin/harvest-runs');
+    }
+
+    public figshareSyncIndex(req: Sails.Req, res: Sails.Res) {
+      return this.sendView(req, res, 'admin/integrations/figshare/sync', {
+        title: this.formatDocumentTitle(TranslationService.t('admin-nav-figshare-sync')),
+      });
     }
 
     public usersIndex(req: Sails.Req, res: Sails.Res) {

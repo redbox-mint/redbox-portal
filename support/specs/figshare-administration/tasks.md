@@ -78,23 +78,13 @@
   - Implement filters, counts, paging, empty/error states, OID lookup and shared record controls. Preserve list state across navigation. Integrate FA-10 through FA-13 as available.
   - **Accept when** an operator can locate a repair, open its record, apply a reviewed correction and return to the same filtered page with refreshed status.
 
-## Phase 5 · Legacy migration
+## Legacy migration
 
-- [ ] **FA-17 · Build a scoped migration report** — Requires FA-12 and FA-14.
-  - Split global duplicate detection from editable target selection. Persist paged findings with a report revision, actor, expected row evidence and expiry. Define supported storage capabilities.
-  - **Accept when** more than 100 records, hidden cross-brand duplicates, already bound articles, missing IDs and unavailable reads are classified without writes to sync state or information leakage.
-
-- [ ] **FA-18 · Implement resumable maintenance execution** — Requires FA-07 and FA-17.
-  - Register a job that can run while normal workers are paused. Enforce brand exclusivity, exact report approval, fresh authorisation and per-row ownership. Persist link and quarantine results, stop requests and retry evidence.
-  - **Accept when** restart after a partial commit, concurrent apply, changed rows, revoked access and an active lease cannot duplicate work or silently overwrite state. No provider mutation occurs.
-
-- [ ] **FA-19 · Add migration review and progress controls** — Requires FA-16 and FA-18.
-  - Add scan, paged findings, quarantine warning, pause acknowledgement, reason, apply, progress, stop and partial-result views. Gate separately from ordinary administration.
-  - **Accept when** a stale report cannot be applied, leaving the page does not lose the job, and reopening shows committed, skipped, failed and remaining work accurately.
+**FA-17, FA-18 and FA-19 dropped.** Legacy migration is a one-off upgrade step handled by the [CLI `migrate` command](../../wiki/Figshare-Queued-Synchronisation.md#operator-commands).
 
 ## Verification and release
 
-- [ ] **FA-20 · Verify the integrated contracts and races** — Requires FA-10 through FA-13 and FA-16. Repeat for FA-19 before enabling migration.
+- [ ] **FA-20 · Verify the integrated contracts and races** — Requires FA-10 through FA-13 and FA-16.
   - Run the [verification commands](implementation-plan.md#verification-strategy). Add lifted portal tests, CLI parity checks, permission and redaction tests, race and lost-response fixtures, and a bounded preview protocol check where needed.
   - **Accept when** results identify actual executed suites, skips, environment and evidence for each action. No real credentials appear in fixtures or reports.
 
@@ -104,4 +94,4 @@
 
 - [ ] **FA-22 · Stage, document and release** — Requires FA-21 for the relevant slice.
   - Update the [runbook](../../wiki/Figshare-Queued-Synchronisation.md), API reference and support guidance. Record approved access, retention, pilot brand, staging evidence, monitoring and rollback ownership.
-  - **Accept when** a pilot demonstrates controlled enablement and rollback without losing outstanding evidence. Enable migration only after a separate paused-worker rehearsal and review of its results.
+  - **Accept when** a pilot demonstrates controlled enablement and rollback without losing outstanding evidence.

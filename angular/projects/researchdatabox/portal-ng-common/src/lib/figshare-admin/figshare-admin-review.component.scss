@@ -1,0 +1,69 @@
+@use './figshare-admin-controls' as shared;
+
+:host { display: block; min-width: 0; margin-bottom: 1rem; }
+.rb-fs-review {
+  padding: 1rem;
+  border: 1px solid var(--admin-control-border, #858a93);
+  border-radius: var(--admin-radius, .375rem);
+  overflow-wrap: anywhere;
+  @include shared.controls;
+  .btn.btn-primary {
+    color: #fff;
+    background: var(--admin-ink, #333);
+    border-color: transparent;
+    font-family: inherit;
+    font-size: 14px;
+    font-weight: 600;
+    line-height: 1.2;
+    padding: 8px 14px;
+    border-radius: var(--admin-radius, 6px);
+    box-shadow: none;
+    &:hover, &:focus-visible { background: var(--admin-heading, #1b1b1b); }
+    &:focus-visible { outline: 2px solid var(--admin-ink, #333); outline-offset: 3px; }
+    &:disabled, &[aria-disabled="true"] { background: #60656b; opacity: 1; }
+  }
+  :focus-visible { outline: 2px solid currentColor; outline-offset: 3px; }
+  button:focus-visible, .form-control:focus-visible { outline-color: var(--admin-ink, #25272b); }
+  > h3.h5 { font-size: max(1.1rem, 18px); margin-bottom: .75rem; }
+  .steps, .actions { display: flex; gap: .75rem; flex-wrap: wrap; }
+  .steps { padding: 0; list-style-position: inside; }
+  .steps [aria-current] { font-weight: bold; border-bottom: 3px solid currentColor; }
+  .actions { justify-content: flex-end; }
+  button { min-height: 40px; height: auto; white-space: normal; overflow-wrap: anywhere; }
+  .form-control { border-color: var(--admin-control-border, #858a93); }
+  .binding .is-invalid { border-color: #a52834; }
+  .binding .invalid-feedback { color: #a52834; font-size: 14px; }
+  .binding.compare { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1rem; }
+  .binding input { width: 100%; min-width: 0; min-height: 40px; font-size: max(16px, 1rem); }
+  .form-check-input {
+    border-color: var(--admin-muted, #51565c);
+    &:focus-visible { outline-color: var(--admin-ink, #25272b); }
+  }
+  .form-check-label { display: block; min-height: 32px; }
+  textarea { height: auto; resize: vertical; }
+  .rb-fs-diff {
+    width: 100%;
+    table-layout: fixed;
+    margin-bottom: 1rem;
+    th, td { padding: .4rem; white-space: normal; vertical-align: top; border-bottom: 1px solid var(--admin-line, #c4c7ce); }
+    thead { background: var(--admin-surface, #f5f5f5); }
+    tr.unchanged :is(th, td) { color: var(--admin-muted, #51565c); font-weight: 400; }
+    td.changed { font-weight: 700; background: color-mix(in srgb, var(--admin-primary, #0d6efd) 8%, var(--admin-bg, #fff)); }
+    td span[aria-hidden] { display: none; }
+  }
+}
+@container (max-width: 520px) {
+  .rb-fs-review {
+    padding: .75rem;
+    button { width: 100%; }
+    .binding.compare { grid-template-columns: minmax(0, 1fr); gap: 0; }
+    .rb-fs-diff {
+      thead { position: absolute; clip-path: inset(50%); width: 1px; height: 1px; overflow: hidden; }
+      tbody, tr, th { display: block; }
+      th { background: var(--admin-surface, #f5f5f5); }
+      td { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 3fr); gap: .5rem; }
+      td span[aria-hidden] { display: block; font-weight: 600; }
+    }
+  }
+}
+@media (prefers-reduced-motion: reduce) { .fa-spin { animation: none; } }

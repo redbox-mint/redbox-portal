@@ -19,7 +19,7 @@
 
 import { Injectable, Inject} from '@angular/core';
 import { HttpClient } from '@angular/common/http';
-import { Subject, ReplaySubject, firstValueFrom, of } from 'rxjs';
+import { BehaviorSubject, Subject, ReplaySubject, firstValueFrom, of } from 'rxjs';
 import { mergeMap, map } from 'rxjs/operators';
 import { get as _get, isEmpty as _isEmpty, isUndefined as _isUndefined } from 'lodash-es';
 import { APP_BASE_HREF, DOCUMENT } from '@angular/common';
@@ -37,6 +37,10 @@ export class ConfigService implements Service {
   protected config: any;
   protected initSubject: any;
   private loading = false;
+  // Unlike initSubject, this stream survives configuration retries. Invalidate
+  // brand-scoped views as soon as a reload begins, even if it later fails.
+  private readonly portalContext = new BehaviorSubject<string | null>(null);
+  readonly portalContext$ = this.portalContext.asObservable();
   public csrfToken: any;
   public configUrl: string = '';
   public csrfTokenUrl: string = '';
@@ -66,6 +70,7 @@ export class ConfigService implements Service {
   emitConfig(): void {
     if (this.config) {
       this.config.rootContext = this.rootContext;
+      this.portalContext.next(`${this.config.baseUrl}${this.rootContext}/${this.config.branding}/${this.config.portal}`);
       this.getInitSubject().next(this.config);
     }
   }
@@ -85,6 +90,7 @@ export class ConfigService implements Service {
     this.initSubject = new ReplaySubject(1);
     this.config = undefined;
     this.loading = true;
+    this.portalContext.next(null);
     // The initial HTML and Angular bootstrap share a session. Reuse Sails'
     // escaped, page-scoped token without a second round trip. Explicit retries
     // must fetch the current session token instead of reusing this snapshot.

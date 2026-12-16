@@ -190,6 +190,23 @@ z-index: 999;
   background-color: var(--rb-main-menu-selected-item-background-color, #{$main-menu-selected-item-background-color});
 }
 
+.mainmenu-area .navbar {
+  .navbar-nav > li > a:focus-visible,
+  .navbar-toggle:focus-visible,
+  .nav-search-bar .btn-search-bar:focus-visible {
+    outline: 2px solid #fff;
+    outline-offset: -4px;
+  }
+
+  .dropdown-menu .dropdown-item:focus-visible,
+  .nav-search-bar .form-control:focus-visible {
+    outline: 2px solid currentColor;
+    outline-offset: -4px;
+  }
+
+  .nav-search-bar .form-control::placeholder { color: #606060; opacity: 1; }
+}
+
 .maincontent-area {padding-bottom: 170px}
 
 .footer-bottom-area, .preview-root .footer-bottom-area {

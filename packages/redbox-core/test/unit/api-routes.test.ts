@@ -771,7 +771,10 @@ describe('API routes contract layer', function () {
 
       const controllerPolicies = policies[route.controller] as Record<string, unknown>;
       const expected =
-        ['GenerationModelAdminController', 'GenerationProfileAdminController'].includes(route.controller)
+        route.controller === 'webservice/FigshareAdminController'
+          ? ['noCache', 'figshareAdminSession', ...expectedPolicies.filter(policy =>
+              !['noCache', 'isWebServiceAuthenticated'].includes(policy))]
+          : ['GenerationModelAdminController', 'GenerationProfileAdminController'].includes(route.controller)
           ? ['noCache', 'generationModelAdmin', ...expectedPolicies.filter(policy =>
               !['noCache', 'isWebServiceAuthenticated', 'validateApiContractRequest'].includes(policy))]
           : route.controller === 'webservice/NamedQueryController' && ['preparePromotion', 'prepareSavedExploration', 'savedExplorations'].includes(route.action)

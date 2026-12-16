@@ -1,0 +1,93 @@
+@use './figshare-admin-controls' as shared;
+
+:host {
+  display: block;
+  min-width: 0;
+  margin-block: .75rem;
+  container-type: inline-size;
+}
+
+.rb-fs-admin {
+  color: var(--admin-ink, #25272b);
+  background: var(--admin-bg, #fff);
+  border-color: var(--admin-control-border, #858a93);
+  overflow-wrap: anywhere;
+
+  :focus-visible { outline: 2px solid var(--admin-ink, #333); outline-offset: 3px; }
+  button, summary { min-height: 36px; min-width: 32px; white-space: normal; }
+  .card-body .btn:is(.btn-primary, .btn-danger) {
+    color: #fff;
+    background: var(--admin-ink, #333);
+    border-color: transparent;
+    font-family: inherit;
+    font-size: 14px;
+    font-weight: 600;
+    line-height: 1.2;
+    padding: 8px 14px;
+    border-radius: var(--admin-radius, 6px);
+    box-shadow: none;
+    &:hover, &:focus-visible { background: var(--admin-heading, #1b1b1b); border-color: transparent; }
+    &:focus-visible { outline: 2px solid var(--admin-ink, #333); outline-offset: 3px; }
+    &:disabled, &[aria-disabled="true"] { background: #60656b; opacity: 1; }
+  }
+  .card-body .btn-outline-danger {
+    background: var(--admin-bg, #fff);
+    color: var(--admin-ink, #333);
+    border-color: var(--admin-control-border, #858a93);
+    &:hover, &:focus-visible { background: var(--admin-surface, #f7f7f7); }
+  }
+  button[aria-disabled="true"] { cursor: wait; }
+  .card-body { @include shared.controls; }
+  .alert .rb-fs-login {
+    color: #23527c;
+    text-decoration: underline;
+    &:hover, &:focus-visible { color: #16334e; }
+    &:focus-visible { outline-color: currentColor; }
+  }
+  .alert-success .btn-outline-secondary {
+    color: var(--admin-ink, #25272b);
+    border-color: currentColor;
+    background: var(--admin-bg, #fff);
+    &:hover, &:focus-visible { background: var(--admin-surface, #f5f5f5); }
+  }
+  .card-header {
+    background: var(--admin-panel, #f5f5f5);
+    color: var(--admin-panel-text, #25272b);
+    h2 { color: inherit; width: fit-content; max-width: 100%; }
+    h2:focus:not(:focus-visible) { outline: none; }
+    h2:focus-visible { outline-color: currentColor; }
+    .btn-outline-secondary {
+      color: inherit;
+      border-color: currentColor;
+      background: transparent;
+      &:hover, &:focus-visible { background: color-mix(in srgb, currentColor 12%, transparent); }
+      &:focus-visible { outline-color: currentColor; }
+    }
+  }
+  .rb-fs-item { background: var(--admin-surface, #f5f5f5); }
+  .rb-fs-row { display: flex; align-items: center; flex-wrap: wrap; gap: .6rem; }
+  .card-header.rb-fs-row { gap: 12px; }
+  .rb-fs-row > * { min-width: 0; }
+  .rb-fs-facts { display: grid; gap: .8rem; grid-template-columns: repeat(4, minmax(0, 1fr)); }
+  dt, small, .rb-fs-unavailable { color: var(--admin-muted, #51565c); }
+  .rb-fs-unavailable ul { padding-inline-start: 1.25rem; margin-top: .25rem; }
+  dd { margin: 0; }
+  details { border-top: 1px solid var(--admin-line, #c4c7ce); padding-block: .4rem; }
+  summary { display: list-item; list-style: disclosure-closed inside; cursor: pointer; padding-block: .4rem; font-weight: 600; }
+  details[open] > summary { list-style-type: disclosure-open; }
+  .rb-fs-item { padding: .75rem; margin-bottom: .5rem; border-radius: var(--admin-radius, .375rem); }
+  .rb-fs-item > :last-child { margin-bottom: 0; }
+}
+
+@container (max-width: 800px) {
+  .rb-fs-admin .rb-fs-facts { grid-template-columns: repeat(auto-fit, minmax(min(100%, 170px), 1fr)); }
+}
+@container (min-width: 481px) {
+  .rb-fs-admin .card-body > button + button { margin-inline-start: .75rem; }
+}
+@container (max-width: 480px) {
+  .rb-fs-admin .rb-fs-facts { grid-template-columns: repeat(auto-fit, minmax(min(100%, 135px), 1fr)); }
+  .rb-fs-admin button { width: 100%; min-height: 40px; }
+}
+@media (prefers-reduced-motion: reduce) { .fa-spin { animation: none; } }
+@media print { :host { display: none !important; } }

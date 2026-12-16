@@ -3,7 +3,8 @@ import { relatedHttpCandidate, RelatedHttpError } from '../related-records/http'
 import { withinRelatedResolutionDeadline } from '../related-records/resolver';
 import { relatedRefreshBodySchema, relatedMetadataSchema } from '../api-routes/groups/related-records';
 import { getEffectiveRelatedClientForm } from '../related-records/effective-form';
-import { brandRoleNames } from '../BrandRoleAuthorization';
+import { brandRoleNames, hasBrandRole } from '../BrandRoleAuthorization';
+import { canShowFigshareAdministration } from '../policies/figshareAdminSession';
 // Copyright (c) 2017 Queensland Cyber Infrastructure Foundation (http://www.qcif.edu.au/)
 //
 // GNU GENERAL PUBLIC LICENSE
@@ -311,7 +312,7 @@ export namespace Controllers {
       requestedRecordType: string | undefined,
       sourceForm: FormAttributes,
       routeFormName?: string
-    ): Promise<string> {
+    ) {
       const formConfig = sourceForm.configuration;
       if (!formConfig) {
         throw new Error('The current form configuration is unavailable.');
@@ -319,7 +320,8 @@ export namespace Controllers {
       const recordTypeName = String(
         currentRec?.metaMetadata?.type ?? requestedRecordType ?? formConfig.type ?? ''
       ).trim();
-      const recordType = (await firstValueFrom(RecordTypesService.get(brand, recordTypeName))) as unknown as AnyRecord;
+      const definition = await firstValueFrom(RecordTypesService.get(brand, recordTypeName));
+      const recordType = definition as unknown as AnyRecord;
 
       let fingerprintRecord: AnyRecord;
       if (currentRec) {
@@ -342,7 +344,10 @@ export namespace Controllers {
       if (!fingerprint) {
         throw new Error('The current form concurrency fingerprint could not be generated.');
       }
-      return routeFormName ? routeFormFingerprint(fingerprint) : fingerprint;
+      return {
+        formFingerprint: routeFormName ? routeFormFingerprint(fingerprint) : fingerprint,
+        definition,
+      };
     }
 
     /** Read routing intent only from the explicit server-owned source. */
@@ -1298,7 +1303,7 @@ export namespace Controllers {
           }
         }
 
-        const formFingerprint = await this.generatedFormFingerprint(
+        const { formFingerprint, definition } = await this.generatedFormFingerprint(
           brand,
           currentRec,
           recordType,
@@ -1314,6 +1319,19 @@ export namespace Controllers {
         }
         const representation = currentRec ? recordRepresentationConcurrency(currentRec) : undefined;
         const authoritativeRecordType = String(currentRec?.metaMetadata?.type ?? formConfig.type ?? '');
+
+        // This display hint is confined to the form envelope. Action-scoped audit
+        // panels exclude live Figshare status. Each admin read rechecks access.
+        let showFigshareAdministration = false;
+        if (currentRec && currentRec.metaMetadata?.brandId === brand.id && recordHasEditAccess &&
+            definition && !definition.integrationStatus?.action && await canShowFigshareAdministration(req, brand)) {
+          try {
+            showFigshareAdministration = hasBrandRole(brand, req.user, definition.integrationStatus?.roles) &&
+              (!editMode || await firstValueFrom(this.hasViewAccess(brand, req.user, currentRec)));
+          } catch {
+            // Optional administration must never prevent opening the record.
+          }
+        }
 
         // return the form config
         if (!_.isEmpty(mergedForm)) {
@@ -1331,6 +1349,7 @@ export namespace Controllers {
               formName: String(form.name ?? currentRec?.metaMetadata?.form ?? formParam ?? ''),
               recordType: authoritativeRecordType,
               oid: oid,
+              ...(showFigshareAdministration ? { figshareAdministration: true } : {}),
               workflow: recordData?.workflow,
               contextVariables: contextVariablesMap,
               runtimeContext: {

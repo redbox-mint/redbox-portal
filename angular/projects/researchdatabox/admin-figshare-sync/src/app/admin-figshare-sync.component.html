@@ -1,0 +1,33 @@
+@if (loadError) {
+  <div class="alert alert-danger" role="alert">
+    {{ loadError }}
+    <button type="button" class="btn btn-outline-secondary" [disabled]="loadPending" (click)="retryLoad()">
+      {{ 'admin-retry' | i18next }}
+    </button>
+  </div>
+} @else if (isReady) {
+  <nav class="rb-admin-crumbs" [attr.aria-label]="'admin-breadcrumb-label' | i18next">
+    <ol>
+      <li><a [href]="brandingAndPortalUrl + '/admin'">{{ 'menu-admin' | i18next }}</a></li>
+      <li>{{ 'admin-nav-integrations' | i18next }}</li>
+      <li><span aria-current="page">{{ 'admin-nav-figshare-sync' | i18next }}</span></li>
+    </ol>
+  </nav>
+  <header class="rb-admin-page-header">
+    <div>
+      <h1 id="figshare-sync-heading">{{ 'admin-nav-figshare-sync' | i18next }}</h1>
+      <p>{{ 'figshare-admin-page-description' | i18next }}</p>
+    </div>
+    <div class="rb-admin-page-actions">
+      <a class="btn btn-outline-secondary" [href]="brandingAndPortalUrl + '/admin/appconfig/edit/figsharePublishing'">
+        {{ 'figshare-vocab-publishing-settings' | i18next }}
+      </a>
+      @if (!queue.selectedOid()) {
+        <button type="button" class="btn btn-outline-secondary" [attr.aria-disabled]="queue.busy()" (click)="queue.refresh()">
+          <i class="fa fa-refresh" aria-hidden="true"></i> {{ 'figshare-admin-queue-refresh' | i18next }}
+        </button>
+      }
+    </div>
+  </header>
+  <rb-figshare-queue #queue />
+}

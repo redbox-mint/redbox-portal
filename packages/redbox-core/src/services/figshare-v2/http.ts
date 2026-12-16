@@ -1,7 +1,7 @@
 import { figshareExecution, workerClient, transportGuardedMethods } from './execution';
 import type { FigshareOperation } from '../../configmodels/FigsharePublishing';
 import { figshareConnectionOptions } from './connection';
-import axios, { AxiosError, type AxiosResponse } from 'axios';
+import axios, { AxiosError, type AxiosRequestConfig, type AxiosResponse } from 'axios';
 import * as Context from 'effect/Context';
 import * as Layer from 'effect/Layer';
 import { FigsharePublishingConfigData } from '../../configmodels/FigsharePublishing';
@@ -149,6 +149,20 @@ type FigshareResponseLike = {
   headers?: FigshareResponseHeaders;
 };
 
+// Preserve providers that canonicalise /account to /account/. No admin read
+// may change API context, switch resources or drop an impersonation query.
+function adminRedirects(path: string, url: string): Pick<AxiosRequestConfig, 'maxRedirects' | 'beforeRedirect'> {
+  if (path !== '/account') return { maxRedirects: 0 };
+  const account = new URL(url);
+  return {
+    maxRedirects: 1,
+    beforeRedirect(_options, { headers }) {
+      if (new URL(headers.location, account).href !== account.href + '/')
+        throw new Error('Unexpected Figshare account redirect');
+    }
+  };
+}
+
 async function requestWithRetry<T = Record<string, unknown>>(config: FigsharePublishingConfigData, runContext: FigshareRunContext, options: RequestOptions): Promise<T> {
   const execution = figshareExecution.getStore();
   const retryConfig = config.connection.retry;
@@ -196,6 +210,8 @@ async function requestWithRetry<T = Record<string, unknown>>(config: FigsharePub
           data: payload,
           params,
           signal: execution?.signal,
+          ...(execution?.rejectRedirects ? { maxRedirects: 0 } :
+            runContext.triggerSource === 'admin' ? adminRedirects(path, url) : {}),
           maxContentLength: options.maxContentLength,
           maxBodyLength: options.maxBodyLength
         });
@@ -210,7 +226,9 @@ async function requestWithRetry<T = Record<string, unknown>>(config: FigsharePub
       logEvent(retryable && attempt < attempts ? 'warn' : 'error', `Figshare V2 request failed ${method} ${path}`, runContext, {
         attempt,
         status,
-        ...describeFigshareHttpFailure(axiosErr, config.connection.token)
+        // Administrative reads can echo private article details, provisional titles and creation tokens.
+        ...(runContext.triggerSource === 'admin' ? {} :
+          describeFigshareHttpFailure(axiosErr, config.connection.token))
       });
       if (!retryable || attempt === attempts) {
         // Wrap instead of rethrowing the raw AxiosError: axios errors carry the full

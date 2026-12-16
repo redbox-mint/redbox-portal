@@ -3,6 +3,8 @@ import {createSinonStubLogger} from "../logger.test";
 let expect: Chai.ExpectStatic;
 import("chai").then(mod => expect = mod.expect);
 import * as sinon from 'sinon';
+import { of } from 'rxjs';
+import { FigsharePublishing } from '../../src/configmodels/FigsharePublishing';
 import { setupServiceTestGlobals, cleanupServiceTestGlobals, createMockSails } from './testHelper';
 
 describe('NavigationService', function () {
@@ -195,6 +197,99 @@ describe('NavigationService', function () {
   });
 
   describe('resolveAdminSidebar', function () {
+    const adminRole = { id: 'admin-1', name: 'Admin' };
+    const account = { id: 'user-1', username: 'operator', roles: [adminRole] };
+    const session = { isAuthenticated: () => true, session: { passport: { user: account.id } }, user: account };
+    let previousConfig: unknown;
+
+    beforeEach(() => {
+      previousConfig = Reflect.get(global, 'AppConfigService');
+    });
+
+    afterEach(() => {
+      if (previousConfig === undefined) Reflect.deleteProperty(global, 'AppConfigService');
+      else Reflect.set(global, 'AppConfigService', previousConfig);
+    });
+
+    function enableFigshare() {
+      const config = new FigsharePublishing();
+      config.administrationEnabled = true;
+      Reflect.set(global, 'AppConfigService', {
+        getAppConfigurationForBrand: (brand: string) => brand === 'default' ? { figsharePublishing: config } : {}
+      });
+      Object.assign(BrandingService, {
+        getBrand: () => ({ id: 'brand-1', name: 'default', roles: [adminRole] })
+      });
+      Object.assign(RolesService, {
+        getAdminFromRoles: (roles: typeof adminRole[]) => roles.find(role => role.name === 'Admin')
+      });
+      const reload = sinon.stub().returns(of(account));
+      Object.assign(UsersService, { getUserWithId: reload });
+      return { config, reload };
+    }
+
+    it('checks the active brand Admin session even for saved links without role filters or default IDs', async () => {
+      const { config, reload } = enableFigshare();
+      const href = '/admin/integrations/figshare/sync';
+      mockSails.config.brandingAware.returns({ adminSidebar: {
+        sections: [], footerLinks: [{ labelKey: 'custom', href: href + '/?oid=test' }]
+      } });
+      const visible = async (request: object) => (await NavigationService.resolveAdminSidebar(request)).footerLinks.length > 0;
+      config.administrationEnabled = false;
+      expect(await visible(session)).to.equal(false);
+      config.administrationEnabled = true;
+      expect(await visible({ ...session, session: {} })).to.equal(false);
+      expect(await visible({ ...session, isSocket: true })).to.equal(false);
+      expect(reload.called).to.equal(false);
+      expect(await visible(session)).to.equal(true);
+      expect(reload.calledOnceWithExactly(account.id)).to.equal(true);
+      for (const current of [null, { ...account, disabled: true }, { ...account, roles: [] },
+        { ...account, roles: [{ id: 'other-admin', name: 'Admin' }] }]) {
+        reload.returns(of(current));
+        expect(await visible(session)).to.equal(false);
+      }
+    });
+
+    it('hides normalised paths to the disabled page, including saved links under a deployment prefix', async () => {
+      const { config } = enableFigshare();
+      config.administrationEnabled = false;
+      const base = '/repository/default/portal';
+      Object.assign(BrandingService, { getBrandAndPortalPath: () => base });
+      const path = '/admin/integrations/figshare/sync';
+      const links = [
+        '/admin/integrations/figshare/./sync',
+        path + ' ',
+        base + path + '/?oid=test#queue',
+        mockSails.config.appUrl + base + '/admin/integrations/figshare/other/../sync'
+      ];
+      mockSails.config.brandingAware.returns({ adminSidebar: {
+        sections: [], footerLinks: links.map((href, i) => ({ id: 'saved-' + i, labelKey: 'custom', href }))
+      } });
+      expect((await NavigationService.resolveAdminSidebar(session)).footerLinks).to.be.empty;
+      config.administrationEnabled = true;
+      expect((await NavigationService.resolveAdminSidebar(session)).footerLinks).to.have.lengthOf(links.length);
+    });
+
+    it('keeps unrelated origins, portal paths and query strings when Figshare administration is disabled', async () => {
+      const { config, reload } = enableFigshare();
+      config.administrationEnabled = false;
+      const path = '/admin/integrations/figshare/sync';
+      const links = [
+        { id: 'figshare-sync', href: 'https://other.example/default/portal' + path, external: true },
+        { href: mockSails.config.appUrl + '/other/portal' + path },
+        { href: '/admin/reports?returnTo=' + path },
+        { href: '/admin/reports#' + path }
+      ];
+      mockSails.config.brandingAware.returns({ adminSidebar: {
+        sections: [], footerLinks: links.map(link => ({ labelKey: 'custom', ...link }))
+      } });
+      const result = await NavigationService.resolveAdminSidebar(session);
+      expect(result.footerLinks.map((link: { href: string }) => link.href)).to.deep.equal([
+        links[0].href, links[1].href, '/default/portal' + links[2].href, '/default/portal' + links[3].href
+      ]);
+      expect(reload.called).to.equal(false);
+    });
+
     it('should resolve admin sidebar for authenticated admin user', async function () {
       const mockReq = {
         isAuthenticated: sinon.stub().returns(true),
@@ -240,13 +335,14 @@ describe('NavigationService', function () {
     });
 
     it('highlights every default route, including each app-config and report detail', async function () {
+      enableFigshare();
       process.env.REDBOX_MCP_ENABLED = 'true';
       mockSails.config.brandingAware.returns({ mcp: { enabled: true, brand: 'default' } });
       const config = NavigationService.getDefaultAdminSidebarConfig();
       for (const section of config.sections) {
         for (const item of section.items) {
           const result = await NavigationService.resolveAdminSidebar({
-            isAuthenticated: () => true, user: { roles: ['Admin'] }, path: '/default/portal' + item.href
+            ...session, path: '/default/portal' + item.href
           });
           const active = result.sections.flatMap((resolved: any) => resolved.items).filter((link: any) => link.active);
           expect(active.map((link: any) => link.href), item.href).to.deep.equal(['/default/portal' + item.href]);

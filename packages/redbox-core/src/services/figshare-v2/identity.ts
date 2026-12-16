@@ -5,6 +5,7 @@ import type { FigshareClient } from './http';
 import { FigshareHttpError } from './http';
 import { getRecordField, type RecordModel, type FigshareArticle } from './types';
 import { FigshareRepairRequired } from './execution';
+import { canonicalArticleId, invalidArticleReason } from './binding-identity';
 
 export function apiNamespace(config: FigsharePublishingConfigData): string { return config.connection.baseUrl.replace(/\/+$/, ''); }
 export async function resolveCreationOwner(client: FigshareClient, config: FigsharePublishingConfigData, record: RecordModel, accountId: string): Promise<string> {
@@ -43,18 +44,21 @@ export function verifyCreateContext(operation: FigshareCreateOperation, namespac
   }
 }
 export function verifyCreatedArticle(article: FigshareArticle, expectedId: string, operation: FigshareCreateOperation): void {
-  if (!/^\d+$/.test(expectedId) || String(article.id) !== expectedId || article.title !== provisionalTitle(operation.token) ||
+  if (canonicalArticleId(article.id) !== expectedId || article.title !== provisionalTitle(operation.token) ||
       String(article.account_id) !== operation.binding.ownerId) {
     throw new FigshareRepairRequired('Could not verify the created article ID, owner and token. Reconcile with institutional support.');
   }
 }
-export async function recoverCreate(client: FigshareClient, operation: FigshareCreateOperation): Promise<FigshareArticle | null> {
+/** The web panel reports ambiguity. Workers and the CLI still require a unique match. */
+export async function findCreatedArticles(client: Pick<FigshareClient, 'listArticles' | 'getArticle'>,
+  operation: FigshareCreateOperation): Promise<FigshareArticle[]> {
   if (!client.listArticles) throw new FigshareRepairRequired('Client cannot reconcile uncertain creation');
   const matches: FigshareArticle[] = [];
   for (let page = 1; ; page++) {
     const articles = await client.listArticles(page, 100);
     for (const candidate of articles) {
       if (candidate.title !== provisionalTitle(operation.token)) continue;
+      if (!canonicalArticleId(candidate.id)) throw new FigshareRepairRequired(invalidArticleReason);
       const verified = await client.getArticle(String(candidate.id));
       verifyCreatedArticle(verified, String(candidate.id), operation);
       matches.push(verified);
@@ -62,6 +66,10 @@ export async function recoverCreate(client: FigshareClient, operation: FigshareC
     if (articles.length < 100) break;
     if (page === 10000) throw new FigshareRepairRequired('Create reconciliation did not terminate');
   }
+  return matches;
+}
+export async function recoverCreate(client: FigshareClient, operation: FigshareCreateOperation): Promise<FigshareArticle | null> {
+  const matches = await findCreatedArticles(client, operation);
   if (matches.length > 1) throw new FigshareRepairRequired('Multiple articles match the exact create token');
   return matches[0] ?? null;
 }
