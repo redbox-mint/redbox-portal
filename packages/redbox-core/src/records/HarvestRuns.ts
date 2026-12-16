@@ -13,6 +13,8 @@ import type { RecordsService as RecordsServiceContract } from '../RecordsService
 import {
   HarvestRunService as HarvestRunServiceContract,
   HarvestRunServiceError,
+  type HarvestHistoryRetentionOptions,
+  type HarvestHistoryRetentionResult,
   type HarvestTrackedChunkResponse,
 } from '../HarvestRunService';
 import { APIHarvestResponse } from '../model/APIHarvestResponse';
@@ -20,7 +22,11 @@ import { BrandingModel } from '../model/storage/BrandingModel';
 import { RecordModel } from '../model/storage/RecordModel';
 import { RecordTypeModel } from '../model/storage/RecordTypeModel';
 import { UserModel } from '../model/storage/UserModel';
-import type { HarvestRunsConfig } from '../config/harvestRuns.config';
+import {
+  harvestRuns as defaultHarvestRuns,
+  type HarvestHistoryRetentionConfig,
+  type HarvestRunsConfig,
+} from '../config/harvestRuns.config';
 import { serializeRedboxCanonicalJsonV1 } from '../record-contract/canonical-json';
 import { recordRoleNames } from '../reporting/authorization';
 import { isRecordSchemaEnabled } from '../config/recordSchema.config';
@@ -54,6 +60,8 @@ type SubmissionService = Pick<
   | 'submitCompatibilityRecords'
   | 'submitLegacyRecords'
   | 'submitChunk'
+  | 'pruneHistory'
+  | 'pruneHistoryJob'
 >;
 
 export namespace Services {
@@ -75,6 +83,11 @@ export namespace Services {
         workflows: Pick<Workflow.WorkflowSteps, 'get'>;
         repository: HarvestRepositories;
         config: { harvestRuns?: Partial<HarvestRunsConfig>; recordSchema?: RecordSchemaConfig };
+        pruneHistory?: (
+          config: HarvestHistoryRetentionConfig,
+          options: HarvestHistoryRetentionOptions,
+          heartbeat?: () => Promise<unknown>
+        ) => Promise<HarvestHistoryRetentionResult>;
         log: ILogger;
       }
     ) {}
@@ -88,7 +101,7 @@ export namespace Services {
     private draining = false;
     private readonly submissions = new Set<Promise<unknown>>();
 
-    /** Stop admission and finish accepted submissions before persistence closes. */
+    /** Stop admission and finish accepted submissions and maintenance before persistence closes. */
     public async drain(): Promise<void> {
       this.draining = true;
       await Promise.allSettled(this.submissions);
@@ -103,6 +116,34 @@ export namespace Services {
         () => this.submissions.delete(pending)
       );
       return pending;
+    }
+
+    public async pruneHistory(options: HarvestHistoryRetentionOptions = {}): Promise<HarvestHistoryRetentionResult> {
+      return this.runHistoryRetention(options, result => result);
+    }
+
+    public async pruneHistoryJob(job?: { touch: () => Promise<unknown> }): Promise<void> {
+      return this.runHistoryRetention(
+        {},
+        result => {
+          this.logger.info(`${this.logHeader} History retention: ${JSON.stringify(result)}`);
+        },
+        job?.touch.bind(job)
+      );
+    }
+
+    private async runHistoryRetention<T>(
+      options: HarvestHistoryRetentionOptions,
+      complete: (result: HarvestHistoryRetentionResult) => T,
+      heartbeat?: () => Promise<unknown>
+    ): Promise<T> {
+      if (this.draining) throw new HarvestRunServiceError('Harvest submissions are draining.', 503);
+      const provider = this.input.pruneHistory?.bind(this.input);
+      if (!provider) throw new Error('Harvest history retention requires a pruneHistory provider.');
+      const config = { ...defaultHarvestRuns.retention, ...this.input.config.harvestRuns?.retention };
+      const { dryRun } = options;
+      const snapshot = dryRun === undefined ? {} : { dryRun };
+      return this.acceptSubmission(async () => complete(await provider(config, snapshot, heartbeat)));
     }
 
     private resolveBrandId(brand: BrandingModel | string): string {
