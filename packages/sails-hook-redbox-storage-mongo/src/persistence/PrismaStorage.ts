@@ -1,3 +1,4 @@
+import { queueReader } from './FigshareStorage';
 import { PassThrough } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import { PersistenceError, persistenceOperation, RBValidationError, ReportingError, RecordWriteConflict, isGridQueryError } from '@researchdatabox/redbox-core';
@@ -15,7 +16,12 @@ export async function createPrismaStorage(app: Sails.Application): Promise<Prism
 /** Apply the deployed lifecycle and safe-error boundary to the concrete owner. @internal */
 export function guardPrismaStorage(app: Sails.Application, repository: PrismaStorage): PrismaStorage {
   const guarded = Object.create(repository) as PrismaStorage;
+  const readQueue = queueReader(app);
+  guarded.figshareQueueRecords = request => readQueue(() => repository.figshareQueueRecords(request));
   const reads = new Set([
+    'findFigshareArticleRecords',
+    'hasFigshareArticleReference',
+    'scanFigshareRecords',
     'getRecordSchemaArtifact',
     'listRecordSchemaArtifacts',
     'listRecordSchemaReferences',
@@ -34,6 +40,8 @@ export function guardPrismaStorage(app: Sails.Application, repository: PrismaSto
     'getDeletedRecords',
   ]);
   for (const name of storageOperations.filter(name => name !== 'init')) {
+    // Queue pulls and preview methods own admission beyond the initial call.
+    if (name === 'figshareQueueRecords' || name === 'getFigshareAdminPreviewStore') continue;
     const method = Reflect.get(repository, name);
     if (name === 'exportAllPlans') {
       // Keep the synchronous Readable contract and own paged IO until the export

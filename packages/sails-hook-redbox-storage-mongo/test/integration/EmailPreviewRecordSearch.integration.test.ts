@@ -44,7 +44,7 @@ describeMongo('Email preview record search with real Mongo storage', function ()
 
   before(async () => {
     globals = new Map(
-      ['sails', 'BrandingConfig', 'BrandingService', 'RecordsService', 'RolesService', 'Record'].map(name => [
+      ['sails', 'BrandingService', 'RecordsService', 'RolesService', 'Record'].map(name => [
         name,
         (global as any)[name],
       ])
@@ -73,7 +73,6 @@ describeMongo('Email preview record search with real Mongo storage', function ()
         },
       },
     };
-    (global as any).BrandingConfig = { findOne: async ({ id }: any) => [brand, foreign].find(item => item.id === id) };
     (global as any).BrandingService = { getBrandById: (id: string) => [brand, foreign].find(item => item.id === id) };
     (global as any).Record = { tableName: 'record' };
     (global as any).RecordsService = new RecordServices.Records().exports();
@@ -82,7 +81,7 @@ describeMongo('Email preview record search with real Mongo storage', function ()
   beforeEach(async () => {
     sandbox = sinon.createSandbox();
     sandbox.stub(require('@researchdatabox/redbox-core/dist/persistence/branding/runtime'), 'getBrandingRepository')
-      .returns({ getBrand: (global as any).BrandingConfig.findOne });
+      .returns({ getBrand: async ({ id }: { id: string }) => [brand, foreign].find(item => item.id === id) });
     await collection.deleteMany({});
   });
   afterEach(() => sandbox.restore());

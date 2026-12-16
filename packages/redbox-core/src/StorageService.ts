@@ -29,6 +29,9 @@ export const RECORD_SCHEMA_STORAGE_CAPABILITY_METHODS = [
 
 export type RecordSchemaStorageCapabilityMethod = (typeof RECORD_SCHEMA_STORAGE_CAPABILITY_METHODS)[number];
 
+/** Server-configured legacy mirrors, including checks for records whose brand is no longer configured. */
+export type FigshareArticleScope = { path: string } & ({ brandId: string } | { excludeBrandIds: readonly string[] });
+
 /** Trusted server configuration only; never populate this query from HTTP input. */
 export interface RecordRelationQuery {
   context: RelatedRecordReadContext;
@@ -131,8 +134,14 @@ export interface StorageService {
   getLifecycleTombstones?(states: readonly string[], limit?: number): Promise<DeletedRecordModel[]>;
   /** Harvest enrichment on the storage owner's current path. Omitted brand preserves legacy matching. */
   findHarvestRecords?(harvestIds: readonly string[], recordType: string, brandId?: string): Promise<Record<string,unknown>[]>;
+  getFigshareAdminPreviewStore?(): import('./services/figshare-v2/admin-preview-store').FigshareAdminPreviewStore;
+  /** Internal queue candidates only. Callers must check view and edit rights before projection. */
+  figshareQueueRecords?(
+    request: import('./services/figshare-v2/admin-queue-mongo').QueueRead
+  ): Promise<AsyncIterable<import('./services/figshare-v2/admin-queue-mongo').QueueCandidate>>;
   scanFigshareRecords?(afterOid: string, limit: number): Promise<RecordModel[]>;
   findFigshareArticleRecords?(path: string, articleId: string): Promise<RecordModel[]>;
+  hasFigshareArticleReference?(articleId: string, exceptOid: string, scopes: readonly FigshareArticleScope[]): Promise<boolean>;
   setRecordFields?(
     oid: string,
     fields: Record<string, unknown>,
