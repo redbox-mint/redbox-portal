@@ -90,7 +90,8 @@ export type DraftReconciliation = { outcome: 'none' } | { outcome: 'unique'; art
   { outcome: 'ambiguous'; count: number };
 
 export interface FigshareQueueRow extends Pick<FigshareAdminRecordSummary,
-  'oid' | 'title' | 'hasSyncRow' | 'status' | 'articleId' | 'publication' | 'observedAt' | 'blockingReason'> {
+  'oid' | 'title' | 'hasSyncRow' | 'status' | 'articleId' | 'publication' | 'observedAt'> {
+  blockingReason: FigshareAdminRecordSummary['blockingReason'] | 'rejected';
   operation: 'publication' | 'metadata' | 'files' | 'binding' | null;
   errorCategory: 'repair' | 'configuration' | 'provider' | 'permissions' | null;
 }

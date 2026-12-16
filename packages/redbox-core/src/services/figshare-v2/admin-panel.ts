@@ -194,8 +194,11 @@ export const queueInput = z.strictObject({
 export type QueueInput = z.infer<typeof queueInput>;
 export const queueRow = summary.pick({
   oid: true, title: true, hasSyncRow: true, status: true, articleId: true, publication: true,
-  observedAt: true, blockingReason: true
-}).extend({ operation: operation.nullable(), errorCategory: errorCategory.nullable() });
+  observedAt: true
+}).extend({
+  blockingReason: z.enum([...summary.shape.blockingReason.unwrap().options, 'rejected']).nullable(),
+  operation: operation.nullable(), errorCategory: errorCategory.nullable()
+});
 export type QueueRow = z.infer<typeof queueRow>;
 export const queueSchema = z.strictObject({
   rows: z.array(queueRow).max(100), nextCursor: cursor.nullable(),

@@ -324,6 +324,25 @@ describe('IntegrationStatusComponent', () => {
     });
   }
 
+  for (const state of ['repair_required', 'failed']) {
+    it('hides only the matching report badge when the panel shows Needs repair, report ' + state, async () => {
+      mockRecordService.getRecordIntegrationStatus.and.resolveTo({ integrations: [{
+        integrationName: 'figshare', status: 'failed', traceId: 'live', startedAt: '',
+        outcome: { state, severity: 'error', labelKey: '@figshare-live-' + state }
+      }] });
+      const { fixture } = await loadAdminForm({ names: ['figshare'] });
+      const root: HTMLElement = fixture.nativeElement;
+      expect(root.querySelector('.rb-int-badge')).toBeTruthy();
+      root.querySelector<HTMLButtonElement>('rb-figshare-admin-panel button')!.click();
+      fixture.detectChanges();
+      expect(root.querySelector('.card-header rb-figshare-admin-status-badge')).toBeTruthy();
+      expect(!!root.querySelector('.rb-int-badge')).toBe(state !== 'repair_required');
+      root.querySelector<HTMLButtonElement>('.rb-int-technical-toggle button')!.click();
+      fixture.detectChanges();
+      expect(root.querySelector('#integration-technical-details .rb-int-badge')).toBeTruthy();
+    });
+  }
+
   it('uses the live Figshare label in both lists while keeping other integrations independent', async () => {
     const fixture = TestBed.createComponent(IntegrationStatusComponent);
     const component = fixture.componentInstance;

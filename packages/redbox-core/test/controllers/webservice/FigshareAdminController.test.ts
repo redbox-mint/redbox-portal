@@ -2402,6 +2402,38 @@ mongoDescribe('Figshare administration web authority', function () {
       } finally { require.cache[path] = cached; }
     });
 
+    it('shows a known rejection ahead of the confirmation wait without changing the waiting group', async () => {
+      await f.store.change(oid.publication, state => {
+        state.status = 'waiting';
+        state.waitingReason = 'publication_confirmation';
+        state.publish!.outcome = 'rejected';
+      });
+      const result = await page({ operation: 'publication', status: 'waiting' });
+      assert.deepEqual(result.rows.map(row => [row.oid, row.blockingReason]), [[oid.publication, 'rejected']]);
+      assert.equal(reads.length, 1);
+      assert.equal((await page()).counts?.waiting, 1);
+    });
+
+    it('suppresses only approved queued uploads and still flags another interrupted file', async () => {
+      const filter = { operation: 'files', status: 'queued' };
+      await f.store.change(oid.upload, state => {
+        state.status = 'queued';
+        state.receipts[0].resumeApproved = true;
+      });
+      const result = await page(filter);
+      assert.deepEqual(result.rows.map(row => [row.oid, row.blockingReason]), [[oid.upload, null]]);
+      assert.equal(reads.length, 1);
+      await f.store.change(oid.upload, state => {
+        state.receipts.push({ ...f.receipt, key: 'other', fileId: '92' });
+      });
+      assert.equal((await page(filter)).rows[0].blockingReason, 'interrupted_upload');
+      await f.store.change(oid.upload, state => {
+        state.receipts.pop();
+        state.status = 'repair_required';
+      });
+      assert.equal((await page({ operation: 'files' })).rows[0].blockingReason, 'interrupted_upload');
+    });
+
     it('includes manual publication and preserves actual waiting reasons for accepted publication', async () => {
       const reasons = ['manual_publication', 'review', 'curation', 'publication_confirmation'];
       await insert(reasons, 'waiting');

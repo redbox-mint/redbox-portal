@@ -47,6 +47,7 @@ export class FigshareAdminPanelComponent implements OnInit, OnChanges, OnDestroy
   protected readonly expanded = signal(false);
   protected readonly busy = signal<'inspect' | 'reconcile' | null>(null);
   protected readonly inspection = signal<FigshareInspection | null>(null);
+  readonly currentStatus = computed(() => this.inspection()?.summary.status);
   protected readonly unavailable = computed(() => {
     const data = this.inspection();
     if (!data || this.selection() || this.success()) return [];

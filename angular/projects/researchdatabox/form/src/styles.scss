@@ -41,6 +41,12 @@
 }
 
 .rb-integration-status {
+  .rb-int-badge, .rb-int-technical-toggle button { font-size: 14px; }
+  .rb-int-technical-toggle button {
+    color: var(--rb-anchor-color-hover, #23527c);
+    text-decoration: none;
+    &:hover, &:focus-visible { color: var(--rb-anchor-color-focus, #23527c); text-decoration: underline; }
+  }
   .rb-int-summary { gap: 10px; overflow-wrap: anywhere; }
   .rb-int-meta { font-size: 14px; line-height: 1.5; overflow-wrap: anywhere; }
   .rb-int-article { margin-inline-start: 6px; }

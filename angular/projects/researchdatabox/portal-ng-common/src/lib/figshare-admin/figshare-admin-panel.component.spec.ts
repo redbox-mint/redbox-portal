@@ -554,7 +554,7 @@ describe('Figshare administration HTTP boundary', () => {
       previewFile(false).flush({ data: { ...verified(false), ...hidden } });
       fixture.detectChanges();
       const diff = query('.rb-fs-diff').textContent!;
-      for (const value of [file.name, '2.3 MB (2,300,123 figshare-admin-bytes)', fileId, 'figshare-admin-status-uploading',
+      for (const value of [file.name, '2.3 MB (2,300,123 figshare-admin-bytes)', fileId, 'figshare-admin-status-interrupted_upload',
         'figshare-admin-status-available', 'figshare-admin-review-resumeApproved', 'figshare-admin-no']) expect(diff).toContain(value);
       for (const check of verified(false).checks) expect(content()).toContain('figshare-admin-check-' + check);
       expect(content()).not.toContain('uploader_stop_relies_on_confirmation');
@@ -585,9 +585,17 @@ describe('Figshare administration HTTP boundary', () => {
       expect(rows[1].compareDocumentPosition(query(trigger)) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
       expect(query(trigger).classList.contains('btn-outline-secondary')).toBeTrue();
       expect(content()).not.toContain('figshare-admin-block-interrupted-upload');
+      expect(query(trigger).nextElementSibling?.textContent).toContain('figshare-admin-repair-file-first');
     }));
 
     for (const resume of [true, false]) {
+      it('labels the interrupted receipt during ' + (resume ? 'resume upload' : 'bind file'), fakeAsync(() => {
+        inspectFiles();
+        click(resume ? upload : bind);
+        expect(query('.rb-fs-review dl').textContent).toContain('figshare-admin-status-interrupted_upload');
+        expect(query('.rb-fs-review dl').textContent).not.toContain('figshare-admin-status-uploading');
+      }));
+
       it('explains inconclusive file evidence and shows the support reference for ' + (resume ? 'resume' : 'bind'), fakeAsync(() => {
         prepare(resume).flush({ errors: [{ code: 'evidence_unmet' }], meta: { correlationId: 'case-23' } },
           { status: 422, statusText: 'Unprocessable Entity' });
@@ -896,8 +904,8 @@ describe('Figshare administration HTTP boundary', () => {
       return field;
     }
 
-    function proposeChange() {
-      inspectBinding(binding('relink'));
+    function proposeChange(data = binding('relink')) {
+      inspectBinding(data);
       click(change);
       fill(article, '55');
       fill(owner, '202');
@@ -988,6 +996,22 @@ describe('Figshare administration HTTP boundary', () => {
       expect(query('.alert-success h3').textContent).toContain('figshare-admin-outcome-link');
     }));
 
+    it('marks Synced as changed to a worker check even when both raw relink statuses are synced', fakeAsync(() => {
+      const data = binding('relink');
+      data.summary.status = 'synced';
+      proposeChange(data);
+      const preview = verified('relink', 0);
+      preview.before.status = 'synced';
+      previewChange().flush({ data: preview });
+      fixture.detectChanges();
+      const status = Array.from(query('.rb-fs-diff').querySelectorAll<HTMLTableRowElement>('tbody tr'))
+        .find(row => row.querySelector('th')?.textContent?.includes('figshare-admin-review-status'))!;
+      expect(status.classList.contains('unchanged')).toBeFalse();
+      expect(status.querySelector('td')?.textContent).toContain('figshare-admin-status-synced');
+      expect(status.querySelector('td.changed')?.textContent).toContain('figshare-admin-review-worker-check');
+      expect(status.querySelector('td.changed .visually-hidden')?.textContent).toContain('figshare-admin-review-changed');
+    }));
+
     it('compares owners, rejects the same article and requires fresh acknowledgement after changes or Edit', fakeAsync(() => {
       inspectBinding(binding('relink'));
       click(change);
@@ -995,7 +1019,8 @@ describe('Figshare administration HTTP boundary', () => {
         .toContain('figshare-admin-binding-enable');
       expect(document.getElementById(query(primary).getAttribute('aria-describedby')!)?.textContent)
         .toContain('To preview, provide a valid article ID, a valid owner account ID, the required confirmations, and a reason.');
-      expect(query('.rb-fs-review .alert + .alert-warning').textContent).toContain('figshare-admin-review-pause');
+      expect(query('.rb-fs-review').querySelectorAll('.alert-warning').length).toBe(1);
+      expect(query('.rb-fs-review .rb-fs-impact + .alert-warning').textContent).toContain('figshare-admin-review-pause');
       expect(query('.binding.compare').textContent).toMatch(/binding-current.*51.*101.*binding-proposed/s);
       const checked = () => (fixture.nativeElement.querySelector(box) as HTMLInputElement).checked;
       enter('Support 23');
@@ -1337,7 +1362,7 @@ describe('Figshare administration HTTP boundary', () => {
     click(cancel);
     click(settlementButton);
     expect(query('.rb-fs-review .rb-fs-facts').textContent).toMatch(/7722.*metadata-started.*generation.*2.*lease-inactive/s);
-    expect(query('.rb-fs-review .alert-warning').textContent).toContain('impact-confirm-metadata-settlement');
+    expect(query('.rb-fs-review .rb-fs-impact').textContent).toContain('impact-confirm-metadata-settlement');
     expect(query('.rb-fs-review').textContent).toMatch(/review-pause.*ack-workerStopped.*Provider confirmed article 7722/s);
     expect(query('.form-label').textContent).toContain('figshare-admin-settlement-reference');
     expect(content()).toContain('figshare-admin-review-privacy');
@@ -1575,7 +1600,7 @@ describe('Figshare administration HTTP boundary', () => {
     expect(time.dateTime).toBe(instant);
     expect(time.textContent).toMatch(/\d\d:\d\d \S+/);
     expect(query('.form-check-label').textContent).toContain('Generation 19 at ' + time.textContent);
-    expect(query('.rb-fs-review .alert-warning').textContent).toContain('impact-confirm-publication-return');
+    expect(query('.rb-fs-review .rb-fs-impact').textContent).toContain('impact-confirm-publication-return');
     expect(query('.form-label').textContent).toContain('figshare-admin-return-reference');
     const box = () => fixture.nativeElement.querySelector(acknowledgement) as HTMLInputElement;
     expect(box().checked).toBeFalse();
@@ -1674,7 +1699,7 @@ describe('Figshare administration HTTP boundary', () => {
     const data = publication(true);
     startReturn(data);
     expect(query(acknowledgement)).toBeNull();
-    expect(query('.rb-fs-review .alert-info').textContent).toContain('impact-rejected');
+    expect(query('.rb-fs-review .rb-fs-impact').textContent).toContain('impact-rejected');
     expect(query(primary).disabled).toBeTrue();
     enter('Support 23');
     previewReturn(true).flush({ data: returnPreview(data) });
@@ -2272,7 +2297,7 @@ describe('Figshare administration record panel', () => {
   it('asks the operator to wait after reconciliation when resume is blocked', () => {
     data.actionBlocks.resume = 'missing_sync_policy';
     click();
-    expect(root.textContent).not.toContain('figshare-admin-reconcile-recheck');
+    expect(root.textContent).not.toContain('figshare-admin-reconcile-first');
     click('button[aria-busy]');
     draft.next({ outcome: 'none' });
     fixture.detectChanges();
@@ -2283,7 +2308,7 @@ describe('Figshare administration record panel', () => {
     fixture.componentRef.setInput('hasUnsavedChanges', true);
     click();
     expect(root.textContent).toContain('figshare-admin-dirty');
-    expect(root.textContent).toContain('figshare-admin-reconcile-recheck');
+    expect(root.textContent).toContain('figshare-admin-reconcile-first');
     click('.btn-primary');
     draft.next({ outcome: 'none' });
     fixture.detectChanges();

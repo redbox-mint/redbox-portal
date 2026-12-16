@@ -15,11 +15,26 @@
 
   :focus-visible { outline: 2px solid var(--admin-primary, #0d6efd); outline-offset: 3px; }
   button, summary { min-height: 36px; min-width: 32px; white-space: normal; }
+  .card-body .btn:is(.btn-primary, .btn-danger) {
+    color: #fff;
+    background: var(--admin-ink, #333);
+    border-color: transparent;
+    font-family: inherit;
+    font-size: 14px;
+    font-weight: 600;
+    line-height: 1.2;
+    padding: 8px 14px;
+    border-radius: var(--admin-radius, 6px);
+    box-shadow: none;
+    &:hover, &:focus-visible { background: var(--admin-heading, #1b1b1b); }
+    &:focus-visible { outline: 2px solid var(--admin-ink, #333); outline-offset: 3px; }
+    &:disabled, &[aria-disabled="true"] { background: #60656b; opacity: 1; }
+  }
   .card-body .btn-outline-danger {
     background: var(--admin-bg, #fff);
-    color: #a52834;
-    border-color: currentColor;
-    &:hover, &:focus-visible { color: #fff; background: #a52834; border-color: #a52834; }
+    color: var(--admin-ink, #333);
+    border-color: var(--admin-control-border, #858a93);
+    &:hover, &:focus-visible { background: var(--admin-surface, #f7f7f7); }
   }
   button[aria-disabled="true"] { cursor: wait; }
   .card-body { @include shared.controls; }

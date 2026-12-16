@@ -270,8 +270,15 @@
                 @if (details.danger) { <i class="fa fa-exclamation-triangle" aria-hidden="true"></i> }
                 {{ 'figshare-admin-action-' + details.action | i18next }}
               </button>
-              @if (details.action === 'resume' && suggested() === 'reconcile' && canResume && !result()) {
-                <p>{{ 'figshare-admin-reconcile-recheck' | i18next }}</p>
+              @if (details.action === 'resume' && !selection()) {
+                @if (suggested() === 'reconcile' && !result()) {
+                  <p class="text-muted">{{ 'figshare-admin-reconcile-first' | i18next }}</p>
+                } @else if (s.blockingReason === 'interrupted_upload' && (!waiting || hasUploadChoice())) {
+                  <p class="text-muted">
+                    {{ 'figshare-admin-resume-file-note' | i18next }}
+                    @if (hasUploadChoice()) { {{ 'figshare-admin-repair-file-first' | i18next }} }
+                  </p>
+                }
               }
             }
           }

@@ -2,6 +2,10 @@
   display: contents;
 }
 
+:host([inert]) .rb-form-audit-launch {
+  visibility: hidden;
+}
+
 .rb-form-audit-launch {
   position: fixed;
   right: 0;

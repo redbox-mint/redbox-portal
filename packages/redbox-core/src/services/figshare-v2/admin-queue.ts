@@ -61,12 +61,14 @@ function project(summary: ReturnType<typeof queueSummary>, state: FigshareSyncMo
     if (blocked) return blocked;
     if (binding) return state?.create ? 'unresolved_create' : waiting ?? null;
     if (state?.pendingMetadata) return 'pending_metadata';
+    if (state?.publish?.outcome === 'rejected') return 'rejected';
     if (publicationWait && waiting) return waiting;
     if (publication) return 'uncertain_publication';
     if (queued) return 'source_pending';
     if (!state) return 'no_row';
     if (files?.some(file => file.state === 'deleting')) return 'pending_file_delete';
-    if (files?.some(file => file.kind === 'hosted' && ['initialising', 'uploading'].includes(file.state)))
+    if (files?.some(file => file.kind === 'hosted' && (file.state === 'initialising' ||
+        (file.state === 'uploading' && !(row.status === 'queued' && file.resumeApproved === true)))))
       return 'interrupted_upload';
     if (waiting && (!row.articleId || waiting !== 'duplicate_binding') &&
         ['waiting', 'repair_required'].includes(row.status)) return waiting;

@@ -168,8 +168,10 @@
                     }
                   </td>
                   <td class="queue-detail">
-                    {{ row.operation ? ('figshare-admin-queue-operation-' + row.operation | i18next) : '—' }}
-                    · {{ 'figshare-admin-publication-' + row.publication | i18next }}
+                    @if (row.operation) {
+                      {{ 'figshare-admin-queue-operation-' + row.operation | i18next }} <span aria-hidden="true">·</span>
+                    }
+                    {{ 'figshare-admin-publication-' + row.publication | i18next }}
                   </td>
                   <td class="queue-detail">
                     @if (row.observedAt) { <time [attr.datetime]="row.observedAt">{{ row.observedAt | adminDate:false:true }}</time> }

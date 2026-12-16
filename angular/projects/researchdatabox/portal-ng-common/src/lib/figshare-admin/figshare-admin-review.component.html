@@ -1,6 +1,7 @@
 @let action = details().action;
 @let request = details().facts === 'publication' ? inspection().publish : null;
 @let file = details().file;
+@let receiptState = file && inspection().summary.blockingReason === 'interrupted_upload' ? 'interrupted_upload' : file?.state;
 @let ackParams = { fileId: file?.fileId, articleId: inspection().summary.articleId, proposedArticleId: fields.articleId, generation: request?.generation, submittedAt: (request?.submittedAt | adminDate:false:true) };
 @let reasonKey = details().reasonKey ?? 'figshare-admin-review-reason';
 @let oid = inspection().summary.oid;
@@ -69,7 +70,12 @@
         </tr></thead>
         <tbody role="rowgroup">
           @for (row of details().comparison; track row.field) {
-            @let unchanged = row.value(preview.before) === row.value(preview.after);
+            @let before = row.field === 'status' ? ('figshare-admin-status-' + preview.before.status | i18next)
+              : row.field === 'state' ? receiptState : row.value(preview.before);
+            @let after = row.field === 'status'
+              ? ((action === 'link' || action === 'relink' ? 'figshare-admin-review-worker-check' : 'figshare-admin-status-' + preview.after.status) | i18next)
+              : row.value(preview.after);
+            @let unchanged = before === after;
             <tr role="row" [class.unchanged]="unchanged">
               <th scope="row" role="rowheader">{{ 'figshare-admin-review-' + row.field | i18next }}</th>
               @for (state of [preview.before, preview.after]; track $index) {
@@ -77,7 +83,7 @@
                 <td role="cell" [class.changed]="changed">
                   @if (changed) { <span class="visually-hidden">{{ 'figshare-admin-review-changed' | i18next }}</span> }
                   <span aria-hidden="true">{{ ($first ? 'figshare-admin-review-before' : 'figshare-admin-review-after') | i18next }}</span>
-                  @let value = row.value(state);
+                  @let value = $first ? before : after;
                   @if (row.format === 'publication') {
                     @if (state.publish; as pub) {
                       {{ 'figshare-admin-generation' | i18next }} {{ value }} ({{ 'figshare-admin-publish-' + pub.outcome | i18next }})
@@ -89,10 +95,7 @@
                   @else if (value === null) { {{ (row.field === 'embargoed' || row.field === 'name' ? 'figshare-admin-unknown' : 'figshare-admin-none') | i18next }} }
                   @else if (row.field === 'size') { <ng-container [ngTemplateOutlet]="fileSizeDisplay" /> }
                   @else if (row.field === 'publication') { {{ 'figshare-admin-publication-' + value | i18next }} }
-                  @else if ($last && row.field === 'status' && (action === 'link' || action === 'relink')) {
-                    {{ 'figshare-admin-review-worker-check' | i18next }}
-                  }
-                  @else if (row.field === 'status' || row.field === 'state') { {{ 'figshare-admin-status-' + value | i18next }} }
+                  @else if (row.field === 'state') { {{ 'figshare-admin-status-' + value | i18next }} }
                   @else if (value === true || value === false) { {{ (value ? 'figshare-admin-yes' : 'figshare-admin-no') | i18next }} }
                   @else { {{ value }} }
                 </td>
@@ -137,8 +140,7 @@
       }
     } @else {
       @let rejected = request?.outcome === 'rejected';
-      @let info = action === 'resume' || action === 'link' || action === 'bind-file' || rejected;
-      <p class="alert" [class.alert-info]="info" [class.alert-warning]="!info">
+      <p class="rb-fs-impact">
         @if (action === 'confirm-publication-return' && inspection().summary.status === 'queued') {
           {{ (rejected ? 'figshare-admin-impact-rejected-queued' : 'figshare-admin-impact-return-queued') | i18next }}
         } @else {
@@ -159,7 +161,7 @@
           <dt>{{ 'figshare-admin-file-id' | i18next }}</dt>
           <dd><code>{{ file.fileId }}</code></dd>
           <dt>{{ 'figshare-admin-review-state' | i18next }}</dt>
-          <dd>{{ 'figshare-admin-status-' + file.state | i18next }}</dd>
+          <dd>{{ 'figshare-admin-status-' + receiptState | i18next }}</dd>
         </dl>
       }
       @if (details().fields.length) {

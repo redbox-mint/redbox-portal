@@ -8,10 +8,10 @@ import { QueueTabComponent } from './queue-tab.component';
 
 describe('Figshare synchronisation queue', () => {
   const portal = '/context/brand/portal';
-  const row: FigshareQueueRow = {
+  const row = {
     oid: 'record#2', title: 'Saved title', status: 'repair_required', articleId: '42', publication: 'pending',
     hasSyncRow: true, observedAt: null, blockingReason: 'uncertain_publication', operation: 'publication', errorCategory: 'repair'
-  };
+  } satisfies FigshareQueueRow;
   const first = { rows: [row], partial: true, nextCursor: 'cursor-one' };
   const last = { rows: [row], partial: true, nextCursor: null };
   const empty = { rows: [], total: 0, counts: { all: 0, needsRepair: 0, waiting: 0, synced: 0 }, partial: false, nextCursor: null };
@@ -139,6 +139,18 @@ describe('Figshare synchronisation queue', () => {
     expect(host.querySelectorAll('tbody button').length).toBe(1);
     expect(find(open).getAttribute('aria-label')).toContain('Saved title');
     expect(api.reconcile).not.toHaveBeenCalled();
+  }));
+
+  it('separates operation and publication only when both are present and identifies a rejection', fakeAsync(() => {
+    mount();
+    respond({ ...last, rows: [
+      { ...row, status: 'waiting', blockingReason: 'rejected' },
+      { ...row, oid: 'other', operation: null, publication: 'private' }
+    ] });
+    expect(find('tbody tr').textContent).toContain('figshare-admin-condition-rejected');
+    expect(find('tbody .queue-detail').textContent).toMatch(/operation-publication\s*·\s*figshare-admin-publication-pending/);
+    expect(find('tbody .queue-detail span[aria-hidden=true]').textContent).toBe('·');
+    expect(find('tbody tr:last-child .queue-detail').textContent?.trim()).toBe('figshare-admin-publication-private');
   }));
 
   for (const placeholder of ['record', 'oid']) {
@@ -444,7 +456,7 @@ describe('Figshare synchronisation queue', () => {
     mount();
     const oid = '11111111-2222-3333-4444-555555555555';
     respond({ ...last, rows: [{ ...row, oid, title: null, operation: null }] });
-    expect(find('tbody .queue-detail').textContent).toContain('—');
+    expect(find('tbody .queue-detail').textContent?.trim()).toBe('figshare-admin-publication-pending');
     expect(find('.queue-oid .short').textContent).toBe('11111111…5555');
     expect(find('.queue-oid .short').getAttribute('aria-hidden')).toBe('true');
     expect(find('.queue-oid .full').textContent).toBe(oid);

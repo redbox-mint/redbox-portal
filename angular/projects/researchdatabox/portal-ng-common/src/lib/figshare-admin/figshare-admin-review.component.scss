@@ -7,6 +7,21 @@
   border-radius: var(--admin-radius, .375rem);
   overflow-wrap: anywhere;
   @include shared.controls;
+  .btn.btn-primary {
+    color: #fff;
+    background: var(--admin-ink, #333);
+    border-color: transparent;
+    font-family: inherit;
+    font-size: 14px;
+    font-weight: 600;
+    line-height: 1.2;
+    padding: 8px 14px;
+    border-radius: var(--admin-radius, 6px);
+    box-shadow: none;
+    &:hover, &:focus-visible { background: var(--admin-heading, #1b1b1b); }
+    &:focus-visible { outline: 2px solid var(--admin-ink, #333); outline-offset: 3px; }
+    &:disabled, &[aria-disabled="true"] { background: #60656b; opacity: 1; }
+  }
   :focus-visible { outline: 2px solid currentColor; outline-offset: 3px; }
   button:focus-visible, .form-control:focus-visible { outline-color: var(--admin-ink, #25272b); }
   > h3.h5 { font-size: max(1.1rem, 18px); margin-bottom: .75rem; }

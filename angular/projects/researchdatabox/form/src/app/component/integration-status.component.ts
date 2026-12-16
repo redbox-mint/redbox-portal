@@ -1,5 +1,5 @@
-import { Component, computed, effect, HostListener, inject, signal, OnDestroy } from '@angular/core';
-import { FormFieldBaseComponent } from '@researchdatabox/portal-ng-common';
+import { Component, computed, effect, HostListener, inject, signal, OnDestroy, viewChild } from '@angular/core';
+import { FigshareAdminPanelComponent, FormFieldBaseComponent } from '@researchdatabox/portal-ng-common';
 import { IntegrationStatusComponentName, IntegrationStatusFieldComponentConfigOutline } from '@researchdatabox/sails-ng-common';
 import { FormComponentEventBus, FormComponentEventType } from '../form-state';
 import { RecordService, IntegrationStatusItem, TranslationService } from '@researchdatabox/portal-ng-common';
@@ -51,16 +51,18 @@ import { RecordService, IntegrationStatusItem, TranslationService } from '@resea
                 }
                 @if (item.outcome; as outcome) {
                   <div class="rb-int-summary d-flex flex-wrap align-items-center">
-                    <span class="badge rb-int-badge" [ngClass]="reportBadge(item)">
-                      @if (outcome.severity === 'in-progress') {
-                        <i class="fa fa-spinner fa-pulse fa-fw" aria-hidden="true"></i>
-                      } @else if (outcome.severity === 'success') {
-                        <i class="fa fa-check fa-fw" aria-hidden="true"></i>
-                      } @else if (outcome.severity === 'error' || outcome.severity === 'warning') {
-                        <i class="fa fa-exclamation-triangle fa-fw" aria-hidden="true"></i>
-                      }
-                      {{ outcome.labelKey | i18next }}
-                    </span>
+                    @if (!adminReport || outcome.labelKey !== '@figshare-live-' + adminPanel()?.currentStatus()) {
+                      <span class="badge rb-int-badge" [ngClass]="reportBadge(item)">
+                        @if (outcome.severity === 'in-progress') {
+                          <i class="fa fa-spinner fa-pulse fa-fw" aria-hidden="true"></i>
+                        } @else if (outcome.severity === 'success') {
+                          <i class="fa fa-check fa-fw" aria-hidden="true"></i>
+                        } @else if (outcome.severity === 'error' || outcome.severity === 'warning') {
+                          <i class="fa fa-exclamation-triangle fa-fw" aria-hidden="true"></i>
+                        }
+                        {{ outcome.labelKey | i18next }}
+                      </span>
+                    }
                     <div>
                       <span class="fw-semibold d-block">{{ integrationLabel(item.integrationName) | i18next }}</span>
                       @if (!item.synthesized) {
@@ -137,7 +139,7 @@ import { RecordService, IntegrationStatusItem, TranslationService } from '@resea
           </ul>
           @if (canSeeTechnicalDetails() && technicalRows().length) {
             <div class="rb-int-technical-toggle border-top py-2 px-3">
-              <button type="button" class="btn btn-sm btn-link text-decoration-none"
+              <button type="button" class="btn btn-sm btn-link"
                 [attr.aria-expanded]="technicalOpen()"
                 aria-controls="integration-technical-details"
                 (click)="technicalOpen.set(!technicalOpen())">
@@ -249,6 +251,7 @@ export class IntegrationStatusComponent extends FormFieldBaseComponent<undefined
     return Array.from(this.siblings).find(field => field.permitsFigshare) === this;
   }
 
+  protected readonly adminPanel = viewChild(FigshareAdminPanelComponent);
   protected readonly oid = signal<string | null>(null);
   protected readonly integrations = signal<IntegrationStatusItem[]>([]);
   protected readonly technicalRows = computed(() => this.integrations().filter(item => !item.synthesized));
