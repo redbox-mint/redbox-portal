@@ -163,8 +163,11 @@ async function indexExistingBindings(app: Sails.Application, inspectOnly: boolea
 export async function inspectFigsharePersistence(app: Sails.Application) {
   const reports = await preflight.inspect(app);
   const pending = reports.find(report => report.name === 'oid_1_namespaceKey_1')!;
-  if (pending.index === 'ready' && (await persistenceOperation(app, () => indexExistingBindings(app, true))))
-    pending.index = 'conflicting';
+  if (pending.index === 'ready' && (await persistenceOperation(app, () => indexExistingBindings(app, true)))) {
+    // Index creation can finish before the binding backfill. Keep startup blocked,
+    // but let deployment ensure resume work that needs no index conflict resolution.
+    pending.index = 'missing';
+  }
   return reports;
 }
 

@@ -6,6 +6,7 @@ import type { AddressInfo } from 'node:net';
 import type { Db, MongoClient as MongoClientType } from 'mongodb';
 import type {FigshareSyncRepository} from '../../src/persistence/figshare/FigshareSyncRepository';
 import * as persistence from '../../src/persistence/runtime';
+import { prepareSelectedPersistenceIndexes } from '../../src/persistence/maintenance';
 import type { Agenda } from 'agenda';
 import { of } from 'rxjs';
 import { articleReferenceLookup } from '../fixtures/figshare-admin.fixtures';
@@ -1026,6 +1027,81 @@ mongoDescribe('Figshare durable worker against Mongo and controlled HTTP', funct
     assert.equal(after?.revision, before!.revision + 1);
     assert.equal(after?.articleKey, '55');
     assert.equal((await rows.findOne({ oid: 'historical' }, { promoteValues: false }))?.articleId._bsontype, 'Double');
+  });
+
+  describe('deployment index maintenance', () => {
+    const oid = 'interrupted-backfill';
+    const indexName = 'oid_1_namespaceKey_1';
+    const rows = () => db.collection('figsharesync');
+    const read = () => rows().findOne({ oid }, { promoteValues: false });
+    const prepare = (mode: 'inspect' | 'ensure') => prepareSelectedPersistenceIndexes(owner!, mode);
+    const storage = () => connection.db(db.databaseName + '_storage');
+
+    beforeEach(async function () {
+      // Deployment prepares every persistence group across both fresh databases.
+      this.timeout(60000);
+      await persistence.cleanupPersistence(owner!);
+      const url = new URL(process.env.FIGSHARE_TEST_MONGO_URI!);
+      url.pathname = '/' + storage().databaseName;
+      Object.assign(owner!.config.datastores, { redboxStorage: { url: url.toString() } });
+      assert.equal((await prepare('ensure')).ready, true);
+      await persistence.initializeFigsharePersistence(owner!);
+      store = persistence.getFigshareSyncRepository(owner!);
+      // Reproduce an interruption after DDL with a legacy binding still unindexed.
+      await historicalBinding(oid, new Double(55));
+      await persistence.cleanupPersistence(owner!);
+    });
+
+    afterEach(async () => {
+      await storage().dropDatabase();
+    });
+
+    it('resumes pending binding backfill through deployment ensure and restarts without rewriting BSON', async () => {
+      const before = await read();
+      assert.ok(before);
+      const indexes = await rows().indexes();
+      assert.ok(indexes.some(index => index.name === indexName));
+      const inspection = await prepare('inspect');
+      assert.equal(inspection.ready, false);
+      assert.deepEqual(inspection.groups.filter(group => group.index !== 'ready').map(group =>
+        [group.group, group.name, group.index]), [['figshare', indexName, 'missing']]);
+      await assert.rejects(persistence.initializeFigsharePersistence(owner!), /not ready/);
+      assert.deepEqual(await read(), before);
+      assert.deepEqual(await rows().indexes(), indexes);
+
+      assert.equal((await prepare('ensure')).ready, true);
+      const after = await read();
+      assert.ok(after);
+      assert.equal(after.articleKey, '55');
+      assert.equal(after.namespaceKey, config.connection.baseUrl);
+      assert.equal(Number(after.revision), Number(before.revision) + 1);
+      assert.equal(after.articleId._bsontype, 'Double');
+      assert.deepEqual(after.articleId, before.articleId);
+      assert.deepEqual(after.binding, before.binding);
+      assert.equal((await prepare('ensure')).ready, true);
+      assert.deepEqual(await read(), after);
+      await persistence.cleanupPersistence(owner!);
+      await persistence.initializeFigsharePersistence(owner!);
+      const active = persistence.getFigshareSyncRepository(owner!);
+      assert.equal((await active.get(oid))?.articleId, '55');
+      assert.deepEqual(await read(), after);
+    });
+
+    it('blocks deployment ensure on a physical index conflict without backfilling historical rows', async () => {
+      await rows().dropIndex(indexName);
+      await rows().createIndex({ oid: 1, namespaceKey: 1 }, { name: indexName });
+      const before = await read();
+      assert.ok(before);
+      const indexes = await rows().indexes();
+      for (const mode of ['inspect', 'ensure'] as const) {
+        const result = await prepare(mode);
+        assert.equal(result.ready, false);
+        assert.ok(result.groups.some(group =>
+          group.group === 'figshare' && group.name === indexName && group.index === 'conflicting'));
+        assert.deepEqual(await read(), before);
+        assert.deepEqual(await rows().indexes(), indexes);
+      }
+    });
   });
 
   it('withholds source acknowledgement on a lost import reply or an incomplete per-kind reread', async () => {
