@@ -20,6 +20,7 @@
 import { Observable, of, from } from 'rxjs';
 import { concatMap, last } from 'rxjs/operators';
 import { hasFieldEditPermission } from '../records/FieldEditPermission';
+import { readParent, validateLink, type LinkOptions } from '../records/RelatedRecordAccess';
 import { checkedSavedRecord } from '../records/SavedRecord';
 import { normalizeCalendarDate } from '../CalendarDate';
 import { RBValidationError, type RBValidationProblemKind } from '../model/RBValidationError';
@@ -874,63 +875,16 @@ export namespace Services {
      * related/parent record referenced by one of `options.parentOidPaths`.
      */
     public async requireRelatedRecordEditAccess(
-      _oid: string,
+      oid: string,
       record: RecordLike,
       options: Record<string, unknown>,
       user: UserLike
     ) {
-      const parentOidPaths = normalizeStringList(_.get(options, 'parentOidPaths'));
-      const paths = parentOidPaths.length > 0 ? parentOidPaths : ['metadata.parentOid'];
-      const allowedTypes = normalizeStringList(_.get(options, 'parentRecordType'));
-      const requireParent = String(_.get(options, 'requireParent', true)) !== 'false';
-      const errorLanguageCode =
-        nonBlankString(_.get(options, 'errorLanguageCode')) ?? '@related-record-edit-access-denied';
-      const errorCode = nonBlankString(_.get(options, 'errorCode')) ?? 'parent-access';
-      const errorPointer = nonBlankString(_.get(options, 'errorPointer')) ?? toJsonPointer(paths[0]);
-
-      const failAccess = (): never => {
-        const detail = translateKey(errorLanguageCode);
-        throw new RBValidationError({
-          message: detail,
-          problemKind: 'authorization',
-          displayErrors: [
-            {
-              code: errorCode,
-              title: errorLanguageCode.startsWith('@') ? errorLanguageCode : '@record-save-authorization-failed',
-              detail,
-              source: { pointer: errorPointer },
-            },
-          ],
-        });
-      };
-
-      const found = extractRelatedOid(record, paths);
-      if (!found) {
-        if (requireParent) {
-          failAccess();
-        }
-        return record;
-      }
-
-      const brandId = nonBlankString(_.get(record, 'metaMetadata.brandId'));
-      const brand = brandId ? BrandingService.getBrandById(brandId) : undefined;
-      const parent = await RecordsService.getMeta(found.oid);
-      const parentType = nonBlankString(_.get(parent, 'metaMetadata.type'));
-      const parentBrandId = nonBlankString(_.get(parent, 'metaMetadata.brandId'));
-      const roles = Array.isArray(user?.roles) ? user.roles : [];
-
-      if (
-        !brand ||
-        !user ||
-        !parent ||
-        parentBrandId !== brand.id ||
-        (allowedTypes.length > 0 && (!parentType || !allowedTypes.includes(parentType))) ||
-        !RecordsService.hasEditAccess(brand, user, roles, parent)
-      ) {
-        failAccess();
-      }
-
-      return record;
+      return readParent({
+        get records() { return RecordsService; },
+        brand: id => BrandingService.getBrandById(id),
+        translation: { t: translateKey },
+      }, 'requireEdit', oid, record, options, user);
     }
 
     /**
@@ -1151,117 +1105,12 @@ export namespace Services {
       options: Record<string, unknown>,
       user?: UserLike
     ) {
-      const parentOidPaths = normalizeStringList(_.get(options, 'parentOidPaths'));
-      const paths = parentOidPaths.length > 0 ? parentOidPaths : ['metadata.parentOid'];
-      const allowedTypes = normalizeStringList(_.get(options, 'parentRecordType'));
-      const requiredAccess = Object.hasOwn(options, 'requiredAccess') ? options.requiredAccess : 'view';
-      if (requiredAccess !== 'view' && requiredAccess !== 'edit') {
-        throw invalidHookConfiguration('hydrateFromRelatedRecord: requiredAccess must be "view" or "edit".');
-      }
-      const requireParent = String(_.get(options, 'requireParent', true)) !== 'false';
-      const errorLanguageCode =
-        nonBlankString(_.get(options, 'errorLanguageCode')) ?? '@related-record-access-denied';
-      const errorCode = nonBlankString(_.get(options, 'errorCode')) ?? 'parent-access';
-      const errorPointer = nonBlankString(_.get(options, 'errorPointer')) ?? toJsonPointer(paths[0]);
-      const mappings = (_.get(options, 'mappings', []) ?? []) as Array<{
-        to?: string;
-        from?: string | string[];
-        value?: unknown;
-        template?: string;
-        trim?: boolean;
-      }>;
-
-      const failAccess = (): never => {
-        const detail = translateKey(errorLanguageCode);
-        throw new RBValidationError({
-          message: detail,
-          problemKind: 'authorization',
-          displayErrors: [
-            {
-              code: errorCode,
-              title: errorLanguageCode.startsWith('@') ? errorLanguageCode : '@record-save-authorization-failed',
-              detail,
-              source: { pointer: errorPointer },
-            },
-          ],
-        });
-      };
-
-      const found = extractRelatedOid(record, paths);
-      if (!found) {
-        if (requireParent) {
-          failAccess();
-        }
-        return record;
-      }
-
-      const brandId = nonBlankString(_.get(record, 'metaMetadata.brandId'));
-      const brand = brandId ? BrandingService.getBrandById(brandId) : undefined;
-      const parent = await RecordsService.getMeta(found.oid);
-      const parentBrandId = nonBlankString(_.get(parent, 'metaMetadata.brandId'));
-      const parentType = nonBlankString(_.get(parent, 'metaMetadata.type'));
-      const roles = Array.isArray(user?.roles) ? user.roles : [];
-      const hasAccess =
-        Boolean(brand && user && parent) &&
-        (requiredAccess === 'edit'
-          ? RecordsService.hasEditAccess(brand!, user!, roles, parent)
-          : RecordsService.hasViewAccess(brand!, user!, roles, parent));
-
-      if (
-        !brand ||
-        !user ||
-        !parent ||
-        parentBrandId !== brand.id ||
-        (allowedTypes.length > 0 && (!parentType || !allowedTypes.includes(parentType))) ||
-        !hasAccess
-      ) {
-        failAccess();
-      }
-
-      const configuredPortal = nonBlankString(_.get(sails?.config, 'auth.defaultPortal')) ?? 'rdmp';
-      for (const mapping of mappings) {
-        const targetPath = nonBlankString(mapping?.to);
-        if (!targetPath) continue;
-
-        if (typeof mapping.template === 'string') {
-          const compiled = _.template(mapping.template, {
-            imports: {
-              _,
-              encodeURIComponent,
-            },
-          });
-          const rendered = compiled({
-            oid,
-            record,
-            parent,
-            parentOid: found.oid,
-            brand,
-            defaultPortal: configuredPortal,
-          });
-          _.set(record as Record<string, unknown>, targetPath, rendered);
-        } else if (mapping.from !== undefined) {
-          const sourcePaths = normalizeStringList(mapping.from);
-          let resolved: unknown;
-          for (const sourcePath of sourcePaths) {
-            const raw = _.get(parent, sourcePath);
-            if (mapping.trim) {
-              const trimmed = nonBlankString(raw);
-              if (trimmed !== undefined) {
-                resolved = trimmed;
-                break;
-              }
-            } else if (raw !== undefined) {
-              resolved = structuredClone(raw);
-              break;
-            }
-          }
-          _.set(record as Record<string, unknown>, targetPath, mapping.trim ? (resolved ?? '') : resolved);
-        } else if (Object.hasOwn(mapping, 'value')) {
-          _.set(record as Record<string, unknown>, targetPath, structuredClone(mapping.value));
-        }
-      }
-
-      return record;
+      return readParent({
+        get records() { return RecordsService; },
+        brand: id => BrandingService.getBrandById(id),
+        translation: { t: translateKey },
+        get defaultPortal() { return nonBlankString(_.get(sails?.config, 'auth.defaultPortal')); },
+      }, 'hydrate', oid, record, options, user);
     }
 
     /**
@@ -1358,32 +1207,19 @@ export namespace Services {
     }
 
     /** Require a linked record of the configured type to be visible in the same brand. */
-    public async validateRelatedRecordAccess(oid: string, record: RecordLike, options: {
-      field: string;
-      recordType: string;
-      requiredErrorCode: string;
-      errorCode: string;
-      skipIfUnchanged?: boolean;
-    }, user: UserLike) {
-      const readOid = (source: unknown): string => {
-        const value: unknown = _.get(source, options.field);
-        const candidate = _.isPlainObject(value) ? _.get(value, 'oid') ?? _.get(value, 'redboxOid') : value;
-        return typeof candidate === 'string' ? candidate.trim() : '';
-      };
-      const relatedOid = readOid(record);
-      if (!relatedOid) throw this.fieldGuardError(options.requiredErrorCode, options.field);
-      const original = options.skipIfUnchanged && oid ? await RecordsService.getMeta(oid) : undefined;
-      if (original && relatedOid === readOid(original)) return record;
-
-      const brandId = _.get(original ?? record, 'metaMetadata.brandId');
-      const brand = typeof brandId === 'string' ? BrandingService.getBrandById(brandId) : undefined;
-      const related = await RecordsService.getMeta(relatedOid);
-      if (!brand || !related || related.metaMetadata?.brandId !== brand.id ||
-          related.metaMetadata.type !== options.recordType ||
-          !RecordsService.hasViewAccess(brand, user, user?.roles ?? [], related)) {
-        throw this.fieldGuardError(options.errorCode, options.field, 'authorization');
-      }
-      return record;
+    public async validateRelatedRecordAccess(
+      oid: string,
+      record: RecordLike,
+      options: LinkOptions,
+      user: UserLike,
+      _response?: unknown,
+      context?: RecordHookPreContext
+    ) {
+      return validateLink({
+        get records() { return RecordsService; },
+        brand: id => BrandingService.getBrandById(id),
+        translation: { t: translateKey },
+      }, oid, record, options, user, context);
     }
 
   }

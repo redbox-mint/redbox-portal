@@ -19,6 +19,7 @@
 
 import { Observable, of, from } from 'rxjs';
 import { concatMap, last } from 'rxjs/operators';
+import { readParent, validateLink, type LinkOptions, type RelatedRecords } from './RelatedRecordAccess';
 import { checkedSavedRecord } from './SavedRecord';
 import { normalizeCalendarDateInZone } from '../CalendarDate';
 import { RBValidationError, type RBValidationProblemKind } from '../model/RBValidationError';
@@ -73,7 +74,8 @@ function invalidHookConfiguration(message: string): RBValidationError {
 export interface WorkflowTriggersInput {
   readonly calendarTimeZone?: string;
   readonly log: ILogger;
-  readonly records: Pick<RecordsService, 'getMeta' | 'updateMetaInternal'>;
+  readonly defaultPortal?: string;
+  readonly records: RelatedRecords & Pick<RecordsService, 'updateMetaInternal'>;
   readonly translation: {
     t(key: string, context?: Record<string, unknown>, langCode?: string, brandingName?: string): string;
     tInter(key: string, context?: Record<string, unknown> | null, langCode?: string): string;
@@ -635,6 +637,35 @@ export namespace Services {
         _.set(record, segments, day);
       }
       return record;
+    }
+
+    public async requireRelatedRecordEditAccess(
+      oid: string,
+      record: RecordLike,
+      options: Record<string, unknown>,
+      user: UserLike
+    ) {
+      return readParent(this.input, 'requireEdit', oid, record, options, user);
+    }
+
+    public async hydrateFromRelatedRecord(
+      oid: string,
+      record: RecordLike,
+      options: Record<string, unknown>,
+      user?: UserLike
+    ) {
+      return readParent(this.input, 'hydrate', oid, record, options, user);
+    }
+
+    public async validateRelatedRecordAccess(
+      oid: string,
+      record: RecordLike,
+      options: LinkOptions,
+      user: UserLike,
+      _response?: unknown,
+      context?: RecordHookPreContext
+    ) {
+      return validateLink(this.input, oid, record, options, user, context);
     }
   }
 }
