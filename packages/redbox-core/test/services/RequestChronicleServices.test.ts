@@ -410,6 +410,8 @@ describe('Request chronicles in services', () => {
   for (const context of ['http', 'background'] as const) {
     it(`excludes related-template configuration and exception excerpts during ${context} failures`, async () => {
       const original = Reflect.get(globalThis, 'RecordsService');
+      const originalBranding = Reflect.get(globalThis, 'BrandingService');
+      Reflect.set(globalThis, 'BrandingService', { getBrandById: () => ({ id: 'brand' }) });
       const marker = 'PRIVATE RELATED TEMPLATE CONTENT';
       const update = sinon.stub();
       Reflect.set(globalThis, 'RecordsService', {
@@ -454,6 +456,7 @@ describe('Request chronicles in services', () => {
         } else sinon.assert.calledOnceWithMatch(logger.error, { info: { triggerRelatedRecordOid: 'target-oid' } });
       } finally {
         Reflect.set(globalThis, 'RecordsService', original);
+        Reflect.set(globalThis, 'BrandingService', originalBranding);
       }
     });
 

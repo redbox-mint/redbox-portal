@@ -20,18 +20,17 @@
 import { Observable, of, from } from 'rxjs';
 import { concatMap, last } from 'rxjs/operators';
 import { hasFieldEditPermission } from '../records/FieldEditPermission';
+import { runRelatedTemplates } from '../records/RelatedRecordTemplates';
 import { readParent, validateLink, type LinkOptions } from '../records/RelatedRecordAccess';
 import { checkedSavedRecord } from '../records/SavedRecord';
 import { normalizeCalendarDate } from '../CalendarDate';
 import { RBValidationError, type RBValidationProblemKind } from '../model/RBValidationError';
 import { IntegrationAuditAction, IntegrationAuditName } from '../model/storage/IntegrationAuditModel';
-import { BrandingModel } from '../model/storage/BrandingModel';
 import { RecordModel } from '../model/storage/RecordModel';
 import { Services as services } from '../CoreService';
 import { PopulateExportedMethods } from '../decorator/PopulateExportedMethods.decorator';
 import { momentShim as moment } from '../shims/momentShim';
 import numeral from 'numeral';
-import { createRecordMetadataDelta } from '../RecordsService';
 import type { RecordHookPreContext } from './record-hooks/coordinator';
 
 function toJsonPointer(fieldPath: string): string {
@@ -717,157 +716,11 @@ export namespace Services {
       options: Record<string, unknown>,
       user: UserLike
     ) {
-      if (this.metTriggerCondition(relatedOid, relatedRecord as Record<string, unknown>, options) === 'true') {
-        const templates = (_.get(options, 'templates', []) ?? []) as Array<Record<string, unknown>>;
-        this.updateChronicle({ triggerRelatedRecordOid: relatedOid, triggerTemplateCount: templates.length });
-
-        const pathToRelatedOid = String(_.get(options, 'pathToRelatedOid', ''));
-        const innerPathToRelatedOid = String(_.get(options, 'innerPathToRelatedOid', ''));
-        const runPreSaveTriggers = Boolean(_.get(options, 'runPreSaveTriggers', false));
-        const runPostSaveTriggers = Boolean(_.get(options, 'runPostSaveTriggers', false));
-        const parseObject = Boolean(_.get(options, 'parseObject', false));
-        const oidStringOrArray = _.get(relatedRecord, pathToRelatedOid, '');
-        let record: RecordLike | null = null;
-        const oidList: string[] = [];
-
-        if (!_.isArray(oidStringOrArray) && _.isString(oidStringOrArray)) {
-          oidList.push(oidStringOrArray);
-        } else if (_.isArray(oidStringOrArray)) {
-          if (innerPathToRelatedOid != '') {
-            for (const oidObj of oidStringOrArray) {
-              const tmpOid = _.get(oidObj, innerPathToRelatedOid, '');
-              if (tmpOid != '' && _.isString(tmpOid)) {
-                oidList.push(tmpOid);
-              }
-            }
-          } else {
-            for (const oid of oidStringOrArray) {
-              if (_.isString(oid)) {
-                oidList.push(oid);
-              }
-            }
-          }
-        }
-
-        if (!_.isEmpty(oidList)) {
-          for (const oid of oidList) {
-            let templateIndex: number | undefined;
-            let phase: 'lookup' | 'template' | 'brand' | 'save' = 'lookup';
-            let saveOutcome: string | undefined;
-            try {
-              record = await RecordsService.getMeta(oid);
-              if (_.isObject(record)) {
-                const previousMetadata = _.cloneDeep(_.get(record, 'metadata', {}));
-                phase = 'template';
-                _.each(templates, (templateConfig: Record<string, unknown>, index: number) => {
-                  templateIndex = index;
-                  const imports = _.extend(
-                    {
-                      moment: moment,
-                      numeral: numeral,
-                    },
-                    this
-                  );
-                  const templateImportsData = {
-                    imports: imports,
-                  };
-                  const templateData = {
-                    oid: oid,
-                    record: record,
-                    user: user,
-                    options: options,
-                  };
-                  const templateValue = templateConfig.template;
-                  let templateFn: ((data: Record<string, unknown>) => string) | null = null;
-                  if (_.isString(templateValue)) {
-                    templateFn = _.template(templateValue, { imports: templateImportsData });
-                  } else if (_.isFunction(templateValue)) {
-                    templateFn = templateValue as (data: Record<string, unknown>) => string;
-                  }
-                  if (!templateFn) {
-                    throw new Error('Template is not a string or function');
-                  }
-                  const data = templateFn(templateData as Record<string, unknown>);
-                  const fieldPath = String(_.get(templateConfig, 'field', ''));
-                  if (parseObject) {
-                    const obj = JSON.parse(data);
-                    _.set(record as Record<string, unknown>, fieldPath, obj);
-                  } else {
-                    _.set(record as Record<string, unknown>, fieldPath, data);
-                  }
-                });
-                templateIndex = undefined;
-                phase = 'brand';
-                const brandId = _.get(record, 'metaMetadata.brandId', '') as string;
-                if (_.isEmpty(brandId)) {
-                  throw new RBValidationError({
-                    message: 'Brand id not found for related record',
-                    displayErrors: [{ title: 'Processing failed', meta: { oid: oid, relatedOid: relatedOid } }],
-                  });
-                }
-                const brand: BrandingModel = BrandingService.getBrandById(brandId);
-
-                phase = 'save';
-                const response = await RecordsService.updateMetaInternal({
-                  actor: { kind: 'service', id: 'TriggerService.runTemplatesOnRelatedRecord' },
-                  authorization: { kind: 'service' },
-                  mutationClass: 'full-record',
-                  brand,
-                  oid,
-                  record,
-                  user,
-                  triggerPreSaveTriggers: runPreSaveTriggers,
-                  triggerPostSaveTriggers: runPostSaveTriggers,
-                  metadata: createRecordMetadataDelta(previousMetadata, _.get(record, 'metadata', {})),
-                  metadataMode: 'pre-applied',
-                });
-                saveOutcome = response.outcome;
-                if (!response.wasPersisted()) {
-                  throw new Error('Related record was not persisted');
-                }
-                if (response.outcome === 'saved-with-warnings') {
-                  this.updateChronicle(
-                    {
-                      triggerRelatedRecordOid: oid,
-                      triggerTemplateOutcome: 'saved-with-warnings',
-                      triggerSaveRequestId: response.requestId,
-                    },
-                    [],
-                    'warn'
-                  );
-                }
-              } else {
-                this.updateChronicle({ triggerTemplateOutcome: 'record-missing' });
-              }
-            } catch (cause) {
-              // Template source and exception excerpts can contain private record or user values.
-              const error = new RBValidationError({
-                message:
-                  phase === 'template'
-                    ? `Failed to run one of the string templates for oid ${oid} relatedOid ${relatedOid}`
-                    : `Failed to process related record for oid ${oid} relatedOid ${relatedOid} during ${phase}`,
-                displayErrors: [{ title: 'Processing failed', meta: { oid: oid, relatedOid: relatedOid } }],
-              });
-              this.updateChronicle(
-                {
-                  triggerRelatedRecordOid: oid,
-                  triggerTemplateSourceOid: relatedOid,
-                  triggerTemplateOutcome: 'failed',
-                  triggerTemplatePhase: phase,
-                  triggerTemplateIndex: templateIndex,
-                  triggerTemplateErrorType: cause instanceof Error ? cause.constructor.name : typeof cause,
-                  triggerTemplateSaveOutcome: saveOutcome,
-                },
-                [error]
-              );
-              throw error;
-            }
-          }
-        } else {
-          this.updateChronicle({ triggerTemplateOutcome: 'no-related-records' });
-        }
-      }
-      return relatedRecord;
+      if (this.metTriggerCondition(relatedOid, relatedRecord, options) !== 'true') return relatedRecord;
+      return runRelatedTemplates({
+        get records() { return RecordsService; },
+        brand: id => BrandingService.getBrandById(id),
+      }, relatedOid, relatedRecord, options, user, this.updateChronicle.bind(this));
     }
 
     /**

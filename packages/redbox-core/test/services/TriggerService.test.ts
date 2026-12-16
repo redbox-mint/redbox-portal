@@ -556,6 +556,7 @@ describe('TriggerService', function () {
       };
 
       sinon.stub(TriggerService, 'metTriggerCondition').returns('true');
+      (BrandingService.getBrandById as sinon.SinonStub).returns({ id: 'brand-1' });
       (global as any).RecordsService.getMeta.resolves(relatedMeta);
       (global as any).RecordsService.updateMetaInternal.resolves({
         outcome: 'saved-with-warnings',

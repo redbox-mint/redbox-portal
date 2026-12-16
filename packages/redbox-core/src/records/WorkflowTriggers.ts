@@ -19,6 +19,7 @@
 
 import { Observable, of, from } from 'rxjs';
 import { concatMap, last } from 'rxjs/operators';
+import { runRelatedTemplates } from './RelatedRecordTemplates';
 import { readParent, validateLink, type LinkOptions, type RelatedRecords } from './RelatedRecordAccess';
 import { checkedSavedRecord } from './SavedRecord';
 import { normalizeCalendarDateInZone } from '../CalendarDate';
@@ -637,6 +638,16 @@ export namespace Services {
         _.set(record, segments, day);
       }
       return record;
+    }
+
+    public async runTemplatesOnRelatedRecord(
+      relatedOid: string,
+      relatedRecord: RecordLike,
+      options: Record<string, unknown>,
+      user: UserLike
+    ) {
+      if (this.metTriggerCondition(relatedOid, relatedRecord, options) !== 'true') return relatedRecord;
+      return runRelatedTemplates(this.input, relatedOid, relatedRecord, options, user, this.updateChronicle.bind(this));
     }
 
     public async requireRelatedRecordEditAccess(
