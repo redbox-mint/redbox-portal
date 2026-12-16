@@ -113,8 +113,12 @@ export interface DisplayRecordType {
 /** Read the actual declarations once, including inherited or non-enumerable model accessors. */
 export function snapshotRelatedForm(form: FormConfigFrame | undefined): FormConfigFrame | undefined {
   if (!form) return form;
-  const { componentDefinitions, ...rest } = form;
-  return { ...rest, componentDefinitions };
+  // Read model getters on their original receiver. Keep unrelated accessors lazy
+  // and all enumerable data visible to the bounded fingerprint.
+  const descriptors = Object.getOwnPropertyDescriptors(form);
+  descriptors.componentDefinitions = { value: form.componentDefinitions, enumerable: true };
+  descriptors.type = { value: form.type, enumerable: true };
+  return Object.create(Object.prototype, descriptors);
 }
 
 /** Uses RR-08's bounded configuration-digest cache; never expands forms per row/save. */

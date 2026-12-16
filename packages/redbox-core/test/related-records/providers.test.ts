@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { of, throwError } from 'rxjs';
+import { buildRecordRelationId } from '../../src/config/recordtype.config';
 import type { FormConfigFrame } from '@researchdatabox/sails-ng-common';
 import { BrandingModel } from '../../src/model/storage/BrandingModel';
 import { UserModel } from '../../src/model/storage/UserModel';
@@ -294,5 +295,60 @@ describe('related form declaration and batch selection consistency', () => {
     const row = { metaMetadata: { get form() { return assert.fail('unused form'); } } };
     await assertRelatedDisplayBatchAllowed([row], undefined, f.input);
     assert.equal(f.calls.length, 0);
+  });
+});
+
+describe('related form model properties', () => {
+  for (const kind of ['inherited', 'hidden', 'enumerable']) {
+    it(`binds generated relation IDs using the original ${kind} type getter`, async () => {
+      const f = fixture(kind);
+      Reflect.deleteProperty(f.relation, 'id');
+      const relationId = buildRecordRelationId(f.type.name, f.relation);
+      let typeReads = 0, componentReads = 0;
+      class ApplicationForm {
+        #type = f.type.name;
+        #components: FormConfigFrame['componentDefinitions'] = [{
+          name: 'copy', component: { class: 'SimpleInputComponent' }, relatedDisplay: { relationId },
+        }];
+        name = kind;
+        get type() { typeReads++; return this.#type; }
+        get componentDefinitions() { componentReads++; return this.#components; }
+      }
+      const model = new ApplicationForm();
+      if (kind !== 'inherited') {
+        Object.defineProperty(model, 'type', {
+          ...Object.getOwnPropertyDescriptor(ApplicationForm.prototype, 'type'),
+          enumerable: kind === 'enumerable',
+        });
+      }
+      const configuration = Object.freeze(model);
+      f.input.forms.getFormByName = () => of({ configuration });
+      assert.equal(await f.project('api'), f.record.metadata);
+      await assert.rejects(f.project('api', '/copy'), UnsupportedCalculatedSource);
+      const contract = await loadRelatedDisplayContract(f.type, f.brand.id, kind, undefined, f.input);
+      assert.equal(contract?.displayTargets[0].relationId, relationId);
+      assert.deepEqual([typeReads, componentReads], [3, 3]);
+    });
+  }
+
+  for (const key of ['domId', 'editCssClasses', 'validators']) {
+    it(`leaves the ${key} accessor unused during projection and display loading`, async () => {
+      const f = fixture(key);
+      Object.defineProperty(f.configuration, key, {
+        enumerable: true,
+        get() { throw new Error(`unexpected read of ${key}`); },
+      });
+      Object.freeze(f.configuration);
+      assert.equal(await f.project('api'), f.record.metadata);
+      const contract = await loadRelatedDisplayContract(f.type, f.brand.id, key, undefined, f.input);
+      assert.equal(contract?.displayTargets[0].metadataPointer, '/copy');
+    });
+  }
+
+  it('keeps unrelated enumerable data within the form fingerprint budget', async () => {
+    const f = fixture('large');
+    f.configuration.domId = 'x'.repeat(1_048_576);
+    await assert.rejects(loadRelatedDisplayContract(f.type, f.brand.id, 'large', undefined, f.input),
+      { code: 'related-display-contract-invalid' });
   });
 });
