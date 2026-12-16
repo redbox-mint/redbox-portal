@@ -54,13 +54,13 @@ import {
   type RecordSaveOperation,
   type RecordSaveResponse,
 } from '../RecordSaveResponse';
+import { HarvestHistory } from '../queries/HarvestHistory';
+import { toRunModel, toChunkModel, toEventModel } from '../queries/harvestModels';
 import { getHarvestRepositories } from '../persistence/runtime';
 import type {
   HarvestRunRow,
   HarvestChunkRow as HarvestRunChunkRow,
   HarvestEventRow as HarvestRecordEventRow,
-  HarvestRunFilter,
-  HarvestEventFilter,
 } from '../persistence/harvest/HarvestRepositories';
 import type { StorageService } from '../StorageService';
 
@@ -347,79 +347,15 @@ export namespace Services {
     }
 
     private toRunModel(row: HarvestRunRow): HarvestRunModel {
-      return new HarvestRunModel({
-        id: row.id,
-        sourceRunId: String(row.sourceRunId ?? ''),
-        brandId: String(row.brandId ?? ''),
-        recordType: String(row.recordType ?? ''),
-        sourceName: String(row.sourceName ?? ''),
-        sourceUri: row.sourceUri ? String(row.sourceUri) : undefined,
-        status: (row.status as HarvestRunStatus) ?? HarvestRunStatus.running,
-        startedAt: String(row.startedAt ?? ''),
-        completedAt: row.completedAt ? String(row.completedAt) : undefined,
-        startedBy: row.startedBy ? String(row.startedBy) : undefined,
-        lastChunkAt: row.lastChunkAt ? String(row.lastChunkAt) : undefined,
-        totalProcessed: Number(row.totalProcessed ?? 0),
-        created: Number(row.created ?? 0),
-        updated: Number(row.updated ?? 0),
-        deleted: Number(row.deleted ?? 0),
-        unchanged: Number(row.unchanged ?? 0),
-        failed: Number(row.failed ?? 0),
-        chunksProcessed: Number(row.chunksProcessed ?? 0),
-        duplicateChunks: Number(row.duplicateChunks ?? 0),
-        historyRetention: row.historyRetention,
-        metadata: (row.metadata as Record<string, unknown> | undefined) ?? undefined,
-      });
+      return toRunModel(row);
     }
 
     private toChunkModel(row: HarvestRunChunkRow, duplicateOverride?: boolean): HarvestRunChunkModel {
-      return new HarvestRunChunkModel({
-        id: row.id,
-        runId: String(row.runId ?? ''),
-        brandId: String(row.brandId ?? ''),
-        recordType: String(row.recordType ?? ''),
-        sourceRunId: String(row.sourceRunId ?? ''),
-        contentHash: String(row.contentHash ?? ''),
-        attempt: Number(row.attempt ?? 1),
-        chunkIndex: row.chunkIndex == null ? undefined : Number(row.chunkIndex),
-        chunkLabel: row.chunkLabel ? String(row.chunkLabel) : undefined,
-        totalExpected: row.totalExpected == null ? undefined : Number(row.totalExpected),
-        status: (row.status as HarvestChunkStatus) ?? HarvestChunkStatus.processed,
-        recordCount: Number(row.recordCount ?? 0),
-        totalProcessed: Number(row.totalProcessed ?? 0),
-        created: Number(row.created ?? 0),
-        updated: Number(row.updated ?? 0),
-        deleted: Number(row.deleted ?? 0),
-        unchanged: Number(row.unchanged ?? 0),
-        failed: Number(row.failed ?? 0),
-        duplicate: duplicateOverride ?? Boolean(row.duplicate),
-        submittedAt: String(row.submittedAt ?? ''),
-        completedAt: row.completedAt ? String(row.completedAt) : undefined,
-        errorMessage: row.errorMessage ? String(row.errorMessage) : undefined,
-        responseSummary: (row.responseSummary as Record<string, unknown> | undefined) ?? undefined,
-      });
+      return toChunkModel(row, duplicateOverride);
     }
 
     private toEventModel(row: HarvestRecordEventRow): HarvestRecordEventModel {
-      const outcome = (row.outcome as HarvestOutcome) ?? HarvestOutcome.failed;
-      return new HarvestRecordEventModel({
-        id: row.id,
-        runId: String(row.runId ?? ''),
-        chunkId: String(row.chunkId ?? ''),
-        brandId: String(row.brandId ?? ''),
-        recordType: String(row.recordType ?? ''),
-        sourceRunId: String(row.sourceRunId ?? ''),
-        harvestId: String(row.harvestId ?? ''),
-        oid: row.oid ? String(row.oid) : undefined,
-        operation: (row.operation as HarvestOperation) ?? HarvestOperation.upsert,
-        outcome,
-        status: row.status == null ? outcome !== HarvestOutcome.failed : Boolean(row.status),
-        message: row.message ? String(row.message) : undefined,
-        details: row.details ? String(row.details) : undefined,
-        errorCode: row.errorCode ? String(row.errorCode) : undefined,
-        recordSnapshot: (row.recordSnapshot as Record<string, unknown> | undefined) ?? undefined,
-        createdAt: String(row.createdAt ?? ''),
-      });
+      return toEventModel(row);
     }
 
     private harvestStorage(): StorageService {
@@ -1851,98 +1787,24 @@ export namespace Services {
       }
     }
 
+    private history(): HarvestHistory {
+      return new HarvestHistory(getHarvestRepositories(), this);
+    }
+
     public async getStatistics(brand: BrandingModel): Promise<HarvestRunStatistics> {
-      const brandId = this.resolveBrandId(brand);
-      if (!brandId) {
-        throw new HarvestRunServiceError('Brand is required for harvest run statistics.');
-      }
-      const now = new Date();
-      const startedAt = {
-        '>=': new Date(now.getTime() - 7 * 24 * 60 * 60 * 1000).toISOString(),
-        '<=': now.toISOString(),
-      };
-      // Count in the database; fetch only the newest successful completion.
-      // Statuses match the list badges exactly, including the separate warning states.
-      const runsLast7Days = await getHarvestRepositories().runs.countRuns({ brandId, startedAt });
-      const failedLast7Days = await getHarvestRepositories().runs.countRuns({ brandId, startedAt, status: HarvestRunStatus.failed });
-      const runningNow = await getHarvestRepositories().runs.countRuns({ brandId, status: HarvestRunStatus.running });
-      const last = await getHarvestRepositories().runs.latestSuccess(brandId, now.toISOString());
-      return {
-        runsLast7Days,
-        failedLast7Days,
-        runningNow,
-        lastSuccessfulRun: last ? { completedAt: last.completedAt!, sourceName: last.sourceName } : null,
-      };
+      return this.history().getStatistics(brand);
     }
 
     public async listRuns(brand: BrandingModel, params: Partial<HarvestRunListQuery>): Promise<HarvestRunListResult> {
-      const brandId = this.resolveBrandId(brand);
-      const page = this.parsePositiveInt(params.page, 1);
-      const pageSize = Math.min(100, this.parsePositiveInt(params.pageSize, 20));
-      const skip = (page - 1) * pageSize;
-      const where: HarvestRunFilter = { brandId };
-      if (!_.isEmpty(params.status)) {
-        where.status = String(params.status);
-      }
-      if (!_.isEmpty(params.recordType)) {
-        where.recordType = String(params.recordType);
-      }
-      if (!_.isEmpty(params.sourceName)) {
-        where.sourceName = String(params.sourceName);
-      }
-      const startedAtFilters: NonNullable<HarvestRunFilter['startedAt']> = {};
-      if (params.dateFrom instanceof Date && !Number.isNaN(params.dateFrom.getTime())) {
-        startedAtFilters['>='] = params.dateFrom.toISOString();
-      }
-      if (params.dateTo instanceof Date && !Number.isNaN(params.dateTo.getTime())) {
-        startedAtFilters['<='] = params.dateTo.toISOString();
-      }
-      if (!_.isEmpty(startedAtFilters)) {
-        where.startedAt = startedAtFilters;
-      }
-
-      const total = await getHarvestRepositories().runs.countRuns(where);
-      const rows = (await getHarvestRepositories().runs.listRuns(where, skip, pageSize)) as HarvestRunRow[];
-      return {
-        rows: rows.map(row => this.toRunModel(row)),
-        total: Number(total ?? 0),
-      };
+      return this.history().listRuns(brand, params);
     }
 
     public async getRun(brand: BrandingModel, runId: string): Promise<HarvestRunDetailResult | null> {
-      const brandId = this.resolveBrandId(brand);
-      const run = (await getHarvestRepositories().runs.findRun({ id: runId, brandId })) as HarvestRunRow | null;
-      if (!run) {
-        return null;
-      }
-
-      const [chunks, events] = await Promise.all([
-        this.listRunChunks(brand, runId, { page: 1, pageSize: 20 }),
-        this.listRunEvents(brand, runId, { page: 1, pageSize: 20 }),
-      ]);
-      return {
-        run: this.toRunModel(run),
-        chunks: chunks.rows,
-        chunksTotal: chunks.total,
-        events: events.rows,
-        eventsTotal: events.total,
-        aggregateCounts: {
-          totalProcessed: Number(run.totalProcessed ?? 0),
-          created: Number(run.created ?? 0),
-          updated: Number(run.updated ?? 0),
-          deleted: Number(run.deleted ?? 0),
-          unchanged: Number(run.unchanged ?? 0),
-          failed: Number(run.failed ?? 0),
-          chunksProcessed: Number(run.chunksProcessed ?? 0),
-          duplicateChunks: Number(run.duplicateChunks ?? 0),
-        },
-      };
+      return this.history().getRun(brand, runId);
     }
 
     public async runExists(brand: BrandingModel, runId: string): Promise<boolean> {
-      const brandId = this.resolveBrandId(brand);
-      const run = (await getHarvestRepositories().runs.findRun({ id: runId, brandId })) as HarvestRunRow | null;
-      return !_.isNil(run);
+      return this.history().runExists(brand, runId);
     }
 
     public async listRunChunks(
@@ -1950,13 +1812,7 @@ export namespace Services {
       runId: string,
       params: Partial<HarvestRunChunksQuery>
     ): Promise<HarvestRunChunksResult> {
-      const page = this.parsePositiveInt(params.page, 1);
-      const pageSize = Math.min(100, this.parsePositiveInt(params.pageSize, 20));
-      const where = { runId, brandId: this.resolveBrandId(brand) };
-      const chunks = getHarvestRepositories().chunks;
-      const total = await chunks.countForRun(runId, where.brandId);
-      const rows = await chunks.listForRun(runId, where.brandId, pageSize, (page - 1) * pageSize);
-      return { rows: rows.map(row => this.toChunkModel(row)), total: Number(total ?? 0) };
+      return this.history().listRunChunks(brand, runId, params);
     }
 
     public async listRunEvents(
@@ -1964,36 +1820,7 @@ export namespace Services {
       runId: string,
       params: Partial<HarvestRunEventsQuery>
     ): Promise<HarvestRunEventsResult> {
-      const brandId = this.resolveBrandId(brand);
-      const page = this.parsePositiveInt(params.page, 1);
-      const pageSize = Math.min(100, this.parsePositiveInt(params.pageSize, 20));
-      const skip = (page - 1) * pageSize;
-      const where: HarvestEventFilter = {
-        runId,
-        brandId,
-      };
-      if (!_.isEmpty(params.chunkId)) {
-        where.chunkId = String(params.chunkId);
-      }
-      if (!_.isEmpty(params.outcome)) {
-        where.outcome = String(params.outcome);
-      }
-      if (!_.isEmpty(params.operation)) {
-        where.operation = String(params.operation);
-      }
-      if (!_.isEmpty(params.harvestId)) {
-        where.harvestId = String(params.harvestId);
-      }
-      if (!_.isEmpty(params.oid)) {
-        where.oid = String(params.oid);
-      }
-
-      const total = await getHarvestRepositories().events.countEvents(where);
-      const rows = await getHarvestRepositories().events.listEvents(where, skip, pageSize);
-      return {
-        rows: rows.map(row => this.toEventModel(row)),
-        total: Number(total ?? 0),
-      };
+      return this.history().listRunEvents(brand, runId, params);
     }
   }
 }
