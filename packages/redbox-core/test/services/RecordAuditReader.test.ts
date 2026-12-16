@@ -1,4 +1,5 @@
 import { strict as assert } from 'node:assert';
+import { runInNewContext } from 'node:vm';
 import { nothingLogger } from '@researchdatabox/sails-ng-common';
 import { of } from 'rxjs';
 import { stub } from 'sinon';
@@ -94,6 +95,27 @@ describe('RecordAuditReader', () => {
     assert.deepEqual(storage.getRecordAudit.args, [[{ oid: 'doc', action: 'created' }]]);
   });
 
+  it('isolates both cross-realm date boundaries from caller and storage mutations', async () => {
+    const { reader, storage } = fixture();
+    const dateFrom: Date = runInNewContext('new Date(10)');
+    const dateTo: Date = runInNewContext('new Date(20)');
+    storage.getRecordAudit.callsFake(async query => {
+      await Promise.resolve();
+      assert.ok(query.dateFrom && query.dateTo);
+      assert.equal(query.dateFrom.getTime(), 10);
+      assert.equal(query.dateTo.getTime(), 20);
+      query.dateFrom.setTime(30);
+      query.dateTo.setTime(40);
+      return [];
+    });
+    const pending = reader.getRecordAudit({ oid: 'doc', dateFrom, dateTo });
+    dateFrom.setTime(50);
+    dateTo.setTime(60);
+    await pending;
+    assert.equal(dateFrom.getTime(), 50);
+    assert.equal(dateTo.getTime(), 60);
+  });
+
   it('propagates storage errors without a retry or write', async () => {
     const { reader, storage } = fixture();
     const reason = new Error('offline');
@@ -144,6 +166,40 @@ describe('RecordAuditReader', () => {
       { username: 'next', name: 'Next', email: '' },
     ]);
     assert.deepEqual(log.warn.args, [['RecordsService.getResolvedPermissionsSummary could not resolve a user.']]);
+  });
+
+  it('discards partial details when email throws and continues with the next user', async () => {
+    const { reader, storage, resolveUser, log } = fixture();
+    storage.getMeta.resolves({ authorization: { edit: ['first', 'private-user', 'last'] } } as RecordModel);
+    let nameRead = false;
+    resolveUser.resolves({ name: 'Valid' });
+    resolveUser.onSecondCall().resolves({
+      get name() {
+        nameRead = true;
+        return 'private-name';
+      },
+      get email(): string {
+        throw new Error('private-error');
+      },
+    });
+    const summary = await reader.getResolvedPermissionsSummary('private-doc');
+    assert.ok(nameRead);
+    assert.deepEqual(resolveUser.args, [['first'], ['private-user'], ['last']]);
+    assert.deepEqual(summary.edit, [
+      { username: 'first', name: 'Valid', email: '' },
+      { username: 'private-user', name: '', email: '' },
+      { username: 'last', name: 'Valid', email: '' },
+    ]);
+    assert.deepEqual(log.warn.args, [['RecordsService.getResolvedPermissionsSummary could not resolve a user.']]);
+  });
+
+  it('keeps a view grant when a profile name cannot be converted to a string', async () => {
+    const { reader, storage, resolveUser, log } = fixture();
+    storage.getMeta.resolves({ authorization: { view: ['user'] } } as RecordModel);
+    resolveUser.resolves({ name: { toString: null }, email: 'hidden@example.invalid' });
+    const summary = await reader.getResolvedPermissionsSummary('doc');
+    assert.deepEqual(summary.view, [{ username: 'user', name: '', email: '' }]);
+    assert.equal(log.warn.callCount, 1);
   });
 
   it('rejects an absent record before resolving users', async () => {

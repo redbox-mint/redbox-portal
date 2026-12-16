@@ -26,8 +26,8 @@ export class RecordAuditReader {
     if ('dateTo' in params) query.dateTo = params.dateTo;
     if ('action' in params) query.action = params.action;
     if ('workflowState' in params) query.workflowState = params.workflowState;
-    if (query.dateFrom instanceof Date) query.dateFrom = new Date(query.dateFrom);
-    if (query.dateTo instanceof Date) query.dateTo = new Date(query.dateTo);
+    if (_.isDate(query.dateFrom)) query.dateFrom = new Date(query.dateFrom);
+    if (_.isDate(query.dateTo)) query.dateTo = new Date(query.dateTo);
 
     // Storage owns the date range and may mutate its argument during the read.
     const action = _.isString(query.action) ? query.action.trim().toLowerCase() : '';
@@ -74,17 +74,17 @@ export class RecordAuditReader {
   private async resolveUsers(names: string[]) {
     const users = [];
     for (const username of names) {
-      let user: unknown;
       try {
-        user = await this.input.resolveUser(username);
+        const user = await this.input.resolveUser(username);
+        users.push({
+          username,
+          name: String(_.get(user, 'name', '')),
+          email: String(_.get(user, 'email', '')),
+        });
       } catch {
         this.input.log.warn('RecordsService.getResolvedPermissionsSummary could not resolve a user.');
+        users.push({ username, name: '', email: '' });
       }
-      users.push({
-        username,
-        name: String(_.get(user, 'name', '')),
-        email: String(_.get(user, 'email', '')),
-      });
     }
     return users;
   }
