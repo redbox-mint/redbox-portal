@@ -539,6 +539,35 @@ export namespace Services {
     metadata?: AnyRecord;
     authorization?: AnyRecord;
   };
+
+  // Preserve model fields without eagerly reading unrelated accessors. Model getters
+  // can depend on private state, so they must run on the original receiver.
+  function saveIdentity<T extends object>(source: T, keys: readonly (keyof T)[]): T {
+    if (!source || typeof source !== 'object') return source;
+    const snapshot: T = Object.create(Object.getPrototypeOf(source));
+    for (const key of keys) {
+      if (key in source) {
+        Object.defineProperty(snapshot, key, {
+          value: source[key],
+          enumerable: Object.prototype.propertyIsEnumerable.call(source, key),
+        });
+      }
+    }
+    const seen = new Set<PropertyKey>(keys);
+    for (let model = source; model && model !== Object.prototype; model = Object.getPrototypeOf(model)) {
+      for (const key of Reflect.ownKeys(model)) {
+        if (seen.has(key)) continue;
+        seen.add(key);
+        const descriptor = Object.getOwnPropertyDescriptor(model, key);
+        if (!descriptor || (model !== source && !descriptor.get)) continue;
+        if (descriptor.get) descriptor.get = descriptor.get.bind(source);
+        if (model !== source) descriptor.enumerable = false;
+        Object.defineProperty(snapshot, key, descriptor);
+      }
+    }
+    return snapshot;
+  }
+
   // Journal normalization trims identifiers. Never grant ownership to a normalized alias.
   function exactStagingId(value: unknown): string | undefined {
     const id = stagingIdentifier(value);
@@ -3698,14 +3727,17 @@ export namespace Services {
     // The Sails upload producer still creates unbound staging objects.
     protected get requiresStagingOwner(): boolean { return false; }
 
-    private attachmentContext(user: AnyRecord, brandId: unknown): DatastreamRequestContext | undefined {
-      if (!this.requiresStagingOwner) return undefined;
-      const username = user?.username;
-      return {
-        actorId: exactStagingId(user?.id),
-        brandId: exactStagingId(brandId),
-        username: typeof username === 'string' ? username : undefined,
+    private saveParticipants(brand: BrandingModel, user: AnyRecord) {
+      const principal = this.recordObject(user);
+      if (!this.requiresStagingOwner) return { brand, user: principal };
+      const tenant = saveIdentity(brand, ['id']);
+      const actor = saveIdentity(principal, ['id', 'username']);
+      const context: DatastreamRequestContext = {
+        actorId: exactStagingId(actor.id),
+        brandId: exactStagingId(tenant?.id),
+        username: typeof actor.username === 'string' ? actor.username : undefined,
       };
+      return { brand: tenant, user: actor, context };
     }
 
     private async prepareAttachmentJournal(
@@ -4445,15 +4477,14 @@ export namespace Services {
           recordSchemaIfMatch: suppliedContext?.ifMatch,
         })
       );
-      const brandObj = brand as BrandingModel;
-      const attachmentContext = this.attachmentContext(user, brandObj?.id);
+      const { brand: brandObj, user: userObj, context: attachmentContext } =
+        this.saveParticipants(brand as BrandingModel, user);
       const recordTypeObj = recordType as RecordTypeLike;
       const requestedRecord = withoutRuntimeRecordProperties(record) as AnyRecord;
       const displayContext = createRelatedDisplayWriteContext();
       const rawSubmittedMetadata = _.cloneDeep(requestedRecord.metadata);
       let resolvedSchemaUsage: ResolvedRecordSchemaSaveUsage | undefined;
       let recordObj = this.normalizeRecord(requestedRecord);
-      const userObj = this.recordObject(user);
       const configuredRecordTypeName = typeof recordTypeObj?.name === 'string' ? recordTypeObj.name.trim() : '';
       const isPublicRoute = tracker.context.routeFamily === 'api' || tracker.context.routeFamily === 'browser';
       if (isPublicRoute && !RECORD_VALIDATION_REFERENCE_PATTERN.test(configuredRecordTypeName)) {
@@ -5452,9 +5483,9 @@ export namespace Services {
           oid
         )
       );
-      let brandObj = brand as BrandingModel;
-      const suppliedBrandId = brandObj?.id;
-      const attachmentContext = this.attachmentContext(user, suppliedBrandId);
+      const participants = this.saveParticipants(brand as BrandingModel, user);
+      const { user: userObj, context: attachmentContext } = participants;
+      let brandObj = participants.brand;
       const requestedRecord = withoutRuntimeRecordProperties(record) as AnyRecord;
       let originalRecord: AnyRecord | undefined;
       try {
@@ -5469,18 +5500,18 @@ export namespace Services {
       }
       const storedMetadataSnapshot = _.cloneDeep(originalRecord?.metadata);
       if (
-        attachmentContext && suppliedBrandId === undefined && (tracker.context.routeFamily ?? 'internal') === 'internal'
+        attachmentContext && brandObj?.id === undefined && (tracker.context.routeFamily ?? 'internal') === 'internal'
       ) {
         attachmentContext.brandId = exactStagingId(this.recordObject(originalRecord?.metaMetadata).brandId);
       }
       const storedBrandId = String(this.recordObject(originalRecord?.metaMetadata).brandId ?? '').trim();
       if (!String(brandObj?.id ?? '').trim() && storedBrandId) {
-        brandObj = this.input.branding.getBrandById(storedBrandId) ?? brandObj;
+        const resolvedBrand = this.input.branding.getBrandById(storedBrandId);
+        if (resolvedBrand) brandObj = attachmentContext ? saveIdentity(resolvedBrand, ['id']) : resolvedBrand;
       }
       // Keep the caller/hook mutation object separate until the authoritative
       // candidate has been merged, normalized, and validated.
       let recordObj = this.normalizeRecord(requestedRecord);
-      const userObj = this.recordObject(user);
       let nextStepObj = (nextStep ?? {}) as WorkflowStepLike;
       let updateResponse: StorageMutationResponse = new StorageMutationResponse();
       updateResponse.oid = oid;
@@ -6704,7 +6735,25 @@ export namespace Services {
       const claims = await journal.claimExpiredStagingCleanup(new Date(nowMs - expiryMs).toISOString(), 100);
       summary.claimed = claims.length;
 
-      for (const claim of claims.map(row => ({ ...row }))) {
+      // Read the entire batch before callbacks can change a later row. Providers
+      // may expose contract fields through non-enumerable or inherited getters.
+      const snapshots: AttachmentMetadataServices.AttachmentStagingCleanupClaim[] = [];
+      for (const row of claims) {
+        try {
+          const { oid, attachmentId, fileId, generation, token } = row;
+          snapshots.push({
+            oid, attachmentId, fileId, generation, token,
+            ...('phase' in row && { phase: row.phase }),
+            ...('actorId' in row && { actorId: row.actorId }),
+            ...('brandId' in row && { brandId: row.brandId }),
+          });
+        } catch {
+          // An unreadable lease cannot safely be released or acted on.
+          summary.failed += 1;
+        }
+      }
+
+      for (const claim of snapshots) {
         // A previous worker may already have removed the bytes. Only recovery can reopen this claim.
         const release = async (code: string) => {
           if (claim.phase !== 'removing') await journal.releaseStagingCleanup({ ...claim }, code);
@@ -6797,7 +6846,7 @@ export namespace Services {
           } else {
             await this.datastreamService.removeStagedDatastream(stagedFileId, { oid, actorId, brandId });
           }
-          if (await journal.completeStagingCleanup(claim)) {
+          if (await journal.completeStagingCleanup({ ...claim })) {
             summary.removed += 1;
           } else {
             // Keep cleanup-removing durable: the blob may already be gone, so

@@ -366,7 +366,10 @@ describe('Application-owned attachment staging', () => {
   const owner = { actorId: 'actor', brandId: brand.id };
   const context = { ...owner, username: actor.username };
   const file = { attachmentId: 'attachment', fileId: 'file', stagingActorId: 'submitted', stagingBrandId: 'other' };
-  const claim = { ...owner, oid: 'record', ...file, generation: 'generation', token: 'token', phase: 'checking' };
+  const claim = {
+    ...owner, oid: 'record', attachmentId: file.attachmentId, fileId: file.fileId,
+    generation: 'generation', token: 'token', phase: 'checking',
+  };
 
   function attachments(withJournal = true) {
     const f = fixture();
@@ -534,7 +537,7 @@ describe('Application-owned attachment staging', () => {
 
   it('uses the claimed owner and OID despite mutation of the batch and authorization inputs', async () => {
     const f = attachments();
-    const original = { ...claim };
+    const original = { ...file, ...claim };
     f.journal.claimExpiredStagingCleanup.resolves([original]);
     f.journal.beginStagingCleanup.callsFake(async received => {
       Object.assign(original, { oid: 'other', actorId: 'other' });
@@ -578,4 +581,98 @@ describe('Application-owned attachment staging', () => {
     assert.equal(f.journal.releaseStagingCleanup.callCount, 0);
     assert.equal(f.journal.completeStagingCleanup.callCount, 0);
   });
+
+  for (const operation of ['create', 'update']) {
+    it(`keeps model identity consistent through primary and pending-clear writes on ${operation}`, async () => {
+      const f = attachments();
+      const reads = { actor: 0, username: 0, brand: 0 };
+      const values = { ...context };
+      class Principal {
+        [field: string]: unknown;
+        #displayName = 'Researcher';
+        get id() { reads.actor++; return values.actorId; }
+        get displayName() { return this.#displayName; }
+        get unrelated(): never { throw new Error('unrelated getter'); }
+      }
+      const principal = Object.defineProperty(new Principal(), 'username', {
+        get() { assert.equal(this, principal); reads.username++; return values.username; },
+      });
+      const tenant = Object.defineProperty({ name: 'default' }, 'id', {
+        enumerable: true,
+        get() { assert.equal(this, tenant); reads.brand++; return values.brandId; },
+      });
+      const writes: unknown[] = [];
+      function observe(
+        kind: string,
+        b: BrandingModel,
+        candidate: RecordModel & { metaMetadata: { lastSavedBy?: string } },
+        u: Principal & { username: string }
+      ) {
+        const meta = candidate.metaMetadata;
+        writes.push([kind, b.id, u.id, u.username, meta.brandId,
+          operation === 'create' ? meta.createdBy : meta.lastSavedBy, u instanceof Principal, u.displayName]);
+        return { success: true, oid: 'record', applicationState: 'applied', committedRevision: writes.length + 4 };
+      }
+      f.create.callsFake(async (b, candidate, _type, u) => observe('create', b, candidate, u));
+      f.updateMeta.callsFake(async (b, _oid, candidate, u) => observe('update', b, candidate, u));
+      const metadata = { attachments: [{ ...file, pending: true }] };
+      const saving = operation === 'create'
+        ? f.service.create(tenant, { redboxOid: 'record', metadata }, f.type, principal, false, false)
+        : f.service.updateMeta(tenant, 'record', f.row, principal, false, false, {}, { mode: 'replace', metadata });
+      Object.assign(values, { actorId: 'new', brandId: 'new', username: 'new' });
+      const result = await saving;
+      await f.service.drain();
+      assert.equal(result.completion.attachments.status, 'completed', JSON.stringify(result));
+      const identity = ['brand', 'actor', 'researcher', 'brand', 'researcher', true, 'Researcher'];
+      assert.deepEqual(writes, [[operation, ...identity], ['update', ...identity]]);
+      assert.deepEqual(reads, { actor: 1, username: 1, brand: 1 });
+      const [row] = f.journal.prepareMutations.firstCall.args[0];
+      assert.deepEqual([row.stagingActorId, row.stagingBrandId], [owner.actorId, owner.brandId]);
+      assert.deepEqual(f.add.firstCall.args.slice(2), [undefined, context]);
+    });
+  }
+
+  for (const adapter of ['host', 'owned']) {
+    it(`recovers hidden removing claims and isolates unreadable rows on ${adapter}`, async () => {
+      const f = attachments();
+      const previous = Object.getOwnPropertyDescriptor(globalThis, 'sails');
+      try {
+        let service: Services.RecordOperations = f.service;
+        if (adapter === 'host') {
+          Object.defineProperty(globalThis, 'sails', {
+            configurable: true,
+            value: { log: nothingLogger, config: f.input.config, services: { attachmentmetadataservice: f.journal } },
+          });
+          service = new Host.Records();
+          service.storageService = f.input.storageService;
+          service.datastreamService = f.input.datastreamService;
+        }
+        const bad = { ...claim, get phase(): never { throw new Error('private-lease'); } };
+        const removing = { ...claim, phase: 'removing' };
+        const reads: string[] = [];
+        const model = Object.create({});
+        for (const [key, value] of Object.entries(removing)) {
+          Object.defineProperty(Object.getPrototypeOf(model), key, {
+            get() { assert.equal(this, model); reads.push(key); return value; },
+          });
+        }
+        const next = { ...claim, fileId: 'next', token: 'next', get unrelated(): never { throw new Error('ignored'); } };
+        Object.defineProperty(next, 'actorId', { enumerable: false });
+        f.journal.claimExpiredStagingCleanup.resolves([bad, model, next]);
+        f.journal.beginStagingCleanup.callsFake(async () => { next.actorId = 'later'; return true; });
+        const result = await service.cleanupAbandonedAttachmentStaging();
+        assert.deepEqual(result, { claimed: 3, removed: 2, retained: 0, failed: 1 });
+        assert.deepEqual(reads.sort(), Object.keys(removing).sort());
+        assert.deepEqual(f.journal.recoverStagingCleanup.args, [[removing, false]]);
+        assert.deepEqual(f.exists.args, [['file']]);
+        assert.deepEqual(f.remove.args, [['next', { oid: 'record', ...owner }]]);
+        assert.equal(f.journal.authorizeStagingCleanup.callCount, 1);
+        assert.equal(f.journal.beginStagingCleanup.callCount, 2);
+        assert.equal(f.journal.releaseStagingCleanup.callCount, 0);
+      } finally {
+        if (previous) Object.defineProperty(globalThis, 'sails', previous);
+        else Reflect.deleteProperty(globalThis, 'sails');
+      }
+    });
+  }
 });
