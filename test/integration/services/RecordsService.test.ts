@@ -1,3 +1,11 @@
+import {
+  cleanupPersistence,
+  initializeOwnedPersistence,
+  persistenceStatus,
+} from '@researchdatabox/redbox-core/dist/persistence/runtime';
+import { Services as RecordServices } from '@researchdatabox/redbox-core/dist/services/RecordsService';
+import { Services as QueueServices } from '@researchdatabox/redbox-core/dist/services/AgendaQueueService';
+import { assert } from 'chai';
 import { mongoDatabase } from '@researchdatabox/redbox-core';
 import { fixturePatchOne, fixtureRemove, fixtureRows } from '../../helpers/persistenceFixtures';
 import type { Agenda, Job } from 'agenda';
@@ -8,8 +16,7 @@ import { AuditWriter, AuditWriteTimeout } from '../../../packages/redbox-core/sr
 
 // Mongo's repository exposes these lifecycle methods in addition to Agenda's generic contract.
 type MongoAuditQueueRepository = Agenda['db'] & {
-  disconnect(): Promise<void>;
-  getDb(): import('mongodb').Db;
+  getDb(): Promise<import('mongodb').Db>;
   collection: { drop(): Promise<boolean> };
 };
 import { firstValueFrom } from 'rxjs';
@@ -88,6 +95,102 @@ describe('The RecordsService', function () {
         await fixtureRemove("User", { id: userIds });
       }
     }
+  });
+
+  describe('record audit history', function () {
+    function draft(oid: string, brandId: string, username: string) {
+      return {
+        redboxOid: oid,
+        revision: 0,
+        harvestId: '',
+        metadata: { title: 'Original audit title', text_2_component_event: 'Required value' },
+        metaMetadata: {
+          type: 'rdmp',
+          packageType: 'rdmp',
+          brandId,
+          createdBy: username,
+          searchCore: 'default',
+          form: 'default-1.0-draft',
+          attachmentFields: [],
+        },
+        workflow: { stage: 'draft', stageLabel: 'Draft' },
+        authorization: {
+          edit: [username],
+          view: [username],
+          editRoles: [],
+          viewRoles: [],
+          editPending: [],
+          viewPending: [],
+        },
+      };
+    }
+
+    async function persistedEvent(oid: string, action: string) {
+      const deadline = Date.now() + 10000;
+      while (Date.now() < deadline) {
+        const rows = await fixtureRows('RecordAudit', { redboxOid: oid, action });
+        if (rows.length) {
+          assert.lengthOf(rows, 1);
+          return rows[0];
+        }
+        await new Promise(resolve => setTimeout(resolve, 25));
+      }
+      throw new Error(`Timed out waiting for the ${action} record audit`);
+    }
+
+    it('reads distinct persisted create and update snapshots repeatedly without changing history', async function () {
+      const brand = BrandingService.getDefault();
+      const user = { username: 'admin' };
+      const type = await firstValueFrom(RecordTypesService.get(brand, 'rdmp'));
+      const initial = draft(`audit-history-${randomBytes(12).toString('hex')}`, brand.id, user.username);
+      const created = await recordsService.create(brand, initial, type, user, false, false);
+      assert.isTrue(created.isSuccessful());
+      const oid = String(created.oid);
+      createdOids.push(oid);
+      const original = await waitForJob(persistedEvent(oid, 'created'));
+      assert.include(original, { redboxOid: oid, action: 'created' });
+      assert.deepEqual(original.user, user);
+      assert.equal(original.record.metadata.title, 'Original audit title');
+
+      const current = await recordsService.getMeta(oid);
+      current.metadata.title = 'Updated audit title';
+      const updated = await recordsService.updateMeta(brand, oid, current, user, false, false);
+      assert.isTrue(updated.isSuccessful());
+      const changed = await waitForJob(persistedEvent(oid, 'updated'));
+      assert.include(changed, { redboxOid: oid, action: 'updated' });
+      assert.deepEqual(changed.user, user);
+      assert.equal(changed.record.metadata.title, 'Updated audit title');
+      assert.notEqual(changed.id, original.id);
+
+      const events = [original, changed];
+      assert.sameDeepMembers(await fixtureRows('RecordAudit', { redboxOid: oid }), events);
+      assert.sameDeepMembers(await recordsService.getRecordAudit({ oid }), events);
+      assert.deepEqual(await recordsService.getRecordAudit({ oid, action: 'created' }), [original]);
+      assert.deepEqual(await recordsService.getRecordAudit({ oid, action: ' UPDATED ' }), [changed]);
+      assert.deepEqual(await recordsService.getRecordAudit({ oid, action: 'deleted' }), []);
+      assert.sameDeepMembers(await recordsService.getRecordAudit({ oid }), events);
+      assert.sameDeepMembers(await fixtureRows('RecordAudit', { redboxOid: oid }), events);
+    });
+
+    it('leaves an existing record without history untouched and schedules no audit on empty reads', async function () {
+      const oid = `audit-empty-${randomBytes(12).toString('hex')}`;
+      const brand = BrandingService.getDefault();
+      const user = { username: 'admin' };
+      const storage = sails.services[sails.config.storage.serviceName];
+      const created = await storage.create(brand, draft(oid, brand.id, user.username), {}, user);
+      assert.isTrue(typeof created === 'object' && created !== null && 'success' in created && created.success === true);
+      createdOids.push(oid);
+      assert.equal((await recordsService.getMeta(oid)).metadata.title, 'Original audit title');
+      assert.deepEqual(await fixtureRows('RecordAudit', { redboxOid: oid }), []);
+
+      const write = sinon.spy(storage, 'createRecordAudit');
+      const enqueue = sinon.spy(sails.services[sails.config.queue.serviceName], 'now');
+      assert.deepEqual(await recordsService.getRecordAudit({ oid }), []);
+      assert.deepEqual(await recordsService.getRecordAudit({ oid, action: 'created' }), []);
+      assert.deepEqual(await fixtureRows('RecordAudit', { redboxOid: oid }), []);
+      sinon.assert.notCalled(write);
+      sinon.assert.notCalled(enqueue);
+    });
   });
 
   it('stores sequential workspace associations from null as an array through WorkspaceService and Mongo', async function () {
@@ -410,6 +513,14 @@ describe('The RecordsService', function () {
     createdSchemaDigests.add(resolution.digest);
   });
 
+  function assertDetachedInput(validation: unknown, rawDelta: object) {
+    if (!validation || typeof validation !== 'object' || !('input' in validation)) {
+      throw new Error('Expected schema validation to receive an input snapshot');
+    }
+    assert.deepEqual(validation.input, rawDelta);
+    assert.notStrictEqual(validation.input, rawDelta);
+  }
+
   it('runs the lifted update save boundary through schema, merge, hooks, business validation, Mongo, and usage', async function () {
     const environmentRecordSchemaConfig = { ...sails.config.recordSchema };
     Reflect.set(environmentRecordSchemaConfig, 'enabled', 'true');
@@ -498,7 +609,7 @@ describe('The RecordsService', function () {
     createdSchemaDigests.add(result.schemaOutcome.digest);
     expect(resolveUpdate.calledOnce).to.equal(true);
     expect(validateResolvedArtifact.calledOnce).to.equal(true);
-    expect(validateResolvedArtifact.firstCall.args[0].input).to.equal(rawDelta);
+    assertDetachedInput(validateResolvedArtifact.firstCall.args[0], rawDelta);
     expect(businessValidation.calledOnce).to.equal(true);
     expect(businessValidation.firstCall.args[0].candidate.metadata).to.deep.include({
       title: 'After save-boundary update',
@@ -615,7 +726,7 @@ describe('The RecordsService', function () {
     });
     expect(resolveUpdate.calledOnce).to.equal(true);
     expect(validateResolvedArtifact.calledOnce).to.equal(true);
-    expect(validateResolvedArtifact.firstCall.args[0].input).to.equal(rawDelta);
+    assertDetachedInput(validateResolvedArtifact.firstCall.args[0], rawDelta);
     expect(updateStorage.calledOnce).to.equal(true);
     expect(persistUsage.calledOnce).to.equal(true);
 
@@ -802,6 +913,12 @@ describe('The RecordsService', function () {
     expect(audits[0].occurredAt).to.equal(data.occurredAt);
   });
 
+  // The public Sails shim does not expose the factory for isolated Mongo dispatchers.
+  async function createDispatcher(owner: QueueServices.AgendaQueue, options: unknown): Promise<Agenda> {
+    const create = Reflect.get(owner, 'createAgendaForBackend');
+    return create.call(owner, 'mongodb', options, await mongoDatabase(sails, 'mongodb'));
+  }
+
   it('keeps index builds alive and releases stalled audit and Agenda write permits at the driver', async function () {
     // Exercise the driver's actual network timeout, rather than another Promise.race.
     const { MongoClient } = require(
@@ -860,6 +977,31 @@ describe('The RecordsService', function () {
     });
     const collectionName = `auditDriverTimeoutTest_${randomBytes(12).toString('hex')}`;
     const queueCollection = `${collectionName}_jobs`;
+    // The runtime caches the Agenda database per owner. Keep the fault proxy off the host pool.
+    const persistence = { config: sails.config, log: sails.log };
+    class FaultQueue extends QueueServices.AgendaQueue {
+      constructor() {
+        super();
+        Object.defineProperty(this.input, 'owner', { value: persistence });
+      }
+
+      async closeWithPersistence() {
+        try {
+          await this.close();
+        } finally {
+          await cleanupPersistence(persistence);
+          assert.deepEqual(persistenceStatus(persistence), {
+            ready: false,
+            cleanupPending: false,
+            resources: [],
+            operations: 0,
+            prismaClients: 0,
+            pools: 0,
+          });
+        }
+      }
+    }
+    const owner = new FaultQueue();
     let dispatcher: Agenda | undefined;
     let stage = 'opening the proxy connection';
     try {
@@ -921,20 +1063,18 @@ describe('The RecordsService', function () {
       target.searchParams.set('retryWrites', 'false');
       target.searchParams.set('maxPoolSize', '1');
       target.searchParams.set('serverSelectionTimeoutMS', '2000');
-      dispatcher = await AgendaQueueService.createAgendaForBackend(
-        'mongodb',
-        {
-          ...sails.config.agendaQueue.options,
-          db: target.toString(),
-          collection: queueCollection,
-          mongoOptions: { socketTimeoutMS: 1000, waitQueueTimeoutMS: 250 },
-        },
-        (await mongoDatabase(sails, 'mongodb'))
-      );
+      initializeOwnedPersistence(persistence);
+      dispatcher = await createDispatcher(owner, {
+        ...sails.config.agendaQueue.options,
+        db: target.toString(),
+        collection: queueCollection,
+        mongoOptions: { socketTimeoutMS: 1000, waitQueueTimeoutMS: 250 },
+      });
       const queued = await dispatcher!.now('audit-timeout-test', {});
       const repository = dispatcher!.db as MongoAuditQueueRepository;
-      expect(repository.getDb().client.options.socketTimeoutMS).to.equal(1000);
-      expect(repository.getDb().client.options.waitQueueTimeoutMS).to.equal(250);
+      const queueDb = await repository.getDb();
+      assert.strictEqual(queueDb.client.options.socketTimeoutMS, 1000);
+      assert.strictEqual(queueDb.client.options.waitQueueTimeoutMS, 250);
       const enqueueWriter = new AuditWriter();
       let finishSave!: () => void;
       const saveEnded = new Promise<void>(resolve => {
@@ -976,7 +1116,7 @@ describe('The RecordsService', function () {
         }
       );
       expect(
-        await repository.getDb().collection(queueCollection).countDocuments({ name: 'audit-timeout-recovered' })
+        await queueDb.collection(queueCollection).countDocuments({ name: 'audit-timeout-recovered' })
       ).to.equal(1);
     } catch (error) {
       throw new Error(`Mongo fault test failed while ${stage}`, { cause: error });
@@ -984,13 +1124,20 @@ describe('The RecordsService', function () {
       stalled = false;
       responseDelayMs = 0;
       try {
+        await dispatcher?.stop(false);
         await (await mongoDatabase(sails, 'redboxStorage')).collection(collectionName).drop();
         if (dispatcher) await (dispatcher.db as MongoAuditQueueRepository).collection.drop();
       } finally {
-        if (dispatcher) await (dispatcher.db as MongoAuditQueueRepository).disconnect();
-        await client.close();
-        for (const socket of sockets) socket.destroy();
-        await new Promise<void>(resolve => proxy.close(() => resolve()));
+        try {
+          await owner.closeWithPersistence();
+        } finally {
+          try {
+            await client.close();
+          } finally {
+            for (const socket of sockets) socket.destroy();
+            await new Promise<void>(resolve => proxy.close(() => resolve()));
+          }
+        }
       }
     }
   });
@@ -1004,9 +1151,10 @@ describe('The RecordsService', function () {
       processEvery: '0.1 seconds',
       collection: `recordAuditQuarantineTest_${randomBytes(12).toString('hex')}`,
     };
+    const owner = new QueueServices.AgendaQueue();
     let dispatcher: Agenda | undefined;
     try {
-      dispatcher = await AgendaQueueService.createAgendaForBackend('mongodb', options, (await mongoDatabase(sails, 'mongodb')));
+      dispatcher = await createDispatcher(owner, options);
       const originalQueueConfig = sails.config.agendaQueue;
       const definition = originalQueueConfig.jobs[jobName];
       dispatcher!.define(
@@ -1033,7 +1181,7 @@ describe('The RecordsService', function () {
         record: { metadata: { title: 'Retain for operator inspection' } },
       };
       const invalid = await dispatcher!.now(jobName, snapshot);
-      const clientOptions = (dispatcher!.db as MongoAuditQueueRepository).getDb().client.options;
+      const clientOptions = (await (dispatcher!.db as MongoAuditQueueRepository).getDb()).client.options;
       expect(clientOptions.socketTimeoutMS).to.equal(30000);
       expect(clientOptions.waitQueueTimeoutMS).to.equal(30000);
       const valid = await dispatcher!.now(jobName, {
@@ -1068,14 +1216,14 @@ describe('The RecordsService', function () {
       expect((await dispatcher!.db.getJobById(String(invalid.attrs._id)))?.data).to.deep.equal(snapshot);
       expect((await dispatcher!.db.getJobById(String(valid.attrs._id))) == null).to.equal(true);
     } finally {
-      if (dispatcher) {
-        await dispatcher.stop(false);
-        try {
+      try {
+        if (dispatcher) {
+          await dispatcher.stop(false);
           await (dispatcher.db as MongoAuditQueueRepository).collection.drop();
           await (await mongoDatabase(sails, 'mongodb')).collection(`${options.collection}History`).drop();
-        } finally {
-          await (dispatcher.db as MongoAuditQueueRepository).disconnect();
         }
+      } finally {
+        await owner.close();
       }
     }
   });
@@ -1098,17 +1246,25 @@ describe('The RecordsService', function () {
     };
     const originalNow = AgendaQueueService.now.bind(AgendaQueueService);
     let enqueue: sinon.SinonStub | undefined;
+    const owner = new QueueServices.AgendaQueue();
     let producer: Agenda | undefined;
     let queuedJob: Job | undefined;
     let restarted: Agenda | undefined;
     try {
       // The producer never starts polling. Existing application workers cannot see this collection.
-      producer = await AgendaQueueService.createAgendaForBackend('mongodb', options, (await mongoDatabase(sails, 'mongodb')));
+      producer = await createDispatcher(owner, options);
       const initial = producer!;
       enqueue = sinon.stub(AgendaQueueService, 'now').callsFake((name: string, data: unknown) => {
         return name === jobName && _.get(data, 'redboxOid') === oid ? initial.now(name, data) : originalNow(name, data);
       });
-      await recordsService.auditRecord(
+      // Bind the non-exported writer to the lifted services without installing another host lifecycle.
+      class AuditProducer extends RecordServices.Records {
+        constructor() {
+          super();
+          this.getServices(this);
+        }
+      }
+      await new AuditProducer().auditRecord(
         oid,
         {
           metadata: { title: 'Snapshot retained through restart' },
@@ -1128,7 +1284,7 @@ describe('The RecordsService', function () {
       expect(saved?.data.occurredAt).to.equal('2026-03-01T12:00:00Z');
 
       // A fresh dispatcher reads the Mongo-persisted job; no in-memory retry fiber is reused.
-      restarted = await AgendaQueueService.createAgendaForBackend('mongodb', options, (await mongoDatabase(sails, 'mongodb')));
+      restarted = await createDispatcher(owner, options);
       expect(restarted!.attrs.processEvery).to.equal(100);
       const configuredJob = sails.config.agendaQueue.jobs[jobName];
       expect(typeof configuredJob.options.backoff).to.equal('function');
@@ -1166,14 +1322,14 @@ describe('The RecordsService', function () {
       expect(audits[0].occurredAt).to.equal(saved!.data.occurredAt);
     } finally {
       storageAvailable = true;
-      if (restarted) await restarted.stop(false);
-      write.restore();
-      enqueue?.restore();
       try {
+        await restarted?.stop(false);
+        await producer?.stop(false);
         if (producer) await (producer.db as MongoAuditQueueRepository).collection.drop();
       } finally {
-        if (producer) await (producer.db as MongoAuditQueueRepository).disconnect();
-        if (restarted) await (restarted.db as MongoAuditQueueRepository).disconnect();
+        write.restore();
+        enqueue?.restore();
+        await owner.close();
       }
     }
   });

@@ -1,3 +1,4 @@
+import { csrfToken, loginSession } from '../helpers/admin-session';
 import { fixtureCreate, fixtureRemove, fixtureRow } from '../../helpers/persistenceFixtures';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
@@ -20,17 +21,9 @@ describe('Route and record access checks', function () {
     foreign: `access-foreign-${suffix}`,
   };
 
-  async function csrf(agent: supertest.Agent): Promise<string> {
-    if (!sails.config.security.csrf) return '';
-    const response = await agent.get('/csrfToken').expect(200);
-    return response.body._csrf;
-  }
-
   before(async () => {
     const app = (sails.hooks.http as { app: Parameters<typeof supertest.agent>[0] }).app;
     anonymous = supertest.agent(app);
-    researcher = supertest.agent(app);
-    admin = supertest.agent(app);
     const brand = BrandingService.getDefault();
     const user = await firstValueFrom(
       UsersService.addLocalUser(username, 'Access test researcher', `${username}@example.edu.au`, 'RBTest123!')
@@ -48,22 +41,8 @@ describe('Route and record access checks', function () {
     targetId = String(target.id);
     await firstValueFrom(UsersService.setUserKey(targetId, 'initial-regression-token'));
 
-    for (const [agent, loginUsername, password] of [
-      [researcher, username, 'RBTest123!'],
-      [admin, 'admin', 'rbadmin'],
-    ] as const) {
-      await agent
-        .post('/user/login_local')
-        .set('X-Source', 'jsclient')
-        .send({
-          username: loginUsername,
-          password,
-          branding: 'default',
-          portal: 'rdmp',
-          _csrf: await csrf(agent),
-        })
-        .expect(200);
-    }
+    researcher = await loginSession(username, 'RBTest123!');
+    admin = await loginSession();
 
     for (const [kind, oid] of Object.entries(oids)) {
       await fixtureCreate("Record", {
@@ -100,12 +79,13 @@ describe('Route and record access checks', function () {
       it(`blocks ${actor} credential issuance at ${path}`, async () => {
         const agent = actor === 'anonymous' ? anonymous : researcher;
         const before = await fixtureRow("User", { id: targetId });
+        const token = await csrfToken(agent);
         await agent
           .post(path)
           .set('X-Source', 'jsclient')
           .send({
             userid: targetId,
-            _csrf: await csrf(agent),
+            _csrf: token,
           })
           .expect(403);
         const after = await fixtureRow("User", { id: targetId });
@@ -115,12 +95,13 @@ describe('Route and record access checks', function () {
   }
 
   it('still permits administrators to issue credentials on mixed-case routes', async () => {
+    const token = await csrfToken(admin);
     const response = await admin
       .post('/default/rdmp/AdMiN/users/genKey')
       .set('X-Source', 'jsclient')
       .send({
         userid: targetId,
-        _csrf: await csrf(admin),
+        _csrf: token,
       })
       .expect(200);
     assert.equal(response.body.status, true);
