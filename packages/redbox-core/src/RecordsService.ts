@@ -340,6 +340,7 @@ export interface RecordsService {
   ): Promise<RecordSaveResponse>;
   updateMetaInternal(options: InternalRecordSnapshotSaveOptions): Promise<RecordSaveResponse>;
   mutateMetaInternal(options: InternalRecomputableMutationOptions): Promise<RecordSaveResponse>;
+  provideUserAccessAndRemovePendingAccess(oid: string, userid: unknown, pendingValue: unknown): Promise<RecordSaveResponse>;
   delete(
     oid: string,
     permanentlyDelete: boolean,

@@ -1,3 +1,13 @@
+import {
+  INTERNAL_RECORD_MUTATION_MAX_ATTEMPTS,
+  internalAuthorizationKind,
+  internalMutationFailure,
+  internalWriterId,
+  isUsableRecordSnapshot,
+  mutateMetaInternal,
+  provideUserAccessAndRemovePendingAccess,
+  recordRevision,
+} from '../records/RecordMutations';
 import { getStorageRepositories } from '../persistence/storage/runtime';
 import { retainHttpRequestFollowup } from '../middleware/requestLifetime';
 import {
@@ -219,8 +229,6 @@ import {
  */
 const DETACHED_AUDIT_GRACE_MS = 1000;
 const RECORD_VALIDATION_STRICT_ALL_OPERATION = 'strict-all';
-const INTERNAL_RECORD_WRITER_ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._:/-]{0,127}$/;
-const INTERNAL_RECORD_MUTATION_MAX_ATTEMPTS = 3;
 const RECORD_POST_COMMIT_RECONCILIATION_SCHEMA_VERSION = 1;
 const RECORD_POST_COMMIT_ACTOR_FIELD_MAX_LENGTH = 256;
 const RECORD_POST_COMMIT_ACTOR_FIELDS = ['id', 'username', 'name', 'service'] as const;
@@ -870,19 +878,11 @@ export namespace Services {
     }
 
     private internalWriterId(value: unknown): string | undefined {
-      if (!value || typeof value !== 'object' || Array.isArray(value)) return undefined;
-      const descriptors = Object.getOwnPropertyDescriptors(value);
-      const kind = descriptors.kind && 'value' in descriptors.kind ? descriptors.kind.value : undefined;
-      const rawId = descriptors.id && 'value' in descriptors.id ? descriptors.id.value : undefined;
-      const id = typeof rawId === 'string' ? rawId.trim() : '';
-      return kind === 'service' && INTERNAL_RECORD_WRITER_ID_PATTERN.test(id) ? id : undefined;
+      return internalWriterId(value);
     }
 
     private internalAuthorizationKind(value: unknown): InternalRecordMutationAuthorization['kind'] | undefined {
-      if (!value || typeof value !== 'object' || Array.isArray(value)) return undefined;
-      const descriptor = Object.getOwnPropertyDescriptor(value, 'kind');
-      const kind = descriptor && 'value' in descriptor ? descriptor.value : undefined;
-      return kind === 'service' || kind === 'record-edit' ? kind : undefined;
+      return internalAuthorizationKind(value);
     }
 
     private internalMutationFailure(
@@ -892,23 +892,7 @@ export namespace Services {
       causedByRequestId?: string,
       expectedRevision?: number
     ): RecordSaveResponse {
-      const tracker = new RecordSaveTracker(
-        createRecordSaveContext({
-          routeFamily: 'internal',
-          operation: 'update',
-          concurrency: {
-            entityTagSupplied: false,
-            ...(expectedRevision !== undefined ? { expectedRevision } : {}),
-            resolution: 'internal',
-            ...(causedByRequestId ? { resolutionOfRequestId: causedByRequestId } : {}),
-          },
-        })
-      );
-      tracker.result.oid = RECORD_VALIDATION_REFERENCE_PATTERN.test(oid) ? oid : '';
-      tracker.recordPrimaryNotApplied(
-        this.saveProblem('pre-save', '@record-save-internal-mutation-rejected', kind, code)
-      );
-      return tracker.toResponse();
+      return internalMutationFailure(oid, kind, code, causedByRequestId, expectedRevision);
     }
 
     private internalMutationActor(actor: InternalRecordWriterIdentity, user: unknown): AnyRecord {
@@ -943,21 +927,8 @@ export namespace Services {
       return this.hasEditAccess(brand, user, roles, current);
     }
 
-    private isInternalRevisionConflict(response: RecordSaveResponse): boolean {
-      return (
-        response.outcome === 'not-saved' &&
-        response.problems.some(problem => problem.issues.some(issue => issue.code === 'record-revision-stale'))
-      );
-    }
-
     private isUsableRecordSnapshot(value: unknown): value is AnyRecord {
-      if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
-      const snapshot = value as AnyRecord;
-      const isObjectSection = (section: unknown): section is AnyRecord =>
-        !!section && typeof section === 'object' && !Array.isArray(section);
-      // Classification may skip form validation only when storage supplied the
-      // two sections needed to compare the complete business/form candidate.
-      return isObjectSection(snapshot.metadata) && isObjectSection(snapshot.metaMetadata);
+      return isUsableRecordSnapshot(value);
     }
 
     /**
@@ -1483,9 +1454,7 @@ export namespace Services {
     }
 
     private recordRevision(record: AnyRecord | undefined): number | undefined {
-      if (!record) return undefined;
-      if (record.revision === undefined) return INITIAL_RECORD_REVISION;
-      return isRecordRevision(record.revision) ? record.revision : undefined;
+      return recordRevision(record);
     }
 
     /**
@@ -5632,132 +5601,11 @@ export namespace Services {
      * through updateMetaInternal/W04 with a fresh request identity.
      */
     public async mutateMetaInternal(options: InternalRecomputableMutationOptions): Promise<RecordSaveResponse> {
-      const oid = typeof options?.oid === 'string' ? options.oid.trim() : '';
-      const writerId = this.internalWriterId(options?.actor);
-      const authorization = this.internalAuthorizationKind(options?.authorization);
-      const retry = options?.retry;
-      const retryValid =
-        retry === undefined ||
-        (retry.idempotent === true &&
-          retry.recomputable === true &&
-          Number.isInteger(retry.maxAttempts) &&
-          retry.maxAttempts >= 1 &&
-          retry.maxAttempts <= INTERNAL_RECORD_MUTATION_MAX_ATTEMPTS);
-      if (
-        !RECORD_VALIDATION_REFERENCE_PATTERN.test(oid) ||
-        !writerId ||
-        !authorization ||
-        typeof options?.mutate !== 'function' ||
-        !retryValid
-      ) {
-        return this.internalMutationFailure(
-          oid,
-          'system',
-          'internal-record-mutation-contract-invalid',
-          options?.causedByRequestId
-        );
-      }
-
-      const maxAttempts = retry?.maxAttempts ?? 1;
-      let causedByRequestId = options.causedByRequestId;
-      for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
-        let snapshot: AnyRecord;
-        try {
-          const loaded = await this.getMeta(oid);
-          if (!this.isUsableRecordSnapshot(loaded)) {
-            return this.internalMutationFailure(
-              oid,
-              'system',
-              'internal-record-snapshot-unavailable',
-              causedByRequestId
-            );
-          }
-          snapshot = withoutRuntimeRecordProperties(loaded) as unknown as AnyRecord;
-        } catch {
-          return this.internalMutationFailure(oid, 'system', 'internal-record-snapshot-unavailable', causedByRequestId);
-        }
-
-        const revision = this.recordRevision(snapshot);
-        if (revision === undefined || String(snapshot.redboxOid ?? '').trim() !== oid) {
-          return this.internalMutationFailure(
-            oid,
-            'system',
-            'internal-record-mutation-contract-invalid',
-            causedByRequestId,
-            revision
-          );
-        }
-
-        let candidate: AnyRecord;
-        try {
-          const computed = options.mutate(_.cloneDeep(snapshot) as unknown as RecordModel);
-          if (!this.isUsableRecordSnapshot(computed)) {
-            throw new TypeError('Internal mutation did not return a complete record candidate.');
-          }
-          candidate = withoutRuntimeRecordProperties(computed) as AnyRecord;
-        } catch {
-          return this.internalMutationFailure(
-            oid,
-            'processing',
-            'internal-record-mutation-compute-failed',
-            causedByRequestId,
-            revision
-          );
-        }
-        if (String(candidate.redboxOid ?? '').trim() !== oid) {
-          return this.internalMutationFailure(
-            oid,
-            'system',
-            'internal-record-mutation-contract-invalid',
-            causedByRequestId,
-            revision
-          );
-        }
-        // Revision is server-owned. The recompute callback cannot copy, clear,
-        // or manufacture a different expected revision.
-        candidate.revision = revision;
-
-        const response = await this.updateMetaInternal({
-          actor: options.actor,
-          authorization: options.authorization,
-          mutationClass: 'full-record',
-          oid,
-          record: candidate,
-          brand: options.brand,
-          user: options.user,
-          triggerPreSaveTriggers: options.triggerPreSaveTriggers,
-          triggerPostSaveTriggers: options.triggerPostSaveTriggers,
-          causedByRequestId,
-        });
-        const revisionConflict = this.isInternalRevisionConflict(response);
-        if (revisionConflict) {
-          emitRecordConcurrencyEvent({
-            kind: 'internal-retry',
-            routeFamily: 'internal',
-            writeKind: 'update',
-            phase: 'persistence',
-            outcome: attempt === maxAttempts ? 'exhausted' : 'attempted',
-            mode: response.concurrency?.mode,
-            expectedRevision: revision,
-            currentRevision: response.concurrency?.currentRevision ?? response.concurrency?.revision,
-            precondition: 'stale',
-            problemKind: 'conflict',
-            problemCode: 'record-revision-stale',
-            resolution: 'internal',
-          }, sails.log);
-        }
-        if (!revisionConflict || attempt === maxAttempts) {
-          return response;
-        }
-        causedByRequestId = response.requestId;
-      }
-
-      return this.internalMutationFailure(
-        oid,
-        'system',
-        'internal-record-mutation-contract-invalid',
-        causedByRequestId
-      );
+      return mutateMetaInternal({
+        getMeta: oid => this.getMeta(oid),
+        updateMetaInternal: input => this.updateMetaInternal(input),
+        get log() { return sails.log; },
+      }, options);
     }
 
     async updateMeta(
@@ -7248,48 +7096,7 @@ export namespace Services {
       userid: unknown,
       pendingValue: unknown
     ): Promise<RecordSaveResponse> {
-      if (
-        typeof oid !== 'string' ||
-        !RECORD_VALIDATION_REFERENCE_PATTERN.test(oid) ||
-        typeof userid !== 'string' ||
-        !userid ||
-        userid !== userid.trim() ||
-        typeof pendingValue !== 'string' ||
-        !pendingValue.trim()
-      ) {
-        return this.internalMutationFailure(
-          typeof oid === 'string' ? oid : '',
-          'system',
-          'internal-record-mutation-contract-invalid'
-        );
-      }
-      return await this.mutateMetaInternal({
-        actor: { kind: 'service', id: 'UsersService.assignPendingRecordAccess' },
-        authorization: { kind: 'service' },
-        oid,
-        triggerPreSaveTriggers: false,
-        triggerPostSaveTriggers: false,
-        mutate: snapshot => {
-          const candidate = snapshot as unknown as AnyRecord;
-          const authorization = this.recordObject(candidate.authorization);
-          const rewrite = (pendingName: 'editPending' | 'viewPending', accessName: 'edit' | 'view'): void => {
-            const pending = this.asArray(authorization[pendingName]);
-            if (!pending?.includes(pendingValue)) return;
-
-            authorization[pendingName] = pending.filter(value => value !== pendingValue);
-            const access = this.asArray(authorization[accessName]) ?? [];
-            if (!access.includes(userid)) authorization[accessName] = [...access, userid];
-          };
-          rewrite('editPending', 'edit');
-          rewrite('viewPending', 'view');
-          return candidate;
-        },
-        retry: {
-          idempotent: true,
-          recomputable: true,
-          maxAttempts: INTERNAL_RECORD_MUTATION_MAX_ATTEMPTS,
-        },
-      });
+      return provideUserAccessAndRemovePendingAccess(this, oid, userid, pendingValue);
     }
 
     getRelatedRecords(
