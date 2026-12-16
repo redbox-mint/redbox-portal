@@ -159,6 +159,7 @@ export {
   isRecordFilterFieldPath,
 } from './StorageService';
 export type {
+  FigshareArticleScope,
   RecordQueryOptions,
   RecordRelationQuery,
   RecordRelationQueryResult,
@@ -514,6 +515,10 @@ export { prismaModelRow } from './persistence/prisma/modelRow';
 
 export * from './decorators';
 export { WaterlineModels } from './waterline-models';
+export { ensureFigshareQueueIndexes } from './services/figshare-v2/admin-queue-indexes';
+export { figshareArticleReference } from './services/figshare-v2/binding-identity';
+export { mongoQueueRecords, type QueueRead as FigshareQueueRead } from './services/figshare-v2/admin-queue-mongo';
+export { MongoFigshareAdminPreviewStore, type FigshareAdminPreviewStore } from './services/figshare-v2/admin-preview-store';
 export { EmailTemplateError, EmailTemplateConflictError } from './services/EmailTemplateService';
 export type { EmailTemplateContent, ResolvedEmailTemplate, EmailTemplateErrorCode } from './services/EmailTemplateService';
 export type { EmailRenderContext } from './services/EmailService';

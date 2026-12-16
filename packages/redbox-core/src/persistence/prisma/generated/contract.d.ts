@@ -18,7 +18,7 @@ import type {
 } from '@prisma/orm-mongo/contract/types';
 
 export type StorageHash =
-  StorageHashBase<'507b6b4374e5305644d5ffa078368227276ccc146c5a126476394502c729af56'>;
+  StorageHashBase<'90416853bf42e2a2fd48ced58375245ab926272b0a7de427f6932e57fb1139db'>;
 export type ExecutionHash = ExecutionHashBase<string>;
 export type ProfileHash =
   ProfileHashBase<'251b3ce23f6c9f561892e7c1af9d2cc941a13d64ba1aa7226b90036b09568cc3'>;
@@ -260,9 +260,11 @@ export type FieldOutputTypes = {
       readonly _id: CodecTypes['mongo/objectId@1']['output'];
       readonly accessible: CodecTypes['mongo/bool@1']['output'] | null;
       readonly articleId: CodecTypes['mongo/string@1']['output'] | null;
+      readonly articleKey: CodecTypes['mongo/string@1']['output'] | null;
       readonly audit: CodecTypes['mongo/json@1']['output'] | null;
       readonly auditClosed: CodecTypes['mongo/bool@1']['output'] | null;
       readonly binding: CodecTypes['mongo/json@1']['output'] | null;
+      readonly bindingConflict: CodecTypes['mongo/bool@1']['output'] | null;
       readonly brandId: CodecTypes['mongo/string@1']['output'] | null;
       readonly checkpoints: CodecTypes['mongo/json@1']['output'] | null;
       readonly corrections: CodecTypes['mongo/json@1']['output'] | null;
@@ -277,9 +279,11 @@ export type FieldOutputTypes = {
       readonly leaseOwner: CodecTypes['mongo/string@1']['output'] | null;
       readonly leaseUntil: CodecTypes['mongo/double@1']['output'] | null;
       readonly namespace: CodecTypes['mongo/string@1']['output'] | null;
+      readonly namespaceKey: CodecTypes['mongo/string@1']['output'] | null;
       readonly nextActionAt: CodecTypes['mongo/double@1']['output'] | null;
       readonly observedAt: CodecTypes['mongo/string@1']['output'] | null;
       readonly oid: CodecTypes['mongo/string@1']['output'] | null;
+      readonly pendingMetadata: CodecTypes['mongo/json@1']['output'] | null;
       readonly publication: CodecTypes['mongo/string@1']['output'] | null;
       readonly publicationAuditKey: CodecTypes['mongo/string@1']['output'] | null;
       readonly publish: CodecTypes['mongo/json@1']['output'] | null;
@@ -1284,9 +1288,11 @@ export type FieldInputTypes = {
       readonly _id: CodecTypes['mongo/objectId@1']['input'];
       readonly accessible: CodecTypes['mongo/bool@1']['input'] | null;
       readonly articleId: CodecTypes['mongo/string@1']['input'] | null;
+      readonly articleKey: CodecTypes['mongo/string@1']['input'] | null;
       readonly audit: CodecTypes['mongo/json@1']['input'] | null;
       readonly auditClosed: CodecTypes['mongo/bool@1']['input'] | null;
       readonly binding: CodecTypes['mongo/json@1']['input'] | null;
+      readonly bindingConflict: CodecTypes['mongo/bool@1']['input'] | null;
       readonly brandId: CodecTypes['mongo/string@1']['input'] | null;
       readonly checkpoints: CodecTypes['mongo/json@1']['input'] | null;
       readonly corrections: CodecTypes['mongo/json@1']['input'] | null;
@@ -1301,9 +1307,11 @@ export type FieldInputTypes = {
       readonly leaseOwner: CodecTypes['mongo/string@1']['input'] | null;
       readonly leaseUntil: CodecTypes['mongo/double@1']['input'] | null;
       readonly namespace: CodecTypes['mongo/string@1']['input'] | null;
+      readonly namespaceKey: CodecTypes['mongo/string@1']['input'] | null;
       readonly nextActionAt: CodecTypes['mongo/double@1']['input'] | null;
       readonly observedAt: CodecTypes['mongo/string@1']['input'] | null;
       readonly oid: CodecTypes['mongo/string@1']['input'] | null;
+      readonly pendingMetadata: CodecTypes['mongo/json@1']['input'] | null;
       readonly publication: CodecTypes['mongo/string@1']['input'] | null;
       readonly publicationAuditKey: CodecTypes['mongo/string@1']['input'] | null;
       readonly publish: CodecTypes['mongo/json@1']['input'] | null;
@@ -2325,9 +2333,11 @@ export namespace Models {
     _id: CodecTypes['mongo/objectId@1']['output'];
     accessible: CodecTypes['mongo/bool@1']['output'] | null;
     articleId: CodecTypes['mongo/string@1']['output'] | null;
+    articleKey: CodecTypes['mongo/string@1']['output'] | null;
     audit: CodecTypes['mongo/json@1']['output'] | null;
     auditClosed: CodecTypes['mongo/bool@1']['output'] | null;
     binding: CodecTypes['mongo/json@1']['output'] | null;
+    bindingConflict: CodecTypes['mongo/bool@1']['output'] | null;
     brandId: CodecTypes['mongo/string@1']['output'] | null;
     checkpoints: CodecTypes['mongo/json@1']['output'] | null;
     corrections: CodecTypes['mongo/json@1']['output'] | null;
@@ -2342,9 +2352,11 @@ export namespace Models {
     leaseOwner: CodecTypes['mongo/string@1']['output'] | null;
     leaseUntil: CodecTypes['mongo/double@1']['output'] | null;
     namespace: CodecTypes['mongo/string@1']['output'] | null;
+    namespaceKey: CodecTypes['mongo/string@1']['output'] | null;
     nextActionAt: CodecTypes['mongo/double@1']['output'] | null;
     observedAt: CodecTypes['mongo/string@1']['output'] | null;
     oid: CodecTypes['mongo/string@1']['output'] | null;
+    pendingMetadata: CodecTypes['mongo/json@1']['output'] | null;
     publication: CodecTypes['mongo/string@1']['output'] | null;
     publicationAuditKey: CodecTypes['mongo/string@1']['output'] | null;
     publish: CodecTypes['mongo/json@1']['output'] | null;
@@ -3924,6 +3936,7 @@ type ContractBase = Omit<
                     readonly _id: { readonly bsonType: 'objectId' };
                     readonly accessible: { readonly bsonType: readonly ['null', 'bool'] };
                     readonly articleId: { readonly bsonType: readonly ['null', 'string'] };
+                    readonly articleKey: { readonly bsonType: readonly ['null', 'string'] };
                     readonly audit: {
                       readonly bsonType: readonly [
                         'object',
@@ -3949,6 +3962,7 @@ type ContractBase = Omit<
                         'null',
                       ];
                     };
+                    readonly bindingConflict: { readonly bsonType: readonly ['null', 'bool'] };
                     readonly brandId: { readonly bsonType: readonly ['null', 'string'] };
                     readonly checkpoints: {
                       readonly bsonType: readonly [
@@ -4007,9 +4021,22 @@ type ContractBase = Omit<
                     readonly leaseOwner: { readonly bsonType: readonly ['null', 'string'] };
                     readonly leaseUntil: { readonly bsonType: readonly ['null', 'double'] };
                     readonly namespace: { readonly bsonType: readonly ['null', 'string'] };
+                    readonly namespaceKey: { readonly bsonType: readonly ['null', 'string'] };
                     readonly nextActionAt: { readonly bsonType: readonly ['null', 'double'] };
                     readonly observedAt: { readonly bsonType: readonly ['null', 'string'] };
                     readonly oid: { readonly bsonType: readonly ['null', 'string'] };
+                    readonly pendingMetadata: {
+                      readonly bsonType: readonly [
+                        'object',
+                        'array',
+                        'string',
+                        'double',
+                        'int',
+                        'long',
+                        'bool',
+                        'null',
+                      ];
+                    };
                     readonly publication: { readonly bsonType: readonly ['null', 'string'] };
                     readonly publicationAuditKey: {
                       readonly bsonType: readonly ['null', 'string'];
@@ -7887,6 +7914,10 @@ type ContractBase = Omit<
                 readonly nullable: true;
                 readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/string@1' };
               };
+              readonly articleKey: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/string@1' };
+              };
               readonly audit: {
                 readonly nullable: true;
                 readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/json@1' };
@@ -7898,6 +7929,10 @@ type ContractBase = Omit<
               readonly binding: {
                 readonly nullable: true;
                 readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/json@1' };
+              };
+              readonly bindingConflict: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/bool@1' };
               };
               readonly brandId: {
                 readonly nullable: true;
@@ -7955,6 +7990,10 @@ type ContractBase = Omit<
                 readonly nullable: true;
                 readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/string@1' };
               };
+              readonly namespaceKey: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/string@1' };
+              };
               readonly nextActionAt: {
                 readonly nullable: true;
                 readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/double@1' };
@@ -7966,6 +8005,10 @@ type ContractBase = Omit<
               readonly oid: {
                 readonly nullable: true;
                 readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/string@1' };
+              };
+              readonly pendingMetadata: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/json@1' };
               };
               readonly publication: {
                 readonly nullable: true;
@@ -8011,9 +8054,11 @@ type ContractBase = Omit<
                 readonly _id: { readonly field: '_id' };
                 readonly accessible: { readonly field: 'accessible' };
                 readonly articleId: { readonly field: 'articleId' };
+                readonly articleKey: { readonly field: 'articleKey' };
                 readonly audit: { readonly field: 'audit' };
                 readonly auditClosed: { readonly field: 'auditClosed' };
                 readonly binding: { readonly field: 'binding' };
+                readonly bindingConflict: { readonly field: 'bindingConflict' };
                 readonly brandId: { readonly field: 'brandId' };
                 readonly checkpoints: { readonly field: 'checkpoints' };
                 readonly corrections: { readonly field: 'corrections' };
@@ -8028,9 +8073,11 @@ type ContractBase = Omit<
                 readonly leaseOwner: { readonly field: 'leaseOwner' };
                 readonly leaseUntil: { readonly field: 'leaseUntil' };
                 readonly namespace: { readonly field: 'namespace' };
+                readonly namespaceKey: { readonly field: 'namespaceKey' };
                 readonly nextActionAt: { readonly field: 'nextActionAt' };
                 readonly observedAt: { readonly field: 'observedAt' };
                 readonly oid: { readonly field: 'oid' };
+                readonly pendingMetadata: { readonly field: 'pendingMetadata' };
                 readonly publication: { readonly field: 'publication' };
                 readonly publicationAuditKey: { readonly field: 'publicationAuditKey' };
                 readonly publish: { readonly field: 'publish' };

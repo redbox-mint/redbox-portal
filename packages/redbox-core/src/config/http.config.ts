@@ -22,6 +22,7 @@ import * as PathRulesServiceModule from '../services/PathRulesService';
 import { resolveHookAssetFile } from '../hooks/hookResources';
 import { requestChronicle } from '../middleware/requestChronicle';
 import { RequestChronicleHelper } from '../utilities/RequestChronicle';
+import { figshareAdminApiRoutes } from '../api-routes/groups/figshare-admin';
 
 // Declare Sails and its config structure
 declare const sails: Sails.Application;
@@ -137,6 +138,10 @@ function buildBodyParserRouteMatcher(routePattern: string): RegExp | null {
 
     return new RegExp(`^/${matcherParts.join('/')}$`, 'i');
 }
+
+const figshareAdminPostPaths = figshareAdminApiRoutes
+    .filter(route => route.method === 'post' && route.request?.body?.required)
+    .map(route => buildBodyParserRouteMatcher(route.path));
 
 function resolveBodyParserSkipPaths(customConfig?: Partial<CustomConfig>): string[] {
     const configuredSkipPaths = customConfig?.bodyParser?.skipPaths;
@@ -828,6 +833,14 @@ export const http: HttpConfig = {
             // Multipart parser events originate outside the request's async context.
             return skipperMiddleware(req, res, AsyncResource.bind((error?: unknown) => {
                 bindMultipartUploadCallbacks(req);
+                // A reverse proxy may already have stripped the configured root context.
+                if (error && req.method === 'POST' && figshareAdminPostPaths.some(pattern =>
+                    pattern?.test(relativePath) || pattern?.test(normalizedRequestPath))) {
+                    // Discard any partial input. Let the route check feature visibility,
+                    // session and CSRF before its required-body schema returns a safe 400.
+                    req.body = undefined;
+                    return next();
+                }
                 if ((translationImport || partyImport) && error) {
                     const status = (error as { status?: number }).status === 413 ? 413 : 400;
                     res.status(status).json({ message: status === 413 ? 'Import request exceeds the transport limit' : 'Invalid JSON request' });

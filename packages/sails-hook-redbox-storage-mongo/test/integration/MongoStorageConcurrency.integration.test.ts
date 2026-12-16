@@ -33,7 +33,8 @@ describeMongo('MongoStorageService shared Mongo integration', function () {
 
     firstService = new Services.MongoStorageService();
     secondService = new Services.MongoStorageService();
-    // These unlifted instances share real collections without Sails model globals.
+    // These tests run without lifted Waterline globals. Use the shared native
+    // collections directly, as in the adapter restart tests below.
     for (const adapter of [firstService, secondService]) {
       adapter.recordCol = records;
       adapter.deletedRecordCol = tombstones;

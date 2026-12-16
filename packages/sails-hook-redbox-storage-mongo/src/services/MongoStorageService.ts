@@ -33,6 +33,12 @@ import {
   StorageManagerService as StorageManagerServiceTypes,
   DatastreamService,
   StorageService,
+  type FigshareArticleScope,
+  MongoFigshareAdminPreviewStore,
+  ensureFigshareQueueIndexes,
+  figshareArticleReference,
+  mongoQueueRecords,
+  type FigshareQueueRead,
   isRecordFilterFieldPath,
   type RecordQueryOptions,
   StorageServiceResponse,
@@ -394,8 +400,11 @@ export namespace Services {
       'getLifecycleTombstones',
       'getMeta',
       'setRecordFields',
+      'getFigshareAdminPreviewStore',
+      'figshareQueueRecords',
       'scanFigshareRecords',
       'findFigshareArticleRecords',
+      'hasFigshareArticleReference',
       'pendingSavedRevisionHooks',
       'markSavedRevisionHooksReady',
       'acknowledgeSavedRevisionHooks',
@@ -1014,6 +1023,9 @@ export namespace Services {
         { ...indexBuildOptions, partialFilterExpression: { 'savedRevisionHookIntent.token': { $exists: true } } }
       );
       await this.createIndices(this.db);
+      await this.getFigshareAdminPreviewStore().ensureIndexes();
+      await ensureFigshareQueueIndexes(this.db, Record.tableName,
+        typeof FigshareSync === 'undefined' ? undefined : FigshareSync.getDatastore().manager);
       this.gridFsBucket = new GridFSBucket(this.db);
       this.recordCol = recordCol;
       this.deletedRecordCol = this.db.collection<MongoRecordDocument>(DeletedRecord.tableName);
@@ -2331,6 +2343,14 @@ export namespace Services {
         .toArray()) as unknown as DeletedRecordModel[];
     }
 
+    public getFigshareAdminPreviewStore() {
+      return new MongoFigshareAdminPreviewStore(this.db);
+    }
+
+    public async figshareQueueRecords(request: FigshareQueueRead) {
+      return mongoQueueRecords(this.recordCol, request);
+    }
+
     public async scanFigshareRecords(afterOid: string, limit: number): Promise<RecordModel[]> {
       return this.recordCol
         .find<RecordModel>({ redboxOid: { $gt: afterOid } })
@@ -2340,7 +2360,23 @@ export namespace Services {
     }
     public async findFigshareArticleRecords(path: string, articleId: string): Promise<RecordModel[]> {
       assertRecordFieldPaths({ [path]: articleId }, [path]);
-      return this.recordCol.find<RecordModel>({ [path]: { $in: [articleId, Number(articleId)] } }).toArray();
+      return this.recordCol.find<RecordModel>(figshareArticleReference(path, articleId)).toArray();
+    }
+    public async hasFigshareArticleReference(
+      articleId: string,
+      exceptOid: string,
+      scopes: readonly FigshareArticleScope[]
+    ): Promise<boolean> {
+      const clauses = scopes.map(scope => {
+        assertRecordFieldPaths({ [scope.path]: articleId }, [scope.path]);
+        const brand = 'brandId' in scope ? scope.brandId : { $nin: scope.excludeBrandIds };
+        return { $and: [{ 'metaMetadata.brandId': brand }, figshareArticleReference(scope.path, articleId)] };
+      });
+      const match = await this.recordCol.findOne(
+        { redboxOid: { $ne: exceptOid }, $or: clauses },
+        { projection: { _id: 1 }, maxTimeMS: 5000 }
+      );
+      return match !== null;
     }
     public async setRecordFields(
       oid: string,
