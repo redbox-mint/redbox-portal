@@ -59,7 +59,7 @@ function fixture(enabled = false, failedSnapshotMaxBytes = 0) {
       context
     );
   }
-  return { process, input, row, metadata, records, context };
+  return { process, input, row, metadata, records, context, saved };
 }
 
 describe('Tracked harvest record processing', () => {
@@ -97,9 +97,92 @@ describe('Tracked harvest record processing', () => {
       await other.process(request);
       assert.deepEqual(
         other.context.events[0].recordSnapshot,
-        limit === bytes ? JSON.parse(json) : { truncated: true, sizeBytes: bytes, preview: json.slice(0, limit) }
+        limit === bytes ? JSON.parse(json) : { truncated: true, sizeBytes: bytes, preview: json.slice(0, -1) }
       );
     }
+  });
+
+  for (const symbol of ['é', '漢', '🌱']) {
+    it(`keeps the longest complete prefix at every byte boundary inside ${symbol}`, async () => {
+      const request = { operation: 'bad', reason: 'é' + symbol + '!' };
+      const f = fixture();
+      await f.process(request);
+      const json = JSON.stringify(f.context.events[0].recordSnapshot);
+      const prefix = json.slice(0, json.indexOf(request.reason) + 1);
+      const width = Buffer.byteLength(symbol);
+      for (let offset = 0; offset <= width; offset++) {
+        const limit = Buffer.byteLength(prefix) + offset;
+        const other = fixture(false, limit);
+        await other.process(request);
+        const preview = offset === width ? prefix + symbol : prefix;
+        const snapshot = other.context.events[0].recordSnapshot;
+        assert.deepEqual(snapshot, { truncated: true, sizeBytes: Buffer.byteLength(json), preview });
+        assert(Buffer.byteLength(String(snapshot?.preview)) <= limit);
+      }
+    });
+  }
+
+  for (const operation of ['create', 'upsert']) {
+    it(`binds ${operation} compensation before a later save reuses the provider response`, async () => {
+      const { process, records, saved } = fixture();
+      const result = await process({ operation, harvestId: 'fresh' });
+      saved.oid = 'later';
+      saved.concurrency.savedRevision = 1;
+      saved.wasPersisted = () => false;
+      await result.rollback!();
+      const [oid, , payload, , , context] = records.delete.firstCall.args;
+      assert.equal(oid, 'new');
+      assert.equal(payload, records.create.firstCall.args[1]);
+      assert.equal(context.concurrency.expectedRevision, 0);
+      assert.deepEqual(consumeTrackedCreateRollback(context), { oid: 'new', brandId: 'brand', harvestId: 'fresh' });
+      assert.equal(consumeTrackedCreateRollback(context), undefined);
+    });
+
+    it(`never upgrades missing ${operation} compensation facts after persistence`, async () => {
+      const { process, records, saved } = fixture();
+      const response = { ...saved, concurrency: { revision: 3, savedRevision: undefined as number | undefined } };
+      records.create.resolves(response);
+      const result = await process({ operation, harvestId: 'fresh' });
+      assert.equal(result.response.outcome, 'created');
+      response.concurrency.savedRevision = 3;
+      await assert.rejects(result.rollback!(), /committed identity and revision/);
+      assert(records.delete.notCalled);
+    });
+  }
+
+  for (const operation of ['update', 'upsert', 'delete']) {
+    it(`pins the provider through ${operation} access, write and rollback only for that record`, async () => {
+      const { process, records, input } = fixture();
+      const next = fixture().records;
+      records.hasEditAccess.callsFake(() => {
+        input.records = next;
+        return true;
+      });
+      for (const provider of [records, next]) {
+        const result = await process({ operation }, 'browser');
+        await result.rollback!();
+        assert(provider.hasEditAccess.calledOnce);
+        if (operation === 'delete') {
+          assert(provider.delete.calledOnce);
+          assert(provider.restoreRecord.calledOnce);
+        } else {
+          assert(provider.getMeta.calledOnce);
+          assert(provider.updateMetaInternal.calledTwice);
+        }
+      }
+    });
+  }
+
+  it('does not resolve a provider for an internal unchanged record or foreign brand', async () => {
+    const { process, input, row } = fixture();
+    Object.defineProperty(input, 'records', {
+      get() {
+        throw new Error('unexpected provider');
+      },
+    });
+    assert.equal((await process({ recordRequest: { metadata: row.metadata } })).response.outcome, 'unchanged');
+    row.metaMetadata.brandId = 'foreign';
+    assert.equal((await process({}, 'api')).response.message, 'Access Denied');
   });
 
   for (const route of ['api', 'browser'] as const) {

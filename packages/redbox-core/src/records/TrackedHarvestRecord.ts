@@ -168,7 +168,14 @@ export class TrackedHarvestRecord {
       );
       if (response.wasPersisted()) {
         const oid = String(response.oid ?? '');
-        const brandId = this.resolveBrandId(brand);
+        // Bind authority before the provider can reuse its response. Missing facts
+        // prevent compensation, but do not undo a successful persistence outcome.
+        let rollbackContext: RecordSaveContext | Error;
+        try {
+          rollbackContext = trackedCreateRollbackContext(response, this.resolveBrandId(brand), harvestId);
+        } catch (error) {
+          rollbackContext = this.asError(error);
+        }
         return {
           response: {
             harvestId,
@@ -180,7 +187,7 @@ export class TrackedHarvestRecord {
             details: '',
           },
           rollback: async () => {
-            const rollbackContext = trackedCreateRollbackContext(response, brandId, harvestId);
+            if (rollbackContext instanceof Error) throw rollbackContext;
             const result = await records.delete(oid, false, request, recordTypeModel, user, rollbackContext);
             if (!result.isSuccessful()) {
               throw new Error(String(result.message ?? `Failed to roll back created record ${oid}.`));
@@ -206,7 +213,7 @@ export class TrackedHarvestRecord {
 
   private async updateTrackedRecord(
     brand: BrandingModel,
-    authorization: 'service' | 'record-edit',
+    checkedRecords: Records | undefined,
     metadata: AnyRecord,
     oid: string,
     user: UserModel,
@@ -220,7 +227,7 @@ export class TrackedHarvestRecord {
     rollback?: () => Promise<void>;
   }> {
     try {
-      const records = this.input.records;
+      const records = checkedRecords ?? this.input.records;
       const record: RecordModel = _.cloneDeep(await records.getMeta(oid));
       if (_.isEmpty(record)) {
         return {
@@ -242,7 +249,7 @@ export class TrackedHarvestRecord {
 
       const response = await records.updateMetaInternal({
         actor: { kind: 'service', id: 'HarvestRunService.updateTrackedRecord' },
-        authorization: { kind: authorization },
+        authorization: { kind: checkedRecords ? 'record-edit' : 'service' },
         mutationClass: 'full-record',
         enforceWorkflowGuards: true,
         brand,
@@ -340,15 +347,15 @@ export class TrackedHarvestRecord {
     const serialized = JSON.stringify(snapshot);
     const limit = Number.parseInt(String(this.input.config.harvestRuns?.failedSnapshotMaxBytes), 10);
     const maxBytes = Number.isInteger(limit) && limit > 0 ? limit : 32 * 1024;
-    if (Buffer.byteLength(serialized, 'utf8') <= maxBytes) {
+    const sizeBytes = Buffer.byteLength(serialized, 'utf8');
+    if (sizeBytes <= maxBytes) {
       // Match the JSON stored by Waterline, including nested optional-field omission.
       return JSON.parse(serialized);
     }
-    return {
-      truncated: true,
-      sizeBytes: Buffer.byteLength(serialized, 'utf8'),
-      preview: serialized.slice(0, maxBytes),
-    };
+    // Buffer.write stops before a partial UTF-8 character.
+    const preview = Buffer.alloc(maxBytes);
+    const written = preview.write(serialized, 'utf8');
+    return { truncated: true, sizeBytes, preview: preview.toString('utf8', 0, written) };
   }
 
   private buildTrackedEvent(
@@ -427,18 +434,16 @@ export class TrackedHarvestRecord {
     const existing = matches[0];
     const external =
       this.input.mode !== 'host' && (saveContext?.routeFamily === 'api' || saveContext?.routeFamily === 'browser');
-    if (
-      existing &&
-      external &&
-      (_.get(existing, 'metaMetadata.brandId') !== this.resolveBrandId(brand) ||
-        !this.input.records.hasEditAccess(
-          brand,
-          user,
-          (user.roles ?? []).map(role => ({ ...role })),
-          existing
-        ))
-    ) {
-      return fail('access-denied', 'Access Denied');
+    let checkedRecords: Records | undefined;
+    if (existing && external) {
+      if (_.get(existing, 'metaMetadata.brandId') !== this.resolveBrandId(brand)) {
+        return fail('access-denied', 'Access Denied');
+      }
+      checkedRecords = this.input.records;
+      const roles = (user.roles ?? []).map(role => ({ ...role }));
+      if (!checkedRecords.hasEditAccess(brand, user, roles, existing)) {
+        return fail('access-denied', 'Access Denied');
+      }
     }
 
     const metadata = this.normalizeMetadata(request.recordRequest);
@@ -457,7 +462,7 @@ export class TrackedHarvestRecord {
     }
     if (operation === HarvestOperation.delete) {
       try {
-        const records = this.input.records;
+        const records = checkedRecords ?? this.input.records;
         const deleted =
           this.input.mode === 'host'
             ? await records.delete(oid, false, existing, recordTypeModel, user)
@@ -507,15 +512,7 @@ export class TrackedHarvestRecord {
         },
       });
     }
-    const updated = await this.updateTrackedRecord(
-      brand,
-      external ? 'record-edit' : 'service',
-      metadata,
-      oid,
-      user,
-      strategy,
-      saveContext
-    );
+    const updated = await this.updateTrackedRecord(brand, checkedRecords, metadata, oid, user, strategy, saveContext);
     return finish(
       {
         response: {
