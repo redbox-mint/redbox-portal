@@ -131,6 +131,41 @@ for (const mode of ['host', 'owned']) {
       sinon.assert.notCalled(records.updateMetaInternal);
     });
 
+    it('rejects a configured change to the revision used for concurrency', async () => {
+      Object.assign(target, { revision: 5 });
+      await assert.rejects(run({ templates: [{ field: 'revision', template: () => 6 }] }), RBValidationError);
+      sinon.assert.notCalled(records.updateMetaInternal);
+    });
+
+    it('captures the revision once and rejects an in-place change', async () => {
+      const read = sinon.stub().returns(6);
+      read.onFirstCall().returns(5);
+      Object.defineProperty(target, 'revision', { get: read, enumerable: true });
+      template.callsFake(({ record }) => { record.revision = 6; return 'new'; });
+      await assert.rejects(run(), RBValidationError);
+      sinon.assert.calledOnce(read);
+      sinon.assert.notCalled(records.updateMetaInternal);
+    });
+
+    it('rejects a revision accessor installed by a template', async () => {
+      Object.assign(target, { revision: 5 });
+      template.callsFake(({ record }) => {
+        Object.defineProperty(record, 'revision', { get: () => 6, configurable: true });
+        return 'new';
+      });
+      await assert.rejects(run(), RBValidationError);
+      sinon.assert.notCalled(records.updateMetaInternal);
+    });
+
+    for (const field of ['incarnationId', 'lifecycleOperationId']) {
+      it(`rejects a template change to ${field}`, async () => {
+        Object.assign(target, { [field]: 'original' });
+        template.callsFake(({ record }) => { record[field] = 'changed'; return 'new'; });
+        await assert.rejects(run(), RBValidationError);
+        sinon.assert.notCalled(records.updateMetaInternal);
+      });
+    }
+
     it('captures getter-backed identities once for rendering and saving', async () => {
       const brand = { id: 'local' };
       lookup.returns(brand);

@@ -31,6 +31,7 @@ function snapshot<T extends object>(source: T, values: Document): T {
 }
 
 const literalBrand = 'metaMetadata.brandId';
+const serverFields = ['revision', 'incarnationId', 'lifecycleOperationId'] as const;
 
 function identify(record: Document, oid: string) {
   const { redboxOid, metaMetadata } = record;
@@ -116,7 +117,14 @@ export async function runRelatedTemplates(
       const brand = snapshot(resolved, { id: brandId });
 
       phase = 'template';
-      const record = snapshot(target.record, { metadata: target.record.metadata });
+      // The internal writer uses the candidate revision for its concurrency check.
+      // Capture server-owned fields before running code supplied by a template.
+      const serverValues: Document = {};
+      for (const field of serverFields) {
+        if (field in target.record) serverValues[field] = target.record[field];
+      }
+      const record = snapshot(target.record, { ...serverValues, metadata: target.record.metadata });
+      const serverPresence = serverFields.map(field => Object.prototype.hasOwnProperty.call(record, field));
       const previous = _.cloneDeep(record.metadata);
       for (const [index, config] of templates.entries()) {
         templateIndex = index;
@@ -128,13 +136,19 @@ export async function runRelatedTemplates(
       phase = 'brand';
       const checked = identify(record, oid);
       if (checked.brandId !== brandId || checked.redboxOid !== target.redboxOid) invalidIdentity();
+      for (const [index, field] of serverFields.entries()) {
+        const descriptor = Object.getOwnPropertyDescriptor(record, field);
+        if (Boolean(descriptor) !== serverPresence[index] ||
+            (descriptor && (!('value' in descriptor) || !Object.is(descriptor.value, serverValues[field]))) ||
+            (!descriptor && field in record)) invalidIdentity();
+      }
 
       phase = 'save';
       const response = await records.updateMetaInternal({
         actor: { kind: 'service', id: 'TriggerService.runTemplatesOnRelatedRecord' },
         authorization: { kind: 'service' },
         mutationClass: 'full-record',
-        brand, oid, record: checked.record, user,
+        brand, oid, record: snapshot(checked.record, serverValues), user,
         triggerPreSaveTriggers: pre, triggerPostSaveTriggers: post,
         metadata, metadataMode: 'pre-applied',
       });
