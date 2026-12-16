@@ -50,6 +50,8 @@ function translations() {
     'figshare-admin-review-change-field': 'review-change-field {{field}}',
     'figshare-admin-ack-uploaderStopped': 'Stopped uploader for {{fileId}} on {{articleId}}',
     'figshare-admin-ack-changeBinding': 'Replace {{articleId}} with {{proposedArticleId}}',
+    'figshare-admin-warning-curation-relink': 'Still curating {{current}}, check {{next}}',
+    'figshare-admin-warning-curation-link': 'Still curating the submission, check {{next}}',
     'figshare-admin-ack-providerConfirmed': 'Provider confirmed article {{articleId}}',
     'figshare-admin-ack-permanentReturn': 'Generation {{generation}} at {{submittedAt}}',
     'figshare-admin-retention': '{{count}} corrections, limit {{limit}}',
@@ -1016,6 +1018,30 @@ describe('Figshare administration HTTP boundary', () => {
       expect(query('.alert-success h3').textContent).toContain('figshare-admin-outcome-link');
     }));
 
+    for (const action of ['link', 'relink'] as const) {
+      it('explains continued curation beside the ' + action + ' preview warnings', fakeAsync(() => {
+        const data = binding(action);
+        Object.assign(data.summary, { status: 'waiting', blockingReason: 'curation', publication: 'pending', nextAction: 'inspect' });
+        data.history.workerObservation = { status: 'waiting', waitingReason: 'curation', observedAt: instant, errorCategory: null };
+        inspectBinding(data);
+        expect(query('.rb-fs-guidance').textContent).toContain('figshare-admin-block-curation-article');
+        click(action === 'relink' ? '.card-body > button.btn-outline-danger' : trigger);
+        fill(article, '55');
+        fill(owner, '202');
+        if (action === 'relink') click(box);
+        enter('Support 23');
+        click(primary);
+        const preview = verified(action, 1);
+        Object.assign(preview.before, { status: 'waiting', publication: 'pending' });
+        post('previews', { action, snapshot: 'private-snapshot', reason: 'Support 23', arguments: argumentsForChange,
+          acknowledgements: action === 'relink' ? { changeBinding: true } : {} }).flush({ data: preview });
+        fixture.detectChanges();
+        const warning = query('.rb-fs-review .alert-warning').textContent;
+        expect(warning).toContain('figshare-admin-warning-binding_observation_only');
+        expect(warning).toContain(action === 'relink' ? 'Still curating 51, check 55' : 'Still curating the submission, check 55');
+      }));
+    }
+
     it('marks Synced as changed to a worker check even when both raw relink statuses are synced', fakeAsync(() => {
       const data = binding('relink');
       data.summary.status = 'synced';
@@ -1069,6 +1095,7 @@ describe('Figshare administration HTTP boundary', () => {
       expect(query('.rb-fs-diff').textContent).toMatch(/51.*55.*101.*202.*publication-private.*publication-published.*embargoed.*no.*yes.*status-repair_required.*review-worker-check.*observeRequested.*3.*3/s);
       expect(content()).toContain('figshare-admin-binding-already-queued');
       expect(content()).toContain('figshare-admin-warning-binding_replaced');
+      expect(content()).not.toContain('Still curating');
       expect(query(danger)).toBeTruthy();
       click(edit);
       expect(checked()).toBeFalse();
@@ -1545,6 +1572,17 @@ describe('Figshare administration HTTP boundary', () => {
     }));
   }
 
+  it('keeps the Waiting badge without a decision cue for an uncertain publication', fakeAsync(() => {
+    const data = publication();
+    data.summary.status = 'waiting';
+    data.summary.publication = 'pending';
+    click('button');
+    http.expectOne(url).flush({ data });
+    fixture.detectChanges();
+    expect(query('.card-header').textContent).toContain('figshare-admin-status-waiting');
+    expect(query('.card-header').textContent).not.toContain('figshare-admin-decision-needed');
+  }));
+
   for (const waitingReason of ['curation', 'publication_confirmation', 'review'] as const) {
     it('distinguishes a retained rejection from a current ' + waitingReason + ' wait', fakeAsync(() => {
       const data = publication(true);
@@ -1557,10 +1595,11 @@ describe('Figshare administration HTTP boundary', () => {
 
       const curating = waitingReason === 'curation';
       expect(query('.card-header rb-figshare-admin-status-badge').textContent).toContain('figshare-admin-status-waiting');
+      expect(query('.card-header').textContent.includes('figshare-admin-decision-needed')).toBe(!curating);
       expect(query('.card-body > .rb-fs-facts').textContent)
         .toContain(curating ? 'figshare-admin-publication-pending' : 'figshare-admin-publication-rejected');
       expect(query('.rb-fs-guidance').textContent)
-        .toContain(curating ? 'figshare-admin-block-curation' : 'figshare-admin-block-rejected');
+        .toContain(curating ? 'figshare-admin-block-curation-article' : 'figshare-admin-block-rejected');
       expect(!!query(returnButton)).toBe(!curating);
       expect(query('details .rb-fs-facts').textContent).toContain('figshare-admin-publish-rejected');
     }));

@@ -1,4 +1,6 @@
 @let data = inspection();
+@let curating = data && data.summary.status === 'waiting' && data.history.workerObservation?.waitingReason === 'curation';
+@let rejectedPublication = !curating && data?.publish?.outcome === 'rejected';
 @let failure = error();
 @let unknown = 'figshare-admin-unknown' | i18next;
 @let none = 'figshare-admin-none' | i18next;
@@ -8,7 +10,12 @@
       <i class="fa fa-wrench fa-fw" aria-hidden="true"></i>
       {{ (hostMode === 'embedded' ? 'figshare-admin-panel-current' : 'figshare-admin-panel-title') | i18next }}
     </h2>
-    @if (data) { <rb-figshare-admin-status-badge [status]="data.summary.status" /> }
+    @if (data) {
+      <rb-figshare-admin-status-badge [status]="data.summary.status" />
+      @if (data.summary.status === 'waiting' && rejectedPublication) {
+        <strong>{{ 'figshare-admin-decision-needed' | i18next }}</strong>
+      }
+    }
     @if (hostMode === 'embedded') {
       <button type="button" class="btn btn-sm btn-outline-secondary ms-auto" (click)="requestExit('toggle')" [disabled]="review()?.locked()"
         [attr.aria-expanded]="expanded()" [attr.aria-controls]="'rb-fs-admin-body-' + oid">
@@ -93,7 +100,6 @@
         @if (data) {
           @let s = data.summary;
           @let waiting = waitingForWorker();
-          @let curating = s.status === 'waiting' && data.history.workerObservation?.waitingReason === 'curation';
           @let blockingReason = curating && s.blockingReason === 'uncertain_publication' ? 'curation' : s.blockingReason;
           @let suggestion = blockingReason === 'curation' ? null : suggested();
           @let failed = s.status === 'failed' || s.status === 'repair_required' ? s.status : null;
@@ -175,7 +181,8 @@
                 </p>
               }
               @if (reason !== 'interrupted_upload' && reason !== 'failed') {
-                <p class="mb-0">{{ (waiting ? 'figshare-admin-block-publication-queued' : rejected ? rejection : reasonKey(reason)) | i18next }}</p>
+                @let guidanceKey = reason === 'curation' ? 'figshare-admin-block-curation-article' : reasonKey(reason);
+                <p class="mb-0">{{ (waiting ? 'figshare-admin-block-publication-queued' : rejected ? rejection : guidanceKey) | i18next }}</p>
               }
               @if (waiting) {
                 <p class="mt-2 mb-0">{{ 'figshare-admin-upload-queued' | i18next }}</p>
@@ -318,7 +325,7 @@
             }
             <div><dt>{{ 'figshare-admin-article' | i18next }}</dt><dd>@if (s.articleId) { <code>{{ s.articleId }}</code> } @else { {{ none }} }</dd></div>
             <div><dt>{{ 'figshare-admin-publication' | i18next }}</dt><dd>
-              {{ (s.publication === 'pending' && !curating && data.publish?.outcome === 'rejected'
+              {{ (s.publication === 'pending' && rejectedPublication
                 ? 'figshare-admin-publication-rejected' : 'figshare-admin-publication-' + s.publication) | i18next }}
             </dd></div>
             <div><dt>{{ 'figshare-admin-embargo' | i18next }}</dt><dd>{{ s.embargoed === null ? unknown : ((s.embargoed ? 'figshare-admin-yes' : 'figshare-admin-no') | i18next) }}</dd></div>

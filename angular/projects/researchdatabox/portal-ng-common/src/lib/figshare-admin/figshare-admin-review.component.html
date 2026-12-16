@@ -115,6 +115,11 @@
       @if (preview.warnings.length) {
         <div class="alert alert-warning">
           @for (warning of preview.warnings; track warning) { <div>{{ 'figshare-admin-warning-' + warning | i18next }}</div> }
+          @if ((action === 'link' || action === 'relink') && preview.before.status === 'waiting' &&
+            inspection().history.workerObservation?.waitingReason === 'curation') {
+            <div>{{ (preview.before.articleId ? 'figshare-admin-warning-curation-relink' : 'figshare-admin-warning-curation-link')
+              | i18next:{ current: preview.before.articleId, next: preview.after.articleId } }}</div>
+          }
         </div>
       }
       <dl>

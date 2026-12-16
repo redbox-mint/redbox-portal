@@ -82,7 +82,8 @@
         <select id="queue-publication" name="publication" class="form-select" [(ngModel)]="draft.publication" [disabled]="loading">
           <option value="">{{ 'figshare-admin-queue-all-publications' | i18next }}</option>
           @for (publication of publications; track publication) {
-            <option [value]="publication">{{ 'figshare-admin-publication-' + publication | i18next }}</option>
+            <option [value]="publication">{{ (publication === 'pending'
+              ? 'figshare-admin-queue-publication-pending' : 'figshare-admin-publication-' + publication) | i18next }}</option>
           }
         </select>
       </div>

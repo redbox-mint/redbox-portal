@@ -141,6 +141,16 @@ describe('Figshare synchronisation queue', () => {
     expect(api.reconcile).not.toHaveBeenCalled();
   }));
 
+  it('labels the pending filter for both outcomes and still queries pending', fakeAsync(() => {
+    mount();
+    respond(first);
+    expect(find('#queue-publication option[value="pending"]').textContent?.trim()).toBe('figshare-admin-queue-publication-pending');
+    change('#queue-publication', 'pending');
+    expect(api.queue.calls.mostRecent().args).toEqual([{ publication: 'pending' }, 25, undefined]);
+    respond(last);
+    expect(find('tbody .queue-detail').textContent).toContain('figshare-admin-publication-pending');
+  }));
+
   it('distinguishes a rejection awaiting return confirmation from pending curation while both remain Waiting', fakeAsync(() => {
     mount();
     respond({ ...last, rows: [
