@@ -243,3 +243,98 @@ describe('Application-owned Records', () => {
     assert.equal(first.callCount, 1);
   });
 });
+
+describe('Records provider receivers', () => {
+  it('uses live host roles for detached prototype callbacks', () => {
+    const previous = Object.getOwnPropertyDescriptor(globalThis, 'RolesService');
+    const { hasViewAccess, hasEditAccess, hasTransitionRoleAuthorization } = Host.Records.prototype;
+    const roles = [{ id: 'reviewer' }];
+    const user = { ...actor, roles };
+    const row = { authorization: { editRoles: ['Reviewer'] } };
+    const step = { config: { authorization: { transitionRoles: ['Reviewer'] } } };
+    try {
+      for (const id of ['reviewer', 'other']) {
+        const provider = {
+          getRole(activeBrand: BrandingModel, name: string) {
+            assert.equal(this, provider);
+            assert.equal(activeBrand, brand);
+            assert.equal(name, 'Reviewer');
+            return { id };
+          },
+        };
+        Object.defineProperty(globalThis, 'RolesService', { configurable: true, value: provider });
+        assert.equal(hasViewAccess(brand, user, roles, row), id === 'reviewer');
+        assert.equal(hasEditAccess(brand, user, roles, row), id === 'reviewer');
+        assert.equal(hasTransitionRoleAuthorization(step, user, brand), id === 'reviewer');
+      }
+    } finally {
+      if (previous) Object.defineProperty(globalThis, 'RolesService', previous);
+      else Reflect.deleteProperty(globalThis, 'RolesService');
+    }
+  });
+
+  it('uses late Sails branding when a plain writer borrows the snapshot method', async () => {
+    const f = fixture();
+    const previous = Object.getOwnPropertyDescriptor(globalThis, 'BrandingService');
+    const updateMeta = stub().resolves({ outcome: 'saved' });
+    const writer = {
+      getMeta: async () => f.row, hasEditAccess: stub(), updateMeta,
+      get branding(): never { throw new Error('unrelated property'); },
+      get input(): never { throw new Error('unrelated property'); },
+    };
+    try {
+      const task = Host.Records.prototype.updateMetaInternal.call(writer, {
+        oid: f.row.redboxOid, record: f.row, mutationClass: 'full-record',
+        actor: { kind: 'service', id: 'fixture' }, authorization: { kind: 'service' },
+      });
+      Object.defineProperty(globalThis, 'BrandingService', {
+        configurable: true, value: { getBrandById: () => brand },
+      });
+      assert.equal((await task).outcome, 'saved');
+      assert.equal(updateMeta.firstCall.thisValue, writer);
+      assert.equal(updateMeta.firstCall.args[0], brand);
+    } finally {
+      if (previous) Object.defineProperty(globalThis, 'BrandingService', previous);
+      else Reflect.deleteProperty(globalThis, 'BrandingService');
+    }
+  });
+
+  it('leaves owned conditional notifications untouched without an evaluator, even with forceRun', async () => {
+    const { service } = fixture();
+    const local = {};
+    const options = { flagName: 'state', flagVal: 'changed', forceRun: true };
+    await service.updateNotificationLog('record', local, { ...options, triggerCondition: '<%= true %>' });
+    assert.deepEqual(local, {});
+    await service.updateNotificationLog('record', local, options);
+    assert.deepEqual(local, { state: 'changed' });
+  });
+
+  it('reevaluates the owned notification on each fresh snapshot during a real mutation retry', async () => {
+    const f = fixture();
+    const seen: number[] = [];
+    const options = { saveRecord: true, triggerCondition: 'isDraft', flagName: 'metadata.state', flagVal: 'sent' };
+    f.input.evaluateTriggerCondition = function (oid, snapshot, received) {
+      assert.equal(this, f.input);
+      assert.equal(oid, 'record');
+      assert.equal(received, options);
+      seen.push(Number(snapshot.revision));
+      return String(snapshot.revision === 4);
+    };
+    const latest = { ...f.row, revision: 5, metadata: { title: 'Concurrent change' } };
+    const read = stub().resolves(latest);
+    read.onFirstCall().resolves(f.row);
+    f.input.storageService.getMeta = read;
+    const write = stub();
+    write.onFirstCall().resolves({
+      outcome: 'not-saved', problems: [{ issues: [{ code: 'record-revision-stale' }] }],
+    });
+    write.onSecondCall().resolves({ outcome: 'saved', wasPersisted: () => true });
+    f.service.updateMetaInternal = write;
+    const local = { metadata: { title: 'Local' } };
+    assert.equal(await f.service.updateNotificationLog('record', local, options), latest);
+    assert.deepEqual(seen, [4, 5]);
+    assert.equal(write.firstCall.args[0].record.metadata.state, 'sent');
+    assert.deepEqual(write.secondCall.args[0].record.metadata, latest.metadata);
+    assert.deepEqual(local, { metadata: { title: 'Local' } });
+  });
+});

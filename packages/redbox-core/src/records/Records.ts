@@ -282,6 +282,13 @@ export interface RecordPipelineInput extends RecordHookExecutionInput {
   >;
   readonly validation?: Pick<RecordValidationServices.RecordValidation, 'resolve'>;
   readonly attachments?: AttachmentMetadataServices.AttachmentMetadataServiceContract;
+  /** The application supplies the condition policy. Owned records never evaluate legacy templates. */
+  evaluateTriggerCondition?(
+    oid: string | null,
+    record: Record<string, unknown>,
+    options: Record<string, unknown>,
+    user?: unknown
+  ): string;
   evaluateWorkflowCondition?(condition: string, context: Record<string, unknown>): string;
   readonly translation: { t(key: string): string };
   stagingDisk(): Parameters<DatastreamService['updateDatastream']>[3];
@@ -5352,12 +5359,7 @@ export namespace Services {
      * stale/unknown outcome and must let their owning job or audit decide what
      * to do next.
      */
-    public async updateMetaInternal(
-      this: RecordOperations | Parameters<typeof updateMetaInternal>[0],
-      options: InternalRecordSnapshotSaveOptions
-    ): Promise<RecordSaveResponse> {
-      // Legacy extensions also borrow this method on structural writer objects.
-      if (!(this instanceof RecordOperations)) return updateMetaInternal(this, options);
+    public async updateMetaInternal(options: InternalRecordSnapshotSaveOptions): Promise<RecordSaveResponse> {
       const input = this.input;
       return updateMetaInternal({
         getMeta: oid => this.getMeta(oid),
@@ -5374,12 +5376,7 @@ export namespace Services {
      * synchronous mutation shape can retry a conflict, and every attempt runs
      * through updateMetaInternal/W04 with a fresh request identity.
      */
-    public async mutateMetaInternal(
-      this: RecordOperations | Parameters<typeof mutateMetaInternal>[0],
-      options: InternalRecomputableMutationOptions
-    ): Promise<RecordSaveResponse> {
-      // Legacy extensions also borrow this method on structural writer objects.
-      if (!(this instanceof RecordOperations)) return mutateMetaInternal(this, options);
+    public async mutateMetaInternal(options: InternalRecomputableMutationOptions): Promise<RecordSaveResponse> {
       const input = this.input;
       return mutateMetaInternal({
         getMeta: oid => this.getMeta(oid),
@@ -9029,6 +9026,11 @@ export namespace Services {
     constructor(protected readonly input: RecordPipelineInput) {
       super(input.log);
       this.hooks = new RecordHookExecution(input);
+    }
+
+    protected override metTriggerCondition(oid: string | null, record: AnyRecord, options: AnyRecord, user?: unknown): string {
+      if (_.isEmpty(options.triggerCondition)) return options.forceRun ? 'true' : 'false';
+      return this.input.evaluateTriggerCondition?.(oid, record, options, user) ?? 'false';
     }
 
     protected get relatedForms(): RelatedRecordFormsInput { return this.input; }

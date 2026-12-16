@@ -5,6 +5,11 @@ import { sailsRelatedRecordForms } from '../related-records/providers';
 import { getStorageRepositories } from '../persistence/storage/runtime';
 import { retainHttpRequestFollowup } from '../middleware/requestLifetime';
 import { prepareSourceIntent } from './figshare-v2/source-intent';
+import type { BrandingModel } from '../model/storage/BrandingModel';
+import type { InternalRecordSnapshotSaveOptions, InternalRecomputableMutationOptions } from '../RecordsService';
+import * as recordAccess from '../records/access';
+import { updateMetaInternal } from '../records/RecordSnapshotWriter';
+import { mutateMetaInternal } from '../records/RecordMutations';
 import type { StorageService } from '../StorageService';
 import type { DatastreamService } from '../DatastreamService';
 import type { SearchService } from '../SearchService';
@@ -70,8 +75,38 @@ export namespace Services {
 
     constructor() {
       super();
-      // Controllers also pass this check as a standalone callback.
-      this.hasTransitionRoleAuthorization = this.hasTransitionRoleAuthorization.bind(this);
+    }
+
+    // Controllers can copy these callbacks directly from the prototype.
+    override hasViewAccess(brand: unknown, user: AnyRecord, roles: object[], record: AnyRecord): boolean {
+      return recordAccess.hasViewAccess(brand, user, roles, record, (activeBrand, name) => RolesService.getRole(activeBrand, name));
+    }
+
+    override hasEditAccess(brand: unknown, user: AnyRecord, roles: AnyRecord[], record: AnyRecord): boolean {
+      return recordAccess.hasEditAccess(brand, user, roles, record, (activeBrand, name) => RolesService.getRole(activeBrand, name));
+    }
+
+    override hasTransitionRoleAuthorization(step: unknown, user: AnyRecord | null | undefined, brand: BrandingModel): boolean {
+      return recordAccess.hasTransitionRoleAuthorization(step, user, brand, (activeBrand, name) => RolesService.getRole(activeBrand, name));
+    }
+
+    // Borrowers supply writer methods only. Resolve host collaborators at the
+    // point of use and keep each dispatch on the original writer.
+    override async updateMetaInternal(options: InternalRecordSnapshotSaveOptions) {
+      return updateMetaInternal({
+        getMeta: oid => this.getMeta(oid),
+        get branding() { return BrandingService; },
+        hasEditAccess: (brand, user, roles, record) => this.hasEditAccess(brand, user, roles, record),
+        updateMeta: (...args) => this.updateMeta(...args),
+      }, options);
+    }
+
+    override async mutateMetaInternal(options: InternalRecomputableMutationOptions) {
+      return mutateMetaInternal({
+        getMeta: oid => this.getMeta(oid),
+        updateMetaInternal: input => this.updateMetaInternal(input),
+        get log() { return sails.log; },
+      }, options);
     }
 
     storageService!: StorageService;
