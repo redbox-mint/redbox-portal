@@ -1,5 +1,6 @@
 import { strict as assert } from 'node:assert';
 import * as sinon from 'sinon';
+import { HarvestRunServiceError } from '../../src/HarvestRunService';
 import { BrandingModel } from '../../src/model/storage/BrandingModel';
 import { HarvestRecordEventModel, HarvestRunChunkModel, HarvestRunModel } from '../../src/model/storage/HarvestRunModel';
 import { HarvestHistory } from '../../src/queries/HarvestHistory';
@@ -171,6 +172,65 @@ describe('HarvestHistory', () => {
     assert.equal((await service.listRuns(brand, {})).rows[0].brandId, 'one');
     assert.equal((await service.listRuns(Object.assign(new BrandingModel(), { id: 'two' }), {})).rows[0].brandId, 'two');
     await assert.rejects(service.runExists(brand, 'run'), /provider unavailable/);
+  });
+
+  it('keeps overlapping host reads on their original repository and brand', async () => {
+    const one = repository('one');
+    const two = repository('two');
+    const provider = sandbox.stub(require('../../src/persistence/harvest/runtime'), 'getHarvestRepositories');
+    provider.onFirstCall().returns(one);
+    provider.onSecondCall().returns(two);
+    const service = hostService();
+    const moving = Object.assign(new BrandingModel(), { id: ' one ' });
+    const first = service.getRun(moving, 'run');
+    moving.id = 'two';
+    const second = service.getRun(moving, 'run');
+    const results = await Promise.all([first, second]);
+    sinon.assert.calledTwice(provider);
+    for (const [index, repo] of [one, two].entries()) {
+      const id = index === 0 ? 'one' : 'two';
+      sinon.assert.calledOnceWithExactly(repo.chunks.listForRun, 'run', id, 20, 0);
+      sinon.assert.calledOnceWithExactly(repo.events.listEvents, { runId: 'run', brandId: id }, 0, 20);
+      assert.equal(results[index]?.chunks[0].brandId, id);
+      assert.equal(results[index]?.events[0].brandId, id);
+    }
+  });
+
+  for (const method of ['listRunChunks', 'listRunEvents'] as const) {
+    it(`keeps the default sibling scoped when ${method} is overridden during lookup`, async () => {
+      const one = repository('one');
+      const provider = sandbox.stub(require('../../src/persistence/harvest/runtime'), 'getHarvestRepositories').returns(one);
+      const service = hostService();
+      const pending = service.getRun(brand, 'run');
+      provider.returns(repository('two'));
+      const override = sandbox.stub(service, method).resolves({ rows: [], total: 37 });
+      const detail = await pending;
+      sinon.assert.calledOnceWithExactly(override, brand, 'run', { page: 1, pageSize: 20 });
+      sinon.assert.calledOn(override, service);
+      assert.equal(method === 'listRunChunks' ? detail?.chunksTotal : detail?.eventsTotal, 37);
+      assert.equal(method === 'listRunChunks' ? detail?.events[0].brandId : detail?.chunks[0].brandId, 'one');
+      override.restore();
+      const next = await service.getRun(Object.assign(new BrandingModel(), { id: 'two' }), 'run');
+      assert.equal(next?.chunks[0].brandId, 'two');
+      assert.equal(next?.events[0].brandId, 'two');
+    });
+  }
+
+  it('validates statistics before accessing storage and reads the brand only once', async () => {
+    const error = new Error('repository unavailable');
+    const provider = sandbox.stub(require('../../src/persistence/harvest/runtime'), 'getHarvestRepositories').throws(error);
+    const service = hostService();
+    await assert.rejects(service.getStatistics(new BrandingModel()), HarvestRunServiceError);
+    sinon.assert.notCalled(provider);
+    await assert.rejects(service.getStatistics(brand), reason => reason === error);
+    const repo = repository('one');
+    provider.resetBehavior();
+    provider.returns(repo);
+    const read = sinon.stub().onFirstCall().returns(' one ').onSecondCall().returns('other');
+    const changing = Object.defineProperty(new BrandingModel(), 'id', { get: read });
+    await service.getStatistics(changing);
+    sinon.assert.calledOnce(read);
+    sinon.assert.calledOnceWithExactly(repo.runs.latestSuccess, 'one', sinon.match.string);
   });
 
   it('keeps concurrent owners and their original brand scopes separate', async () => {

@@ -26,7 +26,7 @@ export class HarvestHistory {
       chunks: Pick<HarvestRepositories['chunks'], 'listForRun' | 'countForRun'>;
       events: Pick<HarvestRepositories['events'], 'countEvents' | 'listEvents'>;
     },
-    private readonly detailPages?: Pick<HarvestHistory, 'listRunChunks' | 'listRunEvents'>
+    private readonly detailPages?: Partial<Pick<HarvestHistory, 'listRunChunks' | 'listRunEvents'>>
   ) {}
 
   private resolveBrandId(brand: BrandingModel | string): string {
@@ -112,12 +112,12 @@ export class HarvestHistory {
       return null;
     }
 
-    // Host overrides receive the original brand. Owned pages use the scope captured before findRun.
-    const pages = this.detailPages ?? this;
-    const pageBrand = this.detailPages ? brand : brandId;
+    // Resolve each override after the lookup. Default pages stay on the original brand and repository.
     const [chunks, events] = await Promise.all([
-      pages.listRunChunks(pageBrand, runId, { page: 1, pageSize: 20 }),
-      pages.listRunEvents(pageBrand, runId, { page: 1, pageSize: 20 }),
+      this.detailPages?.listRunChunks?.(brand, runId, { page: 1, pageSize: 20 }) ??
+        this.listRunChunks(brandId, runId, { page: 1, pageSize: 20 }),
+      this.detailPages?.listRunEvents?.(brand, runId, { page: 1, pageSize: 20 }) ??
+        this.listRunEvents(brandId, runId, { page: 1, pageSize: 20 }),
     ]);
     return {
       run: toRunModel(run),

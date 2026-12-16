@@ -1788,7 +1788,26 @@ export namespace Services {
     }
 
     private history(): HarvestHistory {
-      return new HarvestHistory(getHarvestRepositories(), this);
+      // Resolve storage after validation and share it only within this invocation.
+      const repositories = _.once(() => getHarvestRepositories());
+      const service = this;
+      return new HarvestHistory(
+        {
+          get runs() { return repositories().runs; },
+          get chunks() { return repositories().chunks; },
+          get events() { return repositories().events; },
+        },
+        {
+          get listRunChunks() {
+            const read = service.listRunChunks;
+            return read === HarvestRunService.prototype.listRunChunks ? undefined : read.bind(service);
+          },
+          get listRunEvents() {
+            const read = service.listRunEvents;
+            return read === HarvestRunService.prototype.listRunEvents ? undefined : read.bind(service);
+          },
+        }
+      );
     }
 
     public async getStatistics(brand: BrandingModel): Promise<HarvestRunStatistics> {
