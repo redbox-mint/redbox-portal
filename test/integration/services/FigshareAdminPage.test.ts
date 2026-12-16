@@ -76,7 +76,8 @@ describe('Figshare synchronisation admin page', function () {
       assert.doesNotMatch(response.text, /synthetic-private-value/);
       assert.ok(response.text.includes('href="/repository' + page + '"'));
       const base = '/repository/angular/admin-figshare-sync/browser/';
-      for (const name of ['polyfills', 'main', 'styles']) {
+      assert.doesNotMatch(response.text, /\/angular\/admin-figshare-sync\/browser\/polyfills/);
+      for (const name of ['main', 'styles']) {
         const ext = name === 'styles' ? '.css' : '.js';
         const file = name + CacheService.getNgAppFileHash('admin-figshare-sync', name, '-') + ext;
         assert.ok(response.text.includes('"' + base + file + '"'), file);
