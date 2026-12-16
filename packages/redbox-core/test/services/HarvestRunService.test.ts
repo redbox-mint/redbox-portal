@@ -1719,7 +1719,8 @@ describe('HarvestRunService', function () {
     expect(legacyResponse[0].status).to.equal(false);
     expect(resolveUpdate.calledOnce).to.equal(true);
     expect(schemaResolver.validateResolvedArtifact.calledOnce).to.equal(true);
-    expect(schemaResolver.validateResolvedArtifact.firstCall.args[0].input).to.equal(rawDelta);
+    expect(schemaResolver.validateResolvedArtifact.firstCall.args[0].input).to.deep.equal(rawDelta);
+    expect(schemaResolver.validateResolvedArtifact.firstCall.args[0].input).to.not.equal(rawDelta);
     expect(schemaResolver.validateResolvedArtifact.firstCall.returnValue).to.deep.include({
       kind: 'validated',
       valid: false,
@@ -1768,7 +1769,8 @@ describe('HarvestRunService', function () {
     });
     expect(resolveUpdate.calledOnce).to.equal(true);
     expect(schemaResolver.validateResolvedArtifact.calledOnce).to.equal(true);
-    expect(schemaResolver.validateResolvedArtifact.firstCall.args[0].input).to.equal(rawDelta);
+    expect(schemaResolver.validateResolvedArtifact.firstCall.args[0].input).to.deep.equal(rawDelta);
+    expect(schemaResolver.validateResolvedArtifact.firstCall.args[0].input).to.not.equal(rawDelta);
     expect(schemaResolver.validateResolvedArtifact.firstCall.returnValue).to.deep.include({
       kind: 'validated',
       valid: false,
@@ -1965,7 +1967,8 @@ describe('HarvestRunService', function () {
       });
       expect(internalSave.firstCall.args[0].record.metadata, testCase.name).to.deep.equal(original.metadata);
       expect(schemaResolver.validateResolvedArtifact.calledOnce, testCase.name).to.equal(true);
-      expect(schemaResolver.validateResolvedArtifact.firstCall.args[0].input, testCase.name).to.equal(rawDelta);
+      expect(schemaResolver.validateResolvedArtifact.firstCall.args[0].input, testCase.name).to.deep.equal(rawDelta);
+      expect(schemaResolver.validateResolvedArtifact.firstCall.args[0].input, testCase.name).to.not.equal(rawDelta);
       expect(applySubmittedMetadata.calledOnce, testCase.name).to.equal(true);
       expect(preSaveHook.calledOnce, testCase.name).to.equal(true);
       expect(recordValidationService.resolve.calledOnce, testCase.name).to.equal(true);

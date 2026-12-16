@@ -1,8 +1,6 @@
+import { updateMetaInternal } from '../records/RecordSnapshotWriter';
 import {
   INTERNAL_RECORD_MUTATION_MAX_ATTEMPTS,
-  internalAuthorizationKind,
-  internalMutationFailure,
-  internalWriterId,
   isUsableRecordSnapshot,
   mutateMetaInternal,
   provideUserAccessAndRemovePendingAccess,
@@ -117,9 +115,7 @@ import {
 import {
   createRecordMetadataDelta,
   type InternalRecomputableMutationOptions,
-  type InternalRecordMutationAuthorization,
   type InternalRecordSnapshotSaveOptions,
-  type InternalRecordWriterIdentity,
   type RecordMetadataSubmission,
   type RecordRelationshipExpandOptions,
   type RecordRelationshipGraph,
@@ -875,56 +871,6 @@ export namespace Services {
 
     private recordObject(value: unknown): AnyRecord {
       return value && typeof value === 'object' && !Array.isArray(value) ? (value as AnyRecord) : {};
-    }
-
-    private internalWriterId(value: unknown): string | undefined {
-      return internalWriterId(value);
-    }
-
-    private internalAuthorizationKind(value: unknown): InternalRecordMutationAuthorization['kind'] | undefined {
-      return internalAuthorizationKind(value);
-    }
-
-    private internalMutationFailure(
-      oid: string,
-      kind: RecordSaveProblemKind,
-      code: string,
-      causedByRequestId?: string,
-      expectedRevision?: number
-    ): RecordSaveResponse {
-      return internalMutationFailure(oid, kind, code, causedByRequestId, expectedRevision);
-    }
-
-    private internalMutationActor(actor: InternalRecordWriterIdentity, user: unknown): AnyRecord {
-      const writerId = this.internalWriterId(actor) as string;
-      const actorUser = _.cloneDeep(this.recordObject(user));
-      actorUser.serviceIdentity = writerId;
-      if (!String(actorUser.username ?? '').trim()) {
-        actorUser.username = `service:${writerId}`;
-      }
-      return actorUser;
-    }
-
-    private internalMutationBrand(current: AnyRecord, suppliedBrand: unknown): BrandingModel | undefined {
-      const brandId = String(this.recordObject(current.metaMetadata).brandId ?? '').trim();
-      if (!brandId) return undefined;
-      const supplied = this.recordObject(suppliedBrand) as unknown as BrandingModel;
-      if (String(supplied.id ?? '').trim()) {
-        return String(supplied.id).trim() === brandId ? supplied : undefined;
-      }
-      return BrandingService.getBrandById(brandId) ?? BrandingService.getBrand(brandId) ?? undefined;
-    }
-
-    private internalRecordEditAuthorized(
-      authorization: InternalRecordMutationAuthorization['kind'],
-      brand: BrandingModel,
-      user: AnyRecord,
-      current: AnyRecord
-    ): boolean {
-      if (authorization === 'service') return true;
-      if (!String(user.username ?? '').trim()) return false;
-      const roles = Array.isArray(user.roles) ? (user.roles as AnyRecord[]) : [];
-      return this.hasEditAccess(brand, user, roles, current);
     }
 
     private isUsableRecordSnapshot(value: unknown): value is AnyRecord {
@@ -5477,122 +5423,14 @@ export namespace Services {
      * to do next.
      */
     public async updateMetaInternal(options: InternalRecordSnapshotSaveOptions): Promise<RecordSaveResponse> {
-      const oid = typeof options?.oid === 'string' ? options.oid.trim() : '';
-      const writerId = this.internalWriterId(options?.actor);
-      const authorization = this.internalAuthorizationKind(options?.authorization);
-      const mutationClass = options?.mutationClass;
-      const validMutationClass =
-        mutationClass === 'full-record' || mutationClass === 'transition' || mutationClass === 'external-side-effect';
-      const candidate = this.recordObject(options?.record);
-      const expectedRevision = this.recordRevision(candidate);
-      if (
-        !RECORD_VALIDATION_REFERENCE_PATTERN.test(oid) ||
-        !writerId ||
-        !authorization ||
-        !validMutationClass ||
-        !this.isUsableRecordSnapshot(candidate) ||
-        expectedRevision === undefined ||
-        (mutationClass === 'transition') !== (options?.operation === 'transition') ||
-        String(candidate.redboxOid ?? '').trim() !== oid
-      ) {
-        return this.internalMutationFailure(
-          oid,
-          'system',
-          'internal-record-mutation-contract-invalid',
-          options?.causedByRequestId,
-          expectedRevision
-        );
-      }
-
-      let current: AnyRecord;
-      try {
-        const loaded = await this.getMeta(oid);
-        if (!this.isUsableRecordSnapshot(loaded)) {
-          return this.internalMutationFailure(
-            oid,
-            'system',
-            'internal-record-snapshot-unavailable',
-            options.causedByRequestId,
-            expectedRevision
-          );
-        }
-        current = loaded as unknown as AnyRecord;
-      } catch {
-        return this.internalMutationFailure(
-          oid,
-          'system',
-          'internal-record-snapshot-unavailable',
-          options.causedByRequestId,
-          expectedRevision
-        );
-      }
-
-      const brand = this.internalMutationBrand(current, options.brand);
-      const suppliedUser = this.recordObject(options.user);
-      const actorUser = this.internalMutationActor(options.actor, options.user);
-      if (!brand) {
-        return this.internalMutationFailure(
-          oid,
-          'authorization',
-          'internal-record-brand-unauthorized',
-          options.causedByRequestId,
-          expectedRevision
-        );
-      }
-      if (
-        (authorization === 'record-edit' && !String(suppliedUser.username ?? '').trim()) ||
-        !this.internalRecordEditAuthorized(authorization, brand, actorUser, current)
-      ) {
-        return this.internalMutationFailure(
-          oid,
-          'authorization',
-          'internal-record-mutation-unauthorized',
-          options.causedByRequestId,
-          expectedRevision
-        );
-      }
-
-      const suppliedContext = isRecordSaveContext(options.context) ? options.context : undefined;
-      return await this.updateMeta(
-        brand,
-        oid,
-        candidate,
-        actorUser,
-        options.triggerPreSaveTriggers ?? true,
-        options.triggerPostSaveTriggers ?? true,
-        options.targetStep ?? {},
-        options.metadata === undefined
-          ? undefined
-          : { metadata: options.metadata, mode: options.metadataMode ?? 'replace' },
-        createRecordSaveContext({
-          routeFamily: 'internal',
-          operation: options.operation ?? 'update',
-          portal: suppliedContext?.portal,
-          targetStep:
-            options.operation === 'transition'
-              ? this.workflowStepName(options.targetStep as WorkflowStepLike)
-              : undefined,
-          validationOperation: suppliedContext?.validationOperation,
-          validationRequestParameters: suppliedContext?.validationRequestParameters,
-          validationRuntimeContext: {
-            ...suppliedContext?.validationRuntimeContext,
-            internalWriterId: writerId,
-            internalMutationClass: mutationClass,
-          },
-          validationBypass: suppliedContext?.validationBypass,
-          recordSchemaIfMatch: suppliedContext?.ifMatch,
-          concurrency: {
-            expectedRevision,
-            entityTagSupplied: false,
-            resolution: 'internal',
-            ...(options.causedByRequestId ? { resolutionOfRequestId: options.causedByRequestId } : {}),
-          },
-        }),
-        authorization === 'service' ? issueInternalRecordSchemaAuthorizationCapability() : undefined,
-        options.maintenance === true,
-        options.enforceWorkflowGuards === true,
-        authorization === 'service' ? options.transferResponsibilityRole : undefined
-      );
+      return updateMetaInternal({
+        getMeta: oid => this.getMeta(oid),
+        get branding() {
+          return BrandingService;
+        },
+        hasEditAccess: (brand, user, roles, record) => this.hasEditAccess(brand, user, roles, record),
+        updateMeta: (...args) => this.updateMeta(...args),
+      }, options);
     }
 
     /**
