@@ -74,7 +74,11 @@ export class RecordHookExecution {
       dependencies: {
         uuid: randomUUID,
         // Always use the owned adapter, even without an external admission scope.
-        runLegacyWork: work => input.runAcceptedWork ? input.runAcceptedWork(work) : work(),
+        runLegacyWork: work => {
+          // A getter may select a different persistence owner on the next attempt.
+          const admit = input.runAcceptedWork;
+          return admit ? admit.bind(input)(work) : work();
+        },
         logger: {
           debug: (message, fields) => input.log.debug(`RecordsService::${message}`, fields),
           info: (message, fields) => input.log.info(`RecordsService::${message}`, fields),

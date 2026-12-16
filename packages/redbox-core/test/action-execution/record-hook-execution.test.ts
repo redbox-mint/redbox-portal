@@ -5,7 +5,7 @@ import { from } from 'rxjs';
 import { createActionExecutionOperation } from '../../src/action-execution';
 import { ApplicationRuntime } from '../../src/application';
 import { RBValidationError } from '../../src/model/RBValidationError';
-import { persistenceOperation, runAcceptedPersistenceWork } from '../../src/persistence/runtime';
+import { hasActivePersistenceWork, persistenceOperation, runAcceptedPersistenceWork } from '../../src/persistence/runtime';
 import { RecordHookExecution, type RecordHookExecutionInput } from '../../src/records/RecordHookExecution';
 
 const hook = (name: string, options = {}) => ({ function: name, options });
@@ -256,6 +256,84 @@ describe('application-owned record hooks', () => {
     }
     assert.deepEqual(revisions, [19]);
     assert.equal(operation.detachedResults?.length, 1);
+  });
+
+  it('selects admission once per operation and refreshes even when the provider disappears', async () => {
+    const trace: string[] = [];
+    const { input, owner } = setup(() => () => { trace.push('work'); return {}; });
+    let reads = 0;
+    Object.defineProperty(input, 'runAcceptedWork', {
+      get() {
+        assert.equal(this, input);
+        const selected = ++reads;
+        if (selected === 2) return undefined;
+        return function<T>(this: RecordHookExecutionInput, work: () => Promise<T>) {
+          assert.equal(this, input);
+          trace.push('provider ' + selected);
+          return work();
+        };
+      },
+    });
+    const config = type('postSync', hook('save'));
+    for (let n = 1; n <= 3; n++) {
+      const coordinator = owner.coordinator(createActionExecutionOperation('onUpdate'));
+      assert.equal(reads, n - 1);
+      const result = await coordinator.runPostSync('oid', {}, config, 'onUpdate', {}, {});
+      assert.equal(result.report.actions[0].status, 'succeeded');
+      assert.equal(reads, n);
+    }
+    assert.deepEqual(trace, ['provider 1', 'work', 'work', 'provider 3', 'work']);
+  });
+
+  it('preserves the first admission rejection without consulting a replacement or running recovery', async () => {
+    const failure = Error('declined');
+    let reads = 0;
+    let calls = 0;
+    const { input, coordinator } = setup(() => () => { calls++; });
+    Object.defineProperty(input, 'runAcceptedWork', {
+      get() {
+        if (++reads === 1) return () => Promise.reject(failure);
+        return (work: () => Promise<unknown>) => work();
+      },
+    });
+    const config = type('post', hook('save', { includeSavedRevision: true }));
+    await assert.rejects(coordinator.recoverSavedRevisionPost('oid', {}, config, 'onUpdate', {}, 7), e => e === failure);
+    assert.equal(reads, 1);
+    assert.equal(calls, 0);
+  });
+
+  it('keeps detached admission with the draining owner until the next dispatch selects another', async () => {
+    const owners = [{ config: {}, log: console }, { config: {}, log: console }];
+    const apps = owners.map(app => new ApplicationRuntime(app, []));
+    const scopes: boolean[][] = [];
+    const { input, owner } = setup(() => () => {
+      scopes.push(owners.map(app => hasActivePersistenceWork(app)));
+    });
+    let reads = 0;
+    Object.defineProperty(input, 'runAcceptedWork', {
+      get() {
+        const app = owners[reads++ % owners.length];
+        return (work: () => Promise<unknown>) => runAcceptedPersistenceWork(app, work);
+      },
+    });
+    try {
+      for (const app of apps) {
+        await app.initialize();
+        await app.activate();
+      }
+      apps[0].quiesce();
+      for (const status of ['failed', 'succeeded']) {
+        const operation = createActionExecutionOperation('onUpdate');
+        owner.coordinator(operation).dispatchPost('oid', {}, type('post', hook('work')), 'onUpdate', {});
+        await owner.drain();
+        assert.equal(operation.detachedResults?.[0].status, status);
+      }
+      assert.equal(reads, 2);
+      assert.deepEqual(scopes, [[false, true]]);
+    } finally {
+      await owner.close();
+      for (const app of apps) await app.stop();
+    }
   });
 
   it('registers before admission can start shutdown and leaves other owners independent', async () => {
