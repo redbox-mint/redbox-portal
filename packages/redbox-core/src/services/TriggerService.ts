@@ -25,7 +25,7 @@ import { readParent, validateLink, type LinkOptions } from '../records/RelatedRe
 import { checkedSavedRecord } from '../records/SavedRecord';
 import { normalizeCalendarDate } from '../CalendarDate';
 import { RBValidationError, type RBValidationProblemKind } from '../model/RBValidationError';
-import { IntegrationAuditAction, IntegrationAuditName } from '../model/storage/IntegrationAuditModel';
+import { linkChild } from '../records/RelatedRecordLink';
 import { RecordModel } from '../model/storage/RecordModel';
 import { Services as services } from '../CoreService';
 import { PopulateExportedMethods } from '../decorator/PopulateExportedMethods.decorator';
@@ -76,66 +76,6 @@ function invalidHookConfiguration(message: string): RBValidationError {
   });
 }
 
-function extractRelatedOid(record: unknown, paths: string[]): { oid: string; path: string } | undefined {
-  for (const fieldPath of paths) {
-    const candidate = nonBlankString(_.get(record, fieldPath));
-    if (candidate) {
-      return { oid: candidate, path: fieldPath };
-    }
-  }
-  return undefined;
-}
-
-function ensureChildLinkEntry(
-  parent: unknown,
-  path: string[],
-  childOid: string
-): { entries: unknown[]; changed: boolean } | undefined {
-  // Only create missing fields. A nested setter would otherwise replace a scalar ancestor.
-  let list: unknown = parent;
-  for (const part of path) {
-    if (!list || typeof list !== 'object') return undefined;
-    if (!Object.hasOwn(list, part)) {
-      list = [];
-      break;
-    }
-    list = Reflect.get(list, part);
-  }
-  if (!Array.isArray(list)) return undefined;
-  let matched = false;
-  let changed = false;
-  const next = list.map(entry => {
-    if (typeof entry === 'string') {
-      if (entry.trim() === childOid) {
-        matched = true;
-        changed = true;
-        return { id: childOid };
-      }
-      return entry;
-    }
-    if (entry && typeof entry === 'object' && !Array.isArray(entry)) {
-      const obj = entry as Record<string, unknown>;
-      if (nonBlankString(obj.id) === childOid) {
-        matched = true;
-        return entry;
-      }
-      if (nonBlankString(obj.oid) === childOid) {
-        matched = true;
-        changed = true;
-        return { ...obj, id: childOid };
-      }
-    }
-    return entry;
-  });
-
-  if (!matched) {
-    next.push({ id: childOid });
-    changed = true;
-  }
-
-  return { entries: changed ? next : list, changed };
-}
-
 async function matchingSavedRecord(
   oid: string,
   record: Record<string, unknown>,
@@ -143,18 +83,6 @@ async function matchingSavedRecord(
 ): Promise<RecordModel> {
   const saved = await RecordsService.getMeta(oid);
   return checkedSavedRecord(oid, record, saved, translateKey, unavailableErrorLanguageCode);
-}
-
-function wasInternalMutationPersisted(response: unknown): boolean {
-  if (!response || typeof response !== 'object') return false;
-  const res = response as { wasPersisted?: () => unknown; applicationState?: unknown; success?: unknown };
-  if (typeof res.wasPersisted === 'function') {
-    return Boolean(res.wasPersisted());
-  }
-  if (typeof res.applicationState === 'string') {
-    return res.applicationState === 'applied';
-  }
-  return res.success === true;
 }
 
 export namespace Services {
@@ -753,164 +681,16 @@ export namespace Services {
       _response?: unknown,
       context?: RecordHookPreContext
     ): Promise<RecordLike> {
-      // Only pre hooks receive the coordinator's operation context, even when an OID is already allocated.
-      if (context) {
-        throw invalidHookConfiguration('Use TriggerService.linkChildToParentRecord in hooks.onCreate.post.');
-      }
-      const childOid = nonBlankString(oid);
-      const parentOidPaths = normalizeStringList(_.get(options, 'parentOidPaths'));
-      const paths = parentOidPaths.length > 0 ? parentOidPaths : ['metadata.parentOid'];
-      const found = extractRelatedOid(record, paths);
-      const brandId = nonBlankString(_.get(record, 'metaMetadata.brandId'));
-      if (!childOid || !found || !brandId) {
-        return record;
-      }
-
-      const parentOid = found.oid;
-      const allowedTypes = normalizeStringList(_.get(options, 'parentRecordType'));
-      const parentArrayPath = _.toPath(nonBlankString(options.parentArrayPath) ?? 'metadata.workspaces');
-      const invalidTarget = 'Parent reverse-link field is not an array or has an invalid path';
-
-      const recordLinkFailure = (reason: unknown, details?: Record<string, unknown>): void => {
-        sails?.log?.warn?.(
-          `TriggerService.linkChildToParentRecord: failed to link ${childOid} to parent ${parentOid}`,
-          details ?? reason
-        );
-        const auditService =
-          sails.services?.integrationauditservice ??
-          (typeof IntegrationAuditService === 'undefined' ? undefined : IntegrationAuditService);
-        if (isLinkAuditService(auditService)) {
-          try {
-            const ctx = auditService.startAudit(childOid, IntegrationAuditAction.relatedRecordLink, {
-              brandId,
-              integrationName: IntegrationAuditName.triggerService,
-              requestSummary: { parentOid, childOid, brandId },
-            });
-            auditService.failAudit(ctx, reason instanceof Error ? reason : new Error(String(reason)), {
-              responseSummary: { parentOid, childOid, brandId, ...details },
-            });
-          } catch (auditError) {
-            sails?.log?.warn?.(
-              `TriggerService.linkChildToParentRecord: failed to record audit for ${childOid} and parent ${parentOid}`,
-              auditError
-            );
-          }
-        }
-      };
-
-      const brand = BrandingService.getBrandById(brandId);
-      if (!brand) {
-        recordLinkFailure('Brand not found for parent reverse link');
-        return record;
-      }
-
-      const isValidParent = (candidate: unknown): boolean => {
-        if (!candidate || typeof candidate !== 'object') return false;
-        const candidateBrandId = nonBlankString(_.get(candidate, 'metaMetadata.brandId'));
-        const candidateType = nonBlankString(_.get(candidate, 'metaMetadata.type'));
-        if (candidateBrandId !== brandId) return false;
-        if (allowedTypes.length > 0 && (!candidateType || !allowedTypes.includes(candidateType))) return false;
-        return true;
-      };
-
-      const roles = Array.isArray(user?.roles) ? user.roles : [];
-
-      try {
-        const parent = await RecordsService.getMeta(parentOid);
-        if (!isValidParent(parent)) {
-          recordLinkFailure('Parent record unavailable for reverse link');
-          return record;
-        }
-        if (!user || !RecordsService.hasEditAccess(brand, user, roles, parent)) {
-          recordLinkFailure('Initiating user no longer has edit access on parent record');
-          return record;
-        }
-
-        const preCheck = ensureChildLinkEntry(parent, parentArrayPath, childOid);
-        if (!preCheck) {
-          recordLinkFailure(invalidTarget);
-          return record;
-        }
-        if (!preCheck.changed) {
-          return record;
-        }
-
-        if (typeof RecordsService.mutateMetaInternal !== 'function') {
-          recordLinkFailure('RecordsService.mutateMetaInternal is unavailable');
-          return record;
-        }
-
-        // Detached delivery may outlive the child's original assignment.
-        const child = await RecordsService.getMeta(childOid);
-        if (
-          child?.redboxOid !== childOid ||
-          child.metaMetadata?.brandId !== brandId ||
-          extractRelatedOid(child, paths)?.oid !== parentOid
-        ) {
-          recordLinkFailure('Child record unavailable or no longer linked to this parent');
-          return record;
-        }
-
-        let abortReason: 'noop' | 'unauthorized' | 'invalid-parent' | 'invalid-target' | undefined;
-        const response = await RecordsService.mutateMetaInternal({
-          actor: { kind: 'service', id: 'TriggerService.linkChildToParentRecord' },
-          authorization: { kind: 'service' },
-          oid: parentOid,
-          brand,
-          retry: { idempotent: true, recomputable: true, maxAttempts: 3 },
-          mutate: current => {
-            abortReason = undefined;
-            if (!isValidParent(current)) {
-              abortReason = 'invalid-parent';
-              throw new Error('TriggerService.linkChildToParentRecord:abort-invalid-parent');
-            }
-            if (!user || !RecordsService.hasEditAccess(brand, user, roles, current)) {
-              abortReason = 'unauthorized';
-              throw new Error('TriggerService.linkChildToParentRecord:abort-unauthorized');
-            }
-            const link = ensureChildLinkEntry(current, parentArrayPath, childOid);
-            if (!link) {
-              abortReason = 'invalid-target';
-              throw new Error(invalidTarget);
-            }
-            if (!link.changed) {
-              abortReason = 'noop';
-              throw new Error('TriggerService.linkChildToParentRecord:abort-noop');
-            }
-            const next = _.cloneDeep(current) as Record<string, unknown>;
-            _.set(next, parentArrayPath, link.entries);
-            return next;
-          },
-          triggerPreSaveTriggers: false,
-          triggerPostSaveTriggers: false,
-        });
-
-        if (abortReason === 'noop') return record;
-        if (abortReason === 'invalid-target') {
-          recordLinkFailure(invalidTarget);
-          return record;
-        }
-        if (abortReason === 'unauthorized') {
-          recordLinkFailure('Initiating user no longer has edit access on parent record');
-          return record;
-        }
-        if (abortReason === 'invalid-parent') {
-          recordLinkFailure('Parent record unavailable on retry');
-          return record;
-        }
-        if (!wasInternalMutationPersisted(response)) {
-          recordLinkFailure(
-            response?.message || 'Parent reverse-link mutation was not persisted',
-            {
-              outcome: response?.outcome,
-              problems: response?.problems,
-            }
-          );
-        }
-      } catch (error) {
-        recordLinkFailure(error);
-      }
-      return record;
+      return linkChild({
+        get records() { return RecordsService; },
+        brand: id => BrandingService.getBrandById(id),
+        get log() { return sails.log; },
+        get integrationAudit() {
+          const audit = sails.services?.integrationauditservice ??
+            (typeof IntegrationAuditService === 'undefined' ? undefined : IntegrationAuditService);
+          return isLinkAuditService(audit) ? audit : undefined;
+        },
+      }, oid, record, options, user, context);
     }
 
     /**

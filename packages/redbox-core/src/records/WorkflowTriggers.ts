@@ -19,8 +19,9 @@
 
 import { Observable, of, from } from 'rxjs';
 import { concatMap, last } from 'rxjs/operators';
+import { linkChild, type LinkAudit, type LinkRecords } from './RelatedRecordLink';
 import { runRelatedTemplates } from './RelatedRecordTemplates';
-import { readParent, validateLink, type LinkOptions, type RelatedRecords } from './RelatedRecordAccess';
+import { readParent, validateLink, type LinkOptions } from './RelatedRecordAccess';
 import { checkedSavedRecord } from './SavedRecord';
 import { normalizeCalendarDateInZone } from '../CalendarDate';
 import { RBValidationError, type RBValidationProblemKind } from '../model/RBValidationError';
@@ -76,7 +77,8 @@ export interface WorkflowTriggersInput {
   readonly calendarTimeZone?: string;
   readonly log: ILogger;
   readonly defaultPortal?: string;
-  readonly records: RelatedRecords & Pick<RecordsService, 'updateMetaInternal'>;
+  readonly records: LinkRecords & Pick<RecordsService, 'updateMetaInternal'>;
+  readonly integrationAudit?: LinkAudit;
   readonly translation: {
     t(key: string, context?: Record<string, unknown>, langCode?: string, brandingName?: string): string;
     tInter(key: string, context?: Record<string, unknown> | null, langCode?: string): string;
@@ -523,6 +525,17 @@ export namespace Services {
     private async matchingSavedRecord(oid: string, record: RecordLike, unavailableErrorLanguageCode?: string) {
       const saved = await this.input.records.getMeta(oid);
       return checkedSavedRecord(oid, record, saved, key => this.input.translation.t(key), unavailableErrorLanguageCode);
+    }
+
+    public async linkChildToParentRecord(
+      oid: string,
+      record: RecordLike,
+      options: Record<string, unknown>,
+      user?: UserLike,
+      _response?: unknown,
+      context?: RecordHookPreContext
+    ): Promise<RecordLike> {
+      return linkChild(this.input, oid, record, options, user, context);
     }
 
     public async preserveSavedFields(
