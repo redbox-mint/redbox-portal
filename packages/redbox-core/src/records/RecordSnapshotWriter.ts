@@ -65,7 +65,18 @@ export async function updateMetaInternal(
   const mutationClass = options?.mutationClass;
   const operation = options?.operation;
   const causedByRequestId = options?.causedByRequestId;
-  const candidate = cloneDeep(recordObject(options?.record));
+  const source = recordObject(options?.record);
+  const candidate = cloneDeep(source);
+  // cloneDeep already evaluated enumerable getters. Capture hidden or inherited
+  // revisions as data too, so validation and the writer see the same value.
+  if (!Object.hasOwn(candidate, 'revision') && 'revision' in source) {
+    Object.defineProperty(candidate, 'revision', {
+      value: source.revision,
+      enumerable: true,
+      writable: true,
+      configurable: true,
+    });
+  }
   const expectedRevision = recordRevision(candidate);
   const failure = (kind: 'system' | 'authorization', code: string) =>
     internalMutationFailure(oid, kind, code, causedByRequestId, expectedRevision);

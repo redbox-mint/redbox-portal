@@ -54,6 +54,56 @@ describe('RecordSnapshotWriter', () => {
         ? updateMetaInternal(owner, input)
         : Services.Records.prototype.updateMetaInternal.call(owner, input);
 
+    it(`${entry} retains a hidden revision on the detached model and in the precondition`, async () => {
+      const { owner, input, record } = fixture();
+      class Candidate {
+        [key: string]: unknown;
+      }
+      const model = Object.assign(new Candidate(), record);
+      Object.defineProperty(model, 'revision', { value: 7, enumerable: false });
+      const pending = save(owner, { ...input, record: model });
+      model.revision = 9;
+      await pending;
+      const args = owner.updateMeta.firstCall.args;
+      assert(args[2] instanceof Candidate);
+      assert.equal(args[2].revision, 7);
+      assert.equal(args[8].concurrency?.expectedRevision, 7);
+      assert.equal(model.revision, 9);
+      assert.equal(Object.prototype.propertyIsEnumerable.call(model, 'revision'), false);
+    });
+
+    for (const enumerable of [true, false]) {
+      it(`${entry} captures a ${enumerable ? 'visible' : 'hidden'} revision getter exactly once`, async () => {
+        const { owner, input, record } = fixture();
+        let reads = 0;
+        Object.defineProperty(record, 'revision', { enumerable, get: () => ++reads === 1 ? 7 : 9 });
+        await save(owner, input);
+        const args = owner.updateMeta.firstCall.args;
+        assert.equal(args[2].revision, 7);
+        assert.equal(args[8].concurrency?.expectedRevision, 7);
+        assert.equal(reads, 1);
+      });
+    }
+
+    it(`${entry} refuses invalid hidden revisions before reading or writing`, async () => {
+      const { owner, input, record } = fixture();
+      for (const value of [-1, 2.5]) {
+        Object.defineProperty(record, 'revision', { value, enumerable: false });
+        const result = await save(owner, input);
+        assert.equal(result.problems[0].issues[0].code, 'internal-record-mutation-contract-invalid');
+      }
+      assert(owner.getMeta.notCalled && owner.updateMeta.notCalled);
+    });
+
+    it(`${entry} uses revision zero for absent and hidden undefined revisions`, async () => {
+      const { owner, input, record } = fixture();
+      const legacy = { redboxOid: record.redboxOid, metadata: record.metadata, metaMetadata: record.metaMetadata };
+      await save(owner, { ...input, record: legacy });
+      Object.defineProperty(legacy, 'revision', { value: undefined });
+      await save(owner, { ...input, record: legacy });
+      assert.deepEqual(owner.updateMeta.args.map(args => args[8].concurrency?.expectedRevision), [0, 0]);
+    });
+
     it(`${entry} keeps transition inputs stable across the read and isolates writer changes`, async () => {
       const { owner, input, actor, record, user, brand } = fixture();
       const targetStep = { name: 'review' };
