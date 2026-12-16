@@ -8,6 +8,7 @@ import {
   bindRelatedDisplayContract,
   relatedFormDescriptors,
 } from './display-descriptors';
+import { sailsRelatedRecordForms, type RelatedRecordFormsInput } from './providers';
 import { normalizeRelatedReferences } from './references';
 import { RBValidationError } from '../model/RBValidationError';
 import type { FormAttributes } from '../persistence/rows';
@@ -113,19 +114,21 @@ export async function loadRelatedDisplayContract(
   recordType: DisplayRecordType | null | undefined,
   brandId: string,
   formName: string,
-  sourceForm?: FormAttributes | null
+  sourceForm?: FormAttributes | null,
+  input: RelatedRecordFormsInput = sailsRelatedRecordForms()
 ): Promise<RelatedFormDescriptors | undefined> {
   if (!recordType?.relatedTo?.some(relation => relation.resolution)) return undefined;
   // These records have no configured form and therefore no transient display targets.
   if (!formName || formName === 'generated-view-only') return undefined;
   if (!brandId) throw new RelatedDisplayWriteError('related-display-contract-invalid');
   const form =
-    sourceForm === undefined ? await firstValueFrom(FormsService.getFormByName(formName, true, brandId)) : sourceForm;
+    sourceForm === undefined ? await firstValueFrom(input.forms.getFormByName(formName, true, brandId)) : sourceForm;
   if (!form) throw new RelatedDisplayWriteError('related-display-contract-invalid');
-  const reusable = sails.config.reusableFormDefinitions ?? {};
-  const digest = formatRecordFormFingerprint({ form: form.configuration, reusable });
+  const reusable = input.config.reusableFormDefinitions ?? {};
+  const configuration = form.configuration;
+  const digest = formatRecordFormFingerprint({ form: configuration, reusable });
   if (!digest) throw new RelatedDisplayWriteError('related-display-contract-invalid');
-  const declarations = cachedRelatedDisplayDeclarations(digest, form.configuration!, reusable);
+  const declarations = cachedRelatedDisplayDeclarations(digest, configuration!, reusable);
   if (!declarations) return undefined;
   return relatedFormDescriptors(
     bindRelatedDisplayContract(declarations, recordType.name ?? '', recordType.relatedTo ?? [])
@@ -135,45 +138,36 @@ export async function loadRelatedDisplayContract(
 /** Preflight the complete batch, before audit, identity claims or insertions.
  * Batch has no form-validation pipeline: active declarations cannot use that bypass.
  */
-export async function assertRelatedDisplayBatchAllowed(type: unknown, data?: unknown): Promise<void> {
+export async function assertRelatedDisplayBatchAllowed(
+  type: unknown,
+  data?: unknown,
+  input: RelatedRecordFormsInput = sailsRelatedRecordForms()
+): Promise<void> {
+  const brandOf = (row: unknown) => String(get(row, 'metaMetadata.brandId') ?? input.branding.getDefault()?.id ?? '');
   const rows = Array.isArray(type) ? type : Array.isArray(data) ? data : [];
   const contracts = new Map<string, RelatedFormDescriptors[]>();
   for (const row of rows) {
     const recordTypeName = typeof type === 'string' ? type : get(row, 'metaMetadata.type');
     if (!recordTypeName) continue;
-    const brandId = String(
-      get(row, 'metaMetadata.brandId') ??
-        (typeof BrandingService !== 'undefined' ? BrandingService.getDefault()?.id : '') ??
-        ''
-    );
+    const brandId = brandOf(row);
     const key = JSON.stringify([brandId, recordTypeName]);
     let forms = contracts.get(key);
     if (!forms) {
       // Bare adapter tests and legacy bootstrap callers can lack model services.
       // Configured resolvable types must still fail closed in that environment.
-      if (typeof RecordTypesService === 'undefined') {
-        const configured = sails.config.recordtype?.[recordTypeName];
-        if (configured?.relatedTo?.some(relation => relation.resolution))
-          throw new RelatedDisplayWriteError('related-display-contract-invalid');
-        continue;
-      }
-      const recordType = await firstValueFrom(RecordTypesService.get({ id: brandId } as BrandingModel, recordTypeName));
-      if (!recordType && sails.config.recordtype?.[recordTypeName]?.relatedTo?.some(relation => relation.resolution)) {
+      const recordType = await firstValueFrom(input.recordTypes.get({ id: brandId } as BrandingModel, recordTypeName));
+      if (!recordType && input.config.recordtype?.[recordTypeName]?.relatedTo?.some(relation => relation.resolution)) {
         throw new RelatedDisplayWriteError('related-display-contract-invalid');
       }
       if (!recordType?.relatedTo?.some(relation => relation.resolution)) {
         contracts.set(key, []);
         continue;
       }
-      const steps = await firstValueFrom(WorkflowStepsService.getAllForRecordType(recordType));
+      const steps = await firstValueFrom(input.workflows.getAllForRecordType(recordType));
       const names = new Set(steps.map(step => String(get(step, 'config.form', ''))));
       for (const candidate of rows) {
         const candidateType = typeof type === 'string' ? type : get(candidate, 'metaMetadata.type');
-        const candidateBrand = String(
-          get(candidate, 'metaMetadata.brandId') ??
-            (typeof BrandingService !== 'undefined' ? BrandingService.getDefault()?.id : '') ??
-            ''
-        );
+        const candidateBrand = brandOf(candidate);
         if (candidateType === recordTypeName && candidateBrand === brandId && get(candidate, 'metaMetadata.form')) {
           names.add(get(candidate, 'metaMetadata.form'));
         }
@@ -181,7 +175,7 @@ export async function assertRelatedDisplayBatchAllowed(type: unknown, data?: unk
       if (!names.size) throw new RelatedDisplayWriteError('related-display-contract-invalid');
       forms = [];
       for (const name of names) {
-        const contract = await loadRelatedDisplayContract(recordType, brandId, name);
+        const contract = await loadRelatedDisplayContract(recordType, brandId, name, undefined, input);
         if (contract) forms.push(contract);
       }
       contracts.set(key, forms);
