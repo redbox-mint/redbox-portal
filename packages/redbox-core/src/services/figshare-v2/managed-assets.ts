@@ -22,9 +22,13 @@ export async function mirrorManagedAssets(client: FigshareClient, config: Figsha
   // Form serializers can drop the receipt key from a cleanup projection.
   // Recover its identity before selection, which uses different rules for links.
   const entries = (getRecordField(record, config.record.dataLocationsPath) ?? []) as DataLocationEntry[];
-  const selected = selectDataLocations(config, entries.map(entry => {
+  const selected = selectDataLocations(config, entries.map((entry): DataLocationEntry | null => {
     if (entry?.type !== 'url' || typeof entry.figshareReceipt === 'string' ||
         (!entry.ignore && entry.localBytesRetained !== true)) return entry;
+    // A recovered key would make selection apply attachment rules. A row those rules deselect
+    // needs no recovery: its receipt may already be removed, and the projected URL must not
+    // fall back to being a link.
+    if (config.selection.attachmentMode !== 'all' && entry[config.selection.selectedFlagPath] !== true) return null;
     const matches = state.receipts.filter(r => r.kind === 'hosted' && r.state !== 'removed' &&
       r.articleId === articleId && ((entry.fileId && r.localId === entry.fileId) ||
         (entry.location && r.downloadUrl === entry.location)));
@@ -33,7 +37,7 @@ export async function mirrorManagedAssets(client: FigshareClient, config: Figsha
         (entry.fileId && matches[0].localId !== entry.fileId))
       throw new FigshareRepairRequired('Cannot uniquely reconcile a projected Figshare URL');
     return { ...entry, figshareReceipt: matches[0].key };
-  }));
+  }) as DataLocationEntry[]);
   const hosted = selected.filter(e => e.type === 'attachment' || typeof e.figshareReceipt === 'string');
   const links = config.assets.enableHostedFiles && hosted.length ? [] : selected.filter(e => e.type === 'url' && !e.ignore && !e.figshareReceipt);
   const desired = new Set<string>();

@@ -311,6 +311,23 @@ describe('Figshare managed asset receipts and retained-byte cleanup', () => {
     await assert.rejects(mirrorManagedAssets(remote, config, projected, '51', state, checkpoint), FigshareRepairRequired);
     assert.deepEqual(deleted, []);
   });
+  it('lets later syncs skip a deselected projected URL whose managed file was already removed', async () => {
+    const current = record(); const remote = client();
+    config.selection.attachmentMode = 'selectedOnly'; config.selection.urlMode = 'selectedOnly';
+    await mirrorManagedAssets(remote, config, current, '51', state, checkpoint);
+    const entries = await cleanupProjection(remote, config, current, { id: 51, is_public: true, published_date: '2026-01-01' }, state);
+    // A form serializer drops the key, then the researcher deselects the row.
+    delete entries[0].figshareReceipt;
+    entries[0].selected = false;
+    const projected = { ...current, metadata: { dataLocations: entries } };
+    await mirrorManagedAssets(remote, config, projected, '51', state, checkpoint);
+    assert.deepEqual(deleted, ['101']);
+    assert.equal(state.receipts[0].state, 'removed');
+    // The unsaved recovered key is gone, so the next pass must still respect the deselection.
+    await mirrorManagedAssets(remote, config, projected, '51', state, checkpoint);
+    assert.deepEqual(deleted, ['101']);
+    assert.equal(initialisations, 1);
+  });
   it('never readopts a file while the old worker can still delete it', async () => {
     const remote = client(); const current = record();
     await mirrorManagedAssets(remote, config, current, '51', state, checkpoint);
