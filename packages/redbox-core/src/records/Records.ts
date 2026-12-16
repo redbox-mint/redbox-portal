@@ -51,7 +51,7 @@ import { recordRoleNames } from '../reporting/authorization';
 import { of, from, mergeMap as flatMap, firstValueFrom, throwError } from 'rxjs';
 import { concatMap, last, catchError } from 'rxjs/operators';
 
-import { DatastreamService } from '../DatastreamService';
+import { type DatastreamRequestContext, DatastreamService } from '../DatastreamService';
 import { Datastream } from '../Datastream';
 import { QueueService } from '../QueueService';
 import {
@@ -156,6 +156,7 @@ import {
 } from '@researchdatabox/sails-ng-common';
 import { formatRecordEntityTag } from '../RecordEntityTag';
 import { resolveRecordFormFingerprint } from '../RecordFormFingerprint';
+import { stagingIdentifier } from '../persistence/storage/attachmentValues';
 import { normalizeAttachmentStagingFileId } from '../AttachmentStagingIdentity';
 import {
   INITIAL_RECORD_REVISION,
@@ -538,6 +539,12 @@ export namespace Services {
     metadata?: AnyRecord;
     authorization?: AnyRecord;
   };
+  // Journal normalization trims identifiers. Never grant ownership to a normalized alias.
+  function exactStagingId(value: unknown): string | undefined {
+    const id = stagingIdentifier(value);
+    return id === value ? id : undefined;
+  }
+
   type AttachmentMutationPlanItem = {
     field: string;
     attachmentId: string;
@@ -3688,7 +3695,24 @@ export namespace Services {
       return plan;
     }
 
-    private async prepareAttachmentJournal(oid: string, plan: readonly AttachmentMutationPlanItem[]): Promise<void> {
+    // The Sails upload producer still creates unbound staging objects.
+    protected get requiresStagingOwner(): boolean { return false; }
+
+    private attachmentContext(user: AnyRecord, brandId: unknown): DatastreamRequestContext | undefined {
+      if (!this.requiresStagingOwner) return undefined;
+      const username = user?.username;
+      return {
+        actorId: exactStagingId(user?.id),
+        brandId: exactStagingId(brandId),
+        username: typeof username === 'string' ? username : undefined,
+      };
+    }
+
+    private async prepareAttachmentJournal(
+      oid: string,
+      plan: readonly AttachmentMutationPlanItem[],
+      context: DatastreamRequestContext | undefined
+    ): Promise<void> {
       const journal = this.attachmentJournalService();
       if (!journal || plan.length === 0) {
         return;
@@ -3701,6 +3725,7 @@ export namespace Services {
           attachmentId: item.attachmentId,
           operation: item.operation,
           mutationState: 'prepared',
+          ...(context && { stagingActorId: context.actorId, stagingBrandId: context.brandId }),
           generation: item.generation,
           attachmentField: item.field || undefined,
         }))
@@ -3709,7 +3734,8 @@ export namespace Services {
 
     private async executeAttachmentPlan(
       oid: string,
-      plan: readonly AttachmentMutationPlanItem[]
+      plan: readonly AttachmentMutationPlanItem[],
+      context: DatastreamRequestContext | undefined
     ): Promise<RecordAttachmentCompletionItem[]> {
       const journal = this.attachmentJournalService();
       const items: RecordAttachmentCompletionItem[] = [];
@@ -3801,6 +3827,9 @@ export namespace Services {
           const datastream = new Datastream(item.entry);
           if (item.operation === 'delete') {
             await this.datastreamService.removeDatastream(oid, datastream);
+          } else if (context) {
+            // Incomplete ownership still requires contextual adoption checks and permits durable repair.
+            await this.datastreamService.addDatastream(oid, datastream, undefined, { ...context });
           } else {
             await this.datastreamService.addDatastream(oid, datastream);
           }
@@ -4417,6 +4446,7 @@ export namespace Services {
         })
       );
       const brandObj = brand as BrandingModel;
+      const attachmentContext = this.attachmentContext(user, brandObj?.id);
       const recordTypeObj = recordType as RecordTypeLike;
       const requestedRecord = withoutRuntimeRecordProperties(record) as AnyRecord;
       const displayContext = createRelatedDisplayWriteContext();
@@ -4929,7 +4959,7 @@ export namespace Services {
       }
 
       try {
-        await this.prepareAttachmentJournal(createOid, createAttachmentPlan);
+        await this.prepareAttachmentJournal(createOid, createAttachmentPlan, attachmentContext);
       } catch (error) {
         await this.markAttachmentPlanState(createOid, createAttachmentPlan, 'cancelled', 'attachment-journal-failed');
         tracker.recordPrimaryNotApplied(
@@ -4992,7 +5022,7 @@ export namespace Services {
         const attachmentFields = (recordObj.metaMetadata?.attachmentFields ?? []) as unknown[];
         if (createAttachmentPlan.length > 0) {
           this.bindPendingAttachmentOids(recordMetadata, attachmentFields, oid, false);
-          const attachmentItems = await this.executeAttachmentPlan(oid, createAttachmentPlan);
+          const attachmentItems = await this.executeAttachmentPlan(oid, createAttachmentPlan, attachmentContext);
           tracker.setAttachmentItems(attachmentItems);
           if (attachmentItems.some(item => item.status !== 'completed')) {
             tracker.recordPostPersistenceProblem(
@@ -5423,6 +5453,8 @@ export namespace Services {
         )
       );
       let brandObj = brand as BrandingModel;
+      const suppliedBrandId = brandObj?.id;
+      const attachmentContext = this.attachmentContext(user, suppliedBrandId);
       const requestedRecord = withoutRuntimeRecordProperties(record) as AnyRecord;
       let originalRecord: AnyRecord | undefined;
       try {
@@ -5436,6 +5468,11 @@ export namespace Services {
         this.input.log.warn(`${this.logHeader} unable to load pre-update snapshot; validation will be required`, error);
       }
       const storedMetadataSnapshot = _.cloneDeep(originalRecord?.metadata);
+      if (
+        attachmentContext && suppliedBrandId === undefined && (tracker.context.routeFamily ?? 'internal') === 'internal'
+      ) {
+        attachmentContext.brandId = exactStagingId(this.recordObject(originalRecord?.metaMetadata).brandId);
+      }
       const storedBrandId = String(this.recordObject(originalRecord?.metaMetadata).brandId ?? '').trim();
       if (!String(brandObj?.id ?? '').trim() && storedBrandId) {
         brandObj = this.input.branding.getBrandById(storedBrandId) ?? brandObj;
@@ -6048,7 +6085,7 @@ export namespace Services {
       }
 
       try {
-        await this.prepareAttachmentJournal(oid, updateAttachmentPlan);
+        await this.prepareAttachmentJournal(oid, updateAttachmentPlan, attachmentContext);
       } catch (error) {
         await this.markAttachmentPlanState(oid, updateAttachmentPlan, 'cancelled', 'attachment-journal-failed');
         tracker.recordPrimaryNotApplied(
@@ -6191,7 +6228,7 @@ export namespace Services {
       }
 
       if (updateAttachmentPlan.length > 0) {
-        const attachmentItems = await this.executeAttachmentPlan(oid, updateAttachmentPlan);
+        const attachmentItems = await this.executeAttachmentPlan(oid, updateAttachmentPlan, attachmentContext);
         tracker.setAttachmentItems(attachmentItems);
         if (attachmentItems.some(item => item.status !== 'completed')) {
           tracker.recordPostPersistenceProblem(
@@ -6667,20 +6704,24 @@ export namespace Services {
       const claims = await journal.claimExpiredStagingCleanup(new Date(nowMs - expiryMs).toISOString(), 100);
       summary.claimed = claims.length;
 
-      for (const claim of claims) {
+      for (const claim of claims.map(row => ({ ...row }))) {
+        // A previous worker may already have removed the bytes. Only recovery can reopen this claim.
+        const release = async (code: string) => {
+          if (claim.phase !== 'removing') await journal.releaseStagingCleanup({ ...claim }, code);
+        };
         let removalAuthorized = false;
         try {
           const stagedFileId = normalizeAttachmentStagingFileId(claim.fileId);
           if (!stagedFileId) {
-            await journal.releaseStagingCleanup(claim, 'attachment-cleanup-identity-invalid');
+            await release('attachment-cleanup-identity-invalid');
             summary.failed += 1;
             continue;
           }
           // Hold the durable staging-identity coordinator across every
           // reference check and the eventual remove. A concurrent prepare
           // cannot insert behind the scan while this ownership is held.
-          if (!(await journal.beginStagingCleanup(claim))) {
-            await journal.releaseStagingCleanup(claim, 'attachment-cleanup-claim-lost');
+          if (!(await journal.beginStagingCleanup({ ...claim }))) {
+            await release('attachment-cleanup-claim-lost');
             summary.failed += 1;
             continue;
           }
@@ -6707,12 +6748,12 @@ export namespace Services {
               );
             }
           } catch {
-            await journal.releaseStagingCleanup(claim, 'attachment-cleanup-record-state-unknown');
+            await release('attachment-cleanup-record-state-unknown');
             summary.retained += 1;
             continue;
           }
           if (protectedByGeneration || protectedByRecord) {
-            await journal.releaseStagingCleanup(claim, 'attachment-cleanup-reference-active');
+            await release('attachment-cleanup-reference-active');
             summary.retained += 1;
             continue;
           }
@@ -6722,7 +6763,7 @@ export namespace Services {
               continue;
             }
             const recovery = await journal.recoverStagingCleanup(
-              claim,
+              { ...claim },
               await this.datastreamService.stagingDatastreamExists(stagedFileId)
             );
             if (recovery === 'completed') summary.removed += 1;
@@ -6730,18 +6771,32 @@ export namespace Services {
             else summary.failed += 1;
             continue;
           }
-          if (typeof this.datastreamService.removeStagedDatastream !== 'function') {
-            await journal.releaseStagingCleanup(claim, 'attachment-staging-cleanup-unavailable');
+          const { oid, actorId, brandId } = claim;
+          const legacy = !this.requiresStagingOwner && actorId === undefined && brandId === undefined;
+          if (
+            !legacy &&
+            (!exactStagingId(actorId) || !exactStagingId(brandId) || typeof oid !== 'string' || !oid || oid.trim() !== oid)
+          ) {
+            await release('attachment-cleanup-ownership-unknown');
             summary.retained += 1;
             continue;
           }
-          if (!(await journal.authorizeStagingCleanup(claim))) {
-            await journal.releaseStagingCleanup(claim, 'attachment-cleanup-claim-lost');
+          if (typeof this.datastreamService.removeStagedDatastream !== 'function') {
+            await release('attachment-staging-cleanup-unavailable');
+            summary.retained += 1;
+            continue;
+          }
+          if (!(await journal.authorizeStagingCleanup({ ...claim }))) {
+            await release('attachment-cleanup-claim-lost');
             summary.failed += 1;
             continue;
           }
           removalAuthorized = true;
-          await this.datastreamService.removeStagedDatastream(stagedFileId);
+          if (legacy) {
+            await this.datastreamService.removeStagedDatastream(stagedFileId);
+          } else {
+            await this.datastreamService.removeStagedDatastream(stagedFileId, { oid, actorId, brandId });
+          }
           if (await journal.completeStagingCleanup(claim)) {
             summary.removed += 1;
           } else {
@@ -6752,7 +6807,7 @@ export namespace Services {
         } catch (error) {
           if (!removalAuthorized) {
             try {
-              await journal.releaseStagingCleanup(claim, 'attachment-cleanup-failed');
+              await release('attachment-cleanup-failed');
             } catch {
               // The durable cleanup claim remains visible for operator recovery.
             }
@@ -9034,6 +9089,7 @@ export namespace Services {
     }
 
     protected get relatedForms(): RelatedRecordFormsInput { return this.input; }
+    protected override get requiresStagingOwner(): boolean { return true; }
     protected get creatorNamespace() { return 'record' as const; }
 
     private assignedStorageService?: { value: StorageService };

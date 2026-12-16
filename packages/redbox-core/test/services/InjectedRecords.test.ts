@@ -1,4 +1,6 @@
 import assert from 'node:assert/strict';
+import { Readable } from 'node:stream';
+import { Services as Storage } from '../../src/storage/StandardDatastream';
 import { setImmediate as tick } from 'node:timers/promises';
 import { nothingLogger } from '@researchdatabox/sails-ng-common';
 import { of } from 'rxjs';
@@ -357,5 +359,223 @@ describe('Records provider receivers', () => {
     assert.equal(write.firstCall.args[0].record.metadata.state, 'sent');
     assert.deepEqual(write.secondCall.args[0].record.metadata, latest.metadata);
     assert.deepEqual(local, { metadata: { title: 'Local' } });
+  });
+});
+
+describe('Application-owned attachment staging', () => {
+  const owner = { actorId: 'actor', brandId: brand.id };
+  const context = { ...owner, username: actor.username };
+  const file = { attachmentId: 'attachment', fileId: 'file', stagingActorId: 'submitted', stagingBrandId: 'other' };
+  const claim = { ...owner, oid: 'record', ...file, generation: 'generation', token: 'token', phase: 'checking' };
+
+  function attachments(withJournal = true) {
+    const f = fixture();
+    f.create.resolves({ success: true, oid: 'record', applicationState: 'applied', committedRevision: 0 });
+    f.updateMeta.resolves({ success: true, oid: 'record', applicationState: 'applied', committedRevision: 5 });
+    const journal = {
+      prepareMutations: stub().resolves(), markMutation: stub().resolves(true), findUnresolvedByOid: stub().resolves([]),
+      findUnresolvedByStagingFileId: stub().resolves([]), claimExpiredStagingCleanup: stub().resolves([{ ...claim }]),
+      beginStagingCleanup: stub().resolves(true), authorizeStagingCleanup: stub().resolves(true),
+      releaseStagingCleanup: stub().resolves(true), completeStagingCleanup: stub().resolves(true),
+      recoverStagingCleanup: stub().resolves('completed'), upsert: stub(), findByOid: stub(), findOneByStorageKey: stub(),
+      hasCleanupClaim: stub(), rebindOid: stub(), markDeleted: stub(), deleteByStorageKey: stub(), recordAccess: stub(),
+    };
+    const form = { name: 'edit', configuration: { attachmentFields: ['attachments'], componentDefinitions: [] } };
+    const add = stub().resolves();
+    const remove = stub().resolves();
+    const exists = stub().resolves(false);
+    const input: RecordPipelineInput = {
+      ...f.input, attachments: withJournal ? journal : undefined,
+      forms: { ...f.input.forms, getFormByName: stub().returns(of(form)), getForm: stub().resolves(form) },
+      datastreamService: {
+        ...f.input.datastreamService, addDatastream: add, removeStagedDatastream: remove, stagingDatastreamExists: exists,
+      },
+    };
+    const service = new Services.Records(input);
+    const save = (id: unknown, tenant: unknown = brand) =>
+      service.updateMeta(tenant, 'record', f.row, { ...actor, id }, false, false, {}, {
+        mode: 'replace', metadata: { attachments: [{ ...file }] },
+      });
+    return { ...f, input, service, journal, add, remove, exists, save };
+  }
+
+  it('captures create ownership at entry and isolates each add and finalize from collaborator mutations', async () => {
+    const f = attachments();
+    const user = { ...actor, id: owner.actorId };
+    const tenant = { ...brand };
+    f.journal.prepareMutations.callsFake(async () => { user.username = 'changed'; });
+    const receivedContexts: unknown[] = [];
+    f.add.callsFake(async (_oid, _item, _disk, received) => {
+      receivedContexts.push({ ...received });
+      Object.assign(received, { actorId: 'changed', brandId: 'changed', username: 'changed' });
+    });
+    const saving = f.service.create(tenant, {
+      redboxOid: 'record', metadata: { attachments: [
+        { ...file }, { attachmentId: 'second', fileId: 'next', pending: true },
+      ] },
+    }, f.type, user, false, false);
+    user.id = 'changed';
+    tenant.id = 'changed';
+    const result = await saving;
+    assert.ok(result.wasPersisted(), JSON.stringify(result));
+    const rows = f.journal.prepareMutations.firstCall.args[0];
+    assert.equal(rows.length, 2);
+    assert.equal(f.add.callCount, 2);
+    for (const [index, operation] of ['add', 'finalize'].entries()) {
+      const row = rows[index];
+      assert.equal(row.operation, operation);
+      assert.equal(row.oid, 'record');
+      assert.equal(row.stagingActorId, owner.actorId);
+      assert.equal(row.stagingBrandId, owner.brandId);
+      assert.equal(row.generation, rows[0].generation);
+      const [oid, item, disk] = f.add.getCall(index).args;
+      assert.deepEqual([oid, item.fileId, disk], ['record', index ? 'next' : 'file', undefined]);
+    }
+    assert.deepEqual(receivedContexts, [context, context]);
+    assert.notEqual(f.add.firstCall.args[3], f.add.secondCall.args[3]);
+    await f.service.drain();
+  });
+
+  it('supersedes an incomplete finalize with the current actor and stored internal brand', async () => {
+    const f = attachments();
+    f.journal.findUnresolvedByOid.resolves([{
+      ...file, operation: 'finalize', attachmentField: 'attachments', mutationState: 'incomplete',
+      generation: 'prior', stagingActorId: 'previous', stagingBrandId: 'previous',
+    }]);
+    const user = { ...actor, id: owner.actorId };
+    const saving = f.service.updateMeta(null, 'record', f.row, user, false, false, {}, {
+      mode: 'replace', metadata: { attachments: [{ ...file, pending: true }] },
+    });
+    user.id = 'later';
+    user.username = 'later';
+    const result = await saving;
+    assert.ok(result.wasPersisted(), JSON.stringify(result));
+    const [row] = f.journal.prepareMutations.firstCall.args[0];
+    assert.equal(row.operation, 'finalize');
+    assert.notEqual(row.generation, 'prior');
+    assert.deepEqual([row.stagingActorId, row.stagingBrandId], [owner.actorId, owner.brandId]);
+    assert.deepEqual(f.journal.markMutation.firstCall.args, [
+      'record', 'attachment', 'prior', 'cancelled', 'attachment-journal-superseded', 'file',
+    ]);
+    assert.equal(f.add.callCount, 1);
+    assert.deepEqual(f.add.firstCall.args.slice(2), [undefined, context]);
+    await f.service.drain();
+  });
+
+  it('never normalizes invalid actor IDs into journal or storage ownership', async () => {
+    const f = attachments();
+    for (const id of [undefined, 42, ' ', ' actor', 'actor ', 'a/b', 'a'.repeat(129)]) {
+      const result = await f.save(id);
+      assert.ok(result.wasPersisted(), JSON.stringify(result));
+      assert.equal(f.journal.prepareMutations.lastCall.args[0][0].stagingActorId, undefined);
+      assert.deepEqual(f.add.lastCall.args.slice(2), [undefined, { ...context, actorId: undefined }]);
+    }
+    assert.equal(f.add.callCount, 7);
+    await f.service.drain();
+  });
+
+  it('does not replace a blank caller ID with a stored brand for adoption', async () => {
+    const f = attachments();
+    const result = await f.save('actor', { id: ' ' });
+    assert.ok(result.wasPersisted(), JSON.stringify(result));
+    assert.equal(f.journal.prepareMutations.firstCall.args[0][0].stagingBrandId, undefined);
+    assert.deepEqual(f.add.firstCall.args.slice(2), [undefined, { ...context, brandId: undefined }]);
+    await f.service.drain();
+  });
+
+  it('passes distinct operation identities without a journal', async () => {
+    const f = attachments(false);
+    await Promise.all(['one', 'two'].map(id => f.save(id)));
+    assert.deepEqual(f.add.args.map(args => args[3].actorId).sort(), ['one', 'two']);
+    assert.equal(f.journal.prepareMutations.callCount, 0);
+    await f.service.drain();
+  });
+
+  it('requires matching TUS ownership for adoption but allows durable repair without an actor', async () => {
+    const f = attachments(false);
+    const disk = () => ({
+      exists: stub().resolves(true), get: stub(), getStream: stub().callsFake(async () => Readable.from(['data'])),
+      getMetaData: stub().resolves({ contentLength: 4 }), put: stub(), putStream: stub().resolves(),
+      delete: stub().resolves(), deleteAll: stub(), listAll: stub(), copy: stub(), copyFromFs: stub(),
+      getBytes: stub(), move: stub(), moveFromFs: stub(),
+    });
+    const primary = disk();
+    const staging = disk();
+    primary.exists.resolves(false);
+    primary.getMetaData.rejects(Object.assign(new Error('absent'), { code: 'ENOENT' }));
+    staging.get.resolves(JSON.stringify({
+      id: 'file', size: 4, offset: 4,
+      metadata: { redboxActor: 'actor', redboxBrand: 'brand', redboxRecord: 'record' },
+    }));
+    f.service.datastreamService = new Storage.StandardDatastream({
+      disks: { primaryDisk: () => primary, stagingDisk: () => staging, getMergedStorageConfig: stub().returns({ keyPrefix: 'attachments/' }) },
+      forms: f.input.forms, log: nothingLogger,
+    });
+    for (const id of [undefined, 'other', ' actor ']) {
+      const denied = await f.save(id);
+      assert.ok(denied.wasPersisted());
+      assert.equal(denied.completion.attachments.status, 'unknown');
+      assert.equal(primary.putStream.callCount, 0);
+      assert.equal(staging.delete.callCount, 0);
+    }
+    const adopted = await f.save('actor');
+    assert.equal(adopted.completion.attachments.status, 'completed');
+    assert.equal(primary.putStream.callCount, 1);
+    assert.deepEqual(staging.delete.firstCall.args, ['file']);
+    primary.exists.resolves(true);
+    staging.get.resetHistory();
+    const repaired = await f.save(undefined);
+    assert.equal(repaired.completion.attachments.status, 'completed');
+    assert.equal(staging.get.callCount, 0);
+    assert.equal(primary.putStream.callCount, 1);
+    assert.equal(staging.delete.callCount, 1);
+    await f.service.drain();
+  });
+
+  it('uses the claimed owner and OID despite mutation of the batch and authorization inputs', async () => {
+    const f = attachments();
+    const original = { ...claim };
+    f.journal.claimExpiredStagingCleanup.resolves([original]);
+    f.journal.beginStagingCleanup.callsFake(async received => {
+      Object.assign(original, { oid: 'other', actorId: 'other' });
+      Object.assign(received, { brandId: 'other' });
+      return true;
+    });
+    f.journal.authorizeStagingCleanup.callsFake(async received => {
+      Object.assign(received, { oid: 'other', actorId: 'other' });
+      return true;
+    });
+    assert.deepEqual(await f.service.cleanupAbandonedAttachmentStaging(), { claimed: 1, retained: 0, failed: 0, removed: 1 });
+    assert.deepEqual(f.remove.args, [['file', { ...owner, oid: 'record' }]]);
+    assert.deepEqual(f.journal.completeStagingCleanup.args, [[claim]]);
+  });
+
+  it('retains invalid owners and live references before authorization', async () => {
+    const f = attachments();
+    const invalid = [undefined, ' ', ' actor', 'a.b', 4, 'x'.repeat(129)];
+    f.journal.claimExpiredStagingCleanup.resolves(invalid.map(actorId => ({ ...claim, actorId })));
+    assert.deepEqual(await f.service.cleanupAbandonedAttachmentStaging(), { claimed: 6, retained: 6, failed: 0, removed: 0 });
+    assert.deepEqual(f.journal.releaseStagingCleanup.args.map(args => args[1]), invalid.map(() => 'attachment-cleanup-ownership-unknown'));
+    f.journal.claimExpiredStagingCleanup.resolves([{ ...claim }]);
+    f.row.metadata = { nested: [{ ...file }] };
+    assert.equal((await f.service.cleanupAbandonedAttachmentStaging()).retained, 1);
+    assert.equal(f.journal.releaseStagingCleanup.lastCall.args[1], 'attachment-cleanup-reference-active');
+    assert.equal(f.journal.authorizeStagingCleanup.callCount, 0);
+    assert.equal(f.remove.callCount, 0);
+  });
+
+  it('keeps uncertain removals closed across provider failure and removing recovery', async () => {
+    const f = attachments();
+    f.remove.rejects(new Error('private-provider-detail'));
+    assert.deepEqual(await f.service.cleanupAbandonedAttachmentStaging(), { claimed: 1, retained: 0, failed: 1, removed: 0 });
+    const removing = { ...claim, phase: 'removing', actorId: undefined };
+    f.journal.claimExpiredStagingCleanup.resolves([removing]);
+    f.exists.onFirstCall().rejects(new Error('unknown'));
+    assert.equal((await f.service.cleanupAbandonedAttachmentStaging()).failed, 1);
+    assert.equal((await f.service.cleanupAbandonedAttachmentStaging()).removed, 1);
+    assert.deepEqual(f.journal.recoverStagingCleanup.args, [[removing, false]]);
+    assert.equal(f.remove.callCount, 1);
+    assert.equal(f.journal.releaseStagingCleanup.callCount, 0);
+    assert.equal(f.journal.completeStagingCleanup.callCount, 0);
   });
 });
