@@ -325,9 +325,16 @@ mongoDescribe('Figshare administration web authority', function () {
 
   it('redacts unexpected storage failures and supplies a correlation reference', async () => {
     f.services.RecordsService.getMeta = async () => { throw new Error('sensitive storage details'); };
+    const log = f.services.sails.log;
+    log.error.resetHistory();
     const result = await call('inspect');
     assert.equal(result.status, 503);
     assert.equal(result.code, 'service_unavailable');
+    // Support can match the administrator's reference to a diagnostic that omits the cause's details.
+    const entry = log.error.args.find(([message]: unknown[]) => message === 'Figshare administration request failed');
+    assert.ok(entry);
+    assert.deepEqual(entry[1], { action: 'inspect', correlationId: result.body?.meta.correlationId, errorClass: 'Error' });
+    assert.ok(!JSON.stringify(log.error.args).includes('sensitive storage details'));
   });
 
   describe('reviewed resume', () => {

@@ -50,14 +50,18 @@ export function isAdminFailure(code: string): code is keyof typeof failures {
   return Object.hasOwn(failures, code);
 }
 
+/** The reference an administrator quotes to support. Reuse the request's chronicle ID when one exists. */
+export function figshareAdminCorrelationId(req: Sails.Req): string {
+  return RequestChronicleHelper.existing(req)?.requestId ?? randomUUID();
+}
+
 /** Policies and actions share the portal envelope. Never serialize Zod issues or upstream exceptions. */
 class FigshareAdminErrors extends Controllers.Core.Controller {
   // This new surface always uses the translated v2 error envelope, including for unversioned clients.
   protected override getApiVersion() { return ApiVersion.VERSION_2_0; }
 
-  send(req: Sails.Req, res: Sails.Res, code: keyof typeof failures) {
+  send(req: Sails.Req, res: Sails.Res, code: keyof typeof failures, correlationId = figshareAdminCorrelationId(req)) {
     const [status, title] = failures[code];
-    const correlationId = RequestChronicleHelper.existing(req)?.requestId ?? randomUUID();
     return this.sendResp(req, res, {
       status, displayErrors: [{ code, title }], meta: { correlationId },
       headers: { 'Cache-Control': 'private, no-store', 'X-Correlation-ID': correlationId },

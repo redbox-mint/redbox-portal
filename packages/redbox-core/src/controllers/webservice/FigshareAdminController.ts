@@ -8,7 +8,7 @@ import { getValidatedApiRequest } from '../../api-routes/validation';
 import { getFigshareAdminPrincipal } from '../../policies/figshareAdminSession';
 import { FigshareAdminError } from '../../services/figshare-v2/admin-decision';
 import { listFigshareQueue } from '../../services/figshare-v2/admin-queue';
-import { figshareAdminErrors, isAdminFailure } from './figshare-admin-errors';
+import { figshareAdminCorrelationId, figshareAdminErrors, isAdminFailure } from './figshare-admin-errors';
 
 export namespace Controllers {
   export class FigshareAdmin extends controllers.Core.Controller {
@@ -52,7 +52,13 @@ export namespace Controllers {
       } catch (error) {
         if (error instanceof FigshareAdminError && isAdminFailure(error.code))
           return figshareAdminErrors.send(req, res, error.code);
-        return figshareAdminErrors.send(req, res, 'service_unavailable');
+        // Give support a diagnostic under the reference the administrator sees. Never log the
+        // exception message, provider responses, credentials or correction inputs.
+        const correlationId = figshareAdminCorrelationId(req);
+        const errorClass = error instanceof FigshareAdminError ? `FigshareAdminError:${error.code}` :
+          error instanceof Error ? error.constructor.name : typeof error;
+        sails.log.error('Figshare administration request failed', { action, correlationId, errorClass });
+        return figshareAdminErrors.send(req, res, 'service_unavailable', correlationId);
       }
     }
 
