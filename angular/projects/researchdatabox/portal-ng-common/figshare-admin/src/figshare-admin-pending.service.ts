@@ -1,7 +1,7 @@
 import { inject, Injectable } from '@angular/core';
 import { map, of } from 'rxjs';
 import { FigshareAdminApiService } from './figshare-admin-api.service';
-import { FigshareCorrection } from './figshare-admin.models';
+import { FigshareCorrection } from '@researchdatabox/portal-ng-common';
 
 export interface PendingCorrection {
   actor: string;

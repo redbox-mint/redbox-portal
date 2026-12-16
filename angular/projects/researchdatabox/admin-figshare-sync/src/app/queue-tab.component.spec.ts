@@ -1,8 +1,7 @@
 import { HttpErrorResponse } from '@angular/common/http';
 import { ComponentFixture, fakeAsync, flushMicrotasks, TestBed, tick } from '@angular/core/testing';
-import {
-  FigshareAdminApiService, FigshareInspection, FigshareOutcome, FigshareQueuePage, FigshareQueueRow, TranslationService
-} from '@researchdatabox/portal-ng-common';
+import { FigshareInspection, FigshareOutcome, FigshareQueuePage, FigshareQueueRow, TranslationService } from '@researchdatabox/portal-ng-common';
+import { FigshareAdminApiService } from '@researchdatabox/portal-ng-common/figshare-admin';
 import { BehaviorSubject, EMPTY, of, Subject } from 'rxjs';
 import { QueueTabComponent } from './queue-tab.component';
 

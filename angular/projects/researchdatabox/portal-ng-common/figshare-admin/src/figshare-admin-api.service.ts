@@ -2,12 +2,12 @@ import { APP_BASE_HREF } from '@angular/common';
 import { HttpClient, HttpErrorResponse } from '@angular/common/http';
 import { Inject, Injectable } from '@angular/core';
 import { defer, distinctUntilChanged, map, Observable, switchMap, timeout } from 'rxjs';
-import { ConfigService } from '../config.service';
-import { HttpClientService } from '../httpClient.service';
-import { UtilityService } from '../utility.service';
+import { ConfigService } from '@researchdatabox/portal-ng-common';
+import { HttpClientService } from '@researchdatabox/portal-ng-common';
+import { UtilityService } from '@researchdatabox/portal-ng-common';
 import { CorrectionDetails, validFigshareId, validReference } from './figshare-admin-actions';
 import { DraftReconciliation, FigshareCorrection, FigshareInspection, FigshareOutcome, FigsharePreview, FigsharePreviewInput,
-  FigshareQueueFilters, FigshareQueuePage } from './figshare-admin.models';
+  FigshareQueueFilters, FigshareQueuePage } from '@researchdatabox/portal-ng-common';
 
 @Injectable({ providedIn: 'root' })
 export class FigshareAdminApiService extends HttpClientService {

@@ -2,15 +2,15 @@ import { DecimalPipe, NgTemplateOutlet } from '@angular/common';
 import { afterNextRender, Component, computed, ElementRef, inject, Injector, input, NgZone, OnDestroy, OnInit,
   output, signal, viewChild } from '@angular/core';
 import { Subscription, take } from 'rxjs';
-import { AdminDatePipe } from '../admin-date.pipe';
-import { AdminDiscardDialogComponent } from '../admin-discard-dialog.component';
-import { TranslationService } from '../translation.service';
-import { I18NextPipe } from '../i18next.pipe';
+import { AdminDatePipe } from '@researchdatabox/portal-ng-common';
+import { AdminDiscardDialogComponent } from '@researchdatabox/portal-ng-common';
+import { TranslationService } from '@researchdatabox/portal-ng-common';
+import { I18NextPipe } from '@researchdatabox/portal-ng-common';
 import { FigshareAdminApiService, figshareAdminError } from './figshare-admin-api.service';
 import { CorrectionDetails, fileSize } from './figshare-admin-actions';
 import { FigshareAdminPendingService, PendingCorrection } from './figshare-admin-pending.service';
 import { FigshareAcknowledgement, FigshareApplied, FigshareArgument, FigshareInspection, FigshareOutcome,
-  FigsharePreview, FigsharePreviewInput } from './figshare-admin.models';
+  FigsharePreview, FigsharePreviewInput } from '@researchdatabox/portal-ng-common';
 
 type Failure = ReturnType<typeof figshareAdminError>;
 type Phase = 'details' | 'previewing' | 'review' | 'applying' | 'checking' | 'pending';

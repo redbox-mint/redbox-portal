@@ -1,5 +1,5 @@
 import { FigshareAcknowledgement, FigshareApplied, FigshareArgument, FigshareCorrection, FigshareInspection,
-  FigshareFileAction, FigsharePreview, FigsharePreviewInput, FigshareReceipt, FigshareReviewState } from './figshare-admin.models';
+  FigshareFileAction, FigsharePreview, FigsharePreviewInput, FigshareReceipt, FigshareReviewState } from '@researchdatabox/portal-ng-common';
 
 export interface CorrectionDetails {
   action: FigshareCorrection;

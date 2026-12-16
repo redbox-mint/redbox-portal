@@ -1,5 +1,6 @@
 import { TestBed } from '@angular/core/testing';
-import { FigshareAdminApiService, TranslationService } from '@researchdatabox/portal-ng-common';
+import { TranslationService } from '@researchdatabox/portal-ng-common';
+import { FigshareAdminApiService } from '@researchdatabox/portal-ng-common/figshare-admin';
 import { EMPTY, NEVER, of } from 'rxjs';
 import { AdminFigshareSyncComponent } from './admin-figshare-sync.component';
 

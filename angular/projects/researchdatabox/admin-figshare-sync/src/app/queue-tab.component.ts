@@ -1,13 +1,12 @@
+import { FigshareAdminPanelComponent } from '@researchdatabox/portal-ng-common/figshare-admin';
 import { HttpErrorResponse } from '@angular/common/http';
 import {
-  afterNextRender, Component, ElementRef, HostListener, inject, Injector, OnDestroy, OnInit, signal, viewChild, viewChildren
+  afterNextRender, ChangeDetectorRef, Component, ElementRef, HostListener, inject, Injector, OnDestroy, OnInit, signal, viewChild, viewChildren
 } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { FormsModule } from '@angular/forms';
-import {
-  AdminAutoFilterDirective, AdminCountPipe, AdminDatePipe, FigshareAdminApiService, figshareAdminError,
-  FigshareAdminPanelComponent, FigshareAdminStatusBadgeComponent, FigshareQueueFilters, FigshareQueuePage, FigshareQueueRow, I18NextPipe
-} from '@researchdatabox/portal-ng-common';
+import { AdminAutoFilterDirective, AdminCountPipe, AdminDatePipe, FigshareAdminStatusBadgeComponent, FigshareQueueFilters, FigshareQueuePage, FigshareQueueRow, I18NextPipe } from '@researchdatabox/portal-ng-common';
+import { FigshareAdminApiService, figshareAdminError } from '@researchdatabox/portal-ng-common/figshare-admin';
 import { Subscription } from 'rxjs';
 
 function validOid(value: string | null): value is string {
@@ -42,6 +41,7 @@ function linkedOid() {
 })
 export class QueueTabComponent implements OnInit, OnDestroy {
   private readonly api = inject(FigshareAdminApiService);
+  private readonly changeDetector = inject(ChangeDetectorRef);
   private readonly context = this.api.portalContext$.pipe(takeUntilDestroyed());
   private readonly injector = inject(Injector);
   private readonly autoFilter = viewChild(AdminAutoFilterDirective);
@@ -100,6 +100,8 @@ export class QueueTabComponent implements OnInit, OnDestroy {
       this.refreshFrom = undefined;
       this.select(this.portal ? null : this.selectedOid());
       this.portal = portal;
+      // Context can change while the queue is already busy; refresh plain filter bindings too.
+      this.changeDetector.markForCheck();
       if (portal && !this.selectedOid()) this.load();
     });
   }

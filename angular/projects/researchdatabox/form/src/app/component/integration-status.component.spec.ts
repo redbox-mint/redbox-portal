@@ -5,7 +5,8 @@ import { IntegrationStatusComponent } from './integration-status.component';
 import { FormService } from '../form.service';
 import { SimpleInputComponent } from './simple-input.component';
 import { of } from 'rxjs';
-import { FigshareAdminApiService, FigshareAdminPanelComponent, RecordService, UserService } from '@researchdatabox/portal-ng-common';
+import { RecordService, UserService } from '@researchdatabox/portal-ng-common';
+import { FigshareAdminApiService } from '@researchdatabox/portal-ng-common/figshare-admin';
 import { FormComponentEventBus, createFormSaveSuccessEvent } from '../form-state';
 
 const componentConfig = {
@@ -45,10 +46,9 @@ describe('IntegrationStatusComponent', () => {
       reconcile: jasmine.createSpy('reconcile').and.returnValue(of({ outcome: 'unique', articleId: '123' }))
     };
     await createTestbedModule({
-      imports: { FigshareAdminPanelComponent },
+      imports: { IntegrationStatusComponent },
       declarations: {
         "SimpleInputComponent": SimpleInputComponent,
-        "IntegrationStatusComponent": IntegrationStatusComponent,
       },
       providers: [
         { provide: RecordService, useValue: mockRecordService },

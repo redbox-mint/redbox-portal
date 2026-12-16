@@ -3,16 +3,16 @@ import { HTTP_INTERCEPTORS, HttpErrorResponse, provideHttpClient, withIntercepto
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
 import { ComponentFixture, fakeAsync, flushMicrotasks, TestBed, tick } from '@angular/core/testing';
 import { BehaviorSubject, of, Subject } from 'rxjs';
-import { ConfigService } from '../config.service';
-import { CsrfInterceptor } from '../csrf.interceptor';
+import { ConfigService } from '@researchdatabox/portal-ng-common';
+import { CsrfInterceptor } from '@researchdatabox/portal-ng-common';
 import { getStubTranslationService } from '../helper.spec';
-import { TranslationService } from '../translation.service';
-import { UtilityService } from '../utility.service';
-import { articleBinding, fileRepair, metadataSettlement, publicationReturn } from './figshare-admin-actions';
-import { FigshareAdminApiService, figshareAdminError } from './figshare-admin-api.service';
-import { FigshareAdminReviewComponent } from './figshare-admin-review.component';
-import { FigshareAdminPanelComponent } from './figshare-admin-panel.component';
-import { DraftReconciliation, FigshareInspection, FigsharePreview } from './figshare-admin.models';
+import { TranslationService } from '@researchdatabox/portal-ng-common';
+import { UtilityService } from '@researchdatabox/portal-ng-common';
+import { articleBinding, fileRepair, metadataSettlement, publicationReturn } from '../../../figshare-admin/src/figshare-admin-actions';
+import { FigshareAdminApiService, figshareAdminError } from '../../../figshare-admin/src/figshare-admin-api.service';
+import { FigshareAdminReviewComponent } from '../../../figshare-admin/src/figshare-admin-review.component';
+import { FigshareAdminPanelComponent } from '../../../figshare-admin/src/figshare-admin-panel.component';
+import { DraftReconciliation, FigshareInspection, FigsharePreview } from '@researchdatabox/portal-ng-common';
 
 const portal = '/context/brand/portal';
 const url = portal + '/api/figshare-admin/records/oid%231';

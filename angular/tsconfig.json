@@ -3,6 +3,9 @@
   "compileOnSave": false,
   "compilerOptions": {
     "paths": {
+      "@researchdatabox/portal-ng-common/figshare-admin": [
+        "./dist/researchdatabox/portal-ng-common/figshare-admin"
+      ],
       "luxon": [
         "./node_modules/@types/luxon",
         "./node_modules/luxon/build/es6/luxon.mjs"

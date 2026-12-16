@@ -2,14 +2,14 @@ import { DecimalPipe, NgTemplateOutlet } from '@angular/common';
 import { afterNextRender, Component, computed, ElementRef, inject, Injector, Input, OnChanges, OnDestroy, OnInit, output, signal, SimpleChanges, viewChild } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { map, Subscription, switchMap } from 'rxjs';
-import { AdminDatePipe } from '../admin-date.pipe';
-import { I18NextPipe } from '../i18next.pipe';
+import { AdminDatePipe } from '@researchdatabox/portal-ng-common';
+import { I18NextPipe } from '@researchdatabox/portal-ng-common';
 import { FigshareAdminApiService, figshareAdminError } from './figshare-admin-api.service';
-import { DraftReconciliation, FigshareAdminRecordSummary, FigshareApplied, FigshareCorrection, FigshareInspection } from './figshare-admin.models';
+import { DraftReconciliation, FigshareAdminRecordSummary, FigshareApplied, FigshareCorrection, FigshareInspection } from '@researchdatabox/portal-ng-common';
 import { CorrectionDetails, correctionsFor, fileRepair, fileSize, queuedUpload, refreshedSelection } from './figshare-admin-actions';
 import { FigshareAdminPendingService, PendingCorrection } from './figshare-admin-pending.service';
 import { FigshareAdminReviewComponent } from './figshare-admin-review.component';
-import { FigshareAdminStatusBadgeComponent, figshareStatusStyle } from './figshare-admin-status-badge.component';
+import { FigshareAdminStatusBadgeComponent, figshareStatusStyle } from '@researchdatabox/portal-ng-common';
 
 @Component({
   selector: 'rb-figshare-admin-panel',

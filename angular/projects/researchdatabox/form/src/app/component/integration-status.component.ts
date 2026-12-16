@@ -1,5 +1,9 @@
-import { Component, computed, effect, HostListener, inject, signal, OnDestroy, viewChild, ChangeDetectionStrategy } from '@angular/core';
-import { FigshareAdminPanelComponent, FormFieldBaseComponent } from '@researchdatabox/portal-ng-common';
+import { FigshareAdminPanelComponent } from '@researchdatabox/portal-ng-common/figshare-admin';
+import { Subscription } from 'rxjs';
+import { CommonModule } from '@angular/common';
+import { VersionedPdfDownloadComponent } from './versioned-pdf-download.component';
+import { Component, computed, effect, HostListener, inject, signal, OnDestroy, viewChild, ChangeDetectionStrategy, ChangeDetectorRef } from '@angular/core';
+import { FormFieldBaseComponent, I18NextPipe } from '@researchdatabox/portal-ng-common';
 import { IntegrationStatusComponentName, IntegrationStatusFieldComponentConfigOutline } from '@researchdatabox/sails-ng-common';
 import { FormComponentEventBus, FormComponentEventType } from '../form-state';
 import { RecordService, IntegrationStatusItem, TranslationService } from '@researchdatabox/portal-ng-common';
@@ -8,7 +12,9 @@ import { RecordService, IntegrationStatusItem, TranslationService } from '@resea
   selector: 'redbox-form-integration-status',
   template: `
     @if (isVisible && versionedPdf; as pdf) {
-      <redbox-versioned-pdf-download [form]="formComponent" [config]="pdf" />
+      @defer (on immediate) {
+        <redbox-versioned-pdf-download [form]="formComponent" [config]="pdf" />
+      }
     } @else if (isVisible && oid() && (shouldRender() || showAdministration)) {
       <div class="rb-integration-status panel panel-default" role="region" attr.aria-label="{{ headingText() | i18next }}">
         <div class="panel-heading d-flex align-items-center">
@@ -218,19 +224,24 @@ import { RecordService, IntegrationStatusItem, TranslationService } from '@resea
         }
         </div>
         @if (showAdministration) {
-          <rb-figshare-admin-panel class="print-hidden" [oid]="oid()!"
-            [hasUnsavedChanges]="formComponent.hasChangesToSave() || !!formComponent.conflictState()" />
+          @defer (on immediate) {
+            <rb-figshare-admin-panel #administrationPanel class="print-hidden" [oid]="oid()!"
+              [hasUnsavedChanges]="formComponent.hasChangesToSave() || !!formComponent.conflictState()" />
+          }
         }
         </div>
       </div>
     }
   `,
   changeDetection: ChangeDetectionStrategy.OnPush,
-  standalone: false
+  standalone: true,
+  imports: [CommonModule, I18NextPipe, VersionedPdfDownloadComponent, FigshareAdminPanelComponent]
 })
 export class IntegrationStatusComponent extends FormFieldBaseComponent<undefined> implements OnDestroy {
   public override logName = IntegrationStatusComponentName;
   private readonly eventBus = inject(FormComponentEventBus);
+  private readonly changeDetector = inject(ChangeDetectorRef);
+  private formEvents?: Subscription;
   private readonly recordService = inject(RecordService);
   private readonly translationService = inject(TranslationService);
 
@@ -261,7 +272,7 @@ export class IntegrationStatusComponent extends FormFieldBaseComponent<undefined
     return Array.from(this.siblings).find(field => field.permitsFigshare) === this;
   }
 
-  protected readonly adminPanel = viewChild(FigshareAdminPanelComponent);
+  protected readonly adminPanel = viewChild<FigshareAdminPanelComponent>('administrationPanel');
   protected readonly oid = signal<string | null>(null);
   protected readonly integrations = signal<IntegrationStatusItem[]>([]);
   protected readonly technicalRows = computed(() => this.integrations().filter(item => !item.synthesized));
@@ -398,6 +409,10 @@ export class IntegrationStatusComponent extends FormFieldBaseComponent<undefined
     try {
       // RecordController supplies only roles belonging to the active brand.
       const host = this.formComponent;
+      // Form dirtiness is mutable state; keep the deferred panel's guards current
+      // even when this OnPush host has no new integration status to render.
+      this.formEvents?.unsubscribe();
+      this.formEvents = host.form?.events.subscribe(() => this.changeDetector.markForCheck());
       if (host.formConfigMeta?.figshareAdministration === true && !this.siblings) {
         this.formBrand = host.trimmedParams.branding();
         this.siblings = IntegrationStatusComponent.hosts.get(host) ?? new Set();
@@ -607,6 +622,7 @@ export class IntegrationStatusComponent extends FormFieldBaseComponent<undefined
   }
 
   ngOnDestroy(): void {
+    this.formEvents?.unsubscribe();
     this.siblings?.delete(this);
     this.stopPolling();
     if (this.saveStatusTimeout !== null) {

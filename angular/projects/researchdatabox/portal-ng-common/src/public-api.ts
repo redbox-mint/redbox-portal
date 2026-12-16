@@ -85,6 +85,4 @@ export * from './lib/columns-panel.component';
 export * from './lib/column-picker-field';
 export * from './lib/admin-source-card.component';
 export * from './lib/figshare-admin/figshare-admin.models';
-export * from './lib/figshare-admin/figshare-admin-api.service';
-export * from './lib/figshare-admin/figshare-admin-panel.component';
 export * from './lib/figshare-admin/figshare-admin-status-badge.component';

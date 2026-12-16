@@ -1,4 +1,4 @@
-@use './figshare-admin-controls' as shared;
+@use '../../src/lib/figshare-admin/figshare-admin-controls' as shared;
 
 :host {
   display: block;
