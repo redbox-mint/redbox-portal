@@ -89,7 +89,7 @@ function append(entries: unknown[], childOid: string) {
         if (id === childOid) matched = true;
       } else if ('oid' in entry && entry.oid === childOid) {
         matched = changed = true;
-        return { ...entry, id: childOid };
+        return snapshot(entry, { oid: childOid, id: childOid });
       }
     }
     return entry;
@@ -152,11 +152,18 @@ async function report(input: Dependencies, ids: LinkIds,
 }
 
 function persisted(response: RecordSaveResponse & { applicationState?: unknown }, outcome: unknown) {
-  if (outcome !== undefined) return outcome === 'saved' || outcome === 'saved-with-warnings';
-  const check = response.wasPersisted;
-  if (typeof check === 'function') return check.call(response) === true;
+  // Explicit persistence signals must agree. Legacy success is only a fallback.
+  if (outcome !== undefined && outcome !== 'saved' && outcome !== 'saved-with-warnings') return false;
   const state = response.applicationState;
-  return state === undefined ? response.success === true : state === 'applied';
+  if (state !== undefined && state !== 'applied') return false;
+  const check = response.wasPersisted;
+  if (check !== undefined) {
+    if (typeof check !== 'function') return false;
+    const decision = check.call(response);
+    observe(decision);
+    return decision === true;
+  }
+  return outcome !== undefined || state === 'applied' || response.success === true;
 }
 
 function summary(response: RecordSaveResponse | undefined, outcome: unknown) {

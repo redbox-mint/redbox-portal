@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { inspect } from 'node:util';
 import * as sinon from 'sinon';
+import { RecordSaveResponse } from '../../src/RecordSaveResponse';
 import { Services } from '../../src/records/WorkflowTriggers';
 import { createSinonStubLogger } from '../logger.test';
 import { captureGlobals, cleanupServiceTestGlobals, createMockSails, setupServiceTestGlobals } from './testHelper';
@@ -214,6 +215,60 @@ for (const mode of ['host', 'owned']) {
         problems: [{ kind: 'conflict', issues: [{ code: 'record-revision-stale' }] }],
       });
       assert(!inspect([warn.args, failAudit.args], { depth: null }).includes(marker));
+    });
+
+    for (const key of ['id', 'oid']) {
+      for (const repeat of ['change', 'throw']) {
+        it(`normalizes legacy ${key} once even if later reads would ${repeat}`, async () => {
+          const entry = { oid: 'child', label: 'keep' };
+          const get = sinon.stub().onFirstCall().returns(key === 'oid' ? 'child' : undefined);
+          if (repeat === 'throw') get.onSecondCall().throws();
+          else get.onSecondCall().returns('other');
+          Object.defineProperty(entry, key, { enumerable: true, get });
+          attempts[0].metadata.workspaces = [{ id: 'concurrent' }, entry];
+          assert.equal(await run(), source);
+          assert.deepEqual(results[0].metadata.workspaces, [
+            { id: 'concurrent' }, { oid: 'child', id: 'child', label: 'keep' },
+          ]);
+          sinon.assert.calledOnce(get);
+          assert.equal(Object.getOwnPropertyDescriptor(entry, key)?.get, get);
+          sinon.assert.notCalled(failAudit);
+        });
+      }
+    }
+
+    for (const [label, response] of [
+      ['saved but denied', { outcome: 'saved', wasPersisted: () => false }],
+      ['warnings but denied', { outcome: 'saved-with-warnings', wasPersisted: () => false }],
+      ['not applied', { applicationState: 'not-applied', wasPersisted: () => true }],
+      ['uncertain state', { applicationState: 'unknown', outcome: 'saved', success: true }],
+      ['rejected helper', { wasPersisted: () => Promise.reject(Error(marker)) }],
+      ['pending helper', { wasPersisted: () => new Promise(() => {}) }],
+      ['async grant', { outcome: 'saved', wasPersisted: async () => true }],
+      ['truthy helper', { success: true, wasPersisted: () => 'true' }],
+    ] as const) {
+      it(`audits an unconfirmed save once (${label})`, async () => {
+        records.mutateMetaInternal.resolves(response);
+        assert.equal(await run(), source);
+        sinon.assert.calledOnce(records.mutateMetaInternal);
+        sinon.assert.calledOnce(startAudit);
+        sinon.assert.calledOnce(failAudit);
+        assert(!inspect([warn.args, failAudit.args], { depth: null }).includes(marker));
+      });
+    }
+
+    it('accepts concrete saves and bound synchronous helpers despite a legacy false flag', async () => {
+      const bound = { success: false, wasPersisted() { return this === bound; } };
+      for (const response of [
+        bound, { applicationState: 'applied', success: false }, { success: true },
+        Object.assign(new RecordSaveResponse(), { outcome: 'saved' }),
+        Object.assign(new RecordSaveResponse(), { outcome: 'saved-with-warnings' }),
+      ]) {
+        records.mutateMetaInternal.resolves(response);
+        assert.equal(await run(), source);
+      }
+      sinon.assert.callCount(records.mutateMetaInternal, 5);
+      sinon.assert.notCalled(failAudit);
     });
 
     it('contains provider, logging and audit errors without retrying delivery', async () => {
