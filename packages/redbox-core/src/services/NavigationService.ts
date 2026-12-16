@@ -44,12 +44,14 @@ import {
   DEFAULT_ADMIN_SIDEBAR_CONFIG
 } from '../configmodels/AdminSidebarConfig';
 import { BrandingModel } from '../model/storage/BrandingModel';
+import { canShowFigshareAdministration } from '../policies/figshareAdminSession';
 
 
 /**
  * Context object containing request state for visibility checks
  */
 interface ResolutionContext {
+  req: Sails.Req;
   isAuthenticated: boolean;
   user: unknown;
   brand: BrandingModel | null;
@@ -275,6 +277,7 @@ export namespace Services {
       const currentPath = req.path || '';
 
       return {
+        req,
         isAuthenticated,
         user,
         brand,
@@ -577,6 +580,13 @@ export namespace Services {
 
       // URL building
       href = this.resolveUrl(href, context.brandPortalPath, external);
+
+      // Match the browser's destination even when a saved link uses a custom ID or dot segments.
+      const origin = URL.parse(sails.config.appUrl)?.origin ?? 'https://redbox.invalid';
+      const target = URL.parse(href, origin);
+      const syncPath = context.brandPortalPath + '/admin/integrations/figshare/sync';
+      if (target?.origin === origin && target.pathname.replace(/\/$/, '').toLowerCase() === syncPath.toLowerCase() &&
+          !await canShowFigshareAdministration(context.req, context.brand)) return null;
 
       // Build resolved item
       const resolved: ResolvedAdminSidebarItem = {

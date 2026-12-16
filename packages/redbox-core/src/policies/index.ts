@@ -6,6 +6,7 @@
  */
 
 export { emailTemplateAdmin } from './emailTemplateAdmin';
+export { figshareAdminSession } from './figshareAdminSession';
 export { generationModelAdmin } from './generationModelAdmin';
 export { brandingAndPortal } from './brandingAndPortal';
 export { checkAuth, checkRecordSchemaAuth } from './checkAuth';
@@ -27,6 +28,7 @@ export { validateApiContractRequest } from './validateApiContractRequest';
 
 // Re-export as a namespace for convenient access
 import { emailTemplateAdmin } from './emailTemplateAdmin';
+import { figshareAdminSession } from './figshareAdminSession';
 import { generationModelAdmin } from './generationModelAdmin';
 import { brandingAndPortal } from './brandingAndPortal';
 import { checkAuth, checkRecordSchemaAuth } from './checkAuth';
@@ -48,6 +50,7 @@ import { validateApiContractRequest } from './validateApiContractRequest';
 
 export const Policies = {
   emailTemplateAdmin,
+  figshareAdminSession,
   generationModelAdmin,
   brandingAndPortal,
   checkAuth,

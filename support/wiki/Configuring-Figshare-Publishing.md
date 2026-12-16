@@ -11,8 +11,8 @@ For durable worker processing, migration, impersonation and recovery, see [Queue
 ## Before You Start
 
 - You need an admin login for the portal.
-- The screen is available under `Admin -> menu-figsharepublishingconfiguration`.
-- Changes are stored as brand AppConfig and only take effect when `Enabled` is turned on.
+- The screen is available under **Admin → Integrations → Figshare publishing**.
+- Changes are stored as brand AppConfig. Review the separate publishing, processing and administration settings below.
 - Do not store raw production API tokens in git. The service supports environment variable references such as `$FIGSHARE_TOKEN`.
 
 ## What The Screen Looks Like
@@ -50,7 +50,9 @@ The page is a schema-driven admin form. A few UI patterns repeat throughout:
 
 | Option | What it means |
 |---|---|
-| `Enabled` | Master switch for the entire Figshare integration for the current brand. When this is off, the service resolves to `null` and publishing logic is skipped. |
+| `Enabled` | Enables publishing configuration for this brand. Leave it on for live administration checks during a worker pause. |
+| `processing.enabled` | Enables new source intents and background processing when publishing is enabled. Defaults to false. |
+| `Enable Figshare administration for this brand` | `administrationEnabled` opens the [dashboard, record controls and administration API](Figshare-Queued-Synchronisation.md#enable-the-administration-page) independently of processing. Defaults to false. |
 
 ### Connection
 
@@ -435,6 +437,9 @@ Use this when you only need basic metadata publishing:
 - set `API Token`
 - confirm `Title`, `Description`, and `License` bindings resolve correctly
 - leave `Publish Mode` as `afterUploadsComplete` or switch to `manual`
+- configure the [source hooks](Figshare-Queued-Synchronisation.md#enablement-and-source-hooks) on the record type, with `validateFigshareRecord` before save and `wakeFigshareRecord` after save. Check that the test record and save meet the trigger and worker execution conditions
+- complete the [worker cutover checks](Figshare-Queued-Synchronisation.md#cutover-and-rollback), including migration, Mongo indexes, service identity and permissions. Confirm the dispatcher and compatible queue consumers are ready
+- enable `figsharePublishing.processing.enabled` for the test brand, reload AppConfig by restarting all portal and worker processes, then verify an eligible test save reaches the worker. The administration flag is optional for publishing
 
 ### Publish selected attachments only
 
@@ -465,7 +470,8 @@ Then provide the real token through environment management in the deployment pla
 
 | Symptom | Likely cause | What to check |
 |---|---|---|
-| Nothing happens when records are saved | `Enabled` is off | Turn on the master checkbox and submit |
+| No new Figshare work appears after saving | Publishing or processing is off, or the save is ineligible | Check `figsharePublishing.enabled` and `figsharePublishing.processing.enabled` on every process. Verify the record type’s source hooks and trigger conditions. After enabling processing, make an eligible test save. Saves during a pause create no new intent. |
+| Work stays queued | Dispatcher or worker unavailable, or processing blocked | Check the dispatcher, queue consumers, service identity, permissions and current hook execution conditions. Review [worker logs and pending work](Figshare-Queued-Synchronisation.md#monitoring-and-support). |
 | Sync fails with a license error | License binding does not match a Figshare license | Check the license source binding and `Match By` strategy |
 | Categories fail validation | No mapping exists for the record's category codes | Mapping-table mode: add rows in `Mapping Table`. Crosswalk mode: confirm the codes exist as entry values or identifiers in the source vocabulary. Either way, `Allow Unmapped Categories` relaxes it |
 | Sync fails with `Figshare crosswalk category resolution failed` | The crosswalk is unusable, and resolution fails closed rather than falling back to the mapping table | Check the crosswalk has an approved revision, that its local side is the selected `Source Vocabulary`, and that its Figshare source is not archived |
