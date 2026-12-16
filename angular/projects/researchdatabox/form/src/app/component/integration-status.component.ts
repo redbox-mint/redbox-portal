@@ -77,7 +77,8 @@ import { RecordService, IntegrationStatusItem, TranslationService } from '@resea
                     </div>
                   }
                   @if (item.integrationName === 'figshare') {
-                    @if (getKeyResult(item, 'publication'); as publication) {
+                    @let publication = getKeyResult(item, 'publication');
+                    @if (publication && !(publication === 'pending' && outcome.state === 'publication_rejected')) {
                       <div class="rb-int-meta mt-2 ms-1 ps-3 border-start">{{ ('@figshare-publication-' + publication) | i18next }}</div>
                     }
                     @if (item.keyResult?.['embargoed'] === true) {

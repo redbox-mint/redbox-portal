@@ -517,11 +517,14 @@ describe('Figshare administration HTTP boundary', () => {
       const warning = query('p[role=status].alert-warning');
       expect(warning.id).toBe('rb-fs-dirty-oid#1');
       const actions = [query(trigger), query(bind), query(upload)];
+      const note = actions[0].nextElementSibling!;
+      expect(note.textContent).toContain('figshare-admin-resume-file-note');
+      expect(note.textContent).toContain('figshare-admin-repair-file-first');
       const descriptions = (button: HTMLButtonElement) => button.getAttribute('aria-describedby')!.split(' ')
         .map(id => document.getElementById(id)?.textContent?.trim());
       for (const button of actions) {
         expect(button.disabled).toBeTrue();
-        const context = button === actions[0] ? [] : [file.name, fileId];
+        const context = button === actions[0] ? [note.textContent!.trim()] : [file.name, fileId];
         expect(descriptions(button)).toEqual([...context, 'figshare-admin-dirty']);
         button.click();
       }
@@ -532,8 +535,22 @@ describe('Figshare administration HTTP boundary', () => {
       fixture.detectChanges();
       expect(warning.isConnected).toBeFalse();
       expect(actions.every(button => !button.disabled)).toBeTrue();
-      expect(actions[0].hasAttribute('aria-describedby')).toBeFalse();
+      expect(descriptions(actions[0])).toEqual([note.textContent!.trim()]);
       for (const button of actions.slice(1)) expect(descriptions(button)).toEqual([file.name, fileId]);
+    }));
+
+    it('keeps the interrupted upload warning in Resume sync details and preview', fakeAsync(() => {
+      const data = files();
+      data.availableActions.push('resume');
+      inspectFiles(data);
+      click(trigger);
+      const guidance = () => query('.rb-fs-review .rb-fs-impact').textContent;
+      expect(guidance()).toContain('figshare-admin-review-resume-file');
+      expect(guidance()).toContain('figshare-admin-review-file-choice');
+      review();
+      expect(query('.rb-fs-diff')).toBeTruthy();
+      expect(guidance()).toContain('figshare-admin-review-resume-file');
+      expect(guidance()).toContain('figshare-admin-review-file-choice');
     }));
 
     it('offers only each receipt’s listed actions and binds the selected file without exposing private evidence', fakeAsync(() => {
@@ -684,6 +701,9 @@ describe('Figshare administration HTTP boundary', () => {
       expect(receipt.textContent).toContain('figshare-admin-block-file-identity-unknown');
       expect(receipt.querySelector('button')).toBeNull();
       expect(content()).not.toContain('figshare-admin-upload-choice');
+      click(trigger);
+      expect(query('.rb-fs-review').textContent).toContain('figshare-admin-review-resume-file');
+      expect(query('.rb-fs-review').textContent).not.toContain('figshare-admin-review-file-choice');
     }));
 
     it('explains missing identity, pending deletion and policy blocks even when another receipt is eligible', fakeAsync(() => {
@@ -1610,6 +1630,7 @@ describe('Figshare administration HTTP boundary', () => {
     expect(query(primary).disabled).toBeFalse();
     previewReturn().flush({ data: returnPreview() });
     fixture.detectChanges();
+    expect(query('.rb-fs-review').textContent?.match(/7722/g)?.length).toBe(1);
     expect(query('.rb-fs-diff').textContent).toMatch(/pendingPublication.*19.*publish-uncertain.*review-cleared/s);
     for (const key of ['check-curation_unlocked', 'check-no_newer_version', 'warning-return_relies_on_confirmation',
       'review-work-none', 'step-resume_separately']) expect(content()).toContain('figshare-admin-' + key);
@@ -2263,6 +2284,8 @@ describe('Figshare administration record panel', () => {
     const history = details[2];
     expect(history.open).toBeTrue();
     expect(history.querySelectorAll('h3').length).toBe(2);
+    expect(Array.from(history.querySelectorAll('dt, dd'), item => item.textContent?.trim()))
+      .toEqual(['figshare-admin-reference', 'C1', 'figshare-admin-reason', 'Resolved incident']);
     for (const value of ['2 corrections, limit 50', 'Operator', 'Resolved incident', 'figshare-admin-legacy',
       'figshare-admin-category-transport', 'figshare-admin-block-uploads']) expect(history.textContent).toContain(value);
     expect(root.querySelector('time')!.dateTime).not.toBe(instant);

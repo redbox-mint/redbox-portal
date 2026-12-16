@@ -97,6 +97,7 @@
           @let category = data.history.workerObservation?.errorCategory;
           @let canResume = !s.leaseActive && data.actionBlocks.resume === null && data.availableActions.includes('resume');
           @let prioritiseFiles = s.blockingReason === 'interrupted_upload' && !waiting;
+          @let interruptedUpload = s.blockingReason === 'interrupted_upload' && (!waiting || hasUploadChoice());
           <ng-template #managedFiles>
             <details [open]="queuedRepair() || s.blockingReason === 'interrupted_upload' || s.blockingReason === 'pending_file_delete' || s.blockingReason === 'file_identity_unknown'">
               <summary>{{ 'figshare-admin-files' | i18next }} ({{ data.receipts.length }})</summary>
@@ -262,10 +263,11 @@
             @let block = data.actionBlocks[details.action];
             @if (!s.leaseActive && block === null && data.availableActions.includes(details.action)) {
               @let primary = suggested() === details.action;
+              @let resumeNote = details.action === 'resume' && !selection() && interruptedUpload ? 'rb-fs-resume-file-' + oid : null;
               <button #trigger type="button" class="btn mb-3"
                 [class.btn-primary]="primary && !details.danger" [class.btn-danger]="primary && details.danger"
                 [class.btn-outline-secondary]="!primary && !details.danger" [class.btn-outline-danger]="!primary && details.danger"
-                [disabled]="correctionsDisabled" [attr.aria-describedby]="dirtyBanner"
+                [disabled]="correctionsDisabled" [attr.aria-describedby]="resumeNote ? resumeNote + (dirtyBanner ? ' ' + dirtyBanner : '') : dirtyBanner"
                 [hidden]="!!selection()" (click)="start(details, trigger)">
                 @if (details.danger) { <i class="fa fa-exclamation-triangle" aria-hidden="true"></i> }
                 {{ 'figshare-admin-action-' + details.action | i18next }}
@@ -273,8 +275,8 @@
               @if (details.action === 'resume' && !selection()) {
                 @if (suggested() === 'reconcile' && !result()) {
                   <p class="text-muted">{{ 'figshare-admin-reconcile-first' | i18next }}</p>
-                } @else if (s.blockingReason === 'interrupted_upload' && (!waiting || hasUploadChoice())) {
-                  <p class="text-muted">
+                } @else if (resumeNote) {
+                  <p class="text-muted" [id]="resumeNote">
                     {{ 'figshare-admin-resume-file-note' | i18next }}
                     @if (hasUploadChoice()) { {{ 'figshare-admin-repair-file-first' | i18next }} }
                   </p>
@@ -296,6 +298,12 @@
             <rb-figshare-admin-review [details]="selected" [inspection]="data" [dirty]="hasUnsavedChanges"
               [dashboard]="hostMode === 'dashboard'" [refreshRequired]="refreshRequired" [portal]="portal!" [recovery]="recovery"
               (previewing)="clearFailure()" (cancelled)="restoreFocus()" (applied)="recorded(selected, $event)" (refused)="refused($event)">
+              @if (selected.action === 'resume' && interruptedUpload) {
+                <p class="rb-fs-impact">
+                  {{ 'figshare-admin-review-resume-file' | i18next }}
+                  @if (hasUploadChoice()) { {{ 'figshare-admin-review-file-choice' | i18next }} }
+                </p>
+              }
               @if (selected.facts; as facts) {
                 <ng-container [ngTemplateOutlet]="{ publication: publicationFacts, metadata: metadataFacts }[facts]" />
               }
@@ -354,11 +362,20 @@
                 @if (entry.at) { <time [attr.datetime]="entry.at">{{ entry.at | adminDate:false:true }}</time> }
                 @else { {{ unknown }} }
                 · {{ entry.actor ?? unknown }} · <strong>{{ entry.action ? ('figshare-admin-action-' + entry.action | i18next) : unknown }}</strong>
-                <p>{{ 'figshare-admin-result-' + entry.result | i18next }}
-                  @if (entry.correctionRef) { <code>{{ entry.correctionRef }}</code> }
-                </p>
+                <p>{{ 'figshare-admin-result-' + entry.result | i18next }}</p>
+                @if (entry.correctionRef || !entry.legacy) {
+                  <dl>
+                    @if (entry.correctionRef) {
+                      <dt>{{ 'figshare-admin-reference' | i18next }}</dt>
+                      <dd><code>{{ entry.correctionRef }}</code></dd>
+                    }
+                    @if (!entry.legacy) {
+                      <dt>{{ 'figshare-admin-reason' | i18next }}</dt>
+                      <dd>{{ entry.reason ?? unknown }}</dd>
+                    }
+                  </dl>
+                }
                 @if (entry.legacy) { <em>{{ 'figshare-admin-legacy' | i18next }}</em> }
-                @else { {{ 'figshare-admin-reason' | i18next }} {{ entry.reason ?? unknown }} }
               </div>
             } @empty { <p>{{ 'figshare-admin-no-corrections' | i18next }}</p> }
             <h3 class="h6 mt-3">{{ 'figshare-admin-worker' | i18next }}</h3>

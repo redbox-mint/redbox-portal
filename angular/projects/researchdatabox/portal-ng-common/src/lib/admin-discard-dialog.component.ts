@@ -9,6 +9,12 @@ import { I18NextPipe } from './i18next.pipe';
   standalone: true,
   imports: [A11yModule, AdminModalDirective, I18NextPipe],
   styles: [`
+    .rb-admin-discard-backdrop.show {
+      z-index: 1060;
+      opacity: .45 !important; /* Override the legacy portal .show utility. */
+      background: var(--admin-heading, var(--rb-main-content-heading-text-branding-color, #1b1b1b));
+    }
+    .rb-admin-discard-modal { z-index: 1070; }
     .rb-admin-discard-modal .modal-title { font-size: 20px; line-height: 1.3; }
     .modal-footer { display: flex; justify-content: flex-end; gap: 8px; }
     .modal-footer .btn { margin: 0; }

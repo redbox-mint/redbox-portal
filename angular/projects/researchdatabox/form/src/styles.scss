@@ -41,7 +41,11 @@
 }
 
 .rb-integration-status {
-  .rb-int-badge, .rb-int-technical-toggle button { font-size: 14px; }
+  .rb-int-badge, .rb-int-technical-toggle button, .rb-fs-admin .card-header button { font-size: 14px; }
+  .rb-fs-admin.card {
+    border-width: 1px 0 0;
+    border-radius: 0;
+  }
   .rb-int-technical-toggle button {
     color: var(--rb-anchor-color-hover, #23527c);
     text-decoration: none;

@@ -15,7 +15,10 @@ export async function figshareLiveSummary(oid: string, record: Record<string, un
   const status = processingError ? 'configuration_error' : queued ? 'queued' : unresolvedFailure ? state.error!.category === 'repair' ? 'repair_required' : 'failed' : state!.status;
   const failed = ['failed', 'repair_required', 'configuration_error'].includes(status);
   const waiting = ['waiting', 'queued', 'retrying'].includes(status);
-  const outcomeState = processingError ? 'configuration_error' : queued ? 'queued' : status === 'waiting' ? state?.waitingReason ?? 'pending' : status;
+  const waitReason = state?.publish?.outcome === 'rejected' &&
+    (state.waitingReason === 'publication_confirmation' || state.waitingReason === 'review')
+    ? 'publication_rejected' : state?.waitingReason;
+  const outcomeState = status === 'waiting' ? waitReason ?? 'pending' : status;
   const unresolvedCreate = state?.create && !state.binding?.articleId;
   const failureMessage = unresolvedCreate
     ? 'Figshare draft creation could not be confirmed. Contact your repository administrator before creating another draft.'

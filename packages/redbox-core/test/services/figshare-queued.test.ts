@@ -1218,6 +1218,59 @@ mongoDescribe('Figshare durable worker against Mongo and controlled HTTP', funct
     assert.equal(summary.outcome.state, 'repair_required');
     for (const secret of ['ownerId', 'accountId', 'token', 'receipts']) assert.equal(JSON.stringify(summary).includes(secret), false);
   });
+  it('reports a rejected publication instead of waiting for confirmation and preserves genuine waits', async () => {
+    const { figshareLiveSummary } = requireTest('../../src/services/figshare-v2/status');
+    await run();
+    const record = await db.collection('records').findOne({ redboxOid: 'record-1' });
+    const summary = () => figshareLiveSummary('record-1', record);
+    await store.change('record-1', (s: FigshareSyncModel) => {
+      s.status = 'waiting';
+      s.waitingReason = 'publication_confirmation';
+    });
+    assert.equal((await summary()).outcome.labelKey, '@figshare-live-publication_confirmation');
+    await store.change('record-1', (s: FigshareSyncModel) => { s.publish!.outcome = 'rejected'; });
+    const rejected = await summary();
+    assert.equal(rejected.outcome.state, 'publication_rejected');
+    assert.equal(rejected.outcome.labelKey, '@figshare-live-publication_rejected');
+    assert.equal(rejected.keyResult.publication, 'pending');
+    await store.change('record-1', (s: FigshareSyncModel) => { s.waitingReason = 'curation'; });
+    assert.equal((await summary()).outcome.labelKey, '@figshare-live-curation');
+  });
+  it('keeps a rejected resubmission visible when the next observation changes the wait to review', async () => {
+    const { figshareLiveSummary } = requireTest('../../src/services/figshare-v2/status');
+    const oid = 'record-1';
+    config.article.curationLock = { enabled: true, statusField: 'status', targetValue: 'curating' };
+    await run();
+    articles[0].status = 'returned';
+    const confirmedReturn = (await store.get(oid)).publish.submittedAt;
+    await figshareAdmin({ action: 'reset-publish', username: 'admin', oid, apply: true, confirmedReturn });
+    publishFailure = 400;
+    await seed(2);
+    await run();
+    assert.equal((await store.get(oid)).publish.outcome, 'rejected');
+    await figshareAdmin({ action: 'resume', username: 'admin', oid, apply: true });
+    await run();
+    const record = await db.collection('records').findOne({ redboxOid: oid });
+    const { work, waitingReason } = await store.get(oid);
+    assert.equal(waitingReason, 'publication_confirmation');
+    assert.equal((await figshareLiveSummary(oid, record)).outcome.state, 'publication_rejected');
+
+    // Run the scheduled observation before the next sync, without rewriting either deadline.
+    assert.ok(work.observe.dueAt < work.sync.dueAt);
+    const now = Date.now;
+    try {
+      Date.now = () => work.observe.dueAt;
+      await run();
+    } finally {
+      Date.now = now;
+    }
+    const observed = await store.get(oid);
+    assert.equal(observed.waitingReason, 'review');
+    assert.equal(observed.publish.outcome, 'rejected');
+    const summary = await figshareLiveSummary(oid, record);
+    assert.equal(summary.outcome.state, 'publication_rejected');
+    assert.equal(summary.outcome.labelKey, '@figshare-live-publication_rejected');
+  });
   it('observes manual publication once and does not submit or grow audit history on later polls', async () => {
     config.article.publishMode = 'manual'; await run();
     assert.equal(requests.filter(r => r.path.endsWith('/publish')).length, 0);

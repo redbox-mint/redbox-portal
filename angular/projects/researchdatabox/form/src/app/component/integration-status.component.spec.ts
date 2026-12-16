@@ -324,6 +324,30 @@ describe('IntegrationStatusComponent', () => {
     });
   }
 
+  for (const state of ['publication_rejected', 'publication_confirmation', 'curation']) {
+    it('shows the live ' + state + ' label in both lists and omits pending only for a rejection', async () => {
+      const fixture = TestBed.createComponent(IntegrationStatusComponent);
+      const component = fixture.componentInstance;
+      component.componentDefinition = componentConfig.component;
+      component['oid'].set('stored');
+      fixture.detectChanges();
+      await fixture.whenStable();
+      component['integrations'].set([{
+        integrationName: 'figshare', status: 'pending', traceId: 'live', startedAt: '',
+        outcome: { state, severity: 'pending', labelKey: '@figshare-live-' + state },
+        keyResult: { articleId: '700110', publication: 'pending' }
+      }]);
+      fixture.detectChanges();
+      const root: HTMLElement = fixture.nativeElement;
+      expect(root.querySelector('.rb-int-badge')?.textContent).toContain('@figshare-live-' + state);
+      expect(root.textContent).toContain('700110');
+      expect(root.textContent?.includes('@figshare-publication-pending')).toBe(state !== 'publication_rejected');
+      root.querySelector<HTMLButtonElement>('.rb-int-technical-toggle button')!.click();
+      fixture.detectChanges();
+      expect(root.querySelector('#integration-technical-details .rb-int-badge')?.textContent).toContain('@figshare-live-' + state);
+    });
+  }
+
   for (const state of ['repair_required', 'failed']) {
     it('hides only the matching report badge when the panel shows Needs repair, report ' + state, async () => {
       mockRecordService.getRecordIntegrationStatus.and.resolveTo({ integrations: [{

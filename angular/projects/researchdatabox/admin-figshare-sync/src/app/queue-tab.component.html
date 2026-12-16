@@ -155,7 +155,7 @@
                     <rb-figshare-admin-status-badge [status]="row.status" />
                     @if (row.blockingReason === 'duplicate_binding') {
                       <div class="rb-admin-sub">
-                        <strong>{{ 'figshare-admin-condition-duplicate_binding' | i18next }}</strong>
+                        <strong class="d-block">{{ 'figshare-admin-condition-duplicate_binding' | i18next }}</strong>
                         {{ 'figshare-admin-block-duplicate-binding' | i18next }}
                       </div>
                     } @else {
