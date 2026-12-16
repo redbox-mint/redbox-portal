@@ -22,6 +22,8 @@ for (const mode of ['host', 'owned']) {
     let service: Pick<Services.Trigger, 'requireRelatedRecordEditAccess' | 'hydrateFromRelatedRecord' |
       'validateRelatedRecordAccess' | 'runHooksSync'>;
     let restore: () => void;
+    let providers: object;
+    const recordsKey = mode === 'host' ? 'RecordsService' : 'records';
     let records: { getMeta: sinon.SinonStub; hasEditAccess?: sinon.SinonStub; hasViewAccess?: sinon.SinonStub };
     let view: sinon.SinonStub, edit: sinon.SinonStub;
     let parent: { redboxOid: string; metaMetadata: { brandId: string; type: string }; metadata: object };
@@ -55,11 +57,14 @@ for (const mode of ['host', 'owned']) {
           BrandingService: { configurable: true, value: { getBrandById: lookup } },
         });
         service = new adapter.Services.Trigger();
+        providers = globalThis;
       } else {
-        service = new Services.Trigger({
+        const input = {
           log: createSinonStubLogger(sinon), records: Object.assign(records, { updateMetaInternal: sinon.stub() }),
-          translation, defaultPortal, brand: lookup, resolveHook: key => operations[key],
-        });
+          translation, defaultPortal, brand: lookup, resolveHook: (key: string) => operations[key],
+        };
+        providers = input;
+        service = new Services.Trigger(input);
       }
     });
 
@@ -91,6 +96,116 @@ for (const mode of ['host', 'owned']) {
       assert.equal(view.firstCall.args[1], actor);
       assert.equal(view.firstCall.args[2], actor.roles);
     });
+
+    it('stages sequential mappings across existing and new branches without reading unrelated properties', async () => {
+      const record = { ...child(), label: 'old', metadata: { parentOid: 'parent', entries: [{ title: 'old' }] } };
+      for (const obj of [record, record.metadata, record.metaMetadata, parent.metadata]) {
+        Object.defineProperty(obj, 'unused', { enumerable: true, get: () => assert.fail('unrelated read') });
+      }
+      const meta = record.metaMetadata;
+      const readMeta = sinon.spy(() => meta);
+      Object.defineProperty(record, 'metaMetadata', { get: readMeta });
+      const fixed = { label: 'fixed' };
+      const mappings = [
+        { to: 'label', from: 'metadata.contact.name' },
+        { to: 'metaMetadata.label', template: '<%= record.label %>' },
+        { to: 'newSection.title', template: '<%= record.metaMetadata.label %>' },
+        { to: 'metadata.entries[0].title', template: '<%= record.newSection.title %>' },
+        { to: 'metadata.entries[1]["a.b"]', value: fixed },
+        { to: 'metadata.entries[1]["a.b"].label', template: '<%= record.metadata.entries[0].title %>' },
+        { to: 'metadata.copy', from: 'metadata.contact' },
+        { to: 'metadata.copy.name', template: '<%= record.metadata.entries[1]["a.b"].label %>!' },
+        { to: 'summary', template: '<%= record.metadata.copy.name %>' },
+      ];
+      assert.equal(await service.hydrateFromRelatedRecord('child', record, { mappings }, actor), record);
+      assert.equal(Reflect.get(record, 'summary'), 'person!');
+      assert(readMeta.calledOnce);
+      assert.equal(Reflect.get(meta, 'label'), 'person');
+      assert.deepEqual(record.metadata.entries, [{ title: 'person' }, { 'a.b': { label: 'person' } }]);
+      assert.deepEqual(fixed, { label: 'fixed' });
+      assert.deepEqual(Reflect.get(parent.metadata, 'contact'), { name: 'person' });
+    });
+
+    for (const failure of ['template', 'source', 'static']) {
+      it('publishes no mappings after a failed ' + failure, async () => {
+        const record = child();
+        const original = structuredClone(record);
+        const error = new Error('source unavailable');
+        Object.defineProperty(parent.metadata, 'missing', { get() { throw error; } });
+        const last = failure === 'static' ? { value: () => false }
+          : failure === 'source' ? { from: 'metadata.missing' } : { template: '<%= parent.metadata.missing %>' };
+        const mappings = [
+          { to: 'metadata.parentOid', value: 'changed' },
+          { to: 'metaMetadata.label', value: 'changed' },
+          { to: 'newSection.title', value: true },
+          { to: 'metadata.failure', ...last },
+        ];
+        await assert.rejects(service.hydrateFromRelatedRecord('child', record, { mappings }, actor),
+          (e: Error) => failure === 'static' ? e.name === 'DataCloneError' : e === error);
+        assert.deepEqual(record, original);
+      });
+    }
+
+    for (const method of ['requireRelatedRecordEditAccess', 'hydrateFromRelatedRecord', 'validateRelatedRecordAccess'] as const) {
+      it('keeps the records receiver through awaits and refreshes it next time for ' + method, async () => {
+        const record = child();
+        const next = { getMeta: sinon.stub().resolves(parent), hasViewAccess: sinon.stub().returns(true),
+          hasEditAccess: sinon.stub().returns(true) };
+        records.getMeta.callsFake(async (id: string) => {
+          Object.defineProperty(providers, recordsKey, { configurable: true, value: next });
+          return id === 'child' ? { ...child(), metadata: { parentOid: 'old' } } : parent;
+        });
+        view.returns(false);
+        edit.returns(false);
+        await assert.rejects(service[method]('child', record, link, actor), denied);
+        assert.deepEqual(records.getMeta.args, method === 'validateRelatedRecordAccess' ? [['child'], ['parent']] : [['parent']]);
+        assert(!next.getMeta.called && !next.hasViewAccess.called && !next.hasEditAccess.called);
+        assert.equal(await service[method]('child', record, { ...link, skipIfUnchanged: false }, actor), record);
+        assert(next.getMeta.calledOnceWithExactly('parent'));
+      });
+    }
+
+    if (mode === 'owned') {
+      it('captures the first brand lookup once and binds its receiver only when needed', async () => {
+        let reads = 0;
+        Object.defineProperty(providers, 'brand', { get() {
+          const first = ++reads === 1;
+          return function(this: unknown, id: string) {
+            assert.equal(this, providers);
+            return { id: first ? 'wrong' : id };
+          };
+        } });
+        records.getMeta.withArgs('child').resolves(child());
+        await service.validateRelatedRecordAccess('child', child(), link, actor);
+        assert.equal(reads, 0);
+        await assert.rejects(service.hydrateFromRelatedRecord('child', child(), {}, actor), denied);
+        assert.equal(reads, 1);
+        assert(!view.called);
+      });
+    }
+
+    for (const requiredAccess of ['view', 'edit']) {
+      it('denies native promises without leaking rejections or inspecting thenables for ' + requiredAccess, async () => {
+        const policy = requiredAccess === 'view' ? view : edit;
+        const run = () => service.hydrateFromRelatedRecord('child', child(), { requiredAccess }, actor);
+        const error = new Error('rejected policy');
+        const unhandled: unknown[] = [];
+        const capture = (reason: unknown) => { if (reason === error) unhandled.push(reason); };
+        process.on('unhandledRejection', capture);
+        try {
+          policy.callsFake(async () => { throw error; });
+          await assert.rejects(run(), denied);
+          await new Promise(resolve => setImmediate(resolve));
+          assert.deepEqual(unhandled, []);
+          policy.returns(Promise.resolve(true));
+          await assert.rejects(run(), denied);
+          policy.returns({ get then() { return assert.fail('thenable inspected'); } });
+          await assert.rejects(run(), denied);
+        } finally {
+          process.off('unhandledRejection', capture);
+        }
+      });
+    }
 
     it('requires edit permission for both edit paths', async () => {
       const record = child();

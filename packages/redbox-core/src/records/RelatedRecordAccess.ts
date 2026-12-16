@@ -1,3 +1,4 @@
+import { isPromise } from 'node:util/types';
 import _ from 'lodash';
 import type { RecordsService } from '../RecordsService';
 import { RBValidationError } from '../model/RBValidationError';
@@ -46,13 +47,19 @@ function snapshot<T extends object>(source: T, values: Document): T {
   for (const [key, value] of Object.entries(values)) {
     descriptors[key] = { value, enumerable: descriptors[key]?.enumerable ?? true, configurable: true, writable: true };
   }
+  if (Array.isArray(source)) {
+    // Restore the old length before adding indices so it cannot truncate new entries.
+    const { length, ...entries } = descriptors;
+    const copy = Object.defineProperty([], 'length', { value: length.value });
+    return Object.defineProperties(copy, entries) as T & unknown[];
+  }
   return Object.create(Object.getPrototypeOf(source), descriptors);
 }
 
 // Projections may omit OID and type. Supplied identifiers must agree, including literal dotted keys.
 function identities() {
   const metadata = new WeakMap<object, { brandId: string; type?: string }>();
-  const records = new WeakMap<Document, { brandId: string; type?: string; record: Document }>();
+  const records = new WeakMap<Document, { brandId: string; type?: string; meta: object; record: Document }>();
   return (record: Document | undefined, expectedOid: string) => {
     if (!record || typeof record !== 'object') return;
     const cached = records.get(record);
@@ -75,7 +82,7 @@ function identities() {
       if (record[literal] !== value) return;
       values[literal] = value;
     }
-    const result = { ...fields, record: snapshot(record, values) };
+    const result = { ...fields, meta, record: snapshot(record, values) };
     records.set(record, result);
     return result;
   };
@@ -83,18 +90,24 @@ function identities() {
 
 async function authorizedParent(
   input: Dependencies, identify: ReturnType<typeof identities>, brandId: string, oid: string,
-  types: string[], user: Actor | undefined, access: 'view' | 'edit'
+  types: string[], user: Actor | undefined, access: 'view' | 'edit', savedProvider?: RelatedRecords
 ) {
-  if (!user || typeof input.brand !== 'function') return;
-  const resolved = input.brand(brandId);
+  if (!user) return;
+  const lookup = input.brand;
+  if (typeof lookup !== 'function') return;
+  const resolved = lookup.call(input, brandId);
   if (resolved?.id !== brandId) return;
   const brand = snapshot(resolved, { id: brandId });
-  const parent = identify(await input.records.getMeta(oid), oid);
+  const records = savedProvider ?? input.records;
+  const parent = identify(await records.getMeta(oid), oid);
   if (!parent || parent.brandId !== brandId || (types.length && (!parent.type || !types.includes(parent.type)))) return;
   const roles = user.roles;
-  const records = input.records;
   const policy = access === 'edit' ? records.hasEditAccess : records.hasViewAccess;
-  if (typeof policy !== 'function' || policy.call(records, brand, user, Array.isArray(roles) ? roles : [], parent.record) !== true) return;
+  if (typeof policy !== 'function') return;
+  const decision: unknown = policy.call(records, brand, user, Array.isArray(roles) ? roles : [], parent.record);
+  // Only synchronous grants count. Observe native rejections without assimilating thenables.
+  if (isPromise(decision)) Promise.prototype.then.call(decision, undefined, () => undefined);
+  if (decision !== true) return;
   return { brand, parent: parent.record };
 }
 
@@ -122,8 +135,10 @@ export async function validateLink(
   const candidate = identify(record, oid);
   const recordType = options.recordType;
   if (!candidate || !identifier(recordType)) throw denied();
+  let records: RelatedRecords | undefined;
   if (options.skipIfUnchanged && identifier(oid) && context?.operation !== 'create') {
-    const saved = await input.records.getMeta(oid);
+    records = input.records;
+    const saved = await records.getMeta(oid);
     if (saved) {
       const original = identify(saved, oid);
       if (!original || original.brandId !== candidate.brandId ||
@@ -131,11 +146,25 @@ export async function validateLink(
       if (saved === record || reference(_.get(original.record, path)) === relatedOid) return record;
     }
   }
-  const target = await authorizedParent(input, identify, candidate.brandId, relatedOid, [recordType], user, 'view');
+  const target = await authorizedParent(input, identify, candidate.brandId, relatedOid, [recordType], user, 'view', records);
   if (!target) {
     throw denied();
   }
   return record;
+}
+
+// Copy just the ancestors of this write. Other properties retain their descriptors,
+// so an unrelated getter is never evaluated while preparing a mapping.
+function stage(record: Document, path: string[], value: unknown): Document {
+  const [key, ...rest] = path;
+  if (!rest.length) return snapshot(record, { [key]: value });
+  const branch = record[key];
+  if (branch && typeof branch === 'object') {
+    return snapshot(record, { [key]: stage(branch as Document, rest, value) });
+  }
+  const created: Document = {};
+  _.set(created, path, value);
+  return snapshot(record, { [key]: created[key] });
 }
 
 export async function readParent(
@@ -187,13 +216,17 @@ export async function readParent(
   const { brand, parent } = result;
   const defaultPortal = text(input.defaultPortal) ?? 'rdmp';
   const mappings = (options.mappings ?? []) as Document[];
+  let staged = child.record;
+  const writes: { path: string[]; value: unknown }[] = [];
   for (const mapping of mappings) {
     const target = text(mapping?.to);
     if (!target) continue;
     const path = _.toPath(target);
+    if (!path.length || path.some(key => ['__proto__', 'constructor', 'prototype'].includes(key))) continue;
+    let value: unknown;
     if (typeof mapping.template === 'string') {
       const render = _.template(mapping.template, { imports: { _, encodeURIComponent } });
-      _.set(record, path, render({ oid, record: child.record, parent, parentOid, brand, defaultPortal }));
+      value = render({ oid, record: staged, parent, parentOid, brand, defaultPortal });
     } else if (mapping.from !== undefined) {
       let resolved: unknown;
       for (const source of strings(mapping.from)) {
@@ -201,9 +234,23 @@ export async function readParent(
         resolved = mapping.trim ? text(raw) : raw;
         if (resolved !== undefined) break;
       }
-      _.set(record, path, mapping.trim ? (resolved ?? '') : structuredClone(resolved));
+      value = mapping.trim ? (resolved ?? '') : structuredClone(resolved);
     } else if (Object.hasOwn(mapping, 'value')) {
-      _.set(record, path, structuredClone(mapping.value));
+      value = structuredClone(mapping.value);
+    } else {
+      continue;
+    }
+    staged = stage(staged, path, value);
+    writes.push({ path, value });
+  }
+  // Publish through the captured metadata object without re-reading its identity getter.
+  let meta: object | undefined = child.meta;
+  for (const { path, value } of writes) {
+    if (path[0] === 'metaMetadata' && path.length > 1 && meta) {
+      _.set(meta, path.slice(1), value);
+    } else {
+      _.set(record, path, value);
+      if (path[0] === 'metaMetadata') meta = undefined;
     }
   }
   return record;
