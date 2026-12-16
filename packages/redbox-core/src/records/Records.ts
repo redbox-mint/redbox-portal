@@ -7342,7 +7342,7 @@ export namespace Services {
       };
 
       if (options.saveRecord !== true) {
-        return this.metTriggerCondition(oid, record, options) === 'true' ? applyNotification(record) : record;
+        return applyNotification(record);
       }
 
       const response = await this.mutateMetaInternal({

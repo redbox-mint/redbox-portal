@@ -309,6 +309,27 @@ describe('Records provider receivers', () => {
     assert.deepEqual(local, { state: 'changed' });
   });
 
+  it('selects and evaluates the notification condition once per local change', async () => {
+    const { input, service } = fixture();
+    const options = { triggerCondition: 'isDraft', flagName: 'state', flagVal: 'sent' };
+    let reads = 0;
+    const evaluate = stub().returns('true');
+    Object.defineProperty(input, 'evaluateTriggerCondition', {
+      get: () => ++reads === 1 ? evaluate : undefined,
+    });
+
+    const first = {};
+    const second = {};
+    await service.updateNotificationLog('first', first, options);
+    await service.updateNotificationLog('second', second, options);
+
+    assert.deepEqual(first, { state: 'sent' });
+    assert.deepEqual(second, {});
+    assert.equal(reads, 2);
+    assert.ok(evaluate.calledOnceWithExactly('first', first, options, undefined));
+    assert.equal(evaluate.firstCall.thisValue, input);
+  });
+
   it('reevaluates the owned notification on each fresh snapshot during a real mutation retry', async () => {
     const f = fixture();
     const seen: number[] = [];
