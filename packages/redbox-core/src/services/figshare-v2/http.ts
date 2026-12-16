@@ -263,29 +263,28 @@ export function mapCreateArticleResponse<T>(response: FigshareResponseLike): T {
 
 export function makeFixtureClient(config: ResolvedFigsharePublishingConfigData): FigshareClient {
   const fixtures = config.runtime.fixtures;
+  // Keep writes local to this client so the worker can read back its provisional draft.
+  const configuredArticle = fixtures?.article as FigshareArticle | undefined;
+  let article = configuredArticle;
   return {
     async getAccount() { return { id: 101, user_id: 201 }; },
-    async listArticles(page = 1) { return page === 1 && fixtures?.article ? [fixtures.article as FigshareArticle] : []; },
+    async listArticles(page = 1) { return page === 1 && article ? [{ ...article }] : []; },
     async getPublicArticle(articleId) { return { ...fixtures?.article, id: articleId } as FigshareArticle; },
     async createArticle(payload: FigshareArticlePayload): Promise<FigshareArticle> {
-      return {
-        id: fixtures?.article?.id ?? 'fixture-article-id',
-        ...(fixtures?.article ?? {}),
-        ...payload
+      article = {
+        account_id: figshareExecution.getStore()?.binding?.ownerId ?? 101,
+        ...configuredArticle,
+        ...payload,
+        id: configuredArticle?.id ?? 51
       } as FigshareArticle;
+      return { ...article };
     },
     async updateArticle(articleId: string, payload: FigshareArticlePayload): Promise<FigshareArticle> {
-      return {
-        id: articleId || fixtures?.article?.id || 'fixture-article-id',
-        ...(fixtures?.article ?? {}),
-        ...payload
-      } as FigshareArticle;
+      article = { ...article, ...payload, id: articleId || article?.id || 51 } as FigshareArticle;
+      return { ...article };
     },
     async getArticle(articleId: string): Promise<FigshareArticle> {
-      return {
-        id: articleId || fixtures?.article?.id || 'fixture-article-id',
-        ...(fixtures?.article ?? {})
-      } as FigshareArticle;
+      return { id: articleId || 51, ...article };
     },
     async listArticleFiles(_articleId: string, _page: number = 1, _pageSize: number = 20): Promise<FigshareFile[]> {
       return (fixtures?.articleFiles ?? []) as FigshareFile[];

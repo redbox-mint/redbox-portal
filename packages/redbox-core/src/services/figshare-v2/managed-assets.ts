@@ -4,7 +4,7 @@ import type { FigsharePublishingConfigData } from '../../configmodels/FigsharePu
 import type { FigshareClient } from './http';
 import type { RecordModel, DataLocationEntry, FigshareArticle } from './types';
 import { getRecordField } from './types';
-import { getSelectedDataLocations } from './plan';
+import { selectDataLocations } from './plan';
 import { getAttachmentStream, getAttachmentFingerprint, getStagingDisk, buildStagingKey, stageAttachmentToDisk, readPartsSequentially } from './assets';
 import { listArticleFiles } from './runtime';
 import { FigshareRepairRequired, FigshareWaiting } from './execution';
@@ -15,7 +15,29 @@ const available = (status: unknown): boolean => ['available', 'completed'].inclu
 
 /** Only receipts confer deletion authority; a filename never does. */
 export async function mirrorManagedAssets(client: FigshareClient, config: FigsharePublishingConfigData, record: RecordModel, articleId: string, state: FigshareSyncModel, checkpoint: AssetCheckpoint): Promise<void> {
-  const selected = getSelectedDataLocations(config, record);
+  // A receipt only grants authority within its original article, even if file IDs coincide.
+  if (state.receipts.some(r => r.state !== 'removed' && r.articleId !== articleId)) {
+    throw new FigshareRepairRequired('Reconcile managed files from the previous article before synchronising');
+  }
+  // Form serializers can drop the receipt key from a cleanup projection.
+  // Recover its identity before selection, which uses different rules for links.
+  const entries = (getRecordField(record, config.record.dataLocationsPath) ?? []) as DataLocationEntry[];
+  const selected = selectDataLocations(config, entries.map((entry): DataLocationEntry | null => {
+    if (entry?.type !== 'url' || typeof entry.figshareReceipt === 'string' ||
+        (!entry.ignore && entry.localBytesRetained !== true)) return entry;
+    // A recovered key would make selection apply attachment rules. A row those rules deselect
+    // needs no recovery: its receipt may already be removed, and the projected URL must not
+    // fall back to being a link.
+    if (config.selection.attachmentMode !== 'all' && entry[config.selection.selectedFlagPath] !== true) return null;
+    const matches = state.receipts.filter(r => r.kind === 'hosted' && r.state !== 'removed' &&
+      r.articleId === articleId && ((entry.fileId && r.localId === entry.fileId) ||
+        (entry.location && r.downloadUrl === entry.location)));
+    if (!matches.length && entry.localBytesRetained !== true && !entry.fileId) return entry;
+    if (matches.length !== 1 || matches[0].state !== 'available' ||
+        (entry.fileId && matches[0].localId !== entry.fileId))
+      throw new FigshareRepairRequired('Cannot uniquely reconcile a projected Figshare URL');
+    return { ...entry, figshareReceipt: matches[0].key };
+  }) as DataLocationEntry[]);
   const hosted = selected.filter(e => e.type === 'attachment' || typeof e.figshareReceipt === 'string');
   const links = config.assets.enableHostedFiles && hosted.length ? [] : selected.filter(e => e.type === 'url' && !e.ignore && !e.figshareReceipt);
   const desired = new Set<string>();
@@ -51,7 +73,11 @@ export async function mirrorManagedAssets(client: FigshareClient, config: Figsha
       const key = createHash('sha256').update(`${localId}:${digest}:${size}`).digest('hex');
       desired.add(key);
       let receipt = state.receipts.find(r => r.key === key);
-      if (receipt?.state === 'removed') receipt = undefined;
+      // A previous DELETE may still land after this listing. Never readopt
+      // its target. Once absent, replacement gets a different Figshare ID.
+      if (receipt?.state === 'deleting' && files.some(f => String(f.id) === receipt!.fileId))
+        throw new FigshareRepairRequired('Reselected file has an unresolved deletion');
+      if (receipt?.state === 'removed' || receipt?.state === 'deleting') receipt = undefined;
       let resumeFileId: string | undefined;
       if (receipt) {
         const remote = files.find(f => String(f.id) === receipt!.fileId);
@@ -126,9 +152,13 @@ export async function mirrorManagedAssets(client: FigshareClient, config: Figsha
     const link = String(entry.location ?? '');
     if (!/^https?:\/\//i.test(link)) throw new Error('Selected Figshare link must use HTTP or HTTPS');
     const key = createHash('sha256').update(`link:${link}`).digest('hex');
+    // The file list predates any links created in this pass. Verify the first occurrence only.
+    if (desired.has(key)) continue;
     desired.add(key);
     const receipt = state.receipts.find(r => r.key === key && r.state !== 'removed');
-    if (receipt) {
+    if (receipt?.state === 'deleting' && files.some(f => String(f.id) === receipt.fileId))
+      throw new FigshareRepairRequired('Reselected link has an unresolved deletion');
+    if (receipt && receipt.state !== 'deleting') {
       if (!receipt.fileId || !files.some(f => String(f.id) === receipt.fileId)) throw new FigshareRepairRequired('Uncertain linked file initialisation requires repair');
       continue;
     }
@@ -159,6 +189,7 @@ export async function mirrorManagedAssets(client: FigshareClient, config: Figsha
 export async function cleanupProjection(client: FigshareClient, config: FigsharePublishingConfigData, record: RecordModel, article: FigshareArticle, state: FigshareSyncModel): Promise<DataLocationEntry[]> {
   if (!observedPublished(article) || article.is_embargoed === true || !client.getPublicArticle) throw new FigshareWaiting('replacement_access');
   const publicArticle = await client.getPublicArticle(String(article.id));
+  if (String(publicArticle.id) !== String(article.id) || publicArticle.is_embargoed === true) throw new FigshareWaiting('replacement_access');
   const publicFiles = Array.isArray(publicArticle.files) ? publicArticle.files as Array<Record<string, unknown>> : [];
   const entries = (getRecordField(record, config.record.dataLocationsPath) ?? []) as DataLocationEntry[];
   let pending = false;
@@ -167,7 +198,8 @@ export async function cleanupProjection(client: FigshareClient, config: Figshare
     if (entry.type !== 'attachment') { replacements.push(entry); continue; }
     const receipt = state.receipts.find(r => r.localId === entry.fileId && r.articleId === String(article.id) && r.desired && r.state === 'available');
     if (!receipt) { replacements.push(entry); continue; } // Unmanaged/unselected local attachments are retained.
-    const remote = publicFiles.find(f => String(f.id) === receipt.fileId && Number(f.size) === receipt.size);
+    const remote = publicFiles.find(f => String(f.id) === receipt.fileId && Number(f.size) === receipt.size &&
+      f.is_link_only !== true && !!receipt.md5 && String(f.computed_md5 ?? '').toLowerCase() === receipt.md5.toLowerCase());
     if (!remote || typeof remote.download_url !== 'string' || !/^https?:\/\//.test(remote.download_url)) { pending = true; replacements.push(entry); continue; }
     const source = await getAttachmentStream(record.redboxOid, String(entry.fileId));
     const digest = createHash('sha256');

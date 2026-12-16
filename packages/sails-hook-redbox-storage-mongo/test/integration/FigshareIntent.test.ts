@@ -97,6 +97,22 @@ describeMongo('Atomic Figshare source intent and guarded record writes', functio
     assert.equal(await service.acknowledgeFigshareIntent('record', 1), false);
     assert.equal(await service.acknowledgeFigshareIntent('record', 2), true);
   });
+  it('preserves the ready overlap after a lost acknowledgement and a failed cleanup hook', async () => {
+    await service.updateMeta(brand, 'record', {}, undefined, request('imported'));
+    const [imported] = await service.pendingFigshareIntents(1);
+    const failed = request('failed', 'cleanup');
+    failed.figshareIntent!.readiness = 'initialising';
+    await service.updateMeta(brand, 'record', {}, undefined, failed);
+    await service.updateMeta(brand, 'record', {}, undefined, request('newer'));
+    assert.equal(await service.acknowledgeFigshareIntent('record', imported.figshareSyncIntent!.generation), false);
+    assert.equal((await service.pendingFigshareIntents(1)).length, 0);
+    assert.equal(await service.abandonFigshareIntent('record', 'failed'), true);
+    const [ready] = await service.pendingFigshareIntents(1);
+    assert.equal(ready.figshareSyncIntent!.generation, 3);
+    assert.deepEqual(ready.figshareSyncIntent!.intents.map(intent => intent.kind), ['sync']);
+    assert.equal(await service.acknowledgeFigshareIntent('record', 3), true);
+    assert.equal((await service.pendingFigshareIntents(1)).length, 0);
+  });
   it('hides incomplete create/finalisation work and only readies the matching save', async () => {
     const options = request('incomplete');
     options.figshareIntent!.readiness = 'initialising';
