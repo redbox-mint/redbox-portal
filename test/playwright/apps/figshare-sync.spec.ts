@@ -1,10 +1,12 @@
 import { expect, test } from '../fixtures/test';
+import { routeForEntry } from './_routes';
 
-test('A26 filters the Figshare synchronisation queue without changing records', async ({ adminPage }) => {
+test('A26 filters the Figshare synchronisation queue without changing records', async ({ adminPage, adminCsrfToken, resources }) => {
   const queuePath = '/default/rdmp/api/figshare-admin/records';
   const initial = adminPage.waitForResponse(response =>
     response.request().method() === 'GET' && new URL(response.url()).pathname === queuePath);
-  await adminPage.goto('/default/rdmp/admin/integrations/figshare/sync');
+  const route = await routeForEntry('/default/rdmp/admin/integrations/figshare/sync', 'A26', adminPage, adminCsrfToken, resources);
+  await adminPage.goto(route);
   const app = adminPage.locator('admin-figshare-sync');
   const response = await initial;
   expect(response.ok()).toBeTruthy();
