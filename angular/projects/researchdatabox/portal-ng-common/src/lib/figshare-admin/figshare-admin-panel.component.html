@@ -93,6 +93,9 @@
         @if (data) {
           @let s = data.summary;
           @let waiting = waitingForWorker();
+          @let curating = s.status === 'waiting' && data.history.workerObservation?.waitingReason === 'curation';
+          @let blockingReason = curating && s.blockingReason === 'uncertain_publication' ? 'curation' : s.blockingReason;
+          @let suggestion = blockingReason === 'curation' ? null : suggested();
           @let failed = s.status === 'failed' || s.status === 'repair_required' ? s.status : null;
           @let category = data.history.workerObservation?.errorCategory;
           @let canResume = !s.leaseActive && data.actionBlocks.resume === null && data.availableActions.includes('resume');
@@ -146,11 +149,11 @@
               } @empty { <p>{{ 'figshare-admin-no-files' | i18next }}</p> }
             </details>
           </ng-template>
-          @if (!correctionFailed && waiting && s.blockingReason !== 'uncertain_publication') {
+          @if (!correctionFailed && waiting && blockingReason !== 'uncertain_publication') {
             <p class="rb-fs-guidance alert alert-info">
               <i class="fa fa-fw fa-hourglass-half" aria-hidden="true"></i> {{ 'figshare-admin-upload-queued' | i18next }}
             </p>
-          } @else if (!correctionFailed && (s.blockingReason || failed); as reason) {
+          } @else if (!correctionFailed && (blockingReason || failed); as reason) {
             @let rejected = reason === 'uncertain_publication' && data.publish?.outcome === 'rejected';
             @let guidance = guidanceStyle(s);
             <div [class]="'rb-fs-guidance alert alert-' + guidance.tone">
@@ -178,7 +181,7 @@
                 <p class="mt-2 mb-0">{{ 'figshare-admin-upload-queued' | i18next }}</p>
               } @else if (!selection() && reason === 'interrupted_upload' && hasUploadChoice()) {
                 <p class="mt-2 mb-0">{{ 'figshare-admin-upload-choice' | i18next }}</p>
-              } @else if (suggested() && suggested() !== 'inspect' && suggested() !== 'reconcile' && !(reason === 'failed' && suggested() === 'resume') && !result()) {
+              } @else if (suggestion && suggestion !== 'inspect' && suggestion !== 'reconcile' && !(reason === 'failed' && suggestion === 'resume') && !result()) {
                 <p class="mt-2 mb-0">{{ 'figshare-admin-next' | i18next }} <strong>{{ 'figshare-admin-action-' + s.nextAction | i18next }}</strong></p>
               }
             </div>
@@ -187,8 +190,8 @@
           @if (canReconcile(data)) {
             <div class="mb-3">
               <p class="mb-2" [id]="'rb-fs-query-' + oid">{{ 'figshare-admin-query' | i18next }}</p>
-              <button type="button" class="btn" [class.btn-primary]="suggested() === 'reconcile'"
-                [class.btn-outline-secondary]="suggested() !== 'reconcile'" (click)="requestExit('reconcile')"
+              <button type="button" class="btn" [class.btn-primary]="suggestion === 'reconcile'"
+                [class.btn-outline-secondary]="suggestion !== 'reconcile'" (click)="requestExit('reconcile')"
                 [attr.aria-disabled]="!!busy() || !!review()?.locked()" [disabled]="review()?.locked()"
                 [attr.aria-busy]="busy() === 'reconcile'" [attr.aria-describedby]="'rb-fs-query-' + oid">
                 @if (busy() === 'reconcile') {
@@ -262,7 +265,7 @@
           @for (details of corrections; track details.action) {
             @let block = data.actionBlocks[details.action];
             @if (!s.leaseActive && block === null && data.availableActions.includes(details.action)) {
-              @let primary = suggested() === details.action;
+              @let primary = suggestion === details.action;
               @let resumeNote = details.action === 'resume' && !selection() && interruptedUpload ? 'rb-fs-resume-file-' + oid : null;
               <button #trigger type="button" class="btn mb-3"
                 [class.btn-primary]="primary && !details.danger" [class.btn-danger]="primary && details.danger"
@@ -273,7 +276,7 @@
                 {{ 'figshare-admin-action-' + details.action | i18next }}
               </button>
               @if (details.action === 'resume' && !selection()) {
-                @if (suggested() === 'reconcile' && !result()) {
+                @if (suggestion === 'reconcile' && !result()) {
                   <p class="text-muted">{{ 'figshare-admin-reconcile-first' | i18next }}</p>
                 } @else if (resumeNote) {
                   <p class="text-muted" [id]="resumeNote">
@@ -314,7 +317,10 @@
               <div><dt>{{ 'figshare-admin-status' | i18next }}</dt><dd>{{ 'figshare-admin-status-no_row' | i18next }}</dd></div>
             }
             <div><dt>{{ 'figshare-admin-article' | i18next }}</dt><dd>@if (s.articleId) { <code>{{ s.articleId }}</code> } @else { {{ none }} }</dd></div>
-            <div><dt>{{ 'figshare-admin-publication' | i18next }}</dt><dd>{{ 'figshare-admin-publication-' + s.publication | i18next }}</dd></div>
+            <div><dt>{{ 'figshare-admin-publication' | i18next }}</dt><dd>
+              {{ (s.publication === 'pending' && !curating && data.publish?.outcome === 'rejected'
+                ? 'figshare-admin-publication-rejected' : 'figshare-admin-publication-' + s.publication) | i18next }}
+            </dd></div>
             <div><dt>{{ 'figshare-admin-embargo' | i18next }}</dt><dd>{{ s.embargoed === null ? unknown : ((s.embargoed ? 'figshare-admin-yes' : 'figshare-admin-no') | i18next) }}</dd></div>
             <div><dt>{{ 'figshare-admin-observed' | i18next }}</dt><dd>
               @if (s.observedAt) { <time [attr.datetime]="s.observedAt">{{ s.observedAt | adminDate:false:true }}</time> }

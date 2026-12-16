@@ -61,6 +61,8 @@ function project(summary: ReturnType<typeof queueSummary>, state: FigshareSyncMo
     if (blocked) return blocked;
     if (binding) return state?.create ? 'unresolved_create' : waiting ?? null;
     if (state?.pendingMetadata) return 'pending_metadata';
+    // A curation lock can outlast a rejected request and prevents confirming its return.
+    if (publicationWait && waiting === 'curation') return waiting;
     if (state?.publish?.outcome === 'rejected') return 'rejected';
     if (publicationWait && waiting) return waiting;
     if (publication) return 'uncertain_publication';

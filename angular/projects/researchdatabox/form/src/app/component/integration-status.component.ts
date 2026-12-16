@@ -138,7 +138,11 @@ import { RecordService, IntegrationStatusItem, TranslationService } from '@resea
               </li>
             }
           </ul>
-          @if (canSeeTechnicalDetails() && technicalRows().length) {
+          @let report = technicalRows()[0];
+          @let repeatsSummary = technicalRows().length === 1 && displayIntegrations().length === 1 &&
+            displayIntegrations()[0] === report && liveFigshareLabel(report);
+          @if (canSeeTechnicalDetails() && technicalRows().length &&
+              (!repeatsSummary || report.updatedAt || report.startedBy || report.message || getKeyResult(report, 'doi'))) {
             <div class="rb-int-technical-toggle border-top py-2 px-3">
               <button type="button" class="btn btn-sm btn-link"
                 [attr.aria-expanded]="technicalOpen()"
@@ -153,19 +157,23 @@ import { RecordService, IntegrationStatusItem, TranslationService } from '@resea
                 @for (item of technicalRows(); track item.traceId) {
                   <li class="list-group-item">
                     <div class="rb-int-summary d-flex flex-wrap align-items-center">
-                      <span class="badge rb-int-badge" [ngClass]="reportBadge(item, true)">
-                        @if (item.status === 'started') {
-                          <i class="fa fa-spinner fa-pulse fa-fw" aria-hidden="true"></i>
-                        } @else if (item.status === 'success') {
-                          <i class="fa fa-check fa-fw" aria-hidden="true"></i>
-                        } @else if (item.status === 'failed') {
-                          <i class="fa fa-exclamation-triangle fa-fw" aria-hidden="true"></i>
-                        }
-                        {{ (liveFigshareLabel(item) || statusLabel(item.status)) | i18next }}
-                      </span>
+                      @if (!repeatsSummary) {
+                        <span class="badge rb-int-badge" [ngClass]="reportBadge(item, true)">
+                          @if (item.status === 'started') {
+                            <i class="fa fa-spinner fa-pulse fa-fw" aria-hidden="true"></i>
+                          } @else if (item.status === 'success') {
+                            <i class="fa fa-check fa-fw" aria-hidden="true"></i>
+                          } @else if (item.status === 'failed') {
+                            <i class="fa fa-exclamation-triangle fa-fw" aria-hidden="true"></i>
+                          }
+                          {{ (liveFigshareLabel(item) || statusLabel(item.status)) | i18next }}
+                        </span>
+                      }
                       <div>
-                        <span class="fw-semibold d-block">{{ integrationLabel(item.integrationName) | i18next }}</span>
-                        <span class="text-muted rb-int-meta d-block">{{ timestampText(item) }}</span>
+                        @if (!repeatsSummary) {
+                          <span class="fw-semibold d-block">{{ integrationLabel(item.integrationName) | i18next }}</span>
+                          <span class="text-muted rb-int-meta d-block">{{ timestampText(item) }}</span>
+                        }
                         @if (item.updatedAt) {
                           @if (item.completedAt) {
                             <span class="text-muted rb-int-meta d-block">

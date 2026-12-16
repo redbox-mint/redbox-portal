@@ -27,7 +27,7 @@
   > h3.h5 { font-size: max(1.1rem, 18px); margin-bottom: .75rem; }
   .steps, .actions { display: flex; gap: .75rem; flex-wrap: wrap; }
   .steps { padding: 0; list-style-position: inside; }
-  [aria-current] { font-weight: bold; text-decoration: underline; text-underline-offset: .25em; }
+  .steps [aria-current] { font-weight: bold; border-bottom: 3px solid currentColor; }
   .actions { justify-content: flex-end; }
   button { min-height: 40px; height: auto; white-space: normal; overflow-wrap: anywhere; }
   .form-control { border-color: var(--admin-control-border, #858a93); }

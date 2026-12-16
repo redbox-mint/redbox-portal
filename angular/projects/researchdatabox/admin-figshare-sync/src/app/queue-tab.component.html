@@ -162,7 +162,7 @@
                       @if (row.errorCategory) {
                         <div class="rb-admin-sub">{{ 'figshare-admin-queue-category-' + row.errorCategory | i18next }}</div>
                       }
-                      @if (row.blockingReason) {
+                      @if (row.blockingReason && !(row.status === 'failed' && row.errorCategory && row.blockingReason === 'failed')) {
                         <div class="rb-admin-sub">{{ 'figshare-admin-condition-' + row.blockingReason | i18next }}</div>
                       }
                     }
@@ -171,7 +171,8 @@
                     @if (row.operation) {
                       {{ 'figshare-admin-queue-operation-' + row.operation | i18next }} <span aria-hidden="true">·</span>
                     }
-                    {{ 'figshare-admin-publication-' + row.publication | i18next }}
+                    {{ (row.publication === 'pending' && row.blockingReason === 'rejected'
+                      ? 'figshare-admin-publication-rejected' : 'figshare-admin-publication-' + row.publication) | i18next }}
                   </td>
                   <td class="queue-detail">
                     @if (row.observedAt) { <time [attr.datetime]="row.observedAt">{{ row.observedAt | adminDate:false:true }}</time> }

@@ -2524,6 +2524,7 @@
   "figshare-admin-publication": "Publication",
   "figshare-admin-publication-private": "Private draft",
   "figshare-admin-publication-pending": "Pending",
+  "figshare-admin-publication-rejected": "Rejected — awaiting return confirmation",
   "figshare-admin-publication-published": "Published",
   "figshare-admin-publication-unknown": "Unknown",
   "figshare-admin-embargo": "Embargoed",

@@ -141,16 +141,47 @@ describe('Figshare synchronisation queue', () => {
     expect(api.reconcile).not.toHaveBeenCalled();
   }));
 
-  it('separates operation and publication only when both are present and identifies a rejection', fakeAsync(() => {
+  it('distinguishes a rejection awaiting return confirmation from pending curation while both remain Waiting', fakeAsync(() => {
     mount();
     respond({ ...last, rows: [
-      { ...row, status: 'waiting', blockingReason: 'rejected' },
-      { ...row, oid: 'other', operation: null, publication: 'private' }
+      { ...row, status: 'waiting', articleId: '700110', blockingReason: 'rejected', errorCategory: null },
+      { ...row, oid: 'curation', status: 'waiting', articleId: '700104', blockingReason: 'curation', errorCategory: null },
+      { ...row, oid: 'other', operation: null, publication: 'private', blockingReason: 'rejected' }
     ] });
     expect(find('tbody tr').textContent).toContain('figshare-admin-condition-rejected');
-    expect(find('tbody .queue-detail').textContent).toMatch(/operation-publication\s*·\s*figshare-admin-publication-pending/);
+    expect(find('tbody .queue-detail').textContent).toMatch(/operation-publication\s*·\s*figshare-admin-publication-rejected/);
+    expect(find('tbody tr:nth-child(2) .queue-detail').textContent).toContain('figshare-admin-publication-pending');
+    expect(find('tbody').textContent?.match(/figshare-admin-status-waiting/g)?.length).toBe(2);
     expect(find('tbody .queue-detail span[aria-hidden=true]').textContent).toBe('·');
     expect(find('tbody tr:last-child .queue-detail').textContent?.trim()).toBe('figshare-admin-publication-private');
+  }));
+
+  it('returns a rejected article to Pending when a refresh reports an active curation wait', fakeAsync(() => {
+    const waiting: FigshareQueueRow = { ...row, status: 'waiting', blockingReason: 'rejected', errorCategory: null };
+    mount();
+    respond({ ...last, rows: [waiting] });
+    expect(find('tbody .queue-detail').textContent).toContain('figshare-admin-publication-rejected');
+    fixture.componentInstance.refresh();
+    render();
+    respond({ ...last, rows: [{ ...waiting, blockingReason: 'curation' }] });
+    expect(find('tbody').textContent).toContain('figshare-admin-status-waiting');
+    expect(find('tbody').textContent).toContain('figshare-admin-condition-curation');
+    expect(find('tbody .queue-detail').textContent).toContain('figshare-admin-publication-pending');
+    expect(find('tbody').textContent).not.toContain('rejected');
+  }));
+
+  it('omits only the generic failure reason when a Failed row already shows a category', fakeAsync(() => {
+    mount();
+    respond({ ...last, rows: [
+      { ...row, status: 'failed', blockingReason: 'failed', errorCategory: 'permissions' },
+      { ...row, oid: 'uncategorised', status: 'failed', blockingReason: 'failed', errorCategory: null },
+      { ...row, oid: 'specific', status: 'failed', blockingReason: 'interrupted_upload', errorCategory: 'provider' }
+    ] });
+    expect(find('tbody tr').textContent).toContain('figshare-admin-status-failed');
+    expect(find('tbody tr').textContent).toContain('figshare-admin-queue-category-permissions');
+    expect(find('tbody tr').textContent).not.toContain('figshare-admin-condition-failed');
+    expect(find('tbody tr:nth-child(2)').textContent).toContain('figshare-admin-condition-failed');
+    expect(find('tbody tr:last-child').textContent).toContain('figshare-admin-condition-interrupted_upload');
   }));
 
   for (const placeholder of ['record', 'oid']) {

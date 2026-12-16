@@ -325,7 +325,7 @@ describe('IntegrationStatusComponent', () => {
   }
 
   for (const state of ['publication_rejected', 'publication_confirmation', 'curation']) {
-    it('shows the live ' + state + ' label in both lists and omits pending only for a rejection', async () => {
+    it('shows the live ' + state + ' label once and omits pending only for a rejection', async () => {
       const fixture = TestBed.createComponent(IntegrationStatusComponent);
       const component = fixture.componentInstance;
       component.componentDefinition = componentConfig.component;
@@ -342,16 +342,22 @@ describe('IntegrationStatusComponent', () => {
       expect(root.querySelector('.rb-int-badge')?.textContent).toContain('@figshare-live-' + state);
       expect(root.textContent).toContain('700110');
       expect(root.textContent?.includes('@figshare-publication-pending')).toBe(state !== 'publication_rejected');
+      expect(root.querySelector('.rb-int-technical-toggle')).toBeNull();
+      component['integrations'].update(([report]) => [{ ...report, startedBy: 'Operator' }]);
+      fixture.detectChanges();
       root.querySelector<HTMLButtonElement>('.rb-int-technical-toggle button')!.click();
       fixture.detectChanges();
-      expect(root.querySelector('#integration-technical-details .rb-int-badge')?.textContent).toContain('@figshare-live-' + state);
+      const details = root.querySelector('#integration-technical-details')!;
+      expect(details.textContent).toContain('Operator');
+      expect(details.querySelector('.rb-int-badge, .fw-semibold')).toBeNull();
+      expect(root.querySelector('.rb-int-badge')?.textContent).toContain('@figshare-live-' + state);
     });
   }
 
   for (const state of ['repair_required', 'failed']) {
     it('hides only the matching report badge when the panel shows Needs repair, report ' + state, async () => {
       mockRecordService.getRecordIntegrationStatus.and.resolveTo({ integrations: [{
-        integrationName: 'figshare', status: 'failed', traceId: 'live', startedAt: '',
+        integrationName: 'figshare', status: 'failed', traceId: 'live', startedAt: '', message: 'Check the binding',
         outcome: { state, severity: 'error', labelKey: '@figshare-live-' + state }
       }] });
       const { fixture } = await loadAdminForm({ names: ['figshare'] });
@@ -363,7 +369,8 @@ describe('IntegrationStatusComponent', () => {
       expect(!!root.querySelector('.rb-int-badge')).toBe(state !== 'repair_required');
       root.querySelector<HTMLButtonElement>('.rb-int-technical-toggle button')!.click();
       fixture.detectChanges();
-      expect(root.querySelector('#integration-technical-details .rb-int-badge')).toBeTruthy();
+      expect(root.querySelector('#integration-technical-details .rb-int-badge')).toBeNull();
+      expect(root.querySelector('#integration-technical-details')?.textContent).toContain('Check the binding');
     });
   }
 

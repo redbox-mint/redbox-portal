@@ -57,7 +57,7 @@
       <dl>
         <dt>{{ 'figshare-admin-review-target' | i18next }}</dt>
         <dd>{{ preview.target.title || ('figshare-admin-unknown' | i18next) }} · <code>{{ preview.target.oid }}</code></dd>
-        @if (action !== 'confirm-publication-return') {
+        @if (!details().facts) {
           <dt>{{ 'figshare-admin-article' | i18next }}</dt>
           <dd>{{ preview.target.articleId ?? ('figshare-admin-none' | i18next) }}</dd>
         }

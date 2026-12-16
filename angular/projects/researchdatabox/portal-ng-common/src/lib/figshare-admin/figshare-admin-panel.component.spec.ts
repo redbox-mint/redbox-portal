@@ -1402,6 +1402,8 @@ describe('Figshare administration HTTP boundary', () => {
     expect(query(primary).disabled).toBeFalse();
     previewSettlement().flush({ data: settlementPreview() });
     fixture.detectChanges();
+    expect(Array.from(query('.rb-fs-review').querySelectorAll('dt'), term => term.textContent?.trim())
+      .filter(term => term === 'figshare-admin-article').length).toBe(1);
     expect(query('.rb-fs-diff').textContent).toMatch(/pendingMetadata.*review-active.*review-cleared.*syncRequested.*4.*5/s);
     for (const key of ['check-metadata_matched', 'warning-settlement_relies_on_confirmation',
       'review-work-comparison', 'step-await_worker']) expect(content()).toContain('figshare-admin-' + key);
@@ -1525,6 +1527,43 @@ describe('Figshare administration HTTP boundary', () => {
     data.actionBlocks[returnAction] = null;
     data.availableActions = ['inspect', 'resume', returnAction];
     return data;
+  }
+
+  for (const [outcome, state, label] of [
+    ['rejected', 'pending', 'rejected'], ['submitted', 'pending', 'pending'], ['rejected', 'private', 'private']
+  ] as const) {
+    it('labels a ' + state + ' publication with a ' + outcome + ' outcome in the summary', fakeAsync(() => {
+      const data = publication(outcome === 'rejected');
+      data.summary.status = 'waiting';
+      data.summary.publication = state;
+      data.publish!.outcome = outcome;
+      if (outcome === 'submitted') data.summary.blockingReason = 'curation';
+      click('button');
+      http.expectOne(url).flush({ data });
+      fixture.detectChanges();
+      expect(query('.card-body > .rb-fs-facts').textContent).toContain('figshare-admin-publication-' + label);
+    }));
+  }
+
+  for (const waitingReason of ['curation', 'publication_confirmation', 'review'] as const) {
+    it('distinguishes a retained rejection from a current ' + waitingReason + ' wait', fakeAsync(() => {
+      const data = publication(true);
+      data.summary.status = 'waiting';
+      data.summary.publication = 'pending';
+      data.history.workerObservation = { status: 'waiting', waitingReason, observedAt: instant, errorCategory: null };
+      click('button');
+      http.expectOne(url).flush({ data });
+      fixture.detectChanges();
+
+      const curating = waitingReason === 'curation';
+      expect(query('.card-header rb-figshare-admin-status-badge').textContent).toContain('figshare-admin-status-waiting');
+      expect(query('.card-body > .rb-fs-facts').textContent)
+        .toContain(curating ? 'figshare-admin-publication-pending' : 'figshare-admin-publication-rejected');
+      expect(query('.rb-fs-guidance').textContent)
+        .toContain(curating ? 'figshare-admin-block-curation' : 'figshare-admin-block-rejected');
+      expect(!!query(returnButton)).toBe(!curating);
+      expect(query('details .rb-fs-facts').textContent).toContain('figshare-admin-publish-rejected');
+    }));
   }
 
   it('keeps the curator warning and waits after Resume and on reopen until publication needs repair again', fakeAsync(() => {
