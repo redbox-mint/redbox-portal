@@ -1,3 +1,5 @@
+import { createHash } from 'node:crypto';
+import { serializeRedboxCanonicalJsonV1 } from '../../src/record-contract/canonical-json';
 import { strict as assert } from 'node:assert';
 import * as sinon from 'sinon';
 import { of } from 'rxjs';
@@ -218,3 +220,113 @@ describe('Owned harvest submissions', () => {
     assert.equal(records.updateMetaInternal.firstCall.args[0].record.harvestSource, null);
   });
 });
+
+for (const adapter of ['host', 'owned']) {
+  describe(`Legacy source integrity (${adapter})`, () => {
+    let providers: ReturnType<typeof fixture>;
+    let service: Pick<Services.HarvestRunService, 'submitLegacyRecords' | 'submitCompatibilityRecords'>;
+    const restore: Array<() => void> = [];
+
+    function install(target: object, key: string, value: unknown) {
+      const previous = Object.getOwnPropertyDescriptor(target, key);
+      Object.defineProperty(target, key, { configurable: true, writable: true, value });
+      restore.push(() => {
+        if (previous) Object.defineProperty(target, key, previous);
+        else Reflect.deleteProperty(target, key);
+      });
+    }
+
+    beforeEach(() => {
+      providers = fixture();
+      service = providers.service;
+      if (adapter === 'host') {
+        const host: typeof import('../../src/services/HarvestRunService') = require('../../src/services/HarvestRunService');
+        install(globalThis, 'RecordsService', providers.records);
+        install(globalThis, 'WorkflowStepsService', providers.workflows);
+        install(sails.services, sails.config.storage?.serviceName ?? 'RedboxJavaStorageService', providers.storage);
+        service = new host.Services.HarvestRunService();
+      }
+    });
+
+    afterEach(() => {
+      for (const undo of restore.splice(0).reverse()) undo();
+    });
+
+    function submit(input: object, merge = false) {
+      const body = { records: [{ harvest_id: 'h', metadata: { data: input } }] };
+      return service.submitLegacyRecords(brand, type, body, merge, user);
+    }
+
+    function hash(input: object) {
+      return createHash('sha256').update(serializeRedboxCanonicalJsonV1(input)).digest('hex');
+    }
+
+    for (const merge of [false, true]) {
+      it(`creates and replays the complete payload with a metadata field, merge=${merge}`, async () => {
+        const { storage, records, workflows, snapshot } = providers;
+        storage.findHarvestRecords.resolves([]);
+        const input = { title: 'Activity', metadata: { nested: 1 }, owner: 'one', workflowStage: 'review' };
+        await submit(input, merge);
+        const request = records.create.firstCall.args[1];
+        assert.equal(request.metadata, input);
+        assert.equal(request.harvestSource.metadataHash, hash(input));
+        assert.equal(request.harvestSource.mode, merge ? 'merge' : 'replace');
+        assert.deepEqual(workflows.get.firstCall.args, [type, 'review']);
+        storage.findHarvestRecords.resolves([{ ...snapshot, harvestSource: request.harvestSource }]);
+        const [retry] = await submit(input, merge);
+        assert.match(retry.message, /skip update/);
+        assert(records.updateMetaInternal.notCalled);
+      });
+    }
+
+    it('keeps sibling fields on unsigned legacy creates and unwraps compatibility requests once', async () => {
+      const { storage, records } = providers;
+      storage.findHarvestRecords.resolves([]);
+      const input = { metadata: 'field', when: new Date(0), title: 'Activity' };
+      await submit(input);
+      const body = { records: [{ harvestId: 'h', recordRequest: { metadata: input } }] };
+      await service.submitCompatibilityRecords(brand, type, body, 'create', user);
+      for (const call of records.create.getCalls()) {
+        assert.equal(call.args[1].metadata, input);
+        assert.equal(call.args[1].harvestSource, undefined);
+      }
+      assert.equal(records.create.firstCall.args[1].harvestId, 'h');
+      assert.equal(records.create.secondCall.args[1].harvestId, undefined);
+    });
+
+    it('compares the latest nested value after lookup and signs the raw delta after loading', async () => {
+      const { storage, records, snapshot } = providers;
+      const input = { people: [{ name: 'initial' }] };
+      storage.findHarvestRecords.resolves([]);
+      await submit(structuredClone(input));
+      const previous = records.create.firstCall.args[1].harvestSource;
+      storage.findHarvestRecords.callsFake(async () => {
+        input.people[0].name = 'after lookup';
+        return [{ ...snapshot, harvestSource: previous }];
+      });
+      records.getMeta.callsFake(async () => {
+        input.people[0].name = 'after load';
+        return snapshot;
+      });
+      await submit(input);
+      const [write] = records.updateMetaInternal.firstCall.args;
+      assert.equal(write.metadata, input);
+      assert.equal(write.record.harvestSource.metadataHash, hash(input));
+      assert.notEqual(write.record.harvestSource.metadataHash, previous.metadataHash);
+    });
+
+    it('clears a previously valid signature if loading introduces non-JSON data', async () => {
+      const { records, snapshot } = providers;
+      const input: { values: unknown[] } = { values: ['before'] };
+      records.getMeta.callsFake(async () => {
+        input.values.push(new Date(0));
+        return snapshot;
+      });
+      await submit(input);
+      const [write] = records.updateMetaInternal.firstCall.args;
+      assert.equal(write.metadata, input);
+      assert.equal(write.record.harvestSource, null);
+      assert.deepEqual(snapshot.harvestSource, { old: true });
+    });
+  });
+}

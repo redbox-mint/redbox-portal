@@ -214,7 +214,7 @@ export namespace Services {
       harvestId: string,
       user: UserModel,
       context: RecordSaveContext | undefined,
-      harvestSource?: LegacyHarvestSource
+      legacy = false
     ): Promise<APIHarvestResponse> {
       const shouldMerge = updateMode === 'merge';
       try {
@@ -237,7 +237,8 @@ export namespace Services {
         // separate write. A failed save must not alter a cached snapshot.
         // Omitted fields are restored by the save merge. Explicit null
         // invalidates a prior legacy source after a compatibility write.
-        record['harvestSource'] = harvestSource ?? null;
+        // The raw delta can change while getMeta is pending. Sign the value passed to the writer.
+        record['harvestSource'] = legacy ? this.legacyHarvestSource(body, shouldMerge, brand, user) ?? null : null;
 
         const response = await this.input.records.updateMetaInternal({
           actor: { kind: 'service', id: 'HarvestRunService.legacyUpdateHarvestRecord' },
@@ -386,7 +387,6 @@ export namespace Services {
         const raw = legacy ? record.metadata : record.recordRequest;
         const request = (_.isPlainObject(raw) ? raw : {}) as AnyRecord;
         const metadata = legacy ? ((request.data ?? {}) as AnyRecord) : this.normalizeMetadata(request);
-        const source = legacy ? this.legacyHarvestSource(metadata, updateMode === 'merge', brand, user) : undefined;
         const [existing] = await this.harvestStorage().findHarvestRecords!(
           [harvestId],
           recordType,
@@ -396,12 +396,13 @@ export namespace Services {
           responses.push(new APIHarvestResponse(harvestId, '', false, 'Access Denied'));
           continue;
         }
+        const source = legacy ? this.legacyHarvestSource(metadata, updateMode === 'merge', brand, user) : undefined;
         if (!existing || updateMode === 'create') {
           responses.push(
             await this.legacyCreateHarvestRecord(
               brand,
               recordTypeModel,
-              legacy ? metadata : request,
+              legacy ? { metadata, workflowStage: metadata.workflowStage } : request,
               harvestId,
               updateMode,
               user,
@@ -436,7 +437,7 @@ export namespace Services {
             harvestId,
             user,
             saveContext,
-            source
+            legacy
           )
         );
       }

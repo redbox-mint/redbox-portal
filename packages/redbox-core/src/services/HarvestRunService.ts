@@ -407,7 +407,7 @@ export namespace Services {
       harvestId: string,
       user: UserModel,
       context: RecordSaveContext | undefined,
-      harvestSource?: LegacyHarvestSource
+      legacy = false
     ): Promise<APIHarvestResponse> {
       const shouldMerge = updateMode === 'merge';
       try {
@@ -430,7 +430,8 @@ export namespace Services {
         // separate write. A failed save must not alter a cached snapshot.
         // Omitted fields are restored by the save merge. Explicit null
         // invalidates a prior legacy source after a compatibility write.
-        record['harvestSource'] = harvestSource ?? null;
+        // The raw delta can change while getMeta is pending. Sign the value passed to the writer.
+        record['harvestSource'] = legacy ? this.legacyHarvestSource(body, shouldMerge, brand, user) ?? null : null;
 
         const response = await RecordsService.updateMetaInternal({
           actor: { kind: 'service', id: 'HarvestRunService.legacyUpdateHarvestRecord' },
@@ -1471,14 +1472,14 @@ export namespace Services {
           | AnyRecord
           | undefined;
         const newMetadata = (metadata?.data ?? {}) as AnyRecord;
-        const harvestSource = this.legacyHarvestSource(newMetadata, merge, brand, user);
         const existingRecord = await this.findExistingHarvestRecord(this.resolveBrandId(brand), harvestId, recordType);
+        const harvestSource = this.legacyHarvestSource(newMetadata, merge, brand, user);
         if (existingRecord.length === 0) {
           responses.push(
             await this.legacyCreateHarvestRecord(
               brand,
               recordTypeModel,
-              newMetadata,
+              { metadata: newMetadata, workflowStage: newMetadata.workflowStage },
               harvestId,
               'update',
               user,
@@ -1520,7 +1521,7 @@ export namespace Services {
             harvestId,
             user,
             saveContext,
-            harvestSource
+            true
           )
         );
       }
