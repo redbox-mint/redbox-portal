@@ -1,4 +1,4 @@
-import { previewStore } from './FigshareStorage';
+import { storageLifetime } from './FigshareStorage';
 import { prismaModelRow } from '@researchdatabox/redbox-core';
 import type { RecordDocuments } from './RecordDocuments';
 import { MongoRecordCollectionProvider, type GridStorageRequest } from '@researchdatabox/redbox-core';
@@ -1889,8 +1889,16 @@ export class PrismaStorage extends services.Core.Service implements StorageServi
     )) as unknown as DeletedRecordModel[];
   }
 
+  private lifetime?: ReturnType<typeof storageLifetime>;
+
+  /** @internal Shared by the guard and all the facades of this owner. */
+  public storageLifetime(app = this.binaryApp) {
+    if (app !== this.binaryApp) throw new PersistenceError('lifecycle', 'Storage belongs to another application.');
+    return (this.lifetime ??= storageLifetime(this.binaryApp));
+  }
+
   public getFigshareAdminPreviewStore() {
-    return previewStore(this.binaryApp);
+    return this.storageLifetime().previews;
   }
 
   public async figshareQueueRecords(request: FigshareQueueRead) {

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { cleanupPersistence, initializePersistence } from '@researchdatabox/redbox-core';
 import { QueueBoundaryUnavailable } from '@researchdatabox/redbox-core/dist/services/figshare-v2/admin-queue-mongo';
-import { queueReader } from '../../src/persistence/FigshareStorage';
+import { storageLifetime } from '../../src/persistence/FigshareStorage';
 
 describe('Figshare queue storage lifecycle', () => {
   let app: Sails.Application;
@@ -12,7 +12,7 @@ describe('Figshare queue storage lifecycle', () => {
   afterEach(() => cleanupPersistence(app));
 
   it('drains admitted pulls and closes unused primed cursors without waiting for consumers', async () => {
-    const read = queueReader(app);
+    const read = storageLifetime(app).readQueue;
     const gate = Promise.withResolvers<void>();
     let closed = 0;
     const start = async () => ({
@@ -38,7 +38,7 @@ describe('Figshare queue storage lifecycle', () => {
   });
 
   it('redacts startup and lazy read failures, closes on failure and preserves scan boundary signals', async () => {
-    const read = queueReader(app);
+    const read = storageLifetime(app).readQueue;
     const fail = async () => {
       throw new Error('private-query');
     };

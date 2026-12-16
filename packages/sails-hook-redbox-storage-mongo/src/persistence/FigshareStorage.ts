@@ -8,8 +8,10 @@ import {
 } from '@researchdatabox/redbox-core';
 import { QueueBoundaryUnavailable } from '@researchdatabox/redbox-core/dist/services/figshare-v2/admin-queue-mongo';
 
-function guarded<T>(app: Sails.Application, read: boolean, operation: () => Promise<T>): Promise<T> {
-  return persistenceOperation(app, operation).catch(error => {
+type Admit = <T>(operation: () => Promise<T>) => Promise<T>;
+
+function guarded<T>(admit: Admit, read: boolean, operation: () => Promise<T>): Promise<T> {
+  return admit(operation).catch(error => {
     if (error instanceof PersistenceError || error instanceof QueueBoundaryUnavailable) throw error;
     if (read) throw new PersistenceError('storage-read', 'Figshare storage read is unavailable.');
     throw new PersistenceError('storage-unknown', 'Preview operation failed. Reconcile the outcome before retrying.');
@@ -17,9 +19,9 @@ function guarded<T>(app: Sails.Application, read: boolean, operation: () => Prom
 }
 
 // Acquiring the facade is synchronous. Only its methods acquire a database or start IO.
-export function previewStore(app: Sails.Application): FigshareAdminPreviewStore {
+function previewStore(app: Sails.Application, admit: Admit): FigshareAdminPreviewStore {
   const run = <T>(operation: (store: FigshareAdminPreviewStore) => Promise<T>, read = false) =>
-    guarded(app, read, async () =>
+    guarded(admit, read, async () =>
       operation(new MongoFigshareAdminPreviewStore(await mongoDatabase(app, 'redboxStorage')))
     );
   return {
@@ -33,15 +35,24 @@ export function previewStore(app: Sails.Application): FigshareAdminPreviewStore 
 
 // A consumer may pause indefinitely or never start. Admit individual pulls, then
 // close idle cursors after the runtime has drained all admitted operations.
-export function queueReader(app: Sails.Application) {
+export function storageLifetime(app: Sails.Application) {
+  // Runtime readiness belongs to the app and can be restored. This owner and
+  // its cursor registry must never be admitted into a subsequent runtime.
+  let retired = false;
+  const admit: Admit = operation => {
+    if (retired)
+      return Promise.reject(new PersistenceError('lifecycle', 'Resolve the active storage owner after restart.'));
+    return persistenceOperation(app, operation);
+  };
   const open = new Set<() => Promise<void>>();
   registerPersistenceResource(app, 'storage-figshare-queue', {
     close: async () => {
+      retired = true;
       for (const close of open) await close();
     },
   });
-  return <T>(start: () => Promise<AsyncIterable<T>>): Promise<AsyncIterable<T>> =>
-    guarded(app, true, async () => {
+  const readQueue = <T>(start: () => Promise<AsyncIterable<T>>): Promise<AsyncIterable<T>> =>
+    guarded(admit, true, async () => {
       const source = await start();
       const iterator = source[Symbol.asyncIterator]();
       const close = async () => {
@@ -58,7 +69,7 @@ export function queueReader(app: Sails.Application) {
           return this;
         },
         next: () =>
-          guarded(app, true, async () => {
+          guarded(admit, true, async () => {
             if (!open.has(close)) return { done: true, value: undefined };
             try {
               const row = await iterator.next();
@@ -70,11 +81,12 @@ export function queueReader(app: Sails.Application) {
             }
           }),
         return: () =>
-          guarded(app, true, async () => {
+          guarded(admit, true, async () => {
             await close();
             return { done: true, value: undefined };
           }),
       };
       return result;
     });
+  return { admit, readQueue, previews: previewStore(app, admit) };
 }

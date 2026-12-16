@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { type Db, MongoClient } from 'mongodb';
-import { cleanupPersistence, initializePersistence } from '@researchdatabox/redbox-core';
+import { BrandingModel, UserModel, cleanupPersistence, initializePersistence } from '@researchdatabox/redbox-core';
 import { figshareApp, figshareStorage } from '../helpers/figshareStorage';
 import { createPrismaStorage } from '../../src/persistence/PrismaStorage';
 import { ensurePrismaStagedStorageIndexes } from '../../src/persistence/preflight';
@@ -157,6 +157,65 @@ describeMongo('Figshare administration preview storage', function () {
     ]);
     assert.notEqual(claimed, cancelled);
     assert.equal((await store().lookup(scope, previewId))?.state, claimed ? 'applying' : 'cancelled');
+  });
+
+  it('permanently retires preview, queue and article access when the same application restarts', async () => {
+    const database = client.db('figshare_restart_' + randomUUID());
+    const { app, service: old, close } = await figshareStorage(database.databaseName);
+    const previews = database.collection('figshareadminpreview');
+    const brand = Object.assign(new BrandingModel(), { id: scope.brandId, roles: [] });
+    const user = Object.assign(new UserModel(), { username: scope.userId, roles: [] });
+    const request = { brand, user, after: '', filters: {} };
+    const path = 'metadata.figshare_article_id';
+    const scopes = [{ path, brandId: brand.id }];
+    const retired = { name: 'PersistenceError', code: 'lifecycle' };
+    try {
+      await database.collection('record').insertOne({
+        redboxOid: scope.oid,
+        metaMetadata: { brandId: brand.id },
+        metadata: { figshare_article_id: '72' },
+        authorization: { edit: [user.username] },
+        figshareSyncIntent: { pending: true, readiness: 'ready', generation: 1 },
+      });
+      const retained = old.getFigshareAdminPreviewStore();
+      const { previewId } = await retained.insert(scope, review);
+      const before = await previews.findOne();
+      const queue = old.figshareQueueRecords;
+      const unused = await queue(request);
+      await close();
+      await assert.rejects(retained.lookup(scope, previewId), retired);
+      await assert.rejects(queue(request), retired);
+      await initializePersistence(app);
+      const fresh = await createPrismaStorage(app);
+      await assert.rejects(retained.lookup(scope, previewId), retired);
+      await assert.rejects(retained.insert(scope, review), retired);
+      await assert.rejects(old.getFigshareAdminPreviewStore().insert(scope, review), retired);
+      await assert.rejects(retained.cancel(scope, previewId), retired);
+      await assert.rejects(queue(request), retired);
+      await assert.rejects(unused[Symbol.asyncIterator]().next(), retired);
+      await assert.rejects(old.hasFigshareArticleReference('72', 'other', scopes), retired);
+      await assert.rejects(old.findFigshareArticleRecords(path, '72'), retired);
+      await assert.rejects(old.scanFigshareRecords('', 1), retired);
+      await assert.rejects(old.init(), retired);
+      assert.deepEqual(await previews.find().toArray(), [before]);
+
+      const current = fresh.getFigshareAdminPreviewStore();
+      assert.equal((await current.lookup(scope, previewId))?.state, 'ready');
+      const inserted = await current.insert(scope, review);
+      assert.equal((await current.lookup(scope, inserted.previewId))?.state, 'ready');
+      assert.equal(await previews.countDocuments(), 2);
+      assert.equal(await fresh.hasFigshareArticleReference('72', 'other', scopes), true);
+      assert.deepEqual(
+        (await fresh.findFigshareArticleRecords(path, '72')).map(row => row.redboxOid),
+        [scope.oid]
+      );
+      const ids = [];
+      for await (const row of await fresh.figshareQueueRecords(request)) ids.push(row.record.redboxOid);
+      assert.deepEqual(ids, [scope.oid]);
+    } finally {
+      await close();
+      await database.dropDatabase();
+    }
   });
 
   it('drains admitted preview writes and refuses retained stores after closure', async () => {
