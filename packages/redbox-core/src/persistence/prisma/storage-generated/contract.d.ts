@@ -18,7 +18,7 @@ import type {
 } from '@prisma/orm-mongo/contract/types';
 
 export type StorageHash =
-  StorageHashBase<'43ac7dfed06ca2e97d9326d89f99a9b695d73de02d997a700332979ac22e61c0'>;
+  StorageHashBase<'120d93ead8aec18978939dfff46b32bc28a6a8f34492134bb2c41213ca707f09'>;
 export type ExecutionHash = ExecutionHashBase<string>;
 export type ProfileHash =
   ProfileHashBase<'251b3ce23f6c9f561892e7c1af9d2cc941a13d64ba1aa7226b90036b09568cc3'>;
@@ -93,6 +93,7 @@ export type FieldOutputTypes = {
       readonly dateCreated: CodecTypes['mongo/string@1']['output'] | null;
       readonly figshareSyncIntent: CodecTypes['mongo/json@1']['output'] | null;
       readonly harvestId: CodecTypes['mongo/string@1']['output'] | null;
+      readonly harvestSource: CodecTypes['mongo/json@1']['output'] | null;
       readonly incarnationId: CodecTypes['mongo/string@1']['output'] | null;
       readonly integration: CodecTypes['mongo/json@1']['output'] | null;
       readonly lastSaveDate: CodecTypes['mongo/string@1']['output'] | null;
@@ -225,6 +226,7 @@ export type FieldInputTypes = {
       readonly dateCreated: CodecTypes['mongo/string@1']['input'] | null;
       readonly figshareSyncIntent: CodecTypes['mongo/json@1']['input'] | null;
       readonly harvestId: CodecTypes['mongo/string@1']['input'] | null;
+      readonly harvestSource: CodecTypes['mongo/json@1']['input'] | null;
       readonly incarnationId: CodecTypes['mongo/string@1']['input'] | null;
       readonly integration: CodecTypes['mongo/json@1']['input'] | null;
       readonly lastSaveDate: CodecTypes['mongo/string@1']['input'] | null;
@@ -360,6 +362,7 @@ export namespace Models {
     dateCreated: CodecTypes['mongo/string@1']['output'] | null;
     figshareSyncIntent: CodecTypes['mongo/json@1']['output'] | null;
     harvestId: CodecTypes['mongo/string@1']['output'] | null;
+    harvestSource: CodecTypes['mongo/json@1']['output'] | null;
     incarnationId: CodecTypes['mongo/string@1']['output'] | null;
     integration: CodecTypes['mongo/json@1']['output'] | null;
     lastSaveDate: CodecTypes['mongo/string@1']['output'] | null;
@@ -730,6 +733,18 @@ type ContractBase = Omit<
                       ];
                     };
                     readonly harvestId: { readonly bsonType: readonly ['null', 'string'] };
+                    readonly harvestSource: {
+                      readonly bsonType: readonly [
+                        'object',
+                        'array',
+                        'string',
+                        'double',
+                        'int',
+                        'long',
+                        'bool',
+                        'null',
+                      ];
+                    };
                     readonly incarnationId: { readonly bsonType: readonly ['null', 'string'] };
                     readonly integration: {
                       readonly bsonType: readonly [
@@ -1334,6 +1349,10 @@ type ContractBase = Omit<
                 readonly nullable: true;
                 readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/string@1' };
               };
+              readonly harvestSource: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/json@1' };
+              };
               readonly incarnationId: {
                 readonly nullable: true;
                 readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/string@1' };
@@ -1407,6 +1426,7 @@ type ContractBase = Omit<
                 readonly dateCreated: { readonly field: 'dateCreated' };
                 readonly figshareSyncIntent: { readonly field: 'figshareSyncIntent' };
                 readonly harvestId: { readonly field: 'harvestId' };
+                readonly harvestSource: { readonly field: 'harvestSource' };
                 readonly incarnationId: { readonly field: 'incarnationId' };
                 readonly integration: { readonly field: 'integration' };
                 readonly lastSaveDate: { readonly field: 'lastSaveDate' };

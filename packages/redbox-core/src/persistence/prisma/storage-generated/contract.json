@@ -627,6 +627,13 @@
                   "kind": "scalar"
                 }
               },
+              "harvestSource": {
+                "nullable": true,
+                "type": {
+                  "codecId": "mongo/json@1",
+                  "kind": "scalar"
+                }
+              },
               "incarnationId": {
                 "nullable": true,
                 "type": {
@@ -765,6 +772,9 @@
                 },
                 "harvestId": {
                   "field": "harvestId"
+                },
+                "harvestSource": {
+                  "field": "harvestSource"
                 },
                 "incarnationId": {
                   "field": "incarnationId"
@@ -1735,6 +1745,18 @@
                         "string"
                       ]
                     },
+                    "harvestSource": {
+                      "bsonType": [
+                        "object",
+                        "array",
+                        "string",
+                        "double",
+                        "int",
+                        "long",
+                        "bool",
+                        "null"
+                      ]
+                    },
                     "incarnationId": {
                       "bsonType": [
                         "null",
@@ -2186,7 +2208,7 @@
         "kind": "mongo-database"
       }
     },
-    "storageHash": "43ac7dfed06ca2e97d9326d89f99a9b695d73de02d997a700332979ac22e61c0"
+    "storageHash": "120d93ead8aec18978939dfff46b32bc28a6a8f34492134bb2c41213ca707f09"
   },
   "capabilities": {},
   "extensions": {},
