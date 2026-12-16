@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import type { ILogger } from '@researchdatabox/sails-ng-common';
+import { type ILogger, nothingLogger } from '@researchdatabox/sails-ng-common';
 import { Controllers as Browser } from '../../src/controllers/RecordController';
 import { Controllers as Api } from '../../src/controllers/webservice/RecordController';
 import type { BrandingModel } from '../../src/model/storage/BrandingModel';
@@ -10,6 +10,22 @@ const brand = { id: 'local' } as BrandingModel;
 const filters = { deletedBy: 'reader', deletedWithin: 'week' };
 const args = ['draft', 'a, b', 5, 2, { username: 'reader' }, [], brand, false, 'x,y', 'asc', 'title', 'query'] as const;
 const snapshot = { metadata: { title: 'Earlier' }, metaMetadata: { type: 'plan' }, dateCreated: 'original' };
+
+async function withControllerGlobals<T>(call: () => T, log: ILogger = nothingLogger, translator?: { t(key: string): string }) {
+  const previous = ['sails', 'TranslationService'].map(key => ({
+    key, descriptor: Object.getOwnPropertyDescriptor(globalThis, key),
+  }));
+  try {
+    Object.defineProperty(globalThis, 'sails', { value: { log }, configurable: true });
+    if (translator) Object.defineProperty(globalThis, 'TranslationService', { value: translator, configurable: true });
+    return await call();
+  } finally {
+    for (const { key, descriptor } of previous) {
+      if (descriptor) Object.defineProperty(globalThis, key, descriptor);
+      else Reflect.deleteProperty(globalThis, key);
+    }
+  }
+}
 
 for (const adapter of [false, true]) {
   for (const browser of [false, true]) {
@@ -55,25 +71,11 @@ for (const adapter of [false, true]) {
         const lists = new RecordLists({ records, log, translate: key => translator.t(key) });
         const controller = Object.create((browser ? Browser : Api).Record.prototype);
         Object.defineProperty(controller, browser ? 'recordsService' : 'RecordsService', { value: records });
-        const previous = Object.getOwnPropertyDescriptor(globalThis, 'TranslationService');
-        const oldLog = sails.log;
-        try {
-          if (adapter) {
-            Object.defineProperty(globalThis, 'TranslationService', { value: translator, configurable: true });
-            Object.assign(sails, { log });
-          }
-          const method = browser ? (deleted ? 'browserDeleted' : 'browser') : (deleted ? 'apiDeleted' : 'api');
-          const page = adapter
-            ? await controller[deleted ? 'getDeletedRecords' : 'getRecords'](...inputs)
-            : await Reflect.apply(lists[method], lists, inputs);
-          return { page, row: browser ? page?.items[0] : page.records[0], calls, logs };
-        } finally {
-          if (adapter) {
-            Object.assign(sails, { log: oldLog });
-            if (previous) Object.defineProperty(globalThis, 'TranslationService', previous);
-            else Reflect.deleteProperty(globalThis, 'TranslationService');
-          }
-        }
+        const method = browser ? (deleted ? 'browserDeleted' : 'browser') : (deleted ? 'apiDeleted' : 'api');
+        const page = adapter
+          ? await withControllerGlobals(() => controller[deleted ? 'getDeletedRecords' : 'getRecords'](...inputs), log, translator)
+          : await Reflect.apply(lists[method], lists, inputs);
+        return { page, row: browser ? page?.items[0] : page.records[0], calls, logs };
       }
 
       it('preserves active dispatch, paging and metadata visibility', async () => {
@@ -132,7 +134,7 @@ describe('Short record list constructor', () => {
     result.success = true;
     result.items = [{ deletedRecordMetadata: snapshot }];
     const records = { getRecords: async () => result, getDeletedRecords: async () => result, hasEditAccess: () => true };
-    const lists = new RecordLists({ records, log: sails.log });
+    const lists = new RecordLists({ records, log: nothingLogger });
     const page = await lists.browser('draft', 'a', 0, 10, {}, [], brand);
     assert.equal(page?.items[0].hasEditAccess, true);
     const deleted = await lists.apiDeleted('draft', 'a', null, null, {}, [], brand);
@@ -170,7 +172,7 @@ describe('Active record list service dispatch', () => {
           },
         };
         controller[provider] = original;
-        const page = await controller.getRecords(...args);
+        const page = await withControllerGlobals(() => controller.getRecords(...args));
         const rows = browser ? page.items : page.records;
         assert.deepEqual(rows.map((row: { hasEditAccess: boolean }) => row.hasEditAccess), [phase === 'between rows', false]);
       });
@@ -186,7 +188,7 @@ describe('Active record list service dispatch', () => {
         return new StorageServiceResponse();
       },
     };
-    await assert.rejects(controller.getRecords(...args), TypeError);
+    await assert.rejects(withControllerGlobals(() => controller.getRecords(...args)), TypeError);
     assert.equal(reads, 0);
   });
 });
