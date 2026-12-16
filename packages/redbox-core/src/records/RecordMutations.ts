@@ -1,3 +1,5 @@
+import { isPromise } from 'node:util/types';
+import { cloneDeep } from 'lodash';
 import {
   type ILogger,
   isRecordRevision,
@@ -119,7 +121,9 @@ export async function mutateMetaInternal(
     return internalMutationFailure(oid, 'system', 'internal-record-mutation-contract-invalid', causedByRequestId);
   }
 
-  const { brand, user, triggerPreSaveTriggers, triggerPostSaveTriggers } = options;
+  const { triggerPreSaveTriggers, triggerPostSaveTriggers } = options;
+  // Keep one private snapshot, even when a writer mutates its own attempt.
+  const models = cloneDeep({ brand: options.brand, user: options.user });
   for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
     let snapshot: RecordModel;
     try {
@@ -151,6 +155,11 @@ export async function mutateMetaInternal(
     let candidate: AnyRecord;
     try {
       const computed = mutate.call(options, snapshot);
+      if (isPromise(computed)) {
+        // Reject asynchronous mutations immediately, but observe any later rejection.
+        Promise.prototype.then.call(computed, undefined, () => undefined);
+        throw new TypeError('Internal mutations must be synchronous.');
+      }
       if (!isUsableRecordSnapshot(computed)) {
         throw new TypeError('Internal mutation did not return a complete record candidate.');
       }
@@ -183,8 +192,7 @@ export async function mutateMetaInternal(
       mutationClass: 'full-record',
       oid,
       record: candidate,
-      brand,
-      user,
+      ...cloneDeep(models),
       triggerPreSaveTriggers,
       triggerPostSaveTriggers,
       causedByRequestId,

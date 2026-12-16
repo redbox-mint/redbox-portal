@@ -1,6 +1,9 @@
 import { strict as assert } from 'node:assert';
 import { nothingLogger } from '@researchdatabox/sails-ng-common';
 import { stub } from 'sinon';
+import { BrandingModel } from '../../src/model/storage/BrandingModel';
+import { RoleModel } from '../../src/model/storage/RoleModel';
+import { UserModel } from '../../src/model/storage/UserModel';
 import type { RecordModel } from '../../src/model/storage/RecordModel';
 import { recordSaveProblem, RecordSaveResponse } from '../../src/RecordSaveResponse';
 import type {
@@ -154,13 +157,90 @@ describe('RecordMutations', () => {
     await task;
     assert.equal(owner.updateMetaInternal.callCount, 3);
     for (const [write] of owner.updateMetaInternal.args) {
-      assert.equal(write.brand, brand);
-      assert.equal(write.user, user);
+      assert(write.brand instanceof Date);
+      assert.deepEqual(write.brand, brand);
+      assert.notEqual(write.brand, brand);
+      assert.deepEqual(write.user, user);
+      assert.equal(Object.getPrototypeOf(write.user), Object.prototype);
+      assert.notEqual(write.user, user);
       assert.deepEqual(write.actor, options.actor);
       assert.deepEqual(write.authorization, options.authorization);
       assert.deepEqual([write.triggerPreSaveTriggers, write.triggerPostSaveTriggers], [false, true]);
       assert.deepEqual(write.record.metadata, { title: 'original', relatedMetadata: 'nested' });
     }
+  });
+
+  it('isolates model data from the caller and each stale writer while refreshing the record', async () => {
+    const owner = fixture();
+    const brand = new BrandingModel();
+    brand.variables = { label: 'initial' };
+    const user = new UserModel();
+    user.username = 'first';
+    user.lastLogin = new Date(100);
+    user.roles = [Object.assign(new RoleModel(), { id: 'editor', branding: brand })];
+    user.additionalAttributes = { theme: 'light' };
+    owner.getMeta.onSecondCall().resolves(snapshot(2));
+    owner.updateMetaInternal.onFirstCall().callsFake(async write => {
+      assert(write.brand instanceof BrandingModel);
+      assert(write.user instanceof UserModel);
+      assert(write.user.lastLogin instanceof Date);
+      assert(write.brand.variables);
+      write.brand.variables.label = 'writer';
+      write.user.roles[0].id = 'writer';
+      write.user.lastLogin.setTime(300);
+      write.user.additionalAttributes.theme = 'writer';
+      return conflict();
+    });
+    const input = { ...options, brand, user };
+    const task = owner.mutateMetaInternal(input);
+    user.username = 'later';
+    user.lastLogin.setTime(200);
+    brand.variables.label = 'caller';
+    await task;
+
+    const [[first], [second]] = owner.updateMetaInternal.args;
+    assert.equal(first.user?.username, 'first');
+    assert.equal(second.record.revision, 2);
+    assert(second.brand instanceof BrandingModel);
+    assert(second.user instanceof UserModel);
+    assert(second.user.roles[0] instanceof RoleModel);
+    assert(second.user.lastLogin instanceof Date);
+    assert.equal(second.user.lastLogin.getTime(), 100);
+    assert.equal(second.user.username, 'first');
+    assert.equal(second.user.roles[0].id, 'editor');
+    assert.equal(second.user.roles[0].branding, second.brand);
+    assert.deepEqual(second.brand.variables, { label: 'initial' });
+    assert.deepEqual(second.user.additionalAttributes, { theme: 'light' });
+    assert.equal(user.roles[0].id, 'editor');
+    assert.equal(user.lastLogin.getTime(), 200);
+    assert.equal(user.additionalAttributes.theme, 'light');
+    assert.equal(brand.variables.label, 'caller');
+
+    await owner.mutateMetaInternal(input);
+    const [next] = owner.updateMetaInternal.lastCall.args;
+    assert.deepEqual(next.user, user);
+    assert.deepEqual(next.brand, brand);
+  });
+
+  it('rejects asynchronous computation before it settles and observes a later rejection', async () => {
+    const owner = fixture();
+    const gate = Promise.withResolvers<void>();
+    const result = await owner.mutateMetaInternal({
+      ...options,
+      // @ts-expect-error An untyped caller can return a promise despite the synchronous contract.
+      async mutate() {
+        await gate.promise;
+        throw Error('private failure');
+      },
+    });
+    gate.resolve();
+    await new Promise<void>(resolve => setImmediate(resolve));
+    assert.equal(result.outcome, 'not-saved');
+    assert.equal(result.problems[0].kind, 'processing');
+    assert.equal(result.problems[0].issues[0].code, 'internal-record-mutation-compute-failed');
+    assert(owner.getMeta.calledOnce && owner.updateMetaInternal.notCalled);
+    assert.deepEqual(owner.logs, []);
+    assert.doesNotMatch(JSON.stringify(result), /private failure/);
   });
 
   it('returns a separate pre-save failure when the refresh fails without a second write', async () => {
