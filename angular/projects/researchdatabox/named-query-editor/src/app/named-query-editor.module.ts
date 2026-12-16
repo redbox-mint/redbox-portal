@@ -1,4 +1,3 @@
-import { RedboxPortalAdminModule } from '@researchdatabox/portal-ng-common';
 import { SavedQueryChooserComponent } from './saved-query-chooser.component';
 import {
   AdminSourceCardComponent,
@@ -55,7 +54,6 @@ import { RelatedFilterEditorComponent } from './related-filter-editor/related-fi
     RelatedFilterEditorComponent,
   ],
   imports: [
-    RedboxPortalAdminModule,
     BrowserModule,
     SavedQueryChooserComponent,
     AdminSourceCardComponent,
