@@ -1,6 +1,6 @@
 import { fixtureRemove } from '../../helpers/persistenceFixtures';
 import assert from 'node:assert/strict';
-import { existsSync } from 'node:fs';
+import { existsSync, statSync } from 'node:fs';
 import { FigsharePublishing } from '@researchdatabox/redbox-core';
 import { firstValueFrom } from 'rxjs';
 import sinon from 'sinon';
@@ -77,14 +77,18 @@ describe('Figshare synchronisation admin page', function () {
       assert.doesNotMatch(response.text, /synthetic-private-value/);
       assert.ok(response.text.includes('href="/repository' + page + '"'));
       const base = '/repository/angular/admin-figshare-sync/browser/';
+      const staged = '.tmp/public/angular/admin-figshare-sync/browser';
       assert.doesNotMatch(response.text, /\/angular\/admin-figshare-sync\/browser\/polyfills/);
       for (const name of ['main', 'styles']) {
         const ext = name === 'styles' ? '.css' : '.js';
-        const file = name + CacheService.getNgAppFileHash('admin-figshare-sync', name, '-') + ext;
+        // EJS renders a missing cache entry as an empty suffix.
+        const suffix = CacheService.getNgAppFileHash('admin-figshare-sync', name, '-') ?? '';
+        const file = name + suffix + ext;
         assert.ok(response.text.includes('"' + base + file + '"'), file);
         // The backend-only test image may omit compiled apps. Where staged, exercise
         // the static middleware with the reverse proxy's deployment prefix stripped.
-        if (existsSync('.tmp/public/angular/admin-figshare-sync/browser')) {
+        if (existsSync(staged)) {
+          assert.ok(statSync(staged + '/' + file).isFile(), file);
           const asset = await admin.get((base + file).slice('/repository'.length)).expect(200);
           assert.match(asset.headers['content-type'], name === 'styles' ? /text\/css/ : /javascript/);
           assert.ok(asset.text.length > 0);
