@@ -246,7 +246,8 @@
     "follow-redirects": "1.16.2",
     "typedoc": {
       "minimatch": "6.2.3"
-    }
+    },
+    "vite": "8.4.4"
   },
   "devDependencies": {
     "@playwright/test": "1.61.1",
