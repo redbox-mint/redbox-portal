@@ -656,6 +656,23 @@ describe('NamedQueryService', function() {
       expect(result.records[0].oid).to.equal('oid-1');
     });
 
+    it('requests case-insensitive matching for user name searches', async function() {
+      const userQuery = {
+        populate: sinon.stub().returnsThis(),
+        meta: sinon.stub().resolves([])
+      };
+      mockUser.find.returns(userQuery);
+
+      await NamedQueryService.performNamedQuery(
+        'branding', {}, 'user', { name: null },
+        { search: { path: 'name', type: 'string', queryType: 'contains' } },
+        { search: 'aDa' }, { id: 'brand-1' }, 0, 10
+      );
+
+      expect(mockUser.find.firstCall.args[0].where).to.deep.equal({ name: { contains: 'aDa' } });
+      expect(userQuery.meta.firstCall.args[0]).to.include({ makeLikeModifierCaseInsensitive: true });
+    });
+
     it('should perform query on User model', async function() {
       const brand = { id: 'brand-1' };
       const mongoQuery = { type: 'test' };
