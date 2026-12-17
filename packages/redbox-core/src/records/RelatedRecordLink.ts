@@ -41,6 +41,7 @@ function reference(record: Document, paths: string[][]) {
     const value: unknown = _.get(record, path);
     if (canonical(value)) return value;
   }
+  return undefined;
 }
 
 // Capture the values used for identity checks without reading unrelated fields.

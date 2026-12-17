@@ -25,6 +25,7 @@ function identityGroup(binding: Binding) {
         if (binding !== host) return binding?.assignPendingAccess(user);
         if (typeof UsersService !== 'undefined')
           await UsersService.findAndAssignAccessToRecords(String(user.email), String(user.username));
+        return undefined;
       },
       async id => (require('../runtime') as typeof import('../runtime')).getBrandingRepository(app).getBrand({ id })
     );
