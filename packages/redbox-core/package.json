@@ -136,10 +136,10 @@
     "redoc": "3.3.0",
     "react-router": "8.5.3",
     "@ai-sdk/amazon-bedrock": "5.0.151",
-    "@ai-sdk/openai-compatible": "3.0.97",
+    "@ai-sdk/openai-compatible": "3.0.103",
     "@aws-sdk/credential-provider-node": "3.972.100",
     "ai": "7.1.1",
-    "mammoth": "1.13.0",
+    "mammoth": "1.13.1",
     "pdfjs-dist": "6.5.438"
   },
   "overrides": {
@@ -207,7 +207,7 @@
     "@types/passport-local": "1.0.38",
     "@types/sinon": "22.0.2",
     "chai": "6.3.0",
-    "express-rate-limit": "8.7.5",
+    "express-rate-limit": "8.7.6",
     "fast-check": "4.11.0",
     "mocha": "12.0.3",
     "nyc": "18.0.0",
