@@ -5,6 +5,7 @@ const { createRequire } = require('node:module');
 const { execFileSync } = require('node:child_process');
 const path = require('node:path');
 const os = require('node:os');
+const { Readable } = require('node:stream');
 const { test } = require('node:test');
 
 const core = createRequire(path.resolve('packages/redbox-core/package.json'));
@@ -46,7 +47,7 @@ test('glob preserves application patterns and stops filesystem work after cancel
     };
     const options = { cwd, signal: controller.signal, fs: countedFs };
     const walk = mode === 'promise' ? glob.glob('**', options) :
-      new Promise((resolve, reject) => glob.globStream('**', options).on('error', reject).on('end', resolve).resume());
+      new Promise((resolve, reject) => Readable.from(glob.globIterate('**', options)).on('error', reject).on('end', resolve).resume());
     await assert.rejects(walk, error => error === reason);
     const atRejection = calls;
     await drained;
