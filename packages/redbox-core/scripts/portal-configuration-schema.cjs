@@ -5,12 +5,13 @@ const { format, resolveConfig } = require('prettier');
 const { generateSchema } = require('typescript-json-schema');
 const { readConfigFile, parseJsonConfigFileContent, createProgram, sys } = require('typescript');
 const root = resolve(__dirname, '..');
-const input = join(root, 'src/configuration/PortalDomainConfiguration.ts');
 const file = join(root, 'src/configuration/portal-domains.schema.json');
 const config = readConfigFile(join(root, 'tsconfig.json'), sys.readFile);
 if (config.error) throw new Error('Cannot read core TypeScript configuration');
-const options = parseJsonConfigFileContent(config.config, sys, root).options;
-const program = createProgram([input], { ...options, noEmit: true });
+// Include the same ambient declarations and service augmentations as the core build.
+const { fileNames, options, errors } = parseJsonConfigFileContent(config.config, sys, root);
+if (errors.length) throw new Error('Cannot parse core TypeScript configuration');
+const program = createProgram(fileNames, { ...options, noEmit: true });
 const schema = generateSchema(program, 'PortalDomainConfiguration', {
   required: true,
   strictNullChecks: true,

@@ -1,9 +1,9 @@
+import { firstValueFrom } from 'rxjs';
 import { getReferenceRepositories } from '../persistence/runtime';
 import { Controllers as controllers } from '../CoreController';
 import { BrandingModel } from '../index';
 import { promises as fsp } from 'fs';
 import * as path from 'path';
-import { firstValueFrom } from 'rxjs';
 
 
 export namespace Controllers {
@@ -132,10 +132,14 @@ export namespace Controllers {
     public async renderImage(req: Sails.Req, res: Sails.Res) {
       const type = req.param('workspaceType');
       const brand: BrandingModel = BrandingService.getBrand(req.session.branding as string);
-      const workspaceType = await firstValueFrom(WorkspaceTypesService.getOne(brand, type)) as globalThis.Record<string, unknown> | null;
+      const response = await firstValueFrom(WorkspaceTypesService.getOne(brand, type));
+      const workspaceType = response as globalThis.Record<string, unknown> | null;
       const logo = typeof workspaceType?.logo === 'string' ? workspaceType.logo : '';
 
-      if (!logo) return res.sendFile(this.getDefaultLogoPath());
+      if (!logo) {
+        return res.sendFile(this.getDefaultLogoPath());
+      }
+
       if (logo.startsWith('/assets/') || logo.startsWith('assets/')) {
         const logoPath = this.resolveLocalAssetPath(logo);
         if (!logoPath) {
@@ -144,14 +148,16 @@ export namespace Controllers {
         }
         return res.sendFile(logoPath);
       }
+
       try {
         const primaryDisk = StorageManagerService.primaryDisk();
         const [bytes, metadata] = await Promise.all([
           primaryDisk.getBytes(logo),
           primaryDisk.getMetaData(logo).catch(() => null),
         ]);
+        // Preserve the legacy uploaded PNG fallback independently of the static SVG.
         if (res.destroyed) return;
-        res.contentType(metadata?.contentType || sails.config.static_assets.imageType);
+        res.contentType(metadata?.contentType || 'image/png');
         return res.send(Buffer.from(bytes));
       } catch (_error) {
         if (res.destroyed) return;

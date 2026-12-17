@@ -7,7 +7,7 @@ import {
 } from '../configmodels/FigsharePublishing';
 import type { FigshareDevConfig } from '../config/figshareDev.config';
 import type { FigshareSourceIntent, FigshareSyncModel } from '../model/storage/FigshareSyncModel';
-import type { IntegrationStatusSummary } from './IntegrationAudits';
+import type { IntegrationStatusSummary } from '../services/IntegrationAuditService';
 export interface ResolvedFigsharePublishingConfigData extends FigsharePublishingConfigData {
   processingError?: string;
   runtime: { mode: 'live' | 'fixture'; fixtures?: FigshareFixtureConfig };
@@ -120,19 +120,25 @@ export function summarizeFigshareStatus(
         : state!.status;
   const failed = ['failed', 'repair_required', 'configuration_error'].includes(status);
   const waiting = ['waiting', 'queued', 'retrying'].includes(status);
+  const waitReason = state?.publish?.outcome === 'rejected' &&
+    (state.waitingReason === 'publication_confirmation' || state.waitingReason === 'review')
+    ? 'publication_rejected' : state?.waitingReason;
+  const failureMessage = state?.create && !state.binding?.articleId
+    ? 'Figshare draft creation could not be confirmed. Contact your repository administrator before creating another draft.'
+    : state?.error?.message;
   const outcomeState = processingError
     ? 'configuration_error'
     : queued
       ? 'queued'
       : status === 'waiting'
-        ? (state?.waitingReason ?? 'pending')
+        ? (waitReason ?? 'pending')
         : status;
   return {
     integrationName: 'figshare',
     status: failed ? 'failed' : status === 'running' ? 'started' : waiting ? 'pending' : 'success',
     startedAt: state?.audit?.startedAt ?? intent?.requestedAt ?? '',
     traceId: state?.audit?.traceId ?? `figshare-live:${oid}`,
-    message: processingError ?? (failed ? state?.error?.message : undefined),
+    message: processingError ?? (failed ? failureMessage : undefined),
     outcome: {
       state: outcomeState,
       severity: failed ? 'error' : status === 'running' ? 'in-progress' : waiting ? 'pending' : 'success',

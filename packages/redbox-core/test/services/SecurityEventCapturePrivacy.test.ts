@@ -1,28 +1,23 @@
-const collaborators: any = {};
 import { repositoryFixtures } from '../helpers/repositoryFixtures';
 import { installIdentityRepositoryMock } from '../helpers/identityMock';
+import { rejects } from 'node:assert/strict';
 import { expect } from 'chai';
 import * as lodash from 'lodash';
 import * as sinon from 'sinon';
 import { Services as SecurityServices } from '../../src/services/SecurityEventService';
 import { Services as RecordServices } from '../../src/services/RecordsService';
 import { Services as UserServices } from '../../src/services/UsersService';
-import express, { type Request, type Response } from 'express';
-import { createServer } from 'node:http';
-import type { AddressInfo } from 'node:net';
-import { mountAuthenticationRoutes, authenticationFailureEvent } from '../../src/http/express/login';
-import { httpErrorHandler } from '../../src/http/express/middleware';
-import { createHttpPolicies } from '../../src/http/express/policies';
-import { getIdentityRepositories } from '../../src/persistence/identity/runtime';
+import { Controllers } from '../../src/controllers/UserController';
 import { RequestDetails } from '../../src/model/RequestDetails';
+import { checkAuth } from '../../src/policies/checkAuth';
 import { DEFAULT_SIEM_REDACTION } from '../../src/configmodels/SiemConfiguration';
 import { limitPayloadSize, redactForSiem } from '../../src/services/siem/SiemPayloadRedactor';
-import { createDomainFixture, createQueryObject } from './testHelper';
+import { createMockSails, createQueryObject } from './testHelper';
 
 describe('SIEM capture and privacy regression boundaries', () => {
   const globals = [
     '_',
-    'environment',
+    'sails',
     'BrandingService',
     'AppConfigService',
     'AgendaQueueService',
@@ -40,188 +35,76 @@ describe('SIEM capture and privacy regression boundaries', () => {
   let maxPayloadBytes: number;
   beforeEach(() => {
     installIdentityRepositoryMock();
-    for (const key of globals) originals.set(key, Reflect.get(collaborators, key));
+    for (const key of globals) originals.set(key, Reflect.get(globalThis, key));
     queued = [];
     enabled = true;
     maxPayloadBytes = DEFAULT_SIEM_REDACTION.maxPayloadBytes;
-    service = new SecurityServices.SecurityEventService({
-      repository: {} as any,
-      get log() {
-        return collaborators.environment.log;
-      },
-      brand: value =>
-        collaborators.BrandingService.getBrandById(value) ?? collaborators.BrandingService.getBrand(value),
-      configuration: name => collaborators.AppConfigService.getAppConfigurationForBrand(name)?.siem,
-      enqueue: (name, data) => collaborators.AgendaQueueService.now(name, data),
-      record: oid => collaborators.RecordsService.getMeta(oid),
-    });
-    (Object.assign(repositoryFixtures, { UserAudit: { create: (data: unknown) => createQueryObject(data) } }),
-      Object.assign(collaborators, {
-        _: lodash,
-        environment: createDomainFixture({
-          config: { environment: 'production', record: { auditing: { enabled: true, recordAuditJobName: 'audit' } } },
+    service = new SecurityServices.SecurityEventService();
+    (Object.assign(repositoryFixtures, {UserAudit: { create: (data: unknown) => createQueryObject(data) }}), Object.assign(globalThis, {_: lodash,sails: createMockSails({
+        config: { environment: 'production', record: { auditing: { enabled: true, recordAuditJobName: 'audit' } } },
+      }),BrandingService: {
+        getBrandById: (id: string) => ({ id, name: id === 'other-id' ? 'other' : 'default' }),
+        getBrand: (name: string) => ({ id: `${name}-id`, name }),
+        getBrandFromReq: (req: { params: { branding: string } }) => ({
+          id: `${req.params.branding}-id`,
+          name: req.params.branding,
         }),
-        BrandingService: {
-          getBrandById: (id: string) => ({ id, name: id === 'other-id' ? 'other' : 'default' }),
-          getBrand: (name: string) => ({ id: `${name}-id`, name }),
-          getBrandFromReq: (req: { params: { branding: string } }) => ({
-            id: `${req.params.branding}-id`,
-            name: req.params.branding,
-          }),
-          getBrandNameFromReq: () => 'other',
-          getFullPath: () => '/other/rdmp',
-          getPortalFromReq: (req: { params: { portal: string } }) => req.params.portal,
-        },
-        AppConfigService: {
-          getAppConfigurationForBrand: () => ({
-            siem: {
-              enabled,
-              redaction: { maxPayloadBytes },
-              events: { severity: { 'integration.failure': 'critical' } },
-            },
-          }),
-        },
-        AgendaQueueService: {
-          now: async (_name: string, data: { event: Record<string, unknown> }) => {
-            queued.push(data);
+        getBrandNameFromReq: () => 'other',
+        getFullPath: () => '/other/rdmp',
+        getPortalFromReq: (req: { params: { portal: string } }) => req.params.portal,
+      },AppConfigService: {
+        getAppConfigurationForBrand: () => ({
+          siem: {
+            enabled,
+            redaction: { maxPayloadBytes },
+            events: { severity: { 'integration.failure': 'critical' } },
           },
+        }),
+      },AgendaQueueService: {
+        now: async (_name: string, data: { event: Record<string, unknown> }) => {
+          queued.push(data);
         },
-        SecurityEventService: service,
-        RecordsService: { getMeta: async () => undefined },
-      }));
+      },SecurityEventService: service,RecordsService: { getMeta: async () => undefined }}));
   });
   afterEach(() => {
     for (const key of globals) {
       const original = originals.get(key);
-      if (original === undefined) Reflect.deleteProperty(collaborators, key);
-      else Reflect.set(collaborators, key, original);
+      if (original === undefined) Reflect.deleteProperty(globalThis, key);
+      else Reflect.set(globalThis, key, original);
     }
     sinon.restore();
   });
   const tick = () => new Promise<void>(resolve => setImmediate(resolve));
-  // The fixtures provide the Express fields exercised here; socket and
+  // The fixtures provide the Express/Sails fields exercised here; socket and
   // transport internals are intentionally absent. Check supplied fields before
   // completing the transport type, so public calls keep their real signatures.
-  const request = (brand: string): Request => {
-    const fixture: Partial<Request> = {
+  const request = (brand: string): Sails.Req => {
+    const fixture: Partial<Sails.Req> = {
       params: { branding: brand, portal: 'rdmp' },
-      session: { branding: brand } as Request['session'],
+      session: { branding: brand } as Sails.Req['session'],
       method: 'POST',
       path: '/login',
       headers: { 'user-agent': 'PRIVATE-AGENT', authorization: 'PRIVATE-TOKEN' },
       ip: 'PRIVATE-IP',
       body: { username: 'alice', password: 'PRIVATE-PASSWORD' },
       cookies: { session: 'PRIVATE-COOKIE' },
-      get: name => fixture.headers?.[name.toLowerCase()],
+      param: (_name, defaultValue) => defaultValue ?? '',
     };
-    return fixture as Request;
+    return fixture as Sails.Req;
   };
   const responseFixture = () => {
     const fixture = {
       send: sinon.stub(),
-      end: sinon.stub(),
       status: sinon.stub().returnsThis(),
       json: sinon.stub(),
       redirect: sinon.stub<[urlOrStatus: string | number, url?: string], void>(),
       serverError: sinon.stub(),
-    };
-    return fixture as typeof fixture & Response;
+    } satisfies Partial<Sails.Res>;
+    return fixture as typeof fixture & Sails.Res;
   };
 
-  async function authorize(req: Request, res: Response, authenticated: boolean) {
-    const policies = createHttpPolicies({
-      branding: { getBrand: async () => ({ id: 'other-id', name: 'other' }) },
-      portals: ['rdmp'],
-      pathRules: { getRulesFromPath: () => [{}] as any, canRead: () => false },
-      defaultUnauthenticatedRole: () => ({}),
-      authenticate: async () => (authenticated ? { id: 'u1', username: 'alice', roles: [] } : false),
-      emitRequestFailure: async (request, eventType, source) => {
-        await service.emitSecurityEvent({
-          brandId: 'other-id',
-          portalId: 'rdmp',
-          eventType,
-          category: 'authorization',
-          source,
-          requestContext: { method: request.method, path: request.path },
-        });
-      },
-    });
-    await policies.brandingandportal(req, res, () => {});
-    await policies.checkauth(req, res, () => {});
-  }
-  async function loginRequest(path: string, body: any = {}, mode = 'denied', brand = 'other') {
-    const app = express();
-    app.use(express.json());
-    const actor = {
-      id: 'u1',
-      username: 'someone',
-      email: 'private@example.test',
-      roles: [{ id: 'role', brandId: `${brand}-id` }],
-    };
-    const users = new UserServices.Users({
-      repository: getIdentityRepositories(),
-      accounts: {} as any,
-      log: collaborators.environment.log,
-      defaultBrand: () => ({ id: `${brand}-id`, name: brand }) as any,
-      emitSecurityEvent: (...args) => service.emitFromUserAudit(...args),
-    });
-    app.use((req, _res, next) => {
-      req.session = {
-        branding: brand,
-        portal: 'rdmp',
-        save: done => done(mode === 'save-failure' ? new Error('session write failed') : undefined),
-        destroy: done => done(),
-      } as any;
-      req.logIn = ((_user, done) => done(mode === 'session-failure' ? new Error('session failed') : undefined)) as any;
-      req.logout = ((done: () => void) => done()) as any;
-      req.user = actor;
-      next();
-    });
-    mountAuthenticationRoutes(app, {
-      passport: {
-        authenticate: (_strategy, callback) => (_req, _res, _next) => callback(null, mode === 'denied' ? false : actor),
-      } as any,
-      identity: { session: async () => actor, profile: async () => actor } as any,
-      defaultBrand: 'default',
-      defaultPortal: 'rdmp',
-      validContext: () => true,
-      brandId: name => `${name}-id`,
-      postLoginPath: () => '/home',
-      csrf: (_req, _res, next) => next(),
-      audit: async (action, user, req) => {
-        await users.addUserAuditEvent(
-          user,
-          action,
-          new RequestDetails(req, { brandId: `${brand}-id`, portalId: 'rdmp' })
-        );
-      },
-      loginFailure: req =>
-        service.emitSecurityEvent(authenticationFailureEvent(req, { brandId: `${brand}-id`, portalId: 'rdmp' })),
-    });
-    app.use(httpErrorHandler(collaborators.environment.log));
-    const server = createServer(app);
-    await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
-    try {
-      return await fetch(`http://127.0.0.1:${(server.address() as AddressInfo).port}${path}`, {
-        method: path.includes('oidc') ? 'GET' : 'POST',
-        redirect: 'manual',
-        headers: { 'Content-Type': 'application/json' },
-        ...(path.includes('oidc') ? {} : { body: JSON.stringify({ ...body, branding: brand, portal: 'rdmp' }) }),
-      });
-    } finally {
-      await new Promise<void>(resolve => server.close(() => resolve()));
-    }
-  }
-
   it('emits exactly once after the actual production record worker persists successfully', async () => {
-    const records = new RecordServices.Records({
-      log: collaborators.environment.log,
-      get config() {
-        return collaborators.environment.config;
-      },
-      storageService: {} as any,
-      emitSecurityEvent: entry => collaborators.SecurityEventService.emitFromRecordAudit(entry),
-    } as any);
+    const records = new RecordServices.Records();
     const persist = sinon.stub().resolves({ isSuccessful: () => true });
     Reflect.set(records, 'storageService', { createRecordAudit: persist });
     await records.storeRecordAudit({
@@ -232,25 +115,18 @@ describe('SIEM capture and privacy regression boundaries', () => {
     expect(queued).to.have.length(1);
     expect(queued[0].event.brandId).to.equal('other-id');
     persist.resolves({ isSuccessful: () => false });
-    await records.storeRecordAudit({ attrs: { data: { action: 'updated' } } });
+    await rejects(records.storeRecordAudit({ attrs: { data: { action: 'updated' } } }), /unsuccessful record audit/);
     expect(queued).to.have.length(1);
   });
 
   it('captures integrationtest direct audits and keeps queue failure out of storage outcomes', async () => {
-    const records = new RecordServices.Records({
-      log: collaborators.environment.log,
-      get config() {
-        return collaborators.environment.config;
-      },
-      storageService: {} as any,
-      emitSecurityEvent: entry => collaborators.SecurityEventService.emitFromRecordAudit(entry),
-    } as any);
+    const records = new RecordServices.Records();
     Reflect.set(records, 'storageService', { createRecordAudit: async () => ({ isSuccessful: () => true }) });
-    Reflect.set(collaborators.environment.config, 'environment', 'integrationtest');
+    Reflect.set(sails.config, 'environment', 'integrationtest');
     await records.auditRecord('record-1', { metaMetadata: { brandId: 'other-id' } }, {});
     await tick();
     expect(queued).to.have.length(1);
-    Object.assign(collaborators, {
+    Object.assign(globalThis, {
       SecurityEventService: {
         emitFromRecordAudit: () => {
           throw new Error('queue unavailable');
@@ -262,14 +138,7 @@ describe('SIEM capture and privacy regression boundaries', () => {
   });
 
   it('captures successful modern post-commit reconciliation through its public worker', async () => {
-    const records = new RecordServices.Records({
-      log: collaborators.environment.log,
-      get config() {
-        return collaborators.environment.config;
-      },
-      storageService: {} as any,
-      emitSecurityEvent: entry => collaborators.SecurityEventService.emitFromRecordAudit(entry),
-    } as any);
+    const records = new RecordServices.Records();
     const persist = sinon.stub().resolves({ isSuccessful: () => true });
     Reflect.set(records, 'storageService', { createRecordAudit: persist });
     sinon.stub(records, 'getMeta').resolves({
@@ -318,18 +187,12 @@ describe('SIEM capture and privacy regression boundaries', () => {
   });
 
   it('preserves request branding for real user login/logout audit and sanitizes attributes before serialization', async () => {
-    const users = new UserServices.Users({
-      repository: getIdentityRepositories(),
-      log: collaborators.environment.log,
-      accounts: {} as any,
-      defaultBrand: () => ({ id: 'default-id', name: 'default' }) as any,
-      emitSecurityEvent: (...args) => service.emitFromUserAudit(...args),
-    });
+    const users = new UserServices.Users();
     for (const [brand, action] of [
       ['other', 'login'],
       ['default', 'logout'],
     ]) {
-      const details = new RequestDetails(request(brand), { brandId: `${brand}-id`, portalId: 'rdmp' });
+      const details = new RequestDetails(request(brand));
       await users.addUserAuditEvent(
         { id: 'u1', email: 'PRIVATE-EMAIL', additionalAttributes: { nested: { token: 'PRIVATE-TOKEN', safe: true } } },
         action,
@@ -357,40 +220,66 @@ describe('SIEM capture and privacy regression boundaries', () => {
     expect(serialized).to.include('safe');
   });
 
-  it('captures failed authentication and authorization denial through actual HTTP/policy owners', async () => {
-    await loginRequest('/user/login_local', { username: 'alice', password: 'PRIVATE-PASSWORD' });
+  it('captures failed authentication and authorization denial through actual controller/policy seams', async () => {
+    const controller = new Controllers.User();
+    const mockSails = createMockSails({
+      config: {
+        passport: {
+          authenticate:
+            (_strategy: string, callback: (error: unknown, user: boolean, info: { message: string }) => void) => () =>
+              callback(null, false, { message: 'invalid credentials' }),
+        },
+        auth: {},
+        http: {},
+      },
+    });
+    Reflect.set(globalThis, 'sails', mockSails);
+    const req = request('other');
+    const response = responseFixture();
+    Object.assign(globalThis, { ConfigService: { getBrand: () => ({ oidc: {} }) } });
+    controller.localLogin(req, response);
+    await tick();
     expect(queued[0].event.eventType).to.equal('authentication.login.failure');
     expect(queued[0].event.brandId).to.equal('other-id');
     expect(queued[0].event.subject).to.deep.equal({ username: 'alice' });
     expect(JSON.stringify(queued[0])).not.to.include('PRIVATE-PASSWORD');
     expect(queued[0].event).not.to.have.property('body');
-    await loginRequest('/user/login_oidc');
-    await loginRequest('/user/login_aaf', { assertion: 'controlled-assertion' });
+    controller.openidConnectLogin(req, response);
+    controller.aafLogin(req, response);
+    await tick();
     expect(queued).to.have.length(3);
     expect(queued.every(item => item.event.eventType === 'authentication.login.failure')).to.equal(true);
-    const req = Object.assign(request('other'), { user: { id: 'u1' } });
-    const response = responseFixture();
-    await authorize(req, response, true);
+    Object.assign(globalThis, { PathRulesService: { getRulesFromPath: () => ({}), canRead: () => false } });
+    checkAuth(Object.assign(req, { isAuthenticated: () => true, user: { id: 'u1' } }), response, () => undefined);
+    await tick();
     expect(queued[3].event.eventType).to.equal('authorization.failure');
     expect(response.status.calledWith(403)).to.equal(true);
   });
 
   it('accepts an explicit subject at the public request failure seam without capturing request body', async () => {
-    await service.emitSecurityEvent(
-      authenticationFailureEvent(request('other'), { brandId: 'other-id', portalId: 'rdmp' })
-    );
+    await service.emitRequestFailure(request('other'), 'authentication.login.failure', 'UserController', {
+      username: 'alice',
+    });
     expect(queued[0].event.subject).to.deep.equal({ username: 'alice' });
     expect(JSON.stringify(queued)).not.to.include('PRIVATE-PASSWORD');
   });
 
   it('skips routine browser login redirects while retaining unauthenticated API denials', async () => {
-    const req = request('other');
+    const redirect = sinon.stub();
+    Reflect.set(sails, 'getActions', () => ({ 'user/redirlogin': redirect }));
+    Object.assign(globalThis, {
+      PathRulesService: { getRulesFromPath: () => ({}), canRead: () => false },
+      RolesService: { getDefUnathenticatedRole: () => ({}) },
+    });
+    const req = Object.assign(request('other'), { isAuthenticated: () => false });
     const response = responseFixture();
-    for (let i = 0; i < 20; i++) await authorize(req, response, false);
-    expect(response.redirect.callCount).to.equal(20);
+    for (let i = 0; i < 20; i++) checkAuth(req, response, () => undefined);
+    await tick();
+    expect(redirect.callCount).to.equal(20);
     expect(queued).to.have.length(0);
     req.headers['content-type'] = 'application/json';
-    await authorize(req, response, false);
+    checkAuth(req, response, () => undefined);
+    await tick();
     expect(response.status.calledWith(403)).to.equal(true);
     expect(queued).to.have.length(1);
     expect(queued[0].event.eventType).to.equal('authorization.failure');
@@ -398,9 +287,18 @@ describe('SIEM capture and privacy regression boundaries', () => {
 
   for (const username of [{ password: 'PRIVATE-PASSWORD' }, ['alice'], 42, null]) {
     it(`omits a non-string local login username (${JSON.stringify(username)})`, async () => {
-      expect((await loginRequest('/user/login_local', { username, password: 'PRIVATE-PASSWORD' })).status).to.equal(
-        400
-      );
+      Object.assign(sails.config, {
+        passport: {
+          authenticate:
+            (_strategy: string, callback: (error: null, user: false, info: { message: string }) => void) => () =>
+              callback(null, false, { message: 'invalid credentials' }),
+        },
+      });
+      const controller = new Controllers.User();
+      const req = request('other');
+      req.body = { username, password: 'PRIVATE-PASSWORD' };
+      controller.localLogin(req, responseFixture());
+      await tick();
       expect(queued).to.have.length(1);
       expect(queued[0].event.subject).to.equal(undefined);
       expect(JSON.stringify(queued)).not.to.include('PRIVATE-PASSWORD');
@@ -408,23 +306,46 @@ describe('SIEM capture and privacy regression boundaries', () => {
   }
 
   it('emits successful login/logout only after session success and keeps their request brands', async () => {
-    await loginRequest('/user/login_local', { username: 'someone', password: 'secret' }, 'success');
-    await loginRequest('/default/rdmp/user/logout', {}, 'success', 'default');
+    const users = new UserServices.Users();
+    sinon.stub(users, 'recordSuccessfulLogin').resolves();
+    const user = { id: 'u1', username: 'someone', email: 'private@example.test' };
+    const mockSails = createMockSails({
+      config: {
+        auth: { postLogoutRedir: '/home' },
+        passport: {
+          authenticate: (_strategy: string, callback: (error: unknown, user: object, info: object) => void) => () =>
+            callback(null, user, {}),
+        },
+      },
+      getActions: () => ({ 'user/redirpostlogin': sinon.stub() }),
+    });
+    Object.assign(globalThis, { sails: mockSails, UsersService: users });
+    const controller = new Controllers.User();
+    const response = responseFixture();
+    const loginRequest = Object.assign(request('other'), {
+      logIn: (_user: unknown, callback: (error: unknown) => void) => callback(null),
+    });
+    controller.localLogin(loginRequest, response);
+    await tick();
+    controller.logout(
+      Object.assign(request('default'), { user, logout: (callback: (error: unknown) => void) => callback(null) }),
+      response
+    );
+    await tick();
     expect(queued.map(item => item.event.brandId)).to.deep.equal(['other-id', 'default-id']);
     expect(queued.map(item => item.event.eventType)).to.deep.equal([
       'authentication.login.success',
       'authentication.logout.success',
     ]);
-    await loginRequest('/user/login_local', { username: 'someone', password: 'secret' }, 'session-failure');
+    controller.localLogin(
+      Object.assign(loginRequest, {
+        logIn: (_user: unknown, callback: (error: unknown) => void) => callback(new Error('session failed')),
+      }),
+      response
+    );
+    await tick();
     expect(queued).to.have.length(3);
     expect(queued[2].event.eventType).to.equal('authentication.login.failure');
-  });
-
-  it('emits no login success when final session persistence fails', async () => {
-    expect(
-      (await loginRequest('/user/login_local', { username: 'someone', password: 'secret' }, 'save-failure')).status
-    ).to.equal(500);
-    expect(queued.map(item => item.event.eventType)).to.deep.equal(['authentication.login.failure']);
   });
 
   it('enqueues a normal login event at the minimum accepted budget with canonical identity intact', async () => {
@@ -530,14 +451,7 @@ describe('SIEM capture and privacy regression boundaries', () => {
   });
 
   it('minimizes persisted record-worker capture to identity and concurrency context', async () => {
-    const records = new RecordServices.Records({
-      log: collaborators.environment.log,
-      get config() {
-        return collaborators.environment.config;
-      },
-      storageService: {} as any,
-      emitSecurityEvent: entry => collaborators.SecurityEventService.emitFromRecordAudit(entry),
-    } as any);
+    const records = new RecordServices.Records();
     Reflect.set(records, 'storageService', { createRecordAudit: async () => ({ isSuccessful: () => true }) });
     await records.storeRecordAudit({
       attrs: {

@@ -1,29 +1,23 @@
 import { getConfigurationRepositories } from '../persistence/runtime';
 import { getReferenceRepositories } from '../persistence/runtime';
+import { adminDashboard, adminDashboardImportComponents, type RecordTypeDashboardOptions } from '../config/adminDashboard.config';
 import { Observable, firstValueFrom, from } from 'rxjs';
 import { Services as services } from '../CoreService';
 import { BrandingModel } from '../model/storage/BrandingModel';
 import { DashboardTypeModel } from '../model/storage/DashboardTypeModel';
 import { TemplateCompileInput } from '@researchdatabox/sails-ng-common';
 import type { DashboardViewDefinition, DashboardViewStepDefinition } from '../config/dashboardview.config';
-import type { DashboardTableConfig as WorkflowDashboardTableConfig } from '../config/workflow.config';
+import _ from 'lodash';
+import type { DashboardTypeDefinition as DashboardProfile } from '../config/dashboardtype.config';
+import type { DashboardTableSeedConfig, DashboardTableConfig as WorkflowDashboardTableConfig } from '../config/workflow.config';
 import type { DashboardTypeConfigData, WorkflowStateDashboardConfig, RecordTypeOverride, ViewOverride } from '../configmodels/DashboardTableOverrideConfig';
 import type { DashboardSettings, DashboardTarget } from '../configmodels/DashboardSettings';
-
-type DashboardTypeDefinition = {
-  name: string;
-  description?: string;
-  formatRules: Record<string, unknown>;
-  tableConfig?: WorkflowDashboardTableConfig;
-  searchable?: boolean;
-  system?: boolean;
-};
 
 type DashboardTypeInput = {
   name?: string;
   description?: string;
   formatRules?: Record<string, unknown>;
-  tableConfig?: WorkflowDashboardTableConfig;
+  tableConfig?: DashboardTableSeedConfig;
   searchable?: boolean;
   system?: boolean;
 };
@@ -44,9 +38,7 @@ export namespace Services {
 
   export type DashboardTableConfig = WorkflowDashboardTableConfig;
 
-  export interface RecordTypeDashboardConfig {
-    showAdminSideBar?: boolean;
-  }
+  export type RecordTypeDashboardConfig = RecordTypeDashboardOptions;
 
   export interface DashboardRule {
     renderItemTemplate?: string;
@@ -68,7 +60,7 @@ export namespace Services {
   export type DashboardViewConfig = DashboardViewDefinition;
   export type DashboardViewStepConfig = DashboardViewStepDefinition;
 
-  export type DashboardTypeConfig = Omit<DashboardTypeDefinition, 'name'> & DashboardTypeConfigData;
+  export type DashboardTypeConfig = Omit<DashboardTypeInput, 'name'> & Omit<DashboardTypeConfigData, 'tableConfig'>;
 
   export class DashboardTypes extends services.Core.Service {
     protected override _exportedMethods: string[] = [
@@ -136,8 +128,9 @@ export namespace Services {
       };
     }
 
-    private normalizeTableConfig(config: DashboardTableConfig | null | undefined): DashboardTableConfig {
-      return _.isEmpty(config) ? this.defaultTableConfig() : (_.cloneDeep(config) as DashboardTableConfig);
+    private normalizeTableConfig(config: DashboardTableSeedConfig | null | undefined): DashboardTableConfig {
+      const supplied = _.cloneDeep(config ?? {});
+      return { ...supplied, rowConfig: supplied.rowConfig ?? this.defaultTableConfig().rowConfig };
     }
 
     private isConfiguredSystemDashboardType(name: string | null | undefined): boolean {
@@ -158,10 +151,10 @@ export namespace Services {
       };
     }
 
-    private normalizeDashboardTypeInput(input: DashboardTypeInput): DashboardTypeInput {
+    private normalizeDashboardTypeInput(input: DashboardTypeInput) {
       return {
         ...input,
-        formatRules: _.cloneDeep(input.formatRules ?? {}) as Record<string, unknown>,
+        formatRules: _.cloneDeep(input.formatRules ?? {}),
         tableConfig: this.normalizeTableConfig(input.tableConfig),
         searchable: input.searchable ?? true,
         system: input.system ?? false
@@ -273,8 +266,8 @@ export namespace Services {
       return this.dashboardTypes;
     }
 
-    public create(brand: BrandingModel, name: string, config: DashboardTypeConfig): Observable<DashboardTypeModel> {
-      return this.createDashboardType(brand, { name, ...config });
+    public create(brand: BrandingModel, name: string, config: DashboardTypeConfig | DashboardProfile): Observable<DashboardTypeModel> {
+      return this.createDashboardType(brand, { name, ...config, formatRules: { ...config.formatRules } });
     }
 
     public createDashboardType(brand: BrandingModel, input: DashboardTypeCreateInput): Observable<DashboardTypeModel> {
@@ -384,7 +377,15 @@ export namespace Services {
           return null;
         }
 
-        const dashboardConfig = _.get(recType, 'dashboard', {}) as RecordTypeDashboardConfig;
+        const dashboardConfig: RecordTypeDashboardConfig = _.mergeWith(
+          {}, adminDashboard[recordType], sails.config.adminDashboard?.[recordType], _.get(recType, 'dashboard', {}),
+          (_current, value) => Array.isArray(value) ? value : undefined,
+        );
+        const importAction = dashboardConfig.importAction;
+        if (importAction && !adminDashboardImportComponents[importAction.component]?.includes(recordType)) {
+          sails.log.warn(`Import component ${importAction.component} is not supported for dashboard ${recordType}; hiding the action.`);
+          delete dashboardConfig.importAction;
+        }
         return dashboardConfig;
       } catch (error) {
         sails.log.error(`Error getting record type dashboard config for ${recordType}:`, error);

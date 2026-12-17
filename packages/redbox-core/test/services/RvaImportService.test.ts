@@ -1,4 +1,4 @@
-import { repositoryFixtures } from '../helpers/repositoryFixtures';
+import { repositoryFixtures, scopeRepositoryFixtures } from '../helpers/repositoryFixtures';
 import {stubVocabularyPersistence} from '../fixtures/vocabulary-stubs';
 import assert from 'node:assert/strict';
 import {createSinonStubLogger} from "../logger.test";
@@ -11,14 +11,17 @@ import { ResourcesApi, ServicesApi } from '@researchdatabox/rva-registry-openapi
 import { Services as RvaImportServiceModule } from '../../src/services/RvaImportService';
 
 describe('RvaImportService', () => {
+  scopeRepositoryFixtures('Vocabulary');
+  let lodashDescriptor: PropertyDescriptor | undefined;
   let service: any;
   let createStub: sinon.SinonStub;
   let conceptTreeStub: sinon.SinonStub;
   let getVocabularyByIdStub: sinon.SinonStub;
 
   beforeEach(() => {
+    lodashDescriptor = Object.getOwnPropertyDescriptor(global, '_');
+    Object.defineProperty(global, '_', { configurable: true, writable: true, value: lodash });
     stubVocabularyPersistence();
-    (global as any)._ = lodash;
     createStub = sinon.stub().resolves({ id: 'v1', name: 'Imported' });
     (global as any).sails = {
       config: { vocab: { rva: { baseUrl: 'https://example.org/rva' } }, auth: { defaultBrand: 'default' } },
@@ -61,10 +64,10 @@ describe('RvaImportService', () => {
 
   afterEach(() => {
     sinon.restore();
-    delete repositoryFixtures.Vocabulary;
     delete (global as any).VocabularyService;
     delete (global as any).sails;
-    delete (global as any)._;
+    if (lodashDescriptor) Object.defineProperty(global, '_', lodashDescriptor);
+    else Reflect.deleteProperty(global, '_');
   });
 
   it('imports an RVA vocabulary', async () => {
@@ -137,6 +140,21 @@ describe('RvaImportService', () => {
     const vocabulary = Reflect.get(repositoryFixtures, 'Vocabulary');
     await assert.rejects(service.syncRvaVocabulary('v1'), error => error === failure);
     sinon.assert.notCalled(vocabulary.updateOne);
+  });
+
+  it('sets lastSyncedAt only after entries succeed and retains the previous timestamp on failures', async () => {
+    const updater = repositoryFixtures.Vocabulary.updateOne;
+    const upsert = (global as any).VocabularyService.upsertEntries;
+    await service.syncRvaVocabulary('v1');
+    expect(upsert.calledBefore(updater)).to.equal(true);
+    const saved = updater.firstCall.returnValue.set.firstCall.args[0];
+    expect(Number.isFinite(Date.parse(saved.lastSyncedAt))).to.equal(true);
+    updater.resetHistory();
+    upsert.rejects(new Error('entry sync failed'));
+    let failure: unknown;
+    try { await service.syncRvaVocabulary('v1'); } catch (error) { failure = error; }
+    expect(failure).to.exist;
+    expect(updater.called).to.equal(false);
   });
 
   it('imports an RVA vocabulary from an RVA URL', async () => {

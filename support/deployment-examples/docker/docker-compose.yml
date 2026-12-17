@@ -18,6 +18,9 @@ services:
         networks:
             main:
                 aliases: [rbportal]
+        depends_on:
+            mongodb:
+                condition: service_healthy
         init: true
         entrypoint: '/bin/bash -c "cd /opt/redbox-portal && node app.js"'
     redbox:
@@ -32,10 +35,16 @@ services:
         ports:
             - '9000:9000'
     mongodb:
-        image: 'mongo:8.0.34@sha256:4a4ab5d4834207389e0d7270fac988e21ffedccecba77991a552f755df229907'
+        image: 'mongo:9.0.4@sha256:dc28ed5a9d0fc616903c3f463bb1e53b92b49f441721b91926e87d90bf957ce8'
+        volumes:
+            - '../../resources/mongodb-persistence-indexes.js:/docker-entrypoint-initdb.d/20-persistence-indexes.js:ro'
+        healthcheck:
+            test: [CMD, mongosh, --quiet, --host, mongodb, --eval, 'quit(db.adminCommand({ping:1}).ok === 1 ? 0 : 1)']
+            interval: 5s
+            timeout: 5s
+            retries: 20
         networks:
             main:
                 aliases: [mongodb]
         ports:
             - '27017:27017'
-            

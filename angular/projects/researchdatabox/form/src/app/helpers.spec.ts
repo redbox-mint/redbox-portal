@@ -44,7 +44,8 @@ import { ConfirmationDialogService } from './confirmation-dialog.service';
 import { RecordAuditModule } from '@researchdatabox/portal-ng-common';
 import { RecordAuditLauncherComponent } from './record-audit/record-audit-launcher.component';
 import { FormConflictPresenterComponent } from './component/form-conflict-presenter.component';
-import { ApplicationRef, ComponentRef } from '@angular/core';
+import { ApplicationRef, ComponentRef, CUSTOM_ELEMENTS_SCHEMA } from '@angular/core';
+import { GenerationProvenanceStoreService } from './generation/generation-provenance-store.service';
 import isSpy = jasmine.isSpy;
 
 // provide to test the same way as provided to browser
@@ -110,7 +111,7 @@ export function ensureApplicationRefFormComponent(componentRef: ComponentRef<For
 
 export async function createFormAndWaitForReady(
   formConfig: FormConfigFrame,
-  formComponentProps?: FormComponentProps,
+  formComponentProps?: Partial<FormComponentProps>,
   formDebugUrlOptions?: FormDebugUrlOptions,
   dynamicAssetOptions?: DynamicAssetOptions
 ) {
@@ -130,27 +131,24 @@ export async function createFormAndWaitForReady(
 
   // set the attributes on the nativeElement
   // this is necessary to properly initialise the form component
-  formComponentProps = Object.assign(
-    {},
-    {
-      oid: `oid-generated-${Date.now()}`,
-      recordType: 'rdmp',
-      editMode: false,
-      formName: 'default-1.0-draft',
-      downloadAndCreateOnInit: false,
-    },
-    formComponentProps
-  );
+  const props: FormComponentProps = {
+    oid: `oid-generated-${Date.now()}`,
+    recordType: 'rdmp',
+    editMode: false,
+    formName: 'default-1.0-draft',
+    downloadAndCreateOnInit: false,
+    ...formComponentProps,
+  };
 
   // Set the form component to not download the form config on init.
   // Each test will provide a form config.
-  formComponent.downloadAndCreateOnInit.set(formComponentProps['downloadAndCreateOnInit']);
+  formComponent.downloadAndCreateOnInit.set(props['downloadAndCreateOnInit']);
 
   // Set the form component properties needed for initialisation.
-  formComponent.oid.set(formComponentProps['oid']);
-  formComponent.recordType.set(formComponentProps['recordType']);
-  formComponent.editMode.set(formComponentProps['editMode']);
-  formComponent.formName.set(formComponentProps['formName']);
+  formComponent.oid.set(props['oid']);
+  formComponent.recordType.set(props['recordType']);
+  formComponent.editMode.set(props['editMode']);
+  formComponent.formName.set(props['formName']);
 
   // Turn on angular's automatic change detection.
   // This reduces the need to call fixture.detectChanges,
@@ -231,7 +229,7 @@ async function createTestBedModuleConfig(defaults: Record<string, any>, custom: 
 }
 
 export async function createTestbedModule(testConfig: CreateTestbedModuleArgs) {
-  const configService = getStubConfigService();
+  const configService = { ...getStubConfigService(), rootContext: '' };
   const translationService = getStubTranslationService();
   await TestBed.configureTestingModule({
     declarations: await createTestBedModuleConfig(
@@ -280,9 +278,23 @@ export async function createTestbedModule(testConfig: CreateTestbedModuleArgs) {
         FormComponentEventBus: FormComponentEventBus, // Provide the event bus service
         FormComponentFocusRequestCoordinator: FormComponentFocusRequestCoordinator,
         ConfirmationDialogService: ConfirmationDialogService,
+        GenerationProvenanceStoreService: {
+          provide: GenerationProvenanceStoreService,
+          useValue: {
+            byPointer: () => ({}),
+            clear: () => undefined,
+            load: async () => undefined,
+            markEdited: () => undefined,
+            markReviewed: async () => undefined,
+            setPending: () => undefined,
+          },
+        },
       },
       testConfig.providers ?? {}
     ),
+    // Feature children are declared by FormModule in production. Most focused
+    // form-field tests intentionally declare only the root/wrapper under test.
+    schemas: [CUSTOM_ELEMENTS_SCHEMA],
   }).compileComponents();
   return {
     configService: configService,

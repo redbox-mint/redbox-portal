@@ -1,16 +1,25 @@
 /**
  * Branding Configuration Defaults Interface
  * (sails.config.brandingConfigurationDefaults and sails.config.auth)
- * 
+ *
  * Default configuration for per-brand settings including auth, menus, panels.
  */
 
 import type { DoiPublishingConfigData } from '../configmodels/DoiPublishing';
 import type { RaidPublishingConfigData } from '../configmodels/RaidPublishing';
+import { DEFAULT_ADMIN_SIDEBAR_CONFIG, type AdminSidebarConfigData } from '../configmodels/AdminSidebarConfig';
 import { raid } from './raid.config';
 import { OniPublishing, type OniPublishingConfigData } from '../configmodels/OniPublishing';
 
-export interface BrandAuthLocalConfig {
+export interface UserPostHookConfig {
+    /** Per regular post hook absolute deadline in milliseconds, across onCreate/onUpdate.
+     * Positive integer <= 2147483647; omitted/invalid values use 30000.
+     * Does not apply to pre hooks or the background sequential postSync chain.
+     */
+    postHookTimeoutMs?: number;
+}
+
+export interface BrandAuthLocalConfig extends UserPostHookConfig {
     usernameField: string;
     passwordField: string;
     default?: {
@@ -23,7 +32,9 @@ export interface BrandAuthLocalConfig {
     hooks?: Record<string, unknown>;
 }
 
-export interface BrandAuthAafConfig {
+export interface BrandAuthAafConfig extends UserPostHookConfig {
+    /** AAF authentication request URL rendered by the login page. */
+    loginUrl?: string;
     defaultRole: string;
     attributesField: string;
     usernameField: string;
@@ -32,26 +43,33 @@ export interface BrandAuthAafConfig {
     templatePath: string;
 }
 
-export interface BrandAuthOidcConfig {
-    debugMode: boolean;
-    discoverAttemptsMax: number;
-    discoverFailureSleep: number;
-    defaultRole: string;
-    postLoginRedir: string;
-    claimMappings: Record<string, string>;
+export interface BrandAuthOidcConfig extends UserPostHookConfig {
+    identifier?: string;
+    debugMode?: boolean;
+    discoverAttemptsMax?: number;
+    discoverFailureSleep?: number;
+    defaultRole?: string;
+    postLoginRedir?: string;
+    claimMappings?: Record<string, string>;
+    claimMappingOptions?: {
+        /** Lowercase the mapped username before looking up or creating the user. */
+        usernameToLowercase?: boolean;
+    };
+    userInfoSource?: string;
     opts: {
-        issuer: string;
+        issuer: string | { issuer: string; [key: string]: unknown };
         client: {
             client_id: string;
-            client_secret: string;
-            redirect_uris: string[];
-            post_logout_redirect_uris: string[];
+            client_secret?: string;
+            redirect_uris?: string[];
+            post_logout_redirect_uris?: string[];
         };
-        params: {
-            scope: string;
+        params?: {
+            scope?: string;
+            claims?: Record<string, unknown>;
         };
     };
-    templatePath: string;
+    templatePath?: string;
 }
 
 export interface BrandAuthConfig {
@@ -59,11 +77,11 @@ export interface BrandAuthConfig {
     active: string[];
     local: BrandAuthLocalConfig;
     aaf: BrandAuthAafConfig;
-    oidc: BrandAuthOidcConfig;
+    oidc: BrandAuthOidcConfig | BrandAuthOidcConfig[];
 }
 
 export interface MenuItemConfig {
-    id: string;
+    id?: string;
     labelKey: string;
     href: string;
     requiresAuth?: boolean;
@@ -79,16 +97,16 @@ export interface BrandingMenuConfig {
 }
 
 export interface HomePanelItemConfig {
-    id: string;
+    id?: string;
     labelKey: string;
     href: string;
 }
 
 export interface BrandingHomePanelConfig {
-    id: string;
+    id?: string;
     titleKey: string;
     iconClass: string;
-    columnClass: string;
+    columnClass?: string;
     items: HomePanelItemConfig[];
 }
 
@@ -110,14 +128,8 @@ export interface AdminSidebarSectionConfig {
     items: AdminSidebarItemConfig[];
 }
 
-export interface BrandingAdminSidebarConfig {
-    header: {
-        titleKey: string;
-        iconClass: string;
-    };
-    sections: AdminSidebarSectionConfig[];
-    footerLinks: AdminSidebarItemConfig[];
-}
+// Runtime branding and the editor accept the same sidebar structure.
+export interface BrandingAdminSidebarConfig extends AdminSidebarConfigData {}
 
 export interface PathRuleConfig {
     path: string;
@@ -147,7 +159,7 @@ export interface BrandingConfigurationDefaultsConfig {
     homePanels: BrandingHomePanelsConfig;
     adminSidebar: BrandingAdminSidebarConfig;
     doiPublishing?: DoiPublishingConfigData;
-    figsharePublishing?: import('../configmodels/FigsharePublishing').FigsharePublishingConfigData;
+    figsharePublishing?: import('../configmodels/FigsharePublishing').FigsharePublishingConfigOverrides;
     raidPublishing?: RaidPublishingConfigData;
     oniPublishing?: OniPublishingConfigData;
 }
@@ -258,84 +270,10 @@ const defaultHomePanelsConfig: BrandingHomePanelsConfig = {
 };
 
 /**
- * Default admin sidebar configuration that mirrors the current static admin sidebar structure.
+ * Shared admin sidebar defaults, also used by the app-config editor.
  * This can be overridden per-brand via the admin UI or environment config.
  */
-const defaultAdminSidebarConfig: BrandingAdminSidebarConfig = {
-    header: {
-        titleKey: 'menu-admin',
-        iconClass: 'fa fa-cog'
-    },
-    sections: [
-        {
-            id: 'analyze',
-            titleKey: 'menu-analyze',
-            defaultExpanded: true,
-            items: [
-                { id: 'reports', labelKey: 'reports-heading', href: '/admin/reports' },
-                { id: 'harvest-runs', labelKey: 'menu-harvest-runs', href: '/admin/harvest-runs' },
-                { id: 'export', labelKey: 'menu-export', href: '/admin/export' },
-                { id: 'deleted', labelKey: 'deleted-records-heading', href: '/admin/deletedRecords' }
-            ]
-        },
-        {
-            id: 'system',
-            titleKey: 'menu-syssettings',
-            defaultExpanded: true,
-            requiredRoles: ['Admin'],
-            items: [
-                { id: 'roles', labelKey: 'menu-rolemgmt', href: '/admin/roles' },
-                { id: 'users', labelKey: 'menu-usermgmt', href: '/admin/users' },
-                { id: 'system-msg', labelKey: 'menu-systemmessages', href: '/admin/appconfig/edit/systemMessage' },
-                { id: 'web-analytics', labelKey: 'menu-webanalytics', href: '/admin/appconfig/edit/webAnalytics' },
-                { id: 'domains', labelKey: 'menu-authorizeddomainsemails', href: '/admin/appconfig/edit/authorizedDomainsEmails' },
-                { id: 'dashboard-config', labelKey: 'menu-dashboard-config', href: '/admin/dashboard-config' },
-                { id: 'named-query', labelKey: 'menu-named-query', href: '/admin/named-query' }
-            ]
-        },
-        {
-            id: 'navigation',
-            titleKey: 'menu-navigation',
-            defaultExpanded: true,
-            requiredRoles: ['Admin'],
-            items: [
-                { id: 'menu', labelKey: 'menu-menuconfiguration', href: '/admin/appconfig/edit/menu' },
-                { id: 'homepanels', labelKey: 'menu-homepanelsconfiguration', href: '/admin/appconfig/edit/homePanels' },
-                { id: 'adminsidebar', labelKey: 'menu-adminsidebarconfiguration', href: '/admin/appconfig/edit/adminSidebar' },
-                { id: 'siem', labelKey: 'menu-siemconfiguration', href: '/admin/siem' },
-                { id: 'figsharepublishing', labelKey: 'menu-figsharepublishingconfiguration', href: '/admin/appconfig/edit/figsharePublishing' },
-                { id: 'onipublishing', labelKey: 'menu-onipublishingconfiguration', href: '/admin/appconfig/edit/oniPublishing' }
-            ]
-        },
-        {
-            id: 'lookup',
-            titleKey: 'system-lookup-records',
-            defaultExpanded: true,
-            requiredRoles: ['Admin'],
-            items: [
-                { id: 'party', labelKey: 'system-lookup-record-item1', href: '/dashboard/party' },
-                { id: 'vocabulary', labelKey: 'menu-vocabulary-management', href: '/admin/vocabulary/manager' }
-            ]
-        },
-        {
-            id: 'integrations',
-            titleKey: 'menu-integrations',
-            defaultExpanded: true,
-            requiredRoles: ['Admin'],
-            items: [
-                {
-                    id: 'figshare-vocabularies',
-                    labelKey: 'menu-figshare-vocabularies',
-                    href: '/admin/integrations/figshare/vocabularies'
-                }
-            ]
-        }
-    ],
-    footerLinks: [
-        { id: 'branding', labelKey: 'admin-configure-branding', href: '/admin/branding' },
-        { id: 'translation', labelKey: 'admin-configure-translation', href: '/admin/translation' }
-    ]
-};
+const defaultAdminSidebarConfig: BrandingAdminSidebarConfig = DEFAULT_ADMIN_SIDEBAR_CONFIG;
 
 const DEFAULT_DOI_BASE_URL = 'https://api.test.datacite.org';
 const DEFAULT_DOI_USERNAME = '';
@@ -416,5 +354,5 @@ export const brandingConfigurationDefaults: Partial<BrandingConfigurationDefault
     adminSidebar: defaultAdminSidebarConfig,
     doiPublishing: defaultDoiPublishingConfig,
     raidPublishing: defaultRaidPublishingConfig,
-    oniPublishing: new OniPublishing()
+    oniPublishing: { ...new OniPublishing() }
 };

@@ -1,10 +1,11 @@
-const { portalFixture: fixture } = require("../../helpers/portalFixture.cjs");
-import { csrf } from '../../helpers/csrf';
+import { csrfToken } from '../helpers/admin-session';
 import { fixtureCreate, fixtureRemove } from '../../helpers/persistenceFixtures';
 import { Observable, of } from 'rxjs';
 import supertest from 'supertest';
 import { dataRecordProjectedMetadata, dataRecordProjectionForm } from '../../../packages/redbox-core/test/fixtures/metadata-projection.fixtures';
 import {
+  BrandingService as BrandingModule,
+  FormRecordConsistencyService as FormRecordConsistencyModule,
   FormsService as FormsModule,
 } from '@researchdatabox/redbox-core';
 import {
@@ -13,14 +14,25 @@ import {
   FormConfigFrame,
   FormValidatorSummaryErrors,
 } from '@researchdatabox/sails-ng-common';
-type BasicRedboxRecord = Parameters<import('../../../packages/redbox-core/src/forms/FormProjection').FormProjection['compareRecords']>[0];
-import { validateFormRecordValues } from '../../helpers/formValidation';
+import BasicRedboxRecord = FormRecordConsistencyModule.Services.BasicRedboxRecord;
 import { FormModel } from '@researchdatabox/redbox-core';
 
 let expect: Chai.ExpectStatic;
 import('chai').then(mod => (expect = mod.expect));
 
-type FormRecordConsistencyChange = import('@researchdatabox/sails-ng-common').RecordValueChange;
+const projection = () => sails.services.formrecordconsistencyservice as Pick<
+  FormRecordConsistencyModule.Services.FormRecordConsistency,
+  | 'buildDataModelDefaultForFormConfig'
+  | 'buildSchemaForFormConfig'
+  | 'compareRecords'
+  | 'mergeRecordClientFormConfig'
+  | 'mergeRecordMetadataPermitted'
+  | 'projectMetadataClientFormConfig'
+  | 'validateRecordValuesForFormConfig'
+>;
+type FormRecordConsistencyChange = FormRecordConsistencyModule.Services.FormRecordConsistencyChange;
+const formsService = () => sails.services.formsservice as Pick<FormsModule.Services.Forms, 'getFormByName'>;
+const brandingService = () => sails.services.brandingservice as Pick<BrandingModule.Services.Branding, 'getDefault'>;
 
 describe('The FormRecordConsistencyService', function () {
   const formConfigStandard: FormConfigFrame = {
@@ -54,12 +66,12 @@ describe('The FormRecordConsistencyService', function () {
   };
 
   it("returns permitted Data Locations and Data Manager from the browser metadata endpoint", async function () {
-    const agent = supertest.agent(fixture.server);
-    const loginCsrf = await csrf(agent);
+    const agent = supertest.agent(sails.hooks.http.app);
+    const loginCsrf = await csrfToken(agent);
     await agent
       .post("/user/login_local")
-      .set('X-CSRF-Token', loginCsrf)
       .set("X-Source", "jsclient")
+      .set("X-CSRF-Token", loginCsrf)
       .send({
         username: "admin",
         password: "rbadmin",
@@ -68,9 +80,9 @@ describe('The FormRecordConsistencyService', function () {
       })
       .expect(200);
 
-    const brand = fixture.services.BrandingService.getDefault();
+    const brand = brandingService().getDefault();
     const oid = `data-location-projection-${Date.now()}`;
-    const getFormByName = fixture.services.FormsService.getFormByName;
+    const getFormByName = formsService().getFormByName;
     try {
       await fixtureCreate("Record", {
         redboxOid: oid,
@@ -90,7 +102,7 @@ describe('The FormRecordConsistencyService', function () {
           viewRoles: [],
         },
       });
-      fixture.services.FormsService.getFormByName = function (formName, ...args) {
+      formsService().getFormByName = function (formName, ...args) {
         return formName === dataRecordProjectionForm.name
           ? of({ configuration: dataRecordProjectionForm })
           : getFormByName.call(this, formName, ...args);
@@ -103,7 +115,7 @@ describe('The FormRecordConsistencyService', function () {
 
       expect(response.body).to.deep.equal(dataRecordProjectedMetadata);
     } finally {
-      fixture.services.FormsService.getFormByName = getFormByName;
+      formsService().getFormByName = getFormByName;
       await fixtureRemove("Record", { redboxOid: oid });
     }
   });
@@ -168,7 +180,7 @@ describe('The FormRecordConsistencyService', function () {
         changed: undefined,
       },
     ];
-    const outcome = fixture.projection.compareRecords(original, changed);
+    const outcome = projection().compareRecords(original, changed);
     expect(outcome).to.eql(expected);
   });
 
@@ -384,7 +396,7 @@ describe('The FormRecordConsistencyService', function () {
           enabledValidationGroups: ['all'],
           componentDefinitions: args.componentDefinitions ?? [],
         };
-        const result = await fixture.projection.mergeRecordClientFormConfig(
+        const result = await projection().mergeRecordClientFormConfig(
           args.original,
           args.changed,
           clientFormConfig,
@@ -398,7 +410,7 @@ describe('The FormRecordConsistencyService', function () {
       const record = { prop1: 'value1' };
       const permittedChanges = { prop1: { prop2: { prop3: 'value1' } } };
       const func = function () {
-        fixture.projection.mergeRecordMetadataPermitted(record, record, permittedChanges, []);
+        projection().mergeRecordMetadataPermitted(record, record, permittedChanges, []);
       };
       expect(func).to.throw(Error, 'all definitions must have a property that is one');
     });
@@ -406,7 +418,7 @@ describe('The FormRecordConsistencyService', function () {
       const record = { prop1: 'value1' };
       const permittedChanges = { properties: { prop1: { wrong: 'wrong' } } };
       const func = function () {
-        fixture.projection.mergeRecordMetadataPermitted(record, record, permittedChanges, []);
+        projection().mergeRecordMetadataPermitted(record, record, permittedChanges, []);
       };
       expect(func).to.throw(Error, 'elements');
     });
@@ -465,7 +477,7 @@ describe('The FormRecordConsistencyService', function () {
         ],
       };
 
-      const projected = await fixture.projection.projectMetadataClientFormConfig(
+      const projected = await projection().projectMetadataClientFormConfig(
         {
           parent: {
             visible: 'included',
@@ -666,7 +678,7 @@ describe('The FormRecordConsistencyService', function () {
         },
         repeatable_1: [{ text_group_repeatable_1: 'hello world from repeating groups' }],
       };
-      const result = await fixture.projection.buildDataModelDefaultForFormConfig(formConfig, 'edit');
+      const result = await projection().buildDataModelDefaultForFormConfig(formConfig, 'edit');
       expect(result).to.eql(expected);
     });
   });
@@ -851,14 +863,14 @@ describe('The FormRecordConsistencyService', function () {
       const expected = [];
 
       let actual = null;
-      const oldFormServiceGetFormByName = fixture.services.FormsService.getFormByName;
+      const oldFormServiceGetFormByName = formsService().getFormByName;
       try {
-        fixture.services.FormsService.getFormByName = function (formName, editMode): Observable<any> {
+        formsService().getFormByName = function (formName, editMode): Observable<any> {
           return of({ configuration: formConfig });
         };
-        actual = await validateFormRecordValues(fixture, record);
+        actual = await projection().validateRecordValuesForFormConfig(record);
       } finally {
-        fixture.services.FormsService.getFormByName = oldFormServiceGetFormByName;
+        formsService().getFormByName = oldFormServiceGetFormByName;
       }
 
       expect(actual).to.eql(expected);
@@ -1159,14 +1171,14 @@ describe('The FormRecordConsistencyService', function () {
       ];
 
       let actual = null;
-      const oldFormServiceGetFormByName = fixture.services.FormsService.getFormByName;
+      const oldFormServiceGetFormByName = formsService().getFormByName;
       try {
-        fixture.services.FormsService.getFormByName = function (formName, editMode): Observable<any> {
+        formsService().getFormByName = function (formName, editMode): Observable<any> {
           return of({ configuration: formConfig });
         };
-        actual = await validateFormRecordValues(fixture, record);
+        actual = await projection().validateRecordValuesForFormConfig(record);
       } finally {
-        fixture.services.FormsService.getFormByName = oldFormServiceGetFormByName;
+        formsService().getFormByName = oldFormServiceGetFormByName;
       }
 
       const normalizeErrorResults = (results: any[]) => {
@@ -1382,7 +1394,7 @@ describe('The FormRecordConsistencyService', function () {
         },
       };
 
-      const actual = await fixture.projection.buildSchemaForFormConfig(formConfig, 'edit');
+      const actual = await projection().buildSchemaForFormConfig(formConfig, 'edit');
       expect(actual).to.eql(expected);
     });
   });
