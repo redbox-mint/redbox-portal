@@ -66,8 +66,13 @@ export function prismaVocabularyRepositories(
     if (page.limit !== undefined) query = query.limit(page.limit);
     return (await query.all().toArray()).map(row => decodeVocabulary<T>(collection, row, true)!);
   };
-  const one = async <T extends { id: string }>(collection: Collection, lookup: object): Promise<T | null> =>
-    decodeVocabulary<T>(collection, await client.orm[collection].where(where(collection, lookup)).first(), true);
+  const one = async <T extends { id: string }>(collection: Collection, lookup: object): Promise<T | null> => {
+    const criteria = vocabularyCriteria(collection, lookup);
+    // A string left by vocabularyId cannot match an entry ObjectId. Prisma would reject it before querying.
+    if (collection === 'vocabularyentry' && typeof criteria._id === 'string') return null;
+    const row = await client.orm[collection].where(prismaModelFilter(criteria)).first();
+    return decodeVocabulary<T>(collection, row, true);
+  };
   const count = async (collection: Collection, lookup: object): Promise<number> => {
     const objectIdFields = [
       '_id',
