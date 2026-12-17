@@ -821,8 +821,8 @@ export class NamedQueryEditorComponent extends BaseComponent implements OnDestro
     this.relatedGuidance = {};
     this.foreignFields = {};
     this.invalidateAssistance();
-    await this.refreshFields();
     this.draftChanged();
+    await this.refreshFields();
   }
 
   async refreshFields(): Promise<void> {
