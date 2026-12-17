@@ -257,7 +257,8 @@
     "typedoc": {
       "minimatch": "6.2.3"
     },
-    "unzipper": "0.12.5"
+    "unzipper": "0.12.5",
+    "vite": "8.4.4"
   },
   "devDependencies": {
     "@playwright/test": "1.66.0",
