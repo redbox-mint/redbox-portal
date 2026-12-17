@@ -2400,6 +2400,13 @@
                   "kind": "scalar"
                 }
               },
+              "articleKey": {
+                "nullable": true,
+                "type": {
+                  "codecId": "mongo/string@1",
+                  "kind": "scalar"
+                }
+              },
               "audit": {
                 "nullable": true,
                 "type": {
@@ -2418,6 +2425,13 @@
                 "nullable": true,
                 "type": {
                   "codecId": "mongo/json@1",
+                  "kind": "scalar"
+                }
+              },
+              "bindingConflict": {
+                "nullable": true,
+                "type": {
+                  "codecId": "mongo/bool@1",
                   "kind": "scalar"
                 }
               },
@@ -2519,6 +2533,13 @@
                   "kind": "scalar"
                 }
               },
+              "namespaceKey": {
+                "nullable": true,
+                "type": {
+                  "codecId": "mongo/string@1",
+                  "kind": "scalar"
+                }
+              },
               "nextActionAt": {
                 "nullable": true,
                 "type": {
@@ -2537,6 +2558,13 @@
                 "nullable": true,
                 "type": {
                   "codecId": "mongo/string@1",
+                  "kind": "scalar"
+                }
+              },
+              "pendingMetadata": {
+                "nullable": true,
+                "type": {
+                  "codecId": "mongo/json@1",
                   "kind": "scalar"
                 }
               },
@@ -2617,6 +2645,9 @@
                 "articleId": {
                   "field": "articleId"
                 },
+                "articleKey": {
+                  "field": "articleKey"
+                },
                 "audit": {
                   "field": "audit"
                 },
@@ -2625,6 +2656,9 @@
                 },
                 "binding": {
                   "field": "binding"
+                },
+                "bindingConflict": {
+                  "field": "bindingConflict"
                 },
                 "brandId": {
                   "field": "brandId"
@@ -2668,6 +2702,9 @@
                 "namespace": {
                   "field": "namespace"
                 },
+                "namespaceKey": {
+                  "field": "namespaceKey"
+                },
                 "nextActionAt": {
                   "field": "nextActionAt"
                 },
@@ -2676,6 +2713,9 @@
                 },
                 "oid": {
                   "field": "oid"
+                },
+                "pendingMetadata": {
+                  "field": "pendingMetadata"
                 },
                 "publication": {
                   "field": "publication"
@@ -11398,6 +11438,12 @@
                         "string"
                       ]
                     },
+                    "articleKey": {
+                      "bsonType": [
+                        "null",
+                        "string"
+                      ]
+                    },
                     "audit": {
                       "bsonType": [
                         "object",
@@ -11426,6 +11472,12 @@
                         "long",
                         "bool",
                         "null"
+                      ]
+                    },
+                    "bindingConflict": {
+                      "bsonType": [
+                        "null",
+                        "bool"
                       ]
                     },
                     "brandId": {
@@ -11536,6 +11588,12 @@
                         "string"
                       ]
                     },
+                    "namespaceKey": {
+                      "bsonType": [
+                        "null",
+                        "string"
+                      ]
+                    },
                     "nextActionAt": {
                       "bsonType": [
                         "null",
@@ -11552,6 +11610,18 @@
                       "bsonType": [
                         "null",
                         "string"
+                      ]
+                    },
+                    "pendingMetadata": {
+                      "bsonType": [
+                        "object",
+                        "array",
+                        "string",
+                        "double",
+                        "int",
+                        "long",
+                        "bool",
+                        "null"
                       ]
                     },
                     "publication": {
@@ -16589,7 +16659,7 @@
         "kind": "mongo-database"
       }
     },
-    "storageHash": "6386e19b2bb5b16fc12c5aef2b97ea9943d24312b68ec120646c258584017229"
+    "storageHash": "5af788f8946914259eb8f5b6ba5f452d9c21d9d0e4c82124d018dc97505eff98"
   },
   "capabilities": {},
   "extensions": {},

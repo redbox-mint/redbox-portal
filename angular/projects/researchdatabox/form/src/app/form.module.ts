@@ -46,7 +46,6 @@ import { RelatedObjectDataComponent } from './component/related-object-data.comp
 import { SaveButtonComponent } from './component/save-button.component';
 import { SaveStatusComponent } from './component/save-status.component';
 import { IntegrationStatusComponent } from './component/integration-status.component';
-import { VersionedPdfDownloadComponent } from './component/versioned-pdf-download.component';
 import { WorkspaceSelectorComponent } from './component/workspace.component';
 import { CancelButtonComponent } from './component/cancel-button.component';
 import { DeleteButtonComponent } from './component/delete-button.component';
@@ -118,7 +117,6 @@ declare const ngDevMode: boolean;
     GroupFieldComponent,
     SaveButtonComponent,
     SaveStatusComponent,
-    IntegrationStatusComponent,
     WorkspaceSelectorComponent,
     CancelButtonComponent,
     DeleteButtonComponent,
@@ -161,7 +159,7 @@ declare const ngDevMode: boolean;
     RedboxPortalCoreServicesModule,
     RedboxPortalRecordsModule,
     I18NextPipe,
-    VersionedPdfDownloadComponent,
+    IntegrationStatusComponent,
     BrowserAnimationsModule,
     BsDatepickerModule,
     TypeaheadModule,

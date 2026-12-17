@@ -86,6 +86,7 @@ body:has(.rb-admin .modal) > .modal-backdrop.show {
   // Fixed shell icons use the same Font Awesome Free artwork without loading the icon font.
   .rb-admin-icon { display: inline-block; width: 1em; height: 1em; fill: currentColor; vertical-align: -0.125em; flex-shrink: 0; }
   .rb-admin-sidebar-search :is(i, .rb-admin-icon) { position: absolute; left: 10px; top: 11px; color: var(--admin-muted); }
+  .rb-admin-sidebar-search input::placeholder { color: #606060; opacity: 1; }
   .rb-admin-sidebar-search input { padding: 7px 10px 7px 30px; font-size: 13px; }
   .rb-admin-sidebar-section { margin-top: 10px; }
   .rb-admin-sidebar-list { list-style: none; padding: 0; margin: 0; }
@@ -120,7 +121,7 @@ body:has(.rb-admin .modal) > .modal-backdrop.show {
     margin-bottom: 10px;
     ol { display: flex; flex-wrap: wrap; gap: 6px; list-style: none; padding: 0; margin: 0; }
     li + li::before { content: '/'; margin-right: 6px; }
-    a { color: var(--admin-muted); }
+    a { display: inline-flex; align-items: center; min-height: 24px; color: var(--admin-muted); }
   }
   .rb-admin-page-header {
     display: flex;

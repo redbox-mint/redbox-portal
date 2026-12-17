@@ -181,6 +181,7 @@ export const DEFAULT_FIGSHARE_IMPERSONATION: FigshareImpersonationConfig = {
 };
 
 export interface FigsharePublishingConfigData {
+  administrationEnabled?: boolean;
   processing?: FigshareProcessingConfig;
   impersonation?: FigshareImpersonationConfig;
   enabled: boolean;
@@ -288,6 +289,7 @@ function createDefaultBinding(path: string, defaultValue?: unknown): ValueBindin
 
 export class FigsharePublishing extends AppConfig implements FigsharePublishingConfigData {
   enabled = false;
+  administrationEnabled = false;
   processing = { ...DEFAULT_FIGSHARE_PROCESSING };
   impersonation = { ...DEFAULT_FIGSHARE_IMPERSONATION, operations: { ...DEFAULT_FIGSHARE_IMPERSONATION.operations } };
 
@@ -435,6 +437,7 @@ export class FigsharePublishing extends AppConfig implements FigsharePublishingC
   public static getFieldOrder(): string[] {
     return [
       'enabled',
+      'administrationEnabled',
       'processing',
       'impersonation',
       'connection',
@@ -543,6 +546,11 @@ export const FIGSHARE_PUBLISHING_SCHEMA = {
     enabled: {
       type: 'boolean',
       title: 'admin-config-label-enabled',
+      default: false,
+    },
+    administrationEnabled: {
+      type: 'boolean',
+      title: 'admin-config-label-figshare-administration',
       default: false,
     },
     processing: {

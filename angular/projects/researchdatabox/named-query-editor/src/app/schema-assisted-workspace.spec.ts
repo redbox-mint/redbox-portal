@@ -444,6 +444,83 @@ describe('Schema-assisted named query workspace behaviours', () => {
     expect(component.draft.name).toBe('new');
   });
 
+  function deadlineRefusal(): NamedQueryPreview {
+    const result = previewResult(false);
+    result.diagnostics = [
+      { ...diagnostic('definition', 'error'), code: 'PREVIEW_DEADLINE_UNSUPPORTED', reason: 'No database deadline.' },
+    ];
+    return result;
+  }
+
+  it('keeps a newer preview in flight when collection fields arrive', async () => {
+    const lookup = deferred<NamedQueryFieldDescription>();
+    const preview = deferred<NamedQueryPreview>();
+    api.fields.and.returnValue(lookup.promise);
+    api.preview.and.returnValue(preview.promise);
+    component.activeDatabaseBuffer.collectionName = 'user';
+    const change = component.collectionChanged();
+    const pending = component.preview();
+    lookup.resolve(fields('user', ''));
+    await change;
+    expect(component.previewing).toBeTrue();
+    const result = deadlineRefusal();
+    preview.resolve(result);
+    await pending;
+    expect(component.previewResult).toBe(result);
+    expect(component.diagnostics).toEqual(result.diagnostics);
+  });
+
+  it('keeps a completed preview refusal when collection fields fail', async () => {
+    const lookup = deferred<NamedQueryFieldDescription>();
+    api.fields.and.returnValue(lookup.promise);
+    const result = deadlineRefusal();
+    api.preview.and.resolveTo(result);
+    component.activeDatabaseBuffer.collectionName = 'user';
+    const change = component.collectionChanged();
+    await component.preview();
+    lookup.reject(new Error('fields unavailable'));
+    await change;
+    expect(component.assistanceError).toBeTruthy();
+    expect(component.previewResult).toBe(result);
+    expect(component.diagnostics).toEqual(result.diagnostics);
+  });
+
+  it('ignores a superseded collection response after a newer preview', async () => {
+    const lookup = deferred<NamedQueryFieldDescription>();
+    api.fields.and.returnValue(lookup.promise);
+    component.activeDatabaseBuffer.collectionName = 'user';
+    const old = component.collectionChanged();
+    api.fields.and.resolveTo(fields('record'));
+    component.activeDatabaseBuffer.collectionName = 'record';
+    await component.collectionChanged();
+    await component.preview();
+    const result = component.previewResult;
+    expect(result).not.toBeNull();
+    lookup.resolve(fields('user', ''));
+    await old;
+    expect(component.fieldDescription?.collectionName).toBe('record');
+    expect(component.previewResult).toBe(result);
+  });
+
+  it('schedules validation at collection selection and still invalidates preview on a genuine edit', async () => {
+    const lookup = deferred<NamedQueryFieldDescription>();
+    api.fields.and.returnValue(lookup.promise);
+    const schedule = spyOn(component, 'scheduleValidation').and.callThrough();
+    component.activeDatabaseBuffer.collectionName = 'user';
+    const change = component.collectionChanged();
+    expect(component.dirty).toBeTrue();
+    expect(schedule).toHaveBeenCalledTimes(1);
+    await component.preview();
+    lookup.resolve(fields('user', ''));
+    await change;
+    expect(schedule).toHaveBeenCalledTimes(1);
+    expect(component.previewResult).not.toBeNull();
+    component.activeDatabaseBuffer.mongoQuery = { username: 'example' };
+    component.draftChanged();
+    expect(component.previewResult).toBeNull();
+    expect(schedule).toHaveBeenCalledTimes(2);
+  });
+
   it('ignores stale field responses after guidance changes, including stale errors', async () => {
     const slow = deferred<NamedQueryFieldDescription>();
     api.fields.and.returnValue(slow.promise);

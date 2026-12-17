@@ -1,3 +1,4 @@
+import * as adminSession from '../../src/policies/figshareAdminSession';
 import { adminDashboard } from '../../src/config/adminDashboard.config';
 import { GenerationError } from '../../src/model/generation';
 import { getEffectiveRelatedClientForm } from '../../src/related-records/effective-form';
@@ -3423,6 +3424,53 @@ describe('RecordController getWorkflowSteps', () => {
       expect(sendResp.firstCall.args[2]).not.to.have.property('meta');
       expect(resolveCreateLaunches.called).to.equal(false);
     });
+  });
+
+  it('offers Figshare administration only for editable, viewable records inside the authorised integration scope', async function () {
+    const enabled = sinon.stub(adminSession, 'canShowFigshareAdministration').resolves(true);
+    const type = RecordTypesService.get as sinon.SinonStub;
+    const form = { name: 'dataset-draft', configuration: { type: 'dataset', componentDefinitions: [] } };
+    (FormsService.getForm as sinon.SinonStub).resolves(form);
+    (FormsService.buildClientFormConfig as sinon.SinonStub).resolves(form.configuration);
+    (FormsService.discoverValidationOperations as sinon.SinonStub).resolves([]);
+    Reflect.set(sails, 'services', { formpayloadprehydrateservice: { build: sinon.stub().resolves({}) } });
+    const record = { redboxOid: 'oid-1', metaMetadata: { brandId: 'brand-1', type: 'dataset', form: form.name }, metadata: {} };
+    (controller.recordsService.getMeta as sinon.SinonStub).resolves(record);
+    Object.assign(controller.recordsService, { getRecordFormFingerprint: sinon.stub().resolves('fingerprint') });
+    const req = {
+      param: (key: string) => key === 'oid' ? record.redboxOid : undefined,
+      query: { edit: 'true', apiVersion: '2.0', figshareAdministration: true },
+      session: { branding: 'default' }, user: { roles: [{ id: 'admin', name: 'Admin', branding: 'brand-1' }] },
+    } as unknown as Sails.Req;
+    const json = sinon.stub().returnsThis();
+    const res = { status: sinon.stub().returnsThis(), json, set: sinon.stub() } as unknown as Sails.Res;
+    async function check(visible: boolean) {
+      await controller.getForm(req, res);
+      const { data, meta } = json.lastCall.args[0];
+      expect(data).to.deep.equal(form.configuration);
+      if (visible) expect(meta.figshareAdministration).to.equal(true);
+      else expect(meta).not.to.have.property('figshareAdministration');
+    }
+    type.returns(of({ name: 'dataset' }));
+    await check(true);
+    enabled.resolves(false);
+    await check(false);
+    enabled.resolves(true);
+    type.returns(of({ integrationStatus: { action: 'export' } }));
+    await check(false);
+    type.returns(of({ integrationStatus: { roles: ['Reviewer'] } }));
+    Reflect.set(RolesService, 'getRole', () => ({ id: 'reviewer' }));
+    await check(false);
+    type.returns(of({ name: 'dataset' }));
+    record.metaMetadata.brandId = 'other';
+    await check(false);
+    record.metaMetadata.brandId = 'brand-1';
+    (controller.recordsService.hasViewAccess as sinon.SinonStub).returns(false);
+    await check(false);
+    req.query.edit = 'false';
+    (controller.recordsService.hasViewAccess as sinon.SinonStub).returns(true);
+    (controller.recordsService.hasEditAccess as sinon.SinonStub).returns(false);
+    await check(false);
   });
 
   for (const roleNames of [undefined, [], ['Researcher'], ['Admin', 'Librarians']]) {
