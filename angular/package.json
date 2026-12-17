@@ -148,6 +148,7 @@
     "body-parser@2": "2.4.0",
     "glob@>=9 <14": "14.0.9",
     "http-proxy-middleware@4": "4.2.2",
-    "terser": "5.51.4"
+    "terser": "5.51.4",
+    "vite": "8.4.4"
   }
 }
