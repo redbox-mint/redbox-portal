@@ -298,14 +298,23 @@ describe('Injected PathRules', function () {
       }
     });
 
-    it('compiles all 107 configured rules and retains the Librarian metadata grant', async function () {
+    it('compiles all 108 configured rules and retains the Librarian metadata grant', async function () {
       const configured = auth.rules.map(rule => ({ ...rule, role: { id: rule.role }, branding }));
       read.resolves(configured);
-      assert.equal((await service.loadRules()).length, 107);
+      assert.equal((await service.loadRules()).length, 108);
       const matches = service.getRulesFromPath('/brand1/rdmp/recordmeta/example', branding);
       assert.ok(matches);
       assert(service.canWrite(matches, [{ id: 'Librarians' }], branding.name));
       assert(!service.canRead(matches, [{ id: 'Guest' }], branding.name));
+
+      const path = '/:branding/:portal/api/figshare-admin(/*)';
+      const adminMatches = service.getRulesFromPath('/brand1/rdmp/api/figshare-admin/preview', branding);
+      assert.ok(adminMatches);
+      const figshare = adminMatches.filter(rule => rule.path === path);
+      assert.deepEqual(figshare, [{ path, role: { id: 'Admin' }, branding, can_update: true }]);
+      assert(service.canWrite(figshare, [{ id: 'Admin' }], branding.name));
+      assert(!service.canWrite(figshare, [{ id: 'Librarians' }], branding.name));
+      assert(!service.canWrite(figshare, [{ id: 'Admin' }], 'other'));
       sinon.assert.calledOnce(read);
     });
   });

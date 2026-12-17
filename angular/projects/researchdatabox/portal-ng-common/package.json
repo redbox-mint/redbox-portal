@@ -3,6 +3,8 @@
   "version": "0.0.1",
   "files": [
     "README.md",
+    "fesm2022",
+    "types",
     "src",
     "!src/**/*.spec.ts",
     "ng-package.json",

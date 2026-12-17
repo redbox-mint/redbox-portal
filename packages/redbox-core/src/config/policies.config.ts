@@ -65,6 +65,13 @@ export function buildContractApiPolicies(
   apiRoutes: readonly ApiRouteDefinition[] = registerCoreApiRoutes()
 ): PoliciesConfig {
   return apiRoutes.reduce((acc, route) => {
+    if (route.controller === 'webservice/FigshareAdminController') {
+      // Never allow bearer authentication to promote a request to a session.
+      const chain = ['noCache', 'figshareAdminSession',
+        ...apiValidationPolicies.filter(policy => policy !== 'isWebServiceAuthenticated')];
+      acc[route.controller] = { ...(acc[route.controller] as ControllerPolicies), '*': chain, [route.action]: chain };
+      return acc;
+    }
     const controllerPolicies = acc[route.controller] as ControllerPolicies | undefined;
     acc[route.controller] = {
       '*': ['GenerationModelAdminController', 'GenerationProfileAdminController'].includes(route.controller) ? generationModelAdminPolicies : noCachePlusDefaultPolicies,
@@ -159,6 +166,11 @@ export const policies: PoliciesConfig = {
     renderFont: ['contentSecurityPolicy'],
   },
   ...contractApiPolicies,
+  AdminController: {
+    ...(contractApiPolicies.AdminController as ControllerPolicies),
+    figshareSyncIndex: ['noCache', 'figshareAdminSession',
+      ...defaultPolicies.filter(policy => policy !== 'isWebServiceAuthenticated')],
+  },
   GenerationProfileAdminController: {
     ...(contractApiPolicies.GenerationProfileAdminController as ControllerPolicies),
     page: ['noCache', ...defaultPolicies.filter(policy => policy !== 'isWebServiceAuthenticated'), 'generationModelAdmin'],
