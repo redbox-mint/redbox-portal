@@ -1,3 +1,4 @@
+import type { SecurityEventRow } from '../../src/persistence/siem/SiemRepository';
 import { createServer, type Server } from 'node:http';
 import { randomUUID } from 'node:crypto';
 import { MongoClient, type Db } from 'mongodb';
@@ -12,8 +13,8 @@ let owner: Sails.Application;
 let repository: import('../../src/persistence/siem/SiemRepository').SiemRepository;
 import { installSiemRepositoryStub } from './siemRepositoryStub';
 import * as sinon from 'sinon';
-const claimDelivery = (event: SecurityEventAttributes, ms: number) => repository.claimDelivery(event, ms);
-const saveDelivery = (event: SecurityEventAttributes, values: object) => repository.saveDelivery(event, values);
+const claimDelivery = (event: SecurityEventRow, ms: number) => repository.claimDelivery(event, ms);
+const saveDelivery = (event: SecurityEventRow, values: Record<string, unknown>) => repository.saveDelivery(event, values);
 import { DEFAULT_SIEM_DELIVERY, DEFAULT_SIEM_REDACTION } from '../../src/configmodels/SiemConfiguration';
 import type { SiemDestinationConfig } from '../../src/configmodels/SiemConfiguration';
 import type { SecurityEventAttributes } from '../../src/persistence/rows';
@@ -286,7 +287,7 @@ describe('SIEM receiver and delivery regression tests', function () {
       const event = sample();
       await db.collection('securityevent').insertOne(event);
       const claims = await Promise.all(Array.from({ length: 20 }, () => claimDelivery(event, 30000)));
-      const owners = claims.filter((claim): claim is SecurityEventAttributes => claim !== null);
+      const owners = claims.filter((claim): claim is SecurityEventRow => claim !== null);
       expect(owners).to.have.length(1);
       await db
         .collection('securityevent')

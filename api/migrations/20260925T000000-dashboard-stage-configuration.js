@@ -13,10 +13,12 @@
 module.exports = {
   name: '20260925T000000-dashboard-stage-configuration',
   up: async ({ context: owner } = {}) => {
-    const service = owner && owner.dashboardConfig;
+    const service = owner?.dashboardConfig ?? owner?.services?.dashboardconfigservice;
     if (!service || typeof service.migrateLegacyConfiguration !== 'function') {
-      throw new Error('DashboardConfigService is not available; supply the initialized dashboardConfig dependency.');
+      throw new Error(
+        'DashboardConfigService is not available; supply dashboardConfig or initialize the Sails service.'
+      );
     }
     await service.migrateLegacyConfiguration();
-  }
+  },
 };

@@ -1,20 +1,18 @@
+import { bindNodeCallback, bindCallback, Observable, defer } from 'rxjs';
+import { CoreBase } from './CoreBase';
 import { convertToType } from './utilities/convertToType';
 import { metTriggerCondition } from './utilities/metTriggerCondition';
-import { bindNodeCallback, bindCallback, Observable, defer } from 'rxjs';
-
-import * as _ from 'lodash';
-import { CoreBase } from './CoreBase';
-import { recordServiceChronicle } from './utilities/serviceChronicle';
+import { recordServiceChronicleWithLogger } from './utilities/serviceChronicle';
 
 // Type alias for query objects used with RxJS bindings
 type QueryObject = object;
 
 export namespace Services.Core {
   /**
-   * Shared Observable and logging utilities for explicitly constructed services.
+   * Base contract for services exposed through ReDBox loader-generated Sails shims.
    *
-   * @extensionPoint Services may extend this utility class with an injected logger; application factories own their dependencies and lifecycle.
-   * @remarks Constructors are synchronous. Application modules await initialization before activation.
+   * @extensionPoint Hook services extend this class and list every public shim method in `_exportedMethods`; overrides should retain inherited exported methods when adding new ones.
+   * @remarks Constructors run before Sails is guaranteed to exist. Sails-dependent setup belongs in `init()`. With an injected logger, the application owns initialization and dynamic imports.
    * @see https://github.com/redbox-mint/redbox-portal/wiki/Services-Architecture
    */
   export class Service extends CoreBase {
@@ -22,7 +20,11 @@ export namespace Services.Core {
      * Default exported methods.
      * These methods will be accessible.
      */
-    private _defaultExportedMethods: string[] = ['convertToType'];
+    private _defaultExportedMethods: string[] = [
+      // Sails controller custom config.
+      '_config',
+      'convertToType',
+    ];
 
     protected logHeader: string = '';
 
@@ -38,7 +40,7 @@ export namespace Services.Core {
       errors: unknown[] = [],
       level: 'debug' | 'info' | 'warn' = 'debug'
     ): void {
-      recordServiceChronicle(this.logger, info, errors, level);
+      recordServiceChronicleWithLogger(() => this.logger, info, errors, level);
     }
 
     /**
@@ -72,7 +74,12 @@ export namespace Services.Core {
       this.getObservable(q).subscribe(successFn, errorFn);
     }
 
-    /** Optional synchronous setup hook; async lifecycle belongs to the owning application module. */
+    /**
+     * Initialization method called during bootstrap for services that need to register
+     * hooks or perform other setup after Sails is available.
+     * Override in subclass to implement custom initialization logic.
+     * Called by coreBootstrap() for all services loaded via redbox-loader shims.
+     */
     public init(): void {
       // Override in sub class as needed
     }
@@ -84,21 +91,47 @@ export namespace Services.Core {
      */
     public exports(): Record<string, unknown> {
       const exportedMethods: Record<string, unknown> = {};
-      const methods = this._defaultExportedMethods.concat(this._exportedMethods);
-      const service = this as Record<string, unknown>;
-      for (const methodName of methods) {
-        const member = service[methodName];
-        if (methodName.startsWith('_')) {
-          this.logger.error(
-            `The service method "${methodName}" is not public and cannot be exported from ${this.constructor?.name}`
-          );
-        } else if (member === undefined) {
-          this.logger.error(`The service method "${methodName}" does not exist on ${this.constructor?.name}`);
-        } else {
-          exportedMethods[methodName] = _.isFunction(member) ? member.bind(this) : member;
+      if (process.env["sails_redbox__mochaTesting"] === "true") {
+        // Hook overrides can add several levels above a core service. Test
+        // exports must retain inherited methods just as production exports do.
+        const seen = new Set(['constructor']);
+        let owner: object | null = this;
+        while (owner && owner !== Object.prototype) {
+          for (const property of Object.getOwnPropertyNames(owner)) {
+            if (seen.has(property)) continue;
+            // Even an accessor or data field shadows a method higher in the chain.
+            seen.add(property);
+            const value = Object.getOwnPropertyDescriptor(owner, property)?.value;
+            if (typeof value === 'function') exportedMethods[property] = value.bind(this);
+          }
+          owner = Object.getPrototypeOf(owner);
+        }
+        this.logAtLevel('error', 'Exported Methods for Mocha Testing: ', exportedMethods);
+      } else {
+        // Merge default array and custom array from child.
+        const methods = this._defaultExportedMethods.concat(this._exportedMethods);
+        for (const methodName of methods) {
+          if (methodName === 'constructor' || (methodName.startsWith('_') && methodName !== '_config')) {
+            this.logAtLevel(
+              'error',
+              `The service method "${methodName}" is not public and cannot be exported from ${this.constructor?.name}`
+            );
+            continue;
+          }
+          let owner: object | null = this;
+          while (owner && owner !== Object.prototype && !Object.hasOwn(owner, methodName)) {
+            owner = Object.getPrototypeOf(owner);
+          }
+          const member = owner && owner !== Object.prototype
+            ? Object.getOwnPropertyDescriptor(owner, methodName)?.value
+            : undefined;
+          if (member !== undefined) {
+            exportedMethods[methodName] = typeof member === 'function' ? member.bind(this) : member;
+          } else if (methodName !== '_config') {
+            this.logAtLevel('error', `The service method "${methodName}" does not exist on ${this.constructor?.name}`);
+          }
         }
       }
-
       return exportedMethods;
     }
 
@@ -118,7 +151,7 @@ export namespace Services.Core {
       options: Record<string, unknown>,
       user?: unknown
     ): string {
-      if (!user) this.logger.trace('No user in metTriggerCondition');
+      if (!user) this.logAtLevel('trace', 'No user in metTriggerCondition');
       return metTriggerCondition(oid, record, options, user);
     }
 

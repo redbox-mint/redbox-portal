@@ -114,6 +114,9 @@ module.exports = {
       modelClass: 'SimpleInputModel',
     });
 
+    if (Number.isInteger(fieldConfig.maxLength) && fieldConfig.maxLength > 0) {
+      componentDefinition.component.config.maxLength = fieldConfig.maxLength;
+    }
     if (fieldConfig.maxLength > 0) {
       _.set(componentDefinition, 'model.config.validators', [
         { name: 'maxLength', message: '', config: { maxLength: fieldConfig.maxLength } },
@@ -413,9 +416,17 @@ module.exports = {
     return componentDefinition;
   },
   SaveButton: field => {
-    let componentDefinition = createBaseComponent({
+    const definition = field?.definition ?? {};
+    const componentConfig = {};
+    for (const key of ['disableWhenInvalid', 'disableWhenPristine']) {
+      if (definition[key] !== undefined) {
+        componentConfig[key] = definition[key];
+      }
+    }
+    const componentDefinition = createBaseComponent({
       field,
       componentClass: 'SaveButtonComponent',
+      componentConfig,
     });
     _.unset(componentDefinition, 'layout');
     return componentDefinition;

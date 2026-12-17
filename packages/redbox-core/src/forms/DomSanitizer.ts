@@ -1,14 +1,17 @@
 import _ from 'lodash';
 import type { ILogger } from '@researchdatabox/sails-ng-common';
-import { safeSvgUriRegexp, type DomPurifyConfig } from '../config/dompurify.config';
+import { type DomPurifyConfig, safeSvgUriRegexp } from '../config/dompurify.config';
 import domPurify = require('dompurify');
 import { Buffer } from 'node:buffer';
 export interface DomSanitizerInput {
   readonly config: { readonly record?: unknown; readonly dompurify?: DomPurifyConfig };
   readonly log: ILogger;
+  readonly sharedPurifier?: () => DomPurifyInstance;
+  readonly freshPurifier?: () => DomPurifyInstance;
 }
-type DomPurifyInstance = {
+export type DomPurifyInstance = {
   sanitize: (input: string, config?: Record<string, unknown>) => string;
+  removed?: unknown[];
   addHook: (hook: string, cb: (...args: unknown[]) => void) => void;
   removeHook: (hook: string) => void;
 };
@@ -54,6 +57,28 @@ const isDomPurifyConfig = (candidate: unknown): candidate is DomPurifyConfig => 
   }
   const record = candidate as Record<string, unknown>;
   return typeof record.profiles === 'object' && record.profiles !== null;
+};
+
+// Direct Sails profiles bypass the portal loader. Keep its URI data constraints here
+// and let DOMPurify use its default for malformed legacy values.
+const compileUriRule = (rule: unknown): RegExp | undefined => {
+  if (rule instanceof RegExp) return rule;
+  if (!rule || typeof rule !== 'object' || Array.isArray(rule)) return undefined;
+  const prototype = Object.getPrototypeOf(rule);
+  if (prototype !== Object.prototype && prototype !== null) return undefined;
+  if (Reflect.ownKeys(rule).some((key) => key !== 'source' && key !== 'flags')) return undefined;
+
+  const source: unknown = Object.getOwnPropertyDescriptor(rule, 'source')?.value;
+  const flagsProperty = Object.getOwnPropertyDescriptor(rule, 'flags');
+  if (flagsProperty && !('value' in flagsProperty)) return undefined;
+  const flags: unknown = flagsProperty?.value;
+  if (typeof source !== 'string' || source.length > 4096) return undefined;
+  if (flags !== undefined && (typeof flags !== 'string' || !/^[dimsuv]*$/.test(flags))) return undefined;
+  try {
+    return new RegExp(source, flags);
+  } catch {
+    return undefined;
+  }
 };
 
 export namespace Services {
@@ -107,6 +132,7 @@ export namespace Services {
    * Available profiles:
    * - 'svg': Strict SVG sanitization for user-uploaded SVG files
    * - 'html': General HTML content sanitization for rich text
+   * - 'email': Email formatting with remote images and restricted URLs
    * - 'minimal': Light sanitization for trusted content
    *
    * Usage:
@@ -124,6 +150,7 @@ export namespace Services {
     private purifier?: DomPurifyInstance;
     public constructor(private readonly input: DomSanitizerInput) {}
     private createPurifier(): DomPurifyInstance {
+      if (this.input.freshPurifier) return this.input.freshPurifier();
       if (!this.window) {
         const { JSDOM } = require('jsdom') as typeof import('jsdom');
         this.window = new JSDOM('', { pretendToBeVisual: true }).window;
@@ -131,7 +158,10 @@ export namespace Services {
       return domPurify(this.window) as unknown as DomPurifyInstance;
     }
     public getPurifier(): DomPurifyInstance {
-      return (this.purifier ??= this.createPurifier());
+      return this.input.sharedPurifier?.() ?? (this.purifier ??= this.createPurifier());
+    }
+    public getSanitizerState(): 'cold' | 'warm' {
+      return this.purifier ? 'warm' : 'cold';
     }
     public async close(): Promise<void> {
       this.purifier = undefined;
@@ -164,11 +194,72 @@ export namespace Services {
       }
     }
 
+    /** Strict email profile with attribute-specific URL checks (DOMPurify permits data images by default). */
+    sanitizeEmail(
+      content: string,
+      includeRemovals = false,
+    ): { sanitized: string; removed: boolean; removals?: Array<{ element?: string; attribute?: string }> } {
+      if (typeof content !== 'string') throw new Error('Content must be a string');
+      if (!this.input.config.dompurify?.profiles?.email) throw new Error('DOMPurify email profile is required');
+      const instance = this.createPurifier();
+      let removed = false;
+      const removals: Array<{ element?: string; attribute?: string }> = [];
+      // Names only: no attribute values, node text, URLs, or serialized markup.
+      const safeName = (name: string | undefined) =>
+        name && /^[a-z][a-z0-9:-]{0,63}$/i.test(name) ? name.toLowerCase() : 'other';
+      instance.addHook('uponSanitizeAttribute', (node: unknown, event: unknown) => {
+        const attribute = event as { attrName: string; attrValue: string; keepAttr: boolean };
+        const name = attribute.attrName.toLowerCase();
+        const value = attribute.attrValue.trim();
+        const tag = (node as { tagName?: string }).tagName?.toLowerCase();
+        const unsafe = name.startsWith('on') ||
+          (name === 'href' && (tag !== 'a' || !/^(?:https?:\/\/|mailto:)/i.test(value))) ||
+          (name === 'src' && (tag !== 'img' || !/^https?:\/\//i.test(value))) ||
+          // Keep inline presentation, but no CSS execution, escapes or resource loading.
+          (name === 'style' &&
+            /url\s*\(|(?:image-set|image|src|expression)\s*\(|(?:javascript|vbscript|data)\s*:|@|\\|\/\*|behavior\s*:|-moz-binding/i
+              .test(value));
+        if (unsafe) {
+          attribute.keepAttr = false;
+          removed = true;
+          removals.push({ element: safeName(tag), attribute: safeName(name) });
+        }
+      });
+      try {
+        const sanitized = String(instance.sanitize(content, this.getDOMPurifyConfig('email')));
+        // DOMPurify records its parser-created BODY wrapper as removed when
+        // BODY is absent from ALLOWED_TAGS. Attribute removals on that wrapper
+        // still count; serialization/HTML normalization alone does not.
+        const removedContent = instance.removed?.some((entry) => {
+          const removal = entry as { element?: { tagName?: string }; attribute?: unknown };
+          return removal.attribute || removal.element?.tagName !== 'BODY';
+        });
+        for (const entry of instance.removed ?? []) {
+          const item = entry as {
+            element?: { tagName?: string };
+            attribute?: { name?: string };
+            from?: { tagName?: string };
+          };
+          if (item.attribute) {
+            removals.push({ element: safeName(item.from?.tagName), attribute: safeName(item.attribute.name) });
+          } else if (item.element?.tagName !== 'BODY') removals.push({ element: safeName(item.element?.tagName) });
+        }
+        const unique = [...new Map(removals.map((item) => [JSON.stringify(item), item])).values()];
+        return {
+          sanitized,
+          removed: removed || Boolean(removedContent),
+          ...(includeRemovals ? { removals: unique } : {}),
+        };
+      } finally {
+        instance.removeHook('uponSanitizeAttribute');
+      }
+    }
+
     /**
      * Get DOMPurify configuration for the specified profile.
      * @param profileName - The configuration profile to use (defaults to 'svg')
      */
-    private getDOMPurifyConfig(profileName: string = 'svg') {
+    public getDOMPurifyConfig(profileName: string = 'svg') {
       const rawConfig = _.get(this.input.config, 'dompurify', {});
       const dompurifyConfig = isDomPurifyConfig(rawConfig)
         ? rawConfig
@@ -181,25 +272,23 @@ export namespace Services {
 
       if (!profile) {
         this.input.log.error(
-          `DomSanitizerService: DOMPurify profile '${profileName}' not found and no fallback available`
+          `DomSanitizerService: DOMPurify profile '${profileName}' not found and no fallback available`,
         );
         throw new Error(`DOMPurify configuration profile '${profileName}' not found`);
       }
 
       // Merge profile settings with global settings
-      return {
-        ...globalSettings,
-        ...profile,
-        ...(profile.ALLOWED_URI_REGEXP && !(profile.ALLOWED_URI_REGEXP instanceof RegExp)
-          ? { ALLOWED_URI_REGEXP: new RegExp(profile.ALLOWED_URI_REGEXP.source, profile.ALLOWED_URI_REGEXP.flags) }
-          : {}),
-      };
+      const config = { ...globalSettings, ...profile };
+      if (Object.prototype.hasOwnProperty.call(profile, 'ALLOWED_URI_REGEXP')) {
+        config.ALLOWED_URI_REGEXP = compileUriRule(config.ALLOWED_URI_REGEXP);
+      }
+      return config;
     }
 
     /**
      * Validate href/xlink:href attributes to ensure they are safe.
      */
-    private validateHrefAttributes(svg: string): { valid: boolean; errors: string[] } {
+    public validateHrefAttributes(svg: string): { valid: boolean; errors: string[] } {
       const errors: string[] = [];
 
       // Match href attributes with both quoted and unquoted values
@@ -239,7 +328,7 @@ export namespace Services {
       }
 
       // Check for null bytes and other control characters
-      const containsControlCharacters = Array.from(svg).some(char => {
+      const containsControlCharacters = Array.from(svg).some((char) => {
         const code = char.charCodeAt(0);
         return (code >= 0 && code <= 8) || code === 11 || code === 12 || (code >= 14 && code <= 31) || code === 127;
       });
@@ -318,7 +407,7 @@ export namespace Services {
           }
           if (node.attributes) {
             const attrs = Array.from(node.attributes);
-            attrs.forEach(attr => {
+            attrs.forEach((attr) => {
               if (attr.name.toLowerCase().startsWith('on')) {
                 node.removeAttribute(attr.name);
                 warnings.push('event-handlers-removed');
@@ -368,7 +457,7 @@ export namespace Services {
           { pattern: /on\w+\s*=/gi, error: 'event-handler-found' },
         ];
 
-        dangerousPatterns.forEach(check => {
+        dangerousPatterns.forEach((check) => {
           if (check.pattern.test(working)) {
             errors.push(check.error);
             // Remove the dangerous content
@@ -404,7 +493,7 @@ export namespace Services {
       }
     }
 
-    private inspectSvgStructure(svg: string): { maxDepth: number; totalElements: number } {
+    public inspectSvgStructure(svg: string): { maxDepth: number; totalElements: number } {
       const tagRegex = /<\s*(\/)?\s*([a-zA-Z][\w:.-]*)([^>]*)>/g;
       let depth = 0;
       let maxDepth = 0;

@@ -15,11 +15,13 @@ export interface SolrCoreOptions {
 export interface SolrFieldDefinition {
     name: string;
     type: string;
-    indexed: boolean;
-    stored: boolean;
+    indexed?: boolean;
+    stored?: boolean;
     multiValued?: boolean;
     required?: boolean;
     docValues?: boolean;
+    /** Applied by Solr when omitted; prefix companions must not define a default. */
+    default?: string | number | boolean;
 }
 
 export interface SolrCopyFieldDefinition {
@@ -53,16 +55,24 @@ export interface SolrPreIndexFlattenConfig {
     special?: SolrPreIndexFlattenSpecial[];
 }
 
+export interface SolrPreIndexJsonStringConfig {
+    source: string;
+    /** Destination path; defaults to the source path when omitted. */
+    dest?: string;
+}
+
 export interface SolrPreIndexConfig {
+    template?: Array<{ source?: string; dest?: string; template: string }>;
+    jsonString?: SolrPreIndexJsonStringConfig[];
     move?: SolrPreIndexMoveConfig[];
     copy?: SolrPreIndexCopyConfig[];
     flatten?: SolrPreIndexFlattenConfig;
 }
 
 export interface SolrCoreSchema {
-    'add-field': SolrFieldDefinition[];
-    'add-dynamic-field': SolrFieldDefinition[];
-    'add-copy-field': SolrCopyFieldDefinition[];
+    'add-field'?: SolrFieldDefinition[];
+    'add-dynamic-field'?: SolrFieldDefinition[];
+    'add-copy-field'?: SolrCopyFieldDefinition[];
 }
 
 export interface SolrCoreConfig {
@@ -83,7 +93,22 @@ export interface SolrSearchConfig {
     };
 }
 
-export const solr: SolrSearchConfig = {
+// A fresh namespace leaves previously indexed field/DocValues layouts intact.
+// Index jobs must wait for verified schema initialization before sending these.
+// Existing documents require index-only reprocessing.
+export const SOLR_EXACT_ACL_VERSION = '1';
+export const SOLR_EXACT_ACL_FIELDS: SolrFieldDefinition[] = [
+    { name: 'redbox_acl2_view', type: 'string', indexed: true, stored: true, multiValued: true, docValues: false },
+    { name: 'redbox_acl2_edit', type: 'string', indexed: true, stored: true, multiValued: true, docValues: false },
+    { name: 'redbox_acl2_view_roles', type: 'string', indexed: true, stored: true, multiValued: true, docValues: false },
+    { name: 'redbox_acl2_edit_roles', type: 'string', indexed: true, stored: true, multiValued: true, docValues: false },
+    { name: 'redbox_acl2_brand', type: 'string', indexed: true, stored: true, multiValued: false, docValues: false },
+    { name: 'redbox_acl2_version', type: 'string', indexed: true, stored: true, multiValued: false, docValues: false }
+];
+
+// The shipped default core always provides all three lists.
+type DefaultSolrCore = SolrCoreConfig & { schema: Required<SolrCoreSchema> };
+export const solr: SolrSearchConfig & { cores: { default: DefaultSolrCore } } = {
     createOrUpdateJobName: 'SolrSearchService-CreateOrUpdateIndex',
     deleteJobName: 'SolrSearchService-DeleteFromIndex',
     maxWaitTries: 12,
@@ -97,6 +122,7 @@ export const solr: SolrSearchConfig = {
             },
             schema: {
                 'add-field': [
+                    ...SOLR_EXACT_ACL_FIELDS.map(field => ({ ...field })),
                     { name: 'full_text', type: 'text_general', indexed: true, stored: false, multiValued: true },
                     { name: 'title', type: 'text_general', indexed: true, stored: true, multiValued: false },
                     { name: 'description', type: 'text_general', indexed: true, stored: true, multiValued: false },

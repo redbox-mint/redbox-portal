@@ -19,14 +19,71 @@
 
 import { Observable, of, from } from 'rxjs';
 import { concatMap, last } from 'rxjs/operators';
-import { RBValidationError } from '../model/RBValidationError';
-import { BrandingModel } from '../model/storage/BrandingModel';
+import { hasFieldEditPermission } from '../records/FieldEditPermission';
+import { runRelatedTemplates } from '../records/RelatedRecordTemplates';
+import { readParent, validateLink, type LinkOptions } from '../records/RelatedRecordAccess';
+import { checkedSavedRecord } from '../records/SavedRecord';
+import { normalizeCalendarDate } from '../CalendarDate';
+import { RBValidationError, type RBValidationProblemKind } from '../model/RBValidationError';
+import { linkChild } from '../records/RelatedRecordLink';
 import { RecordModel } from '../model/storage/RecordModel';
 import { Services as services } from '../CoreService';
 import { PopulateExportedMethods } from '../decorator/PopulateExportedMethods.decorator';
 import { momentShim as moment } from '../shims/momentShim';
 import numeral from 'numeral';
-import { createRecordMetadataDelta } from '../RecordsService';
+import type { RecordHookPreContext } from './record-hooks/coordinator';
+
+function toJsonPointer(fieldPath: string): string {
+  return (
+    '/' +
+    _.toPath(fieldPath)
+      .map(part => part.replace(/~/g, '~0').replace(/\//g, '~1'))
+      .join('/')
+  );
+}
+
+function nonBlankString(value: unknown): string | undefined {
+  if (typeof value !== 'string') return undefined;
+  const trimmed = value.trim();
+  return trimmed.length > 0 ? trimmed : undefined;
+}
+
+function normalizeStringList(value: unknown): string[] {
+  if (typeof value === 'string') {
+    const trimmed = value.trim();
+    return trimmed ? [trimmed] : [];
+  }
+  if (!Array.isArray(value)) return [];
+  return value.map(item => (typeof item === 'string' ? item.trim() : '')).filter(Boolean);
+}
+
+function translateKey(key: string): string {
+  if (typeof TranslationService !== 'undefined' && typeof TranslationService?.t === 'function') {
+    return TranslationService.t(key);
+  }
+  return key;
+}
+
+function isLinkAuditService(value: unknown): value is Pick<typeof IntegrationAuditService, 'startAudit' | 'failAudit'> {
+  return typeof _.get(value, 'startAudit') === 'function' && typeof _.get(value, 'failAudit') === 'function';
+}
+
+function invalidHookConfiguration(message: string): RBValidationError {
+  return new RBValidationError({
+    message,
+    problemKind: 'processing',
+    displayErrors: [{ title: '@record-save-invalid-hook-configuration', code: 'invalid-hook-configuration' }],
+  });
+}
+
+async function matchingSavedRecord(
+  oid: string,
+  record: Record<string, unknown>,
+  unavailableErrorLanguageCode = '@record-unavailable'
+): Promise<RecordModel> {
+  const saved = await RecordsService.getMeta(oid);
+  return checkedSavedRecord(oid, record, saved, translateKey, unavailableErrorLanguageCode);
+}
 
 export namespace Services {
   type RecordLike = RecordModel | Record<string, unknown>;
@@ -36,8 +93,10 @@ export namespace Services {
     oid: string,
     record: RecordLike,
     options: Record<string, unknown>,
-    user: UserLike
-  ) => Observable<unknown>;
+    user: UserLike,
+    response?: unknown,
+    context?: RecordHookPreContext
+  ) => Observable<unknown> | Promise<unknown> | RecordLike;
   /**
    * Trigger related functions...
    *
@@ -99,7 +158,14 @@ export namespace Services {
      *   "hooks" - array, same structure as that of hook option's "pre" and "post" fields
      * @return
      */
-    public runHooksSync(oid: string, record: RecordLike, options: Record<string, unknown>, user: UserLike) {
+    public runHooksSync(
+      oid: string,
+      record: RecordLike,
+      options: Record<string, unknown>,
+      user: UserLike,
+      response?: unknown,
+      context?: RecordHookPreContext
+    ) {
       const hookFnArray = (_.get(options, 'hooks', []) ?? []) as Array<HookConfig>;
       this.updateChronicle({ triggerRecordOid: oid, triggerHookCount: hookFnArray.length });
       const hookFnDefArray: Array<{ hookFn: HookFn; hookOpt: Record<string, unknown> | undefined }> = [];
@@ -124,7 +190,8 @@ export namespace Services {
       if (!_.isEmpty(hookFnDefArray)) {
         return from(hookFnDefArray).pipe(
           concatMap(hookDef => {
-            return hookDef.hookFn(oid, record, hookDef.hookOpt ?? {}, user);
+            const result = hookDef.hookFn(oid, record, hookDef.hookOpt ?? {}, user, response, context);
+            return result === record ? of(record) : (result as Observable<unknown> | Promise<unknown>);
           }),
           last()
         );
@@ -141,17 +208,14 @@ export namespace Services {
     ) {
       // mandatory
       const fieldDBNames = _.get(options, 'fieldDBNames', []) as string[];
-      // Allow a certain user to edit
-      const userWithPermissionToEdit = _.get(options, 'userWithPermissionToEdit', '') as string;
-      const roleEditPermission = _.get(options, 'roleEditPermission', '') as string;
-
-      if (user.username != userWithPermissionToEdit && !this.userHasRoleEditPermission(user, roleEditPermission)) {
+      if (!hasFieldEditPermission(user, options)) {
         const previousRecord = await RecordsService.getMeta(oid);
         for (const fieldDBName of fieldDBNames) {
-          const previousData = _.get(previousRecord, fieldDBName);
+          const path = _.toPath(fieldDBName);
+          const previousData = _.get(previousRecord, path);
 
           if (previousData != null && String(previousData).trim() != '') {
-            _.set(record, fieldDBName, previousData);
+            _.set(record, path, previousData);
             this.updateChronicle({ triggerRecordOid: oid, triggerRestoredField: fieldDBName });
           }
         }
@@ -160,16 +224,34 @@ export namespace Services {
       return record;
     }
 
-    private userHasRoleEditPermission(user: { roles?: Array<{ name: string }> }, roleEditPermission: string) {
-      for (const role of user.roles ?? []) {
-        if (role.name === roleEditPermission) {
-          return true;
-        }
+    private _matchesTriggerCondition(
+      oid: string,
+      record: RecordLike,
+      options: Record<string, unknown>,
+      user?: UserLike
+    ): boolean {
+      const invalid = () => invalidHookConfiguration('triggerCondition must render true or false.');
+      if (!nonBlankString(options.triggerCondition)) throw invalid();
+      let result: string;
+      try {
+        result = this.metTriggerCondition(oid, record, options, user).trim();
+      } catch {
+        throw invalid();
       }
-      return false;
+      if (result !== 'true' && result !== 'false') throw invalid();
+      return result === 'true';
     }
 
-    public async validateFieldUsingRegex(oid: string, record: RecordLike, options: Record<string, unknown>) {
+    public async validateFieldUsingRegex(
+      oid: string,
+      record: RecordLike,
+      options: Record<string, unknown>,
+      user?: UserLike
+    ) {
+      if (Object.hasOwn(options, 'triggerCondition') && !this._matchesTriggerCondition(oid, record, options, user)) {
+        return record;
+      }
+
       // mandatory
       const fieldDBName = _.get(options, 'fieldDBName', '') as string;
       const errorLanguageCode = _.get(options, 'errorLanguageCode', '') as string;
@@ -178,6 +260,7 @@ export namespace Services {
       // optional
       const fieldLanguageCode = _.get(options, 'fieldLanguageCode', '') as string;
       const arrayObjFieldDBName = _.get(options, 'arrayObjFieldDBName', '') as string;
+      const emptyErrorLanguageCode = _.get(options, 'emptyErrorLanguageCode', '') as string;
 
       // trimLeadingAndTrailingSpacesBeforeValidation:
       // Set false by default if not present this option will remove leading and trailing spaces from a none array value
@@ -185,6 +268,8 @@ export namespace Services {
       const trimLeadingAndTrailingSpacesBeforeValidation = Boolean(
         _.get(options, 'trimLeadingAndTrailingSpacesBeforeValidation', false)
       );
+      const arrayOfStrings = String(_.get(options, 'arrayOfStrings', false)) === 'true';
+      const stripBlankEntries = String(_.get(options, 'stripBlankEntries', false)) === 'true';
 
       // default to true - is only false when set to bool false or string 'false'
       const caseSensitive = String(_.get(options, 'caseSensitive', true)) !== 'false';
@@ -200,23 +285,37 @@ export namespace Services {
         const re = new RegExp(regexPattern, flags);
         return re.test(value);
       };
-      const getError = function () {
-        let displayErrorDetail = TranslationService.t(errorLanguageCode);
-        const displayErrorMeta: Record<string, unknown> = { errorLanguageCode: errorLanguageCode };
+      const getError = function (codeOverride?: string) {
+        const effectiveErrorCode = codeOverride || errorLanguageCode;
+        let displayErrorDetail = translateKey(effectiveErrorCode);
+        const displayErrorMeta: Record<string, unknown> = { errorLanguageCode: effectiveErrorCode };
         if (fieldLanguageCode) {
-          displayErrorDetail = `${TranslationService.t(fieldLanguageCode)} ${displayErrorDetail}`;
+          displayErrorDetail = `${translateKey(fieldLanguageCode)} ${displayErrorDetail}`;
           displayErrorMeta.fieldLanguageCode = fieldLanguageCode;
         }
         return new RBValidationError({
           message: `Failed validating field using regex record ${record} options ${options}`,
-          displayErrors: [{ detail: displayErrorDetail, meta: displayErrorMeta }],
+          problemKind: 'validation',
+          displayErrors: [
+            {
+              code: 'field-validation',
+              title: effectiveErrorCode.startsWith('@')
+                ? effectiveErrorCode
+                : '@record-save-record-validation-failed',
+              detail: displayErrorDetail,
+              source: {
+                pointer: toJsonPointer(fieldDBName),
+              },
+              meta: displayErrorMeta,
+            },
+          ],
         });
       };
       const hasValue = function (data: unknown) {
         return data !== '' && data !== null && data !== undefined;
       };
-      const evaluate = function (element: Record<string, unknown>, fieldName: string) {
-        let value = String(_.get(element, fieldName, ''));
+      const evaluate = function (element: Record<string, unknown>, path: string[]) {
+        let value = String(_.get(element, path, ''));
 
         if (trimLeadingAndTrailingSpacesBeforeValidation) {
           value = _.trim(value);
@@ -231,38 +330,83 @@ export namespace Services {
         }
 
         if (trimLeadingAndTrailingSpacesBeforeValidation) {
-          _.set(element, fieldName, value);
+          _.set(element, path, value);
         }
 
         return true;
       };
 
       // get the data
-      const data = _.get(record, fieldDBName);
+      const fieldPath = _.toPath(fieldDBName);
+      const data = _.get(record, fieldPath);
 
       // early checks
       if (!hasValue(data) && !allowNulls) {
-        throw getError();
+        throw getError(emptyErrorLanguageCode || undefined);
       }
       if (!hasValue(data) && allowNulls) {
         return record;
       }
-      if (!_.isArray(data) && arrayObjFieldDBName) {
-        throw getError();
+      if (!_.isArray(data) && (arrayObjFieldDBName || arrayOfStrings)) {
+        throw getError(arrayOfStrings ? emptyErrorLanguageCode || undefined : undefined);
       }
-      if (_.isArray(data) && !arrayObjFieldDBName) {
+      if (_.isArray(data) && !arrayObjFieldDBName && !arrayOfStrings) {
         throw getError();
       }
 
       // evaluate the record field against the regex
       if (_.isArray(data)) {
-        for (const row of data as Array<Record<string, unknown>>) {
-          if (!evaluate(row, arrayObjFieldDBName)) {
-            throw getError();
+        if (arrayObjFieldDBName) {
+          const innerPath = _.toPath(arrayObjFieldDBName);
+          for (const row of data as Array<Record<string, unknown>>) {
+            if (!evaluate(row, innerPath)) {
+              throw getError();
+            }
+          }
+        } else {
+          const cleaned: Array<string | null | undefined> = [];
+          let nonBlankCount = 0;
+          for (const entry of data as unknown[]) {
+            if (entry === null || entry === undefined) {
+              if (stripBlankEntries) {
+                continue;
+              }
+              if (!allowNulls) {
+                throw getError();
+              }
+              cleaned.push(entry);
+              continue;
+            }
+            if (typeof entry !== 'string') {
+              throw getError();
+            }
+            const trimmed = _.trim(entry);
+            if (stripBlankEntries && trimmed === '') {
+              continue;
+            }
+            const value = trimLeadingAndTrailingSpacesBeforeValidation ? trimmed : entry;
+            if (!hasValue(value)) {
+              if (!allowNulls) {
+                throw getError();
+              }
+              cleaned.push(value);
+              continue;
+            }
+            if (!textRegex(value)) {
+              throw getError();
+            }
+            nonBlankCount += 1;
+            cleaned.push(value);
+          }
+          if (nonBlankCount === 0 && !allowNulls) {
+            throw getError(emptyErrorLanguageCode || undefined);
+          }
+          if (stripBlankEntries || trimLeadingAndTrailingSpacesBeforeValidation) {
+            _.set(record as Record<string, unknown>, fieldPath, cleaned);
           }
         }
       } else {
-        if (!evaluate(record as Record<string, unknown>, fieldDBName)) {
+        if (!evaluate(record as Record<string, unknown>, fieldPath)) {
           throw getError();
         }
       }
@@ -389,11 +533,12 @@ export namespace Services {
           regexPattern: string,
           caseSensitive: boolean
         ) {
+          const path = _.toPath(fieldName);
           let value = '';
           if (_.isString(element) && fieldName == '') {
             value = element;
           } else if (fieldName != '') {
-            value = _.get(element, fieldName);
+            value = _.get(element, path);
           }
 
           if (trim) {
@@ -409,7 +554,7 @@ export namespace Services {
           }
 
           if (trim && _.isObject(element) && fieldName != '') {
-            _.set(element, fieldName, value);
+            _.set(element, path, value);
           }
 
           return true;
@@ -430,7 +575,7 @@ export namespace Services {
           const fieldLabel = String(_.get(field, 'label', ''));
           const fieldErrorLabel = String(_.get(field, 'errorLabel', ''));
           // get the data
-          const data = _.get(record, 'metadata.' + fieldName);
+          const data = _.get(record, _.toPath('metadata.' + fieldName));
           // caseSensitive default is true - is only false when set to bool false or string 'false'
           const caseSensitive = String(_.get(field, 'caseSensitive', true)) !== 'false';
 
@@ -499,158 +644,217 @@ export namespace Services {
       options: Record<string, unknown>,
       user: UserLike
     ) {
-      if (this.metTriggerCondition(relatedOid, relatedRecord as Record<string, unknown>, options) === 'true') {
-        const templates = (_.get(options, 'templates', []) ?? []) as Array<Record<string, unknown>>;
-        this.updateChronicle({ triggerRelatedRecordOid: relatedOid, triggerTemplateCount: templates.length });
+      if (this.metTriggerCondition(relatedOid, relatedRecord, options) !== 'true') return relatedRecord;
+      return runRelatedTemplates({
+        get records() { return RecordsService; },
+        brand: id => BrandingService.getBrandById(id),
+      }, relatedOid, relatedRecord, options, user, this.updateChronicle.bind(this));
+    }
 
-        const pathToRelatedOid = String(_.get(options, 'pathToRelatedOid', ''));
-        const innerPathToRelatedOid = String(_.get(options, 'innerPathToRelatedOid', ''));
-        const runPreSaveTriggers = Boolean(_.get(options, 'runPreSaveTriggers', false));
-        const runPostSaveTriggers = Boolean(_.get(options, 'runPostSaveTriggers', false));
-        const parseObject = Boolean(_.get(options, 'parseObject', false));
-        const oidStringOrArray = _.get(relatedRecord, pathToRelatedOid, '');
-        let record: RecordLike | null = null;
-        const oidList: string[] = [];
+    /**
+     * Pre-save trigger that verifies the caller has edit access on a same-brand
+     * related/parent record referenced by one of `options.parentOidPaths`.
+     */
+    public async requireRelatedRecordEditAccess(
+      oid: string,
+      record: RecordLike,
+      options: Record<string, unknown>,
+      user: UserLike
+    ) {
+      return readParent({
+        get records() { return RecordsService; },
+        brand: id => BrandingService.getBrandById(id),
+        translation: { t: translateKey },
+      }, 'requireEdit', oid, record, options, user);
+    }
 
-        if (!_.isArray(oidStringOrArray) && _.isString(oidStringOrArray)) {
-          oidList.push(oidStringOrArray);
-        } else if (_.isArray(oidStringOrArray)) {
-          if (innerPathToRelatedOid != '') {
-            for (const oidObj of oidStringOrArray) {
-              const tmpOid = _.get(oidObj, innerPathToRelatedOid, '');
-              if (tmpOid != '' && _.isString(tmpOid)) {
-                oidList.push(tmpOid);
-              }
-            }
-          } else {
-            for (const oid of oidStringOrArray) {
-              if (_.isString(oid)) {
-                oidList.push(oid);
-              }
-            }
-          }
-        }
+    /**
+     * Configure in `hooks.onCreate.post` so the child is persisted before the
+     * parent is updated. The parent mutation skips save triggers. Return the
+     * unchanged child for callers using `postSync` after primary persistence.
+     */
+    public async linkChildToParentRecord(
+      oid: string,
+      record: RecordLike,
+      options: Record<string, unknown>,
+      user?: UserLike,
+      _response?: unknown,
+      context?: RecordHookPreContext
+    ): Promise<RecordLike> {
+      return linkChild({
+        get records() { return RecordsService; },
+        brand: id => BrandingService.getBrandById(id),
+        get log() { return sails.log; },
+        get integrationAudit() {
+          const audit = sails.services?.integrationauditservice ??
+            (typeof IntegrationAuditService === 'undefined' ? undefined : IntegrationAuditService);
+          return isLinkAuditService(audit) ? audit : undefined;
+        },
+      }, oid, record, options, user, context);
+    }
 
-        if (!_.isEmpty(oidList)) {
-          for (const oid of oidList) {
-            let templateIndex: number | undefined;
-            let phase: 'lookup' | 'template' | 'brand' | 'save' = 'lookup';
-            let saveOutcome: string | undefined;
-            try {
-              record = await RecordsService.getMeta(oid);
-              if (_.isObject(record)) {
-                const previousMetadata = _.cloneDeep(_.get(record, 'metadata', {}));
-                phase = 'template';
-                _.each(templates, (templateConfig: Record<string, unknown>, index: number) => {
-                  templateIndex = index;
-                  const imports = _.extend(
-                    {
-                      moment: moment,
-                      numeral: numeral,
-                    },
-                    this
-                  );
-                  const templateImportsData = {
-                    imports: imports,
-                  };
-                  const templateData = {
-                    oid: oid,
-                    record: record,
-                    user: user,
-                    options: options,
-                  };
-                  const templateValue = templateConfig.template;
-                  let templateFn: ((data: Record<string, unknown>) => string) | null = null;
-                  if (_.isString(templateValue)) {
-                    templateFn = _.template(templateValue, { imports: templateImportsData });
-                  } else if (_.isFunction(templateValue)) {
-                    templateFn = templateValue as (data: Record<string, unknown>) => string;
-                  }
-                  if (!templateFn) {
-                    throw new Error('Template is not a string or function');
-                  }
-                  const data = templateFn(templateData as Record<string, unknown>);
-                  const fieldPath = String(_.get(templateConfig, 'field', ''));
-                  if (parseObject) {
-                    const obj = JSON.parse(data);
-                    _.set(record as Record<string, unknown>, fieldPath, obj);
-                  } else {
-                    _.set(record as Record<string, unknown>, fieldPath, data);
-                  }
-                });
-                templateIndex = undefined;
-                phase = 'brand';
-                const brandId = _.get(record, 'metaMetadata.brandId', '') as string;
-                if (_.isEmpty(brandId)) {
-                  throw new RBValidationError({
-                    message: 'Brand id not found for related record',
-                    displayErrors: [{ title: 'Processing failed', meta: { oid: oid, relatedOid: relatedOid } }],
-                  });
-                }
-                const brand: BrandingModel = BrandingService.getBrandById(brandId);
+    /**
+     * Pre-update trigger that restores configured immutable field paths from the
+     * saved record (deep-cloning present properties and unsetting absent ones).
+     */
+    public async preserveSavedFields(
+      oid: string,
+      record: RecordLike,
+      options: Record<string, unknown>,
+      _user?: UserLike,
+      _response?: unknown,
+      context?: RecordHookPreContext
+    ) {
+      if (context?.operation === 'create' || !oid) {
+        return record;
+      }
 
-                phase = 'save';
-                const response = await RecordsService.updateMetaInternal({
-                  actor: { kind: 'service', id: 'TriggerService.runTemplatesOnRelatedRecord' },
-                  authorization: { kind: 'service' },
-                  mutationClass: 'full-record',
-                  brand,
-                  oid,
-                  record,
-                  user,
-                  triggerPreSaveTriggers: runPreSaveTriggers,
-                  triggerPostSaveTriggers: runPostSaveTriggers,
-                  metadata: createRecordMetadataDelta(previousMetadata, _.get(record, 'metadata', {})),
-                  metadataMode: 'pre-applied',
-                });
-                saveOutcome = response.outcome;
-                if (!response.wasPersisted()) {
-                  throw new Error('Related record was not persisted');
-                }
-                if (response.outcome === 'saved-with-warnings') {
-                  this.updateChronicle(
-                    {
-                      triggerRelatedRecordOid: oid,
-                      triggerTemplateOutcome: 'saved-with-warnings',
-                      triggerSaveRequestId: response.requestId,
-                    },
-                    [],
-                    'warn'
-                  );
-                }
-              } else {
-                this.updateChronicle({ triggerTemplateOutcome: 'record-missing' });
-              }
-            } catch (cause) {
-              // Template source and exception excerpts can contain private record or user values.
-              const error = new RBValidationError({
-                message:
-                  phase === 'template'
-                    ? `Failed to run one of the string templates for oid ${oid} relatedOid ${relatedOid}`
-                    : `Failed to process related record for oid ${oid} relatedOid ${relatedOid} during ${phase}`,
-                displayErrors: [{ title: 'Processing failed', meta: { oid: oid, relatedOid: relatedOid } }],
-              });
-              this.updateChronicle(
-                {
-                  triggerRelatedRecordOid: oid,
-                  triggerTemplateSourceOid: relatedOid,
-                  triggerTemplateOutcome: 'failed',
-                  triggerTemplatePhase: phase,
-                  triggerTemplateIndex: templateIndex,
-                  triggerTemplateErrorType: cause instanceof Error ? cause.constructor.name : typeof cause,
-                  triggerTemplateSaveOutcome: saveOutcome,
-                },
-                [error]
-              );
-              throw error;
-            }
-          }
+      const fields = normalizeStringList(_.get(options, 'fields'));
+      const unavailableErrorLanguageCode =
+        nonBlankString(_.get(options, 'unavailableErrorLanguageCode')) ?? '@record-unavailable';
+
+      const saved = await matchingSavedRecord(oid, record, unavailableErrorLanguageCode);
+
+      for (const field of fields) {
+        const fieldPath = _.toPath(field);
+        if (_.has(saved, fieldPath)) {
+          _.set(record as Record<string, unknown>, fieldPath, structuredClone(_.get(saved, fieldPath)));
         } else {
-          this.updateChronicle({ triggerTemplateOutcome: 'no-related-records' });
+          _.unset(record as Record<string, unknown>, fieldPath);
         }
       }
-      return relatedRecord;
+
+      return record;
     }
+
+    /**
+     * Pre-save trigger that hydrates configured fields from a same-brand related
+     * record after verifying the caller's access. Omit `requiredAccess` for
+     * view access, or specify exactly `view` or `edit`.
+     */
+    public async hydrateFromRelatedRecord(
+      oid: string,
+      record: RecordLike,
+      options: Record<string, unknown>,
+      user?: UserLike
+    ) {
+      return readParent({
+        get records() { return RecordsService; },
+        brand: id => BrandingService.getBrandById(id),
+        translation: { t: translateKey },
+        get defaultPortal() { return nonBlankString(_.get(sails?.config, 'auth.defaultPortal')); },
+      }, 'hydrate', oid, record, options, user);
+    }
+
+    /**
+     * Apply configured field changes before validation, optionally only when `triggerCondition` evaluates to 'true'.
+     * `patch` is a lodash template yielding a JSON object of path → value; it receives the candidate and, with
+     * `readSavedRecord`, its verified saved record as `original` (undefined on create).
+     * `unset` removes the listed paths.
+     */
+    public async patchRecordFields(
+      oid: string,
+      record: RecordLike,
+      options: {
+        triggerCondition?: string;
+        unset?: string[];
+        patch?: string;
+        readSavedRecord?: boolean;
+      },
+      user?: UserLike,
+      _response?: unknown,
+      context?: RecordHookPreContext
+    ) {
+      if (Object.hasOwn(options, 'triggerCondition') && !this._matchesTriggerCondition(oid, record, options, user)) {
+        return record;
+      }
+      if (options.patch) {
+        const original = options.readSavedRecord && oid && context?.operation !== 'create'
+          ? await matchingSavedRecord(oid, record)
+          : undefined;
+        const patch = JSON.parse(_.template(options.patch)({ record, original }));
+        for (const [path, value] of Object.entries(patch)) _.set(record, _.toPath(path), value);
+      }
+      for (const path of options.unset ?? []) _.unset(record, _.toPath(path));
+      return record;
+    }
+
+    /**
+     * Declarative pre-save or pre-transition guard that rejects the operation
+     * with an `RBValidationError` when `options.triggerCondition` is met (or
+     * unconditionally when omitted).
+     */
+    public async rejectOperation(
+      oid: string,
+      record: RecordLike,
+      options: Record<string, unknown>,
+      user?: UserLike
+    ) {
+      if (Object.hasOwn(options, 'triggerCondition') && !this._matchesTriggerCondition(oid, record, options, user)) {
+        return record;
+      }
+
+      const errorLanguageCode =
+        nonBlankString(_.get(options, 'errorLanguageCode')) ?? '@record-operation-rejected';
+      const errorCode = nonBlankString(_.get(options, 'errorCode')) ?? 'operation-rejected';
+      const problemKind = (nonBlankString(_.get(options, 'problemKind')) ?? 'validation') as RBValidationProblemKind;
+      const errorPointer = nonBlankString(_.get(options, 'errorPointer'));
+      const detail = translateKey(errorLanguageCode);
+
+      throw new RBValidationError({
+        message: detail,
+        problemKind,
+        displayErrors: [
+          {
+            code: errorCode,
+            title: errorLanguageCode.startsWith('@') ? errorLanguageCode : '@record-save-record-validation-failed',
+            detail,
+            ...(errorPointer ? { source: { pointer: errorPointer } } : {}),
+          },
+        ],
+      });
+    }
+
+    /** Accept date-only values and legacy ISO timestamps, then persist calendar dates. */
+    public normalizeDateOnlyFields(_oid: string, record: RecordLike, options: {
+      fields: string[];
+      errorCode: string;
+    }) {
+      for (const path of options.fields) {
+        const segments = _.toPath(path);
+        const value: unknown = _.get(record, segments);
+        if (value == null || value === '') continue;
+        const day = normalizeCalendarDate(value);
+        if (!day) throw this.fieldGuardError(options.errorCode, path);
+        _.set(record, segments, day);
+      }
+      return record;
+    }
+
+    private fieldGuardError(code: string, path: string, problemKind: 'validation' | 'authorization' = 'validation') {
+      const pointer = '/' + _.toPath(path).map(part => part.replace(/~/g, '~0').replace(/\//g, '~1')).join('/');
+      return new RBValidationError({
+        problemKind,
+        displayErrors: [{ detail: code, code: code.replace(/^@/, ''), source: { pointer } }],
+      });
+    }
+
+    /** Require a linked record of the configured type to be visible in the same brand. */
+    public async validateRelatedRecordAccess(
+      oid: string,
+      record: RecordLike,
+      options: LinkOptions,
+      user: UserLike,
+      _response?: unknown,
+      context?: RecordHookPreContext
+    ) {
+      return validateLink({
+        get records() { return RecordsService; },
+        brand: id => BrandingService.getBrandById(id),
+        translation: { t: translateKey },
+      }, oid, record, options, user, context);
+    }
+
   }
 }
 

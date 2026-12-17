@@ -1,13 +1,14 @@
-import {Component, computed, effect, signal, ChangeDetectionStrategy} from '@angular/core';
+import {Component, computed, DestroyRef, effect, inject, signal, ChangeDetectionStrategy} from '@angular/core';
 import {SaveButtonComponentName, SaveButtonFieldComponentDefinitionOutline} from '@researchdatabox/sails-ng-common';
-import {FormFieldCompMapEntry} from '@researchdatabox/portal-ng-common';
-import {FormComponentEventType, createFormSaveRequestedEvent} from '../form-state';
+import {FormFieldCompMapEntry, ModifyOptions} from '@researchdatabox/portal-ng-common';
+import {createFormSaveRequestedEvent} from '../form-state';
+import {TabComponent} from './tab.component';
 import {ButtonBaseComponent} from "./button-base.component";
 
 @Component({
   selector: 'redbox-form-save-button',
   template: `
-    @if (isVisible) {
+    @if (isVisible && getFormComponent.editMode()) {
       <ng-container *ngTemplateOutlet="getTemplateRef('before')"/>
       <div class="rb-form-save-button">
         <button
@@ -29,32 +30,36 @@ export class SaveButtonComponent extends ButtonBaseComponent {
   public override componentDefinition?: SaveButtonFieldComponentDefinitionOutline;
   protected currentLabel = signal<string | undefined>(this.componentDefinition?.config?.label);
   protected hasTargetStep = signal<boolean>(false);
-  private readonly validationSignal = this.eventBus.selectSignal(FormComponentEventType.FORM_VALIDATION_BROADCAST);
+  private readonly configuredDisabled = signal(false);
+  private readonly destroyRef = inject(DestroyRef);
 
   readonly disabled = computed(() => {
-    const dataStatusEvent = this.validationSignal();
-    const isSaving = this.formStateFacade.isSaving();
-    const isValidationPending = this.formStateFacade.isValidationPending();
-    const hasTargetStep = this.hasTargetStep();
-    if (dataStatusEvent && dataStatusEvent.status) {
-      const dataStatus = dataStatusEvent.status;
-      this.loggerService.debug(`SaveButtonComponent computed: validation or pristine signal event: `, dataStatus);
-      // Disable when any of the following is true:
-      // - form is invalid
-      // - form has NOT been modified (i.e., not dirty) and this is not a workflow transition button
-      // - async validation is pending
-      // - a save is currently in progress
-      // Form-level server failures can depend on the requested action (for
-      // example activation versus saving a draft). Submission clears these
-      // errors and validates again; local and field-level errors still block.
-      const invalid = !dataStatus.valid && !this.getFormComponent.canRetryFormLevelServerErrors();
-      return invalid || (!dataStatus.dirty && !hasTargetStep) || isValidationPending || isSaving;
-    }
-    // When validation status is not yet available (e.g. initial load before the first
-    // FORM_VALIDATION_BROADCAST), default to disabled for standard save, but enabled for
-    // target-step buttons so workflow transitions can proceed.
-    // Still respect pending/saving states.
-    return !hasTargetStep || isValidationPending || isSaving;
+    const formComponent = this.getFormComponent;
+    if (!formComponent.editMode() || this.configuredDisabled() || formComponent.saveBlockedByConflict() ||
+      formComponent.saveNavigationPending()) return true;
+    const formStatus = formComponent.formGroupStatus();
+    const dataStatus = formComponent.form ? formStatus : undefined;
+    if (this.formStateFacade.isSaving() || this.formStateFacade.isValidationPending() || dataStatus?.pending) return true;
+
+    const config = this.componentDefinition?.config;
+    const needsChanges = config?.disableWhenPristine ?? !this.hasTargetStep();
+    if (!dataStatus) return needsChanges;
+
+    this.loggerService.debug('SaveButtonComponent form status:', dataStatus);
+    if (needsChanges && !formComponent.hasChangesToSave()) return true;
+
+    // Form-level server failures can depend on the requested action (for
+    // example activation versus saving a draft). Submission clears these
+    // errors and validates again; local and field-level errors still block.
+    // An action may select a different validation group (for example a
+    // draft save with ["none"]). saveForm applies those validators before
+    // dispatching; the current group's failures cannot disable that action.
+    const requestedGroups = config?.enabledValidationGroups;
+    const currentGroups = formComponent.enabledValidationGroups;
+    const changesValidationGroups = requestedGroups !== undefined &&
+      (requestedGroups.length !== currentGroups.length || requestedGroups.some(group => !currentGroups.includes(group)));
+    return config?.disableWhenInvalid !== false &&
+      !changesValidationGroups && !dataStatus.valid && !formComponent.canRetryFormLevelServerErrors();
   });
 
   protected override fallbackVariantClass: string = 'btn-primary';
@@ -74,17 +79,34 @@ export class SaveButtonComponent extends ButtonBaseComponent {
     this.hasTargetStep.set(String(this.componentDefinition?.config?.targetStep ?? '').trim().length > 0);
   }
 
+  public override setDisabled(disabled: boolean, opts?: ModifyOptions): void {
+    super.setDisabled(disabled, opts);
+    this.configuredDisabled.set(this.isDisabled);
+  }
+
   public async save() {
-    if (!this.disabled()) {
+    const form = this.getFormComponent.form;
+    const oid = this.getFormComponent.trimmedParams.oid();
+    const stillCurrent = () => !this.destroyRef.destroyed && this.getFormComponent.form === form &&
+      this.getFormComponent.trimmedParams.oid() === oid;
+    if (stillCurrent() && !this.disabled()) {
+      if (!await this.confirmSave() || !stillCurrent() || this.disabled()) return;
       // Publish a typed event to request save; NgRx effects will orchestrate execution
       const redirectLocation = String(this.componentDefinition?.config?.redirectLocation ?? '').trim();
+      const resolvedRedirectLocation = await this.resolveRedirectLocation(redirectLocation);
+      // Redirect template resolution yields even without a configured redirect.
+      // Recheck the action boundary before publishing into the save pipeline.
+      if (!stillCurrent() || this.disabled()) return;
+      const tabContainer = this.componentDefinition?.config?.keepTabOnCreate;
+      const tab = tabContainer && !oid ? this.getFormComponent.getComponentDefByName(tabContainer)?.component : null;
       this.eventBus.publish(
         createFormSaveRequestedEvent({
+          ...(tab instanceof TabComponent && tab.activeTabId ? { focusTabOnCreate: tab.activeTabId } : {}),
           force: this.componentDefinition?.config?.forceSave || this.hasTargetStep(),
           operation: this.componentDefinition?.config?.operation,
           targetStep: this.componentDefinition?.config?.targetStep,
           closeOnSave: this.componentDefinition?.config?.closeOnSave,
-          redirectLocation: await this.resolveRedirectLocation(redirectLocation),
+          redirectLocation: resolvedRedirectLocation,
           redirectDelaySeconds: this.componentDefinition?.config?.redirectDelaySeconds,
           enabledValidationGroups: this.componentDefinition?.config?.enabledValidationGroups ?? this.getFormComponent.enabledValidationGroups,
           sourceId: this.name ?? undefined
@@ -93,5 +115,17 @@ export class SaveButtonComponent extends ButtonBaseComponent {
     } else {
       this.loggerService.debug(`Save button is disabled; save action not triggered.`);
     }
+  }
+
+  private async confirmSave(): Promise<boolean> {
+    const confirmationMessage = this.componentDefinition?.config?.confirmationMessage?.trim();
+    if (!confirmationMessage) return true;
+    return this.confirmationDialogService.confirm({
+      title: this.componentDefinition?.config?.confirmationTitle,
+      message: confirmationMessage,
+      confirmLabel: this.componentDefinition?.config?.confirmButtonMessage,
+      cancelLabel: this.componentDefinition?.config?.cancelButtonMessage,
+      confirmButtonClass: this.resolveButtonCssClasses(this.buttonCssClasses, this.fallbackVariantClass),
+    });
   }
 }

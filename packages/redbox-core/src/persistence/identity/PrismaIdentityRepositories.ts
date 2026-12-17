@@ -1,4 +1,10 @@
-import { MongoAndExpr, MongoOrExpr, MongoExistsExpr, MongoFieldFilter } from '@prisma/orm-mongo/query-ast';
+import {
+  MongoAndExpr,
+  MongoNotExpr,
+  MongoOrExpr,
+  MongoExistsExpr,
+  MongoFieldFilter,
+} from '@prisma/orm-mongo/query-ast';
 import type { MongoFilterExpr } from '@prisma/orm-mongo/query-ast';
 import { MongoParamRef } from '@prisma/orm-mongo/value';
 import { MONGO_OBJECTID_CODEC_ID } from '@prisma/orm-mongo/target/codec-ids';
@@ -264,6 +270,43 @@ export function prismaIdentityRepositories(
         }
         return result;
       }),
+    markLinkedAlias: (expected, primaryUserId) =>
+      identityOperation(async () => {
+        if (!expected || typeof expected !== 'object' || Array.isArray(expected))
+          throw new PersistenceError('identity-value', 'Invalid secondary identity.');
+        const { id: secondaryId, username, email } = expected;
+        const secondary = id(secondaryId);
+        const primary = id(primaryUserId);
+        if (
+          secondary === primary ||
+          typeof username !== 'string' ||
+          !username.trim() ||
+          typeof email !== 'string' ||
+          !email.trim()
+        )
+          throw new PersistenceError('identity-value', 'Invalid alias transition.');
+
+        const where = MongoAndExpr.of([
+          MongoFieldFilter.eq('_id', secondary),
+          MongoFieldFilter.eq('username', username),
+          MongoFieldFilter.eq('email', email),
+          // Null also matches absent fields on legacy rows.
+          MongoFieldFilter.in('accountLinkState', ['active', '', null]),
+          MongoFieldFilter.in('linkedPrimaryUserId', ['', null]),
+          MongoFieldFilter.in('loginDisabled', [false, null]),
+          // Mongo equality and membership also match individual elements of arrays.
+          ...['username', 'email', 'accountLinkState', 'linkedPrimaryUserId', 'loginDisabled'].map(
+            field => new MongoNotExpr(MongoFieldFilter.of(field, '$type', 'array'))
+          ),
+        ]);
+        const patch = prepare(
+          'user',
+          { token: '', accountLinkState: 'linked-alias', linkedPrimaryUserId: primary },
+          true
+        );
+        const updated = await client.orm.user.where(where).update(patch);
+        return updated ? decode(updated, 'user') : null;
+      }),
     remove: (entity, criteria) =>
       identityOperation(async () => {
         await client.orm[entity as IdentityCollection].where(filter(entity, criteria)).deleteAndCount();
@@ -273,6 +316,31 @@ export function prismaIdentityRepositories(
         const found = await one('workspaceapp', criteria);
         return found ?? repository.create('workspaceapp', values);
       }),
+    memberships: (key, ids) => identityOperation(async () => ids.length ?
+      client.orm.role_users__user_roles.where(MongoFieldFilter.in(key, ids.map(value => id(String(value))))).all().toArray().then(rows => rows.map(row => ({ user_roles: id(row.user_roles), role_users: id(row.role_users) }))) : []),
+    changeMembership: (user, role, replacement) => identityOperation(async () => {
+      const junction = client.orm.role_users__user_roles;
+      const pair = MongoAndExpr.of([
+        MongoFieldFilter.eq('user_roles', id(user)),
+        MongoFieldFilter.eq('role_users', id(role)),
+      ]);
+      // Population collapses duplicate grants. A concurrent replacement may grant
+      // the same role again, so only mutate the physical rows we observed.
+      const rows = await junction.where(pair).select('_id').all().toArray();
+      if (!rows.length) return false;
+      const originals = rows.map(row => id(row._id));
+      const remove = (ids: string[]) => junction
+        .where(MongoAndExpr.of([pair, MongoFieldFilter.in('_id', ids)]))
+        .deleteAndCount();
+      if (!replacement) return (await remove(originals)) > 0;
+
+      // Exchange one edge atomically before removing any redundant copies.
+      const [first, ...duplicates] = originals;
+      const selected = junction.where(MongoAndExpr.of([pair, MongoFieldFilter.eq('_id', first)]));
+      if (!(await selected.update({ role_users: id(replacement) }))) return false;
+      if (duplicates.length) await remove(duplicates);
+      return true;
+    }),
     addMemberships: (side, identity, members) => identityOperation(() => add(side, identity, members)),
     removeMemberships: (side, identity, members) => identityOperation(() => remove(side, identity, members)),
     replaceMemberships: (side, identity, members) => identityOperation(() => replace(side, identity, members)),

@@ -11,6 +11,7 @@ import {LoggerService} from '@researchdatabox/portal-ng-common';
 import {applyExpressionTarget} from '../form-state/apply-expression-target';
 import {resolveFieldByPointer} from '../form-state/behaviours/behaviour-field-resolver';
 import {FormServerSyncService} from "../form-server-sync.service";
+import {FormBaseWrapperComponent} from './base-wrapper.component';
 
 
 function nestedCreatorsConfig(allowZeroRows = true): FormConfigFrame {
@@ -100,7 +101,9 @@ describe('RepeatableComponent', () => {
       } } } },
       { name: 'errors', component: { class: 'ValidationSummaryComponent' } },
     ] };
-    const { fixture, formComponent } = await createFormAndWaitForReady(config);
+    const { fixture, formComponent } = await createFormAndWaitForReady(config, { editMode: true });
+    await formComponent.saveForm({ force: true });
+    await fixture.whenStable();
     const root: HTMLElement = fixture.nativeElement;
     const focusSummary = async () => {
       const link = root.querySelector<HTMLAnchorElement>('a[data-validation-summary-id]')!;
@@ -127,6 +130,42 @@ describe('RepeatableComponent', () => {
     expect(formComponent.form?.getRawValue()).toEqual({ rows: [{ email: 'survivor@example.test' }] });
     expect(formComponent.form?.valid).toBeTrue();
   });
+  it('finishes superseded row construction before applying the next replacement', fakeAsync(() => {
+    let result!: Awaited<ReturnType<typeof createFormAndWaitForReady>>;
+    void createFormAndWaitForReady({ name: 'superseded-rows', componentDefinitions: [{ name: 'titles',
+      component: { class: 'RepeatableComponent', config: { allowZeroRows: true,
+        elementTemplate: { name: '', component: { class: 'SimpleInputComponent' }, model: { class: 'SimpleInputModel' } },
+      } }, model: { class: 'RepeatableModel', config: { value: [] } },
+    }] }).then(value => { result = value; });
+    flushMicrotasks(); tick();
+    const repeatable = result.formComponent.componentDefArr[0].component as RepeatableComponent;
+    let release!: () => void;
+    const gate = new Promise<void>(resolve => { release = resolve; });
+    let delayNext = true;
+    const original = FormBaseWrapperComponent.prototype.initWrapperComponent;
+    spyOn(FormBaseWrapperComponent.prototype, 'initWrapperComponent').and.callFake(async function (this: FormBaseWrapperComponent<unknown>, ...args) {
+      const component = await original.apply(this, args);
+      if (delayNext) {
+        delayNext = false;
+        await gate;
+      }
+      return component;
+    });
+    let current = true;
+    void repeatable.replaceAllElements(['Previous'], { isCurrent: () => current });
+    flushMicrotasks();
+    current = false;
+    let completed = false;
+    void repeatable.replaceAllElements(['Current']).then(() => { completed = true; });
+    flushMicrotasks();
+    expect(completed).toBeFalse();
+    release(); flushMicrotasks(); tick();
+    expect(completed).toBeTrue();
+    expect(repeatable.model?.formControl?.getRawValue()).toEqual(['Current']);
+    expect(repeatable.formFieldCompMapEntries.length).toBe(1);
+    expect(result.fixture.nativeElement.querySelectorAll('redbox-form-repeatable input').length).toBe(1);
+    result.fixture.destroy();
+  }));
 
   it('should upsert array sync source values item by item', () => {
     const fixture = TestBed.createComponent(RepeatableComponent);
@@ -1148,7 +1187,10 @@ describe('RepeatableComponent', () => {
         },
       ]
     };
-    const {fixture} = await createFormAndWaitForReady(formConfig);
+    const {fixture, formComponent} = await createFormAndWaitForReady(formConfig, { editMode: true });
+    expect(fixture.nativeElement.querySelector('.rb-form-field-error-summary')).toBeNull();
+    formComponent.form!.markAllAsTouched();
+    fixture.detectChanges();
     expect(fixture.nativeElement.querySelector('redbox-field-error-summary')).toBeTruthy();
     expect(fixture.nativeElement.querySelector('.rb-form-field-error-summary')).toBeTruthy();
   });
@@ -1497,8 +1539,7 @@ describe('RepeatableComponent', () => {
 
     expect(Array.from(inputElements).map(i => i.disabled)).toEqual([true]);
     expect(Array.from(addButtons).map(i => i.disabled)).toEqual([true]);
-    // TODO: the remove button should be disabled when the entry is disabled
-    // expect(Array.from(removeButtons).map(i => i.disabled)).toEqual([true]);
+    expect(Array.from(removeButtons).map(i => i.disabled)).toEqual([true]);
 
     // set repeatable to be enabled
     repeatable.setDisabled(false);
@@ -1507,5 +1548,49 @@ describe('RepeatableComponent', () => {
     expect(Array.from(inputElements).map(i => i.disabled)).toEqual([false]);
     expect(Array.from(addButtons).map(i => i.disabled)).toEqual([false]);
     expect(Array.from(removeButtons).map(i => i.disabled)).toEqual([false]);
+  });
+
+  it('disables row actions while the repeatable control is locked at runtime', async () => {
+    const formConfig: FormConfigFrame = {
+      name: 'testing_repeatable_runtime_lock',
+      componentDefinitions: [
+        {
+          name: 'repeatable_locked',
+          model: { class: 'RepeatableModel', config: { value: ['one', 'two'] } },
+          component: {
+            class: 'RepeatableComponent',
+            config: {
+              addButtonShow: true,
+              allowZeroRows: true,
+              elementTemplate: {
+                name: '',
+                model: { class: 'SimpleInputModel', config: { value: '' } },
+                component: { class: 'SimpleInputComponent' }
+              },
+            },
+          },
+          layout: { class: 'RepeatableElementLayout' }
+        },
+      ]
+    };
+
+    const { fixture, formComponent } = await createFormAndWaitForReady(formConfig);
+    const compiled = fixture.nativeElement as HTMLElement;
+    const removeDisabled = () => Array.from(compiled.querySelectorAll('.rb-form-repeatable-item__remove') as NodeListOf<HTMLButtonElement>)
+      .map(button => button.disabled);
+    const control = formComponent!.form!.get('repeatable_locked')!;
+    expect(removeDisabled()).toEqual([false, false]);
+
+    // Field locks such as read-only saved values disable the control without changing the config.
+    control.disable();
+    fixture.detectChanges();
+    await fixture.whenStable();
+    expect(removeDisabled()).toEqual([true, true]);
+    expect((compiled.querySelector('.rb-form-repeatable__add') as HTMLButtonElement).disabled).toBeTrue();
+
+    control.enable();
+    fixture.detectChanges();
+    await fixture.whenStable();
+    expect(removeDisabled()).toEqual([false, false]);
   });
 });

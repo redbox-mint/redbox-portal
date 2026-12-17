@@ -1,4 +1,4 @@
-import { NgModule, inject, provideAppInitializer } from '@angular/core';
+import { NgModule } from '@angular/core';
 import { HttpClientModule, HTTP_INTERCEPTORS } from '@angular/common/http';
 import { APP_BASE_HREF, PlatformLocation } from '@angular/common';
 import { isEmpty as _isEmpty } from 'lodash-es';
@@ -11,6 +11,7 @@ import { UserService } from './user.service';
 import { LoggerService } from './logger.service';
 import { TranslationService } from './translation.service';
 import { I18NextPipe } from './i18next.pipe';
+import { PlainTextLabelPipe } from './plain-text-label.pipe';
 
 export function trimLastSlashFromUrl(baseUrl: string) {
   if (!_isEmpty(baseUrl) && (baseUrl[baseUrl.length - 1] == '/')) {
@@ -38,15 +39,17 @@ export function trimLastSlashFromUrl(baseUrl: string) {
       useClass: CsrfInterceptor,
       multi: true
     },
-    UserService,
-    provideAppInitializer(() => inject(TranslationService).waitForInit())
+    // Roots await translation themselves so failed bootstrap can render Retry.
+    UserService
   ],
   imports: [
     HttpClientModule,
-    I18NextPipe
+    I18NextPipe,
+    PlainTextLabelPipe
   ],
   exports: [
     I18NextPipe,
+    PlainTextLabelPipe,
   ]
 })
 export class RedboxPortalCoreServicesModule { }

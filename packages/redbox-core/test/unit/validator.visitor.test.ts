@@ -9,8 +9,7 @@ import {
   consoleLogger,
 } from '@researchdatabox/sails-ng-common';
 import { ConstructFormConfigVisitor, reusableFormDefinitions, ValidatorFormConfigVisitor } from '../../src';
-import { Services } from '../../src/services/DomSanitizerService';
-import * as _ from 'lodash';
+import { Services } from '../../src/forms/DomSanitizer';
 import { formConfigExample1 } from './example-data';
 import { createSinonStubLogger } from '../logger.test';
 import * as sinon from 'sinon';
@@ -29,9 +28,7 @@ let expect: Chai.ExpectStatic;
 import('chai').then(mod => (expect = mod.expect));
 
 describe('Validator Visitor', async () => {
-  before(() => {
-    (global as any)._ = _;
-  });
+  after(() => DomSanitizerService.close());
   it('validates every repeatable elementTemplate row with indexed Angular and data lineage', async function () {
     const formConfig: FormConfigFrame = {
       name: 'repeatable-server-validation',

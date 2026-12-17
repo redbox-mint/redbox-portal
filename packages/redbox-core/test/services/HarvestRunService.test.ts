@@ -4,18 +4,23 @@ let expect: Chai.ExpectStatic;
 import('chai').then(mod => (expect = mod.expect));
 import { createHash } from 'node:crypto';
 
-import { ObjectId } from 'mongodb';
+import { MongoClient, ObjectId, type Db } from 'mongodb';
+import { randomUUID } from 'node:crypto';
+import { strict as assert } from 'node:assert';
+import { pruneHarvestHistory } from '../../src/utilities/HarvestHistoryRetention';
 import { of } from 'rxjs';
 import * as sinon from 'sinon';
 
 import { createRecordSaveContext, isRecordSaveContext, type RecordSaveContext } from '../../src/RecordSaveResponse';
 import { RECORD_STORAGE_CONCURRENCY_CAPABILITY_VERSION } from '../../src/RecordStorageConcurrency';
+import type { APIHarvestResponse } from '../../src/model/APIHarvestResponse';
 import { serializeRedboxCanonicalJsonV1 } from '../../src/record-contract/canonical-json';
 import type {
   PersistRecordSchemaSaveUsageRequest,
   PersistRecordSchemaSaveUsageResult,
 } from '../../src/services/RecordSchemaService';
 import type { RecordValidationRequest, RecordValidationResult } from '../../src/services/RecordValidationService';
+import type { Services as RecordServices } from '../../src/services/RecordsService';
 import { buildResolvedRecordValidationResult } from '../fixtures/record-validation.fixtures';
 import { cleanupServiceTestGlobals, createMockSails, setupServiceTestGlobals } from './testHelper';
 
@@ -177,6 +182,70 @@ describe('HarvestRunService', function () {
     service = new HarvestRunServiceClass();
   });
 
+  describe('global statistics', () => {
+    const now = '2026-11-06T12:00:00.000Z';
+    const boundary = '2026-10-30T12:00:00.000Z';
+    function fixture(rows: Array<Record<string, any>>) {
+      const matches = (row: Record<string, any>, where: Record<string, string | Record<string, string>>) => Object.entries(where).every(([key, value]) =>
+        typeof value === 'object'
+          ? Object.entries(value).every(([operator, bound]) => row[key] != null && (operator === '>=' ? row[key] >= String(bound) : operator === '>' ? row[key] > String(bound) : row[key] <= String(bound)))
+          : row[key] === value
+      );
+      const run = repositoryFixtures.HarvestRun;
+      run.count.callsFake(async (where: Record<string, any>) => rows.filter(row => matches(row, where)).length);
+      const query = createChainableQuery(rows.filter(row => matches(row, {
+        brandId: 'brand-1', status: 'completed', completedAt: { '>': '', '<=': now },
+      })).sort((a, b) => b.completedAt.localeCompare(a.completedAt)).slice(0, 1));
+      run.find.returns(query);
+      return { run, query };
+    }
+
+    it('counts inclusive start-time boundaries, exact badge statuses, and all currently running runs', async () => {
+      sinon.useFakeTimers({ now: Date.parse(now), toFake: ['Date'] });
+      const { run, query } = fixture([
+        { brandId: 'brand-1', status: 'failed', startedAt: boundary },
+        { brandId: 'brand-1', status: 'failed', startedAt: now },
+        { brandId: 'brand-1', status: 'failed', startedAt: '2026-10-30T11:59:59.999Z' },
+        { brandId: 'brand-1', status: 'failed', startedAt: '2026-11-06T12:00:00.001Z' },
+        ...['completed_with_errors', 'timed_out', 'aborted', 'running'].map(status => ({ brandId: 'brand-1', status, startedAt: now })),
+        { brandId: 'brand-1', status: 'running', startedAt: '2020-01-01T00:00:00.000Z' },
+        { brandId: 'other', status: 'running', startedAt: now },
+        { brandId: 'other', status: 'failed', startedAt: now },
+      ]);
+      expect(await service.getStatistics({ id: 'brand-1' })).to.deep.equal({ runsLast7Days: 6, failedLast7Days: 2, runningNow: 2, lastSuccessfulRun: null });
+      expect(run.count.callCount).to.equal(3);
+      expect(run.count.firstCall.args[0]).to.deep.equal({ brandId: 'brand-1', startedAt: { '>=': boundary, '<=': now } });
+      expect(run.find.firstCall.args[0]).to.deep.equal({ brandId: 'brand-1', status: 'completed', completedAt: { '>': '', '<=': now } });
+      expect(query.limit.calledOnceWithExactly(1)).to.equal(true);
+      expect(query.sort.calledOnceWithExactly([{ completedAt: 'DESC' }, { id: 'DESC' }])).to.equal(true);
+    });
+
+    it('returns the latest completed success across retained history, scoped to the brand', async () => {
+      sinon.useFakeTimers({ now: Date.parse(now), toFake: ['Date'] });
+      fixture([
+        { brandId: 'brand-1', status: 'completed', completedAt: '2026-10-01T00:00:00.000Z', sourceName: 'older' },
+        { brandId: 'brand-1', status: 'completed', completedAt: boundary, sourceName: 'latest success' },
+        { brandId: 'brand-1', status: 'completed_with_errors', completedAt: now, sourceName: 'warning' },
+        { brandId: 'other', status: 'completed', completedAt: now, sourceName: 'foreign' },
+        { brandId: 'brand-1', status: 'completed', completedAt: '2027-01-01T00:00:00.000Z', sourceName: 'future' },
+        { brandId: 'brand-1', status: 'completed', completedAt: '', sourceName: 'missing time' },
+      ]);
+      expect((await service.getStatistics({ id: 'brand-1' })).lastSuccessfulRun).to.deep.equal({ completedAt: boundary, sourceName: 'latest success' });
+    });
+
+    it('returns zero counts and no success for an empty brand', async () => {
+      fixture([]);
+      expect(await service.getStatistics({ id: 'brand-1' })).to.deep.equal({ runsLast7Days: 0, failedLast7Days: 0, runningNow: 0, lastSuccessfulRun: null });
+    });
+
+    it('refuses statistics without a brand before querying', async () => {
+      const { run } = fixture([]);
+      await assert.rejects(() => service.getStatistics({}), /Brand is required/);
+      expect(run.count.called).to.equal(false);
+      expect(run.find.called).to.equal(false);
+    });
+  });
+
   afterEach(async function () {
     await cleanupPersistence(mockSails);
     cleanupServiceTestGlobals();
@@ -293,7 +362,7 @@ describe('HarvestRunService', function () {
     const recordsModule = require('../../src/services/RecordsService');
     const realRecordsService = new recordsModule.Services.Records();
     realRecordsService.storageService = storageService;
-    realRecordsService.searchService = { index: sinon.stub() };
+    realRecordsService.searchService = { index: sinon.stub(), remove: sinon.stub() };
     realRecordsService.queueService = { now: sinon.stub() };
     realRecordsService.datastreamService = {};
     (global as any).RecordsService = realRecordsService;
@@ -308,11 +377,11 @@ describe('HarvestRunService', function () {
     };
   }
 
-  function configureTrackedCreateChunk() {
+  function configureTrackedCreateChunk(recordType = 'dataset') {
     const run = {
       id: 'run-1',
       brandId: 'brand-1',
-      recordType: 'dataset',
+      recordType,
       sourceName: 'source-a',
       sourceRunId: 'source-run-1',
       status: 'running',
@@ -330,7 +399,7 @@ describe('HarvestRunService', function () {
       id: 'chunk-1',
       runId: 'run-1',
       brandId: 'brand-1',
-      recordType: 'dataset',
+      recordType,
       sourceRunId: 'source-run-1',
       contentHash: 'hash-1',
       attempt: 1,
@@ -609,6 +678,109 @@ describe('HarvestRunService', function () {
     await shutdown;
     expect(closed).to.equal(true);
     expect(repositoryFixtures.HarvestRecordEvent.createEach.calledOnce).to.equal(true);
+  });
+
+  for (const route of ['legacy', 'compatibility'] as const) {
+    it(`rejects ${route} harvest for a form-write-policy record type before accessing records`, async function () {
+      const brand = { id: 'brand-1', name: 'default' };
+      const recordType = { name: 'dataset', definitionSettings: { enforceFormWritePolicy: true } };
+      const user = { username: 'harvester' };
+      const ids = ['source-1', 'source-2'];
+      const response: APIHarvestResponse[] = route === 'legacy'
+        ? await service.submitLegacyRecords(
+            brand, recordType, { records: ids.map(harvest_id => ({ harvest_id })) }, false, user, harvestSaveContext()
+          )
+        : await service.submitCompatibilityRecords(
+            brand, recordType, { records: ids.map(harvestId => ({ harvestId })) }, 'override', user, harvestSaveContext()
+          );
+
+      expect(response.map(({ harvestId, oid, status, message }) => ({ harvestId, oid, status, message }))).to.deep.equal(
+        ids.map(harvestId => ({
+          harvestId,
+          oid: '',
+          status: false,
+          message: 'Harvest is not supported for record types that enforce form write policy.',
+        }))
+      );
+      sinon.assert.notCalled(repositoryFixtures.Record.find);
+      sinon.assert.notCalled(recordsService.getMeta);
+      sinon.assert.notCalled(recordsService.create);
+      sinon.assert.notCalled(recordsService.updateMetaInternal);
+    });
+  }
+
+  it('records tracked failures for a form-write-policy record type before accessing records', async function () {
+    configureTrackedCreateChunk();
+    const operations = ['create', 'update', 'upsert', 'delete'];
+    const response = await service.submitChunk(
+      { id: 'brand-1', name: 'default' },
+      { name: 'dataset', definitionSettings: { enforceFormWritePolicy: true } },
+      {
+        sourceRunId: 'source-run-1',
+        sourceName: 'source-a',
+        finalChunk: true,
+        chunk: { index: 1 },
+        records: operations.map(operation => ({ harvestId: `source-${operation}`, operation })),
+      },
+      { username: 'harvester' },
+      harvestSaveContext()
+    );
+
+    expect(response.chunk.responseSummary).to.deep.include({ totalProcessed: operations.length, failed: operations.length });
+    expect(response.run.status).to.equal('completed_with_errors');
+    const events = repositoryFixtures.HarvestRecordEvent.createEach.getCalls().flatMap((call: sinon.SinonSpyCall) => call.args[0]);
+    expect(events).to.have.lengthOf(operations.length);
+    for (const [index, operation] of operations.entries()) {
+      expect(events[index]).to.include({
+        harvestId: `source-${operation}`,
+        operation,
+        outcome: 'failed',
+        status: false,
+        errorCode: 'form-write-policy-unsupported',
+        message: 'Harvest is not supported for record types that enforce form write policy.',
+      });
+    }
+    sinon.assert.notCalled(repositoryFixtures.Record.find);
+    sinon.assert.notCalled(recordsService.getMeta);
+    sinon.assert.notCalled(recordsService.create);
+    sinon.assert.notCalled(recordsService.updateMetaInternal);
+    sinon.assert.notCalled(recordsService.delete);
+  });
+
+  it('rejects a tracked chunk replay after its record type opts into form write policy', async function () {
+    configureTrackedCreateChunk();
+    const chunkModel = repositoryFixtures.HarvestRunChunk;
+    const recordModel = repositoryFixtures.Record;
+    recordModel.find.returns({ meta: sinon.stub().resolves([]) });
+    recordsService.create.resolves({ oid: 'record-1', wasPersisted: () => true });
+    const brand = { id: 'brand-1', name: 'default' };
+    const recordType = { name: 'dataset', definitionSettings: { enforceFormWritePolicy: false } };
+    const request = {
+      sourceRunId: 'source-run-1',
+      sourceName: 'source-a',
+      chunk: { index: 1 },
+      records: [{ harvestId: 'source-1', recordRequest: { metadata: { title: 'Test' } } }],
+    };
+    const user = { username: 'harvester' };
+    const context = harvestSaveContext();
+    const first = await service.submitChunk(brand, recordType, request, user, context);
+    expect(first.chunk.responseSummary).to.deep.include({ created: 1, failed: 0 });
+    sinon.assert.calledOnce(recordModel.find);
+    sinon.assert.calledOnce(recordsService.create);
+
+    const originalHash = chunkModel.find.firstCall.args[0].contentHash;
+    chunkModel.find.callsFake(({ contentHash }: { contentHash: string }) =>
+      createChainableQuery(contentHash === originalHash ? [first.chunk] : [])
+    );
+    recordType.definitionSettings.enforceFormWritePolicy = true;
+
+    const replay = await service.submitChunk(brand, recordType, request, user, context);
+
+    expect(replay.chunk.duplicate).to.equal(false);
+    expect(replay.chunk.responseSummary).to.deep.include({ created: 0, failed: 1 });
+    sinon.assert.calledOnce(recordModel.find);
+    sinon.assert.calledOnce(recordsService.create);
+    sinon.assert.notCalled(recordsService.updateMetaInternal);
   });
 
   it('preserves disabled compatibility and legacy harvest create ACL semantics through real RecordsService', async function () {
@@ -1034,9 +1206,19 @@ describe('HarvestRunService', function () {
     );
     repositoryFixtures.HarvestRecordEvent.find.returns(createChainableQuery([]));
 
+    repositoryFixtures.HarvestRecordEvent.count.resolves(42);
+    repositoryFixtures.HarvestRunChunk.count.resolves(1332);
+
     const result = await service.getRun({ id: 'brand-1', name: 'default' }, 'run-1');
 
     expect(result).to.not.equal(null);
+    expect(result.eventsTotal).to.equal(42);
+    expect(result.chunksTotal).to.equal(1332);
+    expect(result.events).to.deep.equal([]);
+    expect(
+      repositoryFixtures.HarvestRecordEvent.count.calledWith({ runId: 'run-1', brandId: 'brand-1' })
+    ).to.equal(true);
+    expect(repositoryFixtures.HarvestRecordEvent.find.firstCall.returnValue.limit.calledWith(20)).to.equal(true);
     expect(result.aggregateCounts).to.deep.equal({
       totalProcessed: 5,
       created: 1,
@@ -1047,7 +1229,7 @@ describe('HarvestRunService', function () {
       chunksProcessed: 2,
       duplicateChunks: 1,
     });
-    expect(repositoryFixtures.HarvestRunChunk.find.firstCall.returnValue.limit.calledWith(100)).to.equal(true);
+    expect(repositoryFixtures.HarvestRunChunk.find.firstCall.returnValue.limit.calledWith(20)).to.equal(true);
   });
 
   it('rejects tracked chunks over the configured record limit before processing', async function () {
@@ -1537,7 +1719,8 @@ describe('HarvestRunService', function () {
     expect(legacyResponse[0].status).to.equal(false);
     expect(resolveUpdate.calledOnce).to.equal(true);
     expect(schemaResolver.validateResolvedArtifact.calledOnce).to.equal(true);
-    expect(schemaResolver.validateResolvedArtifact.firstCall.args[0].input).to.equal(rawDelta);
+    expect(schemaResolver.validateResolvedArtifact.firstCall.args[0].input).to.deep.equal(rawDelta);
+    expect(schemaResolver.validateResolvedArtifact.firstCall.args[0].input).to.not.equal(rawDelta);
     expect(schemaResolver.validateResolvedArtifact.firstCall.returnValue).to.deep.include({
       kind: 'validated',
       valid: false,
@@ -1586,7 +1769,8 @@ describe('HarvestRunService', function () {
     });
     expect(resolveUpdate.calledOnce).to.equal(true);
     expect(schemaResolver.validateResolvedArtifact.calledOnce).to.equal(true);
-    expect(schemaResolver.validateResolvedArtifact.firstCall.args[0].input).to.equal(rawDelta);
+    expect(schemaResolver.validateResolvedArtifact.firstCall.args[0].input).to.deep.equal(rawDelta);
+    expect(schemaResolver.validateResolvedArtifact.firstCall.args[0].input).to.not.equal(rawDelta);
     expect(schemaResolver.validateResolvedArtifact.firstCall.returnValue).to.deep.include({
       kind: 'validated',
       valid: false,
@@ -1776,12 +1960,15 @@ describe('HarvestRunService', function () {
         },
         authorization: { kind: 'service' },
         mutationClass: 'full-record',
+        enforceWorkflowGuards: true,
+        user: { username: 'harvester', roles: [] },
         metadata: rawDelta,
         metadataMode: 'merge',
       });
       expect(internalSave.firstCall.args[0].record.metadata, testCase.name).to.deep.equal(original.metadata);
       expect(schemaResolver.validateResolvedArtifact.calledOnce, testCase.name).to.equal(true);
-      expect(schemaResolver.validateResolvedArtifact.firstCall.args[0].input, testCase.name).to.equal(rawDelta);
+      expect(schemaResolver.validateResolvedArtifact.firstCall.args[0].input, testCase.name).to.deep.equal(rawDelta);
+      expect(schemaResolver.validateResolvedArtifact.firstCall.args[0].input, testCase.name).to.not.equal(rawDelta);
       expect(applySubmittedMetadata.calledOnce, testCase.name).to.equal(true);
       expect(preSaveHook.calledOnce, testCase.name).to.equal(true);
       expect(recordValidationService.resolve.calledOnce, testCase.name).to.equal(true);
@@ -1839,6 +2026,71 @@ describe('HarvestRunService', function () {
     }
   });
 
+  for (const [operation, concurrentEdit] of [
+    ['create', false],
+    ['upsert', false],
+    ['create', true],
+    ['upsert', true],
+  ] as const) {
+    const outcome = concurrentEdit ? 'preserves a newer edit' : 'rolls back the created record';
+    it(`tracked ${operation} without delete roles ${outcome} when event persistence fails`, async function () {
+      const { persistedRecords, storageService, realRecordsService } = useRealRecordsService(false);
+      const deletes = sinon.spy(realRecordsService, 'delete');
+      const recordType = { name: 'dataset', hooks: {}, searchable: false, deleteRoles: ['Admin'] };
+      const user = { username: 'harvester', roles: [{ id: 'role-HarvestEditor', name: 'HarvestEditor' }] };
+      (global as any).RecordTypesService = { get: sinon.stub().returns(of(recordType)) };
+      configureTrackedCreateChunk();
+      repositoryFixtures.Record.find.returns({ meta: sinon.stub().resolves([]) });
+      const applied = { success: true, applicationState: 'applied' };
+      const removeActiveRecord = sinon.stub().callsFake(async (_brand, oid) => {
+        const removedRecord = persistedRecords.get(oid);
+        persistedRecords.delete(oid);
+        return { ...applied, removedRecord };
+      });
+      const createTombstone = sinon.stub().resolves(applied);
+      Object.assign(storageService, {
+        createTombstone,
+        removeActiveRecord,
+        updateTombstone: sinon.stub().resolves({ ...applied, committedRevision: 2 }),
+        removeTombstone: sinon.stub(),
+        createActiveRecordFromTombstone: sinon.stub(),
+        getTombstone: sinon.stub(),
+        getLifecycleTombstones: sinon.stub(),
+      });
+      repositoryFixtures.HarvestRecordEvent.createEach.callsFake(async () => {
+        const [stored] = persistedRecords.values();
+        const denied = await realRecordsService.delete(stored.redboxOid, false, stored, recordType, user);
+        expect(denied.problems[0].issues[0].code).to.equal('record-validation-delete-unauthorized');
+        if (concurrentEdit) stored.revision++;
+        throw new Error('event write failed');
+      });
+
+      await assert.rejects(service.submitChunk(
+        { id: 'brand-1', name: 'default' },
+        recordType,
+        {
+          sourceRunId: 'source-run-1',
+          sourceName: 'source-a',
+          chunk: { index: 1 },
+          records: [{ harvestId: 'harvest-1', operation, recordRequest: { metadata: { title: 'Test' } } }],
+        },
+        user,
+        harvestSaveContext()
+      ), concurrentEdit ? /event write failed.*rollback also failed/ : /^Error: event write failed$/);
+
+      const rollback = await deletes.secondCall.returnValue;
+      if (concurrentEdit) {
+        expect(rollback.problems[0].issues[0].code).to.equal('record-revision-stale');
+        expect(createTombstone.notCalled).to.equal(true);
+        expect(persistedRecords.size).to.equal(1);
+      } else {
+        expect(rollback.isSuccessful()).to.equal(true);
+        expect(removeActiveRecord.firstCall.args[2].precondition.expectedRevision).to.equal(0);
+        expect(persistedRecords.size).to.equal(0);
+      }
+    });
+  }
+
   it('rolls back created records when event persistence fails before checkpointing', async function () {
     repositoryFixtures.HarvestRun.findOne.resolves(null);
     repositoryFixtures.HarvestRun.create.returns({
@@ -1881,17 +2133,13 @@ describe('HarvestRunService', function () {
     repositoryFixtures.HarvestRecordEvent.createEach.rejects(new Error('event write failed'));
     repositoryFixtures.Record.find.callsFake(() => ({ meta: sinon.stub().resolves([]) }));
     recordsService.create.resolves({
+      concurrency: { savedRevision: 0, revision: 1 },
       oid: 'record-1',
       message: 'Created',
       details: '',
       isSuccessful: () => true,
       isComplete: () => true,
       wasPersisted: () => true,
-    });
-    recordsService.getMeta.resolves({
-      redboxOid: 'record-1',
-      metadata: { title: 'Test' },
-      metaMetadata: { brandId: 'brand-1', type: 'dataset' },
     });
     recordsService.delete.resolves({
       message: 'Deleted',
@@ -1919,6 +2167,7 @@ describe('HarvestRunService', function () {
 
     expect(recordsService.create.calledOnce).to.equal(true);
     expect(recordsService.delete.calledOnce).to.equal(true);
+    expect(recordsService.delete.firstCall.args[5].concurrency.expectedRevision).to.equal(0);
     expect(repositoryFixtures.HarvestRun.updateOne.called).to.equal(false);
   });
 
@@ -2009,6 +2258,53 @@ describe('HarvestRunService', function () {
     });
   }
 
+  for (const operation of ['update', 'upsert'] as const) {
+    it(`preserves a concurrent edit reloaded before tracked ${operation} compensation`, async function () {
+      const { persistedRecords, storageService, realRecordsService } = useRealRecordsService(false);
+      const original = {
+        redboxOid: 'record-1', revision: 10, harvestId: 'harvest-1',
+        metadata: { title: 'Original' },
+        metaMetadata: { brandId: 'brand-1', type: 'dataset', form: 'default-form', attachmentFields: [] },
+        workflow: { stage: 'draft' },
+        authorization: { edit: ['harvester'], view: ['harvester'], editRoles: [], viewRoles: [] },
+      };
+      persistedRecords.set(original.redboxOid, original);
+      const recordType = { name: 'dataset', hooks: {}, searchable: false };
+      (global as any).RecordTypesService = { get: sinon.stub().returns(of(recordType)) };
+      configureTrackedCreateChunk();
+      repositoryFixtures.Record.find.returns({ meta: sinon.stub().resolves([structuredClone(original)]) });
+      repositoryFixtures.HarvestRecordEvent.createEach.rejects(new Error('event write failed'));
+
+      // Another writer commits between the harvest write and finishSave's response reload.
+      storageService.getMeta.callsFake(async (oid: string) => {
+        const current = persistedRecords.get(oid);
+        if (current.revision === 11) {
+          persistedRecords.set(oid, { ...current, revision: 12, metadata: { title: 'Concurrent edit' } });
+        }
+        return structuredClone(persistedRecords.get(oid));
+      });
+      const updates = sinon.spy(realRecordsService, 'updateMetaInternal');
+      let caught: unknown;
+      try {
+        await service.submitChunk(
+          { id: 'brand-1', name: 'default' }, recordType,
+          {
+            sourceRunId: 'source-run-1', sourceName: 'source-a', chunk: { index: 1 },
+            records: [{ harvestId: 'harvest-1', operation, recordRequest: { metadata: { title: 'Harvest' } } }],
+          },
+          { username: 'harvester', roles: [] }, harvestSaveContext()
+        );
+      } catch (error) {
+        caught = error;
+      }
+      expect((await updates.firstCall.returnValue).concurrency).to.include({ savedRevision: 11, revision: 12 });
+      expect(updates.secondCall.args[0].record.revision).to.equal(11);
+      expect((caught as Error).message).to.include('event write failed. Record rollback also failed');
+      expect(storageService.updateMeta.calledOnce).to.equal(true);
+      expect(persistedRecords.get(original.redboxOid).metadata.title).to.equal('Concurrent edit');
+    });
+  }
+
   it('uses baseline validation for schema-disabled tracked update rollback without audit storage', async function () {
     const { persistedRecords, storageService } = useRealRecordsService(false);
     Reflect.deleteProperty(storageService, 'createRecordAudit');
@@ -2083,6 +2379,578 @@ describe('HarvestRunService', function () {
     );
   });
 
+  function configureLegacyReplay() {
+    const runtime = useRealRecordsService(false);
+    const brand = { id: 'brand-1', name: 'default' };
+    const recordType = { name: 'activity', hooks: {}, searchable: false };
+    const user = { username: 'harvester', roles: [{ id: 'role-Researcher', name: 'Researcher' }] };
+    Reflect.set(globalThis, 'RecordTypesService', { get: sinon.stub().returns(of(recordType)) });
+    const recordModel = repositoryFixtures.Record as { find: sinon.SinonStub };
+    recordModel.find.callsFake((criteria: {
+      harvestId: string | { in: string[] };
+      'metaMetadata.type'?: string;
+      'metaMetadata.brandId'?: string;
+    }) => ({
+      meta: sinon
+        .stub()
+        .callsFake(async () =>
+          [...runtime.persistedRecords.values()]
+            .filter(
+              record =>
+                (typeof criteria.harvestId === 'string'
+                  ? record.harvestId === criteria.harvestId
+                  : criteria.harvestId.in.includes(record.harvestId)) &&
+                record.metaMetadata.type === criteria['metaMetadata.type'] &&
+                (criteria['metaMetadata.brandId'] === undefined ||
+                  record.metaMetadata.brandId === criteria['metaMetadata.brandId'])
+            )
+            .map(record => structuredClone(record))
+        ),
+    }));
+    // Exercise real RecordsService persistence with a representative pure
+    // normalization hook: the stored snapshot differs from the raw feed.
+    const recordsWithHooks: Pick<RecordServices.Records, 'triggerPreSaveTriggers'> = runtime.realRecordsService;
+    const normalize = sinon
+      .stub(recordsWithHooks, 'triggerPreSaveTriggers')
+      .callsFake(async (_oid, candidate) => {
+        const metadata = candidate.metadata as Record<string, unknown>;
+        metadata.normalised_status = metadata.status === 'Completed' ? 'approved' : 'edit';
+        return candidate;
+      });
+    mockSails.config.record.auditing.enabled = true;
+    const submit = (metadata: Record<string, unknown>, merge = false, submitBrand = brand) =>
+      service.submitLegacyRecords(
+        submitBrand,
+        recordType,
+        { records: [{ harvest_id: 'source-1', metadata: { data: metadata } }] },
+        merge,
+        user
+      );
+    const submitCompatibility = (
+      metadata: Record<string, unknown>,
+      submitBrand = brand,
+      updateMode: 'update' | 'merge' = 'update'
+    ) =>
+      service.submitCompatibilityRecords(
+        submitBrand,
+        recordType,
+        { records: [{ harvestId: 'source-1', recordRequest: { metadata } }] },
+        updateMode,
+        user
+      );
+    return { ...runtime, brand, recordType, user, normalize, submit, submitCompatibility };
+  }
+
+  function configureHarvestRewrite(route: 'compatibility' | 'tracked', mode: 'replace' | 'merge') {
+    const runtime = configureLegacyReplay();
+    if (route === 'tracked') configureTrackedCreateChunk(runtime.recordType.name);
+    const rewrite = async (metadata: Record<string, unknown>) => {
+      if (route === 'compatibility') {
+        const response = await runtime.submitCompatibility(
+          metadata,
+          runtime.brand,
+          mode === 'merge' ? 'merge' : 'update'
+        );
+        return response[0].status;
+      }
+      const response = await service.submitChunk(
+        runtime.brand,
+        runtime.recordType,
+        {
+          sourceRunId: 'source-run-1',
+          sourceName: 'source-a',
+          chunk: { index: 1 },
+          records: [{ harvestId: 'source-1', operation: 'update', updateStrategy: mode, recordRequest: { metadata } }],
+        },
+        runtime.user
+      );
+      return response.chunk.responseSummary.updated === 1;
+    };
+    return { ...runtime, rewrite };
+  }
+
+  for (const route of ['compatibility', 'tracked'] as const) {
+    for (const mode of ['replace', 'merge'] as const) {
+      it(`restores legacy A after ${route} ${mode} B through the real save merge, then skips raw and normalized A`, async function () {
+        const runtime = configureHarvestRewrite(route, mode);
+        const source = { title: 'A', status: 'Completed', people: ['One'] };
+        // A foreign match precedes the local one; neither lookup nor signature comparison may select it.
+        const foreign = await runtime.submit(source, false, { id: 'brand-2', name: 'other' });
+        const foreignBefore = structuredClone(runtime.persistedRecords.get(foreign[0].oid));
+        const created = await runtime.submit(source);
+        expect(created[0].status).to.equal(true);
+        const before = structuredClone(runtime.persistedRecords.get(created[0].oid));
+
+        expect(await runtime.rewrite({ title: 'B', status: 'Draft' })).to.equal(true);
+        const rewritten = structuredClone(runtime.persistedRecords.get(created[0].oid));
+        expect(rewritten.metadata).to.include({ title: 'B', status: 'Draft', normalised_status: 'edit' });
+        expect(rewritten.revision).to.equal(before.revision + 1);
+
+        const replay = await runtime.submit(source);
+        expect(replay[0].status).to.equal(true);
+        expect(replay[0].message).not.to.include('skip update');
+        const restored = structuredClone(runtime.persistedRecords.get(created[0].oid));
+        expect(restored.metadata).to.deep.equal(before.metadata);
+        expect(restored.harvestSource).to.deep.equal(before.harvestSource);
+        expect(restored.revision).to.equal(before.revision + 2);
+        expect(rewritten.harvestSource).to.equal(null);
+        expect(runtime.storageService.updateMeta.firstCall.args[2].harvestSource).to.equal(null);
+
+        const auditCount = runtime.storageService.createRecordAudit.callCount;
+        for (const replaySource of [source, restored.metadata]) {
+          expect((await runtime.submit(replaySource))[0].message).to.include('skip update');
+          expect(runtime.persistedRecords.get(created[0].oid)).to.deep.equal(restored);
+        }
+        expect(runtime.storageService.updateMeta.callCount).to.equal(2);
+        expect(runtime.storageService.createRecordAudit.callCount).to.equal(auditCount);
+        expect(runtime.persistedRecords.get(foreign[0].oid)).to.deep.equal(foreignBefore);
+      });
+
+      it(`preserves the legacy signature and shared snapshot after a failed ${route} ${mode} save`, async function () {
+        const runtime = configureHarvestRewrite(route, mode);
+        const source = { title: 'A', status: 'Completed', sourceMetadata: 'original-source' };
+        const created = await runtime.submit(source);
+        const before = structuredClone(runtime.persistedRecords.get(created[0].oid));
+        // Model storage/cache adapters that return a shared snapshot. Keep the real RecordsService save boundary.
+        runtime.storageService.getMeta.callsFake(async (oid: string) => runtime.persistedRecords.get(oid));
+        runtime.storageService.updateMeta.onFirstCall().resolves({
+          success: false,
+          applicationState: 'not-applied',
+          nonApplicationReason: 'lifecycle-conflict',
+        });
+        const auditCount = runtime.storageService.createRecordAudit.callCount;
+
+        expect(await runtime.rewrite({ title: 'B', status: 'Draft', sourceMetadata: 'changed-source' })).to.equal(false);
+        expect(runtime.persistedRecords.get(created[0].oid)).to.deep.equal(before);
+        expect(runtime.storageService.createRecordAudit.callCount).to.equal(auditCount);
+        for (const replaySource of [source, before.metadata]) {
+          expect((await runtime.submit(replaySource))[0].message).to.include('skip update');
+        }
+        expect(runtime.storageService.updateMeta.callCount).to.equal(1);
+        expect(runtime.storageService.updateMeta.firstCall.args[2].harvestSource).to.equal(null);
+        expect(runtime.persistedRecords.get(created[0].oid)).to.deep.equal(before);
+      });
+    }
+  }
+
+  for (const mode of ['replace', 'merge'] as const) {
+    it(`restores the prior legacy signature and metadata when tracked ${mode} event persistence fails`, async function () {
+      const runtime = configureHarvestRewrite('tracked', mode);
+      const source = { title: 'A', status: 'Completed', sourceMetadata: 'original-source' };
+      const created = await runtime.submit(source);
+      const sharedSnapshot = runtime.persistedRecords.get(created[0].oid);
+      const before = structuredClone(sharedSnapshot);
+      runtime.storageService.getMeta.callsFake(async (oid: string) => runtime.persistedRecords.get(oid));
+      const eventModel = repositoryFixtures.HarvestRecordEvent as { createEach: sinon.SinonStub };
+      eventModel.createEach.rejects(new Error('event write failed'));
+
+      let caught: unknown;
+      try {
+        await runtime.rewrite({ title: 'B', status: 'Draft', sourceMetadata: 'changed-source' });
+      } catch (error) {
+        caught = error;
+      }
+      expect(caught).to.be.an('error').with.property('message', 'event write failed');
+      expect(runtime.storageService.updateMeta.callCount).to.equal(2);
+      const updated = runtime.storageService.updateMeta.firstCall.args[2];
+      const rollback = runtime.storageService.updateMeta.secondCall.args[2];
+      expect(updated.harvestSource).to.equal(null);
+      expect(updated.metadata.title).to.equal('B');
+      expect(updated.revision).to.equal(before.revision);
+      expect(rollback.harvestSource).to.deep.equal(before.harvestSource);
+      expect(rollback.metadata).to.deep.equal(before.metadata);
+      expect(rollback.metaMetadata.sourceMetadata).to.equal(before.metaMetadata.sourceMetadata);
+      expect(rollback.revision).to.equal(before.revision + 1);
+      expect(sharedSnapshot).to.deep.equal(before);
+      const restored = structuredClone(runtime.persistedRecords.get(created[0].oid));
+      expect(restored.metadata).to.deep.equal(before.metadata);
+      expect(restored.harvestSource).to.deep.equal(before.harvestSource);
+      expect(restored.revision).to.equal(before.revision + 2);
+      for (const replaySource of [source, restored.metadata]) {
+        expect((await runtime.submit(replaySource))[0].message).to.include('skip update');
+      }
+      expect(runtime.storageService.updateMeta.callCount).to.equal(2);
+    });
+  }
+
+  for (const format of ['legacy', 'compatibility'] as const) {
+    it(`creates a local ${format} record when only another brand has the same harvest ID and source`, async function () {
+      const runtime = configureLegacyReplay();
+      const foreignBrand = { id: 'brand-2', name: 'other' };
+      const source = { title: 'Shared source', status: 'Completed' };
+      const foreign = await runtime.submit(source, false, foreignBrand);
+      expect(foreign[0].status).to.equal(true);
+      const foreignBefore = structuredClone(runtime.persistedRecords.get(foreign[0].oid));
+      const submit = format === 'legacy' ? runtime.submit : runtime.submitCompatibility;
+
+      const created = await submit(source);
+      expect(created[0].status).to.equal(true);
+      expect(created[0].oid).not.to.equal(foreign[0].oid);
+      expect(runtime.persistedRecords.size).to.equal(2);
+      expect(runtime.persistedRecords.get(created[0].oid).metaMetadata.brandId).to.equal('brand-1');
+      expect(runtime.persistedRecords.get(foreign[0].oid)).to.deep.equal(foreignBefore);
+      expect(runtime.storageService.updateMeta.notCalled).to.equal(true);
+    });
+
+    it(`updates and skips only the local ${format} record when another brand has a matching source signature`, async function () {
+      const runtime = configureLegacyReplay();
+      const foreignBrand = { id: 'brand-2', name: 'other' };
+      const source = { title: 'Shared source', status: 'Completed' };
+      // Insert the foreign match first, so an unscoped lookup selects it.
+      const foreign = await runtime.submit(source, false, foreignBrand);
+      // Seed the local record directly so both records exist even with the faulty lookup.
+      const local = await runtime.realRecordsService.create(
+        runtime.brand,
+        { harvestId: 'source-1', metadata: { title: 'Local source', status: 'Draft' } },
+        runtime.recordType,
+        runtime.user,
+        true,
+        true
+      );
+      expect(foreign[0].status).to.equal(true);
+      expect(local.wasPersisted()).to.equal(true);
+      const foreignBefore = structuredClone(runtime.persistedRecords.get(foreign[0].oid));
+      const localBefore = structuredClone(runtime.persistedRecords.get(local.oid));
+      runtime.storageService.updateMeta.resetHistory();
+      const submit = format === 'legacy' ? runtime.submit : runtime.submitCompatibility;
+
+      const updated = await submit(source);
+      expect(updated[0].status).to.equal(true);
+      expect(updated[0].oid).to.equal(local.oid);
+      expect(runtime.storageService.updateMeta.calledOnce).to.equal(true);
+      const localAfter = structuredClone(runtime.persistedRecords.get(local.oid));
+      expect(localAfter.metadata).to.deep.equal(foreignBefore.metadata);
+      expect(localAfter.revision).to.equal(localBefore.revision + 1);
+      if (format === 'legacy') {
+        expect(localAfter.harvestSource).to.deep.equal(foreignBefore.harvestSource);
+      }
+
+      // Raw replay exercises the signature; compatibility retains exact snapshot comparison.
+      const unchanged = await submit(format === 'legacy' ? source : localAfter.metadata);
+      expect(unchanged[0].status).to.equal(true);
+      expect(unchanged[0].oid).to.equal(local.oid);
+      expect(runtime.storageService.updateMeta.calledOnce).to.equal(true);
+      expect(runtime.persistedRecords.get(local.oid)).to.deep.equal(localAfter);
+      expect(runtime.persistedRecords.get(foreign[0].oid)).to.deep.equal(foreignBefore);
+    });
+  }
+
+  it('rejects a foreign-brand legacy candidate at the common save boundary even with service authorization', async function () {
+    const runtime = configureLegacyReplay();
+    const foreignBrand = { id: 'brand-2', name: 'other' };
+    const foreign = await runtime.submit({ title: 'Foreign source', status: 'Completed' }, false, foreignBrand);
+    expect(foreign[0].status).to.equal(true);
+    const foreignBefore = structuredClone(runtime.persistedRecords.get(foreign[0].oid));
+
+    const rejected = await runtime.realRecordsService.updateMetaInternal({
+      actor: { kind: 'service', id: 'HarvestRunService.legacyUpdateHarvestRecord' },
+      authorization: { kind: 'service' },
+      mutationClass: 'full-record',
+      brand: runtime.brand,
+      oid: foreign[0].oid,
+      record: structuredClone(foreignBefore),
+      user: runtime.user,
+      metadata: { title: 'Local source' },
+      metadataMode: 'replace',
+    });
+
+    expect(rejected.wasPersisted()).to.equal(false);
+    expect(rejected.problems[0].issues[0].code).to.equal('internal-record-brand-unauthorized');
+    expect(runtime.storageService.updateMeta.notCalled).to.equal(true);
+    expect(runtime.persistedRecords.get(foreign[0].oid)).to.deep.equal(foreignBefore);
+  });
+
+  it('rechecks an identical legacy submission when the actor gains permission to change a field', async function () {
+    const runtime = configureLegacyReplay();
+    Object.assign(runtime.brand, {
+      roles: [{ id: 'role-Researcher', name: 'Researcher' }, { id: 'role-Admin', name: 'Admin' }],
+    });
+    const initial = { title: 'Original', status: 'Draft' };
+    const [created] = await runtime.submit(initial);
+    expect(created.status).to.equal(true);
+    runtime.recordValidationService.resolve.callsFake(async request => {
+      const result = recordValidationResult(request);
+      if (request.actor.roles?.includes('Admin')) return result;
+      return {
+        ...result,
+        transformedCandidate: {
+          ...request.candidate,
+          metadata: { ...request.candidate.metadata, title: request.previousMetadata?.title },
+        },
+      };
+    });
+
+    const changed = { title: 'Updated', status: 'Completed' };
+    const [restricted] = await runtime.submit(changed);
+    expect(restricted.status).to.equal(true);
+    expect(runtime.persistedRecords.get(created.oid).metadata).to.include({ title: 'Original', status: 'Completed' });
+
+    runtime.user.roles = [{ id: 'role-Admin', name: 'Admin' }];
+    const [authorized] = await runtime.submit(changed);
+    expect(authorized.status).to.equal(true);
+    expect(runtime.storageService.updateMeta.callCount).to.equal(2);
+    expect(runtime.persistedRecords.get(created.oid).metadata.title).to.equal('Updated');
+    expect((await runtime.submit(changed))[0].message).to.include('skip update');
+  });
+
+  for (const operation of ['update', 'upsert']) {
+    it(`preserves the safe revision conflict in a legacy result and a tracked ${operation} event`, async function () {
+      const runtime = configureLegacyReplay();
+      configureTrackedCreateChunk(runtime.recordType.name);
+      const [created] = await runtime.submit({ title: 'Original' });
+      runtime.storageService.updateMeta.resolves({
+        success: false,
+        applicationState: 'not-applied',
+        nonApplicationReason: 'stale-revision',
+      });
+
+      const changed = { title: 'Updated' };
+      const [legacy] = await runtime.submit(changed);
+      expect(legacy).to.include({ status: false, errorCode: 'record-revision-stale' });
+      const tracked = await service.submitChunk(
+        runtime.brand,
+        runtime.recordType,
+        {
+          sourceRunId: 'source-run-1',
+          sourceName: 'source-a',
+          chunk: { index: 1 },
+          records: [{ harvestId: 'source-1', operation, recordRequest: { metadata: changed } }],
+        },
+        runtime.user
+      );
+
+      expect(tracked.chunk.responseSummary).to.deep.include({ failed: 1, updated: 0 });
+      const event = repositoryFixtures.HarvestRecordEvent.createEach.firstCall.args[0][0];
+      expect(event).to.include({ operation, status: false, errorCode: 'record-revision-stale' });
+      expect(runtime.persistedRecords.get(created.oid).metadata.title).to.equal('Original');
+    });
+  }
+
+  it('reprocesses enriched v1 sources once and then recognises the actor-bound v2 signature', async function () {
+    const runtime = configureLegacyReplay();
+    const raw = { title: 'Activity', status: 'Completed' };
+    const [created] = await runtime.submit(raw);
+    const stored = runtime.persistedRecords.get(created.oid);
+    stored.harvestSource.algorithm = 'redbox-legacy-harvest-source-v1';
+    delete stored.harvestSource.actorHash;
+
+    await runtime.submit(structuredClone(stored.metadata));
+    expect(runtime.storageService.updateMeta.notCalled).to.equal(true);
+    await runtime.submit(raw);
+    const upgraded = runtime.persistedRecords.get(created.oid);
+    expect(upgraded.harvestSource.algorithm).to.equal('redbox-legacy-harvest-source-v2');
+    expect(upgraded.harvestSource.actorHash).to.match(/^[a-f0-9]{64}$/);
+    await runtime.submit(raw);
+    expect(runtime.storageService.updateMeta.calledOnce).to.equal(true);
+  });
+
+  it('skips unchanged raw legacy sources and exact normalized snapshots without writes, audits or timestamp changes', async function () {
+    const runtime = configureLegacyReplay();
+    const clock = sinon.useFakeTimers({ now: Date.parse('2026-10-23T00:00:00Z'), toFake: ['Date'] });
+    const raw = { title: 'Activity', status: 'Completed', people: [{ name: 'One', email: 'one@example.invalid' }] };
+    const created = await runtime.submit(raw);
+    expect(created[0].status).to.equal(true);
+    const before = structuredClone(runtime.persistedRecords.get(created[0].oid));
+    expect(before.metadata.normalised_status).to.equal('approved');
+    expect(before.harvestSource).to.include({ algorithm: 'redbox-legacy-harvest-source-v2', mode: 'replace' });
+    expect(before.harvestSource.metadataHash).to.match(/^[a-f0-9]{64}$/);
+    const auditCount = runtime.storageService.createRecordAudit.callCount;
+    expect(auditCount).to.be.greaterThan(0);
+
+    clock.tick(60_000);
+    const replaySources = [
+      raw,
+      { people: [{ email: 'one@example.invalid', name: 'One' }], status: 'Completed', title: 'Activity' },
+      structuredClone(before.metadata),
+      raw,
+    ];
+    // A new service instance has no process-local comparison cache.
+    service = new HarvestRunServiceClass();
+    for (const source of replaySources) {
+      const response = await runtime.submit(source);
+      expect(response[0].status).to.equal(true);
+      expect(response[0].message).to.include('skip update');
+      expect(runtime.persistedRecords.get(created[0].oid)).to.deep.equal(before);
+    }
+    expect(runtime.storageService.create.calledOnce).to.equal(true);
+    expect(runtime.storageService.updateMeta.notCalled).to.equal(true);
+    expect(runtime.normalize.calledOnce).to.equal(true);
+    expect(runtime.storageService.createRecordAudit.callCount).to.equal(auditCount);
+  });
+
+  it('persists legacy value, removal and array changes and skips each subsequent raw replay', async function () {
+    const runtime = configureLegacyReplay();
+    const initial = { title: 'Initial', status: 'Completed', description: 'Remove me', people: ['One', 'Two'] };
+    const created = await runtime.submit(initial);
+    expect(created[0].status).to.equal(true);
+    let previous = structuredClone(runtime.persistedRecords.get(created[0].oid));
+    const changes = [
+      { ...initial, title: 'Changed' },
+      { title: 'Changed', status: 'Completed', people: ['One', 'Two'] },
+      { title: 'Changed', status: 'Completed', people: ['Two', 'One'] },
+      { title: 'Changed', status: 'Completed', people: ['Two'] },
+      { title: 'Changed', status: 'Draft', people: [] },
+      { title: 'Changed', status: 'Draft', people: [null] },
+      { title: 'Changed', status: 'Draft', people: [false] },
+      { title: 'Changed', status: 'Draft', people: [0] },
+      { title: 'Changed', status: 'Draft', people: ['0'] },
+      { title: '\u00e9', status: 'Draft', people: ['0'] },
+      { title: 'e\u0301', status: 'Draft', people: ['0'] },
+    ];
+    for (const [index, source] of changes.entries()) {
+      const response = await runtime.submit(source);
+      expect(response[0].status).to.equal(true);
+      expect(response[0].message).not.to.include('skip update');
+      const committed = structuredClone(runtime.persistedRecords.get(created[0].oid));
+      expect(committed.harvestSource.metadataHash).not.to.equal(previous.harvestSource.metadataHash);
+      expect(committed.revision).to.equal(previous.revision + 1);
+      expect(committed.metadata).to.deep.equal({
+        ...source,
+        normalised_status: source.status === 'Completed' ? 'approved' : 'edit',
+      });
+      const auditCount = runtime.storageService.createRecordAudit.callCount;
+      expect((await runtime.submit(source))[0].message).to.include('skip update');
+      expect(runtime.storageService.updateMeta.callCount).to.equal(index + 1);
+      expect(runtime.storageService.createRecordAudit.callCount).to.equal(auditCount);
+      expect(runtime.persistedRecords.get(created[0].oid)).to.deep.equal(committed);
+      previous = committed;
+    }
+  });
+
+  it('distinguishes legacy merge and replacement while preventing repeated merge array appends', async function () {
+    const runtime = configureLegacyReplay();
+    const source = { title: 'Activity', status: 'Draft', people: ['One'] };
+    const created = await runtime.submit(source, true);
+    expect(created[0].status).to.equal(true);
+    expect((await runtime.submit(source, true))[0].message).to.include('skip update');
+    expect(runtime.storageService.updateMeta.notCalled).to.equal(true);
+
+    const replacement = await runtime.submit(source, false);
+    expect(replacement[0].status).to.equal(true);
+    expect(runtime.storageService.updateMeta.calledOnce).to.equal(true);
+    const replaced = runtime.persistedRecords.get(created[0].oid);
+    expect(replaced.harvestSource.mode).to.equal('replace');
+    expect(replaced.metadata.people).to.deep.equal(['One']);
+    expect((await runtime.submit(source, false))[0].message).to.include('skip update');
+
+    expect((await runtime.submit(source, true))[0].status).to.equal(true);
+    const merged = structuredClone(runtime.persistedRecords.get(created[0].oid));
+    expect(merged.harvestSource.mode).to.equal('merge');
+    expect(merged.metadata.people).to.deep.equal(['One', 'One']);
+    expect((await runtime.submit(source, true))[0].message).to.include('skip update');
+    expect(runtime.persistedRecords.get(created[0].oid)).to.deep.equal(merged);
+    expect(runtime.storageService.updateMeta.callCount).to.equal(2);
+  });
+
+  it('keeps the committed legacy source signature after failed persistence and retries the changed source', async function () {
+    const runtime = configureLegacyReplay();
+    const source = { title: 'Activity', status: 'Draft' };
+    const created = await runtime.submit(source);
+    expect(created[0].status).to.equal(true);
+    const before = structuredClone(runtime.persistedRecords.get(created[0].oid));
+    const changed = { ...source, status: 'Completed' };
+    const auditCount = runtime.storageService.createRecordAudit.callCount;
+    runtime.storageService.updateMeta.onFirstCall().resolves({
+      success: false,
+      applicationState: 'not-applied',
+      nonApplicationReason: 'lifecycle-conflict',
+    });
+
+    expect((await runtime.submit(changed))[0].status).to.equal(false);
+    expect(runtime.persistedRecords.get(created[0].oid)).to.deep.equal(before);
+    expect(runtime.storageService.createRecordAudit.callCount).to.equal(auditCount);
+    expect((await runtime.submit(changed))[0].status).to.equal(true);
+    expect(runtime.storageService.updateMeta.callCount).to.equal(2);
+    const committed = structuredClone(runtime.persistedRecords.get(created[0].oid));
+    expect(committed.metadata.status).to.equal('Completed');
+    expect(committed.harvestSource.metadataHash).not.to.equal(before.harvestSource.metadataHash);
+    expect((await runtime.submit(changed))[0].message).to.include('skip update');
+    expect(runtime.storageService.updateMeta.callCount).to.equal(2);
+  });
+
+  it('does not mutate a shared loaded snapshot when a legacy save fails', async function () {
+    const current = {
+      redboxOid: 'record-1',
+      harvestId: 'source-1',
+      metaMetadata: { type: 'activity' },
+      metadata: { title: 'Old' },
+    };
+    const before = structuredClone(current);
+    const recordModel = repositoryFixtures.Record as { find: sinon.SinonStub };
+    recordModel.find.returns({ meta: sinon.stub().resolves([current]) });
+    recordsService.getMeta.resolves(current);
+    recordsService.updateMetaInternal.resolves({ wasPersisted: () => false, outcome: 'not-applied' });
+    const response = await service.submitLegacyRecords(
+      { id: 'brand-1' },
+      { name: 'activity' },
+      { records: [{ harvest_id: 'source-1', metadata: { data: { title: 'New' } } }] },
+      false,
+      { username: 'harvester' }
+    );
+    expect(response[0].status).to.equal(false);
+    expect(current).to.deep.equal(before);
+    expect(recordsService.updateMetaInternal.firstCall.args[0].record.harvestSource.metadataHash).to.match(
+      /^[a-f0-9]{64}$/
+    );
+  });
+
+  it('retries a failed legacy create without installing a source signature outside the record commit', async function () {
+    const runtime = configureLegacyReplay();
+    const source = { title: 'Activity', status: 'Draft' };
+    runtime.storageService.create.onFirstCall().resolves({
+      success: false,
+      applicationState: 'not-applied',
+      nonApplicationReason: 'lifecycle-conflict',
+    });
+    expect((await runtime.submit(source))[0].status).to.equal(false);
+    expect(runtime.persistedRecords.size).to.equal(0);
+    expect(runtime.storageService.updateMeta.notCalled).to.equal(true);
+    const created = await runtime.submit(source);
+    expect(created[0].status).to.equal(true);
+    expect(runtime.storageService.create.callCount).to.equal(2);
+    expect((await runtime.submit(source))[0].message).to.include('skip update');
+    expect(runtime.storageService.create.callCount).to.equal(2);
+  });
+
+  it('establishes the legacy source baseline on one successful pre-fingerprint record import', async function () {
+    const runtime = configureLegacyReplay();
+    const source = { title: 'Activity', status: 'Draft' };
+    const created = await runtime.submit(source);
+    expect(created[0].status).to.equal(true);
+    delete runtime.persistedRecords.get(created[0].oid).harvestSource;
+    expect((await runtime.submit(source))[0].status).to.equal(true);
+    expect(runtime.storageService.updateMeta.calledOnce).to.equal(true);
+    expect((await runtime.submit(source))[0].message).to.include('skip update');
+    expect(runtime.storageService.updateMeta.calledOnce).to.equal(true);
+  });
+
+  it('requires the harvest indexes before accepting repository work', async () => {
+    const app = createMockSails();
+    const failure = new Error('index inspection failed');
+    sinon.stub(require('../../src/persistence/harvest/preflight'), 'inspectHarvestPersistence').rejects(failure);
+    try {
+      await assert.rejects(initializeHarvestPersistence(app), failure);
+    } finally {
+      await cleanupPersistence(app);
+    }
+  });
+
+  it('paginates chunks within the authenticated brand with deterministic ordering', async function () {
+    repositoryFixtures.HarvestRunChunk = {
+      count: sinon.stub().resolves(1332),
+      find: sinon.stub().returns(createChainableQuery([])),
+    };
+    const result = await service.listRunChunks({ id: 'brand-1' }, 'run-1', { page: 3, pageSize: 500 });
+    expect(result).to.deep.equal({ rows: [], total: 1332 });
+    const model = repositoryFixtures.HarvestRunChunk as unknown as { count: sinon.SinonStub; find: sinon.SinonStub };
+    expect(model.count.firstCall.args[0]).to.deep.equal({ runId: 'run-1', brandId: 'brand-1' });
+    expect(model.find.firstCall.args[0]).to.deep.equal({ runId: 'run-1', brandId: 'brand-1' });
+    const query = model.find.firstCall.returnValue as QueryLike;
+    expect(query.skip.calledWith(200)).to.equal(true);
+    expect(query.limit.calledWith(100)).to.equal(true);
+    expect(query.sort.firstCall.args[0]).to.deep.equal([{ submittedAt: 'ASC' }, { id: 'ASC' }]);
+  });
+
   it('lists runs and events with brand-scoped filters', async function () {
     repositoryFixtures.HarvestRun.count.resolves(2);
     repositoryFixtures.HarvestRun.find.returns(
@@ -2135,6 +3003,8 @@ describe('HarvestRunService', function () {
     const events = await service.listRunEvents({ id: 'brand-1', name: 'default' }, 'run-1', {
       runId: 'run-1',
       brandId: 'brand-1',
+      chunkId: 'chunk-1',
+      outcome: 'failed',
       page: 1,
       pageSize: 20,
     });
@@ -2143,10 +3013,245 @@ describe('HarvestRunService', function () {
     expect(repositoryFixtures.HarvestRecordEvent.find.firstCall.args[0]).to.deep.equal({
       runId: 'run-1',
       brandId: 'brand-1',
+      chunkId: 'chunk-1',
+      outcome: 'failed',
     });
     expect(runs.total).to.equal(2);
     expect(runs.rows[0].sourceRunId).to.equal('source-run-1');
     expect(events.total).to.equal(1);
     expect(events.rows[0].harvestId).to.equal('harvest-1');
   });
+  it('exposes dry-run retention and honours the disabled configuration', async function () {
+    mockSails.config.harvestRuns = { retention: { enabled: false } };
+    const database = sinon.stub(persistence, 'mongoDatabase').resolves();
+    const result = await service.pruneHistory({ dryRun: true });
+    expect(result).to.include({ enabled: false, dryRun: true, runs: 0, chunks: 0, events: 0 });
+    await service.pruneHistoryJob();
+    database.rejects(new Error('Retention requires a Mongo datastore'));
+    try {
+      await service.pruneHistory();
+      expect.fail('Expected missing Mongo datastore to reject');
+    } catch (error) {
+      expect(String(error)).to.contain('requires a Mongo datastore');
+    }
+  });
+
+  it('rejects resubmission after retention starts without processing records', async function () {
+    configureTrackedCreateChunk();
+    repositoryFixtures.HarvestRun.findOne.resolves({
+      id: 'run-1',
+      brandId: 'brand-1',
+      status: 'completed',
+      historyRetention: { prunedAt: '2026-10-30T00:00:00Z', successfulDays: 90, failedDays: 365, complete: false },
+    });
+    try {
+      await service.submitChunk(
+        { id: 'brand-1', name: 'default' },
+        { name: 'dataset' },
+        {
+          sourceRunId: 'source-run-1',
+          sourceName: 'source-a',
+          chunk: { index: 0 },
+          records: [{ harvestId: 'record-1', operation: 'upsert', recordRequest: {metadata: {title: 'Example'}} }],
+        },
+        { username: 'tester' }
+      );
+      expect.fail('Expected expired deduplication ledger to reject');
+    } catch (error) {
+      expect(error).to.have.property('statusCode', 409);
+      expect(String(error)).to.contain('new sourceRunId');
+    }
+    expect(recordsService.create.called).to.equal(false);
+    expect(repositoryFixtures.HarvestRunChunk.create.called).to.equal(false);
+  });
+  (process.env.HARVEST_MONGO_TEST_URL ? describe : describe.skip)(
+    'submission and retention concurrency against MongoDB',
+    function () {
+      this.timeout(15000);
+      let client: MongoClient;
+      let db: Db;
+      let runId: ObjectId;
+      const now = new Date();
+      const old = new Date(now.getTime() - 400 * 86400000).toISOString();
+      const retention = { enabled: true, successfulDays: 90, failedDays: 365, batchSize: 1 };
+      const request = {
+        sourceRunId: 'source-run',
+        sourceName: 'mint',
+        chunk: { index: 0 },
+        records: [{ harvestId: 'source-1', recordRequest: { metadata: { title: 'Record' } } }],
+      };
+
+      function barrier() {
+        let resolve!: () => void;
+        const promise = new Promise<void>(done => {
+          resolve = done;
+        });
+        return { promise, resolve };
+      }
+
+      beforeEach(async () => {
+        client = new MongoClient(process.env.HARVEST_MONGO_TEST_URL!);
+        await client.connect();
+        db = client.db(`harvest-concurrency-test-${randomUUID()}`);
+        runId = new ObjectId();
+        const row = {
+          _id: runId,
+          brandId: 'brand-1',
+          recordType: 'dataset',
+          sourceRunId: 'source-run',
+          sourceName: 'mint',
+          status: 'completed',
+          startedAt: old,
+          completedAt: old,
+          lastChunkAt: old,
+          totalProcessed: 1,
+          created: 1,
+          updated: 0,
+          deleted: 0,
+          unchanged: 0,
+          failed: 0,
+          chunksProcessed: 1,
+          duplicateChunks: 0,
+        };
+        await db.collection('harvestrun').insertOne(row);
+        await db.collection('harvestrecordevent').insertMany([
+          { runId: String(runId), brandId: 'brand-1', outcome: 'created', createdAt: old },
+          { runId: String(runId), brandId: 'brand-1', outcome: 'updated', createdAt: old },
+        ]);
+        await db.collection('harvestrunchunk').insertOne({
+          runId: String(runId),
+          brandId: 'brand-1',
+          status: 'processed',
+          failed: 0,
+          submittedAt: old,
+        });
+        const { createCorePrismaClient } = require('../../src/persistence/prisma/client');
+        const { prismaHarvestRepositories } = require('../../src/persistence/harvest/PrismaHarvestRepositories');
+        const repositories = prismaHarvestRepositories(createCorePrismaClient(client, db.databaseName));
+        const runtime = require('../../src/persistence/harvest/runtime');
+        runtime.getHarvestRepositories.callsFake(() => repositories);
+        // Keep the run object loaded before retention starts, as in the reported race.
+        sinon.stub(service, 'findOrCreateRun').resolves({ ...row, id: String(runId) });
+      });
+
+      afterEach(async () => {
+        await db?.dropDatabase();
+        await client?.close();
+      });
+
+      it('atomically increments run counters and preserves late failures across concurrent completions', async () => {
+        const runs = persistence.getHarvestRepositories().runs;
+        const run = (await runs.findRun({ id: String(runId) }))!;
+        const counters = { totalProcessed: 2, created: 1, updated: 1, deleted: 0, unchanged: 0, failed: 1 };
+        const updated = await service.updateRunAfterChunk(run, counters, false, now.toISOString());
+        assert.equal(updated.id, String(runId));
+        assert.equal(updated.totalProcessed, 3);
+        assert.equal(updated.failed, 1);
+        assert.equal(updated.status, 'completed_with_errors');
+        await Promise.all(Array.from({ length: 8 }, () => service.updateRunAfterChunk(run, counters, true, now.toISOString())));
+        const current = await db.collection('harvestrun').findOne({ _id: runId });
+        assert.equal(current?.totalProcessed, 19);
+        assert.equal(current?.chunksProcessed, 10);
+        assert.equal(current?.failed, 9);
+        assert.equal(current?.status, 'completed_with_errors');
+      });
+
+      it('atomically increments duplicate chunk counts on the stored ObjectId', async () => {
+        const run = (await persistence.getHarvestRepositories().runs.findRun({ id: String(runId) }))!;
+        const updated = await service.bumpDuplicateChunkCount(run);
+        assert.equal(updated.id, String(runId));
+        assert.equal(updated.duplicateChunks, 1);
+        await Promise.all(Array.from({ length: 8 }, () => service.bumpDuplicateChunkCount(run)));
+        const current = await db.collection('harvestrun').findOne({ _id: runId });
+        assert.equal(current?.duplicateChunks, 9);
+        assert.ok(current?.lastChunkAt > old);
+      });
+
+      it('prevents retention claiming a run while a submission is reading chunk history', async () => {
+        const candidateRead = barrier();
+        const continueRetention = barrier();
+        const submissionStarted = barrier();
+        const continueSubmission = barrier();
+        const worker = pruneHarvestHistory(
+          db,
+          retention,
+          {},
+          async () => {
+            candidateRead.resolve();
+            await continueRetention.promise;
+          },
+          now
+        );
+        await candidateRead.promise;
+        sinon.stub(service, 'findMatchingChunks').callsFake(async () => {
+          submissionStarted.resolve();
+          await continueSubmission.promise;
+          return [{ id: 'chunk', status: 'processed', totalProcessed: 1 }];
+        });
+        const submission = service.submitChunk({ id: 'brand-1' }, { name: 'dataset' }, request, {
+          username: 'harvester',
+        });
+        try {
+          await submissionStarted.promise;
+          assert.equal((await db.collection('harvestrun').findOne({ _id: runId }))?.activeSubmissions, 1);
+          // Even a submission lasting beyond the activity window must block deletion.
+          await db.collection('harvestrun').updateOne({ _id: runId }, { $set: { lastChunkAt: old } });
+          continueRetention.resolve();
+          const result = await worker;
+          assert.equal(result.runs, 0);
+          assert.equal(await db.collection('harvestrecordevent').countDocuments(), 2);
+          assert.equal((await db.collection('harvestrun').findOne({ _id: runId }))?.historyRetention, undefined);
+        } finally {
+          continueRetention.resolve();
+          continueSubmission.resolve();
+          await submission;
+          await worker;
+        }
+        assert.equal((await db.collection('harvestrun').findOne({ _id: runId }))?.activeSubmissions, 0);
+      });
+
+      it('rejects a stale submission after retention claims the run, even while deletion is incomplete', async () => {
+        const claimed = barrier();
+        const continueRetention = barrier();
+        let heartbeats = 0;
+        const worker = pruneHarvestHistory(
+          db,
+          retention,
+          {},
+          async () => {
+            if (++heartbeats === 2) {
+              claimed.resolve();
+              await continueRetention.promise;
+            }
+          },
+          now
+        );
+        await claimed.promise;
+        const findChunks = sinon.stub(service, 'findMatchingChunks');
+        try {
+          assert.equal(await db.collection('harvestrecordevent').countDocuments(), 1);
+          await assert.rejects(
+            service.submitChunk({ id: 'brand-1' }, { name: 'dataset' }, request, { username: 'harvester' }),
+            /history has expired/
+          );
+          assert.equal(findChunks.called, false);
+          assert.equal(recordsService.create.called, false);
+        } finally {
+          continueRetention.resolve();
+          await worker;
+        }
+      });
+
+      it('releases the submission guard when chunk creation or processing fails', async () => {
+        sinon.stub(service, 'findMatchingChunks').rejects(new Error('Chunk query failed'));
+        await assert.rejects(
+          service.submitChunk({ id: 'brand-1' }, { name: 'dataset' }, request, { username: 'harvester' }),
+          /Chunk query failed/
+        );
+        const row = await db.collection('harvestrun').findOne({ _id: runId });
+        assert.equal(row?.activeSubmissions, 0);
+        assert.ok(row?.lastChunkAt > old);
+      });
+    }
+  );
 });

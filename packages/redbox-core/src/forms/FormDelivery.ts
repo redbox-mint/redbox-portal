@@ -1,8 +1,8 @@
 import _ from 'lodash';
+import { projectViewMetadata } from '../ViewFormMetadata';
 import { firstValueFrom } from 'rxjs';
 import type { Forms } from './Forms';
 import type { Services as Prehydrate } from './FormPayloadPrehydrate';
-import type { Services as Workflows } from '../workflows/WorkflowSteps';
 import type { RecordTypes } from '../recordTypes';
 import type { BrandingModel } from '../model/storage/BrandingModel';
 import type { RecordModel } from '../model/storage/RecordModel';
@@ -18,7 +18,7 @@ export interface FormDeliveryInput {
     'getFormByStartingWorkflowStep' | 'getForm' | 'buildClientFormConfig' | 'discoverValidationOperations'
   >;
   readonly recordTypes: Pick<RecordTypes, 'get'>;
-  readonly workflowSteps: Pick<Workflows.WorkflowSteps, 'getFirst'>;
+  readonly workflowSteps: Pick<import('./Forms').FormsInput['workflowSteps'], 'getFirst'>;
   readonly prehydrate: Pick<Prehydrate.FormPayloadPrehydrateService, 'build'>;
   readonly reusableFormDefinitions?: ReusableFormDefinitions;
   loadRecord(oid: string): Promise<RecordModel | null>;
@@ -34,13 +34,14 @@ export interface FormDeliveryRequest {
   readonly edit: boolean;
   readonly formName?: string;
   readonly targetStep?: string;
+  readonly portal?: string;
   contextVariables(record: RecordModel | null): Record<string, string>;
 }
 export class FormDeliveryError extends Error {
   public constructor(
     public readonly status: number,
     message: string,
-    public readonly code?: string
+    public readonly code?: string,
   ) {
     super(message);
   }
@@ -62,23 +63,26 @@ export async function deliverForm(input: FormDeliveryInput, request: FormDeliver
     if (
       !(await (edit ? input.canEdit : input.canView)(brand, user, record)) ||
       String(record.metaMetadata?.brandId ?? '') !== String(brand.id)
-    )
+    ) {
       throw new FormDeliveryError(500, 'view-error-no-permissions', 'view-error-no-permissions');
+    }
     const authoritative = String(record.metaMetadata?.form ?? '').trim();
     if (!authoritative) throw new FormDeliveryError(500, `The authoritative form is unavailable for OID: ${oid}`);
-    if (formName?.trim() && formName.trim() !== authoritative)
+    if (formName?.trim() && formName.trim() !== authoritative) {
       throw new FormDeliveryError(409, 'form-definition-changed', 'form-definition-changed');
+    }
     form = await input.forms.getForm(brand, authoritative, edit, '', record);
     if (_.isEmpty(form)) throw new FormDeliveryError(500, `Error, getting form ${formName} for OID: ${oid}`);
   }
   const configuration = form?.configuration;
-  if (!form || !configuration)
+  if (!form || !configuration) {
     throw new FormDeliveryError(
       500,
-      `Form configuration not found for form ${formName}, record type ${recordType}, oid ${oid}`
+      `Form configuration not found for form ${formName}, record type ${recordType}, oid ${oid}`,
     );
+  }
   const contextVariables = request.contextVariables(record);
-  const userRoles = (user?.roles ?? []).map(role => String(role.name ?? '')).filter(Boolean);
+  const userRoles = (user?.roles ?? []).map((role) => String(role.name ?? '')).filter(Boolean);
   const data = await input.forms.buildClientFormConfig(
     configuration,
     edit ? 'edit' : 'view',
@@ -87,7 +91,10 @@ export async function deliverForm(input: FormDeliveryInput, request: FormDeliver
     input.reusableFormDefinitions,
     String(brand.name ?? ''),
     contextVariables,
-    user ? { user, brand } : undefined
+    user ? { user, brand, record: record ?? undefined, portal: request.portal } : undefined,
+    false,
+    false,
+    { existingRecordPresentation: !!record },
   );
   const validationOperations = await input.forms.discoverValidationOperations({
     brand,
@@ -104,7 +111,7 @@ export async function deliverForm(input: FormDeliveryInput, request: FormDeliver
   let fingerprintRecord: FingerprintRecord;
   if (record) fingerprintRecord = record as unknown as FingerprintRecord;
   else {
-    const step = await firstValueFrom(input.workflowSteps.getFirst(type));
+    const step = await firstValueFrom(input.workflowSteps.getFirst(type)) as { name?: string } | null;
     fingerprintRecord = {
       metaMetadata: {
         brandId: String(brand.id ?? ''),
@@ -116,11 +123,12 @@ export async function deliverForm(input: FormDeliveryInput, request: FormDeliver
   }
   const formFingerprint = await input.fingerprint(fingerprintRecord, type as unknown as FingerprintRecord, form);
   if (!formFingerprint) throw new Error('The current form concurrency fingerprint could not be generated.');
-  if (_.isEmpty(data))
+  if (_.isEmpty(data)) {
     throw new FormDeliveryError(
       500,
-      `Failed to get form with name ${formName} and record type ${recordType} and oid ${oid}`
+      `Failed to get form with name ${formName} and record type ${recordType} and oid ${oid}`,
     );
+  }
   const representation = record ? recordRepresentationConcurrency(record) : undefined;
   return {
     data,
@@ -129,6 +137,15 @@ export async function deliverForm(input: FormDeliveryInput, request: FormDeliver
       recordType,
       oid,
       workflow: record?.workflow,
+      ...(!edit && record?.metadata
+        ? {
+          record: {
+            type: name,
+            hasEditAccess: await input.canEdit(brand, user, record),
+            metadata: projectViewMetadata(record.metadata, data),
+          },
+        }
+        : {}),
       contextVariables,
       validationOperations,
       formFingerprint,
