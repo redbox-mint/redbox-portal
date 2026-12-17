@@ -972,7 +972,12 @@ export namespace Services {
       mongoQuery: Record<string, unknown>, brand: BrandingModel,
       sort?: NamedQuerySortConfig, budget?: NamedQueryExecutionBudget
     ): Promise<UserLike[]> {
-      const criteriaMeta = { enableExperimentalDeepTargets: true, ...(budget ? { maxTimeMS: budget.remaining() } : {}) };
+      const criteriaMeta = {
+        enableExperimentalDeepTargets: true,
+        // Waterline translates contains to LIKE before sails-mongo builds its regex.
+        makeLikeModifierCaseInsensitive: true,
+        ...(budget ? { maxTimeMS: budget.remaining() } : {})
+      };
       const model = this.getModel('user');
       if (!model) {
         throw new Error(`Invalid collectionName 'user': model not found`);
