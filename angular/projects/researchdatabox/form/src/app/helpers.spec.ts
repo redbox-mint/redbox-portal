@@ -229,7 +229,7 @@ async function createTestBedModuleConfig(defaults: Record<string, any>, custom: 
 }
 
 export async function createTestbedModule(testConfig: CreateTestbedModuleArgs) {
-  const configService = getStubConfigService();
+  const configService = { ...getStubConfigService(), rootContext: '' };
   const translationService = getStubTranslationService();
   await TestBed.configureTestingModule({
     declarations: await createTestBedModuleConfig(

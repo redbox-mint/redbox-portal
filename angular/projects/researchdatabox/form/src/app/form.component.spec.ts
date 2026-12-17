@@ -4,7 +4,7 @@ import { Location } from '@angular/common';
 import { filter, firstValueFrom, take, timeout } from 'rxjs';
 import { HttpErrorResponse } from '@angular/common/http';
 import { HttpTestingController } from '@angular/common/http/testing';
-import { TranslationService } from '@researchdatabox/portal-ng-common';
+import { ConfigService, TranslationService } from '@researchdatabox/portal-ng-common';
 import { FormControl, FormGroup, Validators } from '@angular/forms';
 import { Store } from '@ngrx/store';
 import { FormComponent } from './form.component';
@@ -4496,6 +4496,29 @@ describe('FormComponent', () => {
 
     const loadingElement = fixture.nativeElement.querySelector('.rb-form-loading');
     expect(loadingElement).toBeTruthy();
+    const spinner: HTMLImageElement = loadingElement.querySelector('img.rb-form-loading__spinner');
+    expect(spinner.getAttribute('src')).toBe('/images/loading.svg');
+    await spinner.decode();
+    expect(spinner.naturalWidth).toBeGreaterThan(0);
+  });
+
+  it('loads the spinner under the /redbox context before components are loaded', async () => {
+    const configService = TestBed.inject(ConfigService);
+    const previousContext = configService.rootContext;
+    configService.rootContext = '/redbox';
+    try {
+      const fixture = TestBed.createComponent(FormComponent);
+      fixture.componentInstance.downloadAndCreateOnInit.set(false);
+      fixture.autoDetectChanges();
+      await fixture.whenStable();
+
+      const spinner: HTMLImageElement = fixture.nativeElement.querySelector('img.rb-form-loading__spinner');
+      expect(spinner.getAttribute('src')).toBe('/redbox/images/loading.svg');
+      await spinner.decode();
+      expect(spinner.naturalWidth).toBeGreaterThan(0);
+    } finally {
+      configService.rootContext = previousContext;
+    }
   });
 
   it('hides loading indicator after components are loaded', async () => {
