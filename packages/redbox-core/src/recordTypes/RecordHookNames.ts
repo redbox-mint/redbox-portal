@@ -21,6 +21,14 @@ const builtins: Readonly<Record<string, string>> = Object.freeze({
   'sails.services.triggerservice.validateFieldsUsingTemplate': 'workflow.validateFieldsUsingTemplate',
   'sails.services.triggerservice.validateFieldMapUsingRegex': 'workflow.validateFieldMapUsingRegex',
   'sails.services.triggerservice.runTemplatesOnRelatedRecord': 'workflow.runTemplatesOnRelatedRecord',
+  'sails.services.triggerservice.requireRelatedRecordEditAccess': 'workflow.requireRelatedRecordEditAccess',
+  'sails.services.triggerservice.linkChildToParentRecord': 'workflow.linkChildToParentRecord',
+  'sails.services.triggerservice.preserveSavedFields': 'workflow.preserveSavedFields',
+  'sails.services.triggerservice.hydrateFromRelatedRecord': 'workflow.hydrateFromRelatedRecord',
+  'sails.services.triggerservice.patchRecordFields': 'workflow.patchRecordFields',
+  'sails.services.triggerservice.rejectOperation': 'workflow.rejectOperation',
+  'sails.services.triggerservice.normalizeDateOnlyFields': 'workflow.normalizeDateOnlyFields',
+  'sails.services.triggerservice.validateRelatedRecordAccess': 'workflow.validateRelatedRecordAccess',
   'sails.services.recordsservice.updateNotificationLog': 'record.updateNotificationLog',
   'sails.services.emailservice.sendRecordNotification': 'email.sendRecordNotification',
   'sails.services.doiservice.publishDoiTrigger': 'doi.publish',
@@ -51,8 +59,24 @@ function requireHook(value: unknown): asserts value is RecordHookDefinition {
 }
 
 export function convertBuiltinRecordHook(hook: unknown): RecordHookDefinition {
+  return convertHook(hook, new Set());
+}
+
+function convertList(hooks: unknown[], ancestors: Set<RecordHookDefinition>): RecordHookDefinition[] {
+  const result: RecordHookDefinition[] = [];
+  for (let index = 0; index < hooks.length; index++) {
+    if (!Object.hasOwn(hooks, index)) throw new Error('Missing record hook declaration.');
+    result.push(convertHook(hooks[index], ancestors));
+  }
+  return result;
+}
+
+function convertHook(hook: unknown, ancestors: Set<RecordHookDefinition>): RecordHookDefinition {
   requireHook(hook);
-  const name = Object.hasOwn(builtins, hook.function) ? builtins[hook.function] : hook.function;
+  if (ancestors.has(hook)) throw new Error('Cyclic record hook declaration.');
+  ancestors.add(hook);
+  const expression = hook.function.replace(/^TriggerService[.]/, 'sails.services.triggerservice.');
+  const name = Object.hasOwn(builtins, expression) ? builtins[expression] : expression;
   if (name.startsWith('sails.') || !/^[A-Za-z][A-Za-z0-9_.:-]{0,199}$/.test(name))
     throw new Error('Convert unsupported record hook expression to a registered v6 operation.');
   const options = { ...hook.options };
@@ -60,10 +84,11 @@ export function convertBuiltinRecordHook(hook: unknown): RecordHookDefinition {
     const nested = options[key];
     if (nested === undefined) continue;
     if (!Array.isArray(nested)) throw new Error(`Record hook options.${key} must be an array of named declarations.`);
-    options[key] = nested.map(convertBuiltinRecordHook);
+    options[key] = convertList(nested, ancestors);
   }
   if (options.triggerConfiguration !== undefined)
-    options.triggerConfiguration = convertBuiltinRecordHook(options.triggerConfiguration);
+    options.triggerConfiguration = convertHook(options.triggerConfiguration, ancestors);
+  ancestors.delete(hook);
   return { ...hook, function: name, ...(hook.options === undefined ? {} : { options }) };
 }
 
@@ -84,7 +109,7 @@ export function convertBuiltinRecordHooks(hooks: unknown): RecordHooksConfig {
       const hooks = declaration[phase];
       if (hooks === undefined) continue;
       if (!Array.isArray(hooks)) throw new Error('Record hook phase must be an array of named declarations.');
-      converted[phase] = hooks.map(convertBuiltinRecordHook);
+      converted[phase] = convertList(hooks, new Set());
     }
     result[mode] = converted;
   }
