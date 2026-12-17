@@ -1,6 +1,7 @@
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import type { FormsInput } from '../../src/forms/Forms';
 import type { RelatedRecordFormsInput } from '../../src/related-records/providers';
 import { referenceFixtures } from '../helpers/serviceRepositories';
 const collaborators: any = {};
@@ -118,12 +119,12 @@ describe('FormsService', function () {
       get recordTypes() { return collaborators.RecordTypesService; },
       get workflowSteps() { return collaborators.WorkflowStepsService; },
       vocabulary: {
-        getEntries: (...args) => collaborators.VocabularyService.getEntries(...args),
+        getEntries: (...args: Parameters<FormsInput['vocabulary']['getEntries']>) => collaborators.VocabularyService.getEntries(...args),
         defaultBrand: () => collaborators.BrandingService.getDefault().name ?? 'default',
       },
       formRegistry: () => loadFormRegistry(fixture.config, fixture.log),
       defaultBrand: () => collaborators.BrandingService.getDefault(),
-      translate: (...args) => collaborators.TranslationService?.t(...args),
+      translate: (...args: Parameters<NonNullable<FormsInput['translate']>>) => collaborators.TranslationService?.t(...args),
     });
   });
 
