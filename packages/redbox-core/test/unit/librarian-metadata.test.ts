@@ -247,12 +247,19 @@ describe('Librarians metadata bootstrap', () => {
     sinon.assert.calledOnce(create);
   });
 
-  it('seeds all 107 frozen rules when storage is empty', async () => {
+  it('seeds all 108 frozen rules when storage is empty', async () => {
     const { input, create, rules } = fixture();
     rules.forEach(rule => Object.freeze(rule));
     Object.freeze(rules);
     await bootstrapPathRules({ ...input, readRules: async () => [] });
-    assert.equal(create.callCount, 107);
+    assert.equal(create.callCount, 108);
+    const path = '/:branding/:portal/api/figshare-admin(/*)';
+    const admin = ids.get('Admin');
+    assert.ok(admin);
+    assert.deepEqual(
+      create.args.filter(([, rule]) => rule.path === path),
+      [['pathrule', { path, role: admin, branding: brandId, can_update: true }]]
+    );
     assert.deepEqual(
       create.args,
       rules.map(rule => ['pathrule', { ...rule, role: ids.get(rule.role), branding: brandId }])

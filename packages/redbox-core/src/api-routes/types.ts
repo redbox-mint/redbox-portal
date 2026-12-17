@@ -25,6 +25,8 @@ export interface ApiRequestBodyDefinition {
 }
 
 export interface ApiRequestDefinition {
+  /** Validate the original query and JSON body, without legacy field projection or coercion. */
+  strictInput?: boolean;
   params?: ApiSchemaField;
   query?: ApiSchemaField;
   headers?: ApiSchemaField;

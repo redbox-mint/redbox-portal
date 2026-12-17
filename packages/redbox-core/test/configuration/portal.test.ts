@@ -3,6 +3,7 @@ import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { ConfigurationError, loadPortalConfiguration, portalSchema } from '../../src/configuration';
+import { FigsharePublishing } from '../../src/configmodels/FigsharePublishing';
 import { record } from '../../src/config/record.config';
 
 const env = { REDBOX_SESSION_SECRET: 'offline-test-session-fixture-only'.repeat(2) };
@@ -135,6 +136,22 @@ describe('Offline portal configuration', () => {
     ])
       assert(!schema.export.safeParse({ ...record.export, background: invalid }).success);
     assert(!schema.attachments.safeParse({ ...record.attachments, maxChunkSize: 1.2 }).success);
+  });
+
+  it('preserves optional Figshare administration overrides and defaults to disabled', async () => {
+    const publishing = async (figsharePublishing: Record<string, unknown>) =>
+      (await load({ brandingConfigurationDefaults: { figsharePublishing } })).brandingConfigurationDefaults
+        .figsharePublishing;
+
+    assert.equal(new FigsharePublishing().administrationEnabled, false);
+    assert.deepEqual(await publishing({}), {});
+    for (const administrationEnabled of [true, false])
+      assert.deepEqual(await publishing({ administrationEnabled }), { administrationEnabled });
+    await assert.rejects(
+      publishing({ administrationEnabled: 'private-fixture' }),
+      error =>
+        redacted(error) && error instanceof ConfigurationError && error.source === 'final portal domain configuration'
+    );
   });
 
   it('retains partial Figshare overrides and owns immutable fixture data', async () => {
