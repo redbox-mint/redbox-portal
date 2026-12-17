@@ -4,6 +4,7 @@ import { Observable, of } from 'rxjs';
 import supertest from 'supertest';
 import { dataRecordProjectedMetadata, dataRecordProjectionForm } from '../../../packages/redbox-core/test/fixtures/metadata-projection.fixtures';
 import {
+  BrandingService as BrandingModule,
   FormRecordConsistencyService as FormRecordConsistencyModule,
   FormsService as FormsModule,
 } from '@researchdatabox/redbox-core';
@@ -19,9 +20,19 @@ import { FormModel } from '@researchdatabox/redbox-core';
 let expect: Chai.ExpectStatic;
 import('chai').then(mod => (expect = mod.expect));
 
-const projection = () => sails.services.formrecordconsistencyservice as FormRecordConsistencyModule.Services.FormRecordConsistency;
+const projection = () => sails.services.formrecordconsistencyservice as Pick<
+  FormRecordConsistencyModule.Services.FormRecordConsistency,
+  | 'buildDataModelDefaultForFormConfig'
+  | 'buildSchemaForFormConfig'
+  | 'compareRecords'
+  | 'mergeRecordClientFormConfig'
+  | 'mergeRecordMetadataPermitted'
+  | 'projectMetadataClientFormConfig'
+  | 'validateRecordValuesForFormConfig'
+>;
 type FormRecordConsistencyChange = FormRecordConsistencyModule.Services.FormRecordConsistencyChange;
-const formsService = () => sails.services.formsservice as FormsModule.Services.Forms;
+const formsService = () => sails.services.formsservice as Pick<FormsModule.Services.Forms, 'getFormByName'>;
+const brandingService = () => sails.services.brandingservice as Pick<BrandingModule.Services.Branding, 'getDefault'>;
 
 describe('The FormRecordConsistencyService', function () {
   const formConfigStandard: FormConfigFrame = {
@@ -69,7 +80,7 @@ describe('The FormRecordConsistencyService', function () {
       })
       .expect(200);
 
-    const brand = sails.services.brandingservice.getDefault();
+    const brand = brandingService().getDefault();
     const oid = `data-location-projection-${Date.now()}`;
     const getFormByName = formsService().getFormByName;
     try {

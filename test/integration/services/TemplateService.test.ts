@@ -1,8 +1,14 @@
+import type { TemplateService as TemplateModule } from '@researchdatabox/redbox-core';
 import {
   arrayStartsWithArray,
   DynamicScriptResponse,
-  DynamicScriptResponseEvaluateExtra
+  DynamicScriptResponseEvaluateExtra,
+  type TemplateCompileInput
 } from "@researchdatabox/sails-ng-common";
+
+const templates = () => sails.services.templateservice as Pick<
+    TemplateModule.Services.Template, 'buildClientHandlebars' | 'buildClientMapping'
+>;
 
 const jsonataHelpers = require("../../../packages/sails-ng-common/dist/src/jsonata-helpers");
 const handlebarsHelpers = require("../../../packages/sails-ng-common/dist/src/handlebars-helpers");
@@ -58,7 +64,7 @@ describe('The TemplateService', function () {
                 expect(serverResult).to.eql(expected);
 
                 // client
-                let clientString = sails.services.templateservice.buildClientHandlebars(args.template);
+                let clientString = templates().buildClientHandlebars(args.template);
                 clientString = `const Handlebars = require(${JSON.stringify(require.resolve('handlebars'))}); exports.testingData = Handlebars.template(${clientString});`
                 await simulateBrowserLoadingJsFile(clientString, async (path) => {
                     const clientReady = require(path);
@@ -77,7 +83,14 @@ describe('The TemplateService', function () {
           jsonata: jsonataHelpers.jsonataDecodeCompile
         }
       };
-        const cases = [
+        type MappingCase = {
+            args: {
+                inputs: TemplateCompileInput[];
+                contexts: { key: TemplateCompileInput['key']; context: unknown; extra: DynamicScriptResponseEvaluateExtra }[];
+            };
+            expected: unknown[];
+        };
+        const cases: MappingCase[] = [
             {
                 args: { inputs: [], contexts: [] },
                 expected: [],
@@ -145,13 +158,14 @@ describe('The TemplateService', function () {
             }
           }))}`, async function () {
                 // client
-                const clientMapping = sails.services.templateservice.buildClientMapping(args.inputs);
+                const clientMapping = templates().buildClientMapping(args.inputs);
 
                 // Verify structure matches new implementation (key is [string], value has (context))
                 // For handlebars:
                 const handlebarsInput = args.inputs.find(i => i.kind === 'handlebars');
                 if (handlebarsInput) {
                     const handlebarsItem = clientMapping.find(i => i.key[0] === handlebarsInput.key[0]);
+                    if (!handlebarsItem) throw new Error('Missing compiled handlebars mapping');
                     expect(handlebarsItem.key).to.be.an('array');
                     expect(handlebarsItem.value).to.contain('(context)');
                 }
@@ -198,7 +212,7 @@ describe('The TemplateService', function () {
 
         it('should encode JSONata expressions as inert data in generated client mappings', async function () {
             const expression = '"\\"); globalThis.__jsonataInjected = true; (\\""';
-            const clientMapping = sails.services.templateservice.buildClientMapping([
+            const clientMapping = templates().buildClientMapping([
                 { key: ['unsafe-jsonata'], kind: 'jsonata', value: expression },
             ]);
 

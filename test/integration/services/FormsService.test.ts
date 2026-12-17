@@ -5,8 +5,11 @@ import { FormConfigFrame } from '@researchdatabox/sails-ng-common';
 let expect: Chai.ExpectStatic;
 import('chai').then(mod => (expect = mod.expect));
 
-const formsService = () => sails.services.formsservice as FormsModule.Services.Forms;
-const brandingService = () => sails.services.brandingservice as BrandingModule.Services.Branding;
+const formsService = () => sails.services.formsservice as Pick<
+  FormsModule.Services.Forms,
+  'buildClientFormConfig' | 'getForm' | 'getFormByName' | 'getFormByStartingWorkflowStep'
+>;
+const brandingService = () => sails.services.brandingservice as Pick<BrandingModule.Services.Branding, 'getDefault'>;
 declare const RecordType: any;
 declare const sails: Sails.Application;
 
