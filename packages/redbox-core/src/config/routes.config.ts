@@ -150,6 +150,10 @@ export const routes: RoutesConfig = {
     action: 'render',
     locals: { view: 'admin/integrations/figshare/vocabularies', pageTitleKey: 'figshare-vocab-title' },
   },
+  'get /:branding/:portal/admin/integrations/figshare/sync': {
+    controller: 'AdminController',
+    action: 'figshareSyncIndex',
+  },
   'get /:branding/:portal/admin/vocabulary': {
     controller: 'VocabularyController',
     action: 'list',
