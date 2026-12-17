@@ -2,10 +2,14 @@ import { AsyncLocalStorage } from 'node:async_hooks';
 import assert from 'node:assert/strict';
 import { MongoClient, ObjectId } from 'mongodb';
 import * as sinon from 'sinon';
+import { nothingLogger } from '@researchdatabox/sails-ng-common';
+import { RecordTriggers } from '../../src/records/RecordTriggers';
+import { convertQueuedRecordHookData, migrateQueuedRecordHooks } from '../../src/queues/migrateRecordHooks';
 import { agendaDatabase } from '../../src/queues/indexes';
 import { ApplicationRuntime } from '../../src/application';
 import { AgendaQueue, prepareAgendaIndexes } from '../../src/queues';
 import {
+  cleanupPersistence,
   initializeOwnedPersistence,
   mongoDatabase,
   persistenceOperation,
@@ -62,6 +66,225 @@ describe('standalone Agenda lifecycle on MongoDB', function () {
     const queue = createQueue({ owner, config, log, handler });
     return { owner, queue, db: native.db(name) };
   }
+  it('converts pre-existing v5 PDF jobs before claims and executes once across restart', async () => {
+    const jobs = { pdf: { fnName: 'rdmpservice.queuedTriggerSubscriptionHandler' } };
+    let calls = 0;
+    function unexpected(): never {
+      throw new Error('Unexpected dependency during queued PDF delivery.');
+    }
+    const triggers = new RecordTriggers({
+      identities: { list: unexpected },
+      counters: { incrementGlobal: unexpected },
+      queue: { now: unexpected },
+      effectiveUser: unexpected,
+      interpolate: unexpected,
+      workspaces: { addWorkspaceToRecord: unexpected, removeWorkspaceFromRecord: unexpected },
+      config: { maxUploadSize: 100 },
+      log: nothingLogger,
+      translate: value => value,
+      resolveHook: name => {
+        assert.equal(name, 'pdf.create');
+        return async () => {
+          calls++;
+        };
+      },
+    });
+    const { owner, queue, db } = await fixture(jobs, () => async job => {
+      await triggers.queuedTriggerSubscriptionHandler(job);
+    });
+    const config = { jobs, options: { collection: 'agendaJobs' } };
+    const data = {
+      oid: 'existing-record',
+      record: { metadata: { template: 'sails.services.opaque.template' } },
+      triggerConfiguration: { function: 'sails.services.pdfservice.createPDF', options: { filename: 'preserved.pdf' } },
+    };
+    const valid = await db
+      .collection('agendaJobs')
+      .insertOne({ name: 'pdf', type: 'normal', priority: 0, nextRunAt: new Date(), lockedAt: null, data });
+    const invalid = await db.collection('agendaJobs').insertOne({
+      name: 'pdf',
+      data: { ...data, triggerConfiguration: { function: 'sails.services.private.unsupported' } },
+    });
+    await assert.rejects(migrateQueuedRecordHooks(owner, config), /conversion failed/);
+    assert.equal(
+      (await db.collection('agendaJobs').findOne({ _id: valid.insertedId }))!.data.triggerConfiguration.function,
+      'sails.services.pdfservice.createPDF'
+    );
+    assert.equal(calls, 0);
+    await db.collection('agendaJobs').deleteOne({ _id: invalid.insertedId });
+    const unregistered = await db.collection('agendaJobs').insertOne({
+      name: 'pdf',
+      data: {
+        ...data,
+        triggerConfiguration: {
+          function: 'pdf.create',
+          options: { onNotifySuccess: [{ function: 'removedInstitution.callback' }] },
+        },
+      },
+    });
+    const resolveOperation = (name: string) => (name === 'pdf.create' ? unexpected : undefined);
+    await assert.rejects(migrateQueuedRecordHooks(owner, config, resolveOperation), /conversion failed/);
+    assert.equal(
+      (await db.collection('agendaJobs').findOne({ _id: valid.insertedId }))!.data.triggerConfiguration.function,
+      'sails.services.pdfservice.createPDF'
+    );
+    assert.equal(calls, 0);
+    await db.collection('agendaJobs').deleteOne({ _id: unregistered.insertedId });
+    const app = new ApplicationRuntime(owner, [{ name: 'queue', create: () => queue }], {
+      migrations: async () => {
+        assert.equal(await migrateQueuedRecordHooks(owner, config), 1);
+      },
+    });
+    apps.push(app);
+    await app.initialize();
+    const converted = (await db.collection('agendaJobs').findOne({ _id: valid.insertedId }))!.data;
+    assert.equal(converted.triggerConfiguration.function, 'pdf.create');
+    assert.deepEqual(converted.record, data.record);
+    assert.equal(converted.record.metadata.template, 'sails.services.opaque.template');
+    assert.equal(converted.triggerConfiguration.options.filename, 'preserved.pdf');
+    assert.deepEqual(converted, {
+      ...data,
+      triggerConfiguration: { ...data.triggerConfiguration, function: 'pdf.create' },
+    });
+    assert.equal(calls, 0);
+    await app.activate();
+    await until(async () => !!(await db.collection('agendaJobs').findOne({ _id: valid.insertedId }))!.lastFinishedAt);
+    await app.stop();
+    assert.equal(calls, 1);
+    const restartedOwner = { config: owner.config, log };
+    const restartedQueue = new AgendaQueue({
+      owner: restartedOwner,
+      config: { jobs, options: { processEvery: '0.02 seconds' } },
+      log,
+      handler: () => async job => {
+        await triggers.queuedTriggerSubscriptionHandler(job);
+      },
+    });
+    const restarted = new ApplicationRuntime(restartedOwner, [{ name: 'queue', create: () => restartedQueue }], {
+      migrations: async () => {
+        assert.equal(await migrateQueuedRecordHooks(restartedOwner, config), 0);
+      },
+    });
+    apps.push(restarted);
+    await restarted.initialize();
+    await restarted.activate();
+    await new Promise(resolve => setTimeout(resolve, 100));
+    await restarted.stop();
+    assert.equal(calls, 1);
+    // External queue deliveries use the same finite, idempotent conversion without acknowledging early.
+    assert.deepEqual(convertQueuedRecordHookData(data), converted);
+    assert.deepEqual(convertQueuedRecordHookData(converted), converted);
+    assert.equal(data.triggerConfiguration.function, 'sails.services.pdfservice.createPDF');
+    assert.throws(() =>
+      convertQueuedRecordHookData({ ...data, triggerConfiguration: { function: 'sails.services.unknown' } })
+    );
+  });
+
+  it('validates nested callbacks without dispatch and migrates only selected Mongo jobs across bindings', async () => {
+    const owner = { config: {}, log };
+    initializeOwnedPersistence(owner);
+    const fnName = 'rdmpservice.queuedTriggerSubscriptionHandler';
+    const collection = 'customJobs';
+    const data = {
+      record: { metadata: { template: 'sails.services.opaque.template' } },
+      triggerConfiguration: {
+        function: 'sails.services.emailservice.sendRecordNotification',
+        options: { onNotifySuccess: [{ function: 'sails.services.recordsservice.updateNotificationLog' }] },
+      },
+    };
+    const expected = {
+      ...data,
+      triggerConfiguration: {
+        function: 'email.sendRecordNotification',
+        options: { onNotifySuccess: [{ function: 'record.updateNotificationLog' }] },
+      },
+    };
+    const resolved: string[] = [];
+    let calls = 0;
+    const resolve = (name: string) => {
+      resolved.push(name);
+      return () => {
+        calls++;
+      };
+    };
+    async function seed() {
+      const name = `sr_p3_lifecycle_queue_${process.pid}_${names.length}`;
+      names.push(name);
+      const url = new URL(base);
+      url.pathname = '/' + name;
+      const db = native.db(name);
+      const rows = db.collection(collection);
+      const originals = ['selected', 'external', 'unrelated'].map(job => ({
+        _id: new ObjectId(),
+        name: job,
+        priority: 1,
+        data,
+      }));
+      await rows.insertMany(originals);
+      await db.collection('agendaJobs').insertOne(originals[0]);
+      return { url: url.href, rows, originals, defaults: db.collection('agendaJobs') };
+    }
+    try {
+      const first = await seed();
+      const second = await seed();
+      const map: AgendaQueueConfig = {
+        options: { db: first.url, collection, backend: 'sqs' },
+        jobs: {
+          selected: { fnName, backend: 'mongodb' },
+          external: { fnName },
+          unrelated: { fnName: 'other', backend: 'mongodb' },
+        },
+      };
+      assert.equal(await migrateQueuedRecordHooks(owner, map, resolve), 1);
+      assert.deepEqual(resolved, ['email.sendRecordNotification', 'record.updateNotificationLog']);
+      assert.equal(calls, 0);
+      assert.deepEqual(await second.rows.findOne({ name: 'selected' }), second.originals[0]);
+      assert.equal(await migrateQueuedRecordHooks(owner, map, resolve), 0);
+      assert.equal(
+        await migrateQueuedRecordHooks(
+          owner,
+          {
+            options: { db: second.url, collection, backend: 'mongodb' },
+            jobs: [
+              { name: 'selected', fnName },
+              { name: 'external', fnName, backend: 'sqs' },
+              { name: 'unrelated', fnName: 'other' },
+            ],
+          },
+          resolve
+        ),
+        1
+      );
+      for (const { rows, originals, defaults } of [first, second]) {
+        assert.deepEqual(await rows.findOne({ name: 'selected' }), { ...originals[0], data: expected });
+        for (const row of originals.slice(1)) assert.deepEqual(await rows.findOne({ _id: row._id }), row);
+        assert.deepEqual(await defaults.findOne({}), originals[0]);
+      }
+      assert.equal(calls, 0);
+    } finally {
+      await cleanupPersistence(owner);
+    }
+  });
+
+  it('avoids database access when no queued record hook uses Mongo', async () => {
+    const owner = {
+      log,
+      get config(): never {
+        throw new Error('Unexpected database access.');
+      },
+    };
+    assert.equal(await migrateQueuedRecordHooks(owner, { jobs: [] }), 0);
+    assert.equal(
+      await migrateQueuedRecordHooks(owner, {
+        jobs: {
+          external: { fnName: 'rdmpservice.queuedTriggerSubscriptionHandler', backend: 'sqs' },
+          unrelated: { fnName: 'other' },
+        },
+      }),
+      0
+    );
+  });
+
   it('runs a pre-existing due delivery once across fresh owners, including array definitions', async () => {
     const jobs = { work: { fnName: 'bound' } };
     let calls = 0;
