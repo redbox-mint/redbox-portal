@@ -19,11 +19,12 @@
 
 //<reference path='./../../typings/loader.d.ts'/>
 
-import { BrandingModel } from '../model';
+import { BrandingModel, UserModel } from '../model';
 import { Controllers as controllers } from '../CoreController';
 import { TemplateCompileInput } from '@researchdatabox/sails-ng-common';
 import { firstValueFrom } from 'rxjs';
 import { FormAttributes } from '../persistence/rows';
+import { brandRoleNames } from '../BrandRoleAuthorization';
 
 /**
  * Package that contains all Controllers.
@@ -79,11 +80,10 @@ export namespace Controllers {
 
       try {
         // TODO: this block is very similar to RecordController.getForm - refactor to service?
-        const userRoles = ((req.user?.roles ?? []) as globalThis.Record<string, unknown>[])
-          .map(role => role?.name as string)
-          .filter(name => !!name);
+        const userRoles = brandRoleNames(brand, req.user as { roles?: unknown } | undefined);
         this.updateChronicle(req, { userRoles });
         let form: FormAttributes | null, recordMetadata;
+        let rootRecord: Awaited<ReturnType<typeof RecordsService.getMeta>> | undefined;
         if (!oid) {
           recordMetadata = null;
           form = await firstValueFrom<FormAttributes>(
@@ -91,6 +91,7 @@ export namespace Controllers {
           );
         } else {
           const record = await RecordsService.getMeta(oid);
+          rootRecord = record;
           this.updateChronicle(req, { recordFound: record !== null && record !== undefined });
           const recordAny = record as unknown as Record<string, unknown>;
           let hasAccess: boolean = false;
@@ -138,7 +139,8 @@ export namespace Controllers {
             formMode,
             userRoles,
             recordMetadata,
-            reusableFormDefs
+            reusableFormDefs,
+            { brand, user: req.user as UserModel, record: rootRecord }
           )) || [];
         return this.sendClientMappingJavascript(req, res, entries);
       } catch (error) {

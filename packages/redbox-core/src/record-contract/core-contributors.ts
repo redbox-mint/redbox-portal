@@ -1,4 +1,8 @@
-import type { FormComponentDefinitionFrame } from '@researchdatabox/sails-ng-common';
+import {
+  checkboxDetailFields,
+  type CheckboxWithDetailsFieldComponentConfigFrame,
+  type FormComponentDefinitionFrame,
+} from '@researchdatabox/sails-ng-common';
 
 import type {
   ContractArrayNode,
@@ -19,7 +23,12 @@ import type {
 import { joinRecordContractPointer } from './json-pointer';
 
 export type CoreRecordContractComponentClassification =
-  'scalar' | 'object' | 'array' | 'specialized' | 'container' | 'non-persisting';
+  | 'scalar'
+  | 'object'
+  | 'array'
+  | 'specialized'
+  | 'container'
+  | 'non-persisting';
 
 /** Closed inventory used by startup/CI coverage checks. */
 export const CORE_RECORD_CONTRACT_COMPONENT_INVENTORY = {
@@ -27,6 +36,7 @@ export const CORE_RECORD_CONTRACT_COMPONENT_INVENTORY = {
   AccordionPanelComponent: 'container',
   CancelButtonComponent: 'non-persisting',
   CheckboxInputComponent: 'scalar',
+  CheckboxWithDetailsComponent: 'array',
   CheckboxTreeComponent: 'specialized',
   ContentComponent: 'non-persisting',
   DataLocationComponent: 'specialized',
@@ -190,10 +200,37 @@ function validators(component: Readonly<FormComponentDefinitionFrame>): readonly
   return Array.isArray(configured) ? configured.map(asRecord) : [];
 }
 
+/** Translate the closed form value vocabulary into a record contract node. */
+function configuredValueTypes(value: unknown): ContractNode {
+  if (!Array.isArray(value) || !value.length) throw new Error('Stored value types require at least one alternative.');
+  const alternatives: ContractNode[] = [];
+  let nullable = false;
+  for (const type of value) {
+    if (type === 'null') {
+      nullable = true;
+    } else if (type === 'object') {
+      alternatives.push({ kind: 'object', nullable: false, properties: {}, unknownProperties: 'allow' });
+    } else if (type === 'string' || type === 'number' || type === 'integer' || type === 'boolean') {
+      alternatives.push(scalar(type, false));
+    } else if (Array.isArray(asRecord(type).items)) {
+      const items = asRecord(type).items as unknown[];
+      if (items.some(item => typeof item !== 'string')) throw new Error('Stored array items must use scalar or object types.');
+      alternatives.push(array(configuredValueTypes(items)));
+    } else {
+      throw new Error('Unsupported stored value type.');
+    }
+  }
+  if (!alternatives.length) throw new Error('Stored value types require a non-null alternative.');
+  return alternatives.length === 1 ? { ...alternatives[0], nullable } : { kind: 'union', alternatives, nullable };
+}
+
 function simpleInputContribution(
   context: RecordContractContributorCompileContext
 ): RecordContractComponentContribution {
-  const type = componentConfig(context.component).type;
+  const { type, hiddenValueTypes } = componentConfig(context.component);
+  if (type === 'hidden' && hiddenValueTypes !== undefined) {
+    return { kind: 'node', node: configuredValueTypes(hiddenValueTypes) };
+  }
   const integer = validators(context.component).some(validator => validator.class === 'integer');
   return {
     kind: 'node',
@@ -215,6 +252,39 @@ function choiceContribution(
     return { kind: 'node', node: array(scalar('string', false, values), nullable) };
   }
   return { kind: 'node', node: scalar('string', nullable, values) };
+}
+
+function checkboxWithDetailsContribution(context: RecordContractContributorCompileContext): RecordContractComponentContribution {
+  const config = componentConfig(context.component) as CheckboxWithDetailsFieldComponentConfigFrame;
+  const fields = [...(config.detailFields ?? []), ...Object.values(config.detailFieldsByValue ?? {}).flat()];
+  const fieldTypes = Object.fromEntries(fields.map(field => [field.name, scalar('string', true)]));
+  const options = new Set([
+    ...(config.options ?? []).map(option => option.value),
+    ...Object.keys(config.detailFieldsByValue ?? {}),
+  ]);
+  const typesFor = (fields: readonly FormComponentDefinitionFrame[]) =>
+    Object.fromEntries(fields.map(field => [field.name, ['string', 'null']]));
+  return {
+    kind: 'node',
+    node: {
+      ...array({
+        ...object({
+          value: scalar('string', false),
+          // Archived selections can carry details from older form definitions.
+          details: object(fieldTypes, context, false, 'allow'),
+        }, context, false, 'declared'),
+        required: ['value', 'details'],
+      }),
+      annotations: {
+        extensions: {
+          'x-redbox-checkbox-details': {
+            shared: typesFor(config.detailFields ?? []),
+            byValue: Object.fromEntries([...options].map(value => [value, typesFor(checkboxDetailFields(config, value))])),
+          },
+        },
+      },
+    },
+  };
 }
 
 function checkboxContribution(context: RecordContractContributorCompileContext): RecordContractComponentContribution {
@@ -359,12 +429,22 @@ function typeaheadContribution(context: RecordContractContributorCompileContext)
     const values = config.sourceType === 'static' ? fixedOptions(config, 'staticOptions') : undefined;
     return { kind: 'node', node: scalar('string', true, values) };
   }
-  const configuredFields = asRecord(config.optionObjectFields);
-  const names = Object.keys(configuredFields).sort();
+  const configuredFields = Object.keys(asRecord(config.optionObjectFields));
+  const names = configuredFields.length ? configuredFields : ['label', 'sourceType', 'value'];
+  const propertyTypes = asRecord(config.optionObjectPropertyTypes);
   const properties = Object.fromEntries(
-    (names.length > 0 ? names : ['label', 'sourceType', 'value']).map(name => [name, scalar('string', true)])
+    [...new Set([...names, ...Object.keys(propertyTypes)])].sort().map(name => [
+      name,
+      Object.hasOwn(propertyTypes, name) ? configuredValueTypes(propertyTypes[name]) : scalar('string', true),
+    ])
   );
-  return { kind: 'node', node: object(properties, context, true) };
+  const selection = object(properties, context, true);
+  return {
+    kind: 'node',
+    node: config.freeTextValueMode === 'string'
+      ? { kind: 'union', nullable: true, alternatives: [scalar('string', false), { ...selection, nullable: false }] }
+      : selection,
+  };
 }
 
 function questionCondition(rule: UnknownRecord, base: RecordContractPointer): ContractCondition | undefined {
@@ -417,7 +497,12 @@ async function questionTreeContribution(
               value === null || ['string', 'number', 'boolean'].includes(typeof value)
           )
       : undefined;
-    const answerNode = array(scalar('string', false, answerValues), false);
+    // Native question-tree DSL uses radio scalars for one answer and checkbox
+    // arrays for multiple answers. Visibility rules do not change stored types.
+    const answerNode =
+      context.fieldMode === 'read' && question.answersMax === 1
+        ? scalar('string', true, answerValues)
+        : array(scalar('string', false, answerValues), context.fieldMode === 'read');
     const rule = asRecord(question.rules);
     const condition = questionCondition(rule, context.pointer);
     if (rule.op === 'true' || condition) {
@@ -465,23 +550,39 @@ export function createCoreRecordContractContributors(): readonly RecordContractC
     ),
     nonPersisting('CancelButtonComponent'),
     componentContributor('CheckboxInputComponent', 'configuration', checkboxContribution),
+    componentContributor('CheckboxWithDetailsComponent', 'non-null', checkboxWithDetailsContribution),
     componentContributor('CheckboxTreeComponent', 'configuration', checkboxTreeContribution),
     nonPersisting('ContentComponent'),
     componentContributor('DataLocationComponent', 'configuration', dataLocationContribution),
-    componentContributor('DateInputComponent', 'nullable', () => ({ kind: 'node', node: scalar('string', true) })),
+    componentContributor('DateInputComponent', 'nullable', context => ({
+      kind: 'node',
+      node: {
+        ...scalar('string', true),
+        annotations: {
+          extensions: { 'x-redbox-format': modelConfig(context.component).dateOnly === true ? 'date' : 'date-time' },
+        },
+      },
+    })),
     nonPersisting('DeleteButtonComponent'),
     componentContributor('DropdownInputComponent', 'nullable', context => choiceContribution(context, true)),
     componentContributor('FileUploadComponent', 'configuration', attachmentArrayContribution),
-    componentContributor('GroupComponent', 'configuration', async context => ({
-      kind: 'node',
-      node: {
-        ...(await context.compileChildren(
-          childComponents(componentConfig(context.component).componentDefinitions),
-          context.pointer
-        )),
-        nullable: nullableFromDefault(context.component),
-      },
-    })),
+    componentContributor('GroupComponent', 'configuration', async context =>
+      !context.component.name && context.component.overrides?.replaceName === ''
+        ? {
+            kind: 'non-persisting',
+            children: childComponents(componentConfig(context.component).componentDefinitions),
+          }
+        : {
+            kind: 'node',
+            node: {
+              ...(await context.compileChildren(
+                childComponents(componentConfig(context.component).componentDefinitions),
+                context.pointer
+              )),
+              nullable: nullableFromDefault(context.component),
+            },
+          }
+    ),
     nonPersisting('IntegrationStatusComponent'),
     componentContributor('MapComponent', 'configuration', mapContribution),
     componentContributor('PDFListComponent', 'configuration', pdfListContribution),

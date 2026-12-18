@@ -1,10 +1,7 @@
-
-const collaborators: any = {};
-let fixture: any;
 import * as sinon from 'sinon';
-import { of, throwError, firstValueFrom } from 'rxjs';
+import { of, throwError } from 'rxjs';
 import { Services, EmailChannel, IntegrationNotificationPayload } from '../../src/services/IntegrationNotificationService';
-import { restoreRepositoryFixtures, createDomainFixture, installRepositoryFixtures } from './testHelper';
+import { cleanupServiceTestGlobals, createMockSails, setupServiceTestGlobals } from './testHelper';
 import {createSinonStubLogger} from "../logger.test";
 
 let expect!: Chai.ExpectStatic;
@@ -46,7 +43,7 @@ describe('IntegrationNotificationService', function () {
       sendMessage: sinon.stub().returns(of({ success: true, msg: 'Sent' })),
     };
 
-    fixture = createDomainFixture({
+    const mockSails = createMockSails({
       config: {
         emailnotification: {
           settings: { enabled: true, templateDir: 'views/emailTemplates/' },
@@ -56,20 +53,20 @@ describe('IntegrationNotificationService', function () {
       log: createSinonStubLogger(sinon),
     });
 
-    installRepositoryFixtures();
-    collaborators.AppConfigService = mockAppConfigService;
-    collaborators.BrandingService = mockBrandingService;
-    collaborators.CacheService = mockCacheService;
-    collaborators.EmailService = mockEmailService;
-    service = new Services.IntegrationNotificationService({ get log() { return fixture.log; }, get email() { return collaborators.EmailService; }, configuration: async brandId => collaborators.AppConfigService.getAppConfigByBrandAndKey(brandId ?? collaborators.BrandingService.getDefault().id, 'integrationNotifications'), state: { get: key => firstValueFrom(collaborators.CacheService.get(key)), set: (key, value, expiry) => collaborators.CacheService.set(key, value, expiry) } });
+    setupServiceTestGlobals(mockSails);
+    (global as any).AppConfigService = mockAppConfigService;
+    (global as any).BrandingService = mockBrandingService;
+    (global as any).CacheService = mockCacheService;
+    (global as any).EmailService = mockEmailService;
+    service = new Services.IntegrationNotificationService();
   }
 
   afterEach(function () {
-    restoreRepositoryFixtures();
-    delete collaborators.AppConfigService;
-    delete collaborators.BrandingService;
-    delete collaborators.CacheService;
-    delete collaborators.EmailService;
+    cleanupServiceTestGlobals();
+    delete (global as any).AppConfigService;
+    delete (global as any).BrandingService;
+    delete (global as any).CacheService;
+    delete (global as any).EmailService;
     sinon.restore();
   });
 
@@ -305,7 +302,7 @@ describe('IntegrationNotificationService', function () {
         timestamp: new Date().toISOString(),
       };
 
-      const emailChannel = new EmailChannel({ email: mockEmailService as any, log: fixture.log });
+      const emailChannel = new EmailChannel();
       await emailChannel.send(payload, {
         recipients: ['admin@example.com', 'ops@example.com'],
         channelConfig: {},
@@ -334,14 +331,14 @@ describe('IntegrationNotificationService', function () {
         timestamp: new Date().toISOString(),
       };
 
-      const emailChannel = new EmailChannel({ email: mockEmailService as any, log: fixture.log });
+      const emailChannel = new EmailChannel();
       await emailChannel.send(payload, {
         recipients: [],
         channelConfig: {},
       });
 
       expect(mockEmailService.sendMessage.called).to.be.false;
-      expect(fixture.log.warn.called).to.be.true;
+      expect((global as any).sails.log.warn.called).to.be.true;
     });
 
     it('uses custom template name when specified in channel config', async function () {
@@ -360,7 +357,7 @@ describe('IntegrationNotificationService', function () {
         timestamp: new Date().toISOString(),
       };
 
-      const emailChannel = new EmailChannel({ email: mockEmailService as any, log: fixture.log });
+      const emailChannel = new EmailChannel();
       await emailChannel.send(payload, {
         recipients: ['admin@example.com'],
         channelConfig: { template: 'customTemplate' },

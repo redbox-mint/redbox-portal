@@ -31,6 +31,11 @@ import _ from 'lodash';
 import type { ILogger } from '@researchdatabox/sails-ng-common';
 import type { VocabConfig } from '../config/vocab.config';
 import type { Services as Queries } from '../queries/NamedQueries';
+import type { EditorDiagnostic, TypeaheadInputFieldComponentConfigCommonFrame } from '@researchdatabox/sails-ng-common';
+import { graphqlDiagnostic, type inspectGraphqlNamedQuery, validateGraphqlNamedQuery } from '../services/named-query/graphql-validation';
+import type { ReadCaller } from '../record-graphql/read-record';
+import { completeGraphqlCaller, GraphqlNamedQueryExecutionError, GRAPHQL_NAMED_QUERY_ROWS } from '../services/named-query/graphql-execution';
+import type { ResolvedNamedQueryConfig } from '../queries/NamedQueries';
 import axios from 'axios';
 
 export namespace Services {
@@ -62,6 +67,8 @@ export namespace Services {
         log: ILogger;
         queries: Pick<Queries.NamedQueryService, 'getNamedQueryConfig' | 'performNamedQueryFromConfig'>;
         search: Pick<SearchService, 'searchAdvanced'>;
+        inspectGraphql: typeof inspectGraphqlNamedQuery;
+        bootstrapSchema(brand: BrandingModel, portal: string): Promise<import('graphql').GraphQLSchema>;
         resolveLookup(
           service: string,
           method: string
@@ -69,14 +76,43 @@ export namespace Services {
       }
     ) {}
 
-    public async findRecords(
-      sourceType: string,
-      brand: BrandingModel,
-      searchString: string,
-      start: number,
-      rows: number,
-      user: FormVocabularyUserContext
-    ): Promise<Record<string, unknown> | Array<Record<string, unknown>>> {
+    /** Static consumer selection/configuration inspection. Never executes a query.
+     * Without a caller, only trusted server config tooling may supply brand/portal.
+     * Execution always revalidates with the actual authenticated caller.
+     */
+    public async inspectNamedQueryLookup(
+      queryId: string, brand: BrandingModel, portal: string,
+      fields: Pick<TypeaheadInputFieldComponentConfigCommonFrame, 'labelField' | 'valueField'> = {},
+      caller?: ReadCaller
+    ): Promise<EditorDiagnostic[]> {
+      const issue = (code: string, field: string, message: string) => [graphqlDiagnostic(code, field, message, true)];
+      const config = this.input.config.queries?.[queryId];
+      if (!config) return issue('LOOKUP_ALIAS_UNKNOWN', 'queryId', 'Select a configured query vocabulary alias.');
+      if (config.querySource === 'solr') return [];
+      if (config.querySource !== 'database') return issue('LOOKUP_SOURCE_INVALID', 'queryId', 'Select a supported query vocabulary source.');
+      const name = String(config.databaseQuery?.queryName ?? '').trim();
+      if (!name) return issue('LOOKUP_QUERY_UNKNOWN', 'queryId', 'The vocabulary alias requires a saved named query.');
+      let definition: ResolvedNamedQueryConfig | null;
+      try { definition = await this.input.queries.getNamedQueryConfig(brand, name); }
+      catch { return issue('LOOKUP_QUERY_INVALID', 'queryId', 'Repair the named query referenced by this vocabulary alias.'); }
+      if (!definition) return issue('LOOKUP_QUERY_UNKNOWN', 'queryId', 'The vocabulary alias references a missing named query.');
+      if (definition.source !== 'graphql') return [];
+      const inspected = caller
+        ? await this.input.inspectGraphql(definition, caller, String(brand.id))
+        : validateGraphqlNamedQuery(definition, await this.input.bootstrapSchema(brand, portal));
+      if (!inspected.validation.valid) return inspected.validation.diagnostics;
+      if (!inspected.validation.capabilities?.lookup) return inspected.validation.capabilities?.diagnostics ??
+        issue('GRAPHQL_LOOKUP_UNSUPPORTED', 'queryId', 'Select a lookup-compatible named query.');
+      if (Object.keys(config.resultObjectMapping ?? {}).length)
+        return issue('GRAPHQL_VOCAB_MAPPING_UNSUPPORTED', 'queryId', 'Use the GraphQL named query mappings instead of vocabulary templates.');
+      if (config.queryField?.type !== 'text' || config.queryField.property !== definition.graphql.lookup?.searchParameter)
+        return issue('LOOKUP_SEARCH_BINDING', 'queryId', 'Map the vocabulary text search to the declared lookup search parameter.');
+      if (!['label', 'title'].includes(fields.labelField || 'label') || !['value', 'oid'].includes(fields.valueField || 'value'))
+        return issue('LOOKUP_RESULT_FIELDS', 'queryId', 'Use title/oid (or label/value defaults) from the validated GraphQL lookup wrapper.');
+      return [];
+    }
+
+    public async findRecords(sourceType: string, brand: BrandingModel, searchString: string, start: number, rows: number, user: FormVocabularyUserContext, caller?: ReadCaller): Promise<Record<string, unknown> | Array<Record<string, unknown>>> {
       const normalizedSourceType = String(sourceType ?? '').trim();
       const queryConfig = this.input.config.queries?.[normalizedSourceType] as VocabQueryConfig | undefined;
       if (!this.isPlainObject(queryConfig)) {
@@ -102,18 +138,37 @@ export namespace Services {
             `Query vocabulary '${normalizedSourceType}' references unknown named query '${queryName}'.`
           );
         }
+        if (namedQueryConfig.source === 'graphql') {
+          if (!completeGraphqlCaller(caller, brand)) throw new GraphqlNamedQueryExecutionError('GRAPHQL_CONTEXT_REQUIRED', 401);
+          if (Object.keys(queryConfig.resultObjectMapping ?? {}).length)
+            throw new GraphqlNamedQueryExecutionError('GRAPHQL_VOCAB_MAPPING_UNSUPPORTED');
+          if (!namedQueryConfig.graphql.lookup || queryConfig.queryField?.type !== 'text' ||
+              queryConfig.queryField.property !== namedQueryConfig.graphql.lookup.searchParameter)
+            throw new GraphqlNamedQueryExecutionError('GRAPHQL_LOOKUP_CONFIG_INVALID');
+          // The executor performs current-schema/capability validation inside its
+          // existing single deadline; do not add an unbudgeted second schema pass here.
+          // Empty input is never an unfiltered lookup. Paging/context checks remain enforced.
+          if (!searchString.trim()) {
+            if (!Number.isNaN(start) && start !== 0) throw new GraphqlNamedQueryExecutionError('GRAPHQL_OFFSET_UNSUPPORTED', 400);
+            if (!Number.isNaN(rows) && (!Number.isSafeInteger(rows) || rows < 1)) throw new GraphqlNamedQueryExecutionError('GRAPHQL_PAGE_INVALID', 400);
+            return { source: 'graphql', records: [], summary: { numFound: null, start: 0, page: 1 }, pagination: { mode: 'firstPage', hasNextPage: false } };
+          }
+        }
         const paramMap = this.buildNamedQueryParamMap(queryConfig, searchString, user);
+        // The legacy HTTP adapter represents omitted paging as NaN. Normalize
+        // that sentinel only for GraphQL; database calls retain the original values.
+        const graphql = namedQueryConfig.source === 'graphql';
         const dbResults = await this.input.queries.performNamedQueryFromConfig(
-          namedQueryConfig,
-          paramMap,
-          brand,
-          start,
-          rows
+          namedQueryConfig, paramMap, brand,
+          graphql && Number.isNaN(start) ? 0 : start,
+          graphql && Number.isNaN(rows) ? GRAPHQL_NAMED_QUERY_ROWS : rows,
+          user, undefined, caller
         );
+        if (dbResults.source === 'graphql') return { ...dbResults };
         if (queryConfig.resultObjectMapping) {
-          return this.getResultObjectMappings(dbResults as unknown as Record<string, unknown>, queryConfig);
+          return this.getResultObjectMappings({ ...dbResults }, queryConfig);
         } else {
-          return dbResults as unknown as Record<string, unknown>;
+          return { ...dbResults };
         }
       } else if (queryConfig.querySource == 'solr') {
         const searchCore = String(queryConfig.searchQuery?.searchCore ?? '').trim();
@@ -138,10 +193,7 @@ export namespace Services {
       );
     }
 
-    public async findInExternalService(
-      providerName: string,
-      params: ExternalServiceParams
-    ): Promise<Record<string, unknown>> {
+    public async findInExternalService(providerName: string, params: ExternalServiceParams): Promise<Record<string, unknown>> {
       const normalizedProviderName = String(providerName ?? '').trim();
       const providerConfig = this.input.config.external?.[normalizedProviderName] as VocabExternalEndpoint | undefined;
       if (!this.isPlainObject(providerConfig)) {
@@ -172,7 +224,7 @@ export namespace Services {
           method: method,
           url: url,
           data: params?.postBody,
-          params: options,
+          params: options
         };
         this.input.log.verbose(post);
 
@@ -182,7 +234,7 @@ export namespace Services {
         const getSearch = {
           method: method,
           url: url,
-          params: options,
+          params: options
         };
         this.input.log.verbose(getSearch);
 
@@ -191,10 +243,7 @@ export namespace Services {
       }
     }
 
-    public async findInServiceLookup(
-      serviceId: string,
-      requestParams: ServiceLookupRequestParams
-    ): Promise<VocabServiceLookupResponse> {
+    public async findInServiceLookup(serviceId: string, requestParams: ServiceLookupRequestParams): Promise<VocabServiceLookupResponse> {
       const normalizedServiceId = String(serviceId ?? '').trim();
       const serviceConfig = this.input.config.services?.[normalizedServiceId] as VocabServiceLookupConfig | undefined;
       if (!serviceConfig) {
@@ -233,12 +282,8 @@ export namespace Services {
       return this.normalizeServiceLookupResponse(normalizedServiceId, response);
     }
 
-    buildNamedQueryParamMap(
-      queryConfig: VocabQueryConfig,
-      searchString: string,
-      user: FormVocabularyUserContext
-    ): Record<string, unknown> {
-      const paramMap: Record<string, unknown> = {};
+    buildNamedQueryParamMap(queryConfig: VocabQueryConfig, searchString: string, user: FormVocabularyUserContext): Record<string, unknown> {
+      const paramMap: Record<string, unknown> = {}
       if (queryConfig.queryField.type == 'text') {
         paramMap[queryConfig.queryField.property] = searchString;
       }
@@ -250,10 +295,8 @@ export namespace Services {
       return paramMap;
     }
 
-    getResultObjectMappings(
-      results: Record<string, unknown>,
-      queryConfig: VocabQueryConfig
-    ): Array<Record<string, unknown>> {
+    getResultObjectMappings(results: Record<string, unknown>, queryConfig: VocabQueryConfig): Array<Record<string, unknown>> {
+
       let responseRecords = _.get(results, 'response.docs', '') as Array<Record<string, unknown>> | '';
       if (responseRecords == '') {
         responseRecords = (results as { records?: Array<Record<string, unknown>> }).records ?? [];
@@ -265,7 +308,7 @@ export namespace Services {
         try {
           const variables = {
             record: record,
-            _: _,
+            _: _
           };
           let defaultMetadata: Record<string, unknown> = {};
           if (!_.isEmpty(resultObjectMapping)) {
@@ -283,15 +326,7 @@ export namespace Services {
       return response;
     }
 
-    private buildSolrParams(
-      brand: BrandingModel,
-      searchString: string,
-      queryConfig: VocabQueryConfig,
-      start: number,
-      rows: number,
-      format: string = 'json',
-      user: FormVocabularyUserContext
-    ): URLSearchParams {
+    private buildSolrParams(brand: BrandingModel, searchString: string, queryConfig: VocabQueryConfig, start: number, rows: number, format: string = 'json', user: FormVocabularyUserContext): URLSearchParams {
       const query = new URLSearchParams();
       const baseQuery = String(queryConfig.searchQuery.baseQuery ?? '');
       const baseParts = baseQuery.split('&');
@@ -350,19 +385,28 @@ export namespace Services {
     }
 
     private getTemplateStringFunction(template: string, providerName: string) {
-      return (map: Record<string, unknown>) =>
-        template.replace(/\$\{([^}]+)\}/g, (_match: string, rawPath: string) => {
-          const propertyPath = String(rawPath ?? '').trim();
-          if (!this.isSafeTemplatePath(propertyPath)) {
-            throw this.createFormVocabularyError(
-              'external-vocab-invalid-config',
-              `External vocabulary provider '${providerName}' contains unsupported template path '${propertyPath}'.`
-            );
-          }
+      return (map: Record<string, unknown>) => template.replace(/\$\{([^}]+)\}/g, (_match: string, rawPath: string) => {
+        // Values are URL components, never raw URL syntax. The explicit solr
+        // modifier escapes literal search punctuation before URL encoding.
+        const [propertyPath, modifier, ...extra] = String(rawPath ?? '').split('|').map(part => part.trim());
+        if (!this.isSafeTemplatePath(propertyPath) || extra.length || (modifier !== undefined && modifier !== 'solr')) {
+          throw this.createFormVocabularyError(
+            'external-vocab-invalid-config',
+            `External vocabulary provider '${providerName}' contains unsupported template path '${propertyPath}'.`
+          );
+        }
 
-          const value = _.get(map, propertyPath);
-          return this.normalizeTemplateValue(value);
-        });
+        const value = _.get(map, propertyPath);
+        const text = this.normalizeTemplateValue(value);
+        // Escape punctuation, regex delimiters, backslashes and Boolean words
+        // together so an input backslash cannot neutralize another escape.
+        // Keep internal spaces for tokenized autocomplete; boundary spaces
+        // must not separate the configured trailing wildcard into its own term.
+        const literal = modifier === 'solr'
+          ? text.trim().replace(/[+\-&|!(){}[\]^"~*?:/\\]|\b(?:AND|OR|NOT)\b/g, '\\$&')
+          : text;
+        return encodeURIComponent(literal);
+      });
     }
 
     private normalizeServiceLookupResponse(serviceId: string, response: unknown): VocabServiceLookupResponse {
@@ -468,7 +512,9 @@ export namespace Services {
         return false;
       }
 
-      return propertyPath.split('.').every(segment => !['__proto__', 'constructor', 'prototype'].includes(segment));
+      return propertyPath
+        .split('.')
+        .every(segment => !['__proto__', 'constructor', 'prototype'].includes(segment));
     }
 
     private normalizeTemplateValue(value: unknown): string {
@@ -481,19 +527,13 @@ export namespace Services {
       return '';
     }
 
-    private createFormVocabularyError(
-      code: FormVocabularyErrorCode,
-      message: string
-    ): Error & { code: FormVocabularyErrorCode } {
+    private createFormVocabularyError(code: FormVocabularyErrorCode, message: string): Error & { code: FormVocabularyErrorCode } {
       const error = new Error(message) as Error & { code: FormVocabularyErrorCode };
       error.code = code;
       return error;
     }
 
-    private createServiceLookupError(
-      code: ServiceLookupErrorCode,
-      message: string
-    ): Error & { code: ServiceLookupErrorCode } {
+    private createServiceLookupError(code: ServiceLookupErrorCode, message: string): Error & { code: ServiceLookupErrorCode } {
       const error = new Error(message) as Error & { code: ServiceLookupErrorCode };
       error.code = code;
       return error;

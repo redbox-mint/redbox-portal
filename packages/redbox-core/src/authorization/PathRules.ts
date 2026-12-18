@@ -11,66 +11,78 @@ export interface RuleRole {
   readonly id?: string | number;
 }
 
-function identifier(value: PathRule['role']): string | undefined {
-  const id = typeof value === 'object' ? value?.id : value;
-  return id === undefined ? undefined : String(id);
+function scalarId(id: unknown): string | undefined {
+  if (typeof id === 'number' && Number.isSafeInteger(id)) return String(id);
+  return typeof id === 'string' && id.length > 0 && id.trim() === id ? id : undefined;
 }
+
+function identifier(value: PathRule['role']): string | undefined {
+  return scalarId(typeof value === 'object' && !Array.isArray(value) ? value?.id : value);
+}
+
 function normalizePath(path: string): string {
   return (path.length > 1 ? path.replace(/\/$/, '') : path).toLowerCase();
 }
 
-/** Application-owned snapshot. Bootstrap and explicit loadRules refresh it, never a request. */
+function compile(rule: PathRule) {
+  if (typeof rule?.path !== 'string' || !rule.path.trim() || !identifier(rule.role) || !identifier(rule.branding)) {
+    throw new Error('Path rules require a path, role ID and branding ID.');
+  }
+  return { pattern: new UrlPattern(normalizePath(rule.path)), rule };
+}
+
+/** Bootstrap and explicit refresh own all reads. Requests see the last complete snapshot. */
 export class PathRules {
-  private patterns: readonly { pattern: UrlPattern; rule: PathRule }[] = [];
-  private loaded = false;
+  private patterns?: readonly ReturnType<typeof compile>[];
   private loading?: Promise<PathRule[]>;
 
   public constructor(private readonly read: () => Promise<PathRule[]>) {}
 
   public loadRules(): Promise<PathRule[]> {
-    if (this.loading) return this.loading;
-    const work = Promise.resolve().then(async () => {
-      const rules = await this.read();
-      // Replace atomically: a failed read/pattern compile preserves the previous snapshot.
-      const patterns = rules.map(rule => ({ pattern: new UrlPattern(normalizePath(rule.path ?? '')), rule }));
-      this.patterns = patterns;
-      this.loaded = true;
-      return rules;
-    });
-    this.loading = work;
-    void work.then(
-      () => {
-        this.loading = undefined;
-      },
-      () => {
-        this.loading = undefined;
-      }
-    );
-    return work;
+    if (!this.loading) {
+      this.loading = Promise.resolve()
+        .then(() => this.read())
+        .then(rows => {
+          if (!Array.isArray(rows)) throw new Error('Expected an array of path rules.');
+          // Array.from visits holes too. Publish only after every pattern has compiled.
+          this.patterns = Array.from(structuredClone(rows), compile);
+          return rows;
+        })
+        .finally(() => {
+          this.loading = undefined;
+        });
+    }
+    return this.loading;
   }
 
   public getRulesFromPath(path: string, brand: { readonly id?: string }): PathRule[] | null {
-    if (!this.loaded) throw new Error('Initialize path rules before serving requests.');
+    if (!this.patterns) throw new Error('Initialize path rules before serving requests.');
     const normalized = normalizePath(path);
+    const brandId = scalarId(brand?.id);
     const matched = this.patterns
-      .filter(item => identifier(item.rule.branding) === brand.id && item.pattern.match(normalized) !== null)
+      .filter(item => identifier(item.rule.branding) === brandId && item.pattern.match(normalized) !== null)
       .map(item => item.rule);
-    return matched.length ? matched : null;
+    return matched.length ? structuredClone(matched) : null;
   }
 
   public canRead(rules: readonly PathRule[], roles: readonly RuleRole[], brandName: string): boolean {
-    return rules.some(
-      rule =>
+    if (typeof brandName !== 'string' || !brandName.trim()) return false;
+    return rules.some(rule => {
+      const roleId = identifier(rule?.role);
+      return (
+        roleId !== undefined &&
         typeof rule.branding === 'object' &&
+        identifier(rule.branding) !== undefined &&
         rule.branding.name === brandName &&
-        roles.some(role => role.id === identifier(rule.role)) &&
+        roles.some(role => scalarId(role?.id) === roleId) &&
         (rule.can_read === true || rule.can_update === true)
-    );
+      );
+    });
   }
 
   public canWrite(rules: readonly PathRule[], roles: readonly RuleRole[], brandName: string): boolean {
     return this.canRead(
-      rules.filter(rule => rule.can_update === true),
+      rules.filter(rule => rule?.can_update === true),
       roles,
       brandName
     );

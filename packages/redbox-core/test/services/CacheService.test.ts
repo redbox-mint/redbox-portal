@@ -1,19 +1,22 @@
-import * as _ from 'lodash';
 import {createSinonStubLogger} from "../logger.test";
 
 let expect: Chai.ExpectStatic;
 import("chai").then(mod => expect = mod.expect);
 import * as sinon from 'sinon';
 import { stubCacheEntryRepository } from '../helpers/cacheRepository';
-import { createDomainFixture } from './testHelper';
+import { of } from 'rxjs';
+import * as fs from 'node:fs';
+import * as os from 'node:os';
+import * as path from 'node:path';
+import { setupServiceTestGlobals, cleanupServiceTestGlobals, createMockSails, createMockModel } from './testHelper';
 
 describe('CacheService', function() {
   let CacheService: any;
-  let fixture: any;
+  let mockSails: any;
   let mockRepository: ReturnType<typeof stubCacheEntryRepository>;
 
   beforeEach(function() {
-    fixture = createDomainFixture({
+    mockSails = createMockSails({
       config: {
         appPath: '/app',
         custom_cache: {
@@ -27,28 +30,54 @@ describe('CacheService', function() {
 
     mockRepository = stubCacheEntryRepository();
 
+    setupServiceTestGlobals(mockSails);
   });
 
   afterEach(function() {
+    cleanupServiceTestGlobals();
     sinon.restore();
   });
 
   describe('bootstrap', function() {
     it('should initialize the cache with config options', async function() {
       const { Services } = require('../../src/services/CacheService');
-      const cacheService = new Services.Cache({ config: fixture.config, log: fixture.log, entries: () => mockRepository });
+      const cacheService = new Services.Cache();
 
       await cacheService.bootstrap();
 
       // Should have called log.verbose with cache options
-      expect(fixture.log.verbose.called).to.be.true;
+      expect(mockSails.log.verbose.called).to.be.true;
     });
+  });
+
+  it('resolves the hashed initial stylesheet once and falls back when absent', async function() {
+    const { Services } = require('../../src/services/CacheService');
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'admin-initial-'));
+    mockSails.config.appPath = root;
+    mockSails.config.custom_cache.checkPeriod = 0;
+    const cacheService = new Services.Cache();
+    try {
+      await cacheService.bootstrap();
+      expect(cacheService.getAdminInitialStylesheet()).to.equal('');
+      const styles = path.join(root, '.tmp/public/default/default/styles');
+      fs.mkdirSync(styles, { recursive: true });
+      fs.writeFileSync(path.join(styles, 'admin-initial.min.css'), 'stable');
+      const versioned = 'admin-initial.012345abcdef.min.css';
+      fs.writeFileSync(path.join(styles, versioned), 'versioned');
+      await cacheService.bootstrap();
+      expect(cacheService.exports().getAdminInitialStylesheet()).to.equal(versioned);
+      fs.rmSync(styles, { recursive: true });
+      expect(cacheService.getAdminInitialStylesheet()).to.equal(versioned);
+    } finally {
+      cacheService.cache.close();
+      fs.rmSync(root, { recursive: true, force: true });
+    }
   });
 
   describe('get', function() {
     it('should return cached data from local cache when available', function(done) {
       const { Services } = require('../../src/services/CacheService');
-      const cacheService = new Services.Cache({ config: fixture.config, log: fixture.log, entries: () => mockRepository });
+      const cacheService = new Services.Cache();
 
       // Set up the cache first
       cacheService.cache = {
@@ -67,7 +96,7 @@ describe('CacheService', function() {
 
     it('should query database when local cache misses', function(done) {
       const { Services } = require('../../src/services/CacheService');
-      const cacheService = new Services.Cache({ config: fixture.config, log: fixture.log, entries: () => mockRepository });
+      const cacheService = new Services.Cache();
 
       const mockDbData = {
         id: 'test-id',
@@ -111,7 +140,7 @@ describe('CacheService', function() {
     it('should return null when no database entry exists', function() {
       // Test that empty data is handled correctly
       const emptyDbData = null;
-      const isEmpty = _.isEmpty(emptyDbData);
+      const isEmpty = (global as any)._.isEmpty(emptyDbData);
 
       expect(isEmpty).to.be.true;
     });
@@ -120,7 +149,7 @@ describe('CacheService', function() {
   describe('set', function() {
     it('should update local cache', function() {
       const { Services } = require('../../src/services/CacheService');
-      const cacheService = new Services.Cache({ config: fixture.config, log: fixture.log, entries: () => mockRepository });
+      const cacheService = new Services.Cache();
 
       const mockLocalCache = {
         get: sinon.stub().returns(undefined),
@@ -140,7 +169,7 @@ describe('CacheService', function() {
   describe('getNgAppFileHash', function() {
     it('should return empty hash when app not in hash map', function() {
       const { Services } = require('../../src/services/CacheService');
-      const cacheService = new Services.Cache({ config: fixture.config, log: fixture.log, entries: () => mockRepository });
+      const cacheService = new Services.Cache();
       cacheService.ngFileAppHash = {};
 
       const result = cacheService.getNgAppFileHash('unknown-app', 'main');
@@ -150,7 +179,7 @@ describe('CacheService', function() {
 
     it('should return hash with prefix and suffix when available', function() {
       const { Services } = require('../../src/services/CacheService');
-      const cacheService = new Services.Cache({ config: fixture.config, log: fixture.log, entries: () => mockRepository });
+      const cacheService = new Services.Cache();
       cacheService.ngFileAppHash = {
         'my-app': {
           main: 'abc123'
@@ -164,7 +193,7 @@ describe('CacheService', function() {
 
     it('should return hash with prefix/suffix when insertEvenOnEmpty is true and hash is empty', function() {
       const { Services } = require('../../src/services/CacheService');
-      const cacheService = new Services.Cache({ config: fixture.config, log: fixture.log, entries: () => mockRepository });
+      const cacheService = new Services.Cache();
       cacheService.ngFileAppHash = {
         'my-app': {
           main: ''
@@ -180,7 +209,7 @@ describe('CacheService', function() {
   describe('exports', function() {
     it('should export bootstrap, get, set, and getNgAppFileHash methods', function() {
       const { Services } = require('../../src/services/CacheService');
-      const cacheService = new Services.Cache({ config: fixture.config, log: fixture.log, entries: () => mockRepository });
+      const cacheService = new Services.Cache();
       const exported = cacheService.exports();
 
       expect(exported).to.have.property('bootstrap');

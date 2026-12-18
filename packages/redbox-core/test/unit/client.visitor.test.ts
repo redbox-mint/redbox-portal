@@ -7,8 +7,6 @@ import {
   QuestionTreeOutcomeInfoKey,
   QuestionTreeQuestion,
   RepeatableFieldComponentConfigFrame,
-  TabContentFieldComponentConfigFrame,
-  TabFieldComponentConfigFrame,
   handlebarsCompile,
   SimpleInputFormComponentDefinitionFrame,
   consoleLogger,
@@ -19,13 +17,77 @@ import {
   VocabInlineFormConfigVisitor,
   ClientFormConfigVisitor,
   ConstructFormConfigVisitor,
+  JsonTypeDefSchemaFormConfigVisitor,
   buildRelatedObjectsFieldDefinition,
 } from '../../src';
+import { FormSaveInputError, mergeFormSaveMetadata } from '../../src/utilities/FormSaveMetadata';
 
 let expect: Chai.ExpectStatic;
 import('chai').then(mod => (expect = mod.expect));
 
 describe('Client Visitor', async () => {
+  it('keeps opted-in view visibility rules through construction and client processing', async () => {
+    const constructed = await new ConstructFormConfigVisitor(consoleLogger).start({
+      formMode: 'view',
+      data: {
+        name: 'saved-visibility',
+        componentDefinitions: [
+          {
+            name: 'answer',
+            component: { class: 'SimpleInputComponent', config: {} },
+            model: { class: 'SimpleInputModel', config: {} },
+            expressions: [
+              { name: 'legacy', config: { target: 'component.visible', template: 'formData.answer' } },
+              {
+                name: 'saved',
+                config: {
+                  target: 'component.visible',
+                  template: 'runtimeContext.record.metadata.answer',
+                  runInViewMode: true,
+                  runOnFormReady: true,
+                },
+              },
+              { name: 'write', config: { target: 'model.value', template: '42', runInViewMode: true } },
+            ],
+          },
+        ],
+      },
+    });
+    const result = await new ClientFormConfigVisitor(consoleLogger).start({
+      form: constructed,
+      formMode: 'view',
+      userRoles: ['Researcher'],
+    });
+    expect(result.componentDefinitions[0].component.class).to.equal('ContentComponent');
+    expect(result.componentDefinitions[0].expressions).to.have.length(1);
+    expect(result.componentDefinitions[0].expressions?.[0]).to.deep.equal({
+      name: 'saved',
+      config: { target: 'component.visible', template: 'runtimeContext.record.metadata.answer', hasTemplate: true, runInViewMode: true, runOnFormReady: true },
+    });
+  });
+
+  for (const nested of [false, true]) {
+    for (const value of ['malformed-role-secret', [{ public: 'visible', restricted: 'malformed-role-secret' }], 42, null]) {
+      for (const mode of ['view', 'edit']) {
+        it(`round2 fails closed for malformed retained group nested=${nested}, mode=${mode}, value=${JSON.stringify(value)}`, async () => {
+          const { buildNestedViewForm, nestedViewFixture } = require('../fixtures/nested-view-metadata.fixtures');
+          const { data, metadata } = nestedViewFixture(true);
+          if (nested) metadata.parent.nested = value;
+          else metadata.parent = value;
+          const form = await buildNestedViewForm(data, mode, ['Researcher'], metadata);
+          const parent = form.componentDefinitions[0];
+          const group = nested ? parent.component.config.componentDefinitions.find(field => field.name === 'nested') : parent;
+          if (mode === 'view') {
+            expect(group.model.config).not.to.have.property('value');
+            expect(JSON.stringify(form)).not.to.contain('malformed-role-secret');
+          } else {
+            expect(group.model.config.value).to.deep.equal(value);
+          }
+        });
+      }
+    }
+  }
+
   it('omits server-only validation operation policy from client form payloads', async function () {
     const constructVisitor = new ConstructFormConfigVisitor(consoleLogger);
     const constructed = await constructVisitor.start({
@@ -675,12 +737,13 @@ describe('Client Visitor', async () => {
     const constructAndVisit = async (
       data: FormConfigFrame,
       record: Record<string, unknown>,
-      userRoles: string[] = []
+      userRoles: string[] = [],
+      formMode: 'edit' | 'view' = 'view'
     ): Promise<FormConfigFrame> => {
       const constructor = new ConstructFormConfigVisitor(consoleLogger);
       const constructed = await constructor.start({
         data,
-        formMode: 'view',
+        formMode,
         reusableFormDefs: reusableFormDefinitions,
         record,
       });
@@ -688,11 +751,109 @@ describe('Client Visitor', async () => {
       const visitor = new ClientFormConfigVisitor(consoleLogger);
       return await visitor.start({
         form: constructed,
-        formMode: 'view',
+        formMode,
         userRoles,
         reusableFormDefs: reusableFormDefinitions,
       });
     };
+
+    it('projects free-text and selected grants in edit and view repeatable groups', async () => {
+      const mintText = ['string', 'null', { items: ['string'] }] as const;
+      const data = buildData('entries', [{
+        name: 'foaf:fundedBy_vivo:Grant',
+        component: {
+          class: 'TypeaheadInputComponent',
+          config: {
+            sourceType: 'namedQuery',
+            queryId: 'activity_title',
+            labelField: 'title',
+            valueField: 'dc_title',
+            requireSelection: false,
+            valueMode: 'optionObject',
+            freeTextValueMode: 'string',
+            optionObjectFields: {
+              title: 'title', folio: 'folio', description: 'description', summary: 'summary',
+              refId: 'refId', keyword: 'keyword', startDate: 'startDate', endDate: 'endDate',
+              organization: 'organization', fundingSource: 'fundingSource', rmId: 'rmId', dc_title: 'dc_title',
+            },
+            optionObjectPropertyTypes: {
+              grant_number: mintText, foaf_name: mintText, dc_identifier: mintText,
+              known_ids: mintText, repository_name: mintText, label: mintText,
+            },
+          },
+        },
+        model: { class: 'TypeaheadInputModel' },
+      }]);
+      const field = 'foaf:fundedBy_vivo:Grant';
+      const selected = { title: 'Selected grant', dc_title: 'Historical title', grant_number: ['G-1'] };
+      const entries = [{ [field]: 'Manual grant' }, { [field]: { ...selected, unlisted: 'omit' } }];
+      const expected = [{ [field]: 'Manual grant' }, { [field]: selected }];
+
+      const edit = await constructAndVisit(data, { entries }, [], 'edit');
+      expect(edit.componentDefinitions[0].model?.config?.value).to.deep.equal(expected);
+
+      const view = await constructAndVisit(data, { entries });
+      const { content, template } = view.componentDefinitions[0].component.config as { content: unknown; template: string };
+      expect(content).to.deep.equal(expected);
+      const rendered = handlebarsCompile(template)({ content });
+      expect(rendered).to.contain('Manual grant').and.to.contain('Selected grant');
+    });
+
+    it('saves and reopens declared hidden contributor values in edit and view repeatable groups', async () => {
+      const data = buildData('entries', [{
+        name: 'contributor',
+        component: {
+          class: 'SimpleInputComponent',
+          config: { type: 'hidden', hiddenValueTypes: ['string', 'object', 'null'] },
+        },
+        model: { class: 'SimpleInputModel' },
+      }]);
+      const constructed = await new ConstructFormConfigVisitor(consoleLogger).start({ data, formMode: 'edit' });
+      const saveSchema = await new JsonTypeDefSchemaFormConfigVisitor(consoleLogger).start({ form: constructed, forFormSave: true });
+      const submitted = { entries: [{ contributor: { name: 'A' } }, { contributor: 'text' }] };
+      const stored = mergeFormSaveMetadata(undefined, submitted, saveSchema);
+      expect(stored).to.deep.equal(submitted);
+
+      const edit = await constructAndVisit(data, stored, [], 'edit');
+      expect(edit.componentDefinitions[0].model?.config?.value).to.deep.equal(submitted.entries);
+
+      const view = await constructAndVisit(data, stored);
+      expect(view.componentDefinitions[0].component.config).to.have.property('content').that.deep.equals(submitted.entries);
+      expect(() => mergeFormSaveMetadata(undefined, { entries: [{ contributor: 42 }] }, saveSchema))
+        .to.throw(FormSaveInputError, 'entries.0.contributor');
+    });
+
+    it('keeps an unchanged historical hidden row when an unrelated field is edited', async () => {
+      const data: FormConfigFrame = {
+        name: 'hidden-direct-element',
+        componentDefinitions: [
+          { name: 'title', component: { class: 'SimpleInputComponent', config: {} }, model: { class: 'SimpleInputModel', config: {} } },
+          {
+            name: 'contributors',
+            component: {
+              class: 'RepeatableComponent',
+              config: {
+                elementTemplate: {
+                  name: '',
+                  component: { class: 'SimpleInputComponent', config: { type: 'hidden', hiddenValueTypes: ['object', 'null'] } },
+                  model: { class: 'SimpleInputModel', config: {} },
+                },
+              },
+            },
+            model: { class: 'RepeatableModel', config: {} },
+          },
+        ],
+      } as FormConfigFrame;
+      const constructed = await new ConstructFormConfigVisitor(consoleLogger).start({ data, formMode: 'edit' });
+      const saveSchema = await new JsonTypeDefSchemaFormConfigVisitor(consoleLogger).start({ form: constructed, forFormSave: true });
+      // Stored before the field declared object-only values.
+      const stored = { title: 'Old', contributors: ['legacy string'] };
+
+      expect(mergeFormSaveMetadata(stored, { title: 'New', contributors: ['legacy string'] }, saveSchema))
+        .to.deep.equal({ title: 'New', contributors: ['legacy string'] });
+      expect(() => mergeFormSaveMetadata(stored, { title: 'New', contributors: ['legacy string', 'new string'] }, saveSchema))
+        .to.throw(FormSaveInputError);
+    });
 
     it('should retain grouped repeatable row data when transforming to content in view mode', async function () {
       const actual = await constructAndVisit(buildData(), { entries: recordRows });
@@ -1201,18 +1362,17 @@ describe('Client Visitor', async () => {
 
     // tab count
     const formCompDefFirstTabs = actual.componentDefinitions[0].component;
-    expect(formCompDefFirstTabs.class).to.eql('TabComponent');
-    expect((formCompDefFirstTabs.config as TabFieldComponentConfigFrame)?.tabs).to.have.length(2);
+    if (formCompDefFirstTabs.class !== 'TabComponent' || !formCompDefFirstTabs.config?.tabs) {
+      throw new Error('Expected configured tabs');
+    }
+    const { tabs } = formCompDefFirstTabs.config;
+    expect(tabs).to.have.length(2);
 
-    // tab 1 component count
-    const tabFirst = (formCompDefFirstTabs.config as TabFieldComponentConfigFrame)?.tabs[0];
+    const [tabFirst, tabSecond] = tabs;
     expect(tabFirst.component.class).to.eql('TabContentComponent');
-    expect((tabFirst.component.config as TabContentFieldComponentConfigFrame)?.componentDefinitions).to.have.length(15);
-
-    // tab 2 component count
-    const tabSecond = (formCompDefFirstTabs.config as TabFieldComponentConfigFrame)?.tabs[1];
+    expect(tabFirst.component.config?.componentDefinitions).to.have.length(15);
     expect(tabSecond.component.class).to.eql('TabContentComponent');
-    expect((tabSecond.component.config as TabContentFieldComponentConfigFrame)?.componentDefinitions).to.have.length(3);
+    expect(tabSecond.component.config?.componentDefinitions).to.have.length(3);
   });
 
   const cases: {

@@ -1,3 +1,6 @@
+import { cleanupPersistence, initializeOwnedPersistence, persistenceStatus } from '../../src/persistence/runtime';
+import { captureGlobals } from './testHelper';
+import type { VocabularyRow } from '../../src/persistence/vocabulary/VocabularyRepositories';
 import { repositoryFixtures } from '../helpers/repositoryFixtures';
 import {stubVocabularyPersistence} from '../fixtures/vocabulary-stubs';
 import assert from 'node:assert/strict';
@@ -10,18 +13,18 @@ import * as lodash from 'lodash';
 import * as fs from 'node:fs/promises';
 import { Services as VocabularyServiceModule } from '../../src/services/VocabularyService';
 import type { VocabularyAttributes } from '../../src/persistence/rows';
-import { ILogger } from "@researchdatabox/sails-ng-common";
 
 type ReaddirResult = Awaited<ReturnType<typeof fs.readdir>>;
 
-type VocabularyEnvironment = {
-  log: Partial<ILogger>;
+type StubbedSails = {
+  log: ReturnType<typeof createSinonStubLogger>;
   config: {
+    beforeShutdown?: (done: (error?: unknown) => void) => void;
     auth: { defaultBrand: string };
     bootstrap?: { bootstrapDataPath?: string };
     vocab?: { bootstrapRvaImports?: boolean };
   };
-  collaborators: Record<string, unknown>;
+  services: Record<string, unknown>;
 };
 
 type VocabularyFindChain = {
@@ -55,24 +58,25 @@ type VocabularyEntryModelStub = {
   updateOne: (...args: unknown[]) => { set: (...args: unknown[]) => Promise<{ id: string }> };
 };
 
-type VocabularyFixture = {
-  environment: VocabularyEnvironment;
-  Vocabulary: VocabularyModelStub;
-  VocabularyEntry: VocabularyEntryModelStub;
+type TestGlobals = typeof globalThis & {
+  sails: StubbedSails;
   BrandingService: { getBrand?: (nameOrId: string) => { id?: string } | null };
 };
 
 describe('VocabularyService', () => {
   let service: VocabularyServiceModule.VocabularyService;
-  let g: VocabularyFixture;
+  let g: TestGlobals;
+  let restoreGlobals: () => void;
 
   beforeEach(() => {
     stubVocabularyPersistence();
-    g = {} as VocabularyFixture;
-    g.environment = {
+    g = globalThis as TestGlobals;
+    restoreGlobals = captureGlobals('sails', 'BrandingService', '_');
+    Reflect.set(globalThis, '_', lodash);
+    g.sails = {
       log: createSinonStubLogger(sinon),
       config: { auth: { defaultBrand: 'default' } },
-      collaborators: {
+      services: {
         brandingservice: { getDefault: sinon.stub().returns('default') },
         rvaimportservice: { importRvaVocabulary: sinon.stub().resolves({ id: 'rva-v1' }) }
       }
@@ -114,25 +118,65 @@ describe('VocabularyService', () => {
       }))
     });
 
-    service = new VocabularyServiceModule.VocabularyService({ repository: require('../../src/persistence/vocabulary/runtime').getVocabularyRepositories(),
-      get config() { return g.environment.config; }, log: g.environment.log as ILogger,
-      getBrand: name => g.BrandingService.getBrand(name), defaultBrand: () => g.environment.collaborators.brandingservice.getDefault(),
-      get rva() { return g.environment.collaborators.rvaimportservice; } });
+    initializeOwnedPersistence(g.sails);
+    service = new VocabularyServiceModule.VocabularyService();
     g.BrandingService = {
       getBrand: sinon.stub().returns({ id: 'default' })
     };
   });
 
-  afterEach(() => {
-    sinon.restore();
-    Reflect.deleteProperty(repositoryFixtures, 'Vocabulary');
-    Reflect.deleteProperty(repositoryFixtures, 'VocabularyEntry');
+  afterEach(async () => {
+    try {
+      await service.drain();
+      await cleanupPersistence(g.sails);
+    } finally {
+      delete g.sails.config.beforeShutdown;
+      restoreGlobals();
+      sinon.restore();
+      Reflect.deleteProperty(repositoryFixtures, 'Vocabulary');
+      Reflect.deleteProperty(repositoryFixtures, 'VocabularyEntry');
+    }
   });
 
   it('lists vocabularies with pagination metadata', async () => {
     const result = await service.list({ limit: 10, offset: 0 });
     expect(result.meta.limit).to.equal(10);
     expect(result.data).to.have.length(1);
+  });
+
+  it('normalizes names, association IDs and brand objects for both queries', async () => {
+    g.BrandingService.getBrand = sinon.stub().callsFake((name: string) =>
+      name === 'brand-1' ? { id: '507f1f77bcf86cd799439011' } : null);
+    for (const branding of [' brand-1 ', '507f1f77bcf86cd799439011',
+      { id: '507f1f77bcf86cd799439011', name: 'brand-1' },
+      { _id: '507f1f77bcf86cd799439011' }, { name: 'brand-1' }]) {
+      (repositoryFixtures.Vocabulary.count as sinon.SinonStub).resetHistory();
+      (repositoryFixtures.Vocabulary.find as sinon.SinonStub).resetHistory();
+      await service.list({ branding, q: 'science', type: 'tree', source: 'local', limit: 2, offset: 1 });
+      const where = {
+        branding: '507f1f77bcf86cd799439011', type: 'tree', source: 'local',
+        or: [{ name: { contains: 'science' } }, { slug: { contains: 'science' } }]
+      };
+      sinon.assert.calledWith(repositoryFixtures.Vocabulary.count as sinon.SinonStub, where);
+      sinon.assert.calledWith(repositoryFixtures.Vocabulary.find as sinon.SinonStub, where);
+    }
+  });
+
+  it('uses the configured default only for omitted branding', async () => {
+    g.sails.config.auth.defaultBrand = 'brand-1';
+    g.BrandingService.getBrand = sinon.stub().withArgs('brand-1').returns({ id: 'brand-id' });
+    await service.list({});
+    sinon.assert.calledWithExactly(repositoryFixtures.Vocabulary.count as sinon.SinonStub, { branding: 'brand-id' });
+    sinon.assert.calledWithExactly(repositoryFixtures.Vocabulary.find as sinon.SinonStub, { branding: 'brand-id' });
+  });
+
+  it('returns an empty page without an unscoped query for empty branding', async () => {
+    for (const branding of ['', ' ', {}]) {
+      const result = await service.list({ branding, limit: 3, offset: 2 });
+      expect(result).to.deep.equal({ data: [], meta: { total: 0, limit: 3, offset: 2 } });
+    }
+    sinon.assert.notCalled(repositoryFixtures.Vocabulary.count as sinon.SinonStub);
+    sinon.assert.notCalled(repositoryFixtures.Vocabulary.find as sinon.SinonStub);
   });
 
   describe('assertMutableVocabulary', () => {
@@ -582,7 +626,7 @@ describe('VocabularyService', () => {
         ],
       });
       expect(maximumWrites).to.equal(2);
-      sinon.assert.notCalled(g.environment.log.warn as sinon.SinonStub);
+      sinon.assert.notCalled(g.sails.log.warn as sinon.SinonStub);
     });
 
     it('settles in-flight parent writes before cleaning up after an import failure', async () => {
@@ -686,7 +730,7 @@ describe('VocabularyService', () => {
       expect(updateOne.calledOnce).to.equal(true);
     });
 
-    it('rejects a parent from another vocabulary after batch creation', async () => {
+    it('rejects a parent from another vocabulary before batch creation', async () => {
       repositoryFixtures.Vocabulary.create = sinon.stub().returns({ fetch: sinon.stub().resolves({ id: 'v1', type: 'tree' }) });
       repositoryFixtures.VocabularyEntry.createEach = sinon
         .stub()
@@ -703,7 +747,8 @@ describe('VocabularyService', () => {
       } catch (error) {
         rejected = error;
       }
-      expect((rejected as Error).message).to.equal('VocabularyEntry.parent must belong to the same vocabulary');
+      expect((rejected as Error).message).to.equal('VocabularyEntry.parent must belong to the replacement entries');
+      expect((repositoryFixtures.VocabularyEntry.createEach as sinon.SinonStub).called).to.equal(false);
       expect((repositoryFixtures.VocabularyEntry.updateOne as sinon.SinonStub).called).to.equal(false);
     });
 
@@ -747,7 +792,7 @@ describe('VocabularyService', () => {
       error => error === failure);
     expect(rows.map(row => row.order)).to.deep.equal([10, 1]);
     expect(writes).to.deep.equal(['e1', 'e2']);
-    sinon.assert.notCalled(g.environment.log.warn as sinon.SinonStub);
+    sinon.assert.notCalled(g.sails.log.warn as sinon.SinonStub);
   });
 
   describe('bootstrapData', () => {
@@ -772,7 +817,7 @@ describe('VocabularyService', () => {
       await service.bootstrapData();
 
       expect(createStub.called).to.equal(false);
-      expect((g.environment.log.verbose as sinon.SinonStub).called).to.equal(true);
+      expect((g.sails.log.verbose as sinon.SinonStub).called).to.equal(true);
     });
 
     it('creates vocabulary from valid local bootstrap json when vocabulary does not exist', async () => {
@@ -786,7 +831,7 @@ describe('VocabularyService', () => {
         entries: [{ label: 'A', value: 'a' }]
       }));
       repositoryFixtures.Vocabulary.findOne = sinon.stub().resolves(null) as unknown as VocabularyModelStub['findOne'];
-      const createStub = sinon.stub(service, 'create').resolves({ id: 'v-created' } as unknown as VocabularyAttributes);
+      const createStub = sinon.stub(service, 'create').resolves({ id: 'v-created' } as VocabularyRow);
 
       await service.bootstrapData();
 
@@ -819,12 +864,12 @@ describe('VocabularyService', () => {
         .onFirstCall().resolves('{invalid json')
         .onSecondCall().resolves(JSON.stringify({ name: 'Good', slug: 'good' }));
       repositoryFixtures.Vocabulary.findOne = sinon.stub().resolves(null) as unknown as VocabularyModelStub['findOne'];
-      const createStub = sinon.stub(service, 'create').resolves({ id: 'good-id' } as unknown as VocabularyAttributes);
+      const createStub = sinon.stub(service, 'create').resolves({ id: 'good-id' } as VocabularyRow);
 
       await service.bootstrapData();
 
       expect(createStub.calledOnce).to.equal(true);
-      expect((g.environment.log.error as sinon.SinonStub).called).to.equal(true);
+      expect((g.sails.log.error as sinon.SinonStub).called).to.equal(true);
     });
 
     it('logs and skips local file when name or slug is missing', async () => {
@@ -836,7 +881,7 @@ describe('VocabularyService', () => {
       await service.bootstrapData();
 
       expect(createStub.called).to.equal(false);
-      expect((g.environment.log.error as sinon.SinonStub).called).to.equal(true);
+      expect((g.sails.log.error as sinon.SinonStub).called).to.equal(true);
     });
 
     it('imports rva vocabularies when missing and skips existing ones', async () => {
@@ -849,7 +894,7 @@ describe('VocabularyService', () => {
       findOneStub.onFirstCall().resolves(null);
       findOneStub.onSecondCall().resolves({ id: 'existing-rva', name: 'Existing RVA', type: 'flat' });
       repositoryFixtures.Vocabulary.findOne = findOneStub as unknown as VocabularyModelStub['findOne'];
-      const importStub = (g.environment.collaborators.rvaimportservice as { importRvaVocabulary: sinon.SinonStub }).importRvaVocabulary;
+      const importStub = (g.sails.services.rvaimportservice as { importRvaVocabulary: sinon.SinonStub }).importRvaVocabulary;
 
       await service.bootstrapData();
 
@@ -862,18 +907,22 @@ describe('VocabularyService', () => {
       readdirStub.resolves([{ isFile: () => true, name: 'rva-imports.json' }] as unknown as ReaddirResult);
       readFileStub.resolves(JSON.stringify({ imports: [{ rvaId: '316' }] }));
       repositoryFixtures.Vocabulary.findOne = sinon.stub().resolves(null) as unknown as VocabularyModelStub['findOne'];
-      const importStub = (g.environment.collaborators.rvaimportservice as { importRvaVocabulary: sinon.SinonStub }).importRvaVocabulary;
+      const importStub = (g.sails.services.rvaimportservice as { importRvaVocabulary: sinon.SinonStub }).importRvaVocabulary;
       importStub.onFirstCall().rejects(new Error('RVA import timed out'));
       importStub.onSecondCall().resolves({ id: 'rva-316' });
 
       await service.bootstrapData();
 
       expect(importStub.callCount).to.equal(2);
-      expect((g.environment.log.error as sinon.SinonStub).called).to.equal(false);
+      expect((g.sails.log.error as sinon.SinonStub).called).to.equal(false);
     });
 
     it('stops retrying when a timed-out RVA import is reconciled', async () => {
       const clock = sinon.useFakeTimers();
+      const pending = Promise.withResolvers<void>();
+      const previous = sinon.spy((done: () => void) => done());
+      g.sails.config.beforeShutdown = previous;
+      const stopped = Promise.withResolvers<void>();
       try {
         const { readdirStub, readFileStub } = stubBootstrapFileOps();
         readdirStub.resolves([{ isFile: () => true, name: 'rva-imports.json' }] as unknown as ReaddirResult);
@@ -882,8 +931,8 @@ describe('VocabularyService', () => {
         findOneStub.onFirstCall().resolves(null);
         findOneStub.onSecondCall().resolves({ id: 'rva-316' });
         repositoryFixtures.Vocabulary.findOne = findOneStub as unknown as VocabularyModelStub['findOne'];
-        const importStub = (g.environment.collaborators.rvaimportservice as { importRvaVocabulary: sinon.SinonStub }).importRvaVocabulary;
-        importStub.returns(new Promise(() => undefined));
+        const importStub = (g.sails.services.rvaimportservice as { importRvaVocabulary: sinon.SinonStub }).importRvaVocabulary;
+        importStub.returns(pending.promise);
 
         const bootstrap = service.bootstrapData();
         await clock.tickAsync(30_001);
@@ -891,10 +940,19 @@ describe('VocabularyService', () => {
         await bootstrap;
 
         expect(importStub.calledOnce).to.equal(true);
-        expect((g.environment.log.error as sinon.SinonStub).called).to.equal(false);
+        expect((g.sails.log.error as sinon.SinonStub).called).to.equal(false);
+        expect(persistenceStatus(g.sails).operations).to.equal(1);
+        g.sails.config.beforeShutdown(error => error ? stopped.reject(error) : stopped.resolve());
+        await Promise.resolve();
+        sinon.assert.notCalled(previous);
       } finally {
         clock.restore();
+        pending.resolve();
+        await service.drain();
       }
+      await stopped.promise;
+      sinon.assert.calledOnce(previous);
+      expect(persistenceStatus(g.sails).operations).to.equal(0);
     });
 
     it('logs a non-transient RVA bootstrap failure without retrying', async () => {
@@ -902,13 +960,13 @@ describe('VocabularyService', () => {
       readdirStub.resolves([{ isFile: () => true, name: 'rva-imports.json' }] as unknown as ReaddirResult);
       readFileStub.resolves(JSON.stringify({ imports: [{ rvaId: '316' }] }));
       repositoryFixtures.Vocabulary.findOne = sinon.stub().resolves(null) as unknown as VocabularyModelStub['findOne'];
-      const importStub = (g.environment.collaborators.rvaimportservice as { importRvaVocabulary: sinon.SinonStub }).importRvaVocabulary;
+      const importStub = (g.sails.services.rvaimportservice as { importRvaVocabulary: sinon.SinonStub }).importRvaVocabulary;
       importStub.rejects(new Error('RVA metadata is invalid'));
 
       await service.bootstrapData();
 
       expect(importStub.calledOnce).to.equal(true);
-      expect((g.environment.log.error as sinon.SinonStub).calledOnce).to.equal(true);
+      expect((g.sails.log.error as sinon.SinonStub).calledOnce).to.equal(true);
     });
 
     it('stops after three transient RVA bootstrap failures', async () => {
@@ -916,13 +974,13 @@ describe('VocabularyService', () => {
       readdirStub.resolves([{ isFile: () => true, name: 'rva-imports.json' }] as unknown as ReaddirResult);
       readFileStub.resolves(JSON.stringify({ imports: [{ rvaId: '316' }] }));
       repositoryFixtures.Vocabulary.findOne = sinon.stub().resolves(null) as unknown as VocabularyModelStub['findOne'];
-      const importStub = (g.environment.collaborators.rvaimportservice as { importRvaVocabulary: sinon.SinonStub }).importRvaVocabulary;
+      const importStub = (g.sails.services.rvaimportservice as { importRvaVocabulary: sinon.SinonStub }).importRvaVocabulary;
       importStub.rejects(new Error('RVA import timed out'));
 
       await service.bootstrapData();
 
       expect(importStub.callCount).to.equal(3);
-      expect((g.environment.log.error as sinon.SinonStub).calledOnce).to.equal(true);
+      expect((g.sails.log.error as sinon.SinonStub).calledOnce).to.equal(true);
     });
 
     it('accepts an RVA import that appears after the timeout', async () => {
@@ -943,7 +1001,7 @@ describe('VocabularyService', () => {
           return null;
         });
         repositoryFixtures.Vocabulary.findOne = findOneStub as unknown as VocabularyModelStub['findOne'];
-        const importStub = (g.environment.collaborators.rvaimportservice as { importRvaVocabulary: sinon.SinonStub }).importRvaVocabulary;
+        const importStub = (g.sails.services.rvaimportservice as { importRvaVocabulary: sinon.SinonStub }).importRvaVocabulary;
         importStub.returns(originalImport);
 
         const bootstrap = service.bootstrapData();
@@ -952,7 +1010,7 @@ describe('VocabularyService', () => {
         await bootstrap;
 
         expect(importStub.calledOnce).to.equal(true);
-        expect((g.environment.log.error as sinon.SinonStub).called).to.equal(false);
+        expect((g.sails.log.error as sinon.SinonStub).called).to.equal(false);
       } finally {
         clock.restore();
       }
@@ -960,19 +1018,20 @@ describe('VocabularyService', () => {
 
     it('fails a still-pending RVA import after the settlement timeout', async () => {
       const clock = sinon.useFakeTimers();
+      const pending = Promise.withResolvers<void>();
       try {
         repositoryFixtures.Vocabulary.findOne = sinon.stub().resolves(null) as unknown as VocabularyModelStub['findOne'];
-        const importStub = (g.environment.collaborators.rvaimportservice as { importRvaVocabulary: sinon.SinonStub }).importRvaVocabulary;
-        importStub.returns(new Promise(() => undefined));
+        const importStub = (g.sails.services.rvaimportservice as { importRvaVocabulary: sinon.SinonStub }).importRvaVocabulary;
+        importStub.returns(pending.promise);
         const importBootstrap = Reflect.get(service, 'importRvaBootstrapVocabulary').bind(service) as (
-          importService: typeof g.environment.collaborators.rvaimportservice,
+          importService: typeof g.sails.services.rvaimportservice,
           rvaId: string,
           versionId: string | undefined,
           branding: string,
           sourceKey: string
         ) => Promise<VocabularyAttributes>;
 
-        const importResult = importBootstrap(g.environment.collaborators.rvaimportservice, '316', undefined, 'default', 'rva:316');
+        const importResult = importBootstrap(g.sails.services.rvaimportservice, '316', undefined, 'default', 'rva:316');
         let error: unknown;
         importResult.catch((caughtError) => { error = caughtError; });
         await clock.runAllAsync();
@@ -982,15 +1041,17 @@ describe('VocabularyService', () => {
         expect(importStub.calledOnce).to.equal(true);
       } finally {
         clock.restore();
+        pending.resolve();
+        await service.drain();
       }
     });
 
     it('does not import rva vocabularies when disabled in config', async () => {
-      g.environment.config.vocab = { bootstrapRvaImports: false };
+      g.sails.config.vocab = { bootstrapRvaImports: false };
       const { readdirStub, readFileStub } = stubBootstrapFileOps();
       readdirStub.resolves([{ isFile: () => true, name: 'rva-imports.json' }] as unknown as ReaddirResult);
       readFileStub.resolves(JSON.stringify({ imports: [{ rvaId: '316' }] }));
-      const importStub = (g.environment.collaborators.rvaimportservice as { importRvaVocabulary: sinon.SinonStub }).importRvaVocabulary;
+      const importStub = (g.sails.services.rvaimportservice as { importRvaVocabulary: sinon.SinonStub }).importRvaVocabulary;
 
       await service.bootstrapData();
 
@@ -1009,7 +1070,7 @@ describe('VocabularyService', () => {
         .onSecondCall().resolves(JSON.stringify({ name: 'M', slug: 'm' }))
         .onThirdCall().resolves(JSON.stringify({ name: 'Z', slug: 'z' }));
       repositoryFixtures.Vocabulary.findOne = sinon.stub().resolves(null) as unknown as VocabularyModelStub['findOne'];
-      sinon.stub(service, 'create').resolves({ id: 'created' } as unknown as VocabularyAttributes);
+      sinon.stub(service, 'create').resolves({ id: 'created' } as VocabularyRow);
 
       await service.bootstrapData();
 

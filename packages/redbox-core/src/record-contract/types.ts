@@ -23,6 +23,8 @@ export type RecordContractPointer = string & {
 };
 
 export interface ContractNodeAnnotations {
+  /** Explicit read exclusion; distinct from UI edit/view mode constraints. */
+  readonly writeOnly?: boolean;
   readonly description?: string;
   readonly default?: ContractJsonValue;
   readonly examples?: readonly ContractJsonValue[];
@@ -48,6 +50,7 @@ export interface ContractScalarNode extends ContractNodeBase {
 export interface ContractObjectNode extends ContractNodeBase {
   readonly kind: 'object';
   readonly properties: Readonly<Record<string, ContractNode>>;
+  readonly required?: readonly string[];
   readonly unknownProperties: 'allow' | 'declared';
 }
 
@@ -56,9 +59,14 @@ export interface ContractArrayNode extends ContractNodeBase {
   readonly items: ContractNode;
 }
 
+export interface ContractUnionNode extends ContractNodeBase {
+  readonly kind: 'union';
+  readonly alternatives: readonly ContractNode[];
+}
+
 export interface ContractAnyNode extends ContractNodeBase {
   readonly kind: 'any';
-  readonly reason?: 'unsupported-component' | 'unrepresentable-condition';
+  readonly reason?: 'unsupported-component' | 'unrepresentable-condition' | 'incompatible-read-variants';
 }
 
 export type ContractCondition =
@@ -96,6 +104,7 @@ export type ContractNode =
   | ContractScalarNode
   | ContractObjectNode
   | ContractArrayNode
+  | ContractUnionNode
   | ContractAnyNode
   | ContractConditionalNode;
 

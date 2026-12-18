@@ -309,7 +309,7 @@ export namespace Services {
     private getChannel(type: string): IntegrationNotificationChannel | undefined {
       if (this._channels == null) {
         this._channels = new Map<string, IntegrationNotificationChannel>();
-        this._channels.set('email', new EmailChannel({ email: this.input.email, log: this.input.log }));
+        this._channels.set('email', new EmailChannel(this.input));
       }
       return this._channels.get(type);
     }
@@ -340,7 +340,9 @@ export class EmailChannel implements IntegrationNotificationChannel {
 
     let buildResult: Record<string, unknown>;
     try {
-      buildResult = await firstValueFrom(this.input.email.buildFromTemplate(templateName, templateData));
+      buildResult = await firstValueFrom(this.input.email.buildFromTemplate(templateName, templateData, {
+        brandId: payload.brandId, defaultSubject: subject,
+      }));
     } catch {
       this.input.log.error(`EmailChannel:: Failed to build template '${templateName}'.`);
       return false;
@@ -353,7 +355,10 @@ export class EmailChannel implements IntegrationNotificationChannel {
 
     const body = buildResult['body'] as string;
     try {
-      const sendResult = (await firstValueFrom(this.input.email.sendMessage(recipients.join(','), body, subject))) as {
+      const sendResult = (await firstValueFrom(this.input.email.sendMessage(
+        recipients.join(','), body, (buildResult['subject'] as string | undefined) ?? subject,
+        undefined, buildResult['format'] as string | undefined
+      ))) as {
         success: boolean;
         msg: string;
       };

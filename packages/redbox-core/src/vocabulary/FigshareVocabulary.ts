@@ -1,3 +1,6 @@
+import { randomUUID } from 'node:crypto';
+import type { CacheEntryRepository } from '../persistence/cache/CacheEntryRepository';
+import { figshareSourceUpdateInput } from '../api-routes/groups/figshare-source-update';
 import type { VocabularyRepositories } from '../persistence/vocabulary/VocabularyRepositories';
 import type { ILogger } from '@researchdatabox/sails-ng-common';
 import type { ResolvedFigsharePublishingConfigData } from '../queries/FigshareStatus';
@@ -238,6 +241,8 @@ export namespace Services {
 
   export interface ResolveCrosswalkValuesInput extends ResolveCategoriesInput {
     outputs: CrosswalkOutput;
+    /** Article category publishing excludes explicit non-selectable targets; generic bindings retain them. */
+    selectableOnly?: boolean;
   }
 
   export interface ResolveCrosswalkValuesResult {
@@ -265,7 +270,9 @@ export namespace Services {
       protected readonly input: {
         runAcceptedWork?<T>(operation: () => Promise<T>): Promise<T>;
         repository: VocabularyRepositories;
+        claims: Pick<CacheEntryRepository, 'create' | 'releaseSourceClaim'>;
         log: ILogger;
+        reportCompensationFailure?(message: string, error: unknown): void;
         brandName(id: string): string;
         defaultBrandId(): string;
         configuration(brandName: string): ResolvedFigsharePublishingConfigData | null;
@@ -349,9 +356,7 @@ export namespace Services {
     }
 
     private assertScope(scope: unknown): FigshareCategoryScope {
-      const normalized = String(scope ?? '')
-        .trim()
-        .toLowerCase();
+      const normalized = String(scope ?? '').trim().toLowerCase();
       if (normalized !== 'public' && normalized !== 'account') {
         throw new CatalogueInvalidError("scope must be either 'public' or 'account'");
       }
@@ -363,7 +368,7 @@ export namespace Services {
       const parsedOffset = Number.parseInt(String(offset ?? 0), 10);
       return {
         limit: Number.isInteger(parsedLimit) && parsedLimit > 0 ? Math.min(MAX_PAGE_SIZE, parsedLimit) : defaultLimit,
-        offset: Number.isInteger(parsedOffset) && parsedOffset >= 0 ? parsedOffset : 0,
+        offset: Number.isInteger(parsedOffset) && parsedOffset >= 0 ? parsedOffset : 0
       };
     }
 
@@ -372,7 +377,7 @@ export namespace Services {
     private async requireSource(sourceId: string, brandId: string): Promise<FigshareVocabularySourceAttributes> {
       const source = await this.input.repository.getSource({
         id: String(sourceId ?? '').trim(),
-        branding: brandId,
+        branding: brandId
       });
       if (!source) {
         throw new RelationshipBoundaryError('Figshare source not found');
@@ -380,13 +385,10 @@ export namespace Services {
       return source;
     }
 
-    private async requireCrosswalk(
-      crosswalkId: string,
-      brandId: string
-    ): Promise<FigshareVocabularyCrosswalkAttributes> {
+    private async requireCrosswalk(crosswalkId: string, brandId: string): Promise<FigshareVocabularyCrosswalkAttributes> {
       const crosswalk = await this.input.repository.getCrosswalk({
         id: String(crosswalkId ?? '').trim(),
-        branding: brandId,
+        branding: brandId
       });
       if (!crosswalk) {
         throw new RelationshipBoundaryError('Figshare crosswalk not found');
@@ -397,7 +399,7 @@ export namespace Services {
     private async requireLocalVocabulary(vocabularyId: string, brandId: string): Promise<VocabularyAttributes> {
       const vocabulary = await this.input.repository.getVocabulary({
         id: String(vocabularyId ?? '').trim(),
-        branding: brandId,
+        branding: brandId
       });
       if (!vocabulary) {
         throw new RelationshipBoundaryError('Local vocabulary not found');
@@ -411,7 +413,7 @@ export namespace Services {
     private async requireRun(runId: string, brandId: string): Promise<FigshareVocabularySyncRunAttributes> {
       const run = await this.input.repository.getRun({
         id: String(runId ?? '').trim(),
-        branding: brandId,
+        branding: brandId
       });
       if (!run) {
         throw new RelationshipBoundaryError('Synchronisation preview not found');
@@ -470,24 +472,24 @@ export namespace Services {
 
     private async loadExistingCategories(sourceId: string): Promise<ExistingMirrorCategory[]> {
       const categories = await this.input.repository.listCategories({ source: sourceId });
-      return categories.map(category => ({
+      return categories.map((category) => ({
         sourceId: category.sourceId,
         categoryId: category.categoryId,
         title: '',
         contentHash: category.contentHash,
-        historical: category.historical === true,
+        historical: category.historical === true
       }));
     }
 
     private async loadLocalEntries(vocabularyId: string): Promise<LocalEntryCandidate[]> {
       const entries = await this.input.repository.listEntries({ vocabulary: vocabularyId });
-      return entries.map(entry => ({
+      return entries.map((entry) => ({
         id: String(entry.id),
         label: String(entry.label ?? ''),
         labelLower: String(entry.labelLower ?? ''),
         value: String(entry.value ?? ''),
         valueLower: String(entry.valueLower ?? ''),
-        identifier: entry.identifier,
+        identifier: entry.identifier
       }));
     }
 
@@ -503,7 +505,7 @@ export namespace Services {
       return await this.input.repository.getSource({
         branding: brandId,
         scope,
-        taxonomyId,
+        taxonomyId
       });
     }
 
@@ -519,7 +521,7 @@ export namespace Services {
       return await this.input.repository.getCrosswalk({
         branding: brandId,
         localVocabulary: localVocabularyId,
-        figshareSource: sourceId,
+        figshareSource: sourceId
       });
     }
 
@@ -547,9 +549,7 @@ export namespace Services {
 
       if (crosswalkId) {
         if (localVocabularyId || createLocalClone) {
-          throw new CatalogueInvalidError(
-            'A crosswalk resync cannot also select a local vocabulary or request a clone'
-          );
+          throw new CatalogueInvalidError('A crosswalk resync cannot also select a local vocabulary or request a clone');
         }
         const crosswalk = await this.requireCrosswalk(crosswalkId, brandId);
         const source = await this.requireSource(String(crosswalk.figshareSource), brandId);
@@ -575,10 +575,9 @@ export namespace Services {
       }
 
       const localVocabulary = localVocabularyId ? await this.requireLocalVocabulary(localVocabularyId, brandId) : null;
-      const crosswalk =
-        source && localVocabulary
-          ? await this.findCrosswalkForPairing(brandId, String(localVocabulary.id), String(source.id))
-          : null;
+      const crosswalk = source && localVocabulary
+        ? await this.findCrosswalkForPairing(brandId, String(localVocabulary.id), String(source.id))
+        : null;
       return { source, crosswalk, localVocabulary, createLocalClone };
     }
 
@@ -604,7 +603,7 @@ export namespace Services {
       const existing = mode.source ? await this.loadExistingCategories(String(mode.source.id)) : [];
       const diff: FigshareDiffResult = classifyChanges(existing, snapshot.rows);
       const historicalSourceIds = new Set(
-        diff.rows.filter(row => row.changeClass === 'removed').map(row => row.sourceId)
+        diff.rows.filter((row) => row.changeClass === 'removed').map((row) => row.sourceId)
       );
 
       let proposals: FigshareProposal[] = [];
@@ -612,7 +611,7 @@ export namespace Services {
       if (mode.createLocalClone) {
         // Clone entries do not exist yet; propose identity by remote sourceId and let
         // apply bind them to the entry ids created during the same operation.
-        proposals = snapshot.rows.map(row => ({
+        proposals = snapshot.rows.map((row) => ({
           proposalId: `clone:${row.sourceId}`,
           localEntryId: '',
           localLabel: row.title,
@@ -623,7 +622,7 @@ export namespace Services {
           matchType: 'identity' as const,
           preselected: true,
           historical: false,
-          evidence: { rule: 'clone-identity', normalizerVersion: FIGSHARE_NORMALIZER_VERSION },
+          evidence: { rule: 'clone-identity', normalizerVersion: FIGSHARE_NORMALIZER_VERSION }
         }));
       } else if (mode.localVocabulary) {
         const localEntries = await this.loadLocalEntries(String(mode.localVocabulary.id));
@@ -635,9 +634,9 @@ export namespace Services {
       const summary: SyncPreviewSummary = {
         ...diff.summary,
         proposed: proposals.length,
-        preselected: proposals.filter(proposal => proposal.preselected).length,
+        preselected: proposals.filter((proposal) => proposal.preselected).length,
         unresolved: unresolvedLocalEntryIds.length,
-        historicalWarnings: diff.summary.removed,
+        historicalWarnings: diff.summary.removed
       };
 
       const expiresAt = new Date(Date.now() + PREVIEW_TTL_MS).toISOString();
@@ -659,12 +658,9 @@ export namespace Services {
         diff: { rows: diff.rows, summary: diff.summary },
         proposals,
         summary,
-        warnings: [
-          ...snapshot.warnings,
-          ...unresolvedLocalEntryIds.map(id => ({ code: 'unresolved-local-entry', localEntryId: id })),
-        ],
+        warnings: [...snapshot.warnings, ...unresolvedLocalEntryIds.map((id) => ({ code: 'unresolved-local-entry', localEntryId: id }))],
         expiresAt,
-        requestedBy: ctx.userId,
+        requestedBy: ctx.userId
       });
 
       return this.toSyncPreview(run);
@@ -685,7 +681,7 @@ export namespace Services {
         expiresAt: run.expiresAt,
         normalizerVersion: run.normalizerVersion,
         summary: (run.summary ?? {}) as unknown as SyncPreviewSummary,
-        warnings: (run.warnings ?? []) as unknown[],
+        warnings: (run.warnings ?? []) as unknown[]
       };
     }
 
@@ -698,14 +694,12 @@ export namespace Services {
 
       const view = query?.view === 'diff' ? 'diff' : 'proposals';
       const { limit, offset } = this.parsePaging(query?.limit, query?.offset);
-      const search = String(query?.q ?? '')
-        .trim()
-        .toLowerCase();
+      const search = String(query?.q ?? '').trim().toLowerCase();
 
       let records: unknown[];
       if (view === 'diff') {
-        const diffRows = (run.diff as { rows?: FigshareDiffRow[] } | undefined)?.rows ?? [];
-        records = diffRows.filter(row => {
+        const diffRows = ((run.diff as { rows?: FigshareDiffRow[] } | undefined)?.rows ?? []);
+        records = diffRows.filter((row) => {
           if (query?.changeClass && row.changeClass !== query.changeClass) {
             return false;
           }
@@ -716,7 +710,7 @@ export namespace Services {
         });
       } else {
         const proposals = (run.proposals ?? []) as FigshareProposal[];
-        records = proposals.filter(proposal => {
+        records = proposals.filter((proposal) => {
           if (query?.matchType && proposal.matchType !== query.matchType) {
             return false;
           }
@@ -727,8 +721,7 @@ export namespace Services {
             return false;
           }
           if (search) {
-            const haystack =
-              `${proposal.localLabel} ${proposal.localValue} ${proposal.targetSourceId} ${proposal.targetTitle}`.toLowerCase();
+            const haystack = `${proposal.localLabel} ${proposal.localValue} ${proposal.targetSourceId} ${proposal.targetTitle}`.toLowerCase();
             if (!haystack.includes(search)) {
               return false;
             }
@@ -738,16 +731,15 @@ export namespace Services {
       }
 
       const unresolvedIds = ((run.warnings ?? []) as Array<{ code?: string; localEntryId?: string }>)
-        .filter(warning => warning?.code === 'unresolved-local-entry' && warning.localEntryId)
-        .map(warning => String(warning.localEntryId));
-      const unresolvedEntries =
-        unresolvedIds.length === 0
-          ? []
-          : (await this.input.repository.listEntries({ id: unresolvedIds })).map(entry => ({
-              localEntryId: String(entry.id),
-              localLabel: String(entry.label ?? ''),
-              localValue: String(entry.value ?? ''),
-            }));
+        .filter((warning) => warning?.code === 'unresolved-local-entry' && warning.localEntryId)
+        .map((warning) => String(warning.localEntryId));
+      const unresolvedEntries = unresolvedIds.length === 0
+        ? []
+        : (await this.input.repository.listEntries({ id: unresolvedIds })).map((entry) => ({
+          localEntryId: String(entry.id),
+          localLabel: String(entry.label ?? ''),
+          localValue: String(entry.value ?? '')
+        }));
 
       return {
         ...this.toSyncPreview(run),
@@ -756,9 +748,9 @@ export namespace Services {
           records: records.slice(offset, offset + limit),
           total: records.length,
           limit,
-          offset,
+          offset
         },
-        unresolved: unresolvedEntries,
+        unresolved: unresolvedEntries
       };
     }
 
@@ -784,6 +776,12 @@ export namespace Services {
 
     public async applyPreview(runId: string, decisions: ApplyDecisions, ctx: ActorContext): Promise<ApplyResult> {
       const run = await this.requireRun(runId, ctx.brandId);
+      if (run.state === 'applied') return (run.result ?? {}) as unknown as ApplyResult;
+      return this.withSourceClaim(run.scope, run.taxonomyId, ctx, () => this.applyPreviewUnlocked(runId, decisions, ctx));
+    }
+
+    private async applyPreviewUnlocked(runId: string, decisions: ApplyDecisions, ctx: ActorContext): Promise<ApplyResult> {
+      const run = await this.requireRun(runId, ctx.brandId);
 
       if (run.state === 'applied') {
         // A completed run is idempotent: replay the stored result without writing.
@@ -804,16 +802,14 @@ export namespace Services {
       }
 
       const existingSource = run.source ? await this.requireSource(String(run.source), ctx.brandId) : null;
+      if (existingSource && (run.scope !== existingSource.scope || run.taxonomyId !== existingSource.taxonomyId)) throw new StalePreviewError('The source identity changed');
       if (existingSource && String(existingSource.remoteHash ?? '') !== String(run.baseHash ?? '')) {
         throw new StalePreviewError('The Figshare mirror changed since this preview was generated');
       }
 
       const existingCrosswalk = run.crosswalk ? await this.requireCrosswalk(String(run.crosswalk), ctx.brandId) : null;
-      if (
-        existingCrosswalk &&
-        decisions?.expectedRevision != null &&
-        Number(decisions.expectedRevision) !== Number(existingCrosswalk.workingRevision)
-      ) {
+      if (existingCrosswalk && decisions?.expectedRevision != null
+        && Number(decisions.expectedRevision) !== Number(existingCrosswalk.workingRevision)) {
         throw new CrosswalkRevisionError();
       }
 
@@ -822,7 +818,7 @@ export namespace Services {
       const createdIds: { vocabularies: string[]; sources: string[]; crosswalks: string[] } = {
         vocabularies: [],
         sources: [],
-        crosswalks: [],
+        crosswalks: []
       };
 
       try {
@@ -833,25 +829,21 @@ export namespace Services {
           source: result.sourceId,
           crosswalk: result.crosswalkId ?? null,
           localVocabulary: result.localVocabularyId ?? null,
-          result: result as unknown as Record<string, unknown>,
+          result: result as unknown as Record<string, unknown>
         });
         return result;
       } catch (error) {
         await this.compensate(createdIds);
         await this.transitionRun(String(run.id), 'applying', 'failed', {
           errorCode: (error as { code?: string })?.code ?? 'apply-failed',
-          errorDetail: (error as Error)?.message ?? 'Figshare vocabulary apply failed',
+          errorDetail: (error as Error)?.message ?? 'Figshare vocabulary apply failed'
         });
         throw error;
       }
     }
 
     /** Best-effort cleanup after a failed sequential apply or clone. */
-    private async compensate(created: {
-      vocabularies: string[];
-      sources: string[];
-      crosswalks: string[];
-    }): Promise<void> {
+    private async compensate(created: { vocabularies: string[]; sources: string[]; crosswalks: string[] }): Promise<void> {
       try {
         for (const crosswalkId of created.crosswalks) {
           await this.input.repository.removeMappings({ crosswalk: crosswalkId });
@@ -865,8 +857,10 @@ export namespace Services {
           await this.input.repository.removeVocabularyEntries(vocabularyId);
           await this.input.repository.removeVocabulary(vocabularyId);
         }
-      } catch (_cleanupError) {
-        this.input.log.error('Figshare vocabulary apply compensation failed');
+      } catch (cleanupError) {
+        const message = 'Figshare vocabulary apply compensation failed';
+        if (this.input.reportCompensationFailure) this.input.reportCompensationFailure(message, cleanupError);
+        else this.input.log.error(message);
       }
     }
 
@@ -889,26 +883,26 @@ export namespace Services {
       } else {
         const mirrorName = `Figshare ${run.scope} taxonomy ${run.taxonomyId}`;
         const mirror = await this.input.repository.createVocabulary({
-          name: mirrorName,
-          description: `Read-only mirror of the Figshare ${run.scope} category catalogue for taxonomy ${run.taxonomyId}`,
-          type: 'tree',
-          source: 'external',
-          sourceId: `${run.scope}:${run.taxonomyId}`,
-          figshareSourceKey: `${ctx.brandId}:${run.scope}:${run.taxonomyId}`,
-          branding: ctx.brandId,
-        });
+            name: mirrorName,
+            description: `Read-only mirror of the Figshare ${run.scope} category catalogue for taxonomy ${run.taxonomyId}`,
+            type: 'tree',
+            source: 'external',
+            sourceId: `${run.scope}:${run.taxonomyId}`,
+            figshareSourceKey: `${ctx.brandId}:${run.scope}:${run.taxonomyId}`,
+            branding: ctx.brandId
+          });
         mirrorVocabularyId = String(mirror.id);
         createdIds.vocabularies.push(mirrorVocabularyId);
 
         source = await this.input.repository.createSource({
-          branding: ctx.brandId,
-          vocabulary: mirrorVocabularyId,
-          scope: run.scope,
-          taxonomyId: run.taxonomyId,
-          displayName: mirrorName,
-          createdBy: ctx.userId,
-          updatedBy: ctx.userId,
-        });
+            branding: ctx.brandId,
+            vocabulary: mirrorVocabularyId,
+            scope: run.scope,
+            taxonomyId: run.taxonomyId,
+            displayName: mirrorName,
+            createdBy: ctx.userId,
+            updatedBy: ctx.userId
+          });
         createdIds.sources.push(String(source.id));
       }
       const sourceId = String(source.id);
@@ -952,14 +946,14 @@ export namespace Services {
             ctx.brandId
           );
           const crosswalk = await this.input.repository.createCrosswalk({
-            branding: ctx.brandId,
-            name: crosswalkName,
-            localVocabulary: localVocabularyId,
-            figshareSource: sourceId,
-            status: 'draft',
-            workingRevision: 1,
-            updatedBy: ctx.userId,
-          });
+              branding: ctx.brandId,
+              name: crosswalkName,
+              localVocabulary: localVocabularyId,
+              figshareSource: sourceId,
+              status: 'draft',
+              workingRevision: 1,
+              updatedBy: ctx.userId
+            });
           crosswalkId = String(crosswalk.id);
           crosswalkRevision = 1;
           createdIds.crosswalks.push(crosswalkId);
@@ -979,11 +973,11 @@ export namespace Services {
 
       // 6. Source cursor.
       await this.input.repository.reviseSource(sourceId, {
-        remoteHash: String(run.remoteHash ?? ''),
-        lastSyncedAt: appliedAt,
-        lastSyncRun: String(run.id),
-        updatedBy: ctx.userId,
-      });
+          remoteHash: String(run.remoteHash ?? ''),
+          lastSyncedAt: appliedAt,
+          lastSyncRun: String(run.id),
+          updatedBy: ctx.userId
+        }, ctx.brandId);
 
       return {
         runId: String(run.id),
@@ -996,7 +990,7 @@ export namespace Services {
         categories: mirrorStats,
         mappings: mappingStats,
         cloneCreated,
-        appliedAt,
+        appliedAt
       };
     }
 
@@ -1007,13 +1001,11 @@ export namespace Services {
       appliedAt: string
     ): Promise<{ created: number; updated: number; historical: number; reappeared: number }> {
       const existingCategories = await this.input.repository.listCategories({ source: sourceId });
-      const existingBySourceId = new Map(existingCategories.map(category => [category.sourceId, category]));
+      const existingBySourceId = new Map(existingCategories.map((category) => [category.sourceId, category]));
 
       const existingEntries = await this.input.repository.listEntries({ vocabulary: mirrorVocabularyId });
-      const usedLabels = new Set(existingEntries.map(entry => String(entry.labelLower ?? '')));
-      const entryIdByCategoryId = new Map(
-        existingCategories.map(category => [category.sourceId, String(category.entry)])
-      );
+      const usedLabels = new Set(existingEntries.map((entry) => String(entry.labelLower ?? '')));
+      const entryIdByCategoryId = new Map(existingCategories.map((category) => [category.sourceId, String(category.entry)]));
 
       const stats = { created: 0, updated: 0, historical: 0, reappeared: 0 };
       const entryIdBySourceId = new Map<string, string>();
@@ -1023,28 +1015,28 @@ export namespace Services {
         if (!existing) {
           const label = this.dedupeLabel(row.title, row.sourceId, usedLabels);
           const entry = await this.input.repository.createEntry({
-            vocabulary: mirrorVocabularyId,
-            label,
-            value: row.sourceId,
-            identifier: row.sourceId,
-            order: 0,
-            historical: false,
-          });
+              vocabulary: mirrorVocabularyId,
+              label,
+              value: row.sourceId,
+              identifier: row.sourceId,
+              order: 0,
+              historical: false
+            });
           entryIdBySourceId.set(row.sourceId, String(entry.id));
           await this.input.repository.createCategory({
-            source: sourceId,
-            entry: String(entry.id),
-            sourceId: row.sourceId,
-            categoryId: row.categoryId,
-            taxonomyId: row.taxonomyId,
-            parentSourceId: row.parentSourceId ?? undefined,
-            path: row.path,
-            selectable: row.selectable,
-            historical: false,
-            firstSeenAt: appliedAt,
-            lastSeenAt: appliedAt,
-            contentHash: row.contentHash,
-          });
+              source: sourceId,
+              entry: String(entry.id),
+              sourceId: row.sourceId,
+              categoryId: row.categoryId,
+              taxonomyId: row.taxonomyId,
+              parentSourceId: row.parentSourceId ?? undefined,
+              path: row.path,
+              selectable: row.selectable,
+              historical: false,
+              firstSeenAt: appliedAt,
+              lastSeenAt: appliedAt,
+              contentHash: row.contentHash
+            });
           stats.created += 1;
           continue;
         }
@@ -1060,24 +1052,24 @@ export namespace Services {
 
         if (wasHistorical || existing.contentHash !== row.contentHash) {
           await this.input.repository.reviseEntry(entryId, {
-            label: this.relabelExisting(row, existingEntries, entryId, usedLabels),
-            historical: false,
-          });
+              label: this.relabelExisting(row, existingEntries, entryId, usedLabels),
+              historical: false
+            });
         }
         await this.input.repository.reviseCategory(String(existing.id), {
-          categoryId: row.categoryId,
-          taxonomyId: row.taxonomyId,
-          parentSourceId: row.parentSourceId ?? undefined,
-          path: row.path,
-          selectable: row.selectable,
-          historical: false,
-          lastSeenAt: appliedAt,
-          contentHash: row.contentHash,
-        });
+            categoryId: row.categoryId,
+            taxonomyId: row.taxonomyId,
+            parentSourceId: row.parentSourceId ?? '',
+            path: row.path,
+            selectable: row.selectable,
+            historical: false,
+            lastSeenAt: appliedAt,
+            contentHash: row.contentHash
+          });
       }
 
       // Remote omission never hard-deletes: retain identity and audit evidence.
-      const remoteSourceIds = new Set(snapshot.map(row => row.sourceId));
+      const remoteSourceIds = new Set(snapshot.map((row) => row.sourceId));
       for (const existing of existingCategories) {
         if (remoteSourceIds.has(existing.sourceId) || existing.historical === true) {
           continue;
@@ -1093,10 +1085,9 @@ export namespace Services {
         if (!entryId) {
           continue;
         }
-        const parentEntryId =
-          row.parentSourceId == null
-            ? null
-            : (entryIdBySourceId.get(row.parentSourceId) ?? entryIdByCategoryId.get(row.parentSourceId) ?? null);
+        const parentEntryId = row.parentSourceId == null
+          ? null
+          : entryIdBySourceId.get(row.parentSourceId) ?? entryIdByCategoryId.get(row.parentSourceId) ?? null;
         await this.input.repository.reviseEntry(entryId, { parent: parentEntryId });
       }
 
@@ -1109,7 +1100,7 @@ export namespace Services {
       entryId: string,
       usedLabels: Set<string>
     ): string {
-      const current = existingEntries.find(entry => String(entry.id) === entryId);
+      const current = existingEntries.find((entry) => String(entry.id) === entryId);
       const currentLabelLower = String(current?.labelLower ?? '');
       if (currentLabelLower === row.title.toLowerCase()) {
         return row.title;
@@ -1128,33 +1119,33 @@ export namespace Services {
         throw new CatalogueInvalidError('A clone name is required to create an editable local vocabulary');
       }
       const clone = await this.input.repository.createVocabulary({
-        name,
-        ...(slug ? { slug } : {}),
-        description: 'Editable local copy of a Figshare category catalogue',
-        type: 'tree',
-        source: 'local',
-        branding: ctx.brandId,
-      });
+          name,
+          ...(slug ? { slug } : {}),
+          description: 'Editable local copy of a Figshare category catalogue',
+          type: 'tree',
+          source: 'local',
+          branding: ctx.brandId
+        });
       const vocabularyId = String(clone.id);
 
       const usedLabels = new Set<string>();
       const entryBySourceId = new Map<string, string>();
       for (const row of snapshot) {
         const entry = await this.input.repository.createEntry({
-          vocabulary: vocabularyId,
-          label: this.dedupeLabel(row.title, row.sourceId, usedLabels),
-          value: row.sourceId,
-          identifier: row.sourceId,
-          order: 0,
-          historical: false,
-        });
+            vocabulary: vocabularyId,
+            label: this.dedupeLabel(row.title, row.sourceId, usedLabels),
+            value: row.sourceId,
+            identifier: row.sourceId,
+            order: 0,
+            historical: false
+          });
         entryBySourceId.set(row.sourceId, String(entry.id));
       }
 
       // Parent references are rebuilt against clone entry ids once all entries exist.
       for (const row of snapshot) {
         const entryId = entryBySourceId.get(row.sourceId);
-        const parentId = row.parentSourceId == null ? null : (entryBySourceId.get(row.parentSourceId) ?? null);
+        const parentId = row.parentSourceId == null ? null : entryBySourceId.get(row.parentSourceId) ?? null;
         if (!entryId || parentId == null) {
           continue;
         }
@@ -1186,9 +1177,9 @@ export namespace Services {
       ctx: ActorContext
     ): Promise<{ created: number; removed: number }> {
       const categories = await this.input.repository.listCategories({ source: sourceId });
-      const categoryBySourceId = new Map(categories.map(category => [category.sourceId, category]));
+      const categoryBySourceId = new Map(categories.map((category) => [category.sourceId, category]));
 
-      const approvedProposalIds = new Set((decisions?.approvedProposalIds ?? []).map(id => String(id)));
+      const approvedProposalIds = new Set((decisions?.approvedProposalIds ?? []).map((id) => String(id)));
       const proposals = (run.proposals ?? []) as FigshareProposal[];
       const desiredEdges = new Map<string, { localEntryId: string; categoryId: string; matchType: string }>();
 
@@ -1200,7 +1191,7 @@ export namespace Services {
         desiredEdges.set(`${localEntryId}::${String(category.id)}`, {
           localEntryId,
           categoryId: String(category.id),
-          matchType,
+          matchType
         });
       };
 
@@ -1208,7 +1199,9 @@ export namespace Services {
         if (!approvedProposalIds.has(proposal.proposalId)) {
           continue;
         }
-        const localEntryId = proposal.localEntryId || cloneEntryBySourceId.get(proposal.targetSourceId) || '';
+        const localEntryId = proposal.localEntryId
+          || cloneEntryBySourceId.get(proposal.targetSourceId)
+          || '';
         addEdge(localEntryId, proposal.targetSourceId, proposal.matchType);
       }
 
@@ -1217,35 +1210,27 @@ export namespace Services {
         throw new CatalogueInvalidError(`manualMappings exceeds the maximum batch size of ${MAX_MAPPING_BATCH}`);
       }
       for (const mapping of manualMappings) {
-        const localEntryId =
-          String(mapping.localEntryId ?? '').trim() ||
-          cloneEntryBySourceId.get(String(mapping.localEntryKey ?? '').trim()) ||
-          '';
+        const localEntryId = String(mapping.localEntryId ?? '').trim()
+          || cloneEntryBySourceId.get(String(mapping.localEntryKey ?? '').trim())
+          || '';
         for (const targetSourceId of mapping.figshareSourceIds ?? []) {
           addEdge(localEntryId, String(targetSourceId).trim(), 'manual');
         }
       }
 
       if (desiredEdges.size > 0) {
-        const localEntryIds = Array.from(new Set(Array.from(desiredEdges.values()).map(edge => edge.localEntryId)));
-        const localEntries = await this.input.repository.listEntries({
-          id: localEntryIds,
-          vocabulary: localVocabularyId,
-        });
-        const validLocalEntryIds = new Set(localEntries.map(entry => String(entry.id)));
+        const localEntryIds = Array.from(new Set(Array.from(desiredEdges.values()).map((edge) => edge.localEntryId)));
+        const localEntries = await this.input.repository.listEntries({ id: localEntryIds, vocabulary: localVocabularyId });
+        const validLocalEntryIds = new Set(localEntries.map((entry) => String(entry.id)));
         for (const edge of desiredEdges.values()) {
           if (!validLocalEntryIds.has(edge.localEntryId)) {
-            throw new RelationshipBoundaryError(
-              'A mapping references a local entry outside the crosswalk local vocabulary'
-            );
+            throw new RelationshipBoundaryError('A mapping references a local entry outside the crosswalk local vocabulary');
           }
         }
       }
 
       const existingEdges = await this.input.repository.listMappings({ crosswalk: crosswalkId, revision });
-      const existingKeys = new Set(
-        existingEdges.map(edge => `${String(edge.localEntry)}::${String(edge.figshareCategory)}`)
-      );
+      const existingKeys = new Set(existingEdges.map((edge) => `${String(edge.localEntry)}::${String(edge.figshareCategory)}`));
 
       let created = 0;
       for (const [key, edge] of desiredEdges) {
@@ -1253,13 +1238,13 @@ export namespace Services {
           continue;
         }
         await this.input.repository.createMapping({
-          crosswalk: crosswalkId,
-          revision,
-          localEntry: edge.localEntryId,
-          figshareCategory: edge.categoryId,
-          status: 'proposed',
-          matchType: edge.matchType,
-        });
+            crosswalk: crosswalkId,
+            revision,
+            localEntry: edge.localEntryId,
+            figshareCategory: edge.categoryId,
+            status: 'proposed',
+            matchType: edge.matchType
+          });
         created += 1;
       }
 
@@ -1269,6 +1254,78 @@ export namespace Services {
     }
 
     // ── Sources ───────────────────────────────────────────────────────
+
+    /**
+     * Unique persistent claim keyed by remote identity, including first import.
+     * Never expire a claim by time: an expired lease could overlap a slow worker.
+     * On a process crash, operators confirm that worker is dead before removing it.
+     */
+    private async withSourceClaim<T>(scope: string, taxonomyId: string, ctx: ActorContext, work: () => Promise<T>): Promise<T> {
+      const name = `figshare-vocabulary-sync:${ctx.brandId}:${scope}:${taxonomyId}`;
+      const owner = randomUUID();
+      const cache = this.input.claims;
+      try {
+        await cache.create({ name, ts_added: Date.now(), data: { owner, brandId: ctx.brandId } });
+      } catch (error) {
+        const code = (error as { code?: string | number }).code;
+        if (code === 'duplicate-cache-entry' || code === 'E_UNIQUE' || code === 11000) throw new StalePreviewError('This source is being synced or edited. Try again after it finishes.');
+        throw error;
+      }
+      try { return await work(); }
+      finally { await cache.releaseSourceClaim(name, owner, ctx.brandId); }
+    }
+
+    public async updateSource(sourceId: string, input: unknown, ctx: ActorContext): Promise<unknown> {
+      const parsed = figshareSourceUpdateInput.safeParse(input);
+      if (!parsed.success) throw new CatalogueInvalidError('Invalid source metadata or sync schedule');
+      const initial = await this.requireSource(sourceId, ctx.brandId);
+      return this.withSourceClaim(initial.scope, initial.taxonomyId, ctx, async () => {
+        const source = await this.requireSource(sourceId, ctx.brandId);
+        const draft = parsed.data;
+        if (draft.scope !== source.scope) throw new CatalogueInvalidError('Scope identifies the remote catalogue. Use discovery to add a source in a different scope.');
+        if (draft.expectedRevision !== (source.settingsRevision ?? 0)) throw new StalePreviewError('The source was edited. Reload before saving.');
+        const changedSchedule = draft.syncSchedule !== (source.syncSchedule ?? 'manual') || draft.archived !== (source.archived === true);
+        const interval = draft.syncSchedule === 'daily' ? 24 * 60 * 60 * 1000 : 7 * 24 * 60 * 60 * 1000;
+        const nextSyncAt = draft.archived || draft.syncSchedule === 'manual' ? null :
+          changedSchedule || !source.nextSyncAt ? new Date(Date.now() + interval).toISOString() : source.nextSyncAt;
+        await this.input.repository.reviseSource(sourceId, {
+          displayName: draft.displayName, archived: draft.archived, syncSchedule: draft.syncSchedule,
+          nextSyncAt, settingsRevision: draft.expectedRevision + 1, updatedBy: ctx.userId,
+        }, ctx.brandId);
+        return this.getSource(sourceId, ctx);
+      });
+    }
+
+    /** Agenda dispatches due mirror-only syncs sequentially; source claims also guard manual apply. */
+    public async scheduledSyncJob(): Promise<void> {
+      const sources = await this.input.repository.dueSources(this.nowIso());
+      for (const candidate of sources) {
+        const ctx = { brandId: String(candidate.branding), userId: 'scheduled-figshare-vocabulary' };
+        try {
+          await this.withSourceClaim(candidate.scope, candidate.taxonomyId, ctx, async () => {
+            const source = await this.requireSource(String(candidate.id), ctx.brandId);
+            if (source.archived || !['daily', 'weekly'].includes(source.syncSchedule ?? '') ||
+              !source.nextSyncAt || source.nextSyncAt > this.nowIso()) return;
+            const interval = source.syncSchedule === 'daily' ? 24 * 60 * 60 * 1000 : 7 * 24 * 60 * 60 * 1000;
+            await this.input.repository.reviseSource(source.id, {
+              nextSyncAt: new Date(Date.now() + interval).toISOString(), lastScheduleStatus: 'running', lastScheduleAttemptAt: this.nowIso(),
+            }, ctx.brandId);
+            try {
+              const preview = await this.createPreview({ scope: source.scope as FigshareCategoryScope, taxonomyId: source.taxonomyId, sourceId: String(source.id) }, ctx);
+              // No clone or crosswalk: automatic work never approves mapping proposals.
+              await this.applyPreviewUnlocked(preview.runId, { remoteHash: preview.remoteHash }, ctx);
+              await this.input.repository.reviseSource(source.id, { lastScheduleStatus: 'succeeded' }, ctx.brandId);
+            } catch {
+              await this.input.repository.reviseSource(source.id, { lastScheduleStatus: 'failed' }, ctx.brandId);
+              // Do not expose transport exceptions or connection details in metadata/logs.
+              this.input.log.warn('Scheduled Figshare vocabulary mirror sync failed', { sourceId: String(source.id) });
+            }
+          });
+        } catch (error) {
+          if (!(error instanceof StalePreviewError)) this.input.log.warn('Scheduled Figshare vocabulary source unavailable', { sourceId: String(candidate.id) });
+        }
+      }
+    }
 
     public async listSources(
       query: { q?: string; scope?: string; limit?: number; offset?: number },
@@ -1284,12 +1341,8 @@ export namespace Services {
         where.search = search;
       }
       const total = await this.input.repository.countSources(where);
-      const sources = await this.input.repository.listSources(where, {
-        sort: 'displayName ASC',
-        offset: offset,
-        limit: limit,
-      });
-      const data = await Promise.all(sources.map(source => this.describeSource(source)));
+      const sources = await this.input.repository.listSources(where, { sort: 'displayName ASC', offset: offset, limit: limit });
+      const data = await Promise.all(sources.map((source) => this.describeSource(source)));
       return { data, meta: { total, limit, offset } };
     }
 
@@ -1310,9 +1363,7 @@ export namespace Services {
       const source = await this.requireSource(sourceId, ctx.brandId);
       const { limit, offset } = this.parsePaging(query?.limit, query?.offset, 25);
 
-      const where: import('../persistence/vocabulary/VocabularyRepositories').CategoryFilter = {
-        source: String(source.id),
-      };
+      const where: import('../persistence/vocabulary/VocabularyRepositories').CategoryFilter = { source: String(source.id) };
       if (query?.includeHistorical !== true) {
         where.historical = false;
       }
@@ -1322,36 +1373,37 @@ export namespace Services {
       const categories = await this.input.repository.listCategories(where);
       const titleByEntryId = await this.loadCategoryTitles(categories);
 
-      const search = String(query?.q ?? '')
-        .trim()
-        .toLowerCase();
+      const search = String(query?.q ?? '').trim().toLowerCase();
       const rows = categories
-        .map(category => ({
+        .map((category) => ({
           id: String(category.id),
           sourceId: String(category.sourceId),
           categoryId: Number(category.categoryId),
           title: titleByEntryId.get(String(category.entry)) ?? String(category.sourceId),
           parentSourceId: category.parentSourceId,
           selectable: category.selectable !== false,
-          historical: category.historical === true,
+          historical: category.historical === true
         }))
-        .filter(row => !search || `${row.title} ${row.sourceId} ${row.categoryId}`.toLowerCase().includes(search))
+        .filter((row) => !search
+          || `${row.title} ${row.sourceId} ${row.categoryId}`.toLowerCase().includes(search))
         .sort((left, right) => left.sourceId.localeCompare(right.sourceId, undefined, { numeric: true }));
 
       return {
         data: rows.slice(offset, offset + limit),
-        meta: { total: rows.length, limit, offset },
+        meta: { total: rows.length, limit, offset }
       };
     }
 
     /** Mirrored category titles live on the linked vocabulary entry, not the category row. */
-    private async loadCategoryTitles(categories: FigshareVocabularyCategoryAttributes[]): Promise<Map<string, string>> {
+    private async loadCategoryTitles(
+      categories: FigshareVocabularyCategoryAttributes[]
+    ): Promise<Map<string, string>> {
       if (categories.length === 0) {
         return new Map();
       }
-      const entryIds = Array.from(new Set(categories.map(category => String(category.entry))));
+      const entryIds = Array.from(new Set(categories.map((category) => String(category.entry))));
       const entries = await this.input.repository.listEntries({ id: entryIds });
-      return new Map(entries.map(entry => [String(entry.id), String(entry.label ?? '')]));
+      return new Map(entries.map((entry) => [String(entry.id), String(entry.label ?? '')]));
     }
 
     private async describeSource(source: FigshareVocabularySourceAttributes): Promise<Record<string, unknown>> {
@@ -1359,7 +1411,7 @@ export namespace Services {
       const [mirroredCount, historicalCount, crosswalkCount] = await Promise.all([
         this.input.repository.countCategories({ source: sourceId, historical: false }),
         this.input.repository.countCategories({ source: sourceId, historical: true }),
-        this.input.repository.countCrosswalks({ figshareSource: sourceId }),
+        this.input.repository.countCrosswalks({ figshareSource: sourceId })
       ]);
       const vocabulary = await this.input.repository.getVocabulary({ id: String(source.vocabulary) });
       return {
@@ -1371,9 +1423,14 @@ export namespace Services {
         vocabularyName: vocabulary?.name ?? '',
         lastSyncedAt: source.lastSyncedAt ?? null,
         archived: source.archived === true,
+        syncSchedule: source.syncSchedule ?? 'manual',
+        nextSyncAt: source.nextSyncAt ?? null,
+        settingsRevision: source.settingsRevision ?? 0,
+        lastScheduleStatus: source.lastScheduleStatus ?? null,
+        lastScheduleAttemptAt: source.lastScheduleAttemptAt ?? null,
         mirroredCount,
         historicalCount,
-        crosswalkCount,
+        crosswalkCount
       };
     }
 
@@ -1388,13 +1445,9 @@ export namespace Services {
         where.source = sourceId;
       }
       const total = await this.input.repository.countRuns(where);
-      const runs = await this.input.repository.listRuns(where, {
-        sort: 'createdAt DESC',
-        offset: offset,
-        limit: limit,
-      });
+      const runs = await this.input.repository.listRuns(where, { sort: 'createdAt DESC', offset: offset, limit: limit });
       return {
-        data: runs.map(run => ({
+        data: runs.map((run) => ({
           id: String(run.id),
           state: run.state,
           scope: run.scope,
@@ -1405,9 +1458,9 @@ export namespace Services {
           appliedBy: run.appliedBy ?? null,
           appliedAt: run.appliedAt ?? null,
           expiresAt: run.expiresAt,
-          errorCode: run.errorCode ?? null,
+          errorCode: run.errorCode ?? null
         })),
-        meta: { total, limit, offset },
+        meta: { total, limit, offset }
       };
     }
 
@@ -1423,12 +1476,12 @@ export namespace Services {
       const source = await this.requireSource(sourceId, ctx.brandId);
       const categories = await this.input.repository.listCategories({
         source: String(source.id),
-        historical: false,
+        historical: false
       });
       if (categories.length === 0) {
         throw new CatalogueInvalidError('The Figshare mirror has no current categories to clone');
       }
-      const snapshot: NormalizedFigshareCategory[] = categories.map(category => ({
+      const snapshot: NormalizedFigshareCategory[] = categories.map((category) => ({
         sourceId: category.sourceId,
         categoryId: category.categoryId,
         taxonomyId: category.taxonomyId,
@@ -1437,12 +1490,12 @@ export namespace Services {
         path: category.path ?? [category.sourceId],
         selectable: category.selectable !== false,
         hasChildren: false,
-        contentHash: category.contentHash,
+        contentHash: category.contentHash
       }));
       const entries = await this.input.repository.listEntries({
-        id: categories.map(category => String(category.entry)),
+        id: categories.map((category) => String(category.entry))
       });
-      const labelByEntryId = new Map(entries.map(entry => [String(entry.id), String(entry.label ?? '')]));
+      const labelByEntryId = new Map(entries.map((entry) => [String(entry.id), String(entry.label ?? '')]));
       for (const [index, category] of categories.entries()) {
         snapshot[index].title = labelByEntryId.get(String(category.entry)) ?? category.sourceId;
       }
@@ -1450,7 +1503,7 @@ export namespace Services {
       const createdIds: { vocabularies: string[]; sources: string[]; crosswalks: string[] } = {
         vocabularies: [],
         sources: [],
-        crosswalks: [],
+        crosswalks: []
       };
 
       try {
@@ -1467,14 +1520,14 @@ export namespace Services {
           ctx.brandId
         );
         const crosswalk = await this.input.repository.createCrosswalk({
-          branding: ctx.brandId,
-          name: crosswalkName,
-          localVocabulary: clone.vocabularyId,
-          figshareSource: String(source.id),
-          status: 'draft',
-          workingRevision: 1,
-          updatedBy: ctx.userId,
-        });
+            branding: ctx.brandId,
+            name: crosswalkName,
+            localVocabulary: clone.vocabularyId,
+            figshareSource: String(source.id),
+            status: 'draft',
+            workingRevision: 1,
+            updatedBy: ctx.userId
+          });
         createdIds.crosswalks.push(String(crosswalk.id));
 
         const cloneEntries = Array.from(clone.entryBySourceId.entries()).map(([entrySourceId, entryId]) => ({
@@ -1483,29 +1536,29 @@ export namespace Services {
           labelLower: '',
           value: entrySourceId,
           valueLower: entrySourceId.toLowerCase(),
-          sourceId: entrySourceId,
+          sourceId: entrySourceId
         }));
         const identity = buildIdentityProposals(cloneEntries, snapshot);
-        const categoryBySourceId = new Map(categories.map(category => [category.sourceId, category]));
+        const categoryBySourceId = new Map(categories.map((category) => [category.sourceId, category]));
         for (const proposal of identity.proposals) {
           const category = categoryBySourceId.get(proposal.targetSourceId);
           if (!category) {
             continue;
           }
           await this.input.repository.createMapping({
-            crosswalk: String(crosswalk.id),
-            revision: 1,
-            localEntry: proposal.localEntryId,
-            figshareCategory: String(category.id),
-            status: 'proposed',
-            matchType: 'identity',
-          });
+              crosswalk: String(crosswalk.id),
+              revision: 1,
+              localEntry: proposal.localEntryId,
+              figshareCategory: String(category.id),
+              status: 'proposed',
+              matchType: 'identity'
+            });
         }
 
         return {
           localVocabularyId: clone.vocabularyId,
           crosswalkId: String(crosswalk.id),
-          entries: clone.entryBySourceId.size,
+          entries: clone.entryBySourceId.size
         };
       } catch (error) {
         await this.compensate(createdIds);
@@ -1516,20 +1569,11 @@ export namespace Services {
     // ── Crosswalks ────────────────────────────────────────────────────
 
     public async listCrosswalks(
-      query: {
-        q?: string;
-        status?: string;
-        localVocabularyId?: string;
-        sourceId?: string;
-        limit?: number;
-        offset?: number;
-      },
+      query: { q?: string; status?: string; localVocabularyId?: string; sourceId?: string; limit?: number; offset?: number },
       ctx: ActorContext
     ): Promise<{ data: CrosswalkSummary[]; meta: { total: number; limit: number; offset: number } }> {
       const { limit, offset } = this.parsePaging(query?.limit, query?.offset, 25);
-      const where: import('../persistence/vocabulary/VocabularyRepositories').CrosswalkFilter = {
-        branding: ctx.brandId,
-      };
+      const where: import('../persistence/vocabulary/VocabularyRepositories').CrosswalkFilter = { branding: ctx.brandId };
       if (query?.status) {
         where.status = String(query.status);
       }
@@ -1544,12 +1588,8 @@ export namespace Services {
         where.search = search;
       }
       const total = await this.input.repository.countCrosswalks(where);
-      const crosswalks = await this.input.repository.listCrosswalks(where, {
-        sort: 'name ASC',
-        offset: offset,
-        limit: limit,
-      });
-      const data = await Promise.all(crosswalks.map(crosswalk => this.describeCrosswalk(crosswalk)));
+      const crosswalks = await this.input.repository.listCrosswalks(where, { sort: 'name ASC', offset: offset, limit: limit });
+      const data = await Promise.all(crosswalks.map((crosswalk) => this.describeCrosswalk(crosswalk)));
       return { data, meta: { total, limit, offset } };
     }
 
@@ -1561,17 +1601,17 @@ export namespace Services {
       const crosswalkId = String(crosswalk.id);
       const [localVocabulary, source] = await Promise.all([
         this.input.repository.getVocabulary({ id: String(crosswalk.localVocabulary) }),
-        this.input.repository.getSource({ id: String(crosswalk.figshareSource) }),
+        this.input.repository.getSource({ id: String(crosswalk.figshareSource) })
       ]);
       const [approvedMappingCount, workingMappingCount] = await Promise.all([
         crosswalk.approvedRevision == null
           ? Promise.resolve(0)
           : this.input.repository.countMappings({
-              crosswalk: crosswalkId,
-              revision: Number(crosswalk.approvedRevision),
-              status: 'approved',
-            }),
-        this.input.repository.countMappings({ crosswalk: crosswalkId, revision: Number(crosswalk.workingRevision) }),
+            crosswalk: crosswalkId,
+            revision: Number(crosswalk.approvedRevision),
+            status: 'approved'
+          }),
+        this.input.repository.countMappings({ crosswalk: crosswalkId, revision: Number(crosswalk.workingRevision) })
       ]);
 
       const historicalTargetCount = await this.countHistoricalTargets(crosswalkId, crosswalk);
@@ -1592,7 +1632,7 @@ export namespace Services {
         taxonomyId: String(source?.taxonomyId ?? ''),
         approvedMappingCount,
         workingMappingCount,
-        historicalTargetCount,
+        historicalTargetCount
       };
     }
 
@@ -1603,12 +1643,12 @@ export namespace Services {
       const revision = Number(crosswalk.approvedRevision ?? crosswalk.workingRevision);
       const mappings = await this.input.repository.listMappings({
         crosswalk: crosswalkId,
-        revision,
+        revision
       });
       if (mappings.length === 0) {
         return 0;
       }
-      const categoryIds = Array.from(new Set(mappings.map(mapping => String(mapping.figshareCategory))));
+      const categoryIds = Array.from(new Set(mappings.map((mapping) => String(mapping.figshareCategory))));
       return this.input.repository.countCategories({ id: categoryIds, historical: true });
     }
 
@@ -1633,7 +1673,7 @@ export namespace Services {
         figshareSource: String(source.id),
         status: 'draft',
         workingRevision: 1,
-        updatedBy: ctx.userId,
+        updatedBy: ctx.userId
       });
       return this.describeCrosswalk(crosswalk);
     }
@@ -1647,10 +1687,7 @@ export namespace Services {
       crosswalkId: string,
       query: { q?: string; mapped?: string; revision?: number; limit?: number; offset?: number },
       ctx: ActorContext
-    ): Promise<{
-      data: CrosswalkLocalEntryOption[];
-      meta: { total: number; limit: number; offset: number; revision: number };
-    }> {
+    ): Promise<{ data: CrosswalkLocalEntryOption[]; meta: { total: number; limit: number; offset: number; revision: number } }> {
       const crosswalk = await this.requireCrosswalk(crosswalkId, ctx.brandId);
       const { limit, offset } = this.parsePaging(query?.limit, query?.offset, 25);
       const revision = Number(query?.revision ?? crosswalk.workingRevision);
@@ -1659,8 +1696,8 @@ export namespace Services {
         this.input.repository.listEntries({ vocabulary: String(crosswalk.localVocabulary) }),
         this.input.repository.listMappings({
           crosswalk: String(crosswalk.id),
-          revision,
-        }),
+          revision
+        })
       ]);
 
       const targetCountByEntryId = new Map<string, number>();
@@ -1669,23 +1706,19 @@ export namespace Services {
         targetCountByEntryId.set(key, (targetCountByEntryId.get(key) ?? 0) + 1);
       }
 
-      const search = String(query?.q ?? '')
-        .trim()
-        .toLowerCase();
-      const mappedFilter = String(query?.mapped ?? '')
-        .trim()
-        .toLowerCase();
+      const search = String(query?.q ?? '').trim().toLowerCase();
+      const mappedFilter = String(query?.mapped ?? '').trim().toLowerCase();
       const rows = entries
-        .map(entry => ({
+        .map((entry) => ({
           id: String(entry.id),
           label: String(entry.label ?? ''),
           value: String(entry.value ?? ''),
           identifier: entry.identifier,
           historical: entry.historical === true,
-          targetCount: targetCountByEntryId.get(String(entry.id)) ?? 0,
+          targetCount: targetCountByEntryId.get(String(entry.id)) ?? 0
         }))
-        .filter(row => !search || `${row.label} ${row.value}`.toLowerCase().includes(search))
-        .filter(row => {
+        .filter((row) => !search || `${row.label} ${row.value}`.toLowerCase().includes(search))
+        .filter((row) => {
           if (mappedFilter === 'unmapped') {
             return row.targetCount === 0;
           }
@@ -1698,7 +1731,7 @@ export namespace Services {
 
       return {
         data: rows.slice(offset, offset + limit),
-        meta: { total: rows.length, limit, offset, revision },
+        meta: { total: rows.length, limit, offset, revision }
       };
     }
 
@@ -1711,10 +1744,7 @@ export namespace Services {
       const { limit, offset } = this.parsePaging(query?.limit, query?.offset);
       const revision = Number(query?.revision ?? crosswalk.workingRevision);
 
-      const where: import('../persistence/vocabulary/VocabularyRepositories').MappingFilter = {
-        crosswalk: String(crosswalk.id),
-        revision,
-      };
+      const where: import('../persistence/vocabulary/VocabularyRepositories').MappingFilter = { crosswalk: String(crosswalk.id), revision };
       if (query?.status) {
         where.status = String(query.status);
       }
@@ -1723,23 +1753,17 @@ export namespace Services {
       const [entries, categories] = await Promise.all([
         mappings.length === 0
           ? Promise.resolve([] as VocabularyEntryAttributes[])
-          : this.input.repository.listEntries({
-              id: Array.from(new Set(mappings.map(mapping => String(mapping.localEntry)))),
-            }),
+          : this.input.repository.listEntries({ id: Array.from(new Set(mappings.map((mapping) => String(mapping.localEntry)))) }),
         mappings.length === 0
           ? Promise.resolve([] as FigshareVocabularyCategoryAttributes[])
-          : this.input.repository.listCategories({
-              id: Array.from(new Set(mappings.map(mapping => String(mapping.figshareCategory)))),
-            }),
+          : this.input.repository.listCategories({ id: Array.from(new Set(mappings.map((mapping) => String(mapping.figshareCategory)))) })
       ]);
-      const entryById = new Map(entries.map(entry => [String(entry.id), entry]));
-      const categoryById = new Map(categories.map(category => [String(category.id), category]));
+      const entryById = new Map(entries.map((entry) => [String(entry.id), entry]));
+      const categoryById = new Map(categories.map((category) => [String(category.id), category]));
 
-      const search = String(query?.q ?? '')
-        .trim()
-        .toLowerCase();
+      const search = String(query?.q ?? '').trim().toLowerCase();
       const rows = mappings
-        .map(mapping => {
+        .map((mapping) => {
           const entry = entryById.get(String(mapping.localEntry));
           const category = categoryById.get(String(mapping.figshareCategory));
           return {
@@ -1755,17 +1779,15 @@ export namespace Services {
             figshareCategoryNumber: category?.categoryId ?? null,
             historical: category?.historical === true,
             approvedAt: mapping.approvedAt ?? null,
-            approvedBy: mapping.approvedBy ?? null,
+            approvedBy: mapping.approvedBy ?? null
           };
         })
-        .filter(
-          row => !search || `${row.localLabel} ${row.localValue} ${row.figshareSourceId}`.toLowerCase().includes(search)
-        )
+        .filter((row) => !search || `${row.localLabel} ${row.localValue} ${row.figshareSourceId}`.toLowerCase().includes(search))
         .sort((left, right) => left.localLabel.localeCompare(right.localLabel));
 
       return {
         data: rows.slice(offset, offset + limit),
-        meta: { total: rows.length, limit, offset, revision },
+        meta: { total: rows.length, limit, offset, revision }
       };
     }
 
@@ -1792,21 +1814,21 @@ export namespace Services {
       if (crosswalk.approvedRevision != null && Number(crosswalk.approvedRevision) === workingRevision) {
         workingRevision += 1;
         const approvedRows = await this.input.repository.listMappings({
-          crosswalk: String(crosswalk.id),
-          revision: Number(crosswalk.approvedRevision),
-        });
+            crosswalk: String(crosswalk.id),
+            revision: Number(crosswalk.approvedRevision)
+          });
         for (const row of approvedRows) {
           await this.input.repository.createMapping({
-            crosswalk: String(crosswalk.id),
-            revision: workingRevision,
-            localEntry: String(row.localEntry),
-            figshareCategory: String(row.figshareCategory),
-            status: row.status,
-            matchType: row.matchType,
-            evidence: row.evidence,
-            approvedAt: row.approvedAt,
-            approvedBy: row.approvedBy,
-          });
+              crosswalk: String(crosswalk.id),
+              revision: workingRevision,
+              localEntry: String(row.localEntry),
+              figshareCategory: String(row.figshareCategory),
+              status: row.status,
+              matchType: row.matchType,
+              evidence: row.evidence,
+              approvedAt: row.approvedAt,
+              approvedBy: row.approvedBy
+            });
         }
         await this.input.repository.reviseCrosswalk(String(crosswalk.id), { workingRevision });
       }
@@ -1821,42 +1843,41 @@ export namespace Services {
 
         if (change.op === 'remove') {
           await this.input.repository.removeMappings({
-            crosswalk: String(crosswalk.id),
-            revision: workingRevision,
-            localEntry: localEntryId,
-            figshareCategory: figshareCategoryId,
-          });
+              crosswalk: String(crosswalk.id),
+              revision: workingRevision,
+              localEntry: localEntryId,
+              figshareCategory: figshareCategoryId
+            });
           continue;
         }
 
         const existing = await this.input.repository.getMapping({
-          crosswalk: String(crosswalk.id),
-          revision: workingRevision,
-          localEntry: localEntryId,
-          figshareCategory: figshareCategoryId,
-        });
+            crosswalk: String(crosswalk.id),
+            revision: workingRevision,
+            localEntry: localEntryId,
+            figshareCategory: figshareCategoryId
+          });
         const status = change.status ?? 'proposed';
-        const approvalPatch =
-          status === 'approved'
-            ? { approvedAt: this.nowIso(), approvedBy: ctx.userId }
-            : { approvedAt: undefined, approvedBy: undefined };
+        const approvalPatch = status === 'approved'
+          ? { approvedAt: this.nowIso(), approvedBy: ctx.userId }
+          : { approvedAt: undefined, approvedBy: undefined };
         if (existing) {
           await this.input.repository.reviseMapping(String(existing.id), {
-            status,
-            matchType: change.matchType ?? existing.matchType,
-            ...approvalPatch,
-          });
+              status,
+              matchType: change.matchType ?? existing.matchType,
+              ...approvalPatch
+            });
           continue;
         }
         await this.input.repository.createMapping({
-          crosswalk: String(crosswalk.id),
-          revision: workingRevision,
-          localEntry: localEntryId,
-          figshareCategory: figshareCategoryId,
-          status,
-          matchType: change.matchType ?? 'manual',
-          ...approvalPatch,
-        });
+            crosswalk: String(crosswalk.id),
+            revision: workingRevision,
+            localEntry: localEntryId,
+            figshareCategory: figshareCategoryId,
+            status,
+            matchType: change.matchType ?? 'manual',
+            ...approvalPatch
+          });
       }
 
       await this.input.repository.reviseCrosswalk(String(crosswalk.id), { updatedBy: ctx.userId });
@@ -1870,17 +1891,11 @@ export namespace Services {
       localEntryId: string,
       figshareCategoryId: string
     ): Promise<void> {
-      const entry = await this.input.repository.getEntry({
-        id: localEntryId,
-        vocabulary: String(crosswalk.localVocabulary),
-      });
+      const entry = await this.input.repository.getEntry({ id: localEntryId, vocabulary: String(crosswalk.localVocabulary) });
       if (!entry) {
         throw new RelationshipBoundaryError('The local entry does not belong to the crosswalk local vocabulary');
       }
-      const category = await this.input.repository.getCategory({
-        id: figshareCategoryId,
-        source: String(crosswalk.figshareSource),
-      });
+      const category = await this.input.repository.getCategory({ id: figshareCategoryId, source: String(crosswalk.figshareSource) });
       if (!category) {
         throw new RelationshipBoundaryError('The Figshare category does not belong to the crosswalk source');
       }
@@ -1898,13 +1913,11 @@ export namespace Services {
 
       const mappings = await this.input.repository.listMappings({
         crosswalk: String(crosswalk.id),
-        revision: Number(crosswalk.workingRevision),
+        revision: Number(crosswalk.workingRevision)
       });
-      const approvable = mappings.filter(mapping => mapping.status !== 'rejected');
+      const approvable = mappings.filter((mapping) => mapping.status !== 'rejected');
       if (approvable.length === 0) {
-        throw new CatalogueInvalidError(
-          'A crosswalk revision must contain at least one mapping before it can be approved'
-        );
+        throw new CatalogueInvalidError('A crosswalk revision must contain at least one mapping before it can be approved');
       }
 
       const approvedAt = this.nowIso();
@@ -1914,18 +1927,18 @@ export namespace Services {
           continue;
         }
         await this.input.repository.reviseMapping(String(mapping.id), {
-          status: 'approved',
-          approvedAt,
-          approvedBy: ctx.userId,
-        });
+            status: 'approved',
+            approvedAt,
+            approvedBy: ctx.userId
+          });
       }
       await this.input.repository.reviseCrosswalk(String(crosswalk.id), {
-        status: 'approved',
-        approvedRevision: Number(crosswalk.workingRevision),
-        approvedAt,
-        approvedBy: ctx.userId,
-        updatedBy: ctx.userId,
-      });
+          status: 'approved',
+          approvedRevision: Number(crosswalk.workingRevision),
+          approvedAt,
+          approvedBy: ctx.userId,
+          updatedBy: ctx.userId
+        });
       const refreshed = await this.input.repository.getCrosswalk({ id: String(crosswalk.id) });
       return this.describeCrosswalk(refreshed ?? crosswalk);
     }
@@ -1945,9 +1958,7 @@ export namespace Services {
         return;
       }
       if (Array.isArray(node)) {
-        node.forEach((item, index) =>
-          this.collectCrosswalkBindings(item, crosswalkId, [...pathSegments, String(index)], found)
-        );
+        node.forEach((item, index) => this.collectCrosswalkBindings(item, crosswalkId, [...pathSegments, String(index)], found));
         return;
       }
       const candidate = node as Record<string, unknown>;
@@ -1955,7 +1966,7 @@ export namespace Services {
         found.push({
           bindingPath: pathSegments.join('.'),
           outputs: candidate.outputs == null ? undefined : String(candidate.outputs),
-          sourceVocabularyId: candidate.sourceVocabularyId == null ? undefined : String(candidate.sourceVocabularyId),
+          sourceVocabularyId: candidate.sourceVocabularyId == null ? undefined : String(candidate.sourceVocabularyId)
         });
       }
       for (const [key, value] of Object.entries(candidate)) {
@@ -2139,28 +2150,34 @@ export namespace Services {
     public async resolveCrosswalkValues(input: ResolveCrosswalkValuesInput): Promise<ResolveCrosswalkValuesResult> {
       const outputs: CrosswalkOutput = input?.outputs || 'categoryId';
       const resolution = await this.resolveCrosswalkTargets(input);
+      // Mirror normalization treats missing selectability metadata as selectable.
+      const matches = input?.selectableOnly === true
+        ? resolution.matches.filter((match) => match.category.selectable !== false)
+        : resolution.matches;
       const base = {
         normalizedCodes: resolution.normalizedCodes,
         unresolvedCodes: resolution.unresolvedCodes,
-        historicalTargets: resolution.historicalTargets,
+        historicalTargets: resolution.historicalTargets
       };
 
       if (outputs === 'categoryId') {
-        const categoryIds = new Set<number>(resolution.matches.map(match => match.category.categoryId));
+        const categoryIds = new Set<number>(matches.map((match) => match.category.categoryId));
         return { ...base, values: Array.from(categoryIds).sort((left, right) => left - right) };
       }
 
       if (outputs === 'sourceId') {
-        return { ...base, values: Array.from(new Set(resolution.matches.map(match => match.category.sourceId))) };
+        return { ...base, values: Array.from(new Set(matches.map((match) => match.category.sourceId))) };
       }
 
       // Labels live on the mirrored VocabularyEntry, not on the category row.
-      const entryIds = Array.from(new Set(resolution.matches.map(match => String(match.category.entry))));
-      const entries = entryIds.length === 0 ? [] : await this.input.repository.listEntries({ id: entryIds });
-      const labelByEntryId = new Map(entries.map(entry => [String(entry.id), entry.label]));
+      const entryIds = Array.from(new Set(matches.map((match) => String(match.category.entry))));
+      const entries = entryIds.length === 0
+        ? []
+        : await this.input.repository.listEntries({ id: entryIds });
+      const labelByEntryId = new Map(entries.map((entry) => [String(entry.id), entry.label]));
 
       const labels = new Set<string>();
-      for (const match of resolution.matches) {
+      for (const match of matches) {
         const label = String(labelByEntryId.get(String(match.category.entry)) ?? '').trim();
         if (label !== '') {
           labels.add(label);

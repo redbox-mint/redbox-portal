@@ -17,10 +17,12 @@
 // with this program; if not, write to the Free Software Foundation, Inc.,
 // 51 Franklin Street, Fifth Floor, Boston, MA 02110-1301 USA.
 
-import { defer, Observable, of } from 'rxjs';
-import * as _ from 'lodash';
-import type { CacheEntryRepository } from '../persistence/cache/CacheEntryRepository';
 import type { ILogger } from '@researchdatabox/sails-ng-common';
+import type { CustomCacheConfig } from '../config/custom_cache.config';
+import * as _ from 'lodash';
+import { defer, Observable, of } from 'rxjs';
+import type { CacheEntryRepository } from '../persistence/cache/CacheEntryRepository';
+import { getCacheEntryRepository } from '../persistence/cache/runtime';
 import { assertCacheEntryWrite } from '../persistence/cache/validation';
 import { cacheOperationFailureForLog } from '../persistence/cache/errors';
 import { mergeMap as flatMap } from 'rxjs/operators';
@@ -28,6 +30,12 @@ import { Services as services } from '../CoreService';
 import { default as NodeCache } from 'node-cache';
 import { DateTime } from 'luxon';
 import { readdir, access } from 'node:fs/promises';
+
+interface CacheInput {
+  config: { custom_cache: CustomCacheConfig; appPath: string };
+  log: ILogger;
+  entries(): CacheEntryRepository;
+}
 
 export namespace Services {
   /**
@@ -37,20 +45,29 @@ export namespace Services {
    *
    */
   export class Cache extends services.Core.Service {
-    protected override _exportedMethods: string[] = ['bootstrap', 'get', 'set', 'getNgAppFileHash'];
+    private readonly input;
 
-    constructor(
-      private readonly input: {
-        entries(): CacheEntryRepository;
-        config: { custom_cache: { cacheExpiry: number; checkPeriod?: number }; appPath: string };
-        log: ILogger;
-      }
-    ) {
-      super(input.log);
+    constructor(input: CacheInput | (() => CacheEntryRepository) = () => getCacheEntryRepository()) {
+      super(typeof input === 'function' ? undefined : input.log);
+      // Host services can be constructed before Sails is available.
+      this.input = typeof input === 'function' ? {
+        entries: input,
+        get config() { return sails.config; },
+        get log() { return sails.log; },
+      } : input;
     }
+
+    protected override _exportedMethods: string[] = [
+      'bootstrap',
+      'get',
+      'set',
+      'getNgAppFileHash',
+      'getAdminInitialStylesheet'
+    ];
 
     protected cache!: NodeCache;
     protected ngFileAppHash: Record<string, string> = {};
+    private adminInitialStylesheet = '';
 
     public async bootstrap() {
       const cacheOpts = {
@@ -61,6 +78,13 @@ export namespace Services {
       this.input.log.verbose(cacheOpts);
       this.cache = new NodeCache(cacheOpts);
       await this.buildNgAppFileHash();
+      // Webpack cleans this directory on each build. Resolve once, never on a page request.
+      try {
+        const styles = await readdir(`${this.input.config.appPath}/.tmp/public/default/default/styles`);
+        this.adminInitialStylesheet = styles.find(file => /^admin-initial\.[a-f0-9]{12}\.min\.css$/.test(file)) || '';
+      } catch (_error) {
+        this.input.log.verbose('Admin initial stylesheet unavailable; using complete portal styles');
+      }
     }
 
     public get(name: string): Observable<unknown | null> {
@@ -177,13 +201,11 @@ export namespace Services {
       this.input.log.verbose(JSON.stringify(this.ngFileAppHash));
     }
 
-    public getNgAppFileHash(
-      appName: string,
-      fileNamePrefix: string,
-      namePrefix: string = '',
-      nameSuffix: string = '',
-      insertEvenOnEmpty: boolean = false
-    ): string {
+    public getAdminInitialStylesheet(): string {
+      return this.adminInitialStylesheet;
+    }
+
+    public getNgAppFileHash(appName: string, fileNamePrefix: string, namePrefix: string = '', nameSuffix: string = '', insertEvenOnEmpty:boolean = false): string {
       let appHash = _.get(this.ngFileAppHash, `${appName}.${fileNamePrefix}`);
       if (!_.isEmpty(appHash) || insertEvenOnEmpty) {
         appHash = `${namePrefix}${appHash}${nameSuffix}`;
@@ -191,4 +213,8 @@ export namespace Services {
       return appHash;
     }
   }
+}
+
+declare global {
+  let CacheService: Services.Cache;
 }

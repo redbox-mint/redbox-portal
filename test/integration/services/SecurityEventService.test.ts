@@ -1,4 +1,3 @@
-const { portalFixture: fixture } = require("../../helpers/portalFixture.cjs");
 import { fixtureRemove, fixtureRow, fixturePatch, fixtureCount } from '../../helpers/persistenceFixtures';
 import { expect } from 'chai';
 import * as sinon from 'sinon';
@@ -17,9 +16,9 @@ describe('The SecurityEventService', function () {
   let securityEventService: Services.SecurityEventService;
   let brandId: string;
   const sandbox = sinon.createSandbox();
-  let queue: sinon.SinonStub<Parameters<typeof fixture.services.AgendaQueueService.now>, ReturnType<typeof fixture.services.AgendaQueueService.now>>;
+  let queue: sinon.SinonStub<Parameters<typeof AgendaQueueService.now>, ReturnType<typeof AgendaQueueService.now>>;
   const createdEventIds: string[] = [];
-  let configuration: ReturnType<typeof fixture.services.AppConfigService.getAppConfigurationForBrand> & { siem: SiemConfigDto };
+  let configuration: ReturnType<typeof AppConfigService.getAppConfigurationForBrand> & { siem: SiemConfigDto };
 
   function queuedJobs(): QueuedJob[] {
     return queue.getCalls().map(call => {
@@ -32,12 +31,12 @@ describe('The SecurityEventService', function () {
   }
 
   before(function () {
-    securityEventService = fixture.services.SecurityEventService;
-    brandId = fixture.services.BrandingService.getDefault().id;
+    securityEventService = SecurityEventService;
+    brandId = BrandingService.getDefault().id;
   });
 
   beforeEach(function () {
-    const original = fixture.services.AppConfigService.getAppConfigurationForBrand(fixture.services.BrandingService.getDefault().name);
+    const original = AppConfigService.getAppConfigurationForBrand(BrandingService.getDefault().name);
     configuration = {
       ...original,
       siem: {
@@ -71,8 +70,8 @@ describe('The SecurityEventService', function () {
         },
       },
     };
-    sandbox.stub(fixture.services.AppConfigService, 'getAppConfigurationForBrand').returns(configuration);
-    queue = sandbox.stub(fixture.services.AgendaQueueService, 'now').resolves();
+    sandbox.stub(AppConfigService, 'getAppConfigurationForBrand').returns(configuration);
+    queue = sandbox.stub(AgendaQueueService, 'now').resolves();
   });
 
   afterEach(async function () {
@@ -134,7 +133,7 @@ describe('The SecurityEventService', function () {
   });
 
   it('captures and stores minimized record-worker identity without research metadata', async function () {
-    const records = fixture.services.RecordsService;
+    const records = sails.services.recordsservice;
     const originalStorage = Reflect.get(records, 'storageService');
     Reflect.set(records, 'storageService', { createRecordAudit: async () => ({ isSuccessful: () => true }) });
     try {

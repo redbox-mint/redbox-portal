@@ -27,7 +27,8 @@ export interface FigshareProviderInput extends Pick<
   readonly disks: FigshareAssetsInput['disks'];
   readonly crosswalk: CrosswalkResolver;
   readonly audit: Pick<Audits.IntegrationAuditService, 'startAudit' | 'completeAudit' | 'failAudit'>;
-  readonly queue: Pick<AgendaQueue, 'now' | 'schedule'>;
+  readonly queue: Pick<AgendaQueue, 'scheduleUnique' | 'now' | 'schedule'>;
+  availableBrands(): string[];
   readonly administrator: FigshareAdminInput['administrator'];
   readonly log: ILogger;
   translate(key: string): string;
@@ -83,6 +84,9 @@ export function createFigshareProvider(input: FigshareProviderInput) {
   });
   const administration = createFigshareAdministration({
     ...shared,
+    availableBrands: () => input.availableBrands(),
+    brandByName: name => input.configuration.brandByName(name),
+    brandConfiguration: name => input.configuration.configuration(name),
     administrator: roles => input.administrator(roles),
   });
   const service = new Figshare.FigshareService({

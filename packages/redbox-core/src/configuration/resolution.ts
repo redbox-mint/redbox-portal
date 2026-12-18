@@ -1,4 +1,5 @@
-import { z } from 'zod';
+import { types } from 'node:util';
+import type { z } from 'zod';
 import type { ResolvedExtensions } from '../extensions/resolution';
 
 export class ConfigurationError extends Error {
@@ -9,10 +10,12 @@ export class ConfigurationError extends Error {
   ) {
     super(`Configuration ${safe(source)} at ${safe(path)}: ${reason}.`);
     this.name = 'ConfigurationError';
+    this.source = safe(source);
+    this.path = safe(path);
   }
 }
 function safe(value: string): string {
-  return /^[A-Za-z0-9_:@./ -]{1,240}$/.test(value) ? value : '[redacted identifier]';
+  return typeof value === 'string' && /^[A-Za-z0-9_:@./ -]{1,240}$/.test(value) ? value : '[redacted identifier]';
 }
 export interface ConfigurationLayer {
   readonly source: string;
@@ -42,40 +45,79 @@ export function isConfigurationObject(value: unknown): value is Record<string, u
   return (
     value !== null &&
     typeof value === 'object' &&
+    !types.isProxy(value) &&
     (Object.getPrototypeOf(value) === Object.prototype || Object.getPrototypeOf(value) === null)
   );
+}
+
+function unsafe(key: string): boolean {
+  return ['__proto__', 'prototype', 'constructor'].includes(key);
+}
+
+/** @internal Never invoke inherited setters when creating a configuration property. */
+export function defineData(target: object, key: string, value: unknown): void {
+  Object.defineProperty(target, key, { value, writable: true, enumerable: true, configurable: true });
+}
+
+export function inputKeys(values: object, source: string): string[] {
+  if (!values || typeof values !== 'object' || types.isProxy(values))
+    throw new ConfigurationError(source, 'root', 'invalid inputs');
+  const keys = Reflect.ownKeys(values);
+  if (keys.some(key => typeof key !== 'string' || unsafe(key)))
+    throw new ConfigurationError(source, 'root', 'unsafe input');
+  return keys as string[];
+}
+
+export function own(target: object, key: string, source: string): unknown {
+  if (!target || types.isProxy(target)) throw new ConfigurationError(source, 'root', 'expected plain data');
+  const property = Object.getOwnPropertyDescriptor(target, key);
+  if (!property) return undefined;
+  if (!Object.hasOwn(property, 'value')) throw new ConfigurationError(source, key, 'expected a data property');
+  return property.value;
+}
+
+/** Read option bags without evaluating accessors or inheriting undeclared inputs. */
+export function ownOptions<T extends object>(options: T, source: string): T {
+  const result = Object.create(null);
+  for (const key of inputKeys(options, source)) defineData(result, key, own(options, key, source));
+  return result;
 }
 
 function jobs(value: unknown, source: string): Record<string, unknown> {
   if (!Array.isArray(value)) {
     if (!isConfigurationObject(value)) throw new ConfigurationError(source, 'agendaQueue.jobs', 'expected named jobs');
+    if (Object.keys(value).some(name => !name.trim() || name.includes('\0')))
+      throw new ConfigurationError(source, 'agendaQueue.jobs', 'expected a non-empty job name');
     return value;
   }
   const result: Record<string, unknown> = {};
   for (const job of value) {
     if (
       !isConfigurationObject(job) ||
+      !Object.hasOwn(job, 'name') ||
       typeof job.name !== 'string' ||
       !job.name.trim() ||
       job.name.includes('\0') ||
-      ['__proto__', 'constructor', 'prototype'].includes(job.name)
+      unsafe(job.name)
     )
       throw new ConfigurationError(source, 'agendaQueue.jobs', 'expected a non-empty job name');
     if (Object.hasOwn(result, job.name)) throw new ConfigurationError(source, 'agendaQueue.jobs', 'duplicate job name');
     const { name, ...definition } = job;
-    result[name] = definition;
+    defineData(result, name, definition);
   }
   return result;
 }
 
 /** Own the snapshot without JSON cloning, mutating declarations, or freezing caller objects. */
-function copy(
+export function copy(
   value: unknown,
   source: string,
   path: string[],
   executable: readonly string[],
   ancestors = new Set<object>()
 ): unknown {
+  if (types.isProxy(value) || (typeof value === 'number' && !Number.isFinite(value)))
+    throw new ConfigurationError(source, path.join('.'), 'expected plain configuration data');
   if (typeof value === 'function') {
     if (
       !executable.some(
@@ -93,10 +135,19 @@ function copy(
   if (ancestors.has(value)) throw new ConfigurationError(source, path.join('.'), 'cyclic configuration');
   ancestors.add(value);
   const result: Record<string, unknown> | unknown[] = Array.isArray(value) ? [] : {};
-  for (const [key, entry] of Object.entries(value)) {
-    if (['__proto__', 'prototype', 'constructor'].includes(key))
+  const keys = Reflect.ownKeys(value);
+  if (Array.isArray(value) && keys.length !== value.length + 1)
+    throw new ConfigurationError(source, path.join('.'), 'expected a dense array');
+  for (const key of keys) {
+    if (Array.isArray(value) && key === 'length') continue;
+    if (typeof key !== 'string' || unsafe(key) || !Object.prototype.propertyIsEnumerable.call(value, key))
       throw new ConfigurationError(source, path.join('.'), 'unsafe configuration key');
-    Reflect.set(result, key, copy(entry, source, [...path, key], executable, ancestors));
+    if (
+      Array.isArray(value) &&
+      (String(Number(key)) !== key || !Number.isInteger(Number(key)) || Number(key) < 0 || Number(key) >= value.length)
+    )
+      throw new ConfigurationError(source, path.join('.'), 'invalid array index');
+    defineData(result, key, copy(own(value, key, source), source, [...path, key], executable, ancestors));
   }
   ancestors.delete(value);
   return result;
@@ -113,7 +164,7 @@ function freeze<T>(value: T): T {
 export function resolveStartupConfiguration<T extends Record<string, unknown>>(
   options: StartupConfigurationOptions<T>
 ): Readonly<T> {
-  const sources = new Map<string, string>();
+  options = ownOptions(options, 'startup');
   const result: Record<string, unknown> = {};
   const merge = (
     target: Record<string, unknown>,
@@ -124,31 +175,37 @@ export function resolveStartupConfiguration<T extends Record<string, unknown>>(
     for (const [key, raw] of Object.entries(values)) {
       if (raw === undefined) continue; // undefined contributes no override; null remains an explicit value.
       const location = [...path, key];
-      const value = location.join('.') === 'agendaQueue.jobs' ? jobs(raw, source) : raw;
-      sources.set(location.join('.'), source);
+      const value = path.length === 1 && path[0] === 'agendaQueue' && key === 'jobs' ? jobs(raw, source) : raw;
       if (isConfigurationObject(value)) {
-        const existing = target[key];
+        const existing = own(target, key, source);
         const changesDiskDriver =
           path.length === 2 &&
           path[0] === 'storage' &&
           path[1] === 'disks' &&
-          typeof value.driver === 'string' &&
+          typeof own(value, 'driver', source) === 'string' &&
           isConfigurationObject(existing) &&
-          value.driver !== existing.driver;
+          value.driver !== own(existing, 'driver', source);
         // Disk configs belong to their driver; filesystem roots cannot leak into GridFS or S3.
-        if (!isConfigurationObject(existing) || changesDiskDriver) target[key] = {};
-        merge(target[key] as Record<string, unknown>, value, source, location);
-      } else target[key] = value; // All ordinary arrays replace, including branding defaults.
+        const child = isConfigurationObject(existing) && !changesDiskDriver ? existing : {};
+        defineData(target, key, child);
+        merge(child, value, source, location);
+      } else defineData(target, key, value); // All ordinary arrays replace, including branding defaults.
     }
   };
   const layers = [
     options.core,
-    ...(options.extensions?.providers ?? []).flatMap(provider => {
-      const declaration = provider.declaration;
+    ...(options.extensions?.providers ?? []).flatMap(input => {
+      const provider = ownOptions(input, 'extension');
+      const declaration = own(provider, 'declaration', 'extension');
+      if (!isConfigurationObject(declaration))
+        throw new ConfigurationError(provider.name, 'root', 'invalid declaration');
+      const config = own(declaration, 'config', provider.name);
+      const workflows = own(declaration, 'workflows', provider.name);
+      const jobs = own(declaration, 'jobs', provider.name);
       return [
-        { source: provider.name, values: declaration.config ?? {} },
-        ...(declaration.workflows ? [{ source: provider.name, values: { workflow: declaration.workflows } }] : []),
-        ...(declaration.jobs ? [{ source: provider.name, values: { agendaQueue: { jobs: declaration.jobs } } }] : []),
+        { source: provider.name, values: config ?? {} },
+        ...(workflows ? [{ source: provider.name, values: { workflow: workflows } }] : []),
+        ...(jobs ? [{ source: provider.name, values: { agendaQueue: { jobs } } }] : []),
       ];
     }),
     options.application,
@@ -160,62 +217,68 @@ export function resolveStartupConfiguration<T extends Record<string, unknown>>(
     bindings: Readonly<Record<string, ConfigurationInput>>,
     source: string
   ) => {
-    for (const [name, value] of Object.entries(values)) {
+    for (const name of inputKeys(values, source)) {
+      if (source === 'environment inputs' && !/^(REDBOX_|sails_)/i.test(name)) continue;
+      const value = own(values, name, source);
       if (value === undefined) continue;
-      const binding = bindings[name];
-      if (!binding)
+      const binding = own(bindings, name, source);
+      if (!binding || typeof binding !== 'object' || typeof value !== 'string')
         throw new ConfigurationError(source, name, 'unsupported input; convert to the documented ReDBox interface');
+      const path = copy(own(binding, 'path', source), source, [name], []);
+      const parse = own(binding, 'parse', source);
+      if (
+        !Array.isArray(path) ||
+        !path.length ||
+        typeof parse !== 'function' ||
+        path.some(key => typeof key !== 'string' || !key.trim() || key.includes('\0') || unsafe(key))
+      )
+        throw new ConfigurationError(source, name, 'invalid input binding');
       let parsed: unknown;
       try {
-        parsed = binding.parse(value);
+        parsed = parse.call(binding, value);
       } catch {
-        throw new ConfigurationError(source, binding.path.join('.'), 'invalid input');
+        throw new ConfigurationError(source, path.join('.'), 'invalid input');
       }
-      const contribution: Record<string, unknown> = {};
-      let position = contribution;
-      for (const key of binding.path.slice(0, -1)) {
-        position[key] = {};
-        position = position[key] as Record<string, unknown>;
-      }
-      position[binding.path.at(-1)!] = parsed;
+      let contribution: Record<string, unknown> = { [path[path.length - 1]]: parsed };
+      for (let index = path.length - 2; index >= 0; index--) contribution = { [path[index]]: contribution };
       layers.push({ source, values: contribution });
     }
   };
-  // Only the documented namespace is owned; unrelated process environment is ignored.
-  inputs(
-    Object.fromEntries(Object.entries(options.env ?? {}).filter(([name]) => /^(REDBOX_|sails_)/i.test(name))),
-    options.environmentInputs ?? {},
-    'environment inputs'
-  );
+  inputs(options.env ?? {}, options.environmentInputs ?? {}, 'environment inputs');
   const cli: Record<string, string> = {};
-  for (const argument of options.argv ?? []) {
-    const match = /^--([^=]+)=(.*)$/s.exec(argument);
-    if (!match || Object.hasOwn(cli, match[1]))
+  const args = copy(options.argv ?? [], 'command line', ['arguments'], []);
+  if (!Array.isArray(args)) throw new ConfigurationError('command line', 'arguments', 'invalid arguments');
+  for (const argument of args) {
+    const match = typeof argument === 'string' && /^--([^=\s\0]+)=(.*)$/s.exec(argument);
+    if (!match || unsafe(match[1]) || Object.hasOwn(cli, match[1]))
       throw new ConfigurationError('command line', 'arguments', 'expected unique --name=value inputs');
-    cli[match[1]] = match[2];
+    defineData(cli, match[1], match[2]);
   }
   inputs(cli, options.commandLineInputs ?? {}, 'command line');
-  const validate = () => {
-    const parsed = options.schema.safeParse(result);
+  const validate = (source: string) => {
+    let parsed: z.ZodSafeParseResult<T>;
+    try {
+      parsed = options.schema.safeParse(result);
+    } catch {
+      throw new ConfigurationError(source, 'root', 'configuration validation failed');
+    }
     if (!parsed.success) {
       const issue = parsed.error.issues[0];
       const location = issue.path.map(String);
       if (issue.code === 'unrecognized_keys') location.push(issue.keys[0]);
-      let source: string | undefined;
-      for (let end = location.length; end > 0 && !source; end--) source = sources.get(location.slice(0, end).join('.'));
-      throw new ConfigurationError(
-        source ?? options.core.source,
-        location.join('.') || 'root',
-        `invalid configuration (${issue.code})`
-      );
+      throw new ConfigurationError(source, location.join('.') || 'root', `invalid configuration (${issue.code})`);
     }
     return parsed.data;
   };
-  for (const layer of layers) {
-    const values = copy(layer.values, layer.source, [], options.executablePaths ?? []);
-    if (!isConfigurationObject(values)) throw new ConfigurationError(layer.source, 'root', 'expected an object');
-    merge(result, values, layer.source);
-    validate();
+  let validated: T | undefined;
+  for (const input of layers) {
+    const source = own(input, 'source', 'layer');
+    if (typeof source !== 'string') throw new ConfigurationError('layer', 'source', 'expected a source name');
+    const values = copy(own(input, 'values', source), source, [], options.executablePaths ?? []);
+    if (!isConfigurationObject(values)) throw new ConfigurationError(source, 'root', 'expected an object');
+    merge(result, values, source);
+    validated = validate(source);
   }
-  return freeze(validate());
+  if (!validated) throw new ConfigurationError('core', 'root', 'expected an object');
+  return freeze(copy(validated, 'schema', [], options.executablePaths ?? []) as T);
 }

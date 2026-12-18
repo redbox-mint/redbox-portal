@@ -19,23 +19,72 @@
 
 import { Observable, of, from } from 'rxjs';
 import { concatMap, last } from 'rxjs/operators';
-import { RBValidationError } from '../model/RBValidationError';
-import { BrandingModel } from '../model/storage/BrandingModel';
-import { RecordModel } from '../model/storage/RecordModel';
+import { linkChild, type LinkAudit, type LinkRecords } from './RelatedRecordLink';
+import { runRelatedTemplates } from './RelatedRecordTemplates';
+import { readParent, validateLink, type LinkOptions } from './RelatedRecordAccess';
+import { checkedSavedRecord } from './SavedRecord';
+import { normalizeCalendarDateInZone } from '../CalendarDate';
+import { RBValidationError, type RBValidationProblemKind } from '../model/RBValidationError';
+import type { BrandingModel } from '../model/storage/BrandingModel';
+import type { RecordModel } from '../model/storage/RecordModel';
 import _ from 'lodash';
 import type { ILogger } from '@researchdatabox/sails-ng-common';
 import type { RecordsService } from '../RecordsService';
-import type { Services as Translation } from '../translations/Translation';
 import { metTriggerCondition } from '../utilities/metTriggerCondition';
-import { recordServiceChronicle } from '../utilities/serviceChronicle';
+import { recordServiceChronicleWithLogger } from '../utilities/serviceChronicle';
 import { momentShim as moment } from '../shims/momentShim';
 import numeral from 'numeral';
-import { createRecordMetadataDelta } from '../RecordsService';
+import { hasFieldEditPermission } from './FieldEditPermission';
+import {
+  RecordHookConfigurationError,
+  type RecordHookPreContext,
+  validateRecordHookConfiguration,
+} from '../services/record-hooks/coordinator';
+
+function toJsonPointer(fieldPath: string): string {
+  return (
+    '/' +
+    _.toPath(fieldPath)
+      .map(part => part.replace(/~/g, '~0').replace(/\//g, '~1'))
+      .join('/')
+  );
+}
+
+function nonBlankString(value: unknown): string | undefined {
+  if (typeof value !== 'string') return undefined;
+  const trimmed = value.trim();
+  return trimmed.length > 0 ? trimmed : undefined;
+}
+
+function normalizeStringList(value: unknown): string[] {
+  if (typeof value === 'string') {
+    const trimmed = value.trim();
+    return trimmed ? [trimmed] : [];
+  }
+  if (!Array.isArray(value)) return [];
+  return value.map(item => (typeof item === 'string' ? item.trim() : '')).filter(Boolean);
+}
+
+function invalidHookConfiguration(message: string): RBValidationError {
+  return new RBValidationError({
+    message,
+    problemKind: 'processing',
+    displayErrors: [{ title: '@record-save-invalid-hook-configuration', code: 'invalid-hook-configuration' }],
+  });
+}
 
 export interface WorkflowTriggersInput {
+  chronicle?(info: Record<string, unknown>, errors: unknown[], level: 'debug' | 'info' | 'warn'): void;
+  readonly calendarTimeZone?: string;
+  dateError?(code: string, path: string): RBValidationError;
   readonly log: ILogger;
-  readonly records: Pick<RecordsService, 'getMeta' | 'updateMetaInternal'>;
-  readonly translation: Pick<Translation.Translation, 't' | 'tInter'>;
+  readonly defaultPortal?: string;
+  readonly records: LinkRecords & Pick<RecordsService, 'updateMetaInternal'>;
+  readonly integrationAudit?: LinkAudit;
+  readonly translation: {
+    t(key: string, context?: Record<string, unknown>, langCode?: string, brandingName?: string): string;
+    tInter(key: string, context?: Record<string, unknown> | null, langCode?: string): string;
+  };
   brand(id: string): BrandingModel;
   resolveHook(name: string): unknown;
 }
@@ -43,19 +92,15 @@ export interface WorkflowTriggersInput {
 export namespace Services {
   type RecordLike = RecordModel | Record<string, unknown>;
   type UserLike = { username?: string; roles?: Array<{ name: string }> } & Record<string, unknown>;
-  type HookConfig = { function?: string; options?: Record<string, unknown> };
   type HookFn = (
     oid: string,
     record: RecordLike,
     options: Record<string, unknown>,
-    user: UserLike
-  ) => Observable<unknown>;
-  /**
-   * Trigger related functions...
-   *
-   * Author: <a href='https://github.com/shilob' target='_blank'>Shilo Banihit</a>
-   *
-   */
+    user: UserLike,
+    response?: unknown,
+    context?: RecordHookPreContext
+  ) => Observable<unknown> | Promise<unknown> | RecordLike;
+
   export class Trigger {
     constructor(protected readonly input: WorkflowTriggersInput) {}
     protected metTriggerCondition = metTriggerCondition;
@@ -64,28 +109,17 @@ export namespace Services {
       errors: unknown[] = [],
       level: 'debug' | 'info' | 'warn' = 'debug'
     ): void {
-      recordServiceChronicle(this.input.log, info, errors, level);
+      if (this.input.chronicle) return this.input.chronicle(info, errors, level);
+      recordServiceChronicleWithLogger(() => this.input.log, info, errors, level);
     }
 
-    /**
-     * Used in changing the workflow stages automatically based on configuration.
-     *
-     * @author <a target='_' href='https://github.com/shilob'>Shilo Banihit</a>
-     * @param  oid
-     * @param  record
-     * @param  options
-     * @return
-     */
     public transitionWorkflow(oid: string, record: RecordLike, options: Record<string, unknown>) {
       const triggerCondition = String(_.get(options, 'triggerCondition', ''));
 
-      const variables: Record<string, unknown> = {};
-      variables['imports'] = record;
-      const compiled = _.template(triggerCondition, variables);
-      const compileResult = compiled();
-      this.updateChronicle({ triggerRecordOid: oid, triggerTransitionConditionMet: compileResult === 'true' });
+      const compileResult = _.template(triggerCondition, { imports: record })();
+      this.updateChronicle({ triggerTransitionConditionMet: compileResult === 'true' });
 
-      if (_.isEqual(compileResult, 'true')) {
+      if (compileResult === 'true') {
         const workflowStageTarget = _.get(
           options,
           'targetWorkflowStageName',
@@ -99,59 +133,55 @@ export namespace Services {
 
         _.set(record, 'workflow.stage', workflowStageTarget);
         _.set(record, 'workflow.stageLabel', workflowStageLabel);
-        // we need to update the form too!!!!
         _.set(record, 'metaMetadata.form', _.get(options, 'targetForm', _.get(record, 'metaMetadata.form')) as string);
       }
 
       return of(record);
     }
 
-    /**
-     *
-     * By default, hooks are launched asynch, this method allows for synch running of hooks while not blocking the save request thread.
-     * Will work as pre and post hooks.
-     *
-     *
-     * @author <a target='_' href='https://github.com/shilob'>Shilo Banihit</a>
-     * @param  oid
-     * @param  record
-     * @param  options
-     * map of:
-     *   "hooks" - array, same structure as that of hook option's "pre" and "post" fields
-     * @return
-     */
-    public runHooksSync(oid: string, record: RecordLike, options: Record<string, unknown>, user: UserLike) {
-      const hookFnArray = (_.get(options, 'hooks', []) ?? []) as Array<HookConfig>;
-      this.updateChronicle({ triggerRecordOid: oid, triggerHookCount: hookFnArray.length });
-      const hookFnDefArray: Array<{ hookFn: HookFn; hookOpt: Record<string, unknown> | undefined }> = [];
-      _.each(hookFnArray, hookFnDef => {
-        const hookFnStr = _.get(hookFnDef, 'function', null);
-        if (!_.isEmpty(hookFnStr) && _.isString(hookFnStr)) {
-          const hookFn = this.input.resolveHook(hookFnStr);
-          const hookOpt = _.get(hookFnDef, 'options');
-          if (_.isFunction(hookFn)) {
-            hookFnDefArray.push({ hookFn: hookFn, hookOpt: hookOpt });
-          } else {
-            this.updateChronicle({ triggerHookOutcome: 'invalid-function' }, [
-              new Error('Invalid synchronous record hook.'),
-            ]);
-          }
-        } else {
-          this.updateChronicle({ triggerHookOutcome: 'missing-function' }, [
-            new Error('Missing synchronous record hook name.'),
-          ]);
-        }
-      });
-      if (!_.isEmpty(hookFnDefArray)) {
-        return from(hookFnDefArray).pipe(
-          concatMap(hookDef => {
-            return hookDef.hookFn(oid, record, hookDef.hookOpt ?? {}, user);
-          }),
-          last()
-        );
-      } else {
-        return of(record);
+    public runHooksSync(
+      oid: string,
+      record: RecordLike,
+      options: Record<string, unknown>,
+      user: UserLike,
+      response?: unknown,
+      context?: RecordHookPreContext
+    ) {
+      const descriptor = Object.getOwnPropertyDescriptor(options, 'hooks');
+      if (!descriptor && !('hooks' in options)) return of(record);
+      if (!descriptor || !('value' in descriptor) || !Array.isArray(descriptor.value)) {
+        throw new RecordHookConfigurationError('Invalid synchronous hook list.');
       }
+
+      // The coordinator checks every declaration, including nested callbacks.
+      // Only the direct list participates in this subscription.
+      const hooks: Array<{ options?: Record<string, unknown> }> = descriptor.value;
+      const bindings = new Map<unknown, (...args: unknown[]) => unknown>();
+      validateRecordHookConfiguration({ hooks: { sync: { pre: hooks } } }, ['sync'], hook => {
+        // A shared declaration may occur in both the group and a child list.
+        const bound = bindings.get(hook);
+        if (bound) return bound;
+        const operation = this.input.resolveHook(String(_.get(hook, 'function')));
+        if (!_.isFunction(operation)) throw new RecordHookConfigurationError('Unregistered synchronous hook.');
+        bindings.set(hook, operation);
+        return operation;
+      });
+      const plan = [];
+      for (let index = 0; index < hooks.length; index++) {
+        const hook = hooks[index];
+        const invoke = bindings.get(hook);
+        if (!invoke) throw new RecordHookConfigurationError('Missing synchronous hook binding.');
+        plan.push({ invoke: invoke as HookFn, options: hook.options });
+      }
+      this.updateChronicle({ triggerHookCount: plan.length });
+      if (!plan.length) return of(record);
+      return from(plan).pipe(
+        concatMap(({ invoke, options }) => {
+          const result = invoke(oid, record, options ?? {}, user, response, context);
+          return result === record ? of(record) : (result as Observable<unknown> | Promise<unknown>);
+        }),
+        last()
+      );
     }
 
     public async applyFieldLevelPermissions(
@@ -162,18 +192,15 @@ export namespace Services {
     ) {
       // mandatory
       const fieldDBNames = _.get(options, 'fieldDBNames', []) as string[];
-      // Allow a certain user to edit
-      const userWithPermissionToEdit = _.get(options, 'userWithPermissionToEdit', '') as string;
-      const roleEditPermission = _.get(options, 'roleEditPermission', '') as string;
-
-      if (user.username != userWithPermissionToEdit && !this.userHasRoleEditPermission(user, roleEditPermission)) {
+      if (!hasFieldEditPermission(user, options)) {
         const previousRecord = await this.input.records.getMeta(oid);
         for (const fieldDBName of fieldDBNames) {
-          const previousData = _.get(previousRecord, fieldDBName);
+          const path = _.toPath(fieldDBName);
+          const previousData = _.get(previousRecord, path);
 
           if (previousData != null && String(previousData).trim() != '') {
-            _.set(record, fieldDBName, previousData);
-            this.updateChronicle({ triggerRecordOid: oid, triggerRestoredField: fieldDBName });
+            _.set(record, path, previousData);
+            this.updateChronicle({ triggerRestoredField: true });
           }
         }
       }
@@ -181,16 +208,34 @@ export namespace Services {
       return record;
     }
 
-    private userHasRoleEditPermission(user: { roles?: Array<{ name: string }> }, roleEditPermission: string) {
-      for (const role of user.roles ?? []) {
-        if (role.name === roleEditPermission) {
-          return true;
-        }
+    private _matchesTriggerCondition(
+      oid: string,
+      record: RecordLike,
+      options: Record<string, unknown>,
+      user?: UserLike
+    ): boolean {
+      const invalid = () => invalidHookConfiguration('triggerCondition must render true or false.');
+      if (!nonBlankString(options.triggerCondition)) throw invalid();
+      let result: string;
+      try {
+        result = this.metTriggerCondition(oid, record, options, user).trim();
+      } catch {
+        throw invalid();
       }
-      return false;
+      if (result !== 'true' && result !== 'false') throw invalid();
+      return result === 'true';
     }
 
-    public async validateFieldUsingRegex(oid: string, record: RecordLike, options: Record<string, unknown>) {
+    public async validateFieldUsingRegex(
+      oid: string,
+      record: RecordLike,
+      options: Record<string, unknown>,
+      user?: UserLike
+    ) {
+      if (Object.hasOwn(options, 'triggerCondition') && !this._matchesTriggerCondition(oid, record, options, user)) {
+        return record;
+      }
+
       // mandatory
       const fieldDBName = _.get(options, 'fieldDBName', '') as string;
       const errorLanguageCode = _.get(options, 'errorLanguageCode', '') as string;
@@ -199,6 +244,7 @@ export namespace Services {
       // optional
       const fieldLanguageCode = _.get(options, 'fieldLanguageCode', '') as string;
       const arrayObjFieldDBName = _.get(options, 'arrayObjFieldDBName', '') as string;
+      const emptyErrorLanguageCode = _.get(options, 'emptyErrorLanguageCode', '') as string;
 
       // trimLeadingAndTrailingSpacesBeforeValidation:
       // Set false by default if not present this option will remove leading and trailing spaces from a none array value
@@ -206,6 +252,8 @@ export namespace Services {
       const trimLeadingAndTrailingSpacesBeforeValidation = Boolean(
         _.get(options, 'trimLeadingAndTrailingSpacesBeforeValidation', false)
       );
+      const arrayOfStrings = String(_.get(options, 'arrayOfStrings', false)) === 'true';
+      const stripBlankEntries = String(_.get(options, 'stripBlankEntries', false)) === 'true';
 
       // default to true - is only false when set to bool false or string 'false'
       const caseSensitive = String(_.get(options, 'caseSensitive', true)) !== 'false';
@@ -221,23 +269,35 @@ export namespace Services {
         const re = new RegExp(regexPattern, flags);
         return re.test(value);
       };
-      const getError = () => {
-        let displayErrorDetail = this.input.translation.t(errorLanguageCode);
-        const displayErrorMeta: Record<string, unknown> = { errorLanguageCode: errorLanguageCode };
+      const getError = (codeOverride?: string) => {
+        const effectiveErrorCode = codeOverride || errorLanguageCode;
+        let displayErrorDetail = this.input.translation.t(effectiveErrorCode);
+        const displayErrorMeta: Record<string, unknown> = { errorLanguageCode: effectiveErrorCode };
         if (fieldLanguageCode) {
           displayErrorDetail = `${this.input.translation.t(fieldLanguageCode)} ${displayErrorDetail}`;
           displayErrorMeta.fieldLanguageCode = fieldLanguageCode;
         }
         return new RBValidationError({
-          message: `Failed validating field using regex record ${record} options ${options}`,
-          displayErrors: [{ detail: displayErrorDetail, meta: displayErrorMeta }],
+          message: 'Failed validating field using regex.',
+          problemKind: 'validation',
+          displayErrors: [
+            {
+              code: 'field-validation',
+              title: effectiveErrorCode.startsWith('@') ? effectiveErrorCode : '@record-save-record-validation-failed',
+              detail: displayErrorDetail,
+              source: {
+                pointer: toJsonPointer(fieldDBName),
+              },
+              meta: displayErrorMeta,
+            },
+          ],
         });
       };
       const hasValue = function (data: unknown) {
         return data !== '' && data !== null && data !== undefined;
       };
-      const evaluate = function (element: Record<string, unknown>, fieldName: string) {
-        let value = String(_.get(element, fieldName, ''));
+      const evaluate = function (element: Record<string, unknown>, path: string[]) {
+        let value = String(_.get(element, path, ''));
 
         if (trimLeadingAndTrailingSpacesBeforeValidation) {
           value = _.trim(value);
@@ -252,38 +312,83 @@ export namespace Services {
         }
 
         if (trimLeadingAndTrailingSpacesBeforeValidation) {
-          _.set(element, fieldName, value);
+          _.set(element, path, value);
         }
 
         return true;
       };
 
       // get the data
-      const data = _.get(record, fieldDBName);
+      const fieldPath = _.toPath(fieldDBName);
+      const data = _.get(record, fieldPath);
 
       // early checks
       if (!hasValue(data) && !allowNulls) {
-        throw getError();
+        throw getError(emptyErrorLanguageCode || undefined);
       }
       if (!hasValue(data) && allowNulls) {
         return record;
       }
-      if (!_.isArray(data) && arrayObjFieldDBName) {
-        throw getError();
+      if (!_.isArray(data) && (arrayObjFieldDBName || arrayOfStrings)) {
+        throw getError(arrayOfStrings ? emptyErrorLanguageCode || undefined : undefined);
       }
-      if (_.isArray(data) && !arrayObjFieldDBName) {
+      if (_.isArray(data) && !arrayObjFieldDBName && !arrayOfStrings) {
         throw getError();
       }
 
       // evaluate the record field against the regex
       if (_.isArray(data)) {
-        for (const row of data as Array<Record<string, unknown>>) {
-          if (!evaluate(row, arrayObjFieldDBName)) {
-            throw getError();
+        if (arrayObjFieldDBName) {
+          const innerPath = _.toPath(arrayObjFieldDBName);
+          for (const row of data as Array<Record<string, unknown>>) {
+            if (!evaluate(row, innerPath)) {
+              throw getError();
+            }
+          }
+        } else {
+          const cleaned: Array<string | null | undefined> = [];
+          let nonBlankCount = 0;
+          for (const entry of data as unknown[]) {
+            if (entry === null || entry === undefined) {
+              if (stripBlankEntries) {
+                continue;
+              }
+              if (!allowNulls) {
+                throw getError();
+              }
+              cleaned.push(entry);
+              continue;
+            }
+            if (typeof entry !== 'string') {
+              throw getError();
+            }
+            const trimmed = _.trim(entry);
+            if (stripBlankEntries && trimmed === '') {
+              continue;
+            }
+            const value = trimLeadingAndTrailingSpacesBeforeValidation ? trimmed : entry;
+            if (!hasValue(value)) {
+              if (!allowNulls) {
+                throw getError();
+              }
+              cleaned.push(value);
+              continue;
+            }
+            if (!textRegex(value)) {
+              throw getError();
+            }
+            nonBlankCount += 1;
+            cleaned.push(value);
+          }
+          if (nonBlankCount === 0 && !allowNulls) {
+            throw getError(emptyErrorLanguageCode || undefined);
+          }
+          if (stripBlankEntries || trimLeadingAndTrailingSpacesBeforeValidation) {
+            _.set(record as Record<string, unknown>, fieldPath, cleaned);
           }
         }
       } else {
-        if (!evaluate(record as Record<string, unknown>, fieldDBName)) {
+        if (!evaluate(record as Record<string, unknown>, fieldPath)) {
           throw getError();
         }
       }
@@ -291,89 +396,44 @@ export namespace Services {
       return record;
     }
 
-    /**
-     * Trigger function that will run a lodash template that can be used to validate a record.
-     * The trigger expects the template to return an array of error objects of the format:
-     *  {
-     *   name: 'the field name that is in validation error',
-     *   label: 'the human readable label for the field',
-     *   error: 'optional error message'
-     *  }
-     *
-     *  An empty array should be returned if no errors are found.
-     *
-     * @param oid
-     * @param record
-     * @param options
-     * @returns
-     */
+    private addError = (list: Record<string, unknown>[], name: string, label: string, errorLabel: string) => {
+      const translatedLabel = this.input.translation.t(label);
+      const error = this.input.translation.t(errorLabel);
+      list.push({ name, label: translatedLabel, ...(error ? { error } : {}) });
+    };
+
+    private checkFields(errorFieldList: unknown[], options: Record<string, unknown>, message = 'Field validation failed.') {
+      this.updateChronicle({ triggerValidationFailureCount: errorFieldList.length });
+      if (errorFieldList.length) {
+        const meta = { errorFieldList, altErrorMessage: _.get(options, 'altErrorMessage', []) };
+        throw new RBValidationError({
+          message,
+          displayErrors: [{ title: 'Validation failed', meta }],
+        });
+      }
+    }
+
     public async validateFieldsUsingTemplate(oid: string, record: RecordLike, options: Record<string, unknown>) {
       if (this.metTriggerCondition(oid, record as Record<string, unknown>, options) === 'true') {
-        const getErrorMessage = (errorLanguageCode: string) => {
-          const baseErrorMessage = this.input.translation.t(errorLanguageCode);
-          return baseErrorMessage;
-        };
-
-        const addError = function (
-          errorFieldList: Array<Record<string, unknown>>,
-          name: string,
-          label: string,
-          errorLabel: string
-        ) {
-          const errorField: Record<string, unknown> = {};
-          _.set(errorField, 'name', name);
-          _.set(errorField, 'label', getErrorMessage(label));
-          const error = getErrorMessage(errorLabel);
-          if (error != '') {
-            _.set(errorField, 'error', error);
-          }
-          errorFieldList.push(errorField);
-        };
-
-        let template = _.get(options, 'template', '<% return []; %>') as
-          | string
-          | ((data: Record<string, unknown>) => Array<Record<string, unknown>>);
-
+        const { translation } = this.input;
         const imports = {
-          moment: moment,
-          numeral: numeral,
-          _: _,
-          TranslationService: this.input.translation,
+          moment,
+          numeral,
+          _,
+          TranslationService: { t: translation.t.bind(translation), tInter: translation.tInter.bind(translation) },
         };
-
-        const altErrorMessage = _.get(options, 'altErrorMessage', []) as Array<Record<string, unknown>>;
-
-        if (_.isString(template)) {
-          const compiledTemplate = _.template(template, { imports });
-          template = compiledTemplate as unknown as (data: Record<string, unknown>) => Array<Record<string, unknown>>;
-        }
-        if (!_.isFunction(template)) {
-          throw new Error('Template is not a string or function');
-        }
-
-        const errorFieldList = template({
-          oid: oid,
-          record: record,
-          options: options,
-          addError: addError,
-          getErrorMessage: getErrorMessage,
-        }) as Array<Record<string, unknown>>;
-
-        const errorMap: {
-          altErrorMessage: Array<Record<string, unknown>>;
-          errorFieldList: Array<Record<string, unknown>>;
-        } = {
-          altErrorMessage: altErrorMessage,
-          errorFieldList: errorFieldList as Array<Record<string, unknown>>,
-        };
-
-        this.updateChronicle({ triggerRecordOid: oid, triggerValidationFailureCount: errorMap.errorFieldList.length });
-        if (!_.isEmpty(errorMap.errorFieldList)) {
-          throw new RBValidationError({
-            message: `Field validation using template failed: errorMap ${JSON.stringify(errorMap)}`,
-            displayErrors: [{ title: 'Validation failed', meta: errorMap }],
-          });
-        }
+        const source = _.get(options, 'template', '<% return []; %>');
+        const template = typeof source === 'string' ? _.template(source, { imports }) : source;
+        if (!_.isFunction(template)) throw invalidHookConfiguration('Expected a validation template.');
+        const errors: unknown = template({
+          oid,
+          record,
+          options,
+          addError: this.addError,
+          getErrorMessage: imports.TranslationService.t,
+        });
+        if (!Array.isArray(errors)) throw invalidHookConfiguration('Validation template must return an array.');
+        this.checkFields(errors, options, 'Field validation using template failed.');
       }
       return record;
     }
@@ -393,11 +453,6 @@ export namespace Services {
             return re.test(value);
           }
         };
-        const getError = (errorLanguageCode: string) => {
-          const baseErrorMessage = this.input.translation.t(errorLanguageCode);
-
-          return baseErrorMessage;
-        };
         const hasValue = function (data: unknown) {
           return data !== '' && data !== null && data !== undefined;
         };
@@ -409,11 +464,12 @@ export namespace Services {
           regexPattern: string,
           caseSensitive: boolean
         ) {
+          const path = _.toPath(fieldName);
           let value = '';
           if (_.isString(element) && fieldName == '') {
             value = element;
           } else if (fieldName != '') {
-            value = _.get(element, fieldName);
+            value = _.get(element, path);
           }
 
           if (trim) {
@@ -429,28 +485,21 @@ export namespace Services {
           }
 
           if (trim && _.isObject(element) && fieldName != '') {
-            _.set(element, fieldName, value);
+            _.set(element, path, value);
           }
 
           return true;
         };
 
         const fieldObjectList = _.get(options, 'fieldObjectList', []) as Array<Record<string, unknown>>;
-        const altErrorMessage = _.get(options, 'altErrorMessage', []) as Array<Record<string, unknown>>;
-        const errorMap: {
-          altErrorMessage: Array<Record<string, unknown>>;
-          errorFieldList: Array<Record<string, unknown>>;
-        } = {
-          altErrorMessage: altErrorMessage,
-          errorFieldList: [],
-        };
+        const errors: Record<string, unknown>[] = [];
 
         for (const field of fieldObjectList) {
           const fieldName = String(_.get(field, 'name', ''));
           const fieldLabel = String(_.get(field, 'label', ''));
           const fieldErrorLabel = String(_.get(field, 'errorLabel', ''));
           // get the data
-          const data = _.get(record, 'metadata.' + fieldName);
+          const data = _.get(record, _.toPath('metadata.' + fieldName));
           // caseSensitive default is true - is only false when set to bool false or string 'false'
           const caseSensitive = String(_.get(field, 'caseSensitive', true)) !== 'false';
 
@@ -459,56 +508,151 @@ export namespace Services {
           const trim = Boolean(_.get(field, 'trim', true));
           const regexPattern = String(_.get(field, 'regexPattern', ''));
 
-          // early checks
+          const report = () => this.addError(errors, fieldName, fieldLabel, fieldErrorLabel);
           if (!hasValue(data) && !allowNulls) {
-            const errorField: Record<string, unknown> = {};
-            _.set(errorField, 'name', fieldName);
-            _.set(errorField, 'label', getError(fieldLabel));
-            const error = getError(fieldErrorLabel);
-            if (error != '') {
-              _.set(errorField, 'error', error);
-            }
-            errorMap.errorFieldList.push(errorField);
-
-            continue;
-          }
-
-          // evaluate the record field against the regex
-          if (_.isArray(data)) {
+            report();
+          } else if (_.isArray(data)) {
+            const innerFieldName = String(_.get(field, 'arrayObjFieldDBName', ''));
             for (const row of data) {
-              const innerFieldName = String(_.get(field, 'arrayObjFieldDBName', ''));
-              if (!evaluate(row, innerFieldName, trim, allowNulls, regexPattern, caseSensitive)) {
-                const errorField: Record<string, unknown> = {};
-                _.set(errorField, 'name', fieldName);
-                _.set(errorField, 'label', getError(fieldLabel));
-                const error = getError(fieldErrorLabel);
-                if (error != '') {
-                  _.set(errorField, 'error', error);
-                }
-                errorMap.errorFieldList.push(errorField);
-              }
+              if (!evaluate(row, innerFieldName, trim, allowNulls, regexPattern, caseSensitive)) report();
             }
-          } else {
-            if (!evaluate(data, '', trim, allowNulls, regexPattern, caseSensitive)) {
-              const errorField: Record<string, unknown> = {};
-              _.set(errorField, 'name', fieldName);
-              _.set(errorField, 'label', getError(fieldLabel));
-              const error = getError(fieldErrorLabel);
-              if (error != '') {
-                _.set(errorField, 'error', error);
-              }
-              errorMap.errorFieldList.push(errorField);
-            }
+          } else if (!evaluate(data, '', trim, allowNulls, regexPattern, caseSensitive)) {
+            report();
           }
         }
+        this.checkFields(errors, options, 'Field map validation using regex failed.');
+      }
+      return record;
+    }
 
-        this.updateChronicle({ triggerRecordOid: oid, triggerValidationFailureCount: errorMap.errorFieldList.length });
-        if (!_.isEmpty(errorMap.errorFieldList)) {
+    private async matchingSavedRecord(oid: string, record: RecordLike, unavailableErrorLanguageCode?: string) {
+      const saved = await this.input.records.getMeta(oid);
+      return checkedSavedRecord(oid, record, saved, key => this.input.translation.t(key), unavailableErrorLanguageCode);
+    }
+
+    public async linkChildToParentRecord(
+      oid: string,
+      record: RecordLike,
+      options: Record<string, unknown>,
+      user?: UserLike,
+      _response?: unknown,
+      context?: RecordHookPreContext
+    ): Promise<RecordLike> {
+      return linkChild(this.input, oid, record, options, user, context);
+    }
+
+    public async preserveSavedFields(
+      oid: string,
+      record: RecordLike,
+      options: Record<string, unknown>,
+      _user?: UserLike,
+      _response?: unknown,
+      context?: RecordHookPreContext
+    ) {
+      if (context?.operation === 'create' || !oid) {
+        return record;
+      }
+
+      const fields = normalizeStringList(_.get(options, 'fields'));
+      const unavailableErrorLanguageCode =
+        nonBlankString(_.get(options, 'unavailableErrorLanguageCode')) ?? '@record-unavailable';
+
+      const saved = await this.matchingSavedRecord(oid, record, unavailableErrorLanguageCode);
+
+      for (const field of fields) {
+        const fieldPath = _.toPath(field);
+        if (_.has(saved, fieldPath)) {
+          _.set(record, fieldPath, structuredClone(_.get(saved, fieldPath)));
+        } else {
+          _.unset(record, fieldPath);
+        }
+      }
+
+      return record;
+    }
+
+    public async patchRecordFields(
+      oid: string,
+      record: RecordLike,
+      options: {
+        triggerCondition?: string;
+        unset?: string[];
+        patch?: string;
+        readSavedRecord?: boolean;
+      },
+      user?: UserLike,
+      _response?: unknown,
+      context?: RecordHookPreContext
+    ) {
+      if (Object.hasOwn(options, 'triggerCondition') && !this._matchesTriggerCondition(oid, record, options, user)) {
+        return record;
+      }
+      if (options.patch) {
+        const original = options.readSavedRecord && oid && context?.operation !== 'create'
+          ? await this.matchingSavedRecord(oid, record)
+          : undefined;
+        const patch = JSON.parse(_.template(options.patch)({ record, original }));
+        for (const [path, value] of Object.entries(patch)) _.set(record, _.toPath(path), value);
+      }
+      for (const path of options.unset ?? []) _.unset(record, _.toPath(path));
+      return record;
+    }
+
+    /**
+     * Declarative pre-save or pre-transition guard that rejects the operation
+     * with an `RBValidationError` when `options.triggerCondition` is met (or
+     * unconditionally when omitted).
+     */
+    public async rejectOperation(
+      oid: string,
+      record: RecordLike,
+      options: Record<string, unknown>,
+      user?: UserLike
+    ) {
+      if (Object.hasOwn(options, 'triggerCondition') && !this._matchesTriggerCondition(oid, record, options, user)) {
+        return record;
+      }
+
+      const errorLanguageCode =
+        nonBlankString(_.get(options, 'errorLanguageCode')) ?? '@record-operation-rejected';
+      const errorCode = nonBlankString(_.get(options, 'errorCode')) ?? 'operation-rejected';
+      const problemKind = (nonBlankString(_.get(options, 'problemKind')) ?? 'validation') as RBValidationProblemKind;
+      const errorPointer = nonBlankString(_.get(options, 'errorPointer'));
+      const detail = this.input.translation.t(errorLanguageCode);
+
+      throw new RBValidationError({
+        message: detail,
+        problemKind,
+        displayErrors: [
+          {
+            code: errorCode,
+            title: errorLanguageCode.startsWith('@') ? errorLanguageCode : '@record-save-record-validation-failed',
+            detail,
+            ...(errorPointer ? { source: { pointer: errorPointer } } : {}),
+          },
+        ],
+      });
+    }
+
+    /** Accept date-only values and legacy ISO timestamps, then persist calendar dates. */
+    public normalizeDateOnlyFields(_oid: string, record: RecordLike, options: {
+      fields: string[];
+      errorCode: string;
+    }) {
+      for (const path of options.fields) {
+        const segments = _.toPath(path);
+        const value: unknown = _.get(record, segments);
+        if (value == null || value === '') continue;
+        const day = normalizeCalendarDateInZone(value, this.input.calendarTimeZone);
+        if (!day) {
+          if (this.input.dateError) throw this.input.dateError(options.errorCode, path);
+          const detail = options.errorCode;
           throw new RBValidationError({
-            message: `Field map validation using regex failed: errorMap ${JSON.stringify(errorMap)}`,
-            displayErrors: [{ title: 'Validation failed', meta: errorMap }],
+            problemKind: 'validation',
+            displayErrors: [{ detail, code: detail.replace(/^@/, ''), source: { pointer: toJsonPointer(path) } }],
           });
         }
+        _.set(record, segments, day);
       }
       return record;
     }
@@ -519,157 +663,37 @@ export namespace Services {
       options: Record<string, unknown>,
       user: UserLike
     ) {
-      if (this.metTriggerCondition(relatedOid, relatedRecord as Record<string, unknown>, options) === 'true') {
-        const templates = (_.get(options, 'templates', []) ?? []) as Array<Record<string, unknown>>;
-        this.updateChronicle({ triggerRelatedRecordOid: relatedOid, triggerTemplateCount: templates.length });
+      if (this.metTriggerCondition(relatedOid, relatedRecord, options) !== 'true') return relatedRecord;
+      return runRelatedTemplates(this.input, relatedOid, relatedRecord, options, user, this.updateChronicle.bind(this));
+    }
 
-        const pathToRelatedOid = String(_.get(options, 'pathToRelatedOid', ''));
-        const innerPathToRelatedOid = String(_.get(options, 'innerPathToRelatedOid', ''));
-        const runPreSaveTriggers = Boolean(_.get(options, 'runPreSaveTriggers', false));
-        const runPostSaveTriggers = Boolean(_.get(options, 'runPostSaveTriggers', false));
-        const parseObject = Boolean(_.get(options, 'parseObject', false));
-        const oidStringOrArray = _.get(relatedRecord, pathToRelatedOid, '');
-        let record: RecordLike | null = null;
-        const oidList: string[] = [];
+    public async requireRelatedRecordEditAccess(
+      oid: string,
+      record: RecordLike,
+      options: Record<string, unknown>,
+      user: UserLike
+    ) {
+      return readParent(this.input, 'requireEdit', oid, record, options, user);
+    }
 
-        if (!_.isArray(oidStringOrArray) && _.isString(oidStringOrArray)) {
-          oidList.push(oidStringOrArray);
-        } else if (_.isArray(oidStringOrArray)) {
-          if (innerPathToRelatedOid != '') {
-            for (const oidObj of oidStringOrArray) {
-              const tmpOid = _.get(oidObj, innerPathToRelatedOid, '');
-              if (tmpOid != '' && _.isString(tmpOid)) {
-                oidList.push(tmpOid);
-              }
-            }
-          } else {
-            for (const oid of oidStringOrArray) {
-              if (_.isString(oid)) {
-                oidList.push(oid);
-              }
-            }
-          }
-        }
+    public async hydrateFromRelatedRecord(
+      oid: string,
+      record: RecordLike,
+      options: Record<string, unknown>,
+      user?: UserLike
+    ) {
+      return readParent(this.input, 'hydrate', oid, record, options, user);
+    }
 
-        if (!_.isEmpty(oidList)) {
-          for (const oid of oidList) {
-            let templateIndex: number | undefined;
-            let phase: 'lookup' | 'template' | 'brand' | 'save' = 'lookup';
-            let saveOutcome: string | undefined;
-            try {
-              record = await this.input.records.getMeta(oid);
-              if (_.isObject(record)) {
-                const previousMetadata = _.cloneDeep(_.get(record, 'metadata', {}));
-                phase = 'template';
-                _.each(templates, (templateConfig: Record<string, unknown>, index: number) => {
-                  templateIndex = index;
-                  const imports = _.extend(
-                    {
-                      moment: moment,
-                      numeral: numeral,
-                    },
-                    this
-                  );
-                  const templateImportsData = {
-                    imports: imports,
-                  };
-                  const templateData = {
-                    oid: oid,
-                    record: record,
-                    user: user,
-                    options: options,
-                  };
-                  const templateValue = templateConfig.template;
-                  let templateFn: ((data: Record<string, unknown>) => string) | null = null;
-                  if (_.isString(templateValue)) {
-                    templateFn = _.template(templateValue, { imports: templateImportsData });
-                  } else if (_.isFunction(templateValue)) {
-                    templateFn = templateValue as (data: Record<string, unknown>) => string;
-                  }
-                  if (!templateFn) {
-                    throw new Error('Template is not a string or function');
-                  }
-                  const data = templateFn(templateData as Record<string, unknown>);
-                  const fieldPath = String(_.get(templateConfig, 'field', ''));
-                  if (parseObject) {
-                    const obj = JSON.parse(data);
-                    _.set(record as Record<string, unknown>, fieldPath, obj);
-                  } else {
-                    _.set(record as Record<string, unknown>, fieldPath, data);
-                  }
-                });
-                templateIndex = undefined;
-                phase = 'brand';
-                const brandId = _.get(record, 'metaMetadata.brandId', '') as string;
-                if (_.isEmpty(brandId)) {
-                  throw new RBValidationError({
-                    message: 'Brand id not found for related record',
-                    displayErrors: [{ title: 'Processing failed', meta: { oid: oid, relatedOid: relatedOid } }],
-                  });
-                }
-                const brand: BrandingModel = this.input.brand(brandId);
-
-                phase = 'save';
-                const response = await this.input.records.updateMetaInternal({
-                  actor: { kind: 'service', id: 'TriggerService.runTemplatesOnRelatedRecord' },
-                  authorization: { kind: 'service' },
-                  mutationClass: 'full-record',
-                  brand,
-                  oid,
-                  record,
-                  user,
-                  triggerPreSaveTriggers: runPreSaveTriggers,
-                  triggerPostSaveTriggers: runPostSaveTriggers,
-                  metadata: createRecordMetadataDelta(previousMetadata, _.get(record, 'metadata', {})),
-                  metadataMode: 'pre-applied',
-                });
-                saveOutcome = response.outcome;
-                if (!response.wasPersisted()) {
-                  throw new Error('Related record was not persisted');
-                }
-                if (response.outcome === 'saved-with-warnings') {
-                  this.updateChronicle(
-                    {
-                      triggerRelatedRecordOid: oid,
-                      triggerTemplateOutcome: 'saved-with-warnings',
-                      triggerSaveRequestId: response.requestId,
-                    },
-                    [],
-                    'warn'
-                  );
-                }
-              } else {
-                this.updateChronicle({ triggerTemplateOutcome: 'record-missing' });
-              }
-            } catch (cause) {
-              // Template source and exception excerpts can contain private record or user values.
-              const error = new RBValidationError({
-                message:
-                  phase === 'template'
-                    ? `Failed to run one of the string templates for oid ${oid} relatedOid ${relatedOid}`
-                    : `Failed to process related record for oid ${oid} relatedOid ${relatedOid} during ${phase}`,
-                displayErrors: [{ title: 'Processing failed', meta: { oid: oid, relatedOid: relatedOid } }],
-              });
-              this.updateChronicle(
-                {
-                  triggerRelatedRecordOid: oid,
-                  triggerTemplateSourceOid: relatedOid,
-                  triggerTemplateOutcome: 'failed',
-                  triggerTemplatePhase: phase,
-                  triggerTemplateIndex: templateIndex,
-                  triggerTemplateErrorType: cause instanceof Error ? cause.constructor.name : typeof cause,
-                  triggerTemplateSaveOutcome: saveOutcome,
-                },
-                [error]
-              );
-              throw error;
-            }
-          }
-        } else {
-          this.updateChronicle({ triggerTemplateOutcome: 'no-related-records' });
-        }
-      }
-      return relatedRecord;
+    public async validateRelatedRecordAccess(
+      oid: string,
+      record: RecordLike,
+      options: LinkOptions,
+      user: UserLike,
+      _response?: unknown,
+      context?: RecordHookPreContext
+    ) {
+      return validateLink(this.input, oid, record, options, user, context);
     }
   }
 }

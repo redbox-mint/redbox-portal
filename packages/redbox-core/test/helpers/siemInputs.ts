@@ -18,6 +18,8 @@ export function siemForwardingInput(collaborators: any) {
       const brand = collaborators.BrandingService?.getBrandById(id) ?? collaborators.BrandingService?.getBrand(id);
       return brand ? collaborators.AppConfigService.getAppConfigurationForBrand(brand.name)?.siem : undefined;
     },
-    brandIds: () => collaborators.BrandingService?.getAvailable?.() ?? [],
+    brandIds: () => (collaborators.BrandingService?.getAvailable?.() ?? [])
+      .map((name: string) => collaborators.BrandingService.getBrand(name)?.id)
+      .filter((id: unknown): id is string => typeof id === 'string' && id.trim() !== ''),
   };
 }

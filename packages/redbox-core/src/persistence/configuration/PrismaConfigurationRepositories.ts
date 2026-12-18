@@ -128,6 +128,17 @@ export function prismaConfigurationRepositories(client: CorePrismaClient): Confi
       createBundle: values => operation(() => insert<TranslationBundle>('i18nbundle', values)),
       reviseBundle: (key, values) =>
         operation(() => revise<TranslationBundle>('i18nbundle', key, encode('i18nbundle', values, true))),
+      setDisplayName: (branding, locale, namespace, displayName) =>
+        operation(async () => {
+          const patch = encode('i18nbundle', { displayName }, true);
+          return decode<TranslationBundle>(
+            'i18nbundle',
+            await model('i18nbundle')
+              .where(prismaModelValues({ branding: id(branding), ...persistenceQueryFields({ locale, namespace }) }))
+              .update(prismaModelValues(patch)),
+            true
+          );
+        }),
       setEnabled: (branding, locale, namespace, enabled) =>
         operation(async () => {
           const patch = encode('i18nbundle', { enabled }, true);

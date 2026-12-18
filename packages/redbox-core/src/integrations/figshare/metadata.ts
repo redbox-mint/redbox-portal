@@ -33,29 +33,20 @@ export function createFigshareMetadata(input: FigshareMetadataInput) {
   function validationError(message: string): RBValidationError {
     return new RBValidationError({
       message,
-      displayErrors: [{ title: message, detail: message }],
+      displayErrors: [{ title: message, detail: message }]
     });
   }
 
   function getDefaultContributors(config: FigsharePublishingConfigData, record: RecordModel): RecordContributor[] {
-    const contributorPaths =
-      Array.isArray(config.authors.contributorPaths) && config.authors.contributorPaths.length > 0
-        ? config.authors.contributorPaths
-        : [
-            'metadata.contributor_ci',
-            'metadata.contributor_data_manager',
-            'metadata.dataOwner',
-            'metadata.chiefInvestigator',
-            'metadata.contributors',
-          ];
+    const contributorPaths = Array.isArray(config.authors.contributorPaths) && config.authors.contributorPaths.length > 0
+      ? config.authors.contributorPaths
+      : ['metadata.contributor_ci', 'metadata.contributor_data_manager', 'metadata.dataOwner', 'metadata.chiefInvestigator', 'metadata.contributors'];
     const contributors = contributorPaths
       .flatMap((contributorPath: string) => {
         const value = getRecordField(record, contributorPath);
         return Array.isArray(value) ? value : value != null ? [value] : [];
       })
-      .filter(
-        (entry: unknown) => typeof entry === 'object' && entry != null && !Array.isArray(entry)
-      ) as RecordContributor[];
+      .filter((entry: unknown) => typeof entry === 'object' && entry != null && !Array.isArray(entry)) as RecordContributor[];
     return contributors;
   }
 
@@ -82,21 +73,15 @@ export function createFigshareMetadata(input: FigshareMetadataInput) {
     return normalized;
   }
 
-  async function resolveAuthors(
-    client: FigshareClient,
-    config: FigsharePublishingConfigData,
-    record: RecordModel,
-    context: BindingContext
-  ): Promise<Array<{ id?: number | string; name?: string }>> {
+  async function resolveAuthors(client: FigshareClient, config: FigsharePublishingConfigData, record: RecordModel, context: BindingContext): Promise<Array<{ id?: number | string; name?: string }>> {
     const contributors = getDefaultContributors(config, record);
     if (contributors.length === 0) {
       return [];
     }
 
-    const uniqueContributors =
-      config.authors.uniqueBy === 'none'
-        ? contributors
-        : _.uniqBy(contributors, entry => String(entry[config.authors.uniqueBy] ?? ''));
+    const uniqueContributors = config.authors.uniqueBy === 'none'
+      ? contributors
+      : _.uniqBy(contributors, (entry) => String(entry[config.authors.uniqueBy] ?? ''));
 
     const resolvedAuthors: Array<{ id?: number | string; name?: string }> = [];
     for (const contributor of uniqueContributors.slice(0, config.authors.maxInlineAuthors)) {
@@ -105,8 +90,7 @@ export function createFigshareMetadata(input: FigshareMetadataInput) {
         // The evaluation target is the contributor, so the brand can only come from
         // the context.
         const rawValue = await evaluateBinding(rule.value, contributor as Record<string, unknown>, context);
-        const value =
-          typeof rawValue === 'string' ? applyAuthorLookupTransform(config, rule.matchBy, rawValue) : rawValue;
+        const value = typeof rawValue === 'string' ? applyAuthorLookupTransform(config, rule.matchBy, rawValue) : rawValue;
         if (value == null || value === '') {
           continue;
         }
@@ -120,8 +104,7 @@ export function createFigshareMetadata(input: FigshareMetadataInput) {
       }
 
       if (!matched) {
-        const fallbackName =
-          contributor[config.authors.externalNameField] ?? contributor.text_full_name ?? contributor.name;
+        const fallbackName = contributor[config.authors.externalNameField] ?? contributor.text_full_name ?? contributor.name;
         if (fallbackName != null && fallbackName !== '') {
           resolvedAuthors.push({ name: String(fallbackName) });
         }
@@ -131,11 +114,7 @@ export function createFigshareMetadata(input: FigshareMetadataInput) {
     return resolvedAuthors;
   }
 
-  function matchesLicense(
-    matchBy: FigsharePublishingConfigData['metadata']['license']['matchBy'],
-    rawValue: string,
-    license: FigshareLicense
-  ): boolean {
+  function matchesLicense(matchBy: FigsharePublishingConfigData['metadata']['license']['matchBy'], rawValue: string, license: FigshareLicense): boolean {
     const normalized = rawValue.trim().toLowerCase();
     if (normalized === '') {
       return false;
@@ -144,11 +123,7 @@ export function createFigshareMetadata(input: FigshareMetadataInput) {
       return license.name.trim().toLowerCase() === normalized;
     }
     if (matchBy === 'valueExact') {
-      return (
-        String(license.value ?? license.id ?? '')
-          .trim()
-          .toLowerCase() === normalized
-      );
+      return String(license.value ?? license.id ?? '').trim().toLowerCase() === normalized;
     }
     const candidate = `${license.url ?? ''} ${license.name} ${license.value ?? ''}`.toLowerCase();
     return candidate.includes(normalized);
@@ -179,7 +154,8 @@ export function createFigshareMetadata(input: FigshareMetadataInput) {
   async function buildCategoriesPayload(
     config: FigsharePublishingConfigData,
     recordData: Record<string, unknown>,
-    context: BindingContext
+    context: BindingContext,
+    client?: FigshareClient
   ): Promise<number[]> {
     const binding = config.metadata.categories.source;
 
@@ -192,7 +168,7 @@ export function createFigshareMetadata(input: FigshareMetadataInput) {
 
       let resolution;
       try {
-        resolution = await resolveCrosswalkBinding(binding, recordData, context);
+        resolution = await resolveCrosswalkBinding(binding, recordData, context, { selectableOnly: true });
       } catch (error) {
         throw validationError(
           `Figshare crosswalk category resolution failed: ${error instanceof Error ? error.message : String(error)}`
@@ -201,7 +177,7 @@ export function createFigshareMetadata(input: FigshareMetadataInput) {
 
       if (resolution.historicalTargets.length > 0) {
         const detail = resolution.historicalTargets
-          .map(target => `${target.code} → ${target.sourceId} (${target.categoryId})`)
+          .map((target) => `${target.code} → ${target.sourceId} (${target.categoryId})`)
           .join(', ');
         if (!config.categories.allowUnmapped) {
           throw validationError(`Figshare crosswalk maps to categories removed upstream: ${detail}`);
@@ -209,8 +185,8 @@ export function createFigshareMetadata(input: FigshareMetadataInput) {
         input.log.warn(`Figshare crosswalk omitted historical category targets: ${detail}`);
       }
 
-      if (!config.categories.allowUnmapped && resolution.sourceCodes.length > 0 && resolution.values.length === 0) {
-        throw validationError('No Figshare categories mapped for selected record categories');
+      if (resolution.sourceCodes.length > 0 && resolution.values.length === 0) {
+        throw validationError('No selectable Figshare categories mapped for selected record categories. Choose at least one selectable category.');
       }
       return resolution.values as number[];
     }
@@ -218,16 +194,24 @@ export function createFigshareMetadata(input: FigshareMetadataInput) {
     const rawValue = await evaluateBinding(binding, recordData, context);
     const sourceCodes = toSourceCodeCandidates(rawValue)
       .map(normalizeCategorySourceCode)
-      .filter(sourceCode => sourceCode !== '');
-    const mappedCategories = sourceCodes
-      .map(
-        (sourceCode: string) =>
-          config.categories.mappingTable.find(entry => entry.sourceCode === sourceCode)?.figshareCategoryId
+      .filter((sourceCode) => sourceCode !== '');
+    let mappedCategories = sourceCodes
+      .map((sourceCode: string) =>
+        config.categories.mappingTable.find((entry) => entry.sourceCode === sourceCode)?.figshareCategoryId
       )
       .filter((value): value is number => value != null);
 
-    if (!config.categories.allowUnmapped && sourceCodes.length > 0 && mappedCategories.length === 0) {
-      throw validationError('No Figshare categories mapped for selected record categories');
+    if (client != null && mappedCategories.length > 0) {
+      // Legacy rows carry only IDs. Check the account catalogue at publishing time,
+      // keeping the table's ordering and duplicate behavior. Missing flags (including
+      // IDs absent from the catalogue) retain the normalizer's selectable default.
+      const categories = await client.listAccountCategories();
+      const nonSelectableIds = new Set(categories.filter((category) => category.is_selectable === false).map((category) => Number(category.id)));
+      mappedCategories = mappedCategories.filter((id) => !nonSelectableIds.has(id));
+    }
+
+    if (sourceCodes.length > 0 && mappedCategories.length === 0) {
+      throw validationError('No selectable Figshare categories mapped for selected record categories. Choose at least one selectable category.');
     }
     return mappedCategories;
   }
@@ -267,10 +251,7 @@ export function createFigshareMetadata(input: FigshareMetadataInput) {
     return FORM_VALIDATOR_DOI_REGEXP.test(identifier) ? 'DOI' : 'URL';
   }
 
-  function buildRelatedMaterials(
-    titleValue: unknown,
-    identifierValue: unknown
-  ): NonNullable<FigshareArticlePayload['related_materials']> {
+  function buildRelatedMaterials(titleValue: unknown, identifierValue: unknown): NonNullable<FigshareArticlePayload['related_materials']> {
     const titleItems = toRelatedMaterialItems(titleValue);
     const identifierItems = toRelatedMaterialItems(identifierValue);
     const itemCount = Math.max(titleItems.length, identifierItems.length);
@@ -279,16 +260,10 @@ export function createFigshareMetadata(input: FigshareMetadataInput) {
     for (let index = 0; index < itemCount; index += 1) {
       const titleSource = titleItems[index];
       const identifierSource = identifierItems[index];
-      const title =
-        extractRelatedMaterialValue(titleSource, relatedMaterialTitleKeys) ||
-        (isRelatedMaterialObject(identifierSource)
-          ? extractRelatedMaterialValue(identifierSource, relatedMaterialTitleKeys)
-          : '');
-      const identifier =
-        extractRelatedMaterialValue(identifierSource, relatedMaterialIdentifierKeys) ||
-        (isRelatedMaterialObject(titleSource)
-          ? extractRelatedMaterialValue(titleSource, relatedMaterialIdentifierKeys)
-          : '');
+      const title = extractRelatedMaterialValue(titleSource, relatedMaterialTitleKeys)
+        || (isRelatedMaterialObject(identifierSource) ? extractRelatedMaterialValue(identifierSource, relatedMaterialTitleKeys) : '');
+      const identifier = extractRelatedMaterialValue(identifierSource, relatedMaterialIdentifierKeys)
+        || (isRelatedMaterialObject(titleSource) ? extractRelatedMaterialValue(titleSource, relatedMaterialIdentifierKeys) : '');
       if (title !== '' && identifier !== '') {
         relatedMaterials.push({
           title,
@@ -301,17 +276,8 @@ export function createFigshareMetadata(input: FigshareMetadataInput) {
     return relatedMaterials;
   }
 
-  async function resolveLicense(
-    client: FigshareClient,
-    config: FigsharePublishingConfigData,
-    record: RecordModel,
-    context: BindingContext
-  ): Promise<unknown> {
-    const licenseValue = await evaluateBinding(
-      config.metadata.license.source,
-      record as Record<string, unknown>,
-      context
-    );
+  async function resolveLicense(client: FigshareClient, config: FigsharePublishingConfigData, record: RecordModel, context: BindingContext): Promise<unknown> {
+    const licenseValue = await evaluateBinding(config.metadata.license.source, record as Record<string, unknown>, context);
     if (licenseValue == null || licenseValue === '') {
       if (config.metadata.license.required) {
         throw validationError('Figshare license is required');
@@ -326,12 +292,10 @@ export function createFigshareMetadata(input: FigshareMetadataInput) {
       figshareLicenseCache.set(cacheKey, availableLicenses);
     }
     if (!Array.isArray(availableLicenses) || availableLicenses.length === 0) {
-      throw validationError(
-        `Unable to resolve Figshare license '${licenseValue}' because no licenses were returned by Figshare`
-      );
+      throw validationError(`Unable to resolve Figshare license '${licenseValue}' because no licenses were returned by Figshare`);
     }
 
-    const matched = availableLicenses.find(license =>
+    const matched = availableLicenses.find((license) =>
       matchesLicense(config.metadata.license.matchBy, String(licenseValue), license)
     );
     if (matched == null) {
@@ -358,15 +322,8 @@ export function createFigshareMetadata(input: FigshareMetadataInput) {
         if (validation.type === 'required' && (value == null || value === '')) {
           throw validationError(`Figshare custom field '${customField.figshareField}' is required`);
         }
-        if (
-          validation.type === 'maxLength' &&
-          typeof value === 'string' &&
-          validation.value != null &&
-          value.length > validation.value
-        ) {
-          throw validationError(
-            `Figshare custom field '${customField.figshareField}' exceeds max length ${validation.value}`
-          );
+        if (validation.type === 'maxLength' && typeof value === 'string' && validation.value != null && value.length > validation.value) {
+          throw validationError(`Figshare custom field '${customField.figshareField}' exceeds max length ${validation.value}`);
         }
         if (validation.type === 'url' && typeof value === 'string' && value !== '' && !/^https?:\/\//i.test(value)) {
           throw validationError(`Figshare custom field '${customField.figshareField}' must be a URL`);
@@ -378,11 +335,12 @@ export function createFigshareMetadata(input: FigshareMetadataInput) {
     }
   }
 
-  async function buildMetadataPayload(
-    config: FigsharePublishingConfigData,
-    record: RecordModel,
-    client?: FigshareClient
-  ): Promise<FigshareArticlePayload> {
+  /**
+   * A client is always supplied by the publishing runtime. Without one, this helper
+   * can build a local preview but cannot check legacy mapping IDs for selectability.
+   * Crosswalk publishing uses the mirrored flags in either case.
+   */
+  async function buildMetadataPayload(config: FigsharePublishingConfigData, record: RecordModel, client?: FigshareClient): Promise<FigshareArticlePayload> {
     const recordData = record as Record<string, unknown>;
     // Built once: resolveBrandId hits BrandingService, and every binding shares it.
     const bindingContext = createBindingContext(record);
@@ -390,7 +348,7 @@ export function createFigshareMetadata(input: FigshareMetadataInput) {
       title: await evaluateBinding(config.metadata.title, recordData, bindingContext),
       description: await evaluateBinding(config.metadata.description, recordData, bindingContext),
       keywords: await evaluateBinding(config.metadata.keywords, recordData, bindingContext),
-      defined_type: config.article.itemType,
+      defined_type: config.article.itemType
     };
 
     if (config.article.groupId != null) {
@@ -402,12 +360,11 @@ export function createFigshareMetadata(input: FigshareMetadataInput) {
       payload.funding = funding;
     }
 
-    payload.categories = await buildCategoriesPayload(config, recordData, bindingContext);
+    payload.categories = await buildCategoriesPayload(config, recordData, bindingContext, client);
 
-    const licenseValue =
-      client == null
-        ? await evaluateBinding(config.metadata.license.source, recordData, bindingContext)
-        : await resolveLicense(client, config, record, bindingContext);
+    const licenseValue = client == null
+      ? await evaluateBinding(config.metadata.license.source, recordData, bindingContext)
+      : await resolveLicense(client, config, record, bindingContext);
     if (licenseValue != null && licenseValue !== '') {
       payload.license = licenseValue;
     }
@@ -432,11 +389,7 @@ export function createFigshareMetadata(input: FigshareMetadataInput) {
     if (config.metadata.customFields.length > 0) {
       const customFieldsPayload: Record<string, unknown> = {};
       for (const customField of config.metadata.customFields) {
-        customFieldsPayload[customField.figshareField] = await evaluateBinding(
-          customField.value,
-          recordData,
-          bindingContext
-        );
+        customFieldsPayload[customField.figshareField] = await evaluateBinding(customField.value, recordData, bindingContext);
       }
       payload.custom_fields = customFieldsPayload;
     }
@@ -445,12 +398,7 @@ export function createFigshareMetadata(input: FigshareMetadataInput) {
     return payload;
   }
 
-  async function syncMetadataPhase(
-    client: FigshareClient,
-    config: FigsharePublishingConfigData,
-    record: RecordModel,
-    plan: FigsharePublicationPlan
-  ): Promise<FigshareArticle> {
+  async function syncMetadataPhase(client: FigshareClient, config: FigsharePublishingConfigData, record: RecordModel, plan: FigsharePublicationPlan): Promise<FigshareArticle> {
     const payload = await buildMetadataPayload(config, record, client);
     if (plan.action === 'create') {
       return client.createArticle(payload);
@@ -465,9 +413,8 @@ export function createFigshareMetadata(input: FigshareMetadataInput) {
     }
     return {
       ...article,
-      id: articleId,
+      id: articleId
     };
   }
-
   return { buildMetadataPayload, syncMetadataPhase };
 }
