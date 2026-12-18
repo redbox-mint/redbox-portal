@@ -12,6 +12,8 @@ export interface ApiValidationIssue {
 export interface ApiValidationResult {
   valid: boolean;
   issues: ApiValidationIssue[];
+  /** The strict schema output, including normalised fields such as trimmed reasons. */
+  parsedBody?: unknown;
 }
 
 export interface ApiValidationOptions {
@@ -49,7 +51,7 @@ function validateSource(
   schema: ZodType | undefined,
   prefix: string,
   issues: ApiValidationIssue[]
-): void {
+): unknown {
   if (!schema) {
     return;
   }
@@ -57,7 +59,9 @@ function validateSource(
   const result = schema.safeParse(value);
   if (!result.success) {
     addZodIssues(prefix, result.error.issues, issues);
+    return;
   }
+  return result.data;
 }
 
 function validateFiles(
@@ -138,15 +142,25 @@ export function validateApiRequest(
   validateSource(req, request, 'query', request.query, 'query', issues);
   validateSource(req, request, 'headers', request.headers, 'headers', issues);
 
+  if (request.strictInput && !request.body) {
+    // Skipper skips GET bodies. Check the HTTP framing even when req.body is empty.
+    const length = getHeaderValue(req, 'content-length');
+    const framed = getHeaderValue(req, 'transfer-encoding') != null ||
+      (length != null && (typeof length !== 'string' || !/^0+$/.test(length)));
+    if (framed || (req.body != null && (!isRecord(req.body) || Object.keys(req.body).length))) {
+      issues.push({ path: 'body', message: 'Body is not allowed' });
+    }
+  }
   if (request.body?.required && buildRequestSourceInput(req, request, 'body') == null) {
     issues.push({ path: 'body', message: 'Body is required' });
   }
+  let parsedBody: unknown;
   if (request.body?.content) {
     const contentTypes = Object.keys(request.body.content);
     const contentType = getBodyContentType(req, contentTypes);
     const schema = contentType ? request.body.content[contentType]?.schema : undefined;
     if (schema) {
-      validateSource(req, request, 'body', schema, 'body', issues);
+      parsedBody = validateSource(req, request, 'body', schema, 'body', issues);
     }
   }
 
@@ -155,7 +169,7 @@ export function validateApiRequest(
     validateFiles(files, request.files, issues);
   }
 
-  return { valid: issues.length === 0, issues };
+  return { valid: issues.length === 0, issues, ...(request.strictInput ? { parsedBody } : {}) };
 }
 
 export interface ValidatedApiRequest {
@@ -192,7 +206,7 @@ export function validateApiRouteRequest(
     params: extracted.params,
     query: extracted.query,
     headers: extracted.headers,
-    body: extracted.body,
+    body: route.request?.strictInput ? validation.parsedBody : extracted.body,
     files: options.files ?? extracted.files,
   };
 }

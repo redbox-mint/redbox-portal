@@ -3,17 +3,20 @@ import { pathToFileURL } from 'node:url';
 import {
   ConfigurationError,
   isConfigurationObject,
+  own,
+  ownOptions,
   resolveStartupConfiguration,
   type ConfigurationLayer,
   type StartupConfigurationOptions,
 } from './resolution';
 
-async function load(file: string | undefined, source: string): Promise<ConfigurationLayer | undefined> {
+async function load(file: unknown, source: string): Promise<ConfigurationLayer | undefined> {
   if (file === undefined) return;
+  if (typeof file !== 'string' || !file.trim()) throw new ConfigurationError(source, 'root', 'invalid file');
   let values: unknown;
   try {
     const loaded: Record<string, unknown> = await import(pathToFileURL(path.resolve(file)).href);
-    values = loaded.default;
+    values = own(loaded, 'default', source);
   } catch {
     throw new ConfigurationError(source, 'root', 'cannot asynchronously load the selected configuration module');
   }
@@ -28,8 +31,9 @@ export async function loadStartupConfiguration<T extends Record<string, unknown>
     readonly files?: { readonly application?: string; readonly environment?: string; readonly local?: string };
   }
 ): Promise<Readonly<T>> {
-  const application = await load(options.files?.application, 'application file');
-  const environment = await load(options.files?.environment, 'selected environment file');
-  const local = await load(options.files?.local, 'local file');
+  options = ownOptions(options, 'startup');
+  const application = await load(own(options.files ?? {}, 'application', 'files'), 'application file');
+  const environment = await load(own(options.files ?? {}, 'environment', 'files'), 'selected environment file');
+  const local = await load(own(options.files ?? {}, 'local', 'files'), 'local file');
   return resolveStartupConfiguration({ ...options, application, environment, local });
 }

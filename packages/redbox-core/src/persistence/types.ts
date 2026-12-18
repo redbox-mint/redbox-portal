@@ -15,13 +15,20 @@ export type PersistenceGroup =
   | 'identity'
   | 'vocabulary'
   | 'branding'
+  | 'email'
+  | 'generation-profile'
+  | 'generation-run'
+  | 'generation-provenance'
+  | 'knowledge'
+  | 'generation-model'
+  | 'rendition-job'
+  | 'export-job'
+  | 'saved-grid'
   | 'storage';
 
 /** A resource must stop accepting work and await in-flight work before pools close. */
 export interface PersistenceResource {
-  /** Synchronously close producer admission. Must be idempotent and must not release dependencies. */
   quiesce?(): void;
-  /** Absolute stop deadline, when called by the application. Native transports may terminate at it. */
-  drain?(options?: { deadline?: number }): Promise<void>;
+  drain?(options: { deadline?: number }): Promise<void>;
   close(): Promise<void>;
 }

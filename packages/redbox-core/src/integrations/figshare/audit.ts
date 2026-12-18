@@ -1,3 +1,5 @@
+import { summarizeFigshareError } from '../../services/figshare-v2/audit';
+import { sanitizeFigshareText } from '../../services/figshare-v2/diagnostics';
 import type { IntegrationAuditContext, Services as Audits } from '../../queries/IntegrationAudits';
 import { IntegrationAuditAction, IntegrationAuditName } from '../../model/storage/IntegrationAuditModel';
 import type { FigshareRunContext } from '../../services/figshare-v2/types';
@@ -31,11 +33,20 @@ export function createFigshareAudit(
   const completeFigshareAudit = (
     context: IntegrationAuditContext | null | undefined,
     details: Record<string, unknown>
-  ) => service?.completeAudit?.(context, details);
+  ): void | Promise<void> => service?.completeAudit?.(context, details);
   const failFigshareAudit = (
     context: IntegrationAuditContext | null | undefined,
     error: unknown,
     details: Record<string, unknown>
-  ) => service?.failAudit?.(context, error, details);
+  ): void | Promise<void> => {
+    const summary = summarizeFigshareError(error);
+    return service?.failAudit?.(context, error, {
+      ...details,
+      message: sanitizeFigshareText(details.message) ?? summary.errorDetail,
+      errorDetail: summary.errorDetail,
+      httpStatusCode: summary.statusCode ?? details.httpStatusCode,
+      responseSummary: { ...(details.responseSummary as Record<string, unknown> ?? {}), error: summary.responseSummary },
+    });
+  };
   return { startFigshareAudit, completeFigshareAudit, failFigshareAudit };
 }

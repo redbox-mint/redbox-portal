@@ -1,11 +1,14 @@
 import assert from 'node:assert/strict';
+import { Router } from 'express';
+import type { Server } from 'node:http';
 import {
   bindExtensionFactory,
+  bindExtensionWork,
+  type ExtensionBindings,
   composeExtensionApplication,
   resolveExtensions,
   type ExtensionProvider,
 } from '../../src/extensions';
-import { ExpressHost } from '../../src/http/express';
 
 describe('owned extension composition', () => {
   it('never constructs the discarded factory and isolates winner instances across applications', async () => {
@@ -72,53 +75,51 @@ describe('owned extension composition', () => {
     await compositions[1].application.stop();
     assert.deepEqual(closed, [1, 2]);
   });
-  it('prepares one server, applies policy and middleware, activates explicitly and retries retained cleanup', async () => {
+  function fixture(failPrepare = false) {
     const events: string[] = [];
-    let failClose = true;
-    let attached: unknown;
+    const server = {} as Server;
+    let failClose = !failPrepare;
+    const record = (name: string) => async () => {
+      events.push(name);
+    };
     const resolved = resolveExtensions([
+      {
+        name: 'core',
+        root: '.',
+        declaration: {
+          apiVersion: 1,
+          modules: [{ name: 'storage', create: () => ({ initialize: record('storage'), close: record('release') }) }],
+          bootstrap: [{ name: 'seed', requires: ['storage'], run: record('seed') }],
+        },
+      },
       {
         name: 'hook',
         root: '.',
         declaration: {
           apiVersion: 1,
-          handlers: [
-            {
-              name: 'read',
-              create: () => (_req, res) => {
-                res.json({ ok: true });
-              },
-            },
-            {
-              name: 'before',
-              create: () => (_req, _res, next) => {
-                events.push('middleware');
-                next();
-              },
-            },
-          ],
-          middleware: [{ name: 'before', stage: 'beforeRoutes', handler: 'before' }],
-          routes: [{ name: 'read', method: 'get', path: '/hook', handler: 'read', access: ['isAdmin'] }],
+          bootstrap: [{ name: 'extension', requires: ['storage'], run: record('extension') }],
           integrations: [
             {
               name: 'native',
+              requires: ['storage'],
               create: () => ({
-                initialize: async () => {
-                  events.push('initialize');
-                },
-                prepare: async server => {
-                  attached = server;
+                initialize: record('init'),
+                prepare: async attached => {
+                  assert.equal(attached, server);
                   events.push('prepare');
+                  if (failPrepare) throw Error('prepare failed');
                 },
-                activate: async () => {
-                  events.push('activate');
+                activate: record('activate'),
+                quiesce: () => {
+                  events.push('quiet');
                 },
-                drain: async () => {
-                  events.push('drain');
-                },
+                drain: record('drain'),
                 close: async () => {
-                  if (failClose) throw new Error('retained');
                   events.push('close');
+                  if (failClose) {
+                    failClose = false;
+                    throw Error('retry');
+                  }
                 },
               }),
             },
@@ -126,91 +127,66 @@ describe('owned extension composition', () => {
         },
       },
     ]);
-    assert.throws(
-      () =>
-        composeExtensionApplication({ config: {}, log: console }, resolved, {
-          module: () => () => {
-            throw new Error('unused');
-          },
-        }),
-      /bind HTTP/
-    );
-    const composition = composeExtensionApplication({ config: {}, log: console }, resolved, {
-      module: () => () => {
-        throw new Error('unused');
-      },
-      handler: item => bindExtensionFactory(item.declaration, undefined),
+    const bindings: ExtensionBindings = {
+      module: item => bindExtensionFactory(item.declaration, undefined),
       integration: item => bindExtensionFactory(item.declaration, undefined),
-      policies: names => (_req, _res, next) => {
-        assert.deepEqual(names, ['isAdmin']);
-        events.push('policy');
-        next();
-      },
-    });
-    const host = new ExpressHost(composition.application, {
-      hostname: '127.0.0.1',
-      port: 0,
-      prepare: composition.prepare,
-    });
-    await host.initialize();
-    assert.ok(attached);
-    assert.deepEqual(events, ['initialize', 'prepare']);
-    const url = `http://127.0.0.1:${host.address()!.port}/hook`;
-    assert.equal((await fetch(url)).status, 503);
-    await host.activate();
-    assert.deepEqual(await (await fetch(url)).json(), { ok: true });
-    assert.deepEqual(events.slice(-3), ['activate', 'middleware', 'policy']);
-    await assert.rejects(host.stop(), /cleanup|resource/i);
-    assert.equal(host.status().ready, false);
-    assert.equal(host.status().application.cleanupPending, true);
-    failClose = false;
-    await host.stop();
-    assert.equal(host.status().stopped, true);
-    assert.equal(events.at(-1), 'close');
+      work: item => bindExtensionWork(item.declaration, undefined),
+    };
+    const compose = (selected = bindings) =>
+      composeExtensionApplication({ config: {}, log: console }, resolved, selected, {
+        preparePersistence: record('persistence'),
+        coreBootstrap: [{ name: 'first', run: record('first') }],
+        postBootstrap: [{ name: 'last', run: record('last') }],
+      });
+    return { events, server, bindings, compose };
+  }
+
+  it('shares preparation and retries retained integration cleanup after quiescence and drain', async () => {
+    const { compose, events, server } = fixture();
+    const { application, prepare } = compose();
+    const router = Router();
+    await assert.rejects(prepare(router, server), /initialize/);
+    assert.deepEqual([...events], []);
+    await application.initialize();
+    assert.deepEqual(events, ['persistence', 'storage', 'init', 'first', 'seed', 'extension', 'last']);
+    const attempt = prepare(router, server);
+    assert.equal(attempt, prepare(router, server));
+    await attempt;
+    assert.equal(application.status().ready, false);
+    await application.activate();
+    assert.equal(application.status().ready, true);
+    await assert.rejects(application.stop());
+    assert.equal(application.status().cleanupPending, true);
+    await application.stop();
+    assert.equal(application.status().cleanupPending, false);
+    assert.deepEqual(events.slice(7, 9), ['prepare', 'activate']);
+    assert(events.indexOf('quiet') > events.indexOf('activate'));
+    assert(events.indexOf('quiet') < events.indexOf('drain'));
+    assert(events.indexOf('drain') < events.indexOf('close'));
+    assert.equal(events.filter(event => event === 'close').length, 2);
+    assert.equal(events.filter(event => event === 'release').length, 1);
   });
-  it('cleans acquired integrations after preparation failure without activation', async () => {
-    let closed = 0,
-      activated = 0;
-    const resolved = resolveExtensions([
-      {
-        name: 'hook',
-        root: '.',
-        declaration: {
-          apiVersion: 1,
-          integrations: [
-            {
-              name: 'native',
-              create: () => ({
-                initialize: async () => {},
-                prepare: async () => {
-                  throw new Error('prepare failure');
-                },
-                activate: async () => {
-                  activated++;
-                },
-                close: async () => {
-                  closed++;
-                },
-              }),
-            },
-          ],
-        },
-      },
-    ]);
-    const composition = composeExtensionApplication({ config: {}, log: console }, resolved, {
-      module: () => () => {
-        throw new Error('unused');
-      },
-      integration: item => bindExtensionFactory(item.declaration, undefined),
-    });
-    const host = new ExpressHost(composition.application, {
-      hostname: '127.0.0.1',
-      port: 0,
-      prepare: composition.prepare,
-    });
-    await assert.rejects(host.initialize(), /prepare failure/);
-    assert.equal(closed, 1);
-    assert.equal(activated, 0);
-    assert.equal(host.status().listening, false);
+  it('blocks activation after failed preparation and leaves cleanup to the caller', async () => {
+    const { compose, events, server } = fixture(true);
+    const { application, prepare } = compose();
+    await application.initialize();
+    try {
+      await assert.rejects(prepare(Router(), server), /prepare failed/);
+      await assert.rejects(application.activate());
+      assert.equal(application.status().ready, false);
+      assert(!events.includes('activate'));
+      assert(!events.includes('close'));
+    } finally {
+      await application.stop();
+    }
+    assert(events.includes('close'));
   });
+  for (const key of ['module', 'integration', 'work'] as const) {
+    it('rejects absent or invalid ' + key + ' bindings before persistence', () => {
+      const { compose, bindings, events } = fixture();
+      assert.throws(() => compose({ ...bindings, [key]: undefined }), /bind/);
+      assert.throws(() => compose({ ...bindings, [key]: () => null }), /function/);
+      assert.deepEqual([...events], []);
+    });
+  }
 });

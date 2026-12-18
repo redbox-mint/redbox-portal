@@ -21,7 +21,8 @@ export interface CrosswalkResolver {
     crosswalkId: string;
     sourceVocabularyId: string;
     codes: string[];
-    outputs: 'categoryId' | 'label' | 'sourceId';
+    outputs: CrosswalkBinding['outputs'];
+    selectableOnly?: boolean;
   }) => Promise<{
     values: Array<number | string>;
     normalizedCodes: string[];
@@ -44,12 +45,14 @@ export function createFigshareBindings(input: FigshareBindingInput) {
    * through the approved revision of the configured crosswalk.
    *
    * Returns the full resolution rather than just the values, because the categories
-   * payload has to enforce `allowUnmapped` against the historical targets.
+   * payload has to enforce `allowUnmapped` against the historical targets. Only
+   * article-category publishing opts into filtering non-selectable targets.
    */
   async function resolveCrosswalkBinding(
     binding: CrosswalkBinding,
     target: AnyRecord,
-    context?: BindingContext
+    context?: BindingContext,
+    options: { selectableOnly?: boolean } = {}
   ): Promise<CrosswalkBindingResult> {
     // Config arrives as JSON, so the type-level ban on nesting needs a runtime guard.
     if (String((binding.source as { kind?: unknown } | undefined)?.kind ?? '') === 'crosswalk') {
@@ -85,6 +88,7 @@ export function createFigshareBindings(input: FigshareBindingInput) {
       codes: sourceCodes,
       // `||` not `??`: an unset select in the config editor arrives as an empty string.
       outputs: binding.outputs || 'categoryId',
+      ...(options.selectableOnly === true ? { selectableOnly: true } : {})
     });
 
     return { ...resolution, sourceCodes };
@@ -128,7 +132,7 @@ export function createFigshareBindings(input: FigshareBindingInput) {
       if (resolution.historicalTargets.length > 0) {
         input.log.warn(
           `Figshare crosswalk binding omitted historical targets: ${resolution.historicalTargets
-            .map(historicalTarget => `${historicalTarget.code} → ${historicalTarget.sourceId}`)
+            .map((historicalTarget) => `${historicalTarget.code} → ${historicalTarget.sourceId}`)
             .join(', ')}`
         );
       }
@@ -140,6 +144,5 @@ export function createFigshareBindings(input: FigshareBindingInput) {
 
     throw new Error(`Unsupported Figshare binding kind '${String((binding as { kind?: unknown }).kind)}'`);
   }
-
   return { validateHandlebarsTemplate, resolveCrosswalkBinding, evaluateBinding };
 }

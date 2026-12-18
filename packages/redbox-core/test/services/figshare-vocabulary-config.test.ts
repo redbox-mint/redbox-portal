@@ -1,12 +1,10 @@
-const collaborators: any = {};
-let environment: any;
 import * as sinon from 'sinon';
 import { createRequire } from 'node:module';
 
 const testRequire = createRequire(__filename);
-const { restoreRepositoryFixtures, createDomainFixture, installRepositoryFixtures } = testRequire('./testHelper');
-let resolveFigshareVocabularyConfig: any;
-let createBindingContext: any, resolveBrandId: any;
+const { cleanupServiceTestGlobals, createMockSails, setupServiceTestGlobals } = testRequire('./testHelper');
+const { resolveFigshareVocabularyConfig } = testRequire('../../src/services/figshare-v2/config');
+const { createBindingContext, resolveBrandId } = testRequire('../../src/services/figshare-v2/context');
 
 let expect!: Chai.ExpectStatic;
 
@@ -29,24 +27,20 @@ describe('figshare-v2 vocabulary configuration', function () {
   }
 
   beforeEach(function () {
-    environment = createDomainFixture();
-    environment.config.figshareDev = { enabled: false, mode: 'live' };
-    installRepositoryFixtures();
-
+    const mockSails = createMockSails();
+    mockSails.config.figshareDev = { enabled: false, mode: 'live' };
+    setupServiceTestGlobals(mockSails);
+    ({ ServiceExports } = testRequire('../../src/services'));
 
     appConfigStub = sinon.stub().callsFake((brand: string) => (brand === 'unknown-brand' ? undefined : brandConfig()));
-    const configuration = require('../../src/integrations/figshare/config').createFigshareConfiguration({ configuration: name => appConfigStub(name), brandById: id => collaborators.BrandingService?.getBrandById?.(id), brandByName: name => collaborators.BrandingService?.getBrand?.(name), get development() { return environment.config.figshareDev ?? { enabled: false, mode: 'live' }; }, get environment() { return environment.config.environment; }, log: environment.log });
-    resolveFigshareVocabularyConfig = configuration.resolveFigshareVocabularyConfig;
-    const context = require('../../src/integrations/figshare/context').createFigshareContext({ brandName: configuration.getBrandName, branding: { getBrandById: id => collaborators.BrandingService?.getBrandById?.(id), getBrand: name => collaborators.BrandingService?.getBrand?.(name) } });
-    createBindingContext = context.createBindingContext;
-    resolveBrandId = context.resolveBrandId;
+    sinon.stub(ServiceExports, 'AppConfigService').get(() => ({ getAppConfigurationForBrand: appConfigStub }));
   });
 
   afterEach(function () {
     sinon.restore();
-    restoreRepositoryFixtures();
-    delete collaborators.BrandingService;
-    delete collaborators.AppConfigService;
+    cleanupServiceTestGlobals();
+    delete (global as any).BrandingService;
+    delete (global as any).AppConfigService;
   });
 
   describe('resolveFigshareVocabularyConfig', function () {
@@ -81,15 +75,15 @@ describe('figshare-v2 vocabulary configuration', function () {
 
     it('returns null when no app config service is available', function () {
       sinon.restore();
-      appConfigStub.returns(undefined);
+      sinon.stub(ServiceExports, 'AppConfigService').get(() => undefined);
 
       expect(resolveFigshareVocabularyConfig('default')).to.equal(null);
     });
 
-    it('uses explicitly supplied configuration independently of module service registries', function () {
+    it('uses the lifted global service when a peer module has an empty service registry', function () {
       sinon.restore();
-      appConfigStub.returns(brandConfig());
-      collaborators.AppConfigService = { getAppConfigurationForBrand: appConfigStub };
+      sinon.stub(ServiceExports, 'AppConfigService').get(() => undefined);
+      (global as any).AppConfigService = { getAppConfigurationForBrand: appConfigStub };
 
       const config = resolveFigshareVocabularyConfig('default');
 
@@ -138,7 +132,7 @@ describe('figshare-v2 vocabulary configuration', function () {
     });
 
     it('switches to the fixture runtime when figshareDev is in fixture mode', function () {
-      environment.config.figshareDev = {
+      (global as any).sails.config.figshareDev = {
         enabled: true,
         mode: 'fixture',
         fixtures: { categories: [{ id: 1 }] },
@@ -151,8 +145,8 @@ describe('figshare-v2 vocabulary configuration', function () {
     });
 
     it('never uses the fixture runtime in production', function () {
-      environment.config.environment = 'production';
-      environment.config.figshareDev = { enabled: true, mode: 'fixture', fixtures: { categories: [] } };
+      (global as any).sails.config.environment = 'production';
+      (global as any).sails.config.figshareDev = { enabled: true, mode: 'fixture', fixtures: { categories: [] } };
 
       const config = resolveFigshareVocabularyConfig('default');
 
@@ -161,7 +155,7 @@ describe('figshare-v2 vocabulary configuration', function () {
     });
 
     it('treats a missing figshareDev block as live', function () {
-      delete environment.config.figshareDev;
+      delete (global as any).sails.config.figshareDev;
 
       expect(resolveFigshareVocabularyConfig('default').runtime.mode).to.equal('live');
     });
@@ -178,7 +172,7 @@ describe('figshare-v2 vocabulary configuration', function () {
     });
 
     it('keeps a value that already resolves as a brand id', function () {
-      collaborators.BrandingService = {
+      (global as any).BrandingService = {
         getBrandById: sinon.stub().withArgs('brand-1').returns({ id: 'brand-1' }),
         getBrand: sinon.stub().returns(undefined),
       };
@@ -187,7 +181,7 @@ describe('figshare-v2 vocabulary configuration', function () {
     });
 
     it('translates a brand name to its id', function () {
-      collaborators.BrandingService = {
+      (global as any).BrandingService = {
         getBrandById: sinon.stub().returns(undefined),
         getBrand: sinon.stub().returns({ id: 'brand-1' }),
       };
@@ -196,7 +190,7 @@ describe('figshare-v2 vocabulary configuration', function () {
     });
 
     it('falls back to the branding field and returns the raw value for an unknown brand', function () {
-      collaborators.BrandingService = {
+      (global as any).BrandingService = {
         getBrandById: sinon.stub().returns(undefined),
         getBrand: sinon.stub().returns(undefined),
       };

@@ -1,3 +1,14 @@
+import { Decimal128, type Db, type Document, type WithId } from 'mongodb';
+import { MongoAndExpr, MongoExprFilter } from '@prisma/orm-mongo/query-ast';
+import { FigshareBindingConflict } from '../../services/figshare-v2/sync-store';
+import { FigshareRepairRequired } from '../../services/figshare-v2/execution';
+import {
+  bindingKeys,
+  canonicalArticleId,
+  figshareArticleReference,
+  invalidArticleReason,
+} from '../../services/figshare-v2/binding-identity';
+import { bindingDuplicate, blockedBinding, conflictMessage, readState, storedState, usable } from './bindings';
 import type { CorePrismaClient } from '../prisma/client';
 import { prismaCommand } from '../prisma/documents';
 import { prismaModelValues } from '../prisma/modelValues';
@@ -23,17 +34,35 @@ const emptyWork = (): FigshareWork => ({
   requestedBy: '',
 });
 /** All compound mutations use revision CAS; workers additionally match an unexpired owner. */
-export function prismaFigshareRepository(client: CorePrismaClient): FigshareSyncRepository {
+export function prismaFigshareRepository(client: CorePrismaClient, db: Db): FigshareSyncRepository {
+  // Only physical BSON identity, server-side review and legacy reference predicates
+  // need driver options unavailable through the model codecs.
+  const physical = () => db.collection<FigshareSyncModel>('figsharesync');
+  const legacyIds = new WeakSet<FigshareSyncModel>();
+  const reviews = new WeakMap<FigshareSyncModel, WithId<FigshareSyncModel>>();
+  const leaseFilter = (filter: Document, comparison: '$gt' | '$lte') =>
+    MongoAndExpr.of([
+      prismaModelFilter({ ...usable, ...filter }),
+      MongoExprFilter.of(Op.of(comparison, [Ref.of('leaseUntil'), Op.of('$toLong', Ref.of('$NOW'))])),
+    ]);
   const operation = async <T>(operation: () => Promise<T>): Promise<T> => {
     try {
       return await operation();
     } catch (error) {
       if (error instanceof PersistenceError) throw error;
-      if (error && typeof error === 'object' && 'code' in error && error.code === 11000)
-        throw new PersistenceError(
-          'E_UNIQUE',
-          'Figshare duplicate key: OID or exclusive namespace/article binding conflict.'
-        );
+      if (bindingDuplicate(error)) throw new FigshareBindingConflict();
+      if (
+        error &&
+        typeof error === 'object' &&
+        'code' in error &&
+        error.code === 11000 &&
+        'keyPattern' in error &&
+        error.keyPattern &&
+        typeof error.keyPattern === 'object' &&
+        'oid' in error.keyPattern &&
+        Object.keys(error.keyPattern).length === 1
+      )
+        throw new PersistenceError('E_UNIQUE', 'Figshare duplicate key: OID already exists.');
       throw new PersistenceError(
         'figshare-operation',
         'Figshare durable state operation failed. Re-read durable state before retrying an unknown outcome.'
@@ -101,23 +130,24 @@ export function prismaFigshareRepository(client: CorePrismaClient): FigshareSync
         'Figshare lease and dispatch durations require positive milliseconds.'
       );
   };
+  const initialState = (oid: string, brandId: string): FigshareSyncModel => ({
+    oid,
+    brandId,
+    revision: 0,
+    importedGeneration: 0,
+    work: { sync: emptyWork(), cleanup: emptyWork(), observe: emptyWork() },
+    nextActionAt: null,
+    dispatchUntil: 0,
+    leaseOwner: null,
+    leaseUntil: 0,
+    receipts: [],
+    checkpoints: {},
+    status: 'queued',
+  });
   const repository: FigshareSyncRepository = {
     async assertReady() {},
     async initialise(oid: string, brandId: string): Promise<void> {
-      const initial: FigshareSyncModel = {
-        oid,
-        brandId,
-        revision: 0,
-        importedGeneration: 0,
-        work: { sync: emptyWork(), cleanup: emptyWork(), observe: emptyWork() },
-        nextActionAt: null,
-        dispatchUntil: 0,
-        leaseOwner: null,
-        leaseUntil: 0,
-        receipts: [],
-        checkpoints: {},
-        status: 'queued',
-      };
+      const initial = initialState(oid, brandId);
       validateState(initial);
       try {
         await operation(() =>
@@ -132,7 +162,7 @@ export function prismaFigshareRepository(client: CorePrismaClient): FigshareSync
       if (saved?.brandId !== brandId)
         throw new Error('Figshare record brand changed; administrative reconciliation required');
     },
-    async get(oid: string): Promise<FigshareSyncModel | null> {
+    async get(oid: string, mode?: 'inspection'): Promise<FigshareSyncModel | null> {
       identity(oid);
       // Whole-state CAS needs the physical field presence; an ORM read would turn
       // absent optional fields into null and a replacement would store those nulls.
@@ -153,26 +183,104 @@ export function prismaFigshareRepository(client: CorePrismaClient): FigshareSync
         )
       );
       if (!row) return null;
-      validateState(row.state as FigshareSyncModel);
-      return row.state as FigshareSyncModel;
+      const state = row.state as FigshareSyncModel;
+      if ([state.articleId, state.binding?.articleId].some(id => id != null && typeof id !== 'string'))
+        legacyIds.add(state);
+      readState(state);
+      // Decimal128 cannot establish file identity. Preserve distinct evidence for the
+      // snapshot while keeping the panel read-only and normal writes strictly JSON.
+      if (mode === 'inspection' && Array.isArray(state.receipts)) {
+        for (const receipt of state.receipts) {
+          const id: unknown = receipt?.fileId;
+          if (id instanceof Decimal128) receipt.fileId = JSON.stringify(id.toJSON());
+        }
+      }
+      // Quarantine may retain non-JSON legacy BSON identifiers. Never write such a row.
+      if (state.bindingConflict && legacyIds.has(state)) {
+        // Only the quarantined ID fields may hold unsupported BSON.
+        const copy = { ...state };
+        delete copy.articleId;
+        if (copy.binding) {
+          copy.binding = { ...copy.binding };
+          delete copy.binding.articleId;
+        }
+        validateState(copy);
+      } else validateState(state);
+      return state;
     },
-    async change(oid: string, fn: (state: FigshareSyncModel) => void, owner?: string): Promise<FigshareSyncModel> {
+    async change(
+      oid: string,
+      fn: (state: FigshareSyncModel) => void | Promise<void>,
+      owner?: string,
+      reviewed?: FigshareSyncModel
+    ): Promise<FigshareSyncModel> {
       if (owner !== undefined) identity(owner);
+      const snapshot = reviewed && reviews.get(reviewed);
+      if (reviewed && (!owner || !snapshot || snapshot.oid !== oid || snapshot.leaseOwner !== owner))
+        throw new FigshareLeaseLost();
       for (let attempt = 0; attempt < 30; attempt++) {
         const state = await repository.get(oid);
+        if (reviewed) await repository.assertOwner(oid, owner!);
+        if (state?.bindingConflict) throw new Error(conflictMessage);
         if (!state) throw new Error(`Missing Figshare state for ${oid}`);
         if (owner && (state.leaseOwner !== owner || state.leaseUntil <= Date.now())) throw new FigshareLeaseLost();
         const revision = state.revision;
         const brand = state.brandId;
-        fn(state);
+        const previous = bindingKeys(state);
+        if (previous.bindingConflict) throw new FigshareRepairRequired(invalidArticleReason);
+        const original = legacyIds.has(state)
+          ? await operation(() =>
+              physical().findOne(
+                { oid, revision },
+                {
+                  projection: { articleId: 1, 'binding.articleId': 1 },
+                  promoteValues: false,
+                }
+              )
+            )
+          : null;
+        if (legacyIds.has(state) && !original) continue;
+        await fn(state);
+        plain(state);
         if (state.oid !== oid || state.brandId !== brand || state.revision !== revision)
           throw new PersistenceError(
             'invalid-figshare',
             'Figshare identity, brand and revision are immutable during a state change.'
           );
+        delete state.namespaceKey;
+        delete state.articleKey;
+        const keys = bindingKeys(state);
+        if (
+          keys.bindingConflict &&
+          !keys.articleKey &&
+          [state.articleId, state.binding?.articleId].some(id => id != null && !canonicalArticleId(id))
+        )
+          throw new FigshareRepairRequired(invalidArticleReason);
+        if (
+          keys.articleKey &&
+          !keys.bindingConflict &&
+          (previous.articleKey !== keys.articleKey || previous.namespaceKey !== keys.namespaceKey)
+        ) {
+          const ambiguous = await operation(() =>
+            client.orm.figsharesync
+              .where(
+                prismaModelFilter({
+                  oid: { $ne: oid },
+                  bindingConflict: true,
+                  waitingReason: 'invalid_article_id',
+                  namespaceKey: { $in: [keys.namespaceKey, null] },
+                  articleKey: null,
+                })
+              )
+              .select('oid')
+              .first()
+          );
+          if (ambiguous) throw new FigshareRepairRequired(invalidArticleReason);
+        }
+        Object.assign(state, keys, keys.bindingConflict ? blockedBinding() : {});
         state.nextActionAt = nextAction(state.work);
         state.revision++;
-        const filter: Record<string, unknown> = { oid, revision };
+        const filter: Document = { ...usable, oid, revision };
         if (owner) {
           filter.leaseOwner = owner;
           filter.leaseUntil = { $gt: Date.now() };
@@ -180,12 +288,21 @@ export function prismaFigshareRepository(client: CorePrismaClient): FigshareSync
         // A typed replacement stage preserves _id and exact field absence. Model patches
         // alone cannot represent whole-state replacement (including deleted optional keys).
         validateState(state);
+        if (snapshot || original) {
+          const conditions: Document[] = [];
+          if (owner) conditions.push({ $gt: ['$leaseUntil', { $toLong: '$$NOW' }] });
+          if (snapshot) conditions.push({ $eq: ['$$ROOT', { $literal: snapshot }] });
+          if (conditions.length) filter.$expr = { $and: conditions };
+          const write = await operation(() => physical().replaceOne(filter, storedState(state, original)));
+          if (write.matchedCount) return state;
+          continue;
+        }
         const result = await operation(() =>
           prismaCommand<Record<string, unknown> | null>(
             client,
             client.query
               .from('figsharesync')
-              .match(prismaModelFilter(filter))
+              .match(owner ? leaseFilter(filter, '$gt') : prismaModelFilter(filter))
               .findOneAndUpdate(f => [
                 f.stage.replaceRoot(
                   Op.of('$setField', { field: Lit.of('_id'), input: Lit.of(state), value: Ref.of('_id') })
@@ -238,7 +355,9 @@ export function prismaFigshareRepository(client: CorePrismaClient): FigshareSync
       const now = Date.now();
       const row = await operation(() =>
         client.orm.figsharesync
-          .where(prismaModelFilter({ oid, brandId, leaseUntil: { $lte: now }, nextActionAt: { $ne: null, $lte: now } }))
+          .where(
+            leaseFilter({ oid, brandId, leaseUntil: { $lte: now }, nextActionAt: { $ne: null, $lte: now } }, '$lte')
+          )
           .update(f => [
             f.leaseOwner.set(owner),
             f.leaseUntil.set(now + leaseMs),
@@ -247,9 +366,8 @@ export function prismaFigshareRepository(client: CorePrismaClient): FigshareSync
           ])
       );
       if (!row) return null;
-      const { _id, ...state } = row;
-      validateState(state as unknown as FigshareSyncModel);
-      return state as unknown as FigshareSyncModel;
+      const state = await repository.get(oid);
+      return state?.leaseOwner === owner && !state.bindingConflict ? state : null;
     },
     async renew(oid: string, owner: string, leaseMs: number): Promise<void> {
       identity(oid);
@@ -257,7 +375,7 @@ export function prismaFigshareRepository(client: CorePrismaClient): FigshareSync
       duration(leaseMs);
       const result = await operation(() =>
         client.orm.figsharesync
-          .where(prismaModelFilter({ oid, leaseOwner: owner, leaseUntil: { $gt: Date.now() } }))
+          .where(leaseFilter({ oid, leaseOwner: owner, leaseUntil: { $gt: Date.now() } }, '$gt'))
           .update(f => [f.leaseUntil.set(Date.now() + leaseMs), f.revision.inc(1)])
       );
       if (!result) throw new FigshareLeaseLost();
@@ -268,7 +386,7 @@ export function prismaFigshareRepository(client: CorePrismaClient): FigshareSync
       if (
         !(await operation(() =>
           client.orm.figsharesync
-            .where(prismaModelFilter({ oid, leaseOwner: owner, leaseUntil: { $gt: Date.now() } }))
+            .where(leaseFilter({ oid, leaseOwner: owner, leaseUntil: { $gt: Date.now() } }, '$gt'))
             .first()
         ))
       )
@@ -289,9 +407,11 @@ export function prismaFigshareRepository(client: CorePrismaClient): FigshareSync
         let query = client.orm.figsharesync
           .where(
             prismaModelFilter({
+              ...usable,
               oid: { $nin: [...excludeOids] },
               nextActionAt: { $ne: null, $lte: now },
               dispatchUntil: { $lte: now },
+              leaseUntil: { $lte: now },
             })
           )
           .orderBy({ nextActionAt: 1 });
@@ -307,23 +427,83 @@ export function prismaFigshareRepository(client: CorePrismaClient): FigshareSync
     async dispatchClaim(oid: string, cooldownMs = 10000, extend = false): Promise<boolean> {
       identity(oid);
       duration(cooldownMs);
+      const now = Date.now();
       const result = await operation(() =>
         client.orm.figsharesync
-          .where(prismaModelFilter(extend ? { oid } : { oid, dispatchUntil: { $lte: Date.now() } }))
+          .where(
+            prismaModelFilter(
+              extend
+                ? { ...usable, oid }
+                : {
+                    ...usable,
+                    oid,
+                    dispatchUntil: { $lte: now },
+                    leaseUntil: { $lte: now },
+                    nextActionAt: { $ne: null, $lte: now },
+                  }
+            )
+          )
           .update(f => [f.dispatchUntil.set(Date.now() + cooldownMs), f.revision.inc(1)])
       );
       return !!result;
     },
-    async claimAdministration(oid: string, owner: string, leaseMs: number): Promise<boolean> {
+    async claimAdmin(oid, brandId, revision, owner, leaseMs) {
       identity(oid);
+      identity(brandId);
       identity(owner);
       duration(leaseMs);
-      const row = await operation(() =>
-        client.orm.figsharesync
-          .where(prismaModelFilter({ oid, leaseUntil: { $lte: Date.now() } }))
-          .update(f => [f.leaseOwner.set(owner), f.leaseUntil.set(Date.now() + leaseMs), f.revision.inc(1)])
+      const now = Date.now();
+      const lease = { leaseOwner: owner, leaseUntil: now + leaseMs };
+      let locked: WithId<FigshareSyncModel> | null;
+      if (revision === null) {
+        const initial = { ...initialState(oid, brandId), ...lease, revision: 1 };
+        try {
+          const { insertedId } = await operation(() => physical().insertOne(initial));
+          locked = { _id: insertedId, ...initial };
+        } catch (error) {
+          if (error instanceof PersistenceError && error.code === 'E_UNIQUE') return null;
+          throw error;
+        }
+      } else {
+        locked = await operation(() =>
+          physical().findOneAndUpdate(
+            {
+              ...usable,
+              oid,
+              brandId,
+              revision,
+              leaseUntil: { $lte: now },
+              $expr: { $lte: ['$leaseUntil', { $toLong: '$$NOW' }] },
+            },
+            { $set: lease, $inc: { revision: 1 } },
+            { returnDocument: 'after', promoteLongs: false }
+          )
+        );
+      }
+      if (!locked) return null;
+      const { _id, ...fields } = locked;
+      const state = readState({ ...fields, ...(fields.binding ? { binding: { ...fields.binding } } : {}) });
+      validateState(state);
+      const reviewed = structuredClone(state);
+      reviews.set(reviewed, locked);
+      return reviewed;
+    },
+    async bindingReferences(namespace, articleId, exceptOid, limit) {
+      return operation(() =>
+        physical()
+          .find(
+            {
+              oid: { $ne: exceptOid },
+              $or: [
+                figshareArticleReference('articleId', articleId, namespace),
+                figshareArticleReference('binding.articleId', articleId, namespace),
+              ],
+            },
+            { projection: { _id: 0, namespace: 1, 'binding.namespace': 1 }, maxTimeMS: 5000 }
+          )
+          .limit(limit)
+          .toArray()
       );
-      return !!row && row.leaseOwner === owner && row.leaseUntil !== null && row.leaseUntil > Date.now();
     },
     async findOtherBinding(namespace: string, articleId: string, exceptOid: string): Promise<{ oid: string } | null> {
       const row = await operation(() =>

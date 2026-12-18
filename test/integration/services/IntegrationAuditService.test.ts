@@ -1,4 +1,3 @@
-const { portalFixture: fixture } = require("../../helpers/portalFixture.cjs");
 import { fixtureRemove, fixtureCreate, fixtureRows } from '../../helpers/persistenceFixtures';
 describe('The IntegrationAuditService', function () {
   const createdOids: string[] = [];
@@ -20,7 +19,7 @@ describe('The IntegrationAuditService', function () {
   }
 
   before(function () {
-    integrationAuditService = fixture.services.IntegrationAuditService;
+    integrationAuditService = sails.services.integrationauditservice;
     if (typeof integrationAuditService.getStorageService === 'function') {
       integrationAuditService.getStorageService(integrationAuditService);
     }

@@ -38,6 +38,9 @@ Both datastore schemas live in `packages/redbox-core/src/persistence/prisma`:
 so the storage hook consumes the generated client without owning a competing
 schema/generator. Declare institution extension fields in the appropriate schema.
 
+On a fresh checkout, run `npm run compile:server` from the repository root to
+build the local prerequisites. After editing a schema, run the following commands.
+
 ```bash
 npm --prefix packages/redbox-core run generate:prisma
 npm --prefix packages/redbox-core run check:prisma
@@ -49,9 +52,10 @@ checks emit to temporary directories and compare without changing committed
 artifacts. CI/Docker check before building. Build emits offline, compiles, and
 copies both contracts into dist; prepack checks freshness before rebuilding.
 Production needs the generated contracts and `@prisma/orm-mongo`, with no CLI or
-TypeScript schema source. Pins: CLI **8.0.0-rc.24**, Mongo runtime **8.0.0-rc.19**;
-Node **24.16.0**, lock maintenance **npm 11.20.0**. See
-[phase-1 evidence](../specs/waterline-retirement/evidence/prisma-phase1.md) for
+TypeScript schema source. Core pins the Prisma CLI to **8.0.0-rc.24** and
+the Mongo runtime to **8.0.0-rc.19**. Use Node **26.14.0** and **npm 11.20.0**
+for backend builds and lock maintenance. Node **24.16.0** was used for the
+historical [phase-1 evidence](../specs/waterline-retirement/evidence/prisma-phase1.md), which records
 RC API gaps, exact overrides and ARM64 generation measurements.
 
 ## Preserved service behaviour

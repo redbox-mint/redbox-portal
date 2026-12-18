@@ -1,4 +1,8 @@
 import { getStorageRepositories } from '../../persistence/storage/runtime';
+import { RBValidationError } from '../../model/RBValidationError';
+import { relatedHttpCandidate, RelatedHttpError } from '../../related-records/http';
+import { withinRelatedResolutionDeadline } from '../../related-records/resolver';
+import { relatedMetadataSchema } from '../../api-routes/groups/related-records';
 // Copyright(c) 2017 Queensland Cyber Infrastructure Foundation (http://www.qcif.edu.au/)
 //
 // GNU GENERAL PUBLIC LICENSE
@@ -18,6 +22,7 @@ import { getStorageRepositories } from '../../persistence/storage/runtime';
 // with this program; if not, write to the Free Software Foundation, Inc.,
 // 51 Franklin Street, Fifth Floor, Boston, MA 02110-1301 USA.
 
+import { RecordLists } from '../../records/RecordLists';
 import { pipeline } from 'node:stream/promises';
 import { firstValueFrom, from } from 'rxjs';
 import * as path from 'path';
@@ -69,6 +74,7 @@ import {
 } from '../../index';
 import type { RecordSchemaService } from '../../index';
 import { RecordRelationshipExpandOptions, RecordRelationshipGraph } from '../../RecordsService';
+import { filterRelationshipGraph, relationshipOptions } from '../../records/relationships';
 import {
   createRecordSaveContext,
   normalizeRecordValidationRequestFacts,
@@ -85,7 +91,6 @@ import {
   parsePublicRecordConcurrencyRequest,
   recordConcurrencyRequestFailureResponse,
   recordRepresentationConcurrency,
-  recordRepresentationRevision,
   recordSaveResultHeaderOption,
   recordSaveResultHeaders,
 } from '../../RecordHttpConcurrency';
@@ -128,6 +133,7 @@ export namespace Controllers {
       'updateMeta',
       'updateObjectMeta',
       'getMeta',
+      'getResolved',
       'getRecordAudit',
       'getObjectMeta',
       'addUserEdit',
@@ -434,29 +440,15 @@ export namespace Controllers {
     }
 
     private parseRelationshipExpandOptions(req: Sails.Req, defaultDepth = 1): RecordRelationshipExpandOptions {
-      const parseCsv = (value: unknown): string[] | undefined => {
-        const normalized = String(value ?? '').trim();
-        if (!normalized) {
-          return undefined;
-        }
-        return normalized
-          .split(',')
-          .map(item => item.trim())
-          .filter(Boolean);
-      };
-
-      const depthValue = req.param('relationshipDepth') ?? req.query.relationshipDepth;
-      const parsedDepth = Number(depthValue);
-      const fields = String(req.param('fields') ?? req.query.fields ?? '')
-        .trim()
-        .toLowerCase();
-
-      return {
-        depth: Number.isFinite(parsedDepth) && parsedDepth >= 0 ? parsedDepth : defaultDepth,
-        includeRelationIds: parseCsv(req.param('relationshipIds') ?? req.query.relationshipIds),
-        includeRecordTypes: parseCsv(req.param('recordTypes') ?? req.query.recordTypes),
-        fields: fields === 'summary' ? 'summary' : 'full',
-      };
+      return relationshipOptions(
+        {
+          relationshipDepth: req.param('relationshipDepth') ?? req.query.relationshipDepth,
+          fields: req.param('fields') ?? req.query.fields,
+          relationshipIds: req.param('relationshipIds') ?? req.query.relationshipIds,
+          recordTypes: req.param('recordTypes') ?? req.query.recordTypes,
+        },
+        defaultDepth
+      );
     }
 
     private hasViewAccess(
@@ -484,46 +476,13 @@ export namespace Controllers {
       user: globalThis.Record<string, unknown> | undefined,
       graph: RecordRelationshipGraph
     ): Promise<RecordRelationshipGraph> {
-      const filteredRelatedObjects: globalThis.Record<string, unknown[]> = {};
-      const allowedTargetOids = new Set<string>();
-      const omittedByAccess: globalThis.Record<string, number> = {
-        ...((graph.omittedByAccess ?? {}) as globalThis.Record<string, number>),
-      };
-
-      for (const [recordType, records] of Object.entries(graph.relatedObjects ?? {})) {
-        const keptRecords: unknown[] = [];
-        for (const recordValue of (records ?? []) as unknown[]) {
-          const record = (recordValue ?? {}) as globalThis.Record<string, unknown>;
-          const recordOid = String(record.redboxOid ?? '').trim();
-          if (!recordOid) {
-            continue;
-          }
-          const hasAccess = recordOid === graph.rootOid || (await this.hasViewAccess(brand, user, record));
-          if (hasAccess) {
-            allowedTargetOids.add(recordOid);
-            keptRecords.push(record);
-          }
-        }
-
-        if (keptRecords.length > 0) {
-          filteredRelatedObjects[recordType] = keptRecords;
-        }
-      }
-
-      const filteredEdges = (graph.edges ?? []).filter((edge: RecordRelationshipGraph['edges'][number]) => {
-        if (allowedTargetOids.has(edge.targetOid) || edge.targetOid === graph.rootOid) {
-          return true;
-        }
-        omittedByAccess[edge.relationId] = Number(omittedByAccess[edge.relationId] ?? 0) + 1;
-        return false;
-      });
-
-      return {
-        rootOid: graph.rootOid,
-        edges: filteredEdges,
-        relatedObjects: filteredRelatedObjects,
-        omittedByAccess,
-      };
+      return filterRelationshipGraph(
+        brand,
+        user,
+        graph,
+        async (activeBrand, actor, record) => this.hasViewAccess(activeBrand, actor, record),
+        'legacy-api'
+      );
     }
 
     private async requireRecordInBrand(oid: string, brand: BrandingModel): Promise<RecordModel | null> {
@@ -810,13 +769,37 @@ export namespace Controllers {
       }
     }
 
+    public async getResolved(req: Sails.Req, res: Sails.Res) {
+      const startedAt = Date.now();
+      const headers = { 'Cache-Control': 'private, no-store' };
+      try {
+        if (!req.user) throw new RelatedHttpError(403);
+        const validated = getValidatedApiRequest(req);
+        const context = { brand: BrandingService.getBrand(req.session.branding!), user: req.user as unknown as UserModel, audience: 'api' as const };
+        const relations = String(validated.query.relations).split(',').map(value => value.trim());
+        const { root, options } = await relatedHttpCandidate({ oid: validated.params.oid as string, relations }, context, this.RecordsService, startedAt);
+        const relatedMetadata = relatedMetadataSchema.parse(await withinRelatedResolutionDeadline(() =>
+          this.RecordsService.resolveRelatedMetadata(root, context, {
+            relations: relations.map(relationId => ({ relationId })),
+          }, options), startedAt));
+        if (Object.values(relatedMetadata).some(entry => entry.issues.some(issue => issue.code === 'configuration-error')))
+          throw new RelatedHttpError(500);
+        const data = { redboxOid: root.redboxOid, metadata: root.metadata,
+          metaMetadata: { type: String(root.metaMetadata.type), brandId: String(root.metaMetadata.brandId) }, relatedMetadata };
+        return this.sendResp(req, res, { data, headers });
+      } catch (error) {
+        return this.sendResp(req, res, { status: error instanceof RelatedHttpError ? error.status : 500,
+          displayErrors: [{ detail: 'Related metadata could not be resolved.' }], headers });
+      }
+    }
+
     public async getMeta(req: Sails.Req, res: Sails.Res) {
       const validated = getValidatedApiRequest(req);
       const oid = validated.params.oid as string;
       const brand: BrandingModel = BrandingService.getBrand(req.session.branding!);
 
       try {
-        const record = await this.requireRecordInBrand(oid, brand);
+        let record = await this.requireRecordInBrand(oid, brand);
         if (!record) {
           return this.sendResp(req, res, {
             status: 404,
@@ -827,6 +810,9 @@ export namespace Controllers {
           return this.sendResp(req, res, { status: 403 });
         }
         const representation = recordRepresentationConcurrency(record);
+        if (validated.query.consumerView === 'true') {
+          record = await this.RecordsService.getConsumerView(record as unknown as globalThis.Record<string, unknown>, brand, req.user) as unknown as typeof record;
+        }
         const headers = await this.recordReadDiscoveryHeaders(req, brand, oid, representation.headers);
         if (!this.shouldIncludeRelationships(req)) {
           return this.sendResp(req, res, {
@@ -861,6 +847,7 @@ export namespace Controllers {
     public async getRecordAudit(req: Sails.Req, res: Sails.Res) {
       const validated = getValidatedApiRequest(req);
       const oid = validated.params.oid as string;
+      const brand: BrandingModel = BrandingService.getBrand(req.session.branding!);
       const dateFrom = validated.query.dateFrom as string | undefined;
       const dateTo = validated.query.dateTo as string | undefined;
       const params: { oid: string; dateFrom: Date | null; dateTo: Date | null } = { oid, dateFrom: null, dateTo: null };
@@ -873,6 +860,14 @@ export namespace Controllers {
       }
 
       try {
+        // Audit history alone cannot establish access to a missing or purged record.
+        const record = await this.requireRecordInBrand(oid, brand);
+        if (!record) {
+          return this.sendResp(req, res, { status: 404 });
+        }
+        if (!this.hasViewAccess(brand, req.user ?? {}, record)) {
+          return this.sendResp(req, res, { status: 403 });
+        }
         const audit = await this.RecordsService.getRecordAudit(params);
         const response: ListAPIResponse<unknown> = new ListAPIResponse<unknown>();
         response.summary.numFound = _.size(audit);
@@ -986,6 +981,9 @@ export namespace Controllers {
         }
         return this.sendSaveFailure(req, res, result, 'Update Metadata failed');
       } catch (err) {
+        if (this.getApiVersion(req) !== '1.0' && RBValidationError.isRBValidationError(err) && RBValidationError.classify(err) === 'validation') {
+          return this.sendResp(req, res, { status: 400, displayErrors: err.displayErrors });
+        }
         return this.sendResp(req, res, {
           errors: [this.asError(err)],
           displayErrors: [{ detail: 'Update Metadata failed' }],
@@ -1159,6 +1157,9 @@ export namespace Controllers {
                 }
               },
               (error: unknown) => {
+                if (this.getApiVersion(req) !== '1.0' && RBValidationError.isRBValidationError(error) && RBValidationError.classify(error) === 'validation') {
+                  return this.sendResp(req, res, { status: 400, displayErrors: error.displayErrors });
+                }
                 return this.sendResp(req, res, {
                   errors: [this.asError(error)],
                   displayErrors: [{ detail: 'Create Record failed' }],
@@ -1187,10 +1188,10 @@ export namespace Controllers {
         // ignores the request context, so this is the only view-access check.
         const record = await this.requireRecordInBrand(oid, brand);
         if (!record) {
-          return this.sendResp(req, res, { status: 404 });
+          return this.sendResp(req, res, { status: 404, displayErrors: [{ code: 'error-404-heading' }] });
         }
         if (!this.hasViewAccess(brand, req.user ?? {}, record)) {
-          return this.sendResp(req, res, { status: 403 });
+          return this.sendResp(req, res, { status: 403, displayErrors: [{ code: 'edit-error-no-permissions' }] });
         }
         let found: globalThis.Record<string, unknown> | null = null;
         const attachments = await this.RecordsService.getAttachments(oid, undefined, {
@@ -1203,7 +1204,7 @@ export namespace Controllers {
         }
 
         if (!found) {
-          return this.sendResp(req, res, { status: 404 });
+          return this.sendResp(req, res, { status: 404, displayErrors: [{ code: 'attachment-not-found' }] });
         }
         let mimeType = found.mimeType;
         if (_.isEmpty(mimeType)) {
@@ -1479,16 +1480,7 @@ export namespace Controllers {
      */
 
     private getDocMetadata(doc: { [key: string]: unknown }) {
-      const metadata: { [key: string]: unknown } = {};
-      for (const key in doc) {
-        if (key.indexOf('authorization_') != 0 && key.indexOf('metaMetadata_') != 0) {
-          metadata[key] = doc[key];
-        }
-        if (key == 'authorization_editRoles') {
-          metadata[key] = doc[key];
-        }
-      }
-      return metadata;
+      return RecordLists.docMetadata(doc);
     }
 
     protected async getRecords(
@@ -1505,25 +1497,20 @@ export namespace Controllers {
       fieldNames: unknown = undefined,
       filterString: unknown = undefined
     ) {
-      const username = (user as globalThis.Record<string, unknown>).username;
-      if (!_.isUndefined(recordType) && !_.isEmpty(recordType)) {
-        recordType = (recordType as string).split(',');
-      }
-      if (packageType != null && !_.isEmpty(packageType)) {
-        packageType = (packageType as string).split(',');
-      }
-      if (start == null) {
-        start = 0;
-      }
-      if (rows == undefined) {
-        rows = 10;
-      }
-      const results = await this.RecordsService.getRecords(
+      const lists = new RecordLists({
+        records: {
+          getRecords: (...args) => this.RecordsService.getRecords(...args),
+          getDeletedRecords: (...args) => this.RecordsService.getDeletedRecords(...args),
+          hasEditAccess: (...args) => this.RecordsService.hasEditAccess(...args),
+        },
+        log: sails.log,
+      });
+      return lists.api(
         workflowState,
         recordType,
         start,
         rows,
-        username,
+        user,
         roles,
         brand,
         editAccessOnly,
@@ -1532,35 +1519,6 @@ export namespace Controllers {
         fieldNames,
         filterString
       );
-      sails.log.debug(results);
-      const apiReponse: ListAPIResponse<unknown> = new ListAPIResponse();
-      const totalItems = results.totalItems;
-      const startIndex = start as number;
-      const noItems = rows as number;
-      const pageNumber = Math.floor(startIndex / noItems + 1);
-
-      apiReponse.summary.numFound = totalItems;
-      apiReponse.summary.start = startIndex;
-      apiReponse.summary.page = pageNumber;
-
-      const items = [];
-      const docs = results['items'];
-
-      for (let i = 0; i < docs.length; i++) {
-        const doc = docs[i] as globalThis.Record<string, unknown>;
-        const item: { [key: string]: unknown } = {};
-        item['oid'] = doc['redboxOid'];
-        item['revision'] = recordRepresentationRevision(doc);
-        const docMetadata = (doc['metadata'] ?? {}) as globalThis.Record<string, unknown>;
-        item['title'] = docMetadata['title'];
-        item['metadata'] = docMetadata;
-        item['dateCreated'] = doc['dateCreated'];
-        item['dateModified'] = doc['lastSaveDate'];
-        item['hasEditAccess'] = this.RecordsService.hasEditAccess(brand, user, roles, doc);
-        items.push(item);
-      }
-      apiReponse.records = items;
-      return apiReponse;
     }
 
     protected async getDeletedRecords(
@@ -1575,76 +1533,29 @@ export namespace Controllers {
       packageType: unknown = undefined,
       sort: unknown = undefined,
       fieldNames: unknown = undefined,
-      filterString: unknown = undefined
+      filterString: unknown = undefined,
+      deletionFilters?: { deletedWithin?: string; deletedBy?: string }
     ) {
-      const username = (user as globalThis.Record<string, unknown>).username;
-      if (!_.isUndefined(recordType) && !_.isEmpty(recordType)) {
-        recordType = (recordType as string).split(',');
-      }
-      if (packageType != null && !_.isEmpty(packageType)) {
-        packageType = (packageType as string).split(',');
-      }
-      if (start == null) {
-        start = 0;
-      }
-      if (rows == undefined) {
-        rows = 10;
-      }
-      const results = await this.RecordsService.getDeletedRecords(
+      const lists = new RecordLists({
+        records: this.RecordsService,
+        log: sails.log,
+        translate: key => TranslationService.t(key),
+      });
+      return lists.apiDeleted(
         workflowState,
         recordType,
         start,
         rows,
-        username,
+        user,
         roles,
         brand,
         editAccessOnly,
         packageType,
         sort,
         fieldNames,
-        filterString
+        filterString,
+        deletionFilters
       );
-      sails.log.debug(results);
-      const apiReponse: ListAPIResponse<unknown> = new ListAPIResponse();
-      const totalItems = results.totalItems;
-      const startIndex = start as number;
-      const noItems = rows as number;
-      const pageNumber = Math.floor(startIndex / noItems + 1);
-
-      apiReponse.summary.numFound = totalItems;
-      apiReponse.summary.start = startIndex;
-      apiReponse.summary.page = pageNumber;
-
-      const items = [];
-      const docs = results['items'];
-
-      for (let i = 0; i < docs.length; i++) {
-        const doc = docs[i] as globalThis.Record<string, unknown>;
-        const item: { [key: string]: unknown } = {};
-        const deletedRecord = (doc['deletedRecordMetadata'] ?? {}) as globalThis.Record<string, unknown>;
-        const deletedRecordMetadata = (deletedRecord['metadata'] ?? {}) as globalThis.Record<string, unknown>;
-        item['oid'] = doc['redboxOid'];
-        item['revision'] = recordRepresentationRevision(doc);
-        item['lifecycleState'] = doc['lifecycleState'] ?? 'deleted';
-        const lifecycleOperation = (doc['lifecycleOperation'] ?? {}) as globalThis.Record<string, unknown>;
-        if (Object.keys(lifecycleOperation).length > 0) {
-          item['lifecycle'] = {
-            kind: lifecycleOperation['kind'],
-            attempts: lifecycleOperation['attempts'],
-            startedAt: lifecycleOperation['startedAt'],
-            updatedAt: lifecycleOperation['updatedAt'],
-            ...(lifecycleOperation['errorCode'] ? { errorCode: lifecycleOperation['errorCode'] } : {}),
-          };
-        }
-        item['title'] = deletedRecordMetadata['title'];
-        item['deletedRecord'] = deletedRecord;
-        item['dateCreated'] = doc['dateCreated'];
-        item['dateModified'] = doc['lastSaveDate'];
-        item['dateDeleted'] = doc['dateDeleted'];
-        items.push(item);
-      }
-      apiReponse.records = items;
-      return apiReponse;
     }
 
     public listRecords(req: Sails.Req, res: Sails.Res) {
@@ -2334,7 +2245,7 @@ export namespace Controllers {
       let filterFields: string[] | undefined = undefined;
 
       if (!_.isEmpty(filterFieldString)) {
-        filterFields = filterString!.split(',');
+        filterFields = (filterFieldString as string).split(',');
       } else {
         filterString = undefined;
       }
@@ -2354,7 +2265,8 @@ export namespace Controllers {
           packageType,
           sort,
           filterFields,
-          filterString
+          filterString,
+          { deletedWithin: query.deletedWithin as string | undefined, deletedBy: query.deletedBy as string | undefined }
         )
           .then(response => {
             this.sendResp(req, res, { data: response });

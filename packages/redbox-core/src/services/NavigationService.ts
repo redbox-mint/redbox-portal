@@ -44,12 +44,14 @@ import {
   DEFAULT_ADMIN_SIDEBAR_CONFIG
 } from '../configmodels/AdminSidebarConfig';
 import { BrandingModel } from '../model/storage/BrandingModel';
+import { canShowFigshareAdministration } from '../policies/figshareAdminSession';
 
 
 /**
  * Context object containing request state for visibility checks
  */
 interface ResolutionContext {
+  req: Sails.Req;
   isAuthenticated: boolean;
   user: unknown;
   brand: BrandingModel | null;
@@ -74,7 +76,7 @@ interface FilterableItem {
 export namespace Services {
   /**
    * Navigation service that provides brand-aware menu and home panel configuration
-   * 
+   *
    * This service reads navigation configuration from the branding-aware config system
    * and resolves it into ready-to-render structures with proper filtering
    * based on authentication state, roles, translations, and placeholder pages.
@@ -118,7 +120,7 @@ export namespace Services {
 
     /**
      * Resolves the menu configuration for the current request context
-     * 
+     *
      * @param req - The Express/Sails request object
      * @returns ResolvedMenu ready for rendering in templates
      */
@@ -155,7 +157,7 @@ export namespace Services {
 
     /**
      * Resolves the home panel configuration for the current request context
-     * 
+     *
      * @param req - The Express/Sails request object
      * @returns ResolvedHomePanels ready for rendering in templates
      */
@@ -197,7 +199,7 @@ export namespace Services {
 
     /**
      * Resolves the admin sidebar configuration for the current request context
-     * 
+     *
      * @param req - The Express/Sails request object
      * @returns ResolvedAdminSidebar ready for rendering in templates
      */
@@ -275,6 +277,7 @@ export namespace Services {
       const currentPath = req.path || '';
 
       return {
+        req,
         isAuthenticated,
         user,
         brand,
@@ -555,6 +558,16 @@ export namespace Services {
       item: AdminSidebarItem,
       context: ResolutionContext
     ): Promise<ResolvedAdminSidebarItem | null> {
+      // Match the optional MCP hook's setup-route availability, including saved sidebar entries.
+      if (item.id === 'mcp-connect' || item.href === '/admin/mcp') {
+        const brandName = context.brand?.name;
+        const branded = brandName && typeof sails.config.brandingAware === 'function'
+          ? sails.config.brandingAware(brandName) : undefined;
+        const settings = branded && Reflect.get(branded, 'mcp');
+        if (process.env.REDBOX_MCP_ENABLED?.trim().toLowerCase() !== 'true' ||
+            !settings || typeof settings !== 'object' ||
+            Reflect.get(settings, 'enabled') !== true || Reflect.get(settings, 'brand') !== brandName) return null;
+      }
       // Check visibility rules (shared logic)
       const visibilityResult = this.checkItemVisibility(item, context);
       if (!visibilityResult.visible) {
@@ -568,11 +581,23 @@ export namespace Services {
       // URL building
       href = this.resolveUrl(href, context.brandPortalPath, external);
 
+      // Match the browser's destination even when a saved link uses a custom ID or dot segments.
+      const origin = URL.parse(sails.config.appUrl)?.origin ?? 'https://redbox.invalid';
+      const target = URL.parse(href, origin);
+      const syncPath = context.brandPortalPath + '/admin/integrations/figshare/sync';
+      if (target?.origin === origin && target.pathname.replace(/\/$/, '').toLowerCase() === syncPath.toLowerCase() &&
+          !await canShowFigshareAdministration(context.req, context.brand)) return null;
+
       // Build resolved item
       const resolved: ResolvedAdminSidebarItem = {
         label: visibilityResult.resolvedLabel,
         href,
-        external
+        external,
+        active: !external && (this.isActive(href, context.currentPath) ||
+          ([context.brandPortalPath + '/admin/parties', context.brandPortalPath + '/dashboard/party'].includes(href) &&
+           [context.brandPortalPath + '/admin/parties', context.brandPortalPath + '/dashboard/party'].includes(context.currentPath)) ||
+          (href === context.brandPortalPath + '/admin/reports' &&
+           context.currentPath.startsWith(context.brandPortalPath + '/admin/report/')))
       };
 
       if (external) {

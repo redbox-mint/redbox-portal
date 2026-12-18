@@ -28,11 +28,12 @@ describe('record-schema shadow-rollout evidence command', function () {
       enforcement: 'shadow',
       unknownProperties: 'allow',
     });
+    // Includes the checkbox details, research activity and RDMP generation demo forms.
     expect(report.summary).to.deep.include({
-      formsChecked: 8,
-      schemasChecked: 16,
+      formsChecked: 13,
+      schemasChecked: 26,
       unsupportedComponents: 0,
-      unknownPropertyProbesAccepted: 16,
+      unknownPropertyProbesAccepted: 26,
     });
     expect(report.limitHeadroom.cacheEntries.remaining).to.be.greaterThan(0);
     expect(report.limitHeadroom.maxDepth.remaining).to.be.greaterThan(0);

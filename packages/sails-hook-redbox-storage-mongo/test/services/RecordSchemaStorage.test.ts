@@ -255,6 +255,58 @@ function commonReference(referenceKey: string, digest = DIGEST_A) {
 }
 
 describe('MongoStorageService record-schema persistence', function () {
+  it('declares stable unique and query indexes for repeated initialization', function () {
+    expect(RECORD_SCHEMA_ARTIFACT_INDEXES).to.deep.equal([
+      {
+        key: { digest: 1 },
+        name: 'digest_1',
+        unique: true,
+      },
+    ]);
+    expect(RECORD_SCHEMA_REFERENCE_INDEXES).to.deep.equal([
+      {
+        key: { referenceKey: 1 },
+        name: 'referenceKey_1',
+        unique: true,
+      },
+      {
+        key: { digest: 1, kind: 1 },
+        name: 'record_schema_reference_digest_kind',
+      },
+      {
+        key: { digest: 1, kind: 1, brand: 1, portal: 1, referenceKey: 1 },
+        name: 'record_schema_reference_grant_lookup',
+      },
+      {
+        key: { digest: 1, kind: 1, brand: 1, portal: 1, schemaKind: 1, recordType: 1, operation: 1, oid: 1 },
+        name: 'record_schema_reference_authorization_lookup',
+      },
+      {
+        key: {
+          digest: 1,
+          kind: 1,
+          brand: 1,
+          portal: 1,
+          schemaKind: 1,
+          recordType: 1,
+          operation: 1,
+          referenceKey: 1,
+        },
+        name: 'record_schema_reference_authorization_cursor_lookup',
+      },
+      {
+        key: { oid: 1, kind: 1 },
+        name: 'record_schema_reference_oid_kind',
+        sparse: true,
+      },
+      {
+        key: { kind: 1, expiresAt: 1 },
+        name: 'record_schema_reference_pin_expiry',
+        partialFilterExpression: { kind: 'pin' },
+      },
+    ]);
+  });
+
   let service: MongoStorageService;
   let artifacts: FakeCollection;
   let references: FakeCollection;

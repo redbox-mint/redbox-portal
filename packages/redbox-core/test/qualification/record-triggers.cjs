@@ -6,8 +6,10 @@ const { nothingLogger: log } = require('@researchdatabox/sails-ng-common');
 const { RecordTriggers } = require('../../dist/records/RecordTriggers');
 const { ApplicationRuntime } = require('../../dist/application');
 const { AgendaQueue, prepareAgendaIndexes } = require('../../dist/queues');
+const identity = require('../../dist/persistence/identity/runtime');
+const branding = require('../../dist/persistence/branding/runtime');
 const runtime = require('../../dist/persistence/runtime');
-const { initializeStoragePersistence, getStorageRepositories } = require('../../dist/persistence/storage/runtime');
+const { initializeOwnedStoragePersistence, getStorageRepositories } = require('../../dist/persistence/storage/runtime');
 const { ensureStoragePersistenceIndexes } = require('../../dist/persistence/storage/preflight');
 const { ensureBrandingPersistenceIndexes } = require('../../dist/persistence/branding/preflight');
 
@@ -25,17 +27,19 @@ test(
     const releaseWorker = Promise.withResolvers();
     const submitted = Promise.withResolvers();
     const releaseSubmission = Promise.withResolvers();
+    let fresh = false;
     let app;
     try {
       assert.equal((await native.db().listCollections().toArray()).length, 0, 'use an empty disposable database');
-      await runtime.initializePersistence(owner);
+      fresh = true;
+      runtime.initializeOwnedPersistence(owner);
       await ensureBrandingPersistenceIndexes(owner);
-      await runtime.initializeBrandingPersistence(owner);
-      const brand = await runtime.getBrandingRepository(owner).createBrand({ name: 'default' });
+      await branding.initializeOwnedBrandingPersistence(owner);
+      const brand = await branding.getBrandingRepository(owner).createBrand({ name: 'default' });
       await ensureStoragePersistenceIndexes(owner);
-      await initializeStoragePersistence(owner);
-      await runtime.initializeIdentityPersistence(owner);
-      const identities = runtime.getIdentityRepositories(owner);
+      await initializeOwnedStoragePersistence(owner);
+      await identity.initializeOwnedIdentityPersistence(owner);
+      const identities = identity.getIdentityRepositories(owner);
       const storage = getStorageRepositories(owner);
       const user = await identities.create('user', {
         username: 'trigger-owner',
@@ -193,7 +197,7 @@ test(
         await runtime.cleanupPersistence(owner);
       } finally {
         try {
-          await native.db().dropDatabase();
+          if (fresh) await native.db().dropDatabase();
         } finally {
           await native.close();
         }
