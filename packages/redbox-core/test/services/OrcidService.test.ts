@@ -1,17 +1,16 @@
-
 import {createSinonStubLogger} from "../logger.test";
 
 let expect: Chai.ExpectStatic;
 import("chai").then(mod => expect = mod.expect);
 import * as sinon from 'sinon';
-import { installRepositoryFixtures, restoreRepositoryFixtures, createDomainFixture } from './testHelper';
+import { setupServiceTestGlobals, cleanupServiceTestGlobals, createMockSails } from './testHelper';
 
 describe('OrcidService', function() {
-  let fixture: any;
+  let mockSails: any;
   let OrcidService: any;
 
   beforeEach(function() {
-    fixture = createDomainFixture({
+    mockSails = createMockSails({
       config: {
         orcid: {
           url: 'https://pub.orcid.org'
@@ -25,14 +24,14 @@ describe('OrcidService', function() {
       log: createSinonStubLogger(sinon),
     });
 
-    installRepositoryFixtures();
+    setupServiceTestGlobals(mockSails);
 
     const { Services } = require('../../src/services/OrcidService');
-    OrcidService = new Services.Orcids({ url: fixture.config.orcid.url, method: fixture.config.record.api.search.method });
+    OrcidService = new Services.Orcids();
   });
 
   afterEach(function() {
-    restoreRepositoryFixtures();
+    cleanupServiceTestGlobals();
     sinon.restore();
   });
 
@@ -155,7 +154,7 @@ describe('OrcidService', function() {
 
   describe('exports', function() {
     it('should export searchOrcid method', function() {
-      const exported = OrcidService;
+      const exported = OrcidService.exports();
       expect(exported).to.have.property('searchOrcid');
     });
   });

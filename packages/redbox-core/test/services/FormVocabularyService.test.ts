@@ -1,18 +1,16 @@
-import _ from 'lodash';
-const collaborators: any = {};
 import {createSinonStubLogger} from "../logger.test";
 
 let expect: Chai.ExpectStatic;
 import("chai").then(mod => expect = mod.expect);
 import * as sinon from 'sinon';
-import { installRepositoryFixtures, restoreRepositoryFixtures, createDomainFixture } from './testHelper';
+import { setupServiceTestGlobals, cleanupServiceTestGlobals, createMockSails } from './testHelper';
 
 describe('FormVocabularyService', function () {
-  let fixture: any;
+  let mockSails: any;
   let FormVocabularyService: any;
 
   beforeEach(function () {
-    fixture = createDomainFixture({
+    mockSails = createMockSails({
       config: {
         appPath: '/app',
         vocab: {
@@ -68,7 +66,7 @@ describe('FormVocabularyService', function () {
         }
       },
       log: createSinonStubLogger(sinon),
-      collaborators: {
+      services: {
         solrsearchservice: {
           searchAdvanced: sinon.stub().resolves({ response: { docs: [] } })
         },
@@ -91,29 +89,27 @@ describe('FormVocabularyService', function () {
       }
     });
 
-    installRepositoryFixtures();
+    setupServiceTestGlobals(mockSails);
 
-    collaborators.NamedQueryService = {
+    (global as any).NamedQueryService = {
       getNamedQueryConfig: sinon.stub().resolves({}),
       performNamedQueryFromConfig: sinon.stub().resolves({ records: [] })
     };
 
     delete require.cache[require.resolve('../../src/services/FormVocabularyService')];
     const { Services } = require('../../src/services/FormVocabularyService');
-    FormVocabularyService = new Services.FormVocabulary({ get config() { return fixture.config.vocab; }, log: fixture.log,
-      get queries() { return collaborators.NamedQueryService; }, get search() { return fixture.collaborators.solrsearchservice; },
-      resolveLookup: (service, method) => { const target = fixture.collaborators[service.toLowerCase()]; return typeof target?.[method] === 'function' ? target[method].bind(target) : undefined; } });
+    FormVocabularyService = new Services.FormVocabulary();
   });
 
   afterEach(function () {
-    restoreRepositoryFixtures();
-    delete collaborators.NamedQueryService;
+    cleanupServiceTestGlobals();
+    delete (global as any).NamedQueryService;
     sinon.restore();
   });
 
   describe('buildNamedQueryParamMap', function () {
     it('should build param map from config and user', function () {
-      const config = fixture.config.vocab.queries['db-source'];
+      const config = mockSails.config.vocab.queries['db-source'];
       const user = { username: 'testuser' };
 
       const params = FormVocabularyService.buildNamedQueryParamMap(config, 'search text', user);
@@ -126,7 +122,7 @@ describe('FormVocabularyService', function () {
   describe('buildSolrParams (private)', function () {
     it('should build solr query parameters', function () {
       const brand = { id: 'brand-1' };
-      const config = fixture.config.vocab.queries['solr-source'];
+      const config = mockSails.config.vocab.queries['solr-source'];
       const user = { username: 'testuser' };
 
       const query = (FormVocabularyService as any).buildSolrParams(brand, 'search text', config, 0, 10, 'json', user);
@@ -142,7 +138,7 @@ describe('FormVocabularyService', function () {
 
     it('preserves ampersands in dynamic filter values', function () {
       const brand = { id: 'brand-1' };
-      const config = fixture.config.vocab.queries['solr-source'];
+      const config = mockSails.config.vocab.queries['solr-source'];
       const user = { username: 'alice&bob' };
 
       const query = (FormVocabularyService as any).buildSolrParams(brand, 'research & data', config, 0, 10, 'json', user);
@@ -156,7 +152,7 @@ describe('FormVocabularyService', function () {
 
     it('maps a raw base expression to the required q parameter', function () {
       const brand = { id: 'brand-1' };
-      const config = _.cloneDeep(fixture.config.vocab.queries['solr-source']);
+      const config = _.cloneDeep(mockSails.config.vocab.queries['solr-source']);
       config.searchQuery.baseQuery = 'type:vocabulary&fq=status:active';
 
       const query = (FormVocabularyService as any).buildSolrParams(
@@ -179,8 +175,8 @@ describe('FormVocabularyService', function () {
 
       await FormVocabularyService.findRecords('db-source', brand, 'query', 0, 10, user);
 
-      expect(collaborators.NamedQueryService.getNamedQueryConfig.called).to.be.true;
-      expect(collaborators.NamedQueryService.performNamedQueryFromConfig.called).to.be.true;
+      expect((global as any).NamedQueryService.getNamedQueryConfig.called).to.be.true;
+      expect((global as any).NamedQueryService.performNamedQueryFromConfig.called).to.be.true;
     });
 
     it('should query solr source', async function () {
@@ -189,7 +185,7 @@ describe('FormVocabularyService', function () {
 
       await FormVocabularyService.findRecords('solr-source', brand, 'query', 0, 10, user);
 
-      expect(fixture.collaborators.solrsearchservice.searchAdvanced.called).to.be.true;
+      expect(mockSails.services.solrsearchservice.searchAdvanced.called).to.be.true;
     });
 
     it('rejects unknown query vocabularies', async function () {
@@ -206,6 +202,72 @@ describe('FormVocabularyService', function () {
   });
 
   describe('findInExternalService', function () {
+    it('keeps punctuation and Unicode inside a single URL parameter', function () {
+      const interpolate = FormVocabularyService.getTemplateStringFunction(
+        'https://external.example.com/search?q=${query}&rows=7', 'testProvider'
+      );
+      const term = ' café & Zealand#x?admin=true + 20% ';
+      const url = new URL(interpolate({ query: term }));
+      expect([...url.searchParams.keys()]).to.deep.equal(['q', 'rows']);
+      expect(url.searchParams.get('q')).to.equal(term);
+      expect(url.hash).to.equal('');
+    });
+
+    it('escapes literal Solr punctuation while retaining the configured prefix wildcard', function () {
+      const interpolate = FormVocabularyService.getTemplateStringFunction(
+        'https://external.example.com/select?q=basic_name%3A(${query|solr}*)&rows=7', 'testProvider'
+      );
+      for (const term of ['Australia & Zealand', 'SCU " : & no-place', 'a+b?c*d\\e', 'café Δ']) {
+        const url = new URL(interpolate({ query: term }));
+        const escaped = term.replace(/[+\-&|!(){}\[\]^"~*?:\\]/g, '\\$&');
+        expect(url.searchParams.get('q')).to.equal(`basic_name:(${escaped}*)`);
+        expect([...url.searchParams.keys()]).to.deep.equal(['q', 'rows']);
+      }
+    });
+
+    it('rejects unsupported interpolation modifiers', function () {
+      const interpolate = FormVocabularyService.getTemplateStringFunction(
+        'https://external.example.com/search?q=${query|eval}', 'testProvider'
+      );
+      expect(() => interpolate({ query: 'x' })).to.throw('unsupported template path');
+    });
+
+    it('treats slash and Boolean syntax as literal Solr input and trims only its boundary whitespace', function () {
+      const interpolate = FormVocabularyService.getTemplateStringFunction(
+        'https://external.example.com/select?q=basic_name:(${query|solr}*)&raw=${query}', 'testProvider'
+      );
+      const term = ' /foo/ AND New York NOT OR ';
+      const url = new URL(interpolate({ query: term }));
+      expect(url.searchParams.get('q')).to.equal('basic_name:(\\/foo\\/ \\AND New York \\NOT \\OR*)');
+      expect(url.searchParams.get('raw')).to.equal(term);
+    });
+
+    it('escapes every Lucene punctuation character along with slash and backslash', function () {
+      const interpolate = FormVocabularyService.getTemplateStringFunction(
+        'https://external.example.com/select?q=basic_name:(${query|solr}*)', 'testProvider'
+      );
+      const term = '+-&|!(){}[]^"~*?:\\/end';
+      const escaped = String.raw`\+\-\&\|\!\(\)\{\}\[\]\^\"\~\*\?\:\\\/end`;
+      expect(new URL(interpolate({ query: term })).searchParams.get('q')).to.equal(`basic_name:(${escaped}*)`);
+    });
+
+    it('preserves literal backslashes before slash, punctuation and Boolean tokens', function () {
+      const interpolate = FormVocabularyService.getTemplateStringFunction(
+        'https://external.example.com/select?q=basic_name:(${query|solr}*)&raw=${query}', 'testProvider'
+      );
+      for (const [term, escaped] of [
+        [String.raw`\/foo/`, String.raw`\\\/foo\/`],
+        [String.raw`\\NOT`, String.raw`\\\\\NOT`],
+        [String.raw`\NOT /foo/`, String.raw`\\\NOT \/foo\/`],
+        [String.raw`\) OR *:*`, String.raw`\\\) \OR \*\:\*`],
+        [String.raw`\AND\OR\NOT`, String.raw`\\\AND\\\OR\\\NOT`],
+      ]) {
+        const url = new URL(interpolate({ query: term }));
+        expect(url.searchParams.get('q')).to.equal(`basic_name:(${escaped}*)`);
+        expect(url.searchParams.get('raw')).to.equal(term);
+      }
+    });
+
     it('interpolates simple property paths without executing code', function () {
       const interpolate = (FormVocabularyService as any).getTemplateStringFunction(
         'https://external.example.com/search?q=${query}&dept=${user.department}&id=${results.0.id}',
@@ -231,7 +293,7 @@ describe('FormVocabularyService', function () {
     });
 
     it('rejects unsafe external template expressions', async function () {
-      fixture.config.vocab.external.badTemplate = {
+      mockSails.config.vocab.external.badTemplate = {
         url: 'https://external.example.com/search?q=${query.toUpperCase()}',
         method: 'get',
         options: {}
@@ -265,8 +327,8 @@ describe('FormVocabularyService', function () {
         ],
         meta: { total: 1 }
       });
-      expect(fixture.collaborators.lookuptestservice.lookupPeople.calledOnce).to.be.true;
-      const requestArg = fixture.collaborators.lookuptestservice.lookupPeople.firstCall.args[0];
+      expect(mockSails.services.lookuptestservice.lookupPeople.calledOnce).to.be.true;
+      const requestArg = mockSails.services.lookuptestservice.lookupPeople.firstCall.args[0];
       expect(requestArg).to.include({
         serviceId: 'testLookup',
         search: 'jan',
@@ -296,7 +358,7 @@ describe('FormVocabularyService', function () {
     });
 
     it('rejects missing target service methods', async function () {
-      fixture.config.vocab.services.badTarget = {
+      mockSails.config.vocab.services.badTarget = {
         serviceName: 'LookupTestService',
         methodName: 'missingMethod'
       };
@@ -318,7 +380,7 @@ describe('FormVocabularyService', function () {
     });
 
     it('rejects invalid service lookup responses', async function () {
-      fixture.collaborators.lookuptestservice.lookupPeople.resolves({ meta: { total: 0 } });
+      mockSails.services.lookuptestservice.lookupPeople.resolves({ meta: { total: 0 } });
 
       try {
         await FormVocabularyService.findInServiceLookup('testLookup', {
@@ -337,7 +399,7 @@ describe('FormVocabularyService', function () {
     });
 
     it('rejects invalid service lookup options', async function () {
-      fixture.collaborators.lookuptestservice.lookupPeople.resolves({
+      mockSails.services.lookuptestservice.lookupPeople.resolves({
         data: [{ label: '', value: 'party-1' }]
       });
 
@@ -376,8 +438,8 @@ describe('FormVocabularyService', function () {
         ],
         meta: { total: 1, source: 'datacite' }
       });
-      expect(fixture.collaborators.doiservice.lookupDataciteDois.calledOnce).to.be.true;
-      expect(fixture.collaborators.doiservice.lookupDataciteDois.firstCall.args[0]).to.include({
+      expect(mockSails.services.doiservice.lookupDataciteDois.calledOnce).to.be.true;
+      expect(mockSails.services.doiservice.lookupDataciteDois.firstCall.args[0]).to.include({
         serviceId: 'dataciteDois',
         search: 'climate data',
         start: 0,
@@ -404,9 +466,9 @@ describe('FormVocabularyService', function () {
     });
   });
 
-  describe('public methods', function () {
+  describe('exports', function () {
     it('should export all public methods', function () {
-      const exported = FormVocabularyService;
+      const exported = FormVocabularyService.exports();
 
       expect(exported).to.have.property('findInExternalService');
       expect(exported).to.have.property('findInServiceLookup');

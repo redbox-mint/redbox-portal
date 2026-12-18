@@ -12,6 +12,7 @@ import type {
   HarvestChunkRow as HarvestRunChunkRow,
   HarvestEventRow as HarvestRecordEventRow,
 } from '../persistence/harvest/HarvestRepositories';
+
 export function toRunModel(row: HarvestRunRow): HarvestRunModel {
   return new HarvestRunModel({
     id: row.id,
@@ -33,7 +34,8 @@ export function toRunModel(row: HarvestRunRow): HarvestRunModel {
     failed: Number(row.failed ?? 0),
     chunksProcessed: Number(row.chunksProcessed ?? 0),
     duplicateChunks: Number(row.duplicateChunks ?? 0),
-    metadata: (row.metadata as Record<string, unknown> | undefined) ?? undefined,
+    historyRetention: row.historyRetention,
+    metadata: row.metadata ?? undefined,
   });
 }
 
@@ -61,7 +63,7 @@ export function toChunkModel(row: HarvestRunChunkRow, duplicateOverride?: boolea
     submittedAt: String(row.submittedAt ?? ''),
     completedAt: row.completedAt ? String(row.completedAt) : undefined,
     errorMessage: row.errorMessage ? String(row.errorMessage) : undefined,
-    responseSummary: (row.responseSummary as Record<string, unknown> | undefined) ?? undefined,
+    responseSummary: row.responseSummary ?? undefined,
   });
 }
 
@@ -82,7 +84,7 @@ export function toEventModel(row: HarvestRecordEventRow): HarvestRecordEventMode
     message: row.message ? String(row.message) : undefined,
     details: row.details ? String(row.details) : undefined,
     errorCode: row.errorCode ? String(row.errorCode) : undefined,
-    recordSnapshot: (row.recordSnapshot as Record<string, unknown> | undefined) ?? undefined,
+    recordSnapshot: row.recordSnapshot ?? undefined,
     createdAt: String(row.createdAt ?? ''),
   });
 }

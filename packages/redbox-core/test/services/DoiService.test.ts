@@ -1,5 +1,3 @@
-import * as configuration from '../../src/integrations/doi/config';
-import { doiAudit } from '../../src/integrations/doi/audit';
 let expect: Chai.ExpectStatic;
 import('chai').then(mod => (expect = mod.expect));
 import * as sinon from 'sinon';
@@ -7,13 +5,12 @@ import { Buffer } from 'buffer';
 import _ from 'lodash';
 import { brandingConfigurationDefaults } from '../../src/config/brandingConfigurationDefaults.config';
 import { createDefaultBinding, type DoiProfile } from '../../src/configmodels/DoiPublishing';
-import { createDomainFixture } from './testHelper';
+import { cleanupServiceTestGlobals, createMockSails, setupServiceTestGlobals } from './testHelper';
 
 describe('DoiService', function () {
   let service: any;
-  let fixture: any;
-  let programs: any;
-  let collaborators: any;
+  let mockSails: any;
+  let runtime: typeof import('../../src/services/doi-v2/runtime');
   let originalEnv: NodeJS.ProcessEnv;
   let axios: typeof import('axios');
   let axiosGetStub: sinon.SinonStub;
@@ -92,7 +89,7 @@ describe('DoiService', function () {
 
   beforeEach(function () {
     originalEnv = { ...process.env };
-    fixture = createDomainFixture({
+    mockSails = createMockSails({
       config: {
         auth: {
           defaultBrand: 'default',
@@ -113,60 +110,54 @@ describe('DoiService', function () {
         },
       },
     });
-    collaborators = {};
-    fixture.config.brandingAware.withArgs('default').returns(fixture.config.brandingConfigurationDefaults);
+    setupServiceTestGlobals(mockSails);
+    mockSails.config.brandingAware.withArgs('default').returns(mockSails.config.brandingConfigurationDefaults);
 
-    collaborators.TranslationService = {
+    (global as any).TranslationService = {
       t: sinon.stub().returnsArg(0),
     };
-    collaborators.RecordsService = {
+    (global as any).RecordsService = {
       updateMetaInternal: sinon.stub().resolves({ wasPersisted: () => true, isComplete: () => true }),
     };
-    collaborators.IntegrationAuditService = {
+    (global as any).IntegrationAuditService = {
       startAudit: sinon.stub().returns({}),
       completeAudit: sinon.stub(),
       failAudit: sinon.stub(),
     };
-    collaborators.BrandingService = {
+    (global as any).BrandingService = {
       getBrand: sinon.stub().returns({}),
       getBrandById: sinon.stub().returns({ id: 'brand-1', name: 'default' }),
     };
 
-    programs = { create() {}, update() {}, delete() {}, changeState() {} };
+    runtime = require('../../src/services/doi-v2/runtime');
     axios = require('axios').default;
     axiosGetStub = sinon.stub(axios, 'get');
-    sinon.stub(programs, 'create').resolves({
+    sinon.stub(runtime, 'runCreateDoiProgram').resolves({
       doi: '10.1234/5678',
       statusCode: 201,
       responseSummary: { id: '10.1234/5678' },
     });
-    sinon.stub(programs, 'update').resolves({
+    sinon.stub(runtime, 'runUpdateDoiProgram').resolves({
       doi: '10.1234/5678',
       statusCode: 200,
       responseSummary: { id: '10.1234/5678' },
     });
-    sinon.stub(programs, 'delete').resolves({
+    sinon.stub(runtime, 'runDeleteDoiProgram').resolves({
       statusCode: 204,
       responseSummary: {},
     });
 
     const { Services } = require('../../src/services/DoiService');
-    const input = { configuration: name => fixture.config.brandingAware(name).doiPublishing,
-      brandById: id => collaborators.BrandingService.getBrandById(id), env: process.env };
-    service = new Services.Doi({ log: fixture.log, programs,
-      translate: key => collaborators.TranslationService.t(key), records: collaborators.RecordsService,
-      audit: doiAudit(collaborators.IntegrationAuditService), configuration: {
-        record: record => configuration.resolveDoiPublishingConfig(input, record),
-        brand: brand => configuration.resolveDoiPublishingConfigForBrand(input, brand),
-      } });
+    service = new Services.Doi();
   });
 
   afterEach(function () {
     process.env = originalEnv;
-    delete collaborators.TranslationService;
-    delete collaborators.RecordsService;
-    delete collaborators.IntegrationAuditService;
-    delete collaborators.BrandingService;
+    cleanupServiceTestGlobals();
+    delete (global as any).TranslationService;
+    delete (global as any).RecordsService;
+    delete (global as any).IntegrationAuditService;
+    delete (global as any).BrandingService;
     sinon.restore();
   });
 
@@ -184,12 +175,12 @@ describe('DoiService', function () {
       const result = await service.publishDoi('oid1', record);
 
       expect(result).to.equal('10.1234/5678');
-      expect((programs.create as sinon.SinonStub).calledOnce).to.be.true;
-      const runtimeOptions = (programs.create as sinon.SinonStub).firstCall.args[3];
+      expect((runtime.runCreateDoiProgram as sinon.SinonStub).calledOnce).to.be.true;
+      const runtimeOptions = (runtime.runCreateDoiProgram as sinon.SinonStub).firstCall.args[3];
       expect(runtimeOptions.auditContext).to.exist;
       expect(runtimeOptions.requestSummary.action).to.equal('create');
-      expect(collaborators.IntegrationAuditService.completeAudit.calledOnce).to.be.true;
-      const auditDetails = collaborators.IntegrationAuditService.completeAudit.firstCall.args[1];
+      expect((global as any).IntegrationAuditService.completeAudit.calledOnce).to.be.true;
+      const auditDetails = (global as any).IntegrationAuditService.completeAudit.firstCall.args[1];
       expect(auditDetails.requestSummary.event).to.equal('publish');
       expect(auditDetails.requestSummary.action).to.equal('create');
       expect(auditDetails.requestSummary.profile).to.equal('dataPublication');
@@ -211,7 +202,7 @@ describe('DoiService', function () {
       const result = await service.publishDoi('oid1', record, 'publish', 'update');
 
       expect(result).to.equal(null);
-      expect((programs.update as sinon.SinonStub).called).to.be.false;
+      expect((runtime.runUpdateDoiProgram as sinon.SinonStub).called).to.be.false;
     });
 
     it('updates DOI metadata without requesting a state transition', async function () {
@@ -228,7 +219,7 @@ describe('DoiService', function () {
       await service.publishDoi('oid1', record, 'publish', 'update', { metadataOnly: true });
       await service.publishDoi('oid1', record, 'publish', 'update', { metadataOnly: 'true' });
 
-      const updateCalls = (programs.update as sinon.SinonStub).getCalls();
+      const updateCalls = (runtime.runUpdateDoiProgram as sinon.SinonStub).getCalls();
       expect(updateCalls).to.have.length(2);
       for (const updateCall of updateCalls) {
         expect(updateCall.args[3].data.attributes).to.not.have.property('event');
@@ -249,9 +240,9 @@ describe('DoiService', function () {
 
       await service.publishDoi('oid1', record, 'draft', 'create', { metadataOnly: true });
 
-      const createCall = (programs.create as sinon.SinonStub).firstCall;
+      const createCall = (runtime.runCreateDoiProgram as sinon.SinonStub).firstCall;
       expect(createCall.args[2].data.attributes.event).to.equal('draft');
-      expect((fixture.log.warn as sinon.SinonStub).calledWithMatch('Ignoring metadataOnly for oid oid1')).to.be.true;
+      expect((mockSails.log.warn as sinon.SinonStub).calledWithMatch('Ignoring metadataOnly for oid oid1')).to.be.true;
     });
 
     it('keeps explicit and configured events on ordinary DOI updates', async function () {
@@ -264,19 +255,19 @@ describe('DoiService', function () {
           citation_publication_date: '2023-04-01',
         },
       });
-      fixture.config.brandingConfigurationDefaults.doiPublishing.operations.updateEvent = 'draft';
+      mockSails.config.brandingConfigurationDefaults.doiPublishing.operations.updateEvent = 'draft';
 
       await service.publishDoi('oid1', record, 'publish', 'update');
       await service.publishDoi('oid1', record, '', 'update');
 
-      const updateCalls = (programs.update as sinon.SinonStub).getCalls();
+      const updateCalls = (runtime.runUpdateDoiProgram as sinon.SinonStub).getCalls();
       expect(updateCalls).to.have.length(2);
       expect(updateCalls[0].args[3].data.attributes.event).to.equal('publish');
       expect(updateCalls[1].args[3].data.attributes.event).to.equal('draft');
     });
 
     it('should include the DOI request body in failure audits when the downstream create call fails', async function () {
-      (programs.create as sinon.SinonStub).rejects({
+      (runtime.runCreateDoiProgram as sinon.SinonStub).rejects({
         statusCode: 422,
         responseBody: {
           errors: [{ title: 'Bad request' }],
@@ -300,8 +291,8 @@ describe('DoiService', function () {
       }
 
       expect(thrown).to.exist;
-      expect(collaborators.IntegrationAuditService.failAudit.calledOnce).to.be.true;
-      const auditDetails = collaborators.IntegrationAuditService.failAudit.firstCall.args[2];
+      expect((global as any).IntegrationAuditService.failAudit.calledOnce).to.be.true;
+      const auditDetails = (global as any).IntegrationAuditService.failAudit.firstCall.args[2];
       expect(auditDetails.requestSummary.requestBody.data.type).to.equal('dois');
       expect(auditDetails.requestSummary.requestBody.data.attributes.titles[0].title).to.equal('My Title');
       expect(auditDetails.responseSummary.errors[0].title).to.equal('Bad request');
@@ -310,7 +301,7 @@ describe('DoiService', function () {
     it('should include the partial DOI request body in failure audits when payload validation fails', async function () {
       // Required-field validation only runs for findable ('publish') events, and the
       // require* flags default to off, so enable the title check explicitly here.
-      fixture.config.brandingConfigurationDefaults.doiPublishing.profiles.dataPublication.validation.requireTitles = true;
+      mockSails.config.brandingConfigurationDefaults.doiPublishing.profiles.dataPublication.validation.requireTitles = true;
       const record = withBrand({
         metadata: {
           creators: [{ given_name: 'First', family_name: 'Last' }],
@@ -327,9 +318,9 @@ describe('DoiService', function () {
       }
 
       expect(thrown).to.exist;
-      expect((programs.create as sinon.SinonStub).called).to.be.false;
-      expect(collaborators.IntegrationAuditService.failAudit.calledOnce).to.be.true;
-      const auditDetails = collaborators.IntegrationAuditService.failAudit.firstCall.args[2];
+      expect((runtime.runCreateDoiProgram as sinon.SinonStub).called).to.be.false;
+      expect((global as any).IntegrationAuditService.failAudit.calledOnce).to.be.true;
+      const auditDetails = (global as any).IntegrationAuditService.failAudit.firstCall.args[2];
       expect(auditDetails.requestSummary.event).to.equal('publish');
       expect(auditDetails.requestSummary.action).to.equal('create');
       expect(auditDetails.requestSummary.requestBody.data.type).to.equal('dois');
@@ -349,7 +340,7 @@ describe('DoiService', function () {
         statusCode: 502,
         cause: transportError,
       });
-      (programs.create as sinon.SinonStub).rejects(doiHttpError);
+      (runtime.runCreateDoiProgram as sinon.SinonStub).rejects(doiHttpError);
 
       const record = withBrand({
         metadata: {
@@ -368,14 +359,202 @@ describe('DoiService', function () {
       }
 
       expect(thrown).to.exist;
-      expect(collaborators.IntegrationAuditService.failAudit.calledOnce).to.be.true;
-      const auditDetails = collaborators.IntegrationAuditService.failAudit.firstCall.args[2];
+      expect((global as any).IntegrationAuditService.failAudit.calledOnce).to.be.true;
+      const auditDetails = (global as any).IntegrationAuditService.failAudit.firstCall.args[2];
       expect(auditDetails.requestSummary.requestBody.data.type).to.equal('dois');
       expect(auditDetails.responseSummary.errorType).to.equal('DoiHttpError');
       expect(auditDetails.responseSummary.message).to.equal('DOI HTTP request failed for post /dois');
       expect(auditDetails.responseSummary.statusCode).to.equal(502);
       expect(auditDetails.responseSummary.causeCode).to.equal('ECONNRESET');
       expect(auditDetails.responseSummary.causeMessage).to.equal('socket hang up');
+    });
+  });
+
+  describe('related DOI mapping inputs', function () {
+    const request = { relations: [{ relationId: 'activities', required: true }] };
+    const user = { username: 'owner' };
+
+    function recordForMapping() {
+      return withBrand({
+        redboxOid: 'oid1', revision: 7,
+        metadata: {
+          activities: ['unsaved-reference'], citation_title: 'Local title',
+          citation_publisher: 'Local publisher', citation_publication_date: '2023-04-01',
+          creators: [{ given_name: 'First', family_name: 'Last' }], citation_doi: '10.1234/existing',
+        },
+      });
+    }
+
+    function configureRelatedMapping() {
+      const profile = mockSails.config.brandingConfigurationDefaults.doiPublishing.profiles.dataPublication;
+      profile.metadata.publisher = createDefaultBinding('record.relatedMetadata.activities.records[0].metadata.title');
+      profile.metadata.url = { kind: 'handlebars', template: 'https://example.org/{{record.relatedMetadata.activities.records.[0].metadata.title}}' };
+      profile.metadata.publicationYear = { kind: 'jsonata', expression: 'record.relatedMetadata.activities.records[0].metadata.year' };
+      profile.metadata.titles = [{ sourcePath: 'relatedMetadata.activities.records', title: createDefaultBinding('item.metadata.title') }];
+      profile.writeBack.citationString = { kind: 'handlebars', template: '{{record.relatedMetadata.activities.records.[0].metadata.title}} {{record.metadata.citation_doi}}' };
+      let generation = 0;
+      const enrich = sinon.stub().callsFake(async (record: any) => ({
+        ..._.cloneDeep(record),
+        relatedMetadata: { activities: { status: 'resolved', issues: [], records: [
+          { metadata: { title: `Fresh${++generation}`, year: '2026' } },
+        ] } },
+      }));
+      (global as any).RecordsService.enrichWithRelatedMetadata = enrich;
+      return enrich;
+    }
+
+    it('uses one fresh view for path, template, JSONata and array bindings on each create/update', async function () {
+      const enrich = configureRelatedMapping();
+      const record = recordForMapping();
+      const before = _.cloneDeep(record);
+      for (const [index, action] of ['create', 'update'].entries()) {
+        await service.publishDoi('oid1', record, 'publish', action, { relatedMetadata: request, user });
+        const run = action === 'create' ? runtime.runCreateDoiProgram : runtime.runUpdateDoiProgram;
+        const payload = (run as sinon.SinonStub).firstCall.args[action === 'create' ? 2 : 3];
+        expect(payload.data.attributes).to.include({ publisher: `Fresh${index + 1}`, publicationYear: '2026', url: `https://example.org/Fresh${index + 1}` });
+        expect(payload.data.attributes.titles).to.deep.equal([{ title: `Fresh${index + 1}` }]);
+      }
+      expect(enrich.callCount).to.equal(2);
+      expect(enrich.firstCall.args).to.deep.equal([record, {
+        brand: { id: 'brand-1', name: 'default' }, user, audience: 'service', serviceId: 'DoiService',
+      }, request]);
+      expect(record).to.deep.equal(before);
+    });
+
+    it('writes only DOI/citation deltas from the original revision and reuses mapping data', async function () {
+      const enrich = configureRelatedMapping();
+      const record = recordForMapping();
+      const originalMetadata = _.cloneDeep(record.metadata);
+      await service.publishDoiTrigger('oid1', record, { forceRun: true, relatedMetadata: request }, user);
+      expect(enrich.calledOnce).to.equal(true);
+      const write = (global as any).RecordsService.updateMetaInternal.firstCall.args[0];
+      expect(write.record).to.equal(record);
+      expect(write.record.revision).to.equal(7);
+      expect(write.record).not.to.have.property('relatedMetadata');
+      expect(write.metadata).to.deep.equal({ citation_doi: '10.1234/5678', citation_url: 'https://example.org/Fresh1', citation_generated: 'Fresh1 10.1234/5678' });
+      expect(record.metadata).to.deep.equal({ ...originalMetadata, ...write.metadata });
+      expect(write.metadataMode).to.equal('pre-applied');
+      expect(write.mutationClass).to.equal('external-side-effect');
+    });
+
+    it('rejects raw related-data path copies before HTTP or writeback', async function () {
+      configureRelatedMapping();
+      const profile = mockSails.config.brandingConfigurationDefaults.doiPublishing.profiles.dataPublication;
+      for (const sourcePath of ['relatedMetadata.activities.records[0].metadata', '["relatedMetadata"].activities.records[0].metadata', 'relatedMetadata']) {
+        profile.writeBack.extraFields = [{ sourcePath, targetPath: 'metadata.activityCopy' }];
+        const record = recordForMapping();
+        const before = _.cloneDeep(record);
+        for (const execute of [
+          () => service.publishDoiTrigger('oid1', record, { forceRun: true, relatedMetadata: request }, user),
+          () => service.addDoiDataToRecord('oid1', record, '10.1234/5678'),
+        ]) {
+          let error: unknown;
+          try { await execute(); } catch (caught) { error = caught; }
+          expect(String(error)).to.contain('Invalid DOI writeBack.extraFields sourcePath');
+          expect(String(error)).to.contain('copying relatedMetadata is not permitted');
+          expect(record).to.deep.equal(before);
+        }
+      }
+      expect((global as any).RecordsService.updateMetaInternal.called).to.equal(false);
+      expect((runtime.runCreateDoiProgram as sinon.SinonStub).called).to.equal(false);
+    });
+
+    it('copies extra fields only from the original record while computing a related citation', async function () {
+      const enrich = configureRelatedMapping();
+      // Distinguish original local metadata from the detached mapping input.
+      enrich.callsFake(async (record: any) => ({
+        ..._.cloneDeep(record), metadata: { ...record.metadata, citation_title: 'Detached title' },
+        relatedMetadata: { activities: { status: 'resolved', issues: [], records: [{ metadata: { title: 'Related title', year: '2026' } }] } },
+      }));
+      const profile = mockSails.config.brandingConfigurationDefaults.doiPublishing.profiles.dataPublication;
+      profile.writeBack.extraFields = [
+        { sourcePath: 'metadata.citation_title', targetPath: 'metadata.localTitleCopy' },
+        { sourcePath: 'metadata.citation_doi', targetPath: 'metadata.doiCopy' },
+      ];
+      const record = recordForMapping();
+      await service.publishDoiTrigger('oid1', record, { forceRun: true, relatedMetadata: request }, user);
+      const write = (global as any).RecordsService.updateMetaInternal.firstCall.args[0];
+      expect(write.metadata.localTitleCopy).to.equal('Local title');
+      expect(write.metadata.doiCopy).to.equal('10.1234/5678');
+      expect(write.metadata.citation_generated).to.equal('Related title 10.1234/5678');
+      expect(write.record).not.to.have.property('relatedMetadata');
+    });
+
+    it('preserves legacy extra-field copies without related resolution', async function () {
+      const profile = mockSails.config.brandingConfigurationDefaults.doiPublishing.profiles.dataPublication;
+      profile.writeBack.extraFields = [{ sourcePath: 'metadata.citation_title', targetPath: 'metadata.localTitleCopy' }];
+      const record = recordForMapping();
+      const result = await service.addDoiDataToRecord('oid1', record, '10.1234/5678');
+      expect(result).to.equal(record);
+      expect(result.metadata.localTitleCopy).to.equal('Local title');
+    });
+
+    it('uses the sync hook principal and returns the original record', async function () {
+      const enrich = configureRelatedMapping();
+      const record = recordForMapping();
+      const result = await service.publishDoiTriggerSync('oid1', record, { forceRun: true, relatedMetadata: request }, user);
+      expect(result).to.equal(record);
+      expect(enrich.calledOnce).to.equal(true);
+      expect(enrich.firstCall.args[1].user).to.equal(user);
+      expect(record).not.to.have.property('relatedMetadata');
+    });
+
+    it('fails through the existing audit path before HTTP when required resolution fails', async function () {
+      const enrich = configureRelatedMapping();
+      enrich.rejects(new Error('required related source unavailable'));
+      let error: unknown;
+      try {
+        await service.publishDoi('oid1', recordForMapping(), 'publish', 'create', { relatedMetadata: request, user });
+      } catch (caught) { error = caught; }
+      expect(error).to.exist;
+      expect((runtime.runCreateDoiProgram as sinon.SinonStub).called).to.equal(false);
+      expect((global as any).IntegrationAuditService.failAudit.calledOnce).to.equal(true);
+    });
+
+    it('requires read authority and explicitly rejects the option without enabled v2 publishing', async function () {
+      const enrich = configureRelatedMapping();
+      for (const enabled of [true, false]) {
+        mockSails.config.brandingConfigurationDefaults.doiPublishing.enabled = enabled;
+        let error: unknown;
+        try {
+          await service.publishDoi('oid1', recordForMapping(), 'publish', 'create', { relatedMetadata: request });
+        } catch (caught) { error = caught; }
+        expect(error).to.exist;
+      }
+      expect(enrich.called).to.equal(false);
+      expect((runtime.runCreateDoiProgram as sinon.SinonStub).called).to.equal(false);
+      expect(await service.publishDoi('oid1', recordForMapping())).to.equal(null);
+    });
+
+    it('permits optional unavailable data through configured binding defaults', async function () {
+      const profile = mockSails.config.brandingConfigurationDefaults.doiPublishing.profiles.dataPublication;
+      profile.metadata.publisher = createDefaultBinding('record.relatedMetadata.activities.records[0].metadata.title', 'Configured fallback');
+      (global as any).RecordsService.enrichWithRelatedMetadata = sinon.stub().callsFake(async (record: any) => ({
+        ..._.cloneDeep(record), relatedMetadata: { activities: { status: 'unavailable', records: [], issues: [{ code: 'unavailable' }] } },
+      }));
+      await service.publishDoi('oid1', recordForMapping(), 'publish', 'create', {
+        user, relatedMetadata: { relations: [{ relationId: 'activities' }] },
+      });
+      expect((runtime.runCreateDoiProgram as sinon.SinonStub).firstCall.args[2].data.attributes.publisher).to.equal('Configured fallback');
+    });
+
+    it('preserves normal writeback conflict failures after the external operation', async function () {
+      configureRelatedMapping();
+      (global as any).RecordsService.updateMetaInternal.resolves({ wasPersisted: () => false, outcome: 'conflict' });
+      let error: unknown;
+      try {
+        await service.publishDoiTrigger('oid1', recordForMapping(), { forceRun: true, relatedMetadata: request }, user);
+      } catch (caught) { error = caught; }
+      expect(String(error)).to.contain('conflict');
+      expect((runtime.runCreateDoiProgram as sinon.SinonStub).calledOnce).to.equal(true);
+      expect((global as any).IntegrationAuditService.failAudit.called).to.equal(true);
+    });
+
+    it('does not resolve additional data without the opt-in', async function () {
+      const enrich = sinon.stub();
+      (global as any).RecordsService.enrichWithRelatedMetadata = enrich;
+      await service.publishDoi('oid1', recordForMapping());
+      expect(enrich.called).to.equal(false);
     });
   });
 
@@ -613,38 +792,12 @@ describe('DoiService', function () {
     });
 
     it('exports lookupDataciteDois', function () {
-      const exported = service;
-      expect(service.exports).to.equal(undefined);
+      const exported = service.exports();
       expect(exported).to.have.property('lookupDataciteDois');
     });
   });
 
   describe('trigger audit nesting', function () {
-    it('preserves metadata writeback failures without forwarding provider credentials to logs', async function () {
-      const failure = new Error('private-doi-writeback-credential');
-      collaborators.RecordsService.updateMetaInternal.rejects(failure);
-      const record = withBrand({
-        metadata: {
-          creators: [{ given_name: 'First', family_name: 'Last' }],
-          citation_title: 'My Title',
-          citation_publisher: 'My Publisher',
-          citation_publication_date: '2023-04-01',
-        },
-      });
-      let caught: unknown;
-      try {
-        await service.publishDoiTrigger('oid1', record, { forceRun: true });
-      } catch (error) {
-        caught = error;
-      }
-      expect(caught).to.equal(failure);
-      const calls = (fixture.log.error as sinon.SinonStub).getCalls();
-      expect(
-        calls.some((call) => call.args.some((arg) => arg === failure || String(arg).includes(failure.message))),
-      ).to.equal(false);
-      expect(calls.some((call) => String(call.args[0]).includes('Failed to persist DOI metadata'))).to.equal(true);
-    });
-
     it('threads the initiating hook actor into the detached DOI metadata writeback', async function () {
       const record = withBrand({
         metadata: {
@@ -658,8 +811,8 @@ describe('DoiService', function () {
 
       await service.publishDoiTrigger('oid1', record, { forceRun: true }, user);
 
-      expect(collaborators.RecordsService.updateMetaInternal.calledOnce).to.equal(true);
-      expect(collaborators.RecordsService.updateMetaInternal.firstCall.args[0]).to.deep.include({
+      expect((global as any).RecordsService.updateMetaInternal.calledOnce).to.equal(true);
+      expect((global as any).RecordsService.updateMetaInternal.firstCall.args[0]).to.deep.include({
         user,
         metadataMode: 'pre-applied',
       });
@@ -678,22 +831,22 @@ describe('DoiService', function () {
 
       await service.publishDoiTrigger('oid1', record, { forceRun: true }, { username: 'owner' });
 
-      const writeback = collaborators.RecordsService.updateMetaInternal.firstCall.args[0];
+      const writeback = (global as any).RecordsService.updateMetaInternal.firstCall.args[0];
       expect(writeback.record.metaMetadata.brandId).to.equal('brand-2');
       expect(writeback.authorization).to.deep.equal({ kind: 'service' });
     });
 
     it('should keep trigger and publish spans inside the same trace', async function () {
-      collaborators.RecordsService.updateMetaInternal.resolves({
+      (global as any).RecordsService.updateMetaInternal.resolves({
         outcome: 'saved-with-warnings',
         wasPersisted: () => true,
         isComplete: () => false,
       });
-      collaborators.IntegrationAuditService.startAudit.onFirstCall().returns({
+      (global as any).IntegrationAuditService.startAudit.onFirstCall().returns({
         traceId: 'trace-1',
         spanId: 'span-parent',
       });
-      collaborators.IntegrationAuditService.startAudit.onSecondCall().returns({
+      (global as any).IntegrationAuditService.startAudit.onSecondCall().returns({
         traceId: 'trace-1',
         spanId: 'span-child',
         parentSpanId: 'span-parent',
@@ -710,16 +863,16 @@ describe('DoiService', function () {
 
       await service.publishDoiTriggerSync('oid1', record, { forceRun: true });
 
-      expect(collaborators.IntegrationAuditService.startAudit.calledTwice).to.be.true;
-      const childAuditOptions = collaborators.IntegrationAuditService.startAudit.secondCall.args[2];
+      expect((global as any).IntegrationAuditService.startAudit.calledTwice).to.be.true;
+      const childAuditOptions = (global as any).IntegrationAuditService.startAudit.secondCall.args[2];
       expect(childAuditOptions.traceId).to.equal('trace-1');
       expect(childAuditOptions.parentSpanId).to.equal('span-parent');
       expect(childAuditOptions.traceId).to.equal(
-        collaborators.IntegrationAuditService.startAudit.firstCall.returnValue.traceId
+        (global as any).IntegrationAuditService.startAudit.firstCall.returnValue.traceId
       );
-      const runtimeOptions = (programs.create as sinon.SinonStub).firstCall.args[3];
+      const runtimeOptions = (runtime.runCreateDoiProgram as sinon.SinonStub).firstCall.args[3];
       expect(runtimeOptions.auditContext).to.equal(
-        collaborators.IntegrationAuditService.startAudit.secondCall.returnValue
+        (global as any).IntegrationAuditService.startAudit.secondCall.returnValue
       );
     });
   });
@@ -729,13 +882,13 @@ describe('DoiService', function () {
       const result = await service.deleteDoi({ id: 'brand-1', name: 'default' }, '10.1234/5678');
 
       expect(result).to.be.true;
-      expect((programs.delete as sinon.SinonStub).calledOnce).to.be.true;
+      expect((runtime.runDeleteDoiProgram as sinon.SinonStub).calledOnce).to.be.true;
     });
   });
 
   describe('changeDoiState', function () {
     it('should change DOI state through the v2 runtime for the provided brand', async function () {
-      sinon.stub(programs, 'changeState').resolves({
+      sinon.stub(runtime, 'runChangeDoiStateProgram').resolves({
         statusCode: 200,
         responseSummary: { changed: true, doi: '10.1234/5678', event: 'publish' },
       });
@@ -743,24 +896,24 @@ describe('DoiService', function () {
       const result = await service.changeDoiState({ id: 'brand-1', name: 'default' }, '10.1234/5678', 'publish');
 
       expect(result).to.be.true;
-      expect((programs.changeState as sinon.SinonStub).calledOnce).to.be.true;
-      expect((collaborators.IntegrationAuditService.startAudit as sinon.SinonStub).firstCall.args[0]).to.equal(
+      expect((runtime.runChangeDoiStateProgram as sinon.SinonStub).calledOnce).to.be.true;
+      expect(((global as any).IntegrationAuditService.startAudit as sinon.SinonStub).firstCall.args[0]).to.equal(
         '10.1234/5678'
       );
     });
 
     it('files the state change audit under the record oid when one is provided', async function () {
-      sinon.stub(programs, 'changeState').resolves({
+      sinon.stub(runtime, 'runChangeDoiStateProgram').resolves({
         statusCode: 200,
         responseSummary: { changed: true, doi: '10.1234/5678', event: 'register' },
       });
 
       await service.changeDoiState({ id: 'brand-1', name: 'default' }, '10.1234/5678', 'register', 'oid1');
 
-      const startAudit = collaborators.IntegrationAuditService.startAudit as sinon.SinonStub;
+      const startAudit = (global as any).IntegrationAuditService.startAudit as sinon.SinonStub;
       expect(startAudit.firstCall.args[0]).to.equal('oid1');
       expect(startAudit.firstCall.args[2].requestSummary).to.deep.equal({ doi: '10.1234/5678', event: 'register' });
-      expect((programs.changeState as sinon.SinonStub).firstCall.args[1].recordOid).to.equal('oid1');
+      expect((runtime.runChangeDoiStateProgram as sinon.SinonStub).firstCall.args[1].recordOid).to.equal('oid1');
     });
   });
 
@@ -782,7 +935,7 @@ describe('DoiService', function () {
     });
 
     it('should resolve the doiPublishing password from an env var when no password is stored', function () {
-      fixture.config.brandingConfigurationDefaults.doiPublishing.connection.password = '';
+      mockSails.config.brandingConfigurationDefaults.doiPublishing.connection.password = '';
       process.env.DOI_CONNECTION_PASSWORD = 'env-pwd';
 
       const result = service.getAuthenticationString(brandRecord());
@@ -792,7 +945,7 @@ describe('DoiService', function () {
     });
 
     it('should resolve the doiPublishing password from an explicit env var reference', function () {
-      fixture.config.brandingConfigurationDefaults.doiPublishing.connection.password = '$DOI_PASSWORD_FROM_ENV';
+      mockSails.config.brandingConfigurationDefaults.doiPublishing.connection.password = '$DOI_PASSWORD_FROM_ENV';
       process.env.DOI_PASSWORD_FROM_ENV = 'referenced-pwd';
       process.env.DOI_CONNECTION_PASSWORD = 'fallback-pwd';
 

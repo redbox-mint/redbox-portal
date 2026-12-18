@@ -1,17 +1,89 @@
 import _ from 'lodash';
 import type { ILogger } from '@researchdatabox/sails-ng-common';
-import type { RecordsService } from '../RecordsService';
-import type { BrandingModel } from '../model/storage/BrandingModel';
+import { deletedRecordSummary } from '../DeletedRecordSummary';
 import { ListAPIResponse } from '../model/ListAPIResponse';
+import type { BrandingModel } from '../model/storage/BrandingModel';
 import { recordRepresentationRevision } from '../RecordHttpConcurrency';
+import type { RecordsService } from '../RecordsService';
+import type StorageServiceResponse from '../StorageServiceResponse';
+
 type AnyRecord = Record<string, unknown>;
+type ListRecords = Pick<RecordsService, 'getRecords' | 'getDeletedRecords' | 'hasEditAccess'> &
+  Partial<Pick<RecordsService, 'getRecordsForDisplay'>>;
+
+function splitTypes(value: unknown) {
+  return _.isEmpty(value) ? value : (value as string).split(',');
+}
+
+function apiPage(results: StorageServiceResponse, start: number, rows: number, project: (doc: AnyRecord) => AnyRecord) {
+  const response = new ListAPIResponse<unknown>();
+  response.summary.numFound = results.totalItems;
+  response.summary.start = start;
+  response.summary.page = Math.floor(start / rows + 1);
+  response.records = results.items.map(project);
+  return response;
+}
+
 export class RecordLists {
   public constructor(
     private readonly input: {
-      records: Pick<RecordsService, 'getRecords' | 'getDeletedRecords' | 'hasEditAccess'>;
+      records: ListRecords;
       log: ILogger;
+      translate?: (key: string) => string;
+      getDocMetadata?: (doc: AnyRecord) => AnyRecord;
     }
   ) {}
+
+  public static docMetadata(doc: AnyRecord): AnyRecord {
+    const metadata: AnyRecord = {};
+    for (const key in doc) {
+      if (key === 'authorization_editRoles' || (!key.startsWith('authorization_') && !key.startsWith('metaMetadata_'))) {
+        metadata[key] = doc[key];
+      }
+    }
+    return metadata;
+  }
+
+  private activeItem(doc: AnyRecord, brand: unknown, user: AnyRecord, roles: AnyRecord[], browser: boolean) {
+    const metadata = (doc.metadata ?? {}) as AnyRecord;
+    return {
+      oid: doc.redboxOid,
+      revision: recordRepresentationRevision(doc),
+      title: metadata.title,
+      metadata: browser ? (this.input.getDocMetadata ?? RecordLists.docMetadata)(doc) : metadata,
+      dateCreated: doc.dateCreated,
+      dateModified: doc.lastSaveDate,
+      hasEditAccess: this.input.records.hasEditAccess(brand, user, roles, doc),
+    };
+  }
+
+  private deletedItem(doc: AnyRecord, brand: BrandingModel, browser: boolean) {
+    const snapshot = (doc.deletedRecordMetadata ?? {}) as AnyRecord;
+    const dates = browser ? snapshot : doc;
+    const operation = (doc.lifecycleOperation ?? {}) as AnyRecord;
+    const item: AnyRecord = {
+      ...deletedRecordSummary(doc, brand.id, this.input.translate ?? (key => key)),
+      oid: doc.redboxOid,
+      revision: recordRepresentationRevision(doc),
+      lifecycleState: doc.lifecycleState ?? 'deleted',
+      title: (snapshot.metadata as AnyRecord | undefined)?.title,
+      ...(browser ? {} : { deletedRecord: snapshot }),
+      dateCreated: dates.dateCreated,
+      dateModified: dates.lastSaveDate,
+      dateDeleted: doc.dateDeleted,
+    };
+    if (Object.keys(operation).length) {
+      item.lifecycle = {
+        kind: operation.kind,
+        attempts: operation.attempts,
+        startedAt: operation.startedAt,
+        updatedAt: operation.updatedAt,
+        ...(operation.errorCode ? { errorCode: operation.errorCode } : {}),
+      };
+    }
+    return item;
+  }
+
   public async browser(
     workflowState: unknown,
     recordType: unknown,
@@ -28,23 +100,19 @@ export class RecordLists {
     filterMode: unknown = undefined,
     secondarySort: unknown = undefined
   ) {
-    const username = user['username'] as string;
-    if (!_.isUndefined(recordType) && !_.isEmpty(recordType)) {
-      recordType = (recordType as string).split(',');
-    }
-    if (!_.isUndefined(packageType) && !_.isEmpty(packageType)) {
-      packageType = (packageType as string).split(',');
-    }
-    const results = await this.input.records.getRecords(
+    const { records } = this.input;
+    const getRecords = records.getRecordsForDisplay ?? records.getRecords;
+    const results = await getRecords.call(
+      records,
       workflowState,
-      recordType,
+      splitTypes(recordType),
       start,
       rows,
-      username,
+      user.username,
       roles,
       brand,
       editAccessOnly,
-      packageType,
+      splitTypes(packageType),
       sort,
       filterFields,
       filterString,
@@ -52,40 +120,19 @@ export class RecordLists {
       secondarySort
     );
     if (!results.isSuccessful()) {
-      this.input.log.verbose(`Failed to retrieve records!`);
+      this.input.log.verbose('Failed to retrieve records!');
       return null;
     }
-
-    const totalItems = results.totalItems;
     const startIndex = start as number;
     const noItems = rows as number;
-    const pageNumber = startIndex / noItems + 1;
-
-    const response: { [key: string]: unknown } = {};
-    response['totalItems'] = totalItems;
-    response['currentPage'] = pageNumber;
-    response['noItems'] = noItems;
-
-    const items = [];
-    const docs = results.items;
-
-    for (let i = 0; i < docs.length; i++) {
-      const doc = docs[i] as globalThis.Record<string, unknown>;
-      const item: { [key: string]: unknown } = {};
-      item['oid'] = doc['redboxOid'];
-      item['revision'] = recordRepresentationRevision(doc);
-      const docMetadata = (doc['metadata'] ?? {}) as globalThis.Record<string, unknown>;
-      item['title'] = docMetadata['title'];
-      item['metadata'] = this.docMetadata(doc);
-      item['dateCreated'] = doc['dateCreated'];
-      item['dateModified'] = doc['lastSaveDate'];
-      item['hasEditAccess'] = this.input.records.hasEditAccess(brand, user, roles, doc);
-      items.push(item);
-    }
-
-    response['items'] = items;
-    return response;
+    return {
+      totalItems: results.totalItems,
+      currentPage: startIndex / noItems + 1,
+      noItems,
+      items: results.items.map(doc => this.activeItem(doc, brand, user, roles, true)),
+    };
   }
+
   public async browserDeleted(
     workflowState: unknown,
     recordType: unknown,
@@ -99,95 +146,46 @@ export class RecordLists {
     sort: unknown = undefined,
     filterFields: unknown = undefined,
     filterString: unknown = undefined,
-    filterMode: unknown = undefined
+    filterMode: unknown = undefined,
+    deletionFilters?: { deletedWithin?: string; deletedBy?: string }
   ) {
-    const username = user['username'] as string;
-    if (!_.isUndefined(recordType) && !_.isEmpty(recordType)) {
-      recordType = (recordType as string).split(',');
-    }
-    if (!_.isUndefined(packageType) && !_.isEmpty(packageType)) {
-      packageType = (packageType as string).split(',');
-    }
     const results = await this.input.records.getDeletedRecords(
       workflowState,
-      recordType,
+      splitTypes(recordType),
       start,
       rows,
-      username,
+      user.username,
       roles,
       brand,
       editAccessOnly,
-      packageType,
+      splitTypes(packageType),
       sort,
       filterFields,
       filterString,
-      filterMode
+      filterMode,
+      deletionFilters
     );
     if (!results.isSuccessful()) {
-      this.input.log.verbose(`Failed to retrieve deleted records!`);
+      this.input.log.verbose('Failed to retrieve deleted records!');
       return null;
     }
-
-    const totalItems = results.totalItems;
-    const startIndex = start as number;
-    const noItems = rows as number;
-    const pageNumber = startIndex / noItems + 1;
-
-    const response: { [key: string]: unknown } = {};
-    response['totalItems'] = totalItems;
-    response['currentPage'] = pageNumber;
-    response['noItems'] = noItems;
-
-    const items = [];
-    const docs = results.items;
-
-    for (let i = 0; i < docs.length; i++) {
-      const doc = docs[i] as globalThis.Record<string, unknown>;
-      const item: { [key: string]: unknown } = {};
-      const delRecordMeta = (doc['deletedRecordMetadata'] ?? {}) as globalThis.Record<string, unknown>;
-      item['oid'] = doc['redboxOid'];
-      item['revision'] = recordRepresentationRevision(doc);
-      item['lifecycleState'] = doc['lifecycleState'] ?? 'deleted';
-      const lifecycleOperation = (doc['lifecycleOperation'] ?? {}) as globalThis.Record<string, unknown>;
-      if (Object.keys(lifecycleOperation).length > 0) {
-        item['lifecycle'] = {
-          kind: lifecycleOperation['kind'],
-          attempts: lifecycleOperation['attempts'],
-          startedAt: lifecycleOperation['startedAt'],
-          updatedAt: lifecycleOperation['updatedAt'],
-          ...(lifecycleOperation['errorCode'] ? { errorCode: lifecycleOperation['errorCode'] } : {}),
-        };
-      }
-      const delRecordMetadata = (delRecordMeta['metadata'] ?? {}) as globalThis.Record<string, unknown>;
-      item['title'] = delRecordMetadata['title'];
-      item['dateCreated'] = delRecordMeta['dateCreated'];
-      item['dateModified'] = delRecordMeta['lastSaveDate'];
-      item['dateDeleted'] = doc['dateDeleted'];
-      items.push(item);
-    }
-
-    response['items'] = items;
-    return response;
+    const startIndex = Number(start ?? 0);
+    const noItems = Number(rows ?? 10);
+    return {
+      totalItems: results.totalItems,
+      currentPage: startIndex / noItems + 1,
+      noItems,
+      items: results.items.map(doc => this.deletedItem(doc, brand, true)),
+    };
   }
-  private docMetadata(doc: { [key: string]: unknown }): { [key: string]: unknown } {
-    const metadata: { [key: string]: unknown } = {};
-    for (const key in doc) {
-      if (key.indexOf('authorization_') != 0 && key.indexOf('metaMetadata_') != 0) {
-        metadata[key] = doc[key];
-      }
-      if (key == 'authorization_editRoles') {
-        metadata[key] = doc[key];
-      }
-    }
-    return metadata;
-  }
+
   public async api(
     workflowState: unknown,
     recordType: unknown,
     start: unknown,
     rows: unknown,
-    user: globalThis.Record<string, unknown>,
-    roles: globalThis.Record<string, unknown>[],
+    user: AnyRecord,
+    roles: AnyRecord[],
     brand: unknown,
     editAccessOnly: unknown = undefined,
     packageType: unknown = undefined,
@@ -195,142 +193,62 @@ export class RecordLists {
     fieldNames: unknown = undefined,
     filterString: unknown = undefined
   ) {
-    const username = (user as globalThis.Record<string, unknown>).username;
-    if (!_.isUndefined(recordType) && !_.isEmpty(recordType)) {
-      recordType = (recordType as string).split(',');
-    }
-    if (packageType != null && !_.isEmpty(packageType)) {
-      packageType = (packageType as string).split(',');
-    }
-    if (start == null) {
-      start = 0;
-    }
-    if (rows == undefined) {
-      rows = 10;
-    }
+    start ??= 0;
+    rows ??= 10;
     const results = await this.input.records.getRecords(
       workflowState,
-      recordType,
+      splitTypes(recordType),
       start,
       rows,
-      username,
+      user.username,
       roles,
       brand,
       editAccessOnly,
-      packageType,
+      splitTypes(packageType),
       sort,
       fieldNames,
       filterString
     );
-    const apiReponse: ListAPIResponse<unknown> = new ListAPIResponse();
-    const totalItems = results.totalItems;
-    const startIndex = start as number;
-    const noItems = rows as number;
-    const pageNumber = Math.floor(startIndex / noItems + 1);
-
-    apiReponse.summary.numFound = totalItems;
-    apiReponse.summary.start = startIndex;
-    apiReponse.summary.page = pageNumber;
-
-    const items = [];
-    const docs = results['items'];
-
-    for (let i = 0; i < docs.length; i++) {
-      const doc = docs[i] as globalThis.Record<string, unknown>;
-      const item: { [key: string]: unknown } = {};
-      item['oid'] = doc['redboxOid'];
-      item['revision'] = recordRepresentationRevision(doc);
-      const docMetadata = (doc['metadata'] ?? {}) as globalThis.Record<string, unknown>;
-      item['title'] = docMetadata['title'];
-      item['metadata'] = docMetadata;
-      item['dateCreated'] = doc['dateCreated'];
-      item['dateModified'] = doc['lastSaveDate'];
-      item['hasEditAccess'] = this.input.records.hasEditAccess(brand, user, roles, doc);
-      items.push(item);
-    }
-    apiReponse.records = items;
-    return apiReponse;
+    return apiPage(results, start as number, rows as number, doc =>
+      this.activeItem(doc, brand, user, roles, false)
+    );
   }
+
   public async apiDeleted(
     workflowState: unknown,
     recordType: unknown,
     start: unknown,
     rows: unknown,
-    user: globalThis.Record<string, unknown>,
-    roles: globalThis.Record<string, unknown>[],
+    user: AnyRecord,
+    roles: AnyRecord[],
     brand: unknown,
     editAccessOnly: unknown = undefined,
     packageType: unknown = undefined,
     sort: unknown = undefined,
     fieldNames: unknown = undefined,
-    filterString: unknown = undefined
+    filterString: unknown = undefined,
+    deletionFilters?: { deletedWithin?: string; deletedBy?: string }
   ) {
-    const username = (user as globalThis.Record<string, unknown>).username;
-    if (!_.isUndefined(recordType) && !_.isEmpty(recordType)) {
-      recordType = (recordType as string).split(',');
-    }
-    if (packageType != null && !_.isEmpty(packageType)) {
-      packageType = (packageType as string).split(',');
-    }
-    if (start == null) {
-      start = 0;
-    }
-    if (rows == undefined) {
-      rows = 10;
-    }
+    start ??= 0;
+    rows ??= 10;
     const results = await this.input.records.getDeletedRecords(
       workflowState,
-      recordType,
+      splitTypes(recordType),
       start,
       rows,
-      username,
+      user.username,
       roles,
       brand,
       editAccessOnly,
-      packageType,
+      splitTypes(packageType),
       sort,
       fieldNames,
-      filterString
+      filterString,
+      undefined,
+      deletionFilters
     );
-    const apiReponse: ListAPIResponse<unknown> = new ListAPIResponse();
-    const totalItems = results.totalItems;
-    const startIndex = start as number;
-    const noItems = rows as number;
-    const pageNumber = Math.floor(startIndex / noItems + 1);
-
-    apiReponse.summary.numFound = totalItems;
-    apiReponse.summary.start = startIndex;
-    apiReponse.summary.page = pageNumber;
-
-    const items = [];
-    const docs = results['items'];
-
-    for (let i = 0; i < docs.length; i++) {
-      const doc = docs[i] as globalThis.Record<string, unknown>;
-      const item: { [key: string]: unknown } = {};
-      const deletedRecord = (doc['deletedRecordMetadata'] ?? {}) as globalThis.Record<string, unknown>;
-      const deletedRecordMetadata = (deletedRecord['metadata'] ?? {}) as globalThis.Record<string, unknown>;
-      item['oid'] = doc['redboxOid'];
-      item['revision'] = recordRepresentationRevision(doc);
-      item['lifecycleState'] = doc['lifecycleState'] ?? 'deleted';
-      const lifecycleOperation = (doc['lifecycleOperation'] ?? {}) as globalThis.Record<string, unknown>;
-      if (Object.keys(lifecycleOperation).length > 0) {
-        item['lifecycle'] = {
-          kind: lifecycleOperation['kind'],
-          attempts: lifecycleOperation['attempts'],
-          startedAt: lifecycleOperation['startedAt'],
-          updatedAt: lifecycleOperation['updatedAt'],
-          ...(lifecycleOperation['errorCode'] ? { errorCode: lifecycleOperation['errorCode'] } : {}),
-        };
-      }
-      item['title'] = deletedRecordMetadata['title'];
-      item['deletedRecord'] = deletedRecord;
-      item['dateCreated'] = doc['dateCreated'];
-      item['dateModified'] = doc['lastSaveDate'];
-      item['dateDeleted'] = doc['dateDeleted'];
-      items.push(item);
-    }
-    apiReponse.records = items;
-    return apiReponse;
+    return apiPage(results, start as number, rows as number, doc =>
+      this.deletedItem(doc, brand as BrandingModel, false)
+    );
   }
 }

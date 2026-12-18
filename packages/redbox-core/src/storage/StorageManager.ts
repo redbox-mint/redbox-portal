@@ -1,19 +1,13 @@
 import type { ILogger } from '@researchdatabox/sails-ng-common';
 import type { PersistenceOwner } from '../persistence/owner';
-import {
-  StorageConfig,
-  DiskConfig,
-  GridFSDriverOptions,
-  Visibility,
-  storage as defaultStorageConfig,
-} from '../config/storage.config';
-import { GridFSDriver } from '../storage/GridFSDriver';
+import { StorageConfig, DiskConfig, GridFSDriverOptions, Visibility, storage as defaultStorageConfig } from '../config/storage.config';
+import { GridFSDriver } from './GridFSDriver';
 
 /**
- * StorageManagerService
+ * StorageManager
  *
  * Wraps Flydrive v2 to provide a multi-disk storage abstraction.
- * Configures disks based on configuration.storage and exposes
+ * Configures disks based on injected configuration and exposes
  * accessors for staging and primary disks.
  *
  * Flydrive is ESM-only; we load it via processDynamicImports().
@@ -58,6 +52,8 @@ export namespace Services {
    * compile-time while preserving type-safety for callers.
    */
   export interface IDisk {
+    /** Optional cleanup-only discovery; unfinished uploads are not readable disk objects. */
+    listIncompleteUploads?(prefix: string): Promise<{ key: string; lastModified: Date }[]>;
     exists(key: string): Promise<boolean>;
     get(key: string): Promise<string>;
     getStream(key: string): Promise<import('node:stream').Readable>;
@@ -83,35 +79,30 @@ export namespace Services {
   }
 
   export class StorageManager {
-
     protected logHeader: string = 'StorageManagerService::';
 
     // Flydrive module references (loaded dynamically since ESM-only)
-    private _DiskConstructor: DiskConstructor | null = null;
-    private _FSDriver: FSDriverConstructor | null = null;
-    private _S3Driver: S3DriverConstructor | null = null;
-    private _GridFSDriver: GridFSDriverConstructor = GridFSDriver;
+    protected _DiskConstructor: DiskConstructor | null = null;
+    protected _FSDriver: FSDriverConstructor | null = null;
+    protected _S3Driver: S3DriverConstructor | null = null;
+    protected _GridFSDriver: GridFSDriverConstructor | undefined;
 
     // Map of instantiated disks, keyed by disk name
     private _disks: Map<string, IDisk> = new Map();
     private _bootstrapped: boolean = false;
     private _bootstrapPromise: Promise<void> | null = null;
+
     public constructor(
       protected readonly input: { config: Partial<StorageConfig>; log: ILogger; owner?: PersistenceOwner }
-    ) {
-      const owner = input.owner;
-      this._GridFSDriver = class extends GridFSDriver {
-        constructor(options?: GridFSDriverOptions) {
-          super(options, undefined, undefined, owner);
-        }
-      };
-    }
+    ) {}
+
     protected get logger(): ILogger {
       return this.input.log;
     }
-    public async initialize(): Promise<void> {
-      await this.processDynamicImports();
-      await this.bootstrap();
+
+    /** Load ESM drivers before registering disks. Concurrent bootstrap calls join this attempt. */
+    public initialize(): Promise<void> {
+      return this.start(true);
     }
 
     protected async processDynamicImports(): Promise<void> {
@@ -122,9 +113,9 @@ export namespace Services {
         } else {
           this.logger.verbose(`${this.logHeader} Flydrive module missing Disk export`);
         }
-      } catch (_err) {
+      } catch (err) {
         this._DiskConstructor = null;
-        this.logger.error(`${this.logHeader} Failed to import flydrive module`);
+        this.logger.error(`${this.logHeader} Failed to import flydrive module`, err);
       }
       // Use variables for subpath imports to prevent TypeScript from trying to resolve
       // them at compile-time (flydrive uses package.json exports which require moduleResolution: nodenext)
@@ -151,25 +142,18 @@ export namespace Services {
     /**
      * Bootstrap the storage manager.
      * Validates config and creates Disk instances for each configured disk.
-     * Called during service initialization (after owned persistence is ready).
      */
-    public async bootstrap(): Promise<void> {
-      if (this._bootstrapped) {
-        return;
-      }
+    public bootstrap(): Promise<void> {
+      return this.start(false);
+    }
 
-      if (this._bootstrapPromise) {
-        await this._bootstrapPromise;
-        return;
-      }
-
-      this._bootstrapPromise = this.performBootstrap();
-      try {
-        await this._bootstrapPromise;
-      } catch (err) {
+    private start(loadDrivers: boolean): Promise<void> {
+      if (this._bootstrapped) return Promise.resolve();
+      this._bootstrapPromise ??= this.performBootstrap(loadDrivers).catch(err => {
         this._bootstrapPromise = null;
         throw err;
-      }
+      });
+      return this._bootstrapPromise;
     }
 
     public getMergedStorageConfig(): StorageConfig {
@@ -184,10 +168,8 @@ export namespace Services {
       };
     }
 
-    private async performBootstrap(): Promise<void> {
-      if (this._bootstrapped) {
-        return;
-      }
+    private async performBootstrap(loadDrivers: boolean): Promise<void> {
+      if (loadDrivers) await this.processDynamicImports();
 
       const storageConfig = this.getMergedStorageConfig();
       const disks = new Map<string, IDisk>();
@@ -211,18 +193,32 @@ export namespace Services {
 
       // Create disks
       for (const [name, diskConf] of Object.entries(storageConfig.disks)) {
+        // Defaults include an auxiliary GridFS export disk even for filesystem-only applications.
+        if (
+          storageConfig.disks === defaultStorageConfig.disks &&
+          name === 'exports' &&
+          diskConf.driver === 'gridfs' &&
+          !this._GridFSDriver &&
+          !this.input.owner &&
+          ![storageConfig.defaultDisk, storageConfig.primaryDisk, storageConfig.stagingDisk].includes(name)
+        ) {
+          continue;
+        }
         const driver = this.createDriver(name, diskConf);
         if (this._DiskConstructor) {
           const disk = new this._DiskConstructor(driver);
+          if (driver instanceof GridFSDriver) {
+            disk.listIncompleteUploads = driver.listIncompleteUploads.bind(driver);
+          }
           disks.set(name, disk);
         } else {
           throw new Error('StorageManagerService: Flydrive Disk constructor unavailable');
         }
       }
 
+      this.logger.verbose(`${this.logHeader} Bootstrapped with disks: ${Array.from(disks.keys()).join(', ')}`);
       this._disks = disks;
       this._bootstrapped = true;
-      this.logger.verbose(`${this.logHeader} Bootstrapped with disks: ${Array.from(this._disks.keys()).join(', ')}`);
     }
 
     /**
@@ -278,13 +274,17 @@ export namespace Services {
           return new this._S3Driver(opts);
         }
         case 'gridfs': {
-          return new this._GridFSDriver({
+          const options = {
             datastore: this.normalizeGridFSString(diskConf.config.datastore, 'mongodb'),
             url: this.normalizeGridFSString(diskConf.config.url, ''),
             databaseName: this.normalizeGridFSString(diskConf.config.databaseName, ''),
             bucketName: this.normalizeGridFSString(diskConf.config.bucketName, 'fs'),
             visibility: diskConf.config.visibility ?? 'public',
-          });
+          };
+          if (this._GridFSDriver) return new this._GridFSDriver(options);
+          const owner = this.input.owner;
+          if (!owner) throw new Error(`StorageManagerService: GridFS disk '${name}' requires a persistence owner`);
+          return new GridFSDriver(options, undefined, undefined, owner);
         }
         default: {
           const unknownConfig = diskConf as DiskConfig;

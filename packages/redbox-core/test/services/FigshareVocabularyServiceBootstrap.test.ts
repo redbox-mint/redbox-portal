@@ -1,6 +1,5 @@
-import { figshareVocabularyInput } from '../helpers/figshareVocabularyInput';
-import { createDomainFixture } from './testHelper';
-let environment: any;
+import { cleanupPersistence, initializeOwnedPersistence, persistenceStatus } from '../../src/persistence/runtime';
+import { captureGlobals, createMockSails } from './testHelper';
 import { repositoryFixtures } from '../helpers/repositoryFixtures';
 import {stubVocabularyPersistence} from '../fixtures/vocabulary-stubs';
 let expect: Chai.ExpectStatic;
@@ -18,7 +17,7 @@ const MODEL_GLOBALS = [
  * `bootstrap-data/vocabularies/figshare-imports.json`.
  *
  * The contract this suite protects: a bootstrap importer must never be able to fail the
- * application initialization, must be idempotent across restarts, and must leave behind an *approved*
+ * Sails lift, must be idempotent across restarts, and must leave behind an *approved*
  * crosswalk - a draft one is useless to publishing, which refuses any crosswalk without an
  * approved revision.
  */
@@ -38,12 +37,9 @@ describe('FigshareVocabularyService bootstrap data', function () {
   let readFile: sinon.SinonStub;
   let logError: sinon.SinonStub;
 
-  const savedFixtures = new Map<string, unknown>();
-  let savedVocabConfig: unknown;
-  let savedBootstrapConfig: unknown;
-  let savedServices: unknown;
-  let savedLog: any;
-  let createdEnvironment = false;
+  const savedGlobals = new Map<string, unknown>();
+  let host: ReturnType<typeof createMockSails>;
+  let restoreGlobals: () => void;
 
   const IMPORT_ITEM = {
     scope: 'public',
@@ -66,7 +62,7 @@ describe('FigshareVocabularyService bootstrap data', function () {
   beforeEach(function () {
     stubVocabularyPersistence();
     for (const name of MODEL_GLOBALS) {
-      savedFixtures.set(name, repositoryFixtures[name]);
+      savedGlobals.set(name, repositoryFixtures[name]);
     }
 
     sourceFindOne = sinon.stub().resolves(null);
@@ -82,32 +78,27 @@ describe('FigshareVocabularyService bootstrap data', function () {
       updateOne: crosswalkUpdateOne
     };
 
-    // Each suite constructs its own explicit domain environment.
-    environment = createDomainFixture();
-
-
-    savedVocabConfig = environment.config.vocab;
-    savedBootstrapConfig = environment.config.bootstrap;
-    savedServices = environment.collaborators;
-    savedLog = environment.log;
-
-    environment.config.vocab = {};
-    environment.config.bootstrap = { bootstrapDataPath: '/app/bootstrap-data' };
-    environment.collaborators = { brandingservice: { getDefault: () => ({ id: BRAND, name: 'default' }) } };
+    restoreGlobals = captureGlobals('sails');
+    host = createMockSails();
+    host.config.vocab = {};
+    host.config.bootstrap = { bootstrapDataPath: '/app/bootstrap-data' };
+    host.services = { brandingservice: { getDefault: () => ({ id: BRAND, name: 'default' }) } };
     logError = sinon.stub();
-    environment.log = { ...savedLog, error: logError };
+    host.log.error = logError;
+    Reflect.set(globalThis, 'sails', host);
+    initializeOwnedPersistence(host);
 
     // The service calls resolveFigshareVocabularyConfig() at call time via the module
     // object, so stubbing the cached module reaches it without re-requiring.
     configModule = require('../../src/services/figshare-v2/config');
-    environment.configuration = sinon.stub().returns({
+    sinon.stub(configModule, 'resolveFigshareVocabularyConfig').returns({
       connection: { baseUrl: 'https://api.figshare.com/v2', token: 'tok' },
       runtime: { mode: 'fixture' }
     });
 
     delete require.cache[require.resolve('../../src/services/FigshareVocabularyService')];
     const { Services } = require('../../src/services/FigshareVocabularyService');
-    service = new Services.FigshareVocabularyService(figshareVocabularyInput(environment));
+    service = new Services.FigshareVocabularyService();
 
     readFile = sinon.stub().resolves(JSON.stringify({ imports: [IMPORT_ITEM] }));
     sinon.stub(service, 'getBootstrapFileOps').returns({ readFile });
@@ -123,23 +114,35 @@ describe('FigshareVocabularyService bootstrap data', function () {
     approveCrosswalk = sinon.stub(service, 'approveCrosswalk').resolves({ id: 'crosswalk-1' });
   });
 
-  afterEach(function () {
-    for (const name of MODEL_GLOBALS) {
-      const previous = savedFixtures.get(name);
-      if (previous === undefined) {
-        delete repositoryFixtures[name];
-      } else {
-        repositoryFixtures[name] = previous;
+  afterEach(async function () {
+    try {
+      await service.drain();
+      await cleanupPersistence(host);
+    } finally {
+      delete host.config.beforeShutdown;
+      restoreGlobals();
+      for (const name of MODEL_GLOBALS) {
+        const previous = savedGlobals.get(name);
+        if (previous === undefined) {
+          delete repositoryFixtures[name];
+        } else {
+          repositoryFixtures[name] = previous;
+        }
       }
+      savedGlobals.clear();
+      sinon.restore();
     }
-    savedFixtures.clear();
-
-
-    sinon.restore();
   });
 
   it('imports a declared taxonomy as a clone and approves the resulting crosswalk', async function () {
+    let admitted = 0;
+    createPreview.callsFake(async () => {
+      admitted = persistenceStatus(host).operations;
+      return { runId: 'run-1', remoteHash: 'hash-1' };
+    });
     await service.bootstrapData();
+    expect(admitted).to.equal(1);
+    expect(persistenceStatus(host).operations).to.equal(0);
 
     expect(createPreview.calledOnce).to.equal(true);
     expect(createPreview.firstCall.args[0]).to.deep.equal({
@@ -210,7 +213,7 @@ describe('FigshareVocabularyService bootstrap data', function () {
   });
 
   it('does nothing when bootstrapFigshareImports is disabled', async function () {
-    environment.config.vocab = { bootstrapFigshareImports: false };
+    (global as any).sails.config.vocab = { bootstrapFigshareImports: false };
 
     await service.bootstrapData();
 
@@ -219,7 +222,7 @@ describe('FigshareVocabularyService bootstrap data', function () {
   });
 
   it('skips quietly when Figshare is not configured for the default brand', async function () {
-    environment.configuration.returns(null);
+    configModule.resolveFigshareVocabularyConfig.returns(null);
 
     await service.bootstrapData();
 

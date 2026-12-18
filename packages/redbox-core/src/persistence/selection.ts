@@ -12,6 +12,15 @@ export const persistenceGroups: readonly PersistenceGroup[] = [
   'identity',
   'vocabulary',
   'branding',
+  'email',
+  'generation-profile',
+  'generation-run',
+  'generation-provenance',
+  'knowledge',
+  'generation-model',
+  'rendition-job',
+  'export-job',
+  'saved-grid',
   'storage',
 ];
 
@@ -73,6 +82,6 @@ export function assertPersistenceConfiguration(config: { persistence?: unknown; 
   )
     throw new PersistenceError(
       'configuration',
-      'Remove the retired ORM hook override. The v6 host owns persistence. See Persistence-Migration.md.'
+      'Remove the ORM hook override. Sails must run with hooks.orm=false. See Persistence-Migration.md.'
     );
 }

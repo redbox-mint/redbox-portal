@@ -252,25 +252,51 @@ registry_integrity() {
   done
 }
 
-pack_dry_run() {
-  local package_path package_name version package_dir pack_output_file pack_summary
+pack_packages() {
+  local package_path package_dir pack_dir pack_output_file pack_summary
 
-  log "Running npm pack --dry-run for staged packages."
+  pack_dir="$STAGING_ROOT/tarballs"
+  mkdir -p "$pack_dir"
+  log "Packing staged backend packages."
   for package_path in "${STAGED_PACKAGE_PATHS[@]}"; do
     package_dir="$STAGING_ROOT/$package_path"
-    package_name="$(package_name "$package_dir")"
-    version="$(package_version "$package_dir")"
-    log "Packing $package_name@$version."
-    pack_output_file="$(mktemp)"
-    (cd "$package_dir" && npm pack --ignore-scripts --dry-run --json >"$pack_output_file")
+    pack_output_file="$pack_dir/${package_path##*/}.json"
+    (cd "$package_dir" && npm pack --ignore-scripts --pack-destination "$pack_dir" --json >"$pack_output_file")
     pack_summary="$(node -e "const fs=require('fs'); const data=JSON.parse(fs.readFileSync(process.argv[1], 'utf8'))[0]; console.log([data.filename, data.files.length + ' files', data.size + ' bytes packed', data.unpackedSize + ' bytes unpacked', data.integrity].join(', '))" "$pack_output_file")"
-    rm -f "$pack_output_file"
     log "$pack_summary"
   done
 }
 
+verify_consumer_dependencies() {
+  local consumer_dir="$STAGING_ROOT/consumer"
+  mkdir -p "$consumer_dir"
+
+  # Resolve staged ReDBox versions from local tarballs while npm resolves
+  # third-party dependencies and checks their peer requirements.
+  node - "$STAGING_ROOT/tarballs" "$consumer_dir" <<'NODE'
+const fs = require('node:fs');
+const path = require('node:path');
+
+const [tarballDir, consumerDir] = process.argv.slice(2);
+const overrides = {};
+for (const filename of fs.readdirSync(tarballDir).filter(filename => filename.endsWith('.json'))) {
+  const [pkg] = JSON.parse(fs.readFileSync(path.join(tarballDir, filename), 'utf8'));
+  overrides[pkg.name] = 'file:' + path.join(tarballDir, pkg.filename);
+}
+
+const hook = '@researchdatabox/sails-hook-redbox-pdfgen';
+if (!overrides[hook]) throw new Error('Missing staged tarball for ' + hook);
+const manifest = { private: true, dependencies: { [hook]: overrides[hook] }, overrides };
+fs.writeFileSync(path.join(consumerDir, 'package.json'), JSON.stringify(manifest, null, 2) + '\n');
+NODE
+
+  log "Checking strict npm dependency resolution for a clean PDFGen hook consumer."
+  (cd "$consumer_dir" && npm install --package-lock-only --strict-peer-deps --legacy-peer-deps=false --force=false \
+    --ignore-scripts --no-audit --no-fund --registry=https://registry.npmjs.org/)
+}
+
 publish_packages() {
-  local package_path package_name version package_dir pack_output_file tarball_filename tarball_path expected_integrity actual_integrity existing_integrity registry_status
+  local package_path package_name version pack_dir tarball_filename tarball_path expected_integrity actual_integrity existing_integrity registry_status
   local index
   local -a package_names=()
   local -a package_versions=()
@@ -281,18 +307,15 @@ publish_packages() {
     return
   fi
 
+  pack_dir="$STAGING_ROOT/tarballs"
   log "Publishing staged backend packages with dist-tag $DIST_TAG."
   for package_path in "${STAGED_PACKAGE_PATHS[@]}"; do
-    package_dir="$STAGING_ROOT/$package_path"
     package_name="$(package_name "$STAGING_ROOT/$package_path")"
     version="$(package_version "$STAGING_ROOT/$package_path")"
-    log "Packing $package_name@$version for publish."
-    pack_output_file="$(mktemp)"
-    (cd "$package_dir" && npm pack --ignore-scripts --json >"$pack_output_file")
-    tarball_filename="$(node -e "const fs=require('fs'); const data=JSON.parse(fs.readFileSync(process.argv[1], 'utf8')); console.log(data[0].filename)" "$pack_output_file")"
-    expected_integrity="$(node -e "const fs=require('fs'); const data=JSON.parse(fs.readFileSync(process.argv[1], 'utf8')); console.log(data[0].integrity)" "$pack_output_file")"
-    rm -f "$pack_output_file"
-    tarball_path="$package_dir/$tarball_filename"
+    read -r tarball_filename expected_integrity < <(
+      node -e "const fs=require('fs'); const [pkg]=JSON.parse(fs.readFileSync(process.argv[1], 'utf8')); console.log(pkg.filename, pkg.integrity)" "$pack_dir/${package_path##*/}.json"
+    )
+    tarball_path="$pack_dir/$tarball_filename"
 
     existing_integrity=''
     if existing_integrity="$(registry_integrity "$package_name" "$version")"; then
@@ -359,7 +382,8 @@ main() {
   build_packages
   stage_packages "$version"
   assert_no_staged_file_dependencies
-  pack_dry_run
+  pack_packages
+  verify_consumer_dependencies
   publish_packages
 
   log "Completed $RELEASE_KIND publish preparation for version $version."

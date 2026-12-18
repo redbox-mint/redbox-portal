@@ -38,7 +38,13 @@ function actor(value: unknown): value is AuthenticatedActor {
 }
 
 /** Fresh Passport instance; only this application's serializers/strategies are installed. */
-export function createHttpAuthentication(identity: HttpIdentity) {
+export function createHttpAuthentication(identity: HttpIdentity): {
+  passport: InstanceType<typeof Passport>;
+  initialize: RequestHandler;
+  session: RequestHandler;
+  local: RequestHandler;
+  authenticate(req: Request): Promise<AuthenticatedActor | false>;
+} {
   const passport = new Passport();
   passport.serializeUser((user, done) => {
     if (!actor(user)) {
@@ -95,7 +101,7 @@ export function createHttpAuthentication(identity: HttpIdentity) {
         middleware(req, res, reject);
       });
       trackHttpRequestWork(req, work);
-      void work.catch(next);
+      void work.catch(error => next(error || new Error('Rejected promise')));
     }) satisfies RequestHandler,
     authenticate(req: Request): Promise<AuthenticatedActor | false> {
       // An explicit invalid bearer credential must not recover through a session.

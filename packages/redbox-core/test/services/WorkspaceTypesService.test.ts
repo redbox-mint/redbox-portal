@@ -1,4 +1,3 @@
-import { referenceFixtures } from '../helpers/serviceRepositories';
 import { repositoryFixtures } from '../helpers/repositoryFixtures';
 import {createSinonStubLogger} from "../logger.test";
 
@@ -6,15 +5,15 @@ let expect: Chai.ExpectStatic;
 import("chai").then(mod => expect = mod.expect);
 import * as sinon from 'sinon';
 import { of } from 'rxjs';
-import { installRepositoryFixtures, restoreRepositoryFixtures, createDomainFixture, createQueryObject } from './testHelper';
+import { setupServiceTestGlobals, cleanupServiceTestGlobals, createMockSails, createQueryObject } from './testHelper';
 
 describe('WorkspaceTypesService', function() {
-  let fixture: any;
+  let mockSails: any;
   let WorkspaceTypesService: any;
   let mockWorkspaceType: any;
 
   beforeEach(function() {
-    fixture = createDomainFixture({
+    mockSails = createMockSails({
       config: {
         appPath: '/app',
         workspacetype: {
@@ -48,16 +47,16 @@ describe('WorkspaceTypesService', function() {
       destroy: sinon.stub().returns(createQueryObject([]))
     };
 
-    installRepositoryFixtures();
+    setupServiceTestGlobals(mockSails);
     repositoryFixtures.WorkspaceType = mockWorkspaceType;
 
     // Import after mocks are set up
     const { Services } = require('../../src/services/WorkspaceTypesService');
-    WorkspaceTypesService = new Services.WorkspaceTypes({ references: referenceFixtures(), config: fixture.config, log: fixture.log, bootstrapProviders: [] });
+    WorkspaceTypesService = new Services.WorkspaceTypes();
   });
 
   afterEach(function() {
-    restoreRepositoryFixtures();
+    cleanupServiceTestGlobals();
     delete repositoryFixtures.WorkspaceType;
     sinon.restore();
   });
@@ -80,7 +79,7 @@ describe('WorkspaceTypesService', function() {
     });
 
     it('should handle empty workspace type configuration', function(done) {
-      fixture.config.workspacetype = {};
+      mockSails.config.workspacetype = {};
       const defBrand = { id: 'brand-1', name: 'default' };
 
       mockWorkspaceType.destroy.returns(createQueryObject([]));
@@ -208,7 +207,7 @@ describe('WorkspaceTypesService', function() {
 
   describe('exports', function() {
     it('should export all public methods', function() {
-      const exported = WorkspaceTypesService;
+      const exported = WorkspaceTypesService.exports();
 
       expect(exported).to.have.property('bootstrap');
       expect(exported).to.have.property('create');

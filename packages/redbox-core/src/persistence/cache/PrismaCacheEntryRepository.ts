@@ -1,3 +1,4 @@
+import { prismaModelFilter } from '../prisma/modelFilter';
 import { MongoFieldFilter } from '@prisma/orm-mongo/query-ast';
 import type { CorePrismaClient } from '../prisma/client';
 import type { CacheEntryRecord, CacheEntryRepository, CacheEntryWrite } from './CacheEntryRepository';
@@ -17,6 +18,27 @@ function nameFilter(name: string): MongoFieldFilter {
 /** Prisma maps existing BSON ObjectIds, JSON, doubles and string timestamps without a rewrite. */
 export class PrismaCacheEntryRepository implements CacheEntryRepository {
   constructor(private readonly client: CorePrismaClient) {}
+
+  async expirePreviews(prefix: 'party-import:' | 'branding-preview-images:', before: number): Promise<void> {
+    if (!['party-import:', 'branding-preview-images:'].includes(prefix) || !Number.isFinite(before))
+      throw new InvalidCacheEntryError('Invalid preview expiry');
+    await this.client.orm.cacheentry.where(prismaModelFilter({
+      name: { $gte: prefix, $lt: prefix.slice(0, -1) + ';' }, ts_added: { $lt: before },
+    })).deleteAndCount().catch(error => this.operationFailure(error));
+  }
+
+  async consumePartyTicket(token: string, hash: string): Promise<boolean> {
+    const count = await this.client.orm.cacheentry.where(prismaModelFilter({
+      name: 'party-import:' + token, data: { hash },
+    })).deleteAndCount().catch(error => this.operationFailure(error));
+    return count === 1;
+  }
+
+  async releaseSourceClaim(name: string, owner: string, brandId: string): Promise<void> {
+    if (!name.startsWith('figshare-vocabulary-sync:' + brandId + ':')) throw new InvalidCacheEntryError('Invalid claim name');
+    await this.client.orm.cacheentry.where(prismaModelFilter({ name, data: { owner, brandId } }))
+      .deleteAndCount().catch(error => this.operationFailure(error));
+  }
 
   async findByName(name: string): Promise<CacheEntryRecord | null> {
     const row = await this.client.orm.cacheentry

@@ -1,8 +1,9 @@
+import type { PersistenceOwner } from '../owner';
 import type { ReferenceRepositories } from './ReferenceRepositories';
 import { definePersistenceGroup } from '../groupRuntime';
 import { prismaDatabase } from '../runtime';
 
-const group = definePersistenceGroup<ReferenceRepositories>('reference', async app => {
+const group = definePersistenceGroup<ReferenceRepositories, PersistenceOwner>('reference', async app => {
   const { inspectReferencePersistence }: typeof import('./preflight') = require('./preflight');
   const { requirePersistenceIndex }: typeof import('../indexes') = require('../indexes');
   (await inspectReferencePersistence(app)).forEach(requirePersistenceIndex);
@@ -15,3 +16,4 @@ const group = definePersistenceGroup<ReferenceRepositories>('reference', async a
 
 export const initializeReferencePersistence = group.initialize;
 export const getReferenceRepositories = group.get;
+export const initializeOwnedReferencePersistence = group.initializeOwned;

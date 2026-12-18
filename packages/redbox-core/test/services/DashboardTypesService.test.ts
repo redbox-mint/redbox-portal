@@ -1,23 +1,64 @@
-import { referenceFixtures, configurationFixtures } from '../helpers/serviceRepositories';
-const collaborators: any = {};
-let fixture: any;
 import { repositoryFixtures } from '../helpers/repositoryFixtures';
 let expect: Chai.ExpectStatic;
 import("chai").then(mod => expect = mod.expect);
 import * as sinon from 'sinon';
 import { firstValueFrom, of } from 'rxjs';
 import { Services } from '../../src/services/DashboardTypesService';
-import { installRepositoryFixtures, restoreRepositoryFixtures, createDomainFixture } from './testHelper';
+import { setupServiceTestGlobals, cleanupServiceTestGlobals, createMockSails } from './testHelper';
 
 describe('DashboardTypesService', function () {
   let service: Services.DashboardTypes;
 
+  it('resolves default actions and presentation as configuration and honours brand record-type overrides', async () => {
+    const get = (global as any).RecordTypesService.get;
+    get.returns(of({ name: 'party', dashboard: { showAdd: false, presentation: { textFilters: [] } } }));
+    const options = await service.getRecordTypeDashboardConfig({ id: 'brand-1' } as any, 'party');
+    expect(options?.showAdd).to.equal(false);
+    expect(options?.importAction?.component).to.equal('party-csv-import');
+    expect(options?.presentation?.textFilters).to.deep.equal([]);
+    expect(options?.presentation?.defaultSort).to.deep.equal({ variable: 'metadata.fullName', direction: 'asc' });
+  });
+
+  it('supports custom record-type actions and replaces configured filter arrays without hardcoded types', async () => {
+    (global as any).sails.config.adminDashboard = {
+      customLookup: { adminDashboard: true, presentation: { textFilters: [{ name: 'Title', path: 'metadata.title' }, { name: 'Code', path: 'metadata.code' }] } },
+    };
+    (global as any).RecordTypesService.get.returns(of({ name: 'customLookup', dashboard: {
+      showImport: false,
+      addAction: { labelKey: 'Create lookup', path: '/record/customLookup/edit' },
+      presentation: { textFilters: [{ name: 'Code', path: 'metadata.code' }] },
+    } }));
+    const options = await service.getRecordTypeDashboardConfig({ id: 'brand-2' } as any, 'customLookup');
+    expect(options?.adminDashboard).to.equal(true);
+    expect(options?.showImport).to.equal(false);
+    expect(options?.addAction?.path).to.equal('/record/customLookup/edit');
+    expect(options?.presentation?.textFilters).to.deep.equal([{ name: 'Code', path: 'metadata.code' }]);
+  });
+
+  for (const recordType of ['activity', 'funding']) {
+    it(`leaves unconfigured actions off for ${recordType}`, async () => {
+      const options = await service.getRecordTypeDashboardConfig({ id: 'brand-1' } as any, recordType);
+      expect(options?.adminDashboard).to.equal(true);
+      expect(options?.addAction).to.equal(undefined);
+      expect(options?.importAction).to.equal(undefined);
+    });
+  }
+
+  it('rejects import components whose registered record types do not match the dashboard', async () => {
+    (global as any).RecordTypesService.get.returns(of({ name: 'funding', dashboard: {
+      importAction: { labelKey: 'Import funding', path: '/dashboard/funding?import=csv',
+        component: 'party-csv-import', backLabelKey: 'Back', backPath: '/dashboard/funding' },
+    } }));
+    const options = await service.getRecordTypeDashboardConfig({ id: 'brand-1' } as any, 'funding');
+    expect(options?.importAction).to.equal(undefined);
+  });
+
   beforeEach(function () {
-    fixture = createDomainFixture();
-    fixture.config.dashboardtype = {
+    const mockSails = createMockSails();
+    mockSails.config.dashboardtype = {
       standard: { formatRules: { filterBy: {} } }
     };
-    fixture.config.dashboardview = {
+    mockSails.config.dashboardview = {
       consolidated: {
         name: 'consolidated',
         titleLabelKey: 'consolidated',
@@ -33,9 +74,9 @@ describe('DashboardTypesService', function () {
         ]
       }
     };
-    fixture.config.appmode = { bootstrapAlways: false };
+    mockSails.config.appmode = { bootstrapAlways: false };
 
-    installRepositoryFixtures();
+    setupServiceTestGlobals(mockSails);
 
     const mockDeferred = (result: unknown) => {
       const p: any = Promise.resolve(result);
@@ -55,12 +96,12 @@ describe('DashboardTypesService', function () {
       find: sinon.stub().resolves([])
     };
 
-    collaborators.RecordTypesService = {
+    (global as any).RecordTypesService = {
       get: sinon.stub().returns(of({ name: 'rdmp', id: 'rt1' })),
       getAll: sinon.stub().returns(of([{ name: 'rdmp', id: 'rt1' }]))
     };
 
-    collaborators.WorkflowStepsService = {
+    (global as any).WorkflowStepsService = {
       get: sinon.stub().returns(of({
         config: {
           dashboard: {
@@ -73,20 +114,20 @@ describe('DashboardTypesService', function () {
       getAllForRecordType: sinon.stub().returns(of([{ name: 'draft' }]))
     };
 
-    collaborators.DashboardConfigService = {
+    (global as any).DashboardConfigService = {
       getRuntimeTargetSettings: sinon.stub().resolves(null)
     };
 
-    service = new Services.DashboardTypes({ references: referenceFixtures(), configuration: configurationFixtures(), config: fixture.config, log: fixture.log, get recordTypes() { return collaborators.RecordTypesService; }, get dashboardConfig() { return collaborators.DashboardConfigService; } });
+    service = new Services.DashboardTypes();
   });
 
   afterEach(function () {
-    restoreRepositoryFixtures();
+    cleanupServiceTestGlobals();
     delete repositoryFixtures.DashboardType;
     delete repositoryFixtures.AppConfig;
-    delete collaborators.RecordTypesService;
-    delete collaborators.WorkflowStepsService;
-    delete collaborators.DashboardConfigService;
+    delete (global as any).RecordTypesService;
+    delete (global as any).WorkflowStepsService;
+    delete (global as any).DashboardConfigService;
     sinon.restore();
   });
 
@@ -160,7 +201,7 @@ describe('DashboardTypesService', function () {
   });
 
   it('rejects deleting dashboard types assigned by static workflow config', async function () {
-    fixture.config.workflow = {
+    (global as any).sails.config.workflow = {
       rdmp: {
         draft: {
           config: {
@@ -208,12 +249,12 @@ describe('DashboardTypesService', function () {
     };
 
     it('keys templates by brand, target and settings fingerprint', async function () {
-      collaborators.DashboardConfigService.getRuntimeTargetSettings = sinon.stub().resolves({ settings, fingerprint: 'abcdef0123456789ffff' });
+      (global as any).DashboardConfigService.getRuntimeTargetSettings = sinon.stub().resolves({ settings, fingerprint: 'abcdef0123456789ffff' });
 
       const templates = await service.extractDashboardTemplates({ id: 'brand1', name: 'default' } as any, 'rdmp', 'draft', 'abcdef0123456789ffff');
       const keys = templates.map((t) => t.key.join('|'));
 
-      expect(collaborators.DashboardConfigService.getRuntimeTargetSettings.firstCall.args.slice(1)).to.deep.equal([{ kind: 'workflow', recordType: 'rdmp', stage: 'draft' }, 'abcdef0123456789ffff']);
+      expect((global as any).DashboardConfigService.getRuntimeTargetSettings.firstCall.args.slice(1)).to.deep.equal([{ kind: 'workflow', recordType: 'rdmp', stage: 'draft' }, 'abcdef0123456789ffff']);
       expect(keys).to.include('default|workflow|rdmp|draft|abcdef0123456789|rowConfig|0|metadata.title');
       expect(keys).to.include('default|workflow|rdmp|draft|abcdef0123456789|rowRules|actions|0|render');
       expect(keys).to.include('default|workflow|rdmp|draft|abcdef0123456789|rowRules|actions|0|evaluate');
@@ -223,7 +264,7 @@ describe('DashboardTypesService', function () {
     });
 
     it('does not substitute built-in columns for an empty column list', async function () {
-      collaborators.DashboardConfigService.getRuntimeTargetSettings = sinon.stub().resolves({
+      (global as any).DashboardConfigService.getRuntimeTargetSettings = sinon.stub().resolves({
         settings: { ...settings, tableConfig: { ...settings.tableConfig, rowConfig: [], rowRulesConfig: [], formatRules: {} } },
         fingerprint: 'ffff'
       });
@@ -232,7 +273,7 @@ describe('DashboardTypesService', function () {
     });
 
     it('extracts view step templates under the view target', async function () {
-      collaborators.DashboardConfigService.getRuntimeTargetSettings = sinon.stub().resolves({ settings, fingerprint: '1234' });
+      (global as any).DashboardConfigService.getRuntimeTargetSettings = sinon.stub().resolves({ settings, fingerprint: '1234' });
       const templates = await service.extractDashboardViewTemplates({ id: 'brand1', name: 'default' } as any, 'consolidated', 'consolidated');
       expect(templates[0].key.slice(0, 5)).to.deep.equal(['default', 'view', 'consolidated', 'consolidated', '1234']);
     });
@@ -240,7 +281,7 @@ describe('DashboardTypesService', function () {
     it('returns nothing for an unknown view step', async function () {
       const templates = await service.extractDashboardViewTemplates({ id: 'brand1', name: 'default' } as any, 'consolidated', 'missing');
       expect(templates).to.deep.equal([]);
-      expect(collaborators.DashboardConfigService.getRuntimeTargetSettings.called).to.equal(false);
+      expect((global as any).DashboardConfigService.getRuntimeTargetSettings.called).to.equal(false);
     });
   });
 });

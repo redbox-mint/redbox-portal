@@ -28,11 +28,12 @@ export interface DoiInput {
   readonly log: ILogger;
   translate(key: string): string;
   readonly configuration: {
+    resolveBrand(record: DoiRecordModel): BrandingModel;
     record(record?: DoiRecordModel): DoiPublishing | null;
     brand(brand: BrandingModel | string): DoiPublishing | null;
   };
   readonly audit: DoiAudit;
-  readonly records: Pick<RecordsService, 'updateMetaInternal'>;
+  readonly records: Pick<RecordsService, 'updateMetaInternal' | 'enrichWithRelatedMetadata'>;
   readonly programs: {
     create(
       config: DoiPublishing,

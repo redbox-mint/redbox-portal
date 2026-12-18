@@ -21,6 +21,7 @@ interface Field {
   required?: boolean;
   default?: unknown;
   /** Known stored extension: no implicit Waterline create default or loaded attribute. */
+  nullable?: boolean;
   extension?: boolean;
 }
 /** Explicit observed R contract, including Waterline's implicit defaults. */
@@ -34,6 +35,7 @@ export const referenceFields: Record<ReferenceCollection, Record<string, Field>>
     },
   },
   form: {
+    refreshManaged: { type: 'boolean', extension: true },
     attachmentFields: { type: 'json', extension: true },
     name: {
       type: 'string',
@@ -48,6 +50,12 @@ export const referenceFields: Record<ReferenceCollection, Record<string, Field>>
     },
   },
   recordtype: {
+    refreshManaged: { type: 'boolean', extension: true },
+    packageName: { type: 'string', extension: true },
+    definitionSettings: { type: 'json', extension: true },
+    deleteRoles: { type: 'json', extension: true },
+    integrationStatus: { type: 'json', extension: true },
+    workflowGuards: { type: 'json', extension: true },
     key: {
       type: 'string',
     },
@@ -96,6 +104,7 @@ export const referenceFields: Record<ReferenceCollection, Record<string, Field>>
     },
   },
   workflowstep: {
+    refreshManaged: { type: 'boolean', extension: true },
     name: {
       type: 'string',
       required: true,
@@ -197,34 +206,21 @@ export const referenceFields: Record<ReferenceCollection, Record<string, Field>>
       type: 'id',
       required: true,
     },
-    mongoQuery: {
-      type: 'string',
-      required: true,
-    },
-    queryParams: {
-      type: 'string',
-      required: true,
-    },
-    collectionName: {
-      type: 'string',
-      required: true,
-    },
-    resultObjectMapping: {
-      type: 'string',
-      required: true,
-    },
-    brandIdFieldPath: {
-      type: 'string',
-    },
-    sort: {
-      type: 'string',
-    },
+    source: { type: 'string', nullable: true },
+    description: { type: 'string', nullable: true },
+    graphql: { type: 'string', nullable: true },
+    mongoQuery: { type: 'string', nullable: true },
+    queryParams: { type: 'string', nullable: true },
+    collectionName: { type: 'string', nullable: true },
+    resultObjectMapping: { type: 'string', nullable: true },
+    brandIdFieldPath: { type: 'string', nullable: true },
+    sort: { type: 'string', nullable: true },
     expandRelations: {
       type: 'boolean',
       default: false,
     },
     relatedRecordFilters: {
-      type: 'string',
+      type: 'string', nullable: true,
     },
   },
   workspacetype: {
@@ -277,6 +273,13 @@ export function encodeReference(
       `Invalid reference field: ${field}.`
     );
   };
+  if (collection === 'namedquery') {
+    if (values.source != null && !['graphql', 'database'].includes(String(values.source))) invalid('source');
+    if (!update && values.source !== 'graphql') {
+      for (const field of ['mongoQuery', 'queryParams', 'collectionName', 'resultObjectMapping'])
+        if (typeof values[field] !== 'string' || !values[field]) throw new PersistenceError('E_INVALID_NEW_RECORD', field + ' is required for a database named query');
+    }
+  }
   for (const [field, spec] of Object.entries(referenceFields[collection])) {
     if (spec.extension && values[field] === undefined) continue;
     let value: unknown;
@@ -348,6 +351,8 @@ export function decodeReference<T extends Definition>(
       'Reference data has an unsupported physical identity; inspect the collection without rewriting it.'
     );
   for (const [field, value] of Object.entries(row)) {
+    // Only the physical _id may identify a row for subsequent writes or removal.
+    if (field === '_id' || field === 'id') continue;
     if (['__proto__', 'prototype', 'constructor'].includes(field))
       throw new PersistenceError(
         'invalid-reference',
@@ -367,7 +372,7 @@ export function decodeReference<T extends Definition>(
           );
         result[field] = value === null ? null : value.toHexString();
       } else result[field] = value;
-    } else if (field !== '_id') result[field] = value;
+    } else result[field] = value;
   }
   assertPlainReferenceData(result);
   return result as T;

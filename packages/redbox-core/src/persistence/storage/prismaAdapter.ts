@@ -47,3 +47,8 @@ export function prismaRecordSnapshot(
     ...args
   );
 }
+
+/** Validate only the mixed physical metadata field of a storage record. @internal */
+export function decodeRecordMetadata<T extends Record<string, unknown> | null>(row: T): T {
+  return (require('../prisma/recordOperations') as typeof import('../prisma/recordOperations')).decodeRecordMetadata(row);
+}

@@ -10,7 +10,12 @@ export interface HttpCsrfInput {
   /** Only explicitly exempt REST mounts may use independently verified bearer authentication. */
   authenticateBearer?(token: string): Promise<unknown | false>;
 }
-export function createHttpCsrf(input: HttpCsrfInput) {
+export function createHttpCsrf(input: HttpCsrfInput): {
+  protect: RequestHandler;
+  apiProtect: RequestHandler;
+  token: RequestHandler;
+  generateToken: ReturnType<typeof csrfSync>['generateToken'];
+} {
   const origins = new Set(input.origins);
   if (!origins.size || [...origins].some(value => URL.parse(value)?.origin !== value))
     throw new TypeError('CSRF requires explicit canonical browser origins.');

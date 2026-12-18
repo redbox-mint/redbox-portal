@@ -46,9 +46,20 @@ export interface SaveButtonFieldComponentConfigFrame extends FieldComponentConfi
    */
   enabledValidationGroups?: string[];
   /**
+   * Disable the button when the current validation groups block saving. Default true.
+   * Set false to let the user attempt a save and see the errors for that action.
+   */
+  disableWhenInvalid?: boolean;
+  /**
+   * Set true to require unsaved changes, including for workflow transitions.
+   * Set false to skip the dirty check. By default only workflow transition buttons skip it.
+   */
+  disableWhenPristine?: boolean;
+  /**
    * Whether to 'close' the form by redirecting on a successful save. Default false.
    */
   closeOnSave?: boolean;
+  keepTabOnCreate?: string;
   /**
    * The relative url to redirect to on a successful save if closeOnSave is true.
    * Leave empty to use the browser's location.back.
@@ -59,6 +70,12 @@ export interface SaveButtonFieldComponentConfigFrame extends FieldComponentConfi
    * Default is 3 seconds delay.
    */
   redirectDelaySeconds?: number;
+  /** Ask for confirmation before publishing a save request. Blank or absent skips the dialog. */
+  confirmationMessage?: string;
+  /** Optional confirmation title and button labels; translation keys are supported. */
+  confirmationTitle?: string;
+  cancelButtonMessage?: string;
+  confirmButtonMessage?: string;
 }
 
 export interface SaveButtonFieldComponentConfigOutline extends SaveButtonFieldComponentConfigFrame, FieldComponentConfigOutline {

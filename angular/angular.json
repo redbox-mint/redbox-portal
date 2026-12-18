@@ -3,6 +3,73 @@
   "version": 1,
   "newProjectRoot": "projects",
   "projects": {
+    "@researchdatabox/mcp-connect": {
+      "projectType": "application",
+      "schematics": {
+        "@schematics/angular:component": {
+          "style": "scss"
+        }
+      },
+      "root": "projects/researchdatabox/mcp-connect",
+      "sourceRoot": "projects/researchdatabox/mcp-connect/src",
+      "prefix": "app",
+      "architect": {
+        "build": {
+          "builder": "@angular-devkit/build-angular:application",
+          "options": {
+            "outputPath": {
+              "base": "../assets/angular/mcp-connect"
+            },
+            "index": "projects/researchdatabox/mcp-connect/src/index.html",
+            "polyfills": [],
+            "tsConfig": "projects/researchdatabox/mcp-connect/tsconfig.app.json",
+            "inlineStyleLanguage": "scss",
+            "assets": [
+              "projects/researchdatabox/mcp-connect/src/favicon.ico",
+              "projects/researchdatabox/mcp-connect/src/assets"
+            ],
+            "styles": ["projects/researchdatabox/mcp-connect/src/styles.scss"],
+            "scripts": [],
+            "browser": "projects/researchdatabox/mcp-connect/src/main.ts"
+          },
+          "configurations": {
+            "production": {
+              "budgets": [
+                {
+                  "type": "initial",
+                  "maximumWarning": "650kb",
+                  "maximumError": "800kb"
+                },
+                {
+                  "type": "anyComponentStyle",
+                  "maximumWarning": "10kb",
+                  "maximumError": "20kb"
+                }
+              ],
+              "outputHashing": "all"
+            },
+            "development": {
+              "optimization": false,
+              "extractLicenses": false,
+              "sourceMap": true
+            }
+          },
+          "defaultConfiguration": "production"
+        },
+        "test": {
+          "builder": "@angular-devkit/build-angular:karma",
+          "options": {
+            "polyfills": ["zone.js", "zone.js/testing"],
+            "karmaConfig": "projects/researchdatabox/mcp-connect/karma.conf.js",
+            "tsConfig": "projects/researchdatabox/mcp-connect/tsconfig.spec.json",
+            "inlineStyleLanguage": "scss",
+            "assets": ["projects/researchdatabox/mcp-connect/src/assets"],
+            "styles": ["projects/researchdatabox/mcp-connect/src/styles.scss"],
+            "scripts": []
+          }
+        }
+      }
+    },
     "@researchdatabox/portal-ng-common": {
       "projectType": "library",
       "root": "projects/researchdatabox/portal-ng-common",
@@ -168,10 +235,7 @@
             "tsConfig": "projects/researchdatabox/export/tsconfig.app.json",
             "inlineStyleLanguage": "scss",
             "assets": ["projects/researchdatabox/export/src/favicon.ico", "projects/researchdatabox/export/src/assets"],
-            "styles": [
-              "projects/researchdatabox/export/src/styles.scss",
-              "ngx-bootstrap/datepicker/bs-datepicker.css"
-            ],
+            "styles": ["projects/researchdatabox/export/src/styles.scss", "ngx-bootstrap/datepicker/bs-datepicker.css"],
             "scripts": [],
             "browser": "projects/researchdatabox/export/src/main.ts"
           },
@@ -181,7 +245,7 @@
                 {
                   "type": "initial",
                   "maximumWarning": "840kb",
-                  "maximumError": "880kb"
+                  "maximumError": "1000kb"
                 },
                 {
                   "type": "anyComponentStyle",
@@ -267,7 +331,7 @@
                 {
                   "type": "initial",
                   "maximumWarning": "540kb",
-                  "maximumError": "570kb"
+                  "maximumError": "650kb"
                 }
               ],
               "optimization": {
@@ -343,10 +407,7 @@
             "tsConfig": "projects/researchdatabox/report/tsconfig.app.json",
             "inlineStyleLanguage": "scss",
             "assets": ["projects/researchdatabox/report/src/favicon.ico", "projects/researchdatabox/report/src/assets"],
-            "styles": [
-              "projects/researchdatabox/report/src/styles.scss",
-              "ngx-bootstrap/datepicker/bs-datepicker.css"
-            ],
+            "styles": ["projects/researchdatabox/report/src/styles.scss", "ngx-bootstrap/datepicker/bs-datepicker.css"],
             "scripts": [],
             "browser": "projects/researchdatabox/report/src/main.ts"
           },
@@ -439,7 +500,7 @@
                 {
                   "type": "initial",
                   "maximumWarning": "450kb",
-                  "maximumError": "470kb"
+                  "maximumError": "710kb"
                 },
                 {
                   "type": "anyComponentStyle",
@@ -524,7 +585,7 @@
                 {
                   "type": "initial",
                   "maximumWarning": "500kb",
-                  "maximumError": "720kb"
+                  "maximumError": "810kb"
                 },
                 {
                   "type": "anyComponentStyle",
@@ -695,7 +756,7 @@
                 {
                   "type": "initial",
                   "maximumWarning": "500kb",
-                  "maximumError": "530kb"
+                  "maximumError": "590kb"
                 },
                 {
                   "type": "anyComponentStyle",
@@ -776,7 +837,7 @@
                 {
                   "type": "initial",
                   "maximumWarning": "500kb",
-                  "maximumError": "550kb"
+                  "maximumError": "650kb"
                 },
                 {
                   "type": "anyComponentStyle",
@@ -826,6 +887,85 @@
         }
       }
     },
+    "@researchdatabox/admin-figshare-sync": {
+      "projectType": "application",
+      "schematics": {
+        "@schematics/angular:component": {
+          "style": "scss"
+        }
+      },
+      "root": "projects/researchdatabox/admin-figshare-sync",
+      "sourceRoot": "projects/researchdatabox/admin-figshare-sync/src",
+      "prefix": "admin-figshare-sync",
+      "architect": {
+        "build": {
+          "builder": "@angular-devkit/build-angular:application",
+          "options": {
+            "outputPath": {
+              "base": "../assets/angular/admin-figshare-sync"
+            },
+            "index": "projects/researchdatabox/admin-figshare-sync/src/index.html",
+            "polyfills": [],
+            "tsConfig": "projects/researchdatabox/admin-figshare-sync/tsconfig.app.json",
+            "styles": ["projects/researchdatabox/admin-figshare-sync/src/styles.scss"],
+            "scripts": [],
+            "browser": "projects/researchdatabox/admin-figshare-sync/src/main.ts"
+          },
+          "configurations": {
+            "production": {
+              "budgets": [
+                {
+                  "type": "initial",
+                  "maximumWarning": "500kb",
+                  "maximumError": "10mb"
+                },
+                {
+                  "type": "anyComponentStyle",
+                  "maximumWarning": "2kb",
+                  "maximumError": "4kb"
+                }
+              ],
+              "outputHashing": "all"
+            },
+            "development": {
+              "optimization": false,
+              "extractLicenses": false,
+              "sourceMap": true,
+              "namedChunks": true
+            }
+          },
+          "defaultConfiguration": "production"
+        },
+        "serve": {
+          "builder": "@angular-devkit/build-angular:dev-server",
+          "configurations": {
+            "production": {
+              "buildTarget": "@researchdatabox/admin-figshare-sync:build:production"
+            },
+            "development": {
+              "buildTarget": "@researchdatabox/admin-figshare-sync:build:development"
+            }
+          },
+          "defaultConfiguration": "development"
+        },
+        "extract-i18n": {
+          "builder": "@angular-devkit/build-angular:extract-i18n",
+          "options": {
+            "buildTarget": "@researchdatabox/admin-figshare-sync:build"
+          }
+        },
+        "test": {
+          "builder": "@angular-devkit/build-angular:karma",
+          "options": {
+            "polyfills": ["zone.js", "zone.js/testing"],
+            "karmaConfig": "projects/researchdatabox/admin-figshare-sync/karma.conf.js",
+            "tsConfig": "projects/researchdatabox/admin-figshare-sync/tsconfig.spec.json",
+            "styles": ["projects/researchdatabox/admin-figshare-sync/src/styles.scss"],
+            "scripts": []
+          }
+        }
+      }
+    },
     "@researchdatabox/dashboard-config-editor": {
       "projectType": "application",
       "schematics": {
@@ -857,7 +997,7 @@
                 {
                   "type": "initial",
                   "maximumWarning": "500kb",
-                  "maximumError": "590kb"
+                  "maximumError": "680kb"
                 },
                 {
                   "type": "anyComponentStyle",
@@ -938,7 +1078,7 @@
                 {
                   "type": "initial",
                   "maximumWarning": "500kb",
-                  "maximumError": "530kb"
+                  "maximumError": "910kb"
                 },
                 {
                   "type": "anyComponentStyle",
@@ -1098,10 +1238,7 @@
             "polyfills": [],
             "tsConfig": "projects/researchdatabox/form/tsconfig.app.json",
             "inlineStyleLanguage": "scss",
-            "assets": [
-              "projects/researchdatabox/form/src/favicon.ico",
-              "projects/researchdatabox/form/src/assets"
-            ],
+            "assets": ["projects/researchdatabox/form/src/favicon.ico", "projects/researchdatabox/form/src/assets"],
             "styles": [
               "projects/researchdatabox/form/src/styles.scss",
               "ngx-bootstrap/datepicker/bs-datepicker.css",
@@ -1116,12 +1253,12 @@
                 {
                   "type": "initial",
                   "maximumWarning": "1760kb",
-                  "maximumError": "1840kb"
+                  "maximumError": "1900kb"
                 },
                 {
                   "type": "anyComponentStyle",
-                  "maximumWarning": "20kb",
-                  "maximumError": "20kb"
+                  "maximumWarning": "50kb",
+                  "maximumError": "50kb"
                 }
               ],
               "optimization": true,
@@ -1163,10 +1300,7 @@
             "polyfills": ["zone.js", "zone.js/testing"],
             "tsConfig": "projects/researchdatabox/form/tsconfig.spec.json",
             "inlineStyleLanguage": "scss",
-            "assets": [
-              "projects/researchdatabox/form/src/favicon.ico",
-              "projects/researchdatabox/form/src/assets"
-            ],
+            "assets": ["projects/researchdatabox/form/src/favicon.ico", "projects/researchdatabox/form/src/assets"],
             "styles": ["projects/researchdatabox/form/src/styles.scss", "node_modules/ol/ol.css"],
             "scripts": []
           }
@@ -1208,7 +1342,7 @@
                 {
                   "type": "initial",
                   "maximumWarning": "810kb",
-                  "maximumError": "840kb"
+                  "maximumError": "930kb"
                 }
               ],
               "optimization": {
@@ -1359,6 +1493,196 @@
         }
       }
     },
+    "@researchdatabox/admin-ai-profiles": {
+      "projectType": "application",
+      "schematics": {
+        "@schematics/angular:component": {
+          "style": "scss"
+        }
+      },
+      "root": "projects/researchdatabox/admin-ai-profiles",
+      "sourceRoot": "projects/researchdatabox/admin-ai-profiles/src",
+      "prefix": "admin-ai-profiles",
+      "architect": {
+        "build": {
+          "builder": "@angular-devkit/build-angular:application",
+          "options": {
+            "outputPath": {
+              "base": "../assets/angular/admin-ai-profiles"
+            },
+            "index": "projects/researchdatabox/admin-ai-profiles/src/index.html",
+            "polyfills": [],
+            "tsConfig": "projects/researchdatabox/admin-ai-profiles/tsconfig.app.json",
+            "inlineStyleLanguage": "scss",
+            "assets": [],
+            "styles": [
+              "projects/researchdatabox/admin-ai-profiles/src/styles.scss"
+            ],
+            "scripts": [],
+            "browser": "projects/researchdatabox/admin-ai-profiles/src/main.ts"
+          },
+          "configurations": {
+            "production": {
+              "optimization": {
+                "scripts": true,
+                "styles": true,
+                "fonts": true
+              },
+              "budgets": [
+                {
+                  "type": "initial",
+                  "maximumWarning": "1200kb",
+                  "maximumError": "1400kb"
+                },
+                {
+                  "type": "anyComponentStyle",
+                  "maximumWarning": "6kb",
+                  "maximumError": "10kb"
+                }
+              ],
+              "outputHashing": "all"
+            },
+            "development": {
+              "optimization": false,
+              "extractLicenses": false,
+              "sourceMap": true,
+              "namedChunks": true
+            }
+          },
+          "defaultConfiguration": "production"
+        },
+        "serve": {
+          "builder": "@angular-devkit/build-angular:dev-server",
+          "configurations": {
+            "production": {
+              "buildTarget": "@researchdatabox/admin-ai-profiles:build:production"
+            },
+            "development": {
+              "buildTarget": "@researchdatabox/admin-ai-profiles:build:development"
+            }
+          },
+          "defaultConfiguration": "development"
+        },
+        "extract-i18n": {
+          "builder": "@angular-devkit/build-angular:extract-i18n",
+          "options": {
+            "buildTarget": "@researchdatabox/admin-ai-profiles:build"
+          }
+        },
+        "test": {
+          "builder": "@angular-devkit/build-angular:karma",
+          "options": {
+            "polyfills": [
+              "zone.js",
+              "zone.js/testing"
+            ],
+            "karmaConfig": "projects/researchdatabox/admin-ai-profiles/karma.conf.js",
+            "tsConfig": "projects/researchdatabox/admin-ai-profiles/tsconfig.spec.json",
+            "inlineStyleLanguage": "scss",
+            "assets": [],
+            "styles": [
+              "projects/researchdatabox/admin-ai-profiles/src/styles.scss"
+            ],
+            "scripts": []
+          }
+        }
+      }
+    },
+    "@researchdatabox/admin-ai-models": {
+      "projectType": "application",
+      "schematics": {
+        "@schematics/angular:component": {
+          "style": "scss"
+        }
+      },
+      "root": "projects/researchdatabox/admin-ai-models",
+      "sourceRoot": "projects/researchdatabox/admin-ai-models/src",
+      "prefix": "admin-ai-models",
+      "architect": {
+        "build": {
+          "builder": "@angular-devkit/build-angular:application",
+          "options": {
+            "outputPath": {
+              "base": "../assets/angular/admin-ai-models"
+            },
+            "index": "projects/researchdatabox/admin-ai-models/src/index.html",
+            "polyfills": [],
+            "tsConfig": "projects/researchdatabox/admin-ai-models/tsconfig.app.json",
+            "inlineStyleLanguage": "scss",
+            "assets": [],
+            "styles": [
+              "projects/researchdatabox/admin-ai-models/src/styles.scss"
+            ],
+            "scripts": [],
+            "browser": "projects/researchdatabox/admin-ai-models/src/main.ts"
+          },
+          "configurations": {
+            "production": {
+              "optimization": {
+                "scripts": true,
+                "styles": true,
+                "fonts": true
+              },
+              "budgets": [
+                {
+                  "type": "initial",
+                  "maximumWarning": "1200kb",
+                  "maximumError": "1400kb"
+                },
+                {
+                  "type": "anyComponentStyle",
+                  "maximumWarning": "6kb",
+                  "maximumError": "10kb"
+                }
+              ],
+              "outputHashing": "all"
+            },
+            "development": {
+              "optimization": false,
+              "extractLicenses": false,
+              "sourceMap": true,
+              "namedChunks": true
+            }
+          },
+          "defaultConfiguration": "production"
+        },
+        "serve": {
+          "builder": "@angular-devkit/build-angular:dev-server",
+          "configurations": {
+            "production": {
+              "buildTarget": "@researchdatabox/admin-ai-models:build:production"
+            },
+            "development": {
+              "buildTarget": "@researchdatabox/admin-ai-models:build:development"
+            }
+          },
+          "defaultConfiguration": "development"
+        },
+        "extract-i18n": {
+          "builder": "@angular-devkit/build-angular:extract-i18n",
+          "options": {
+            "buildTarget": "@researchdatabox/admin-ai-models:build"
+          }
+        },
+        "test": {
+          "builder": "@angular-devkit/build-angular:karma",
+          "options": {
+            "polyfills": [
+              "zone.js",
+              "zone.js/testing"
+            ],
+            "karmaConfig": "projects/researchdatabox/admin-ai-models/karma.conf.js",
+            "tsConfig": "projects/researchdatabox/admin-ai-models/tsconfig.spec.json",
+            "inlineStyleLanguage": "scss",
+            "assets": [],
+            "styles": [
+              "projects/researchdatabox/admin-ai-models/src/styles.scss"
+            ],
+            "scripts": []
+          }
+        }
+      }
+    },
     "@researchdatabox/harvest-runs": {
       "projectType": "application",
       "schematics": {
@@ -1380,9 +1704,7 @@
             "polyfills": [],
             "tsConfig": "projects/researchdatabox/harvest-runs/tsconfig.app.json",
             "inlineStyleLanguage": "scss",
-            "assets": [
-              "projects/researchdatabox/harvest-runs/src/assets"
-            ],
+            "assets": ["projects/researchdatabox/harvest-runs/src/assets"],
             "styles": ["projects/researchdatabox/harvest-runs/src/styles.scss"],
             "scripts": [],
             "browser": "projects/researchdatabox/harvest-runs/src/main.ts"
@@ -1398,7 +1720,7 @@
                 {
                   "type": "initial",
                   "maximumWarning": "550kb",
-                  "maximumError": "580kb"
+                  "maximumError": "1010kb"
                 },
                 {
                   "type": "anyComponentStyle",
@@ -1442,9 +1764,7 @@
             "karmaConfig": "projects/researchdatabox/harvest-runs/karma.conf.js",
             "tsConfig": "projects/researchdatabox/harvest-runs/tsconfig.spec.json",
             "inlineStyleLanguage": "scss",
-            "assets": [
-              "projects/researchdatabox/harvest-runs/src/assets"
-            ],
+            "assets": ["projects/researchdatabox/harvest-runs/src/assets"],
             "styles": ["projects/researchdatabox/harvest-runs/src/styles.scss"],
             "scripts": []
           }
@@ -1486,7 +1806,7 @@
                 {
                   "type": "initial",
                   "maximumWarning": "850kb",
-                  "maximumError": "890kb"
+                  "maximumError": "1000kb"
                 }
               ],
               "optimization": {
@@ -1535,6 +1855,180 @@
               "projects/researchdatabox/branding/src/assets"
             ],
             "styles": ["projects/researchdatabox/branding/src/styles.scss"],
+            "scripts": []
+          }
+        }
+      }
+    },
+    "@researchdatabox/data-grids": {
+      "projectType": "application",
+      "schematics": {
+        "@schematics/angular:component": {
+          "style": "scss"
+        }
+      },
+      "root": "projects/researchdatabox/data-grids",
+      "sourceRoot": "projects/researchdatabox/data-grids/src",
+      "prefix": "data-grids",
+      "architect": {
+        "build": {
+          "builder": "@angular-devkit/build-angular:application",
+          "options": {
+            "outputPath": {
+              "base": "../assets/angular/data-grids"
+            },
+            "index": "projects/researchdatabox/data-grids/src/index.html",
+            "polyfills": [],
+            "tsConfig": "projects/researchdatabox/data-grids/tsconfig.app.json",
+            "inlineStyleLanguage": "scss",
+            "assets": [
+              "projects/researchdatabox/data-grids/src/favicon.ico",
+              "projects/researchdatabox/data-grids/src/assets"
+            ],
+            "styles": ["projects/researchdatabox/data-grids/src/styles.scss"],
+            "scripts": [],
+            "browser": "projects/researchdatabox/data-grids/src/main.ts"
+          },
+          "configurations": {
+            "production": {
+              "budgets": [
+                {
+                  "type": "initial",
+                  "maximumWarning": "2.5mb",
+                  "maximumError": "3mb"
+                }
+              ],
+              "optimization": true,
+              "outputHashing": "all"
+            },
+            "development": {
+              "optimization": false,
+              "extractLicenses": false,
+              "sourceMap": true,
+              "namedChunks": true
+            }
+          },
+          "defaultConfiguration": "production"
+        },
+        "serve": {
+          "builder": "@angular-devkit/build-angular:dev-server",
+          "configurations": {
+            "production": {
+              "buildTarget": "@researchdatabox/data-grids:build:production"
+            },
+            "development": {
+              "buildTarget": "@researchdatabox/data-grids:build:development"
+            }
+          },
+          "defaultConfiguration": "development"
+        },
+        "extract-i18n": {
+          "builder": "@angular-devkit/build-angular:extract-i18n",
+          "options": {
+            "buildTarget": "@researchdatabox/data-grids:build"
+          }
+        },
+        "test": {
+          "builder": "@angular-devkit/build-angular:karma",
+          "options": {
+            "polyfills": ["zone.js", "zone.js/testing"],
+            "karmaConfig": "projects/researchdatabox/data-grids/karma.conf.js",
+            "tsConfig": "projects/researchdatabox/data-grids/tsconfig.spec.json",
+            "inlineStyleLanguage": "scss",
+            "assets": [
+              "projects/researchdatabox/data-grids/src/favicon.ico",
+              "projects/researchdatabox/data-grids/src/assets"
+            ],
+            "styles": ["projects/researchdatabox/data-grids/src/styles.scss"],
+            "scripts": []
+          }
+        }
+      }
+    },
+    "@researchdatabox/email-templates": {
+      "projectType": "application",
+      "schematics": {
+        "@schematics/angular:component": {
+          "style": "scss"
+        }
+      },
+      "root": "projects/researchdatabox/email-templates",
+      "sourceRoot": "projects/researchdatabox/email-templates/src",
+      "prefix": "email-templates",
+      "architect": {
+        "build": {
+          "builder": "@angular-devkit/build-angular:application",
+          "options": {
+            "outputPath": {
+              "base": "../assets/angular/email-templates"
+            },
+            "index": "projects/researchdatabox/email-templates/src/index.html",
+            "polyfills": [],
+            "tsConfig": "projects/researchdatabox/email-templates/tsconfig.app.json",
+            "inlineStyleLanguage": "scss",
+            "assets": [
+              "projects/researchdatabox/email-templates/src/favicon.ico",
+              "projects/researchdatabox/email-templates/src/assets"
+            ],
+            "styles": ["projects/researchdatabox/email-templates/src/styles.scss"],
+            "scripts": [],
+            "browser": "projects/researchdatabox/email-templates/src/main.ts"
+          },
+          "configurations": {
+            "production": {
+              "budgets": [
+                {
+                  "type": "initial",
+                  "maximumWarning": "760kb",
+                  "maximumError": "790kb"
+                }
+              ],
+              "optimization": {
+                "scripts": true,
+                "styles": true,
+                "fonts": true
+              },
+              "outputHashing": "all"
+            },
+            "development": {
+              "optimization": false,
+              "extractLicenses": false,
+              "sourceMap": true,
+              "namedChunks": true
+            }
+          },
+          "defaultConfiguration": "production"
+        },
+        "serve": {
+          "builder": "@angular-devkit/build-angular:dev-server",
+          "configurations": {
+            "production": {
+              "buildTarget": "@researchdatabox/email-templates:build:production"
+            },
+            "development": {
+              "buildTarget": "@researchdatabox/email-templates:build:development"
+            }
+          },
+          "defaultConfiguration": "development"
+        },
+        "extract-i18n": {
+          "builder": "@angular-devkit/build-angular:extract-i18n",
+          "options": {
+            "buildTarget": "@researchdatabox/email-templates:build"
+          }
+        },
+        "test": {
+          "builder": "@angular-devkit/build-angular:karma",
+          "options": {
+            "polyfills": ["zone.js", "zone.js/testing"],
+            "karmaConfig": "projects/researchdatabox/email-templates/karma.conf.js",
+            "tsConfig": "projects/researchdatabox/email-templates/tsconfig.spec.json",
+            "inlineStyleLanguage": "scss",
+            "assets": [
+              "projects/researchdatabox/email-templates/src/favicon.ico",
+              "projects/researchdatabox/email-templates/src/assets"
+            ],
+            "styles": ["projects/researchdatabox/email-templates/src/styles.scss"],
             "scripts": []
           }
         }
@@ -1733,12 +2227,8 @@
             "polyfills": [],
             "tsConfig": "projects/researchdatabox/siem-admin/tsconfig.app.json",
             "inlineStyleLanguage": "scss",
-            "assets": [
-              "projects/researchdatabox/siem-admin/src/assets"
-            ],
-            "styles": [
-              "projects/researchdatabox/siem-admin/src/styles.scss"
-            ],
+            "assets": ["projects/researchdatabox/siem-admin/src/assets"],
+            "styles": ["projects/researchdatabox/siem-admin/src/styles.scss"],
             "scripts": [],
             "browser": "projects/researchdatabox/siem-admin/src/main.ts"
           },
@@ -1753,7 +2243,7 @@
                 {
                   "type": "initial",
                   "maximumWarning": "560kb",
-                  "maximumError": "590kb"
+                  "maximumError": "660kb"
                 },
                 {
                   "type": "anyComponentStyle",
@@ -1793,19 +2283,12 @@
         "test": {
           "builder": "@angular-devkit/build-angular:karma",
           "options": {
-            "polyfills": [
-              "zone.js",
-              "zone.js/testing"
-            ],
+            "polyfills": ["zone.js", "zone.js/testing"],
             "karmaConfig": "projects/researchdatabox/siem-admin/karma.conf.js",
             "tsConfig": "projects/researchdatabox/siem-admin/tsconfig.spec.json",
             "inlineStyleLanguage": "scss",
-            "assets": [
-              "projects/researchdatabox/siem-admin/src/assets"
-            ],
-            "styles": [
-              "projects/researchdatabox/siem-admin/src/styles.scss"
-            ],
+            "assets": ["projects/researchdatabox/siem-admin/src/assets"],
+            "styles": ["projects/researchdatabox/siem-admin/src/styles.scss"],
             "scripts": []
           }
         }

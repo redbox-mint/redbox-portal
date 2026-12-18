@@ -16,7 +16,7 @@ export async function executeIdentityQuery(
     throw new Error('Unsupported identity query target.');
   const rows = await repo.list(target, namedQueryCriteria(request.expression, false), {
     sort: request.sort,
-    ...(target === 'user' ? { populate: ['roles'] } : {}),
+    ...(target === 'user' ? { populate: ['roles'], caseInsensitiveUserText: true } : {}),
   });
   let scoped = rows;
   if (target === 'user') {

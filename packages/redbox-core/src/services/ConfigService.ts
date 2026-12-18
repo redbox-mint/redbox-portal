@@ -23,6 +23,7 @@ import { JsonMap } from '../persistence/rows';
 import * as fs from 'fs-extra';
 import { resolve, basename } from 'path';
 import * as _ from 'lodash';
+import { resolveBrandConfiguration } from '../configuration/brand';
 
 export namespace Services {
   /**
@@ -40,35 +41,16 @@ export namespace Services {
 
     public getBrand(brandName: string, configBlock: string): JsonMap | undefined {
       const defaultBrand = _.get(sails, 'config.auth.defaultBrand', 'default') as string;
-      const resolveFromBrandingAware = (name: string) => {
-        if (_.isFunction(_.get(sails, 'config.brandingAware')) && !_.isEmpty(name)) {
-          const brandingConfig = sails.config.brandingAware(name);
-          const configVal = _.get(brandingConfig, configBlock);
-          if (!_.isUndefined(configVal)) {
-            return configVal;
-          }
+      return resolveBrandConfiguration(brandName, configBlock, {
+        defaultBrand,
+        readBrand: name => _.isFunction(sails.config.brandingAware) ? sails.config.brandingAware(name) : undefined,
+        get defaults() {
+          return sails.config.brandingConfigurationDefaults;
+        },
+        get legacy() {
+          return sails.config;
         }
-        return undefined;
-      };
-
-      let configVal = resolveFromBrandingAware(brandName);
-      if (_.isUndefined(configVal)) {
-        configVal = resolveFromBrandingAware(defaultBrand);
-      }
-      if (_.isUndefined(configVal)) {
-        configVal = _.get(sails.config.brandingConfigurationDefaults, configBlock);
-      }
-      if (_.isUndefined(configVal)) {
-        const legacyConfig = _.get(sails.config, configBlock, {});
-        configVal = _.get(legacyConfig, brandName);
-        if (_.isUndefined(configVal)) {
-          configVal = _.get(legacyConfig, defaultBrand);
-        }
-      }
-      if (_.isUndefined(configVal)) {
-        return undefined;
-      }
-      return configVal as JsonMap;
+      }) as JsonMap | undefined;
     }
 
     private uniqueBrandedConfigFiles(directory: string, hookName: string): Array<{ filePath: string; configKey: string }> {

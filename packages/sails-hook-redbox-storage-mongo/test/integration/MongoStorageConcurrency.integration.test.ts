@@ -49,6 +49,70 @@ describeMongo('MongoStorageService shared Mongo integration', function () {
     }
   });
 
+  it('deduplicates concurrent direct and recovery writes by physical audit identity', async () => {
+    const event = {
+      auditId: '0123456789abcdef01234567', redboxOid: 'audit-1', action: 'updated',
+      occurredAt: '2026-12-01T00:00:00.000Z', record: { metadata: { title: 'Original' } },
+    };
+    const outcomes = await Promise.all([firstService, secondService].map(service => service.createRecordAudit(event)));
+    for (const response of outcomes) {
+      expect(response.success).to.equal(true);
+      expect(response.oid).to.equal(event.auditId);
+    }
+    const rows = await client.db(databaseName).collection('recordaudit').find({redboxOid: event.redboxOid}).toArray();
+    expect(rows).to.have.length(1);
+    expect(rows[0]._id.toHexString()).to.equal(event.auditId);
+    const undated = { ...event, auditId: '1123456789abcdef01234567', occurredAt: undefined };
+    for (const service of [firstService, secondService]) {
+      expect(await service.createRecordAudit(undated)).to.include({ success: true, oid: undated.auditId });
+    }
+    for (const mismatch of [{action: 'created'}, {redboxOid: 'other'}, {occurredAt: '2026-12-02T00:00:00.000Z'}, {auditId: 'invalid'}]) {
+      expect(await secondService.createRecordAudit({...event, ...mismatch})).to.include({ success: false, retryable: false });
+    }
+  });
+
+  it('reads scoped legacy metadata dates and returns atomic images without rewriting untouched BSON', async () => {
+    const brand = { id: 'date-owner', roles: [] };
+    const when = new Date('2026-01-01T00:00:00.123Z');
+    const metadata = { when, nested: [{ when }, null, '2025-03-04'] };
+    const expected = { when: when.toISOString(), nested: [{ when: when.toISOString() }, null, '2025-03-04'] };
+    const row = (redboxOid: string, brandId: string, username: string) => ({
+      redboxOid, revision: 3, metadata,
+      metaMetadata: { brandId, type: 'activity' },
+      authorization: { view: [username] },
+    });
+    const rows = [row('legacy', brand.id, 'actor'), row('denied', brand.id, 'other'), row('outside', 'other', 'actor')];
+    await records.insertMany(rows);
+    try {
+      expect((await firstService.getMeta('legacy')).metadata).to.deep.equal(expected);
+      const page = await firstService.getRecords(
+        undefined, 'activity', 0, 10, 'actor', [], brand, undefined, undefined, undefined,
+        undefined, undefined, undefined, undefined, { authorization: 'record-view' }
+      );
+      expect(page.totalItems).to.equal(1);
+      expect(page.items.map((item: any) => item.redboxOid)).to.deep.equal(['legacy']);
+      expect(page.items[0].metadata).to.deep.equal(expected);
+      const options = { precondition: { expectedRevision: 3, requireRevision: true } };
+      const update = () => firstService.updateMeta(brand, 'legacy', { workflow: { stage: 'review' } }, undefined, options);
+      const committed = await update();
+      expect(committed.success).to.equal(true);
+      expect(committed.committedRecord.metadata).to.deep.equal(expected);
+      expect((await update()).applicationState).to.equal('not-applied');
+      const stored = await records.findOne({ redboxOid: 'legacy' });
+      expect(stored.revision).to.equal(4);
+      expect(stored.metadata).to.deep.equal(metadata);
+      const removed = await firstService.removeActiveRecord(brand, 'legacy', {
+        precondition: { expectedRevision: 4, requireRevision: true },
+      });
+      expect(removed.success).to.equal(true);
+      expect(removed.removedRecord.metadata).to.deep.equal(expected);
+      expect(removed.removedRecord.revision).to.equal(4);
+      expect(await records.findOne({ redboxOid: 'legacy' })).to.equal(null);
+    } finally {
+      await records.deleteMany({ redboxOid: { $in: rows.map(row => row.redboxOid) } });
+    }
+  });
+
   function activeRecord(oid: string) {
     return {
       redboxOid: oid,
@@ -78,6 +142,76 @@ describeMongo('MongoStorageService shared Mongo integration', function () {
       resolution: 'direct',
     };
   }
+
+  it('recovers a saved rendition intent across adapter instances and acknowledges only that revision', async function () {
+    const writer = firstService;
+    const restarted = secondService;
+    const oid = `rendition-${randomUUID()}`;
+    const initial = activeRecord(oid);
+    const token = randomUUID();
+    const intent = { token, modes: ['onCreate'], actor: { username: 'researcher' } };
+    const create = await writer.create({ id: 'brand-1' }, initial, { name: 'rdmp' }, {}, {
+      savedRevisionHookIntent: intent,
+    });
+    expect(create.success).to.equal(true);
+
+    expect(await restarted.pendingSavedRevisionHooks(50, '')).to.deep.equal([]);
+    expect(await writer.markSavedRevisionHooksReady(oid, token, 0)).to.equal(true);
+    const [created] = (await restarted.pendingSavedRevisionHooks(50, '')).filter((row: any) => row.oid === oid);
+    expect(created).to.include({ oid, brandId: 'brand-1', revision: 0 });
+    expect(created.intent.token).to.equal(token);
+
+    const next = await restarted.updateMeta({ id: 'brand-1' }, oid, initial, {}, {
+      precondition: { expectedRevision: 0, requireRevision: true }, savedRevisionHookIntent: intent,
+    });
+    expect(next.success).to.equal(true);
+    await writer.acknowledgeSavedRevisionHooks(created);
+    expect(await writer.pendingSavedRevisionHooks(50, '')).to.deep.equal([]);
+    expect(await writer.markSavedRevisionHooksReady(oid, token, 0)).to.equal(false);
+
+    // The last chained save write survives a crash and becomes recoverable
+    // when the initialising grace period expires.
+    await records.updateOne({ redboxOid: oid }, { $set: { 'savedRevisionHookIntent.dispatchAfter': Date.now() - 1 } });
+    const [updated] = (await writer.pendingSavedRevisionHooks(50, '')).filter((row: any) => row.oid === oid);
+    expect(updated).to.include({ oid, brandId: 'brand-1', revision: 1 });
+
+    await restarted.acknowledgeSavedRevisionHooks(updated);
+    expect(await records.findOne({ redboxOid: oid })).not.to.have.property('savedRevisionHookIntent');
+    await records.deleteOne({ redboxOid: oid });
+  });
+
+  it('never stores root runtime enrichment through native create, update or batch', async function () {
+    const runtimeService = firstService;
+    const oid = `runtime-${randomUUID()}`;
+    const candidate = {
+      ...activeRecord(oid),
+      metadata: { relatedMetadata: { local: false }, title: 'Local' },
+      relatedMetadata: { activities: { status: 'empty', records: [], issues: [] } },
+      savedRevisionHookIntent: { token: 'incoming-value' },
+      integration: { doi: 'retained' },
+    };
+    expect((await runtimeService.create({ id: 'brand-1' }, candidate, { name: 'rdmp' })).success).to.equal(true);
+    let stored = await records.findOne({ redboxOid: oid });
+    expect(stored).not.to.have.property('relatedMetadata');
+    expect(stored).not.to.have.property('savedRevisionHookIntent');
+    expect(stored.metadata).to.deep.equal(candidate.metadata);
+    expect(stored.integration).to.deep.equal(candidate.integration);
+    const updated = { ...candidate, metadata: { ...candidate.metadata, title: 'Local edit' } };
+    expect((await runtimeService.updateMeta({ id: 'brand-1' }, oid, updated)).success).to.equal(true);
+    stored = await records.findOne({ redboxOid: oid });
+    expect(stored).not.to.have.property('relatedMetadata');
+    expect(stored).not.to.have.property('savedRevisionHookIntent');
+    expect(stored.metadata).to.deep.equal(updated.metadata);
+    expect(stored.integration).to.deep.equal(candidate.integration);
+    const batch = { ...candidate, redboxOid: `batch-${randomUUID()}` };
+    expect((await runtimeService.createBatch('rdmp', [batch], 'metadata.title')).success).to.equal(true);
+    stored = await records.findOne({ redboxOid: batch.redboxOid });
+    expect(stored).not.to.have.property('relatedMetadata');
+    expect(stored).not.to.have.property('savedRevisionHookIntent');
+    expect(stored.metadata).to.deep.equal(candidate.metadata);
+    expect(stored.integration).to.deep.equal(candidate.integration);
+    expect(candidate).to.have.property('relatedMetadata');
+  });
 
   it('has one winner across two service instances sharing one Mongo datastore', async function () {
     const oid = `cas-${randomUUID()}`;
@@ -227,6 +361,7 @@ describeMongo('MongoStorageService shared Mongo integration', function () {
       },
     });
 
+    const purge = lifecycleOperation('purge', 5, 6);
     const claimed = await firstService.updateTombstone(
       { id: 'brand-1' },
       oid,
@@ -281,6 +416,45 @@ describeMongo('MongoStorageService shared Mongo integration', function () {
     const stored = await tombstones.findOne({ redboxOid: oid });
     expect(stored.revision).to.equal(1);
     expect([firstOperation.operationId, secondOperation.operationId]).to.include(stored.lifecycleOperation.operationId);
+  });
+
+  it('recovers dated tombstones without converting ACL values or rewriting the stored snapshot', async () => {
+    const oid = `legacy-restore-${randomUUID()}`;
+    const brand = { id: 'brand-1' };
+    const operation = lifecycleOperation('restore', 5, 6);
+    const when = new Date('2025-03-01T05:06:07Z');
+    const deletedRecordMetadata = {
+      ...activeRecord(oid),
+      metadata: { children: [{ when }, null] },
+      authorization: { view: ['actor'] },
+      notification: null,
+    };
+    await tombstones.insertOne({
+      redboxOid: oid, revision: 6, brandId: brand.id, lifecycleState: 'restore-pending',
+      lifecycleOperation: operation, deletedRecordMetadata,
+    });
+    const filter = { redboxOid: oid };
+    try {
+      const snapshot = await firstService.getTombstone(brand, oid);
+      expect(snapshot.deletedRecordMetadata.metadata.children).to.deep.equal([{ when: when.toISOString() }, null]);
+      expect(snapshot.deletedRecordMetadata.notification).to.equal(null);
+      expect(snapshot.deletedRecordMetadata).not.to.have.property('previousWorkflow');
+      expect(await firstService.getTombstone({ id: 'other' }, oid)).to.equal(null);
+      const pending = await firstService.getLifecycleTombstones(['restore-pending']);
+      expect(pending.find((row: any) => row.redboxOid === oid)).to.deep.equal(snapshot);
+      expect((await tombstones.findOne(filter)).deletedRecordMetadata).to.deep.equal(deletedRecordMetadata);
+      const result = await firstService.createActiveRecordFromTombstone(brand, oid, snapshot.deletedRecordMetadata, {
+        precondition: { expectedRevision: 6, requireRevision: true },
+        lifecycle: { expectedState: 'restore-pending', operationId: operation.operationId },
+      });
+      expect(result).to.include({ applicationState: 'applied', committedRevision: 7 });
+      expect((await records.findOne(filter)).metadata).to.deep.equal(snapshot.deletedRecordMetadata.metadata);
+      await tombstones.updateOne(filter, { $set: { 'deletedRecordMetadata.authorization.view': [when] } });
+      await require('node:assert/strict').rejects(firstService.getTombstone(brand, oid), { code: 'storage-codec' });
+    } finally {
+      await tombstones.deleteOne(filter);
+      await records.deleteOne(filter);
+    }
   });
 
   it('serializes restore/purge claims and idempotently delivers a claimed restore', async function () {
