@@ -5,21 +5,21 @@ execution change. Commands are run from the repository root.
 
 ## Toolchains
 
-- Host smoke toolchain: Node 24 (`node --version`), npm, and the repository's
-  exact-pinned dependencies.
+- Current host checks use Node 26.14.0 from the root `.nvmrc` and npm 11.20.0.
+  The original host smoke check used Node 24.
 - Container smoke toolchain: the development image's Node 26 runtime. Confirm
   with `sudo -n docker exec development-rbportal-mount-1 node --version` while
   `npm run dev:run` is running.
 
 ## Effect 4 compatibility
 
-Core pins Effect to `4.0.2`. Native Effect hooks and custom publishing layers
+Core pins Effect to `4.1.2`. Native Effect hooks and custom publishing layers
 must use Effect 4 as well; Effect 3 values belong to a different runtime.
 Promise, Observable, and plain-value hook interfaces retain their existing
-behavior. The PDF hook still uses its own Effect 3 runtime internally and
+behavior. The PDF hook still uses its own Effect `3.22.1` runtime internally and
 returns an Observable at the record-hook boundary.
 
-The migration follows the [upstream Effect 4 migration guide](https://github.com/Effect-TS/effect/blob/effect%404.0.2/MIGRATION.md).
+The original migration used the [upstream Effect 4 migration guide](https://github.com/Effect-TS/effect/blob/effect%404.0.2/MIGRATION.md).
 Service keys use `Context.Service`, timeout fallbacks use
 `Effect.timeoutOrElse`, and callback adapters use `Effect.callback`.
 Retry schedules retain bounded attempts and capped exponential delays, and
@@ -32,10 +32,7 @@ Run the packages' own test scripts so their Mocha setup is applied. Core's
 focused type check separately to check the Effect callers and their fixtures.
 
 ```sh
-npm run compile:core
-cd packages/sails-hook-redbox-storage-mongo
-node_modules/.bin/tsc -p tsconfig.json
-cd ../..
+npm run compile:server
 
 cd packages/redbox-core
 npm run typecheck:effect
@@ -58,9 +55,11 @@ The Mongo suite covers bounded summary sanitization and persistence.
 
 ## Container smoke check
 
+Use the [full development build](Compiling-and-running-the-development-environment.md) before mount startup. Run the HTTP check from a second terminal after the portal lifts.
+
 ```sh
-APP_URL=http://<tailscale-ip>:1500 npm run dev:run
-curl -fsS -D - -o /tmp/redbox-home.html http://<tailscale-ip>:1500/
+APP_URL=http://localhost:1500 npm run dev:all
+curl -fsSL -D - -o /tmp/redbox-home.html http://localhost:1500/
 ```
 
 The compose interpolation maps `APP_URL` to `sails_appUrl`. A healthy stack

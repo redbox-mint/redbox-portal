@@ -5,7 +5,7 @@ import {
   coerceValueForSchema,
   getObjectSchemaShape,
   getRequestFiles,
-  isPassthroughObjectSchema,
+  allowsAdditionalObjectProperties,
   isRecord,
 } from './helpers';
 
@@ -107,14 +107,14 @@ export function buildRequestSourceInput(
   schema?: ZodType
 ): unknown {
   const rawValue = getRequestSourceValue(req, request, source);
-  if (!schema) {
+  if (!schema || (request?.strictInput && (source === 'query' || source === 'body'))) {
     return rawValue;
   }
   const properties = getObjectSchemaShape(schema);
   if (!properties) {
     return coerceValueForSchema(rawValue, schema);
   }
-  if (isPassthroughObjectSchema(schema)) {
+  if (allowsAdditionalObjectProperties(schema)) {
     return coerceValueForSchema(rawValue, schema);
   }
   const projected = Object.keys(properties).reduce(

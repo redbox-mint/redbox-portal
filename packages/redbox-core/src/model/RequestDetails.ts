@@ -1,5 +1,9 @@
 import type { Application, Request } from 'express';
 
+interface HostRequest extends Request {
+  param(name: string, defaultValue?: string): string | undefined | null;
+}
+
 export class RequestDetails {
   brandId: string | undefined;
   portalId: string;
@@ -27,9 +31,15 @@ export class RequestDetails {
   url: string;
   rawHeaders: string[];
 
-  constructor(req: Request, context: { brandId?: string; portalId: string }) {
-    this.brandId = context.brandId;
-    this.portalId = context.portalId;
+  constructor(...args: [req: HostRequest] | [req: Request, context: { brandId?: string; portalId: string }]) {
+    if (args.length === 1) {
+      this.brandId = BrandingService.getBrandFromReq(args[0])?.id;
+      this.portalId = BrandingService.getPortalFromReq(args[0]);
+    } else {
+      this.brandId = args[1].brandId;
+      this.portalId = args[1].portalId;
+    }
+    const [req] = args;
     this.userAgent = req.headers?.['user-agent'];
     this.app = req.app;
     this.baseUrl = req.baseUrl;

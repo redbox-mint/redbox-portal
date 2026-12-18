@@ -1,7 +1,7 @@
 import DatastreamServiceResponse from './DatastreamServiceResponse';
 import Datastream from './Datastream';
 import { Observable } from 'rxjs';
-import type { Services as StorageManagerServices } from './services/StorageManagerService';
+import type { Services as StorageManagerServices } from './storage/StorageManager';
 
 type DatastreamContent = {
   readstream?: NodeJS.ReadableStream;

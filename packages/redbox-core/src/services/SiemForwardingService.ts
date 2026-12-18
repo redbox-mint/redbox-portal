@@ -1,3 +1,4 @@
+import { SiemReads } from '../queries/SiemReads';
 import * as Effect from 'effect/Effect';
 import { Services as services } from '../CoreService';
 import type { SiemDeliveryConfig, SiemDestinationConfig, SiemRedactionConfig } from '../configmodels/SiemConfiguration';
@@ -251,30 +252,7 @@ export namespace Services {
     }
 
     public async getDeliveryStatus(params: Record<string, unknown> = {}): Promise<{ rows: Record<string, unknown>[]; total: number }> {
-      getSiemRepository();
-      const requestedLimit = Number.parseInt(String(params.limit ?? 50), 10);
-      const requestedSkip = Number.parseInt(String(params.skip ?? params.offset ?? 0), 10);
-      const limit = Math.min(Number.isFinite(requestedLimit) ? Math.max(requestedLimit, 0) : 50, 500);
-      const skip = Math.max(Number.isFinite(requestedSkip) ? requestedSkip : 0, 0);
-      const where: Record<string, unknown> = {};
-      ['brandId', 'eventId', 'destinationId', 'status'].forEach((key) => {
-        if (typeof params[key] === 'string' && params[key] !== '') {
-          where[key] = params[key];
-        }
-      });
-      const startedAt: Record<string, string> = {};
-      if (typeof params.startedAtStart === 'string' && params.startedAtStart !== '') {
-        startedAt['>='] = params.startedAtStart;
-      }
-      if (typeof params.startedAtEnd === 'string' && params.startedAtEnd !== '') {
-        startedAt['<='] = params.startedAtEnd;
-      }
-      if (Object.keys(startedAt).length > 0) {
-        where.startedAt = startedAt;
-      }
-      const rows = await getSiemRepository().listAttempts(where, skip, limit);
-      const total = await getSiemRepository().countAttempts(where);
-      return { rows: Array.isArray(rows) ? rows.filter(isRecord) : [], total };
+      return new SiemReads(getSiemRepository()).getDeliveryStatus(params);
     }
   }
 }

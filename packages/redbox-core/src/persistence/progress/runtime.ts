@@ -13,5 +13,6 @@ const group = definePersistenceGroup<ProgressRepositories>('progress', async app
   return repositories;
 });
 
+export const initializeOwnedProgressPersistence = group.initializeOwned;
 export const initializeProgressPersistence = group.initialize;
 export const getProgressRepositories = group.get;

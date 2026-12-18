@@ -249,6 +249,36 @@ describe('TabComponent', () => {
     expect(component).toBeDefined();
   });
 
+  it('initializes without a selected tab when tabs are omitted', async () => {
+    const config: FormConfigFrame = {
+      name: 'empty',
+      componentDefinitions: [{ name: 'main_tab', component: { class: 'TabComponent', config: {} } }],
+    };
+    const { formComponent } = await createFormAndWaitForReady(config);
+    const tab = formComponent.componentDefArr[0].component;
+    if (!(tab instanceof TabComponent)) throw new Error('Expected a tab component');
+    expect(tab.tabs).toEqual([]);
+    expect(tab.selectedTabId).toBeNull();
+    expect(tab.formFieldCompMapEntries).toEqual([]);
+  });
+
+  it('retains the original index of an unnamed tab after authorization pruning', async () => {
+    const component = formConfig.componentDefinitions?.[0].component;
+    if (component?.class !== 'TabComponent' || !component.config?.tabs) throw new Error('Expected configured tabs');
+    const [pruned, retained] = component.config.tabs;
+    // Authorization leaves an empty placeholder at the original position.
+    Reflect.deleteProperty(pruned, 'component');
+    retained.name = '';
+    const { formComponent } = await createFormAndWaitForReady(formConfig);
+    const tab = formComponent.componentDefArr[0].component;
+    if (!(tab instanceof TabComponent)) throw new Error('Expected a tab component');
+    expect(tab.tabs.length).toBe(1);
+    expect(tab.selectedTabId).toBe('1');
+    expect(tab.formFieldCompMapEntries[0].lineagePaths?.formConfig).toEqual(
+      ['componentDefinitions', 0, 'component', 'config', 'tabs', 1]
+    );
+  });
+
   it('should render the tab with a text field component', async () => {
     // act
     const {fixture} = await createFormAndWaitForReady(formConfig);

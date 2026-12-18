@@ -61,7 +61,7 @@ export function makeRuntimeLayer(config: ResolvedFigsharePublishingConfigData, r
   return Layer.mergeAll(
     Layer.succeed(FigshareConfigTag, config),
     Layer.succeed(FigshareRunContextTag, runContext),
-    makeClientLayer(config, runContext)
+    makeClientLayer(config, runContext, sails.log)
   );
 }
 

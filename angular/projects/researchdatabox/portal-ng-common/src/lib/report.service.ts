@@ -75,11 +75,12 @@ export class ReportService extends HttpClientService {
       this.loggerService.error(`getReportResult() -> Parameter 'name' is empty!`);
       throw new Error('Report name is empty!');
     }
-    let start = (pageNum-1) * rows;
-    var url = `${this.brandingAndPortalUrl}/admin/getReportResults?name=${name}&start=${start}&rows=${rows}`;
-    for(var key in params) {
-      url=url+'&'+key+"="+params[key];
+    const start = (pageNum-1) * rows;
+    const query = new URLSearchParams({ name, start: String(start), rows: String(rows) });
+    for (const key in params) {
+      query.set(key, params[key]);
     }
+    const url = `${this.brandingAndPortalUrl}/admin/getReportResults?${query}`;
     const req = this.http.get(url, this.reqOptsJsonBodyOnly);
     req.pipe(
       map((data:any) => {
@@ -87,6 +88,15 @@ export class ReportService extends HttpClientService {
       })
     );
     return await firstValueFrom(req);
+  }
+
+  public getReportCursorPage(name: string, params: Record<string,string>, rows = 25, cursor?: string): Promise<ReportResultDto> {
+    const query = new URLSearchParams({...params,name,start:'0',rows:String(rows),...(cursor ? {cursor} : {})});
+    return firstValueFrom(this.http.get<ReportResultDto>(`${this.brandingAndPortalUrl}/admin/getReportResults?${query}`,{ context:this.httpContext, observe:'body' as const }));
+  }
+  public downloadCSV(name: string, params: Record<string,string>): Promise<Blob> {
+    const query = new URLSearchParams({...params,name});
+    return firstValueFrom(this.http.get(`${this.brandingAndPortalUrl}/admin/downloadReportCSV?${query}`,{context:this.httpContext,responseType:'blob'}));
   }
 
   // TODO:

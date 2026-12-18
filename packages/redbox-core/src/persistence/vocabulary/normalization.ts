@@ -235,6 +235,10 @@ export const FIGSHARE_VOCABULARY_SCOPES = ['public', 'account'] as const;
 export type FigshareVocabularyScope = (typeof FIGSHARE_VOCABULARY_SCOPES)[number];
 const VALID_SCOPES = new Set<string>(FIGSHARE_VOCABULARY_SCOPES);
 export const normalizeSource = (record: Record<string, unknown>, isCreate: boolean): void => {
+  if (record.syncSchedule !== undefined && !['manual', 'daily', 'weekly'].includes(String(record.syncSchedule)))
+    throw new Error('Invalid sync schedule');
+  if (record.lastScheduleStatus != null && !['running', 'succeeded', 'failed'].includes(String(record.lastScheduleStatus)))
+    throw new Error('Invalid schedule status');
   requireTrimmed(record, 'taxonomyId', isCreate, 'FigshareVocabularySource');
   requireTrimmed(record, 'displayName', isCreate, 'FigshareVocabularySource');
   requireTrimmed(record, 'createdBy', isCreate, 'FigshareVocabularySource');

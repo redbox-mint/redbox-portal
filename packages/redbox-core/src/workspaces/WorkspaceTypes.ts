@@ -17,7 +17,7 @@
 // with this program; if not, write to the Free Software Foundation, Inc.,
 // 51 Franklin Street, Fifth Floor, Boston, MA 02110-1301 USA.
 
-import { zip, of, from, Observable } from 'rxjs';
+import { zip, of, Observable } from 'rxjs';
 import { mergeMap as flatMap } from 'rxjs/operators';
 import _ from 'lodash';
 import { defer } from 'rxjs';
@@ -51,8 +51,13 @@ export namespace Services {
   export class WorkspaceTypes {
     public constructor(protected readonly input: WorkspaceTypesInput) {}
 
-    public bootstrap = (defBrand: BrandingLike) => {
-      return defer(() => this.input.references.workspaceTypes.removeForBrand(defBrand.id)).pipe(
+    protected getObservable<T>(operation: () => Promise<T>): Observable<T> {
+      let pending: Promise<T> | undefined;
+      return defer(() => (pending ??= Promise.resolve().then(operation)));
+    }
+
+    public bootstrap(defBrand: BrandingLike) {
+      return this.getObservable(() => this.input.references.workspaceTypes.removeForBrand(defBrand.id)).pipe(
         flatMap(() => {
           const obsArr: Array<Observable<unknown>> = [];
           this.input.log.debug('WorkspaceTypes::Bootstrap');
@@ -75,10 +80,10 @@ export namespace Services {
           return of(obsArr);
         })
       );
-    };
+    }
 
     public create(brand: BrandingLike, workspaceType: WorkspaceTypeConfig): Observable<Record<string, unknown>> {
-      return from(
+      return this.getObservable(() =>
         this.input.references.workspaceTypes.createDefinition({
           name: workspaceType['name'],
           label: workspaceType['label'],
@@ -92,11 +97,11 @@ export namespace Services {
     }
 
     public get(brand: BrandingLike): Observable<Record<string, unknown>[]> {
-      return defer(() => this.input.references.workspaceTypes.listForBrand(brand.id));
+      return this.getObservable(() => this.input.references.workspaceTypes.listForBrand(brand.id));
     }
 
     public getOne(brand: BrandingLike, name: string): Observable<Record<string, unknown> | null> {
-      return defer(() => this.input.references.workspaceTypes.findByName(brand.id, name));
+      return this.getObservable(() => this.input.references.workspaceTypes.findByName(brand.id, name));
     }
   }
 }

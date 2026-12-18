@@ -20,6 +20,89 @@ describe('FormServerSyncService', () => {
     service = TestBed.inject(FormServerSyncService);
   });
 
+  for (const serverName of ['Researcher', 'Updated researcher']) {
+    it(`syncs a contributor with omitted optional fields and a server name of '${serverName}'`, async () => {
+      const contributor = new FormGroup({
+        name: new FormControl('Researcher'),
+        email: new FormControl('researcher@example.test'),
+        orcid: new FormControl<string | null>(null),
+        ID: new FormControl<string | null>(null),
+      });
+      const form = new FormGroup({ contributor });
+      const formDefMap = new FormComponentsMap([], {} as FormConfigFrame);
+      formDefMap.withFormControl = form.controls as unknown as FormComponentsMap['withFormControl'];
+
+      const result = await service.applyServerMetadata(
+        form.getRawValue(),
+        { contributor: { name: serverName, email: 'researcher@example.test' } },
+        formDefMap,
+        form,
+        'preserveLocalEdits'
+      );
+
+      expect(contributor.getRawValue()).toEqual({
+        name: serverName, email: 'researcher@example.test', orcid: null, ID: null,
+      });
+      expect(form.pristine).toBeTrue();
+      expect(result).toEqual(serverName === 'Researcher'
+        ? { patched: [], skipped: [{ name: 'contributor', reason: 'unchanged' }] }
+        : { patched: ['contributor'], skipped: [] });
+    });
+  }
+
+  it('applies an explicit server clear in a sparse group and protects another group edited during the save', async () => {
+    const contributorGroup = () => new FormGroup({
+      name: new FormControl('Researcher'),
+      orcid: new FormControl('0000-0002-1825-0097'),
+      ID: new FormControl<string | null>(null),
+    });
+    const chiefInvestigator = contributorGroup();
+    const creator = contributorGroup();
+    const form = new FormGroup({ chiefInvestigator, creator });
+    const formDefMap = new FormComponentsMap([], {} as FormConfigFrame);
+    formDefMap.withFormControl = form.controls as unknown as FormComponentsMap['withFormControl'];
+
+    const sent = form.getRawValue();
+    creator.controls.name.setValue('Local edit');
+    creator.controls.name.markAsDirty();
+    const response = { name: 'Researcher', orcid: null };
+    const result = await service.applyServerMetadata(
+      sent, { chiefInvestigator: response, creator: response }, formDefMap, form, 'preserveLocalEdits'
+    );
+
+    expect(chiefInvestigator.getRawValue()).toEqual({ ...response, ID: null });
+    expect(creator.getRawValue()).toEqual({ ...sent.creator, name: 'Local edit' });
+    expect(creator.dirty).toBeTrue();
+    expect(result).toEqual({ patched: ['chiefInvestigator'], skipped: [{ name: 'creator', reason: 'local-edit' }] });
+  });
+
+  it('retains silent source refreshes while an earlier setter is awaiting', async () => {
+    let release!: () => void;
+    const gate = new Promise<void>(resolve => release = resolve);
+    const notes = new FormControl('before') as FormControl & {
+      setCustomValue(value: unknown, options?: { emitEvent?: boolean }): Promise<void>;
+    };
+    notes.setCustomValue = async (value, options) => { await gate; notes.setValue(value, options); };
+    const title = new FormControl('old source');
+    const reference = new FormControl('a');
+    const form = new FormGroup({ notes, reference, title });
+    const formDefMap = new FormComponentsMap([], { name: 'related-sync', componentDefinitions: [], relatedRecords: {
+      displayTargets: [{ metadataPointer: '/title', relationId: 'activity' }],
+      relations: [{ relationId: 'activity', referenceTokens: ['reference'] }], sources: [],
+    } } as FormConfigFrame);
+    formDefMap.withFormControl = { notes, reference, title };
+    const sync = service.applyServerMetadata(
+      { notes: 'before', reference: 'a' },
+      { notes: 'after', reference: 'a', title: 'stored copy' }, formDefMap, form, 'always');
+    await Promise.resolve();
+    title.setValue('fresh source', { emitEvent: false });
+    release();
+    await sync;
+    expect(notes.value).toBe('after');
+    expect(title.value).toBe('fresh source');
+    expect(title.pristine).toBeTrue();
+  });
+
   it('keeps a control dirty when it was edited while the save was in flight', async () => {
     const serverControl = new FormControl('before-server-sync');
     const localControl = new FormControl('before-local-edit');

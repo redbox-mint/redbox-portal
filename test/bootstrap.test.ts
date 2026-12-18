@@ -38,7 +38,7 @@ before(function (this: Mocha.Context, done) {
               orm: false,
             },
             security: {
-              csrf: false,
+              csrf: process.env.RBPORTAL_TEST_CSRF === 'true',
             },
             brandingConfigurationDefaults: {
               ..._.cloneDeep(defaultBrandingConfigurationDefaults),

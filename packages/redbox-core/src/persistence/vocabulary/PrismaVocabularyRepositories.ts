@@ -66,8 +66,13 @@ export function prismaVocabularyRepositories(
     if (page.limit !== undefined) query = query.limit(page.limit);
     return (await query.all().toArray()).map(row => decodeVocabulary<T>(collection, row, true)!);
   };
-  const one = async <T extends { id: string }>(collection: Collection, lookup: object): Promise<T | null> =>
-    decodeVocabulary<T>(collection, await client.orm[collection].where(where(collection, lookup)).first(), true);
+  const one = async <T extends { id: string }>(collection: Collection, lookup: object): Promise<T | null> => {
+    const criteria = vocabularyCriteria(collection, lookup);
+    // A string left by vocabularyId cannot match an entry ObjectId. Prisma would reject it before querying.
+    if (collection === 'vocabularyentry' && typeof criteria._id === 'string') return null;
+    const row = await client.orm[collection].where(prismaModelFilter(criteria)).first();
+    return decodeVocabulary<T>(collection, row, true);
+  };
   const count = async (collection: Collection, lookup: object): Promise<number> => {
     const objectIdFields = [
       '_id',
@@ -132,12 +137,15 @@ export function prismaVocabularyRepositories(
     createEntry: values => vocabularyOperation(() => create<EntryRow>('vocabularyentry', values)),
     reviseEntry: (id, values) => vocabularyOperation(() => revise<EntryRow>('vocabularyentry', { id }, values)),
     getSource: lookup => vocabularyOperation(() => one<SourceRow>('figsharevocabularysource', lookup)),
+    dueSources: now => vocabularyOperation(() => list<SourceRow>('figsharevocabularysource', {
+      archived: false, syncSchedule: { in: ['daily', 'weekly'] }, nextSyncAt: { '<=': now },
+    }, { sort: 'nextSyncAt ASC', limit: 25 })),
     listSources: (filter, options) =>
       vocabularyOperation(() => list<SourceRow>('figsharevocabularysource', sourceSelection(filter), options)),
     countSources: filter => vocabularyOperation(() => count('figsharevocabularysource', sourceSelection(filter))),
     createSource: values => vocabularyOperation(() => create<SourceRow>('figsharevocabularysource', values)),
-    reviseSource: (id, values) =>
-      vocabularyOperation(() => revise<SourceRow>('figsharevocabularysource', { id }, values)),
+    reviseSource: (id, values, branding) =>
+      vocabularyOperation(() => revise<SourceRow>('figsharevocabularysource', { id, branding }, values)),
     removeSource: id => vocabularyOperation(() => remove('figsharevocabularysource', { id }, true)),
     getCategory: lookup => vocabularyOperation(() => one<CategoryRow>('figsharevocabularycategory', lookup)),
     listCategories: filter => vocabularyOperation(() => list<CategoryRow>('figsharevocabularycategory', filter)),

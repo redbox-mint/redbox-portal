@@ -1,3 +1,5 @@
+// Keep the host augmentation in the schema generator's original traversal order.
+import type {} from '../services/TranslationService';
 import type { RecordSaveProblemKind } from '@researchdatabox/sails-ng-common';
 import { ErrorResponseItemV2 } from './api';
 
@@ -172,8 +174,8 @@ export class RBValidationError extends Error {
       defaultMessage?: string;
     } = {}
   ): string {
-    const t = options?.t?.t;
-    if (!t) {
+    const translator = options?.t;
+    if (!translator?.t) {
       throw new Error("Must provide TranslationService as 't' to RBValidationError.displayMessage.");
     }
     const { displayErrors: collectedDisplayErrors } = RBValidationError.collectErrors(
@@ -181,7 +183,7 @@ export class RBValidationError extends Error {
       options?.displayErrors ?? []
     );
     const displayMessages = (
-      collectedDisplayErrors ?? [{ title: options?.defaultMessage ?? t('An error occurred') }]
+      collectedDisplayErrors ?? [{ title: options?.defaultMessage ?? translator.t('An error occurred') }]
     )?.map(displayError => {
       const code = displayError.code?.toString()?.trim() ?? '';
       const title = displayError.title?.toString()?.trim() || code;
@@ -189,7 +191,7 @@ export class RBValidationError extends Error {
       // Translate the unique non-empty values, then combine into a string.
       const items = Array.from(new Set([title, detail]))
         .filter(i => !!i)
-        .map(i => t(i));
+        .map(i => translator.t(i));
       return items.join(': ');
     });
     return displayMessages

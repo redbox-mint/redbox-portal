@@ -1,4 +1,3 @@
-import type { CounterRepository } from '../persistence/storage/StorageRepositories';
 // Copyright (c) 2017 Queensland Cyber Infrastructure Foundation (http://www.qcif.edu.au/)
 //
 // GNU GENERAL PUBLIC LICENSE
@@ -18,8 +17,10 @@ import type { CounterRepository } from '../persistence/storage/StorageRepositori
 // with this program; if not, write to the Free Software Foundation, Inc.,
 // 51 Franklin Street, Fifth Floor, Boston, MA 02110-1301 USA.
 
+import type { CounterRepository } from '../persistence/storage/StorageRepositories';
+import { mergeSubmittedGrants, restoreUserGrants, stripUserGrants } from './RecordTriggerGrants';
 import { Observable, ObservableInput, of, from, zip, throwError, isObservable, firstValueFrom, defer } from 'rxjs';
-import { mergeMap as flatMap } from 'rxjs/operators';
+import { map, mergeMap as flatMap } from 'rxjs/operators';
 import _ from 'lodash';
 import { logAtLevel, type ILogger } from '@researchdatabox/sails-ng-common';
 import type { IdentityRepositories } from '../persistence/identity/IdentityRepositories';
@@ -487,20 +488,21 @@ export class RecordTriggers {
         triggerConfiguration: triggerConfiguration,
         user: user,
       };
-      let submission: Promise<unknown> | undefined;
-      return defer(() => {
-        submission ??= Promise.resolve().then(async () => {
-          this.updateChronicle({ rdmpTriggerOid: oid, rdmpTriggerJobName: jobName, rdmpTriggerPhase: 'enqueueing' });
-          if (!this.input.queue || typeof this.input.queue.now !== 'function') throw new Error('Record trigger queue is unavailable.');
-          const queued = await this.input.queue.now(jobName, queueMessage);
+      return this.getObservable(async () => {
+        this.updateChronicle({ rdmpTriggerOid: oid, rdmpTriggerJobName: jobName, rdmpTriggerPhase: 'enqueueing' });
+        try {
+          const queue = this.input.queue;
+          if (!queue || typeof queue.now !== 'function') throw new Error('Record trigger queue is unavailable.');
+          await queue.now(jobName, queueMessage);
           this.updateChronicle({ rdmpTriggerOid: oid, rdmpTriggerJobName: jobName, rdmpTriggerPhase: 'enqueued' });
-          return queued;
-        }).catch(error => {
-          this.updateChronicle({ rdmpTriggerOid: oid, rdmpTriggerJobName: jobName, rdmpTriggerPhase: 'enqueue-failed' }, [error]);
+        } catch (error) {
+          this.updateChronicle(
+            { rdmpTriggerOid: oid, rdmpTriggerJobName: jobName, rdmpTriggerPhase: 'enqueue-failed' },
+            [error]
+          );
           throw error;
-        });
-        return this.getObservable(() => submission!).pipe(flatMap(() => of(record)));
-      });
+        }
+      }).pipe(map(() => record));
     }
     return of(record);
   }
@@ -515,28 +517,18 @@ export class RecordTriggers {
     const record = _.get(data, 'record', null);
     const user = _.get(data, 'user', null);
     this.updateChronicle({ rdmpTriggerOid: oid, rdmpTriggerJobName: jobName, rdmpTriggerPhase: 'processing' });
-    const hookFunctionString = _.get(triggerConfiguration, 'function', null);
-    if (hookFunctionString != null) {
-      validateRecordHookConfiguration({ hooks: { queued: { pre: [triggerConfiguration] } } }, ['queued'], hook => {
-        const operation = this.input.resolveHook(String(_.get(hook, 'function', '')));
-        if (!_.isFunction(operation)) throw new RecordHookConfigurationError('Unregistered queued record operation');
-        return operation;
-      });
-      const hookFunction = this.input.resolveHook(String(hookFunctionString));
-      const options = _.get(triggerConfiguration, 'options', {});
-      if (_.isFunction(hookFunction)) {
-        const hookResponse = hookFunction(oid, record, options, user);
-        const response = this.convertToObservable(hookResponse);
-        return firstValueFrom(response);
-      } else {
-        this.updateChronicle(
-          { rdmpTriggerOid: oid, rdmpTriggerJobName: jobName, rdmpTriggerOutcome: 'invalid-function' },
-          [],
-          'warn'
-        );
-      }
-    }
-    return of(record);
+    if (triggerConfiguration == null) return of(record);
+
+    // Retain the resolved parent while the coordinator checks every nested declaration.
+    let parent: ((...args: unknown[]) => unknown) | undefined;
+    validateRecordHookConfiguration({ hooks: { queued: { pre: [triggerConfiguration] } } }, ['queued'], hook => {
+      const operation = this.input.resolveHook(String(_.get(hook, 'function', '')));
+      if (!_.isFunction(operation)) throw new RecordHookConfigurationError('Unregistered queued record operation');
+      if (hook === triggerConfiguration) parent = operation;
+      return operation;
+    });
+    if (!parent) throw new RecordHookConfigurationError('Unregistered queued record operation');
+    return firstValueFrom(this.convertToObservable(parent(oid, record, _.get(triggerConfiguration, 'options', {}), user)));
   }
 
   private convertToObservable(hookResponse: unknown): Observable<unknown> {
@@ -635,7 +627,10 @@ export class RecordTriggers {
         viewContributorEmails
       );
 
-      return this.assignContributorRecordPermissions(
+      const preserveSubmitted = _.get(optionsObj, 'preserveSubmittedGrants') === true;
+      if (preserveSubmitted && !Object.hasOwn(record, 'authorization')) record.authorization = {};
+      const submitted = preserveSubmitted ? { ...record.authorization } : undefined;
+      const assigned = this.assignContributorRecordPermissions(
         oid,
         record,
         recordCreatorPermissions,
@@ -645,6 +640,11 @@ export class RecordTriggers {
         viewContributorObs,
         user
       );
+      if (!submitted) return assigned;
+      return assigned.pipe(map(result => {
+        mergeSubmittedGrants(result.authorization ??= {}, submitted);
+        return result;
+      }));
     }
     return of(record);
   }
@@ -793,70 +793,19 @@ export class RecordTriggers {
 
   public stripUserBasedPermissions(oid: string, record: RecordWithMeta, options: unknown, _user: unknown) {
     const optionsObj = options as AnyRecord;
-    const auth = (record.authorization ?? {}) as AnyRecord;
+    const auth = Object.hasOwn(record, 'authorization') ? record.authorization ?? {} : {};
     record.authorization = auth;
     if (this.metTriggerCondition(oid, record, optionsObj) === 'true') {
-      let mode = optionsObj.permissionTypes;
-      if (mode == null) {
-        mode = 'edit';
-      }
-      const stored = (auth.stored ?? {}) as AnyRecord;
-      auth.stored = stored;
-      if (stored == undefined) {
-        auth.stored = {};
-      }
-      if (mode == 'edit' || mode == 'view&edit') {
-        stored.edit = ((auth.edit as AnyRecord[]) ?? []).slice();
-
-        if (auth.editPending != undefined) {
-          stored.editPending = (auth.editPending as AnyRecord[]).slice();
-        }
-
-        auth.edit = [];
-        if (auth.editPending != undefined) {
-          auth.editPending = [];
-        }
-      }
-
-      if (mode == 'view' || mode == 'view&edit') {
-        if (auth.view != undefined) {
-          stored.view = (auth.view as AnyRecord[]).slice();
-        }
-
-        if (auth.viewPending != undefined) {
-          stored.viewPending = (auth.viewPending as AnyRecord[]).slice();
-        }
-
-        auth.view = [];
-        if (auth.viewPending != undefined) {
-          auth.viewPending = [];
-        }
-      }
+      stripUserGrants(auth, optionsObj.permissionTypes);
     }
     return of(record);
   }
 
   public restoreUserBasedPermissions(oid: string, record: RecordWithMeta, options: unknown, _user: unknown) {
-    const auth = (record.authorization ?? {}) as AnyRecord;
+    const auth = Object.hasOwn(record, 'authorization') ? record.authorization ?? {} : {};
     record.authorization = auth;
     if (this.metTriggerCondition(oid, record, options as AnyRecord) === 'true') {
-      const stored = (auth.stored ?? {}) as AnyRecord;
-      auth.stored = stored;
-      if (!_.isEmpty(stored)) {
-        if (stored.edit != undefined) {
-          auth.edit = _.map(stored.edit as AnyRecord[], _.clone);
-        }
-        if (stored.view != undefined) {
-          auth.view = _.map(stored.view as AnyRecord[], _.clone);
-        }
-        if (stored.editPending != undefined) {
-          auth.editPending = _.map(stored.editPending as AnyRecord[], _.clone);
-        }
-        if (stored.viewPending != undefined) {
-          auth.viewPending = _.map(stored.viewPending as AnyRecord[], _.clone);
-        }
-        delete auth.stored;
-      }
+      restoreUserGrants(auth);
     }
     return of(record);
   }

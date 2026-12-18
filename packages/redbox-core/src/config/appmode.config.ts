@@ -7,6 +7,8 @@ export interface AppModeConfig {
   /** Navigation featureFlag paths can name institution-defined flags. */
   [feature: string]: unknown;
   bootstrapAlways: boolean;
+  /** Refresh definitions in place on MongoDB and retain historical rows, overriding bootstrapAlways for these definitions. */
+  refreshConfiguredDefinitions?: boolean;
   hidePlaceholderPages: boolean;
   features?: Record<string, unknown>;
   flags?: Record<string, unknown>;

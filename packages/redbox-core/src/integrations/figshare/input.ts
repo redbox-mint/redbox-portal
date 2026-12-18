@@ -26,7 +26,7 @@ export interface FigshareInput {
   >;
   readonly worker: ReturnType<typeof createFigshareWorker>;
   readonly records: Pick<Records.Records, 'getMeta'>;
-  readonly queue: Pick<AgendaQueue, 'schedule'>;
+  readonly queue: Pick<AgendaQueue, 'schedule' | 'scheduleUnique'>;
   work<T>(operation: () => Promise<T>): Promise<T>;
   drain(): Promise<void>;
   close(): Promise<void>;
