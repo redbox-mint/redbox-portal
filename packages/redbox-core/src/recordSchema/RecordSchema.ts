@@ -77,6 +77,7 @@ import { RECORD_SCHEMA_PROBLEM_CODES } from '../record-contract/codes';
 import type { StorageServiceResponse } from '../StorageServiceResponse';
 import type { ConfiguredRecordContractFormCandidate, FormRecordAccessContext } from '../forms/Forms';
 import type { ILogger } from '@researchdatabox/sails-ng-common';
+import { brandRoleNames } from '../BrandRoleAuthorization';
 import { isInternalRecordSchemaAuthorizationCapability } from './internal-authorization';
 
 export const RECORD_SCHEMA_LIFECYCLE_ERROR_CODE = 'record-schema.lifecycle-failed' as const;
@@ -795,6 +796,8 @@ export interface ResolveUpdateRecordSchemaRequest {
   readonly branding?: string;
   readonly portal: string;
   readonly oid: string;
+  /** Process-local source-contract capability issued after route-grant validation. */
+  readonly routeFormContract?: unknown;
   readonly operation?: string;
   /** Optional raw If-Match value evaluated against the resolved update schema before persistence. */
   readonly ifMatch?: string;
@@ -1850,10 +1853,9 @@ function updateContextWithPublicBrand(
 
 function callerActor(caller: FormRecordAccessContext): RecordContractContextActor {
   const username = typeof caller.user?.username === 'string' ? caller.user.username.trim() : '';
-  const rawRoles = Array.isArray(caller.user?.roles) ? caller.user.roles : [];
   const roles = [
     ...new Set(
-      rawRoles.map(role => (typeof role?.name === 'string' ? role.name.trim() : '')).filter(role => role.length > 0)
+      brandRoleNames(caller.brand, caller.user).map(role => role.trim()).filter(role => role.length > 0)
     ),
   ].sort(compareText);
   return Object.freeze({
@@ -2467,6 +2469,7 @@ export namespace Services {
           portal: request.portal,
           oid: request.oid,
           operation: request.operation,
+          ...(request.routeFormContract !== undefined ? { routeFormContract: request.routeFormContract } : {}),
           actor: callerActor(request.caller),
         });
         if (!isUpdateContractContext(resolvedContext)) {

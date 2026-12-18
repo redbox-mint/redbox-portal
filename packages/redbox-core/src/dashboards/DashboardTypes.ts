@@ -1,32 +1,22 @@
-import { Observable, firstValueFrom, from } from 'rxjs';
-import _ from 'lodash';
 import { defer } from 'rxjs';
+function once<T>(load: () => Promise<T>): Observable<T> {
+  let pending: Promise<T> | undefined;
+  return defer(() => (pending ??= Promise.resolve().then(load)));
+}
+
 import type { ILogger } from '@researchdatabox/sails-ng-common';
 import type { ReferenceRepositories } from '../persistence/reference/ReferenceRepositories';
+import { adminDashboard, adminDashboardImportComponents, type RecordTypeDashboardOptions } from '../config/adminDashboard.config';
+import { Observable, firstValueFrom, from } from 'rxjs';
 import { BrandingModel } from '../model/storage/BrandingModel';
 import { DashboardTypeModel } from '../model/storage/DashboardTypeModel';
 import { TemplateCompileInput } from '@researchdatabox/sails-ng-common';
 import type { DashboardViewDefinition, DashboardViewStepDefinition } from '../config/dashboardview.config';
-import type {
-  DashboardTableConfig as WorkflowDashboardTableConfig,
-  DashboardTableSeedConfig,
-} from '../config/workflow.config';
-import type {
-  DashboardTypeConfigData,
-  WorkflowStateDashboardConfig,
-  RecordTypeOverride,
-  ViewOverride,
-} from '../configmodels/DashboardTableOverrideConfig';
+import _ from 'lodash';
+import type { DashboardTypeDefinition as DashboardProfile } from '../config/dashboardtype.config';
+import type { DashboardTableSeedConfig, DashboardTableConfig as WorkflowDashboardTableConfig } from '../config/workflow.config';
+import type { DashboardTypeConfigData, WorkflowStateDashboardConfig, RecordTypeOverride, ViewOverride } from '../configmodels/DashboardTableOverrideConfig';
 import type { DashboardSettings, DashboardTarget } from '../configmodels/DashboardSettings';
-
-type DashboardTypeDefinition = {
-  name: string;
-  description?: string;
-  formatRules: Record<string, unknown>;
-  tableConfig?: DashboardTableSeedConfig;
-  searchable?: boolean;
-  system?: boolean;
-};
 
 type DashboardTypeInput = {
   name?: string;
@@ -48,6 +38,7 @@ export interface DashboardTypesInput {
     'appConfigs'
   >;
   readonly config: {
+    adminDashboard?: typeof adminDashboard;
     appmode: { bootstrapAlways?: boolean };
     dashboardtype: import('../config/dashboardtype.config').DashboardTypeConfig;
     dashboardview?: import('../config/dashboardview.config').DashboardViewConfig;
@@ -71,9 +62,7 @@ export namespace Services {
 
   export type DashboardTableConfig = WorkflowDashboardTableConfig;
 
-  export interface RecordTypeDashboardConfig {
-    showAdminSideBar?: boolean;
-  }
+  export type RecordTypeDashboardConfig = RecordTypeDashboardOptions;
 
   export interface DashboardRule {
     renderItemTemplate?: string;
@@ -95,14 +84,10 @@ export namespace Services {
   export type DashboardViewConfig = DashboardViewDefinition;
   export type DashboardViewStepConfig = DashboardViewStepDefinition;
 
-  export type DashboardTypeConfig = Omit<DashboardTypeDefinition, 'name'> & DashboardTypeConfigData;
+  export type DashboardTypeConfig = Omit<DashboardTypeInput, 'name'> & Omit<DashboardTypeConfigData, 'tableConfig'>;
 
   export class DashboardTypes {
-    public async close(): Promise<void> {
-      this.dashboardTypes = [];
-    }
-
-    public constructor(protected readonly input: DashboardTypesInput) {}
+    constructor(protected readonly input: DashboardTypesInput) {}
 
     protected dashboardTypes: DashboardTypeModel[] = [];
 
@@ -119,35 +104,34 @@ export namespace Services {
               {{/if}}
             </span>
           `,
-            initialSort: 'desc',
+            initialSort: 'desc'
           },
           {
             title: 'header-ci',
             variable: 'metadata.contributor_ci.text_full_name',
             template: '{{#if metadata.contributor_ci}}{{metadata.contributor_ci.text_full_name}}{{/if}}',
-            initialSort: 'desc',
+            initialSort: 'desc'
           },
           {
             title: 'header-data-manager',
             variable: 'metadata.contributor_data_manager.text_full_name',
-            template:
-              '{{#if metadata.contributor_data_manager}}{{metadata.contributor_data_manager.text_full_name}}{{/if}}',
-            initialSort: 'desc',
+            template: '{{#if metadata.contributor_data_manager}}{{metadata.contributor_data_manager.text_full_name}}{{/if}}',
+            initialSort: 'desc'
           },
           {
             title: 'header-created',
             variable: 'metaMetadata.createdOn',
             template: '{{formatDateLocale dateCreated "DATETIME_MED"}}',
-            initialSort: 'desc',
+            initialSort: 'desc'
           },
           {
             title: 'header-modified',
             variable: 'metaMetadata.lastSaveDate',
             template: '{{formatDateLocale dateModified "DATETIME_MED"}}',
             initialSort: 'desc',
-            defaultSort: true,
-          },
-        ],
+            defaultSort: true
+          }
+        ]
       };
     }
 
@@ -170,17 +154,17 @@ export namespace Services {
         formatRules: _.cloneDeep(type.formatRules ?? {}),
         tableConfig: this.normalizeTableConfig(type.tableConfig),
         searchable: type.searchable ?? true,
-        system: type.system ?? this.isConfiguredSystemDashboardType(type.name),
+        system: type.system ?? this.isConfiguredSystemDashboardType(type.name)
       };
     }
 
-    private normalizeDashboardTypeInput(input: DashboardTypeInput): DashboardTypeInput {
+    private normalizeDashboardTypeInput(input: DashboardTypeInput) {
       return {
         ...input,
-        formatRules: _.cloneDeep(input.formatRules ?? {}) as Record<string, unknown>,
+        formatRules: _.cloneDeep(input.formatRules ?? {}),
         tableConfig: this.normalizeTableConfig(input.tableConfig),
         searchable: input.searchable ?? true,
-        system: input.system ?? false,
+        system: input.system ?? false
       };
     }
 
@@ -209,10 +193,7 @@ export namespace Services {
 
     private async listAssignedDashboardTypeNames(brand: BrandingModel): Promise<Set<string>> {
       // Retired overrides may still reference profiles; read the latest legacy row directly.
-      const legacyRows = (await this.input.configuration.appConfigs.listForBrand(
-        String(brand.id),
-        'dashboardTableConfig'
-      )) as unknown as Array<{
+      const legacyRows = await this.input.configuration.appConfigs.listForBrand(String(brand.id), 'dashboardTableConfig') as unknown as Array<{
         configData?: unknown;
         updatedAt?: unknown;
         createdAt?: unknown;
@@ -225,14 +206,9 @@ export namespace Services {
         const createdAt = Date.parse(String(row.createdAt ?? ''));
         return Number.isNaN(createdAt) ? 0 : createdAt;
       };
-      const latestLegacyRow = legacyRows.reduce<(typeof legacyRows)[number] | undefined>(
-        (latest, row) => (!latest || timestamp(row) >= timestamp(latest) ? row : latest),
-        undefined
-      );
-      const overrides = (latestLegacyRow?.configData ?? {}) as Partial<{
-        recordTypes: Record<string, RecordTypeOverride>;
-        views: Record<string, ViewOverride>;
-      }>;
+      const latestLegacyRow = legacyRows.reduce<(typeof legacyRows)[number] | undefined>((latest, row) =>
+        !latest || timestamp(row) >= timestamp(latest) ? row : latest, undefined);
+      const overrides = (latestLegacyRow?.configData ?? {}) as Partial<{ recordTypes: Record<string, RecordTypeOverride>; views: Record<string, ViewOverride> }>;
       const assigned = new Set<string>();
       for (const recordType of Object.values(overrides.recordTypes ?? {}) as Array<RecordTypeOverride>) {
         if (recordType.default?.dashboardType) {
@@ -267,87 +243,74 @@ export namespace Services {
     }
 
     public async bootstrap(defBrand: BrandingModel): Promise<DashboardTypeModel[]> {
-      let dashboardTypes = (await this.input.references.dashboardTypes.listForBrand(
-        defBrand.id
-      )) as unknown as DashboardTypeModel[];
+      let dashboardTypes = await this.input.references.dashboardTypes.listForBrand(defBrand.id) as unknown as DashboardTypeModel[];
       if (this.input.config.appmode.bootstrapAlways) {
         await this.input.references.dashboardTypes.removeForBrand(defBrand.id);
         dashboardTypes = [];
       }
 
-      this.input.log.verbose(
-        `DashboardTypes found: ${dashboardTypes.length} and bootstrapAlways set to: ${this.input.config.appmode.bootstrapAlways}`
-      );
+      this.input.log.verbose(`DashboardTypes found: ${dashboardTypes.length} and bootstrapAlways set to: ${this.input.config.appmode.bootstrapAlways}`);
       if (_.isEmpty(dashboardTypes)) {
         const dashTypes: DashboardTypeModel[] = [];
         for (const dashboardTypeName in this.input.config.dashboardtype) {
           const config = this.input.config.dashboardtype[dashboardTypeName] as DashboardTypeConfig;
-          const created = await firstValueFrom(
-            this.create(defBrand, dashboardTypeName, {
-              formatRules: config.formatRules,
-              description: config.description,
-              searchable: config.searchable,
-              system: true,
-              tableConfig: config.tableConfig ?? this.defaultTableConfig(),
-            })
-          );
+          const created = await firstValueFrom(this.create(defBrand, dashboardTypeName, {
+            formatRules: config.formatRules,
+            description: config.description,
+            searchable: config.searchable,
+            system: true,
+            tableConfig: config.tableConfig ?? this.defaultTableConfig()
+          }));
           dashTypes.push(created);
         }
-        this.dashboardTypes = dashTypes.map(type => this.normalizeDashboardTypeRecord(type) as DashboardTypeModel);
+        this.dashboardTypes = dashTypes.map((type) => this.normalizeDashboardTypeRecord(type) as DashboardTypeModel);
         return this.dashboardTypes;
       }
 
       this.dashboardTypes = dashboardTypes
-        .map(type => this.normalizeDashboardTypeRecord(type))
+        .map((type) => this.normalizeDashboardTypeRecord(type))
         .filter((type): type is DashboardTypeModel => type !== null);
       return this.dashboardTypes;
     }
 
-    public create(brand: BrandingModel, name: string, config: DashboardTypeConfig): Observable<DashboardTypeModel> {
-      return this.createDashboardType(brand, { name, ...config });
+    public create(brand: BrandingModel, name: string, config: DashboardTypeConfig | DashboardProfile): Observable<DashboardTypeModel> {
+      return this.createDashboardType(brand, { name, ...config, formatRules: { ...config.formatRules } });
     }
 
     public createDashboardType(brand: BrandingModel, input: DashboardTypeCreateInput): Observable<DashboardTypeModel> {
-      return from(
-        (async () => {
-          const normalized = this.normalizeDashboardTypeInput(input);
-          if (!normalized.name) {
-            throw new Error('Dashboard type name is required');
-          }
-          const existing = await this.findDashboardTypeRecord(brand, normalized.name);
-          if (existing) {
-            throw new Error(`Dashboard type '${normalized.name}' already exists for brand '${brand.name}'`);
-          }
-          const created = await this.input.references.dashboardTypes.createDefinition({
-            name: normalized.name,
-            branding: brand.id,
-            description: normalized.description,
-            formatRules: normalized.formatRules,
-            tableConfig: normalized.tableConfig,
-            searchable: normalized.searchable,
-            system: normalized.system,
-          });
-          return this.normalizeDashboardTypeRecord(created as unknown as DashboardTypeModel) as DashboardTypeModel;
-        })()
-      );
+      return from((async () => {
+        const normalized = this.normalizeDashboardTypeInput(input);
+        if (!normalized.name) {
+          throw new Error('Dashboard type name is required');
+        }
+        const existing = await this.findDashboardTypeRecord(brand, normalized.name);
+        if (existing) {
+          throw new Error(`Dashboard type '${normalized.name}' already exists for brand '${brand.name}'`);
+        }
+        const created = await this.input.references.dashboardTypes.createDefinition({
+          name: normalized.name,
+          branding: brand.id,
+          description: normalized.description,
+          formatRules: normalized.formatRules,
+          tableConfig: normalized.tableConfig,
+          searchable: normalized.searchable,
+          system: normalized.system
+        });
+        return this.normalizeDashboardTypeRecord(created as unknown as DashboardTypeModel) as DashboardTypeModel;
+      })());
     }
 
     public get(brand: BrandingModel, name: string): Observable<DashboardTypeModel | null> {
-      return defer(
-        async () => (await this.input.references.dashboardTypes.findByName(brand.id, name)) as DashboardTypeModel | null
-      );
+      return once<DashboardTypeModel | null>(() => this.input.references.dashboardTypes.findByName(brand.id, name) as unknown as Promise<DashboardTypeModel | null>);
     }
 
     public getAll(brand: BrandingModel): Observable<DashboardTypeModel[]> {
-      return defer(
-        async () =>
-          (await this.input.references.dashboardTypes.listForBrand(brand.id)) as unknown as DashboardTypeModel[]
-      );
+      return once<DashboardTypeModel[]>(() => this.input.references.dashboardTypes.listForBrand(brand.id) as unknown as Promise<DashboardTypeModel[]>);
     }
 
     public async getAllDashboardTypeDefinitions(brand: BrandingModel): Promise<DashboardTypeModel[]> {
       const types = await firstValueFrom(this.getAll(brand));
-      return types.map(type => this.normalizeDashboardTypeRecord(type) as DashboardTypeModel);
+      return types.map((type) => this.normalizeDashboardTypeRecord(type) as DashboardTypeModel);
     }
 
     public async getDashboardTypeDefinition(brand: BrandingModel, name: string): Promise<DashboardTypeModel | null> {
@@ -355,84 +318,65 @@ export namespace Services {
       return type;
     }
 
-    public updateDashboardType(
-      brand: BrandingModel,
-      name: string,
-      input: DashboardTypeUpdateInput
-    ): Observable<DashboardTypeModel> {
-      return from(
-        (async () => {
-          const current = await this.findDashboardTypeRecord(brand, name);
-          if (!current) {
-            throw new Error(`Dashboard type '${name}' was not found for brand '${brand.name}'`);
-          }
-          if (input.name != null && input.name !== name) {
-            throw new Error('Dashboard type name is immutable once created');
-          }
-          if (current.system && input.system === false) {
-            throw new Error('System dashboard types cannot be converted to non-system types');
-          }
+    public updateDashboardType(brand: BrandingModel, name: string, input: DashboardTypeUpdateInput): Observable<DashboardTypeModel> {
+      return from((async () => {
+        const current = await this.findDashboardTypeRecord(brand, name);
+        if (!current) {
+          throw new Error(`Dashboard type '${name}' was not found for brand '${brand.name}'`);
+        }
+        if (input.name != null && input.name !== name) {
+          throw new Error('Dashboard type name is immutable once created');
+        }
+        if (current.system && input.system === false) {
+          throw new Error('System dashboard types cannot be converted to non-system types');
+        }
 
-          const updateData: Partial<DashboardTypeModel> = {
-            description: input.description ?? current.description,
-            formatRules: this.normalizeDashboardTypeInput({ ...current, ...input }).formatRules,
-            tableConfig: this.normalizeTableConfig(input.tableConfig ?? current.tableConfig),
-            searchable: input.searchable ?? current.searchable,
-            system: input.system ?? current.system,
-          };
+        const updateData: Partial<DashboardTypeModel> = {
+          description: input.description ?? current.description,
+          formatRules: this.normalizeDashboardTypeInput({ ...current, ...input }).formatRules,
+          tableConfig: this.normalizeTableConfig(input.tableConfig ?? current.tableConfig),
+          searchable: input.searchable ?? current.searchable,
+          system: input.system ?? current.system
+        };
 
-          const updated = await this.input.references.dashboardTypes.reviseDefinition(brand.id, name, updateData);
-          if (!updated) {
-            throw new Error(`Dashboard type '${name}' was not updated`);
-          }
-          return this.normalizeDashboardTypeRecord(updated as unknown as DashboardTypeModel) as DashboardTypeModel;
-        })()
-      );
+        const updated = await this.input.references.dashboardTypes.reviseDefinition(brand.id, name, updateData);
+        if (!updated) {
+          throw new Error(`Dashboard type '${name}' was not updated`);
+        }
+        return this.normalizeDashboardTypeRecord(updated as unknown as DashboardTypeModel) as DashboardTypeModel;
+      })());
     }
 
     public deleteDashboardType(brand: BrandingModel, name: string): Observable<{ deleted: boolean }> {
-      return from(
-        (async () => {
-          const current = await this.findDashboardTypeRecord(brand, name);
-          if (!current) {
-            throw new Error(`Dashboard type '${name}' was not found for brand '${brand.name}'`);
-          }
-          if (current.system) {
-            throw new Error(`System dashboard type '${name}' cannot be deleted`);
-          }
+      return from((async () => {
+        const current = await this.findDashboardTypeRecord(brand, name);
+        if (!current) {
+          throw new Error(`Dashboard type '${name}' was not found for brand '${brand.name}'`);
+        }
+        if (current.system) {
+          throw new Error(`System dashboard type '${name}' cannot be deleted`);
+        }
 
-          const assigned = await this.listAssignedDashboardTypeNames(brand);
-          if (assigned.has(name)) {
-            throw new Error(`Dashboard type '${name}' is assigned to one or more workflow states or dashboard views`);
-          }
+        const assigned = await this.listAssignedDashboardTypeNames(brand);
+        if (assigned.has(name)) {
+          throw new Error(`Dashboard type '${name}' is assigned to one or more workflow states or dashboard views`);
+        }
 
-          await this.input.references.dashboardTypes.removeForBrand(brand.id, name);
-          return { deleted: true };
-        })()
-      );
+        await this.input.references.dashboardTypes.removeForBrand(brand.id, name);
+        return { deleted: true };
+      })());
     }
 
     /**
      * The independent table settings for a workflow stage. There is no profile,
      * override or built-in fallback: missing settings return null.
      */
-    public async getDashboardTableConfig(
-      brand: BrandingModel,
-      recordType: string,
-      workflowStage: string
-    ): Promise<DashboardTableConfig | null> {
-      const runtime = await this.input.dashboardConfig.getRuntimeTargetSettings(brand, {
-        kind: 'workflow',
-        recordType,
-        stage: workflowStage,
-      });
+    public async getDashboardTableConfig(brand: BrandingModel, recordType: string, workflowStage: string): Promise<DashboardTableConfig | null> {
+      const runtime = await this.input.dashboardConfig.getRuntimeTargetSettings(brand, { kind: 'workflow', recordType, stage: workflowStage });
       return runtime ? (runtime.settings.tableConfig as unknown as DashboardTableConfig) : null;
     }
 
-    public async getRecordTypeDashboardConfig(
-      brand: BrandingModel,
-      recordType: string
-    ): Promise<RecordTypeDashboardConfig | null> {
+    public async getRecordTypeDashboardConfig(brand: BrandingModel, recordType: string): Promise<RecordTypeDashboardConfig | null> {
       try {
         const recType = await firstValueFrom(this.input.recordTypes.get(brand, recordType));
         if (!recType) {
@@ -440,10 +384,18 @@ export namespace Services {
           return null;
         }
 
-        const dashboardConfig = _.get(recType, 'dashboard', {}) as RecordTypeDashboardConfig;
+        const dashboardConfig: RecordTypeDashboardConfig = _.mergeWith(
+          {}, adminDashboard[recordType], this.input.config.adminDashboard?.[recordType], _.get(recType, 'dashboard', {}),
+          (_current, value) => Array.isArray(value) ? value : undefined,
+        );
+        const importAction = dashboardConfig.importAction;
+        if (importAction && !adminDashboardImportComponents[importAction.component]?.includes(recordType)) {
+          this.input.log.warn(`Import component ${importAction.component} is not supported for dashboard ${recordType}; hiding the action.`);
+          delete dashboardConfig.importAction;
+        }
         return dashboardConfig;
-      } catch (_error) {
-        this.input.log.error(`Error getting record type dashboard config for ${recordType}:`);
+      } catch (error) {
+        this.input.log.error(`Error getting record type dashboard config for ${recordType}:`, error);
         return null;
       }
     }
@@ -463,7 +415,7 @@ export namespace Services {
         return null;
       }
 
-      const dashboardStep = (dashboardView.steps || []).find(step => step.name === stepName) ?? null;
+      const dashboardStep = (dashboardView.steps || []).find((step) => step.name === stepName) ?? null;
       if (!dashboardStep) {
         this.input.log.warn(`Dashboard view step not found: ${name}/${stepName}`);
       }
@@ -475,11 +427,7 @@ export namespace Services {
      * brand, target and exact settings version, so a page never mixes templates
      * from different saves.
      */
-    public buildDashboardTemplateKeyPrefix(
-      brandName: string,
-      target: DashboardTarget,
-      settingsFingerprint: string
-    ): string[] {
+    public buildDashboardTemplateKeyPrefix(brandName: string, target: DashboardTarget, settingsFingerprint: string): string[] {
       return target.kind === 'workflow'
         ? [brandName, 'workflow', target.recordType, target.stage, settingsFingerprint.slice(0, 16)]
         : [brandName, 'view', target.view, target.step, settingsFingerprint.slice(0, 16)];
@@ -491,41 +439,22 @@ export namespace Services {
       // Empty column lists stay empty; no built-in columns are substituted.
       table.rowConfig.forEach((row, i) => {
         if (row.template) {
-          entries.push({
-            key: [...prefix, 'rowConfig', i.toString(), row.variable],
-            kind: 'handlebars',
-            value: row.template,
-          });
+          entries.push({ key: [...prefix, 'rowConfig', i.toString(), row.variable], kind: 'handlebars', value: row.template });
         }
       });
       table.groupRowConfig.forEach((row, i) => {
         if (row.template) {
-          entries.push({
-            key: [...prefix, 'groupRowConfig', i.toString(), row.variable],
-            kind: 'handlebars',
-            value: row.template,
-          });
+          entries.push({ key: [...prefix, 'groupRowConfig', i.toString(), row.variable], kind: 'handlebars', value: row.template });
         }
       });
-      const addRules = (
-        sets: DashboardSettings['tableConfig']['rowRulesConfig'],
-        kind: 'rowRules' | 'groupRowRules'
-      ) => {
+      const addRules = (sets: DashboardSettings['tableConfig']['rowRulesConfig'], kind: 'rowRules' | 'groupRowRules') => {
         for (const ruleSet of sets) {
           (ruleSet.rules || []).forEach((rule, ruleIdx) => {
             if (rule.renderItemTemplate) {
-              entries.push({
-                key: [...prefix, kind, ruleSet.ruleSetName, ruleIdx.toString(), 'render'],
-                kind: 'handlebars',
-                value: rule.renderItemTemplate,
-              });
+              entries.push({ key: [...prefix, kind, ruleSet.ruleSetName, ruleIdx.toString(), 'render'], kind: 'handlebars', value: rule.renderItemTemplate });
             }
             if (rule.evaluateRulesTemplate) {
-              entries.push({
-                key: [...prefix, kind, ruleSet.ruleSetName, ruleIdx.toString(), 'evaluate'],
-                kind: 'handlebars',
-                value: rule.evaluateRulesTemplate,
-              });
+              entries.push({ key: [...prefix, kind, ruleSet.ruleSetName, ruleIdx.toString(), 'evaluate'], kind: 'handlebars', value: rule.evaluateRulesTemplate });
             }
           });
         }
@@ -536,11 +465,7 @@ export namespace Services {
         (queryFilters || []).forEach((queryFilter, i) => {
           (queryFilter.filterFields || []).forEach((filterField, j) => {
             if (filterField.template) {
-              entries.push({
-                key: [...prefix, 'filters', recordTypeKey, i.toString(), 'fields', j.toString(), 'template'],
-                kind: 'handlebars',
-                value: filterField.template,
-              });
+              entries.push({ key: [...prefix, 'filters', recordTypeKey, i.toString(), 'fields', j.toString(), 'template'], kind: 'handlebars', value: filterField.template });
             }
           });
         });
@@ -548,48 +473,23 @@ export namespace Services {
       return entries;
     }
 
-    private async extractTargetTemplates(
-      brand: BrandingModel,
-      target: DashboardTarget,
-      settingsFingerprint?: string
-    ): Promise<TemplateCompileInput[]> {
+    private async extractTargetTemplates(brand: BrandingModel, target: DashboardTarget, settingsFingerprint?: string): Promise<TemplateCompileInput[]> {
       const runtime = await this.input.dashboardConfig.getRuntimeTargetSettings(brand, target, settingsFingerprint);
       if (!runtime) {
         return [];
       }
-      return this.extractSettingsTemplates(
-        this.buildDashboardTemplateKeyPrefix(brand.name, target, runtime.fingerprint),
-        runtime.settings
-      );
+      return this.extractSettingsTemplates(this.buildDashboardTemplateKeyPrefix(brand.name, target, runtime.fingerprint), runtime.settings);
     }
 
-    public async extractDashboardTemplates(
-      brand: BrandingModel,
-      recordType: string,
-      workflowStage: string,
-      settingsFingerprint?: string
-    ): Promise<TemplateCompileInput[]> {
-      return this.extractTargetTemplates(
-        brand,
-        { kind: 'workflow', recordType, stage: workflowStage },
-        settingsFingerprint
-      );
+    public async extractDashboardTemplates(brand: BrandingModel, recordType: string, workflowStage: string, settingsFingerprint?: string): Promise<TemplateCompileInput[]> {
+      return this.extractTargetTemplates(brand, { kind: 'workflow', recordType, stage: workflowStage }, settingsFingerprint);
     }
 
-    public async extractDashboardViewTemplates(
-      brand: BrandingModel,
-      dashboardView: string,
-      stepName: string,
-      settingsFingerprint?: string
-    ): Promise<TemplateCompileInput[]> {
+    public async extractDashboardViewTemplates(brand: BrandingModel, dashboardView: string, stepName: string, settingsFingerprint?: string): Promise<TemplateCompileInput[]> {
       if (!this.getDashboardViewStep(dashboardView, stepName)) {
         return [];
       }
-      return this.extractTargetTemplates(
-        brand,
-        { kind: 'view', view: dashboardView, step: stepName },
-        settingsFingerprint
-      );
+      return this.extractTargetTemplates(brand, { kind: 'view', view: dashboardView, step: stepName }, settingsFingerprint);
     }
   }
 }

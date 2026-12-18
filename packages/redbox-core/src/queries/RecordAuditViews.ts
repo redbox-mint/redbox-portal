@@ -12,7 +12,9 @@ import type {
   Services as IntegrationDomain,
   IntegrationStatusRecordContext,
   IntegrationStatusSummary,
-} from './IntegrationAudits';
+} from '../services/IntegrationAuditService';
+import { hasBrandRole, type BrandRoleLookup } from '../BrandRoleAuthorization';
+import type { RecordTypeModel } from '../model/storage/RecordTypeModel';
 type AnyRecord = Record<string, unknown>;
 type AuditPath = Array<string | number>;
 type FormRecordConsistencyChange = {
@@ -54,6 +56,8 @@ export interface RecordAuditViewsInput {
     'getAuditLog' | 'getTraceAuditLog' | 'getStatusSummaryWithOutcomes'
   >;
   canView(brand: BrandingModel, user: AnyRecord, record: AnyRecord): Promise<boolean>;
+  readonly role: BrandRoleLookup;
+  recordType(brand: BrandingModel, name: string): Promise<Pick<RecordTypeModel, 'integrationStatus'> | null | undefined>;
   configuration(brand: string): unknown;
   figshareStatus(oid: string, record: AnyRecord): Promise<IntegrationStatusSummary | null>;
 }
@@ -359,6 +363,13 @@ export class RecordAuditViews {
       params.integrationName = integrationName;
     }
 
+    const type = String(_.get(record, 'metaMetadata.type') ?? '').trim();
+    const scope = type ? (await this.input.recordType(brand, type))?.integrationStatus : undefined;
+    if (scope) {
+      if (!hasBrandRole(brand, user, scope.roles, this.input.role)) throw new AuditReadError(403, 'view-error-no-permissions');
+      params.brandId = brand.id;
+      if (scope.action) params.integrationAction = scope.action;
+    }
     const brandConfig = this.input.configuration(brand.name);
     const citationDoiPath = String(
       _.get(brandConfig, 'doiPublishing.writeBack.citationDoiPath') ?? 'metadata.citation_doi'
@@ -378,11 +389,11 @@ export class RecordAuditViews {
 
     const integrations = await this.input.integrations.getStatusSummaryWithOutcomes(params, recordContext);
     if (
-      !integrationName ||
+      !params.integrationAction && (!integrationName ||
       integrationName
         .split(',')
         .map(name => name.trim().toLowerCase())
-        .includes('figshare')
+        .includes('figshare'))
     ) {
       const live = await this.input.figshareStatus(oid, record);
       if (live) {
@@ -452,6 +463,6 @@ export class RecordAuditViews {
   }
   public async integrationLog(brand: BrandingModel, user: UserModel, oid: string, params: IntegrationAuditParams) {
     await this.record(brand, user, oid, true);
-    return this.input.integrations.getAuditLog(params);
+    return this.input.integrations.getAuditLog(Object.assign(new IntegrationAuditParams(), params, { oid }));
   }
 }

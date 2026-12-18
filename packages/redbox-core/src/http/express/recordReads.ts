@@ -1,8 +1,11 @@
+import { brandRoleNames } from '../../BrandRoleAuthorization';
 import type { Router } from 'express';
 import { pipeline } from 'node:stream/promises';
 import _ from 'lodash';
 import type { ILogger, ReusableFormDefinitions } from '@researchdatabox/sails-ng-common';
 import type { StorageService } from '../../StorageService';
+import type { RecordsService } from '../../RecordsService';
+import { deletionFiltersSchema } from '../../api-routes/groups/deleted-records';
 import type { RecordAuditReader } from '../../queries/RecordAuditReader';
 import { RecordLists } from '../../records/RecordLists';
 import { DeletedRecordReader } from '../../records/DeletedRecordReader';
@@ -20,7 +23,7 @@ import { ListAPIResponse } from '../../model/ListAPIResponse';
 import { recordRepresentationConcurrency } from '../../RecordHttpConcurrency';
 import { recordSchemaImmutableUrl, recordSchemaDescribedByLink } from '../../api-routes/record-schema-response';
 import { recordApiRoutes } from '../../api-routes/groups/records';
-import { exportApiRoutes } from '../../api-routes/groups/export';
+import { downloadRecsRoute } from '../../api-routes/groups/export';
 import { normalizeSearchQuery } from '../../api-routes/groups/search-query';
 import { validateApiRouteRequest } from '../../api-routes/validation';
 import type { ApiRouteDefinition } from '../../api-routes/types';
@@ -61,8 +64,8 @@ const browserReads = [
   action,
 }));
 const exportReads = [
-  ...exportApiRoutes,
-  ...exportApiRoutes.map(r => ({ ...r, path: r.path.replace('/api/', '/'), controller: 'ExportController' })),
+  downloadRecsRoute,
+  { ...downloadRecsRoute, path: downloadRecsRoute.path.replace('/api/', '/'), controller: 'ExportController' },
 ];
 export const recordReadRoutes = [
   ...apiReads,
@@ -80,13 +83,12 @@ export interface RecordReadHttpInput extends RecordSchemaReadHttpInput {
   readonly storage: Pick<
     StorageService,
     | 'getMeta'
-    | 'getRecords'
-    | 'getDeletedRecords'
     | 'getDeletedRecordMeta'
     | 'getTombstone'
     | 'getRelatedRecords'
     | 'exportAllPlans'
   >;
+  readonly records: Pick<RecordsService, 'getRecords' | 'getRecordsForDisplay' | 'getDeletedRecords' | 'getConsumerView'>;
   readonly audit: Pick<RecordAuditReader, 'getRecordAudit' | 'getResolvedPermissionsSummary'>;
   readonly forms: Pick<Forms, 'getFormByName' | 'getFormByStartingWorkflowStep' | 'buildClientFormConfig'>;
   readonly contextVariables: Pick<ContextVariables, 'evaluateContextVariables'>;
@@ -128,14 +130,6 @@ export function mountRecordReadRoutes(router: Router, input: RecordReadHttpInput
     throw new TypeError('Record search requires a positive maximum row count.');
   mountRecordSchemaReadRoutes(router, input);
   const projection = new FormProjection(input.log);
-  const lists = new RecordLists({
-    records: {
-      getRecords: input.storage.getRecords.bind(input.storage),
-      getDeletedRecords: input.storage.getDeletedRecords.bind(input.storage),
-      hasEditAccess,
-    },
-    log: input.log,
-  });
   const deleted = new DeletedRecordReader(input.storage);
   for (const route of recordReadRoutes.filter(r => !r.path.includes('/schemas/'))) {
     router[route.method](
@@ -143,6 +137,7 @@ export function mountRecordReadRoutes(router: Router, input: RecordReadHttpInput
       ...bindHttpPolicies(resolveEffectivePolicies(route, input.policyConfiguration), input.policies),
       httpAction(async (req, res) => {
         try {
+          let params: Record<string, unknown> = req.params;
           let query: Record<string, unknown> = req.query;
           if ('request' in route) {
             const validated = validateApiRouteRequest(req, route as ApiRouteDefinition);
@@ -150,10 +145,11 @@ export function mountRecordReadRoutes(router: Router, input: RecordReadHttpInput
               sendApiValidationErrors(req, res, validated.issues);
               return;
             }
+            params = validated.params;
             query = validated.query;
           }
           const scalar = (name: string, fallback = '') => {
-            const value = req.params[name] ?? query[name] ?? fallback;
+            const value = params[name] ?? query[name] ?? fallback;
             if (typeof value !== 'string' || [...value].some(c => c.charCodeAt(0) < 32))
               throw new RecordReadError(400, 'Invalid parameter: ' + name);
             return value;
@@ -165,6 +161,17 @@ export function mountRecordReadRoutes(router: Router, input: RecordReadHttpInput
           }
           const brand = Object.assign(new BrandingModel(), snapshot);
           const user = userFromActor(actor);
+          const lists = new RecordLists({
+            records: {
+              getRecords: (...args) => input.records.getRecords(...args),
+              getRecordsForDisplay: (...args) => input.records.getRecordsForDisplay(...args),
+              getDeletedRecords: (...args) => input.records.getDeletedRecords(...args),
+              hasEditAccess,
+            },
+            log: input.log,
+            translate: key => input.translate(key, brand.name),
+            getDocMetadata: RecordLists.docMetadata,
+          });
           const roles = user.roles.map(role => ({ ...role, branding: role.branding.id }));
           const browser = route.controller === 'RecordController';
           const view = async (record: Record<string, unknown>) => hasViewAccess(brand, user, user.roles, record);
@@ -185,17 +192,17 @@ export function mountRecordReadRoutes(router: Router, input: RecordReadHttpInput
           ) => {
             res.set({ ...apiNoCacheHeaders, ...headers }).json(apiVersion(req) === '2.0' ? { data, meta } : data);
           };
-          const clientMetadata = async (record: RecordModel) => {
+          const clientMetadata = async (record: RecordModel, consumer = false) => {
             const name = String(record.metaMetadata?.form ?? '');
             if (!name) return record.metadata;
             const edit = hasEditAccess(brand, user, roles, record as unknown as Record<string, unknown>);
-            const mode = edit ? 'edit' : 'view';
+            const mode = !consumer && edit ? 'edit' : 'view';
             const form = await singleHttpResult(input.forms.getFormByName(name, edit, brand.id));
             if (!form?.configuration) return record.metadata;
             const client = await input.forms.buildClientFormConfig(
               form.configuration,
               mode,
-              user.roles.map(r => r.name),
+              brandRoleNames(brand, user),
               record.metadata,
               input.reusableFormDefinitions,
               brand.name,
@@ -204,13 +211,14 @@ export function mountRecordReadRoutes(router: Router, input: RecordReadHttpInput
                   user,
                   session: req.session,
                   headers: req.headers,
-                  param: name => req.params[name] ?? req.query[name],
+                  param: name => params[name] ?? query[name],
                   get: name => req.get(name),
                 },
                 record
               ),
-              { brand, user }
+              { brand, user, record }, false, false
             );
+            if (mode === 'view') return projection.metadataForViewForm(record.metadata as Record<string, unknown>, client);
             return projection.projectMetadataClientFormConfig(
               record.metadata as Record<string, unknown>,
               client,
@@ -256,14 +264,17 @@ export function mountRecordReadRoutes(router: Router, input: RecordReadHttpInput
                 fields,
                 scalar('filter') || undefined,
               ] as const;
+              const deletedList = route.action === 'listDeletedRecords' || route.action === 'getDeletedRecordList';
+              const filters = deletionFiltersSchema.safeParse(deletedList ? query : {});
+              if (!filters.success) throw new RecordReadError(400, 'Invalid deletion filters');
               const result =
                 route.action === 'listRecords'
                   ? await lists.api(...args)
                   : route.action === 'listDeletedRecords'
-                    ? await lists.apiDeleted(...args)
+                    ? await lists.apiDeleted(...args, filters.data)
                     : route.action === 'getRecordList'
                       ? await lists.browser(...args, mode, scalar('secondarySort') || undefined)
-                      : await lists.browserDeleted(...args, mode);
+                      : await lists.browserDeleted(...args, mode, filters.data);
               send(result);
               return;
             }
@@ -369,7 +380,13 @@ export function mountRecordReadRoutes(router: Router, input: RecordReadHttpInput
                 data = browser ? await input.audit.getResolvedPermissionsSummary(oid) : record.authorization;
               else if (route.action === 'getObjectMeta') data = record.metaMetadata;
               else if (route.action === 'getMeta' || route.action === 'getRelatedRecords') {
-                if (route.action === 'getMeta') data = browser ? await clientMetadata(record) : record.metadata;
+                if (route.action === 'getMeta') {
+                  const consumer = query.consumerView === 'true';
+                  const presented = consumer
+                    ? await input.records.getConsumerView(record as unknown as Record<string, unknown>, brand, user) as unknown as RecordModel
+                    : record;
+                  data = browser ? await clientMetadata(presented, consumer) : presented.metadata;
+                }
                 const include =
                   route.action === 'getRelatedRecords' ||
                   scalar('include').split(',').includes('relationships') ||

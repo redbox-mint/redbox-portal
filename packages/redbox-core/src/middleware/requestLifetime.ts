@@ -12,6 +12,7 @@ interface RequestLifetime {
   completed: boolean;
   queued: boolean;
   completions: Set<() => void>;
+  released: WeakSet<() => void>;
   check: () => void;
 }
 
@@ -23,7 +24,7 @@ const ownerKey: unique symbol = Symbol.for('@researchdatabox/redbox-core/http-re
 type Application = { [ownerKey]?: HttpOwner };
 function owner(app: object): HttpOwner {
   const holder = app as Application;
-  if (!holder[ownerKey])
+  if (!Object.hasOwn(holder, ownerKey))
     Object.defineProperty(holder, ownerKey, { value: { context: new AsyncLocalStorage<RequestLifetime>() } });
   return holder[ownerKey]!;
 }
@@ -48,7 +49,9 @@ export function runHttpRequestContext<T>(request: unknown, invoke: () => T): T {
 const key: unique symbol = Symbol.for('@researchdatabox/redbox-core/http-request-lifetime/v1');
 type RequestOwner = { [key]?: RequestLifetime };
 function lifetime(request: unknown): RequestLifetime | undefined {
-  return request && typeof request === 'object' ? (request as RequestOwner)[key] : undefined;
+  return request && typeof request === 'object' && Object.hasOwn(request, key)
+    ? (request as RequestOwner)[key]
+    : undefined;
 }
 function promiseLike(value: unknown): value is PromiseLike<unknown> {
   return (
@@ -58,12 +61,23 @@ function promiseLike(value: unknown): value is PromiseLike<unknown> {
   );
 }
 
+// A late or reentrant registration must not release the same owner twice.
+function release(state: RequestLifetime, complete: () => void): void {
+  if (state.released.has(complete)) return;
+  state.released.add(complete);
+  try {
+    complete();
+  } catch {
+    // One failing observer must not strand other owners during shutdown.
+  }
+}
+
 /** Own transport and controller work separately: a disconnected client does not cancel a write. */
 export function beginHttpRequest(request: object, response: Response, complete: () => void, app?: object): void {
   const existing = lifetime(request);
   if (existing) {
     if (app && existing.app !== app) throw new Error('HTTP lifetime belongs to a different application.');
-    if (existing.completed) complete();
+    if (existing.completed) release(existing, complete);
     else existing.completions.add(complete);
     return;
   }
@@ -78,6 +92,7 @@ export function beginHttpRequest(request: object, response: Response, complete: 
     completed: false,
     queued: false,
     completions: new Set([complete]),
+    released: new WeakSet(),
     check: () => {},
   };
   Object.defineProperty(request, key, { value: state });
@@ -101,7 +116,7 @@ export function beginHttpRequest(request: object, response: Response, complete: 
       state.completed = true;
       response.removeListener('finish', transportDone);
       response.removeListener('close', transportDone);
-      for (const completion of state.completions) completion();
+      for (const completion of state.completions) release(state, completion);
       state.completions.clear();
     });
   };

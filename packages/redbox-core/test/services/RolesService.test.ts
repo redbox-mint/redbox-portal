@@ -1,5 +1,3 @@
-import { getIdentityRepositories as identityRepositories } from '../../src/persistence/identity/runtime';
-const collaborators: any = {};
 import { repositoryFixtures } from '../helpers/repositoryFixtures';
 import { installIdentityRepositoryMock } from '../helpers/identityMock';
 import {createSinonStubLogger} from "../logger.test";
@@ -7,18 +5,18 @@ import {createSinonStubLogger} from "../logger.test";
 let expect: Chai.ExpectStatic;
 import("chai").then(mod => expect = mod.expect);
 import * as sinon from 'sinon';
-import { installRepositoryFixtures, restoreRepositoryFixtures, createDomainFixture, createQueryObject } from './testHelper';
+import { setupServiceTestGlobals, cleanupServiceTestGlobals, createMockSails, createQueryObject } from './testHelper';
 import { of } from 'rxjs';
 
 describe('RolesService', function() {
-  let fixture: any;
+  let mockSails: any;
   let RolesService: any;
   let mockRole: any;
   let mockBrandingConfig: any;
 
   beforeEach(function() {
     installIdentityRepositoryMock();
-    fixture = createDomainFixture({
+    mockSails = createMockSails({
       config: {
         appPath: '/app',
         auth: {
@@ -45,34 +43,34 @@ describe('RolesService', function() {
       })
     };
 
-    installRepositoryFixtures();
+    setupServiceTestGlobals(mockSails);
     repositoryFixtures.Role = mockRole;
     repositoryFixtures.BrandingConfig = mockBrandingConfig;
-    collaborators.ConfigService = {
+    (global as any).ConfigService = {
       getBrand: sinon.stub().returns({
         aaf: { defaultRole: 'Researcher' },
         defaultRole: 'Guest'
       })
     };
-    collaborators.BrandingService = {
+    (global as any).BrandingService = {
       getDefault: sinon.stub().returns({ id: 'brand-1' }),
       refreshBrandingCache: sinon.stub().resolves(),
       loadAvailableBrands: sinon.stub().returns(of([]))
     };
 
     const { Services } = require('../../src/services/RolesService');
-    RolesService = new Services.Roles({ repository: identityRepositories(), log: fixture.log, auth: brand => collaborators.ConfigService.getBrand(brand), roles: () => fixture.config.auth.roles, defaultBrand: () => collaborators.BrandingService.getDefault(), refreshBrand: id => collaborators.BrandingService.refreshBrandingCache(id), loadBrands: () => collaborators.BrandingService.loadAvailableBrands() });
+    RolesService = new Services.Roles();
 
-    // Inject brandingservice into explicit collaborators for bootstrap
-    fixture.collaborators.brandingservice = collaborators.BrandingService;
+    // Inject brandingservice into sails.services for bootstrap
+    mockSails.services.brandingservice = (global as any).BrandingService;
   });
 
   afterEach(function() {
-    restoreRepositoryFixtures();
+    cleanupServiceTestGlobals();
     delete repositoryFixtures.Role;
     delete repositoryFixtures.BrandingConfig;
-    delete collaborators.ConfigService;
-    delete collaborators.BrandingService;
+    delete (global as any).ConfigService;
+    delete (global as any).BrandingService;
     sinon.restore();
   });
 
@@ -185,7 +183,7 @@ describe('RolesService', function() {
 
       expect(mockRole.create.called).to.be.true;
       expect(mockBrandingConfig.addToCollection.called).to.be.true;
-      expect(collaborators.BrandingService.refreshBrandingCache).to.have.property('calledOnce', true);
+      expect(BrandingService.refreshBrandingCache).to.have.property('calledOnce', true);
     });
 
     it('should skip creation if role exists', async function() {
@@ -235,7 +233,7 @@ describe('RolesService', function() {
 
   describe('exports', function() {
     it('should export all public methods', function() {
-      const exported = RolesService;
+      const exported = RolesService.exports();
 
       expect(exported).to.have.property('bootstrap');
       expect(exported).to.have.property('getRole');

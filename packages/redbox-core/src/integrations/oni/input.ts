@@ -12,7 +12,7 @@ export interface OniInput {
   brand(record?: OniRecordModel): BrandingModel;
   brandName(record?: OniRecordModel): string;
   creator(username: string): Promise<unknown>;
-  readonly records: Pick<Records.Records, 'updateMetaInternal'>;
+  readonly records: Pick<Records.Records, 'updateMetaInternal' | 'getMeta'>;
   readonly audit: OniAuditService;
   createRepository(config: ResolvedOniPublishingConfigData, site: OniPublishingSiteConfig): OniOcflRepository;
   runWork<T>(operation: () => Promise<T>): Promise<T>;

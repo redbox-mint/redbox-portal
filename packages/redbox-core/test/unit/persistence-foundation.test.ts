@@ -1,4 +1,3 @@
-import type { PersistenceOwner } from '../../src/persistence/owner';
 import assert from 'node:assert/strict';
 import { createSecureContext } from 'node:tls';
 import { definePersistenceGroup } from '../../src/persistence/groupRuntime';
@@ -14,8 +13,8 @@ import {
 } from '../../src/persistence/runtime';
 import { MongoClient } from 'mongodb';
 
-function app(config: PersistenceOwner['config'] = {}): PersistenceOwner {
-  return { config, log: { warn() {} } };
+function app(config: object = {}): Sails.Application {
+  return { config, log: { warn() {} } } as unknown as Sails.Application;
 }
 describe('driver persistence foundation', function () {
   afterEach(() => sinon.restore());
@@ -153,15 +152,15 @@ describe('driver persistence foundation', function () {
       require.cache[modulePath] = saved;
     }
   });
-  it('retains failed resources for retry and preserves the original drain cause', async () => {
+  it('retains failed resources for retry and preserves prior shutdown errors', async () => {
     const original = new Error('prior');
-    const application = app();
+    const application = app({ beforeShutdown: (cb: (error: unknown) => void) => cb(original) });
     await initializePersistence(application);
     let fail = true;
     let closes = 0;
     registerPersistenceResource(application, 'retry', {
       drain: async () => {
-        if (fail) throw original;
+        if (fail) throw new Error('drain');
       },
       close: async () => {
         closes++;
@@ -170,7 +169,8 @@ describe('driver persistence foundation', function () {
     await assert.rejects(cleanupPersistence(application), /drain failed/);
     assert.equal(closes, 0);
     fail = false;
-    await cleanupPersistence(application);
+    const failure = await new Promise(resolve => application.config.beforeShutdown!(resolve));
+    assert.equal(failure, original);
     assert.equal(closes, 1);
     await cleanupPersistence(application);
     assert.equal(closes, 1);
@@ -264,8 +264,11 @@ describe('driver persistence foundation', function () {
 });
 
 describe('app-scoped non-model resource ownership', function () {
+  const saved = Object.getOwnPropertyDescriptor(globalThis, 'sails');
   afterEach(() => {
     sinon.restore();
+    if (saved) Object.defineProperty(globalThis, 'sails', saved);
+    else Reflect.deleteProperty(globalThis, 'sails');
   });
   it('disposes only the captured application GridFS clients and survives module reload', async () => {
     const { GridFSDriver } =
@@ -278,22 +281,23 @@ describe('app-scoped non-model resource ownership', function () {
     const close = sinon.stub(MongoClient.prototype, 'close').resolves();
     const bucket = () => ({
       find: () => ({ toArray: async () => [] }),
-      openUploadStream: sinon.stub(),
+      openUploadStreamWithId: sinon.stub(),
       openDownloadStreamByName: sinon.stub(),
-      delete: async () => {},
     });
-    await new GridFSDriver({}, bucket, undefined, a).exists('missing');
+    Object.assign(globalThis, { sails: a });
+    await new GridFSDriver({}, bucket).exists('missing');
     const modulePath = require.resolve('../../src/storage/GridFSDriver');
     const module = require.cache[modulePath];
     try {
       delete require.cache[modulePath];
       const loaded: typeof import('../../src/storage/GridFSDriver') = require(modulePath);
-      await new loaded.GridFSDriver({}, bucket, undefined, a).exists('missing');
+      await new loaded.GridFSDriver({}, bucket).exists('missing');
       assert.equal(connect.callCount, 1);
     } finally {
       require.cache[modulePath] = module;
     }
-    await new GridFSDriver({}, bucket, undefined, b).exists('missing');
+    Object.assign(globalThis, { sails: b });
+    await new GridFSDriver({}, bucket).exists('missing');
     assert.equal(connect.callCount, 2);
     await cleanupPersistence(a);
     assert.equal(close.getCalls().filter(call => call.thisValue === connect.firstCall.thisValue).length, 1);
@@ -327,9 +331,8 @@ describe('app-scoped non-model resource ownership', function () {
             return [];
           },
         }),
-        openUploadStream: sinon.stub(),
+        openUploadStreamWithId: sinon.stub(),
         openDownloadStreamByName: sinon.stub(),
-        delete: async () => {},
       }),
       undefined,
       application
@@ -353,6 +356,7 @@ describe('app-scoped non-model resource ownership', function () {
   it('retains an errored GridFS client and a failed close for app cleanup retry', async () => {
     const { GridFSDriver }: typeof import('../../src/storage/GridFSDriver') = require('../../src/storage/GridFSDriver');
     const application = app({ datastores: { mongodb: { url: 'mongodb://fixture/error' } } });
+    Object.assign(globalThis, { sails: application });
     await initializePersistence(application);
     const close = sinon.stub(MongoClient.prototype, 'close');
     close.onFirstCall().rejects(new Error('injected close failure'));
@@ -360,11 +364,10 @@ describe('app-scoped non-model resource ownership', function () {
     const connect = sinon.stub(MongoClient.prototype, 'connect').resolvesThis();
     const bucket = () => ({
       find: () => ({ toArray: async () => [] }),
-      openUploadStream: sinon.stub(),
+      openUploadStreamWithId: sinon.stub(),
       openDownloadStreamByName: sinon.stub(),
-      delete: async () => {},
     });
-    await new GridFSDriver({}, bucket, undefined, application).exists('missing');
+    await new GridFSDriver({}, bucket).exists('missing');
     connect.firstCall.thisValue.emit('error', new Error('injected client error'));
     await assert.rejects(cleanupPersistence(application), /app-owned persistence pools/);
     assert.equal(close.callCount, 1);
@@ -374,17 +377,18 @@ describe('app-scoped non-model resource ownership', function () {
   });
 
   it('closes the connect-mongo store created by middleware exactly once', async () => {
-    const { composeHttpSession } =
-      require('../../src/http/express/session') as typeof import('../../src/http/express/session');
+    const { redboxSession } =
+      require('../../src/middleware/redboxSession') as typeof import('../../src/middleware/redboxSession');
     const MongoStore = require('connect-mongo').default as typeof import('connect-mongo').default;
     const store = { close: sinon.stub().resolves(), on: sinon.stub().returnsThis() };
     sinon.stub(MongoStore, 'create').returns(store as unknown as import('connect-mongo').default);
     const application = app();
+    Object.assign(globalThis, { sails: application });
     await initializePersistence(application);
     sinon
       .stub(require('../../src/persistence/runtime'), 'mongoSessionDatabase')
       .resolves({ client: {}, databaseName: 'fixture' });
-    await composeHttpSession({ adapter: 'mongo', secret: 'fixture-only', mongoUrl: 'mongodb://localhost/fixture' }, application).ready;
+    redboxSession({ adapter: 'mongo', secret: 'fixture-only', mongoUrl: 'mongodb://localhost/fixture' });
     await cleanupPersistence(application);
     await cleanupPersistence(application);
     assert.equal(store.close.callCount, 1);

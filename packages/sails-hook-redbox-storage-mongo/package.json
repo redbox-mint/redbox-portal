@@ -8,6 +8,12 @@
     "dist",
     "README.md"
   ],
+  "sails": {
+    "isHook": true,
+    "hasServices": true,
+    "hasConfig": true,
+    "hasMigrations": true
+  },
   "repository": {
     "type": "git",
     "url": "https://github.com/redbox-mint/sails-hook-redbox-storage-mongo.git"
@@ -39,15 +45,15 @@
     "@types/mocha": "10.0.10",
     "@tsconfig/node24": "24.0.4",
     "@types/sinon": "21.0.1",
-    "@types/node": "24.12.4",
-    "chai": "6.2.2",
+    "@types/node": "26.6.6",
+    "chai": "6.3.0",
     "luxon": "3.7.2",
-    "mocha": "11.7.6",
-    "mocha-junit-reporter": "2.2.1",
-    "mongodb": "7.7.0",
+    "mocha": "12.0.3",
+    "mongodb": "7.10.0",
     "nyc": "18.0.0",
+    "sails": "1.5.18",
     "sinon": "22.0.0",
-    "serialize-javascript": "7.0.5",
+    "serialize-javascript": "7.1.4",
     "ts-node": "10.9.2",
     "typescript": "5.9.3"
   },
@@ -55,7 +61,7 @@
     "@researchdatabox/redbox-core": "file:../redbox-core",
     "json2csv": "5.0.7",
     "lodash": "4.18.1",
-    "mongodb": "7.7.0",
+    "mongodb": "7.10.0",
     "reflect-metadata": "0.2.2",
     "uuid": "14.0.0"
   },
@@ -65,14 +71,29 @@
   },
   "overrides": {
     "on-headers": "1.1.0",
-    "serialize-javascript": "7.0.5",
+    "serialize-javascript": "7.1.4",
     "uuid": "14.0.0",
     "compression": {
-      "on-headers": "1.1.0"
+      "on-headers": "1.1.0",
+      ".": "1.8.2"
     },
     "express-session": {
       "on-headers": "1.1.0"
-    }
+    },
+    "body-parser@1": "1.20.9",
+    "body-parser@2": "2.4.0",
+    "multiparty": "4.3.0",
+    "browserslist": "4.28.7",
+    "baseline-browser-mapping": "2.11.0",
+    "qs": "6.17.1",
+    "brace-expansion@1": "1.1.21",
+    "brace-expansion@2": "2.1.7",
+    "brace-expansion@5": "5.0.12",
+    "js-yaml@3": "3.15.2",
+    "js-yaml@4": "4.3.2",
+    "@babel/core": "7.29.6",
+    "glob@>=9 <14": "14.0.9",
+    "minimatch@>=7 <11": "11.0.13"
   },
   "publishConfig": {
     "access": "public"
@@ -86,20 +107,5 @@
       "lcov",
       "text"
     ]
-  },
-  "redbox": {
-    "extension": "./extension"
-  },
-  "exports": {
-    ".": {
-      "types": "./dist/index.d.ts",
-      "default": "./dist/index.js"
-    },
-    "./extension": {
-      "types": "./dist/extension.d.ts",
-      "default": "./dist/extension.js"
-    },
-    "./package.json": "./package.json",
-    "./dist/*": "./dist/*"
   }
 }

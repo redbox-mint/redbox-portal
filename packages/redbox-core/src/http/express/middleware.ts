@@ -8,7 +8,7 @@ import { composeHttpSession } from './session';
 import { createHttpAuthentication } from './authentication';
 import type { HttpIdentity } from './identity';
 import { sendApiErrors } from './responses';
-import { trackHttpRequestWork } from '../../middleware/requestLifetime';
+import { httpAction } from './action';
 import {
   RequestChronicleHelper,
   defaultRequestChronicleSettings,
@@ -21,16 +21,8 @@ export async function singleHttpResult<T>(result: Observable<T> | Promise<T> | T
   return isObservable(result) ? lastValueFrom(result.pipe(single())) : result;
 }
 
-/** Retain returned work independently from response finish/abort. Express 5 owns error dispatch. */
-export function httpAction(
-  action: (req: express.Request, res: express.Response, next: express.NextFunction) => Promise<void>
-): RequestHandler {
-  return (req, res, next) => {
-    const work = Promise.resolve().then(() => action(req, res, next));
-    trackHttpRequestWork(req, work);
-    void work.catch(next);
-  };
-}
+export { httpAction };
+
 export interface HttpMiddlewareInput {
   readonly owner: PersistenceOwner;
   readonly identity: HttpIdentity;

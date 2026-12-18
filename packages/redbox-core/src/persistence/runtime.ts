@@ -1,8 +1,9 @@
-import { AsyncLocalStorage } from 'node:async_hooks';
-import type { PersistenceOwner } from './owner';
+import { persistenceStateHolder, type PersistenceOwner, type PersistenceStatus } from './owner';
 import type { Db, MongoClient } from 'mongodb';
+import { AsyncLocalStorage } from 'node:async_hooks';
 import { PersistenceError, safePersistenceFailure } from './errors';
 import { assertPersistenceConfiguration } from './selection';
+import { guardSailsShutdown, type ShutdownHost } from './shutdown';
 import type { PersistenceResource } from './types';
 import type { PersistenceIndexInspection } from './indexes';
 import type { CorePrismaClient, StoragePrismaClient } from './prisma/client';
@@ -71,7 +72,7 @@ interface Pool {
 interface Runtime {
   ready: boolean;
   quiescing?: boolean;
-  context: AsyncLocalStorage<{ active: boolean }>;
+  drains: Map<PersistenceResource, Promise<void>>;
   closed?: boolean;
   needsCleanup?: boolean;
   closing?: Promise<void>;
@@ -81,29 +82,35 @@ interface Runtime {
   prisma: Map<string, { datastore: string; client: Promise<CorePrismaClient | StoragePrismaClient> }>;
   resources: Map<string, PersistenceResource>;
   active: Set<Promise<unknown>>;
+  operationContext: AsyncLocalStorage<{ active: boolean }>;
+  shutdownRegistered?: boolean;
 }
 const runtimeKey: unique symbol = Symbol.for('@researchdatabox/redbox-core/persistence/v1');
-type RuntimeApplication = PersistenceOwner & { [runtimeKey]?: Runtime };
 function stateFor(app: PersistenceOwner): Runtime {
-  const holder = app as RuntimeApplication;
-  if (!holder[runtimeKey])
+  const holder: { [runtimeKey]?: Runtime } = persistenceStateHolder(app, runtimeKey);
+  if (!Object.hasOwn(holder, runtimeKey))
     Object.defineProperty(holder, runtimeKey, {
       value: {
         ready: false,
-        context: new AsyncLocalStorage<{ active: boolean }>(),
+        drains: new Map(),
         pools: new Map(),
         failedClients: new Set(),
         databases: new Map(),
         prisma: new Map(),
         resources: new Map(),
         active: new Set(),
+        operationContext: new AsyncLocalStorage(),
       },
     });
   return holder[runtimeKey]!;
 }
 
 /** Offline initialization; clients are acquired only by concrete operation owners. */
-export async function initializePersistence(app: PersistenceOwner): Promise<void> {
+export function initializeOwnedPersistence(app: PersistenceOwner): void {
+  initializeRuntime(app);
+}
+
+function initializeRuntime(app: PersistenceOwner, setupShutdown?: (state: Runtime) => void): void {
   const state = stateFor(app);
   if (state.closing)
     throw new PersistenceError('lifecycle', 'Persistence is shutting down. Await cleanup before initialization.');
@@ -111,15 +118,67 @@ export async function initializePersistence(app: PersistenceOwner): Promise<void
     throw new PersistenceError('lifecycle', 'Finish failed persistence cleanup before reinitializing.');
   if (state.ready) return;
   assertPersistenceConfiguration(app.config);
+  // A failed host registration must never admit a later cache operation.
+  setupShutdown?.(state);
   state.ready = true;
-  state.quiescing = false;
   state.closed = false;
+  state.quiescing = false;
+}
+
+export async function initializePersistence(app: Sails.Application): Promise<void> {
+  initializeHostPersistence(app);
+}
+
+/** @internal Only cold legacy cache calls and previously registered hosts may bootstrap here. */
+export function prepareCachePreflight(app: PersistenceOwner): void {
+  const state = stateFor(app);
+  if (operationAdmitted(state)) return;
+  if (!canBootstrapPersistence(app) || (state.closed && !state.shutdownRegistered))
+    throw new PersistenceError('lifecycle', 'Persistence is unavailable or draining.');
+  initializeHostPersistence(app);
+}
+
+function initializeHostPersistence(app: ShutdownHost): void {
+  initializeRuntime(app, state => {
+    try {
+      if (!state.shutdownRegistered) {
+        registerShutdownHook(app);
+        state.shutdownRegistered = true;
+      }
+      guardSailsShutdown(app);
+    } catch {
+      throw new PersistenceError('lifecycle', 'Could not install persistence shutdown hooks.');
+    }
+  });
+}
+
+function registerShutdownHook(app: ShutdownHost): void {
+  const previous = app.config.beforeShutdown;
+  const shutdown: NonNullable<ShutdownHost['config']['beforeShutdown']> = cb => {
+    let called = false;
+    const finish = (error?: unknown): void => {
+      if (called) return;
+      called = true;
+      cleanupPersistence(app).then(
+        () => cb(error),
+        failure => cb(error ?? failure)
+      );
+    };
+    try {
+      if (previous) previous(finish);
+      else finish();
+    } catch (error) {
+      finish(error);
+    }
+  };
+  app.config.beforeShutdown = shutdown;
+  if (app.config.beforeShutdown !== shutdown) throw new Error('Shutdown hook was not retained.');
 }
 
 /** App-owned queue/session/blob resources; callbacks expose no driver types. */
 export function registerPersistenceResource(app: PersistenceOwner, name: string, resource: PersistenceResource): void {
   const state = stateFor(app);
-  if (state.closing || state.needsCleanup || state.closed || (state.quiescing && !state.context.getStore()?.active))
+  if (state.closing || state.needsCleanup || state.closed || (state.quiescing && !hasActivePersistenceWork(app)))
     throw new PersistenceError(
       'lifecycle',
       'Cannot register a resource during or after shutdown. Await cleanup and initialize persistence before acquiring resources.'
@@ -139,12 +198,24 @@ export function registerPersistenceResource(app: PersistenceOwner, name: string,
 export async function mongoDatabase(app: PersistenceOwner, name: string): Promise<Db> {
   const { resolveApplicationDatastore } =
     require('./mongodb/configuration') as typeof import('./mongodb/configuration');
-  return ownedDatabase(app, name, () => resolveApplicationDatastore(app, name));
+  return ownedDatabase(admittedDatabaseState(app), name, () => resolveApplicationDatastore(app, name));
 }
 
 /** Internal native session owner. The session URL keeps its existing configuration key. */
 export async function mongoSessionDatabase(app: PersistenceOwner, config: Record<string, unknown>): Promise<Db> {
-  return mongoResourceDatabase(app, 'sessions', config);
+  const state = admittedDatabaseState(app);
+  const { resolveSessionDatastore } = require('./mongodb/configuration') as typeof import('./mongodb/configuration');
+  const resolved = resolveSessionDatastore(config);
+  if (
+    (config.dbName !== undefined && typeof config.dbName !== 'string') ||
+    !resolved.database ||
+    resolved.database.includes('.')
+  )
+    throw new PersistenceError('configuration', 'Configure a valid session database name.');
+  // A session owner may inspect several targets. Only equivalent connection policies
+  // and databases share a handle, irrespective of the selected collection.
+  const key = `sessions:${resolved.poolKey}:${resolved.database}`;
+  return ownedDatabase(state, key, () => resolved);
 }
 
 /** Shared transport for native URL-configured resources. Not a CRUD boundary. @internal */
@@ -154,20 +225,24 @@ export async function mongoResourceDatabase(
   config: Record<string, unknown>
 ): Promise<Db> {
   const { resolveSessionDatastore } = require('./mongodb/configuration') as typeof import('./mongodb/configuration');
-  return ownedDatabase(app, 'native:' + name, () => resolveSessionDatastore(config));
+  return ownedDatabase(admittedDatabaseState(app), 'native:' + name, () => resolveSessionDatastore(config));
 }
 
-async function ownedDatabase(
-  app: PersistenceOwner,
-  name: string,
-  resolve: () => import('./mongodb/configuration').ResolvedDatastore
-): Promise<Db> {
+function admittedDatabaseState(app: PersistenceOwner): Runtime {
   const state = stateFor(app);
   if (!operationAdmitted(state))
     throw new PersistenceError(
       'not-initialized',
       'Await persistence initialization before acquiring a datastore; shutdown refuses new work.'
     );
+  return state;
+}
+
+async function ownedDatabase(
+  state: Runtime,
+  name: string,
+  resolve: () => import('./mongodb/configuration').ResolvedDatastore
+): Promise<Db> {
   let database = state.databases.get(name);
   if (!database) {
     database = (async () => {
@@ -253,6 +328,12 @@ export function prismaDatabase(
   return entry.client;
 }
 
+/** A Sails group may bootstrap a fresh host or restart after successful cleanup. */
+export function canBootstrapPersistence(app: PersistenceOwner): boolean {
+  const state = stateFor(app);
+  return !state.closing && !state.needsCleanup && (!state.quiescing || state.closed === true);
+}
+
 /** Internal readiness guard for repository getters; never acquires resources. */
 export function persistenceReady(app: PersistenceOwner): boolean {
   const state = stateFor(app);
@@ -260,7 +341,7 @@ export function persistenceReady(app: PersistenceOwner): boolean {
 }
 
 /** Safe ownership diagnostics; no clients, credentials or configuration escape. */
-export function persistenceStatus(app: PersistenceOwner) {
+export function persistenceStatus(app: PersistenceOwner): PersistenceStatus {
   const state = stateFor(app);
   return {
     ready: state.ready && !state.closing && !state.quiescing,
@@ -279,13 +360,13 @@ export function persistenceStatus(app: PersistenceOwner) {
  */
 function operationAdmitted(state: Runtime): boolean {
   return (
-    !state.closed && ((state.ready && !state.quiescing && !state.closing) || state.context.getStore()?.active === true)
+    !state.closed && ((state.ready && !state.quiescing && !state.closing) || state.operationContext.getStore()?.active === true)
   );
 }
 
 /** Native completion owners may report results while their caller's admitted work remains active. */
 export function hasActivePersistenceWork(app: PersistenceOwner): boolean {
-  return stateFor(app).context.getStore()?.active === true;
+  return stateFor(app).operationContext.getStore()?.active === true;
 }
 
 /** A bounded caller-owned lifetime. Detached descendants lose admission on settlement. */
@@ -301,7 +382,7 @@ export function runAcceptedPersistenceWork<T>(app: PersistenceOwner, operation: 
     state.active.delete(promise);
   };
   void promise.then(settled, settled);
-  state.context.run(scope, () => {
+  state.operationContext.run(scope, () => {
     try {
       Promise.resolve(operation()).then(resolve, reject);
     } catch (error) {
@@ -345,7 +426,16 @@ export async function cleanupPersistence(app: PersistenceOwner, options: { deadl
   state.closing = (async () => {
     try {
       await Promise.all(
-        Array.from(state.resources.values(), resource => Promise.resolve().then(() => resource.drain?.(options)))
+        Array.from(state.resources.values(), resource => {
+          // A peer can reject before this drain settles. Retries join its live promise.
+          const pending = state.drains.get(resource);
+          if (pending) return pending;
+          const drain = Promise.resolve().then(() => resource.drain?.(options));
+          state.drains.set(resource, drain);
+          const settled = () => state.drains.delete(resource);
+          void drain.then(settled, settled);
+          return drain;
+        })
       );
     } catch {
       // Report a deadline/failure without waiting for another live drain. All
@@ -420,8 +510,6 @@ export async function cleanupPersistence(app: PersistenceOwner, options: { deadl
 
 /** Preserve the original bootstrap failure even if resource cleanup also fails. */
 export async function cleanupPersistenceAfterFailure(app: PersistenceOwner): Promise<void> {
-  // An admitted startup operation must settle before its application owner drains it.
-  // Waiting for cleanup here would make that operation wait on itself.
   if (hasActivePersistenceWork(app)) return;
   try {
     await cleanupPersistence(app);
@@ -495,4 +583,73 @@ export function ensureIdentityPersistenceIndexes(app: PersistenceOwner): Promise
   return (require('./identity/preflight') as typeof import('./identity/preflight')).ensureIdentityPersistenceIndexes(
     app
   );
+}
+export { initializeSavedGridPersistence, getSavedGridRepository } from './saved-grid/runtime';
+export { initializeEmailPersistence, getEmailRepository } from './email/runtime';
+export function inspectEmailPersistence(app: PersistenceOwner): Promise<PersistenceIndexInspection[]> {
+  return (require('./email/preflight') as typeof import('./email/preflight')).inspectEmailPersistence(app);
+}
+
+export function ensureEmailPersistenceIndexes(app: PersistenceOwner): Promise<PersistenceIndexInspection[]> {
+  return (require('./email/preflight') as typeof import('./email/preflight')).ensureEmailPersistenceIndexes(app);
+}
+export { initializeExportJobPersistence, getExportJobRepository } from './export-job/runtime';
+export function inspectExportJobPersistence(app: PersistenceOwner): Promise<PersistenceIndexInspection[]> {
+  return (require('./export-job/preflight') as typeof import('./export-job/preflight')).inspectExportJobPersistence(app);
+}
+
+export function ensureExportJobPersistenceIndexes(app: PersistenceOwner): Promise<PersistenceIndexInspection[]> {
+  return (require('./export-job/preflight') as typeof import('./export-job/preflight')).ensureExportJobPersistenceIndexes(app);
+}
+
+export { initializeRenditionJobPersistence, getRenditionJobRepository } from './rendition-job/runtime';
+export function inspectRenditionJobPersistence(app: PersistenceOwner): Promise<PersistenceIndexInspection[]> {
+  return (require('./rendition-job/preflight') as typeof import('./rendition-job/preflight')).inspectRenditionJobPersistence(app);
+}
+
+export function ensureRenditionJobPersistenceIndexes(app: PersistenceOwner): Promise<PersistenceIndexInspection[]> {
+  return (require('./rendition-job/preflight') as typeof import('./rendition-job/preflight')).ensureRenditionJobPersistenceIndexes(app);
+}
+
+export { initializeGenerationModelPersistence, getGenerationModelRepository } from './generation-model/runtime';
+export function inspectGenerationModelPersistence(app: PersistenceOwner): Promise<PersistenceIndexInspection[]> {
+  return (require('./generation-model/preflight') as typeof import('./generation-model/preflight')).inspectGenerationModelPersistence(app);
+}
+
+export function ensureGenerationModelPersistenceIndexes(app: PersistenceOwner): Promise<PersistenceIndexInspection[]> {
+  return (require('./generation-model/preflight') as typeof import('./generation-model/preflight')).ensureGenerationModelPersistenceIndexes(app);
+}
+
+export { initializeKnowledgePersistence, getKnowledgeRepository } from './knowledge/runtime';
+export function inspectKnowledgePersistence(app: PersistenceOwner): Promise<PersistenceIndexInspection[]> {
+  return (require('./knowledge/preflight') as typeof import('./knowledge/preflight')).inspectKnowledgePersistence(app);
+}
+
+export function ensureKnowledgePersistenceIndexes(app: PersistenceOwner): Promise<PersistenceIndexInspection[]> {
+  return (require('./knowledge/preflight') as typeof import('./knowledge/preflight')).ensureKnowledgePersistenceIndexes(app);
+}
+
+export { initializeGenerationProfilePersistence, getGenerationProfileRepository } from './generation-profile/runtime';
+export function inspectGenerationProfilePersistence(app: PersistenceOwner): Promise<PersistenceIndexInspection[]> {
+  return (require('./generation-profile/preflight') as typeof import('./generation-profile/preflight')).inspectGenerationProfilePersistence(app);
+}
+
+export function ensureGenerationProfilePersistenceIndexes(app: PersistenceOwner): Promise<PersistenceIndexInspection[]> {
+  return (require('./generation-profile/preflight') as typeof import('./generation-profile/preflight')).ensureGenerationProfilePersistenceIndexes(app);
+}
+
+export { initializeGenerationRunPersistence, getGenerationRunRepository } from './generation-run/runtime';
+export function inspectGenerationRunPersistence(app: PersistenceOwner): Promise<PersistenceIndexInspection[]> {
+  return (require('./generation-run/preflight') as typeof import('./generation-run/preflight')).inspectGenerationRunPersistence(app);
+}
+export function ensureGenerationRunPersistenceIndexes(app: PersistenceOwner): Promise<PersistenceIndexInspection[]> {
+  return (require('./generation-run/preflight') as typeof import('./generation-run/preflight')).ensureGenerationRunPersistenceIndexes(app);
+}
+
+export { initializeGenerationProvenancePersistence, getGenerationProvenanceRepository } from './generation-provenance/runtime';
+export function inspectGenerationProvenancePersistence(app: PersistenceOwner): Promise<PersistenceIndexInspection[]> {
+  return (require('./generation-provenance/preflight') as typeof import('./generation-provenance/preflight')).inspectGenerationProvenancePersistence(app);
+}
+export function ensureGenerationProvenancePersistenceIndexes(app: PersistenceOwner): Promise<PersistenceIndexInspection[]> {
+  return (require('./generation-provenance/preflight') as typeof import('./generation-provenance/preflight')).ensureGenerationProvenancePersistenceIndexes(app);
 }

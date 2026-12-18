@@ -129,3 +129,72 @@ After both policy confirmations, the complete core suite passed 2,258 tests with
 ## Rebuilt-stack UAT verification after review remediation
 
 The CQU image and production form bundle were rebuilt from the reviewed sources and the stack recreated with its existing data. The real worker created private UAT article `11544326`, mapped all three related materials and uploaded two attachments with matching remote sizes/MD5 and retained local SHA-256 hashes. Three additional observe-only cycles preserved the expected pending state, with one started and one successful audit entry, no failed entries and no repeated remote mutations. The authenticated portal audit drawer displayed the successful sync trace. Detailed E2E reports are retained locally and excluded from source control. The user authorised committing and pushing after this verification completed.
+
+## Figshare reliability review, 15 December 2026
+
+The affected baseline is portal develop at `ea01c2b67`, core `0.0.1-beta.9022`. This review covers the queued worker and administrator commands. The [task list](../specs/figshare-reliability/tasks.md) tracks release gates.
+
+### Reproductions before changing production code
+
+Fresh file snapshots in the [managed asset suite](../../packages/redbox-core/test/services/figshare-managed-assets.test.ts) reproduced “Uncertain linked file initialisation requires repair” on the second identical row. A single URL and two distinct URLs passed. Repeating an exact URL now results in one receipt and one remote link. Saving unchanged content on a published article sends no further mutations. Partial deselection keeps the link, final deselection removes only owned links.
+
+The [Mongo and HTTP suite](../../packages/redbox-core/test/services/figshare-queued.test.ts) counted all POSTs, including those without replies. In the original drop and post-commit 400 cases the operator saw the same empty listing as a request which never committed. The table shows the dropped reply. The 400 started as failed. For that terminal case the fixture explicitly scheduled a reconciliation read by making sync due.
+
+| Boundary on the old worker | Original token | Bound ID | State | POSTs | Drafts including hidden |
+| --- | --- | --- | --- | ---: | ---: |
+| Lost reply | kept | none | retrying | 1 | 1 |
+| Empty retry | kept | none | repair_required | 1 | 1 |
+| Reconcile and dry run | kept | none | repair_required | 1 | 1 |
+| Applied abandon | cleared | none | repair_required | 1 | 1 |
+| Resume or pending save | cleared | none | queued or repair_required | 1 | 1 |
+| Worker completes | replaced | 52 | waiting | 2 | 2 |
+
+Returning visibility before resume and returning it after the next save both produced duplicates. No guard rediscovered a draft once the token was discarded. Without a commit the same steps ended with two POSTs and one draft. Completing the first request after cancellation and retry also gave two drafts. The fixed traces retain the same token, issue one POST and bind 51 once visible. The never-committed case remains in repair. See the [model and trace index](models/README.md).
+
+### Recovery decision for this branch
+
+The [Figshare API v2 OpenAPI document](https://docs.figshare.com/swagger.json), inspected on 15 December 2026, describes `private_article_create` on POST /account/articles, a 201 result and 400, 403 and 500 responses. It specifies no creation idempotency key, request-status lookup, deadline after which a request cannot commit, or read-after-write bound for account listings. ArticleCompletePrivate describes account_id as the owning account. PublicFile lists computed_md5 as required. The [support route identified by the API](https://support.figshare.com/support/home) is an escalation channel. Neither the repository's prior institutional checks nor the available documentation provides an authoritative non-creation signal. No institution was contacted and no live credentials were used.
+
+Only a refusal at the pre-send guard permits clearing an attempt. A matching private read must verify the exact provisional title, ID and owner under the original API and account. Retain failed outcomes and reuse a recovered draft on a subsequent authorised request. Missing, delayed, ambiguous, wrong-context and failed reads never authorise a new POST. The administrator can reconcile and resume a verified match. Otherwise preserve the evidence, assign a support case and recheck, including for existing repair rows. Even conclusive provider evidence of permanent failure would need a separately reviewed correction for that attempt. There is no override here. A genuinely lost request may remain blocked indefinitely. The institutional repository owner must accept that trade-off before rollout. Follow the [repair and rollback runbook](../wiki/Figshare-Queued-Synchronisation.md#repair-a-draft-or-a-repeated-link).
+
+### Additional findings
+
+- Generated cleanup case seed `1234`, path `8:0:0:0` shrank to two bytes and a public checksum mismatch. Matching ID and length alone permitted projection. The fixed check requires matching public computed MD5, article identity and no embargo on either view, and rechecks the local SHA-256. Missing checksums defer projection. The API descriptor is evidence of a download URL. Actual download access still needs staging verification.
+- Controlled HTTP tests hold a publish reply across a newer save and reset, then expose the original version. The worker preserves the first attempt, blocks draft mutations and uses that version as the lower bound for the next request. Mongo tests also cover lost metadata replies and lease takeover. Asset tests deliver an old delete during reselection and drop the receipt key after cleanup. See the [race models](models/README.md#exploring-races) and [operator confirmations](../wiki/Figshare-Queued-Synchronisation.md).
+
+### Replaying generated tests
+
+The exact development pin fast-check 4.11.0 supplies shrinking and reproducible async command sequences in the existing Mocha runner. No live inputs are generated. Defaults are seed 1234, 100 inexpensive cases per property and 20 sequences of up to ten commands. The scheduled job uses a UTC date seed, 1000 cases and 100 sequences. Failures include a test name, seed, shrink path and synthetic example in the Mocha report. Use the same lockfile, tool versions, budget and one matching test. For example, from the portal root with a disposable Mongo URI exported, run
+
+```sh
+: "${FIGSHARE_TEST_MONGO_URI:?Set a disposable Mongo URI}"
+FIGSHARE_FC_SEED=1234 FIGSHARE_FC_PATH=7:2:3:4:3 \
+  npm --prefix packages/redbox-core test -- --grep 'generates exact URL' --fail-zero
+FIGSHARE_FC_SEED=1234 FIGSHARE_FC_PATH=6:3:2:3:2 FIGSHARE_FC_COMMAND_PATH=c:B \
+  npm --prefix packages/redbox-core test -- --grep 'generates delivery' --fail-zero
+```
+
+Temporarily removing the duplicate guard yielded the first path after four shrinks. A fresh process reproduced the same selected query URL with zero further shrinks. The deliberate fault was removed. The second path replayed a cleanup followed by a save after correcting a mismatched cleanup policy in the fixture. For a scheduled run also set FIGSHARE_FC_RUNS=1000 and FIGSHARE_FC_SEQUENCES=100. The [model driver](models/verify.sh) prints verifier versions and checks expected counterexamples.
+
+### Local verification and release gates
+
+Local changes through `6f324ea0f` on `bugfix/figshare-reliability`, including asset fix `b4a4d40a3` and draft recovery `0951cada7`. Node 24.22.1, MongoDB 7.0.48 in a disposable loopback container, Agenda 6.2.8 and controlled HTTP. No institution-owned drafts or publication actions. CircleCI uses MongoDB 9.0.4.
+
+| Verification | Local result |
+| --- | --- |
+| Core and storage builds, Effect and targeted Figshare test type checks, CLI syntax and help | Passed after rebuilding sails-ng-common |
+| Focused core, seed 20261215 and scheduled budgets | 513 passed, zero skipped, 58 s. Generated delivery sequences took 23.6 s. Default 20 took about 5 s |
+| Full core with the package job’s Mongo settings | 8,076 passed, 66 pending outside the required Figshare suites |
+| Extended core with reporting, generation retention and configured definitions enabled | 8,101 passed, 41 pending outside required Figshare suites. Retention loaded first |
+| Atomic Figshare storage | 13 passed, zero skipped |
+| Full storage with both MONGO_TEST_URL and MONGO_CONCURRENCY_TEST_URL | 398 passed, zero skipped. The optional concurrency fixture needed native collections and the current lifecycle operation arguments, fixed in `af1925e07` |
+| Model with fresh npm and Apalache installs | 500 simulations passed, 31 distinct safe states, expected unsafe and reachability witnesses. See [versions, bounds and traces](models/README.md) |
+| Verification failure controls | Missing either disposable URI, a skipped critical suite, an unknown invariant and an unexpectedly safe negative control each returned nonzero |
+
+Combining optional Mongo suites exposed a shared Waterline adapter registering `archive` twice. All five retention tests passed alone. Load the retention suite first with `--file test/services/GenerationArtifactRetention.test.ts` when enabling both the configured-definition and generation Mongo tests in the same process. The generation adapter also requires a database name in its URI. Repeated database creation eventually exhausted the local Docker file descriptor limit. The disposable Mongo command now sets `--ulimit nofile=64000:64000`. Interrupted runs are excluded from the results above.
+
+The default budget stays at 100 inexpensive cases and 20 delivery sequences. Mocha xUnit output from a local CI-mode run of the injected duplicate fault yielded the same seed and shrink path as the console run. A separate process replayed it with no further shrinking. The [CircleCI config](../../.circleci/config.yml) parsed locally and passed the CircleCI YAML language server schema. The hosted validator returned HTTP 403. [CircleCI pipeline 14979](https://app.circleci.com/pipelines/github/redbox-mint/redbox-portal/14979/workflows/8ba32425-0e7f-4c84-87a6-a0d68aa52beb) at `84841432e` passed the core and storage package jobs. Core had 8,076 passes, including all 513 Figshare cases, and 66 unrelated skips. Storage had 371 passes and 27 pending tests with the optional concurrency URI unset. The model step took 46 seconds on OpenJDK 21.0.13.1 with Quint 0.35.0 and Apalache 0.62.4. It exhausted 31 distinct states and reproduced all three expected counterexamples. FS-12 remains open for scheduled trigger confirmation and replay from a hosted report.
+
+Review follow-up `385d63d2c` passed 516 focused tests locally with zero skips. The three new tests first failed for a mismatched article receipt, an uppercase receipt MD5 and a queued fixture create. Relink already refuses active receipts. The worker also stops before file mutations if inconsistent data would grant authority on another article. The fixture retains the provisional title, numeric ID and owner for the verification read.
+
+FS-13 remains open for release approval and authorised private staging. The portal release maintainer must verify deployed versions, actual account and author IDs, ownership, impersonation, token listing visibility, a controlled late reply, file checksums, anonymous download and embargo behavior. The institutional repository owner must review the support path and risk of indefinite repair. The curator and integration maintainer must assess delayed publication before release. No staging observation establishes a provider guarantee. If duplicates are suspected, pause the affected brand, drain workers and preserve source intent, leases, receipts and token evidence. Reconcile before resuming. Check older worker and CLI compatibility before rollback, particularly the old abandon command. Never automatically delete a suspected duplicate or clear evidence.

@@ -45,14 +45,35 @@ describe('standalone HTTP contracts', () => {
       const load = Module._load;
       Module._load = function(name, ...args) {
         if (name === 'sails' || name.startsWith('sails/')) throw Error('Sails load forbidden');
+        const file = Module._resolveFilename(name, ...args).replaceAll('\\', '/');
+        assert(!/\/redbox-core\/dist\/(?:(?:compat|controllers)\/|(?:index|CoreBase|CoreService|CoreController)\.js$)/.test(file));
         return load.call(this, name, ...args);
       };
       require('./dist/api-routes/validation');
       require('./dist/api-routes/groups/recordtypes');
       require('./dist/api-routes/route-registry').getMergedApiRoutes({});
+      require('./dist/http/express/identityAdministration');
+      require('./dist/http/express/identityLinks');
       assert.equal(global.sails, undefined);
       assert.equal(Object.keys(require.cache).some(p => /\/node_modules\/sails\//.test(p)), false);
     `,
     ]);
+  });
+
+  it('projects and clears role extensions without changing a shared hook definition', () => {
+    const path = '/api/isolated';
+    const original = { 'x-redbox-roles': ['original'], 'x-extra': true };
+    const hook = { ...getRecordTypeRoute, path, extensions: original };
+    const apiRoutesHooks = [() => [hook]];
+    const project = (rules: { path: string; role: string; can_read: boolean }[]) =>
+      getMergedApiRoutes({ apiRoutesHooks, auth: { rules } }).find(route => route.path === path);
+    const rule = { path, role: 'reader', can_read: true };
+    const added = project([rule]);
+    assert.deepEqual(added?.extensions, { 'x-redbox-roles': ['reader'], 'x-extra': true });
+    assert.deepEqual(project([])?.extensions, { 'x-extra': true });
+    assert.deepEqual(project([rule])?.extensions, added?.extensions);
+    assert.equal(getMergedApiRoutes({ apiRoutesHooks }).find(route => route.path === path), hook);
+    assert.deepEqual(original, { 'x-redbox-roles': ['original'], 'x-extra': true });
+    assert.equal(getMergedApiRoutes({}).some(route => route.path === path), false);
   });
 });

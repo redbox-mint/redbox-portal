@@ -1,5 +1,9 @@
 import assert from 'node:assert/strict';
-import { ApplicationRuntime } from '../../src/application';
+import type {
+  MigrationExecution,
+  MigrationLedgerRepository,
+} from '../../src/persistence/migration/MigrationLedgerRepository';
+import { ApplicationRuntime, runApplicationMigrations } from '../../src/application';
 
 const owner = () => ({ config: {}, log: { warn() {} } });
 describe('fixed initialization stages', () => {
@@ -92,6 +96,88 @@ describe('fixed initialization stages', () => {
           ],
         }),
       /unavailable module/
+    );
+  });
+});
+
+describe('application migration preflight', () => {
+  it('rejects the whole set before reading history or executing a body', async () => {
+    const calls: string[] = [];
+    const ledger: MigrationLedgerRepository = {
+      async executedNames() {
+        calls.push('history');
+        return [];
+      },
+      async recordExecution() {
+        calls.push('record');
+      },
+      async isExecuted() {
+        calls.push('lookup');
+        return false;
+      },
+      async removeExecution() {
+        calls.push('remove');
+      },
+    };
+    for (const invalid of ['beta', '', null, undefined, 42, {}, false]) {
+      const migrations = ['alpha', 'beta', 'other'].map((name, index) => ({
+        name,
+        source: 'file-' + index,
+        up: async () => {
+          calls.push(name);
+        },
+      }));
+      // Exercise untyped callers of the compiled JavaScript entry point.
+      Reflect.set(migrations[2], 'name', invalid);
+      await assert.rejects(
+        runApplicationMigrations(migrations, { ledger, context: {}, log: console }),
+        invalid === 'beta' ? /Duplicate migration name/ : /nonempty string name/
+      );
+      assert.deepEqual(calls, []);
+    }
+  });
+
+  it('preserves exact historical names, lexical order and their original sources on replay', async () => {
+    const rows: MigrationExecution[] = [];
+    const bodies: string[] = [];
+    const ledger: MigrationLedgerRepository = {
+      async executedNames() {
+        return rows.map(row => row.name);
+      },
+      async recordExecution(row) {
+        rows.push(row);
+      },
+      async isExecuted(name) {
+        return rows.some(row => row.name === name);
+      },
+      async removeExecution() {
+        assert.fail('unexpected rollback');
+      },
+    };
+    const names = ['beta', 'Alpha.js', ' beta ', 'alpha.js'];
+    const migrations = names.map((name, index) => ({
+      name,
+      source: 'file-' + index,
+      up: async () => {
+        bodies.push(name);
+      },
+    }));
+    const input = { ledger, context: {}, log: console };
+    await runApplicationMigrations(migrations, input);
+    await runApplicationMigrations(migrations, input);
+    assert.deepEqual(bodies, [' beta ', 'Alpha.js', 'alpha.js', 'beta']);
+    assert.deepEqual(
+      rows.map(row => [row.name, row.source]),
+      [
+        [' beta ', 'file-2'],
+        ['Alpha.js', 'file-1'],
+        ['alpha.js', 'file-3'],
+        ['beta', 'file-0'],
+      ]
+    );
+    assert.deepEqual(
+      migrations.map(migration => migration.name),
+      names
     );
   });
 });

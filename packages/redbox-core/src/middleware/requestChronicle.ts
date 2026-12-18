@@ -15,7 +15,7 @@ export function requestChronicle(req: Sails.Req, res: Sails.Res, next: Sails.Nex
   let helper: RequestChronicleHelper | undefined;
   try {
     // Create the request chronicle and init with request context
-    const item = RequestChronicleHelper.fromReq(sails.log, req);
+    const item = RequestChronicleHelper.fromReq(sails.log, req, { settings: sails.config?.log?.requestChronicle });
     item.start();
     item.updateReq(req);
 

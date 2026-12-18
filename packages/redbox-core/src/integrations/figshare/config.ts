@@ -56,7 +56,7 @@ export function createFigshareConfiguration(input: FigshareConfigurationInput) {
   }
   function resolveFigsharePublishingConfig(
     record?: Record<string, unknown>,
-    options: { requireToken?: boolean } = {}
+    options: { requireToken?: boolean; includeDisabled?: boolean } = {}
   ): ResolvedFigsharePublishingConfigData | null {
     const brandName = getBrandName(record);
     return resolveFigsharePublishingConfigData(
