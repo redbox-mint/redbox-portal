@@ -282,7 +282,7 @@
     "prettier": "3.10.3",
     "redbox-hook-dev": "file:packages/redbox-hook-dev",
     "redoc": "3.3.0",
-    "sass": "1.108.2",
+    "sass": "1.109.0",
     "sass-loader": "17.1.1",
     "serialize-javascript": "7.1.5",
     "sinon": "22.1.0",
