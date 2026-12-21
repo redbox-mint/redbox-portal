@@ -279,7 +279,7 @@
     "oxlint": "1.97.0",
     "oxlint-tsgolint": "7.0.2009",
     "pino-test": "2.0.0",
-    "prettier": "3.10.2",
+    "prettier": "3.10.3",
     "redbox-hook-dev": "file:packages/redbox-hook-dev",
     "redoc": "3.3.0",
     "sass": "1.108.2",
