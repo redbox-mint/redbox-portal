@@ -24,6 +24,13 @@ body:json {
   }
 }
 
+script:pre-request {
+  // Live DataCite availability must not gate the default integration suite.
+  if (bru.getProcessEnv("RUN_LIVE_INTEGRATION_TESTS") !== "true") {
+    bru.runner.skipRequest();
+  }
+}
+
 tests {
   test("Status code is 200", function () {
       expect(res.getStatus()).to.equal(200);
