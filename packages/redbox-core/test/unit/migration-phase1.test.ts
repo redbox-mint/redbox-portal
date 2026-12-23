@@ -161,6 +161,20 @@ describe('Phase 1 behavioural migration', () => {
     }
   });
   for (const kind of ['visibility', 'disabled']) {
+    it('rejects nested contributor properties in ' + kind + ' criteria', async () => {
+      const group = structuredClone(fixtures.nested.fields[0].definition.fields[0].definition.fields[0]);
+      group.definition.fields = [{ class: 'ContributorField', definition: { name: 'manager' } }];
+      const { report } = await migrate([
+        group,
+        text(
+          'target',
+          kind === 'visibility'
+            ? { visibilityCriteria: fn('!_.isEmpty(data.manager.text_full_name)'), subscribe: subscribe('person') }
+            : { disabledExpression: '<%= !_.isEmpty(formData.person.manager.text_full_name) %>' }
+        ),
+      ]);
+      assert(report.rules.some(r => r.status === 'unsupported' && /nested contributor/.test(r.reason)));
+    });
     it('maps contributor properties in ' + kind + ' criteria', async () => {
       const target = (name: string, key: string) =>
         text(

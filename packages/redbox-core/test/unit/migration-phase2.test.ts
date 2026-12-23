@@ -20,9 +20,19 @@ async function migrate(fields: any[]) {
   await migrateFormConfigVerify(JSON.parse(JSON.stringify(form)), logger);
   return { form, rules: migrationReport(visitor.graph).rules };
 }
+const checkbox = (values: any[]) => ({
+  class: 'SelectionField',
+  compClass: 'SelectionFieldComponent',
+  definition: {
+    name: 'driver',
+    controlType: 'checkbox',
+    options: values.map(value => ({ value, label: String(value) })),
+  },
+});
 async function compare(actions: any[], values: any[], options: any = {}) {
   const subscribe = { driver: { changed: actions } };
   const source = text('driver', options.source);
+  if (options.checkbox) Object.assign(source, checkbox(options.checkbox));
   if (options.toggle) source.definition.controlType = 'checkbox';
   if (options.toggle) Object.assign(source, { class: 'Toggle', compClass: 'ToggleComponent' });
   const target = text('out', { subscribe, ...options.target });
@@ -62,6 +72,33 @@ async function compare(actions: any[], values: any[], options: any = {}) {
   }
 }
 describe('Phase 2 v4.6.1 ordered subscriptions', () => {
+  it('rejects property and template reads through a nested contributor', async () => {
+    const group = structuredClone(nested.fields[0].definition.fields[0].definition.fields[0]);
+    group.definition.fields = [{ class: 'ContributorField', definition: { name: 'manager' } }];
+    for (const action of [
+      get('manager.text_full_name'),
+      { action: 'utilityService.runTemplate', template: '<%= data.manager.text_full_name %>' },
+    ]) {
+      const { form, rules } = await migrate([group, text('out', { subscribe: { person: { changed: [action] } } })]);
+      assert(rules.some(r => r.status === 'unsupported' && /nested contributor/.test(r.reason)));
+      assert(!form.componentDefinitions[1].component.config.disabled);
+    }
+  });
+  for (const action of [
+    { ...map, mapping: [{ key: 'a', value: 'matched' }], default: 'other', dataAsArray: true },
+    { action: 'utilityService.runTemplate', template: '<%= data %>', dataAsArray: true },
+  ]) {
+    it('matches v4 checkbox array coercion for ' + action.action, async () => {
+      await compare([action], [['a'], ['a', null, 2, false], []], { checkbox: ['a', 2, false] });
+      for (const value of [{ id: 'a' }, ['a']]) {
+        const { rules } = await migrate([
+          checkbox([value]),
+          text('out', { subscribe: { driver: { changed: [action] } } }),
+        ]);
+        assert(rules.some(r => r.status === 'unsupported' && /array coercion/.test(r.reason)));
+      }
+    });
+  }
   it('reads nested dataModel paths and routes by the component pointer', async () => {
     const subscribe = { contact: { changed: [{ action: 'utilityService.runTemplate', template: '<%= data %>' }] } };
     const { form } = await migrate([...nested.fields, text('target', { subscribe })]);

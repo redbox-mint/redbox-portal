@@ -14,13 +14,12 @@ function binding(f: LegacyField) {
     throw Error('Missing, ambiguous, view-only or row-scoped binding');
   return matches[0];
 }
-function read(root: string, path: string) {
+function read(root: string, path: string, source?: LegacyField) {
   if (typeof path !== 'string' || !/^[-\w]+(?:\[\d+\]|\.[-\w]+)*$/.test(path))
     throw Error('Expected a simple property path');
-  return access(
-    root,
-    path.match(/[-\w]+|\[\d+\]/g)!.map(k => (k.startsWith('[') ? Number(k.slice(1, -1)) : k))
-  );
+  const parts = path.match(/[-\w]+|\[\d+\]/g)!.map(k => (k.startsWith('[') ? Number(k.slice(1, -1)) : k));
+  if (source) checkContributorPath(source, parts);
+  return access(root, parts);
 }
 export const selectorOid = (input: string) =>
   `($sel := ${input}; $raw := $type($sel)="object" ? ($exists($sel.oid) ? $sel.oid : $sel.redboxOid) : $sel; $type($raw)="string" ? $trim($raw) : "")`;
@@ -298,6 +297,22 @@ export function synthesisePipelines(
   return { visibility, required };
 }
 
+export function checkContributorPath(source: LegacyField, path: (string | number)[]) {
+  let fields = def(source).fields;
+  for (const part of path.slice(0, -1)) {
+    if (typeof part === 'number') continue;
+    const child = fields?.find?.((f: Config) => (f.definition?.name ?? f.name) === part);
+    if (!child) return;
+    if (
+      ['ContributorField', 'RepeatableContributor'].some(
+        type => child.class === type || child.compClass === type + 'Component'
+      )
+    )
+      throw Error('Unsupported nested contributor property read through ' + part);
+    fields = child.definition?.fields ?? child.fields;
+  }
+}
+
 export function contributorControl(s: LegacyField, key: string) {
   const contributor = is(s, 'ContributorField') || is(s, 'RepeatableContributor');
   const split =
@@ -376,7 +391,7 @@ function compile(
   const control = (key: string) => (original ? contributorControl(s, key) : key);
   const sourceRead = (root: string, key: string) => {
     checkProperty(key.split(/[.\[]/, 1)[0]);
-    return read(root, control(key));
+    return read(root, control(key), original ? s : undefined);
   };
   let value = input;
   if (publish?.fields?.length) {
@@ -394,6 +409,21 @@ function compile(
   const pipeline = (result: string) => '(' + steps.join(';') + ';' + result + ')';
   const predicate = (result: string) => checked(`($input:=${value};${pipeline(result)})`);
   const perRow = !whole && s.shape === 'array';
+  const stringify = (v: string, direct: boolean) => {
+    const scalar = `$string(${v})`;
+    if (!whole || !direct || s.shape !== 'array') return scalar;
+    const d = def(s);
+    const complex = (value: unknown) => value != null && typeof value === 'object';
+    if (
+      !original ||
+      !is(s, 'SelectionField') ||
+      !Array.isArray(d.options) ||
+      d.options.some((o: Config) => complex(o?.value)) ||
+      [d.value, d.defaultValue].some(value => Array.isArray(value) && value.some(complex))
+    )
+      throw Error('Unsupported array coercion: expected scalar selection values');
+    return `($type(${v})="array" ? $join([$map(${v}, function($item){$item=null ? "" : $string($item)})], ",") : ${scalar})`;
+  };
   let returns = true;
   for (const a of actions) {
     if (a.includeFieldInFnCall && a.action !== 'utilityService.getMergedObjectArrayAsArray')
@@ -415,7 +445,7 @@ function compile(
           (rest: string, m: Config) => `($key=${literal(String(m.key))} ? ${literal(m.value)} : ${rest})`,
           literal(a.default)
         );
-        next = `($key:=${key};$key:=$exists($key)?$string($key):"undefined";${next})`;
+        next = `($key:=${key};$key:=$exists($key)?${stringify('$key', !a.field)}:"undefined";${next})`;
         break;
       }
       case 'utilityService.concatenate': {
@@ -433,11 +463,12 @@ function compile(
         if (a.json || !/^<%=[\s\S]*%>$/.test(a.template)) throw Error('Expected a single runTemplate interpolation');
         const expr = translate(a.template, ([root, ...path]) => {
           if (root !== 'data') throw Error('Unsupported template input');
+          if (original) checkContributorPath(s, path);
           if (path.length) checkProperty(path[0]);
           if (path.length && typeof path[0] === 'string') path[0] = control(path[0]);
           return access('$v', path);
         });
-        next = `($r:=${expr}; $exists($r) and $r!=null ? $string($r) : "")`;
+        next = `($r:=${expr}; $exists($r) and $r!=null ? ${stringify('$r', expr === '$v')} : "")`;
         break;
       }
       case 'setVisibility': {

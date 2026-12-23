@@ -1,4 +1,10 @@
-import { checkSourceRead, contributorControl, selectorOid, synthesisePipelines } from './migration-pipelines';
+import {
+  checkContributorPath,
+  checkSourceRead,
+  contributorControl,
+  selectorOid,
+  synthesisePipelines,
+} from './migration-pipelines';
 import { initialDropdownSelection } from './dropdown-selection';
 import { reusableFormDefinitions } from '../config/reusableFormDefinitions.config';
 import {
@@ -102,6 +108,7 @@ export function synthesiseRules(
         )
           throw Error('Translated option values cannot be compared without resolving translation keys');
         dependencies.add(source);
+        checkContributorPath(source, path);
         const index = typeof property === 'number' ? 1 : 0;
         const mapped = path.map((part, i) =>
           i === index && typeof part === 'string' ? contributorControl(source, part) : part
