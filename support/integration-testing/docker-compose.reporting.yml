@@ -16,7 +16,7 @@ services:
         condition: service_healthy
     entrypoint: [bash, support/integration-testing/run-reporting-tests.sh]
   reporting-mongo:
-    image: mongo:7.0.48-jammy@sha256:fb8e0773cddc25d3450171301e3fa0e7398c3e6b02afc3dc6e2780196b62726a
+    image: mongo:7.0.50-jammy@sha256:6906055e7ba07510fd90079afd6e7e77b353e8dc0b8a5d13954a9eae1a71a8b9
     healthcheck:
       test: [CMD, mongosh, --quiet, --eval, 'db.runCommand({ping:1}).ok']
       interval: 3s
