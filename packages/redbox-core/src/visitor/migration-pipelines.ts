@@ -307,12 +307,25 @@ function compile(e: LegacyEdge, s: LegacyField, input: string, old: string, publ
     a => a.targetProperty && !['name', 'id', 'controlType', 'compClass'].includes(a.targetProperty)
   )?.targetProperty;
   if (target && target !== 'visible') throw Error('Unsupported targetProperty ' + target);
+  // Only reads of the original contributor use its control names. Published
+  // aliases and later action results have their own property names.
+  let contributor = is(s, 'ContributorField') || is(s, 'RepeatableContributor');
+  const split =
+    contributor && (def(s).splitNames || def(s).fields?.some((f: Config) => f.definition?.splitNames || f.splitNames));
+  const control = (key: string) => {
+    if (!contributor || key === 'email' || key === 'orcid') return key;
+    if (split && ['honorific', 'family_name', 'given_name'].includes(key)) return key;
+    if (!split && ['name', 'text_full_name'].includes(key)) return 'name';
+    throw Error('Unsupported contributor property ' + key);
+  };
+  const sourceRead = (root: string, key: string) => read(root, control(key));
   let value = input;
   if (publish?.fields?.length) {
     if (!Array.isArray(publish.fields)) throw Error('Expected publish.fields array');
     const projection = Object.entries(Object.assign({}, ...publish.fields) as Record<string, string>)
-      .map(([k, v]) => literal(k) + ':' + read('$row', v))
+      .map(([k, v]) => literal(k) + ':' + sourceRead('$row', v))
       .join(',');
+    contributor = false;
     value = `($row:=${input}; $project:=function($row){{${projection}}}; $type($row)="array" ? [$map($filter($row,function($x){${nonempty('$x')}}),$project)] : ${nonempty('$row')} ? $project($row) : {})`;
   } else if (publish?.fields && Object.keys(publish.fields).length) throw Error('Unsupported publish.fields');
   // Accumulate the return stream separately from side effects. Undefined is
@@ -330,15 +343,15 @@ function compile(e: LegacyEdge, s: LegacyField, input: string, old: string, publ
     returns = true;
     switch (a.action) {
       case 'utilityService.getPropertyFromObject':
-        next = read('$v', a.field);
+        next = sourceRead('$v', a.field);
         break;
       case 'utilityService.getPropertyFromObjectConcat':
         next = a.field
-          .map((k: string) => read('$v', k))
+          .map((k: string) => sourceRead('$v', k))
           .reduce((out: string, v: string) => `$append(${out},${v})`, '[]');
         break;
       case 'utilityService.getPropertyFromObjectMapping': {
-        const key = a.field ? read('$v', a.field) : '$v';
+        const key = a.field ? sourceRead('$v', a.field) : '$v';
         next = a.mapping.reduceRight(
           (rest: string, m: Config) => `($key=${literal(String(m.key))} ? ${literal(m.value)} : ${rest})`,
           literal(a.default)
@@ -351,7 +364,7 @@ function compile(e: LegacyEdge, s: LegacyField, input: string, old: string, publ
         const delim = literal(String(a.delim));
         const join = (list: string) =>
           `$join([$map($filter(${list},function($x){${truth('$x')}}),function($x){$string($x)})],${delim})`;
-        next = `($type($v)="array" ? [${join('$map($v,function($x){' + read('$x', a.fields.at(-1)) + '})')}] : ${join('[' + a.fields.map((k: string) => read('$v', k)).join(',') + ']')})`;
+        next = `($type($v)="array" ? [${join('$map($v,function($x){' + sourceRead('$x', a.fields.at(-1)) + '})')}] : ${join('[' + a.fields.map((k: string) => sourceRead('$v', k)).join(',') + ']')})`;
         break;
       }
       case 'utilityService.getMergedObjectArrayAsArray':
@@ -361,6 +374,7 @@ function compile(e: LegacyEdge, s: LegacyField, input: string, old: string, publ
         if (a.json || !/^<%=[\s\S]*%>$/.test(a.template)) throw Error('Expected a single runTemplate interpolation');
         const expr = translate(a.template, ([root, ...path]) => {
           if (root !== 'data') throw Error('Unsupported template input');
+          if (path.length && typeof path[0] === 'string') path[0] = control(path[0]);
           return access('$v', path);
         });
         next = `($r:=${expr}; $exists($r) and $r!=null ? $string($r) : "")`;
@@ -440,6 +454,7 @@ function compile(e: LegacyEdge, s: LegacyField, input: string, old: string, publ
       default:
         throw Error('Unsupported action ' + a.action);
     }
+    contributor = false;
     steps.push('$v:=' + next);
   }
   if (target === 'visible') {
@@ -467,8 +482,11 @@ function compile(e: LegacyEdge, s: LegacyField, input: string, old: string, publ
   const mapped = `$reduce($input,function($rows,$input){($row:=${run};${nonempty('$row')} ? $append($rows,${wrapRow('$row')}) : $rows)},[])`;
   const result = side ?? (whole || visible || required ? run : `$type($input)="array" ? ${mapped} : ${run}`);
   // Repeatable.reactEvent removes all but the template before iterating.
+  const rows = is(e.target, 'RepeatableContributor')
+    ? '[$map($out,function($r){{"name":$exists($r.text_full_name)?$r.text_full_name:$r.name,"email":$r.email,"orcid":$r.orcid}})]'
+    : '$out[]';
   const projected = /Repeatable/.test(e.target.raw.class)
-    ? `($type($out)="array" and $count($out)=0 ? ($first:=${old}[0];${wrapRow('$first')}) : $out[])`
+    ? `($out=null or ($type($out)="array" and $count($out)=0) ? ($first:=${old}[0];${wrapRow('$first')}) : ${rows})`
     : '$out';
   const assign = side ? '$out' : `$exists($out) ? ${projected} : ${old}`;
   // fetchMetadata leaves an empty OID unchanged. v4 never broadcast metadata on clear.

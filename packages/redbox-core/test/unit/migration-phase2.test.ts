@@ -15,7 +15,8 @@ const evaluate = (expr: string, ctx: any) => jsonataCompile(expr).evaluate(ctx);
 async function migrate(fields: any[]) {
   const visitor = new MigrationV4ToV5FormConfigVisitor(logger);
   const form: any = await visitor.start({ data: { name: 'pipeline', fields } });
-  await migrateFormConfigVerify(form, logger);
+  // Verify the serialized config used by the CLI so undefined overrides do not erase reusable controls.
+  await migrateFormConfigVerify(JSON.parse(JSON.stringify(form)), logger);
   return { form, rules: migrationReport(visitor.graph).rules };
 }
 async function compare(actions: any[], values: any[], options: any = {}) {
@@ -121,6 +122,66 @@ describe('Phase 2 v4.6.1 ordered subscriptions', () => {
     ]);
     assert.ok(rules.some(r => r.status === 'unsupported' && /Silent v4 assignment/.test(r.reason)));
     assert.equal(form.componentDefinitions[1].expressions?.length ?? 0, 0);
+  });
+  it('reads migrated contributor controls in the v4.6.1 default draft subscriptions', async () => {
+    for (const [name, target] of [
+      ['contributor_ci', 'dataowner_name'],
+      ['contributor_data_manager', 'dataLicensingAccess_manager'],
+    ]) {
+      const source = {
+        class: 'ContributorField',
+        definition: {
+          name,
+          required: true,
+          forceLookupOnly: true,
+          publish: { onValueUpdate: { modelEventSource: 'valueChanges' } },
+        },
+      };
+      const subscriber = (field: string, output: string) =>
+        text(output, {
+          subscribe: {
+            [name]: { onValueUpdate: [{ action: 'utilityService.concatenate', fields: [field], delim: '' }] },
+          },
+        });
+      const tabs = structuredClone(nested.fields[0]);
+      tabs.definition.fields[0].definition.fields = [source];
+      const { form, rules } = await migrate([
+        tabs,
+        subscriber('text_full_name', target),
+        subscriber('email', 'dataowner_email'),
+        subscriber('orcid', 'identifier'),
+        subscriber('username', 'unsupported'),
+      ]);
+      const person = { name: 'Ada', email: 'ada@example.org', orcid: '123' };
+      for (const [index, expected] of Object.values(person).entries()) {
+        const config = form.componentDefinitions[index + 1].expressions[0].config;
+        assert.equal(await evaluate(config.template, { formData: { [name]: person } }), expected);
+      }
+      assert.ok(rules.some(r => r.status === 'unsupported' && /contributor property username/.test(r.reason)));
+    }
+  });
+  it('imports dataRecord draft contributors into non-split controls', async () => {
+    const { form } = await migrate([
+      text('rdmpGetter'),
+      {
+        class: 'RepeatableContributor',
+        compClass: 'RepeatableContributorComponent',
+        definition: {
+          name: 'contributors',
+          fields: [{ class: 'ContributorField', definition: {} }],
+          subscribe: { rdmpGetter: { onValueUpdate: [get('contributors')] } },
+        },
+      },
+    ]);
+    const template = form.componentDefinitions[1].expressions[0].config.template;
+    const contributors = [{ text_full_name: 'Ada', email: 'ada@example.org', orcid: '123' }, { name: 'Grace' }];
+    assert.deepEqual(structuredClone(await evaluate(template, { formData: { rdmpGetter: { contributors } } })), [
+      { name: 'Ada', email: 'ada@example.org', orcid: '123' },
+      { name: 'Grace' },
+    ]);
+  });
+  it('keeps all keywords for missing dataRecord metadata and only the first for null', async () => {
+    await compare([get('finalKeywords')], [{}, { finalKeywords: null }], { rows: true, old: ['one', 'two'] });
   });
   it('diagnoses contributor projections that need split names', async () => {
     const { rules } = await migrate([
