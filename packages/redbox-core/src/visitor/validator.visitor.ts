@@ -1,4 +1,3 @@
-import { initialDropdownSelection } from './dropdown-selection';
 import {
   CheckboxWithDetailsComponentName,
   CheckboxDetailFieldOutline,
@@ -156,7 +155,6 @@ type ValidatorFormConfigOptions = {
   /** Traverse schema-owned values for transformations without executing validators. */
   transformationOnly?: boolean;
   previousMetadata?: Readonly<Record<string, unknown>>;
-  changeBaseline?: Readonly<Record<string, unknown>>;
 };
 
 type CheckboxVocabularyInspectionOptions = Pick<ValidatorFormConfigOptions,
@@ -323,8 +321,6 @@ export class ValidatorFormConfigVisitor extends FormConfigVisitor {
   private checkDeadline: () => void;
   private transformationOnly: boolean;
   private requiredCheckboxVocabs?: Set<string>;
-  private readonly blankDropdownSelections = new Map<string, unknown>();
-  private changeBaseline?: Readonly<Record<string, unknown>>;
   private previousMetadata?: Readonly<Record<string, unknown>>;
   private priorRow?: PriorRepeatableRow;
 
@@ -397,9 +393,7 @@ export class ValidatorFormConfigVisitor extends FormConfigVisitor {
     this.jsonataEvaluatorFactory = options.jsonataEvaluatorFactory ?? jsonataEvaluateFunc;
     this.checkDeadline = options.checkDeadline ?? (() => undefined);
     this.transformationOnly = options.transformationOnly === true;
-    this.blankDropdownSelections.clear();
     this.previousMetadata = options.previousMetadata;
-    this.changeBaseline = options.changeBaseline ?? options.previousMetadata;
     this.priorRow = undefined;
 
     this.validationErrors = [];
@@ -975,11 +969,6 @@ export class ValidatorFormConfigVisitor extends FormConfigVisitor {
   async visitDropdownInputFieldModelDefinition(_item: DropdownInputFieldModelDefinitionOutline): Promise<void> {}
 
   async visitDropdownInputFormComponentDefinition(item: DropdownInputFormComponentDefinitionOutline): Promise<void> {
-    const path = this.formPathHelper.formPath.dataModel;
-    const stored = _get(this.changeBaseline, path);
-    if (stored === null || stored === '') {
-      this.blankDropdownSelections.set(JSON.stringify(path), initialDropdownSelection(stored, item.component.config));
-    }
     await this.acceptFormComponentDefinition(item);
   }
 
@@ -1328,19 +1317,7 @@ export class ValidatorFormConfigVisitor extends FormConfigVisitor {
           const expr = validator?.config?.['expression']?.toString() ?? '';
           const evaluate = this.jsonataEvaluatorFactory(expr);
           if (validator.config?.['rawFormValue'] !== true) return evaluate;
-          const drivers = validator.config['changeDrivers'] as string[][] | undefined;
-          if (!drivers) return () => evaluate(structuredClone(value));
-          // Saves carry a snapshot, so infer driver changes from persisted values
-          // (or the configured initial values for a new record).
-          const defaults = validator.config['driverDefaults'] as unknown[] | undefined;
-          const changed = drivers.map((path, index) => {
-            const current = _get(value, path);
-            if (current === undefined && _get(this.changeBaseline, path) === undefined) return false;
-            const previous = this.blankDropdownSelections.get(JSON.stringify(path)) ??
-              _get(this.changeBaseline, path, defaults?.[index]);
-            return !_isEqual(current ?? null, previous ?? null);
-          });
-          return () => evaluate({ current: structuredClone(value), changed });
+          return () => evaluate(structuredClone(value));
         }
       );
 

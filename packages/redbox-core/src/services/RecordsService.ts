@@ -2991,9 +2991,6 @@ export namespace Services {
         }
         const request: RecordValidationRequest = {
           routeFormContract: options.routeFormContract,
-          ...(options.phase === 'post-save' && {
-            changeBaseline: (options.editAuthorizationRecord?.metadata ?? {}) as AnyRecord,
-          }),
           previousMetadata: options.previousMetadata ?? (original?.metadata as AnyRecord | undefined),
           candidate: {
             ..._.cloneDeep(candidateToValidate),

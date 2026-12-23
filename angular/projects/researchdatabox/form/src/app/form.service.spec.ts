@@ -272,25 +272,6 @@ describe('The FormService', () => {
       expect(actual).toEqual(expected);
     });
 
-    it('keeps initial validation until the driver changes, including across group refreshes', async () => {
-      const root = new FormGroup({ driver: new FormControl('no'), target: new FormControl('') });
-      const refresh = () => service.setValidators(root, [{ class: 'jsonata-expression', config: {
-        rawFormValue: true, changeDrivers: [['driver']],
-        expression: '(changed[0] and current.driver != "yes") or current.target != ""',
-      } }], ['all'], {}, { doUpdate: true, rootForm: {} as any });
-      refresh();
-      await waitForAsyncValidation();
-      expect(root.invalid).toBeTrue();
-      root.controls.driver.setValue('other');
-      await waitForAsyncValidation();
-      expect(root.valid).toBeTrue();
-      root.controls.driver.setValue('no');
-      refresh();
-      await waitForAsyncValidation();
-      expect(root.valid).toBeTrue();
-      service.clearRootAsyncValidation(root);
-    });
-
     for (const disabled of ['driver', 'target']) {
       it('validates the raw root with a disabled ' + disabled, async () => {
         const root = new FormGroup({ driver: new FormControl(true), target: new FormControl(disabled === 'target' ? 'ok' : '') });

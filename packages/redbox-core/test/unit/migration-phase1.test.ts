@@ -9,7 +9,6 @@ import { projectViewMetadata } from '../../src/ViewFormMetadata';
 import { reusableFormDefinitions } from '../../src/config';
 import {
   ConstructFormConfigVisitor,
-  ValidatorFormConfigVisitor,
   ClientFormConfigVisitor,
   MigrationV4ToV5FormConfigVisitor,
   migrationReport,
@@ -100,13 +99,12 @@ describe('Phase 1 behavioural migration', () => {
         },
       };
       const target = text('target', {
-        required: true,
         visibilityCriteria: true,
         subscribe: subscribe('driver', 'onValueUpdate'),
       });
       const { items, form, report } = await migrate([driver, target]);
       assert.equal(items[1].expressions?.length ?? 0, published ? 1 : 0);
-      assert.equal(form.validators.length, published ? 1 : 0);
+      assert(!form.validators?.length);
       assert.equal(
         report.rules.some(rule => rule.status === 'unsupported' && /Inactive in v4/.test(rule.reason)),
         !published
@@ -118,7 +116,7 @@ describe('Phase 1 behavioural migration', () => {
     const group = structuredClone(fixtures.nested.fields[0].definition.fields[0].definition.fields[0]);
     group.roles = ['Researcher'];
     group.definition.fields = [{ ...text('restricted', rule), roles: ['Admin'] }];
-    const { form } = await migrate([text('driver'), group, text('view', { ...rule, viewOnly: true })]);
+    const { form } = await migrate([text('driver', publishOnLoad()), group, text('view', { ...rule, viewOnly: true })]);
     for (const userRoles of [['Guest'], ['Admin'], ['Researcher'], ['Admin', 'Researcher']]) {
       const constructed = await new ConstructFormConfigVisitor(logger).start({
         data: structuredClone(form),
@@ -136,44 +134,58 @@ describe('Phase 1 behavioural migration', () => {
       );
     }
   });
-  it('keeps the initial required state until a nested change-only driver fires', async () => {
+  it('diagnoses change-only validators that stay cleared across unrelated edits', async () => {
     const target = text('target', {
       required: true,
       visibilityCriteria: 'yes',
       subscribe: subscribe('contact', 'formModel_$_valueChanges'),
     });
     const legacy = new Field({ ...target.definition, validators: ['required'] });
-    const { form, items } = await migrate([...fixtures.nested.fields, target]);
-    const config = items[1].expressions[0].config;
-    assert.equal(config.condition, '/tabs/about/person/email::field.value.changed');
-    assert.equal(config.runOnFormReady, false);
-    assert.equal(config.runInViewMode, false);
-    assert.equal(
-      (await viewOf(form, { person: { email: 'no' } })).componentDefinitions[1].component.config.visible,
-      legacy.visible
-    );
-    const validator = form.validators[0].config;
-    assert.deepEqual(validator.changeDrivers, [['person', 'email']]);
-    for (const email of [undefined, 'no', 'yes']) {
-      const constructed = await new ConstructFormConfigVisitor(logger).start({
-        data: structuredClone(form),
-        formMode: 'edit',
-        record: { person: { email: email ?? 'original' }, target: '' },
-      });
-      const failures = await new ValidatorFormConfigVisitor(logger).start({
-        form: constructed,
-        previousMetadata: { person: { email: 'original' } },
-        validatorDefinitions: formValidatorsSharedDefinitions,
-      });
-      assert.equal(failures.length, email === 'no' ? 0 : 1);
-      if (email) legacy.fire('contact', 'formModel_$_valueChanges', email);
-      const current = { person: { email }, target: '' };
-      assert.equal(
-        await jsonataCompile(validator.expression).evaluate({ current, changed: [!!email] }),
-        !legacy.formModel.validators.length
-      );
-    }
+    legacy.fire('contact', 'formModel_$_valueChanges', 'no');
+    legacy.fire('unrelated', 'formModel_$_valueChanges', 'edited');
+    assert.deepEqual(legacy.formModel.validators, []);
+    const { form, report, items } = await migrate([...fixtures.nested.fields, target]);
+    assert(report.rules.some(r => r.status === 'unsupported' && /Change-only.*target.*contact/.test(r.reason)));
+    assert(!form.validators?.length);
+    assert(!items[1].expressions?.length);
+    assert.equal(items[1].model.config.validators[0].class, 'required');
   });
+
+  it('diagnoses an initially hidden required target that stays hidden at load', async () => {
+    const target = text('answer', {
+      visible: false,
+      required: true,
+      visibilityCriteria: 'yes',
+      subscribe: subscribe('choice'),
+    });
+    const legacy = new Field({ ...target.definition, validators: ['required'] });
+    legacy.fire('choice', 'onValueLoaded', 'no');
+    assert.equal(legacy.visible, false);
+    assert.deepEqual(legacy.formModel.validators, ['required']);
+    const { form, report, items } = await migrate([choice(publishOnLoad()), target]);
+    assert(report.rules.some(r => r.status === 'unsupported' && /Initially hidden.*answer.*choice/.test(r.reason)));
+    assert(!form.validators?.length);
+    assert.equal(items[1].model.config.validators[0].class, 'required');
+  });
+
+  for (const ready of [true, false]) {
+    it('converts initially hidden targets without validators, ready=' + ready, async () => {
+      const { items, report } = await migrate([
+        text('driver', ready ? publishOnLoad() : {}),
+        text('answer', { visible: false, visibilityCriteria: true, subscribe: subscribe('driver') }),
+      ]);
+      assert(report.rules.every(r => r.status === 'converted'));
+      assert.equal(items[1].expressions[0].config.runOnFormReady, ready);
+    });
+    it('diagnoses validators below a session-dependent group, ready=' + ready, async () => {
+      const group = structuredClone(fixtures.nested.fields[0].definition.fields[0].definition.fields[0]);
+      Object.assign(group.definition, { visible: !ready, visibilityCriteria: true, subscribe: subscribe('driver') });
+      group.definition.fields = [text('answer', { minLength: 2 })];
+      const { form, report } = await migrate([text('driver', ready ? publishOnLoad() : {}), group]);
+      assert(report.rules.some(r => r.status === 'unsupported' && /person.*driver.*answer/.test(r.reason)));
+      assert(!form.validators?.length);
+    });
+  }
   it('compares disabled templates to the rendered true string', async () => {
     const disabledExpression = '<%= user.roles.includes("admin") ? "true" : "false" %>';
     const { items } = await migrate([text('target', { disabledExpression })]);
@@ -205,7 +217,7 @@ describe('Phase 1 behavioural migration', () => {
         text(
           name,
           kind === 'visibility'
-            ? { required: true, visibilityCriteria: fn(`!_.isEmpty(data.${key})`), subscribe: subscribe('person') }
+            ? { visibilityCriteria: fn(`!_.isEmpty(data.${key})`), subscribe: subscribe('person') }
             : { disabledExpression: `<%= !_.isEmpty(formData.person.${key}) %>` }
         );
       const { items, report } = await migrate([
@@ -244,53 +256,6 @@ describe('Phase 1 behavioural migration', () => {
       assert(!items[1].expressions?.length);
     });
   }
-  it('keeps a missing defaulted driver unchanged but detects an explicit clear', async () => {
-    const { form } = await migrate([
-      text('driver', { value: 'yes' }),
-      text('answer', {
-        required: true,
-        visibilityCriteria: 'yes',
-        subscribe: subscribe('driver', 'formModel_$_valueChanges'),
-      }),
-    ]);
-    assert.deepEqual(form.validators[0].config.driverDefaults, ['yes']);
-    for (const clear of [false, true]) {
-      const constructed = await new ConstructFormConfigVisitor(logger).start({
-        data: structuredClone(form),
-        formMode: 'edit',
-        record: { answer: '', ...(clear && { driver: '' }) },
-      });
-      const failures = await new ValidatorFormConfigVisitor(logger).start({
-        form: constructed,
-        previousMetadata: { answer: 'old', ...(clear && { driver: 'yes' }) },
-        validatorDefinitions: formValidatorsSharedDefinitions,
-      });
-      assert.equal(failures.length, clear ? 0 : 1);
-    }
-  });
-  it('uses the first dropdown option as the change-only validation baseline', async () => {
-    const target = text('target', {
-      visible: false,
-      required: true,
-      visibilityCriteria: 'yes',
-      subscribe: subscribe('choice', 'formModel_$_valueChanges'),
-    });
-    const { form } = await migrate([choice(), target]);
-    assert.deepEqual(form.validators[0].config.driverDefaults, ['yes']);
-    for (const stored of ['', null, 'no']) {
-      const constructed = await new ConstructFormConfigVisitor(logger).start({
-        data: structuredClone(form),
-        formMode: 'edit',
-        record: { choice: 'yes', target: '' },
-      });
-      const failures = await new ValidatorFormConfigVisitor(logger).start({
-        form: constructed,
-        previousMetadata: { choice: stored },
-        validatorDefinitions: formValidatorsSharedDefinitions,
-      });
-      assert.equal(failures.length, stored === 'no' ? 1 : 0);
-    }
-  });
   it('rejects visibility comparisons against translated radio values', async () => {
     const driver = choice({ controlType: 'radio', options: [{ value: '@ethics-type-human', label: 'Human' }] });
     const target = text('target', { visibilityCriteria: 'Human Ethics Application', subscribe: subscribe('choice') });
@@ -354,7 +319,7 @@ describe('Phase 1 behavioural migration', () => {
   for (const extra of [{ splitNames: true }, { activeValidators: ['email'] }]) {
     it('reports custom contributor validation ' + JSON.stringify(extra), async () => {
       const { report } = await migrate([
-        text('driver'),
+        text('driver', publishOnLoad()),
         {
           class: 'ContributorField',
           definition: {
@@ -530,7 +495,7 @@ describe('Phase 1 behavioural migration', () => {
     }
   });
   it('keeps visibility on group, repeatable, tab and panel view transformations and gates descendants', async () => {
-    const rule = { visible: false, visibilityCriteria: true, subscribe: subscribe('driver') };
+    const rule = { visible: true, visibilityCriteria: true, subscribe: subscribe('driver') };
     const tabs = structuredClone(fixtures.nested.fields[0]);
     const panel = tabs.definition.fields[0],
       group = panel.definition.fields[0];
@@ -545,7 +510,7 @@ describe('Phase 1 behavioural migration', () => {
     const tab = items[1],
       content = tab.component.config.tabs[0];
     for (const item of [tab, content, content.component.config.componentDefinitions[0], items[2]]) {
-      assert.equal(item.component.config.visible, false);
+      assert.equal(item.component.config.visible, true);
       const expr = jsonataCompile(item.expressions[0].config.template);
       for (const driver of [true, false])
         assert.equal(await expr.evaluate({ runtimeContext: { record: { metadata: { driver } } } }), driver);
