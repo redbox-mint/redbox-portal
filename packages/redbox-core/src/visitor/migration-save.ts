@@ -8,8 +8,24 @@ export interface MigratedWorkflowForm {
   graph: LegacyFormGraph;
 }
 
+function fullValidationGroups(form: FormConfigFrame, operation: string, groups: string[]) {
+  if (!Array.isArray(groups) || !groups.length) throw Error('Full validation required for operation ' + operation);
+  return groups.map(value => {
+    const group = typeof value === 'string' ? value.trim().toLowerCase() : '';
+    if (group === 'all') return group;
+    if (
+      !group ||
+      group === 'none' ||
+      !Object.hasOwn(form.validationGroups ?? {}, group) ||
+      form.validationGroups![group].initialMembership !== 'all'
+    )
+      throw Error(`Full validation required for operation ${operation}: unsafe or unknown validation group "${value}"`);
+    return group;
+  });
+}
+
 function install(form: FormConfigFrame, operation: string, groups: string[], roles?: string[], targetStep?: string) {
-  if (groups.includes('none')) throw Error('Configure validation bypasses manually in v5: ' + operation);
+  groups = fullValidationGroups(form, operation, groups);
   const operations = (form.validationOperations ??= {});
   const existing = Object.hasOwn(operations, operation) && operations[operation];
   if (existing) {
@@ -23,9 +39,6 @@ function install(form: FormConfigFrame, operation: string, groups: string[], rol
   }
   if (!VALIDATION_OPERATION_NAME_PATTERN.test(operation) || operation === 'constructor')
     throw Error('Invalid validation operation ' + operation);
-  for (const group of groups)
-    if (!['all', 'none'].includes(group) && !Object.hasOwn(form.validationGroups ?? {}, group))
-      throw Error('Unknown validation group ' + group + ' for operation ' + operation);
   operations[operation] = {
     ...(roles && { roles }),
     enabledValidationGroups: groups,
@@ -39,11 +52,15 @@ export function migrateSaveOperations(
   form: FormConfigFrame,
   overrides: MigrationOverrides
 ) {
-  for (const [name, membership] of Object.entries(overrides.validationGroups ?? {})) {
-    if (['all', 'none', '__proto__'].includes(name)) throw Error('Invalid validation group ' + name);
+  for (const [rawName, membership] of Object.entries(overrides.validationGroups ?? {})) {
+    const name = rawName.trim().toLowerCase();
+    if (!name || ['all', 'none', '__proto__'].includes(name) || Object.hasOwn(form.validationGroups ?? {}, name))
+      throw Error('Invalid validation group ' + rawName);
+    if (membership !== 'all') throw Error('Full validation required for validation group ' + name);
     (form.validationGroups ??= {})[name] = { description: name, initialMembership: membership };
   }
-  const standalone = new Map(Object.entries(overrides.validationOperations ?? {}));
+  const operations = new Map(Object.entries(overrides.validationOperations ?? {}));
+  const standalone = new Set(operations.keys());
   for (const [path, item] of components) {
     if (item.component.class !== 'SaveButtonComponent') continue;
     const button = item.component.config;
@@ -51,14 +68,14 @@ export function migrateSaveOperations(
     if (!field.modes.includes('edit')) continue;
     const legacy = { ...field.raw, ...field.raw.definition };
     const unsupported = [];
+    if (legacy.clickedValue != null)
+      unsupported.push(
+        `SaveButton ${legacy.label || legacy.name} writes clickedValue to control ${legacy.name} before saving in v4. Configure this update manually in v5`
+      );
     if (legacy.additionalData != null)
       unsupported.push('additionalData must be merged into submitted metadata explicitly');
     if (/@referrer_\w+/.test(button.redirectLocation ?? ''))
       unsupported.push('Unresolved redirect substitution ' + button.redirectLocation);
-    if (legacy.isSubmissionButton === true && !button.targetStep) {
-      button.disableWhenPristine = false;
-      button.forceSave = true;
-    }
     const roleGroups = [...graph.fields.values()]
       .filter(f => f.path === path || path.startsWith(f.path + '/definition/'))
       .map(f => f.raw.roles ?? f.raw.definition?.roles)
@@ -71,15 +88,22 @@ export function migrateSaveOperations(
     const step = button.targetStep;
     if (!button.operation && (legacy.enabledValidationGroups || step))
       button.operation = 'submit' + (step ? '-' + step : '');
-    let groups = overrides.validationOperations?.[button.operation] ?? legacy.enabledValidationGroups ?? ['all'];
+    const groups = fullValidationGroups(
+      form,
+      button.operation ?? legacy.name,
+      operations.get(button.operation) ?? legacy.enabledValidationGroups ?? ['all']
+    );
     standalone.delete(button.operation);
-    if (bypass || groups.includes('none')) {
+    if (bypass) {
       const action = step ? 'transition ' + form.name + '→' + step : 'button ' + legacy.name;
       unsupported.push('v4 ' + action + ' skipped validation; configure a v5 validation policy manually');
-      groups = ['all'];
       delete button.forceSave;
       delete button.disableWhenInvalid;
       if (!step) delete button.operation;
+    }
+    if (legacy.isSubmissionButton === true && !button.targetStep) {
+      button.disableWhenPristine = false;
+      button.forceSave = true;
     }
     button.enabledValidationGroups = groups;
     const nestedRoles = button.operation && roleGroups.length > 1;
@@ -110,8 +134,8 @@ export function migrateSaveOperations(
       );
     } else if (button.operation) install(form, button.operation, groups, roles);
   }
-  for (const [name, groups] of standalone) {
-    install(form, name, groups);
+  for (const name of standalone) {
+    install(form, name, operations.get(name)!);
     delete form.validationOperations![name].allowedTargetSteps;
   }
 }
@@ -128,15 +152,7 @@ export function linkMigrationWorkflow(
       const destinations = forms.filter(f => f.form.name === matches[0]?.config.form);
       if (matches.length !== 1 || destinations.length !== 1)
         throw Error('Unknown or ambiguous workflow destination ' + targetStep);
-      for (const group of enabledValidationGroups) {
-        if (group === 'all' || group === 'none') continue;
-        const membership = [form, destinations[0].form].map(candidate => {
-          if (!Object.hasOwn(candidate.validationGroups ?? {}, group))
-            throw Error('Unknown validation group ' + group + ' on ' + candidate.name);
-          return candidate.validationGroups![group].initialMembership ?? 'none';
-        });
-        if (membership[0] !== membership[1]) throw Error('Conflicting validation group membership for ' + group);
-      }
+      fullValidationGroups(form, operation, enabledValidationGroups);
       install(destinations[0].form, operation, enabledValidationGroups, roles, targetStep);
       graph.warnings.delete(path + '/transition');
     }

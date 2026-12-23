@@ -84,9 +84,7 @@ describe('Phase 3 v4.6.1 validation and components', () => {
   }
   it('checks both transition group definitions before installing an operation', async () => {
     for (const [from, to] of [
-      [undefined, 'all'],
-      ['none', undefined],
-      ['none', 'all'],
+      ['all', undefined],
       ['all', 'all'],
     ]) {
       const groups = (membership?: string) => ({
@@ -140,6 +138,7 @@ describe('Phase 3 v4.6.1 validation and components', () => {
     assert.deepEqual(button.enabledValidationGroups, ['all']);
   });
   for (const [kind, definition, reason] of [
+    ['SaveButton', { label: 'Publish', clickedValue: 'published' }, /Publish.*clickedValue.*control item/],
     ['SaveButton', { additionalData: { state: 'sent' } }, /additionalData/],
     ['SaveButton', { redirectLocation: '/edit/@referrer_rdmp' }, /@referrer_rdmp/],
     ['Toggle', { required: true }, /empty initial/],
@@ -302,15 +301,39 @@ describe('Phase 3 v4.6.1 validation and components', () => {
     assert(!form.validators.length);
     assert(!form.componentDefinitions[1].expressions?.length);
   });
-  it('rejects standalone bypass operations and replaces explicit button bypasses with full validation', async () => {
-    await assert.rejects(migrate([], {}, { version: 1, validationOperations: { skip: ['none'] } }), /manually/);
-    const { form, report } = await migrate([
-      { class: 'SaveButton', definition: { name: 'skip', operation: 'skip', enabledValidationGroups: ['none'] } },
-    ]);
+  for (const group of ['none', 'none ', ' NONE ', 'draft', '']) {
+    it(
+      'rejects narrowed validation for standalone, save and transition operations: ' + JSON.stringify(group),
+      async () => {
+        const validationGroups = group === 'draft' ? { draft: 'none' } : {};
+        const overrides = { version: 1, validationGroups, validationOperations: { save: [group] } };
+        await assert.rejects(migrate([], {}, overrides), /Full validation required/);
+        for (const targetStep of [undefined, 'review']) {
+          const definition = { name: 'save', operation: 'save', targetStep };
+          const fields = [text('title', { required: true }), { class: 'SaveButton', definition }];
+          await assert.rejects(migrate(fields, {}, overrides), /Full validation required/);
+          Object.assign(definition, { enabledValidationGroups: [group] });
+          await assert.rejects(migrate(fields, {}, { version: 1, validationGroups }), /Full validation required/);
+        }
+      }
+    );
+  }
+  it('normalises full validation aliases', async () => {
+    const { form } = await migrate(
+      [],
+      {},
+      { version: 1, validationGroups: { ' Check ': 'all' }, validationOperations: { save: [' CHECK '] } }
+    );
+    assert.deepEqual(form.validationOperations.save.enabledValidationGroups, ['check']);
+  });
+  it('keeps pristine submission enabled when removing a legacy bypass', async () => {
+    const { form } = await migrate([{ class: 'SaveButton', definition: { name: 'send', isSubmissionButton: true } }], {
+      skipValidationOnSave: true,
+    });
     const button = form.componentDefinitions[0].component.config;
-    assert(!button.operation && !form.validationOperations?.skip);
+    assert.equal(button.forceSave, true);
+    assert.equal(button.disableWhenPristine, false);
     assert.deepEqual(button.enabledValidationGroups, ['all']);
-    assert(report.rules.some(r => r.status === 'unsupported' && r.reason.includes('skipped validation')));
   });
   it('retains role restrictions, skips view-only buttons and rejects conflicting destination policies', async () => {
     const button = { class: 'SaveButton', roles: ['Editors'], definition: { name: 'save', operation: 'save' } };
