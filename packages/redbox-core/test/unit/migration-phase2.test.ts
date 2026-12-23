@@ -123,61 +123,117 @@ describe('Phase 2 v4.6.1 ordered subscriptions', () => {
     assert.ok(rules.some(r => r.status === 'unsupported' && /Silent v4 assignment/.test(r.reason)));
     assert.equal(form.componentDefinitions[1].expressions?.length ?? 0, 0);
   });
-  it('rejects the v4.6.1 default draft grant projection without changing the typeahead', async () => {
-    const name = 'foaf:fundedBy_vivo:Grant';
-    const fieldNames = ['dc_title', 'grant_number', 'foaf_name', 'dc_identifier', 'known_ids', 'repository_name'];
-    const lookup = {
-      vocabId: 'Research Activities',
-      sourceType: 'mint',
-      fieldNames,
-      searchFields: 'grant_number,dc_title',
-      titleFieldArr: ['grant_number', 'repository_name', 'dc_title'],
-      stringLabelToField: 'dc_title',
-    };
-    const source = {
-      class: 'RepeatableContainer',
-      compClass: 'RepeatableVocabComponent',
-      definition: {
-        name,
-        fields: [{ class: 'VocabField', definition: lookup }],
-        publish: {
-          onValueUpdate: {
-            modelEventSource: 'valueChanges',
-            fields: [{ grant_number: 'grant_number[0]' }, { dc_title: 'dc_title' }],
+  for (const projected of [true, false]) {
+    it(`rejects grant property reads ${projected ? 'with' : 'without'} publish.fields`, async () => {
+      const name = 'foaf:fundedBy_vivo:Grant';
+      const fieldNames = ['dc_title', 'grant_number', 'foaf_name', 'dc_identifier', 'known_ids', 'repository_name'];
+      const lookup = {
+        vocabId: 'Research Activities',
+        sourceType: 'mint',
+        fieldNames,
+        searchFields: 'grant_number,dc_title',
+        titleFieldArr: ['grant_number', 'repository_name', 'dc_title'],
+        stringLabelToField: 'dc_title',
+      };
+      const source = {
+        class: 'RepeatableContainer',
+        compClass: 'RepeatableVocabComponent',
+        definition: {
+          name,
+          fields: [{ class: 'VocabField', definition: lookup }],
+          publish: {
+            onValueUpdate: {
+              modelEventSource: 'valueChanges',
+              ...(projected && { fields: [{ grant_number: 'grant_number[0]' }, { dc_title: 'dc_title' }] }),
+            },
           },
         },
-      },
-    };
-    const target = {
-      class: 'HiddenValue',
-      compClass: 'HiddenValueComponent',
-      definition: {
-        name: 'grant_number_name',
-        subscribe: {
-          [name]: {
-            onValueUpdate: [
-              { action: 'utilityService.concatenate', fields: ['grant_number', 'dc_title'], delim: ' - ' },
-            ],
+      };
+      const target = {
+        class: 'HiddenValue',
+        compClass: 'HiddenValueComponent',
+        definition: {
+          name: 'grant_number_name',
+          subscribe: {
+            [name]: {
+              onValueUpdate: [
+                { action: 'utilityService.concatenate', fields: ['grant_number', 'dc_title'], delim: ' - ' },
+              ],
+            },
           },
         },
-      },
-    };
-    const { form, rules } = await migrate([source, target]);
-    assert.ok(
-      rules.some(
-        r =>
-          r.status === 'unsupported' &&
-          r.reason.includes(`Unsupported publish.fields projection from typeahead ${name} to grant_number_name`)
-      )
-    );
-    const [driver, output] = form.componentDefinitions;
-    assert.equal(output.expressions?.length ?? 0, 0);
-    const config = driver.component.config.elementTemplate.component.config;
-    const baseline = await migrate([{ ...source, definition: { name, fields: source.definition.fields } }]);
-    assert.deepEqual(config, baseline.form.componentDefinitions[0].component.config.elementTemplate.component.config);
-    assert.equal(config.valueMode, 'value');
-    assert.equal(config.optionObjectFields, undefined);
+      };
+      const { form, rules } = await migrate([source, target]);
+      assert.ok(
+        rules.some(
+          r =>
+            r.status === 'unsupported' &&
+            r.kind === 'subscribe' &&
+            r.reason.includes(
+              `Unsupported ${projected ? 'publish.fields projection' : 'property read'} from typeahead ${name} to grant_number_name`
+            )
+        )
+      );
+      const [driver, output] = form.componentDefinitions;
+      assert.equal(output.expressions?.length ?? 0, 0);
+      const config = driver.component.config.elementTemplate.component.config;
+      const baseline = await migrate([{ ...source, definition: { name, fields: source.definition.fields } }]);
+      assert.deepEqual(config, baseline.form.componentDefinitions[0].component.config.elementTemplate.component.config);
+      assert.equal(config.valueMode, 'value');
+      assert.equal(config.optionObjectFields, undefined);
+    });
+  }
+  it('allows lookup properties in expressions only when the migrated field retains the object', async () => {
+    for (const storeLabelOnly of [true, false]) {
+      const driver = {
+        class: 'VocabField',
+        compClass: 'VocabFieldComponent',
+        definition: {
+          name: 'person',
+          sourceType: 'query',
+          vocabQueryId: 'lookup-contributor',
+          titleFieldName: 'displayName',
+          storeLabelOnly,
+        },
+      };
+      const { form, rules } = await migrate([
+        driver,
+        text('out', { disabledExpression: 'person.displayName === "Ada"' }),
+      ]);
+      assert.equal(
+        rules.find(r => r.kind === 'disabledExpression')?.status,
+        storeLabelOnly ? 'unsupported' : 'converted',
+        JSON.stringify(rules)
+      );
+      assert.equal(!!form.componentDefinitions[1].expressions?.length, !storeLabelOnly);
+    }
   });
+  for (const controlType of ['dropdown', 'radio']) {
+    it(`rejects label population from a scalar ${controlType}`, async () => {
+      const driver = {
+        class: 'SelectionField',
+        compClass: 'SelectionFieldComponent',
+        definition: {
+          name: 'fruit',
+          controlType,
+          storeValueAndLabel: true,
+          options: [
+            { value: 'a', label: 'Apple' },
+            { value: 'b', label: 'Berry' },
+          ],
+        },
+      };
+      for (const action of [get('label'), { action: 'utilityService.runTemplate', template: '<%= data.label %>' }]) {
+        const target = text('out', { value: 'Apple', subscribe: { fruit: { onValueUpdate: [action] } } });
+        const { form, rules } = await migrate([driver, target]);
+        assert.ok(
+          rules.some(r => r.kind === 'subscribe' && r.status === 'unsupported' && /storeValueAndLabel/.test(r.reason)),
+          JSON.stringify(rules)
+        );
+        assert.equal(form.componentDefinitions[1].expressions?.length ?? 0, 0);
+      }
+    });
+  }
   it('reads migrated contributor controls in the v4.6.1 default draft subscriptions', async () => {
     for (const [name, target] of [
       ['contributor_ci', 'dataowner_name'],

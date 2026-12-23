@@ -45,6 +45,26 @@ const changed = (f: LegacyField) => binding(f).pointer + '::field.value.changed'
 const nonempty = (v: string) =>
   `($type(${v})="string" ? $length(${v})>0 : $type(${v})="array" ? $count(${v})>0 : $type(${v})="object" ? $count($keys(${v}))>0 : false)`;
 
+type SourceRead = 'property read' | 'publish.fields projection' | 'comparison';
+export function checkSourceRead(
+  source: LegacyField,
+  target: LegacyField,
+  component: Config | undefined,
+  operation: SourceRead
+) {
+  const control = component?.config?.elementTemplate?.component ?? component;
+  if (
+    operation !== 'comparison' &&
+    control?.class === 'TypeaheadInputComponent' &&
+    control.config?.valueMode !== 'optionObject'
+  )
+    throw Error(`Unsupported ${operation} from typeahead ${source.name} to ${target.name}: scalar value`);
+  if (def(source).storeValueAndLabel)
+    throw Error(
+      `Unsupported ${operation} from storeValueAndLabel source ${source.name} to ${target.name}: scalar value`
+    );
+}
+
 export function synthesisePipelines(
   graph: LegacyFormGraph,
   components: Map<string, Config>,
@@ -201,17 +221,12 @@ export function synthesisePipelines(
         )
           throw Error('Unsupported event or load-only source');
         if (publish && publish.modelEventSource !== 'valueChanges') throw Error('Unsupported publisher event source');
-        if (publish?.fields?.length) {
-          const component = components.get(s.path)?.component;
-          const sourceComponent = component?.config?.elementTemplate?.component ?? component;
-          if (sourceComponent?.class === 'TypeaheadInputComponent')
-            throw Error(`Unsupported publish.fields projection from typeahead ${s.name} to ${t.name}`);
-        }
         const result = compile(
           e,
           s,
           synthetic ? 'event.value' : access('$d', source.dataModel),
           access('$d', b.dataModel),
+          operation => checkSourceRead(s, t, components.get(s.path)?.component, operation),
           publish
         );
         if (
@@ -220,12 +235,11 @@ export function synthesisePipelines(
             ['pattern', 'email', 'minLength', 'maxLength'].some(k => def(t)[k]))
         )
           throw Error('setProp required replaces other validators');
-        if (
-          result.visible &&
-          (def(s).storeValueAndLabel ||
-            def(s).options?.some?.((o: Config) => typeof o.value === 'string' && o.value.startsWith('@')))
-        )
-          throw Error('Unsupported option representation');
+        if (result.visible) {
+          checkSourceRead(s, t, components.get(s.path)?.component, 'comparison');
+          if (def(s).options?.some?.((o: Config) => typeof o.value === 'string' && o.value.startsWith('@')))
+            throw Error('Unsupported option representation');
+        }
         if (result.template && graph.outgoing(t, 'edit').length)
           throw Error('Silent v4 assignment required for chained subscription source ' + t.name);
         if (
@@ -304,7 +318,14 @@ function translatedLiteral(value: unknown) {
   return `(${nonempty(v)} ? ${v} : ${missing})`;
 }
 
-function compile(e: LegacyEdge, s: LegacyField, input: string, old: string, publish?: Config) {
+function compile(
+  e: LegacyEdge,
+  s: LegacyField,
+  input: string,
+  old: string,
+  checkRead: (operation: SourceRead) => void,
+  publish?: Config
+) {
   const actions = e.actions,
     whole = actions.some(a => a.dataAsArray),
     d = def(e.target);
@@ -315,23 +336,30 @@ function compile(e: LegacyEdge, s: LegacyField, input: string, old: string, publ
   if (target && target !== 'visible') throw Error('Unsupported targetProperty ' + target);
   // Only reads of the original contributor use its control names. Published
   // aliases and later action results have their own property names.
-  let contributor = is(s, 'ContributorField') || is(s, 'RepeatableContributor');
+  const contributor = is(s, 'ContributorField') || is(s, 'RepeatableContributor');
   const split =
     contributor && (def(s).splitNames || def(s).fields?.some((f: Config) => f.definition?.splitNames || f.splitNames));
+  let original = true;
+  const checkProperty = () => {
+    if (original) checkRead(publish?.fields?.length ? 'publish.fields projection' : 'property read');
+  };
   const control = (key: string) => {
-    if (!contributor || key === 'email' || key === 'orcid') return key;
+    if (!original || !contributor || key === 'email' || key === 'orcid') return key;
     if (split && ['honorific', 'family_name', 'given_name'].includes(key)) return key;
     if (!split && ['name', 'text_full_name'].includes(key)) return 'name';
     throw Error('Unsupported contributor property ' + key);
   };
-  const sourceRead = (root: string, key: string) => read(root, control(key));
+  const sourceRead = (root: string, key: string) => {
+    checkProperty();
+    return read(root, control(key));
+  };
   let value = input;
   if (publish?.fields?.length) {
     if (!Array.isArray(publish.fields)) throw Error('Expected publish.fields array');
     const projection = Object.entries(Object.assign({}, ...publish.fields) as Record<string, string>)
       .map(([k, v]) => literal(k) + ':' + sourceRead('$row', v))
       .join(',');
-    contributor = false;
+    original = false;
     value = `($row:=${input}; $project:=function($row){{${projection}}}; $type($row)="array" ? [$map($filter($row,function($x){${nonempty('$x')}}),$project)] : ${nonempty('$row')} ? $project($row) : {})`;
   } else if (publish?.fields && Object.keys(publish.fields).length) throw Error('Unsupported publish.fields');
   // Accumulate the return stream separately from side effects. Undefined is
@@ -374,12 +402,14 @@ function compile(e: LegacyEdge, s: LegacyField, input: string, old: string, publ
         break;
       }
       case 'utilityService.getMergedObjectArrayAsArray':
+        checkProperty();
         next = mergeRows(a, old);
         break;
       case 'utilityService.runTemplate': {
         if (a.json || !/^<%=[\s\S]*%>$/.test(a.template)) throw Error('Expected a single runTemplate interpolation');
         const expr = translate(a.template, ([root, ...path]) => {
           if (root !== 'data') throw Error('Unsupported template input');
+          if (path.length) checkProperty();
           if (path.length && typeof path[0] === 'string') path[0] = control(path[0]);
           return access('$v', path);
         });
@@ -460,7 +490,7 @@ function compile(e: LegacyEdge, s: LegacyField, input: string, old: string, publ
       default:
         throw Error('Unsupported action ' + a.action);
     }
-    contributor = false;
+    if (a.action !== 'setVisibility' || !returns) original = false;
     steps.push('$v:=' + next);
   }
   if (target === 'visible') {

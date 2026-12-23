@@ -1,4 +1,4 @@
-import { selectorOid, synthesisePipelines } from './migration-pipelines';
+import { checkSourceRead, selectorOid, synthesisePipelines } from './migration-pipelines';
 import { initialDropdownSelection } from './dropdown-selection';
 import { reusableFormDefinitions } from '../config/reusableFormDefinitions.config';
 import {
@@ -78,7 +78,7 @@ export function synthesiseRules(
       const override = overrides.expressions?.[pointer]?.[kind];
       const selector = overrides.selectors?.[pointer];
       const dependencies = new Set<LegacyField>();
-      const source = (key: string, comparesValue = true) => {
+      const source = (key: string, comparesValue = true, property = false) => {
         const matches = key === 'this' ? [field] : graph.resolve(key, field.modes.includes('edit') ? 'edit' : 'view');
         const source = matches[0],
           b = source && primary(source);
@@ -88,8 +88,12 @@ export function synthesiseRules(
           ancestors(graph, source).some(a => !a.modes.includes('view') || Object.keys(definition(a).roles ?? {}).length)
         )
           throw Error('Driver restricted by mode or roles in view');
-        if (definition(source).storeValueAndLabel === true)
-          throw Error('storeValueAndLabel emits an option object instead of a scalar');
+        checkSourceRead(
+          source,
+          field,
+          components.get(source.path)?.component,
+          property ? 'property read' : 'comparison'
+        );
         if (
           comparesValue &&
           definition(source).options?.some?.((o: Config) => typeof o.value === 'string' && o.value.startsWith('@'))
@@ -102,7 +106,7 @@ export function synthesiseRules(
         if (!visible && ['user', 'oid'].includes(key)) return access('runtimeContext', [key, ...rest]);
         if (['data', 'formData'].includes(key)) key = rest.shift()!;
         if (!key) throw Error('Expected a named form field');
-        return access(source(key), rest);
+        return access(source(key, true, rest.length > 0), rest);
       };
       function checkLabel(label: string) {
         for (const dep of dependencies) {
@@ -124,7 +128,7 @@ export function synthesiseRules(
           c.template,
           ([root, ...keys]) => {
             if (root !== 'data') throw Error('Unsupported template argument');
-            if (key !== 'form') return access(value, keys);
+            if (key !== 'form') return access(keys.length ? source(key, true, true) : value, keys);
             if (keys.length !== 1 || keys[0] !== 'oid') throw Error('form.onFormLoaded supplies only data.oid');
             return 'runtimeContext.oid';
           },
