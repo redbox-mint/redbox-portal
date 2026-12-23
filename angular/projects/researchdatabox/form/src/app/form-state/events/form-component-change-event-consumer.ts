@@ -19,7 +19,7 @@ import { isCustomSetValueControl } from '../custom-set-value.control';
 import { take } from 'rxjs';
 import { FormComponentEventBindingOptions } from './form-component-base-event-producer-consumer';
 
-const failedImport = Symbol('failedImport');
+const failedTemplate = Symbol('failedTemplate');
 
 /**
  * Consumes `valueChange` events from the `FormComponentEventBus` and updates the component's form control.
@@ -95,11 +95,12 @@ export class FormComponentValueChangeEventConsumer extends FormComponentEventBas
 
     let targetValue: unknown = fieldEvent?.value;
     if (expression.config.hasTemplate) {
-      targetValue = application
-        ? await this.evaluateExpressionJSONata(expression, event, 'template', {}, failedImport)
-        : await this.evaluateExpressionJSONata(expression, event, 'template');
+      targetValue = await this.evaluateExpressionJSONata(expression, event, 'template', {}, failedTemplate);
+      if (targetValue === failedTemplate) {
+        if (application) throw new Error('Could not evaluate the linked record import.');
+        return;
+      }
     }
-    if (targetValue === failedImport) throw new Error('Could not evaluate the linked record import.');
 
     if (recordImport && this.model?.fieldConfig.class === PublishDataLocationSelectorModelName) {
       // JSONata's $map collapses one result to an object and zero results to undefined.

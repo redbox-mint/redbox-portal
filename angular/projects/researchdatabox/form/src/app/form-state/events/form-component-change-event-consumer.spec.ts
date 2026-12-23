@@ -5,7 +5,7 @@ import { FormComponentEventBus } from './form-component-event-bus.service';
 import { FormComponentValueChangeEventConsumer } from './form-component-change-event-consumer';
 import { createFieldValueChangedEvent, FormComponentEventType, FieldValueChangedEvent, recordImportApplications } from './form-component-event.types';
 import { FormComponentValueChangeEventProducer } from './form-component-change-event-producer';
-import { ExpressionsConditionKind, FormExpressionsConfigFrame } from '@researchdatabox/sails-ng-common';
+import { ExpressionsConditionKind, FormExpressionsConfigFrame, jsonataCompile } from '@researchdatabox/sails-ng-common';
 import { Subject } from 'rxjs';
 import { CustomSetValueControl } from '../custom-set-value.control';
 import { createSetup } from './spec-helper';
@@ -447,6 +447,28 @@ describe('FormComponentValueChangeEventConsumer', () => {
     }));
   });
 
+  it('leaves the model unchanged when a value template rejects the event', async () => {
+    const expr = {
+      name: 'rejected-value',
+      config: { target: 'model.value', hasTemplate: true, condition: 'otherField', template: '$error("unsupported")' },
+    };
+    const { control, definition, component } = createSetup([expr]);
+    const template = jsonataCompile(expr.config.template);
+    const evaluate = jasmine.createSpy('evaluate').and.callFake(() => template.evaluate({}));
+    spyOn<any>(consumer, 'getCompiledItems').and.resolveTo({ evaluate });
+    consumer.bind({ component, definition });
+    control.setValue('original');
+    await consumer['consumeEvent']({
+      type: FormComponentEventType.FIELD_VALUE_CHANGED,
+      fieldId: 'source',
+      sourceId: 'source',
+      value: 'rejected',
+      timestamp: Date.now(),
+    }, expr);
+    expect(evaluate).toHaveBeenCalled();
+    expect(control.value).toBe('original');
+  });
+
   it('should use template evaluation when hasTemplate is true', fakeAsync(() => {
     const expr: FormExpressionsConfigFrame = {
       name: 'template-update',
@@ -475,7 +497,7 @@ describe('FormComponentValueChangeEventConsumer', () => {
     eventStream$.next(event);
     tick();
 
-    expect(consumer['evaluateExpressionJSONata']).toHaveBeenCalledWith(expr, event, 'template');
+    expect(consumer['evaluateExpressionJSONata']).toHaveBeenCalledWith(expr, event, 'template', {}, jasmine.anything());
     expect(control.value).toBe('templatedValue');
   }));
 
