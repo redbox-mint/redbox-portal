@@ -76,6 +76,12 @@ export function checkSourceRead(
   property?: string | number
 ) {
   const control = component?.config?.elementTemplate?.component ?? component;
+  if (
+    operation !== 'comparison' &&
+    control?.class === 'CheckboxTreeComponent' &&
+    !['notation', 'label', 'name', 'genealogy'].includes(String(property))
+  )
+    throw Error('Unsupported tree selection property ' + property);
   if (operation !== 'comparison' && control?.class === 'TypeaheadInputComponent') {
     const reason = `Unsupported ${operation} from typeahead ${source.name} to ${target.name}`;
     const config = control.config;
@@ -103,10 +109,30 @@ export function synthesisePipelines(
   components: Map<string, Config>,
   form: Config,
   rules: MigrationReport['rules'],
+  overrides: import('./migration-contracts').MigrationOverrides,
   eligibility: (f: LegacyField) => { roleGroups?: string[][] }
 ) {
+  const unusedSources = new Set(Object.keys(overrides.relatedSources ?? {}));
+  const unusedValues = new Set(
+    Object.entries(overrides.expressions ?? {})
+      .filter(([, v]) => v.value)
+      .map(([p]) => p)
+  );
   const incoming = (f: LegacyField) => graph.edges.filter(e => e.target === f);
   function resolve(e: LegacyEdge) {
+    if (getter(e.target) && e.event === 'relatedObjectSelected') {
+      const pointer = binding(e.target).pointer;
+      const source = overrides.relatedSources?.[pointer];
+      if (source) {
+        const matches = [...graph.fields.values()].filter(f =>
+          f.bindings.some(b => !b.companion && b.pointer === source)
+        );
+        if (matches.length !== 1 || !binding(matches[0]).dataModel.length)
+          throw Error('Invalid related source ' + source);
+        unusedSources.delete(pointer);
+        return matches[0];
+      }
+    }
     const candidates = graph.resolve(e.source, 'edit');
     if (candidates.length !== 1) throw Error('Unresolved or ambiguous source ' + e.source);
     return candidates[0];
@@ -210,7 +236,9 @@ export function synthesisePipelines(
     });
   }
   const visibility = new Map<LegacyEdge, string>();
-  const required = new Map<LegacyField, { predicate: string; source: LegacyField }>();
+  const required = new Map<LegacyField, { predicate: string; sources: LegacyField[] }>();
+  const timing =
+    'Change-only required rules use changed values. Verify repeated events and edits reverted to their original values.';
   for (const e of graph.edges) {
     const { target: t, actions } = e;
     if (actions.length === 1 && ['publishValueLoaded', 'updateVisibility'].includes(actions[0]?.action)) continue;
@@ -229,6 +257,60 @@ export function synthesisePipelines(
         // A manual refresh can feed the same projection as a getter. These are
         // independent copies and do not wait for multiple emitters.
         const sources = incoming(t);
+        if (actions.length === 1 && actions[0].action === 'setRequiredIfDependenciesHaveValue') {
+          const names = def(t).requiredIfHasValue;
+          if (
+            !Array.isArray(names) ||
+            !names.length ||
+            !sources.every(
+              edge =>
+                edge.actions.length === 1 &&
+                edge.actions[0].action === actions[0].action &&
+                !edge.actions[0].targetProperty &&
+                ['changed', 'onValueUpdate', 'onValueChange', 'valueChanges'].includes(edge.event)
+            )
+          )
+            throw Error('Unsupported dependency list or event timing');
+          const dependencies = names.map((name: string) => {
+            const matches = graph.resolve(name, 'edit');
+            if (matches.length !== 1) throw Error('Ambiguous or missing dependency ' + name);
+            const dep = matches[0];
+            if (
+              binding(dep).dataModel.length !== 1 ||
+              binding(dep).dataModel[0] !== name ||
+              def(dep).disabled ||
+              def(dep).disabledExpression ||
+              eligibility(dep).roleGroups?.length ||
+              getter(dep) ||
+              def(dep).publish
+            )
+              throw Error('Unsupported dependency scope or publisher');
+            return dep;
+          });
+          const drivers = sources.map(resolve);
+          if (sources.some((edge, i) => drivers[i].shape === 'array' && !edge.actions[0].dataAsArray))
+            throw Error('Per-element dependency events do not fire on an empty array');
+          if (!drivers.every(f => dependencies.includes(f)) || !dependencies.every(f => drivers.includes(f)))
+            throw Error('Dependencies without matching change subscriptions require v4 timing');
+          if (
+            def(t).validators ||
+            ['pattern', 'email', 'minLength', 'maxLength'].some(k => def(t)[k] != null) ||
+            item.model.config?.validators?.some((v: Config) => v.class !== 'required') ||
+            !['TextField', 'TextArea'].includes(t.raw.class)
+          )
+            throw Error('Unsupported conditional validator replacement');
+          const predicate = dependencies
+            .map((dep: LegacyField) => {
+              const value = access('$d', binding(dep).dataModel);
+              return `($v:=${value}; $type($v)="string" ? $length($v)>0 : $type($v)="array" ? $count($v)>0 : $exists($v) and $v!=null)`;
+            })
+            .join(' or ');
+          required.set(t, { predicate: checked('(' + predicate + ')'), sources: drivers });
+          graph.warnings.set(t.path + '/timing', timing);
+          for (const r of owned)
+            graph.outcomes.set(r.id, { status: 'converted', reason: 'Required if any dependency has a value' });
+          continue;
+        }
         if (sources.length !== 1) {
           const pair = sources.map(resolve);
           if (
@@ -254,20 +336,30 @@ export function synthesisePipelines(
         )
           throw Error('Unsupported event or load-only source');
         if (publish && publish.modelEventSource !== 'valueChanges') throw Error('Unsupported publisher event source');
-        const result = compile(
-          e,
-          s,
-          synthetic ? 'event.value' : access('$d', source.dataModel),
-          access('$d', b.dataModel),
-          (operation, key) => checkSourceRead(s, t, components.get(s.path)?.component, operation, key),
-          publish
-        );
+        const replacement = overrides.expressions?.[b.pointer]?.value;
+        if (replacement && sources.length !== 1) throw Error('Value override requires one subscription');
+        const result = replacement
+          ? { template: checked(replacement), visible: undefined, required: undefined }
+          : compile(
+              e,
+              s,
+              synthetic ? 'event.value' : access('$d', source.dataModel),
+              access('$d', b.dataModel),
+              (operation, key) => checkSourceRead(s, t, components.get(s.path)?.component, operation, key),
+              publish
+            );
         if (
           result.required &&
           (item.model.config?.validators?.some((v: Config) => v.class !== 'required') ||
             ['pattern', 'email', 'minLength', 'maxLength'].some(k => def(t)[k]))
         )
-          throw Error('setProp required replaces other validators');
+          throw Error('Conditional required replaces other validators');
+        if (
+          result.required &&
+          (s.shape === 'boolean' || s.shape === 'string') &&
+          actions.some(a => a.action === 'utilityService.getPropertyFromObject')
+        )
+          throw Error('Required predicate reads a property outside the scalar source model');
         if (result.visible) {
           checkSourceRead(s, t, components.get(s.path)?.component, 'comparison');
           if (def(s).options?.some?.((o: Config) => typeof o.value === 'string' && o.value.startsWith('@')))
@@ -282,8 +374,10 @@ export function synthesisePipelines(
               (def(t).splitNames || def(t).fields?.some((f: Config) => f.definition?.splitNames || f.splitNames))))
         )
           throw Error('Contributor splitNames requires v4 setMissingFields');
+        if (replacement) unusedValues.delete(b.pointer);
         if (result.visible) visibility.set(e, result.visible);
-        if (result.required) required.set(t, { predicate: result.required, source: s });
+        if (result.required) graph.warnings.set(t.path + '/timing', timing);
+        if (result.required) required.set(t, { predicate: result.required, sources: [s] });
         if (result.template)
           (item.expressions ??= []).push({
             name: 'populate-' + e.source + '-' + item.name,
@@ -297,7 +391,17 @@ export function synthesisePipelines(
             },
           });
       }
-      for (const r of owned) graph.outcomes.set(r.id, { status: 'converted', reason: 'Ordered subscription pipeline' });
+      const pointer = binding(t).pointer;
+      const overridden = getter(t)
+        ? e.event === 'relatedObjectSelected' && overrides.relatedSources?.[pointer]
+        : overrides.expressions?.[pointer]?.value;
+      for (const r of owned)
+        graph.outcomes.set(
+          r.id,
+          overridden
+            ? { status: 'overridden', reason: 'Explicit subscription override' }
+            : { status: 'converted', reason: 'Ordered subscription pipeline' }
+        );
     } catch (err) {
       for (const r of owned) graph.outcomes.set(r.id, { status: 'unsupported', reason: String(err) });
     }
@@ -317,6 +421,8 @@ export function synthesisePipelines(
           if ([f.path, f.path + '/definition'].some(p => r.id === p + '/publish/' + event))
             graph.outcomes.set(r.id, { status: 'converted', reason: 'Projected at subscribers' });
     }
+  if (unusedSources.size || unusedValues.size)
+    throw Error('Unused migration overrides: ' + [...unusedSources, ...unusedValues]);
   return { visibility, required };
 }
 
@@ -454,6 +560,25 @@ function compile(
     let next: string;
     returns = true;
     switch (a.action) {
+      case 'setRequired':
+      case 'setRequiredAndClearValueOnFalse':
+        if (
+          perRow ||
+          required ||
+          publish ||
+          d.validators ||
+          !['TextField', 'TextArea'].includes(e.target.raw.class) ||
+          getter(s) ||
+          refresh(s) ||
+          a !== actions.at(-1) ||
+          side
+        )
+          throw Error('Unsupported required action scope, replacement or timing');
+        required = predicate(truth('$v'));
+        if (a.action === 'setRequiredAndClearValueOnFalse') side = pipeline(`${truth('$v')} ? ${old} : null`);
+        returns = false;
+        next = missing;
+        break;
       case 'utilityService.getPropertyFromObject':
         next = sourceRead('$v', a.field);
         break;

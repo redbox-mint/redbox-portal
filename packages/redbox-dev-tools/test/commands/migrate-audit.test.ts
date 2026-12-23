@@ -83,7 +83,7 @@ describe('migrate-audit', function () {
     assert.equal(r.inventory.unreferenced, 1);
     assert.equal(r.unique.disabledExpression, 2);
     assert.equal(r.expanded.disabledExpression, 2);
-    assert.equal(r.unique['unmapped.HiddenValue'], 1);
+    assert.equal(r.unique['unmapped.HiddenValue'], undefined);
     assert.equal(r.unique['unmapped.RelatedObjectDataField'], undefined);
     assert.equal(r.unique['publish.fields'], 2);
     assert.equal(r.unique['action.setProp'], 1);

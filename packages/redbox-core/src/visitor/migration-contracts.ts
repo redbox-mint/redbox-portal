@@ -1,6 +1,9 @@
 import { z } from 'zod';
 
 const text = z.string().min(1);
+// fields and omissions use original /fields/N paths. Classes map legacy class
+// names to a supported Class|CompClass pair. Expression and related-source
+// keys use migrated component pointers. Group values are initial memberships.
 const mapping = z.record(text, text);
 export const MigrationOverridesSchema = z.strictObject({
   version: z.literal(1),
@@ -18,7 +21,7 @@ export const MigrationOverridesSchema = z.strictObject({
     .optional(),
   selectors: mapping.optional(),
   relatedSources: mapping.optional(),
-  validationGroups: mapping.optional(),
+  validationGroups: z.record(text, z.enum(['all', 'none'])).optional(),
   validationOperations: z.record(text, z.array(text)).optional(),
   omissions: z.array(text).optional(),
   acknowledgedWarnings: z.array(text).optional(),
@@ -32,7 +35,7 @@ export const MigrationReportSchema = z.strictObject({
     z.strictObject({
       id: text,
       pointer: text.nullable(),
-      kind: z.enum(['subscribe', 'publish', 'visibilityCriteria', 'disabledExpression']),
+      kind: z.enum(['component', 'subscribe', 'publish', 'visibilityCriteria', 'disabledExpression']),
       status: z.enum(['converted', 'best-effort', 'overridden', 'unsupported']),
       snippet: z.string().optional(),
       reason: text,
@@ -64,7 +67,7 @@ function legacyShape(raw: Legacy, type: string): LegacyField['shape'] {
   if (/Toggle/.test(type) || control === 'toggle') return 'boolean';
   // SelectionField creates a FormArray even for a single checkbox option.
   if (
-    /Repeatable/.test(type) ||
+    /Repeatable|TreeSelector/.test(type) ||
     d.multiple ||
     (control === 'checkbox' && /SelectionField/.test(type)) ||
     Array.isArray(value)
@@ -73,6 +76,13 @@ function legacyShape(raw: Legacy, type: string): LegacyField['shape'] {
   if (d.storeValueAndLabel || /Group|RelatedObject|MetadataRetriever|Contributor/.test(type)) return 'object';
   if (/Checkbox/i.test(type) || control === 'checkbox' || typeof value === 'boolean') return 'boolean';
   return value && typeof value === 'object' ? 'object' : 'string';
+}
+
+export interface MigrationTransition {
+  targetStep: string;
+  operation: string;
+  enabledValidationGroups: string[];
+  roles?: string[];
 }
 
 export interface LegacyEdge {
@@ -85,6 +95,7 @@ export interface LegacyEdge {
 // Preserve the original definition, including ordered actions, publish maps, roles,
 // validation flags and own properties whose values cannot round-trip through JSON.
 export class LegacyFormGraph {
+  readonly transitions = new Map<string, MigrationTransition>();
   readonly outcomes = new Map<string, Pick<MigrationReport['rules'][number], 'status' | 'reason'>>();
   readonly warnings = new Map<string, string>();
   readonly fields = new Map<string, LegacyField>();
@@ -220,6 +231,8 @@ export function migrationReport(
           recipe: ['converted', 'overridden'].includes(graph.outcomes.get(id)?.status ?? '')
             ? 'Verify the generated rule against saved records and edit events.'
             : {
+                component:
+                  'Implement an equivalent v5 control or map a supported legacy class in overrides.classes and verify its data model.',
                 subscribe: 'Rebuild the ordered actions in a form behaviour and test each event in edit and view.',
                 publish: 'Map the published fields into a JSONata transform and check each subscriber.',
                 visibilityCriteria: 'Add a field.visible expression and gate all affected validators at form level.',
@@ -227,6 +240,7 @@ export function migrationReport(
               }[kind],
         });
       }
+      if (prefix === path && graph.outcomes.has(path + '/component')) add('component', '', raw.class);
       for (const kind of ['visibilityCriteria', 'disabledExpression'] as const) {
         if (Object.hasOwn(owner, kind)) add(kind, '', owner[kind]);
       }

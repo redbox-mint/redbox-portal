@@ -42,7 +42,7 @@ export function registerMigrateFormConfigCommand(program: Command): void {
     .option('--report-md <path>', 'Write a Markdown migration report')
     .option('--redact', 'Omit legacy snippets from reports')
     .option('--overrides <path>', 'Read versioned migration-overrides.json')
-    .option('--helpers', 'Request helper output (reserved for phase 3)')
+    .option('--helpers', 'Use shared TypeScript expression builders in _helpers.ts')
     .action(async (options) => {
       try {
         const { core, migrationLogger } = migrationRuntime();
@@ -55,20 +55,19 @@ export function registerMigrateFormConfigCommand(program: Command): void {
 
         const migrateVisitor = new core.MigrationV4ToV5FormConfigVisitor(migrationLogger);
 
-        if (options.helpers) throw new Error('Helper generation is not implemented yet');
         const overrides = core.MigrationOverridesSchema.parse(options.overrides
           ? JSON.parse(fs.readFileSync(options.overrides, 'utf8')) : { version: 1 });
-        for (const key of Object.keys(overrides)) {
-          if (!['version', 'acknowledgedWarnings', 'selectors', 'expressions'].includes(key)) throw new Error('Unsupported override: ' + key);
-        }
         migrateVisitor.overrides = overrides;
-        const migrated = await core.migrateFormConfigFile(migrateVisitor, inputPath, outputFormat);
+        const migrated = await core.migrateFormConfigFile(migrateVisitor, inputPath, outputFormat, options.helpers);
 
         // Undefined overrides disappear in the emitted JSON and can change reusable component expansion.
         const emittedConfig = JSON.parse(JSON.stringify(migrated.migrated));
         await core.migrateFormConfigVerify(emittedConfig, migrationLogger);
         const report = core.migrationReport(migrateVisitor.graph, overrides, options.redact);
-        const destinations = [outputPath, options.reportJson, options.reportMd].filter(Boolean).map(file => path.resolve(file));
+        const helperPath = path.join(path.dirname(outputPath), '_helpers.ts');
+        if (migrated.helperSource && fs.existsSync(helperPath) && fs.readFileSync(helperPath,'utf8') !== migrated.helperSource)
+          throw Error('Refusing to overwrite a different _helpers.ts');
+        const destinations = [outputPath, ...(migrated.helperSource ? [helperPath] : []), options.reportJson, options.reportMd].filter(Boolean).map(file => path.resolve(file));
         if (new Set(destinations).size !== destinations.length || destinations.includes(inputPath) ||
             (options.overrides && destinations.includes(path.resolve(options.overrides)))) {
           throw new Error('Input, output and report paths must be distinct');
@@ -80,6 +79,7 @@ export function registerMigrateFormConfigCommand(program: Command): void {
         } else {
           if (options.reportJson) atomicWrite(options.reportJson, JSON.stringify(report, null, 2) + '\n');
           if (options.reportMd) atomicWrite(options.reportMd, markdown(report));
+          if (migrated.helperSource && !fs.existsSync(helperPath)) atomicWrite(helperPath, migrated.helperSource);
           atomicWrite(outputPath, migrated.tsContent);
           console.log(`✅ Wrote migrated form config: ${outputPath}`);
         }

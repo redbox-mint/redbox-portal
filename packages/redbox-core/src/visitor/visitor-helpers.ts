@@ -1,3 +1,4 @@
+import { emitMigration, migrationHelperSource } from './migration-emitter';
 import { TemplateFormConfigVisitor } from './template.visitor';
 import { verifyMigrationTemplates, MigrationTemplateVisitor } from './migration-verification';
 import fs from 'fs';
@@ -101,7 +102,8 @@ function loadLegacy(inputPath: string) {
 export async function migrateFormConfigFile(
   migrateVisitor: MigrationV4ToV5FormConfigVisitor,
   inputPath: string,
-  outputFormat?: string | null
+  outputFormat?: string | null,
+  helpers = false
 ) {
   if (!fs.existsSync(inputPath)) {
     throw new Error(`Input file does not exist: ${inputPath}`);
@@ -116,13 +118,13 @@ export async function migrateFormConfigFile(
 const QuestionTreeOutcomeInfoKey = 'questiontree-outcome-info';
 module.exports = ${JSON.stringify(migrated, null, 2)};`;
   } else {
-    tsContent = `import { FormConfigFrame } from '@researchdatabox/sails-ng-common';
-const formConfig = ${JSON.stringify(migrated, null, 2)} as unknown as FormConfigFrame;
-export default formConfig;`;
+    tsContent = emitMigration(migrated, helpers);
   }
+  if (helpers && outputFormat === 'cjs') throw Error('--helpers requires TypeScript output');
 
   return {
     migrated,
+    helperSource: helpers ? migrationHelperSource : undefined,
     tsContent,
   };
 }

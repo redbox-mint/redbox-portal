@@ -1,0 +1,208 @@
+import assert from 'node:assert/strict';
+import { consoleLogger as logger, jsonataCompile } from '@researchdatabox/sails-ng-common';
+import {
+  MigrationV4ToV5FormConfigVisitor,
+  migrateFormConfigVerify,
+  migrationReport,
+  linkMigrationWorkflow,
+} from '../../src';
+const Field = require('../resources/v4-migration/field-base.cjs');
+const text = (name: string, d: any = {}) => ({ class: 'TextField', definition: { name, ...d } });
+async function migrate(fields: any[], options: any = {}, overrides: any = { version: 1 }) {
+  const visitor = new MigrationV4ToV5FormConfigVisitor(logger);
+  visitor.overrides = overrides;
+  const form = JSON.parse(JSON.stringify(await visitor.start({ data: { name: 'draft', fields, ...options } })));
+  await migrateFormConfigVerify(form, logger);
+  return { form, graph: visitor.graph, report: migrationReport(visitor.graph, overrides) };
+}
+describe('Phase 3 v4.6.1 validation and components', () => {
+  for (const action of ['setRequired', 'setRequiredAndClearValueOnFalse', 'setRequiredIfDependenciesHaveValue']) {
+    it('matches ' + action + ' on changes', async () => {
+      const dependencies = action === 'setRequiredIfDependenciesHaveValue';
+      const names = dependencies ? ['driver', 'other'] : ['driver'];
+      const subscribe = Object.fromEntries(names.map(name => [name, { changed: [{ action, dataAsArray: true }] }]));
+      const current: any = { out: 'old' };
+      const target = text('out', { required: true, subscribe, requiredIfHasValue: names });
+      const legacy = new Field({
+        ...target.definition,
+        value: 'old',
+        fieldMap: { _rootComp: { getFieldValue: (name: string) => current[name] } },
+      });
+      const { form, report } = await migrate([...names.map(n => text(n)), target]);
+      assert(
+        report.rules.every(r => r.status === 'converted'),
+        JSON.stringify(report.rules)
+      );
+      const out = form.componentDefinitions.find((c: any) => c.name === 'out');
+      assert.deepEqual(out.model.config.validators, []);
+      const rule = form.validators[0];
+      assert.deepEqual(rule.targetField.dataModel, ['out']);
+      assert.equal(rule.config.rawFormValue, true);
+      for (const driver of [true, false, 0, '', '  ', null, [], {}, ['a'], undefined]) {
+        current.driver = driver;
+        current.out = 'old';
+        legacy.formModel.setValue('old');
+        legacy.fire('driver', 'changed', driver);
+        for (const { config } of out.expressions ?? [])
+          current.out = await jsonataCompile(config.template).evaluate({ formData: current });
+        assert.deepEqual(current.out, legacy.formModel.value);
+        assert.equal(
+          await jsonataCompile(rule.config.expression).evaluate({
+            current: { ...current, out: '' },
+            changed: [true, false],
+          }),
+          !legacy.required
+        );
+      }
+    });
+  }
+  it('diagnoses row and timing dependent required rules', async () => {
+    const { report } = await migrate([
+      text('driver'),
+      text('out', {
+        requiredIfHasValue: ['driver', 'missing'],
+        subscribe: { driver: { changed: [{ action: 'setRequiredIfDependenciesHaveValue' }] } },
+      }),
+    ]);
+    assert.equal(report.rules[0].status, 'unsupported');
+  });
+  it('matches invalid-form bypass and links only the destination policy', async () => {
+    for (const skipValidationOnSave of [true, false, undefined])
+      for (const disableValidation of [true, false, undefined]) {
+        const button = {
+          class: 'SaveButton',
+          compClass: 'SaveButtonComponent',
+          definition: { name: 'save', disableValidation },
+        };
+        const source = await migrate(
+          [button, { ...button, definition: { ...button.definition, name: 'send', targetStep: 'review' } }],
+          { skipValidationOnSave }
+        );
+        const dest = await migrate([text('required', { required: true })], { name: 'review-form' });
+        const [save, send] = source.form.componentDefinitions.map((c: any) => c.component.config);
+        const skip = Field.bypassesInvalid(skipValidationOnSave, disableValidation);
+        assert.deepEqual(save.enabledValidationGroups, [skip ? 'none' : 'all']);
+        assert.equal(!!save.forceSave, skip);
+        if (skip) assert.deepEqual(source.form.validationOperations[save.operation].enabledValidationGroups, ['none']);
+        assert(!source.form.validationOperations?.[send.operation]);
+        assert(source.report.warnings.some(w => w.id.endsWith('/transition')));
+        linkMigrationWorkflow([source, dest], [{ name: 'review', config: { form: 'review-form' } }]);
+        assert.deepEqual(dest.form.validationOperations[send.operation], {
+          enabledValidationGroups: save.enabledValidationGroups,
+          allowedTargetSteps: ['review'],
+        });
+        await migrateFormConfigVerify(dest.form, logger);
+      }
+  });
+  it('maps aliases, boolean and tree controls, content, omissions and gaps', async () => {
+    const classes = [
+      'HiddenValue',
+      'HtmlRaw',
+      'WorkspaceSelectorField|WorkspaceSelectorFieldComponent',
+      'Toggle|ToggleComponent',
+      'TreeSelector|TreeSelectorComponent',
+      'NotInFormField|TextBlockComponent',
+      'AnchorOrButton|TextBlockComponent',
+      'Spacer',
+      'EventHandler',
+      'RecordPermissionsField',
+      'AsynchField',
+      'ActionButton',
+      'PageTitle',
+    ];
+    const fields = classes.map((key, i) => {
+      const [kind, compClass] = key.split('|');
+      return {
+        class: kind,
+        compClass,
+        definition: {
+          name: 'item' + i,
+          ...(i === 3
+            ? { value: true }
+            : i === 4
+              ? { vocabId: 'tree', value: [{ notation: 'a', label: 'A', name: 'a - A' }] }
+              : { value: 'sample' }),
+        },
+      };
+    });
+    const { form, report } = await migrate(fields);
+    const controls = form.componentDefinitions.filter((c: any) => c.name.startsWith('item'));
+    assert.deepEqual(
+      controls.map((c: any) => c.component.class),
+      [
+        'SimpleInputComponent',
+        'ContentComponent',
+        'WorkspaceSelectorComponent',
+        'CheckboxInputComponent',
+        'CheckboxTreeComponent',
+        'ContentComponent',
+        'ContentComponent',
+      ]
+    );
+    assert.equal(controls[0].component.config.type, 'hidden');
+    assert.equal(controls[3].component.config.booleanMode, true);
+    assert.equal(controls[3].model.config.defaultValue, Field.setToggle(fields[3].definition, true));
+    assert.equal(controls[4].component.config.vocabRef, 'tree');
+    assert.deepEqual(controls[4].model.config.defaultValue, Field.treeValue(fields[4].definition));
+    for (const index of [1, 5, 6]) assert.equal(controls[index].component.config.content, 'sample');
+    assert.equal(report.rules.filter(r => r.status === 'unsupported').length, 4);
+    assert.equal(report.rules.filter(r => r.status === 'converted').length, 2);
+  });
+  it('accounts for tab and group omissions without shifting following bindings', async () => {
+    const { nested } = require('../resources/v4-migration/fixtures.cjs');
+    const fields = structuredClone(nested.fields);
+    const tab = fields[0].definition.fields[0].definition.fields;
+    tab[0].definition.fields.unshift({ class: 'Spacer' });
+    tab.unshift({ class: 'Spacer' }, { class: 'EventHandler' });
+    const { graph, report } = await migrate(fields);
+    assert.equal(report.rules.filter(r => r.kind === 'component').length, 3);
+    assert.deepEqual(graph.resolve('email', 'edit')[0].bindings[0].dataModel, ['person', 'email']);
+  });
+  it('diagnoses scalar property reads before emitting a partial clear or validator', async () => {
+    const changed = [
+      { action: 'utilityService.getPropertyFromObject', field: 'missing' },
+      { action: 'setRequiredAndClearValueOnFalse' },
+    ];
+    const { form, report } = await migrate([text('driver'), text('out', { subscribe: { driver: { changed } } })]);
+    assert.equal(report.rules.length, 2);
+    assert(report.rules.every(r => r.status === 'unsupported'));
+    assert(!form.validators.length);
+    assert(!form.componentDefinitions[1].expressions?.length);
+  });
+  it('retains role restrictions, skips view-only buttons and rejects conflicting destination policies', async () => {
+    const button = { class: 'SaveButton', roles: ['Editors'], definition: { name: 'save', disableValidation: true } };
+    const source = await migrate(
+      [
+        button,
+        { ...button, viewOnly: true, definition: { name: 'view', operation: 'view' } },
+        { ...button, definition: { name: 'send', targetStep: 'review', operation: 'send' } },
+      ],
+      { skipValidationOnSave: false }
+    );
+    assert.deepEqual(source.form.validationOperations.draft.roles, ['Editors']);
+    assert(!source.form.validationOperations.view);
+    const dest = await migrate([], { name: 'review-form' }, { version: 1, validationOperations: { send: ['none'] } });
+    assert.throws(
+      () => linkMigrationWorkflow([source, dest], [{ name: 'review', config: { form: 'review-form' } }]),
+      /Conflicting/
+    );
+  });
+  it('redirects related metadata to an explicit selector without duplicating behaviours', async () => {
+    const { metadata } = require('../resources/v4-migration/fixtures.cjs');
+    const { form, report } = await migrate(
+      [...metadata.fields, text('second')],
+      {},
+      { version: 1, relatedSources: { '/first': '/second' } }
+    );
+    assert.equal(form.behaviours.filter((b: any) => b.condition === '/second::field.value.changed').length, 1);
+    assert(report.rules.some(r => r.status === 'overridden'));
+  });
+  it('reports non-portable tree and toggle configuration and unknown classes', async () => {
+    const { report } = await migrate([
+      { class: 'TreeSelector', definition: { name: 'tree', treeNodes: [{ id: 1 }] } },
+      { class: 'Toggle', definition: { name: 'toggle', valueCheck: 'one', checkedWhen: 'two' } },
+      { class: 'Unknown', definition: { name: 'unknown' } },
+    ]);
+    assert.equal(report.rules.filter(r => r.status === 'unsupported').length, 3);
+  });
+});

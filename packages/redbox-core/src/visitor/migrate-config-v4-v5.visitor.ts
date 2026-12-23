@@ -1,3 +1,4 @@
+import { migrateSaveOperations } from './migration-save';
 import { reusableFormDefinitions } from '../config/reusableFormDefinitions.config';
 import { synthesiseRules } from './migration-rules';
 import { LegacyFormGraph, MigrationOverrides } from './migration-contracts';
@@ -378,6 +379,10 @@ const formConfigV4ToV5Mapping: { [v4ClassName: string]: { [v4CompClassName: stri
     },
   },
   HiddenValue: {
+    '': {
+      componentClassName: SimpleInputComponentName,
+      modelClassName: SimpleInputModelName,
+    },
     HiddenValueComponent: {
       componentClassName: SimpleInputComponentName,
       modelClassName: SimpleInputModelName,
@@ -389,6 +394,9 @@ const formConfigV4ToV5Mapping: { [v4ClassName: string]: { [v4CompClassName: stri
     },
   },
   HtmlRaw: {
+    '': {
+      componentClassName: ContentComponentName,
+    },
     HtmlRawComponent: {
       componentClassName: ContentComponentName,
     },
@@ -454,6 +462,9 @@ const formConfigV4ToV5Mapping: { [v4ClassName: string]: { [v4CompClassName: stri
     },
   },
   SaveButton: {
+    SaveButtonComponent: {
+      componentClassName: SaveButtonComponentName,
+    },
     '': {
       componentClassName: SaveButtonComponentName,
     },
@@ -466,6 +477,7 @@ const formConfigV4ToV5Mapping: { [v4ClassName: string]: { [v4CompClassName: stri
   },
   // TODO: Should anchor or button be a different component?
   AnchorOrButton: {
+    TextBlockComponent: { componentClassName: ContentComponentName },
     '': {
       componentClassName: SaveButtonComponentName,
     },
@@ -490,6 +502,15 @@ const formConfigV4ToV5Mapping: { [v4ClassName: string]: { [v4CompClassName: stri
       componentClassName: ReusableComponentName,
     },
   },
+  Toggle: {
+    '': { componentClassName: 'CheckboxInputComponent', modelClassName: 'CheckboxInputModel' },
+    ToggleComponent: { componentClassName: 'CheckboxInputComponent', modelClassName: 'CheckboxInputModel' },
+  },
+  TreeSelector: {
+    '': { componentClassName: CheckboxTreeComponentName, modelClassName: CheckboxTreeModelName },
+    TreeSelectorComponent: { componentClassName: CheckboxTreeComponentName, modelClassName: CheckboxTreeModelName },
+  },
+  NotInFormField: { TextBlockComponent: { componentClassName: ContentComponentName } },
   ANDSVocab: {
     '': {
       componentClassName: CheckboxTreeComponentName,
@@ -583,6 +604,7 @@ const formConfigV4ToV5Mapping: { [v4ClassName: string]: { [v4CompClassName: stri
     },
   },
   WorkspaceSelectorField: {
+    WorkspaceSelectorFieldComponent: { componentClassName: WorkspaceSelectorComponentName },
     '': { componentClassName: WorkspaceSelectorComponentName },
     WorkspaceSelectorComponent: { componentClassName: WorkspaceSelectorComponentName },
   },
@@ -705,6 +727,27 @@ export class MigrationV4ToV5FormConfigVisitor extends FormConfigVisitor {
     this.v5FormConfig = new FormConfig();
     this.migratedFields.clear();
     this.graph = new LegacyFormGraph(_cloneDeep(this.v4FormConfig));
+    // Structural overrides address the original indexed paths, before names and pointers change.
+    const unused = new Set(Object.keys(this.overrides.classes ?? {}));
+    for (const path of [...Object.keys(this.overrides.fields ?? {}), ...(this.overrides.omissions ?? [])])
+      if (!this.graph.fields.has(path)) throw Error('Unknown legacy field ' + path);
+    for (const { path, raw } of this.graph.fields.values()) {
+      const field = _get(this.v4FormConfig, path.slice(1).split('/')) as any;
+      const alias = Object.hasOwn(this.overrides.classes ?? {}, raw.class)
+        ? this.overrides.classes![raw.class]
+        : undefined;
+      const name = this.overrides.fields?.[path];
+      if (alias) {
+        if (alias.split('|').length > 2) throw Error('Invalid class mapping ' + alias);
+        unused.delete(raw.class);
+        [field.class, field.compClass = ''] = alias.split('|');
+        if (!this.mapV4ToV5(field).componentClassName) throw Error('Unknown class mapping ' + alias);
+      }
+      if (name) (field.definition ??= {}).name = name;
+      if (name || alias)
+        this.graph.outcomes.set(path + '/component', { status: 'overridden', reason: 'Explicit component mapping' });
+    }
+    if (unused.size) throw Error('Unused classes: ' + [...unused]);
     this.v5FormConfig.debugValue = true;
     this.v4FormPath = [];
 
@@ -718,6 +761,7 @@ export class MigrationV4ToV5FormConfigVisitor extends FormConfigVisitor {
     await attachmentVisitor.start(this.v5FormConfig);
     synthesiseRules(this.graph, this.migratedFields, this.v5FormConfig, this.overrides, new FormOverride(this.logger));
 
+    migrateSaveOperations(this.graph, this.migratedFields, this.v5FormConfig, this.overrides);
     return this.v5FormConfig;
   }
 
@@ -1321,10 +1365,6 @@ export class MigrationV4ToV5FormConfigVisitor extends FormConfigVisitor {
       // this.logger.info(`Processing '${item.class}': with ${fields.length} fields at ${JSON.stringify(this.v4FormPath)}.`);
       for (let index = 0; index < fields.length; index++) {
         const childField = fields[index];
-        if (childField?.class === 'Spacer' || childField?.compClass === 'SpacerComponent') {
-          continue;
-        }
-
         const v4FormPathMore = ['definition', 'fields', index.toString()];
         if (this.shouldOmitLegacyField(childField, v4FormPathMore)) {
           continue;
@@ -1946,6 +1986,8 @@ export class MigrationV4ToV5FormConfigVisitor extends FormConfigVisitor {
     const field = this.getV4Data();
     item.config = new CheckboxInputFieldModelConfig();
     this.sharedPopulateFieldModelConfig(item.config, field);
+    if (field.class === 'Toggle' && !this.isRepeatableElementTemplateDescendant())
+      item.config.defaultValue = field.definition?.value || false;
   }
 
   /**
@@ -1954,7 +1996,9 @@ export class MigrationV4ToV5FormConfigVisitor extends FormConfigVisitor {
    */
   protected isLegacyNoOptionToggle(field: Record<string, unknown>): boolean {
     const definition = (field?.definition ?? {}) as Record<string, unknown>;
-    return definition.controlType === 'checkbox' && this.migrateOptions(field).length === 0;
+    return (
+      field.class === 'Toggle' || (definition.controlType === 'checkbox' && this.migrateOptions(field).length === 0)
+    );
   }
 
   async visitCheckboxInputFormComponentDefinition(item: CheckboxInputFormComponentDefinitionOutline): Promise<void> {
@@ -2492,6 +2536,50 @@ export class MigrationV4ToV5FormConfigVisitor extends FormConfigVisitor {
     const v4ClassName = `${field?.class ?? ''}`.trim();
     const v4CompClassName = `${field?.compClass ?? ''}`.trim();
     const definition = (field?.definition ?? {}) as Record<string, unknown>;
+    const path = '/' + [...this.v4FormPath, ...(v4FormPathMore ?? [])].join('/');
+    const omitted = this.overrides.omissions?.includes(path);
+    if (
+      v4ClassName === 'Toggle' &&
+      (definition.modifies ||
+        (definition.valueCheck && definition.checkedWhen) ||
+        (definition.value && typeof definition.value !== 'boolean'))
+    ) {
+      this.graph.outcomes.set(path + '/component', {
+        status: 'unsupported',
+        reason:
+          'Toggle requires a custom value comparison or confirmation. Implement its edit-mode behaviour explicitly.',
+      });
+    }
+    if (
+      v4ClassName === 'TreeSelector' &&
+      ((definition.value != null && !Array.isArray(definition.value)) ||
+        definition.treeNodes ||
+        definition.disableCheckboxRegexEnabled ||
+        (!definition.vocabId && !definition.vocabRef) ||
+        (Array.isArray(definition.value) &&
+          definition.value.some(
+            v =>
+              !v?.notation ||
+              !v?.label ||
+              !v?.name ||
+              Object.keys(v).some(k => !['notation', 'label', 'name', 'genealogy'].includes(k))
+          )))
+    ) {
+      this.graph.outcomes.set(path + '/component', {
+        status: 'unsupported',
+        reason:
+          'TreeSelector requires a vocabulary and notation, label, name selections. Convert custom nodes and selection properties before use.',
+      });
+    }
+    const intentional = ['Spacer', 'EventHandler'].includes(v4ClassName) || v4CompClassName === 'SpacerComponent';
+    const gap = ['RecordPermissionsField', 'AsynchField', 'ActionButton', 'PageTitle'].includes(v4ClassName);
+    if (omitted || intentional || gap) {
+      this.graph.outcomes.set(path + '/component', {
+        status: omitted ? 'overridden' : gap ? 'unsupported' : 'converted',
+        reason: gap && !omitted ? 'Missing v5 component for ' + v4ClassName : 'Intentionally omitted ' + v4ClassName,
+      });
+      return true;
+    }
     const isLegacyParameterRetriever =
       v4ClassName === 'ParameterRetriever' || v4CompClassName === 'ParameterRetrieverComponent';
     const isLegacyRenderCompleteMarker =
@@ -2617,8 +2705,8 @@ export class MigrationV4ToV5FormConfigVisitor extends FormConfigVisitor {
 
     currentData.constraints.authorization = {};
     currentData.constraints.authorization.allowRoles = [];
-    const roles = Array.isArray(field?.roles) ? field.roles : [];
-    if (roles.length > 0) {
+    const roles = Array.isArray(field?.roles) ? field.roles : definition.roles;
+    if (Array.isArray(roles) && roles.length > 0) {
       currentData.constraints.authorization.allowRoles.push(...(roles as string[]));
     }
 
@@ -2630,6 +2718,11 @@ export class MigrationV4ToV5FormConfigVisitor extends FormConfigVisitor {
 
     const formComponentClass = this.formComponentMap?.get(componentClassName);
     if (!componentClassName || !formComponentClass) {
+      const path = '/' + [...this.v4FormPath, ...(more ?? [])].join('/');
+      this.graph.outcomes.set(path + '/component', {
+        status: 'unsupported',
+        reason: 'No component mapping for ' + field.class + '|' + (field.compClass ?? ''),
+      });
       currentData.component.class = ContentComponentName;
       currentData.layout = { class: DefaultLayoutName, config: {} };
       currentData.model = undefined;

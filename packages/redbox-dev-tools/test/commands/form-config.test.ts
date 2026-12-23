@@ -95,7 +95,7 @@ describe('form-config commands', () => {
     } finally {
       cached.exports = core;
     }
-    const emitted = JSON.parse(fs.readFileSync(output, 'utf8').split('const formConfig = ')[1].split(' as unknown as')[0]);
+    const emitted = JSON.parse(fs.readFileSync(output, 'utf8').split('const formConfig = ')[1].split(';\nexport default formConfig')[0]);
     expect(emitted.componentDefinitions[0].name).to.equal('contributor_ci');
     require('node:assert/strict').deepEqual(verified, emitted);
   });
@@ -119,6 +119,39 @@ describe('form-config commands', () => {
     expect(fs.readFileSync(output, 'utf8')).to.contain('/second::field.value.changed');
     expect(JSON.parse(fs.readFileSync(report, 'utf8')).rules.map((rule: any) => rule.status))
       .to.deep.equal(['overridden', 'overridden']);
+  });
+
+  it('type checks both deterministic emitters and evaluates shared helpers to the verified form', async function () {
+    this.timeout(30000);
+    const input = path.join(tempRoot, 'legacy.js');
+    const overrides = path.join(tempRoot, 'overrides.json');
+    fs.writeFileSync(input, `module.exports = {name:'sample',fields:[
+      {class:'Custom',definition:{name:'driver'}},
+      {class:'TextField',definition:{name:'title',disabledExpression:'custom()',visibilityCriteria:'yes',
+        subscribe:{driver:{onValueUpdate:[{action:'setVisibility'}]}}}},
+      {class:'TextField',definition:{name:'out',subscribe:{driver:{changed:[{action:'custom'}]}}}},
+      {class:'PageTitle',definition:{name:'omit'}}
+    ]}`);
+    fs.writeFileSync(overrides, JSON.stringify({version:1,classes:{Custom:'TextField'},fields:{'/fields/1':'renamed'},
+      omissions:['/fields/3'], expressions:{'/renamed':{disabled:'true'},'/out':{value:'formData.driver'}},
+      validationGroups:{custom:'all'},validationOperations:{check:['custom']}}));
+    const files = ['default.ts', 'builders.ts'].map(name => path.join(tempRoot,name));
+    for (const file of files) {
+      const args = ['node','cli','migrate-form-config','-i',input,'-o',file,'--overrides',overrides];
+      if (file === files[1]) args.push('--helpers');
+      await buildProgram().parseAsync(args);
+      const first = fs.readFileSync(file,'utf8');
+      await buildProgram().parseAsync(args);
+      expect(fs.readFileSync(file,'utf8')).to.equal(first);
+    }
+    const source = fs.readFileSync(files[1],'utf8');
+    for (const fn of ['visibilityExpression','modelValueExpression','disabledExpression']) expect(source).to.include(fn+'(');
+    const compiled = spawnSync(process.execPath,[require.resolve('typescript/bin/tsc'),'--noEmit','--skipLibCheck',
+      '--module','commonjs','--target','es2022',...files],{encoding:'utf8'});
+    expect(compiled.status,compiled.stdout+compiled.stderr).to.equal(0);
+    const plain = require(files[0]).default;
+    expect(plain.validationOperations.check.enabledValidationGroups).to.deep.equal(['custom']);
+    expect(require(files[1]).default).to.deep.equal(plain);
   });
 
   it('writes both reports with acknowledged warnings and evicts shared legacy modules', async () => {
@@ -158,8 +191,8 @@ describe('form-config commands', () => {
       const content = fs.readFileSync(outputPath, 'utf8');
       expect(content).to.contain("import { FormConfigFrame } from '@researchdatabox/sails-ng-common';");
       expect(content).to.contain('const formConfig = ');
-      expect(content).to.contain(' as unknown as FormConfigFrame;');
-      expect(content).to.contain('export default formConfig;');
+      expect(content).to.contain(' as FormConfigFrame;');
+      expect(content).to.contain('export default formConfig as FormConfigFrame;');
 
       const migratedConfig = loadTs(module, outputPath).default;
       const heading = migratedConfig.componentDefinitions.find(

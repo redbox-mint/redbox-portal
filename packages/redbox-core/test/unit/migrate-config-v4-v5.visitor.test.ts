@@ -1,4 +1,6 @@
 import path from 'path';
+import fs from 'node:fs';
+import { execFileSync } from 'node:child_process';
 import jsonata from 'jsonata';
 import {
   MigrationV4ToV5FormConfigVisitor,
@@ -55,6 +57,32 @@ describe('Migrate v4 to v5 Visitor', async () => {
 
         await migrateFormConfigVerify(actual.migrated, testingLogger);
       });
+    });
+
+    it('type checks both emitters on complete legacy forms after round-trip verification', async function () {
+      this.timeout(30000);
+      const dir = fs.mkdtempSync(path.join(__dirname, 'migration-'));
+      try {
+        const files: string[] = [];
+        for (const name of ['test-only-dataRecord-1.0-draft', 'test-only-tab-citation-1.0']) {
+          const input = path.resolve(relPath, 'support/ng19-forms-migration/inputFiles', name + '.js');
+          for (const helpers of [false, true]) {
+            const visitor = new MigrationV4ToV5FormConfigVisitor(testingLogger);
+            const result = await migrateFormConfigFile(visitor, input, 'esm', helpers);
+            await migrateFormConfigVerify(JSON.parse(JSON.stringify(result.migrated)), testingLogger);
+            if (result.helperSource) fs.writeFileSync(path.join(dir, '_helpers.ts'), result.helperSource);
+            const file = path.join(dir, name + '-' + helpers + '.ts');
+            fs.writeFileSync(file, result.tsContent);
+            files.push(file);
+          }
+        }
+        execFileSync(process.execPath, [
+          require.resolve('typescript/bin/tsc'), '--noEmit', '--skipLibCheck', '--target', 'es2022',
+          '--module', 'commonjs', ...files,
+        ], { stdio: 'inherit' });
+      } finally {
+        fs.rmSync(dir, { recursive: true, force: true });
+      }
     });
 
     // Data classification to question tree migration tests.

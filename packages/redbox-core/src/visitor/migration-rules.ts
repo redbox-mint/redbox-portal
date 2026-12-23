@@ -45,13 +45,13 @@ export function synthesiseRules(
   reusable: FormOverride
 ) {
   const rules = migrationReport(graph, { version: 1 }, true).rules;
-  const pipelines = synthesisePipelines(graph, components, form, rules, f => eligibilityFor(graph, f));
+  const pipelines = synthesisePipelines(graph, components, form, rules, overrides, f => eligibilityFor(graph, f));
   const changes = new Map<LegacyField, LegacyField[]>();
   const guards = new Map<LegacyField, string>();
   const gates = new Map<string, Config[]>();
   const unused = new Set(Object.keys(overrides.selectors ?? {}).map(p => 'selector:' + p));
   for (const [pointer, expressions] of Object.entries(overrides.expressions ?? {})) {
-    for (const key of Object.keys(expressions)) unused.add(key + ':' + pointer);
+    for (const key of Object.keys(expressions)) if (key !== 'value') unused.add(key + ':' + pointer);
   }
   const visibilitySubscribers = new Set<LegacyField>();
   for (const field of graph.fields.values()) {
@@ -326,10 +326,11 @@ export function synthesiseRules(
     const required = pipelines.required.get(f);
     if (!parents.length && !required) continue;
     const drivers = [...new Set(parents.flatMap(a => changes.get(a) ?? []))];
-    if (required && !drivers.includes(required.source)) drivers.push(required.source);
+    for (const source of required?.sources ?? []) if (!drivers.includes(source)) drivers.push(source);
     const changeDrivers = drivers.map(driver => primary(driver)!.dataModel);
     const driverDefaults = drivers.map(driver => {
       const item = components.get(driver.path);
+      if (driver.raw.class === 'Toggle') return item?.model.config.defaultValue ?? false;
       if (item?.component.class !== DropdownInputComponentName)
         return definition(driver).value ?? definition(driver).defaultValue ?? null;
       return initialDropdownSelection(item.model.config.defaultValue, item.component.config);
@@ -392,9 +393,9 @@ export function synthesiseRules(
       }
     }
     const requiredWhen = required
-      ? '($changed[' +
-        drivers.indexOf(required.source) +
-        ']=true ? ' +
+      ? '(' +
+        required.sources.map(source => '$changed[' + drivers.indexOf(source) + ']=true').join(' or ') +
+        ' ? ' +
         required.predicate +
         ' : ' +
         !!definition(f).required +

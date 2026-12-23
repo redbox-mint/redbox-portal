@@ -314,3 +314,4 @@ export type { EmailRenderContext } from './services/EmailService';
 export { MongoRecordCollectionProvider, compileCollectionPipeline } from './record-graphql/mongo';
 export type { GridStorageRequest, GridStoragePage, RecordCollectionStorage } from './record-graphql/grid-types';
 export * from './visitor/migration-contracts';
+export * from './visitor/migration-save';

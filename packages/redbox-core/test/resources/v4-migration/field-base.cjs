@@ -17,7 +17,7 @@
 // with this program; if not, write to the Free Software Foundation, Inc.,
 // 51 Franklin Street, Fifth Floor, Boston, MA 02110-1301 USA.
 // Extracted from v4.6.1:angular-legacy/shared/form/field-base.ts
-// Lines 173–183, 245–396, 464–543, 571–573, 665–683, 738–871. Only Angular infrastructure is stubbed.
+// Lines 173–183, 245–396, 464–543, 571–573, 650–698, 738–871. Only Angular infrastructure is stubbed.
 const _ = require('lodash');
 const Validators = { required: function required() {} };
 class Field {
@@ -315,6 +315,21 @@ class Field {
       return data;
     }
   }
+  setRequiredAndClearValueOnFalse(flag) {
+    this.required = flag;
+    if (flag) {
+      this.validators = Validators.required;
+      this.formModel.setValidators(this.validators);
+    } else {
+      if (_.isFunction(this.validators) && _.isEqual(this.validators, Validators.required)) {
+        this.validators = null;
+      }
+      this.formModel.clearValidators();
+      this.formModel.setValue(null);
+      this.value = null;
+    }
+  }
+
   setRequired(flag) {
     this.required = flag;
     if (flag) {
@@ -323,7 +338,7 @@ class Field {
       if (_.isFunction(this.validators) && _.isEqual(this.validators, Validators.required)) {
         this.validators = null;
       } else {
-        _.remove(this.validators, v => {
+        _.remove(this.validators, (v) => {
           return _.isEqual(v, Validators.required);
         });
       }
@@ -333,6 +348,21 @@ class Field {
     } else {
       this.formModel.clearValidators();
     }
+  }
+
+  setRequiredIfDependenciesHaveValue(data) {
+    let retVal = false;
+    _.each(this.requiredIfHasValue, (name) => {
+      const depVal = this.fieldMap._rootComp.getFieldValue(name);
+      let hasVal = false;
+      if (_.isArrayLike(depVal)) {
+        hasVal = !_.isEmpty(depVal);
+      } else {
+        hasVal = !_.isUndefined(depVal) && !_.isNull(depVal);
+      }
+      retVal = retVal || hasVal;
+    });
+    this.setRequired(retVal);
   }
   setProp(change, config) {
     if (config['debug']) {
@@ -462,3 +492,18 @@ class Field {
   }
 }
 module.exports = Field;
+
+// v4.6.1 dmp-form.component.ts:469–477, short circuits before checking an invalid form.
+// field-simple.component.ts:779 passes disableValidation as forceValidate.
+Field.bypassesInvalid = function (skipValidationOnSave, forceValidate = false) {
+  if (skipValidationOnSave && (_.isUndefined(forceValidate) || _.isNull(forceValidate) || !forceValidate)) return true;
+  if (skipValidationOnSave === false && forceValidate === true) return true;
+  return false;
+};
+// v4.6.1 field-simple.ts Toggle.setToggle
+Field.setToggle = function (options, editMode) {
+  if (options.valueCheck && options.checkedWhen && editMode) return options.valueCheck === options.checkedWhen;
+  return options.value || false;
+};
+// v4.6.1 field-tree-selector.component.ts TreeSelectorField constructor and setEmptyValue.
+Field.treeValue = options => options.value || [];

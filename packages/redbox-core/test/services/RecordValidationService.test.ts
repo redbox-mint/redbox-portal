@@ -2352,6 +2352,40 @@ describe('RecordValidationService', function () {
     });
   });
 
+  it('enforces migrated conditional validation on strict saves and the destination operation, bypassing only draft saves', async function () {
+    (global as any).sails.config.validators = { definitions: formValidatorsSharedDefinitions };
+    const { MigrationV4ToV5FormConfigVisitor, linkMigrationWorkflow, migrateFormConfigVerify } = require('../../src');
+    const logger = require('@researchdatabox/sails-ng-common').consoleLogger;
+    const migrate = async (name: string, fields: unknown[]) => {
+      const visitor = new MigrationV4ToV5FormConfigVisitor(logger);
+      const form = await visitor.start({ data: { name, type: 'dataset', skipValidationOnSave: false, fields } });
+      return { form: JSON.parse(JSON.stringify(form)), graph: visitor.graph };
+    };
+    const conditional = [
+      { class: 'TextField', definition: { name: 'driver' } },
+      { class: 'TextField', definition: { name: 'answer', required: true,
+        subscribe: { driver: { changed: [{ action: 'setRequired' }] } } } },
+    ];
+    const source = await migrate('dataset-2.4-draft', [...conditional,
+      { class: 'SaveButton', definition: { name: 'draft', disableValidation: true } },
+      { class: 'SaveButton', definition: { name: 'submit', targetStep: 'review' } },
+    ]);
+    const destination = await migrate('dataset-2.4-review', conditional);
+    linkMigrationWorkflow([source, destination], [{ name: 'review', config: { form: destination.form.name } }]);
+    const [draft, submit] = source.form.componentDefinitions.slice(2, 4).map((item: any) => item.component.config.operation);
+    for (const [operation, driver, count] of [[draft, 'yes', 0], [undefined, 'yes', 1], [undefined, '', 0], [submit, 'yes', 1], [submit, '', 0]]) {
+      const transition = operation === submit;
+      const form = transition ? destination.form : source.form;
+      await migrateFormConfigVerify(form, logger);
+      const fixture = createRecordValidationFixture({ mode: 'enforce', form, candidate: { metadata: { driver, answer: '' } } });
+      const { constructForm: _construct, executeValidators: _execute, ...dependencies } = fixture.dependencies;
+      const result = requireResolved(await new Services.RecordValidation(dependencies).resolve({
+        ...fixture.request, validationOperation: operation, ...(transition && { writeKind: 'transition' as const, targetStep: 'review' }),
+      }));
+      expect(result.blockingErrors.length).to.equal(count);
+    }
+  });
+
   it('runs migrated visibility guards and keeps selector-disabled required fields blocking', async function () {
     (global as any).sails.config.validators = { definitions: formValidatorsSharedDefinitions };
     const { MigrationV4ToV5FormConfigVisitor } = require('../../src');
