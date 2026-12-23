@@ -26,7 +26,7 @@ decodeUrl toMillis fromMillis clone now millis`.split(/\s+/)
 );
 for (const name of JSONATA_CUSTOM_FUNCTION_NAMES) builtins.add(name);
 
-function checkAst(value: unknown, scope = new Set<string>()) {
+export function checkAst(value: unknown, scope = new Set<string>()) {
   if (!value || typeof value !== 'object') return;
   const node = value as Record<string, any>;
   if (node.type === 'variable' && JSONATA_PROHIBITED_BINDING_NAMES.includes(node.value)) {
@@ -65,6 +65,9 @@ export async function verifyMigrationTemplates(templates: TemplateCompileInput[]
 // Collect references during extraction, then resolve forward references once all
 // component lineage paths are known. Never inspect arbitrary user data as config.
 export class MigrationTemplateVisitor extends TemplateFormConfigVisitor {
+  // The Angular view ready handler directly evaluates templated field-change
+  // expressions. A group transformed into content no longer has child pointers.
+  editPointers?: MigrationTemplateVisitor;
   private readonly staticPointers = new Set<string>();
   private readonly repeatablePointers: (string | null)[][] = [];
   private readonly repeatableModelPointers: (string | null)[][] = [];
@@ -113,6 +116,14 @@ export class MigrationTemplateVisitor extends TemplateFormConfigVisitor {
 
   protected override async extractExpressions(expressions?: FormExpressionsConfigFrame[]) {
     for (const { config } of expressions ?? []) {
+      if (
+        config?.runInViewMode &&
+        config.hasTemplate &&
+        config.runOnFormReady !== false &&
+        config.condition?.endsWith('::field.value.changed') &&
+        this.editPointers?.references.has(config.condition.split('::')[0])
+      )
+        continue;
       if ((config?.conditionKind ?? 'jsonpointer') === 'jsonpointer') this.condition(config?.condition);
     }
     await super.extractExpressions(expressions);

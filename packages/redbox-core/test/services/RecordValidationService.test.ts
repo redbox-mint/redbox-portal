@@ -2352,6 +2352,35 @@ describe('RecordValidationService', function () {
     });
   });
 
+  it('runs migrated visibility guards and keeps selector-disabled required fields blocking', async function () {
+    (global as any).sails.config.validators = { definitions: formValidatorsSharedDefinitions };
+    const { MigrationV4ToV5FormConfigVisitor } = require('../../src');
+    const visitor = new MigrationV4ToV5FormConfigVisitor(require('@researchdatabox/sails-ng-common').consoleLogger);
+    const migrated = await visitor.start({ data: {
+      name: 'gated',
+      fields: [
+        { class: 'RelatedObjectSelector', definition: { name: 'selector' } },
+        { class: 'TextField', definition: { name: 'driver' } },
+        { class: 'TextField', definition: {
+          name: 'dependent', required: true, disabledExpression: '_.isEmpty(relatedRecordId)',
+        } },
+        { class: 'TextField', definition: {
+          name: 'conditional', required: true, maxLength: 3, visibilityCriteria: 'show',
+          subscribe: { driver: { onValueLoaded: [{ action: 'setVisibility' }] } },
+        } },
+      ],
+    } });
+    expect(migrated.behaviours[0].actions[0].config.properties[0].fieldPath).to.equal('/dependent');
+    for (const [driver, conditional, count] of [['hide', '', 1], ['show', '', 2], ['show', 'long', 2], ['show', 'ok', 1]]) {
+      const form = validationForm({ componentDefinitions: migrated.componentDefinitions, validators: migrated.validators });
+      const fixture = createRecordValidationFixture({ form, candidate: { metadata: { driver, conditional } } });
+      const { constructForm: _construct, executeValidators: _execute, ...dependencies } = fixture.dependencies;
+      const result = requireResolved(await new Services.RecordValidation(dependencies).resolve(fixture.request));
+      expect(result.blockingErrors.map(issue => issue.field)).to.include('dependent');
+      expect(result.blockingErrors.length).to.equal(count);
+    }
+  });
+
   it('keeps disabled required controls blocking without a migration validation gate', async function () {
     (global as any).sails.config.validators = { definitions: formValidatorsSharedDefinitions };
     const form = validationForm({

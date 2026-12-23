@@ -1,5 +1,6 @@
 import { reusableFormDefinitions } from '../config/reusableFormDefinitions.config';
-import { LegacyFormGraph } from './migration-contracts';
+import { synthesiseRules } from './migration-rules';
+import { LegacyFormGraph, MigrationOverrides } from './migration-contracts';
 import { cloneDeep as _cloneDeep, get as _get } from 'lodash';
 import {
   FormConfig,
@@ -697,10 +698,13 @@ export class MigrationV4ToV5FormConfigVisitor extends FormConfigVisitor {
   private readonly companions = new WeakSet<object>();
   private readonly reusableOverrides = new WeakSet<object>();
   graph = new LegacyFormGraph({});
+  overrides: MigrationOverrides = { version: 1 };
+  private readonly migratedFields = new Map<string, FormComponentDefinitionOutline>();
 
   async start(options: { data: unknown }): Promise<FormConfigOutline> {
     this.v4FormConfig = _cloneDeep(this.normaliseV4FormConfig(options.data));
     this.v5FormConfig = new FormConfig();
+    this.migratedFields.clear();
     this.graph = new LegacyFormGraph(_cloneDeep(this.v4FormConfig));
     this.v5FormConfig.debugValue = true;
     this.v4FormPath = [];
@@ -714,6 +718,7 @@ export class MigrationV4ToV5FormConfigVisitor extends FormConfigVisitor {
 
     const attachmentVisitor = new AttachmentFieldsVisitor(this.logger);
     await attachmentVisitor.start(this.v5FormConfig);
+    synthesiseRules(this.graph, this.migratedFields, this.v5FormConfig, this.overrides, new FormOverride(this.logger));
 
     return this.v5FormConfig;
   }
@@ -2829,6 +2834,7 @@ export class MigrationV4ToV5FormConfigVisitor extends FormConfigVisitor {
       }
       const angularComponentsJsonPointer = tokens.join('/');
       const companion = this.companions.has(item);
+      if (!companion) this.migratedFields.set(field.path, item);
       if (item.component.class === ReusableComponentName) {
         const expanded = new FormOverride(this.logger).applyOverridesReusable(
           [item as AvailableFormComponentDefinitionFrames], reusableFormDefinitions

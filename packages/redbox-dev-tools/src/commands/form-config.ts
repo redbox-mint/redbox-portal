@@ -59,8 +59,9 @@ export function registerMigrateFormConfigCommand(program: Command): void {
         const overrides = core.MigrationOverridesSchema.parse(options.overrides
           ? JSON.parse(fs.readFileSync(options.overrides, 'utf8')) : { version: 1 });
         for (const key of Object.keys(overrides)) {
-          if (!['version', 'acknowledgedWarnings'].includes(key)) throw new Error('Unsupported override: ' + key);
+          if (!['version', 'acknowledgedWarnings', 'selectors', 'expressions'].includes(key)) throw new Error('Unsupported override: ' + key);
         }
+        migrateVisitor.overrides = overrides;
         const migrated = await core.migrateFormConfigFile(migrateVisitor, inputPath, outputFormat);
 
         // Undefined overrides disappear in the emitted JSON and can change reusable component expansion.
@@ -72,7 +73,8 @@ export function registerMigrateFormConfigCommand(program: Command): void {
             (options.overrides && destinations.includes(path.resolve(options.overrides)))) {
           throw new Error('Input, output and report paths must be distinct');
         }
-        if (report.rules.length) console.warn(`${report.rules.length} legacy rules need review. Use --report-json or --report-md for details.`);
+        const review = report.rules.filter(rule => ['unsupported', 'best-effort'].includes(rule.status)).length;
+        if (review || report.warnings.some(w => !w.acknowledged)) console.warn(`${review} legacy rules need review. Check warnings. Use --report-json or --report-md for details.`);
         if (globalOptions.dryRun) {
           console.log('[dry-run] Migration completed; no file written.');
         } else {

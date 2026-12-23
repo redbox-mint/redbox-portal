@@ -85,6 +85,8 @@ export interface LegacyEdge {
 // Preserve the original definition, including ordered actions, publish maps, roles,
 // validation flags and own properties whose values cannot round-trip through JSON.
 export class LegacyFormGraph {
+  readonly outcomes = new Map<string, Pick<MigrationReport['rules'][number], 'status' | 'reason'>>();
+  readonly warnings = new Map<string, string>();
   readonly fields = new Map<string, LegacyField>();
   readonly byName = new Map<string, LegacyField[]>();
   readonly byId = new Map<string, LegacyField[]>();
@@ -194,7 +196,7 @@ export function migrationReport(
   redact = false
 ): MigrationReport {
   const rules: MigrationReport['rules'] = [];
-  const warnings = new Map([...graph.diagnostics('edit'), ...graph.diagnostics('view')]);
+  const warnings = new Map([...graph.diagnostics('edit'), ...graph.diagnostics('view'), ...graph.warnings]);
   for (const { path, raw, bindings, repeatableDescendant } of graph.fields.values()) {
     const pointer = bindings[0]?.pointer ?? null;
     for (const [prefix, owner] of [
@@ -214,12 +216,15 @@ export function migrationReport(
             : repeatableDescendant
               ? 'Repeatable row scope requires review'
               : 'Behavioural equivalence has not been established',
-          recipe: {
-            subscribe: 'Rebuild the ordered actions in a form behaviour and test each event in edit and view.',
-            publish: 'Map the published fields into a JSONata transform and check each subscriber.',
-            visibilityCriteria: 'Add a field.visible expression and gate all affected validators at form level.',
-            disabledExpression: 'Add a field.disabled expression and test server validation on save.',
-          }[kind],
+          ...graph.outcomes.get(id),
+          recipe: ['converted', 'overridden'].includes(graph.outcomes.get(id)?.status ?? '')
+            ? 'Verify the generated rule against saved records and edit events.'
+            : {
+                subscribe: 'Rebuild the ordered actions in a form behaviour and test each event in edit and view.',
+                publish: 'Map the published fields into a JSONata transform and check each subscriber.',
+                visibilityCriteria: 'Add a field.visible expression and gate all affected validators at form level.',
+                disabledExpression: 'Add a field.disabled expression and test server validation on save.',
+              }[kind],
         });
       }
       for (const kind of ['visibilityCriteria', 'disabledExpression'] as const) {
@@ -235,7 +240,10 @@ export function migrationReport(
         }
       }
       if (Object.hasOwn(owner, 'disabledExpression'))
-        warnings.set(path + '/disabled', 'Disabled fields may still block server validation.');
+        warnings.set(
+          path + '/disabled',
+          warnings.get(path + '/disabled') ?? 'Disabled fields may still block server validation.'
+        );
     }
     if (raw.class === 'RecordMetadataRetriever')
       warnings.set(path + '/relatedDisplay', 'Review relatedDisplay for transient display only.');

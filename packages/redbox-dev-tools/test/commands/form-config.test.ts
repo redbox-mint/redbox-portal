@@ -100,6 +100,27 @@ describe('form-config commands', () => {
     require('node:assert/strict').deepEqual(verified, emitted);
   });
 
+  it('applies Phase 1 selector and expression overrides before verification', async () => {
+    const input = path.join(tempRoot, 'legacy.js');
+    const output = path.join(tempRoot, 'output.ts');
+    const overrides = path.join(tempRoot, 'migration-overrides.json');
+    const report = path.join(tempRoot, 'report.json');
+    fs.writeFileSync(input, `module.exports = {name:'sample',fields:[
+      {class:'RelatedObjectSelector',definition:{name:'first'}},
+      {class:'RelatedObjectSelector',definition:{name:'second'}},
+      {class:'TextField',definition:{name:'title',disabledExpression:'_.isEmpty(relatedRecordId)'}},
+      {class:'TextField',definition:{name:'other',disabledExpression:'custom()'}}
+    ]}`);
+    fs.writeFileSync(overrides, JSON.stringify({
+      version: 1, selectors: { '/title': '/second' }, expressions: { '/other': { disabled: 'true' } },
+    }));
+    await buildProgram().parseAsync(['node', 'cli', 'migrate-form-config', '-i', input, '-o', output,
+      '--report-json', report, '--overrides', overrides]);
+    expect(fs.readFileSync(output, 'utf8')).to.contain('/second::field.value.changed');
+    expect(JSON.parse(fs.readFileSync(report, 'utf8')).rules.map((rule: any) => rule.status))
+      .to.deep.equal(['overridden', 'overridden']);
+  });
+
   it('writes both reports with acknowledged warnings and evicts shared legacy modules', async () => {
     const input = path.join(tempRoot, 'legacy.js');
     const output = path.join(tempRoot, 'output.ts');

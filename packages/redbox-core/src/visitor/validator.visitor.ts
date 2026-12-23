@@ -1301,14 +1301,22 @@ export class ValidatorFormConfigVisitor extends FormConfigVisitor {
       // Select the validators for this pass before preparing executable
       // configuration. In particular, an advisory-only JSONata expression
       // must not compile or execute during the blocking pass.
-      const filteredValidators = this.enabledValidators(validators);
+      // Generated form predicates use the same raw data model as Angular.
+      // Keep their evaluator local to this validation pass so it cannot retain
+      // a candidate record if a constructed form is validated again.
+      const filteredValidators = this.enabledValidators(validators).map(validator =>
+        validator.class === 'jsonata-expression' && validator.config?.['rawFormValue'] === true
+          ? { ...validator, config: { ...validator.config, evaluator: undefined } }
+          : validator
+      );
 
       // ensure jsonata-expression validators can be evaluated
       this.validatorSupport.assignJsonataEvaluators(
         filteredValidators,
         (validator: FormValidatorConfig, index: number): unknown => {
           const expr = validator?.config?.['expression']?.toString() ?? '';
-          return this.jsonataEvaluatorFactory(expr);
+          const evaluate = this.jsonataEvaluatorFactory(expr);
+          return validator.config?.['rawFormValue'] === true ? () => evaluate(structuredClone(value)) : evaluate;
         }
       );
 

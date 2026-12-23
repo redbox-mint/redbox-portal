@@ -26,7 +26,7 @@ import { ConfigModels, type ConfigModelInfo } from '../configmodels/ConfigModels
 import type { BrandingConfigurationDefaultsConfig } from '../config/brandingConfigurationDefaults.config';
 import { RESERVED_DASHBOARD_APP_CONFIG_KEYS } from './DashboardConfigService';
 import type { AuthorizedDomainsEmails } from '../configmodels/AuthorizedDomainsEmails';
-import * as TJS from "typescript-json-schema";
+import type * as TJS from "typescript-json-schema";
 import { globSync } from 'glob';
 import { AppConfigSecrets, isAppConfigSecretReference, type AppConfigBundleLease } from './AppConfigSecrets';
 import { integrationKeySchema, type IntegrationKey, type IntegrationConnectionResult } from '../api-routes/groups/appconfig';
@@ -725,6 +725,7 @@ export namespace Services {
       }
       const typeName = modelDefinition.modelName;
 
+      const TJS: typeof import("typescript-json-schema") = require("typescript-json-schema");
       const program = TJS.getProgramFromFiles(filePaths);
       const settings: TJS.PartialArgs = {
         // TODO: enabling the 'titles' setting seems to mean that

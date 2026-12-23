@@ -23,6 +23,7 @@ export async function migrateFormConfigVerify(
 ) {
   console.log(`ℹ️ Run form visitors to confirm migrated config is valid.`);
 
+  let editPointers: MigrationTemplateVisitor | undefined;
   const edit = await verifyMode('edit');
   await verifyMode('view');
   return edit;
@@ -74,6 +75,8 @@ export async function migrateFormConfigVerify(
     });
 
     const pointers = new MigrationTemplateVisitor(logger);
+    if (formMode === 'edit') editPointers = pointers;
+    else pointers.editPointers = editPointers;
     await verifyMigrationTemplates(await pointers.start({ form: clientForm }));
     pointers.verifyPointers();
     return constructResult;
