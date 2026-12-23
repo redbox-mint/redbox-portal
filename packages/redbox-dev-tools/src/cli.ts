@@ -1,5 +1,6 @@
 import { spawnSync } from 'child_process';
 import { Command } from 'commander';
+import { registerAudit } from './commands/migrate-audit';
 import * as fs from 'fs';
 import * as path from 'path';
 import { resolvePaths } from './utils/paths';
@@ -561,4 +562,5 @@ generate
     }
   });
 
+registerAudit(program);
 program.parse();

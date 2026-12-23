@@ -199,6 +199,25 @@ npx @researchdatabox/redbox-dev-tools install-skills -a claude-code --skill 'red
 
 For advanced options, see the `vercel-labs/skills` documentation: https://github.com/vercel-labs/skills
 
+### `migrate-audit [hooks...]`
+
+Run this before migrating a v4 hook. With no paths the command scans the current directory or the global `--root`. It parses JS and TS without loading the hook, installing its dependencies or starting Sails. By default it writes Markdown to stdout and creates no files.
+
+```bash
+redbox-dev-tools migrate-audit --redact ./client-hook
+redbox-dev-tools migrate-audit --redact ./hook-a ./hook-b \
+  --output-json /tmp/audit.json --output-md /tmp/audit.md
+```
+
+Use **`--redact` for reports you intend to share**. Only built-in labels and allowlisted identifiers survive. Unknown identifiers receive anonymous numbers within the run. Without redaction, local details include paths, unresolved imports and custom identifiers. Either output flag suppresses stdout. Put reports outside the scanned directories so subsequent inventories exclude them.
+
+- **inventory** counts files and dependencies per hook. Index assignments and common mutation calls are syntactic candidates. Template counts indicate files containing each delimiter, including JS template strings and comments.
+- **unique** counts AST occurrences once per SHA-256 file digest across all roots. It includes unreferenced form-config files and the local JS/TS dependencies of registered forms. Class gaps use a snapshot of the built-in v4 visitor's class and compClass pairs, before any client overrides.
+- **expanded** walks each registered form module's literal relative `require` dependencies once per module, including shared fragments once per consuming root. Registration detection recognises inline `forms` maps, simple aliases, assignments to `.forms[key]`, and form-config imports from config/form.js. Multiple registrations in one inline module count as one root. This measures static reachability. It cannot simulate runtime loops, conditional mutations or dynamic imports.
+- **errors** records unreadable inputs, malformed packages, source parse failures, dynamic requires and unresolved relative script imports. Check this section even when the command succeeds. Invalid source files contribute no patterns. The scan skips hidden entries, symlinks, dependencies, tests, build output and coverage.
+
+The source checkout includes a [pinned corpus baseline and reproduction instructions](support/migrate-audit/README.md).
+
 ### `migrate-form-config`
 
 Migrate a legacy v4 JavaScript form config to the v5 TypeScript form framework format.
