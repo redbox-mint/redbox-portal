@@ -1,3 +1,4 @@
+import { initialDropdownSelection } from './dropdown-selection';
 import {
   CheckboxWithDetailsComponentName,
   CheckboxDetailFieldOutline,
@@ -321,6 +322,7 @@ export class ValidatorFormConfigVisitor extends FormConfigVisitor {
   private checkDeadline: () => void;
   private transformationOnly: boolean;
   private requiredCheckboxVocabs?: Set<string>;
+  private readonly blankDropdownSelections = new Map<string, unknown>();
   private previousMetadata?: Readonly<Record<string, unknown>>;
   private priorRow?: PriorRepeatableRow;
 
@@ -393,6 +395,7 @@ export class ValidatorFormConfigVisitor extends FormConfigVisitor {
     this.jsonataEvaluatorFactory = options.jsonataEvaluatorFactory ?? jsonataEvaluateFunc;
     this.checkDeadline = options.checkDeadline ?? (() => undefined);
     this.transformationOnly = options.transformationOnly === true;
+    this.blankDropdownSelections.clear();
     this.previousMetadata = options.previousMetadata;
     this.priorRow = undefined;
 
@@ -969,6 +972,11 @@ export class ValidatorFormConfigVisitor extends FormConfigVisitor {
   async visitDropdownInputFieldModelDefinition(_item: DropdownInputFieldModelDefinitionOutline): Promise<void> {}
 
   async visitDropdownInputFormComponentDefinition(item: DropdownInputFormComponentDefinitionOutline): Promise<void> {
+    const path = this.formPathHelper.formPath.dataModel;
+    const stored = _get(this.previousMetadata, path);
+    if (stored === null || stored === '') {
+      this.blankDropdownSelections.set(JSON.stringify(path), initialDropdownSelection(stored, item.component.config));
+    }
     await this.acceptFormComponentDefinition(item);
   }
 
@@ -1323,7 +1331,8 @@ export class ValidatorFormConfigVisitor extends FormConfigVisitor {
           // (or the configured initial values for a new record).
           const defaults = validator.config['driverDefaults'] as unknown[] | undefined;
           const changed = drivers.map((path, index) => {
-            const previous = _get(this.previousMetadata, path, defaults?.[index]);
+            const previous = this.blankDropdownSelections.get(JSON.stringify(path)) ??
+              _get(this.previousMetadata, path, defaults?.[index]);
             return !_isEqual(_get(value, path) ?? null, previous ?? null);
           });
           return () => evaluate({ current: structuredClone(value), changed });

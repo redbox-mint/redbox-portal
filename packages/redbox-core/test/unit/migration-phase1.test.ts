@@ -191,6 +191,28 @@ describe('Phase 1 behavioural migration', () => {
     });
     const { form } = await migrate([choice(), target]);
     assert.deepEqual(form.validators[0].config.driverDefaults, ['yes']);
+    for (const stored of ['', null, 'no']) {
+      const constructed = await new ConstructFormConfigVisitor(logger).start({
+        data: structuredClone(form),
+        formMode: 'edit',
+        record: { choice: 'yes', target: '' },
+      });
+      const failures = await new ValidatorFormConfigVisitor(logger).start({
+        form: constructed,
+        previousMetadata: { choice: stored },
+        validatorDefinitions: formValidatorsSharedDefinitions,
+      });
+      assert.equal(failures.length, stored === 'no' ? 1 : 0);
+    }
+  });
+  it('rejects visibility comparisons against translated radio values', async () => {
+    const driver = choice({ controlType: 'radio', options: [{ value: '@ethics-type-human', label: 'Human' }] });
+    const target = text('target', { visibilityCriteria: 'Human Ethics Application', subscribe: subscribe('choice') });
+    const { report, items } = await migrate([driver, target]);
+    assert(
+      report.rules.length && report.rules.every(r => r.status === 'unsupported' && /Translated option/.test(r.reason))
+    );
+    assert(!items[1].expressions?.length);
   });
   it('rejects templates reading a stored option object from a scalar dropdown', async () => {
     const target = text('target', { visibilityCriteria: fn('data.value === "yes"'), subscribe: subscribe('choice') });

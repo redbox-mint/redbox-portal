@@ -1,3 +1,4 @@
+import { initialDropdownSelection } from './dropdown-selection';
 import { reusableFormDefinitions } from '../config/reusableFormDefinitions.config';
 import {
   DropdownInputComponentName,
@@ -73,7 +74,7 @@ export function synthesiseRules(
       const override = overrides.expressions?.[pointer]?.[kind];
       const selector = overrides.selectors?.[pointer];
       const dependencies = new Set<LegacyField>();
-      const source = (key: string) => {
+      const source = (key: string, comparesValue = true) => {
         const matches = key === 'this' ? [field] : graph.resolve(key, field.modes.includes('edit') ? 'edit' : 'view');
         const source = matches[0],
           b = source && primary(source);
@@ -85,6 +86,11 @@ export function synthesiseRules(
           throw Error('Driver restricted by mode or roles in view');
         if (definition(source).storeValueAndLabel === true)
           throw Error('storeValueAndLabel emits an option object instead of a scalar');
+        if (
+          comparesValue &&
+          definition(source).options?.some?.((o: Config) => typeof o.value === 'string' && o.value.startsWith('@'))
+        )
+          throw Error('Translated option values cannot be compared without resolving translation keys');
         dependencies.add(source);
         return access('$d', b.dataModel);
       };
@@ -101,7 +107,7 @@ export function synthesiseRules(
         }
       }
       function criterion(c: any, key: string) {
-        const value = key === 'form' ? '$d' : source(key);
+        const value = key === 'form' ? '$d' : source(key, c != null);
         if (typeof c === 'string') checkLabel(c);
         if (c === undefined) return `($not($exists(${value})) or ${value} = null)`;
         if (c === null || ['string', 'number', 'boolean'].includes(typeof c))
@@ -300,12 +306,7 @@ export function synthesiseRules(
       const item = components.get(driver.path);
       if (item?.component.class !== DropdownInputComponentName)
         return definition(driver).value ?? definition(driver).defaultValue ?? null;
-      // DropdownInputComponent selects silently before validators capture their baseline.
-      const value = item.model.config.defaultValue;
-      if (value != null && value !== '') return value;
-      const { options, placeholder } = item.component.config;
-      if (placeholder || options.some((option: Config) => option.value === '')) return '';
-      return options[0]?.value ?? value ?? null;
+      return initialDropdownSelection(item.model.config.defaultValue, item.component.config);
     });
     const guard = parents
       .map(a => {
