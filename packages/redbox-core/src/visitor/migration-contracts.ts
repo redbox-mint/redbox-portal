@@ -144,6 +144,24 @@ export function adjustsRange(raw: Legacy, actions: Legacy[], arraySource = false
   return true;
 }
 
+// v4.6.1 getInitArrayEntry creates a blank control and RepeatableTextfieldComponent
+// disables removal of the last row. Only lift unconditional, plain text required checks.
+export function requiresTextCollection(raw: Legacy): boolean {
+  const d = raw.definition;
+  const child = d?.fields?.[0];
+  const row = child?.definition;
+  return raw.class === 'RepeatableContainer' && raw.compClass === 'RepeatableTextfieldComponent' &&
+    d?.fields?.length === 1 && child?.class === 'TextField' &&
+    Object.keys(child).every(key => ['class', 'definition'].includes(key)) &&
+    Object.keys(raw).every(key => ['class', 'compClass', 'definition'].includes(key)) &&
+    row?.required === true && (row.type === undefined || row.type === 'text') &&
+    Object.keys(row).every(key => ['name', 'type', 'required', 'validationMessages', 'label', 'help'].includes(key)) &&
+    Object.keys(d).every(key => ['name', 'label', 'help', 'editOnly', 'required', 'fields', 'disabledExpression', 'subscribe'].includes(key)) &&
+    Object.values<Legacy>(d.subscribe ?? {}).every(events =>
+      Object.entries(events ?? {}).every(([event, actions]) => event === 'onValueUpdate' && Array.isArray(actions) &&
+        actions.every(action => action?.action === 'utilityService.getPropertyFromObject')));
+}
+
 export function requiresRow(raw: Legacy): boolean {
   const d = raw.definition ?? raw;
   return !!d.required || !!d.fields?.some(requiresRow);

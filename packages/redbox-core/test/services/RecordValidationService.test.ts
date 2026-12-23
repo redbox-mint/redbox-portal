@@ -2461,22 +2461,36 @@ describe('RecordValidationService', function () {
       expect(rules.some((r: any) => r.weakensValidation && r.reason.includes('groupName'))).to.equal(true);
     });
 
-    it('blocks missing initial required rows even with the default repeatable options', async function () {
-      for (const value of [[], null, undefined]) {
-        const { rules } = await save(
-          {
-            class: 'RepeatableContainer',
-            compClass: 'RepeatableTextfieldComponent',
-            definition: {
-              name: 'rows',
-              fields: [{ class: 'TextField', definition: { name: 'entry', required: true } }],
-            },
-          },
-          value,
-          'hide',
-          'Admin',
-          false
-        );
+    it('enforces stock finalKeywords and child-only required text rows', async function () {
+      // v4.6.1 form-config/default-1.0-draft.js
+      const field = {
+        class: 'RepeatableContainer', compClass: 'RepeatableTextfieldComponent',
+        definition: {
+          label: '@dmpt-finalKeywords', help: '@dmpt-finalKeywords-help', name: 'finalKeywords', editOnly: true,
+          required: true,
+          fields: [{ class: 'TextField', definition: {
+            required: true, type: 'text', validationMessages: { required: '@dataRecord-keywords-required' },
+          } }],
+        },
+      };
+      for (const required of [true, false]) {
+        field.definition.required = required;
+        for (const [value, pointer] of [[[], '/finalKeywords'], [null, '/finalKeywords'], [undefined, '/finalKeywords'],
+          [[''], '/finalKeywords/0'], [['x', ''], '/finalKeywords/1'], [['x'], undefined]] as const) {
+          const { rules, pointers, item } = await save(field, value, 'hide', 'Admin', !!pointer);
+          expect(pointers).to.deep.equal(pointer ? [pointer] : []);
+          expect(item.model.config.validators).to.deep.equal([{ class: 'required' }]);
+          expect(rules.some((r: any) => r.weakensValidation)).to.equal(false);
+        }
+      }
+    });
+
+    it('keeps the initial row gate for conditional or custom text validation', async function () {
+      for (const extra of [{ visibilityCriteria: 'show' }, { validators: ['custom'] }]) {
+        const { rules } = await save({
+          class: 'RepeatableContainer', compClass: 'RepeatableTextfieldComponent',
+          definition: { name: 'rows', fields: [{ class: 'TextField', definition: { name: 'entry', required: true, ...extra } }] },
+        }, [], 'hide', 'Admin', false);
         expect(rules.some((r: any) => r.weakensValidation && r.reason.includes('initial v4 row'))).to.equal(true);
       }
     });

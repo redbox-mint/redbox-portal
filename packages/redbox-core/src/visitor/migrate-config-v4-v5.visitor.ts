@@ -1,7 +1,7 @@
 import { migrateSaveOperations } from './migration-save';
 import { reusableFormDefinitions } from '../config/reusableFormDefinitions.config';
 import { legacyRoles, synthesiseRules } from './migration-rules';
-import { requiresRow, validatedRows, legacyModes, LegacyFormGraph, MigrationOverrides } from './migration-contracts';
+import { requiresTextCollection, requiresRow, validatedRows, legacyModes, LegacyFormGraph, MigrationOverrides } from './migration-contracts';
 import { cloneDeep as _cloneDeep, get as _get, isEmpty } from 'lodash';
 import {
   FormConfig,
@@ -819,7 +819,7 @@ export class MigrationV4ToV5FormConfigVisitor extends FormConfigVisitor {
         const zeroFlags = ['allowZeroRows', 'hideWhenZeroRows'].filter(key => d[key]);
         if (limits.length) issues.push('Unsupported repeatable limits: ' + limits.join(', '));
         if (zeroFlags.length) issues.push('Unsupported repeatable options: ' + zeroFlags.join(', '));
-        const initialRow = !d.allowZeroRows && d.fields?.some(requiresRow);
+        const initialRow = !d.allowZeroRows && d.fields?.some(requiresRow) && !requiresTextCollection(raw);
         if (initialRow) issues.push('Empty or missing collections bypass required validation on the initial v4 row');
         if (limits.length || initialRow || (zeroFlags.length && validatedRows(raw)))
           this.graph.validationGaps.add(path);
@@ -1256,7 +1256,9 @@ export class MigrationV4ToV5FormConfigVisitor extends FormConfigVisitor {
   async visitRepeatableFieldModelDefinition(item: RepeatableFieldModelDefinitionOutline): Promise<void> {
     const field = this.getV4Data();
     item.config = new RepeatableFieldModelConfig();
-    this.sharedPopulateFieldModelConfig(item.config, field);
+    this.sharedPopulateFieldModelConfig(item.config, field && requiresTextCollection(field)
+      ? { ...field, definition: { ...field.definition, required: true } }
+      : field);
   }
 
   async visitRepeatableElementFieldLayoutDefinition(
