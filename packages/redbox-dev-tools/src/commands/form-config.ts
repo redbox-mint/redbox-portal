@@ -77,6 +77,31 @@ function markdown(report: import('@researchdatabox/redbox-core').MigrationReport
   ].join('\n');
 }
 
+// The visitor builds data records using sails-ng-common classes as well as plain objects.
+function assertJsonSafe(value: unknown, records: Set<object>): void {
+  if (value === null || typeof value === 'string' || typeof value === 'boolean' || Number.isFinite(value)) return;
+  const invalid = () => new Error('Migrated form contains a value that cannot be preserved in JSON');
+  if (typeof value !== 'object') throw invalid();
+  const prototype = Object.getPrototypeOf(value);
+  if (Array.isArray(value)) {
+    // Only dense arrays without extra properties survive JSON serialization.
+    if (prototype !== Array.prototype || Reflect.ownKeys(value).length !== value.length + 1) throw invalid();
+    for (let i = 0; i < value.length; i++) {
+      if (!Object.hasOwn(value, i)) throw invalid();
+      assertJsonSafe(value[i], records);
+    }
+    return;
+  }
+  if (prototype !== Object.prototype && prototype !== null && !records.has(prototype)) throw invalid();
+  if (typeof (value as { toJSON?: unknown }).toJSON === 'function') throw invalid();
+  for (const key of Reflect.ownKeys(value)) {
+    const property = Object.getOwnPropertyDescriptor(value, key)!;
+    if (typeof key !== 'string' || !property.enumerable || !('value' in property)) throw invalid();
+    // The visitor uses undefined to omit optional object properties.
+    if (property.value !== undefined) assertJsonSafe(property.value, records);
+  }
+}
+
 export function registerMigrateFormConfigCommand(program: Command): void {
   program
     .command('migrate-form-config')
@@ -107,6 +132,11 @@ export function registerMigrateFormConfigCommand(program: Command): void {
         const migrated = await core.migrateFormConfigFile(migrateVisitor, inputPath, outputFormat, options.helpers);
 
         // Undefined overrides disappear in the emitted JSON and can change reusable component expansion.
+        const common = require('@researchdatabox/sails-ng-common');
+        const records = new Set(Object.values(common)
+          .filter((item): item is Function => typeof item === 'function' && item.prototype)
+          .map(item => item.prototype));
+        assertJsonSafe(migrated.migrated, records);
         const emittedConfig = JSON.parse(JSON.stringify(migrated.migrated));
         await core.migrateFormConfigVerify(emittedConfig, migrationLogger);
         const report = core.migrationReport(migrateVisitor.graph, overrides, options.redact);

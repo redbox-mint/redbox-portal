@@ -1,3 +1,4 @@
+import { inspect } from 'node:util';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -13,19 +14,20 @@ describe('migrate-form-config invalid input', () => {
     { form: { forms: { a: { fields: [] } } }, fields: [] },
     { forms: { a: { fields: [] } } },
     { fields: {} },
+    { name: 'sample', fields: [{ class: 'TextField', definition: { name: 'title', defaultValue: /abc/i } }] },
     [
       { name: 'first', fields: [] },
       { name: 'second', fields: [] },
     ],
   ]) {
-    it('fails without replacing existing output for ' + JSON.stringify(input), async () => {
+    it('fails without replacing existing output for ' + inspect(input, { depth: null, breakLength: Infinity }), async () => {
       const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'migration-invalid-'));
       const file = path.join(dir, 'input.js');
       const output = path.join(dir, 'existing.ts');
       const original = Buffer.from('export default { name: "existing" };\r\n');
       const exit = process.exit;
       try {
-        fs.writeFileSync(file, 'module.exports = ' + JSON.stringify(input));
+        fs.writeFileSync(file, 'module.exports = ' + inspect(input, { depth: null, breakLength: Infinity }));
         fs.writeFileSync(output, original);
         const program = new Command();
         commands.registerMigrateFormConfigCommand(program);
