@@ -18,6 +18,11 @@ export function access(root: string, keys: (string | number)[]) {
   );
 }
 
+// JS Array.toString recursively joins elements and blanks null slots.
+export const interpolate = (expr: string) => `($coerce:=function($x){$not($exists($x)) or $x=null ? "" :
+          $type($x)="array" ? $join([$map($x,function($item){$coerce($item)})],",") :
+          $type($x)="object" ? "[object Object]" : $string($x)}; $coerce(${expr}))`;
+
 export const truth = (value: string) =>
   `($v := ${value}; $exists($v) and ($type($v) in ["array","object"] or $boolean($v)))`;
 export const includes = (value: string, needle: string) =>
@@ -49,7 +54,10 @@ export function translate(
   literal?: (value: string) => void
 ) {
   const ts: typeof import('typescript') = require('typescript');
-  const source = expression.trim().replace(/^<%[=-]([\s\S]*?)%>$/, '$1');
+  if (!expression.includes('<%') && !expression.includes('${')) return JSON.stringify(expression);
+  const match = /^<%[=-]((?:(?!<%|%>)[\s\S])*)%>$/.exec(expression);
+  if (!match) throw Error('Expected one complete template interpolation');
+  const source = match[1];
   const file = ts.createSourceFile('rule.js', '(' + source + ')', ts.ScriptTarget.Latest, true, ts.ScriptKind.JS);
   const statement = file.statements[0];
   if ((file as any).parseDiagnostics.length || file.statements.length !== 1 || !ts.isExpressionStatement(statement))

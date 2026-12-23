@@ -148,6 +148,10 @@ export class LegacyFormGraph {
     });
   }
 
+  eventSources(key: string, mode: Mode) {
+    return (this.byName.get(key) ?? []).filter(field => field.modes.includes(mode));
+  }
+
   resolve(key: string, mode: Mode) {
     const matches = new Set([...(this.byName.get(key) ?? []), ...(this.byId.get(key) ?? [])]);
     return [...matches].filter(field => field.modes.includes(mode));
@@ -160,7 +164,7 @@ export class LegacyFormGraph {
       .filter(edge => {
         return (
           edge.target.modes.includes(mode) &&
-          (edge.source === 'this' ? edge.target === source : this.resolve(edge.source, mode).includes(source))
+          (edge.source === 'this' ? edge.target === source : this.eventSources(edge.source, mode).includes(source))
         );
       })
       .map(edge => ({
@@ -177,7 +181,7 @@ export class LegacyFormGraph {
     }
     for (const { source, target, event } of this.edges) {
       if (source === 'form' || !target.modes.includes(mode)) continue;
-      const matches = source === 'this' ? [target] : this.resolve(source, mode);
+      const matches = source === 'this' ? [target] : this.eventSources(source, mode);
       if (matches.length !== 1) {
         warnings.set(
           `${mode}:${target.path}:${source}:${event}`,

@@ -146,8 +146,9 @@ describe('Phase 1 behavioural migration', () => {
         subscribe: subscribe('driver', 'onValueUpdate'),
       });
       const { items, form, report } = await migrate([driver, target]);
-      assert.equal(items[1].expressions?.length ?? 0, published ? 1 : 0);
+      assert.equal(items[1].expressions?.length ?? 0, 0);
       assert(!form.validators?.length);
+      if (published) assert(report.rules.some(r => /valueNotNull/.test(r.reason)));
       assert.equal(
         report.rules.some(rule => rule.status === 'unsupported' && /Inactive in v4/.test(rule.reason)),
         !published
@@ -181,14 +182,14 @@ describe('Phase 1 behavioural migration', () => {
     const target = text('target', {
       required: true,
       visibilityCriteria: 'yes',
-      subscribe: subscribe('contact', 'formModel_$_valueChanges'),
+      subscribe: subscribe('email', 'formModel_$_valueChanges'),
     });
     const legacy = new Field({ ...target.definition, validators: ['required'] });
-    legacy.fire('contact', 'formModel_$_valueChanges', 'no');
+    legacy.fire('email', 'formModel_$_valueChanges', 'no');
     legacy.fire('unrelated', 'formModel_$_valueChanges', 'edited');
     assert.deepEqual(legacy.formModel.validators, []);
     const { form, report, items } = await migrate([...fixtures.nested.fields, target]);
-    assert(report.rules.some(r => r.status === 'unsupported' && /Change-only.*target.*contact/.test(r.reason)));
+    assert(report.rules.some(r => r.status === 'unsupported' && /Change-only.*target.*email/.test(r.reason)));
     assert(!form.validators?.length);
     assert(!items[1].expressions?.length);
     assert.equal(items[1].model.config.validators[0].class, 'required');
@@ -220,15 +221,77 @@ describe('Phase 1 behavioural migration', () => {
       assert(report.rules.every(r => r.status === 'converted'));
       assert.equal(items[1].expressions[0].config.runOnFormReady, ready);
     });
-    it('diagnoses validators below a session-dependent group, ready=' + ready, async () => {
+    it('preserves validators below a session-dependent group, ready=' + ready, async () => {
       const group = structuredClone(fixtures.nested.fields[0].definition.fields[0].definition.fields[0]);
       Object.assign(group.definition, { visible: !ready, visibilityCriteria: true, subscribe: subscribe('driver') });
       group.definition.fields = [text('answer', { minLength: 2 })];
       const { form, report } = await migrate([text('driver', ready ? publishOnLoad() : {}), group]);
-      assert(report.rules.some(r => r.status === 'unsupported' && /person.*driver.*answer/.test(r.reason)));
+      assert(report.rules.every(r => r.status === 'converted'));
       assert(!form.validators?.length);
     });
   }
+  it('treats literal templates as text and only executes a single interpolation in root scope', async () => {
+    for (const disabledExpression of ['true', ' true ', '!oid', '_.isEmpty(relatedRecordId)', '<%- !oid %>']) {
+      const { items } = await migrate([text('target', { disabledExpression })]);
+      const runtimeContext = { oid: '' };
+      assert.equal(
+        await jsonataCompile(items[0].expressions[0].config.template).evaluate({ runtimeContext }),
+        Field.isDisabled(disabledExpression, runtimeContext) === 'disabled'
+      );
+    }
+    for (const disabledExpression of ['<%= driver %>', '<%= formData.driver %>', '<%= oid %><%= oid %>', '<%= !oid']) {
+      const { report } = await migrate([text('driver'), text('target', { disabledExpression })]);
+      assert(report.rules.some(r => r.status === 'unsupported'));
+    }
+    const target = text('target', {
+      visibilityCriteria: { ...fn('data'), template: 'data == "yes"' },
+      subscribe: subscribe('driver'),
+    });
+    const legacy = new Field({ ...target.definition, utilityService });
+    legacy.fire('driver', 'onValueLoaded', 'yes');
+    const { items } = await migrate([text('driver', publishOnLoad()), target]);
+    assert.equal(
+      await jsonataCompile(items[1].expressions[0].config.template).evaluate({ formData: { driver: 'yes' } }),
+      legacy.visible
+    );
+  });
+  it('rejects an override that cannot represent session-dependent validation', async () => {
+    const target = text('target', {
+      required: true,
+      visibilityCriteria: true,
+      subscribe: subscribe('driver', 'formModel_$_valueChanges'),
+    });
+    await assert.rejects(
+      migrate([text('driver'), target], { version: 1, expressions: { '/target': { visibility: 'true' } } }),
+      /session-dependent/
+    );
+  });
+  it('does not route subscriptions by id', async () => {
+    const { report, items } = await migrate([
+      text('email', { id: 'contact' }),
+      text('target', { subscribe: subscribe('contact'), visibilityCriteria: true }),
+    ]);
+    assert(report.rules.every(r => r.status === 'unsupported'));
+    assert(!items[1].expressions?.length);
+  });
+  it('keeps a required target visible after a publisher suppresses null', async () => {
+    const bus = { events: new Map(), pending: [] };
+    const driver = text('driver', { publish: { onValueUpdate: { modelEventSource: 'valueChanges' } } });
+    const target = text('target', {
+      required: true,
+      visibilityCriteria: 'yes',
+      subscribe: subscribe('driver', 'onValueUpdate'),
+    });
+    const source = new Field(driver.definition, bus);
+    const legacy = new Field({ ...target.definition, validators: ['required'] }, bus);
+    source.formModel.setValue('yes');
+    source.formModel.setValue(null);
+    assert.equal(legacy.visible, true);
+    assert.deepEqual(legacy.formModel.validators, ['required']);
+    const { items, report } = await migrate([driver, target]);
+    assert(report.rules.some(r => /valueNotNull/.test(r.reason)));
+    assert.equal(items[1].model.config.validators[0].class, 'required');
+  });
   it('compares disabled templates to the rendered true string', async () => {
     const disabledExpression = '<%= user.roles.includes("admin") ? "true" : "false" %>';
     const { items } = await migrate([text('target', { disabledExpression })]);
@@ -253,7 +316,11 @@ describe('Phase 1 behavioural migration', () => {
             : { disabledExpression: '<%= !_.isEmpty(formData.person.manager.text_full_name) %>' }
         ),
       ]);
-      assert(report.rules.some(r => r.status === 'unsupported' && /nested contributor/.test(r.reason)));
+      assert(
+        report.rules.some(
+          r => r.status === 'unsupported' && (kind === 'disabled' ? /root member/ : /nested contributor/).test(r.reason)
+        )
+      );
     });
     it('maps contributor properties in ' + kind + ' criteria', async () => {
       const target = (name: string, key: string) =>
@@ -268,6 +335,10 @@ describe('Phase 1 behavioural migration', () => {
         target('target', 'text_full_name'),
         target('unknown', 'username'),
       ]);
+      if (kind === 'disabled') {
+        assert(report.rules.every(r => r.status === 'unsupported' && /root member/.test(r.reason)));
+        return;
+      }
       assert(report.rules.some(r => r.status === 'unsupported' && /contributor property username/.test(r.reason)));
       for (const name of ['Ada', '']) {
         const result = await jsonataCompile(items[1].expressions[0].config.template).evaluate({
@@ -404,20 +475,21 @@ describe('Phase 1 behavioural migration', () => {
   ]) {
     it('matches Lodash for ' + expression, async () => {
       const js = _.template('<%= !!(' + expression + ') %>');
-      const template = jsonataCompile(truth(translate(expression, keys => access('$', keys))));
+      const template = jsonataCompile(truth(translate(`<%= ${expression} %>`, keys => access('$', keys))));
       for (const data of inputs)
         assert.equal(await template.evaluate({ data }), js({ data }) === 'true', JSON.stringify(data));
     });
   }
   it('quotes unusual keys and rejects statement blocks, arbitrary calls and dynamic indices', async () => {
-    const expr = translate('data["ip-external-involvement"]["a`b"] === "yes"', keys => access('$', keys));
+    const expr = translate('<%= data["ip-external-involvement"]["a`b"] === "yes" %>', keys => access('$', keys));
     assert.equal(await jsonataCompile(expr).evaluate({ data: { 'ip-external-involvement': { 'a`b': 'yes' } } }), true);
-    for (const bad of ['x(); y()', 'unknown(data)', 'data[x]']) assert.throws(() => translate(bad, () => '$'));
+    for (const bad of ['x(); y()', 'unknown(data)', 'data[x]'])
+      assert.throws(() => translate(`<%= ${bad} %>`, () => '$'));
   });
   it('reads nested group data in edit and projected view metadata, distinguishing initial visible and false criteria', async () => {
     const criteria = [false, true, undefined, 'rhd', 1, { ...fn('data != "rhd"'), includeFieldInFnCall: true }];
     const fields = criteria.map((visibilityCriteria, i) =>
-      text('target' + i, { visibilityCriteria, subscribe: subscribe('contact') })
+      text('target' + i, { visibilityCriteria, subscribe: subscribe('email') })
     );
     const nested = structuredClone(fixtures.nested.fields);
     nested[0].definition.fields[0].definition.fields[0].definition.fields[0].definition.subscribe = {
@@ -441,7 +513,7 @@ describe('Phase 1 behavioural migration', () => {
       assert(runInViewMode && runOnFormReady);
       const compiled = jsonataCompile(template);
       for (const email of inputs) {
-        legacy.fire('contact', 'onValueLoaded', i === 2 && email === null ? undefined : email);
+        legacy.fire('email', 'onValueLoaded', i === 2 && email === null ? undefined : email);
         const metadata = { person: { email } };
         for (const env of [{ formData: metadata }, { formData: {}, runtimeContext: { record: { metadata } } }])
           assert.equal(await compiled.evaluate({ ...env, value: 'wrong' }), legacy.visible, JSON.stringify([i, email]));
@@ -537,7 +609,7 @@ describe('Phase 1 behavioural migration', () => {
       }
     }
   });
-  it('keeps visibility on group, repeatable, tab and panel view transformations and gates descendants', async () => {
+  it('retains ordinary child validators and diagnoses repeatable validator hooks', async () => {
     const rule = { visible: true, visibilityCriteria: true, subscribe: subscribe('driver') };
     const tabs = structuredClone(fixtures.nested.fields[0]);
     const panel = tabs.definition.fields[0],
@@ -549,33 +621,33 @@ describe('Phase 1 behavioural migration', () => {
       compClass: 'RepeatableTextfieldComponent',
       definition: { ...rule, name: 'rows', fields: [text('entry', { required: true })] },
     };
-    const { form, items } = await migrate([text('driver', publishOnLoad()), tabs, rows]);
+    const { form, items, report } = await migrate([text('driver', publishOnLoad()), tabs, rows]);
     const tab = items[1],
       content = tab.component.config.tabs[0];
-    for (const item of [tab, content, content.component.config.componentDefinitions[0], items[2]]) {
+    for (const item of [tab, content, content.component.config.componentDefinitions[0]]) {
       assert.equal(item.component.config.visible, true);
       const expr = jsonataCompile(item.expressions[0].config.template);
       for (const driver of [true, false])
         assert.equal(await expr.evaluate({ runtimeContext: { record: { metadata: { driver } } } }), driver);
     }
     const view = await viewOf(form, { driver: true, person: { email: 'test' }, rows: ['ok'] });
-    const [, accordion, repeat] = view.componentDefinitions;
+    const [, accordion] = view.componentDefinitions;
     assert.equal(accordion.component.class, 'AccordionComponent');
     const panelView = accordion.component.config.panels[0];
-    for (const node of [accordion, panelView, panelView.component.config.componentDefinitions[0], repeat])
+    for (const node of [accordion, panelView, panelView.component.config.componentDefinitions[0]])
       assert.equal(node.expressions[0].config.runInViewMode, true);
-    assert.equal(form.validators.length, 2);
-    for (const validator of form.validators)
-      assert.equal(
-        await jsonataCompile(validator.config.expression).evaluate({
-          driver: true,
-          person: { email: '' },
-          rows: ['ok', ''],
-        }),
-        false
-      );
-    for (const validator of form.validators)
-      assert.equal(await jsonataCompile(validator.config.expression).evaluate({ driver: false, rows: [''] }), true);
+    assert(!form.validators?.length);
+    assert(report.rules.some(r => r.status === 'unsupported' && /Repeatable visibility/.test(r.reason)));
+    assert(!items[2].expressions?.length);
+    for (const Container of [Field, Field.RepeatableContainer]) {
+      const child = new Field({ name: 'entry', validators: ['required'] });
+      const parent = new Container({ ...rule, fields: [child] });
+      parent.fire('driver', 'onValueLoaded', false);
+      assert.equal(parent.visible, false);
+      assert.deepEqual(child.formModel.validators, Container === Field ? ['required'] : []);
+      parent.fire('driver', 'formModel_$_valueChanges', true);
+      assert.deepEqual(child.formModel.validators, ['required']);
+    }
   });
   it('gates reusable contributor validators without mutating the shared definitions', async () => {
     const rule = { visibilityCriteria: true, subscribe: subscribe('driver') };
@@ -693,14 +765,14 @@ describe('Phase 1 behavioural migration', () => {
     for (const expr of [{ disabled: '$unknown()' }, { value: 'true' }, { disabled: 'false', value: 'true' }])
       await assert.rejects(migrate(fields, { version: 1, expressions: { '/target': expr } }));
   });
-  it('uses runtime user, oid and model paths and reports unsupported signatures, drivers and row scope', async () => {
+  it('uses runtime user and oid and reports unsupported signatures, drivers and row scope', async () => {
     const { items, report } = await migrate([
       text('driver'),
-      text('target', { disabledExpression: '!oid || (_.includes(user.roles,"admin") && driver === "yes")' }),
+      text('target', { disabledExpression: '<%= !oid || _.includes(user.roles,"admin") %>' }),
       text('bad', { visibilityCriteria: { ...fn('!data'), passCriteria: false }, subscribe: subscribe('driver') }),
       { ...text('private'), editOnly: true },
       text('denied', { subscribe: subscribe('private'), visibilityCriteria: true }),
-      text('unknown', { disabledExpression: '!missing' }),
+      text('unknown', { disabledExpression: '<%= !missing %>' }),
       {
         class: 'RepeatableContainer',
         compClass: 'RepeatableTextfieldComponent',
@@ -712,10 +784,10 @@ describe('Phase 1 behavioural migration', () => {
     ]);
     const compiled = jsonataCompile(items[1].expressions[0].config.template);
     for (const oid of ['', 'oid'])
-      for (const driver of ['yes', 'no'])
+      for (const roles of [['admin'], []])
         assert.equal(
-          await compiled.evaluate({ runtimeContext: { oid, user: { roles: ['admin'] } }, formData: { driver } }),
-          !oid || driver === 'yes'
+          await compiled.evaluate({ runtimeContext: { oid, user: { roles } } }),
+          !oid || roles.includes('admin')
         );
     assert(report.rules.slice(1).every(r => r.status === 'unsupported'));
     for (const reason of ['passCriteria', 'restricted', 'row scope'])

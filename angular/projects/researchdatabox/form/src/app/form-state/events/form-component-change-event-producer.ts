@@ -43,7 +43,7 @@ export class FormComponentValueChangeEventProducer extends FormComponentEventBas
 			return;
 		}
 
-		this.previousValue = control.value;
+		this.previousValue = structuredClone(control.value);
 
 		const sub = control.valueChanges.subscribe(value => {
 			publishControlValueNotification(control, cause => {
@@ -51,12 +51,12 @@ export class FormComponentValueChangeEventProducer extends FormComponentEventBas
 			});
 		});
 		sub.add(silentWritesFor(control).subscribe(() => {
-			this.previousValue = control.value;
+			this.previousValue = structuredClone(control.value);
 		}));
 		this.subscriptions.set(FormComponentEventType.FIELD_VALUE_CHANGED, sub);
 		this.subscriptions.set(FormComponentEventType.FORM_DEFINITION_READY, 
 			this.eventBus.select$(FormComponentEventType.FORM_DEFINITION_READY).subscribe(() => {
-				this.previousValue = control.value;
+				this.previousValue = structuredClone(control.value);
 				// On form ready, publish the initial value
 				this.publishInitialValue(control.value);
 			})

@@ -1,5 +1,5 @@
 import { LegacyField, LegacyEdge, LegacyFormGraph, MigrationReport } from './migration-contracts';
-import { access, checked, translate, truth } from './lodash-to-jsonata';
+import { access, checked, interpolate, translate, truth } from './lodash-to-jsonata';
 
 type Config = Record<string, any>;
 // FieldBase.getEventEmitter resolves dotted control paths (also Mongo-escaped).
@@ -7,8 +7,19 @@ type Config = Record<string, any>;
 const controlChanges = (event: string) => event.replaceAll('_$_', '.') === 'formModel.valueChanges';
 const def = (f: LegacyField) => ({ ...f.raw, ...f.raw.definition });
 export const publishesChanges = (source: LegacyField, event: string) =>
-  controlChanges(event) ||
-  (event === 'onValueUpdate' && def(source).publish?.onValueUpdate?.modelEventSource === 'valueChanges');
+  // RelatedObjectSelectorField.setValue patches silently. Only relatedObjectSelected is emitted.
+  source.raw.class !== 'RelatedObjectSelectorField' &&
+  !is(source, 'RelatedObjectSelector') &&
+  (controlChanges(event) ||
+    (event === 'onValueUpdate' && def(source).publish?.onValueUpdate?.modelEventSource === 'valueChanges'));
+
+export function checkChangeSource(source: LegacyField, event: string, visibility: boolean) {
+  if (!publishesChanges(source, event)) throw Error('Inactive in v4: no matching change publisher for ' + event);
+  if (def(source).options?.some?.((o: Config) => typeof o.value === 'string' && o.value.startsWith('@')))
+    throw Error('Translated option values cannot be compared without resolving translation keys');
+  if (visibility && event === 'onValueUpdate')
+    throw Error('v4 valueNotNull suppresses null updates and preserves the previous visibility');
+}
 const is = (f: LegacyField, type: string) => f.raw.class === type || f.raw.compClass === type + 'Component';
 const getter = (f: LegacyField) => is(f, 'RecordMetadataRetriever');
 const refresh = (f: LegacyField) => is(f, 'PublishDataLocationRefresh');
@@ -139,7 +150,7 @@ export function synthesisePipelines(
         return matches[0];
       }
     }
-    const candidates = graph.resolve(e.source, 'edit');
+    const candidates = graph.eventSources(e.source, 'edit');
     if (candidates.length !== 1) throw Error('Unresolved or ambiguous source ' + e.source);
     return candidates[0];
   }
@@ -155,7 +166,7 @@ export function synthesisePipelines(
   function cyclic(f: LegacyField, seen = new Set<LegacyField>()): boolean {
     if (seen.has(f)) return true;
     return incoming(f).some(e =>
-      graph.resolve(e.source, 'edit').some(s => getter(s) && cyclic(s, new Set([...seen, f])))
+      graph.eventSources(e.source, 'edit').some(s => getter(s) && cyclic(s, new Set([...seen, f])))
     );
   }
   function add(fields: LegacyField[], config: Config) {
@@ -251,9 +262,10 @@ export function synthesisePipelines(
     );
     if (
       t.bindings.some(b => !b.companion && overrides.expressions?.[b.pointer]?.value) &&
-      actions.some(a =>
-        ['setRequired', 'setRequiredAndClearValueOnFalse', 'setRequiredIfDependenciesHaveValue'].includes(a.action) ||
-        (a.action === 'setProp' && Array.isArray(a.props) && a.props.some((prop: Config) => prop.key === 'required'))
+      actions.some(
+        a =>
+          ['setRequired', 'setRequiredAndClearValueOnFalse', 'setRequiredIfDependenciesHaveValue'].includes(a.action) ||
+          (a.action === 'setProp' && Array.isArray(a.props) && a.props.some((prop: Config) => prop.key === 'required'))
       )
     )
       throw Error('Value override would discard the conditional required predicate for ' + t.name);
@@ -271,7 +283,9 @@ export function synthesisePipelines(
         if (actions.length === 1 && actions[0].action === 'setRequiredIfDependenciesHaveValue') {
           if (sources.some(edge => !publishesChanges(resolve(edge), edge.event)))
             throw Error('Inactive in v4: dependency has no matching change publisher');
-          throw Error('setRequiredIfDependenciesHaveValue reads the previous parent value during Angular 4 change events');
+          throw Error(
+            'setRequiredIfDependenciesHaveValue reads the previous parent value during Angular 4 change events'
+          );
         }
         if (sources.length !== 1) {
           const pair = sources.map(resolve);
@@ -292,8 +306,12 @@ export function synthesisePipelines(
         const publish = def(s).publish?.[e.event];
         if (synthetic ? e.event !== 'onValueUpdate' : !source.dataModel.length)
           throw Error('Unsupported event or load-only source');
-        if (!synthetic && !publishesChanges(s, e.event))
-          throw Error('Inactive in v4: no matching change publisher for ' + e.event);
+        if (!synthetic)
+          checkChangeSource(
+            s,
+            e.event,
+            actions.some(a => a.action === 'setVisibility' || a.targetProperty === 'visible')
+          );
         if (publish && publish.modelEventSource !== 'valueChanges') throw Error('Unsupported publisher event source');
         const replacement = overrides.expressions?.[b.pointer]?.value;
         if (replacement && sources.length !== 1) throw Error('Value override requires one subscription');
@@ -309,8 +327,6 @@ export function synthesisePipelines(
             );
         if (result.visible) {
           checkSourceRead(s, t, components.get(s.path)?.component, 'comparison');
-          if (def(s).options?.some?.((o: Config) => typeof o.value === 'string' && o.value.startsWith('@')))
-            throw Error('Unsupported option representation');
         }
         if (result.template && graph.outgoing(t, 'edit').length)
           throw Error('Silent v4 assignment required for chained subscription source ' + t.name);
@@ -351,6 +367,12 @@ export function synthesisePipelines(
       for (const r of owned) graph.outcomes.set(r.id, { status: 'unsupported', reason: String(err) });
     }
   }
+  if (unusedSources.size || unusedValues.size)
+    throw Error('Unused migration overrides: ' + [...unusedSources, ...unusedValues]);
+  return { visibility };
+}
+
+export function accountPublishers(graph: LegacyFormGraph, rules: MigrationReport['rules']) {
   for (const f of graph.fields.values())
     for (const event of Object.keys(def(f).publish ?? {})) {
       const consumers = graph.outgoing(f, 'edit').filter(e => e.event === event);
@@ -358,17 +380,23 @@ export function synthesisePipelines(
         consumers.length &&
         consumers.every(
           e =>
-            graph.outcomes.get(e.target.path + '/definition/subscribe/' + e.source + '/' + event + '/0')?.status ===
-            'converted'
+            e.actions.length &&
+            e.actions.every((_, index) => {
+              const ids = [e.target.path, e.target.path + '/definition'].map(
+                p => p + '/subscribe/' + e.source + '/' + event + '/' + index
+              );
+              const matches = rules.filter(r => ids.includes(r.id));
+              return (
+                matches.length &&
+                matches.every(r => ['converted', 'overridden'].includes(graph.outcomes.get(r.id)?.status ?? ''))
+              );
+            })
         )
       )
         for (const r of rules)
           if ([f.path, f.path + '/definition'].some(p => r.id === p + '/publish/' + event))
             graph.outcomes.set(r.id, { status: 'converted', reason: 'Projected at subscribers' });
     }
-  if (unusedSources.size || unusedValues.size)
-    throw Error('Unused migration overrides: ' + [...unusedSources, ...unusedValues]);
-  return { visibility };
 }
 
 export function checkContributorPath(source: LegacyField, path: (string | number)[], intermediate = false) {
@@ -549,7 +577,7 @@ function compile(
           if (path.length && typeof path[0] === 'string') path[0] = control(path[0]);
           return access('$v', path);
         });
-        next = `($r:=${expr}; $exists($r) and $r!=null ? ${stringify('$r', true)} : "")`;
+        next = interpolate(expr);
         break;
       }
       case 'setVisibility': {

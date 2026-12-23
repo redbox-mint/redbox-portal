@@ -3131,39 +3131,21 @@ export class MigrationV4ToV5FormConfigVisitor extends FormConfigVisitor {
   }
 
   private normaliseV4FormConfig(formConfig: unknown): Record<string, unknown> {
-    let normalized: Record<string, unknown>;
-    if (formConfig === undefined || formConfig === null) {
-      normalized = {};
-    } else if (Array.isArray(formConfig)) {
-      normalized = { fields: formConfig };
-    } else if (typeof formConfig === 'object') {
-      normalized = formConfig as Record<string, unknown>;
-    } else {
-      normalized = {};
-    }
-
-    // If the top level has a 'form' property, assume it is an export in the structure form.forms[formId] = formConfig.
+    let normalized = (Array.isArray(formConfig) ? { fields: formConfig } : formConfig) as Record<string, unknown>;
+    if (!normalized || typeof normalized !== 'object') throw Error('Expected a v4 form or field array');
     if (Object.hasOwn(normalized, 'form')) {
-      const formContainer = (normalized.form ?? {}) as Record<string, unknown>;
-      const forms = (formContainer.forms ?? {}) as Record<string, unknown>;
-      const formIds = Object.keys(forms).filter(formId => formId !== '_dontMerge');
-      if (formIds.length === 1) {
-        this.logger.info(`Migrating form id: ${formIds[0]}`);
-        normalized = (forms[formIds[0]] as Record<string, unknown>) ?? {};
-      } else {
-        const topKeys = Object.keys(normalized);
-        const formKeys = Object.keys(formContainer);
-        const formsKeys = Object.keys(forms);
-        this.logger.error(
-          `Cannot migrate due to more or less than one form id: ${JSON.stringify({
-            topKeys,
-            formKeys,
-            formsKeys,
-          })}`
-        );
-        normalized = {};
-      }
+      const forms = (normalized.form as { forms?: Record<string, Record<string, unknown>> })?.forms;
+      const ids =
+        forms && typeof forms === 'object' && !Array.isArray(forms)
+          ? Object.keys(forms).filter(key => key !== '_dontMerge')
+          : [];
+      if (!forms || ids.length !== 1 || Object.hasOwn(normalized, 'fields'))
+        throw Error('Expected exactly one exported v4 form');
+      normalized = forms[ids[0]];
     }
+    if (!Array.isArray(normalized?.fields)) throw Error('Expected a v4 form with a fields array');
+    if (normalized.fields.some(field => field && typeof field === 'object' && !field.class && Array.isArray(field.fields)))
+      throw Error('Expected a field array, received a collection of forms');
     // Set the form config name if there isn't one.
     if (typeof normalized.name !== 'string' || normalized.name.length === 0) {
       normalized.name = 'v4FormConfig';

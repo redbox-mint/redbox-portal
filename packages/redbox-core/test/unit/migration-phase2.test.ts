@@ -1,7 +1,7 @@
-import { checkSourceRead } from '../../src/visitor/migration-pipelines';
+import { accountPublishers, checkSourceRead } from '../../src/visitor/migration-pipelines';
 import assert from 'node:assert/strict';
 import { consoleLogger as logger, jsonataCompile } from '@researchdatabox/sails-ng-common';
-import { MigrationV4ToV5FormConfigVisitor, migrateFormConfigVerify, migrationReport } from '../../src';
+import { LegacyFormGraph, MigrationV4ToV5FormConfigVisitor, migrateFormConfigVerify, migrationReport } from '../../src';
 import { filterSelectorGates } from '../../src/visitor/validator-eligibility';
 const { Related, Utility, Repeatable } = require('../resources/v4-migration/actions.cjs');
 const { metadata, selectors, nested } = require('../resources/v4-migration/fixtures.cjs');
@@ -66,6 +66,62 @@ async function compare(actions: any[], values: any[], options: any = {}) {
   }
 }
 describe('Phase 2 v4.6.1 ordered subscriptions', () => {
+  it('accounts for publishers after visibility synthesis at either subscription location', async () => {
+    const event = 'formModel_$_valueChanges';
+    const driver = text('driver', { publish: { [event]: { modelEventSource: 'valueChanges' } } });
+    const subscribe = { driver: { [event]: [{ action: 'setVisibility' }] } };
+    for (const top of [true, false]) {
+      const target = text('out', { visibilityCriteria: 'yes', ...(!top && { subscribe }) });
+      const { rules } = await migrate([driver, { ...target, ...(top && { subscribe }) }]);
+      assert(
+        rules.every(r => r.status === 'converted'),
+        JSON.stringify(rules)
+      );
+    }
+    const graph = new LegacyFormGraph({
+      fields: [driver, text('out', { subscribe: { driver: { [event]: [get('a'), get('b')] } } })],
+    });
+    const rules = migrationReport(graph).rules;
+    const actions = rules.filter(r => r.kind === 'subscribe');
+    const publisher = rules.find(r => r.kind === 'publish')!;
+    graph.outcomes.set(actions[0].id, { status: 'converted', reason: 'first' });
+    accountPublishers(graph, rules);
+    assert(!graph.outcomes.has(publisher.id));
+    graph.outcomes.set(actions[1].id, { status: 'converted', reason: 'second' });
+    accountPublishers(graph, rules);
+    assert.equal(graph.outcomes.get(publisher.id)?.status, 'converted');
+  });
+  it('coerces final property results using JS array and object semantics', async () => {
+    await compare(
+      [{ action: 'utilityService.runTemplate', template: '<%= data.tags %>' }],
+      [{ tags: ['a', null, 'b'] }, { tags: { id: 1 } }, { tags: [['a', 'b'], {}, null] }, {}]
+    );
+  });
+  it('rejects translated options and silent selector value sources', async () => {
+    for (const driver of [checkbox(['@key']), { class: 'RelatedObjectSelector', definition: { name: 'driver' } }]) {
+      const { rules, form } = await migrate([
+        driver,
+        text('out', { subscribe: { driver: { formModel_$_valueChanges: [map] } } }),
+      ]);
+      assert(rules.some(r => r.status === 'unsupported' && /Translated option|Inactive in v4/.test(r.reason)));
+      assert(!form.componentDefinitions[1].expressions?.length);
+    }
+  });
+  it('prunes role-only behaviours and properties regardless of name or action order', () => {
+    const restricted = { roleGroups: [['admin']] };
+    const form: any = {
+      behaviours: [
+        { ...restricted, actions: [] },
+        {
+          name: 'custom',
+          actions: [{ type: 'other' }, { config: { properties: [restricted, { fieldPath: '/ok' }] } }],
+        },
+      ],
+    };
+    filterSelectorGates(form, 'edit', []);
+    assert.equal(form.behaviours.length, 1);
+    assert.deepEqual(form.behaviours[0].actions[1].config.properties, [{ fieldPath: '/ok' }]);
+  });
   it('rejects property and template reads through a nested contributor', async () => {
     const group = structuredClone(nested.fields[0].definition.fields[0].definition.fields[0]);
     group.definition.fields = [{ class: 'ContributorField', definition: { name: 'manager' } }];
@@ -106,6 +162,10 @@ describe('Phase 2 v4.6.1 ordered subscriptions', () => {
     it('matches v4 checkbox array coercion for ' + action.action, async () => {
       await compare([action], [['a'], ['a', null, 2, false], []], { checkbox: ['a', 2, false] });
       for (const value of [{ id: 'a' }, ['a']]) {
+        if (action.action === 'utilityService.runTemplate') {
+          await compare([action], [[value]], { checkbox: [value] });
+          continue;
+        }
         const { rules } = await migrate([
           checkbox([value]),
           text('out', { subscribe: { driver: { formModel_$_valueChanges: [action] } } }),
@@ -116,13 +176,13 @@ describe('Phase 2 v4.6.1 ordered subscriptions', () => {
   }
   it('reads nested dataModel paths and routes by the component pointer', async () => {
     const subscribe = {
-      contact: { formModel_$_valueChanges: [{ action: 'utilityService.runTemplate', template: '<%= data %>' }] },
+      email: { formModel_$_valueChanges: [{ action: 'utilityService.runTemplate', template: '<%= data %>' }] },
     };
     const { form } = await migrate([...nested.fields, text('target', { subscribe })]);
     const config = form.componentDefinitions[1].expressions[0].config;
     assert.equal(config.condition, '/tabs/about/person/email::field.value.changed');
     const bus = { events: new Map(), pending: [] };
-    const driver = new Related({ name: 'contact' }, bus);
+    const driver = new Related({ name: 'email' }, bus);
     const legacy = new Related({ name: 'target', subscribe, utilityService: new Utility() }, bus);
     driver.setValue('nested');
     assert.equal(
@@ -268,14 +328,12 @@ describe('Phase 2 v4.6.1 ordered subscriptions', () => {
         },
       };
       for (const key of ['displayName', 'label', 'value', 'sourceType']) {
-        const { form, rules } = await migrate([driver, text('out', { disabledExpression: `person.${key} === "Ada"` })]);
-        const supported = !storeLabelOnly && key !== 'displayName';
-        assert.equal(
-          rules.find(r => r.kind === 'disabledExpression')?.status,
-          supported ? 'converted' : 'unsupported',
-          JSON.stringify(rules)
-        );
-        assert.equal(!!form.componentDefinitions[1].expressions?.length, supported);
+        const { form, rules } = await migrate([
+          driver,
+          text('out', { disabledExpression: `<%= person.${key} === "Ada" %>` }),
+        ]);
+        assert.equal(rules.find(r => r.kind === 'disabledExpression')?.status, 'unsupported', JSON.stringify(rules));
+        assert(!form.componentDefinitions[1].expressions?.length);
       }
       for (const action of [get('email'), { action: 'setProp', valueSet: true }]) {
         const { form, rules } = await migrate([
@@ -677,6 +735,21 @@ describe('Phase 2 related records', () => {
     },
   });
   const run = (b: any, ctx: any) => evaluate(b.processors[0].config.template, ctx);
+  it('renders metadata payload properties like v4 runTemplate', async () => {
+    const fields = structuredClone(metadata.fields);
+    fields[1].class = 'RelatedObjectSelector';
+    const action = { action: 'utilityService.runTemplate', template: '<%= data.tags %>' };
+    fields[3].definition.subscribe.first.onValueUpdate = [action];
+    const { form } = await migrate(fields);
+    const expression = form.componentDefinitions.find((item: any) => item.name === 'title').expressions[0];
+    for (const tags of [['one', null, 'two'], { name: 'Ada' }, [['nested'], 3], null]) {
+      const value = { tags };
+      assert.equal(
+        await evaluate(expression.config.template, { event: { value }, formData: {} }),
+        new Utility().runTemplate(value, action)
+      );
+    }
+  });
   it('reimports updated keywords when the same linked record is selected again', async () => {
     const fields = structuredClone(metadata.fields);
     fields[1].class = 'RelatedObjectSelector';

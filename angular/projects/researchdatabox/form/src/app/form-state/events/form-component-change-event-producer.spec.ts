@@ -63,8 +63,9 @@ describe('FormComponentChangeEventProducer', () => {
     } as any);
     expect(control.value).toEqual(seed);
     expect(changes).toEqual([]);
+    seed.oid = 'mutated';
     control.setValue(null);
-    expect(changes).toContain(jasmine.objectContaining({ previousValue: seed, value: null }));
+    expect(changes).toContain(jasmine.objectContaining({ previousValue: { oid: 'from-url' }, value: null }));
     subscription.unsubscribe();
     bound.destroy();
   });

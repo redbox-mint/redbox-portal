@@ -49,7 +49,14 @@ describe('Phase 3 v4.6.1 validation and components', () => {
     const source = await migrate([{ class: 'SaveButton', definition: { name: 'send', targetStep: 'review' } }]);
     const dest = await migrate([], { name: 'dest' });
     const steps = [{ name: 'review', config: { form: 'dest' } }];
+    const issue = source.report.rules.find(
+      r => r.status === 'unsupported' && r.reason.includes('requires validationOperations ')
+    );
+    assert.deepEqual(JSON.parse(issue!.reason.split('requires validationOperations ')[1]), {
+      'submit-review': { enabledValidationGroups: ['all'], allowedTargetSteps: ['review'] },
+    });
     linkMigrationWorkflow([source, dest], steps);
+    assert(!migrationReport(source.graph).rules.some(r => r.reason.includes('requires validationOperations ')));
     assert([...source.graph.warnings.values()].some(w => w.includes('record-type policy unknown; verify manually')));
     assert(
       migrationReport(source.graph).rules.some(r => r.status === 'unsupported' && /policy unknown/.test(r.reason))
@@ -305,7 +312,9 @@ describe('Phase 3 v4.6.1 validation and components', () => {
           skip
         );
         assert.equal(
-          reasons.includes('v4 transition draft→review skipped validation; configure a v5 validation policy manually'),
+          reasons.some(r =>
+            r.includes('v4 transition draft→review skipped validation; configure a v5 validation policy manually')
+          ),
           skip
         );
         assert(!source.form.validationOperations?.[send.operation]);

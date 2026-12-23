@@ -2430,6 +2430,30 @@ describe('RecordValidationService', function () {
     }
   });
 
+  it('enforces required children even when ordinary or unsupported repeatable containers are hidden', async function () {
+    (global as any).sails.config.validators = { definitions: formValidatorsSharedDefinitions };
+    const { MigrationV4ToV5FormConfigVisitor } = require('../../src');
+    const visitor = new MigrationV4ToV5FormConfigVisitor(require('@researchdatabox/sails-ng-common').consoleLogger);
+    const rule = {
+      visibilityCriteria: 'show',
+      subscribe: { driver: { onValueLoaded: [{ action: 'setVisibility' }], formModel_$_valueChanges: [{ action: 'setVisibility' }] } },
+    };
+    const required = (name: string) => ({ class: 'TextField', definition: { name, required: true } });
+    const migrated = await visitor.start({ data: {
+      name: 'nested',
+      fields: [
+        { class: 'TextField', definition: { name: 'driver', subscribe: { form: { onFormLoaded: [{ action: 'publishValueLoaded' }] } } } },
+        { class: 'Container', compClass: 'GenericGroupComponent', definition: { name: 'person', ...rule, fields: [required('email')] } },
+        { class: 'RepeatableContainer', compClass: 'RepeatableTextfieldComponent', definition: { name: 'rows', ...rule, fields: [required('entry')] } },
+      ],
+    } });
+    const form = validationForm({ componentDefinitions: migrated.componentDefinitions, validators: migrated.validators });
+    const fixture = createRecordValidationFixture({ form, candidate: { metadata: { driver: 'hide', person: { email: '' }, rows: [''] } } });
+    const { constructForm: _construct, executeValidators: _execute, ...dependencies } = fixture.dependencies;
+    const result = requireResolved(await new Services.RecordValidation(dependencies).resolve(fixture.request));
+    expect(result.blockingErrors.map(issue => issue.pointer)).to.have.members(['/person/email', '/rows/0']);
+  });
+
   it('runs migrated visibility guards and keeps selector-disabled required fields blocking', async function () {
     (global as any).sails.config.validators = { definitions: formValidatorsSharedDefinitions };
     const { MigrationV4ToV5FormConfigVisitor } = require('../../src');
@@ -2440,7 +2464,7 @@ describe('RecordValidationService', function () {
         { class: 'RelatedObjectSelector', definition: { name: 'selector' } },
         { class: 'TextField', definition: { name: 'driver', subscribe: { form: { onFormLoaded: [{ action: 'publishValueLoaded' }] } } } },
         { class: 'TextField', definition: {
-          name: 'dependent', required: true, disabledExpression: '_.isEmpty(relatedRecordId)',
+          name: 'dependent', required: true, disabledExpression: '<%= _.isEmpty(relatedRecordId) %>',
         } },
         { class: 'TextField', definition: {
           name: 'conditional', required: true, maxLength: 3, visibilityCriteria: 'show',

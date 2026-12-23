@@ -2,18 +2,19 @@ import {
   checkContributorPath,
   checkSourceRead,
   contributorControl,
-  publishesChanges,
+  checkChangeSource,
+  accountPublishers,
   selectorOid,
   synthesisePipelines,
 } from './migration-pipelines';
 import { reusableFormDefinitions } from '../config/reusableFormDefinitions.config';
 import { FORM_VALIDATOR_EMAIL_REGEXP, FormOverride } from '@researchdatabox/sails-ng-common';
 import { LegacyField, LegacyFormGraph, MigrationOverrides, migrationReport } from './migration-contracts';
-import { access, checked, includes, translate, truth } from './lodash-to-jsonata';
+import { access, checked, includes, interpolate, translate, truth } from './lodash-to-jsonata';
 
 type Config = Record<string, any>;
 const modeData = '$exists(runtimeContext.record.metadata) ? runtimeContext.record.metadata : formData';
-const oidGate = /^\s*(?:<%[-=]\s*)?_\.isEmpty\(\s*relatedRecordId\s*\)\s*(?:%>)?\s*$/;
+const oidGate = /^<%[-=]\s*_\.isEmpty\(\s*relatedRecordId\s*\)\s*%>$/;
 const primary = (f: LegacyField) => f.bindings.find(b => !b.companion);
 const definition = (f: LegacyField) => ({ ...f.raw, ...f.raw.definition });
 function ancestors(graph: LegacyFormGraph, field: LegacyField) {
@@ -42,14 +43,14 @@ export function synthesiseRules(
 ) {
   const rules = migrationReport(graph, { version: 1 }, true).rules;
   const pipelines = synthesisePipelines(graph, components, form, rules, overrides, f => eligibilityFor(graph, f));
-  // A container's visibility also controls validators on its descendants.
-  const validated = new Map<LegacyField, LegacyField>();
+  // FieldBase.setVisibility changes only the target control. Repeatable overrides need separate handling.
+  const validated = new Set<LegacyField>();
   for (const field of graph.fields.values()) {
     // Reusable contributors include email and ORCID validators.
     if (field.raw.class !== 'ContributorField' && !fieldValidators(field, components.get(field.path)).length) continue;
-    for (const parent of ancestors(graph, field)) validated.set(parent, field);
+    validated.add(field);
   }
-  const unsupportedVisibility = new Set<LegacyField>();
+
   const guards = new Map<LegacyField, string>();
   const gates = new Map<string, Config[]>();
   const unused = new Set(Object.keys(overrides.selectors ?? {}).map(p => 'selector:' + p));
@@ -97,7 +98,8 @@ export function synthesiseRules(
       const dependencies = new Set<LegacyField>();
       const source = (key: string, comparesValue = true, path: (string | number)[] = []) => {
         const property = path[0];
-        const matches = key === 'this' ? [field] : graph.resolve(key, field.modes.includes('edit') ? 'edit' : 'view');
+        const matches =
+          key === 'this' ? [field] : graph.eventSources(key, field.modes.includes('edit') ? 'edit' : 'view');
         const source = matches[0],
           b = source && primary(source);
         if (matches.length !== 1 || !b?.dataModel.length || source.repeatableDescendant)
@@ -131,7 +133,7 @@ export function synthesiseRules(
           : value;
       };
       const checkEmptyDropdown = (key: string) => {
-        const driver = graph.resolve(key, 'edit')[0];
+        const driver = graph.eventSources(key, 'edit')[0];
         const item = driver && components.get(driver.path);
         if (
           item?.component?.class === 'DropdownInputComponent' &&
@@ -142,9 +144,7 @@ export function synthesiseRules(
       };
       const resolve = ([key, ...rest]: string[]) => {
         if (!visible && ['user', 'oid'].includes(key)) return access('runtimeContext', [key, ...rest]);
-        if (['data', 'formData'].includes(key)) key = rest.shift()!;
-        if (!key) throw Error('Expected a named form field');
-        return source(key, true, rest);
+        throw Error('Unsupported disabledExpression root member ' + key);
       };
       function checkLabel(label: string) {
         for (const dep of dependencies) {
@@ -174,7 +174,7 @@ export function synthesiseRules(
           },
           checkLabel
         );
-        return `(${result} in [true,"true"])`;
+        return `(${interpolate(result)} = "true")`;
       }
       function visibility() {
         if (owned.filter(r => r.kind === 'visibilityCriteria').length > 1)
@@ -192,11 +192,10 @@ export function synthesiseRules(
           if (e.source === 'form' && e.event === 'onValueChange')
             throw Error('form.onValueChange fires on every form edit');
           if (e.source === 'form' && e.event !== 'onFormLoaded') throw Error('Unsupported form event');
-          const driver = graph.resolve(e.source, 'edit')[0];
+          const driver = e.source === 'this' ? field : graph.eventSources(e.source, 'edit')[0];
           if (driver?.raw.class === 'RecordMetadataRetriever')
             throw Error('Emitted metadata requires a population pipeline');
-          if (driver && e.event !== 'onValueLoaded' && !publishesChanges(driver, e.event))
-            throw Error('Inactive in v4: no matching change publisher for ' + e.event);
+          if (driver && e.event !== 'onValueLoaded') checkChangeSource(driver, e.event, true);
           if (driver && definition(driver).publish?.[e.event]?.fields) throw Error('Transformed publish payload');
           if (driver?.shape === 'array' && !e.actions[0].dataAsArray)
             throw Error('Per-element visibility needs row handling');
@@ -232,6 +231,8 @@ export function synthesiseRules(
         return criterion(criteria, keys[0]);
       }
       try {
+        if (visible && /Repeatable/.test([field.raw.class, field.raw.compClass].join(' ')))
+          throw Error('Repeatable visibility changes child validators through component-specific hooks');
         if (field.bindings.filter(b => !b.companion).length !== 1) throw Error('Multiple component bindings');
         if (!visible && !override && typeof d.disabledExpression !== 'string')
           throw Error('Expected a disabled expression string');
@@ -274,7 +275,7 @@ export function synthesiseRules(
           properties.push({ fieldPath: pointer, target: 'field.disabled', ...eligibilityFor(graph, field, ['edit']) });
         } else {
           const condition = override ?? (visible ? visibility() : translate(d.disabledExpression, resolve));
-          const predicate = visible || override ? truth(condition) : `($string(${condition}) = "true")`;
+          const predicate = visible || override ? truth(condition) : `(${interpolate(condition)} = "true")`;
           const template = checked(`($d := ${visible ? modeData : 'formData'}; ${predicate})`);
 
           const triggers = [...dependencies].map(f => primary(f)!.pointer + '::field.value.changed');
@@ -282,7 +283,7 @@ export function synthesiseRules(
           const hasLoadEvent = edges.some(
             e =>
               e.event === 'onFormLoaded' ||
-              (e.event === 'onValueLoaded' && publishingFields.has(graph.resolve(e.source, 'edit')[0]))
+              (e.event === 'onValueLoaded' && publishingFields.has(graph.eventSources(e.source, 'edit')[0]))
           );
           const ready = !visible || !!override || hasLoadEvent;
           // updateVisibility assigns visible directly, without touching validators.
@@ -293,17 +294,16 @@ export function synthesiseRules(
           ) {
             // v4 clears validators only on a visible-to-hidden transition.
             // A save snapshot cannot tell whether that transition ever ran.
-            const target = validated.get(field);
             const changeOnly = edges.length > 0 && !hasLoadEvent;
-            if (target && (changeOnly || (initial !== undefined && initial !== true))) {
+            if (validated.has(field) && (changeOnly || (initial !== undefined && initial !== true))) {
               const drivers = [...new Set(edges.map(edge => edge.source))].join(', ');
               const reason = changeOnly ? 'Change-only' : 'Initially hidden or dynamic';
-              unsupportedVisibility.add(field);
-              if (override) unused.delete(kind + ':' + pointer);
+
+              if (override) throw Error('Cannot override session-dependent visibility on ' + pointer);
               for (const rule of relevant)
                 graph.outcomes.set(rule.id, {
                   status: 'unsupported',
-                  reason: `${reason} setVisibility on ${pointer} driven by ${drivers} depends on session state for validators on ${primary(target)?.pointer ?? target.path}`,
+                  reason: `${reason} setVisibility on ${pointer} driven by ${drivers} depends on session state for validators on ${pointer}`,
                 });
               continue;
             }
@@ -365,25 +365,19 @@ export function synthesiseRules(
   }
   if (unused.size) throw Error('Unused migration overrides: ' + [...unused].join(', '));
   for (const f of graph.fields.values()) {
-    const lineage = ancestors(graph, f);
-    if (lineage.some(a => unsupportedVisibility.has(a))) continue;
-    const parents = lineage.filter(a => guards.has(a));
-    if (!parents.length) continue;
-    const guard = parents.map(a => guards.get(a)!).join(' and ');
+    const guard = guards.get(f);
+    if (!guard) continue;
     const eligibility = eligibilityFor(graph, f);
     const item = components.get(f.path);
     const binding = primary(f);
     if (f.raw.class === 'ContributorField' && (definition(f).splitNames || definition(f).activeValidators != null)) {
-      for (const parent of parents) {
-        for (const [id, outcome] of graph.outcomes) {
-          if (id === parent.path + '/visibilityCriteria' || id === parent.path + '/definition/visibilityCriteria')
-            graph.outcomes.set(id, {
-              ...outcome,
-              status: 'unsupported',
-              reason: 'Contributor splitNames or activeValidators requires manual validation',
-            });
-        }
-      }
+      for (const [id, outcome] of graph.outcomes)
+        if (id === f.path + '/visibilityCriteria' || id === f.path + '/definition/visibilityCriteria')
+          graph.outcomes.set(id, {
+            ...outcome,
+            status: 'unsupported',
+            reason: 'Contributor splitNames or activeValidators requires manual validation',
+          });
       continue;
     }
     if (item && binding && f.raw.class === 'ContributorField' && item.component.class === 'ReusableComponent') {
@@ -416,6 +410,7 @@ export function synthesiseRules(
     }
     gateValidators(f, item, guard, form, graph, eligibility);
   }
+  accountPublishers(graph, rules);
 }
 
 function fieldValidators(f: LegacyField, item: Config | undefined) {
@@ -496,16 +491,13 @@ function gateValidators(
       );
     } catch {
       if (config?.validators?.includes(v)) remaining.push(v);
-      for (const ancestor of ancestors(graph, f)) {
-        for (const [id, outcome] of graph.outcomes) {
-          if (id === ancestor.path + '/visibilityCriteria' || id === ancestor.path + '/definition/visibilityCriteria')
-            graph.outcomes.set(id, {
-              ...outcome,
-              status: 'unsupported',
-              reason: 'Visibility converted but a dependent validator needs a manual form-level guard',
-            });
-        }
-      }
+      for (const [id, outcome] of graph.outcomes)
+        if (id === f.path + '/visibilityCriteria' || id === f.path + '/definition/visibilityCriteria')
+          graph.outcomes.set(id, {
+            ...outcome,
+            status: 'unsupported',
+            reason: 'Visibility converted but a dependent validator needs a manual form-level guard',
+          });
       graph.warnings.set(
         f.path + '/validator/' + validators.indexOf(v),
         'Unsupported visibility-coupled validator. Rebuild its predicate at form level and check hidden saves.'

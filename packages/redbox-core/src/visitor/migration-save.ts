@@ -131,6 +131,16 @@ export function migrateSaveOperations(
         operation: button.operation,
         enabledValidationGroups: groups,
       });
+      const entry = {
+        [button.operation]: { ...(roles && { roles }), enabledValidationGroups: groups, allowedTargetSteps: [step] },
+      };
+      graph.outcomes.set(path + '/component', {
+        status: 'unsupported',
+        reason: [
+          ...unsupported,
+          'Destination step ' + step + ' requires validationOperations ' + JSON.stringify(entry),
+        ].join('. '),
+      });
       graph.warnings.set(
         path + '/transition',
         'Verify operation ' +
