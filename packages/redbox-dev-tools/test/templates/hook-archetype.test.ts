@@ -146,8 +146,8 @@ describe('generateHookArchetype standard template', () => {
     expect(compose).to.contain('@researchdatabox/redbox-core');
     for (const target of [
       'packages/redbox-hook-dev',
-      'node_modules/@researchdatabox/redbox-hook-dev',
-      'node_modules/redbox-hook-demo-client/node_modules/@researchdatabox/redbox-hook-dev',
+      'node_modules/redbox-hook-dev',
+      'node_modules/redbox-hook-demo-client/node_modules/redbox-hook-dev',
     ]) {
       expect(compose).to.contain(`/packages/redbox-hook-dev:/opt/redbox-portal/${target}:delegated`);
     }

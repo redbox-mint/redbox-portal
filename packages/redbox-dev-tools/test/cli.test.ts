@@ -35,12 +35,14 @@ describe('cli smoke test', function () {
     }
   });
 
-  it('pins missing and ranged hook dependencies while preserving exact versions', () => {
+  it('pins missing and non-exact hook dependencies while preserving exact versions', () => {
     tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'hook-deps-'));
     const manifest = path.join(tempRoot, 'package.json');
     const core = '@researchdatabox/redbox-core';
     const tools = '@researchdatabox/redbox-dev-tools';
-    for (const spec of [undefined, '*', '^1.0.0', '1.2.3-beta.1']) {
+    const exact = ['1.2.3-beta.1', '1.2.3-rc-1+build.01'];
+    const invalid = ['1.2.3-beta_1', '1.2.3-beta..1', '1.2.3-01', '01.2.3', '1.2.3+build..1'];
+    for (const spec of [undefined, '*', '^1.0.0', ...invalid, ...exact]) {
       fs.writeFileSync(manifest, JSON.stringify({
         peerDependencies: { [core]: spec },
         devDependencies: { [core]: spec, [tools]: spec },
@@ -48,7 +50,7 @@ describe('cli smoke test', function () {
       const result = runCli(['migrate-hook-dependencies'], tempRoot);
       expect(result.status).to.equal(0, result.stderr);
       const pkg = JSON.parse(fs.readFileSync(manifest, 'utf8'));
-      const pinned = spec === '1.2.3-beta.1';
+      const pinned = spec !== undefined && exact.includes(spec);
       expect(pkg.peerDependencies[core]).to.equal(pinned ? spec : require('@researchdatabox/redbox-core/package.json').version);
       expect(pkg.devDependencies[core]).to.equal(pkg.peerDependencies[core]);
       expect(pkg.devDependencies[tools]).to.equal(pinned ? spec : require('../package.json').version);

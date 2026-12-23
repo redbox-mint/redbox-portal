@@ -158,8 +158,16 @@ function readDependencyPackageVersion(packageRoot: string, packageName: string):
   throw new Error(`Could not determine version for ${getScopedPackageName(packageName)}`);
 }
 
+const numericIdentifier = '(?:0|[1-9][0-9]*)';
+const prereleaseIdentifier = `(?:${numericIdentifier}|[0-9]*[A-Za-z-][0-9A-Za-z-]*)`;
+const exactVersion = new RegExp(
+  `^${numericIdentifier}[.]${numericIdentifier}[.]${numericIdentifier}` +
+  `(?:-${prereleaseIdentifier}(?:[.]${prereleaseIdentifier})*)?` +
+  '(?:[+][0-9A-Za-z-]+(?:[.][0-9A-Za-z-]+)*)?$',
+);
+
 export function isExactVersion(version: string): boolean {
-  return /^\d+\.\d+\.\d+(?:-[\w.-]+)?(?:\+[\w.-]+)?$/.test(version);
+  return exactVersion.test(version);
 }
 
 export function resolveHookVersions() {
