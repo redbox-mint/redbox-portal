@@ -144,12 +144,44 @@ describe('Phase 3 v4.6.1 validation and components', () => {
         const reopened = new Field(target.definition);
         assert.equal(reopened.required, required);
         const { form, report } = await migrate([text('driver'), target]);
-        assert(report.rules.some(r => r.status === 'unsupported' && /across saves/.test(r.reason)));
+        assert(
+          report.rules.some(r => r.status === 'unsupported' && r.weakensValidation && /across saves/.test(r.reason))
+        );
         assert(!form.validators.length);
         assert(!form.componentDefinitions[1].expressions?.length);
       });
     }
   }
+  it('flags lost component checks and refuses stale validation overrides', async () => {
+    const { graph, report } = await migrate([
+      { class: 'Unknown', definition: { name: 'lost', required: true } },
+      { class: 'ContributorField', definition: { name: 'person', activeValidators: { missing: ['required'] } } },
+    ]);
+    assert.deepEqual(
+      report.rules.filter(r => r.weakensValidation).map(r => r.id),
+      ['/fields/0/component', '/fields/1/component']
+    );
+    assert.throws(
+      () => migrationReport(graph, { version: 1, validationOverrides: { unknown: 'manual' } }),
+      /Unknown validation gap/
+    );
+    const resolved = migrationReport(
+      graph,
+      { version: 1, validationOverrides: { '/fields/0/component': 'manual' } },
+      true
+    );
+    assert.equal(resolved.rules.filter(r => r.weakensValidation).length, 1);
+    assert(!JSON.stringify(resolved).includes('"manual"'));
+  });
+  it('retains static checks when the required driver has a static load value', async () => {
+    const [driver, date] = structuredClone(require('../resources/v4-migration/publication.json').embargo);
+    driver.definition.value = true;
+    date.definition.required = true;
+    const { form, report } = await migrate([driver, date]);
+    assert.equal(report.rules.filter(r => r.weakensValidation).length, 2);
+    assert.deepEqual(form.componentDefinitions[1].model.config.validators, [{ class: 'required' }]);
+    assert(!form.validators?.length);
+  });
   it('diagnoses a change-only required setProp without partially converting the pipeline', async () => {
     const action = {
       action: 'setProp',
@@ -164,7 +196,7 @@ describe('Phase 3 v4.6.1 validation and components', () => {
       { class: 'Toggle', definition: { name: 'driver', value: false } },
       text('out', { subscribe: { driver: { formModel_$_valueChanges: [action] } } }),
     ]);
-    assert(report.rules.some(r => r.status === 'unsupported' && /across saves/.test(r.reason)));
+    assert(report.rules.some(r => r.status === 'unsupported' && r.weakensValidation && /across saves/.test(r.reason)));
     assert(!form.componentDefinitions[1].expressions?.length);
   });
   for (const [layer, reason] of [

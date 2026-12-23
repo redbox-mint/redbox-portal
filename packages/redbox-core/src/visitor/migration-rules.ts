@@ -1,3 +1,4 @@
+import { isEmpty } from 'lodash';
 import {
   checkActionOptions,
   checkContributorPath,
@@ -33,22 +34,22 @@ function ancestors(graph: LegacyFormGraph, field: LegacyField) {
 }
 
 export function legacyRoles(field?: Config): string[] {
-  const outer = field?.roles,
-    inner = ['ContributorField', 'RepeatableContributor'].includes(field?.class) ? undefined : field?.definition?.roles;
+  const outer = field?.roles;
   if (
     outer !== undefined &&
     (!Array.isArray(outer) || !outer.length || outer.some(r => typeof r !== 'string' || !r.trim()))
   )
     throw Error('Unsupported outer roles, expected a non-empty string array for ' + field?.definition?.name);
-  if (inner !== undefined && (!Array.isArray(inner) || inner.some(r => typeof r !== 'string')))
-    throw Error('Unsupported definition.roles, expected a string array for ' + field?.definition?.name);
-  if (
-    Array.isArray(outer) &&
-    Array.isArray(inner) &&
-    (outer.some(r => !inner.includes(r)) || inner.some(r => !outer.includes(r)))
-  )
-    throw Error('Conflicting roles on field and definition for ' + field?.definition?.name);
-  return Array.isArray(outer) ? outer : Array.isArray(inner) ? inner : [];
+  return outer ?? [];
+}
+
+function checkLoadValue(driver: LegacyField) {
+  const { value, defaultValue } = definition(driver);
+  const toggle = driver.raw.class === 'Toggle';
+  if (!isEmpty(value) || (toggle ? !!value : typeof value === 'number' || typeof value === 'boolean'))
+    throw Error('Static value differs from missing record data on load');
+  if (!toggle && !isEmpty(defaultValue))
+    throw Error('Blank values publish the default on load but remain blank on change');
 }
 
 function eligibilityFor(graph: LegacyFormGraph, field: LegacyField, targetModes = field.modes) {
@@ -152,16 +153,8 @@ export function synthesiseRules(
           definition(source).options?.some?.((o: Config) => typeof o.value === 'string' && o.value.startsWith('@'))
         )
           throw Error('Translated option values cannot be compared without resolving translation keys');
-        const options = definition(source);
-        if (
-          visible &&
-          publishingFields.has(source) &&
-          edges.some(e => e.source === key && e.event === 'onValueLoaded') &&
-          options.defaultValue != null &&
-          options.defaultValue !== '' &&
-          source.raw.class !== 'Toggle'
-        )
-          throw Error('Blank values publish the default on load but remain blank on change');
+        if (visible && publishingFields.has(source) && edges.some(e => e.source === key && e.event === 'onValueLoaded'))
+          checkLoadValue(source);
         dependencies.add(source);
         checkContributorPath(source, path);
         const index = typeof property === 'number' ? 1 : 0;
@@ -170,6 +163,8 @@ export function synthesiseRules(
         );
         const value = access(access('$d', b.dataModel), mapped);
         // Existing records bypass create defaults. v4 publishes an unset Toggle as false.
+        if (visible && source.raw.class === 'MarkdownTextArea' && !path.length)
+          return `($text := ${value}; $exists($text) and $text != null ? $text : "")`;
         return visible && source.raw.class === 'Toggle' && !path.length
           ? `($toggle := ${value}; $exists($toggle) and $boolean($toggle))`
           : value;
@@ -403,6 +398,53 @@ export function synthesiseRules(
       }
     }
   }
+  // FieldBase replaces the target validators on each event. Only hoist when both events agree.
+  const requiredSubscribers = new Set<LegacyField>();
+  for (const [target, driver] of pipelines.requiredPairs) {
+    const item = components.get(target.path)!;
+    const source = primary(driver)!;
+    const subscriptions = rules.filter(r =>
+      [target.path, target.path + '/definition'].some(prefix => r.id.startsWith(prefix + '/subscribe/'))
+    );
+    try {
+      checkLoadValue(driver);
+      if (
+        !publishingFields.has(driver) ||
+        graph.edges.some(e => e.target === driver && !loadPublishers.includes(e)) ||
+        !components.get(driver.path)?.model ||
+        [target, driver].some(f => graph.outcomes.get(f.path + '/component')?.status === 'unsupported') ||
+        fieldValidators(target, item).some(v => v.class !== 'required')
+      )
+        throw Error('Conditional required needs a reliable load publisher and no other validators');
+      const predicate = truth(access('$d', source.dataModel));
+      const pending: Config[] = [];
+      const required = { model: { config: { validators: [{ class: 'required' }] } } };
+      if (!gateValidators(target, required, predicate, pending, graph, eligibilityFor(graph, target)))
+        throw Error('Cannot safely gate required validator');
+      const action = graph.edges.find(e => e.target === target)!.actions[0].action;
+      if (action === 'setRequiredAndClearValueOnFalse') {
+        const current = access('formData', primary(target)!.dataModel);
+        (item.expressions ??= []).push({
+          name: 'clear-' + item.name,
+          config: {
+            conditionKind: 'jsonpointer',
+            condition: source.pointer + '::field.value.changed',
+            runOnFormReady: true,
+            target: 'model.value',
+            hasTemplate: true,
+            template: checked(`($d := formData; ${predicate} ? ${current} : null)`),
+          },
+        });
+      }
+      (item.model.config ??= {}).validators = [];
+      (form.validators ??= []).push(...pending);
+      requiredSubscribers.add(target);
+      for (const r of subscriptions)
+        graph.outcomes.set(r.id, { status: 'converted', reason: 'Required on load and change' });
+    } catch (err) {
+      for (const r of subscriptions) graph.outcomes.set(r.id, { status: 'unsupported', reason: String(err) });
+    }
+  }
   // publishValueLoaded emits onValueLoaded to every subscriber. Account for the
   // publisher only when all consumers were migrated and run at form ready.
   for (const edge of loadPublishers) {
@@ -410,7 +452,9 @@ export function synthesiseRules(
     if (
       !recipients.length ||
       recipients.some(
-        e => !visibilitySubscribers.has(e.target) || e.actions.length !== 1 || e.actions[0]?.action !== 'setVisibility'
+        e =>
+          !requiredSubscribers.has(e.target) &&
+          (!visibilitySubscribers.has(e.target) || e.actions.length !== 1 || e.actions[0]?.action !== 'setVisibility')
       )
     )
       continue;
@@ -418,16 +462,16 @@ export function synthesiseRules(
       if ([edge.target.path, edge.target.path + '/definition'].some(p => r.id === p + '/subscribe/form/onFormLoaded/0'))
         graph.outcomes.set(r.id, {
           status: 'converted',
-          reason: 'Downstream visibility expressions run on form ready',
+          reason: 'Downstream expressions run on form ready',
         });
     }
   }
-  accountPublishers(graph, rules);
   if (unused.size) throw Error('Unused migration overrides: ' + [...unused].join(', '));
 
   // Restricted contributors still need role filtering if their visibility guard is rejected.
   const staticChecks = new Map<LegacyField, () => void>();
   const hoists = new Map<LegacyField, { configs: Config[]; validators: Config[] }>();
+  // A publisher with an unconverted sibling subscriber still provides a reliable value.
   function unsupported(field: LegacyField) {
     return (
       graph.outcomes.get(field.path + '/component')?.status === 'unsupported' ||
@@ -435,6 +479,8 @@ export function synthesiseRules(
         r =>
           r.id.startsWith(field.path + '/') &&
           !r.id.startsWith(field.path + '/definition/fields/') &&
+          r.kind !== 'publish' &&
+          !(r.id.endsWith('/subscribe/form/onFormLoaded/0') && publishingFields.has(field)) &&
           !['converted', 'overridden'].includes(graph.outcomes.get(r.id)?.status ?? '')
       )
     );
@@ -457,12 +503,19 @@ export function synthesiseRules(
     const item = components.get(f.path),
       binding = primary(f),
       d = definition(f);
-    if (!item || !binding) continue;
+    if (
+      !item?.model &&
+      graph.outcomes.get(f.path + '/component')?.status === 'unsupported' &&
+      (fieldValidators(f, item).length || d.activeValidators)
+    )
+      graph.validationGaps.add(f.path);
+    if (!item || !binding || requiredSubscribers.has(f)) continue;
     const guard = guards.get(f)?.predicate;
     const eligibility = eligibilityFor(graph, f);
     const contributor = f.raw.class === 'ContributorField';
     const restricted = contributor && (eligibility.roleGroups?.length || !f.modes.includes('edit'));
     const issues: string[] = [];
+    let conditionalChecks = false;
     if (contributor || f.raw.class === 'RepeatableContributor') {
       if (d.showRole) issues.push('Contributor project role selector (showRole) requires manual migration');
       for (const names of Object.values(d.activeValidators ?? {})) {
@@ -471,8 +524,10 @@ export function synthesiseRules(
           if (!formValidatorsSharedDefinitions.some(v => v.class === name))
             throw Error('Unknown contributor validator ' + name);
       }
-      if (!contributor && d.activeValidators)
+      if (!contributor && d.activeValidators) {
+        graph.validationGaps.add(f.path);
         issues.push('RepeatableContributor activeValidators must be configured on the contributor row');
+      }
     }
     const targets: { field: LegacyField; config: Config; item: Config }[] = [];
     if (
@@ -510,24 +565,37 @@ export function synthesiseRules(
           (model.validators ??= []).push({ class: 'required' });
         const dataModel = [...binding.dataModel, child.name];
         const childField = { ...f, raw: {}, bindings: [{ ...binding, dataModel }] };
-        if (!d.required && !d.splitNames && Array.isArray(configured)) {
+        if (!d.required && Array.isArray(configured)) {
           const pending: Config[] = [];
           const validators = configured.map(name => ({ class: name }));
           if (
-            gateValidators(childField, { model: { config: { validators } } }, 'true', pending, graph, eligibility, true)
+            gateValidators(
+              childField,
+              { name: child.name, model: { config: { validators } } },
+              'true',
+              pending,
+              graph,
+              eligibility,
+              true
+            )
           ) {
             remaining.delete(key);
             model.validators = [];
-            if (pending.length) (form.validators ??= []).push(...pending);
+            if (pending.length) {
+              conditionalChecks = true;
+              (form.validators ??= []).push(...pending);
+            }
           }
         }
         targets.push({ field: childField, item: child, config: model });
       }
-      if (remaining.size)
+      if (remaining.size) {
+        graph.validationGaps.add(f.path);
         issues.push(
           'Contributor activeValidators require conditional validation or missing controls: ' +
             [...remaining].join(', ')
         );
+      }
     } else if (f.raw.class === 'ContributorField' && item.component.class === 'ReusableComponent') {
       item.component.config.componentDefinitions[0].constraints = item.constraints;
     } else if (item.model) {
@@ -542,13 +610,15 @@ export function synthesiseRules(
         if (targets.every(t => gateValidators(t.field, t.item, 'true', checks, graph, eligibility))) {
           for (const t of targets) t.config.validators = [];
           if (checks.length) (form.validators ??= []).push(...checks);
-        } else
+        } else {
+          graph.validationGaps.add(f.path);
           graph.outcomes.set(f.path + '/component', {
             status: 'unsupported',
             reason: [...issues, 'Restricted contributor validation requires manual migration'].join('. '),
           });
+        }
       });
-    if (!guard || !targets.some(t => t.config.validators?.length)) continue;
+    if (!guard || (!conditionalChecks && !targets.some(t => t.config.validators?.length))) continue;
     const custom = f.raw.class === 'ContributorField' && (d.splitNames || d.activeValidators != null);
     const pending: Config[] = [];
     if (
@@ -578,6 +648,7 @@ export function synthesiseRules(
       removed = true;
     }
   } while (removed);
+  accountPublishers(graph, rules);
   for (const [field, apply] of staticChecks) if (!hoists.has(field)) apply();
   for (const [field, expressions] of staged) (components.get(field.path)!.expressions ??= []).push(...expressions);
 
@@ -658,15 +729,22 @@ function gateValidators(
         // The v5 reusable group calls the legacy text_full_name control "name".
         if (item?.name === 'name' && graph.fields.get(f.path)?.raw.class === 'ContributorField') {
           const legacy = access(root, [...path.slice(0, -1), 'text_full_name']);
-          value = `($exists(${value}) ? ${value} : ${legacy})`;
+          value = `($type(${value})="string" and ${value}!="" ? ${value} : ${legacy})`;
         }
         // Evaluate the name inside the row filter, so one named row cannot activate its siblings.
         let rowTest = test;
         if (whenNamed) {
           const parent = path.slice(0, -1);
-          const name = access(root, [...parent, 'name']);
-          const legacy = access(root, [...parent, 'text_full_name']);
-          rowTest = `($name := $exists(${name}) ? ${name} : ${legacy}; $not($type($name)="string" and $name!="") or (${test}))`;
+          const keys = definition(graph.fields.get(f.path)!).splitNames
+            ? ['given_name', 'family_name']
+            : ['name', 'text_full_name'];
+          const named = keys
+            .map(key => {
+              const part = access(root, [...parent, key]);
+              return `($type(${part})="string" and ${part}!="")`;
+            })
+            .join(' or ');
+          rowTest = `$not(${named}) or (${test})`;
         }
         return `($v := ${value}; $size := $type($v) = "array" ? $count($v) : $type($v) = "string" ? ${jsLength('$v')} : 0; $empty := $not($exists($v)) or $v = null or ($type($v) in ["array","string"] and $size = 0); ${rowTest})`;
       }

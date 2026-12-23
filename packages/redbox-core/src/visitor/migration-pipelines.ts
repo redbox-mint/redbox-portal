@@ -292,6 +292,7 @@ export function synthesisePipelines(
       ],
     });
   }
+  const requiredPairs = new Map<LegacyField, LegacyField>();
   const pendingValues = new Map<LegacyEdge, Config>();
   const replaced = new Set<LegacyEdge>();
   const isVisibilityOrLoadOnly = ({ actions }: LegacyEdge) =>
@@ -336,6 +337,35 @@ export function synthesisePipelines(
           throw Error(
             'setRequiredIfDependenciesHaveValue reads the previous parent value during Angular 4 change events'
           );
+        }
+        // Both events must carry the same scalar, with no other actions changing the target.
+        if (
+          sources.length === 2 &&
+          ['setRequired', 'setRequiredAndClearValueOnFalse'].includes(actions[0]?.action) &&
+          sources.every(
+            edge =>
+              edge.source === e.source && edge.actions.length === 1 && edge.actions[0]?.action === actions[0].action
+          ) &&
+          sources.some(edge => edge.event === 'onValueLoaded')
+        ) {
+          const change = sources.find(edge => edge.event !== 'onValueLoaded');
+          if (
+            !change ||
+            !['Toggle', 'TextField', 'TextArea', 'MarkdownTextArea'].includes(s.raw.class) ||
+            !['DateTime', 'TextField', 'TextArea', 'MarkdownTextArea'].includes(t.raw.class) ||
+            !source.dataModel.length ||
+            eligibility(s).roleGroups?.length ||
+            s === t ||
+            def(s).publish?.[change.event]?.fields ||
+            def(s).publish?.onValueLoaded ||
+            (change.event === 'onValueUpdate' && s.raw.class !== 'Toggle') ||
+            (actions[0].action === 'setRequiredAndClearValueOnFalse' && graph.outgoing(t, 'edit').length)
+          )
+            throw Error('Unsupported conditional required driver or target');
+          checkChangeSource(s, change.event, false);
+          sources.forEach(edge => checkActionOptions(edge.actions[0]));
+          requiredPairs.set(t, s);
+          continue;
         }
         if (sources.length !== 1) {
           const pair = sources.map(resolve);
@@ -425,7 +455,7 @@ export function synthesisePipelines(
   }
   if (unusedSources.size || unusedValues.size)
     throw Error('Unused migration overrides: ' + [...unusedSources, ...unusedValues]);
-  return { visibility, pendingValues, replaced };
+  return { visibility, pendingValues, replaced, requiredPairs };
 }
 
 export function accountPublishers(graph: LegacyFormGraph, rules: MigrationReport['rules']) {

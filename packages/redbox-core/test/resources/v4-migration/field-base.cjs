@@ -23,13 +23,15 @@ const Validators = { required: function required() {} };
 class Field {
   constructor(options, bus = { events: new Map(), pending: [] }) {
     Object.assign(this, { visible: true, validators: [], subscriptionData: {}, fieldMap: {} }, options);
-    if (this.value === '') this.value = this.getTranslated(options.defaultValue, undefined);
+    this.value = this.getTranslated(options.value, undefined);
+    this.defaultValue = this.getTranslated(options.defaultValue, undefined);
+    if (_.isEmpty(this.value) && !_.isUndefined(this.defaultValue)) this.value = this.defaultValue;
     this.bus = bus;
     this.pending = bus.pending;
     this.events = bus.events;
     const valueChanges = this.getEventEmitter('formModel.valueChanges', 'this');
     this.formModel = {
-      value: this.value,
+      value: this.value || '',
       valueChanges,
       setValue: (value, { emitEvent = true } = {}) => {
         this.formModel.value = value;

@@ -91,6 +91,7 @@ describe('v4.6.1 behavioural reference', () => {
       },
       bus
     );
+    source.value = Field.setToggle({ value: false }, true);
     source.fire('form', 'onFormLoaded', true);
     assert.equal(source.reacted, undefined);
     assert.equal(source.value, false);

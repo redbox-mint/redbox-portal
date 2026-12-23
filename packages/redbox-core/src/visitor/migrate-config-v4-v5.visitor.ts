@@ -2,7 +2,7 @@ import { migrateSaveOperations } from './migration-save';
 import { reusableFormDefinitions } from '../config/reusableFormDefinitions.config';
 import { legacyRoles, synthesiseRules } from './migration-rules';
 import { LegacyFormGraph, MigrationOverrides } from './migration-contracts';
-import { cloneDeep as _cloneDeep, get as _get } from 'lodash';
+import { cloneDeep as _cloneDeep, get as _get, isEmpty } from 'lodash';
 import {
   FormConfig,
   guessType,
@@ -762,6 +762,15 @@ export class MigrationV4ToV5FormConfigVisitor extends FormConfigVisitor {
     synthesiseRules(this.graph, this.migratedFields, this.v5FormConfig, this.overrides, new FormOverride(this.logger));
 
     migrateSaveOperations(this.graph, this.migratedFields, this.v5FormConfig, this.overrides);
+    for (const { path, raw } of this.graph.fields.values()) {
+      if (['ContributorField', 'RepeatableContributor'].includes(raw.class) || isEmpty(raw.definition?.roles)) continue;
+      const id = path + '/component';
+      const reason = 'Unsupported definition.roles ignored for access. Only outer roles restrict access';
+      this.graph.outcomes.set(id, {
+        status: 'unsupported',
+        reason: [this.graph.outcomes.get(id)?.reason, reason].filter(Boolean).join('. '),
+      });
+    }
     return this.v5FormConfig;
   }
 
@@ -2942,10 +2951,12 @@ export class MigrationV4ToV5FormConfigVisitor extends FormConfigVisitor {
     if (definition.maxLength !== undefined) {
       item.validators.push({ class: 'maxLength', config: { maxLength: definition.maxLength } });
     }
+    if ([definition.value, definition.defaultValue].some(v => Object.prototype.toString.call(v) === '[object RegExp]'))
+      throw Error('Unsupported RegExp field value or default');
     const config = {
-      defaultValue: definition.value === '' && definition.defaultValue != null
-        ? definition.defaultValue
-        : definition.value ?? definition.defaultValue,
+      defaultValue: !isEmpty(definition.value)
+        ? definition.value
+        : !isEmpty(definition.defaultValue) ? definition.defaultValue : undefined,
     };
     // TODO: Components that are a descendant of a repeatable element template cannot have a default value.
     //       The default values should be collected and set as the element template newEntryValue.

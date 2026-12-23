@@ -1,0 +1,132 @@
+{
+  "creators": {
+    "class": "RepeatableContributor",
+    "compClass": "RepeatableContributorComponent",
+    "definition": {
+      "name": "creators",
+      "canSort": true,
+      "skipClone": [
+        "showHeader",
+        "initialValue"
+      ],
+      "disabledExpression": "<%= _.isEmpty(relatedRecordId) %>",
+      "forceClone": [
+        {
+          "field": "vocabField",
+          "skipClone": [
+            "injector"
+          ]
+        }
+      ],
+      "fields": [
+        {
+          "class": "ContributorField",
+          "showHeader": true,
+          "definition": {
+            "required": false,
+            "label": "@dataPublication-creators",
+            "help": "@dataPublication-creators-help",
+            "freeText": true,
+            "splitNames": true,
+            "familyNameHdr": "@dmpt-people-family-hdr",
+            "givenNameHdr": "@dmpt-people-given-hdr",
+            "nameColHdr": "@dmpt-people-tab-name-hdr",
+            "emailColHdr": "@dmpt-people-tab-email-hdr",
+            "orcidColHdr": "@dmpt-people-tab-orcid-hdr",
+            "publish": {
+              "onValueUpdate": {
+                "modelEventSource": "valueChanges"
+              }
+            },
+            "activeValidators": {
+              "email": [
+                "required",
+                "email"
+              ]
+            }
+          }
+        }
+      ],
+      "subscribe": {
+        "dataRecordGetter": {
+          "onValueUpdate": [
+            {
+              "action": "utilityService.getPropertyFromObjectConcat",
+              "field": [
+                "contributor_ci",
+                "contributor_data_manager",
+                "contributors",
+                "contributor_supervisor"
+              ]
+            }
+          ]
+        }
+      }
+    }
+  },
+  "embargo": [
+    {
+      "class": "Toggle",
+      "compClass": "ToggleComponent",
+      "definition": {
+        "name": "embargoByDate",
+        "defaultValue": false,
+        "label": "@dataPublication-embargoEnabled",
+        "help": "@dataPublication-embargoEnabled-help",
+        "controlType": "checkbox",
+        "disabledExpression": "<%= _.isEmpty(relatedRecordId) %>",
+        "publish": {
+          "onValueUpdate": {
+            "modelEventSource": "valueChanges"
+          }
+        },
+        "subscribe": {
+          "form": {
+            "onFormLoaded": [
+              {
+                "action": "publishValueLoaded"
+              }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "class": "DateTime",
+      "definition": {
+        "name": "embargoUntil",
+        "label": "@dataPublication-embargoUntil",
+        "help": "@dataPublication-embargoUntil-help",
+        "disabledExpression": "<%= _.isEmpty(relatedRecordId) %>",
+        "datePickerOpts": {
+          "format": "dd/mm/yyyy",
+          "icon": "fa fa-calendar",
+          "autoclose": true
+        },
+        "timePickerOpts": false,
+        "hasClearButton": false,
+        "valueFormat": "YYYY-MM-DD",
+        "displayFormat": "L",
+        "publish": {
+          "onValueUpdate": {
+            "modelEventSource": "valueChanges"
+          }
+        },
+        "subscribe": {
+          "embargoByDate": {
+            "onValueLoaded": [
+              {
+                "action": "setRequiredAndClearValueOnFalse"
+              }
+            ],
+            "onValueUpdate": [
+              {
+                "action": "setRequiredAndClearValueOnFalse"
+              }
+            ]
+          }
+        }
+      }
+    }
+  ]
+}

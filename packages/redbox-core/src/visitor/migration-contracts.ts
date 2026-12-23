@@ -21,6 +21,7 @@ export const MigrationOverridesSchema = z.strictObject({
     .optional(),
   selectors: mapping.optional(),
   relatedSources: mapping.optional(),
+  validationOverrides: z.record(text, z.string().trim().min(1)).optional(),
   validationGroups: z.record(text, z.enum(['all', 'none'])).optional(),
   validationOperations: z.record(text, z.array(text)).optional(),
   omissions: z.array(text).optional(),
@@ -37,6 +38,7 @@ export const MigrationReportSchema = z.strictObject({
       pointer: text.nullable(),
       kind: z.enum(['component', 'subscribe', 'publish', 'visibilityCriteria', 'disabledExpression']),
       status: z.enum(['converted', 'best-effort', 'overridden', 'unsupported']),
+      weakensValidation: z.literal(true).optional(),
       snippet: z.string().optional(),
       reason: text,
       recipe: text,
@@ -96,6 +98,7 @@ export interface LegacyEdge {
 // Preserve the original definition, including ordered actions, publish maps, roles,
 // validation flags and own properties whose values cannot round-trip through JSON.
 export class LegacyFormGraph {
+  readonly validationGaps = new Set<string>();
   readonly transitions = new Map<string, MigrationTransition>();
   readonly outcomes = new Map<string, Pick<MigrationReport['rules'][number], 'status' | 'reason'>>();
   readonly warnings = new Map<string, string>();
@@ -221,6 +224,16 @@ export function migrationReport(
     ] as const) {
       function add(kind: MigrationReport['rules'][number]['kind'], suffix: string, value: unknown) {
         const id = prefix + '/' + kind + suffix;
+        const action = value as Legacy;
+        const risky =
+          kind === 'subscribe'
+            ? ['setRequired', 'setRequiredAndClearValueOnFalse', 'setRequiredIfDependenciesHaveValue'].includes(
+                action?.action
+              ) ||
+              (action?.action === 'setProp' &&
+                Array.isArray(action.props) &&
+                action.props.some((p: Legacy) => p?.key === 'required'))
+            : kind === 'component' && graph.validationGaps.has(path);
         rules.push({
           id,
           kind,
@@ -233,6 +246,10 @@ export function migrationReport(
               ? 'Repeatable row scope requires review'
               : 'Behavioural equivalence has not been established',
           ...graph.outcomes.get(id),
+          ...(risky &&
+            (graph.outcomes.get(id)?.status ?? 'unsupported') === 'unsupported' && {
+              weakensValidation: true as const,
+            }),
           recipe: ['converted', 'overridden'].includes(graph.outcomes.get(id)?.status ?? '')
             ? 'Verify the generated rule against saved records and edit events.'
             : {
@@ -266,6 +283,14 @@ export function migrationReport(
     }
     if (raw.class === 'RecordMetadataRetriever')
       warnings.set(path + '/relatedDisplay', 'Review relatedDisplay for transient display only.');
+  }
+  for (const [id, resolution] of Object.entries(overrides.validationOverrides ?? {})) {
+    const rule = rules.find(r => r.id === id && r.weakensValidation);
+    if (!rule) throw Error('Unknown validation gap: ' + id);
+    delete rule.weakensValidation;
+    rule.status = 'overridden';
+    rule.reason = redact ? 'Explicit validation override' : resolution;
+    rule.recipe = 'Verify the manual replacement before deployment.';
   }
   for (const id of overrides.acknowledgedWarnings ?? [])
     if (!warnings.has(id)) throw new Error('Unknown warning: ' + id);

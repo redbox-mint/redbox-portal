@@ -2402,32 +2402,105 @@ describe('RecordValidationService', function () {
       subscribe: { driver: { ...change, onValueLoaded: [show] } },
     };
 
-    async function save(field: any, value: unknown, driver = 'hide', role = 'Admin', shouldBlock = true) {
+    const defaultDriver = { class: 'TextField', definition: { name: 'driver', subscribe: { form: { onFormLoaded: [{ action: 'publishValueLoaded' }] } } } };
+    async function save(field: any, value: unknown, driver: unknown = 'hide', role = 'Admin', shouldBlock = true,
+      source: any = defaultDriver, metadata = { [source.definition.name]: driver, ...(value !== undefined && { [field.definition.name]: value }) }) {
       configure('enforce');
       (global as any).sails.config.validators = { definitions: formValidatorsSharedDefinitions };
       const { MigrationV4ToV5FormConfigVisitor, migrationReport } = require('../../src');
       const visitor = new MigrationV4ToV5FormConfigVisitor(require('@researchdatabox/sails-ng-common').consoleLogger);
       const migrated = JSON.parse(JSON.stringify(await visitor.start({ data: {
         name: 'conservative',
-        fields: [
-          { class: 'TextField', definition: { name: 'driver', subscribe: { form: { onFormLoaded: [{ action: 'publishValueLoaded' }] } } } },
-          field,
-        ],
+        fields: [structuredClone(source), structuredClone(field)],
       } })));
       const form = validationForm({ componentDefinitions: migrated.componentDefinitions, validators: migrated.validators });
       const fixture = createRecordValidationFixture({
-        mode: 'enforce', form, candidate: { metadata: { driver, ...(value !== undefined && { answer: value }) } },
+        mode: 'enforce', form, candidate: { metadata },
       });
       const { constructForm: _construct, executeValidators: _execute, ...dependencies } = fixture.dependencies;
       const result = requireResolved(await new Services.RecordValidation(dependencies).resolve({
         ...fixture.request, actor: { authenticated: true, roles: [role] },
       }));
       expect(result.mode).to.equal('enforce');
-      expect(result.shouldBlock, JSON.stringify(result.diagnostics)).to.equal(shouldBlock);
+      expect(result.shouldBlock, JSON.stringify({ source, metadata, diagnostics: result.diagnostics, rules: migrationReport(visitor.graph).rules })).to.equal(shouldBlock);
       const pointers = result.blockingErrors.map(issue => issue.pointer);
       expect(pointers.length > 0).to.equal(shouldBlock);
       return { pointers, item: migrated.componentDefinitions[1], migrated, rules: migrationReport(visitor.graph).rules };
     }
+
+    // Extracted from v4.6.1 form-config/publication/tab-{citation,submit}-1.0.js.
+    const publication = require('../resources/v4-migration/publication.json');
+    it('ignores inner roles for Guest and Admin saves', async function () {
+      for (const role of ['Guest', 'Admin']) {
+        const { item, rules } = await save({ class: 'TextField', definition: {
+          name: 'answer', roles: ['Admin'], required: true,
+        } }, '', 'show', role);
+        expect(item.constraints.authorization.allowRoles).to.deep.equal([]);
+        expect(rules.some((r: any) => r.status === 'unsupported' && r.reason.includes('definition.roles'))).to.equal(true);
+      }
+    });
+
+    it('matches v4 load visibility and required state or retains the static required check', async function () {
+      this.timeout(15000);
+      const Field = require('../resources/v4-migration/field-base.cjs');
+      const { jsonataCompile } = require('@researchdatabox/sails-ng-common');
+      for (const type of ['TextField', 'TextArea', 'MarkdownTextArea', 'Toggle']) {
+        const toggle = type === 'Toggle';
+        const visibilityCriteria = toggle ? false : type === 'MarkdownTextArea' ? '' : 'show';
+        const target = { class: 'TextField', definition: { name: 'answer', required: true, ...conditional, visibilityCriteria } };
+        for (const options of [{}, { value: '' }, { value: toggle ? true : 'show' }, { value: 0 }, { value: false },
+          { defaultValue: 'show' }, { defaultValue: 0 }, { defaultValue: false }]) {
+          const definition = { ...defaultDriver.definition, ...options };
+          const source = { class: type, ...((toggle || type === 'MarkdownTextArea') && { compClass: type + 'Component' }), definition };
+          for (const stored of [undefined, null, '', toggle ? true : 'show']) {
+            const metadata = stored === undefined ? {} : { driver: stored };
+            const loaded = { ...definition, ...(stored !== undefined && { value: stored }) };
+            const bus = { events: new Map(), pending: [] };
+            const driver = new Field(loaded, bus);
+            if (toggle) driver.value = Field.setToggle(loaded, true);
+            if (type === 'MarkdownTextArea') driver.value ??= '';
+            const legacy = new Field({ ...target.definition, validators: ['required'] }, bus);
+            driver.fire('form', 'onFormLoaded', true);
+            const unsupported = toggle ? !!options.value : (!!options.value || options.value === 0 || options.value === false || !!options.defaultValue);
+            const { item, rules } = await save(target, undefined, stored, 'Guest',
+              unsupported || legacy.formModel.validators.length > 0, source, metadata);
+            if (unsupported) {
+              expect(rules.some((r: any) => r.status === 'unsupported' && r.reason.includes('on load'))).to.equal(true);
+              expect(item.expressions ?? []).to.be.empty;
+            } else {
+              const visible = jsonataCompile(item.expressions[0].config.template);
+              expect(await visible.evaluate({ formData: metadata })).to.equal(legacy.visible);
+            }
+          }
+        }
+      }
+    });
+
+    it('enforces both publication embargo actions on load and change', async function () {
+      const { jsonataCompile } = require('@researchdatabox/sails-ng-common');
+      for (const action of ['setRequired', 'setRequiredAndClearValueOnFalse']) {
+        const [driver, date] = structuredClone(publication.embargo);
+        for (const event of ['onValueLoaded', 'onValueUpdate']) date.definition.subscribe.embargoByDate[event][0].action = action;
+        for (const enabled of [true, false]) {
+          const { rules, item } = await save(date, '', enabled, 'Admin', enabled, driver);
+          expect(rules.filter((r: any) => r.kind === 'subscribe').every((r: any) => r.status === 'converted')).to.equal(true);
+          await save(date, '2030-01-01', enabled, 'Admin', false, driver);
+          if (action === 'setRequiredAndClearValueOnFalse') {
+            const config = item.expressions.find((e: any) => e.config.target === 'model.value').config;
+            expect(config.runOnFormReady).to.equal(true);
+            expect(await jsonataCompile(config.template).evaluate({ formData: { embargoByDate: enabled, embargoUntil: '2030-01-01' } }))
+              .to.equal(enabled ? '2030-01-01' : null);
+          }
+        }
+      }
+    });
+
+    it('activates publication email independently for given and family names', async function () {
+      for (const key of ['given_name', 'family_name']) {
+        await save(publication.creators, [{}, { [key]: 'Al', email: '' }]);
+        await save(publication.creators, [{}, { [key]: 'Al', email: 'a@b.org' }], 'hide', 'Admin', false);
+      }
+    });
 
     it('enforces a restricted contributor only for eligible editors', async function () {
       const field = { class: 'ContributorField', roles: ['Admin'], definition: { name: 'answer', required: true } };
@@ -2446,6 +2519,9 @@ describe('RecordValidationService', function () {
         ] },
       };
       await save(field, [{}, { name: 'Alice', email: '' }]);
+      for (const name of ['', null]) await save(field, [{ name, text_full_name: 'Alice', email: '' }]);
+      Object.assign(field.definition.fields[0].definition.activeValidators, { text_full_name: ['required'] });
+      await save(field, [{ text_full_name: 'Al', email: 'a@b.org' }], 'hide', 'Admin', false);
       await save(field, [{}, { name: 'Alice', email: 'alice@example.org' }], 'hide', 'Admin', false);
     });
 
@@ -2488,8 +2564,8 @@ describe('RecordValidationService', function () {
     }
 
     it('counts emoji as two code units in role-restricted hoisted checks', async function () {
-      const { migrated, item } = await save({ class: 'TextField', definition: {
-        name: 'answer', roles: ['Admin'], minLength: 2, maxLength: 1, ...conditional,
+      const { migrated, item } = await save({ class: 'TextField', roles: ['Admin'], definition: {
+        name: 'answer', minLength: 2, maxLength: 1, ...conditional,
       } }, '😀', 'show');
       expect(item.constraints.authorization.allowRoles).to.deep.equal(['Admin']);
       expect(migrated.validators).to.have.length(2);

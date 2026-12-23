@@ -155,8 +155,10 @@ describe('Phase 1 behavioural migration', () => {
       );
     }
   });
-  it('rejects inconsistent outer and inner role declarations', async () => {
-    await assert.rejects(migrate([{ ...text('secret', { roles: ['Admin'] }), roles: ['Guest'] }]), /Conflicting roles/);
+  it('uses only outer roles for access', async () => {
+    const { items, report } = await migrate([{ ...text('secret', { roles: ['Admin'] }), roles: ['Guest'] }]);
+    assert.deepEqual(items[0].constraints.authorization.allowRoles, ['Guest']);
+    assert(report.rules.some(r => r.status === 'unsupported' && r.reason.includes('definition.roles')));
   });
   it('matches JavaScript UTF-16 length in expressions', async () => {
     const expr = translate('<%= data.title.length %>', ([, ...path]) => access('$', path));
@@ -579,7 +581,6 @@ describe('Phase 1 behavioural migration', () => {
   it('clears and restores validators on load and changes, including non-required constraints', async () => {
     const source = text('driver', {
       subscribe: { form: { onFormLoaded: [{ action: 'publishValueLoaded' }] } },
-      value: false,
     });
     const target = text('target', {
       visibilityCriteria: true,
@@ -690,7 +691,8 @@ describe('Phase 1 behavioural migration', () => {
         );
       }
     }
-    await assert.rejects(migrate([text('invalid', { roles: [{ value: 'Admin' }] })]), /string array/);
+    const invalid = await migrate([text('invalid', { roles: [{ value: 'Admin' }] })]);
+    assert(invalid.report.rules.some(r => r.reason.includes('definition.roles')));
   });
   it('leaves optional contributor rows blank and reports only unmapped validator keys', async () => {
     for (const required of [false, true]) {
@@ -794,6 +796,31 @@ describe('Phase 1 behavioural migration', () => {
       }
     );
   }
+  it('matches FieldBase default selection for empty and non-string values', async () => {
+    for (const value of [undefined, '', [], {}, 0, false])
+      for (const defaultValue of [undefined, false, 0, [], {}, 'fallback']) {
+        const definition = { value, defaultValue, required: true };
+        const legacy = new Field(definition);
+        const { items } = await migrate([text('answer', definition)]);
+        assert.deepEqual(items[0].model.config.defaultValue ?? '', legacy.formModel.value);
+      }
+  });
+  it('rejects visibility when all optional contributor validators have already moved to the form', async () => {
+    const { items, report } = await migrate([
+      text('driver', publishOnLoad()),
+      {
+        class: 'ContributorField',
+        definition: {
+          name: 'ci',
+          activeValidators: { email: ['required', 'email'], orcid: ['orcid'] },
+          visibilityCriteria: 'yes',
+          subscribe: subscribe('driver'),
+        },
+      },
+    ]);
+    assert(!items[1].expressions?.length);
+    assert(report.rules.some(r => r.kind === 'visibilityCriteria' && r.status === 'unsupported'));
+  });
   it('matches the v4 MarkdownTextArea and Toggle constructor resets on blank loads', async () => {
     for (const [type, reset] of [
       ['MarkdownTextArea', ''],
@@ -842,6 +869,22 @@ describe('Phase 1 behavioural migration', () => {
       assert(report.rules.some(r => r.id.includes('/subscribe/driver/') && r.status === 'unsupported'));
       assert.deepEqual(items[0].model.config.validators, [{ class: 'required' }]);
     }
+  });
+  it('retracts rejected publishers without invalidating an independent sibling guard', async () => {
+    const target = { required: true, visibilityCriteria: 'show', subscribe: subscribe('driver') };
+    const { items, report } = await migrate([
+      text('driver', {
+        ...publishOnLoad(),
+        publish: { formModel_$_valueChanges: { modelEventSource: 'valueChanges' } },
+      }),
+      text('rejected', { ...target, validators: [{ class: 'requiredTrue' }] }),
+      text('sibling', target),
+    ]);
+    assert(report.rules.some(r => r.kind === 'publish' && r.status === 'unsupported'));
+    assert(report.rules.some(r => r.id.endsWith('/subscribe/form/onFormLoaded/0') && r.status === 'unsupported'));
+    assert(!items[1].expressions?.length);
+    assert.equal(items[2].expressions.length, 1);
+    assert.deepEqual(items[2].model.config.validators, []);
   });
   it('retains static validation through a chain of forward-referenced unsupported drivers', async () => {
     const { items, report } = await migrate([
