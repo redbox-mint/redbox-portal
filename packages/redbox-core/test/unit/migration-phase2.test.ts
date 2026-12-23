@@ -360,6 +360,48 @@ describe('Phase 2 v4.6.1 ordered subscriptions', () => {
       assert.ok(rules.some(r => r.status === 'unsupported' && /translation key/.test(r.reason)));
     }
   });
+  it('reads migrated contributor names when copying and matching merge rows', async () => {
+    const people = (name: string, extra = {}) => ({
+      class: 'RepeatableContributor',
+      compClass: 'RepeatableContributorComponent',
+      definition: { name, fields: [{ class: 'ContributorField', definition: {} }], ...extra },
+    });
+    const merge = (key: string) =>
+      migrate([
+        people('driver'),
+        people('out', {
+          subscribe: {
+            driver: {
+              changed: [
+                {
+                  action: 'utilityService.getMergedObjectArrayAsArray',
+                  fieldsToMatch: [key],
+                  fieldsToSet: ['text_full_name', 'email'],
+                  templateObject: {},
+                  dataAsArray: true,
+                  includeFieldInFnCall: true,
+                },
+              ],
+            },
+          },
+        }),
+      ]);
+    const ada = { name: 'Ada', email: 'ada@example.org' };
+    for (const key of ['email', 'text_full_name']) {
+      const { form, rules } = await merge(key);
+      assert.ok(
+        rules.every(r => r.status === 'converted'),
+        JSON.stringify(rules)
+      );
+      const template = form.componentDefinitions[1].expressions[0].config.template;
+      for (const out of [[{}], [ada]]) {
+        const rows = await evaluate(template, { formData: { driver: [ada, ada], out } });
+        assert.deepEqual(structuredClone(rows), [ada]);
+      }
+    }
+    const { rules } = await merge('username');
+    assert.ok(rules.some(r => r.status === 'unsupported' && /contributor property username/.test(r.reason)));
+  });
   it('merges whole arrays with duplicate suppression and blank-row reuse', async () => {
     await compare(
       [

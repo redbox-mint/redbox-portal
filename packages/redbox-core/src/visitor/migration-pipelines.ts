@@ -298,8 +298,18 @@ export function synthesisePipelines(
   return { visibility, required };
 }
 
+export function contributorControl(s: LegacyField, key: string) {
+  const contributor = is(s, 'ContributorField') || is(s, 'RepeatableContributor');
+  const split =
+    contributor && (def(s).splitNames || def(s).fields?.some((f: Config) => f.definition?.splitNames || f.splitNames));
+  if (!contributor || key === 'email' || key === 'orcid') return key;
+  if (split && ['honorific', 'family_name', 'given_name'].includes(key)) return key;
+  if (!split && ['name', 'text_full_name'].includes(key)) return 'name';
+  throw Error('Unsupported contributor property ' + key);
+}
+
 // v4 compares every match key independently and reuses a single blank row.
-function mergeRows(a: Config, old: string) {
+function mergeRows(a: Config, old: string, target: LegacyField, sourceRead: typeof read) {
   const keys = a.fieldsToMatch,
     fields = a.fieldsToSet;
   if (
@@ -312,12 +322,24 @@ function mergeRows(a: Config, old: string) {
     fields.some(k => !/^[-\w]+$/.test(k))
   )
     throw Error('Expected whole-array merge with flat template fields');
-  const valid = (root: string) => keys.map(k => `($exists(${read(root, k)}) and ${read(root, k)}!=null)`).join(' and ');
-  const duplicate = keys.map(k => `${read('$row', k)}=${read('$entry', k)}`).join(' or ');
-  const base = Object.fromEntries(Object.entries(a.templateObject).filter(([k]) => !fields.includes(k)));
-  const obj = fields.map(k => literal(k) + ':' + read('$entry', k)).join(',');
+  const targetKey = (key: string) => contributorControl(target, key);
+  const targetRead = (root: string, key: string) => read(root, targetKey(key));
+  const valid = (root: string, get: typeof read) =>
+    keys
+      .map(k => {
+        const value = get(root, k);
+        return `($exists(${value}) and ${value}!=null)`;
+      })
+      .join(' and ');
+  const duplicate = keys.map(k => `${targetRead('$row', k)}=${sourceRead('$entry', k)}`).join(' or ');
+  const base = Object.fromEntries(
+    Object.entries(a.templateObject)
+      .filter(([k]) => !fields.includes(k))
+      .map(([k, v]) => [targetKey(k), v])
+  );
+  const obj = fields.map(k => literal(targetKey(k)) + ':' + sourceRead('$entry', k)).join(',');
   const entries = '$reduce($v,function($all,$batch){$append($all,$batch)},[])';
-  return `$reduce(${entries},function($rows,$entry){($new := $merge([${literal(base)},{${obj}}]); ${valid('$entry')} and $count($filter($rows,function($row){${duplicate}}))=0 ? ($count($rows)=1 and $not(${valid('$rows[0]')}) ? [$new] : $append($rows,[$new])) : $rows)},${old})`;
+  return `$reduce(${entries},function($rows,$entry){($new := $merge([${literal(base)},{${obj}}]); ${valid('$entry', sourceRead)} and $count($filter($rows,function($row){${duplicate}}))=0 ? ($count($rows)=1 and $not(${valid('$rows[0]', targetRead)}) ? [$new] : $append($rows,[$new])) : $rows)},${old})`;
 }
 
 // JSONata flattens [array], so an array row needs a second wrapper.
@@ -347,19 +369,11 @@ function compile(
   if (target && target !== 'visible') throw Error('Unsupported targetProperty ' + target);
   // Only reads of the original contributor use its control names. Published
   // aliases and later action results have their own property names.
-  const contributor = is(s, 'ContributorField') || is(s, 'RepeatableContributor');
-  const split =
-    contributor && (def(s).splitNames || def(s).fields?.some((f: Config) => f.definition?.splitNames || f.splitNames));
   let original = true;
   const checkProperty = (key: string | number) => {
     if (original) checkRead(publish?.fields?.length ? 'publish.fields projection' : 'property read', key);
   };
-  const control = (key: string) => {
-    if (!original || !contributor || key === 'email' || key === 'orcid') return key;
-    if (split && ['honorific', 'family_name', 'given_name'].includes(key)) return key;
-    if (!split && ['name', 'text_full_name'].includes(key)) return 'name';
-    throw Error('Unsupported contributor property ' + key);
-  };
+  const control = (key: string) => (original ? contributorControl(s, key) : key);
   const sourceRead = (root: string, key: string) => {
     checkProperty(key.split(/[.\[]/, 1)[0]);
     return read(root, control(key));
@@ -413,8 +427,7 @@ function compile(
         break;
       }
       case 'utilityService.getMergedObjectArrayAsArray':
-        next = mergeRows(a, old);
-        for (const key of [...a.fieldsToMatch, ...a.fieldsToSet]) checkProperty(key.split(/[.\[]/, 1)[0]);
+        next = mergeRows(a, old, e.target, sourceRead);
         break;
       case 'utilityService.runTemplate': {
         if (a.json || !/^<%=[\s\S]*%>$/.test(a.template)) throw Error('Expected a single runTemplate interpolation');

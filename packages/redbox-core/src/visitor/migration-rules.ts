@@ -1,4 +1,4 @@
-import { checkSourceRead, selectorOid, synthesisePipelines } from './migration-pipelines';
+import { checkSourceRead, contributorControl, selectorOid, synthesisePipelines } from './migration-pipelines';
 import { initialDropdownSelection } from './dropdown-selection';
 import { reusableFormDefinitions } from '../config/reusableFormDefinitions.config';
 import {
@@ -78,7 +78,8 @@ export function synthesiseRules(
       const override = overrides.expressions?.[pointer]?.[kind];
       const selector = overrides.selectors?.[pointer];
       const dependencies = new Set<LegacyField>();
-      const source = (key: string, comparesValue = true, property?: string | number) => {
+      const source = (key: string, comparesValue = true, path: (string | number)[] = []) => {
+        const property = path[0];
         const matches = key === 'this' ? [field] : graph.resolve(key, field.modes.includes('edit') ? 'edit' : 'view');
         const source = matches[0],
           b = source && primary(source);
@@ -101,13 +102,17 @@ export function synthesiseRules(
         )
           throw Error('Translated option values cannot be compared without resolving translation keys');
         dependencies.add(source);
-        return access('$d', b.dataModel);
+        const index = typeof property === 'number' ? 1 : 0;
+        const mapped = path.map((part, i) =>
+          i === index && typeof part === 'string' ? contributorControl(source, part) : part
+        );
+        return access(access('$d', b.dataModel), mapped);
       };
       const resolve = ([key, ...rest]: string[]) => {
         if (!visible && ['user', 'oid'].includes(key)) return access('runtimeContext', [key, ...rest]);
         if (['data', 'formData'].includes(key)) key = rest.shift()!;
         if (!key) throw Error('Expected a named form field');
-        return access(source(key, true, rest[0]), rest);
+        return source(key, true, rest);
       };
       function checkLabel(label: string) {
         for (const dep of dependencies) {
@@ -129,7 +134,7 @@ export function synthesiseRules(
           c.template,
           ([root, ...keys]) => {
             if (root !== 'data') throw Error('Unsupported template argument');
-            if (key !== 'form') return access(keys.length ? source(key, true, keys[0]) : value, keys);
+            if (key !== 'form') return keys.length ? source(key, true, keys) : value;
             if (keys.length !== 1 || keys[0] !== 'oid') throw Error('form.onFormLoaded supplies only data.oid');
             return 'runtimeContext.oid';
           },

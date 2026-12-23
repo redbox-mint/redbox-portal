@@ -160,6 +160,29 @@ describe('Phase 1 behavioural migration', () => {
       );
     }
   });
+  for (const kind of ['visibility', 'disabled']) {
+    it('maps contributor properties in ' + kind + ' criteria', async () => {
+      const target = (name: string, key: string) =>
+        text(
+          name,
+          kind === 'visibility'
+            ? { required: true, visibilityCriteria: fn(`!_.isEmpty(data.${key})`), subscribe: subscribe('person') }
+            : { disabledExpression: `<%= !_.isEmpty(formData.person.${key}) %>` }
+        );
+      const { items, report } = await migrate([
+        { class: 'ContributorField', definition: { name: 'person' } },
+        target('target', 'text_full_name'),
+        target('unknown', 'username'),
+      ]);
+      assert(report.rules.some(r => r.status === 'unsupported' && /contributor property username/.test(r.reason)));
+      for (const name of ['Ada', '']) {
+        const result = await jsonataCompile(items[1].expressions[0].config.template).evaluate({
+          formData: { person: { name } },
+        });
+        assert.equal(result, !!name);
+      }
+    });
+  }
   it('does not project object properties over arrays', async () => {
     const target = text('target', { visibilityCriteria: fn('data.title === "ok"'), subscribe: subscribe('driver') });
     const { items } = await migrate([text('driver'), target]);
