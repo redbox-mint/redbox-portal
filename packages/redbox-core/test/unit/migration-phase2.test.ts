@@ -407,7 +407,7 @@ describe('Phase 2 v4.6.1 ordered subscriptions', () => {
       message: 'Unsupported contributor property given_name',
     });
   });
-  it('updates only supplied first-row controls in the v4.6.1 dataPublication supplements import', async () => {
+  it('merges the first row and initialises new controls in the v4.6.1 dataPublication supplements import', async () => {
     // Edit controls from form-config/publication/tab-supplements-1.0.js.
     const definition = {
       name: 'related_publications',
@@ -421,6 +421,11 @@ describe('Phase 2 v4.6.1 ordered subscriptions', () => {
             fields: [
               text('related_title', { groupName: 'related_publication' }),
               { ...text('related_url', { groupName: 'related_publication' }), editOnly: true },
+              {
+                class: 'LinkValueComponent',
+                viewOnly: true,
+                definition: { name: 'related_url', groupName: 'related_publication' },
+              },
               { class: 'TextArea', definition: { name: 'related_notes', groupName: 'related_publication' } },
             ],
           },
@@ -450,10 +455,18 @@ describe('Phase 2 v4.6.1 ordered subscriptions', () => {
       const row = (legacy.formModel.value[index] ??= {});
       for (const key of Object.keys(entry)) row[key] = entry[key];
     };
+    // Container.createFormModel passes each child value to FieldBase.createFormModel.
+    legacy.createFormModel = (entry: any) =>
+      Object.fromEntries(
+        definition.fields[0].definition.fields
+          .filter(field => !field.viewOnly)
+          .map(({ definition: { name } }) => [name, entry?.[name] || ''])
+      );
     let rows = old;
     for (const related_publications of [
       [{ related_title: 'new', related_url: 'url' }, { related_title: 'second' }],
-      [{ related_notes: null }],
+      [{ related_notes: null }, { related_title: 'second', related_notes: null }],
+      [{ related_title: 'first' }, { related_title: false, related_url: 0, related_notes: 'notes' }],
       [],
     ]) {
       const dataRecordGetter = { related_publications };

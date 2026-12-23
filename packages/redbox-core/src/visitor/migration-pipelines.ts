@@ -8,6 +8,24 @@ const getter = (f: LegacyField) => is(f, 'RecordMetadataRetriever');
 const refresh = (f: LegacyField) => is(f, 'PublishDataLocationRefresh');
 const missing = '$lookup({},"missing")';
 const literal = (v: unknown) => JSON.stringify(v) ?? missing;
+function groupRows(config: Config, old: string) {
+  // Container.setValue patches the surviving row. addElem creates every child control afresh.
+  const group = config.fields?.[0];
+  const children: Config[] = (group?.definition ?? group)?.fields ?? [];
+  const controls = children.filter(
+    child => !child.viewOnly && !child.definition?.viewOnly && (child.definition ?? child).controlType !== 'none'
+  );
+  if (!controls.length) throw Error('Missing repeatable group controls');
+  const entries = controls.map(child => {
+    const { name } = child.definition ?? child;
+    if (!name || !['TextField', 'TextArea'].includes(child.class))
+      throw Error('Unsupported repeatable group control ' + child.class);
+    const value = `$lookup($r,${literal(name)})`;
+    return `${literal(name)}:${truth(value)} ? ${value} : ""`;
+  });
+  const create = `{${entries.join(',')}}`;
+  return `[$map($out,function($r,$i){$i=0 and $type(${old}[0])="object" and $type($r)="object" ? $merge([${old}[0],$r]) : ${create}})]`;
+}
 function binding(f: LegacyField) {
   const matches = f.bindings.filter(b => !b.companion);
   if (matches.length !== 1 || f.repeatableDescendant || !f.modes.includes('edit'))
@@ -590,8 +608,7 @@ function compile(
   const rows = is(e.target, 'RepeatableContributor')
     ? `[$map($out,function($r){($extra:=${unsupportedKeys};$exists($extra) ? $error("Unsupported contributor property " & $extra[0]) : {"name":$exists($r.text_full_name)?$r.text_full_name:$r.name,"email":$r.email,"orcid":$r.orcid})})]`
     : is(e.target, 'RepeatableGroup')
-      ? // Container.setValue updates only supplied controls on the surviving row.
-        `[$map($out,function($r,$i){$i=0 and $type(${old}[0])="object" and $type($r)="object" ? $merge([${old}[0],$r]) : $r})]`
+      ? groupRows(d, old)
       : '$out[]';
   const projected = /Repeatable/.test(e.target.raw.class)
     ? `($out=null or ($type($out)="array" and $count($out)=0) ? ($first:=${old}[0];${wrapRow('$first')}) : ${rows})`

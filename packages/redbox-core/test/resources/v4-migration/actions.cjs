@@ -189,7 +189,10 @@ class Repeatable extends Related {
   addElem(value) {
     const field = { setValue: v => this.setValueAtElem(this.fields.indexOf(field), v) };
     this.fields.push(field);
-    field.setValue(value);
+    this.formModel.value.push(this.createFormModel(value));
+  }
+  createFormModel(value) {
+    return value;
   }
   setValueAtElem(i, value) {
     this.formModel.value[i] = value;
