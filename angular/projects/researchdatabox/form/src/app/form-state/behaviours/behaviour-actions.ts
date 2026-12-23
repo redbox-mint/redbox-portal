@@ -172,7 +172,9 @@ async function executeEmitEventAction(
   const value = await resolveActionValue(action.config, ACTION_CONFIG_KEY_PATH, pipelineContext, ctx);
   if (ctx.isActive?.() === false) return;
   // A value template may emit unrelated data, so leave row-import intent on direct emissions only.
-  const recordImport = action.config.hasValueTemplate ? undefined : ctx.recordImport;
+  const importMode = action.config.reimportOnReselect && ctx.recordImport === 'same-selection'
+    ? 'changed-selection' : ctx.recordImport;
+  const recordImport = action.config.hasValueTemplate ? undefined : importMode;
   const fetchedMetadata = ctx.recordImport && ctx.recordImport !== 'no-import';
   const applications: Promise<void>[] = [];
   ctx.eventBus.publish(
@@ -187,7 +189,7 @@ async function executeEmitEventAction(
       ...(recordImport ? { recordImport } : {}),
       ...(fetchedMetadata ? {
         [recordImportApplications]: {
-          changedSelection: ctx.recordImport === 'changed-selection',
+          changedSelection: importMode === 'changed-selection',
           pending: applications,
           isCurrent: ctx.isActive,
         },

@@ -112,6 +112,8 @@ export interface FormBehaviourSetValueActionConfig {
  * contract before behaviour usage patterns settle.
  */
 export interface FormBehaviourEmitEventActionConfig {
+  /** Replace imported rows even when the same linked record is selected again. */
+  reimportOnReselect?: boolean;
   eventType: 'field.value.changed';
   fieldId: string;
   sourceId: string;

@@ -50,9 +50,14 @@ const transform = (template: string) => ({
   type: 'jsonataTransform',
   config: { template: checked(template), hasTemplate: true },
 });
-const emit = (fieldId: string) => ({
+const emit = (fieldId: string, reimportOnReselect = false) => ({
   type: 'emitEvent',
-  config: { fieldId, sourceId: '*', eventType: 'field.value.changed' },
+  config: {
+    fieldId,
+    sourceId: '*',
+    eventType: 'field.value.changed',
+    ...(reimportOnReselect ? { reimportOnReselect } : {}),
+  },
 });
 const set = (fieldPath: string, valueTemplate: string) => ({
   type: 'setValue',
@@ -192,7 +197,7 @@ export function synthesisePipelines(
       condition: changed(s),
       processors: [transform(selectorOid(input)), { type: 'fetchMetadata' }],
       actions: [
-        emit(p),
+        emit(p, !chain),
         ...(chain
           ? []
           : [

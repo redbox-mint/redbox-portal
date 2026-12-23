@@ -678,6 +678,35 @@ describe('Phase 2 related records', () => {
     },
   });
   const run = (b: any, ctx: any) => evaluate(b.processors[0].config.template, ctx);
+  it('reimports updated keywords when the same linked record is selected again', async () => {
+    const fields = structuredClone(metadata.fields);
+    fields[1].class = 'RelatedObjectSelector';
+    fields.push({
+      class: 'RepeatableContainer',
+      compClass: 'RepeatableTextfieldComponent',
+      definition: {
+        name: 'finalKeywords',
+        fields: [text('entry')],
+        subscribe: { first: { onValueUpdate: [get('finalKeywords')] } },
+      },
+    });
+    const { form } = await migrate(fields);
+    const [ready, selected] = form.behaviours;
+    assert.equal(ready.actions[1].config.reimportOnReselect, undefined);
+    assert.equal(selected.actions[0].config.reimportOnReselect, true);
+    const keywords = form.componentDefinitions.find((f: any) => f.name === 'finalKeywords');
+    const formData = { selector: { oid: 'one' }, finalKeywords: [] as string[] };
+    for (const title of ['old', 'new']) {
+      const oid = await run(selected, { formData });
+      assert.equal(oid, 'one');
+      const value = { oid, title, finalKeywords: [title] };
+      formData.selector = structuredClone(await evaluate(selected.actions[1].config.valueTemplate, { value }));
+      formData.finalKeywords = structuredClone(
+        await evaluate(keywords.expressions[0].config.template, { event: { value }, formData })
+      );
+      assert.deepEqual(formData, { selector: { oid, title }, finalKeywords: [title] });
+    }
+  });
   it('executes the create, selection, chain and manual refresh paths against the legacy bus', async () => {
     const fields = [...structuredClone(metadata.fields), second, refresh, locations];
     fields[1].class = 'RelatedObjectSelector';

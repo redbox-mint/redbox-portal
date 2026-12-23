@@ -4,7 +4,7 @@ import { Subject } from 'rxjs';
 import { LoggerService, RecordService } from '@researchdatabox/portal-ng-common';
 import { FormBehaviourManager } from './form-behaviour-manager.service';
 import { FormComponentEventBus } from '../events/form-component-event-bus.service';
-import { FormComponentEvent, FormComponentEventType } from '../events/form-component-event.types';
+import { FormComponentEvent, FormComponentEventType, recordImportApplications } from '../events/form-component-event.types';
 import { FormComponentValueChangeEventProducer } from '../events/form-component-change-event-producer';
 
 /**
@@ -171,6 +171,41 @@ describe('FormBehaviourManager', () => {
 
     expect(setValueSpy).toHaveBeenCalledWith('copied', { emitEvent: false });
     expect(formComponent.broadcastFormStatus).toHaveBeenCalledTimes(1);
+  }));
+
+  it('reimports updated metadata on same-OID selection only for opted-in emissions', fakeAsync(() => {
+    manager.bind({
+      form: { value: { source: 'oid-1' } },
+      formDefMap: { formConfig: { behaviours: [{
+        name: 'fetch',
+        condition: '/main/source::field.value.changed',
+        conditionKind: 'jsonpointer',
+        processors: [{ type: 'fetchMetadata' }],
+        actions: [false, true].map(reimportOnReselect => ({
+          type: 'emitEvent',
+          config: { fieldId: '/getter', sourceId: '*', eventType: 'field.value.changed', reimportOnReselect },
+        })),
+      }] } },
+      getFormCompiledItems: async () => ({}),
+      getRecordCompiledItems: async () => ({}),
+      getQuerySource: () => ({ queryOrigSource: [], querySource: [], jsonPointerSource: {} }),
+      requestParams: () => ({}),
+    } as any);
+    for (const title of ['old', 'new']) {
+      recordService.getRecordMeta.and.resolveTo({ title, finalKeywords: [title] } as any);
+      fieldEvents$.next({
+        type: FormComponentEventType.FIELD_VALUE_CHANGED,
+        fieldId: '/main/source', sourceId: '*', value: 'oid-1',
+        previousValue: title === 'old' ? undefined : 'oid-1', timestamp: Date.now(),
+      } as any);
+      tick();
+    }
+    const events = eventBus.publish.calls.allArgs().map(([event]) => event as any);
+    expect(events.map(event => event.recordImport)).toEqual([
+      'changed-selection', 'changed-selection', 'same-selection', 'changed-selection',
+    ]);
+    expect(events[3].value).toEqual({ oid: 'oid-1', title: 'new', finalKeywords: ['new'] });
+    expect(events[3][recordImportApplications].changedSelection).toBeTrue();
   }));
 
   it('runs fetchMetadata processors and emits onError actions when a processor fails', fakeAsync(() => {
