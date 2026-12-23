@@ -16,13 +16,15 @@
 // You should have received a copy of the GNU General Public License along
 // with this program; if not, write to the Free Software Foundation, Inc.,
 // 51 Franklin Street, Fifth Floor, Boston, MA 02110-1301 USA.
-// v4.6.1 utility.service.ts, record-meta.component.ts, field-simple.ts,
+// v4.6.1 angular-legacy/shared/util-service.ts, record-meta.component.ts, field-simple.ts,
 // field-publish-data-location-refresh.component.ts and field-repeatable.component.ts.
 // Transpiled methods with lodash imports consolidated and logging removed.
 const _ = require('lodash');
 const Field = require('./field-base.cjs');
-const DateTime = require('luxon').DateTime;
+const moment = require('moment');
+const numeral = require('numeral');
 class Utility {
+  compiledTemplateMap = {};
   concatenate(data, config) {
     let result = '';
     _.each(config.fields, f => {
@@ -45,12 +47,16 @@ class Utility {
     });
     return result;
   }
-  checkData(valueObject, fieldsToMatch) {
+  checkData(valueObject, fieldsToMatch, fieldsToMatchMustNotBeEmpty) {
     let dataOk = true;
     for (let fieldToMatch of fieldsToMatch) {
       let emittedValueToMatch = _.get(valueObject, fieldToMatch);
       if (emittedValueToMatch === undefined || emittedValueToMatch === null || _.isUndefined(emittedValueToMatch)) {
         dataOk = false;
+      } else if (fieldsToMatchMustNotBeEmpty) {
+        if (emittedValueToMatch == '' || _.isEmpty(emittedValueToMatch)) {
+          dataOk = false;
+        }
       }
     }
     return dataOk;
@@ -72,19 +78,27 @@ class Utility {
     const fieldsToMatch = config.fieldsToMatch;
     const fieldsToSet = config.fieldsToSet;
     const templateObject = config.templateObject;
+    const fieldsToMatchMustNotBeEmpty = _.get(config, 'fieldsToMatchMustNotBeEmpty', false);
     let fieldValues = _.clone(field.formModel.value);
     for (let dataObject of data) {
-      fieldValues = this.mergeObjectIntoArray(dataObject, fieldValues, fieldsToMatch, fieldsToSet, templateObject);
+      fieldValues = this.mergeObjectIntoArray(
+        dataObject,
+        fieldValues,
+        fieldsToMatch,
+        fieldsToSet,
+        templateObject,
+        fieldsToMatchMustNotBeEmpty
+      );
     }
     return fieldValues;
   }
-  mergeObjectIntoArray(data, fieldValues, fieldsToMatch, fieldsToSet, templateObject) {
+  mergeObjectIntoArray(data, fieldValues, fieldsToMatch, fieldsToSet, templateObject, fieldsToMatchMustNotBeEmpty) {
     let wrappedData = data;
     if (!_.isArray(data)) {
       wrappedData = [data];
     }
     for (let emittedDataValue of wrappedData) {
-      let checkDataOk = this.checkData(emittedDataValue, fieldsToMatch);
+      let checkDataOk = this.checkData(emittedDataValue, fieldsToMatch, fieldsToMatchMustNotBeEmpty);
       if (checkDataOk) {
         let concatReq = this.checkConcatReq(emittedDataValue, fieldsToMatch, fieldValues);
         if (concatReq) {
@@ -94,7 +108,7 @@ class Utility {
             _.set(value, fieldToSet, val);
           }
           if (fieldValues.length == 1) {
-            let checkFieldValuesDataOk = this.checkData(fieldValues[0], fieldsToMatch);
+            let checkFieldValuesDataOk = this.checkData(fieldValues[0], fieldsToMatch, fieldsToMatchMustNotBeEmpty);
             if (checkFieldValuesDataOk) {
               fieldValues.push(value);
             } else {
@@ -128,17 +142,20 @@ class Utility {
     return _.concat([], ...values);
   }
   runTemplate(data, config, field = undefined) {
-    const imports = _.extend(
-      { data: data, config: config, DateTime: DateTime, numberFormat: this.numberFormat, field: field },
-      this
-    );
-    const templateData = { imports: imports };
-    const template = _.template(config.template, templateData);
-    const templateRes = template();
+    const imports = _.extend({ data: data, config: config, moment: moment, numeral: numeral, field: field }, this);
+    const templateData = imports;
+    let template = this.compiledTemplateMap[config.template];
+    if (template === undefined) {
+      template = _.template(config.template);
+      this.compiledTemplateMap[config.template] = template;
+    }
+    const templateRes = template(templateData);
     if (config.json == true && !_.isEmpty(templateRes)) {
       return JSON.parse(templateRes);
     }
-    return templateRes;
+    return config.returnUndefinedOnEmpty && (_.isUndefined(templateRes) || _.isEmpty(templateRes))
+      ? undefined
+      : templateRes;
   }
 }
 class Related extends Field {

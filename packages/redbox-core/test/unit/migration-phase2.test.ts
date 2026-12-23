@@ -209,7 +209,7 @@ describe('Phase 2 v4.6.1 ordered subscriptions', () => {
       { source: { publish: { onValueUpdate: { modelEventSource: 'valueChanges', fields: [{ id: 'grant[0]' }] } } } }
     );
   });
-  it('distinguishes whole arrays, per-entry concatenation and flattened properties', async () => {
+  it('distinguishes whole arrays, per-entry concatenation and array-valued properties', async () => {
     const cat = { action: 'utilityService.concatenate', fields: ['first', 'last'], delim: ' ' };
     const rows = [
       { first: 'A', last: 'B' },
@@ -218,9 +218,23 @@ describe('Phase 2 v4.6.1 ordered subscriptions', () => {
     await compare([cat], [rows, {}, []]);
     await compare([{ ...cat, dataAsArray: true }], [rows, []]);
     await compare(
-      [{ action: 'utilityService.getPropertyFromObjectConcat', field: ['a', 'b'] }],
-      [{ a: ['x'], b: ['y', 'z'] }]
+      [{ ...cat, delim: ' | ' }],
+      [
+        { first: ['A', 'B'], last: 'C' },
+        { first: 'a', last: [] },
+        { first: [], last: 'b' },
+      ]
     );
+    await compare([{ ...map, field: 'key', mapping: [{ key: 'A,B', value: 'match' }] }], [{ key: ['A', 'B'] }]);
+  });
+  it('diagnoses property concatenation because missing slots must survive', async () => {
+    const action = { action: 'utilityService.getPropertyFromObjectConcat', field: ['a', 'b'] };
+    assert.deepEqual(new Utility().getPropertyFromObjectConcat({ b: ['B'] }, action), [undefined, 'B']);
+    const { rules } = await migrate([
+      text('driver'),
+      text('out', { subscribe: { driver: { formModel_$_valueChanges: [action] } } }),
+    ]);
+    assert(rules.some(r => r.status === 'unsupported' && /undefined positions/.test(r.reason)));
   });
   it('retains the template row on an empty projection', async () => {
     await compare([get('names')], [{ names: [] }], { rows: true, old: ['one', 'two'] });
@@ -521,7 +535,7 @@ describe('Phase 2 v4.6.1 ordered subscriptions', () => {
     legacy.createFormModel = (entry: any) =>
       Object.fromEntries(
         definition.fields[0].definition.fields
-          .filter(field => !field.viewOnly)
+          .filter((field: { class: string; viewOnly?: boolean }) => !field.viewOnly)
           .map(({ definition: { name } }) => [name, entry?.[name] || ''])
       );
     let rows = old;
@@ -650,6 +664,41 @@ describe('Phase 2 v4.6.1 ordered subscriptions', () => {
       { old: [{}] }
     );
   });
+  for (const enabled of [false, true]) {
+    it('matches v4 empty match keys and template output with options ' + enabled, async () => {
+      await compare(
+        [
+          {
+            action: 'utilityService.getMergedObjectArrayAsArray',
+            fieldsToMatch: ['id'],
+            fieldsToSet: ['id'],
+            templateObject: {},
+            dataAsArray: true,
+            includeFieldInFnCall: true,
+            fieldsToMatchMustNotBeEmpty: enabled,
+          },
+        ],
+        [[{ id: 'a' }, { id: '' }], [{ id: 'b' }]],
+        { old: [{ id: '' }] }
+      );
+      await compare(
+        [{ action: 'utilityService.runTemplate', template: '<%= data.title %>', returnUndefinedOnEmpty: enabled }],
+        [{ title: 'keep' }, {}]
+      );
+    });
+  }
+  it('rejects unrecognised action options and guards array indexes', async () => {
+    const { rules } = await migrate([
+      text('driver'),
+      text('out', { subscribe: { driver: { formModel_$_valueChanges: [{ ...get('title'), unexpected: true }] } } }),
+    ]);
+    assert(rules.some(r => r.status === 'unsupported' && /unexpected/.test(r.reason)));
+    await compare([get('workspaces[0].id')], [{ workspaces: { id: 'abc' } }, { workspaces: [{ id: 'ok' }] }]);
+    assert.equal(
+      new Utility().runTemplate({}, { template: '<%= moment.utc(0).year() %> <%= numeral(1234).format("0,0") %>' }),
+      '1970 1,234'
+    );
+  });
   it('passes undefined to trailing actions and honours returnData', async () => {
     for (const returnData of [false, true])
       await compare([{ action: 'setVisibility', returnData }, map], ['yes', 'no'], {
@@ -735,6 +784,11 @@ describe('Phase 2 related records', () => {
     },
   });
   const run = (b: any, ctx: any) => evaluate(b.processors[0].config.template, ctx);
+  it('rejects a plain TextField as a related event source', async () => {
+    const { rules, form } = await migrate(structuredClone(metadata.fields));
+    assert(rules.some(r => r.status === 'unsupported' && /RelatedObjectSelector/.test(r.reason)));
+    assert(!form.behaviours?.length);
+  });
   it('renders metadata payload properties like v4 runTemplate', async () => {
     const fields = structuredClone(metadata.fields);
     fields[1].class = 'RelatedObjectSelector';
@@ -885,6 +939,7 @@ describe('Phase 2 related records', () => {
   });
   it('prunes restricted behaviours in order and rejects cyclic or missing getter sources', async () => {
     const fields = structuredClone(metadata.fields);
+    fields[1].class = 'RelatedObjectSelector';
     fields[0].roles = ['admin'];
     const { form } = await migrate(fields);
     const view = { behaviours: [...form.behaviours] } as any;

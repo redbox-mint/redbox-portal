@@ -98,7 +98,8 @@ class Field {
   setupEventHandlers() {
     const immutableProperties = ['name', 'id', 'controlType', 'compClass'];
     const publishConfig = this.publish;
-    const subscribeConfig = this.subscribe;
+    // v4 annotates actions in place. Keep the source fixture pristine for migration.
+    const subscribeConfig = _.cloneDeep(this.subscribe);
     if (!_.isEmpty(this.formModel)) {
       if (!_.isEmpty(publishConfig)) {
         _.forOwn(publishConfig, (eventConfig, eventName) => {

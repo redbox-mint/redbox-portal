@@ -755,6 +755,7 @@ describe('FormRecordConsistencyService', function () {
     it('keeps migrated metadata processor keys aligned with the role-filtered client', async function () {
       const { MigrationV4ToV5FormConfigVisitor, ConstructFormConfigVisitor, ClientFormConfigVisitor } = require('../../src');
       const fields = structuredClone(require('../resources/v4-migration/fixtures.cjs').metadata.fields);
+      fields[1].class = 'RelatedObjectSelector';
       fields[0].roles = ['Admin'];
       const logger = mockSails.log;
       const item = await new MigrationV4ToV5FormConfigVisitor(logger).start({ data: { name: 'related', fields } });

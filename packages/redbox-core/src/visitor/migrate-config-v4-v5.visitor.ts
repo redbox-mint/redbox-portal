@@ -1,6 +1,6 @@
 import { migrateSaveOperations } from './migration-save';
 import { reusableFormDefinitions } from '../config/reusableFormDefinitions.config';
-import { synthesiseRules } from './migration-rules';
+import { legacyRoles, synthesiseRules } from './migration-rules';
 import { LegacyFormGraph, MigrationOverrides } from './migration-contracts';
 import { cloneDeep as _cloneDeep, get as _get } from 'lodash';
 import {
@@ -1987,7 +1987,7 @@ export class MigrationV4ToV5FormConfigVisitor extends FormConfigVisitor {
     item.config = new CheckboxInputFieldModelConfig();
     this.sharedPopulateFieldModelConfig(item.config, field);
     if (field.class === 'Toggle' && !this.isRepeatableElementTemplateDescendant())
-      item.config.defaultValue = field.definition?.value || false;
+      item.config.defaultValue = field.definition?.value || (field.definition?.required || field.required ? '' : false);
   }
 
   /**
@@ -2549,7 +2549,7 @@ export class MigrationV4ToV5FormConfigVisitor extends FormConfigVisitor {
         status: 'unsupported',
         reason:
           definition.required
-            ? 'Required Toggle has an empty initial value in v4 but defaults to false in v5.'
+            ? 'Required Toggle has an empty initial value in v4 so verify the initial checkbox state.'
             : 'Toggle requires a custom value comparison or confirmation. Implement its edit-mode behaviour explicitly.',
       });
     }
@@ -2708,7 +2708,7 @@ export class MigrationV4ToV5FormConfigVisitor extends FormConfigVisitor {
 
     currentData.constraints.authorization = {};
     currentData.constraints.authorization.allowRoles = [];
-    const roles = Array.isArray(field?.roles) ? field.roles : definition.roles;
+    const roles = legacyRoles(field);
     if (Array.isArray(roles) && roles.length > 0) {
       currentData.constraints.authorization.allowRoles.push(...(roles as string[]));
     }
@@ -2773,7 +2773,7 @@ export class MigrationV4ToV5FormConfigVisitor extends FormConfigVisitor {
       class: 'HiddenValue',
       compClass: 'HiddenValueComponent',
       viewOnly: true,
-      roles: Array.isArray(field?.roles) ? field.roles : [],
+      roles: legacyRoles(field),
       definition: {
         name: sourceName,
         type: 'hidden',
@@ -2783,7 +2783,7 @@ export class MigrationV4ToV5FormConfigVisitor extends FormConfigVisitor {
     const hiddenComponent = this.constructFormComponent(hiddenField, hiddenPath);
     this.companions.add(hiddenComponent);
     hiddenComponent.name = sourceName;
-    const allowRoles = Array.isArray(field?.roles) ? (field.roles as string[]) : [];
+    const allowRoles = legacyRoles(field);
     await this.enforceLegacyHiddenBindingConfig(hiddenComponent, allowRoles);
     hiddenComponent.overrides = {
       ...(hiddenComponent.overrides ?? {}),

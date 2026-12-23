@@ -155,6 +155,14 @@ describe('Phase 1 behavioural migration', () => {
       );
     }
   });
+  it('rejects inconsistent outer and inner role declarations', async () => {
+    await assert.rejects(migrate([{ ...text('secret', { roles: ['Admin'] }), roles: ['Guest'] }]), /Conflicting roles/);
+  });
+  it('matches JavaScript UTF-16 length in expressions', async () => {
+    const expr = translate('<%= data.title.length %>', ([, ...path]) => access('$', path));
+    for (const title of ['😀', 'a😀😀', 'a'])
+      assert.equal(await jsonataCompile(expr).evaluate({ title }), title.length);
+  });
   it('preserves target and ancestor roles and modes for hoisted validators', async () => {
     const rule = { visibilityCriteria: true, subscribe: subscribe('driver'), required: true };
     const group = structuredClone(fixtures.nested.fields[0].definition.fields[0].definition.fields[0]);
@@ -744,13 +752,31 @@ describe('Phase 1 behavioural migration', () => {
       '/other::field.value.changed'
     );
   });
+  it('retains unknown validator definitions unchanged for manual migration', async () => {
+    const visitor = new MigrationV4ToV5FormConfigVisitor(logger);
+    const custom = { class: 'custom', config: { rule: 'legacy' } };
+    const fields = [
+      text('driver', publishOnLoad()),
+      text('target', {
+        required: true,
+        validators: [custom],
+        visibilityCriteria: 'yes',
+        subscribe: subscribe('driver'),
+      }),
+    ];
+    // A custom validator needs a portal definition before full form verification.
+    const form: any = await visitor.start({ data: { name: 'custom', fields } });
+    assert.deepEqual(form.componentDefinitions[1].model.config.validators, [{ class: 'required' }, custom]);
+    assert(!form.validators?.length);
+    assert(migrationReport(visitor.graph).rules.some(r => r.status === 'unsupported' && /validators/.test(r.reason)));
+  });
   it('accounts for overrides, unrecognised validators, label comparisons and invalid templates', async () => {
     const fields = [
       text('driver', { options: [{ value: 'y', label: 'Yes' }] }),
       text('target', {
         visibilityCriteria: 'Yes',
         subscribe: subscribe('driver'),
-        validators: [{ class: 'custom' }],
+        validators: [{ class: 'requiredTrue' }],
         disabledExpression: 'missing',
       }),
     ];

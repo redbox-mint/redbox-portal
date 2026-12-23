@@ -1,4 +1,5 @@
 import {
+  checkActionOptions,
   checkContributorPath,
   checkSourceRead,
   contributorControl,
@@ -10,7 +11,7 @@ import {
 import { reusableFormDefinitions } from '../config/reusableFormDefinitions.config';
 import { FORM_VALIDATOR_EMAIL_REGEXP, FormOverride } from '@researchdatabox/sails-ng-common';
 import { LegacyField, LegacyFormGraph, MigrationOverrides, migrationReport } from './migration-contracts';
-import { access, checked, includes, interpolate, translate, truth } from './lodash-to-jsonata';
+import { access, checked, includes, interpolate, jsLength, translate, truth } from './lodash-to-jsonata';
 
 type Config = Record<string, any>;
 const modeData = '$exists(runtimeContext.record.metadata) ? runtimeContext.record.metadata : formData';
@@ -27,10 +28,22 @@ function ancestors(graph: LegacyFormGraph, field: LegacyField) {
   return result;
 }
 
+export function legacyRoles(field?: Config): string[] {
+  const outer = field?.roles,
+    inner = field?.definition?.roles;
+  if (
+    Array.isArray(outer) &&
+    Array.isArray(inner) &&
+    (outer.some(r => !inner.includes(r)) || inner.some(r => !outer.includes(r)))
+  )
+    throw Error('Conflicting roles on field and definition for ' + field?.definition?.name);
+  return Array.isArray(outer) ? outer : Array.isArray(inner) ? inner : [];
+}
+
 function eligibilityFor(graph: LegacyFormGraph, field: LegacyField, targetModes = field.modes) {
   const roleGroups = ancestors(graph, field)
-    .map(a => definition(a).roles)
-    .filter(r => Array.isArray(r) && r.length);
+    .map(a => legacyRoles(a.raw))
+    .filter(r => r.length);
   return { targetModes, ...(roleGroups.length && { roleGroups }) };
 }
 
@@ -62,7 +75,13 @@ export function synthesiseRules(
       edge.source === 'form' &&
       edge.event === 'onFormLoaded' &&
       edge.actions.length === 1 &&
-      edge.actions[0]?.action === 'publishValueLoaded'
+      edge.actions[0]?.action === 'publishValueLoaded' &&
+      !rules.some(
+        r =>
+          [edge.target.path, edge.target.path + '/definition'].some(
+            p => r.id === p + '/subscribe/form/onFormLoaded/0'
+          ) && graph.outcomes.get(r.id)?.status === 'unsupported'
+      )
   );
   const publishingFields = new Set(loadPublishers.map(edge => edge.target));
   const visibilitySubscribers = new Set<LegacyField>();
@@ -104,9 +123,7 @@ export function synthesiseRules(
           b = source && primary(source);
         if (matches.length !== 1 || !b?.dataModel.length || source.repeatableDescendant)
           throw Error('Missing, ambiguous or row-scoped source');
-        if (
-          ancestors(graph, source).some(a => !a.modes.includes('view') || Object.keys(definition(a).roles ?? {}).length)
-        )
+        if (ancestors(graph, source).some(a => !a.modes.includes('view') || legacyRoles(a.raw).length))
           throw Error('Driver restricted by mode or roles in view');
         checkSourceRead(
           source,
@@ -162,6 +179,7 @@ export function synthesiseRules(
         if (!Array.isArray(d.visibilityCriteria) && c?.type !== 'function') throw Error('Expected function criteria');
         if (c?.action !== 'utilityService.runTemplate' || c.passCriteria !== true || typeof c.template !== 'string')
           throw Error('Unsupported visibility function or passCriteria signature');
+        checkActionOptions(c, true);
         if (c.json === true) throw Error('runTemplate json: true is unsupported');
         const result = translate(
           c.template,
@@ -177,6 +195,7 @@ export function synthesiseRules(
         return `(${interpolate(result)} = "true")`;
       }
       function visibility() {
+        for (const edge of edges) edge.actions.forEach(a => checkActionOptions(a));
         if (owned.filter(r => r.kind === 'visibilityCriteria').length > 1)
           throw Error('Conflicting visibility criteria');
         if (edges.length === 1 && pipelines.visibility.has(edges[0])) {
@@ -255,7 +274,7 @@ export function synthesiseRules(
             driver.repeatableDescendant ||
             driver.modes.length !== 2 ||
             !field.modes.includes('edit') ||
-            ancestors(graph, driver).some(a => Object.keys(definition(a).roles ?? {}).length)
+            ancestors(graph, driver).some(a => legacyRoles(a.raw).length)
           )
             throw Error('Selector or target restricted by mode, role or repeatable scope');
           let properties = gates.get(b.pointer);
@@ -328,7 +347,13 @@ export function synthesiseRules(
         if (override) unused.delete(kind + ':' + pointer);
         if (!visible && selector && !override && oidGate.test(d.disabledExpression))
           unused.delete('selector:' + pointer);
-        if (visible) visibilitySubscribers.add(field);
+        if (visible) {
+          visibilitySubscribers.add(field);
+          for (const edge of edges) {
+            const value = pipelines.pendingValues.get(edge);
+            if (value) (item.expressions ??= []).push(value);
+          }
+        }
         for (const r of relevant)
           graph.outcomes.set(r.id, {
             status: override || (!visible && selector) ? 'overridden' : 'converted',
@@ -364,26 +389,21 @@ export function synthesiseRules(
     }
   }
   if (unused.size) throw Error('Unused migration overrides: ' + [...unused].join(', '));
+  accountPublishers(graph, rules);
+  // Preserve the complete static set unless every rule and every validator
+  // on this field can be migrated. Never partially hoist a validator group.
   for (const f of graph.fields.values()) {
+    const item = components.get(f.path),
+      binding = primary(f),
+      d = definition(f);
+    if (!item || !binding) continue;
     const guard = guards.get(f);
-    if (!guard) continue;
-    const eligibility = eligibilityFor(graph, f);
-    const item = components.get(f.path);
-    const binding = primary(f);
-    if (f.raw.class === 'ContributorField' && (definition(f).splitNames || definition(f).activeValidators != null)) {
-      for (const [id, outcome] of graph.outcomes)
-        if (id === f.path + '/visibilityCriteria' || id === f.path + '/definition/visibilityCriteria')
-          graph.outcomes.set(id, {
-            ...outcome,
-            status: 'unsupported',
-            reason: 'Contributor splitNames or activeValidators requires manual validation',
-          });
-      continue;
-    }
-    if (item && binding && f.raw.class === 'ContributorField' && item.component.class === 'ReusableComponent') {
-      // Merge semantics preserve validators from reusable definitions even when
-      // a wrapper supplies an empty array. Materialise just this gated group,
-      // using the same serialized overrides that the CLI writes to disk.
+    const targets: { field: LegacyField; config: Config; item: Config }[] = [];
+    if (
+      f.raw.class === 'ContributorField' &&
+      item.component.class === 'ReusableComponent' &&
+      (guard || d.required || d.activeValidators)
+    ) {
       const [group] = reusable.applyOverridesReusable(JSON.parse(JSON.stringify([item])), reusableFormDefinitions);
       Object.assign(item, group);
       const config = item.component.config;
@@ -392,25 +412,50 @@ export function synthesiseRules(
         reusableFormDefinitions
       );
       for (const child of config.componentDefinitions) {
-        if (definition(f).required && ['name', 'email'].includes(child.name)) {
-          (child.model.config ??= {}).validators ??= [];
-          child.model.config.validators.push({ class: 'required' });
-        }
-        if (!child.model?.config?.validators?.length) continue;
+        if (!child.model) continue;
+        const model = (child.model.config ??= {});
+        const key = child.name === 'name' ? 'text_full_name' : child.name;
+        const custom = d.activeValidators?.[key];
+        if (Array.isArray(custom)) model.validators = custom.map(name => ({ class: name }));
+        else if (custom === null) model.validators = [];
+        else if (d.required && ['name', 'family_name', 'given_name', 'email'].includes(child.name))
+          (model.validators ??= []).push({ class: 'required' });
         const dataModel = [...binding.dataModel, child.name];
-        gateValidators(
-          { ...f, raw: {}, bindings: [{ ...binding, dataModel }] },
-          child,
-          guard,
-          form,
-          graph,
-          eligibility
-        );
+        targets.push({ field: { ...f, raw: {}, bindings: [{ ...binding, dataModel }] }, item: child, config: model });
+      }
+    } else if (item.model) {
+      const config = (item.model.config ??= {});
+      config.validators = fieldValidators(f, item);
+      targets.push({ field: f, item, config });
+    }
+    if (!guard || !targets.some(t => t.config.validators?.length)) continue;
+    const owned = rules.filter(r => r.id.startsWith(f.path + '/') && !r.id.startsWith(f.path + '/definition/fields/'));
+    const unsupported = owned.some(r => !['converted', 'overridden'].includes(graph.outcomes.get(r.id)?.status ?? ''));
+    const custom = f.raw.class === 'ContributorField' && (d.splitNames || d.activeValidators != null);
+    if (!unsupported && !custom) {
+      const pending: Config[] = [];
+      const eligibility = eligibilityFor(graph, f);
+      if (targets.every(t => gateValidators(t.field, t.item, guard, pending, graph, eligibility))) {
+        for (const t of targets) t.config.validators = [];
+        if (pending.length) {
+          (form.validators ??= []).push(...pending);
+          graph.warnings.set(
+            f.path + '/validators',
+            'Form-level validation replaces field validators. Required labels lose their automatic asterisk.'
+          );
+        }
+        continue;
       }
     }
-    gateValidators(f, item, guard, form, graph, eligibility);
+    for (const r of owned)
+      if (r.kind === 'visibilityCriteria')
+        graph.outcomes.set(r.id, {
+          status: 'unsupported',
+          reason: custom
+            ? 'Contributor splitNames or activeValidators requires manual validation'
+            : 'Cannot safely gate validators for this field',
+        });
   }
-  accountPublishers(graph, rules);
 }
 
 function fieldValidators(f: LegacyField, item: Config | undefined) {
@@ -429,17 +474,15 @@ function fieldValidators(f: LegacyField, item: Config | undefined) {
 // Hoisting removes the automatic required asterisk attached to field validators.
 function gateValidators(
   f: LegacyField,
-  item: Config | undefined,
+  item: Config,
   guard: string,
-  form: Config,
+  pending: Config[],
   graph: LegacyFormGraph,
   eligibility: Config
 ) {
   const config = item?.model?.config,
     b = primary(f);
-  const validators = fieldValidators(f, item);
-  if (!validators.length) return;
-  const remaining = [];
+  const validators = config?.validators ?? [];
   for (const v of validators) {
     const name = v?.class ?? v;
     try {
@@ -475,34 +518,23 @@ function gateValidators(
           const legacy = access(root, [...path.slice(0, -1), 'text_full_name']);
           value = `($exists(${value}) ? ${value} : ${legacy})`;
         }
-        return `($v := ${value}; $size := $type($v) = "array" ? $count($v) : $type($v) = "string" ? $length($v) : 0; $empty := $not($exists($v)) or $v = null or ($type($v) in ["array","string"] and $size = 0); ${test})`;
+        return `($v := ${value}; $size := $type($v) = "array" ? $count($v) : $type($v) = "string" ? ${jsLength('$v')} : 0; $empty := $not($exists($v)) or $v = null or ($type($v) in ["array","string"] and $size = 0); ${test})`;
       }
 
       if (!f.modes.includes('edit')) continue;
       const expression = checked(`($d := $; $not(${guard}) or ${validate('$d', b.dataModel)})`);
-      (form.validators ??= []).push({
+      pending.push({
         class: 'jsonata-expression',
         targetField: { dataModel: b.dataModel },
         config: { expression, rawFormValue: true, ...eligibility, description: name + ' when visible' },
       });
-      graph.warnings.set(
-        f.path + '/validators',
-        'Form-level validation replaces field validators. Required labels lose their automatic asterisk.'
-      );
     } catch {
-      if (config?.validators?.includes(v)) remaining.push(v);
-      for (const [id, outcome] of graph.outcomes)
-        if (id === f.path + '/visibilityCriteria' || id === f.path + '/definition/visibilityCriteria')
-          graph.outcomes.set(id, {
-            ...outcome,
-            status: 'unsupported',
-            reason: 'Visibility converted but a dependent validator needs a manual form-level guard',
-          });
       graph.warnings.set(
         f.path + '/validator/' + validators.indexOf(v),
-        'Unsupported visibility-coupled validator. Rebuild its predicate at form level and check hidden saves.'
+        'Unsupported visibility-coupled validator. Static validators retained.'
       );
+      return false;
     }
   }
-  if (config) config.validators = remaining;
+  return true;
 }

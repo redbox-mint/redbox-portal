@@ -744,7 +744,7 @@ describe('Migrate v4 to v5 Visitor', async () => {
       data: {
         name: 'record-metadata-retriever-migration',
         fields: [
-          { class: 'TextField', definition: { name: 'dataRecord' } },
+          { class: 'RelatedObjectSelector', definition: { name: 'dataRecord' } },
           {
             class: 'ParameterRetriever',
             compClass: 'ParameterRetrieverComponent',
@@ -886,7 +886,7 @@ describe('Migrate v4 to v5 Visitor', async () => {
                         },
                       },
                       {
-                        class: 'TextField',
+                        class: 'RelatedObjectSelector',
                         definition: {
                           name: 'rdmp',
                         },

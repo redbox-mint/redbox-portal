@@ -473,7 +473,7 @@ describe('Phase 3 v4.6.1 validation and components', () => {
   it('redirects related metadata to an explicit selector without duplicating behaviours', async () => {
     const { metadata } = require('../resources/v4-migration/fixtures.cjs');
     const { form, report } = await migrate(
-      [...metadata.fields, text('second')],
+      [...metadata.fields, { ...text('second'), class: 'RelatedObjectSelector' }],
       {},
       { version: 1, relatedSources: { '/first': '/second' } }
     );

@@ -79,7 +79,6 @@ import {
   normalizeUniqueStrings,
   resolveOperationPolicy,
   RECORD_VALIDATION_DIAGNOSTIC_CODES,
-  type RecordValidationDiagnosticCode,
   type EffectiveValidationOperationPolicy,
 } from '../validation-operation-policy';
 export { RECORD_VALIDATION_DIAGNOSTIC_CODES, type RecordValidationDiagnosticCode, type EffectiveValidationOperationPolicy } from '../validation-operation-policy';

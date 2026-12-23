@@ -121,6 +121,42 @@ export function checkSourceRead(
     );
 }
 
+const actionOptions: Record<string, string[]> = {
+  publishValueLoaded: [],
+  publishMetadata: [],
+  getRelatedRecordId: [],
+  updateVisibility: ['field', 'fieldValue', 'targetProperty'],
+  setVisibility: ['returnData'],
+  setValue: [],
+  reset: [],
+  setProp: ['valueCase', 'valueSet', 'valueTest', 'valueFalse', 'props', 'defer'],
+  setRequired: [],
+  setRequiredAndClearValueOnFalse: [],
+  setRequiredIfDependenciesHaveValue: [],
+  'utilityService.getPropertyFromObject': ['field'],
+  'utilityService.getPropertyFromObjectConcat': ['field'],
+  'utilityService.getPropertyFromObjectMapping': ['field', 'mapping', 'default', 'targetProperty'],
+  'utilityService.concatenate': ['fields', 'delim'],
+  'utilityService.getMergedObjectArrayAsArray': [
+    'includeFieldInFnCall',
+    'fieldsToMatch',
+    'fieldsToSet',
+    'templateObject',
+    'fieldsToMatchMustNotBeEmpty',
+  ],
+  'utilityService.runTemplate': ['template', 'json', 'returnUndefinedOnEmpty'],
+};
+
+export function checkActionOptions(a: Config, criterion = false) {
+  const allowed = actionOptions[a?.action];
+  if (!Array.isArray(allowed)) throw Error('Unsupported action ' + a?.action);
+  const common = criterion
+    ? ['action', 'type', 'fieldName', 'passCriteria', 'includeFieldInFnCall']
+    : ['action', 'dataAsArray'];
+  for (const key of Object.keys(a))
+    if (![...common, ...allowed].includes(key)) throw Error('Unsupported option ' + key + ' on ' + a.action);
+}
+
 export function synthesisePipelines(
   graph: LegacyFormGraph,
   components: Map<string, Config>,
@@ -159,7 +195,10 @@ export function synthesisePipelines(
       e => e.event === 'relatedObjectSelected' && e.actions.length === 1 && e.actions[0]?.action === 'publishMetadata'
     );
     if (edges.length !== 1) throw Error('Expected one related-object selector');
+    checkActionOptions(edges[0].actions[0]);
     const field = resolve(edges[0]);
+    if (field.raw.class !== 'RelatedObjectSelector')
+      throw Error('Expected RelatedObjectSelector emitting relatedObjectSelected');
     if (!binding(field).dataModel.length) throw Error('Missing selector data model');
     return field;
   }
@@ -252,11 +291,10 @@ export function synthesisePipelines(
       ],
     });
   }
+  const pendingValues = new Map<LegacyEdge, Config>();
   const visibility = new Map<LegacyEdge, string>();
   for (const e of graph.edges) {
     const { target: t, actions } = e;
-    if (actions.length === 1 && ['publishValueLoaded', 'updateVisibility'].includes(actions[0]?.action)) continue;
-    if (actions.length === 1 && actions[0]?.action === 'setVisibility' && !actions[0].returnData) continue;
     const owned = rules.filter(r =>
       [t.path, t.path + '/definition'].some(p => r.id.startsWith(p + '/subscribe/' + e.source + '/' + e.event + '/'))
     );
@@ -270,6 +308,9 @@ export function synthesisePipelines(
     )
       throw Error('Value override would discard the conditional required predicate for ' + t.name);
     try {
+      actions.forEach(a => checkActionOptions(a));
+      if (actions.length === 1 && ['publishValueLoaded', 'updateVisibility'].includes(actions[0]?.action)) continue;
+      if (actions.length === 1 && actions[0]?.action === 'setVisibility' && !actions[0].returnData) continue;
       if (getter(t) || refresh(t)) related(e);
       else {
         const s = resolve(e),
@@ -339,8 +380,8 @@ export function synthesisePipelines(
           throw Error('Contributor splitNames requires v4 setMissingFields');
         if (replacement) unusedValues.delete(b.pointer);
         if (result.visible) visibility.set(e, result.visible);
-        if (result.template)
-          (item.expressions ??= []).push({
+        if (result.template) {
+          const expression = {
             name: 'populate-' + e.source + '-' + item.name,
             config: {
               conditionKind: 'jsonpointer',
@@ -350,7 +391,10 @@ export function synthesisePipelines(
               hasTemplate: true,
               template: result.template,
             },
-          });
+          };
+          if (result.visible) pendingValues.set(e, expression);
+          else (item.expressions ??= []).push(expression);
+        }
       }
       const pointer = binding(t).pointer;
       const overridden = getter(t)
@@ -369,7 +413,7 @@ export function synthesisePipelines(
   }
   if (unusedSources.size || unusedValues.size)
     throw Error('Unused migration overrides: ' + [...unusedSources, ...unusedValues]);
-  return { visibility };
+  return { visibility, pendingValues };
 }
 
 export function accountPublishers(graph: LegacyFormGraph, rules: MigrationReport['rules']) {
@@ -445,7 +489,9 @@ function mergeRows(a: Config, old: string, target: LegacyField, sourceRead: type
     keys
       .map(k => {
         const value = get(root, k);
-        return `($exists(${value}) and ${value}!=null)`;
+        return a.fieldsToMatchMustNotBeEmpty
+          ? `($key:=${value}; ${nonempty('$key')} and ($type($key)!="array" or ${interpolate('$key')}!=""))`
+          : `($exists(${value}) and ${value}!=null)`;
       })
       .join(' and ');
   const duplicate = keys.map(k => `${targetRead('$row', k)}=${sourceRead('$entry', k)}`).join(' or ');
@@ -496,7 +542,7 @@ function compile(
   };
   const control = (key: string) => (original ? contributorControl(s, key) : key);
   const sourceRead = (root: string, key: string) => {
-    checkProperty(key.split(/[.\[]/, 1)[0]);
+    checkProperty(key.split(/[.[]/, 1)[0]);
     return read(root, control(key), original ? s : undefined, actions.length > 1);
   };
   let value = input;
@@ -516,7 +562,7 @@ function compile(
   const predicate = (result: string) => checked(`($input:=${value};${pipeline(result)})`);
   const perRow = !whole && s.shape === 'array';
   const stringify = (v: string, direct: boolean) => {
-    const scalar = `$string(${v})`;
+    const scalar = `(${v}=null ? "null" : ${interpolate(v)})`;
     if (!whole || !direct || s.shape !== 'array') return scalar;
     const d = def(s);
     const complex = (value: unknown) => value != null && typeof value === 'object';
@@ -544,10 +590,7 @@ function compile(
         next = sourceRead('$v', a.field);
         break;
       case 'utilityService.getPropertyFromObjectConcat':
-        next = a.field
-          .map((k: string) => sourceRead('$v', k))
-          .reduce((out: string, v: string) => `$append(${out},${v})`, '[]');
-        break;
+        throw Error('Property concatenation must preserve undefined positions for missing fields');
       case 'utilityService.getPropertyFromObjectMapping': {
         const key = a.field ? sourceRead('$v', a.field) : '$v';
         next = a.mapping.reduceRight(
@@ -560,9 +603,10 @@ function compile(
       case 'utilityService.concatenate': {
         if (!Array.isArray(a.fields) || !a.fields.length) throw Error('Expected concatenate fields');
         const delim = literal(String(a.delim));
-        const join = (list: string) =>
-          `$join([$map($filter(${list},function($x){${truth('$x')}}),function($x){$string($x)})],${delim})`;
-        next = `($type($v)="array" ? [${join('$map($v,function($x){' + sourceRead('$x', a.fields.at(-1)) + '})')}] : ${join('[' + a.fields.map((k: string) => sourceRead('$v', k)).join(',') + ']')})`;
+        // Coerce each property before collecting strings so arrays cannot flatten.
+        const part = (v: string) => `($part:=${v}; ${truth('$part')} ? ${interpolate('$part')})`;
+        const join = (list: string) => `$reduce([${list}],function($acc,$x){$acc & ($acc="" ? "" : ${delim}) & $x},"")`;
+        next = `($type($v)="array" ? [${join('$map($v,function($x){' + part(sourceRead('$x', a.fields.at(-1))) + '})')}] : ${join(a.fields.map((k: string) => part(sourceRead('$v', k))).join(','))})`;
         break;
       }
       case 'utilityService.getMergedObjectArrayAsArray':
@@ -577,7 +621,9 @@ function compile(
           if (path.length && typeof path[0] === 'string') path[0] = control(path[0]);
           return access('$v', path);
         });
-        next = interpolate(expr);
+        next = a.returnUndefinedOnEmpty
+          ? `($rendered:=${interpolate(expr)}; $rendered!="" ? $rendered)`
+          : interpolate(expr);
         break;
       }
       case 'setVisibility': {

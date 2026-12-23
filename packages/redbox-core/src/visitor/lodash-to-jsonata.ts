@@ -7,11 +7,15 @@ export function checked(template: string) {
   return template;
 }
 
+// JSONata counts code points. Each surrogate pair adds one more JS code unit.
+export const jsLength = (v: string) =>
+  String.raw`($length(${v}) + $count($match(${v}, /[\uD800-\uDBFF][\uDC00-\uDFFF]/)))`;
+
 export function access(root: string, keys: (string | number)[]) {
   return keys.reduce<string>(
     (path, key) =>
       typeof key === 'number'
-        ? path + '[' + key + ']'
+        ? `($base := ${path}; $type($base) = "array" ? $base[${key}])`
         : // JS reads a single property. JSONata's dot and $lookup both project across arrays.
           `($base := ${path}; $type($base) = "object" ? $lookup($base, ${JSON.stringify(key)}))`,
     root
@@ -120,7 +124,7 @@ export function translate(
       if (node.text === 'undefined' && !keys.length) return '$lookup({}, "missing")';
       if (keys.at(-1) === 'length') {
         const base = resolve([node.text, ...keys.slice(0, -1)]);
-        return `($base := ${base}; $type($base) = "array" ? $count($base) : $type($base) = "string" ? $length($base) : $type($base) = "object" ? $lookup($base,"length"))`;
+        return `($base := ${base}; $type($base) = "array" ? $count($base) : $type($base) = "string" ? ${jsLength('$base')} : $type($base) = "object" ? $lookup($base,"length"))`;
       }
       // A nonempty string comparison treats undefined and the empty string alike.
       const parent = node.parent;

@@ -2394,6 +2394,93 @@ describe('RecordValidationService', function () {
     });
   });
 
+  describe('migrated enforce-mode saves', function () {
+    const show = { action: 'setVisibility' };
+    const change = { formModel_$_valueChanges: [show] };
+    const conditional = {
+      visibilityCriteria: 'show',
+      subscribe: { driver: { ...change, onValueLoaded: [show] } },
+    };
+
+    async function save(field: any, value: unknown, driver = 'hide') {
+      configure('enforce');
+      (global as any).sails.config.validators = { definitions: formValidatorsSharedDefinitions };
+      const { MigrationV4ToV5FormConfigVisitor, migrationReport } = require('../../src');
+      const visitor = new MigrationV4ToV5FormConfigVisitor(require('@researchdatabox/sails-ng-common').consoleLogger);
+      const migrated = JSON.parse(JSON.stringify(await visitor.start({ data: {
+        name: 'conservative',
+        fields: [
+          { class: 'TextField', definition: { name: 'driver', subscribe: { form: { onFormLoaded: [{ action: 'publishValueLoaded' }] } } } },
+          field,
+        ],
+      } })));
+      const form = validationForm({ componentDefinitions: migrated.componentDefinitions, validators: migrated.validators });
+      const fixture = createRecordValidationFixture({
+        mode: 'enforce', form, candidate: { metadata: { driver, ...(value !== undefined && { answer: value }) } },
+      });
+      const { constructForm: _construct, executeValidators: _execute, ...dependencies } = fixture.dependencies;
+      const result = requireResolved(await new Services.RecordValidation(dependencies).resolve({
+        ...fixture.request, actor: { authenticated: true, roles: ['Admin'] },
+      }));
+      expect(result.mode).to.equal('enforce');
+      expect(result.shouldBlock, JSON.stringify(result.diagnostics)).to.equal(true);
+      const pointers = result.blockingErrors.map(issue => issue.pointer);
+      expect(pointers.length).to.be.greaterThan(0);
+      return { pointers, item: migrated.componentDefinitions[1], migrated, rules: migrationReport(visitor.graph).rules };
+    }
+
+    for (const [scenario, options, required] of [
+      ['plain', {}, ['name', 'email']],
+      ['change only', { ...conditional, subscribe: { driver: change } }, ['name', 'email']],
+      ['split names', { ...conditional, splitNames: true }, ['family_name', 'given_name', 'email']],
+      ['active validators', { ...conditional, activeValidators: { orcid: ['required'] } }, ['name', 'email', 'orcid']],
+    ] as const) {
+      it('rejects an empty required contributor with ' + scenario + ' configuration', async function () {
+        const { pointers } = await save({ class: 'ContributorField', definition: { name: 'answer', required: true, ...options } }, {});
+        expect(pointers).to.have.members(required.map(key => '/answer/' + key));
+      });
+    }
+
+    it('rejects an untouched required Toggle', async function () {
+      const { item, pointers } = await save({ class: 'Toggle', compClass: 'ToggleComponent', definition: { name: 'answer', required: true } }, undefined);
+      expect(item.model.config.defaultValue).to.equal('');
+      expect(pointers).to.deep.equal(['/answer']);
+    });
+
+    it('rejects a missing value after rejecting a combined visibility and population subscription', async function () {
+      const actions = [{ ...show, returnData: true }, { action: 'utilityService.runTemplate', template: '<%= data %>' }];
+      const { item, rules } = await save({ class: 'TextField', definition: {
+        name: 'answer', required: true, visibilityCriteria: 'show', subscribe: { driver: { formModel_$_valueChanges: actions } },
+      } }, '');
+      expect(item.expressions ?? []).to.be.empty;
+      expect(item.model.config.validators).to.deep.equal([{ class: 'required' }]);
+      expect(rules.filter((r: any) => r.pointer === '/answer').every((r: any) => r.status === 'unsupported')).to.equal(true);
+    });
+
+    for (const extra of [{ validators: [{ class: 'requiredTrue' }] }, { disabledExpression: '<%= missing %>' }]) {
+      it('keeps all static checks after a diagnosis for ' + Object.keys(extra)[0], async function () {
+        const { migrated, item } = await save({ class: 'TextField', definition: {
+          name: 'answer', required: true, minLength: 2, ...conditional, ...extra,
+        } }, '');
+        expect(migrated.validators ?? []).to.be.empty;
+        expect(item.model.config.validators.map((v: any) => v.class)).to.include.members(['required', 'minLength']);
+      });
+    }
+
+    it('counts emoji as two code units in role-restricted hoisted checks', async function () {
+      const { migrated, item } = await save({ class: 'TextField', definition: {
+        name: 'answer', roles: ['Admin'], minLength: 2, maxLength: 1, ...conditional,
+      } }, '😀', 'show');
+      expect(item.constraints.authorization.allowRoles).to.deep.equal(['Admin']);
+      expect(migrated.validators).to.have.length(2);
+      for (const validator of migrated.validators) {
+        expect(validator.config.roleGroups).to.deep.equal([['Admin']]);
+        const expression = require('@researchdatabox/sails-ng-common').jsonataCompile(validator.config.expression);
+        expect(await expression.evaluate({ driver: 'show', answer: '😀' })).to.equal(validator.config.description.startsWith('minLength'));
+      }
+    });
+  });
+
   it('enforces migrated conditional validation on draft saves and the destination operation', async function () {
     (global as any).sails.config.validators = { definitions: formValidatorsSharedDefinitions };
     const { MigrationV4ToV5FormConfigVisitor, linkMigrationWorkflow, migrateFormConfigVerify } = require('../../src');
