@@ -66,8 +66,27 @@ export function synthesiseRules(
   overrides: MigrationOverrides,
   reusable: FormOverride
 ) {
-  const rules = migrationReport(graph, { version: 1 }, true).rules.filter(
-    r => /\/fields\/\d+\/(definition\/(subscribe\/|publish\/|visibilityCriteria$|disabledExpression$)|component$)/.test(r.id)
+  // Compare final bindings, including expanded reusables, before any rule reads a path.
+  for (const field of graph.fields.values()) {
+    const item = components.get(field.path);
+    const binding = primary(field);
+    if (!binding || !item) continue;
+    const validated = fieldValidators(field, item).length || !isEmpty(definition(field).activeValidators);
+    if (!validated && !(item.model && field.name)) continue;
+    const path = binding.dataModel;
+    const relative = path.slice(path.lastIndexOf(0) + 1);
+    const parent = ancestors(graph, field).at(-2);
+    const groupName = definition(field).groupName;
+    // A row group is the row itself, including when its children reference it by name.
+    const group = parent?.rowTemplate && parent.name === groupName ? undefined : groupName;
+    // A field rename may redirect UI expressions, but cannot redirect validation.
+    const name = validated ? field.name : (overrides.fields?.[field.path] ?? field.name);
+    const expected = field.rowTemplate ? [] : [group, name].filter(Boolean);
+    if (relative.length !== expected.length || expected.some((token, i) => relative[i] !== token))
+      field.unmatchedGroup = true;
+  }
+  const rules = migrationReport(graph, { version: 1 }, true).rules.filter(r =>
+    /\/fields\/\d+\/(definition\/(subscribe\/|publish\/|visibilityCriteria$|disabledExpression$)|component$)/.test(r.id)
   );
   const pipelines = synthesisePipelines(graph, components, form, rules, overrides, f => eligibilityFor(graph, f));
   // FieldBase.setVisibility changes only the target control. Repeatable overrides need separate handling.
@@ -357,7 +376,8 @@ export function synthesiseRules(
                 });
               continue;
             }
-            guards.set(field, { predicate, dependencies });
+            // Expression overrides authorise UI changes only.
+            if (!override) guards.set(field, { predicate, dependencies });
           }
           const list: Config[] = [];
           if (visible && guards.has(field)) staged.set(field, list);
@@ -512,7 +532,7 @@ export function synthesiseRules(
     const guard = guards.get(f)?.predicate;
     const eligibility = eligibilityFor(graph, f);
     const contributor = f.raw.class === 'ContributorField';
-    const restricted = contributor && (eligibility.roleGroups?.length || !f.modes.includes('edit'));
+    const restricted = eligibility.roleGroups?.length || !f.modes.includes('edit');
     const issues: string[] = [];
     let conditionalChecks = false;
     if (contributor || f.raw.class === 'RepeatableContributor') {
@@ -614,6 +634,25 @@ export function synthesiseRules(
       config.validators = fieldValidators(f, item);
       targets.push({ field: f, item, config });
     }
+    if (item.model?.config?.validators?.some((v: Config) => (v.class ?? v) === 'required')) {
+      const extra = requiredValueCheck(f);
+      if (extra === false) {
+        issues.push('Unsupported required checkbox options');
+        graph.validationGaps.add(f.path);
+      } else if (extra && !restricted) {
+        // Keep the native required marker. Only test additional v4 empty values here.
+        staticChecks.set(f, () =>
+          item.model.config.validators.push({
+            class: 'jsonata-expression',
+            config: {
+              rawFormValue: true,
+              description: 'Legacy required value',
+              expression: checked(`($v := $; ${extra})`),
+            },
+          })
+        );
+      }
+    }
     if (targets.length && (expandContributor || (!contributor && isEmpty(d.activeValidators)))) carried.add(f);
     if (issues.length) graph.outcomes.set(f.path + '/component', { status: 'unsupported', reason: issues.join('. ') });
     // Even when visibility fails, objectRequired must reject empty vocabulary objects and scalars.
@@ -634,7 +673,7 @@ export function synthesiseRules(
             reason: [
               ...issues,
               restricted
-                ? 'Restricted contributor validation requires manual migration'
+                ? 'Restricted field validation requires manual migration'
                 : 'Vocabulary validation requires manual migration',
             ].join('. '),
           });
@@ -720,6 +759,31 @@ function fieldValidators(f: LegacyField, item: Config | undefined) {
   return validators;
 }
 
+export function requiredTextRows(value: '$' | '$v') {
+  return `$not($exists(${value})) or ${value} = null or ${value} = "" or ($type(${value}) = "array" and $count($filter(${value}, function($row, $i) {(
+              $v := $type($row) = "array" ? $row[$i] : $row;
+              $type($row) = "array" ? ($not($exists($v)) or $v = null or $v = "" or $v = false or $v = 0 or ($type($v) = "array" and $count($v) = 0)) : ($v = false or $v = 0)
+            )})) = 0)`;
+}
+
+function requiredValueCheck(f: LegacyField): string | false | undefined {
+  const d = definition(f);
+  if (f.raw.class === 'SelectionField' && d.controlType === 'checkbox') {
+    if (
+      d.selectFor ||
+      d.storeValueAndLabel ||
+      !Array.isArray(d.options) ||
+      !d.options.every((o: Config) => typeof o?.value === 'string' && o.value && !o.value.startsWith('@'))
+    )
+      return false;
+    const values = JSON.stringify(d.options.map((o: Config) => o.value));
+    return `$type($v) = "array" and $count($filter($v,function($x){$x in ${values}})) > 0`;
+  }
+  if (!f.rowTemplate && ['TextField', 'TextArea', 'MarkdownTextArea', 'SelectionField'].includes(f.raw.class))
+    // FieldBase.getTranslated discards lodash-empty values before createFormModel.
+    return '$not($type($v) in ["boolean","number"] or ($type($v) = "object" and $count($keys($v)) = 0))';
+}
+
 // Form validators evaluate the raw model, independently of UI event payloads.
 // Hoisting removes the automatic required asterisk attached to field validators.
 function gateValidators(
@@ -741,7 +805,16 @@ function gateValidators(
       let test: string;
       if (name === 'required' && f.raw.class === 'VocabField')
         test = '$type($v) = "object" ? $count($keys($v)) > 0 : $size > 0';
-      else if (name === 'required' && !v.config?.anyOfFields) test = '$not($empty)';
+      else if (name === 'required' && !v.config?.anyOfFields) {
+        const extra = requiredValueCheck(f);
+        if (extra === false) throw Error();
+        test = extra ? `$not($empty) and (${extra})` : '$not($empty)';
+      } else if (
+        name === 'jsonata-expression' &&
+        f.textCollection === 'required' &&
+        v.config?.expression === requiredTextRows('$')
+      )
+        test = requiredTextRows('$v');
       else if (['minLength', 'maxLength'].includes(name) && Number.isInteger(v.config?.[name]))
         test = `$empty or $not($type($v) in ["array","string"]) or $size ${name === 'minLength' ? '>=' : '<='} ${v.config[name]}`;
       else if (name === 'orcid') {

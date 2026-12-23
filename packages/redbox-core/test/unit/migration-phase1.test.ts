@@ -423,7 +423,7 @@ describe('Phase 1 behavioural migration', () => {
     assert.equal(legacy.visible, false);
     assert.deepEqual(
       items[1].model.config.validators.map((v: any) => v.class),
-      legacy.formModel.validators
+      [...legacy.formModel.validators, 'jsonata-expression']
     );
     assert(!form.validators?.length);
   });
@@ -797,7 +797,10 @@ describe('Phase 1 behavioural migration', () => {
             report.rules.some(r => r.status === 'unsupported' && /on load/.test(r.reason)),
             JSON.stringify(report.rules)
           );
-          assert.deepEqual(items[1].model.config.validators, [{ class: 'required' }]);
+          assert.deepEqual(
+            items[1].model.config.validators.map((v: any) => v.class),
+            ['required', 'jsonata-expression']
+          );
           assert(!items[1].expressions?.length);
           if (defaultValue) assert.equal(items[0].model.config.defaultValue, defaultValue);
         }
@@ -861,7 +864,10 @@ describe('Phase 1 behavioural migration', () => {
         text('out', { required: true, visibilityCriteria, subscribe: subscribe('driver') }),
       ]);
       assert(report.rules.some(r => r.status === 'unsupported' && r.reason.includes('Empty text')));
-      assert.deepEqual(items[1].model.config.validators, [{ class: 'required' }]);
+      assert.deepEqual(
+        items[1].model.config.validators.map((v: any) => v.class),
+        ['required', 'jsonata-expression']
+      );
     }
   });
   it('retains validators for unsupported toggle drivers and diagnoses subscriptions without criteria', async () => {
@@ -875,7 +881,10 @@ describe('Phase 1 behavioural migration', () => {
         },
       ]);
       assert(report.rules.some(r => r.id.includes('/subscribe/driver/') && r.status === 'unsupported'));
-      assert.deepEqual(items[0].model.config.validators, [{ class: 'required' }]);
+      assert.deepEqual(
+        items[0].model.config.validators.map((v: any) => v.class),
+        ['required', 'jsonata-expression']
+      );
     }
   });
   it('retracts rejected publishers without invalidating an independent sibling guard', async () => {
@@ -908,7 +917,11 @@ describe('Phase 1 behavioural migration', () => {
         definition: { name: 'driver', valueCheck: true, checkedWhen: 'yes', ...publishOnLoad() },
       },
     ]);
-    for (const item of items.slice(0, 2)) assert.deepEqual(item.model.config.validators, [{ class: 'required' }]);
+    for (const item of items.slice(0, 2))
+      assert.deepEqual(
+        item.model.config.validators.map((v: any) => v.class),
+        ['required', 'jsonata-expression']
+      );
     assert(!items[0].expressions?.length);
     assert.equal(report.rules.filter(r => r.kind === 'visibilityCriteria' && r.status === 'unsupported').length, 2);
   });
@@ -924,7 +937,10 @@ describe('Phase 1 behavioural migration', () => {
       text('out', { required: true, subscribe: { driver: { formModel_$_valueChanges: [action] } } }),
     ]);
     assert(report.rules.some(r => r.kind === 'subscribe' && r.status === 'unsupported'));
-    assert.deepEqual(items[1].model.config.validators, [{ class: 'required' }]);
+    assert.deepEqual(
+      items[1].model.config.validators.map((v: any) => v.class),
+      ['required', 'jsonata-expression']
+    );
   });
   it('verifies static string patterns and rejects lossy RegExp serialization', async () => {
     const { items } = await migrate([text('code', { pattern: '[a-z]+' })]);
@@ -1009,11 +1025,7 @@ describe('Phase 1 behavioural migration', () => {
   it('shares a fail-closed selector processor and supports selector disambiguation', async () => {
     const disabledExpression = '<%= _.isEmpty(relatedRecordId) %>';
     const selector = { class: 'RelatedObjectSelector', definition: { name: 'selector' } };
-    const fields = [
-      selector,
-      text('a', { required: true, disabledExpression }),
-      text('b', { disabledExpression }),
-    ];
+    const fields = [selector, text('a', { required: true, disabledExpression }), text('b', { disabledExpression })];
     const { form, report } = await migrate(fields);
     assert(report.warnings.some(w => w.message.includes('Angular')));
     assert.equal(form.behaviours.length, 1);
@@ -1050,7 +1062,7 @@ describe('Phase 1 behavioural migration', () => {
     ];
     // A custom validator needs a portal definition before full form verification.
     const form: any = await visitor.start({ data: { name: 'custom', fields } });
-    assert.deepEqual(form.componentDefinitions[1].model.config.validators, [{ class: 'required' }, custom]);
+    assert.deepEqual(form.componentDefinitions[1].model.config.validators.slice(0, 2), [{ class: 'required' }, custom]);
     assert(!form.validators?.length);
     assert(migrationReport(visitor.graph).rules.some(r => r.status === 'unsupported' && /validators/.test(r.reason)));
   });

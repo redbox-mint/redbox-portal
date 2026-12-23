@@ -5,17 +5,12 @@
     "definition": {
       "name": "creators",
       "canSort": true,
-      "skipClone": [
-        "showHeader",
-        "initialValue"
-      ],
+      "skipClone": ["showHeader", "initialValue"],
       "disabledExpression": "<%= _.isEmpty(relatedRecordId) %>",
       "forceClone": [
         {
           "field": "vocabField",
-          "skipClone": [
-            "injector"
-          ]
+          "skipClone": ["injector"]
         }
       ],
       "fields": [
@@ -39,10 +34,7 @@
               }
             },
             "activeValidators": {
-              "email": [
-                "required",
-                "email"
-              ]
+              "email": ["required", "email"]
             }
           }
         }
@@ -52,12 +44,7 @@
           "onValueUpdate": [
             {
               "action": "utilityService.getPropertyFromObjectConcat",
-              "field": [
-                "contributor_ci",
-                "contributor_data_manager",
-                "contributors",
-                "contributor_supervisor"
-              ]
+              "field": ["contributor_ci", "contributor_data_manager", "contributors", "contributor_supervisor"]
             }
           ]
         }

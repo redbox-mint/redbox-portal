@@ -63,6 +63,7 @@ export interface LegacyField {
   shape: 'array' | 'string' | 'boolean' | 'object';
   unmatchedGroup?: boolean;
   textCollection?: 'required' | 'optional';
+  rowTemplate: boolean;
   repeatableDescendant: boolean;
   bindings: { pointer: string; dataModel: (string | number)[]; companion: boolean }[];
 }
@@ -176,11 +177,16 @@ function textCollectionMode(raw: Legacy): LegacyField['textCollection'] {
           actions.every(action => !action?.targetProperty && action?.action === 'utilityService.getPropertyFromObject')
       )
     );
-  if (eligible) return row.required ? 'required' : 'optional';
-}
-
-export function requiresTextCollection(raw: Legacy): boolean {
-  return textCollectionMode(raw) === 'required';
+  if (eligible && !d.allowZeroRows) return row.required ? 'required' : 'optional';
+  // getInitArrayEntry always supplies a row, even for groups and vocabularies.
+  if (
+    /Repeatable/.test(raw.class) &&
+    d?.required &&
+    !d.allowZeroRows &&
+    d.fields?.length === 1 &&
+    !d.fields.some(validatedRows)
+  )
+    return 'optional';
 }
 
 export function requiresRow(raw: Legacy): boolean {
@@ -269,7 +275,7 @@ export class LegacyFormGraph {
     this.collect(form.fields, '', false, ['edit', 'view']);
   }
 
-  private collect(fields: Legacy[], parent: string, repeatable: boolean, parentModes: Mode[]) {
+  private collect(fields: Legacy[], parent: string, repeatable: boolean, parentModes: Mode[], rowTemplate = false) {
     if (!Array.isArray(fields)) return;
     fields.forEach((raw, index) => {
       if (!raw || typeof raw !== 'object') return;
@@ -286,6 +292,7 @@ export class LegacyFormGraph {
         id: d.id,
         publishesValueUpdate: !!d.publish?.onValueUpdate,
         hasVisibilityCriteria: Object.hasOwn(d, 'visibilityCriteria'),
+        rowTemplate,
         repeatableDescendant: repeatable,
         bindings: [],
         shape: legacyShape(raw, type),
@@ -306,7 +313,13 @@ export class LegacyFormGraph {
           this.edges.push({ source, target: field, event, actions: list });
         }
       }
-      this.collect(d.fields, path + '/definition', repeatable || /Repeatable/.test(type), modes);
+      this.collect(
+        d.fields,
+        path + '/definition',
+        repeatable || /Repeatable/.test(type),
+        modes,
+        /Repeatable/.test(type)
+      );
     });
   }
 

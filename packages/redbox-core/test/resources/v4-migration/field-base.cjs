@@ -342,7 +342,7 @@ class Field {
       if (_.isFunction(this.validators) && _.isEqual(this.validators, Validators.required)) {
         this.validators = null;
       } else {
-        _.remove(this.validators, (v) => {
+        _.remove(this.validators, v => {
           return _.isEqual(v, Validators.required);
         });
       }
@@ -356,7 +356,7 @@ class Field {
 
   setRequiredIfDependenciesHaveValue(data) {
     let retVal = false;
-    _.each(this.requiredIfHasValue, (name) => {
+    _.each(this.requiredIfHasValue, name => {
       const depVal = this.fieldMap._rootComp.getFieldValue(name);
       let hasVal = false;
       if (_.isArrayLike(depVal)) {

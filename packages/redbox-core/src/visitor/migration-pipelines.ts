@@ -544,8 +544,7 @@ export function checkContributorPath(source: LegacyField, path: (string | number
 
 export function contributorControl(s: LegacyField, key: string) {
   const contributor = is(s, 'ContributorField') || is(s, 'RepeatableContributor');
-  const split =
-    contributor && (def(s).splitNames || def(s).fields?.some((f: Config) => f.definition?.splitNames));
+  const split = contributor && (def(s).splitNames || def(s).fields?.some((f: Config) => f.definition?.splitNames));
   if (!contributor || key === 'email' || key === 'orcid') return key;
   if (split && ['honorific', 'family_name', 'given_name'].includes(key)) return key;
   if (!split && ['name', 'text_full_name'].includes(key)) return 'name';

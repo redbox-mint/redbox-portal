@@ -4,16 +4,11 @@
     "compClass": "RepeatableContributorComponent",
     "definition": {
       "name": "contributors",
-      "skipClone": [
-        "showHeader",
-        "initialValue"
-      ],
+      "skipClone": ["showHeader", "initialValue"],
       "forceClone": [
         {
           "field": "vocabField",
-          "skipClone": [
-            "injector"
-          ]
+          "skipClone": ["injector"]
         }
       ],
       "fields": [
@@ -52,19 +47,14 @@
               }
             ],
             "searchFields": "autocomplete_given_name,autocomplete_family_name,autocomplete_full_name",
-            "titleFieldArr": [
-              "text_full_name"
-            ],
+            "titleFieldArr": ["text_full_name"],
             "titleFieldDelim": "",
             "nameColHdr": "@dmpt-people-tab-name-hdr",
             "emailColHdr": "@dmpt-people-tab-email-hdr",
             "orcidColHdr": "@dmpt-people-tab-orcid-hdr",
             "showRole": false,
             "activeValidators": {
-              "email": [
-                "required",
-                "email"
-              ]
+              "email": ["required", "email"]
             }
           }
         }
@@ -76,16 +66,11 @@
     "compClass": "RepeatableContributorComponent",
     "definition": {
       "name": "contributors",
-      "skipClone": [
-        "showHeader",
-        "initialValue"
-      ],
+      "skipClone": ["showHeader", "initialValue"],
       "forceClone": [
         {
           "field": "vocabField",
-          "skipClone": [
-            "injector"
-          ]
+          "skipClone": ["injector"]
         }
       ],
       "fields": [
@@ -124,9 +109,7 @@
               }
             ],
             "searchFields": "autocomplete_given_name,autocomplete_family_name,autocomplete_full_name,autocomplete_full_name_honorific",
-            "titleFieldArr": [
-              "text_full_name"
-            ],
+            "titleFieldArr": ["text_full_name"],
             "titleFieldDelim": "",
             "nameColHdr": "@dmpt-people-tab-name-hdr",
             "emailColHdr": "@dmpt-people-tab-email-hdr",
@@ -137,10 +120,7 @@
               }
             },
             "activeValidators": {
-              "email": [
-                "required",
-                "email"
-              ]
+              "email": ["required", "email"]
             }
           }
         }

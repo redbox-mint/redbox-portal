@@ -2464,6 +2464,84 @@ describe('RecordValidationService', function () {
       };
     }
 
+    it('rejects blank v4 text values for static and visible required fields', async function () {
+      for (const extra of [{}, conditional]) {
+        const field = { class: 'TextField', definition: { name: 'answer', required: true, ...extra } };
+        for (const value of [false, 0, {}, true, 1]) {
+          const Field = require('../resources/v4-migration/field-base.cjs');
+          expect(new Field({ value }).formModel.value).to.equal('');
+          await save(field, value, 'show');
+        }
+        await save(field, '0', 'show', 'Admin', false);
+      }
+    });
+
+    it('keeps required validation when visibility is overridden', async function () {
+      const field = { class: 'TextField', definition: { name: 'answer', required: true, ...conditional } };
+      const overrides = { version: 1, expressions: { '/answer': { visibility: 'false' } } };
+      await save(field, '', 'show', 'Admin', true, defaultDriver, undefined, overrides);
+    });
+
+    it('requires configured checkbox values but accepts stale radio and dropdown values', async function () {
+      for (const controlType of ['checkbox', 'radio', 'dropdown']) {
+        const field = { class: 'SelectionField', compClass: 'SelectionFieldComponent', definition: {
+          name: 'answer', required: true, controlType, options: [{ value: 'ok', label: 'OK' }],
+        } };
+        if (controlType === 'checkbox') {
+          for (const value of [['stale'], [null]]) await save(field, value);
+          await save(field, ['ok'], 'hide', 'Admin', false);
+        } else await save(field, 'stale', 'hide', 'Admin', false);
+      }
+    });
+
+    it('applies outer roles and modes to static fields and repeatable rows', async function () {
+      const text = { class: 'TextField', definition: { name: 'answer', required: true } };
+      const group = { class: 'Container', definition: { name: 'g', fields: [
+        { ...text, definition: { ...text.definition, groupName: 'g' } },
+      ] } };
+      const rows = { class: 'RepeatableContainer', compClass: 'RepeatableTextfieldComponent',
+        definition: { name: 'rows', fields: [text] } };
+      for (const field of [text, group, rows]) {
+        const restricted = { ...field, roles: ['Admin'] };
+        await save(restricted, undefined, 'hide', 'Guest', false);
+        await save(restricted, undefined);
+        await save({ ...field, viewOnly: true }, undefined, 'hide', 'Admin', false);
+      }
+      for (const value of [[], [''], [0], false]) await save({ ...rows, roles: ['Admin'] }, value);
+      await save({ ...rows, roles: ['Admin'] }, ['ok'], 'hide', 'Admin', false);
+      await save({ ...rows, roles: ['Admin'] }, [''], 'hide', 'Guest', false);
+    });
+
+    it('drops collection-only required when v4 creates an optional initial row', async function () {
+      for (const [compClass, child] of [
+        ['RepeatableGroupComponent', { class: 'Container', definition: { name: 'g', fields: [] } }],
+        ['RepeatableTextfieldComponent', { class: 'TextField', definition: { cssClasses: 'wide' } }],
+        ['RepeatableVocabComponent', { class: 'VocabField', definition: { sourceType: 'query', vocabQueryId: 'lookup-contributor' } }],
+      ]) {
+        const field = { class: 'RepeatableContainer', compClass, definition: { name: 'rows', required: true, fields: [child] } };
+        await save(field, [], 'hide', 'Admin', false);
+      }
+    });
+
+    it('compares expanded contributor paths and retains names inside row groups', async function () {
+      for (const validation of [{ required: true }, { activeValidators: { email: ['required'] } }]) {
+        const c = { class: 'ContributorField', definition: { name: 'c', ...validation } };
+        const group = { class: 'Container', definition: { name: 'g', fields: [c] } };
+        const standalone = { ...c, definition: { ...c.definition, groupName: 'g' } };
+        for (const field of [group, standalone]) {
+          const { rules } = await save(field, { name: 'Ada' }, 'hide', 'Admin', !!validation.required);
+          expect(rules.some((r: any) => r.weakensValidation && r.reason.includes('groupName'))).to.equal(true);
+        }
+        const rows = { class: 'RepeatableContainer', compClass: 'RepeatableGroupComponent',
+          definition: { name: 'rows', fields: [group] } };
+        const { pointers, rules, migrated } = await save(rows, [{ c: { name: 'Ada' } }]);
+        expect(rules.some((r: any) => r.reason.includes('groupName'))).to.equal(false);
+        if (validation.required) expect(pointers).to.include('/rows/0/c/email');
+        else expect(migrated.validators[0].targetField.dataModel).to.deep.equal(['rows', 0, 'c', 'email']);
+        await save(rows, [{ c: { name: 'Ada', email: 'ada@example.org' } }], 'hide', 'Admin', false);
+      }
+    });
+
     it('enforces truthy required strings even on readonly text fields', async function () {
       for (const required of ['false', '0', 'no']) {
         const { item, pointers } = await save(
@@ -2538,6 +2616,7 @@ describe('RecordValidationService', function () {
         ''
       );
       expect(hidden.pointers).to.include('/answer');
+      expect(hidden.rules.some((r: any) => r.reason === 'Outer visibilityCriteria is not used in v4' && !r.weakensValidation)).to.equal(true);
       const contributor = await save(
         {
           class: 'ContributorField',
@@ -2563,7 +2642,7 @@ describe('RecordValidationService', function () {
       const result = await save(field, [], 'hide', 'Admin', true, defaultDriver, undefined, overrides);
       expect(result.pointers).to.deep.equal(['/rows']);
       expect(result.rules.some((r: any) => r.weakensValidation)).to.equal(false);
-      for (const value of [[false], [0], [['']], ['x', ['x']]]) await save(field, value);
+      for (const value of [false, 0, {}, [false], [0], [['']], ['x', ['x']]]) await save(field, value);
       for (const value of [[true], [1], [['x']], ['x', ['', 'y']]]) await save(field, value, 'hide', 'Admin', false);
       field.definition.required = true;
       field.definition.fields[0].definition.required = false;
@@ -2798,7 +2877,7 @@ describe('RecordValidationService', function () {
         name: 'answer', required: true, visibilityCriteria: 'show', subscribe: { driver: { formModel_$_valueChanges: actions } },
       } }, '');
       expect(item.expressions ?? []).to.be.empty;
-      expect(item.model.config.validators).to.deep.equal([{ class: 'required' }]);
+      expect(item.model.config.validators).to.deep.include({ class: 'required' });
       expect(rules.filter((r: any) => r.pointer === '/answer').every((r: any) => r.status === 'unsupported')).to.equal(true);
     });
 

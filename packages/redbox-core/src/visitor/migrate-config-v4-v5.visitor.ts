@@ -1,6 +1,6 @@
 import { migrateSaveOperations } from './migration-save';
 import { reusableFormDefinitions } from '../config/reusableFormDefinitions.config';
-import { legacyRoles, synthesiseRules } from './migration-rules';
+import { legacyRoles, requiredTextRows, synthesiseRules } from './migration-rules';
 import { requiresRow, validatedRows, legacyModes, LegacyFormGraph, MigrationOverrides } from './migration-contracts';
 import { cloneDeep as _cloneDeep, get as _get, isEmpty } from 'lodash';
 import {
@@ -819,15 +819,14 @@ export class MigrationV4ToV5FormConfigVisitor extends FormConfigVisitor {
         const zeroFlags = ['allowZeroRows', 'hideWhenZeroRows'].filter(key => d[key]);
         if (limits.length) issues.push('Unsupported repeatable limits: ' + limits.join(', '));
         if (zeroFlags.length) issues.push('Unsupported repeatable options: ' + zeroFlags.join(', '));
-        const validators = this.migratedFields.get(path)?.model?.config?.validators;
+
         const initialRow =
           !d.allowZeroRows &&
           d.fields?.some(requiresRow) &&
           !(
             textCollection === 'required' &&
             component?.class === RepeatableComponentName &&
-            validators?.some(v => v.class === 'required') &&
-            validators.some(v => v.class === 'jsonata-expression')
+            !this.graph.validationGaps.has(path)
           );
         if (initialRow) issues.push('Empty or missing collections bypass required validation on the initial v4 row');
         if (limits.length || initialRow || (zeroFlags.length && validatedRows(raw)))
@@ -1278,10 +1277,7 @@ export class MigrationV4ToV5FormConfigVisitor extends FormConfigVisitor {
         config: {
           description: 'Required text rows',
           rawFormValue: true,
-          expression: `$type($) != "array" or $count($filter($, function($row, $i) {(
-              $v := $type($row) = "array" ? $row[$i] : $row;
-              $type($row) = "array" ? ($not($exists($v)) or $v = null or $v = "" or $v = false or $v = 0 or ($type($v) = "array" and $count($v) = 0)) : ($v = false or $v = 0)
-            )})) = 0`,
+          expression: requiredTextRows('$'),
         },
       });
     }
@@ -2419,10 +2415,8 @@ export class MigrationV4ToV5FormConfigVisitor extends FormConfigVisitor {
       // TODO: use more of the contributor field properties on the new component?
       const name = fieldDefinition.name?.toString() ?? fieldDefinition.id?.toString() ?? '';
 
-      // The elementTemplate name must be falsy.
-      // If this ContributorField is inside a RepeatableContributor's elementTemplate,
-      // we must provide a falsy replaceName so the ConstructVisitor's validation passes.
-      const replaceName = this.isRepeatableElementTemplateDescendant() ? '' : name;
+      // Only the template itself is anonymous. Nested contributor groups retain their key.
+      const replaceName = this.graph.fields.get('/' + this.v4FormPath.join('/'))?.rowTemplate ? '' : name;
       const reusableFormName = this.getLegacyContributorReusableFormName(fieldDefinition);
       const reusableGroupItemName = this.getLegacyContributorReusableGroupItemName(reusableFormName);
 
@@ -2979,14 +2973,6 @@ export class MigrationV4ToV5FormConfigVisitor extends FormConfigVisitor {
       const companion = this.companions.has(item);
       if (!companion) {
         this.migratedFields.set(field.path, item);
-        const group = field.raw.definition?.groupName;
-        const expected = group ? [group, item.name] : [item.name];
-        if (
-          item.model &&
-          !field.repeatableDescendant &&
-          (dataModel.length !== expected.length || expected.some((token, i) => token !== dataModel[i]))
-        )
-          field.unmatchedGroup = true;
       }
       if (item.component.class === ReusableComponentName) {
         const expanded = new FormOverride(this.logger).applyOverridesReusable(
