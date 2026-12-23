@@ -43,6 +43,60 @@ describe('form-config commands', () => {
     return program;
   }
 
+  for (const command of ['migrate-form-config', 'migrate-data-classification']) {
+    it(command + ' preserves existing output on verification failure', async () => {
+      const input = command === 'migrate-form-config' ? inputLegacyFormPath : inputLegacyDataClassifyDefFormPath;
+      const output = path.join(tempRoot, 'existing.ts');
+      fs.writeFileSync(output, 'original');
+      const core = require('@researchdatabox/redbox-core');
+      const cached = require.cache[require.resolve('@researchdatabox/redbox-core')]!;
+      const exit = process.exit;
+      let verified = false;
+      try {
+        cached.exports = {
+          ...core,
+          migrateFormConfigVerify: async () => {
+            verified = true;
+            throw new Error('deliberate failure');
+          },
+        };
+        process.exit = () => { throw new Error('exit'); };
+        await require('node:assert/strict').rejects(
+          buildProgram().parseAsync(['node', 'cli', command, '-i', input, '-o', output]), /exit/
+        );
+        expect(verified).to.equal(true);
+        expect(fs.readFileSync(output, 'utf8')).to.equal('original');
+        expect(fs.readdirSync(tempRoot)).to.deep.equal(['existing.ts']);
+      } finally {
+        cached.exports = core;
+        process.exit = exit;
+      }
+    });
+  }
+
+  it('writes both reports with acknowledged warnings and evicts shared legacy modules', async () => {
+    const input = path.join(tempRoot, 'legacy.js');
+    const output = path.join(tempRoot, 'output.ts');
+    const overrides = path.join(tempRoot, 'migration-overrides.json');
+    const json = path.join(tempRoot, 'report.json');
+    const md = path.join(tempRoot, 'report.md');
+    fs.writeFileSync(path.join(tempRoot, 'state.js'), 'module.exports = {count:0}');
+    fs.writeFileSync(input, `module.exports = {name:'fixture',fields:[{class:'TextField',definition:{
+      name:'field' + ++require('./state').count,disabledExpression:'privateSnippet'
+    }}]}`);
+    fs.writeFileSync(overrides, JSON.stringify({version:1,acknowledgedWarnings:['/fields/0/disabled']}));
+    const args = ['node', 'cli', 'migrate-form-config', '-i', input, '-o', output,
+      '--report-json', json, '--report-md', md, '--redact', '--overrides', overrides];
+    await buildProgram().parseAsync([...args, '--dry-run']);
+    for (const file of [json, md, output]) expect(fs.existsSync(file)).to.equal(false);
+    await buildProgram().parseAsync(args);
+    const report = JSON.parse(fs.readFileSync(json, 'utf8'));
+    expect(report.rules[0].pointer).to.equal('/field1');
+    expect(report.warnings[0].acknowledged).to.equal(true);
+    expect(fs.readFileSync(md, 'utf8')).to.contain('disabledExpression');
+    for (const file of [json, md]) expect(fs.readFileSync(file, 'utf8')).not.to.contain('privateSnippet');
+  });
+
   describe('migrate-form-config', () => {
     it('should migrate a legacy form config and write TS output', async () => {
       const program = buildProgram();

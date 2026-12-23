@@ -1,3 +1,4 @@
+import { verifyMigrationTemplates, MigrationTemplateVisitor } from './migration-verification';
 import fs from 'fs';
 import {
   FormConfigFrame, FormModesConfig,
@@ -5,7 +6,6 @@ import {
   ILogger, PropertiesHelper, QuestionTreeFieldComponentConfigFrame, ReusableFormDefinitions
 } from '@researchdatabox/sails-ng-common';
 import {MigrationV4ToV5FormConfigVisitor} from './migrate-config-v4-v5.visitor';
-import {TemplateFormConfigVisitor} from './template.visitor';
 import {ConstructFormConfigVisitor} from './construct.visitor';
 import {ValidatorFormConfigVisitor} from './validator.visitor';
 import {ClientFormConfigVisitor} from './client.visitor';
@@ -22,53 +22,73 @@ export async function migrateFormConfigVerify(
 ) {
   console.log(`ℹ️ Run form visitors to confirm migrated config is valid.`);
 
-  // Also run other visitors to check for issues in the migration.
-  const constructVisitor = new ConstructFormConfigVisitor(logger);
-  const constructResult = await constructVisitor.start({
-    data: formConfig, formMode: 'edit', reusableFormDefs: reusableFormDefinitions
-  });
+  const edit = await verifyMode('edit');
+  await verifyMode('view');
+  return edit;
 
-  // Dev-tools also verifies forms without Sails. Only inspect saved queries when
-  // runtime services exist or the caller explicitly requests a tooling scope.
-  const runtimeLookupsAvailable = typeof sails !== 'undefined' &&
-    Boolean(sails?.config?.auth?.defaultBrand && sails?.config?.auth?.defaultPortal) &&
-    typeof BrandingService !== 'undefined' && typeof BrandingService.getBrand === 'function' &&
-    typeof FormVocabularyService !== 'undefined' && typeof FormVocabularyService.inspectNamedQueryLookup === 'function' &&
-    typeof NamedQueryService !== 'undefined' && typeof NamedQueryService.getNamedQueryConfig === 'function' &&
-    typeof RecordGraphqlService !== 'undefined' && typeof RecordGraphqlService.getBootstrapReadSchema === 'function';
-  if (lookupScope || runtimeLookupsAvailable) {
-    await new VocabInlineFormConfigVisitor(logger).resolveVocabs(constructResult, lookupScope?.branding, {
-      portal: lookupScope?.portal,
-      validateLookupsOnly: true,
+  async function verifyMode(formMode: 'edit' | 'view') {
+    const record = formMode === 'view' ? { title: 'Example' } : undefined;
+    const constructVisitor = new ConstructFormConfigVisitor(logger);
+    const constructResult = await constructVisitor.start({
+      data: _cloneDeep(formConfig), formMode, record, reusableFormDefs: reusableFormDefinitions
     });
-  } else {
-    logger.warn('Named-query lookup compatibility is unverified in offline config tooling.');
+
+    // Dev-tools also verifies forms without Sails. Only inspect saved queries when
+    // runtime services exist or the caller explicitly requests a tooling scope.
+    const runtimeLookupsAvailable = typeof sails !== 'undefined' &&
+      Boolean(sails?.config?.auth?.defaultBrand && sails?.config?.auth?.defaultPortal) &&
+      typeof BrandingService !== 'undefined' && typeof BrandingService.getBrand === 'function' &&
+      typeof FormVocabularyService !== 'undefined' && typeof FormVocabularyService.inspectNamedQueryLookup === 'function' &&
+      typeof NamedQueryService !== 'undefined' && typeof NamedQueryService.getNamedQueryConfig === 'function' &&
+      typeof RecordGraphqlService !== 'undefined' && typeof RecordGraphqlService.getBootstrapReadSchema === 'function';
+    if (formMode === 'edit' && (lookupScope || runtimeLookupsAvailable)) {
+      await new VocabInlineFormConfigVisitor(logger).resolveVocabs(constructResult, lookupScope?.branding, {
+        portal: lookupScope?.portal,
+        validateLookupsOnly: true,
+      });
+    } else if (formMode === 'edit') {
+      logger.warn('Named-query lookup compatibility is unverified in offline config tooling.');
+    }
+
+    const templateVisitor = new MigrationTemplateVisitor(logger);
+    await verifyMigrationTemplates(await templateVisitor.start({ form: constructResult }));
+    templateVisitor.verifyPointers();
+
+    const validatorVisitor = new ValidatorFormConfigVisitor(logger);
+    await validatorVisitor.start({
+      form: constructResult,
+      validatorDefinitions: formValidatorsSharedDefinitions
+    });
+
+    const attachmentFieldsVisitor = new AttachmentFieldsVisitor(logger);
+    await attachmentFieldsVisitor.start(constructResult);
+
+    // Client visitor mutates/prunes the supplied form config. Run it on a clone so
+    // downstream verification steps operate on the full constructed form.
+    const clientVisitor = new ClientFormConfigVisitor(logger);
+    await clientVisitor.start({
+      form: _cloneDeep(constructResult),
+      formMode,
+      userRoles: ['Admin', 'Librarians', 'Researcher', 'Guest'],
+    });
+
+    return constructResult;
   }
+}
 
-  const templateVisitor = new TemplateFormConfigVisitor(logger);
-  await templateVisitor.start({
-    form: constructResult
-  });
-
-  const validatorVisitor = new ValidatorFormConfigVisitor(logger);
-  await validatorVisitor.start({
-    form: constructResult,
-    validatorDefinitions: formValidatorsSharedDefinitions
-  });
-
-  const attachmentFieldsVisitor = new AttachmentFieldsVisitor(logger);
-  await attachmentFieldsVisitor.start(constructResult);
-
-  // Client visitor mutates/prunes the supplied form config. Run it on a clone so
-  // downstream verification steps operate on the full constructed form.
-  const clientVisitor = new ClientFormConfigVisitor(logger);
-  await clientVisitor.start({
-    form: _cloneDeep(constructResult),
-    formMode: 'edit',
-    userRoles: ['Admin', 'Librarians', 'Researcher', 'Guest'],
-  });
-
-  return constructResult;
+// Trusted CommonJS only. Evict locally loaded dependencies as well as the entry point.
+function loadLegacy(inputPath: string) {
+  const entry = require.resolve(inputPath);
+  const before = new Set(Object.keys(require.cache));
+  delete require.cache[entry];
+  try {
+    return require(entry);
+  } finally {
+    delete require.cache[entry];
+    for (const file of Object.keys(require.cache)) {
+      if (!before.has(file) && !file.includes('/node_modules/')) delete require.cache[file];
+    }
+  }
 }
 
 export async function migrateFormConfigFile(
@@ -80,8 +100,7 @@ export async function migrateFormConfigFile(
     throw new Error(`Input file does not exist: ${inputPath}`);
   }
 
-  // eslint-disable-next-line @typescript-eslint/no-require-imports
-  const v4FormConfig = require(inputPath);
+  const v4FormConfig = loadLegacy(inputPath);
   const migrated = await migrateVisitor.start({data: v4FormConfig});
 
   let tsContent: string;
@@ -110,8 +129,7 @@ export function migrateDataClassification(
     throw new Error(`Input file does not exist: ${inputPath}`);
   }
 
-  // eslint-disable-next-line @typescript-eslint/no-require-imports
-  const v4InputRequire = require(inputPath);
+  const v4InputRequire = loadLegacy(inputPath);
   const migrated = migrateVisitor.migrateDataClassificationToQuestionTree(v4InputRequire);
 
   let tsContent: string;

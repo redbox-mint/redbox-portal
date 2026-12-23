@@ -1,0 +1,102 @@
+import {
+  FormComponentDefinitionOutline,
+  FormExpressionsConfigFrame,
+  FormBehaviourConfigFrame,
+  handlebarsInstance,
+  handlebarsPrecompile,
+  handlebarsHelpersReady,
+  jsonataCompile,
+  JSONATA_CUSTOM_FUNCTION_NAMES,
+  JSONATA_PROHIBITED_BINDING_NAMES,
+  TemplateCompileInput,
+} from '@researchdatabox/sails-ng-common';
+
+import { TemplateFormConfigVisitor } from './template.visitor';
+
+// JSONata does not expose its static frame. Keep this list aligned with the pinned runtime.
+const builtins = new Set(
+  `sum count max min average string substring substringBefore substringAfter
+lowercase uppercase length trim pad match contains replace split join formatNumber formatBase
+formatInteger parseInteger number floor ceil round abs sqrt power random boolean not map zip
+filter single reduce sift keys lookup append exists spread merge reverse each error assert type
+sort shuffle distinct base64encode base64decode encodeUrlComponent encodeUrl decodeUrlComponent
+decodeUrl toMillis fromMillis clone now millis`.split(/\s+/)
+);
+for (const name of JSONATA_CUSTOM_FUNCTION_NAMES) builtins.add(name);
+
+function checkAst(value: unknown, scope = new Set<string>()) {
+  if (!value || typeof value !== 'object') return;
+  const node = value as Record<string, any>;
+  if (node.type === 'variable' && JSONATA_PROHIBITED_BINDING_NAMES.includes(node.value)) {
+    throw new Error(`Prohibited JSONata variable $${node.value}`);
+  }
+  if (node.type === 'block' || node.type === 'lambda') scope = new Set(scope);
+  if (node.type === 'lambda') for (const arg of node.arguments) scope.add(arg.value);
+  if (node.type === 'bind' && node.rhs.type === 'lambda') scope.add(node.lhs.value);
+  if (['function', 'partial'].includes(node.type) && node.procedure?.type === 'variable') {
+    const name = node.procedure.value;
+    if (!builtins.has(name) && !scope.has(name)) throw new Error(`Unknown JSONata function $${name}`);
+  }
+  for (const child of Object.values(node)) checkAst(child, scope);
+}
+
+export async function verifyMigrationTemplates(templates: TemplateCompileInput[]) {
+  await handlebarsHelpersReady;
+  const instance = handlebarsInstance();
+  const knownHelpers = Object.fromEntries(Object.keys(instance.helpers).map(name => [name, true]));
+  for (const { kind, value, key } of templates) {
+    try {
+      if (kind === 'jsonata') {
+        checkAst(jsonataCompile(value).ast());
+      } else if (kind === 'handlebars') {
+        handlebarsPrecompile(value, { knownHelpers, knownHelpersOnly: true });
+      }
+    } catch (error) {
+      throw new Error(`Invalid ${kind} at ${key.join('.')}: ${(error as Error).message}`, { cause: error });
+    }
+  }
+}
+
+// Collect references during extraction, then resolve forward references once all
+// component lineage paths are known. Never inspect arbitrary user data as config.
+export class MigrationTemplateVisitor extends TemplateFormConfigVisitor {
+  private readonly pointers = new Set<string>();
+  private readonly references = new Set<string>();
+
+  protected override async acceptFormComponentDefinition(item: FormComponentDefinitionOutline) {
+    const pointer = this.formPathHelper.formPath.angularComponentsJsonPointer;
+    if (pointer) this.pointers.add(pointer);
+    await super.acceptFormComponentDefinition(item);
+  }
+
+  private reference(value?: string) {
+    if (typeof value === 'string' && value.startsWith('/')) this.references.add(value.split('::')[0]);
+  }
+
+  protected override async extractExpressions(expressions?: FormExpressionsConfigFrame[]) {
+    for (const { config } of expressions ?? []) {
+      if (!config?.conditionKind || config.conditionKind === 'jsonpointer') this.reference(config?.condition);
+    }
+    await super.extractExpressions(expressions);
+  }
+
+  protected override async extractBehaviours(behaviours?: FormBehaviourConfigFrame[]) {
+    for (const behaviour of behaviours ?? []) {
+      if (!behaviour.conditionKind || behaviour.conditionKind === 'jsonpointer') this.reference(behaviour.condition);
+      for (const action of [...(behaviour.actions ?? []), ...(behaviour.onError ?? [])]) {
+        const config = action.config as Record<string, any>;
+        for (const entry of [config, ...(config.values ?? []), ...(config.properties ?? [])]) {
+          if (!entry.fieldPathKind || entry.fieldPathKind === 'componentJsonPointer') this.reference(entry.fieldPath);
+          this.reference(entry.fieldId);
+        }
+      }
+    }
+    await super.extractBehaviours(behaviours);
+  }
+
+  verifyPointers() {
+    for (const pointer of this.references) {
+      if (!this.pointers.has(pointer)) throw new Error(`Unresolved component pointer ${pointer}`);
+    }
+  }
+}

@@ -1,0 +1,245 @@
+import { z } from 'zod';
+
+const text = z.string().min(1);
+const mapping = z.record(text, text);
+export const MigrationOverridesSchema = z.strictObject({
+  version: z.literal(1),
+  fields: mapping.optional(),
+  classes: mapping.optional(),
+  expressions: z
+    .record(
+      text,
+      z.strictObject({
+        visibility: text.optional(),
+        value: text.optional(),
+        disabled: text.optional(),
+      })
+    )
+    .optional(),
+  selectors: mapping.optional(),
+  relatedSources: mapping.optional(),
+  validationGroups: mapping.optional(),
+  validationOperations: z.record(text, z.array(text)).optional(),
+  omissions: z.array(text).optional(),
+  acknowledgedWarnings: z.array(text).optional(),
+});
+export type MigrationOverrides = z.infer<typeof MigrationOverridesSchema>;
+
+export const MigrationReportSchema = z.strictObject({
+  version: z.literal(1),
+  minimumVersions: z.strictObject({ portal: text, sailsNgCommon: text }),
+  rules: z.array(
+    z.strictObject({
+      id: text,
+      pointer: text.nullable(),
+      kind: z.enum(['subscribe', 'publish', 'visibilityCriteria', 'disabledExpression']),
+      status: z.enum(['converted', 'best-effort', 'overridden', 'unsupported']),
+      snippet: z.string().optional(),
+      reason: text,
+      recipe: text,
+    })
+  ),
+  warnings: z.array(z.strictObject({ id: text, message: text, acknowledged: z.boolean() })),
+});
+export type MigrationReport = z.infer<typeof MigrationReportSchema>;
+
+type Mode = 'edit' | 'view';
+type Legacy = Record<string, any>;
+export interface LegacyField {
+  path: string;
+  raw: Legacy;
+  name?: string;
+  id?: string;
+  hasVisibilityCriteria: boolean;
+  shape: 'array' | 'string' | 'boolean' | 'object';
+  repeatableDescendant: boolean;
+  bindings: { pointer: string; dataModel: (string | number)[]; companion: boolean }[];
+}
+
+export interface LegacyEdge {
+  source: string;
+  target: LegacyField;
+  event: string;
+  actions: Legacy[];
+}
+
+// Preserve the original definition, including ordered actions, publish maps, roles,
+// validation flags and own properties whose values cannot round-trip through JSON.
+export class LegacyFormGraph {
+  readonly fields = new Map<string, LegacyField>();
+  readonly byName = new Map<string, LegacyField[]>();
+  readonly byId = new Map<string, LegacyField[]>();
+  readonly edges: LegacyEdge[] = [];
+
+  constructor(readonly form: Legacy) {
+    this.collect(form.fields, '', false);
+  }
+
+  private collect(fields: Legacy[], parent: string, repeatable: boolean) {
+    if (!Array.isArray(fields)) return;
+    fields.forEach((raw, index) => {
+      if (!raw || typeof raw !== 'object') return;
+      const path = parent + '/fields/' + index;
+      const d = raw.definition ?? {};
+      const type = [raw.class, raw.compClass].join(' ');
+      const field: LegacyField = {
+        path,
+        raw,
+        name: d.name ?? raw.name,
+        id: d.id ?? raw.id,
+        hasVisibilityCriteria: Object.hasOwn(d, 'visibilityCriteria'),
+        repeatableDescendant: repeatable,
+        bindings: [],
+        shape:
+          /Repeatable/.test(type) || d.multiple || Array.isArray(d.value)
+            ? 'array'
+            : /Checkbox|CheckBox/.test(type) || typeof d.value === 'boolean'
+              ? 'boolean'
+              : /Group|RelatedObject|MetadataRetriever|Contributor/.test(type) ||
+                  (d.value && typeof d.value === 'object')
+                ? 'object'
+                : 'string',
+      };
+      this.fields.set(path, field);
+      for (const [map, key] of [
+        [this.byName, field.name],
+        [this.byId, field.id],
+      ] as const) {
+        if (key) map.set(key, [...(map.get(key) ?? []), field]);
+      }
+      for (const owner of [raw, d]) {
+        for (const [source, events] of Object.entries(owner.subscribe ?? {})) {
+          for (const [event, actions] of Object.entries(events ?? {})) {
+            this.edges.push({ source, target: field, event, actions: Array.isArray(actions) ? actions : [actions] });
+          }
+        }
+      }
+      this.collect(d.fields, path + '/definition', repeatable || /Repeatable/.test(type));
+    });
+  }
+
+  resolve(key: string, mode: Mode) {
+    const matches = new Set([...(this.byName.get(key) ?? []), ...(this.byId.get(key) ?? [])]);
+    return [...matches].filter(({ raw }) => {
+      const flag = mode === 'view' ? 'editOnly' : 'viewOnly';
+      return !raw[flag] && !raw.definition?.[flag];
+    });
+  }
+
+  // Resolve at use time so forward references and edit/view pairs use the
+  // same index. Keep the publish mapping alongside each outgoing action chain.
+  outgoing(source: LegacyField, mode: Mode) {
+    return this.edges
+      .filter(edge => {
+        const flag = mode === 'view' ? 'editOnly' : 'viewOnly';
+        return (
+          !edge.target.raw[flag] &&
+          !edge.target.raw.definition?.[flag] &&
+          (edge.source === 'this' ? edge.target === source : this.resolve(edge.source, mode).includes(source))
+        );
+      })
+      .map(edge => ({
+        ...edge,
+        publishFields: (source.raw.definition?.publish ?? source.raw.publish)?.[edge.event]?.fields,
+      }));
+  }
+
+  diagnostics(mode: Mode) {
+    const warnings = new Map<string, string>();
+    const dependencies = new Map<LegacyField, LegacyField[]>();
+    for (const key of new Set([...this.byName.keys(), ...this.byId.keys()])) {
+      if (this.resolve(key, mode).length > 1) warnings.set(mode + ':collision:' + key, 'Ambiguous field name or id');
+    }
+    for (const { source, target, event } of this.edges) {
+      const flag = mode === 'view' ? 'editOnly' : 'viewOnly';
+      if (source === 'form' || target.raw[flag] || target.raw.definition?.[flag]) continue;
+      const matches = source === 'this' ? [target] : this.resolve(source, mode);
+      if (matches.length !== 1) {
+        warnings.set(
+          `${mode}:${target.path}:${source}:${event}`,
+          matches.length ? 'Ambiguous source' : 'Unresolved source'
+        );
+      } else {
+        dependencies.set(target, [...(dependencies.get(target) ?? []), matches[0]]);
+      }
+    }
+    const active = new Set<LegacyField>(),
+      done = new Set<LegacyField>();
+    function visit(field: LegacyField) {
+      if (active.has(field)) warnings.set(mode + ':' + field.path, 'Dependency cycle');
+      if (done.has(field)) return;
+      done.add(field);
+      active.add(field);
+      for (const source of dependencies.get(field) ?? []) visit(source);
+      active.delete(field);
+    }
+    for (const field of dependencies.keys()) visit(field);
+    return warnings;
+  }
+}
+
+export function migrationReport(
+  graph: LegacyFormGraph,
+  overrides: MigrationOverrides = { version: 1 },
+  redact = false
+): MigrationReport {
+  const rules: MigrationReport['rules'] = [];
+  const warnings = new Map([...graph.diagnostics('edit'), ...graph.diagnostics('view')]);
+  for (const { path, raw, bindings, repeatableDescendant } of graph.fields.values()) {
+    const pointer = bindings[0]?.pointer ?? null;
+    for (const [prefix, owner] of [
+      [path, raw],
+      [path + '/definition', raw.definition ?? {}],
+    ] as const) {
+      function add(kind: MigrationReport['rules'][number]['kind'], suffix: string, value: unknown) {
+        const id = prefix + '/' + kind + suffix;
+        rules.push({
+          id,
+          kind,
+          pointer,
+          status: 'unsupported',
+          ...(redact ? {} : { snippet: JSON.stringify(value, (_, v) => (v === undefined ? '[undefined]' : v)) }),
+          reason: !pointer
+            ? 'No migrated component'
+            : repeatableDescendant
+              ? 'Repeatable row scope requires review'
+              : 'Behavioural equivalence has not been established',
+          recipe: {
+            subscribe: 'Rebuild the ordered actions in a form behaviour and test each event in edit and view.',
+            publish: 'Map the published fields into a JSONata transform and check each subscriber.',
+            visibilityCriteria: 'Add a field.visible expression and gate all affected validators at form level.',
+            disabledExpression: 'Add a field.disabled expression and test server validation on save.',
+          }[kind],
+        });
+      }
+      for (const kind of ['visibilityCriteria', 'disabledExpression'] as const) {
+        if (Object.hasOwn(owner, kind)) add(kind, '', owner[kind]);
+      }
+      for (const [event, value] of Object.entries(owner.publish ?? {})) add('publish', '/' + event, value);
+      for (const [source, events] of Object.entries(owner.subscribe ?? {})) {
+        if (!Object.keys(events ?? {}).length) add('subscribe', '/' + source, events);
+        for (const [event, actions] of Object.entries(events ?? {})) {
+          (Array.isArray(actions) && actions.length ? actions : [actions]).forEach((action, i) =>
+            add('subscribe', `/${source}/${event}/${i}`, action)
+          );
+        }
+      }
+      if (Object.hasOwn(owner, 'disabledExpression'))
+        warnings.set(path + '/disabled', 'Disabled fields may still block server validation.');
+    }
+    if (raw.class === 'RecordMetadataRetriever')
+      warnings.set(path + '/relatedDisplay', 'Review relatedDisplay for transient display only.');
+  }
+  for (const id of overrides.acknowledgedWarnings ?? [])
+    if (!warnings.has(id)) throw new Error('Unknown warning: ' + id);
+  return MigrationReportSchema.parse({
+    version: 1,
+    minimumVersions: { portal: '5.0.0', sailsNgCommon: '0.2.1' },
+    rules,
+    warnings: [...warnings].map(([id, message]) => ({
+      id,
+      message,
+      acknowledged: overrides.acknowledgedWarnings?.includes(id) ?? false,
+    })),
+  });
+}

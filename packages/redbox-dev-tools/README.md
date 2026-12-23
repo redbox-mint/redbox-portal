@@ -228,6 +228,37 @@ npx @researchdatabox/redbox-dev-tools migrate-form-config \
   --output /path/to/migrated-form.ts
 ```
 
+**Use trusted inputs only.** Unlike the static `migrate-audit`, form migration
+(including future bulk `migrate-forms`) and `migrate-data-classification` execute
+JavaScript modules even with `--dry-run`. Cache eviction reduces shared state
+between files. It provides no isolation from filesystem, network or process effects.
+
+Both commands verify edit and view forms before replacing each output by rename.
+Use `--report-json report.json --report-md report.md` for rule-level findings.
+`--redact` omits snippets only. Names and paths remain in migration reports.
+Use the static audit with redaction for sharing an inventory externally.
+
+The version 1 contracts are exported from redbox-core as `MigrationReportSchema`,
+`MigrationOverridesSchema` and `LegacyFormGraph`. The target baseline is portal
+5.0.0 with sails-ng-common 0.2.1. Reports conservatively mark rules unsupported
+until their behavioural equivalence is established. A null pointer identifies
+a legacy field without an emitted component. Copy warning IDs from the report
+into `migration-overrides.json` and pass `--overrides migration-overrides.json`.
+
+```json
+{"version":1,"acknowledgedWarnings":["/fields/0/disabled"]}
+```
+
+The schema reserves field and class mappings, expressions, selectors, related
+sources, omissions and validation mappings for later converters. The command
+rejects these and `--helpers` until their generators exist.
+
+Conditional validation will use form-level `jsonata-expression` validators
+with `targetField` and remove the superseded field validators. This preserves
+server enforcement without framework changes. The field label loses its
+automatic required asterisk. Test disabled required fields on server save,
+since disabling a control alone does not suppress server validation.
+
 ### `generate form-component`
 
 Generate end-to-end scaffold for a new form component in Angular and `sails-ng-common`.

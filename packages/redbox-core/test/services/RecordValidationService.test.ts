@@ -2352,6 +2352,17 @@ describe('RecordValidationService', function () {
     });
   });
 
+  it('keeps disabled required controls blocking without a migration validation gate', async function () {
+    (global as any).sails.config.validators = { definitions: formValidatorsSharedDefinitions };
+    const form = validationForm({
+      componentDefinitions: [require('../resources/v4-migration/fixtures.cjs').disabledRequired],
+    });
+    const fixture = createRecordValidationFixture({ form, candidate: { metadata: {} } });
+    const { constructForm: _construct, executeValidators: _execute, ...dependencies } = fixture.dependencies;
+    const result = requireResolved(await new Services.RecordValidation(dependencies).resolve(fixture.request));
+    expect(result.blockingErrors.map(issue => issue.field)).to.deep.equal(['dependent']);
+  });
+
   it('uses the existing constructor and ValidatorFormConfigVisitor for both production passes', async function () {
     (global as unknown as { sails: { config: Record<string, unknown> } }).sails.config.validators = {
       definitions: formValidatorsSharedDefinitions,

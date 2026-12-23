@@ -1,3 +1,4 @@
+import { LegacyFormGraph } from './migration-contracts';
 import { cloneDeep as _cloneDeep, get as _get } from 'lodash';
 import {
   FormConfig,
@@ -689,9 +690,12 @@ export class MigrationV4ToV5FormConfigVisitor extends FormConfigVisitor {
     this.sharedProps = new PropertiesHelper();
   }
 
+  graph = new LegacyFormGraph({});
+
   async start(options: { data: unknown }): Promise<FormConfigOutline> {
     this.v4FormConfig = _cloneDeep(this.normaliseV4FormConfig(options.data));
     this.v5FormConfig = new FormConfig();
+    this.graph = new LegacyFormGraph(_cloneDeep(this.v4FormConfig));
     this.v5FormConfig.debugValue = true;
     this.v4FormPath = [];
 
@@ -2788,10 +2792,17 @@ export class MigrationV4ToV5FormConfigVisitor extends FormConfigVisitor {
     const pathSuffix = (v4FormPathMore ?? []).map(i => `${i}`).join('-');
     const fallback = sourceName.length > 0 ? sourceName : 'content';
     formComponent.name = `ContentComponent-${pathSuffix || fallback}`;
+    const path = [...this.v4FormPath, ...v4FormPathMore].join('/');
+    const binding = this.graph.fields.get('/' + path)?.bindings[0];
+    if (binding) binding.pointer = binding.pointer.slice(0, binding.pointer.lastIndexOf('/') + 1) + formComponent.name;
   }
 
   protected async populateFormComponent(item: FormComponentDefinitionOutline): Promise<void> {
-    // Continue visiting
+    const field = this.graph.fields.get('/' + this.v4FormPath.join('/'));
+    const { angularComponentsJsonPointer, dataModel } = this.formPathHelper.formPath;
+    if (field && angularComponentsJsonPointer) {
+      field.bindings.push({ pointer: angularComponentsJsonPointer, dataModel: [...dataModel], companion: field.bindings.length > 0 });
+    }
     await this.formPathHelper.acceptFormComponentDefinition(item);
     // this.acceptV4FormConfigPath(item.component, {formConfig: ['component']});
     // if (item.model) {

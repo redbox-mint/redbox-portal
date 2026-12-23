@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { Command } from 'commander';
 import fs from "fs";
 import * as path from 'path';
@@ -9,6 +10,27 @@ function migrationRuntime() {
   return { core, migrationLogger: consoleLogger };
 }
 
+function atomicWrite(destination: string, content: string) {
+  fs.mkdirSync(path.dirname(destination), { recursive: true });
+  const temporary = destination + '.' + randomUUID() + '.tmp';
+  try {
+    fs.writeFileSync(temporary, content, { flag: 'wx' });
+    fs.renameSync(temporary, destination);
+  } finally {
+    fs.rmSync(temporary, { force: true });
+  }
+}
+
+function markdown(report: import('@researchdatabox/redbox-core').MigrationReport) {
+  const { portal, sailsNgCommon } = report.minimumVersions;
+  return [
+    '# Migration report', '', `Minimum portal ${portal}, sails-ng-common ${sailsNgCommon}`, '',
+    ...report.rules.map(rule => `- **${rule.status}** \`${rule.id}\` → \`${rule.pointer ?? 'unmapped'}\` — ${rule.reason}. ${rule.recipe}` +
+      (rule.snippet ? '\n    ' + rule.snippet : '')),
+    ...report.warnings.map(w => `- ${w.acknowledged ? 'Acknowledged' : 'Warning'} \`${w.id}\` — ${w.message}`), ''
+  ].join('\n');
+}
+
 export function registerMigrateFormConfigCommand(program: Command): void {
   program
     .command('migrate-form-config')
@@ -16,6 +38,11 @@ export function registerMigrateFormConfigCommand(program: Command): void {
     .requiredOption('-i, --input <path>', 'Path to the legacy v4 form config JS file')
     .requiredOption('-o, --output <path>', 'Path to write the migrated v5 TypeScript config file')
     .option('--format <name>', "The output format, either 'esm' or 'cjs'")
+    .option('--report-json <path>', 'Write a structured migration report')
+    .option('--report-md <path>', 'Write a Markdown migration report')
+    .option('--redact', 'Omit legacy snippets from reports')
+    .option('--overrides <path>', 'Read versioned migration-overrides.json')
+    .option('--helpers', 'Request helper output (reserved for phase 3)')
     .action(async (options) => {
       try {
         const { core, migrationLogger } = migrationRuntime();
@@ -28,17 +55,30 @@ export function registerMigrateFormConfigCommand(program: Command): void {
 
         const migrateVisitor = new core.MigrationV4ToV5FormConfigVisitor(migrationLogger);
 
+        if (options.helpers) throw new Error('Helper generation is not implemented yet');
+        const overrides = core.MigrationOverridesSchema.parse(options.overrides
+          ? JSON.parse(fs.readFileSync(options.overrides, 'utf8')) : { version: 1 });
+        for (const key of Object.keys(overrides)) {
+          if (!['version', 'acknowledgedWarnings'].includes(key)) throw new Error('Unsupported override: ' + key);
+        }
         const migrated = await core.migrateFormConfigFile(migrateVisitor, inputPath, outputFormat);
 
+        await core.migrateFormConfigVerify(migrated.migrated, migrationLogger);
+        const report = core.migrationReport(migrateVisitor.graph, overrides, options.redact);
+        const destinations = [outputPath, options.reportJson, options.reportMd].filter(Boolean).map(file => path.resolve(file));
+        if (new Set(destinations).size !== destinations.length || destinations.includes(inputPath) ||
+            (options.overrides && destinations.includes(path.resolve(options.overrides)))) {
+          throw new Error('Input, output and report paths must be distinct');
+        }
+        if (report.rules.length) console.warn(`${report.rules.length} legacy rules need review. Use --report-json or --report-md for details.`);
         if (globalOptions.dryRun) {
           console.log('[dry-run] Migration completed; no file written.');
         } else {
-          fs.mkdirSync(path.dirname(outputPath), { recursive: true });
-          fs.writeFileSync(outputPath, migrated.tsContent, 'utf8');
+          if (options.reportJson) atomicWrite(options.reportJson, JSON.stringify(report, null, 2) + '\n');
+          if (options.reportMd) atomicWrite(options.reportMd, markdown(report));
+          atomicWrite(outputPath, migrated.tsContent);
           console.log(`✅ Wrote migrated form config: ${outputPath}`);
         }
-
-        await core.migrateFormConfigVerify(migrated.migrated, migrationLogger);
 
         console.log('\n✅ Done!\n');
       } catch (error) {
@@ -68,15 +108,13 @@ export function registerMigrateDataClassificationCommand(program: Command): void
         const migrateVisitor = new core.MigrationV4ToV5FormConfigVisitor(migrationLogger);
         const migrated = core.migrateDataClassification(migrateVisitor, inputPath, outputFormat);
 
+        await core.migrateFormConfigVerify(migrated.formConfig, migrationLogger);
         if (globalOptions.dryRun) {
           console.log('[dry-run] Migration completed; no file written.');
         } else {
-          fs.mkdirSync(path.dirname(outputPath), { recursive: true });
-          fs.writeFileSync(outputPath, migrated.tsContent, 'utf8');
+          atomicWrite(outputPath, migrated.tsContent);
           console.log(`✅ Wrote migrated question tree config: ${outputPath}`);
         }
-
-        await core.migrateFormConfigVerify(migrated.formConfig, migrationLogger);
 
         console.log('\n✅ Done!\n');
       } catch (error) {

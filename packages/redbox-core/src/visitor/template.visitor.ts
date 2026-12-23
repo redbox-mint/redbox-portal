@@ -180,7 +180,7 @@ import { FormBehaviourConfigFrame } from '@researchdatabox/sails-ng-common';
 export class TemplateFormConfigVisitor extends FormConfigVisitor {
   protected override logName = 'TemplateFormConfigVisitor';
 
-  private formPathHelper: FormPathHelper;
+  protected formPathHelper: FormPathHelper;
 
   private templates: TemplateCompileInput[];
 
@@ -766,7 +766,7 @@ export class TemplateFormConfigVisitor extends FormConfigVisitor {
           | undefined;
         const value = config?.[prop];
         const kind = config?.conditionKind;
-        if (kind == 'jsonpointer' && prop == 'condition') {
+        if ((kind === 'jsonpointer' || (!kind && value?.startsWith('/'))) && prop === 'condition') {
           // Ignore JSONPointer conditions, no need to compile these
           continue;
         }
