@@ -1,0 +1,458 @@
+import { LegacyField, LegacyEdge, LegacyFormGraph, MigrationReport } from './migration-contracts';
+import { access, checked, translate, truth } from './lodash-to-jsonata';
+
+type Config = Record<string, any>;
+const def = (f: LegacyField) => ({ ...f.raw, ...f.raw.definition });
+const is = (f: LegacyField, type: string) => f.raw.class === type || f.raw.compClass === type + 'Component';
+const getter = (f: LegacyField) => is(f, 'RecordMetadataRetriever');
+const refresh = (f: LegacyField) => is(f, 'PublishDataLocationRefresh');
+const missing = '$lookup({},"missing")';
+const literal = (v: unknown) => JSON.stringify(v) ?? missing;
+function binding(f: LegacyField) {
+  const matches = f.bindings.filter(b => !b.companion);
+  if (matches.length !== 1 || f.repeatableDescendant || !f.modes.includes('edit'))
+    throw Error('Missing, ambiguous, view-only or row-scoped binding');
+  return matches[0];
+}
+function read(root: string, path: string) {
+  if (typeof path !== 'string' || !/^[-\w]+(?:\[\d+\]|\.[-\w]+)*$/.test(path))
+    throw Error('Expected a simple property path');
+  return access(
+    root,
+    path.match(/[-\w]+|\[\d+\]/g)!.map(k => (k.startsWith('[') ? Number(k.slice(1, -1)) : k))
+  );
+}
+export const selectorOid = (input: string) =>
+  `($sel := ${input}; $raw := $type($sel)="object" ? ($exists($sel.oid) ? $sel.oid : $sel.redboxOid) : $sel; $type($raw)="string" ? $trim($raw) : "")`;
+function parameter(f: LegacyField) {
+  const key = def(f).parameterName;
+  if (typeof key !== 'string' || !key.trim()) throw Error('Missing parameterName');
+  return `($p := ${access('runtimeContext.requestParams', [key])}; $p := $type($p)="array" ? $p[0] : $p; $type($p)="string" ? $trim($p) : "")`;
+}
+const transform = (template: string) => ({
+  type: 'jsonataTransform',
+  config: { template: checked(template), hasTemplate: true },
+});
+const emit = (fieldId: string) => ({
+  type: 'emitEvent',
+  config: { fieldId, sourceId: '*', eventType: 'field.value.changed' },
+});
+const set = (fieldPath: string, valueTemplate: string) => ({
+  type: 'setValue',
+  config: { fieldPath, valueTemplate: checked(valueTemplate), hasValueTemplate: true },
+});
+const changed = (f: LegacyField) => binding(f).pointer + '::field.value.changed';
+const nonempty = (v: string) =>
+  `($type(${v})="string" ? $length(${v})>0 : $type(${v})="array" ? $count(${v})>0 : $type(${v})="object" ? $count($keys(${v}))>0 : false)`;
+
+export function synthesisePipelines(
+  graph: LegacyFormGraph,
+  components: Map<string, Config>,
+  form: Config,
+  rules: MigrationReport['rules'],
+  eligibility: (f: LegacyField) => { roleGroups?: string[][] }
+) {
+  const incoming = (f: LegacyField) => graph.edges.filter(e => e.target === f);
+  function resolve(e: LegacyEdge) {
+    const candidates = graph.resolve(e.source, 'edit');
+    if (candidates.length !== 1) throw Error('Unresolved or ambiguous source ' + e.source);
+    return candidates[0];
+  }
+  function selector(f: LegacyField) {
+    const edges = incoming(f).filter(
+      e => e.event === 'relatedObjectSelected' && e.actions.length === 1 && e.actions[0]?.action === 'publishMetadata'
+    );
+    if (edges.length !== 1) throw Error('Expected one related-object selector');
+    const field = resolve(edges[0]);
+    if (!binding(field).dataModel.length) throw Error('Missing selector data model');
+    return field;
+  }
+  function cyclic(f: LegacyField, seen = new Set<LegacyField>()): boolean {
+    if (seen.has(f)) return true;
+    return incoming(f).some(e =>
+      graph.resolve(e.source, 'edit').some(s => getter(s) && cyclic(s, new Set([...seen, f])))
+    );
+  }
+  function add(fields: LegacyField[], config: Config) {
+    const roleGroups = fields.flatMap(f => eligibility(f).roleGroups ?? []);
+    (form.behaviours ??= []).push({
+      targetModes: ['edit'],
+      ...(roleGroups.length && { roleGroups }),
+      runOnFormReady: false,
+      conditionKind: 'jsonpointer',
+      ...config,
+    });
+  }
+  function related(e: LegacyEdge) {
+    const t = e.target,
+      p = binding(t).pointer;
+    const last = e.actions.at(-1);
+    if (refresh(t)) {
+      if (e.source !== 'form') resolve(e);
+      if (incoming(t).length !== 1) throw Error('Ambiguous refresh source');
+      if (e.actions.length !== 1 || last?.action !== 'getRelatedRecordId') throw Error('Unsupported refresh trigger');
+      const getters = [...graph.fields.values()].filter(
+        f => getter(f) && incoming(f).some(a => a.event === 'relatedObjectSelected')
+      );
+      if (getters.length !== 1) throw Error('Cannot identify a unique related record for refresh');
+      const sel = selector(getters[0]);
+      const params = incoming(getters[0])
+        .filter(a => a.event === 'onValueUpdate')
+        .map(resolve)
+        .filter(f => is(f, 'ParameterRetriever'));
+      if (params.length > 1) throw Error('Ambiguous refresh parameter');
+      const path = access('formData', binding(sel).dataModel);
+      const input = params.length ? `($exists(${path}) ? ${path} : ${parameter(params[0])})` : path;
+      add([sel, t, getters[0], ...params], {
+        name: 'fetchOnRefreshButtonClicked-' + t.name,
+        condition: changed(t),
+        processors: [transform(selectorOid(input)), { type: 'fetchMetadata' }],
+        actions: [emit(p)],
+      });
+      return;
+    }
+    const s = resolve(e);
+    if (cyclic(t)) throw Error('Getter dependency cycle');
+    if (last?.action !== 'publishMetadata' || e.actions.some(a => a?.targetProperty || a?.includeFieldInFnCall))
+      throw Error('Unsupported metadata action');
+    if (e.event === 'onValueUpdate' && is(s, 'ParameterRetriever') && e.actions.length === 1) {
+      const sel = selector(t),
+        ptr = binding(sel).pointer,
+        param = parameter(s);
+      add([s, sel, t], {
+        name: 'fetchOnFormReady-' + def(s).parameterName,
+        runOnFormReady: true,
+        conditionKind: 'jsonata_query',
+        condition: checked(
+          `(${param} != "" and ($not($exists(runtimeContext.oid)) or $trim($string(runtimeContext.oid))="") and event.fieldId=${literal(ptr)} and event.sourceId="form.definition.ready")`
+        ),
+        processors: [transform(param)],
+        actions: [set(ptr, '{"oid":value}'), emit(ptr)],
+      });
+      return;
+    }
+    const chain = getter(s) && e.event === 'onValueUpdate';
+    if (!chain && (e.event !== 'relatedObjectSelected' || selector(t) !== s))
+      throw Error('Unsupported metadata source');
+    let input = chain ? 'event.value' : access('formData', binding(s).dataModel);
+    for (const a of e.actions.slice(0, -1)) {
+      if (a.action !== 'utilityService.getPropertyFromObject') throw Error('Unsupported chained getter transform');
+      input = read(input, a.field);
+    }
+    add([s, t], {
+      name: (chain ? 'fetchOnMetadata-' : 'fetchOnRelatedObjectSelected-') + e.source,
+      condition: changed(s),
+      processors: [transform(selectorOid(input)), { type: 'fetchMetadata' }],
+      actions: [
+        emit(p),
+        ...(chain
+          ? []
+          : [
+              set(
+                binding(s).pointer,
+                '$type(value.oid)="string" and $trim(value.oid)!="" ? {"oid":value.oid,"title":value.title} : null'
+              ),
+            ]),
+      ],
+    });
+  }
+  const visibility = new Map<LegacyEdge, string>();
+  const required = new Map<LegacyField, { predicate: string; source: LegacyField }>();
+  for (const e of graph.edges) {
+    const { target: t, actions } = e;
+    if (actions.length === 1 && ['publishValueLoaded', 'updateVisibility'].includes(actions[0]?.action)) continue;
+    if (actions.length === 1 && actions[0]?.action === 'setVisibility' && !actions[0].returnData) continue;
+    const owned = rules.filter(r =>
+      [t.path, t.path + '/definition'].some(p => r.id.startsWith(p + '/subscribe/' + e.source + '/' + e.event + '/'))
+    );
+    try {
+      if (getter(t) || refresh(t)) related(e);
+      else {
+        const s = resolve(e),
+          b = binding(t),
+          source = binding(s),
+          item = components.get(t.path);
+        if (!item?.model || !b.dataModel.length) throw Error('Missing target model');
+        // A manual refresh can feed the same projection as a getter. These are
+        // independent copies and do not wait for multiple emitters.
+        const sources = incoming(t);
+        if (sources.length !== 1) {
+          const pair = sources.map(resolve);
+          if (
+            pair.length !== 2 ||
+            !pair.some(getter) ||
+            !pair.some(refresh) ||
+            !sources.every(
+              edge =>
+                edge.event === 'onValueUpdate' &&
+                edge.actions.every(a => a.action === 'utilityService.getPropertyFromObject')
+            )
+          )
+            throw Error('Multiple source events require v4 timing');
+        }
+        if (eligibility(s).roleGroups?.length) throw Error('Role-restricted driver');
+        const synthetic = getter(s) || refresh(s);
+        const publish = def(s).publish?.[e.event];
+        if (
+          synthetic
+            ? e.event !== 'onValueUpdate'
+            : !source.dataModel.length ||
+              (!publish && !['changed', 'onValueUpdate', 'onValueChange', 'valueChanges'].includes(e.event))
+        )
+          throw Error('Unsupported event or load-only source');
+        if (publish && publish.modelEventSource !== 'valueChanges') throw Error('Unsupported publisher event source');
+        const result = compile(
+          e,
+          s,
+          synthetic ? 'event.value' : access('$d', source.dataModel),
+          access('$d', b.dataModel),
+          publish
+        );
+        if (
+          result.required &&
+          (item.model.config?.validators?.some((v: Config) => v.class !== 'required') ||
+            ['pattern', 'email', 'minLength', 'maxLength'].some(k => def(t)[k]))
+        )
+          throw Error('setProp required replaces other validators');
+        if (
+          result.visible &&
+          (def(s).storeValueAndLabel ||
+            def(s).options?.some?.((o: Config) => typeof o.value === 'string' && o.value.startsWith('@')))
+        )
+          throw Error('Unsupported option representation');
+        if (result.visible) visibility.set(e, result.visible);
+        if (result.required) required.set(t, { predicate: result.required, source: s });
+        if (result.template)
+          (item.expressions ??= []).push({
+            name: 'populate-' + e.source + '-' + item.name,
+            config: {
+              conditionKind: 'jsonpointer',
+              condition: changed(s),
+              runOnFormReady: false,
+              target: 'model.value',
+              hasTemplate: true,
+              template: result.template,
+            },
+          });
+      }
+      for (const r of owned) graph.outcomes.set(r.id, { status: 'converted', reason: 'Ordered subscription pipeline' });
+    } catch (err) {
+      for (const r of owned) graph.outcomes.set(r.id, { status: 'unsupported', reason: String(err) });
+    }
+  }
+  for (const f of graph.fields.values())
+    for (const event of Object.keys(def(f).publish ?? {})) {
+      const consumers = graph.outgoing(f, 'edit').filter(e => e.event === event);
+      if (
+        consumers.length &&
+        consumers.every(
+          e =>
+            graph.outcomes.get(e.target.path + '/definition/subscribe/' + e.source + '/' + event + '/0')?.status ===
+            'converted'
+        )
+      )
+        for (const r of rules)
+          if ([f.path, f.path + '/definition'].some(p => r.id === p + '/publish/' + event))
+            graph.outcomes.set(r.id, { status: 'converted', reason: 'Projected at subscribers' });
+    }
+  return { visibility, required };
+}
+
+// v4 compares every match key independently and reuses a single blank row.
+function mergeRows(a: Config, old: string) {
+  const keys = a.fieldsToMatch,
+    fields = a.fieldsToSet;
+  if (
+    !a.includeFieldInFnCall ||
+    !a.dataAsArray ||
+    !Array.isArray(keys) ||
+    !keys.length ||
+    !Array.isArray(fields) ||
+    !a.templateObject ||
+    fields.some(k => !/^[-\w]+$/.test(k))
+  )
+    throw Error('Expected whole-array merge with flat template fields');
+  const valid = (root: string) => keys.map(k => `($exists(${read(root, k)}) and ${read(root, k)}!=null)`).join(' and ');
+  const duplicate = keys.map(k => `${read('$row', k)}=${read('$entry', k)}`).join(' or ');
+  const base = Object.fromEntries(Object.entries(a.templateObject).filter(([k]) => !fields.includes(k)));
+  const obj = fields.map(k => literal(k) + ':' + read('$entry', k)).join(',');
+  return `$reduce($v,function($rows,$entry){($new := $merge([${literal(base)},{${obj}}]); ${valid('$entry')} and $count($filter($rows,function($row){${duplicate}}))=0 ? ($count($rows)=1 and $not(${valid('$rows[0]')}) ? [$new] : $append($rows,[$new])) : $rows)},${old})`;
+}
+
+function compile(e: LegacyEdge, s: LegacyField, input: string, old: string, publish?: Config) {
+  const actions = e.actions,
+    whole = actions.some(a => a.dataAsArray),
+    d = def(e.target);
+  if (!actions.length) throw Error('Empty action list');
+  const target = actions.find(
+    a => a.targetProperty && !['name', 'id', 'controlType', 'compClass'].includes(a.targetProperty)
+  )?.targetProperty;
+  if (target && target !== 'visible') throw Error('Unsupported targetProperty ' + target);
+  let value = input;
+  if (publish?.fields?.length) {
+    if (!Array.isArray(publish.fields)) throw Error('Expected publish.fields array');
+    const projection = Object.entries(Object.assign({}, ...publish.fields) as Record<string, string>)
+      .map(([k, v]) => literal(k) + ':' + read('$row', v))
+      .join(',');
+    value = `($row:=${input}; $project:=function($row){{${projection}}}; $type($row)="array" ? [$map($filter($row,function($x){${nonempty('$x')}}),$project)] : ${nonempty('$row')} ? $project($row) : {})`;
+  } else if (publish?.fields && Object.keys(publish.fields).length) throw Error('Unsupported publish.fields');
+  // Accumulate the return stream separately from side effects. Undefined is
+  // still passed to the next action and only suppresses the final reactEvent.
+  const steps = ['$v:=$input'];
+  let visible: string | undefined, required: string | undefined, side: string | undefined;
+  const pipeline = (result: string) => '(' + steps.join(';') + ';' + result + ')';
+  const predicate = (result: string) => checked(`($input:=${value};${pipeline(result)})`);
+  const perRow = !whole && s.shape === 'array';
+  let returns = true;
+  for (const a of actions) {
+    if (a.includeFieldInFnCall && a.action !== 'utilityService.getMergedObjectArrayAsArray')
+      throw Error('Unsupported field argument');
+    let next: string;
+    returns = true;
+    switch (a.action) {
+      case 'utilityService.getPropertyFromObject':
+        next = read('$v', a.field);
+        break;
+      case 'utilityService.getPropertyFromObjectConcat':
+        next = a.field
+          .map((k: string) => read('$v', k))
+          .reduce((out: string, v: string) => `$append(${out},${v})`, '[]');
+        break;
+      case 'utilityService.getPropertyFromObjectMapping': {
+        const key = a.field ? read('$v', a.field) : '$v';
+        next = a.mapping.reduceRight(
+          (rest: string, m: Config) => `($key=${literal(String(m.key))} ? ${literal(m.value)} : ${rest})`,
+          literal(a.default)
+        );
+        next = `($key:=${key};$key:=$exists($key)?$string($key):"undefined";${next})`;
+        break;
+      }
+      case 'utilityService.concatenate': {
+        if (!Array.isArray(a.fields) || !a.fields.length) throw Error('Expected concatenate fields');
+        const delim = literal(String(a.delim));
+        const join = (list: string) =>
+          `$join([$map($filter(${list},function($x){${truth('$x')}}),function($x){$string($x)})],${delim})`;
+        next = `($type($v)="array" ? [${join('$map($v,function($x){' + read('$x', a.fields.at(-1)) + '})')}] : ${join('[' + a.fields.map((k: string) => read('$v', k)).join(',') + ']')})`;
+        break;
+      }
+      case 'utilityService.getMergedObjectArrayAsArray':
+        next = mergeRows(a, old);
+        break;
+      case 'utilityService.runTemplate': {
+        if (a.json || !/^<%=[\s\S]*%>$/.test(a.template)) throw Error('Expected a single runTemplate interpolation');
+        const expr = translate(a.template, ([root, ...path]) => {
+          if (root !== 'data') throw Error('Unsupported template input');
+          return access('$v', path);
+        });
+        next = `($r:=${expr}; $exists($r) and $r!=null ? $string($r) : "")`;
+        break;
+      }
+      case 'setVisibility': {
+        const c = d.visibilityCriteria;
+        if (perRow || visible || getter(s) || refresh(s) || publish || (typeof c === 'object' && c !== null))
+          throw Error('Unsupported ordered visibility criteria or event timing');
+        visible = predicate(c === undefined ? '$not($exists($v)) or $v=null' : '$v=' + literal(c));
+        returns = a.returnData === true;
+        next = returns ? '$v' : missing;
+        break;
+      }
+      case 'setValue':
+        if (perRow || side || target || actions.at(-1) !== a) throw Error('Unsupported repeated setValue side effects');
+        side = pipeline('$v');
+        next = missing;
+        returns = false;
+        break;
+      case 'reset':
+        if (!/Repeatable/.test(e.target.raw.class) || actions.length !== 1 || !whole)
+          throw Error('reset requires whole-array repeatable repopulation');
+        // reset clears the template row. reactEvent then reuses it if data arrives.
+        next = '$type($v)="array" and $count($v)>0 ? $v : [null]';
+        break;
+      case 'setProp': {
+        if (a.defer || actions.at(-1) !== a || perRow || side || (a.valueFalse && !Array.isArray(a.valueFalse)))
+          throw Error('Unsupported deferred or repeated setProp');
+        steps.push(
+          '$object:=$type($v) in ["object","array"]',
+          '$val:=$object?$v.value:$v',
+          '$checked:=$object?$boolean($v.checked):true'
+        );
+        if (a.valueCase) {
+          side = pipeline(
+            a.valueCase.reduceRight(
+              (rest: string, c: Config) => `($checked and $val=${literal(c.val)} ? ${literal(c.set)} : ${rest})`,
+              old
+            )
+          );
+        } else if (a.valueSet) side = pipeline('$val');
+        else if (Array.isArray(a.valueTest) && Array.isArray(a.props) && a.props.length) {
+          const yes = `($val in ${literal(a.valueTest)})`,
+            no = `($val in ${literal(a.valueFalse ?? [])})`;
+          for (const prop of a.props) {
+            if (prop.key === 'value' && !side)
+              side = pipeline(
+                `(${yes} and $checked ? ${literal(prop.val)} : ${prop.clear ? '(' + yes + ' or ' + no + ' ? "" : ' + old + ')' : old})`
+              );
+            else if (['visible', 'required'].includes(prop.key) && typeof prop.val === 'boolean') {
+              if (
+                s.shape !== 'boolean' ||
+                !Array.isArray(a.valueFalse) ||
+                ![true, false].every(v => [...a.valueTest, ...a.valueFalse].includes(v)) ||
+                publish ||
+                steps.length !== 4
+              )
+                throw Error('Stateful setProp needs exhaustive boolean cases');
+              const test = predicate(`(${yes} and $checked ? ${prop.val} : ${!prop.val})`);
+              if (prop.key === 'visible' && !visible) visible = test;
+              else if (prop.key === 'required' && !required && !d.validators && !e.target.repeatableDescendant)
+                required = test;
+              else throw Error('Conflicting setProp effects');
+            } else throw Error('Unsupported setProp key');
+          }
+        } else throw Error('Unsupported setProp variant');
+        next = missing;
+        returns = false;
+        break;
+      }
+      default:
+        throw Error('Unsupported action ' + a.action);
+    }
+    steps.push('$v:=' + next);
+  }
+  if (target === 'visible') {
+    if (
+      visible ||
+      side ||
+      !returns ||
+      perRow ||
+      getter(s) ||
+      refresh(s) ||
+      publish ||
+      actions.at(-1)?.action !== 'utilityService.getPropertyFromObjectMapping' ||
+      typeof actions.at(-1)?.default !== 'boolean' ||
+      actions.at(-1)?.mapping.some((m: Config) => typeof m.value !== 'boolean')
+    )
+      throw Error('Expected a total boolean targetProperty mapping');
+    visible = predicate('$v');
+    returns = false;
+  }
+  if ((visible || required) && (def(s).editOnly || !s.modes.includes('view')))
+    throw Error('Mode restricted visibility or validation source');
+  if (!returns && !side && !perRow) return { visible, required };
+  const run = pipeline('$v');
+  // Wrap results before filtering so JSONata preserves nested arrays and
+  // a single surviving row stays an array.
+  const mapped = `[$map($filter($map($input,function($input){{"result":${run}}}),function($x){${nonempty('$x.result')}}),function($x){$x.result})]`;
+  const result = side ?? (whole || visible || required ? run : `$type($input)="array" ? ${mapped} : ${run}`);
+  const assign = side
+    ? '$out'
+    : `$exists($out) ? ${/Repeatable/.test(e.target.raw.class) ? '$out[]' : '$out'} : ${side ?? old}`;
+  // fetchMetadata leaves an empty OID unchanged. v4 never broadcast metadata on clear.
+  const guard =
+    getter(s) || refresh(s)
+      ? `$type($raw)!="object" ? ${old} : `
+      : publish
+        ? `$raw=null or ($type($raw)="array" and $raw[0]=null) ? ${old} : `
+        : '';
+  const template = checked(`($d:=formData;$raw:=${input};$input:=${value};$out:=${result};${guard}${assign})`);
+  return { visible, required, template };
+}

@@ -12,6 +12,7 @@ export function filterHoistedValidators(form: FormConfigOutline, mode: string, r
 export function filterSelectorGates(form: FormConfigOutline, mode: string, roles: readonly string[]) {
   if (!form.behaviours) return;
   form.behaviours = form.behaviours.filter(behaviour => {
+    if ('targetModes' in behaviour && !eligible(behaviour, mode, roles)) return false;
     if (!behaviour.name?.startsWith('disable-until-selector-')) return true;
     const config = behaviour.actions?.[0]?.config;
     if (!config || !('properties' in config)) return true;

@@ -752,6 +752,23 @@ describe('FormRecordConsistencyService', function () {
         }
     });
 
+    it('keeps migrated metadata processor keys aligned with the role-filtered client', async function () {
+      const { MigrationV4ToV5FormConfigVisitor, ConstructFormConfigVisitor, ClientFormConfigVisitor } = require('../../src');
+      const fields = structuredClone(require('../resources/v4-migration/fixtures.cjs').metadata.fields);
+      fields[0].roles = ['Admin'];
+      const logger = mockSails.log;
+      const item = await new MigrationV4ToV5FormConfigVisitor(logger).start({ data: { name: 'related', fields } });
+      const raw = await FormRecordConsistencyService.extractRawTemplates(item, 'edit', ['Guest']);
+      const form = await new ConstructFormConfigVisitor(logger).start({ data: item, formMode: 'edit' });
+      const client = await new ClientFormConfigVisitor(logger).start({ form, formMode: 'edit', userRoles: ['Guest'] });
+      expect(client.behaviours.map(b => b.name)).to.deep.equal(['fetchOnRelatedObjectSelected-selector']);
+      expect(raw.filter(t => t.key[0] === 'behaviours' && t.key[2] === 'processors')).to.deep.equal([{
+        key: ['behaviours', '0', 'processors', '0', 'config', 'template'],
+        kind: 'jsonata',
+        value: item.behaviours[1].processors[0].config.template
+      }]);
+    });
+
     it('compiles the remaining selector at the client index after role pruning', async function () {
       const item = {
         name: 'selectors',

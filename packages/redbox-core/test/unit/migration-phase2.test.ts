@@ -1,0 +1,337 @@
+import assert from 'node:assert/strict';
+import { consoleLogger as logger, jsonataCompile } from '@researchdatabox/sails-ng-common';
+import { MigrationV4ToV5FormConfigVisitor, migrateFormConfigVerify, migrationReport } from '../../src';
+import { filterSelectorGates } from '../../src/visitor/validator-eligibility';
+const { Related, Utility, Repeatable } = require('../resources/v4-migration/actions.cjs');
+const { metadata, selectors, nested } = require('../resources/v4-migration/fixtures.cjs');
+const text = (name: string, d: any = {}) => ({ class: 'TextField', definition: { name, ...d } });
+const get = (field: string) => ({ action: 'utilityService.getPropertyFromObject', field });
+const map = {
+  action: 'utilityService.getPropertyFromObjectMapping',
+  mapping: [{ key: 'yes', value: true }],
+  default: false,
+};
+const evaluate = (expr: string, ctx: any) => jsonataCompile(expr).evaluate(ctx);
+async function migrate(fields: any[]) {
+  const visitor = new MigrationV4ToV5FormConfigVisitor(logger);
+  const form: any = await visitor.start({ data: { name: 'pipeline', fields } });
+  await migrateFormConfigVerify(form, logger);
+  return { form, rules: migrationReport(visitor.graph).rules };
+}
+async function compare(actions: any[], values: any[], options: any = {}) {
+  const subscribe = { driver: { changed: actions } };
+  const source = text('driver', options.source);
+  if (options.toggle) source.definition.controlType = 'checkbox';
+  if (options.toggle) Object.assign(source, { class: 'Toggle', compClass: 'ToggleComponent' });
+  const target = text('out', { subscribe, ...options.target });
+  if (options.rows)
+    Object.assign(target, {
+      class: 'RepeatableContainer',
+      compClass: 'RepeatableTextfieldComponent',
+      definition: { ...target.definition, fields: [text('entry')] },
+    });
+  const { form, rules } = await migrate([source, target]);
+  assert.ok(
+    rules.every(r => r.status === 'converted'),
+    JSON.stringify(rules)
+  );
+  const bus = { events: new Map(), pending: [] };
+  const driver = new Related(source.definition, bus);
+  const Target = options.rows ? Repeatable : Related;
+  const legacy = new Target({ ...target.definition, value: options.old ?? 'old', utilityService: new Utility() }, bus);
+  const formData: any = { out: legacy.value };
+  for (const driverValue of values) {
+    formData.driver = driverValue;
+    if (source.definition.publish) driver.setValue(driverValue);
+    else legacy.fire('driver', 'changed', driverValue);
+    for (const { config } of form.componentDefinitions[1].expressions ?? []) {
+      const value = await evaluate(config.template, { formData, event: { value: 'wrong' } });
+      if (config.target === 'field.visible') assert.equal(value, legacy.visible);
+      else formData.out = value;
+    }
+    assert.deepEqual(structuredClone(formData.out), legacy.formModel.value);
+    if (legacy.required !== undefined) {
+      const test = form.validators[0].config;
+      assert.equal(
+        await evaluate(test.expression, { current: { ...formData, out: '' }, changed: [true] }),
+        !legacy.required
+      );
+    }
+  }
+}
+describe('Phase 2 v4.6.1 ordered subscriptions', () => {
+  it('reads nested dataModel paths and routes by the component pointer', async () => {
+    const subscribe = { contact: { changed: [{ action: 'utilityService.runTemplate', template: '<%= data %>' }] } };
+    const { form } = await migrate([...nested.fields, text('target', { subscribe })]);
+    const config = form.componentDefinitions[1].expressions[0].config;
+    assert.equal(config.condition, '/tabs/about/person/email::field.value.changed');
+    const legacy = new Related({ name: 'target', subscribe, utilityService: new Utility() });
+    legacy.fire('contact', 'changed', 'nested');
+    assert.equal(
+      await evaluate(config.template, {
+        formData: { email: 'wrong', person: { email: 'nested' } },
+        event: { value: 'wrong' },
+      }),
+      legacy.value
+    );
+  });
+  it('projects publish.fields before per-element filtering and preserves previous values', async () => {
+    await compare(
+      [get('id')],
+      [
+        [{ grant: ['a'] }, { grant: [0] }, {}, { grant: ['b'] }],
+        [{ grant: ['a'] }],
+        [],
+        [{ grant: ['c'] }],
+        [null],
+        null,
+        { grant: ['new'] },
+        {},
+      ],
+      { source: { publish: { changed: { modelEventSource: 'valueChanges', fields: [{ id: 'grant[0]' }] } } } }
+    );
+  });
+  it('distinguishes whole arrays, per-entry concatenation and flattened properties', async () => {
+    const cat = { action: 'utilityService.concatenate', fields: ['first', 'last'], delim: ' ' };
+    const rows = [
+      { first: 'A', last: 'B' },
+      { first: 'C', last: 'D' },
+    ];
+    await compare([cat], [rows, {}, []]);
+    await compare([{ ...cat, dataAsArray: true }], [rows, []]);
+    await compare(
+      [{ action: 'utilityService.getPropertyFromObjectConcat', field: ['a', 'b'] }],
+      [{ a: ['x'], b: ['y', 'z'] }]
+    );
+  });
+  it('merges whole arrays with duplicate suppression and blank-row reuse', async () => {
+    await compare(
+      [
+        {
+          action: 'utilityService.getMergedObjectArrayAsArray',
+          fieldsToMatch: ['id'],
+          fieldsToSet: ['id', 'title'],
+          templateObject: { default: true },
+          dataAsArray: true,
+          includeFieldInFnCall: true,
+        },
+      ],
+      [[{ id: 'a', title: 'A' }, { id: 'a', title: 'B' }, null, { id: 'b', title: 'C' }]],
+      { old: [{}] }
+    );
+  });
+  it('passes undefined to trailing actions and honours returnData', async () => {
+    for (const returnData of [false, true])
+      await compare([{ action: 'setVisibility', returnData }, map], ['yes', 'no'], {
+        target: { visibilityCriteria: 'yes' },
+      });
+    await compare([{ action: 'setVisibility' }, { action: 'setValue' }], ['yes'], {
+      target: { visibilityCriteria: 'yes' },
+    });
+    await compare([{ action: 'setVisibility', returnData: true }], ['yes', 'no'], {
+      target: { visibilityCriteria: 'yes' },
+    });
+  });
+  it('applies the first targetProperty instead of reactEvent', async () => {
+    await compare([{ ...map, targetProperty: 'visible' }], ['yes', 'no']);
+  });
+  it('evaluates a simple runTemplate and setValue', async () => {
+    await compare(
+      [{ action: 'utilityService.runTemplate', template: '<%= data.title %>' }, { action: 'setValue' }],
+      [{ title: 'ok' }, { title: false }, {}]
+    );
+  });
+  it('resets and repopulates repeatable rows', async () => {
+    await compare([{ action: 'reset', dataAsArray: true }], [['x', 'y'], ['z'], [], null], {
+      rows: true,
+      old: ['old'],
+    });
+  });
+  it('handles setProp cases, checked values, clear and conditional validators', async () => {
+    await compare(
+      [{ action: 'setProp', valueCase: [{ val: 'a', set: 'A' }] }],
+      ['a', 'other', { value: 'a', checked: false }]
+    );
+    await compare([{ action: 'setProp', valueSet: true }], ['b', { value: 'c' }]);
+    await compare(
+      [{ action: 'setProp', valueTest: ['a'], valueFalse: ['b'], props: [{ key: 'value', val: 'ok', clear: true }] }],
+      ['a', 'other', 'b', { value: 'a', checked: true }, { value: 'a', checked: false }]
+    );
+    await compare(
+      [
+        {
+          action: 'setProp',
+          valueTest: [true],
+          valueFalse: [false],
+          props: [
+            { key: 'visible', val: true },
+            { key: 'required', val: true },
+          ],
+        },
+      ],
+      [false, true, false],
+      { toggle: true }
+    );
+  });
+  it('rejects unsafe pipelines without emitting partial effects', async () => {
+    for (const action of [
+      { action: 'setProp', defer: true },
+      { action: 'utilityService.runTemplate', template: '<% if (data) { %>x<% } %>' },
+      { ...get('name'), targetProperty: 'unknown' },
+    ]) {
+      const { form, rules } = await migrate([
+        text('driver'),
+        text('out', { subscribe: { driver: { changed: [{ action: 'setVisibility' }, action] } } }),
+      ]);
+      assert.ok(rules.every(r => r.status === 'unsupported'));
+      assert.equal(form.componentDefinitions[1].expressions?.length ?? 0, 0);
+    }
+  });
+});
+
+describe('Phase 2 related records', () => {
+  const publish = { action: 'publishMetadata' };
+  const second = {
+    class: 'RecordMetadataRetriever',
+    compClass: 'RecordMetadataRetrieverComponent',
+    definition: { name: 'storage', subscribe: { first: { onValueUpdate: [get('workspaces[0].id'), publish] } } },
+  };
+  const refresh = {
+    class: 'PublishDataLocationRefresh',
+    compClass: 'PublishDataLocationRefreshComponent',
+    definition: { name: 'refresh', subscribe: { form: { onFormLoaded: [{ action: 'getRelatedRecordId' }] } } },
+  };
+  const locations = text('locations', {
+    subscribe: {
+      storage: { onValueUpdate: [get('dataLocations')] },
+      refresh: { onValueUpdate: [get('dataLocations')] },
+    },
+  });
+  const run = (b: any, ctx: any) => evaluate(b.processors[0].config.template, ctx);
+  it('executes the create, selection, chain and manual refresh paths against the legacy bus', async () => {
+    const fields = [...structuredClone(metadata.fields), second, refresh, locations];
+    fields[1].class = 'RelatedObjectSelector';
+    const { form, rules } = await migrate(fields);
+    assert.ok(
+      rules.every(r => r.status === 'converted'),
+      JSON.stringify(rules)
+    );
+    const [ready, selected, chain, click] = form.behaviours;
+    assert.deepEqual(
+      form.behaviours.map((b: any) => b.runOnFormReady),
+      [true, false, false, false]
+    );
+    assert.equal(
+      form.componentDefinitions.some(
+        (c: any) => c.name === 'url' || c.expressions?.some((e: any) => e.config.operation === 'fetchMetadata')
+      ),
+      false
+    );
+    const event = { sourceId: 'form.definition.ready', fieldId: '/selector' };
+    const context = { event, runtimeContext: { oid: '', requestParams: { oid: ['one', 'two'] } } };
+    assert.equal(await evaluate(ready.condition, context), true);
+    for (const runtimeContext of [
+      { ...context.runtimeContext, oid: 'saved' },
+      { oid: '', requestParams: { oid: '  ' } },
+      { oid: '', requestParams: { oid: 123 } },
+    ])
+      assert.equal(await evaluate(ready.condition, { event, runtimeContext }), false);
+    const records: any = { one: { workspaces: [{ id: 'two' }], title: 'First' }, two: { dataLocations: ['A'] } };
+    const bus = { events: new Map(), pending: [] },
+      calls: string[] = [];
+    const legacy = fields.map(f => {
+      const field = new Related(
+        {
+          ...f.definition,
+          utilityService: new Utility(),
+          recordsService: {
+            getRecordMeta: async (id: string) => {
+              calls.push(id);
+              return structuredClone(records[id]);
+            },
+          },
+        },
+        bus
+      );
+      field.onValueUpdate = field.getEventEmitter('onValueUpdate', 'this');
+      return field;
+    });
+    legacy[0].publishParameterValue('one');
+    await new Promise(resolve => setImmediate(resolve));
+    assert.deepEqual(calls, ['one', 'two']);
+    const value = await run(ready, context);
+    const selector = await evaluate(ready.actions[0].config.valueTemplate, { value });
+    assert.equal(ready.actions[1].config.fieldId, event.fieldId);
+    assert.equal(await run(selected, { formData: { selector } }), calls[0]);
+    legacy[2].fire('selector', 'relatedObjectSelected', 'one');
+    await new Promise(resolve => setImmediate(resolve));
+    assert.deepEqual(calls.splice(2), ['one', 'two']);
+    assert.equal(await run(selected, { formData: { selector: { redboxOid: ' one ' } } }), 'one');
+    assert.equal(await run(selected, { formData: { selector: ' one ' } }), 'one');
+    assert.equal(selected.actions[0].config.fieldId, '/first');
+    assert.deepEqual(
+      structuredClone(
+        await evaluate(selected.actions[1].config.valueTemplate, { value: { ...records.one, oid: 'one' } })
+      ),
+      { oid: 'one', title: 'First' }
+    );
+    for (const cleared of [null, ...selectors]) {
+      const value = await run(selected, { formData: { selector: cleared } });
+      assert.equal(value, '');
+      assert.equal(
+        await evaluate(form.componentDefinitions.find((f: any) => f.name === 'title').expressions[0].config.template, {
+          event: { value },
+          formData: { title: 'unchanged' },
+        }),
+        'unchanged'
+      );
+      assert.equal(await evaluate(selected.actions[1].config.valueTemplate, { value }), null);
+    }
+    assert.equal(await run(chain, { event: { value: records.one } }), calls[1]);
+    assert.equal(chain.actions[0].config.fieldId, '/storage');
+    assert.equal(await run(chain, { event: { value: {} } }), '');
+    const expressions = form.componentDefinitions.find((f: any) => f.name === 'locations').expressions;
+    assert.equal(expressions.length, 2);
+    assert.deepEqual(
+      await evaluate(expressions[0].config.template, { event: { value: records.two } }),
+      legacy[6].value
+    );
+    legacy[5].fieldMap = { _rootComp: { relatedRecordId: 'two' } };
+    legacy[5].options = {};
+    Object.assign(legacy[5].formModel, { patchValue: () => {}, markAsTouched: () => {}, markAsDirty: () => {} });
+    legacy[5].fire('form', 'onFormLoaded', {});
+    records.two.dataLocations = ['fresh'];
+    legacy[5].getAttachments({ preventDefault: () => {} });
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(await run(click, { formData: { selector: { oid: 'two' } } }), calls[2]);
+    assert.equal(await run(click, context), 'one');
+    assert.equal(await run(click, { ...context, formData: { selector: null } }), '');
+    assert.equal(click.actions[0].config.fieldId, '/refresh');
+    assert.deepEqual(
+      await evaluate(expressions[1].config.template, { event: { value: records.two } }),
+      legacy[6].value
+    );
+  });
+  it('prunes restricted behaviours in order and rejects cyclic or missing getter sources', async () => {
+    const fields = structuredClone(metadata.fields);
+    fields[0].roles = ['admin'];
+    const { form } = await migrate(fields);
+    const view = { behaviours: [...form.behaviours] } as any;
+    filterSelectorGates(view, 'view', ['admin']);
+    assert.deepEqual(view.behaviours, []);
+    filterSelectorGates(form, 'edit', []);
+    assert.deepEqual(
+      form.behaviours.map((b: any) => b.name),
+      ['fetchOnRelatedObjectSelected-selector']
+    );
+    const cyclic = structuredClone(second);
+    cyclic.definition.name = 'first';
+    (cyclic.definition as any).subscribe = {
+      storage: { onValueUpdate: [publish] },
+      unknown: { onValueUpdate: [publish] },
+    };
+    const result = await migrate([cyclic, second]);
+    assert.equal(result.form.behaviours?.length ?? 0, 0);
+    assert.ok(result.rules.every(r => r.status === 'unsupported' && /cycle|Unresolved/.test(r.reason)));
+  });
+});

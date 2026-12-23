@@ -276,7 +276,6 @@ import { VisitorFormComponentClassDefMapType, FormComponentDefinitionMap } from 
 import { ComponentClassNamesType } from '@researchdatabox/sails-ng-common';
 import { isTypeFormComponentDefinitionName } from '@researchdatabox/sails-ng-common';
 import { ILogger } from '@researchdatabox/sails-ng-common';
-import { ExpressionsConditionKind, FormExpressionsConfigFrame } from '@researchdatabox/sails-ng-common';
 import {
   ReusableComponentName,
   FormOverride,
@@ -714,7 +713,6 @@ export class MigrationV4ToV5FormConfigVisitor extends FormConfigVisitor {
     this.formPathHelper.reset();
 
     await this.v5FormConfig.accept(this);
-    await this.retargetPublishDataLocationSelectorExpressions(this.v5FormConfig.componentDefinitions);
 
     const attachmentVisitor = new AttachmentFieldsVisitor(this.logger);
     await attachmentVisitor.start(this.v5FormConfig);
@@ -796,12 +794,6 @@ export class MigrationV4ToV5FormConfigVisitor extends FormConfigVisitor {
         item.componentDefinitions.push(hiddenBinding.component);
       }
     }
-
-    await this.injectLegacyRecordMetadataRetrieverExpressions(
-      fields,
-      item.componentDefinitions,
-      this.formPathHelper.formPath.angularComponentsJsonPointer ?? ''
-    );
 
     // Add the save status and validation summary used by legacy forms.
     const saveStatusFrame = {
@@ -1376,11 +1368,6 @@ export class MigrationV4ToV5FormConfigVisitor extends FormConfigVisitor {
           config.componentDefinitions.push(hiddenBinding.component);
         }
       }
-      await this.injectLegacyRecordMetadataRetrieverExpressions(
-        fields,
-        config.componentDefinitions,
-        this.formPathHelper.formPath.angularComponentsJsonPointer ?? ''
-      );
     } finally {
       if (isLegacyInlineContainer) {
         this.legacyInlineContainerDepth = Math.max(0, this.legacyInlineContainerDepth - 1);
@@ -1504,12 +1491,6 @@ export class MigrationV4ToV5FormConfigVisitor extends FormConfigVisitor {
         config.componentDefinitions.push(hiddenBinding.component);
       }
     }
-
-    await this.injectLegacyRecordMetadataRetrieverExpressions(
-      fields,
-      config.componentDefinitions,
-      this.formPathHelper.formPath.angularComponentsJsonPointer ?? ''
-    );
   }
 
   async visitTabContentFieldLayoutDefinition(item: TabContentFieldLayoutDefinitionOutline): Promise<void> {
@@ -1916,46 +1897,6 @@ export class MigrationV4ToV5FormConfigVisitor extends FormConfigVisitor {
     item: PublishDataLocationSelectorFormComponentDefinitionOutline
   ): Promise<void> {
     await this.populateFormComponent(item);
-    const field = this.getV4Data();
-    const definition = (field?.definition ?? {}) as Record<string, unknown>;
-    const subscribe = (definition.subscribe ?? {}) as Record<string, unknown>;
-    const expressions = item.expressions ?? [];
-
-    for (const [sourceName, sourceConfigUnknown] of Object.entries(subscribe)) {
-      const sourceConfig = (sourceConfigUnknown ?? {}) as Record<string, unknown>;
-      const onValueUpdate = Array.isArray(sourceConfig.onValueUpdate)
-        ? (sourceConfig.onValueUpdate as Record<string, unknown>[])
-        : [];
-      const sourcePointer = this.resolveComponentAngularComponentsJsonPointer(
-        sourceName,
-        this.getCurrentContainerAngularComponentsJsonPointer(item.name)
-      );
-      for (const actionConfig of onValueUpdate) {
-        if (actionConfig?.action !== 'utilityService.getPropertyFromObject') {
-          continue;
-        }
-        const propertyName = String(actionConfig.field ?? '').trim();
-        if (!propertyName) {
-          continue;
-        }
-        expressions.push({
-          name: `${sourceName}-${item.name}-${propertyName}`.replace(/[^a-zA-Z0-9_-]+/g, '-'),
-          description: `Populate ${item.name} from ${sourceName} metadata`,
-          config: {
-            conditionKind: ExpressionsConditionKind.JSONPointer,
-            runOnFormReady: false,
-            condition: `${sourcePointer}::field.value.changed`,
-            target: 'model.value',
-            hasTemplate: true,
-            template: this.buildEventValueTemplate(propertyName),
-          },
-        });
-      }
-    }
-
-    if (expressions.length > 0) {
-      item.expressions = expressions;
-    }
   }
 
   /* Default Layout  */
@@ -3765,315 +3706,6 @@ export class MigrationV4ToV5FormConfigVisitor extends FormConfigVisitor {
 
     this.logger.warn(`${this.logName}: Typeahead migration coerced malformed legacy value to null.`);
     return null;
-  }
-
-  private async injectLegacyRecordMetadataRetrieverExpressions(
-    legacyFields: (Record<string, unknown> | null | undefined)[],
-    migratedComponents: AllFormComponentDefinitionOutlines[],
-    containerPointer = ''
-  ): Promise<void> {
-    const validLegacyFields = legacyFields.filter(
-      (legacyField): legacyField is Record<string, unknown> => !!legacyField && typeof legacyField === 'object'
-    );
-
-    for (const legacyField of validLegacyFields) {
-      if (!this.isLegacyRecordMetadataRetrieverField(legacyField)) {
-        continue;
-      }
-
-      const retrieverDefinition = (legacyField.definition ?? {}) as Record<string, unknown>;
-      const retrieverName = String(retrieverDefinition.name ?? retrieverDefinition.id ?? '').trim();
-      if (!retrieverName) {
-        continue;
-      }
-
-      const migratedRetriever = migratedComponents.find(component => component.name === retrieverName);
-      if (migratedRetriever) {
-        migratedRetriever.expressions = (migratedRetriever.expressions ?? []).concat(
-          this.buildRetrieverExpressions(legacyField, validLegacyFields, containerPointer)
-        );
-      }
-
-      for (const targetField of validLegacyFields) {
-        const targetDefinition = (targetField.definition ?? {}) as Record<string, unknown>;
-        const targetName = String(targetDefinition.name ?? targetDefinition.id ?? '').trim();
-        if (!targetName) {
-          continue;
-        }
-
-        const subscribe = (targetDefinition.subscribe ?? {}) as Record<string, unknown>;
-        const retrieverSubscriptions = subscribe[retrieverName] as Record<string, unknown> | undefined;
-        const onValueUpdate = Array.isArray(retrieverSubscriptions?.onValueUpdate)
-          ? (retrieverSubscriptions.onValueUpdate as Record<string, unknown>[])
-          : [];
-        if (onValueUpdate.length === 0) {
-          continue;
-        }
-
-        const migratedTarget = migratedComponents.find(component => component.name === targetName);
-        if (!migratedTarget?.model) {
-          continue;
-        }
-
-        const expressions = migratedTarget.expressions ?? [];
-        for (const actionConfig of onValueUpdate) {
-          if (actionConfig?.action !== 'utilityService.getPropertyFromObject') {
-            continue;
-          }
-
-          const propertyName = String(actionConfig.field ?? '').trim();
-          if (!propertyName) {
-            continue;
-          }
-
-          expressions.push({
-            name: `${retrieverName}-${targetName}-${propertyName}`.replace(/[^a-zA-Z0-9_-]+/g, '-'),
-            description: `Populate ${targetName} from ${retrieverName} metadata`,
-            config: {
-              conditionKind: ExpressionsConditionKind.JSONPointer,
-              runOnFormReady: false,
-              condition: `${this.buildNestedComponentJsonPointer(containerPointer, retrieverName)}::field.value.changed`,
-              target: 'model.value',
-              hasTemplate: true,
-              template: this.buildEventValueTemplate(propertyName),
-            },
-          });
-        }
-        migratedTarget.expressions = expressions;
-      }
-    }
-  }
-
-  private buildRetrieverExpressions(
-    retrieverField: Record<string, unknown>,
-    siblingFields: Record<string, unknown>[],
-    containerPointer = ''
-  ): FormExpressionsConfigFrame[] {
-    const definition = (retrieverField.definition ?? {}) as Record<string, unknown>;
-    const subscribe = (definition.subscribe ?? {}) as Record<string, unknown>;
-    const expressions: FormExpressionsConfigFrame[] = [];
-
-    for (const [sourceName, sourceConfigUnknown] of Object.entries(subscribe)) {
-      const sourceConfig = (sourceConfigUnknown ?? {}) as Record<string, unknown>;
-      const onValueUpdate = Array.isArray(sourceConfig.onValueUpdate)
-        ? (sourceConfig.onValueUpdate as Record<string, unknown>[])
-        : [];
-      const relatedObjectSelected = Array.isArray(sourceConfig.relatedObjectSelected)
-        ? (sourceConfig.relatedObjectSelected as Record<string, unknown>[])
-        : [];
-
-      if (onValueUpdate.some(action => action?.action === 'publishMetadata')) {
-        const parameterName = this.resolveLegacyParameterRetrieverName(sourceName, siblingFields);
-        if (parameterName) {
-          expressions.push({
-            name: `fetchOnFormReady-${parameterName}`,
-            description: 'Fetch metadata on form load using request params',
-            config: {
-              runOnFormReady: true,
-              conditionKind: ExpressionsConditionKind.JSONataQuery,
-              condition: `$exists(runtimeContext.requestParams.${parameterName})`,
-              operation: 'fetchMetadata',
-              hasTemplate: true,
-              template: `runtimeContext.requestParams.${parameterName}`,
-            },
-          });
-        }
-      }
-
-      if (relatedObjectSelected.some(action => action?.action === 'publishMetadata')) {
-        expressions.push({
-          name: `fetchOnRelatedObjectSelected-${sourceName}`,
-          description: `Fetch metadata when ${sourceName} changes`,
-          config: {
-            conditionKind: ExpressionsConditionKind.JSONPointer,
-            runOnFormReady: false,
-            condition: `${this.buildNestedComponentJsonPointer(containerPointer, sourceName)}::field.value.changed`,
-            operation: 'fetchMetadata',
-            hasTemplate: true,
-            template:
-              '$exists(event.value.oid) ? event.value.oid : ($exists(event.value.redboxOid) ? event.value.redboxOid : event.value)',
-          },
-        });
-      }
-    }
-
-    return expressions;
-  }
-
-  private resolveLegacyParameterRetrieverName(
-    sourceName: string,
-    siblingFields: Record<string, unknown>[]
-  ): string | undefined {
-    const parameterRetriever = siblingFields.find(field => {
-      if (!this.isLegacyParameterRetrieverField(field)) {
-        return false;
-      }
-      const definition = (field.definition ?? {}) as Record<string, unknown>;
-      return String(definition.name ?? definition.id ?? '').trim() === sourceName;
-    });
-
-    const parameterDefinition = (parameterRetriever?.definition ?? {}) as Record<string, unknown>;
-    const parameterName = String(parameterDefinition.parameterName ?? '').trim();
-    return parameterName || undefined;
-  }
-
-  private isLegacyParameterRetrieverField(field: Record<string, unknown>): boolean {
-    const v4ClassName = `${field?.class ?? ''}`.trim();
-    const v4CompClassName = `${field?.compClass ?? ''}`.trim();
-    return v4ClassName === 'ParameterRetriever' || v4CompClassName === 'ParameterRetrieverComponent';
-  }
-
-  private isLegacyRecordMetadataRetrieverField(field: Record<string, unknown>): boolean {
-    const v4ClassName = `${field?.class ?? ''}`.trim();
-    const v4CompClassName = `${field?.compClass ?? ''}`.trim();
-    return v4ClassName === 'RecordMetadataRetriever' || v4CompClassName === 'RecordMetadataRetrieverComponent';
-  }
-
-  private buildNestedComponentJsonPointer(containerPointer: string, componentName: string): string {
-    const trimmedName = componentName.trim();
-    if (!trimmedName) {
-      return containerPointer || '';
-    }
-
-    const normalizedContainerPointer =
-      containerPointer && containerPointer !== '/' ? this.trimTrailingJsonPointerSlashes(containerPointer) : '';
-    return `${normalizedContainerPointer}/${trimmedName}`;
-  }
-
-  private trimTrailingJsonPointerSlashes(pointer: string): string {
-    let end = pointer.length;
-    while (end > 0 && pointer.charAt(end - 1) === '/') {
-      end -= 1;
-    }
-    return pointer.slice(0, end);
-  }
-
-  private getCurrentContainerAngularComponentsJsonPointer(componentName?: string): string {
-    const currentPointer = this.formPathHelper.formPath.angularComponentsJsonPointer ?? '';
-    const trimmedName = componentName?.trim();
-    if (!currentPointer || !trimmedName) {
-      return currentPointer;
-    }
-
-    const suffix = `/${trimmedName}`;
-    if (currentPointer.endsWith(suffix)) {
-      return currentPointer.slice(0, -suffix.length);
-    }
-
-    return currentPointer;
-  }
-
-  private resolveComponentAngularComponentsJsonPointer(componentName: string, fallbackContainerPointer = ''): string {
-    const trimmedName = componentName.trim();
-    if (!trimmedName) {
-      return fallbackContainerPointer;
-    }
-
-    const globalPointer = this.findComponentAngularComponentsJsonPointer(
-      this.v5FormConfig.componentDefinitions,
-      trimmedName
-    );
-    if (globalPointer) {
-      return globalPointer;
-    }
-
-    return this.buildNestedComponentJsonPointer(fallbackContainerPointer, trimmedName);
-  }
-
-  private findComponentAngularComponentsJsonPointer(
-    components: AllFormComponentDefinitionOutlines[] | undefined,
-    componentName: string,
-    parentPointer = ''
-  ): string | null {
-    for (const component of components ?? []) {
-      const currentName = component?.name?.trim();
-      if (!currentName) {
-        continue;
-      }
-
-      const currentPointer = this.buildNestedComponentJsonPointer(parentPointer, currentName);
-      if (currentName === componentName) {
-        return currentPointer;
-      }
-
-      const childDefinitions = this.getChildComponentDefinitions(component);
-      const found = this.findComponentAngularComponentsJsonPointer(childDefinitions, componentName, currentPointer);
-      if (found) {
-        return found;
-      }
-    }
-
-    return null;
-  }
-
-  private getChildComponentDefinitions(
-    component: AllFormComponentDefinitionOutlines
-  ): AllFormComponentDefinitionOutlines[] {
-    const componentConfig = component?.component?.config as Record<string, unknown> | undefined;
-    const nested = [
-      ...(Array.isArray(componentConfig?.componentDefinitions)
-        ? (componentConfig.componentDefinitions as AllFormComponentDefinitionOutlines[])
-        : []),
-      ...(Array.isArray(componentConfig?.tabs) ? (componentConfig.tabs as AllFormComponentDefinitionOutlines[]) : []),
-      ...(Array.isArray(componentConfig?.panels)
-        ? (componentConfig.panels as AllFormComponentDefinitionOutlines[])
-        : []),
-    ];
-    return nested;
-  }
-
-  private async retargetPublishDataLocationSelectorExpressions(
-    components: AllFormComponentDefinitionOutlines[] | undefined
-  ): Promise<void> {
-    for (const component of components ?? []) {
-      if (component.component?.class === PublishDataLocationSelectorComponentName) {
-        for (const expression of component.expressions ?? []) {
-          const sourceName = this.getExpressionSourceComponentName(expression.config?.condition);
-          if (!sourceName) {
-            continue;
-          }
-          const sourcePointer = this.findComponentAngularComponentsJsonPointer(
-            this.v5FormConfig.componentDefinitions,
-            sourceName
-          );
-          if (sourcePointer) {
-            expression.config.condition = `${sourcePointer}::field.value.changed`;
-          }
-        }
-      }
-
-      await this.retargetPublishDataLocationSelectorExpressions(this.getChildComponentDefinitions(component));
-    }
-  }
-
-  private getExpressionSourceComponentName(condition?: string): string | null {
-    const pointer = condition?.split('::')[0]?.trim();
-    if (!pointer) {
-      return null;
-    }
-
-    const segments = pointer.split('/').filter(segment => segment.length > 0);
-    return segments.length > 0 ? segments[segments.length - 1] : null;
-  }
-
-  private buildEventValueTemplate(propertyName: string): string {
-    const segments = propertyName.split('.').filter(segment => segment.length > 0);
-    if (segments.length === 0) {
-      return 'event.value';
-    }
-
-    return segments.reduce((path, segment) => {
-      if (/^[A-Za-z_][A-Za-z0-9_]*$/.test(segment)) {
-        return `${path}.${segment}`;
-      }
-      // JSONata reads `path["name"]` as a filter predicate, not a property lookup, so a
-      // string literal there is simply truthy and the whole object is returned. Names that
-      // are not bare identifiers (hyphens, colons) must be backtick quoted instead.
-      if (!segment.includes('`')) {
-        return `${path}.\`${segment}\``;
-      }
-      return `$lookup(${path}, ${JSON.stringify(segment)})`;
-    }, 'event.value');
   }
 
   private async warnOnDroppedLegacyTypeaheadProperties(definition: Record<string, unknown>): Promise<void> {

@@ -50,14 +50,13 @@ describe('v4.6.1 behavioural reference', () => {
     for (const metadata of [{ label: 'Example' }, {}, { label: '' }, { label: 'Next' }]) {
       source.setValue(metadata);
       const value = source.published.value;
-      // The current v5 model.value target writes even an undefined result.
-      model.value = await title.evaluate({ event: { value } });
+      model.value = await title.evaluate({ event: { value }, formData: { title: model.value } });
       assert.equal(legacy.formModel.value, legacy.value);
       states.push([legacy.value, model.value]);
     }
     assert.deepEqual(states, [
       ['Example', 'Example'],
-      ['Example', undefined],
+      ['Example', 'Example'],
       ['', ''],
       ['Next', 'Next'],
     ]);
@@ -65,10 +64,6 @@ describe('v4.6.1 behavioural reference', () => {
     legacy.setValue(undefined);
     assert.equal(legacy.formModel.value, undefined);
     assert.deepEqual(changes, [undefined]);
-    assert.equal(await expression('first', 0).evaluate(fixtures.create), 'example');
-    // Characterise current unguarded output until the related-record synthesis phase.
-    for (const value of fixtures.selectors)
-      assert.deepEqual(await expression('first', 1).evaluate({ event: { value } }), value.oid ?? value);
   });
 
   it('initialises visibility on form load and flushes after the outermost model change', () => {

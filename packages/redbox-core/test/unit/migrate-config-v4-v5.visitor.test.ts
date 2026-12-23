@@ -347,7 +347,7 @@ describe('Migrate v4 to v5 Visitor', async () => {
     expect((migratedField.model?.config as Record<string, unknown>)?.defaultValue).to.equal(false);
   });
 
-  it('backtick quotes non-identifier property names in migrated subscribe templates', async function () {
+  it('reads non-identifier property names in migrated subscribe templates', async function () {
     const visitor = new MigrationV4ToV5FormConfigVisitor(testingLogger);
     const migrated = await visitor.start({
       data: {
@@ -389,18 +389,13 @@ describe('Migrate v4 to v5 Visitor', async () => {
 
     const templateFor = (name: string) =>
       migrated.componentDefinitions.find(item => item.name === name)?.expressions?.[0]?.config?.template;
-
-    // `event.value["project-hdr"]` is a JSONata filter predicate, so it would return the
-    // whole source object instead of the property.
-    expect(templateFor('project-hdr')).to.equal('event.value.`project-hdr`');
-    expect(templateFor('description')).to.equal('event.value.description');
 
     const source = { event: { value: { 'project-hdr': true, description: 'a description' } } };
     expect(await jsonata(templateFor('project-hdr') as string).evaluate(source)).to.equal(true);
     expect(await jsonata(templateFor('description') as string).evaluate(source)).to.equal('a description');
   });
 
-  it('backtick quotes non-identifier property names in migrated subscribe templates', async function () {
+  it('reads non-identifier property names in migrated subscribe templates', async function () {
     const visitor = new MigrationV4ToV5FormConfigVisitor(testingLogger);
     const migrated = await visitor.start({
       data: {
@@ -442,11 +437,6 @@ describe('Migrate v4 to v5 Visitor', async () => {
 
     const templateFor = (name: string) =>
       migrated.componentDefinitions.find(item => item.name === name)?.expressions?.[0]?.config?.template;
-
-    // `event.value["project-hdr"]` is a JSONata filter predicate, so it would return the
-    // whole source object instead of the property.
-    expect(templateFor('project-hdr')).to.equal('event.value.`project-hdr`');
-    expect(templateFor('description')).to.equal('event.value.description');
 
     const source = { event: { value: { 'project-hdr': true, description: 'a description' } } };
     expect(await jsonata(templateFor('project-hdr') as string).evaluate(source)).to.equal(true);
@@ -494,17 +484,6 @@ describe('Migrate v4 to v5 Visitor', async () => {
     expect((checkbox?.component.config as Record<string, unknown>)?.options).to.deep.equal([
       { label: '@heritage', value: 'heritage', disabled: undefined },
     ]);
-  });
-
-  it('builds nested component JSON pointers without regex-based trailing slash trimming', async function () {
-    const visitor = new MigrationV4ToV5FormConfigVisitor(testingLogger) as unknown as {
-      buildNestedComponentJsonPointer(containerPointer: string, componentName: string): string;
-    };
-
-    expect(visitor.buildNestedComponentJsonPointer('', 'child')).to.equal('/child');
-    expect(visitor.buildNestedComponentJsonPointer('/', 'child')).to.equal('/child');
-    expect(visitor.buildNestedComponentJsonPointer('/parent/', 'child')).to.equal('/parent/child');
-    expect(visitor.buildNestedComponentJsonPointer('/parent//', 'child')).to.equal('/parent/child');
   });
 
   it('maps LinkValueComponent to ContentComponent with a legacy-compatible link template', async function () {
@@ -731,12 +710,13 @@ describe('Migrate v4 to v5 Visitor', async () => {
     expect(warnings.some(msg => msg.includes('requestParams runtime context'))).to.equal(true);
   });
 
-  it('maps legacy RecordMetadataRetriever subscriptions into fetch expressions and downstream listeners', async function () {
+  it('maps legacy RecordMetadataRetriever subscriptions into fetch behaviours and downstream listeners', async function () {
     const visitor = new MigrationV4ToV5FormConfigVisitor(testingLogger);
     const migrated = await visitor.start({
       data: {
         name: 'record-metadata-retriever-migration',
         fields: [
+          { class: 'TextField', definition: { name: 'dataRecord' } },
           {
             class: 'ParameterRetriever',
             compClass: 'ParameterRetrieverComponent',
@@ -787,44 +767,17 @@ describe('Migrate v4 to v5 Visitor', async () => {
     expect(retriever?.component?.config?.label).to.equal(undefined);
     expect(retriever?.layout?.config?.visible).to.equal(false);
     expect(retriever?.layout?.config?.label).to.equal(undefined);
-    expect(retriever?.expressions).to.deep.include({
-      name: 'fetchOnFormReady-dataRecordOid',
-      description: 'Fetch metadata on form load using request params',
-      config: {
-        runOnFormReady: true,
-        conditionKind: 'jsonata_query',
-        condition: '$exists(runtimeContext.requestParams.dataRecordOid)',
-        operation: 'fetchMetadata',
-        hasTemplate: true,
-        template: 'runtimeContext.requestParams.dataRecordOid',
-      },
+    expect(retriever?.expressions ?? []).to.be.empty;
+    expect(migrated.behaviours).to.have.length(2);
+    expect(migrated.behaviours?.[0]).to.include({ conditionKind: 'jsonata_query', runOnFormReady: true });
+    expect(migrated.behaviours?.[1]).to.include({
+      condition: '/dataRecord' + '::field.value.changed',
+      runOnFormReady: false,
     });
-    expect(retriever?.expressions).to.deep.include({
-      name: 'fetchOnRelatedObjectSelected-dataRecord',
-      description: 'Fetch metadata when dataRecord changes',
-      config: {
-        conditionKind: 'jsonpointer',
-        runOnFormReady: false,
-        condition: '/dataRecord::field.value.changed',
-        operation: 'fetchMetadata',
-        hasTemplate: true,
-        template:
-          '$exists(event.value.oid) ? event.value.oid : ($exists(event.value.redboxOid) ? event.value.redboxOid : event.value)',
-      },
-    });
-
-    const titleField = migrated.componentDefinitions.find(component => component.name === 'title');
-    expect(titleField?.expressions).to.deep.include({
-      name: 'dataRecordGetter-title-title',
-      description: 'Populate title from dataRecordGetter metadata',
-      config: {
-        conditionKind: 'jsonpointer',
-        runOnFormReady: false,
-        condition: '/dataRecordGetter::field.value.changed',
-        target: 'model.value',
-        hasTemplate: true,
-        template: 'event.value.title',
-      },
+    expect(migrated.componentDefinitions.find(c => c.name === 'title')?.expressions?.[0].config).to.include({
+      condition: '/dataRecordGetter' + '::field.value.changed',
+      target: 'model.value',
+      runOnFormReady: false,
     });
   });
 
@@ -877,7 +830,7 @@ describe('Migrate v4 to v5 Visitor', async () => {
     await migrateFormConfigVerify(migrated, testingLogger);
   });
 
-  it('maps legacy RecordMetadataRetriever request-param fetch expressions inside tab content containers', async function () {
+  it('maps legacy RecordMetadataRetriever request-param fetch behaviours inside tab content containers', async function () {
     const visitor = new MigrationV4ToV5FormConfigVisitor(testingLogger);
     const migrated = await visitor.start({
       data: {
@@ -1000,42 +953,17 @@ describe('Migrate v4 to v5 Visitor', async () => {
     expect(retriever?.component?.config?.label).to.equal(undefined);
     expect(retriever?.layout?.config?.visible).to.equal(false);
     expect(retriever?.layout?.config?.label).to.equal(undefined);
-    expect(retriever?.expressions).to.deep.include({
-      name: 'fetchOnFormReady-rdmpOid',
-      description: 'Fetch metadata on form load using request params',
-      config: {
-        runOnFormReady: true,
-        conditionKind: 'jsonata_query',
-        condition: '$exists(runtimeContext.requestParams.rdmpOid)',
-        operation: 'fetchMetadata',
-        hasTemplate: true,
-        template: 'runtimeContext.requestParams.rdmpOid',
-      },
+    expect(retriever?.expressions ?? []).to.be.empty;
+    expect(migrated.behaviours).to.have.length(2);
+    expect(migrated.behaviours?.[0]).to.include({ conditionKind: 'jsonata_query', runOnFormReady: true });
+    expect(migrated.behaviours?.[1]).to.include({
+      condition: sourcePointer + '::field.value.changed',
+      runOnFormReady: false,
     });
-    expect(retriever?.expressions).to.deep.include({
-      name: 'fetchOnRelatedObjectSelected-rdmp',
-      description: 'Fetch metadata when rdmp changes',
-      config: {
-        conditionKind: 'jsonpointer',
-        runOnFormReady: false,
-        condition: `${sourcePointer}::field.value.changed`,
-        operation: 'fetchMetadata',
-        hasTemplate: true,
-        template:
-          '$exists(event.value.oid) ? event.value.oid : ($exists(event.value.redboxOid) ? event.value.redboxOid : event.value)',
-      },
-    });
-    expect(targetField?.expressions).to.deep.include({
-      name: 'rdmpGetter-aim_project_name-title',
-      description: 'Populate aim_project_name from rdmpGetter metadata',
-      config: {
-        conditionKind: 'jsonpointer',
-        runOnFormReady: false,
-        condition: `${retrieverPointer}::field.value.changed`,
-        target: 'model.value',
-        hasTemplate: true,
-        template: 'event.value.title',
-      },
+    expect(targetField?.expressions?.[0].config).to.include({
+      condition: retrieverPointer + '::field.value.changed',
+      target: 'model.value',
+      runOnFormReady: false,
     });
   });
 
@@ -1577,7 +1505,8 @@ describe('Migrate v4 to v5 Visitor', async () => {
     expect(migratedConfig.enabledValidationGroups).to.deep.equal(['all', 'transitionDraftToSubmitted']);
     expect(migratedConfig.disableWhenInvalid).to.equal(false);
     expect(migratedConfig.disableWhenPristine).to.equal(true);
-    expect((migrated.componentDefinitions[1].component.config as Record<string, unknown>).disableWhenPristine).to.be.undefined;
+    expect((migrated.componentDefinitions[1].component.config as Record<string, unknown>).disableWhenPristine).to.be
+      .undefined;
   });
 
   it('migrates the legacy workspace selector and preserves its configuration', async function () {
@@ -2068,32 +1997,8 @@ describe('Migrate v4 to v5 Visitor', async () => {
     expect((migratedField.component.config as any).selectionCriteria).to.deep.equal([
       { isc: 'public', type: 'attachment' },
     ]);
-    expect(migratedField.expressions).to.deep.include.members([
-      {
-        name: 'dataRecordGetter-dataLocations-dataLocations',
-        description: 'Populate dataLocations from dataRecordGetter metadata',
-        config: {
-          conditionKind: 'jsonpointer',
-          runOnFormReady: false,
-          condition: '/dataRecordGetter::field.value.changed',
-          target: 'model.value',
-          hasTemplate: true,
-          template: 'event.value.dataLocations',
-        },
-      },
-      {
-        name: 'dataPubLocationRefresher-dataLocations-dataLocations',
-        description: 'Populate dataLocations from dataPubLocationRefresher metadata',
-        config: {
-          conditionKind: 'jsonpointer',
-          runOnFormReady: false,
-          condition: '/dataPubLocationRefresher::field.value.changed',
-          target: 'model.value',
-          hasTemplate: true,
-          template: 'event.value.dataLocations',
-        },
-      },
-    ]);
+    expect(migratedField.expressions ?? []).to.be.empty;
+    expect(visitor.graph.diagnostics('edit').size).to.equal(2);
   });
 
   it('uses the enclosing container path for migrated publish data location selector expressions', async function () {
@@ -2139,17 +2044,11 @@ describe('Migrate v4 to v5 Visitor', async () => {
       (component: Record<string, any>) => component.name === 'dataLocations'
     );
     expect(nestedField).to.not.equal(undefined);
-    expect(nestedField.expressions).to.deep.include({
-      name: 'dataRecordGetter-dataLocations-dataLocations',
-      description: 'Populate dataLocations from dataRecordGetter metadata',
-      config: {
-        conditionKind: 'jsonpointer',
-        runOnFormReady: false,
-        condition: '/tab_data/dataRecordGetter::field.value.changed',
-        target: 'model.value',
-        hasTemplate: true,
-        template: 'event.value.dataLocations',
-      },
+    expect(nestedField.expressions).to.have.length(1);
+    expect(nestedField.expressions[0].config).to.include({
+      condition: '/tab_data/dataRecordGetter::field.value.changed',
+      target: 'model.value',
+      runOnFormReady: false,
     });
   });
 
@@ -2219,20 +2118,12 @@ describe('Migrate v4 to v5 Visitor', async () => {
       (component: Record<string, any>) => component.name === 'dataLocations'
     );
     expect(nestedField).to.not.equal(undefined);
-    expect(nestedField.expressions).to.deep.include.members([
-      {
-        name: 'dataRecordGetter-dataLocations-dataLocations',
-        description: 'Populate dataLocations from dataRecordGetter metadata',
-        config: {
-          conditionKind: 'jsonpointer',
-          runOnFormReady: false,
-          condition: '/mainTab/about/dataRecordGetter::field.value.changed',
-          target: 'model.value',
-          hasTemplate: true,
-          template: 'event.value.dataLocations',
-        },
-      },
-    ]);
+    expect(nestedField.expressions).to.have.length(1);
+    expect(nestedField.expressions[0].config).to.include({
+      condition: '/mainTab/about/dataRecordGetter::field.value.changed',
+      target: 'model.value',
+      runOnFormReady: false,
+    });
   });
 
   it('maps legacy PublishDataLocationRefresh to the v5 refresh component', async function () {

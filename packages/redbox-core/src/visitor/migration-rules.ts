@@ -1,3 +1,4 @@
+import { selectorOid, synthesisePipelines } from './migration-pipelines';
 import { initialDropdownSelection } from './dropdown-selection';
 import { reusableFormDefinitions } from '../config/reusableFormDefinitions.config';
 import {
@@ -38,6 +39,7 @@ export function synthesiseRules(
   reusable: FormOverride
 ) {
   const rules = migrationReport(graph, { version: 1 }, true).rules;
+  const pipelines = synthesisePipelines(graph, components, form, rules, f => eligibilityFor(graph, f));
   const changes = new Map<LegacyField, LegacyField[]>();
   const guards = new Map<LegacyField, string>();
   const gates = new Map<string, Config[]>();
@@ -55,7 +57,9 @@ export function synthesiseRules(
     const pointer = binding.pointer;
     const owned = rules.filter(r => r.id.startsWith(path + '/') && !r.id.startsWith(path + '/definition/fields/'));
     const edges = graph.edges.filter(
-      e => e.target === field && e.actions.some(a => ['setVisibility', 'updateVisibility'].includes(a?.action))
+      e =>
+        e.target === field &&
+        (pipelines.visibility.has(e) || e.actions.some(a => ['setVisibility', 'updateVisibility'].includes(a?.action)))
     );
     const initial = d.visible;
     if (typeof initial === 'boolean' && item.component.config?.type !== 'hidden') {
@@ -131,6 +135,10 @@ export function synthesiseRules(
       function visibility() {
         if (owned.filter(r => r.kind === 'visibilityCriteria').length > 1)
           throw Error('Conflicting visibility criteria');
+        if (edges.length === 1 && pipelines.visibility.has(edges[0])) {
+          source(edges[0].source);
+          return pipelines.visibility.get(edges[0])!;
+        }
         if (!edges.length || edges.some(e => e.actions.length !== 1))
           throw Error('Missing subscription or ordered action pipeline');
         const keys = [...new Set(edges.map(e => e.source))];
@@ -205,9 +213,7 @@ export function synthesiseRules(
           let properties = gates.get(b.pointer);
           if (!properties) {
             properties = [];
-            const template = checked(
-              `($sel := ${access('formData', b.dataModel)}; $raw := $type($sel) = "object" ? ($exists($sel.oid) ? $sel.oid : $sel.redboxOid) : $sel; $not($type($raw) = "string" and $trim($raw) != ""))`
-            );
+            const template = checked(`${selectorOid(access('formData', b.dataModel))} = ""`);
             (form.behaviours ??= []).push({
               name: 'disable-until-selector-' + gates.size,
               conditionKind: 'jsonpointer',
@@ -226,12 +232,13 @@ export function synthesiseRules(
 
           const triggers = [...dependencies].map(f => primary(f)!.pointer + '::field.value.changed');
           if (!triggers.length) triggers.push('::field.value.changed');
-          const ready =
-            !visible ||
-            !!override ||
-            edges.some(e => ['onFormLoaded', 'onValueLoaded'].includes(e.event));
+          const ready = !visible || !!override || edges.some(e => ['onFormLoaded', 'onValueLoaded'].includes(e.event));
           // updateVisibility assigns visible directly, without touching validators.
-          if (visible && edges[0]?.actions[0]?.action !== 'updateVisibility') {
+          if (
+            visible &&
+            edges[0]?.actions[0]?.action !== 'updateVisibility' &&
+            !edges[0]?.actions.some(a => a?.targetProperty === 'visible')
+          ) {
             guards.set(field, predicate);
             if (!ready) changes.set(field, [...dependencies]);
           }
@@ -299,8 +306,10 @@ export function synthesiseRules(
   if (unused.size) throw Error('Unused migration overrides: ' + [...unused].join(', '));
   for (const f of graph.fields.values()) {
     const parents = ancestors(graph, f).filter(a => guards.has(a));
-    if (!parents.length) continue;
+    const required = pipelines.required.get(f);
+    if (!parents.length && !required) continue;
     const drivers = [...new Set(parents.flatMap(a => changes.get(a) ?? []))];
+    if (required && !drivers.includes(required.source)) drivers.push(required.source);
     const changeDrivers = drivers.map(driver => primary(driver)!.dataModel);
     const driverDefaults = drivers.map(driver => {
       const item = components.get(driver.path);
@@ -308,15 +317,16 @@ export function synthesiseRules(
         return definition(driver).value ?? definition(driver).defaultValue ?? null;
       return initialDropdownSelection(item.model.config.defaultValue, item.component.config);
     });
-    const guard = parents
-      .map(a => {
-        const changed = changes.get(a);
-        const predicate = guards.get(a)!;
-        if (!changed) return predicate;
-        const fired = changed.map(driver => `$changed[${drivers.indexOf(driver)}] = true`).join(' or ') || 'false';
-        return `((${fired}) ? ${predicate} : ${definition(a).visible !== false})`;
-      })
-      .join(' and ');
+    const guard =
+      parents
+        .map(a => {
+          const changed = changes.get(a);
+          const predicate = guards.get(a)!;
+          if (!changed) return predicate;
+          const fired = changed.map(driver => `$changed[${drivers.indexOf(driver)}] = true`).join(' or ') || 'false';
+          return `((${fired}) ? ${predicate} : ${definition(a).visible !== false})`;
+        })
+        .join(' and ') || 'true';
     const eligibility = {
       ...eligibilityFor(graph, f),
       ...(changeDrivers.length && { changeDrivers, driverDefaults }),
@@ -364,7 +374,16 @@ export function synthesiseRules(
         );
       }
     }
-    gateValidators(f, item, guard, form, graph, eligibility);
+    const requiredWhen = required
+      ? '($changed[' +
+        drivers.indexOf(required.source) +
+        ']=true ? ' +
+        required.predicate +
+        ' : ' +
+        !!definition(f).required +
+        ')'
+      : undefined;
+    gateValidators(f, item, guard, form, graph, eligibility, requiredWhen);
   }
 }
 
@@ -376,7 +395,8 @@ function gateValidators(
   guard: string,
   form: Config,
   graph: LegacyFormGraph,
-  eligibility: Config
+  eligibility: Config,
+  requiredWhen?: string
 ) {
   const d = definition(f),
     config = item?.model?.config,
@@ -387,6 +407,7 @@ function gateValidators(
       validators.push({ class: name, config: { [name]: d[name] } });
   }
   if (d.validators != null) validators.push(...(Array.isArray(d.validators) ? d.validators : [d.validators]));
+  if (requiredWhen && !validators.some(v => v.class === 'required')) validators.push({ class: 'required' });
   if (!validators.length) return;
   const remaining = [];
   for (const v of validators) {
@@ -433,7 +454,8 @@ function gateValidators(
       const context = eligibility.changeDrivers
         ? '$changed := changed; $d := $exists(changed) ? current : $'
         : '$d := $';
-      const expression = checked(`(${context}; $not(${guard}) or ${validate('$d', b.dataModel)})`);
+      const active = name === 'required' && requiredWhen ? `(${guard}) and ${requiredWhen}` : guard;
+      const expression = checked(`(${context}; $not(${active}) or ${validate('$d', b.dataModel)})`);
       (form.validators ??= []).push({
         class: 'jsonata-expression',
         targetField: { dataModel: b.dataModel },

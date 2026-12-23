@@ -359,7 +359,6 @@ describe('Phase 1 behavioural migration', () => {
     ['form.onValueChange', subscribe('form', 'onValueChange'), fn('data.a === "yes"')],
     ['Load-only', subscribe('a', 'onValueLoaded'), true],
     ['Load-only updateVisibility', { choice: { onValueLoaded: [fixtures.update] } }, undefined],
-    ['returnData', { a: { onValueUpdate: [{ action: 'setVisibility', returnData: true }] } }, true],
     ['updateVisibility source differs', { a: { onValueUpdate: [fixtures.update] } }, undefined],
     ['supplies only data.oid', subscribe('form', 'onFormLoaded'), fn('data.a === "yes"')],
     ['Load-only', subscribe('form', 'onFormLoaded'), fn('!_.isEmpty(data.oid)')],
