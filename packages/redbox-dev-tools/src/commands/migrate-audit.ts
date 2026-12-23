@@ -75,9 +75,10 @@ interface ModuleInfo {
   hash: string;
   patterns: Counts;
   imports: Set<string>;
-  registrations: Map<string, string | undefined>;
+  registrations: Map<string, Set<string>>;
   mutations: Map<string | undefined, Set<string>>;
-  inline: number;
+  inline: Set<string | undefined>;
+  literals: Map<string, Counts>;
 }
 
 function inspect(ts: typeof TS, file: string, source: Buffer, label: ReturnType<typeof labels>,
@@ -85,11 +86,13 @@ function inspect(ts: typeof TS, file: string, source: Buffer, label: ReturnType<
   const ast = ts.createSourceFile(file, source.toString(), ts.ScriptTarget.Latest, true);
   const patterns = counts();
   const imports = new Set<string>();
-  const registrations = new Map<string, string | undefined>();
+  const registrations = new Map<string, Set<string>>();
   const mutations = new Map<string | undefined, Set<string>>();
-  const bindings = new Map<string, TS.Expression>();
-  let inline = 0;
-  const result = () => ({ hash: createHash('sha256').update(source).digest('hex'), patterns, imports, registrations, mutations, inline });
+  let bindings = new Map<string, TS.Expression>();
+  const inline = new Set<string | undefined>();
+  const literals = new Map<string, Counts>();
+  const literalTargets = new Map<TS.Node, string>();
+  const result = () => ({ hash: createHash('sha256').update(source).digest('hex'), patterns, imports, registrations, mutations, inline, literals });
   if ((ast as TS.SourceFile & { parseDiagnostics: TS.Diagnostic[] }).parseDiagnostics.length) {
     issue('parse');
     return result();
@@ -109,13 +112,23 @@ function inspect(ts: typeof TS, file: string, source: Buffer, label: ReturnType<
     if (seen.has(node)) return;
     seen.add(node);
     const ref = dependency(node);
-    if (ref) registrations.set(ref, target);
-    else if (ts.isIdentifier(node) && bindings.has(node.text)) register(bindings.get(node.text)!, target, seen);
+    if (ref) {
+      if (!registrations.has(ref)) registrations.set(ref, new Set());
+      if (target) registrations.get(ref)!.add(target);
+    } else if (ts.isIdentifier(node) && bindings.has(node.text)) register(bindings.get(node.text)!, target, seen);
     else if (ts.isCallExpression(node)) node.arguments.forEach(arg => register(arg, target, seen));
-    else if (ts.isObjectLiteralExpression(node) || ts.isPropertyAccessExpression(node) || ts.isElementAccessExpression(node)) inline++;
+    else if (ts.isObjectLiteralExpression(node) || ts.isPropertyAccessExpression(node) || ts.isElementAccessExpression(node)) inline.add(target);
+  }
+  function registerForms(value: TS.ObjectLiteralExpression) {
+    for (const p of value.properties) {
+      if (key(p).startsWith('_')) continue;
+      if (ts.isPropertyAssignment(p)) register(p.initializer, key(p));
+      if (ts.isShorthandPropertyAssignment(p)) register(p.name, key(p));
+    }
   }
   function formTarget(node: TS.Expression) {
     let nested = false;
+    let fields = false;
     while (ts.isPropertyAccessExpression(node) || ts.isElementAccessExpression(node)) {
       const base = node.expression;
       if (ts.isPropertyAccessExpression(base) && base.name.text === 'forms') {
@@ -123,9 +136,12 @@ function inspect(ts: typeof TS, file: string, source: Buffer, label: ReturnType<
           : ts.isStringLiteralLike(node.argumentExpression) ? node.argumentExpression.text : undefined;
         return { target, nested };
       }
+      if (ts.isPropertyAccessExpression(node) ? node.name.text === 'fields'
+          : ts.isStringLiteralLike(node.argumentExpression) && node.argumentExpression.text === 'fields') fields = true;
       nested = true;
       node = base;
     }
+    if (fields) return { target: undefined, nested: true };
   }
   function mutation(target: string | undefined, values: readonly TS.Expression[]) {
     const refs = new Set<string>();
@@ -140,13 +156,33 @@ function inspect(ts: typeof TS, file: string, source: Buffer, label: ReturnType<
       else if (ts.isCallExpression(node)) node.arguments.forEach(collect);
       else ts.forEachChild(node, collect);
     }
-    values.forEach(collect);
+    for (const value of values) {
+      if (target && ts.isObjectLiteralExpression(value)) literalTargets.set(value, target);
+      collect(value);
+    }
     if (!refs.size) return;
     if (!target) issue('dynamicMutationTarget');
     if (!mutations.has(target)) mutations.set(target, new Set());
     for (const ref of refs) mutations.get(target)!.add(ref);
   }
-  function visit(node: TS.Node) {
+  function visit(node: TS.Node, output = patterns) {
+    const target = literalTargets.get(node);
+    if (target) {
+      if (!literals.has(target)) literals.set(target, counts());
+      output = literals.get(target)!;
+    }
+    if (ts.isSourceFile(node) || ts.isBlock(node)) {
+      const outer = bindings;
+      bindings = new Map(outer);
+      for (const statement of node.statements) {
+        if (ts.isVariableStatement(statement)) for (const decl of statement.declarationList.declarations) {
+          if (ts.isIdentifier(decl.name) && decl.initializer) bindings.set(decl.name.text, decl.initializer);
+        }
+      }
+      ts.forEachChild(node, child => visit(child, output));
+      bindings = outer;
+      return;
+    }
     const ref = dependency(node);
     if (ref === '') issue('dynamicRequire');
     if (ref?.startsWith('.')) imports.add(ref);
@@ -158,7 +194,9 @@ function inspect(ts: typeof TS, file: string, source: Buffer, label: ReturnType<
     }
     if (ts.isBinaryExpression(node) && node.operatorToken.kind >= ts.SyntaxKind.FirstAssignment && node.operatorToken.kind <= ts.SyntaxKind.LastAssignment) {
       const lhs = node.left.getText(ast);
-      if (lhs === 'module.exports.form' && ts.isPropertyAccessExpression(node.right)) inline++;
+      if (/^config\/[^/]+\.js$/.test(file) && ['module.exports.forms', 'exports.forms'].includes(lhs)
+          && ts.isObjectLiteralExpression(node.right)) registerForms(node.right);
+      if (lhs === 'module.exports.form' && ts.isPropertyAccessExpression(node.right)) inline.add(undefined);
       if (/^index\.[jt]s$/.test(file) && !/^module\.exports$/.test(lhs)) add(patterns, 'indexAssignments');
       const dest = formTarget(node.left);
       if (dest && !dest.nested) register(node.right, dest.target);
@@ -168,53 +206,42 @@ function inspect(ts: typeof TS, file: string, source: Buffer, label: ReturnType<
       const name = key(node);
       const value = node.initializer;
       const literal = ts.isStringLiteralLike(value) ? value.text : undefined;
-      if (['subscribe', 'publish', 'disabledExpression', 'visibilityCriteria'].includes(name)) add(patterns, name);
-      if (name === 'forms' && ts.isObjectLiteralExpression(value)) {
-        for (const p of value.properties) {
-          if (key(p).startsWith('_')) continue;
-          if (ts.isPropertyAssignment(p)) register(p.initializer, key(p));
-          if (ts.isShorthandPropertyAssignment(p)) register(p.name, key(p));
-        }
-      }
+      if (['subscribe', 'publish', 'disabledExpression', 'visibilityCriteria'].includes(name)) add(output, name);
+      if (name === 'forms' && ts.isObjectLiteralExpression(value)) registerForms(value);
       if (name === 'publish' && ts.isObjectLiteralExpression(value)) {
         for (const event of value.properties) {
-          if (key(event) !== 'fields') add(patterns, 'publishEvent.' + label('event', key(event)));
-          if (key(event) === 'fields') add(patterns, 'publish.fields');
+          if (key(event) !== 'fields') add(output, 'publishEvent.' + label('event', key(event)));
+          if (key(event) === 'fields') add(output, 'publish.fields');
           else if (ts.isPropertyAssignment(event) && ts.isObjectLiteralExpression(event.initializer)
-              && event.initializer.properties.some(p => key(p) === 'fields')) add(patterns, 'publish.fields');
+              && event.initializer.properties.some(p => key(p) === 'fields')) add(output, 'publish.fields');
         }
       }
       if (name === 'subscribe' && ts.isObjectLiteralExpression(value)) {
         for (const src of value.properties) {
           if (ts.isPropertyAssignment(src) && ts.isObjectLiteralExpression(src.initializer)) {
-            for (const event of src.initializer.properties) add(patterns, 'event.' + label('event', key(event)));
+            for (const event of src.initializer.properties) add(output, 'event.' + label('event', key(event)));
           }
         }
       }
-      if (name === 'service' && literal) add(patterns, 'service.' + label('service', literal));
-      if (name === 'action' && !literal) add(patterns, 'dynamicAction');
+      if (name === 'service' && literal) add(output, 'service.' + label('service', literal));
+      if (name === 'action' && !literal) add(output, 'dynamicAction');
       if (name === 'action' && literal) {
-        add(patterns, 'action.' + label('action', literal));
-        if (literal.includes('.')) add(patterns, 'service.' + label('service', literal.split('.')[0]));
-        if (literal.startsWith('setRequired')) add(patterns, 'setRequired*');
-        if (standard.action.has(literal) && literal.endsWith('runTemplate')) add(patterns, 'runTemplate');
+        add(output, 'action.' + label('action', literal));
+        if (literal.includes('.')) add(output, 'service.' + label('service', literal.split('.')[0]));
+        if (literal.startsWith('setRequired')) add(output, 'setRequired*');
+        if (standard.action.has(literal) && literal.endsWith('runTemplate')) add(output, 'runTemplate');
       }
-      if (name === 'compClass' && literal) add(patterns, 'compClass.' + label('class', literal));
+      if (name === 'compClass' && literal) add(output, 'compClass.' + label('class', literal));
       if (name === 'class' && literal) {
         const id = label('class', literal);
-        add(patterns, 'class.' + id);
+        add(output, 'class.' + id);
         const comp = ts.isObjectLiteralExpression(node.parent) && node.parent.properties.find(p => key(p) === 'compClass');
         const component = comp && ts.isPropertyAssignment(comp) && ts.isStringLiteralLike(comp.initializer)
           ? comp.initializer.text : '';
-        if (!mapped.get(literal)?.includes(component)) add(patterns, 'unmapped.' + id);
+        if (!mapped.get(literal)?.includes(component)) add(output, 'unmapped.' + id);
       }
     }
-    ts.forEachChild(node, visit);
-  }
-  for (const statement of ast.statements) {
-    if (ts.isVariableStatement(statement)) for (const decl of statement.declarationList.declarations) {
-      if (ts.isIdentifier(decl.name) && decl.initializer) bindings.set(decl.name.text, decl.initializer);
-    }
+    ts.forEachChild(node, child => visit(child, output));
   }
   visit(ast);
   return result();
@@ -229,6 +256,7 @@ export function audit(roots: string[], redact = false) {
   const label = labels(redact);
   const inventory = counts(), errors = counts(), unique = counts(), expanded = counts();
   const details: string[] = [];
+  const literalHashes = new Set<string>();
   const hashes = new Set<string>();
   const report = { inventory, unique, expanded, errors, ...(redact ? {} : { details }) };
   for (const root of [...new Set(roots.map(r => path.resolve(r)))].sort()) {
@@ -285,12 +313,20 @@ export function audit(roots: string[], redact = false) {
     add(inventory, 'hooks');
     const forms = new Set<string>();
     const edges = new Map<string, string[]>();
-    const targets = new Map<string, string>();
+    const targets = new Map<string, Set<string>>();
+    function associate(target: string | undefined, file: string) {
+      if (!target) return;
+      if (!targets.has(target)) targets.set(target, new Set());
+      targets.get(target)!.add(file);
+    }
     const mutations: [string | undefined, string][] = [];
     const candidates = new Set<string>();
     for (const [file, info] of modules) {
       if (formFile.test(file)) candidates.add(file);
-      if (info.inline && (formFile.test(file) || /^(config\/forms?|index)\.[jt]s$/.test(file))) forms.add(file);
+      if (info.inline.size && (formFile.test(file) || /^(config\/[^/]+|index)\.[jt]s$/.test(file))) {
+        forms.add(file);
+        for (const target of info.inline) associate(target, file);
+      }
       const children: string[] = [];
       edges.set(file, children);
       for (const ref of info.imports) {
@@ -308,19 +344,29 @@ export function audit(roots: string[], redact = false) {
             fragment = true;
           }
         }
-        const target = info.registrations.get(ref);
-        if (target) targets.set(target, child);
+        for (const target of info.registrations.get(ref) ?? []) associate(target, child);
         if (!info.registrations.has(ref) && !fragment) children.push(child);
         if (info.registrations.has(ref) || (/^config\/forms?\.[jt]s$/.test(file)
-            && !info.inline && !info.registrations.size && formFile.test(child))) forms.add(child);
+            && !info.inline.size && !info.registrations.size && formFile.test(child))) forms.add(child);
       }
     }
     // External and computed targets have no local root. Traverse their union once.
     const unattached = new Set<string>();
     for (const [target, child] of mutations) {
-      const form = target && targets.get(target);
-      if (form) edges.get(form)!.push(child);
+      const roots = target && targets.get(target);
+      if (roots) for (const form of roots) edges.get(form)!.push(child);
       else unattached.add(child);
+    }
+    // Count literals by their source bytes, independently of the mutated form's hash.
+    for (const info of modules.values()) {
+      for (const [target, patterns] of info.literals) {
+        const roots = targets.get(target);
+        if (!roots) continue;
+        const key = info.hash + target;
+        if (!literalHashes.has(key)) merge(unique, patterns);
+        literalHashes.add(key);
+        for (const form of roots) merge(expanded, patterns);
+      }
     }
     const usage = new Map<string, number>();
     function expand(pending: string[], seen = new Set<string>()) {
@@ -395,6 +441,10 @@ export function registerAudit(program: Command) {
       }
     });
   if (process.argv.includes('--redact')) {
+    process.stdout.on('error', (error: NodeJS.ErrnoException) => {
+      process.exitCode = 1;
+      if (error.code !== 'EPIPE') process.stderr.write('Migration audit output failed.\n');
+    });
     const writeErr = () => process.stderr.write('Invalid migration audit arguments.\n');
     program.configureOutput({ writeErr });
     command.configureOutput({ writeErr });

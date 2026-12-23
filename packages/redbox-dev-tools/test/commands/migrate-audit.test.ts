@@ -126,6 +126,64 @@ describe('migrate-audit', function () {
     assert.doesNotMatch(JSON.stringify(r), /Private/);
   });
 
+  it('redacts asynchronous stdout errors when the reader exits', () => {
+    const result = spawnSync('bash', ['-o', 'pipefail', '-c', '"$@" | true', 'audit',
+      process.execPath, '-r', require.resolve('ts-node/register'), path.resolve(__dirname, '../../src/cli.ts'),
+      'migrate-audit', '--redact', './PrivateMissing'], {
+      cwd: root, encoding: 'utf8', env: { ...process.env, TS_NODE_TRANSPILE_ONLY: 'true',
+        TS_NODE_PROJECT: path.resolve(__dirname, '../../tsconfig.json') }
+    });
+    assert.equal(result.status, 1);
+    assert.equal(result.stderr, '');
+  });
+
+  it('counts local fragments inserted through iterator aliases once per hook', () => {
+    write('index.js', `function initialize() {
+      const tab = _.cloneDeep(require('./form-config/tab'));
+      Object.values(cfg.forms).forEach(form => {
+        form.fields.splice(0, 0, tab);
+        form.definition.fields.push(tab);
+        form.fields[1] = tab;
+      });
+    }`);
+    write('form-config/tab.js', "module.exports = {action:'setProp'};");
+    const r = audit([root]);
+    assert.equal(r.errors.dynamicMutationTarget, 3);
+    assert.equal(r.inventory.unreferenced, undefined);
+    assert.equal(r.expanded['action.setProp'], 1);
+  });
+
+  it('keeps inline and repeated imported keys as mutation targets', () => {
+    write('config/form.js', `const b = require('../form-config/b');
+      module.exports = {forms: {a: {fields: []}, b, alias: b}};`);
+    write('form-config/b.ts', "module.exports = require('./tab');");
+    write('form-config/tab.js', "module.exports = {action:'setProp'};");
+    write('index.js', `cfg.forms.a.fields.push(require('./form-config/tab'));
+      cfg.forms.b.fields.push({action:'updateVisibility'});
+      cfg.forms.alias.fields.push({action:'updateVisibility'});`);
+    const r = audit([root]);
+    assert.equal(r.expanded['action.setProp'], 2);
+    assert.equal(r.expanded['action.updateVisibility'], 2);
+  });
+
+  it('counts only mutation literals on known targets from index code', () => {
+    write('index.js', `cfg.forms.PrivateA.fields.push({action:'setVisibility'});
+      cfg.forms.unknown.fields.push({action:'setVisibility'});
+      const other = {action:'setVisibility'};`);
+    const r = audit([root]);
+    assert.equal(r.unique['action.setVisibility'], 2);
+    assert.equal(r.expanded['action.setVisibility'], 3);
+  });
+
+  it('recognises inline forms in other legacy config exports', () => {
+    write('config/client.js', "module.exports = {forms: {a: {fields: [{action:'setProp'}]}}};");
+    const r = audit([root]);
+    assert.equal(r.inventory.registeredFormModules, 3);
+    assert.equal(r.expanded['action.setProp'], 1);
+    write('config/client.js', "module.exports.forms = {a: {fields: [{action:'setProp'}]}};");
+    assert.equal(audit([root]).expanded['action.setProp'], 1);
+  });
+
   it('fails closed for swallowed flags and parent parser errors', () => {
     const before = snapshot();
     for (const args of [
