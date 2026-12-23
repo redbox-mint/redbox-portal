@@ -261,7 +261,7 @@ describe('migration verification and contracts', () => {
       driver: { changed: [] },
       missing: { changed: [] },
     };
-    form.fields.push({ name: 'driver', subscribe: { contact: { changed: [] } } });
+    form.fields.push({ definition: { name: 'driver', subscribe: { contact: { changed: [] } } } });
     const graph = new LegacyFormGraph(form);
     const driver = graph.resolve('driver', 'view')[0];
     assert.equal(graph.resolve('contact', 'view').length, 0);
@@ -289,7 +289,9 @@ describe('migration verification and contracts', () => {
     assert(!MigrationOverridesSchema.safeParse({ version: 1, typo: true }).success);
     assert(MigrationOverridesSchema.safeParse({ version: 1, expressions: { '/a': { visibility: 'true' } } }).success);
     const cycle = new LegacyFormGraph({
-      fields: ['a', 'b', 'b'].map(name => ({ name, subscribe: { a: { change: [] }, b: { change: [] } } })),
+      fields: ['a', 'b', 'b'].map(name => ({
+        definition: { name, subscribe: { a: { change: [] }, b: { change: [] } } },
+      })),
     });
     assert([...cycle.diagnostics('edit').values()].includes('Dependency cycle'));
     assert([...cycle.diagnostics('edit').values()].includes('Ambiguous source'));

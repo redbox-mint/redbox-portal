@@ -13,7 +13,7 @@ type Config = Record<string, any>;
 // FieldBase.getEventEmitter resolves dotted control paths (also Mongo-escaped).
 // Its onValueUpdate output exists but needs a valueChanges publisher.
 const controlChanges = (event: string) => event.replaceAll('_$_', '.') === 'formModel.valueChanges';
-const def = (f: LegacyField) => ({ ...f.raw, ...f.raw.definition });
+const def = (f: LegacyField) => ({ ...f.raw, ...f.raw.definition, publish: f.raw.definition?.publish });
 export const publishesChanges = (source: LegacyField, event: string) =>
   // RelatedObjectSelectorField.setValue patches silently. Only relatedObjectSelected is emitted.
   source.raw.class !== 'RelatedObjectSelectorField' &&
@@ -65,6 +65,7 @@ function groupRows(config: Config, old: string) {
   return `[$map($out,function($r,$i){$i=0 and $type(${old}[0])="object" and ($r=null or $type($r)="object") ? $merge([${old}[0],$r=null ? {} : $r]) : ${create}})]`;
 }
 function binding(f: LegacyField) {
+  if (f.unmatchedGroup) throw Error('Unsupported standalone groupName');
   const matches = f.bindings.filter(b => !b.companion);
   if (matches.length !== 1 || f.repeatableDescendant || !f.modes.includes('edit'))
     throw Error('Missing, ambiguous, view-only or row-scoped binding');
@@ -338,7 +339,7 @@ export function synthesisePipelines(
     )
       throw Error('Value override would discard the conditional required predicate for ' + t.name);
     try {
-      if (adjustsRange(t.raw, actions)) {
+      if (adjustsRange(t.raw, actions, graph.arraySource(e.source, t))) {
         if (e.event === 'onValueUpdate') checkChangeSource(resolve(e), e.event, false);
         throw Error('Unsupported DateTime adjustStartRange');
       }

@@ -17,6 +17,91 @@ async function migrate(fields: any[], options: any = {}, overrides: any = { vers
   return { form, graph: visitor.graph, report: migrationReport(visitor.graph, overrides) };
 }
 describe('Phase 3 v4.6.1 validation and components', () => {
+  it('ignores outer subscriptions and publishers when deciding whether to remove required', async () => {
+    const load = { form: { onFormLoaded: [{ action: 'publishValueLoaded' }] } };
+    for (const action of ['setRequired', 'setVisibility']) {
+      const subscribe = { driver: { onValueLoaded: [{ action }], formModel_$_valueChanges: [{ action }] } };
+      const target = { required: true, ...(action === 'setVisibility' && { visibilityCriteria: 'show' }) };
+      for (const fields of [
+        [text('driver', { subscribe: load }), { ...text('answer', target), subscribe }],
+        [{ ...text('driver'), subscribe: load }, text('answer', { ...target, subscribe })],
+      ]) {
+        const { form, report } = await migrate(fields);
+        assert(form.componentDefinitions[1].model.config.validators.some((v: any) => v.class === 'required'));
+        assert(
+          report.rules.some(
+            r => r.status === 'unsupported' && !r.weakensValidation && r.reason.includes('not executed in v4')
+          )
+        );
+      }
+    }
+    const { graph, report } = await migrate([
+      { ...text('driver'), publish: { onValueUpdate: { modelEventSource: 'valueChanges' } } },
+    ]);
+    assert.equal(graph.fields.get('/fields/0')?.publishesValueUpdate, false);
+    assert.match(report.rules[0].reason, /not executed in v4/);
+  });
+  it('reacts to arrays of void results unless the whole array is passed to the action', async () => {
+    for (const dataAsArray of [true, false]) {
+      const subscribe = { driver: { formModel_$_valueChanges: [{ action: 'setVisibility', dataAsArray }] } };
+      const { report } = await migrate([
+        {
+          class: 'RepeatableContainer',
+          compClass: 'RepeatableTextfieldComponent',
+          definition: { name: 'driver', fields: [text('entry')] },
+        },
+        { class: 'DateTime', definition: { name: 'end', adjustStartRange: true, subscribe } },
+      ]);
+      assert.equal(
+        report.rules.some(r => r.weakensValidation && r.reason.includes('adjustStartRange')),
+        !dataAsArray
+      );
+    }
+  });
+  it('leaves controls editable where v4 ignored readOnly', async () => {
+    for (const name of ['TextArea', 'DateTime', 'VocabField']) {
+      const { form, report } = await migrate([
+        {
+          class: name,
+          definition: { name: 'answer', readOnly: true, sourceType: 'query', vocabQueryId: 'lookup-contributor' },
+        },
+      ]);
+      assert(!form.componentDefinitions[0].component.config.readonly);
+      assert(report.rules.some(r => !r.weakensValidation && r.reason.includes('ignored readOnly')));
+    }
+  });
+  it('reports unsupported radio readOnly', async () => {
+    const { report } = await migrate([
+      {
+        class: 'SelectionField',
+        compClass: 'SelectionFieldComponent',
+        definition: { name: 'choice', controlType: 'radio', readOnly: true, options: [{ value: 'yes', label: 'Yes' }] },
+      },
+    ]);
+    assert(report.rules.some(r => r.reason.includes('Unsupported readOnly on SelectionField')));
+  });
+  it('reports zero-row options and only blocks them for validated rows', async () => {
+    for (const key of ['allowZeroRows', 'hideWhenZeroRows']) {
+      for (const required of [true, false]) {
+        const { report } = await migrate([
+          {
+            class: 'RepeatableContainer',
+            compClass: 'RepeatableTextfieldComponent',
+            definition: {
+              name: 'rows',
+              [key]: true,
+              minimumEntries: 1,
+              maximumEntries: 0,
+              fields: [text('entry', { required })],
+            },
+          },
+        ]);
+        const issue = report.rules.find(r => r.reason.includes(key));
+        assert(issue && !issue.reason.includes('limits'));
+        assert.equal(!!issue.weakensValidation, required);
+      }
+    }
+  });
   it('keeps a saved true load live when a Toggle has no update publisher', async () => {
     const source = {
       class: 'Toggle',

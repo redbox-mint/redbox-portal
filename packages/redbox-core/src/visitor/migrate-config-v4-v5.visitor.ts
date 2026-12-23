@@ -1,7 +1,7 @@
 import { migrateSaveOperations } from './migration-save';
 import { reusableFormDefinitions } from '../config/reusableFormDefinitions.config';
 import { legacyRoles, synthesiseRules } from './migration-rules';
-import { validatedRows, legacyModes, LegacyFormGraph, MigrationOverrides } from './migration-contracts';
+import { requiresRow, validatedRows, legacyModes, LegacyFormGraph, MigrationOverrides } from './migration-contracts';
 import { cloneDeep as _cloneDeep, get as _get, isEmpty } from 'lodash';
 import {
   FormConfig,
@@ -793,27 +793,36 @@ export class MigrationV4ToV5FormConfigVisitor extends FormConfigVisitor {
     synthesiseRules(this.graph, this.migratedFields, this.v5FormConfig, this.overrides, new FormOverride(this.logger));
 
     migrateSaveOperations(this.graph, this.migratedFields, this.v5FormConfig, this.overrides);
-    for (const { path, raw } of this.graph.fields.values()) {
+    for (const { path, raw, unmatchedGroup } of this.graph.fields.values()) {
       const id = path + '/component';
       if (omitted(path) && !this.graph.validationGaps.has(path)) continue;
-      const issues = ['viewOnly', 'editOnly'].filter(key => Object.hasOwn(raw.definition ?? {}, key))
+      const issues = ['viewOnly', 'editOnly']
+        .filter(key => Object.hasOwn(raw.definition ?? {}, key))
         .map(key => 'Unsupported definition.' + key + ' ignored. Only outer mode flags apply');
       if (!['ContributorField', 'RepeatableContributor'].includes(raw.class) && !isEmpty(raw.definition?.roles))
         issues.push('Unsupported definition.roles ignored for access. Only outer roles restrict access');
       const component = this.migratedFields.get(path)?.component;
       const d = raw.definition ?? {};
+      if (unmatchedGroup) {
+        issues.push('Standalone groupName is missing from the migrated model path');
+        this.graph.validationGaps.add(path);
+      }
       if (d.readOnly) {
-        const supported = [SimpleInputComponentName, TextAreaComponentName, DateInputComponentName, TypeaheadInputComponentName];
-        if (component?.config && supported.some(name => name === component.class)) {
+        if (raw.class === 'TextField' && component?.config) {
           Object.assign(component.config, { readonly: true });
+        } else if (['TextArea', 'DateTime', 'VocabField'].includes(raw.class)) {
+          issues.push('v4 ignored readOnly on ' + raw.class);
         } else issues.push('Unsupported readOnly on ' + raw.class);
       }
       if (/Repeatable/.test([raw.class, raw.compClass].join(' '))) {
-        const limits = ['minimumEntries', 'maximumEntries'].filter(key => d[key] != null);
-        const skipsRow = d.allowZeroRows && validatedRows(raw);
+        const limits = ['minimumEntries', 'maximumEntries'].filter(key => d[key] > (key === 'minimumEntries' ? 1 : 0));
+        const zeroFlags = ['allowZeroRows', 'hideWhenZeroRows'].filter(key => d[key]);
         if (limits.length) issues.push('Unsupported repeatable limits: ' + limits.join(', '));
-        if (skipsRow) issues.push('allowZeroRows may skip the initial validated row required in v4');
-        if (limits.length || skipsRow) this.graph.validationGaps.add(path);
+        if (zeroFlags.length) issues.push('Unsupported repeatable options: ' + zeroFlags.join(', '));
+        const initialRow = !d.allowZeroRows && d.fields?.some(requiresRow);
+        if (initialRow) issues.push('Empty or missing collections bypass required validation on the initial v4 row');
+        if (limits.length || initialRow || (zeroFlags.length && validatedRows(raw)))
+          this.graph.validationGaps.add(path);
       }
       if (!issues.length) continue;
       const reason = issues.join('. ');
@@ -2935,7 +2944,11 @@ export class MigrationV4ToV5FormConfigVisitor extends FormConfigVisitor {
       }
       const angularComponentsJsonPointer = tokens.join('/');
       const companion = this.companions.has(item);
-      if (!companion) this.migratedFields.set(field.path, item);
+      if (!companion) {
+        this.migratedFields.set(field.path, item);
+        const group = field.raw.definition?.groupName;
+        if (group && dataModel.at(-2) !== group && !field.repeatableDescendant) field.unmatchedGroup = true;
+      }
       if (item.component.class === ReusableComponentName) {
         const expanded = new FormOverride(this.logger).applyOverridesReusable(
           [item as AvailableFormComponentDefinitionFrames], reusableFormDefinitions

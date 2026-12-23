@@ -22,7 +22,7 @@ type Config = Record<string, any>;
 const modeData = '$exists(runtimeContext.record.metadata) ? runtimeContext.record.metadata : formData';
 const oidGate = /^<%[-=]\s*_\.isEmpty\(\s*relatedRecordId\s*\)\s*%>$/;
 const primary = (f: LegacyField) => f.bindings.find(b => !b.companion);
-const definition = (f: LegacyField) => ({ ...f.raw, ...f.raw.definition });
+const definition = (f: LegacyField) => ({ ...f.raw, ...f.raw.definition, publish: f.raw.definition?.publish });
 function ancestors(graph: LegacyFormGraph, field: LegacyField) {
   const result = [field];
   let path = field.path;
@@ -66,7 +66,9 @@ export function synthesiseRules(
   overrides: MigrationOverrides,
   reusable: FormOverride
 ) {
-  const rules = migrationReport(graph, { version: 1 }, true).rules;
+  const rules = migrationReport(graph, { version: 1 }, true).rules.filter(
+    r => !/\/fields\/\d+\/(subscribe|publish)\//.test(r.id)
+  );
   const pipelines = synthesisePipelines(graph, components, form, rules, overrides, f => eligibilityFor(graph, f));
   // FieldBase.setVisibility changes only the target control. Repeatable overrides need separate handling.
   const validated = new Set<LegacyField>();
@@ -117,7 +119,7 @@ export function synthesiseRules(
     if (typeof initial === 'boolean' && item.component.config?.type !== 'hidden') {
       for (const part of [item.component, item.layout]) if (part) (part.config ??= {}).visible = initial;
     }
-    if (field.repeatableDescendant) continue;
+    if (field.repeatableDescendant || field.unmatchedGroup) continue;
     for (const kind of ['visibility', 'disabled'] as const) {
       const visible = kind === 'visibility';
       const relevant = owned.filter(r =>
@@ -137,6 +139,7 @@ export function synthesiseRules(
           key === 'this' ? [field] : graph.eventSources(key, field.modes.includes('edit') ? 'edit' : 'view');
         const source = matches[0],
           b = source && primary(source);
+        if (source?.unmatchedGroup) throw Error('Unsupported standalone groupName');
         if (matches.length !== 1 || !b?.dataModel.length || source.repeatableDescendant)
           throw Error('Missing, ambiguous or row-scoped source');
         if (ancestors(graph, source).some(a => !a.modes.includes('view') || legacyRoles(a.raw).length))
@@ -298,6 +301,7 @@ export function synthesiseRules(
             b = primary(driver);
           if (
             !b?.dataModel.length ||
+            driver.unmatchedGroup ||
             driver.repeatableDescendant ||
             driver.modes.length !== 2 ||
             !field.modes.includes('edit') ||
@@ -732,7 +736,7 @@ function gateValidators(
   for (const v of validators) {
     const name = v?.class ?? v;
     try {
-      if (!b?.dataModel.length || !config) throw Error();
+      if (f.unmatchedGroup || !b?.dataModel.length || !config) throw Error();
       let test: string;
       if (name === 'required' && f.raw.class === 'VocabField')
         test = '$type($v) = "object" ? $count($keys($v)) > 0 : $size > 0';

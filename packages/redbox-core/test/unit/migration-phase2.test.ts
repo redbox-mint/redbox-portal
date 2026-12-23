@@ -84,7 +84,7 @@ describe('Phase 2 v4.6.1 ordered subscriptions', () => {
       [[{ value: 'bad', checked: true }]]
     );
   });
-  it('accounts for publishers after visibility synthesis at either subscription location', async () => {
+  it('accounts for publishers after visibility synthesis only for definition subscriptions', async () => {
     const event = 'formModel_$_valueChanges';
     const driver = text('driver', { publish: { [event]: { modelEventSource: 'valueChanges' } } });
     const subscribe = { driver: { [event]: [{ action: 'setVisibility' }] } };
@@ -92,7 +92,7 @@ describe('Phase 2 v4.6.1 ordered subscriptions', () => {
       const target = text('out', { visibilityCriteria: 'yes', ...(!top && { subscribe }) });
       const { rules } = await migrate([driver, { ...target, ...(top && { subscribe }) }]);
       assert(
-        rules.every(r => r.status === 'converted'),
+        rules.every(r => r.status === (top ? 'unsupported' : 'converted')),
         JSON.stringify(rules)
       );
     }
