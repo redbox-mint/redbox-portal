@@ -67,6 +67,7 @@ export async function verifyMigrationTemplates(templates: TemplateCompileInput[]
 export class MigrationTemplateVisitor extends TemplateFormConfigVisitor {
   private readonly staticPointers = new Set<string>();
   private readonly repeatablePointers: (string | null)[][] = [];
+  private readonly repeatableModelPointers: (string | null)[][] = [];
   private readonly rowOffsets: number[] = [];
   private readonly logicalReferences = new Set<string>();
   private readonly references = new Set<string>();
@@ -81,6 +82,7 @@ export class MigrationTemplateVisitor extends TemplateFormConfigVisitor {
         const path: (string | null)[] = [...tokens];
         for (const offset of [...this.rowOffsets].reverse()) path.splice(offset, 0, null);
         this.repeatablePointers.push(path);
+        if (item.model) this.repeatableModelPointers.push(path);
       } else {
         this.staticPointers.add(pointer);
       }
@@ -136,9 +138,9 @@ export class MigrationTemplateVisitor extends TemplateFormConfigVisitor {
     await super.extractBehaviours(behaviours);
   }
 
-  private matchesRow(pointer: string) {
+  private matchesRow(pointer: string, paths = this.repeatablePointers) {
     const tokens = pointer.split('/');
-    return this.repeatablePointers.some(
+    return paths.some(
       path =>
         path.length === tokens.length &&
         path.every((token, index) => (token === null ? /^(0|[1-9]\d*)$/.test(tokens[index]) : token === tokens[index]))
@@ -152,7 +154,7 @@ export class MigrationTemplateVisitor extends TemplateFormConfigVisitor {
       }
     }
     for (const pointer of this.logicalReferences) {
-      if (this.matchesRow(pointer)) continue;
+      if (this.matchesRow(pointer, this.repeatableModelPointers)) continue;
       if (this.staticPointers.has(pointer)) throw new Error(`Logical target must be repeatable: ${pointer}`);
       throw new Error(`Unresolved component pointer ${pointer}`);
     }

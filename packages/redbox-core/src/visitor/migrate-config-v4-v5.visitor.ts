@@ -658,6 +658,7 @@ export class MigrationV4ToV5FormConfigVisitor extends FormConfigVisitor {
   private v4FormConfig: Record<string, unknown>;
   private v5FormConfig: FormConfigOutline;
 
+  private readonly rowOffsets: { pointer: number; metadata: number }[] = [];
   private mostRecentRepeatableElementTemplatePath: LineagePath | null;
 
   private v4FormPath: LineagePath;
@@ -1083,6 +1084,11 @@ export class MigrationV4ToV5FormConfigVisitor extends FormConfigVisitor {
           : [...this.mostRecentRepeatableElementTemplatePath];
       this.mostRecentRepeatableElementTemplatePath = [...currentFormConfigPath, 'config', 'elementTemplate'];
 
+      const parent = this.formPathHelper.formPath;
+      this.rowOffsets.push({
+        pointer: parent.angularComponentsJsonPointer?.split('/').length ?? 0,
+        metadata: parent.dataModel.length,
+      });
       try {
         const v4FormPathMore = ['definition', 'fields', '0'];
         if (this.shouldOmitLegacyField(v4Field, v4FormPathMore)) {
@@ -1126,6 +1132,7 @@ export class MigrationV4ToV5FormConfigVisitor extends FormConfigVisitor {
         item.config.elementTemplate = formComponent;
       } finally {
         // Restore the previous element template state.
+        this.rowOffsets.pop();
         this.mostRecentRepeatableElementTemplatePath = previousMostRecentRepeatableElementTemplatePath;
       }
     } else {
@@ -2805,9 +2812,17 @@ export class MigrationV4ToV5FormConfigVisitor extends FormConfigVisitor {
 
   protected async populateFormComponent(item: FormComponentDefinitionOutline): Promise<void> {
     const field = this.graph.fields.get('/' + this.v4FormPath.join('/'));
-    const { angularComponentsJsonPointer, dataModel } = this.formPathHelper.formPath;
+    const lineage = this.formPathHelper.formPath;
     await this.formPathHelper.acceptFormComponentDefinition(item);
-    if (field && angularComponentsJsonPointer && !this.reusableOverrides.has(item)) {
+    if (field && lineage.angularComponentsJsonPointer && !this.reusableOverrides.has(item)) {
+      // Use row zero as an example in reports without changing the template lineage.
+      const tokens = lineage.angularComponentsJsonPointer.split('/');
+      const dataModel = [...lineage.dataModel];
+      for (const offset of [...this.rowOffsets].reverse()) {
+        tokens.splice(offset.pointer, 0, '0');
+        dataModel.splice(offset.metadata, 0, 0);
+      }
+      const angularComponentsJsonPointer = tokens.join('/');
       const companion = this.companions.has(item);
       if (item.component.class === ReusableComponentName) {
         const expanded = new FormOverride(this.logger).applyOverridesReusable(
@@ -2824,7 +2839,7 @@ export class MigrationV4ToV5FormConfigVisitor extends FormConfigVisitor {
           });
         }
       } else {
-        field.bindings.push({ pointer: angularComponentsJsonPointer, dataModel: [...dataModel], companion });
+        field.bindings.push({ pointer: angularComponentsJsonPointer, dataModel, companion });
       }
     }
     // this.acceptV4FormConfigPath(item.component, {formConfig: ['component']});

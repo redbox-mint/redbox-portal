@@ -198,6 +198,24 @@ describe('migration verification and contracts', () => {
     assert.equal(companion.companion, true);
     assert.notEqual(heading.pointer, companion.pointer);
   });
+  it('reports indexed component and metadata paths for scalar and grouped rows', async () => {
+    const title = { class: 'TextField', definition: { name: 'title', disabledExpression: 'true' } };
+    const group = {
+      class: 'Container',
+      compClass: 'GenericGroupComponent',
+      definition: { name: 'row', fields: [title] },
+    };
+    for (const row of [title, group]) {
+      const visitor = new MigrationV4ToV5FormConfigVisitor(logger);
+      const rows = { class: 'RepeatableContainer', definition: { name: 'rows', fields: [row] } };
+      await visitor.start({ data: { name: 'sample', fields: [rows] } });
+      const pointer = row === title ? '/rows/0' : '/rows/0/title';
+      assert.deepEqual(visitor.graph.resolve('title', 'edit')[0].bindings, [
+        { pointer, dataModel: row === title ? ['rows', 0] : ['rows', 0, 'title'], companion: false },
+      ]);
+      assert.equal(migrationReport(visitor.graph).rules[0].pointer, pointer);
+    }
+  });
   it('records only the expanded contributor binding', async () => {
     const visitor = new MigrationV4ToV5FormConfigVisitor(logger);
     await visitor.start({
@@ -365,7 +383,18 @@ describe('migration verification and contracts', () => {
               elementTemplate: {
                 name: '',
                 overrides: { formModeClasses: { view: { component: 'GroupComponent' } } },
-                component: { class: 'GroupComponent', config: { componentDefinitions: frame.componentDefinitions } },
+                component: {
+                  class: 'GroupComponent',
+                  config: {
+                    componentDefinitions: [
+                      {
+                        ...frame.componentDefinitions[0],
+                        overrides: { formModeClasses: { view: { component: 'SimpleInputComponent' } } },
+                      },
+                      { name: 'note', component: { class: 'ContentComponent', config: { content: 'Note' } } },
+                    ],
+                  },
+                },
                 model: { class: 'GroupModel', config: {} },
               },
             },
@@ -380,6 +409,20 @@ describe('migration verification and contracts', () => {
     await assert.rejects(verifyLogical('/rows'), /must be repeatable/);
     await verifyLogical('/rows/0');
     await verifyLogical('/rows/0/title');
+    const setNote = (fieldPathKind: string) =>
+      verify({
+        ...repeatable,
+        behaviours: [
+          {
+            condition: '::form.definition.ready',
+            actions: [
+              { class: 'setUIProperty', config: { properties: [{ fieldPathKind, fieldPath: '/rows/0/note' }] } },
+            ],
+          },
+        ],
+      });
+    await setNote('componentJsonPointer');
+    await assert.rejects(setNote('logical'), /Unresolved component pointer/);
     await assert.rejects(verifyLogical('/rows/title'), /Unresolved component pointer/);
     await assert.rejects(verifyLogical('/rows/x/title'), /Unresolved component pointer/);
     await verify({ ...repeatable, behaviours: behaviours({ fieldPath: '/rows' }) });
