@@ -216,8 +216,6 @@ Use **`--redact` for reports you intend to share**. Only built-in labels and all
 - **expanded** walks each registered form module's literal relative `require` dependencies once per module, including shared fragments once per consuming root. Registration detection recognises inline `forms` maps in `config/*.js`, simple aliases, assignments to `.forms[key]`, and form-config imports from config/form.js. Multiple registrations in one inline module count as one root. Nested index assignments and array mutations attach imported fragments and direct object literals to known form targets. For computed, unresolved (including iterator aliases) or external targets, otherwise unreachable dependencies count once per hook. This measures static reachability. It cannot simulate runtime loops, conditional mutations or dynamic imports.
 - **errors** records unreadable inputs, malformed packages, source parse failures, dynamic requires, computed or unresolved mutation targets with imported fragments (`dynamicMutationTarget`) and unresolved relative script imports. Check this section even when the command succeeds. Invalid source files contribute no patterns. The scan skips hidden entries, symlinks, dependencies, tests, build output and coverage.
 
-The source checkout includes a [pinned corpus baseline and reproduction instructions](support/migrate-audit/README.md).
-
 ### `migrate-form-config`
 
 Migrate a legacy v4 JavaScript form config to the v5 TypeScript form framework format.
