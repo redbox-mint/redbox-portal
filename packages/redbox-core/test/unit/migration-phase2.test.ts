@@ -104,6 +104,64 @@ describe('Phase 2 v4.6.1 ordered subscriptions', () => {
       [{ a: ['x'], b: ['y', 'z'] }]
     );
   });
+  it('retains the template row on an empty projection', async () => {
+    await compare([get('names')], [{ names: [] }], { rows: true, old: ['one', 'two'] });
+  });
+  it('keeps singleton array results nested after filtering', async () => {
+    await compare([get('x')], [[{ x: ['abc'] }], [{}, { x: ['abc'] }], [{ x: ['a'] }, { x: ['b'] }]]);
+  });
+  it('diagnoses a silent assignment to a valueChanges publisher', async () => {
+    const { rules, form } = await migrate([
+      text('a'),
+      text('b', {
+        subscribe: { a: { changed: [get('b')] } },
+        publish: { changed: { modelEventSource: 'valueChanges' } },
+      }),
+      text('c', { subscribe: { b: { changed: [get('c')] } } }),
+    ]);
+    assert.ok(rules.some(r => r.status === 'unsupported' && /Silent v4 assignment/.test(r.reason)));
+    assert.equal(form.componentDefinitions[1].expressions?.length ?? 0, 0);
+  });
+  it('diagnoses contributor projections that need split names', async () => {
+    const { rules } = await migrate([
+      text('driver'),
+      {
+        class: 'RepeatableContributor',
+        compClass: 'RepeatableContributorComponent',
+        definition: {
+          name: 'creators',
+          fields: [{ class: 'ContributorField', definition: { splitNames: true } }],
+          subscribe: { driver: { changed: [get('creators')] } },
+        },
+      },
+    ]);
+    assert.ok(
+      rules.some(r => r.status === 'unsupported' && /setMissingFields/.test(r.reason)),
+      JSON.stringify(rules)
+    );
+  });
+  it('matches empty setProp translations and rejects unresolved keys', async () => {
+    await compare([{ action: 'setProp', valueSet: true }], [false, true, 0, '', 'ok', { value: false }]);
+    await compare([{ action: 'setProp', valueCase: [{ val: 'a', set: false }] }], ['a']);
+    const { form } = await migrate([
+      text('driver'),
+      text('out', {
+        subscribe: { driver: { changed: [{ action: 'setProp', valueSet: true }] } },
+      }),
+    ]);
+    const template = form.componentDefinitions[1].expressions[0].config.template;
+    await assert.rejects(evaluate(template, { formData: { driver: '@key' } }), { message: /translation key/ });
+    for (const variant of [
+      { valueCase: [{ val: 'a', set: '@key' }] },
+      { valueTest: ['a'], props: [{ key: 'value', val: '@key' }] },
+    ]) {
+      const { rules } = await migrate([
+        text('driver'),
+        text('out', { subscribe: { driver: { changed: [{ action: 'setProp', ...variant }] } } }),
+      ]);
+      assert.ok(rules.some(r => r.status === 'unsupported' && /translation key/.test(r.reason)));
+    }
+  });
   it('merges whole arrays with duplicate suppression and blank-row reuse', async () => {
     await compare(
       [
@@ -116,7 +174,10 @@ describe('Phase 2 v4.6.1 ordered subscriptions', () => {
           includeFieldInFnCall: true,
         },
       ],
-      [[{ id: 'a', title: 'A' }, { id: 'a', title: 'B' }, null, { id: 'b', title: 'C' }]],
+      [
+        [[{ id: 1, title: 'one' }], [{ id: 2, title: 'two' }]],
+        [{ id: 'a', title: 'A' }, { id: 'a', title: 'B' }, null, { id: 'b', title: 'C' }],
+      ],
       { old: [{}] }
     );
   });

@@ -220,6 +220,15 @@ export function synthesisePipelines(
             def(s).options?.some?.((o: Config) => typeof o.value === 'string' && o.value.startsWith('@')))
         )
           throw Error('Unsupported option representation');
+        if (result.template && graph.outgoing(t, 'edit').length)
+          throw Error('Silent v4 assignment required for chained subscription source ' + t.name);
+        if (
+          result.template &&
+          ((is(t, 'ContributorField') && def(t).splitNames) ||
+            (is(t, 'RepeatableContributor') &&
+              (def(t).splitNames || def(t).fields?.some((f: Config) => f.definition?.splitNames || f.splitNames))))
+        )
+          throw Error('Contributor splitNames requires v4 setMissingFields');
         if (result.visible) visibility.set(e, result.visible);
         if (result.required) required.set(t, { predicate: result.required, source: s });
         if (result.template)
@@ -276,7 +285,17 @@ function mergeRows(a: Config, old: string) {
   const duplicate = keys.map(k => `${read('$row', k)}=${read('$entry', k)}`).join(' or ');
   const base = Object.fromEntries(Object.entries(a.templateObject).filter(([k]) => !fields.includes(k)));
   const obj = fields.map(k => literal(k) + ':' + read('$entry', k)).join(',');
-  return `$reduce($v,function($rows,$entry){($new := $merge([${literal(base)},{${obj}}]); ${valid('$entry')} and $count($filter($rows,function($row){${duplicate}}))=0 ? ($count($rows)=1 and $not(${valid('$rows[0]')}) ? [$new] : $append($rows,[$new])) : $rows)},${old})`;
+  const entries = '$reduce($v,function($all,$batch){$append($all,$batch)},[])';
+  return `$reduce(${entries},function($rows,$entry){($new := $merge([${literal(base)},{${obj}}]); ${valid('$entry')} and $count($filter($rows,function($row){${duplicate}}))=0 ? ($count($rows)=1 and $not(${valid('$rows[0]')}) ? [$new] : $append($rows,[$new])) : $rows)},${old})`;
+}
+
+// JSONata flattens [array], so an array row needs a second wrapper.
+const wrapRow = (row: string) => `($type(${row})="array" ? [[${row}]] : [${row}])`;
+
+function translatedLiteral(value: unknown) {
+  if (typeof value === 'string' && value.startsWith('@')) throw Error('Unresolved setProp translation key ' + value);
+  const v = literal(value);
+  return `(${nonempty(v)} ? ${v} : ${missing})`;
 }
 
 function compile(e: LegacyEdge, s: LegacyField, input: string, old: string, publish?: Config) {
@@ -379,18 +398,23 @@ function compile(e: LegacyEdge, s: LegacyField, input: string, old: string, publ
         if (a.valueCase) {
           side = pipeline(
             a.valueCase.reduceRight(
-              (rest: string, c: Config) => `($checked and $val=${literal(c.val)} ? ${literal(c.set)} : ${rest})`,
+              (rest: string, c: Config) =>
+                `($checked and $val=${literal(c.val)} ? ${translatedLiteral(c.set)} : ${rest})`,
               old
             )
           );
-        } else if (a.valueSet) side = pipeline('$val');
-        else if (Array.isArray(a.valueTest) && Array.isArray(a.props) && a.props.length) {
+        } else if (a.valueSet) {
+          // A translation key may only become known when the source publishes.
+          side = pipeline(
+            `$type($val)="string" and $substring($string($val),0,1)="@" ? $error("Unsupported setProp translation key") : ${nonempty('$val')} ? $val : ${missing}`
+          );
+        } else if (Array.isArray(a.valueTest) && Array.isArray(a.props) && a.props.length) {
           const yes = `($val in ${literal(a.valueTest)})`,
             no = `($val in ${literal(a.valueFalse ?? [])})`;
           for (const prop of a.props) {
             if (prop.key === 'value' && !side)
               side = pipeline(
-                `(${yes} and $checked ? ${literal(prop.val)} : ${prop.clear ? '(' + yes + ' or ' + no + ' ? "" : ' + old + ')' : old})`
+                `(${yes} and $checked ? ${translatedLiteral(prop.val)} : ${prop.clear ? '(' + yes + ' or ' + no + ' ? "" : ' + old + ')' : old})`
               );
             else if (['visible', 'required'].includes(prop.key) && typeof prop.val === 'boolean') {
               if (
@@ -439,13 +463,14 @@ function compile(e: LegacyEdge, s: LegacyField, input: string, old: string, publ
     throw Error('Mode restricted visibility or validation source');
   if (!returns && !side && !perRow) return { visible, required };
   const run = pipeline('$v');
-  // Wrap results before filtering so JSONata preserves nested arrays and
-  // a single surviving row stays an array.
-  const mapped = `[$map($filter($map($input,function($input){{"result":${run}}}),function($x){${nonempty('$x.result')}}),function($x){$x.result})]`;
+  // Append one wrapped result at a time, including when the only result is itself an array.
+  const mapped = `$reduce($input,function($rows,$input){($row:=${run};${nonempty('$row')} ? $append($rows,${wrapRow('$row')}) : $rows)},[])`;
   const result = side ?? (whole || visible || required ? run : `$type($input)="array" ? ${mapped} : ${run}`);
-  const assign = side
-    ? '$out'
-    : `$exists($out) ? ${/Repeatable/.test(e.target.raw.class) ? '$out[]' : '$out'} : ${side ?? old}`;
+  // Repeatable.reactEvent removes all but the template before iterating.
+  const projected = /Repeatable/.test(e.target.raw.class)
+    ? `($type($out)="array" and $count($out)=0 ? ($first:=${old}[0];${wrapRow('$first')}) : $out[])`
+    : '$out';
+  const assign = side ? '$out' : `$exists($out) ? ${projected} : ${old}`;
   // fetchMetadata leaves an empty OID unchanged. v4 never broadcast metadata on clear.
   const guard =
     getter(s) || refresh(s)

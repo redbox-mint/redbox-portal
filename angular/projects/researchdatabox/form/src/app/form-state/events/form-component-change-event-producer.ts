@@ -3,7 +3,7 @@ import { isEqual } from 'lodash-es';
 import { FormComponentEventBus } from './form-component-event-bus.service';
 import { createFieldValueChangedEvent, FormComponentEventType } from './form-component-event.types';
 import { FormComponentEventBaseProducerConsumer, FormComponentEventBindingOptions } from './form-component-base-event-producer-consumer';
-import { publishControlValueNotification, ValueNotificationCause } from '../control-value-notifications';
+import { silentWritesFor, publishControlValueNotification, ValueNotificationCause } from '../control-value-notifications';
 
 /**
  * Wires `FormFieldBaseComponent` instances to the `FormComponentEventBus`.
@@ -50,6 +50,9 @@ export class FormComponentValueChangeEventProducer extends FormComponentEventBas
 				this.publishValueChanged(value, cause);
 			});
 		});
+		sub.add(silentWritesFor(control).subscribe(() => {
+			this.previousValue = control.value;
+		}));
 		this.subscriptions.set(FormComponentEventType.FIELD_VALUE_CHANGED, sub);
 		this.subscriptions.set(FormComponentEventType.FORM_DEFINITION_READY, 
 			this.eventBus.select$(FormComponentEventType.FORM_DEFINITION_READY).subscribe(() => {

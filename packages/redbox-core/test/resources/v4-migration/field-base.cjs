@@ -17,7 +17,7 @@
 // with this program; if not, write to the Free Software Foundation, Inc.,
 // 51 Franklin Street, Fifth Floor, Boston, MA 02110-1301 USA.
 // Extracted from v4.6.1:angular-legacy/shared/form/field-base.ts
-// Lines 245–396, 464–543, 571–573, 665–683, 738–871. Only Angular infrastructure is stubbed.
+// Lines 173–183, 245–396, 464–543, 571–573, 665–683, 738–871. Only Angular infrastructure is stubbed.
 const _ = require('lodash');
 const Validators = { required: function required() {} };
 class Field {
@@ -79,8 +79,14 @@ class Field {
     this.reacted = { name, value };
     this.setValue(value, false);
   }
-  getTranslated(value) {
-    return value;
+  getTranslated(key, defValue) {
+    if (!_.isEmpty(key) && !_.isUndefined(key)) {
+      if (_.isFunction(key.startsWith) && key.startsWith('@') && this.translationService) {
+        return this.translationService.t(key);
+      }
+      return key;
+    }
+    return defValue;
   }
   setValue(value, emitEvent = true) {
     this.value = value;

@@ -1,3 +1,4 @@
+import { silentWritesFor } from '../control-value-notifications';
 import {
   FieldPathKind,
   FieldPathKindType,
@@ -130,6 +131,7 @@ async function executeSetValueEntry(
   const value = await resolveActionValue(entryConfig, configKeyPath, pipelineContext, ctx);
   if (ctx.isActive?.() === false) return;
   resolved.control.setValue(value, { emitEvent: false });
+  silentWritesFor(resolved.control).next();
   if (!ctx.fieldResolverContext.formComponent.isActiveRelatedDisplayControl?.(resolved.control)) {
     resolved.control.markAsDirty();
   }

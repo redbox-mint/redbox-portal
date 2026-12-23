@@ -1,3 +1,4 @@
+import { Subject } from 'rxjs';
 import type { AbstractControl } from '@angular/forms';
 import type { FormComponentEventBase } from './events/form-component-event.types';
 import type { ControlSetValueOptions } from './custom-set-value.control';
@@ -156,4 +157,16 @@ function attributeTo<T>(cause: ValueNotificationCause, change: () => T): T {
   } finally {
     activeCause = previous;
   }
+}
+
+// Silent behaviour writes still change the baseline for the next user edit.
+const silentWrites = new WeakMap<AbstractControl, Subject<void>>();
+
+export function silentWritesFor(control: AbstractControl): Subject<void> {
+  let writes = silentWrites.get(control);
+  if (!writes) {
+    writes = new Subject<void>();
+    silentWrites.set(control, writes);
+  }
+  return writes;
 }

@@ -1,3 +1,4 @@
+import { executeBehaviourAction } from '../behaviours/behaviour-actions';
 import { TestBed } from '@angular/core/testing';
 import { FormArray, FormControl, FormGroup } from '@angular/forms';
 import { FormFieldBaseComponent, FormFieldCompMapEntry, LoggerService } from '@researchdatabox/portal-ng-common';
@@ -46,6 +47,27 @@ describe('FormComponentChangeEventProducer', () => {
 
     return { control, component, definition };
   }
+
+  it('publishes a clear after a silent URL seed on a new selector', async () => {
+    const bus = TestBed.inject(FormComponentEventBus);
+    const bound = TestBed.runInInjectionContext(() => new FormComponentValueChangeEventProducer(bus));
+    const { control, component, definition } = createOptions('selector', null);
+    bound.bind({ component, definition });
+    const changes: unknown[] = [];
+    const subscription = bus.select$(FormComponentEventType.FIELD_VALUE_CHANGED).subscribe(event => changes.push(event));
+    const selector = { metadata: { formFieldEntry: definition } };
+    const seed = { oid: 'from-url' };
+    await executeBehaviourAction({ type: 'setValue', config: { fieldPath: '/selector' } }, { value: seed } as any, {
+      eventBus: bus,
+      fieldResolverContext: { formComponent: { getQuerySource: () => ({ jsonPointerSource: { selector } }) } },
+    } as any);
+    expect(control.value).toEqual(seed);
+    expect(changes).toEqual([]);
+    control.setValue(null);
+    expect(changes).toContain(jasmine.objectContaining({ previousValue: seed, value: null }));
+    subscription.unsubscribe();
+    bound.destroy();
+  });
 
   it('should publish value change events to the event bus and scoped channel', () => {
     const { control, component, definition } = createOptions('title', 'original');
