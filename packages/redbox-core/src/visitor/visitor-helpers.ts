@@ -1,3 +1,4 @@
+import { TemplateFormConfigVisitor } from './template.visitor';
 import { verifyMigrationTemplates, MigrationTemplateVisitor } from './migration-verification';
 import fs from 'fs';
 import {
@@ -50,9 +51,8 @@ export async function migrateFormConfigVerify(
       logger.warn('Named-query lookup compatibility is unverified in offline config tooling.');
     }
 
-    const templateVisitor = new MigrationTemplateVisitor(logger);
+    const templateVisitor = new TemplateFormConfigVisitor(logger);
     await verifyMigrationTemplates(await templateVisitor.start({ form: constructResult }));
-    templateVisitor.verifyPointers();
 
     const validatorVisitor = new ValidatorFormConfigVisitor(logger);
     await validatorVisitor.start({
@@ -66,12 +66,15 @@ export async function migrateFormConfigVerify(
     // Client visitor mutates/prunes the supplied form config. Run it on a clone so
     // downstream verification steps operate on the full constructed form.
     const clientVisitor = new ClientFormConfigVisitor(logger);
-    await clientVisitor.start({
+    const clientForm = await clientVisitor.start({
       form: _cloneDeep(constructResult),
       formMode,
       userRoles: ['Admin', 'Librarians', 'Researcher', 'Guest'],
     });
 
+    const pointers = new MigrationTemplateVisitor(logger);
+    await pointers.start({ form: clientForm });
+    pointers.verifyPointers();
     return constructResult;
   }
 }

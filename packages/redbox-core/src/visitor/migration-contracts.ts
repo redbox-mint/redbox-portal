@@ -46,6 +46,7 @@ export type MigrationReport = z.infer<typeof MigrationReportSchema>;
 type Mode = 'edit' | 'view';
 type Legacy = Record<string, any>;
 export interface LegacyField {
+  modes: Mode[];
   path: string;
   raw: Legacy;
   name?: string;
@@ -54,6 +55,24 @@ export interface LegacyField {
   shape: 'array' | 'string' | 'boolean' | 'object';
   repeatableDescendant: boolean;
   bindings: { pointer: string; dataModel: (string | number)[]; companion: boolean }[];
+}
+
+function legacyShape(raw: Legacy, type: string): LegacyField['shape'] {
+  const d = raw.definition ?? raw;
+  const control = String(d.controlType ?? raw.controlType ?? '').toLowerCase();
+  const value = d.value ?? d.defaultValue ?? d.options?.[0]?.value;
+  if (/Toggle/.test(type) || control === 'toggle') return 'boolean';
+  // SelectionField creates a FormArray even for a single checkbox option.
+  if (
+    /Repeatable/.test(type) ||
+    d.multiple ||
+    (control === 'checkbox' && /SelectionField/.test(type)) ||
+    Array.isArray(value)
+  )
+    return 'array';
+  if (d.storeValueAndLabel || /Group|RelatedObject|MetadataRetriever|Contributor/.test(type)) return 'object';
+  if (/Checkbox/i.test(type) || control === 'checkbox' || typeof value === 'boolean') return 'boolean';
+  return value && typeof value === 'object' ? 'object' : 'string';
 }
 
 export interface LegacyEdge {
@@ -72,17 +91,22 @@ export class LegacyFormGraph {
   readonly edges: LegacyEdge[] = [];
 
   constructor(readonly form: Legacy) {
-    this.collect(form.fields, '', false);
+    this.collect(form.fields, '', false, ['edit', 'view']);
   }
 
-  private collect(fields: Legacy[], parent: string, repeatable: boolean) {
+  private collect(fields: Legacy[], parent: string, repeatable: boolean, parentModes: Mode[]) {
     if (!Array.isArray(fields)) return;
     fields.forEach((raw, index) => {
       if (!raw || typeof raw !== 'object') return;
       const path = parent + '/fields/' + index;
       const d = raw.definition ?? {};
       const type = [raw.class, raw.compClass].join(' ');
+      const modes = parentModes.filter(mode => {
+        const flag = mode === 'view' ? 'editOnly' : 'viewOnly';
+        return !raw[flag] && !d[flag];
+      });
       const field: LegacyField = {
+        modes,
         path,
         raw,
         name: d.name ?? raw.name,
@@ -90,15 +114,7 @@ export class LegacyFormGraph {
         hasVisibilityCriteria: Object.hasOwn(d, 'visibilityCriteria'),
         repeatableDescendant: repeatable,
         bindings: [],
-        shape:
-          /Repeatable/.test(type) || d.multiple || Array.isArray(d.value)
-            ? 'array'
-            : /Checkbox|CheckBox/.test(type) || typeof d.value === 'boolean'
-              ? 'boolean'
-              : /Group|RelatedObject|MetadataRetriever|Contributor/.test(type) ||
-                  (d.value && typeof d.value === 'object')
-                ? 'object'
-                : 'string',
+        shape: legacyShape(raw, type),
       };
       this.fields.set(path, field);
       for (const [map, key] of [
@@ -114,16 +130,13 @@ export class LegacyFormGraph {
           }
         }
       }
-      this.collect(d.fields, path + '/definition', repeatable || /Repeatable/.test(type));
+      this.collect(d.fields, path + '/definition', repeatable || /Repeatable/.test(type), modes);
     });
   }
 
   resolve(key: string, mode: Mode) {
     const matches = new Set([...(this.byName.get(key) ?? []), ...(this.byId.get(key) ?? [])]);
-    return [...matches].filter(({ raw }) => {
-      const flag = mode === 'view' ? 'editOnly' : 'viewOnly';
-      return !raw[flag] && !raw.definition?.[flag];
-    });
+    return [...matches].filter(field => field.modes.includes(mode));
   }
 
   // Resolve at use time so forward references and edit/view pairs use the
@@ -131,10 +144,8 @@ export class LegacyFormGraph {
   outgoing(source: LegacyField, mode: Mode) {
     return this.edges
       .filter(edge => {
-        const flag = mode === 'view' ? 'editOnly' : 'viewOnly';
         return (
-          !edge.target.raw[flag] &&
-          !edge.target.raw.definition?.[flag] &&
+          edge.target.modes.includes(mode) &&
           (edge.source === 'this' ? edge.target === source : this.resolve(edge.source, mode).includes(source))
         );
       })
@@ -151,8 +162,7 @@ export class LegacyFormGraph {
       if (this.resolve(key, mode).length > 1) warnings.set(mode + ':collision:' + key, 'Ambiguous field name or id');
     }
     for (const { source, target, event } of this.edges) {
-      const flag = mode === 'view' ? 'editOnly' : 'viewOnly';
-      if (source === 'form' || target.raw[flag] || target.raw.definition?.[flag]) continue;
+      if (source === 'form' || !target.modes.includes(mode)) continue;
       const matches = source === 'this' ? [target] : this.resolve(source, mode);
       if (matches.length !== 1) {
         warnings.set(

@@ -2,6 +2,7 @@ import {
   FormComponentDefinitionOutline,
   FormExpressionsConfigFrame,
   FormBehaviourConfigFrame,
+  handlebarsCompile,
   handlebarsInstance,
   handlebarsPrecompile,
   handlebarsHelpersReady,
@@ -44,12 +45,15 @@ export async function verifyMigrationTemplates(templates: TemplateCompileInput[]
   await handlebarsHelpersReady;
   const instance = handlebarsInstance();
   const knownHelpers = Object.fromEntries(Object.keys(instance.helpers).map(name => [name, true]));
+  const metadata = { title: 'Example', downloadPrefix: '/download/', versionLabel: 'v1' };
+  const sample = { ...metadata, formData: metadata, runtimeContext: { record: { metadata } } };
   for (const { kind, value, key } of templates) {
     try {
       if (kind === 'jsonata') {
         checkAst(jsonataCompile(value).ast());
       } else if (kind === 'handlebars') {
         handlebarsPrecompile(value, { knownHelpers, knownHelpersOnly: true });
+        handlebarsCompile(value)(sample);
       }
     } catch (error) {
       throw new Error(`Invalid ${kind} at ${key.join('.')}: ${(error as Error).message}`, { cause: error });
@@ -70,19 +74,35 @@ export class MigrationTemplateVisitor extends TemplateFormConfigVisitor {
   }
 
   private reference(value?: string) {
-    if (typeof value === 'string' && value.startsWith('/')) this.references.add(value.split('::')[0]);
+    if (value === undefined) return;
+    if (typeof value !== 'string' || !value.startsWith('/') || value.includes('::')) {
+      throw new Error(`Invalid component pointer ${value}`);
+    }
+    this.references.add(value);
+  }
+
+  private condition(value?: string) {
+    if (value === undefined) return;
+    const [pointer, event, ...extra] = value.split('::');
+    if (event === '' || extra.length) throw new Error(`Invalid event condition ${value}`);
+    if (pointer === '' && event) return;
+    this.reference(pointer);
   }
 
   protected override async extractExpressions(expressions?: FormExpressionsConfigFrame[]) {
     for (const { config } of expressions ?? []) {
-      if (!config?.conditionKind || config.conditionKind === 'jsonpointer') this.reference(config?.condition);
+      if (
+        config?.conditionKind === 'jsonpointer' ||
+        (!config?.conditionKind && /^(\/|::)/.test(config?.condition ?? ''))
+      )
+        this.condition(config?.condition);
     }
     await super.extractExpressions(expressions);
   }
 
   protected override async extractBehaviours(behaviours?: FormBehaviourConfigFrame[]) {
     for (const behaviour of behaviours ?? []) {
-      if (!behaviour.conditionKind || behaviour.conditionKind === 'jsonpointer') this.reference(behaviour.condition);
+      if (!behaviour.conditionKind || behaviour.conditionKind === 'jsonpointer') this.condition(behaviour.condition);
       for (const action of [...(behaviour.actions ?? []), ...(behaviour.onError ?? [])]) {
         const config = action.config as Record<string, any>;
         for (const entry of [config, ...(config.values ?? []), ...(config.properties ?? [])]) {

@@ -21,11 +21,18 @@
 const _ = require('lodash');
 const Validators = { required: function required() {} };
 class Field {
-  constructor(options) {
+  constructor(options, bus = { events: new Map(), pending: [] }) {
     Object.assign(this, { visible: true, validators: [], subscriptionData: {}, fieldMap: {} }, options);
-    this.pending = [];
-    this.events = new Map();
+    this.pending = bus.pending;
+    this.events = bus.events;
+    const valueChanges = this.getEventEmitter('formModel.valueChanges', 'this');
     this.formModel = {
+      value: this.value,
+      valueChanges,
+      setValue: (value, { emitEvent = true } = {}) => {
+        this.formModel.value = value;
+        if (emitEvent) valueChanges.emit(value);
+      },
       validators: this.validators,
       clearValidators: () => (this.formModel.validators = []),
       setValidators: v => (this.formModel.validators = v),
@@ -34,7 +41,8 @@ class Field {
     this.setupEventHandlers();
   }
   getEventEmitter(name, source) {
-    const key = source + ':' + name;
+    const owner = source === 'this' ? this.name : source;
+    const key = owner + ':' + name?.replaceAll('_$_', '.');
     if (!this.events.has(key)) {
       const listeners = [];
       this.events.set(key, { subscribe: fn => listeners.push(fn), emit: v => listeners.forEach(fn => fn(v)) });
@@ -47,15 +55,18 @@ class Field {
   }
   emitEvent(name, value) {
     this.published = { name, value };
+    this.getEventEmitter(name, 'this').emit(value);
   }
   reactEvent(name, value) {
     this.reacted = { name, value };
+    this.setValue(value, false);
   }
   getTranslated(value) {
     return value;
   }
-  setValue(value) {
+  setValue(value, emitEvent = true) {
     this.value = value;
+    this.formModel.setValue(value, { emitEvent });
   }
   valueNotNull(data) {
     return !_.isNull(data) && (_.isArray(data) ? !_.isNull(data[0]) : true);

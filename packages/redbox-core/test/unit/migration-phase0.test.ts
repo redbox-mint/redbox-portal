@@ -19,19 +19,51 @@ describe('v4.6.1 behavioural reference', () => {
     const visitor = new MigrationV4ToV5FormConfigVisitor(logger);
     const migrated = await visitor.start({ data: fixtures.metadata });
     await migrateFormConfigVerify(migrated, logger);
-    const legacy = new Field({
-      ...fixtures.metadata.fields[3].definition,
-      utilityService: { getPropertyFromObject: (data: any, config: any) => data[config.field] },
-    });
+    const bus = { events: new Map(), pending: [] };
+    const source = new Field(
+      {
+        name: 'first',
+        publish: { onValueUpdate: { modelEventSource: 'valueChanges', fields: [{ title: 'label' }] } },
+      },
+      bus
+    );
+    const legacy = new Field(
+      {
+        ...fixtures.metadata.fields[3].definition,
+        utilityService: { getPropertyFromObject: (data: any, config: any) => data[config.field] },
+      },
+      bus
+    );
     const expression = (name: string, index: number) =>
       jsonataCompile(
         (migrated.componentDefinitions.find(c => c.name === name) as any).expressions[index].config.template
       );
-    for (const value of [{ title: 'Example' }, { title: '' }, {}]) {
-      legacy.reacted = undefined;
-      legacy.fire('first', 'onValueUpdate', value);
-      assert.deepEqual(await expression('title', 0).evaluate({ event: { value } }), legacy.reacted?.value);
+    const changes: unknown[] = [];
+    legacy.formModel.valueChanges.subscribe((v: unknown) => changes.push(v));
+    const title = expression('title', 0);
+    const target = (migrated.componentDefinitions.find(c => c.name === 'title') as any).expressions[0].config;
+    assert.equal(target.target, 'model.value');
+    assert.equal(target.condition, '/first::field.value.changed');
+    const model = { value: undefined as unknown };
+    const states = [];
+    for (const metadata of [{ label: 'Example' }, {}, { label: '' }, { label: 'Next' }]) {
+      source.setValue(metadata);
+      const value = source.published.value;
+      // The current v5 model.value target writes even an undefined result.
+      model.value = await title.evaluate({ event: { value } });
+      assert.equal(legacy.formModel.value, legacy.value);
+      states.push([legacy.value, model.value]);
     }
+    assert.deepEqual(states, [
+      ['Example', 'Example'],
+      ['Example', undefined],
+      ['', ''],
+      ['Next', 'Next'],
+    ]);
+    assert.deepEqual(changes, []);
+    legacy.setValue(undefined);
+    assert.equal(legacy.formModel.value, undefined);
+    assert.deepEqual(changes, [undefined]);
     assert.equal(await expression('first', 0).evaluate(fixtures.create), 'example');
     // Characterise current unguarded output until the related-record synthesis phase.
     for (const value of fixtures.selectors)
@@ -131,6 +163,38 @@ describe('migration verification and contracts', () => {
     assert.deepEqual(binding.dataModel, ['person', 'email']);
     assert.equal(binding.pointer, '/tabs/about/person/email');
   });
+  it('infers v4 control shapes from classes, options and defaults', () => {
+    const graph = new LegacyFormGraph({
+      fields: [
+        { class: 'Toggle' },
+        { class: 'SelectionField', definition: { controlType: 'checkbox', options: [{ value: 'one' }] } },
+        { class: 'SelectionField', definition: { controlType: 'radio', options: [{ value: false }] } },
+        { class: 'SelectionField', definition: { storeValueAndLabel: true } },
+        { definition: { defaultValue: [] } },
+      ],
+    });
+    assert.deepEqual(
+      [...graph.fields.values()].map(f => f.shape),
+      ['boolean', 'array', 'boolean', 'object', 'array']
+    );
+  });
+  it('inherits tab modes for sources, subscribers and diagnostics', () => {
+    const form = structuredClone(fixtures.nested);
+    const tab = form.fields[0].definition.fields[0];
+    tab.editOnly = true;
+    tab.definition.fields[0].definition.fields[0].definition.subscribe = {
+      driver: { changed: [] },
+      missing: { changed: [] },
+    };
+    form.fields.push({ name: 'driver', subscribe: { contact: { changed: [] } } });
+    const graph = new LegacyFormGraph(form);
+    const driver = graph.resolve('driver', 'view')[0];
+    assert.equal(graph.resolve('contact', 'view').length, 0);
+    assert.equal(graph.outgoing(driver, 'edit').length, 1);
+    assert.equal(graph.outgoing(driver, 'view').length, 0);
+    assert.equal(graph.outgoing(graph.resolve('email', 'edit')[0], 'view').length, 0);
+    assert.deepEqual([...graph.diagnostics('view').keys()], ['view:/fields/1:contact:changed']);
+  });
   it('tracks modes, chains, collisions, cycles, explicit undefined and redaction', () => {
     const graph = new LegacyFormGraph(fixtures.graph);
     assert.equal(graph.resolve('pair', 'edit').length, 1);
@@ -162,7 +226,7 @@ describe('migration verification and contracts', () => {
       await assert.rejects(check(code), /Invalid jsonata/);
     await check('($f := function($x){$trim($x)}; $f(" a "))');
     await check('$guessNameParts("Example")');
-    for (const code of ['{{#if x}}', '{{unregistered title}}'])
+    for (const code of ['{{#if x}}', '{{unregistered title}}', '{{#if downloadPrefix versionLabel}}file{{/if}}'])
       await assert.rejects(check(code, 'handlebars'), /Invalid handlebars/);
     const template = '{{#if title}}{{title}}{{/if}}';
     await check(template, 'handlebars');
@@ -202,6 +266,34 @@ describe('migration verification and contracts', () => {
       }),
       /Unresolved component/
     );
+    for (const mode of ['edit', 'view']) {
+      const selector = { ...frame.componentDefinitions[0], name: 'selector', constraints: { allowModes: [mode] } };
+      await assert.rejects(
+        verify({
+          componentDefinitions: [...frame.componentDefinitions, selector],
+          expressions: [{ config: { condition: '/selector::field.value.changed' } }],
+        }),
+        /Unresolved component pointer .*selector/
+      );
+    }
+    await verify({ expressions: [{ config: { condition: '::form.definition.ready' } }] });
+    await verify({
+      componentDefinitions: [
+        ...frame.componentDefinitions,
+        {
+          ...frame.componentDefinitions[0],
+          name: 'selector',
+          constraints: { allowModes: ['edit'] },
+          expressions: [{ config: { condition: '/selector::field.value.changed' } }],
+        },
+      ],
+    });
+    for (const fieldPath of ['missing', '/title::field.value.changed']) {
+      await assert.rejects(
+        verify({ behaviours: [{ condition: '::form.definition.ready', actions: [{ config: { fieldPath } }] }] }),
+        /Invalid component pointer/
+      );
+    }
     for (const config of [
       { fieldPath: '/missing' },
       { fieldId: '/missing' },
