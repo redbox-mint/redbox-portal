@@ -95,7 +95,7 @@ services:
     init: true
     entrypoint: /bin/bash -c "cd /opt/redbox-portal && node app.js"
   mongodb:
-    image: mongo:latest@sha256:b0c835c26e5997413e985000f1013c275377cd9607761c1784d486f6dd620b7f
+    image: mongo:latest@sha256:798193aa1672bb8afd04afd2d1cca5db88e9f2f4a269215e984fbb9ecebcdee5
     pull_policy: 'missing'
     networks:
       main:
@@ -129,7 +129,7 @@ services:
       - solr-precreate
       - redbox
   keycloak:
-    image: quay.io/keycloak/keycloak:26.8.4-0
+    image: quay.io/keycloak/keycloak:26.8.4-1
     pull_policy: 'missing'
     expose:
       - "8080"
