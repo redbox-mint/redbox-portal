@@ -233,6 +233,14 @@ describe('migrate-audit', function () {
     assert.equal(audit([root]).expanded['action.setProp'], 1);
   });
 
+  it('protects explicit file roots even when traversal fails', () => {
+    const source = path.join(root, 'index.js');
+    const original = fs.readFileSync(source);
+    const result = cli('config', 'index.js', '--output-json', 'index.js');
+    assert.equal(result.status, 1);
+    assert.deepEqual(fs.readFileSync(source), original);
+  });
+
   it('checks all report destinations before replacing any file', () => {
     const source = path.join(root, 'index.js');
     const original = fs.readFileSync(source);

@@ -279,6 +279,7 @@ export function audit(roots: string[], redact = false, inputs?: string[]) {
   const hashes = new Set<string>();
   const report = { inventory, unique, expanded, errors, ...(redact ? {} : { details }) };
   for (const root of [...new Set(roots.map(r => path.resolve(r)))].sort()) {
+    inputs?.push(root);
     const modules = new Map<string, ModuleInfo>();
     const issue = (file: string, code: string) => {
       add(errors, code);
