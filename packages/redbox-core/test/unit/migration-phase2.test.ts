@@ -51,6 +51,8 @@ async function compare(actions: any[], values: any[], options: any = {}) {
   const driver = new Related(source.definition, bus);
   const Target = options.rows ? Repeatable : Related;
   const legacy = new Target({ ...target.definition, value: options.old ?? 'old', utilityService: new Utility() }, bus);
+  // TextField.createFormModel defaults new controls. setValue writes directly to the surviving control.
+  if (options.rows) legacy.createFormModel = (value: any) => value || '';
   const formData: any = { out: legacy.value };
   for (const driverValue of values) {
     formData.driver = driverValue;
@@ -453,7 +455,7 @@ describe('Phase 2 v4.6.1 ordered subscriptions', () => {
     // Container.setValue writes each supplied child control. addElem creates a fresh group.
     legacy.setValueAtElem = (index: number, entry: any) => {
       const row = (legacy.formModel.value[index] ??= {});
-      for (const key of Object.keys(entry)) row[key] = entry[key];
+      for (const key of Object.keys(entry ?? {})) row[key] = entry[key];
     };
     // Container.createFormModel passes each child value to FieldBase.createFormModel.
     legacy.createFormModel = (entry: any) =>
@@ -464,6 +466,7 @@ describe('Phase 2 v4.6.1 ordered subscriptions', () => {
       );
     let rows = old;
     for (const related_publications of [
+      [null],
       [{ related_title: 'new', related_url: 'url' }, { related_title: 'second' }],
       [{ related_notes: null }, { related_title: 'second', related_notes: null }],
       [{ related_title: 'first' }, { related_title: false, related_url: 0, related_notes: 'notes' }],
@@ -476,6 +479,12 @@ describe('Phase 2 v4.6.1 ordered subscriptions', () => {
       );
       assert.deepEqual(rows, legacy.formModel.value);
     }
+  });
+  it('defaults only new text rows in v4.6.1 dataRecord and dataPublication keyword imports', async () => {
+    await compare([get('finalKeywords')], [{ finalKeywords: ['first', null] }, { finalKeywords: [null, false, 0] }], {
+      rows: true,
+      old: ['old'],
+    });
   });
   it('keeps all keywords for missing dataRecord metadata and only the first for null', async () => {
     await compare([get('finalKeywords')], [{}, { finalKeywords: null }], { rows: true, old: ['one', 'two'] });

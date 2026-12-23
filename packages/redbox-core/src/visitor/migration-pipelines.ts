@@ -24,7 +24,7 @@ function groupRows(config: Config, old: string) {
     return `${literal(name)}:${truth(value)} ? ${value} : ""`;
   });
   const create = `{${entries.join(',')}}`;
-  return `[$map($out,function($r,$i){$i=0 and $type(${old}[0])="object" and $type($r)="object" ? $merge([${old}[0],$r]) : ${create}})]`;
+  return `[$map($out,function($r,$i){$i=0 and $type(${old}[0])="object" and ($r=null or $type($r)="object") ? $merge([${old}[0],$r=null ? {} : $r]) : ${create}})]`;
 }
 function binding(f: LegacyField) {
   const matches = f.bindings.filter(b => !b.companion);
@@ -609,7 +609,9 @@ function compile(
     ? `[$map($out,function($r){($extra:=${unsupportedKeys};$exists($extra) ? $error("Unsupported contributor property " & $extra[0]) : {"name":$exists($r.text_full_name)?$r.text_full_name:$r.name,"email":$r.email,"orcid":$r.orcid})})]`
     : is(e.target, 'RepeatableGroup')
       ? groupRows(d, old)
-      : '$out[]';
+      : is(e.target, 'RepeatableTextfield')
+        ? `[$map($out,function($r,$i){$i=0 or ${truth('$r')} ? $r : ""})]`
+        : '$out[]';
   const projected = /Repeatable/.test(e.target.raw.class)
     ? `($out=null or ($type($out)="array" and $count($out)=0) ? ($first:=${old}[0];${wrapRow('$first')}) : ${rows})`
     : '$out';
