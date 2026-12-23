@@ -1,3 +1,4 @@
+import { checkSourceRead } from '../../src/visitor/migration-pipelines';
 import assert from 'node:assert/strict';
 import { consoleLogger as logger, jsonataCompile } from '@researchdatabox/sails-ng-common';
 import { MigrationV4ToV5FormConfigVisitor, migrateFormConfigVerify, migrationReport } from '../../src';
@@ -183,7 +184,21 @@ describe('Phase 2 v4.6.1 ordered subscriptions', () => {
       assert.equal(config.optionObjectFields, undefined);
     });
   }
-  it('allows lookup properties in expressions only when the migrated field retains the object', async () => {
+  it('checks projected option keys instead of raw paths or default keys', () => {
+    const config = { valueMode: 'optionObject', optionObjectFields: { email: 'contact.email' } };
+    const check = (key: string) =>
+      checkSourceRead(
+        { name: 'driver', raw: text('driver') } as any,
+        { name: 'out', raw: text('out') } as any,
+        { class: 'TypeaheadInputComponent', config },
+        'property read',
+        key
+      );
+    check('email');
+    assert.throws(() => check('contact'), /missing property contact/);
+    assert.throws(() => check('label'), /missing property label/);
+  });
+  it('checks stored lookup properties in expressions and subscriptions', async () => {
     for (const storeLabelOnly of [true, false]) {
       const driver = {
         class: 'VocabField',
@@ -196,20 +211,27 @@ describe('Phase 2 v4.6.1 ordered subscriptions', () => {
           storeLabelOnly,
         },
       };
-      const { form, rules } = await migrate([
-        driver,
-        text('out', { disabledExpression: 'person.displayName === "Ada"' }),
-      ]);
-      assert.equal(
-        rules.find(r => r.kind === 'disabledExpression')?.status,
-        storeLabelOnly ? 'unsupported' : 'converted',
-        JSON.stringify(rules)
-      );
-      assert.equal(!!form.componentDefinitions[1].expressions?.length, !storeLabelOnly);
+      for (const key of ['displayName', 'label', 'value', 'sourceType']) {
+        const { form, rules } = await migrate([driver, text('out', { disabledExpression: `person.${key} === "Ada"` })]);
+        const supported = !storeLabelOnly && key !== 'displayName';
+        assert.equal(
+          rules.find(r => r.kind === 'disabledExpression')?.status,
+          supported ? 'converted' : 'unsupported',
+          JSON.stringify(rules)
+        );
+        assert.equal(!!form.componentDefinitions[1].expressions?.length, supported);
+      }
+      for (const action of [get('email'), { action: 'setProp', valueSet: true }]) {
+        const { form, rules } = await migrate([driver, text('out', { subscribe: { person: { changed: [action] } } })]);
+        const rule = rules.find(r => r.kind === 'subscribe');
+        assert.equal(rule?.status, 'unsupported', JSON.stringify(rules));
+        assert.match(rule!.reason, storeLabelOnly ? /scalar value/ : /missing property (email|checked)/);
+        assert.equal(form.componentDefinitions[1].expressions?.length ?? 0, 0);
+      }
     }
   });
   for (const controlType of ['dropdown', 'radio']) {
-    it(`rejects label population from a scalar ${controlType}`, async () => {
+    it(`rejects object reads from a scalar ${controlType}`, async () => {
       const driver = {
         class: 'SelectionField',
         compClass: 'SelectionFieldComponent',
@@ -223,7 +245,11 @@ describe('Phase 2 v4.6.1 ordered subscriptions', () => {
           ],
         },
       };
-      for (const action of [get('label'), { action: 'utilityService.runTemplate', template: '<%= data.label %>' }]) {
+      for (const action of [
+        get('label'),
+        { action: 'setProp', valueSet: true },
+        { action: 'utilityService.runTemplate', template: '<%= data.label %>' },
+      ]) {
         const target = text('out', { value: 'Apple', subscribe: { fruit: { onValueUpdate: [action] } } });
         const { form, rules } = await migrate([driver, target]);
         assert.ok(

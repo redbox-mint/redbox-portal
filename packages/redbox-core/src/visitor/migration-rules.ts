@@ -78,7 +78,7 @@ export function synthesiseRules(
       const override = overrides.expressions?.[pointer]?.[kind];
       const selector = overrides.selectors?.[pointer];
       const dependencies = new Set<LegacyField>();
-      const source = (key: string, comparesValue = true, property = false) => {
+      const source = (key: string, comparesValue = true, property?: string | number) => {
         const matches = key === 'this' ? [field] : graph.resolve(key, field.modes.includes('edit') ? 'edit' : 'view');
         const source = matches[0],
           b = source && primary(source);
@@ -92,7 +92,8 @@ export function synthesiseRules(
           source,
           field,
           components.get(source.path)?.component,
-          property ? 'property read' : 'comparison'
+          property !== undefined ? 'property read' : 'comparison',
+          property
         );
         if (
           comparesValue &&
@@ -106,7 +107,7 @@ export function synthesiseRules(
         if (!visible && ['user', 'oid'].includes(key)) return access('runtimeContext', [key, ...rest]);
         if (['data', 'formData'].includes(key)) key = rest.shift()!;
         if (!key) throw Error('Expected a named form field');
-        return access(source(key, true, rest.length > 0), rest);
+        return access(source(key, true, rest[0]), rest);
       };
       function checkLabel(label: string) {
         for (const dep of dependencies) {
@@ -128,7 +129,7 @@ export function synthesiseRules(
           c.template,
           ([root, ...keys]) => {
             if (root !== 'data') throw Error('Unsupported template argument');
-            if (key !== 'form') return access(keys.length ? source(key, true, true) : value, keys);
+            if (key !== 'form') return access(keys.length ? source(key, true, keys[0]) : value, keys);
             if (keys.length !== 1 || keys[0] !== 'oid') throw Error('form.onFormLoaded supplies only data.oid');
             return 'runtimeContext.oid';
           },

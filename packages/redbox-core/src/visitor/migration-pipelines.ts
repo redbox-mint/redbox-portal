@@ -50,15 +50,26 @@ export function checkSourceRead(
   source: LegacyField,
   target: LegacyField,
   component: Config | undefined,
-  operation: SourceRead
+  operation: SourceRead,
+  property?: string | number
 ) {
   const control = component?.config?.elementTemplate?.component ?? component;
-  if (
-    operation !== 'comparison' &&
-    control?.class === 'TypeaheadInputComponent' &&
-    control.config?.valueMode !== 'optionObject'
-  )
-    throw Error(`Unsupported ${operation} from typeahead ${source.name} to ${target.name}: scalar value`);
+  if (operation !== 'comparison' && control?.class === 'TypeaheadInputComponent') {
+    const reason = `Unsupported ${operation} from typeahead ${source.name} to ${target.name}`;
+    const config = control.config;
+    if (config?.valueMode !== 'optionObject') throw Error(reason + ': scalar value');
+    // Angular projects configured fields instead of spreading the raw lookup result.
+    const mapping = config.optionObjectFields;
+    const fields =
+      mapping && typeof mapping === 'object' && !Array.isArray(mapping)
+        ? Object.entries(mapping)
+            .filter(([key, path]) => key.trim() && String(path ?? '').trim())
+            .map(([key]) => key.trim())
+        : [];
+    if (!fields.length) fields.push('label', 'value', 'sourceType');
+    if (config.sourceType === 'vocabulary') fields.push('sourceType', 'historical');
+    if (!fields.includes(String(property))) throw Error(reason + ': missing property ' + property);
+  }
   if (def(source).storeValueAndLabel)
     throw Error(
       `Unsupported ${operation} from storeValueAndLabel source ${source.name} to ${target.name}: scalar value`
@@ -226,7 +237,7 @@ export function synthesisePipelines(
           s,
           synthetic ? 'event.value' : access('$d', source.dataModel),
           access('$d', b.dataModel),
-          operation => checkSourceRead(s, t, components.get(s.path)?.component, operation),
+          (operation, key) => checkSourceRead(s, t, components.get(s.path)?.component, operation, key),
           publish
         );
         if (
@@ -323,7 +334,7 @@ function compile(
   s: LegacyField,
   input: string,
   old: string,
-  checkRead: (operation: SourceRead) => void,
+  checkRead: (operation: SourceRead, key: string | number) => void,
   publish?: Config
 ) {
   const actions = e.actions,
@@ -340,8 +351,8 @@ function compile(
   const split =
     contributor && (def(s).splitNames || def(s).fields?.some((f: Config) => f.definition?.splitNames || f.splitNames));
   let original = true;
-  const checkProperty = () => {
-    if (original) checkRead(publish?.fields?.length ? 'publish.fields projection' : 'property read');
+  const checkProperty = (key: string | number) => {
+    if (original) checkRead(publish?.fields?.length ? 'publish.fields projection' : 'property read', key);
   };
   const control = (key: string) => {
     if (!original || !contributor || key === 'email' || key === 'orcid') return key;
@@ -350,7 +361,7 @@ function compile(
     throw Error('Unsupported contributor property ' + key);
   };
   const sourceRead = (root: string, key: string) => {
-    checkProperty();
+    checkProperty(key.split(/[.\[]/, 1)[0]);
     return read(root, control(key));
   };
   let value = input;
@@ -402,14 +413,14 @@ function compile(
         break;
       }
       case 'utilityService.getMergedObjectArrayAsArray':
-        checkProperty();
         next = mergeRows(a, old);
+        for (const key of [...a.fieldsToMatch, ...a.fieldsToSet]) checkProperty(key.split(/[.\[]/, 1)[0]);
         break;
       case 'utilityService.runTemplate': {
         if (a.json || !/^<%=[\s\S]*%>$/.test(a.template)) throw Error('Expected a single runTemplate interpolation');
         const expr = translate(a.template, ([root, ...path]) => {
           if (root !== 'data') throw Error('Unsupported template input');
-          if (path.length) checkProperty();
+          if (path.length) checkProperty(path[0]);
           if (path.length && typeof path[0] === 'string') path[0] = control(path[0]);
           return access('$v', path);
         });
@@ -438,6 +449,8 @@ function compile(
         next = '$type($v)="array" and $count($v)>0 ? $v : [null]';
         break;
       case 'setProp': {
+        checkProperty('value');
+        checkProperty('checked');
         if (a.defer || actions.at(-1) !== a || perRow || side || (a.valueFalse && !Array.isArray(a.valueFalse)))
           throw Error('Unsupported deferred or repeated setProp');
         steps.push(
