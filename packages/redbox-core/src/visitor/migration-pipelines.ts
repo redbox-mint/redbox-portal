@@ -589,7 +589,10 @@ function compile(
     '$filter($keys($r),function($k){($x:=$lookup($r,$k);$not($k in ["text_full_name","name","email","orcid"]) and $x!=null and $x!="")})';
   const rows = is(e.target, 'RepeatableContributor')
     ? `[$map($out,function($r){($extra:=${unsupportedKeys};$exists($extra) ? $error("Unsupported contributor property " & $extra[0]) : {"name":$exists($r.text_full_name)?$r.text_full_name:$r.name,"email":$r.email,"orcid":$r.orcid})})]`
-    : '$out[]';
+    : is(e.target, 'RepeatableGroup')
+      ? // Container.setValue updates only supplied controls on the surviving row.
+        `[$map($out,function($r,$i){$i=0 and $type(${old}[0])="object" and $type($r)="object" ? $merge([${old}[0],$r]) : $r})]`
+      : '$out[]';
   const projected = /Repeatable/.test(e.target.raw.class)
     ? `($out=null or ($type($out)="array" and $count($out)=0) ? ($first:=${old}[0];${wrapRow('$first')}) : ${rows})`
     : '$out';

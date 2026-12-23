@@ -407,6 +407,63 @@ describe('Phase 2 v4.6.1 ordered subscriptions', () => {
       message: 'Unsupported contributor property given_name',
     });
   });
+  it('updates only supplied first-row controls in the v4.6.1 dataPublication supplements import', async () => {
+    // Edit controls from form-config/publication/tab-supplements-1.0.js.
+    const definition = {
+      name: 'related_publications',
+      forceClone: ['fields'],
+      fields: [
+        {
+          class: 'Container',
+          compClass: 'GenericGroupComponent',
+          definition: {
+            name: 'related_publication',
+            fields: [
+              text('related_title', { groupName: 'related_publication' }),
+              { ...text('related_url', { groupName: 'related_publication' }), editOnly: true },
+              { class: 'TextArea', definition: { name: 'related_notes', groupName: 'related_publication' } },
+            ],
+          },
+        },
+      ],
+      subscribe: { dataRecordGetter: { onValueUpdate: [get('related_publications')] } },
+    };
+    const { form } = await migrate([
+      {
+        class: 'RecordMetadataRetriever',
+        compClass: 'RecordMetadataRetrieverComponent',
+        definition: { name: 'dataRecordGetter' },
+      },
+      { class: 'RepeatableContainer', compClass: 'RepeatableGroupComponent', definition },
+    ]);
+    const template = form.componentDefinitions[1].expressions[0].config.template;
+    const old = [{ related_title: 'old', related_notes: 'keep' }, { related_notes: 'discard' }];
+    const legacy = new Repeatable(
+      { ...definition, value: structuredClone(old), utilityService: new Utility() },
+      {
+        events: new Map(),
+        pending: [],
+      }
+    );
+    // Container.setValue writes each supplied child control. addElem creates a fresh group.
+    legacy.setValueAtElem = (index: number, entry: any) => {
+      const row = (legacy.formModel.value[index] ??= {});
+      for (const key of Object.keys(entry)) row[key] = entry[key];
+    };
+    let rows = old;
+    for (const related_publications of [
+      [{ related_title: 'new', related_url: 'url' }, { related_title: 'second' }],
+      [{ related_notes: null }],
+      [],
+    ]) {
+      const dataRecordGetter = { related_publications };
+      legacy.fire('dataRecordGetter', 'onValueUpdate', dataRecordGetter);
+      rows = structuredClone(
+        await evaluate(template, { event: { value: dataRecordGetter }, formData: { related_publications: rows } })
+      );
+      assert.deepEqual(rows, legacy.formModel.value);
+    }
+  });
   it('keeps all keywords for missing dataRecord metadata and only the first for null', async () => {
     await compare([get('finalKeywords')], [{}, { finalKeywords: null }], { rows: true, old: ['one', 'two'] });
   });
