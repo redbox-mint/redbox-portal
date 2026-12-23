@@ -3,6 +3,7 @@ import {
   type ValidationOperationOverride,
   type FormConfigFrame,
 } from '@researchdatabox/sails-ng-common';
+import { legacyRoles } from './migration-rules';
 import { resolveOperationPolicy } from '../validation-operation-policy';
 import { LegacyFormGraph, MigrationOverrides } from './migration-contracts';
 
@@ -83,7 +84,7 @@ export function migrateSaveOperations(
       unsupported.push('Unresolved redirect substitution ' + button.redirectLocation);
     const roleGroups = [...graph.fields.values()]
       .filter(f => f.path === path || path.startsWith(f.path + '/definition/'))
-      .map(f => f.raw.roles ?? f.raw.definition?.roles)
+      .map(f => legacyRoles(f.raw))
       .filter(r => Array.isArray(r) && r.length);
     const roles = roleGroups[0];
     const skip = graph.form.skipValidationOnSave;

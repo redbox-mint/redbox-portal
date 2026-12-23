@@ -53,6 +53,7 @@ function read(root: string, path: string, source?: LegacyField, intermediate = f
   if (typeof path !== 'string' || !/^[-\w]+(?:\[\d+\]|\.[-\w]+)*$/.test(path))
     throw Error('Expected a simple property path');
   const parts = path.match(/[-\w]+|\[\d+\]/g)!.map(k => (k.startsWith('[') ? Number(k.slice(1, -1)) : k));
+  if (parts.includes('length')) throw Error('Unsupported length in property path');
   if (source) checkContributorPath(source, parts, intermediate);
   return access(root, parts);
 }
@@ -125,11 +126,11 @@ const actionOptions: Record<string, string[]> = {
   publishValueLoaded: [],
   publishMetadata: [],
   getRelatedRecordId: [],
-  updateVisibility: ['field', 'fieldValue', 'targetProperty'],
+  updateVisibility: ['debug', 'field', 'fieldValue', 'targetProperty'],
   setVisibility: ['returnData'],
   setValue: [],
   reset: [],
-  setProp: ['valueCase', 'valueSet', 'valueTest', 'valueFalse', 'props', 'defer'],
+  setProp: ['debug', 'valueCase', 'valueSet', 'valueTest', 'valueFalse', 'props', 'defer'],
   setRequired: [],
   setRequiredAndClearValueOnFalse: [],
   setRequiredIfDependenciesHaveValue: [],
@@ -292,6 +293,11 @@ export function synthesisePipelines(
     });
   }
   const pendingValues = new Map<LegacyEdge, Config>();
+  const replaced = new Set<LegacyEdge>();
+  const isVisibilityOrLoadOnly = ({ actions }: LegacyEdge) =>
+    actions.length === 1 &&
+    (['publishValueLoaded', 'updateVisibility'].includes(actions[0]?.action) ||
+      (actions[0]?.action === 'setVisibility' && !actions[0].returnData));
   const visibility = new Map<LegacyEdge, string>();
   for (const e of graph.edges) {
     const { target: t, actions } = e;
@@ -309,11 +315,11 @@ export function synthesisePipelines(
     )
       throw Error('Value override would discard the conditional required predicate for ' + t.name);
     try {
-      if (!hasValueOverride || getter(t) || refresh(t)) {
+      if (isVisibilityOrLoadOnly(e)) {
         actions.forEach(a => checkActionOptions(a));
-        if (actions.length === 1 && ['publishValueLoaded', 'updateVisibility'].includes(actions[0]?.action)) continue;
-        if (actions.length === 1 && actions[0]?.action === 'setVisibility' && !actions[0].returnData) continue;
+        continue;
       }
+      if (!hasValueOverride || getter(t) || refresh(t)) actions.forEach(a => checkActionOptions(a));
       if (getter(t) || refresh(t)) related(e);
       else {
         const s = resolve(e),
@@ -323,7 +329,7 @@ export function synthesisePipelines(
         if (!item?.model || !b.dataModel.length) throw Error('Missing target model');
         // A manual refresh can feed the same projection as a getter. These are
         // independent copies and do not wait for multiple emitters.
-        const sources = incoming(t);
+        const sources = incoming(t).filter(edge => !hasValueOverride || !isVisibilityOrLoadOnly(edge));
         if (actions.length === 1 && actions[0].action === 'setRequiredIfDependenciesHaveValue') {
           if (sources.some(edge => !publishesChanges(resolve(edge), edge.event)))
             throw Error('Inactive in v4: dependency has no matching change publisher');
@@ -381,7 +387,10 @@ export function synthesisePipelines(
               (def(t).splitNames || def(t).fields?.some((f: Config) => f.definition?.splitNames || f.splitNames))))
         )
           throw Error('Contributor splitNames requires v4 setMissingFields');
-        if (replacement) unusedValues.delete(b.pointer);
+        if (replacement) {
+          unusedValues.delete(b.pointer);
+          replaced.add(e);
+        }
         if (result.visible) visibility.set(e, result.visible);
         if (result.template) {
           const expression = {
@@ -416,7 +425,7 @@ export function synthesisePipelines(
   }
   if (unusedSources.size || unusedValues.size)
     throw Error('Unused migration overrides: ' + [...unusedSources, ...unusedValues]);
-  return { visibility, pendingValues };
+  return { visibility, pendingValues, replaced };
 }
 
 export function accountPublishers(graph: LegacyFormGraph, rules: MigrationReport['rules']) {
@@ -657,8 +666,8 @@ function compile(
           throw Error('Unsupported deferred or repeated setProp');
         steps.push(
           '$object:=$type($v) in ["object","array"]',
-          '$val:=$object?$v.value:$v',
-          '$checked:=$object?$boolean($v.checked):true'
+          `$val:=$object?${access('$v', ['value'])}:$v`,
+          `$checked:=$object?$boolean(${access('$v', ['checked'])}):true`
         );
         if (a.valueCase) {
           side = pipeline(

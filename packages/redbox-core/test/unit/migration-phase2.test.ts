@@ -66,6 +66,24 @@ async function compare(actions: any[], values: any[], options: any = {}) {
   }
 }
 describe('Phase 2 v4.6.1 ordered subscriptions', () => {
+  it('reads dotted numeric array indices and diagnoses length paths', async () => {
+    const input = { items: [{ title: 'one' }, { title: 'two' }] };
+    await compare([get('items.0.title')], [input, { items: [] }]);
+    assert.equal(new Utility().getPropertyFromObject(input, get('items.length')), 2);
+    const { rules } = await migrate([
+      text('driver'),
+      text('out', {
+        subscribe: { driver: { formModel_$_valueChanges: [get('items.length')] } },
+      }),
+    ]);
+    assert(rules.some(r => r.status === 'unsupported' && r.reason.includes('length')));
+  });
+  it('does not project valueSet across a whole array', async () => {
+    await compare(
+      [{ action: 'setProp', valueSet: true, dataAsArray: true, debug: true }],
+      [[{ value: 'bad', checked: true }]]
+    );
+  });
   it('accounts for publishers after visibility synthesis at either subscription location', async () => {
     const event = 'formModel_$_valueChanges';
     const driver = text('driver', { publish: { [event]: { modelEventSource: 'valueChanges' } } });

@@ -27,6 +27,32 @@ describe('Phase 3 v4.6.1 validation and components', () => {
     assert.equal(form.componentDefinitions[1].expressions[0].config.template, value);
     await assert.rejects(migrate([text('driver'), text('out')], {}, overrides), /Unused migration overrides/);
   });
+  it('separates value overrides from visibility and load subscriptions', async () => {
+    const overrides = { version: 1, expressions: { '/out': { value: 'formData.driver' } } };
+    const visibility = {
+      action: 'updateVisibility',
+      field: 'choice',
+      fieldValue: 'yes',
+      targetProperty: 'visible',
+      debug: true,
+    };
+    for (const action of [visibility, { action: 'setVisibility' }, { action: 'publishValueLoaded' }]) {
+      const out = text('out', { subscribe: { choice: { formModel_$_valueChanges: [action] } } });
+      await assert.rejects(migrate([text('choice'), out], {}, overrides), /Unused migration overrides/);
+    }
+    const out = text('out', {
+      subscribe: {
+        driver: { formModel_$_valueChanges: [{ action: 'custom' }, { action: 'setVisibility' }] },
+        choice: { formModel_$_valueChanges: [visibility] },
+      },
+    });
+    const { form, report } = await migrate([text('driver'), text('choice'), out], {}, overrides);
+    assert.deepEqual(
+      form.componentDefinitions[2].expressions.map((e: any) => e.config.target),
+      ['model.value', 'field.visible']
+    );
+    for (const r of report.rules) assert.equal(r.status, r.id.includes('/driver/') ? 'overridden' : 'converted');
+  });
   it('rejects value overrides that would discard required side effects', async () => {
     for (const action of [
       { action: 'setRequiredAndClearValueOnFalse' },

@@ -14,8 +14,8 @@ export const jsLength = (v: string) =>
 export function access(root: string, keys: (string | number)[]) {
   return keys.reduce<string>(
     (path, key) =>
-      typeof key === 'number'
-        ? `($base := ${path}; $type($base) = "array" ? $base[${key}])`
+      typeof key === 'number' || /^(0|[1-9]\d*)$/.test(key)
+        ? `($base := ${path}; $type($base) = "array" ? $base[${key}] : $type($base) = "object" ? $lookup($base,"${key}"))`
         : // JS reads a single property. JSONata's dot and $lookup both project across arrays.
           `($base := ${path}; $type($base) = "object" ? $lookup($base, ${JSON.stringify(key)}))`,
     root

@@ -23,6 +23,7 @@ const Validators = { required: function required() {} };
 class Field {
   constructor(options, bus = { events: new Map(), pending: [] }) {
     Object.assign(this, { visible: true, validators: [], subscriptionData: {}, fieldMap: {} }, options);
+    if (this.value === '') this.value = this.getTranslated(options.defaultValue, undefined);
     this.bus = bus;
     this.pending = bus.pending;
     this.events = bus.events;

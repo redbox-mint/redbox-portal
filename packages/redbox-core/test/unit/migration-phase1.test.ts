@@ -438,7 +438,7 @@ describe('Phase 1 behavioural migration', () => {
       for (const driver of [true, false])
         assert.equal(await expression.evaluate({ term, driver }), !driver || !_.isEmpty(term));
   });
-  for (const extra of [{ splitNames: true }, { activeValidators: ['email'] }]) {
+  for (const extra of [{ splitNames: true }, { activeValidators: { email: ['required', 'email'] } }]) {
     it('reports custom contributor validation ' + JSON.stringify(extra), async () => {
       const { report } = await migrate([
         text('driver', publishOnLoad()),
@@ -495,7 +495,7 @@ describe('Phase 1 behavioural migration', () => {
       assert.throws(() => translate(`<%= ${bad} %>`, () => '$'));
   });
   it('reads nested group data in edit and projected view metadata, distinguishing initial visible and false criteria', async () => {
-    const criteria = [false, true, undefined, 'rhd', 1, { ...fn('data != "rhd"'), includeFieldInFnCall: true }];
+    const criteria = [false, true, 'rhd', 1, { ...fn('data != "rhd"'), includeFieldInFnCall: true }];
     const fields = criteria.map((visibilityCriteria, i) =>
       text('target' + i, { visibilityCriteria, subscribe: subscribe('email') })
     );
@@ -521,7 +521,7 @@ describe('Phase 1 behavioural migration', () => {
       assert(runInViewMode && runOnFormReady);
       const compiled = jsonataCompile(template);
       for (const email of inputs) {
-        legacy.fire('email', 'onValueLoaded', i === 2 && email === null ? undefined : email);
+        legacy.fire('email', 'onValueLoaded', email);
         const metadata = { person: { email } };
         for (const env of [{ formData: metadata }, { formData: {}, runtimeContext: { record: { metadata } } }])
           assert.equal(await compiled.evaluate({ ...env, value: 'wrong' }), legacy.visible, JSON.stringify([i, email]));
@@ -657,6 +657,129 @@ describe('Phase 1 behavioural migration', () => {
       assert.deepEqual(child.formModel.validators, ['required']);
     }
   });
+  it('preserves contributor access independently of project role options', async () => {
+    for (const required of [true, false]) {
+      const { form } = await migrate([
+        text('always'),
+        {
+          class: 'ContributorField',
+          roles: ['Admin'],
+          editOnly: true,
+          definition: { name: 'ci', required, roles: [{ value: 'pi', label: 'PI' }] },
+        },
+      ]);
+      for (const [formMode, role, allowed] of [
+        ['edit', 'Guest', false],
+        ['edit', 'Admin', true],
+        ['view', 'Admin', false],
+      ] as const) {
+        const constructed = await new ConstructFormConfigVisitor(logger).start({
+          data: structuredClone(form),
+          formMode,
+          reusableFormDefs: reusableFormDefinitions,
+        });
+        const client = await new ClientFormConfigVisitor(logger).start({
+          form: constructed,
+          formMode,
+          userRoles: [role],
+        });
+        assert.equal(
+          client.componentDefinitions.some((c: any) => c.name === 'ci'),
+          allowed,
+          JSON.stringify({ required, formMode, role })
+        );
+      }
+    }
+    await assert.rejects(migrate([text('invalid', { roles: [{ value: 'Admin' }] })]), /string array/);
+  });
+  it('leaves optional contributor rows blank and reports every conditional validator key', async () => {
+    for (const required of [false, true]) {
+      const { items, report } = await migrate([
+        {
+          class: 'ContributorField',
+          definition: { name: 'ci', required, activeValidators: { email: ['required', 'email'], role: ['required'] } },
+        },
+      ]);
+      const unsupported = report.rules.find(r => r.status === 'unsupported' && r.reason.includes('role'));
+      assert(unsupported);
+      if (!required) assert(unsupported.reason.includes('email'));
+      const children = items[0].component.config.componentDefinitions;
+      for (const name of ['name', 'email']) {
+        const child = children.find((c: any) => c.name === name);
+        assert.equal(
+          child.model.config.validators?.filter((v: any) => v.class === 'required').length ?? 0,
+          Number(required)
+        );
+      }
+    }
+  });
+  it('keeps static validation when empty text has different load and change predicates', async () => {
+    const driver = new Field({ name: 'driver', value: '' });
+    const events: unknown[] = [];
+    for (const event of ['onValueLoaded', 'formModel.valueChanges'])
+      driver.getEventEmitter(event, 'this').subscribe((value: unknown) => events.push(value));
+    driver.publishValueLoaded();
+    driver.setValue('');
+    assert.deepEqual(events, [undefined, '']);
+    for (const visibilityCriteria of [undefined, '', fn('data === undefined')]) {
+      const { items, report } = await migrate([
+        text('driver', publishOnLoad()),
+        text('out', { required: true, visibilityCriteria, subscribe: subscribe('driver') }),
+      ]);
+      assert(report.rules.some(r => r.status === 'unsupported' && r.reason.includes('Empty text')));
+      assert.deepEqual(items[1].model.config.validators, [{ class: 'required' }]);
+    }
+  });
+  it('retains validators for unsupported toggle drivers and diagnoses subscriptions without criteria', async () => {
+    for (const criteria of [{ visibilityCriteria: true }, {}]) {
+      const { items, report } = await migrate([
+        text('out', { required: true, ...criteria, subscribe: subscribe('driver') }),
+        {
+          class: 'Toggle',
+          compClass: 'ToggleComponent',
+          definition: { name: 'driver', valueCheck: true, checkedWhen: 'yes', ...publishOnLoad() },
+        },
+      ]);
+      assert(report.rules.some(r => r.id.includes('/subscribe/driver/') && r.status === 'unsupported'));
+      assert.deepEqual(items[0].model.config.validators, [{ class: 'required' }]);
+    }
+  });
+  it('retains static validation through a chain of forward-referenced unsupported drivers', async () => {
+    const { items, report } = await migrate([
+      text('out', { required: true, visibilityCriteria: 'yes', subscribe: subscribe('middle') }),
+      text('middle', {
+        required: true,
+        visibilityCriteria: true,
+        subscribe: { ...publishOnLoad().subscribe, ...subscribe('driver') },
+      }),
+      {
+        class: 'Toggle',
+        compClass: 'ToggleComponent',
+        definition: { name: 'driver', valueCheck: true, checkedWhen: 'yes', ...publishOnLoad() },
+      },
+    ]);
+    for (const item of items.slice(0, 2)) assert.deepEqual(item.model.config.validators, [{ class: 'required' }]);
+    assert.equal(report.rules.filter(r => r.kind === 'visibilityCriteria' && r.status === 'unsupported').length, 2);
+  });
+  it('diagnoses change-only setProp visibility on a validated target', async () => {
+    const action = {
+      action: 'setProp',
+      valueTest: [true],
+      valueFalse: [false],
+      props: [{ key: 'visible', val: true }],
+    };
+    const { items, report } = await migrate([
+      { class: 'Toggle', compClass: 'ToggleComponent', definition: { name: 'driver' } },
+      text('out', { required: true, subscribe: { driver: { formModel_$_valueChanges: [action] } } }),
+    ]);
+    assert(report.rules.some(r => r.kind === 'subscribe' && r.status === 'unsupported'));
+    assert.deepEqual(items[1].model.config.validators, [{ class: 'required' }]);
+  });
+  it('verifies static string patterns and rejects lossy RegExp serialization', async () => {
+    const { items } = await migrate([text('code', { pattern: '[a-z]+' })]);
+    assert.equal(items[0].model.config.validators[0].config.description, '[a-z]+');
+    await assert.rejects(migrate([text('code', { pattern: /^abc$/i })]), /Unsupported RegExp/);
+  });
   it('gates reusable contributor validators without mutating the shared definitions', async () => {
     const rule = { visibilityCriteria: true, subscribe: subscribe('driver') };
     const { form, items } = await migrate([
@@ -664,9 +787,19 @@ describe('Phase 1 behavioural migration', () => {
       { class: 'ContributorField', definition: { name: 'ci', required: true, ...rule } },
     ]);
     assert.equal(items[1].component.class, 'GroupComponent');
-    assert.equal(form.validators.length, 4);
+    assert.deepEqual(items[1].model.config.validators, []);
+    assert.equal(form.validators.length, 5);
+    const group = form.validators.find((v: any) => v.targetField.dataModel.length === 1);
+    for (const driver of [true, false])
+      assert.equal(await jsonataCompile(group.config.expression).evaluate({ driver }), !driver);
     const required = form.validators.filter((v: any) => v.config.description.startsWith('required'));
-    assert.deepEqual(required.map((v: any) => v.targetField.dataModel[1]).sort(), ['email', 'name']);
+    assert.deepEqual(
+      required
+        .filter((v: any) => v !== group)
+        .map((v: any) => v.targetField.dataModel[1])
+        .sort(),
+      ['email', 'name']
+    );
     for (const ci of [
       { text_full_name: '', email: '' },
       { text_full_name: 'Alice', email: 'a@example.org' },
