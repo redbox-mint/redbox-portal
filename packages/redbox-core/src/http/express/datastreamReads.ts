@@ -1,5 +1,8 @@
+import { validateApiRouteRequest } from '../../api-routes/validation';
+import { sendApiValidationErrors } from './responses';
 import type { Router, RequestHandler, Request, Response } from 'express';
 import { pipeline } from 'node:stream/promises';
+import { ERRORS as TUS_ERRORS } from '@tus/server';
 import type { ILogger } from '@researchdatabox/sails-ng-common';
 import type { RecordsService } from '../../RecordsService';
 import type { DatastreamService } from '../../DatastreamService';
@@ -64,8 +67,15 @@ export function mountDatastreamReadRoutes(
           else stream.resume();
         };
         try {
-          const { actor, brand } = requestContext(req),
-            oid = req.params.oid;
+          const { actor, brand } = requestContext(req);
+          const validated = 'request' in route ? validateApiRouteRequest(req, route) : undefined;
+          if (validated && !validated.valid) {
+            sendApiValidationErrors(req, res, validated.issues);
+            return;
+          }
+          const params = validated?.params ?? req.params;
+          const query = validated?.query ?? req.query;
+          const oid = params.oid;
           if (typeof oid !== 'string' || !oid.trim()) {
             sendApiErrors(req, res, 400, [{ detail: 'Record oid is required.' }]);
             return;
@@ -87,9 +97,9 @@ export function mountDatastreamReadRoutes(
           }
           const genericDatastream = route.controller === 'RecordController' && route.action === 'getDataStream';
           // Authorize the record before validating or disclosing its stored membership.
-          const id = req.params.datastreamId ?? req.params.attachId ?? req.query.datastreamId;
+          const id = params.datastreamId ?? params.attachId ?? query.datastreamId;
           if (!['getAttachments', 'listDatastreams'].includes(route.action)) {
-            if (typeof id !== 'string' || !id.trim() || (req.query.fileName != null && typeof req.query.fileName !== 'string')) {
+            if (typeof id !== 'string' || !id.trim() || (query.fileName != null && typeof query.fileName !== 'string')) {
               sendApiErrors(req, res, 400, [{ detail: 'Invalid datastream identifier or filename' }]);
               return;
             }
@@ -129,8 +139,9 @@ export function mountDatastreamReadRoutes(
             });
           } catch (error) {
             if (
-              error instanceof Error &&
-              (error.message === 'attachment-not-found' || Reflect.get(error, 'code') === 'ENOENT')
+              error === TUS_ERRORS.FILE_NOT_FOUND ||
+              (error instanceof Error &&
+                (error.message === 'attachment-not-found' || Reflect.get(error, 'code') === 'ENOENT'))
             ) {
               await missing();
               return;
@@ -140,8 +151,8 @@ export function mountDatastreamReadRoutes(
           pendingReadstream = response.readstream;
           if (res.destroyed) { releasePendingStream(); return; }
           const fileName =
-            typeof req.query.fileName === 'string' && req.query.fileName
-              ? req.query.fileName
+            typeof query.fileName === 'string' && query.fileName
+              ? query.fileName
               : String(genericDatastream ? id : (found?.name ?? id));
           res
             .set(

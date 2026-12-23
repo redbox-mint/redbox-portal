@@ -1,286 +1,183 @@
-import { ConfigModelRegistry } from '../src/configuration/ConfigModelRegistry';
-let ConfigModels: ConfigModelRegistry;
-beforeEach(() => {
-  ConfigModels = new ConfigModelRegistry();
-});
-let expect: Chai.ExpectStatic;
-import('chai').then(mod => (expect = mod.expect));
+import { strict as assert } from 'node:assert';
+import { isAbsolute } from 'node:path';
+import { ConfigModelRegistry } from '../src/configuration';
+import { ConfigModels } from '../src/configmodels/ConfigModels';
 
 describe('ConfigModels', function () {
+  let registry: ConfigModelRegistry;
+  const extension = { modelName: 'Extension', class: class Extension {} };
+
+  beforeEach(() => {
+    registry = new ConfigModelRegistry();
+  });
+
   it('should get existing config keys', () => {
-    const keys = ConfigModels.getConfigKeys();
-    expect(keys).to.be.an('array');
-    expect(keys).to.include('systemMessage');
-    expect(keys).to.include('authorizedDomainsEmails');
-    expect(keys).to.include('menu');
-    expect(keys).to.include('homePanels');
-    expect(keys).to.include('adminSidebar');
+    assert.deepEqual(registry.getConfigKeys(), [
+      'generationProviderSecrets',
+      'systemMessage',
+      'authorizedDomainsEmails',
+      'menu',
+      'homePanels',
+      'adminSidebar',
+      'figsharePublishing',
+      'oniPublishing',
+      'doiPublishing',
+      'siem',
+      'integrationNotification',
+      'raidPublishing',
+      'webAnalytics',
+    ]);
   });
 
   it('should get model info for existing key', () => {
-    const modelInfo = ConfigModels.getModelInfo('systemMessage');
-    expect(modelInfo).to.not.be.null;
-    expect(modelInfo.modelName).to.equal('SystemMessage');
-    expect(modelInfo.title).to.equal('System Messages');
-    expect(modelInfo.class).to.not.be.undefined;
+    const info = registry.getModelInfo('systemMessage');
+    assert.equal(info.modelName, 'SystemMessage');
+    assert.equal(info.title, 'admin-nav-system-msg');
+    assert.equal(typeof info.class, 'function');
   });
 
   it('should return undefined for non-existing key', () => {
-    const modelInfo = ConfigModels.getModelInfo('nonExistentKey');
-    expect(modelInfo).to.be.undefined;
+    assert.equal(registry.getModelInfo('nonExistentKey'), undefined);
+    assert.equal(registry.getModelInfo('toString'), undefined);
   });
 
   it('should expose navigation config models with schema metadata', () => {
-    const models = ConfigModels.getConfigKeys();
-    expect(models).to.include('menu');
-
-    const menuModelInfo = ConfigModels.getModelInfo('menu');
-    expect(menuModelInfo.schema).to.not.be.undefined;
-    // Expect absolute path ending with src/configmodels/MenuConfig.ts
-    expect(menuModelInfo.tsGlob).to.contain('src/configmodels/MenuConfig.ts');
-
-    const homePanelsModelInfo = ConfigModels.getModelInfo('homePanels');
-    expect(homePanelsModelInfo.schema).to.not.be.undefined;
-    expect(homePanelsModelInfo.tsGlob).to.contain('src/configmodels/HomePanelConfig.ts');
-
-    const adminSidebarInfo = ConfigModels.getModelInfo('adminSidebar');
-    expect(adminSidebarInfo).to.not.be.undefined;
-    expect(adminSidebarInfo.schema).to.exist;
-    expect(adminSidebarInfo.tsGlob).to.contain('src/configmodels/AdminSidebarConfig.ts');
+    for (const key of ['menu', 'homePanels', 'adminSidebar'] as const) {
+      const info = registry.getModelInfo(key);
+      assert.ok(info.schema);
+      assert.ok(typeof info.tsGlob === 'string' && isAbsolute(info.tsGlob));
+      assert.ok(info.tsGlob.endsWith('src/configmodels/' + info.modelName + '.ts'));
+    }
   });
 
   it('should register a new config model', () => {
-    const mockClass = class TestConfigModel {
-      [key: string]: any;
-      constructor() {
-        this.testProperty = 'default';
-      }
-    };
-
-    const modelInfo = {
-      modelName: 'TestConfigModel',
-      title: 'Test Config Model',
-      class: mockClass,
-    };
-
-    ConfigModels.register('testConfig', modelInfo);
-
-    const retrievedInfo = ConfigModels.getModelInfo('testConfig');
-    expect(retrievedInfo).to.deep.equal(modelInfo);
-
-    const keys = ConfigModels.getConfigKeys();
-    expect(keys).to.include('testConfig');
+    registry.register('custom', extension);
+    assert.equal(registry.getModelInfo('custom'), extension);
+    assert.equal(registry.getConfigKeys().at(-1), 'custom');
   });
 
   it('should register a config model with schema', () => {
-    const mockClass = class TestConfigWithSchema {
-      [key: string]: any;
-      constructor() {
-        this.schemaProperty = 'test';
-      }
-    };
-
-    const mockSchema = {
-      type: 'object',
-      properties: {
-        schemaProperty: { type: 'string' },
-      },
-    };
-
-    const modelInfo = {
-      modelName: 'TestConfigWithSchema',
-      class: mockClass,
-      schema: mockSchema,
-    };
-
-    ConfigModels.register('testConfigWithSchema', modelInfo);
-
-    const retrievedInfo = ConfigModels.getModelInfo('testConfigWithSchema');
-    expect(retrievedInfo?.schema).to.deep.equal(mockSchema);
+    const schema = { type: 'object' };
+    registry.register('custom', { ...extension, schema });
+    assert.equal(registry.getModelInfo('custom')?.schema, schema);
   });
 
   it('should register a config model with tsGlob', () => {
-    const mockClass = class TestConfigWithGlob {
-      [key: string]: any;
-      constructor() {
-        this.globProperty = 'test';
-      }
-    };
-
-    const modelInfo = {
-      modelName: 'TestConfigWithGlob',
-      class: mockClass,
-      tsGlob: '/some/path/*.ts',
-    };
-
-    ConfigModels.register('testConfigWithGlob', modelInfo);
-
-    const retrievedInfo = ConfigModels.getModelInfo('testConfigWithGlob');
-    expect(retrievedInfo?.tsGlob).to.equal('/some/path/*.ts');
+    registry.register('custom', { ...extension, tsGlob: 'src/*.ts' });
+    assert.equal(registry.getModelInfo('custom')?.tsGlob, 'src/*.ts');
   });
 
   it('should register a config model with array of tsGlobs', () => {
-    const mockClass = class TestConfigWithMultipleGlobs {
-      [key: string]: any;
-      constructor() {
-        this.multiGlobProperty = 'test';
-      }
-    };
-
-    const tsGlobs = ['/path/one/*.ts', '/path/two/*.ts'];
-    const modelInfo = {
-      modelName: 'TestConfigWithMultipleGlobs',
-      class: mockClass,
-      tsGlob: tsGlobs,
-    };
-
-    ConfigModels.register('testConfigWithMultipleGlobs', modelInfo);
-
-    const retrievedInfo = ConfigModels.getModelInfo('testConfigWithMultipleGlobs');
-    expect(retrievedInfo!.tsGlob).to.deep.equal(tsGlobs);
+    const tsGlob = ['src/*.ts', 'lib/*.ts'];
+    registry.register('custom', { ...extension, tsGlob });
+    assert.deepEqual(registry.getModelInfo('custom')?.tsGlob, tsGlob);
   });
 
   it('should overwrite existing config model by default', () => {
-    const originalClass = class OriginalModel {
-      [key: string]: any;
-      constructor() {
-        this.original = true;
-      }
-    };
-
-    const newClass = class NewModel {
-      [key: string]: any;
-      constructor() {
-        this.original = false;
-        this.new = true;
-      }
-    };
-
-    // Register original
-    ConfigModels.register('overwriteTest', {
-      modelName: 'OriginalModel',
-      class: originalClass,
-    });
-
-    ConfigModels.register('overwriteTest', {
-      modelName: 'NewModel',
-      class: newClass,
-    });
-
-    const retrievedInfo = ConfigModels.getModelInfo('overwriteTest');
-    expect(retrievedInfo!.modelName).to.equal('NewModel');
-    expect(retrievedInfo!.class).to.equal(newClass);
+    const keys = registry.getConfigKeys();
+    registry.register('menu', extension);
+    assert.equal(registry.getModelInfo('menu'), extension);
+    assert.deepEqual(registry.getConfigKeys(), keys);
   });
 
   it('should not overwrite existing config model when preventOverride is true', () => {
-    const originalClass = class OriginalPreventModel {
-      [key: string]: any;
-      constructor() {
-        this.original = true;
-      }
-    };
-
-    const newClass = class NewPreventModel {
-      [key: string]: any;
-      constructor() {
-        this.original = false;
-        this.new = true;
-      }
-    };
-
-    ConfigModels.register('preventOverrideTest', {
-      modelName: 'OriginalPreventModel',
-      class: originalClass,
-    });
-
-    ConfigModels.register(
-      'preventOverrideTest',
-      {
-        modelName: 'NewPreventModel',
-        class: newClass,
-      },
-      { preventOverride: true }
-    );
-
-    const retrievedInfo = ConfigModels.getModelInfo('preventOverrideTest');
-    expect(retrievedInfo!.modelName).to.equal('OriginalPreventModel');
-    expect(retrievedInfo!.class).to.equal(originalClass);
+    const original = registry.getModelInfo('menu');
+    registry.register('menu', extension, { preventOverride: true });
+    assert.equal(registry.getModelInfo('menu'), original);
   });
 
   it('should allow registration with preventOverride when key does not exist', () => {
-    const mockClass = class PreventNewModel {
-      [key: string]: any;
-      constructor() {
-        this.preventNew = true;
-      }
-    };
-
-    const mockClassDifferent = class PreventNewModel {
-      [key: string]: any;
-      constructor() {
-        this.preventNew = true;
-      }
-    };
-
-    ConfigModels.register(
-      'preventNewTest',
-      {
-        modelName: 'PreventNewModel',
-        class: mockClass,
-      },
-      { preventOverride: true }
-    );
-
-    const retrievedInfo = ConfigModels.getModelInfo('preventNewTest');
-    expect(retrievedInfo!.modelName).to.equal('PreventNewModel');
-    expect(retrievedInfo!.class).to.equal(mockClass);
-
-    ConfigModels.register(
-      'preventNewTest',
-      {
-        modelName: 'PreventNewModelDuplicate',
-        class: mockClassDifferent,
-      },
-      { preventOverride: true }
-    );
-
-    const duplicateRetrievedInfo = ConfigModels.getModelInfo('preventNewTest');
-    expect(duplicateRetrievedInfo!.modelName).to.equal('PreventNewModel');
-    expect(duplicateRetrievedInfo!.class).to.equal(mockClass);
+    registry.register('custom', extension, { preventOverride: true });
+    registry.register('custom', registry.getModelInfo('menu'), { preventOverride: true });
+    assert.equal(registry.getModelInfo('custom'), extension);
   });
 
   it('should handle preventOverride set to false explicitly', () => {
-    const originalClass = class OriginalExplicitModel {
-      [key: string]: any;
-      constructor() {
-        this.original = true;
-      }
-    };
+    registry.register('custom', registry.getModelInfo('menu'));
+    registry.register('custom', extension, { preventOverride: false });
+    assert.equal(registry.getModelInfo('custom'), extension);
+  });
 
-    const newClass = class NewExplicitModel {
-      [key: string]: any;
-      constructor() {
-        this.original = false;
-        this.new = true;
-      }
-    };
+  it('keeps application and Sails replacements independent in both directions', () => {
+    const original = ConfigModels.getModelInfo('menu');
+    registry.register('custom', extension);
+    registry.register('menu', extension);
+    assert.equal(ConfigModels.getModelInfo('menu'), original);
+    assert.equal(ConfigModels.getModelInfo('custom'), undefined);
+    try {
+      ConfigModels.register('menu', { ...extension, modelName: 'Sails' });
+      const fresh = new ConfigModelRegistry();
+      assert.equal(fresh.getModelInfo('menu').modelName, 'MenuConfig');
+      assert.equal(fresh.getModelInfo('custom'), undefined);
+      assert.equal(registry.getModelInfo('menu'), extension);
+    } finally {
+      ConfigModels.register('menu', original);
+    }
+  });
 
-    ConfigModels.register('explicitOverrideTest', {
-      modelName: 'OriginalExplicitModel',
-      class: originalClass,
+  it('allocates nested registration metadata independently', () => {
+    const info = registry.getModelInfo('figsharePublishing');
+    assert.equal(info.sections?.length, 12);
+    assert.ok(info.sections && info.secretFields);
+    info.sections[0].fields.push('custom');
+    info.secretFields.length = 0;
+    for (const other of [new ConfigModelRegistry(), ConfigModels]) {
+      const clean = other.getModelInfo('figsharePublishing');
+      assert.deepEqual(clean.sections?.[0].fields, ['connection']);
+      assert.deepEqual(clean.secretFields, ['connection.token']);
+      assert.notEqual(clean.schema, info.schema);
+      assert.equal(clean.class, info.class);
+    }
+    assert.deepEqual(registry.getModelInfo('generationProviderSecrets').secretFields, ['keys.*']);
+    assert.equal(registry.getModelInfo('authorizedDomainsEmails').sections?.length, 2);
+  });
+
+  it('preserves localized titles and descriptions', () => {
+    const titles = [
+      'system-msg',
+      'domains',
+      'menu',
+      'homepanels',
+      'adminsidebar',
+      'figsharepublishing',
+      'onipublishing',
+      'doipublishing',
+      'notifications',
+      'raidpublishing',
+      'web-analytics',
+    ];
+    const keys = registry.getConfigKeys().filter(key => key !== 'generationProviderSecrets' && key !== 'siem');
+    keys.forEach((key, index) => {
+      const info = registry.getModelInfo(key);
+      assert.equal(info?.title, 'admin-nav-' + titles[index]);
+      assert.equal(info?.descriptionKey, 'admin-config-description-' + key);
     });
+    assert.equal(registry.getModelInfo('siem').title, 'SIEM Configuration');
+  });
 
-    ConfigModels.register(
-      'explicitOverrideTest',
-      {
-        modelName: 'NewExplicitModel',
-        class: newClass,
-      },
-      { preventOverride: false }
-    );
+  it('round trips named DOI profiles and rejects duplicates', () => {
+    const adapter = registry.getModelInfo('doiPublishing').formAdapter;
+    assert.ok(adapter?.toForm && adapter.fromForm);
+    const model = { profiles: { first: { title: 'First' }, second: { title: 'Second' } } };
+    assert.deepEqual(adapter.fromForm(adapter.toForm(model)), model);
+    assert.throws(() => adapter.fromForm?.({ profiles: [{ name: 'same' }, { name: 'same' }] }), /Duplicate DOI/);
+  });
 
-    const retrievedInfo = ConfigModels.getModelInfo('explicitOverrideTest');
-    expect(retrievedInfo!.modelName).to.equal('NewExplicitModel');
-    expect(retrievedInfo!.class).to.equal(newClass);
+  it('omits absent optional SIEM credentials from normalized destinations', () => {
+    const fromForm = registry.getModelInfo('siem').formAdapter?.fromForm;
+    assert.ok(fromForm);
+    const destination = {
+      id: 'offline',
+      name: 'Offline',
+      adapterType: 'otel-otlp-logs',
+      endpointUrl: 'https://example.invalid',
+    };
+    const normalized = fromForm({ destinations: [destination] });
+    assert.ok(normalized && typeof normalized === 'object' && 'destinations' in normalized);
+    assert.ok(Array.isArray(normalized.destinations));
+    assert.equal(normalized.destinations.length, 1);
+    for (const key of ['token', 'username', 'password']) {
+      assert.equal(Object.hasOwn(normalized.destinations[0], key), false);
+    }
   });
 });

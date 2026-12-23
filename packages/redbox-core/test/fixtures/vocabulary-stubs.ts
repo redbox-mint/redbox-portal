@@ -26,6 +26,11 @@ export function stubVocabularyPersistence(): void {
     repository['revise' + entity] = async (id: string, values: object) => fixtureResult(fixtures[name].updateOne({ id }).set(values));
     repository['remove' + entity] = async (id: string) => fixtureResult(fixtures[name].destroyOne({ id }));
   }
+  repository.reviseSource = async (id: string, values: object, branding: string) =>
+    fixtureResult(fixtures.FigshareVocabularySource.updateOne({ id, branding }).set(values));
+  repository.dueSources = async (now: string) => repository.listSources({
+    archived: false, syncSchedule: { in: ['daily', 'weekly'] }, nextSyncAt: { '<=': now },
+  }, { sort: 'nextSyncAt ASC', limit: 25 });
   repository.createEntries = async (values: object[]) => { const q = fixtures.VocabularyEntry.createEach(values); return fixtureResult(q?.fetch ? q.fetch() : q); };
   repository.removeVocabularyEntries = async (vocabulary: string) => fixtureResult(fixtures.VocabularyEntry.destroy({ vocabulary }));
   repository.removeSourceCategories = async (source: string) => fixtureResult(fixtures.FigshareVocabularyCategory.destroy({ source }));

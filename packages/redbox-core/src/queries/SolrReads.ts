@@ -1,3 +1,4 @@
+import { SOLR_EXACT_ACL_VERSION } from '../config/solr.config';
 import _ from 'lodash';
 import axios from 'axios';
 import type { ILogger } from '@researchdatabox/sails-ng-common';
@@ -16,7 +17,7 @@ export interface SolrReadsInput {
   readonly log: ILogger;
   hasEditAccess: RecordsService['hasEditAccess'];
 }
-type SearchField = { name: string; value: string | number | null | undefined };
+type SearchField = { name: string; value?: string | number | null | undefined };
 type SolrResponse = {
   response: { numFound: number; docs: Array<Record<string, unknown>> };
   facet_counts?: { facet_fields?: Record<string, Array<string | number>> };
@@ -31,63 +32,51 @@ const luceneEscapeQuery: (value: string) => string =
     : luceneEscapeQueryModule?.escape || luceneEscapeQueryModule?.default || ((value: string) => value);
 
 export class SolrReads {
-  public constructor(private readonly input: SolrReadsInput) {}
-  private updateChronicle(info: Record<string, unknown>): void {
+  protected readonly exactAclSchemaReady = new Set<string>();
+  public constructor(protected readonly input: SolrReadsInput) {}
+  protected updateChronicle(info: Record<string, unknown>): void {
     recordServiceChronicle(this.input.log, info);
   }
-  private getBaseUrl(coreOptions: SolrOptions): string {
+  protected getBaseUrl(coreOptions: SolrOptions): string {
     return `${coreOptions.https ? 'https' : 'http'}://${coreOptions.host}:${coreOptions.port}/solr/`;
   }
-  public async searchAdvanced(
-    coreId: string = 'default',
-    type: string,
-    query: string | URLSearchParams
-  ): Promise<Record<string, unknown>> {
+  public async searchAdvanced(coreId: string = 'default', type: string, query: string | URLSearchParams): Promise<Record<string, unknown>> {
     const solrConfig: SolrConfig = this.input.config;
     const core: SolrCore = solrConfig.cores[coreId];
     const coreName = core.options.core;
     const url = `${this.getBaseUrl(core.options)}${coreName}/select`;
     const params = query instanceof URLSearchParams ? query : this.parseQueryFragment(query);
     this.updateChronicle({ solrCore: coreId, solrSearchMode: 'advanced' });
-    const response = await axios
-      .get(url, { params })
-      .then((response: { data: Record<string, unknown> }) => response.data);
+    const response = await axios.get(url, { params }).then((response: { data: Record<string, unknown> }) => response.data);
     return response;
   }
 
-  public async searchFuzzy(
-    coreId: string = 'default',
-    type: string,
-    workflowState: string,
-    searchQuery: string,
-    exactSearches: SearchField[],
-    facetSearches: SearchField[],
-    brand: BrandingModel,
-    user: UserModel,
-    roles: RoleModel[],
-    returnFields: string[],
-    start: number = 0,
-    rows: number = 10
-  ): Promise<Record<string, unknown>> {
-    const username = user.username;
+  public async searchFuzzy(coreId: string = 'default', type: string, workflowState: string, searchQuery: string, exactSearches: SearchField[], facetSearches: SearchField[], brand: BrandingModel, user: UserModel, roles: RoleModel[], returnFields: string[], start: number = 0, rows: number = 10): Promise<Record<string, unknown>> {
+    if (!this.exactAclSchemaReady.has(coreId)) {
+      throw new Error('Exact authorization search schema is not ready.');
+    }
+    const username = user?.username ?? '';
     const solrConfig: SolrConfig = this.input.config;
     const core: SolrCore = solrConfig.cores[coreId];
     const coreName = core.options.core;
     const baseUrl = `${this.getBaseUrl(core.options)}${coreName}/select`;
 
     const allParams: Array<{ key: string; value: string }> = [];
-    allParams.push({ key: 'fq', value: 'metaMetadata_brandId:' + this.luceneEscape(brand.id) });
-    if (type) allParams.push({ key: 'fq', value: `metaMetadata_type:${this.luceneEscape(type)}` });
+    const qParts = [`metaMetadata_brandId:${brand.id}`];
+    if (type) qParts.push(`metaMetadata_type:${type}`);
+    else allParams.push({ key: 'fq', value: 'metaMetadata_brandId:' + this.luceneEscape(brand.id) });
     if (workflowState) {
-      allParams.push({ key: 'fq', value: `workflow_stage:${this.luceneEscape(workflowState)}` });
+      qParts.push(`workflow_stage:${workflowState}`);
     }
-    allParams.push({ key: 'q', value: `full_text:${searchQuery}` });
+    qParts.push(`full_text:${searchQuery}`);
+    allParams.push({ key: 'q', value: qParts.join(' AND ') });
 
     _.forEach(exactSearches, (exactSearch: SearchField) => {
       allParams.push({ key: 'fq', value: `${exactSearch.name}:${this.luceneEscape(exactSearch.value)}` });
     });
     if (facetSearches.length > 0) {
       allParams.push({ key: 'facet', value: 'true' });
+      allParams.push({ key: 'facet.mincount', value: '1' });
       _.forEach(facetSearches, (facetSearch: SearchField) => {
         allParams.push({ key: 'facet.field', value: facetSearch.name });
         if (!_.isEmpty(facetSearch.value)) {
@@ -116,12 +105,8 @@ export class SolrReads {
       solrRows: rows,
     });
     const response = await axios.get(baseUrl, { params }).then((response: { data: SolrResponse }) => response.data);
-    const customResp: {
-      records: Array<Record<string, unknown>>;
-      facets?: Array<{ name: string; values: Array<{ value: string; count: number }> }>;
-      totalItems?: number;
-    } = {
-      records: [],
+    const customResp: { records: Array<Record<string, unknown>>; facets?: Array<{ name: string; values: Array<{ value: string; count: number }> }>; totalItems?: number } = {
+      records: []
     };
     const totalItems = response.response.numFound;
 
@@ -135,12 +120,7 @@ export class SolrReads {
           customDoc[retField] = fieldValue;
         }
       });
-      customDoc['hasEditAccess'] = this.input.hasEditAccess(
-        brand,
-        user,
-        roles as unknown as Array<Record<string, unknown>>,
-        solrdoc
-      );
+      customDoc["hasEditAccess"] = this.input.hasEditAccess(brand, user, roles as unknown as Array<Record<string, unknown>>, solrdoc);
       customResp.records.push(customDoc);
     });
     // check if have facets turned on...
@@ -154,12 +134,12 @@ export class SolrReads {
         for (let i = 0, j = 0; i < numFacetsValues; i++) {
           facetValues.push({
             value: String(facet_field[j++]),
-            count: Number(facet_field[j++]),
+            count: Number(facet_field[j++])
           });
         }
         facets.push({
           name: facet_name,
-          values: facetValues,
+          values: facetValues
         });
       });
     }
@@ -172,44 +152,43 @@ export class SolrReads {
     return luceneEscapeQuery(String(str ?? ''));
   }
 
-  public addAuthParams(
-    allParams: Array<{ key: string; value: string }> | URLSearchParams,
-    username: string,
-    roles: RoleModel[],
-    brand: BrandingModel,
-    editAccessOnly: boolean | undefined = undefined
-  ) {
-    let roleString = '';
-    let matched = false;
-    for (let i = 0; i < roles.length; i++) {
-      const role = roles[i];
-      const roleBrandId = role.branding as BrandingModel | string | undefined;
-      if ((typeof roleBrandId === 'object' ? roleBrandId?.id : roleBrandId) == brand.id) {
-        if (matched) {
-          roleString += ' OR ';
-          matched = false;
-        }
-        roleString += this.luceneEscape(roles[i].name);
-        matched = true;
-      }
+  public addAuthParams(allParams: Array<{ key: string; value: string }> | URLSearchParams, username: string, roles: RoleModel[], brand: BrandingModel, editAccessOnly: boolean | undefined = undefined) {
+    const params = allParams instanceof URLSearchParams ? allParams :
+      new URLSearchParams(allParams.map(param => [param.key, param.value]));
+    // Parameter references must resolve only to server-supplied identities,
+    // including when the URL already contains duplicate/reserved parameters.
+    for (const name of [...params.keys()]) {
+      if (name.startsWith('rbAcl')) params.delete(name);
     }
-    const fqValue =
-      'authorization_edit:' +
-      this.luceneEscape(username) +
-      (editAccessOnly
-        ? ''
-        : ' OR authorization_view:' +
-          this.luceneEscape(username) +
-          ' OR authorization_viewRoles:(' +
-          roleString +
-          ')') +
-      ' OR authorization_editRoles:(' +
-      roleString +
-      ')';
-    if (allParams instanceof URLSearchParams) {
-      allParams.append('fq', fqValue);
+    const clauses: string[] = [];
+    if (typeof username === 'string' && username.length > 0) {
+      params.set('rbAclUser', username);
+      clauses.push('_query_:"{!term f=redbox_acl2_edit v=$rbAclUser}"');
+      if (!editAccessOnly) clauses.push('_query_:"{!term f=redbox_acl2_view v=$rbAclUser}"');
+    }
+    const roleNames = new Set<string>();
+    for (const role of roles ?? []) {
+      const roleBrand = role.branding as BrandingModel | string | undefined;
+      const roleBrandId = typeof roleBrand === 'object' ? roleBrand?.id : roleBrand;
+      if (roleBrandId === brand?.id && typeof role.name === 'string' && role.name.length > 0) roleNames.add(role.name);
+    }
+    [...roleNames].forEach((name, index) => {
+      const parameter = `rbAclRole${index}`;
+      params.set(parameter, name);
+      clauses.push(`_query_:"{!term f=redbox_acl2_edit_roles v=$${parameter}}"`);
+      if (!editAccessOnly) clauses.push(`_query_:"{!term f=redbox_acl2_view_roles v=$${parameter}}"`);
+    });
+    params.set('rbAclVersion', SOLR_EXACT_ACL_VERSION);
+    params.append('fq', '{!term f=redbox_acl2_version v=$rbAclVersion}');
+    if (typeof brand?.id === 'string' && brand.id.length > 0 && clauses.length > 0) {
+      params.set('rbAclBrand', brand.id);
+      params.append('fq', '{!term f=redbox_acl2_brand v=$rbAclBrand}');
+      params.append('fq', `{!lucene}(${clauses.join(' OR ')})`);
     } else {
-      allParams.push({ key: 'fq', value: fqValue });
+      params.append('fq', '{!lucene}(*:* AND -(*:*))');
+    }
+    if (!(allParams instanceof URLSearchParams)) {
+      allParams.splice(0, allParams.length, ...[...params].map(([key, value]) => ({ key, value })));
     }
   }
 
@@ -226,15 +205,10 @@ export class SolrReads {
     return params;
   }
 
-  public addAuthFilter(
-    url: string,
-    username: string,
-    roles: RoleModel[],
-    brand: BrandingModel,
-    editAccessOnly: boolean | undefined = undefined
-  ) {
-    const allParams: Array<{ key: string; value: string }> = [];
-    this.addAuthParams(allParams, username, roles, brand, editAccessOnly);
-    return url + allParams.map(param => `&${param.key}=${param.value}`).join('');
+  public addAuthFilter(url: string, username: string, roles: RoleModel[], brand: BrandingModel, editAccessOnly: boolean | undefined = undefined) {
+    const parsed = new URL(url);
+    this.addAuthParams(parsed.searchParams, username, roles, brand, editAccessOnly);
+    return parsed.toString();
   }
+
 }

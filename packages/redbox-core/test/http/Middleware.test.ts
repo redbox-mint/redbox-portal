@@ -1,3 +1,5 @@
+import { createHttpAuthentication } from '../../src/http/express/authentication';
+import { createHttpCsrf, csrfTokenRoute, mountCsrfTokenRoute } from '../../src/http/express/csrf';
 import assert from 'node:assert/strict';
 import session from 'express-session';
 import { gzipSync } from 'node:zlib';
@@ -116,6 +118,10 @@ describe('per-application HTTP middleware and completion', function () {
           logSettings: { successSampleRate: 1, successSampleExcludePattern: '' },
         });
         router.post('/login', auth.local, (_req, res) => res.json({ success: true }));
+        const csrf = createHttpCsrf({ origins: ['https://portal.invalid'] });
+        mountCsrfTokenRoute(router, csrf);
+        router.post('/protected-session', csrf.protect, auth.local, (_req, res) => res.sendStatus(200));
+
         router.get(
           '/actor',
           httpAction(async (req, res) => {
@@ -271,4 +277,123 @@ describe('per-application HTTP middleware and completion', function () {
       else assert.equal(cookie, null);
     }
   });
+
+  it('binds CSRF to the secure session across local authentication and rejects foreign origins', async () => {
+    const f = await fixture({ trustProxy: true, secureCookie: true });
+    const transport = { 'X-Forwarded-Proto': 'https' };
+    const issue = async (cookie = '') => {
+      const response = await fetch(f.url + csrfTokenRoute.path, { headers: { ...transport, Cookie: cookie } });
+      assert.equal(response.status, 200);
+      assert.match(response.headers.get('cache-control') ?? '', /no-store/);
+      const value = response.headers.get('set-cookie');
+      if (!cookie) assert.match(value ?? '', /HttpOnly; Secure; SameSite=Lax/i);
+      const body = await response.json() as { _csrf: string };
+      assert.match(body._csrf, /^[a-f0-9]{64}$/i);
+      return { token: body._csrf, cookie: value?.split(';')[0] ?? cookie };
+    };
+    const post = (cookie: string, token: string, origin = 'https://portal.invalid') =>
+      fetch(f.url + '/protected-session', {
+        method: 'POST',
+        headers: { ...transport, Cookie: cookie, Origin: origin, 'Content-Type': 'application/json', 'X-CSRF-Token': token },
+        body: JSON.stringify({ username: 'alice', password: 'valid' })
+      });
+    const first = await issue();
+    const second = await issue();
+    assert.notEqual(first.token, second.token);
+    for (const token of ['', 'invalid', second.token]) {
+      assert.equal((await post(first.cookie, token)).status, 403);
+    }
+    assert.equal((await post(first.cookie, first.token, 'https://foreign.invalid')).status, 403);
+    const endpoint = f.url + '/protected-session';
+    const credentials = { username: 'alice', password: 'valid' };
+    const send = (headers: Record<string, string>, body: BodyInit, url = endpoint) =>
+      fetch(url, { method: 'POST', headers: { ...transport, ...headers }, body });
+    const json = { 'Content-Type': 'application/json' };
+    const valid = { ...json, Cookie: first.cookie, 'X-CSRF-Token': first.token };
+    const payload = JSON.stringify(credentials);
+    assert.equal((await send({ ...json, Cookie: first.cookie }, payload)).status, 403);
+    assert.equal((await send({ ...json, 'X-CSRF-Token': first.token }, payload)).status, 403);
+    const denied: Record<string, string>[] = [
+      { Origin: 'https://foreign.invalid' },
+      { Origin: 'null' },
+      { 'Sec-Fetch-Site': 'same-site' },
+      { 'Sec-Fetch-Site': 'cross-site' },
+      { Origin: 'https://foreign.invalid', 'X-Forwarded-Host': 'foreign.invalid', 'X-Forwarded-Proto': 'https' }
+    ];
+    for (const headers of denied) {
+      const response = await fetch(f.url + csrfTokenRoute.path, { headers: { ...transport, ...headers } });
+      assert.equal(response.status, 403);
+      assert.equal((await send({ ...valid, ...headers }, payload)).status, 403);
+    }
+    const session = { ...json, Cookie: first.cookie };
+    assert.equal((await send(session, payload, endpoint + '?_csrf=' + first.token)).status, 403);
+    assert.equal((await send(session, JSON.stringify({ ...credentials, _csrf: [first.token] }))).status, 403);
+    const conflicting = { ...session, 'X-CSRF-Token': 'invalid' };
+    assert.equal((await send(conflicting, JSON.stringify({ ...credentials, _csrf: first.token }))).status, 403);
+    const form = new URLSearchParams({ ...credentials, _csrf: second.token });
+    assert.equal((await send({ Cookie: second.cookie, 'Sec-Fetch-Site': 'same-origin' }, form)).status, 200);
+    assert.equal((await issue(first.cookie)).token, first.token);
+    const accepted = await post(first.cookie, first.token);
+    assert.equal(accepted.status, 200);
+    const rotated = accepted.headers.get('set-cookie');
+    assert.match(rotated ?? '', /HttpOnly; Secure; SameSite=Lax/i);
+    const cookie = rotated!.split(';')[0];
+    assert.notEqual(cookie, first.cookie);
+    const after = await issue(cookie);
+    assert.notEqual(after.token, first.token);
+    assert.equal((await post(cookie, first.token)).status, 403);
+    assert.equal((await post(cookie, after.token)).status, 200);
+  });
+});
+
+describe('Express rejection forwarding', () => {
+  for (const label of ['undefined', 'null', 'false', 'zero', 'blank', 'Error'] as const) {
+    it(`handles ${label} once across actions, policies and local middleware`, async () => {
+      const reason = { undefined, null: null, false: false, zero: 0, blank: '', Error: new Error('probe') }[label];
+      const identity = new HttpIdentity({
+        one: async () => null,
+        verifyPassword: async () => false,
+        findByApiTokenHash: async () => null,
+      });
+      const auth = createHttpAuthentication(identity);
+      const fail = (_req: Request, res: Response): never => {
+        res.end();
+        throw reason;
+      };
+      const factory = sinon.stub(auth.passport, 'authenticate').returns(fail);
+      try {
+        const [policy] = bindHttpPolicies(['probe'], { probe: fail });
+        for (const handler of [httpAction(fail), policy, auth.local]) {
+          const owner = {};
+          const request = {} as Request;
+          const response = Object.assign(new EventEmitter(), {
+            end(this: EventEmitter) {
+              this.emit('finish');
+              return this;
+            },
+          }) as unknown as Response;
+          const events: string[] = [];
+          const errors: unknown[] = [];
+          beginHttpRequest(request, response, () => events.push('release'), owner);
+          runHttpRequestContext(request, () => {
+            handler(request, response, error => {
+              events.push(hasActiveHttpRequest(owner) ? 'active' : 'released');
+              errors.push(error);
+            });
+          });
+          await new Promise<void>(resolve => setImmediate(resolve));
+          assert.equal(response.listenerCount('finish'), 0);
+          assert.deepEqual(events, ['active', 'release']);
+          assert.equal(errors.length, 1);
+          const [error] = errors;
+          assert.ok(error instanceof Error);
+          if (reason instanceof Error) assert.strictEqual(error, reason);
+          else assert.equal(error.message, 'Rejected promise');
+        }
+        sinon.assert.calledOnce(factory);
+      } finally {
+        factory.restore();
+      }
+    });
+  }
 });

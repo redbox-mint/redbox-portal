@@ -1,3 +1,4 @@
+import { APIErrorResponse } from '../../model/APIErrorResponse';
 import type { Request, Response } from 'express';
 import type { ApiValidationIssue } from '../../api-routes/validation';
 import type { ApiRequestInput } from '../../api-routes/types';
@@ -55,4 +56,25 @@ export function sendApiValidationErrors(req: Request, res: Response, issues: rea
     issues.map(issue => ({ title: issue.path, detail: issue.message })),
     validationApiVersion(req)
   );
+}
+
+// A single display error takes precedence over the controller's data and v1 payloads.
+export function sendFormDisplayError(
+  req: Request,
+  res: Response,
+  status: number,
+  display: { code: string; detail?: string } | { title: string },
+  translate: (key: string) => string,
+): void {
+  res.set(apiNoCacheHeaders).status(status);
+  if (apiVersion(req) === '1.0') {
+    res.json(new APIErrorResponse('code' in display ? display.code : display.title));
+    return;
+  }
+  const error = 'title' in display
+    ? { title: translate(display.title) }
+    : display.detail
+      ? { code: display.code, detail: translate(display.detail) }
+      : { code: display.code, title: translate(display.code) };
+  res.json({ errors: [error], meta: {} });
 }

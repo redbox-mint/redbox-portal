@@ -1,22 +1,60 @@
 const assert = require('node:assert/strict');
 const { test } = require('node:test');
-const { createServer } = require('node:http');
 const { MongoClient } = require('mongodb');
-const { firstValueFrom, from, map } = require('rxjs');
-const axios = require('axios').default;
-const { nothingLogger: log } = require('@researchdatabox/sails-ng-common');
-const { Services: Workspaces } = require('../../dist/workspaces/Workspaces');
-const { Services: Workers } = require('../../dist/workspaces/WorkspaceAsync');
-const { Services: Orcid } = require('../../dist/integrations/Orcid');
-const { ApplicationRuntime } = require('../../dist/application');
-const { prepareSelectedPersistenceIndexes } = require('../../dist/persistence/maintenance');
-const runtime = require('../../dist/persistence/runtime');
+const { execFile, fork } = require('node:child_process');
+const { promisify } = require('node:util');
 
-test('owned workspace providers use real Mongo and HTTP and drain completion writes', { timeout: 30000 }, async () => {
-  assert.equal(process.version, 'v26.12.1');
-  const url = process.env.SR_WORKSPACE_MONGO_URL;
-  assert(url, 'SR_WORKSPACE_MONGO_URL is required');
-  assert.equal(new URL(url).pathname, '/sr_p7_workspace');
+if (process.argv[2] === '--worker' && process.send) {
+  process.once('message', () => {
+    qualify(process.env.SR_WORKSPACE_MONGO_URL).then(() => process.send('complete')).catch(() => {
+      console.error('Standalone workspace qualification failed');
+      process.exitCode = 1;
+    });
+  });
+} else {
+  test('owned workspace providers use real Mongo and HTTP and drain completion writes', { timeout: 30000 }, async () => {
+    assert.equal(process.version, 'v26.14.0');
+    const url = process.env.SR_WORKSPACE_MONGO_URL;
+    assert(url, 'SR_WORKSPACE_MONGO_URL is required');
+    assert.equal(new URL(url).pathname, '/sr_p7_workspace');
+    assert(['127.0.0.1', '[::1]', 'localhost'].includes(new URL(url).hostname));
+    const native = await new MongoClient(url).connect();
+    try {
+      assert.equal(native.db().databaseName, 'sr_p7_workspace');
+      assert.equal((await native.db().listCollections().toArray()).length, 0);
+      try {
+        await promisify(execFile)(process.execPath, [require.resolve('./workspace-indexes.cjs')]);
+        // Start with a fresh module graph after the storage hook has exited.
+        await new Promise((resolve, reject) => {
+          const child = fork(__filename, ['--worker']);
+          let complete = false;
+          child.once('message', message => { complete = message === 'complete'; });
+          child.once('error', reject);
+          child.once('exit', code => complete && code === 0 ? resolve() : reject(new Error('Workspace worker failed')));
+          child.send('start');
+        });
+      } finally {
+        await native.db().dropDatabase();
+      }
+    } finally {
+      await native.close();
+    }
+  });
+}
+
+async function qualify(url) {
+  const { createServer } = require('node:http');
+  const { firstValueFrom, from, map } = require('rxjs');
+  const axios = require('axios').default;
+  const { nothingLogger: log } = require('@researchdatabox/sails-ng-common');
+  const { Services: Workspaces } = require('../../dist/workspaces/Workspaces');
+  const { Services: Workers } = require('../../dist/workspaces/WorkspaceAsync');
+  const { Services: Orcid } = require('../../dist/integrations/Orcid');
+  const { ApplicationRuntime } = require('../../dist/application');
+  const { initializeOwnedIdentityPersistence } = require('../../dist/persistence/identity/runtime');
+  const { initializeOwnedProgressPersistence } = require('../../dist/persistence/progress/runtime');
+  const runtime = require('../../dist/persistence/runtime');
+
   const native = await new MongoClient(url).connect();
   const owner = { config: { datastores: { mongodb: { url }, redboxStorage: { url } } }, log };
   const entered = Promise.withResolvers(),
@@ -58,8 +96,6 @@ test('owned workspace providers use real Mongo and HTTP and drain completion wri
   const origin = `http://127.0.0.1:${server.address().port}`;
   let app;
   try {
-    assert.equal((await native.db().listCollections().toArray()).length, 0);
-    assert.equal((await prepareSelectedPersistenceIndexes(owner, 'ensure')).ready, true);
     let worker;
     app = new ApplicationRuntime(
       owner,
@@ -82,8 +118,8 @@ test('owned workspace providers use real Mongo and HTTP and drain completion wri
       ],
       {
         preparePersistence: async () => {
-          await runtime.initializeIdentityPersistence(owner);
-          await runtime.initializeProgressPersistence(owner);
+          await initializeOwnedIdentityPersistence(owner);
+          await initializeOwnedProgressPersistence(owner);
         },
       }
     );
@@ -168,6 +204,7 @@ test('owned workspace providers use real Mongo and HTTP and drain completion wri
     assert.equal(completed.message.accepted, true);
     assert.equal(typeof completed.date_completed, 'string');
     assert.equal(app.status().persistence.pools, 0);
+    assert.equal(owner.config.beforeShutdown, undefined);
     assert.equal(global.sails, undefined);
     assert(
       !Object.keys(require.cache).some(file =>
@@ -182,7 +219,6 @@ test('owned workspace providers use real Mongo and HTTP and drain completion wri
     await app?.stop();
     await runtime.cleanupPersistence(owner);
     await new Promise(resolve => server.close(resolve));
-    await native.db().dropDatabase();
     await native.close();
   }
-});
+}

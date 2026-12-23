@@ -1,13 +1,11 @@
+import { createMockSails } from '../testHelper';
 import * as sinon from 'sinon';
 import { Layer } from 'effect';
 import { FigsharePublishing } from '../../../src/configmodels/FigsharePublishing';
 import type { AxiosError } from 'axios';
 import { describeFigshareHttpFailure, FigshareClientTag, FigshareHttpError } from '../../../src/services/figshare-v2/http';
 import * as httpModule from '../../../src/services/figshare-v2/http';
-import { createFigshareRuntime } from '../../../src/integrations/figshare/runtime';
-
-import { createFigshareMetadata } from '../../../src/integrations/figshare/metadata';
-import { createFigshareBindings } from '../../../src/integrations/figshare/bindings';
+import { runBuildMetadataPayload } from '../../../src/services/figshare-v2/runtime';
 
 let expect: Chai.ExpectStatic;
 
@@ -80,14 +78,10 @@ describe('figshare-v2 runtime', function () {
       },
     } as any;
 
-    const log = { warn() {} };
-    const { runBuildMetadataPayload } = createFigshareRuntime({
-      brandName: () => 'default', clientLayer: httpModule.makeClientLayer,
-      metadata: createFigshareMetadata({ bindings: createFigshareBindings({ crosswalk: {}, log }),
-        bindingContext: record => ({ brandId: 'default', record }), licenseCache: new Map(), log }),
-    });
     let thrown: unknown;
+    const previous = Object.getOwnPropertyDescriptor(globalThis, 'sails');
     try {
+      Object.defineProperty(globalThis, 'sails', { configurable: true, writable: true, value: createMockSails() });
       await runBuildMetadataPayload(config, {
         redboxOid: 'oid-1',
         metaMetadata: { brandId: 'default' },
@@ -101,6 +95,9 @@ describe('figshare-v2 runtime', function () {
       } as any);
     } catch (error) {
       thrown = error;
+    } finally {
+      if (previous) Object.defineProperty(globalThis, 'sails', previous);
+      else Reflect.deleteProperty(globalThis, 'sails');
     }
 
     expect(thrown).to.equal(httpError);

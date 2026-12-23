@@ -273,6 +273,7 @@ function updateCaller(username = 'alice', roleName = 'Researcher', brandId = 'br
   brand.id = brandId;
   brand.name = brandId;
   brand.roles = [role];
+  role.branding = brand;
   const user = new UserModel();
   user.id = `user-${username}`;
   user.username = username;
@@ -716,6 +717,21 @@ describe('RecordSchemaService lifecycle checks', function () {
     storage.putRecordSchemaReference.resolves(storageResponse(false, 'record-schema.artifact-not-found'));
     const error = await captureAsyncError(() => service.bootstrapIntegrationPins());
     expect(error.message).to.include('record-schema.artifact-not-found');
+  });
+
+  it('uses the configured Sails storage service with explicit contributor state', function () {
+    const { configuredStorageProvider } = require('../../src/services/RecordSchemaService');
+    const serviceName = 'recordSchemaLifecycleTestStorage';
+    const storage = completeStorageProvider();
+    const host = { config: { storage: { serviceName } }, services: { [serviceName]: storage } };
+    expect(configuredStorageProvider(host)).to.equal(storage);
+    expect(() => lifecycleService({
+      getConfig: () => enabledConfig({ integrationPins: [validPin()] }),
+      getStorageProvider: () => configuredStorageProvider(host),
+      getContributorRegistry: () => coreRegistry(),
+      getContributorRegistrationIssues: () => [],
+      getContributorComponentTypes: () => Object.keys(CORE_RECORD_CONTRACT_COMPONENT_INVENTORY),
+    }).init()).not.to.throw();
   });
 
   it('uses the explicit storage provider with contributor state', function () {
@@ -3226,7 +3242,12 @@ describe('RecordSchemaService telemetry', function () {
     expect(JSON.stringify(telemetryLogger.error.args)).not.to.include(DIGEST);
   });
 
-  it('keeps typed results, lifecycle errors, and startup ordering when explicit logger acquisition throws', async function () {
+  it('keeps typed results, lifecycle errors, and startup ordering when explicit logger acquisition throws',
+    () => verifyLoggerFailure(false));
+  it('keeps typed results, lifecycle errors, and startup ordering when CoreService logger acquisition throws',
+    () => verifyLoggerFailure(true));
+
+  async function verifyLoggerFailure(useServiceLogger: boolean) {
     const safeLogger = { info: sinon.stub(), error: sinon.stub() };
     const secret = 'logger-factory private-oid raw-error-text';
     const saveRequest = {
@@ -3245,71 +3266,77 @@ describe('RecordSchemaService telemetry', function () {
       },
     });
     const throwingLoggerFactory = sinon.stub().throws(new Error(secret));
+    function withLogger(input: RecordSchemaLifecycleOverrides = {}): RecordSchemaLifecycleOverrides {
+      if (!useServiceLogger) Object.defineProperty(input, 'telemetryLogger', { get: throwingLoggerFactory });
+      return input;
+    }
 
-      const baselineSave = newRecordSchema({
-        telemetryLogger: safeLogger,
-        getConfig: () => enabledConfig(),
-        getStorageProvider: storageFailure,
-      });
-      const throwingSave = newRecordSchema({
-        get telemetryLogger() { return throwingLoggerFactory(); },
-        getConfig: () => enabledConfig(),
-        getStorageProvider: storageFailure,
-      });
-      const baselineLifecycle = lifecycleService({
-        telemetryLogger: safeLogger,
-        getConfig: () => {
+    const baselineSave = newRecordSchema({
+      telemetryLogger: safeLogger,
+      getConfig: () => enabledConfig(),
+      getStorageProvider: storageFailure,
+    });
+    const throwingSave = newRecordSchema(withLogger({
+      getConfig: () => enabledConfig(),
+      getStorageProvider: storageFailure,
+    }));
+    const baselineLifecycle = lifecycleService({
+      telemetryLogger: safeLogger,
+      getConfig: () => {
+        throw new Error(secret);
+      },
+    });
+    const throwingLifecycle = lifecycleService(withLogger({
+      getConfig: () => {
+        throw new Error(secret);
+      },
+    }));
+    const throwingSuccessfulLifecycle = lifecycleService(withLogger());
+    const startupEvents: string[] = [];
+    const throwingStartup = lifecycleService(withLogger({
+      getConfig: () => enabledConfig({ integrationPins: [validPin()] }),
+      getStorageProvider: () => ({
+        putRecordSchemaReference: async () => {
+          startupEvents.push('pin-write');
           throw new Error(secret);
         },
-      });
-      const throwingLifecycle = lifecycleService({
-        get telemetryLogger() { return throwingLoggerFactory(); },
-        getConfig: () => {
-          throw new Error(secret);
-        },
-      });
-      const throwingSuccessfulLifecycle = lifecycleService({ get telemetryLogger() { return throwingLoggerFactory(); } });
-      const startupEvents: string[] = [];
-      const throwingStartup = lifecycleService({
-        get telemetryLogger() { return throwingLoggerFactory(); },
-        getConfig: () => enabledConfig({ integrationPins: [validPin()] }),
-        getStorageProvider: () => ({
-          putRecordSchemaReference: async () => {
-            startupEvents.push('pin-write');
-            throw new Error(secret);
-          },
-        }),
-      });
+      }),
+    }));
 
-      await new Promise<void>(resolve => setImmediate(resolve));
-      const baselineResult = await baselineSave.persistSaveUsageReference(saveRequest);
-      const throwingResult = await throwingSave.persistSaveUsageReference(saveRequest);
-      expect(throwingResult).to.deep.equal(baselineResult);
+    await new Promise<void>(resolve => setImmediate(resolve));
+    if (useServiceLogger) {
+      for (const service of [throwingSave, throwingLifecycle, throwingSuccessfulLifecycle, throwingStartup]) {
+        Object.defineProperty(service, 'logger', { get: throwingLoggerFactory });
+      }
+    }
+    const baselineResult = await baselineSave.persistSaveUsageReference(saveRequest);
+    const throwingResult = await throwingSave.persistSaveUsageReference(saveRequest);
+    expect(throwingResult).to.deep.equal(baselineResult);
 
-      const baselineError = captureLifecycleError(() => baselineLifecycle.init());
-      const throwingError = captureLifecycleError(() => throwingLifecycle.init());
-      expect({
-        code: throwingError.code,
-        message: throwingError.message,
-        findings: throwingError.findings,
-      }).to.deep.equal({
-        code: baselineError.code,
-        message: baselineError.message,
-        findings: baselineError.findings,
-      });
+    const baselineError = captureLifecycleError(() => baselineLifecycle.init());
+    const throwingError = captureLifecycleError(() => throwingLifecycle.init());
+    expect({
+      code: throwingError.code,
+      message: throwingError.message,
+      findings: throwingError.findings,
+    }).to.deep.equal({
+      code: baselineError.code,
+      message: baselineError.message,
+      findings: baselineError.findings,
+    });
 
-      expect(() => throwingSuccessfulLifecycle.init()).not.to.throw();
-      await throwingSuccessfulLifecycle.bootstrap();
+    expect(() => throwingSuccessfulLifecycle.init()).not.to.throw();
+    await throwingSuccessfulLifecycle.bootstrap();
 
-      const startupError = await captureAsyncError(() => throwingStartup.bootstrapIntegrationPins());
-      startupEvents.push('startup-rejected');
-      expect(startupEvents).to.deep.equal(['pin-write', 'startup-rejected']);
-      expect(startupError.message).to.equal(
-        'Configured record schema integration pins were not materialized (record-schema.storage-unavailable).'
-      );
-      expect(throwingLoggerFactory.callCount).to.be.greaterThan(0);
+    const startupError = await captureAsyncError(() => throwingStartup.bootstrapIntegrationPins());
+    startupEvents.push('startup-rejected');
+    expect(startupEvents).to.deep.equal(['pin-write', 'startup-rejected']);
+    expect(startupError.message).to.equal(
+      'Configured record schema integration pins were not materialized (record-schema.storage-unavailable).'
+    );
+    expect(throwingLoggerFactory.callCount).to.be.greaterThan(0);
 
-  });
+  }
 });
 
 describe('RecordSchemaService immutable resolution', function () {

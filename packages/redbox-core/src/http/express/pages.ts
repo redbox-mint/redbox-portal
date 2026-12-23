@@ -1,10 +1,14 @@
+import { sendFormDisplayError } from './responses';
+import { FormGrantStoreError } from '../../forms/FormDelivery';
+import { requestGrants, type RouteFormPorts } from './routeFormGrants';
+import _ from 'lodash';
 import { recordServiceChronicle } from '../../utilities/serviceChronicle';
 import type { Router, RequestHandler, Request, Response } from 'express';
 import { STATUS_CODES } from 'node:http';
 import type { ILogger } from '@researchdatabox/sails-ng-common';
 import { PageArtifacts } from '../../pages/Artifacts';
 import { pageLocals } from '../../pages/locals';
-import { pageCsp, type CspConfig } from '../../pages/csp';
+import { isAdminApiDocsReferencePath, pageCsp, type CspConfig } from '../../pages/csp';
 import { Services as Navigation } from '../../navigation/Navigation';
 import type { Forms } from '../../forms/Forms';
 import type { RecordTypes } from '../../recordTypes';
@@ -19,6 +23,13 @@ import { bindHttpPolicies, resolveEffectivePolicies, requestContext } from './po
 import { httpAction, singleHttpResult } from './middleware';
 
 const definitions = [
+  ['/admin/parties', 'RecordController', 'renderParties', 'dashboard'],
+  ['/admin/integrations/figshare/sync', 'AdminController', 'figshareSyncIndex', 'admin/integrations/figshare/sync', 'admin-nav-figshare-sync'],
+  ['/admin/api-docs/reference', 'RenderViewController', 'render', 'admin/api-docs-reference'],
+  ['/admin/ai-models', 'GenerationModelAdminController', 'page', 'admin/ai-models', 'ai-models-title'],
+  ['/admin/ai-profiles', 'GenerationProfileAdminController', 'page', 'admin/ai-profiles', 'ai-profiles-title'],
+  ['/admin/email-templates', 'EmailTemplateAdminController', 'page', 'admin/email-templates'],
+  ['/admin/data-grids', 'RenderViewController', 'render', 'admin/data-grids'],
   ['/home', 'RenderViewController', 'render', 'homepage', 'welcome-title', 'public'],
   ['/user/login', 'UserController', 'login', 'user/login', '', 'public'],
   ['/researcher/home', 'RenderViewController', 'render', 'researcher/home', 'welcome-title'],
@@ -87,6 +98,7 @@ export const pageRoutes = definitions.map(([path, controller, action, view, titl
   access,
 }));
 export interface PagesHttpInput {
+  routeForms?: RouteFormPorts;
   artifacts: PageArtifacts;
   rootContext: string;
   origin: string;
@@ -98,6 +110,8 @@ export interface PagesHttpInput {
   policyConfiguration: PoliciesConfig;
   forms: Pick<Forms, 'getFormByStartingWorkflowStep' | 'getFormByName'>;
   recordTypes: Pick<RecordTypes, 'get'>;
+  pathRules: Pick<import('../../authorization/PathRules').PathRules, 'getRulesFromPath' | 'canRead' | 'canWrite'>;
+  dashboardContext(brand: BrandingModel, mode: string): Promise<{ recordTypeFilterBy?: unknown } | undefined>;
   dashboards: Pick<Dashboards.DashboardTypes, 'getDashboardView' | 'getRecordTypeDashboardConfig'>;
   reports: Pick<Reports.Reports, 'findAllReportsForBrand'>;
   loadRecord(oid: string): Promise<RecordModel | null>;
@@ -132,6 +146,14 @@ export function mountPageRoot(router: Router, rootContext: string, target: strin
   );
 }
 
+export async function canShowFigshare(req: Request, input: Pick<PagesHttpInput, 'settings'>): Promise<boolean> {
+  const { brand, actor } = requestContext(req);
+  if (!actor || req.headers.authorization !== undefined || !req.isAuthenticated?.() ||
+      _.get(req.session, 'passport.user') !== actor.id ||
+      !actor.roles.some(role => role.brandId === brand.id && role.name === 'Admin')) return false;
+  return _.get(await input.settings(brand), 'figsharePublishing.administrationEnabled') === true;
+}
+
 export function mountPageRoutes(router: Router, input: PagesHttpInput): void {
   const bindings = pageRoutes.map(route => {
     const mandatory = [
@@ -158,6 +180,17 @@ export function mountPageRoutes(router: Router, input: PagesHttpInput): void {
       httpAction(async (req, res) => {
         const context = requestContext(req),
           { brand, actor } = context;
+        if (route.action === 'page' || route.action === 'figshareSyncIndex') {
+          res.set('Cache-Control', 'no-store');
+          if (route.action === 'figshareSyncIndex' && !await canShowFigshare(req, input)) {
+            res.status(404).end();
+            return;
+          }
+          if (!actor?.roles.some(role => role.brandId === brand.id && role.name === 'Admin')) {
+            res.status(403).end();
+            return;
+          }
+        }
         if (actor && !actor.roles.some(role => role.brandId === brand.id)) {
           res.status(403).end();
           return;
@@ -182,6 +215,15 @@ export function mountPageRoutes(router: Router, input: PagesHttpInput): void {
                 ? 'record/view'
                 : route.view;
           let title = route.title ? t(route.title) : '';
+          if (route.controller.startsWith('Generation')) {
+            Object.assign(locals, {
+              pageTitleKey: route.title,
+              adminInitialStyles: true,
+              generationEnabled: _.get(input.templateConfig, 'generation.enabled') === true,
+            });
+          }
+          if (route.controller === 'EmailTemplateAdminController') title = 'Email templates';
+          if (route.action === 'renderParties') locals.recordType = 'party';
           const modelBrand = Object.assign(new BrandingModel(), brand);
           if (route.action === 'redirectLegacyConsolidatedDashboard') {
             res.redirect(locals.page.base + '/dashboard-view/consolidated');
@@ -205,6 +247,28 @@ export function mountPageRoutes(router: Router, input: PagesHttpInput): void {
               (locals.recordType ? t(locals.recordType + '-title-label') : oid!);
             if (route.action === 'edit') {
               locals.formName = route.path.includes('/finalise/') ? 'default-1.0-draft' : '';
+              const alternate = String(locals.formName || '');
+              if (alternate && alternate !== record.metaMetadata.form) {
+                const grants = requestGrants(req, input.routeForms);
+                if (!actor || !grants || !await grants.allowed(record, alternate)) {
+                  sendFormDisplayError(req, res, 409, { code: 'form-definition-changed' }, t);
+                  return;
+                }
+                try {
+                  await grants.store({
+                    oid,
+                    brandId: String(brand.id),
+                    username: actor.username,
+                    recordType: String(record.metaMetadata.type),
+                    storedForm: String(record.metaMetadata.form),
+                    stage: String(record.workflow?.stage ?? ''),
+                    formName: alternate,
+                  });
+                } catch {
+                  sendFormDisplayError(req, res, 500, { title: new FormGrantStoreError().message }, t);
+                  return;
+                }
+              }
               if (
                 !(await singleHttpResult(
                   input.forms.getFormByName(locals.formName || record.metaMetadata.form, true, brand.id)
@@ -255,15 +319,48 @@ export function mountPageRoutes(router: Router, input: PagesHttpInput): void {
             });
             title = String(locals.titleLabel);
           } else if (route.view === 'dashboard') {
-            const config = await input.dashboards.getRecordTypeDashboardConfig(modelBrand, locals.recordType);
+            const recordType = locals.recordType;
+            const dashboardConfig = await input.dashboards.getRecordTypeDashboardConfig(modelBrand, recordType);
+            const requestedPackageType = String(req.query.packageType ?? '') || '';
+            let dashboardType = String(req.query.dashboardType ?? '') || 'standard';
+            const lookupContext = dashboardType === 'standard' && (!requestedPackageType || requestedPackageType === recordType);
+            let adminDashboard = false;
+            if (dashboardConfig?.adminDashboard && lookupContext && actor) {
+              if (actor.roles.some(role => role.brandId === brand.id && role.name === 'Admin')) {
+                const context = await input.dashboardContext(modelBrand, dashboardType);
+                const effectiveRecordType = context?.recordTypeFilterBy;
+                adminDashboard = _.isEmpty(effectiveRecordType) || String(effectiveRecordType) === recordType;
+              }
+            }
+            let packageType = requestedPackageType || (adminDashboard ? recordType : '');
+            const titleKey = String(req.query.titleLabel ?? '') || dashboardConfig?.titleKey || `${recordType}-name-plural`;
+            let titleLabel = adminDashboard
+              ? t(titleKey)
+              : String(req.query.titleLabel ?? '')
+                ? t(String(req.query.titleLabel ?? ''))
+                : `${t('edit-dashboard')} ${t(recordType + '-title-label')}`;
+            if (recordType == 'workspace') {
+              if (packageType == '') {
+                packageType = 'workspace';
+              }
+              dashboardType = 'workspace';
+              if (titleLabel == '') {
+                titleLabel = 'workspaces';
+              }
+            }
+
+            const showAdminSideBar = adminDashboard || dashboardConfig?.showAdminSideBar === true;
+
             Object.assign(locals, {
-              packageType: req.query.packageType ?? (locals.recordType === 'workspace' ? 'workspace' : ''),
-              dashboardType: locals.recordType === 'workspace' ? 'workspace' : (req.query.dashboardType ?? 'standard'),
+              ...(adminDashboard ? {
+                adminDashboard: true, adminDashboardOptions: dashboardConfig, adminDashboardTitleKey: titleKey,
+              } : {}),
+              recordType: recordType,
+              packageType: packageType,
+              dashboardType: dashboardType,
               dashboardView: '',
-              showAdminSideBar: config?.showAdminSideBar === true,
-              titleLabel: req.query.titleLabel
-                ? t(String(req.query.titleLabel))
-                : t('edit-dashboard') + ' ' + t(locals.recordType + '-title-label'),
+              titleLabel: titleLabel,
+              showAdminSideBar: showAdminSideBar,
             });
             title = String(locals.titleLabel);
           }
@@ -281,7 +378,7 @@ export function mountPageRoutes(router: Router, input: PagesHttpInput): void {
           const site = t('default-title').trim() || 'Site';
           locals.title = title && title !== site ? title + ' | ' + site : site;
           const body = render(view);
-          res.type('html').send(route.view === 'admin/api-docs' ? body : render('layout', { body }));
+          res.type('html').send(route.view === 'admin/api-docs-reference' ? body : render('layout', { body }));
         } catch (failure) {
           recordServiceChronicle(
             input.log,
@@ -346,16 +443,22 @@ export async function preparePage(req: Request, res: Response, input: PagesHttpI
   const t = (key: string, values?: Record<string, unknown>) => input.translate(brand.name!, language, key, values);
   const hasRole = (name: string) => actor?.roles.some(role => role.brandId === brand.id && role.name === name) === true;
   const param = (name: string) => req.params[name] ?? req.body?.[name] ?? req.query[name];
+  const publicOrigin = new URL(input.origin);
+  const publicUrl = req.originalUrl.startsWith('/') ? req.originalUrl : input.rootContext + req.url;
   const initialLocals = {
     branding: brand.name,
     portal,
     lang: language,
     req: {
+      param,
+      path: publicUrl.split('?')[0],
+      protocol: publicOrigin.protocol.slice(0, -1),
+      get: (key: string) => key.toLowerCase() === 'host' ? publicOrigin.host : undefined,
       query: req.query,
       url: req.url,
-      originalUrl: req.originalUrl,
+      originalUrl: publicUrl,
       session: req.session,
-      user: actor,
+      user: actor && { ...actor, roles: actor.roles.filter(role => role.brandId === brand.id) },
       isAuthenticated: () => !!actor,
     },
     data: {},
@@ -375,6 +478,7 @@ export async function preparePage(req: Request, res: Response, input: PagesHttpI
     environment: input.environment,
     analytics: settings.webAnalytics,
   });
+  if (isAdminApiDocsReferencePath(req.path)) res.set('X-Frame-Options', 'SAMEORIGIN');
   if (csp) {
     res.set(csp.headerName, csp.headerValue);
     initialLocals.contentSecurityPolicyNonce = csp.nonce;
@@ -393,7 +497,9 @@ export async function preparePage(req: Request, res: Response, input: PagesHttpI
         param,
         typeface: input.typeface(brand.name!),
         faviconUrl: input.rootContext + '/' + brand.name + '/' + portal + '/images/favicon',
-        bundleHash: input.artifacts.bundleHash.bind(input.artifacts),
+        pathRules: input.pathRules,
+      adminStylesheet: input.artifacts.adminStylesheet(),
+      bundleHash: input.artifacts.bundleHash.bind(input.artifacts),
         hasRole,
       },
       initialLocals
@@ -407,6 +513,8 @@ export async function preparePage(req: Request, res: Response, input: PagesHttpI
       brandPortalPath: locals.page.base,
       currentPath: req.originalUrl.split('?')[0],
     },
+    appUrl: input.origin,
+    showFigshare: () => canShowFigshare(req, input),
     configuration: settings,
     appmode: input.templateConfig.appmode ?? {},
     log: input.log,

@@ -1,7 +1,5 @@
-import { securityCaptureInput, siemForwardingInput } from '../helpers/siemInputs';
-const collaborators: any = {};
 import { installSiemRepositoryStub } from './siemRepositoryStub';
-// @ts-nocheck
+import { scopeRepositoryFixtures } from '../helpers/repositoryFixtures';
 const { Effect } = require('effect');
 const sinon = require('sinon');
 const {
@@ -14,12 +12,18 @@ const { buildSiemPayload, SiemAdapterError } = require('../../src/services/siem/
 const { limitPayloadSize, redactForSiem } = require('../../src/services/siem/SiemPayloadRedactor');
 const { Services: SecurityEventServices } = require('../../src/services/SecurityEventService');
 const { Services: SiemForwardingServices } = require('../../src/services/SiemForwardingService');
-const { restoreRepositoryFixtures, createDomainFixture, installRepositoryFixtures } = require('./testHelper');
+const { cleanupServiceTestGlobals, createMockSails, setupServiceTestGlobals } = require('./testHelper');
 
 const expect: Chai.ExpectStatic = require('chai').expect;
 
 describe('SIEM services and helpers', function () {
-  beforeEach(function(){ installSiemRepositoryStub(); });
+  scopeRepositoryFixtures('SecurityEvent', 'SiemDeliveryAttempt');
+  const serviceNames = ['AgendaQueueService', 'AppConfigService', 'BrandingService'];
+  let previous: Map<string, PropertyDescriptor | undefined>;
+  beforeEach(() => {
+    previous = new Map(serviceNames.map(name => [name, Object.getOwnPropertyDescriptor(globalThis, name)]));
+    installSiemRepositoryStub();
+  });
   const enabledSiemConfig = {
     enabled: true,
     destinations: [],
@@ -29,12 +33,11 @@ describe('SIEM services and helpers', function () {
   };
 
   afterEach(function () {
-    restoreRepositoryFixtures();
-    delete collaborators['AgendaQueueService'];
-    delete collaborators['AppConfigService'];
-    delete collaborators['BrandingService'];
-    delete collaborators['SecurityEvent'];
-    delete collaborators['SiemDeliveryAttempt'];
+    cleanupServiceTestGlobals();
+    for (const [name, descriptor] of previous) {
+      if (descriptor) Object.defineProperty(globalThis, name, descriptor);
+      else Reflect.deleteProperty(globalThis, name);
+    }
     sinon.restore();
   });
 
@@ -190,14 +193,13 @@ describe('SIEM services and helpers', function () {
 
   it('queues enabled security events after applying severity mapping and redaction', async function () {
     const queue = { now: sinon.stub().resolves(undefined) };
-    installRepositoryFixtures();
-    collaborators.environment = createDomainFixture();
-    collaborators['AgendaQueueService'] = queue;
-    collaborators['BrandingService'] = {
+    setupServiceTestGlobals(createMockSails());
+    (global as any).AgendaQueueService = queue;
+    (global as any).BrandingService = {
       getBrandById: sinon.stub().returns({ id: 'brand-1', name: 'default' }),
       getBrand: sinon.stub().returns({ id: 'brand-1', name: 'default' }),
     };
-    collaborators['AppConfigService'] = {
+    (global as any).AppConfigService = {
       getAppConfigurationForBrand: sinon.stub().returns({
         siem: {
           ...enabledSiemConfig,
@@ -209,7 +211,7 @@ describe('SIEM services and helpers', function () {
       }),
     };
 
-    const service = new SecurityEventServices.SecurityEventService(securityCaptureInput(collaborators));
+    const service = new SecurityEventServices.SecurityEventService();
     await service.emitSecurityEvent({
       brandId: 'brand-1',
       eventType: 'authorization.failure',
@@ -228,14 +230,13 @@ describe('SIEM services and helpers', function () {
 
   it('does not queue events when SIEM is disabled or the category is excluded', async function () {
     const queue = { now: sinon.stub().resolves(undefined) };
-    installRepositoryFixtures();
-    collaborators.environment = createDomainFixture();
-    collaborators['AgendaQueueService'] = queue;
-    collaborators['BrandingService'] = {
+    setupServiceTestGlobals(createMockSails());
+    (global as any).AgendaQueueService = queue;
+    (global as any).BrandingService = {
       getBrandById: sinon.stub().returns({ id: 'brand-1', name: 'default' }),
       getBrand: sinon.stub().returns({ id: 'brand-1', name: 'default' }),
     };
-    collaborators['AppConfigService'] = {
+    (global as any).AppConfigService = {
       getAppConfigurationForBrand: sinon.stub().returns({
         siem: {
           ...enabledSiemConfig,
@@ -247,7 +248,7 @@ describe('SIEM services and helpers', function () {
       }),
     };
 
-    const service = new SecurityEventServices.SecurityEventService(securityCaptureInput(collaborators));
+    const service = new SecurityEventServices.SecurityEventService();
     await service.emitSecurityEvent({
       brandId: 'brand-1',
       eventType: 'authorization.failure',

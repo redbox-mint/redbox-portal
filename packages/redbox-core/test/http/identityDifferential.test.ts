@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { of } from 'rxjs';
 import * as sinon from 'sinon';
 import { httpIdentityFixture } from '../helpers/httpIdentityFixture';
-import { httpRouteFixture } from '../helpers/httpRouteFixture';
+import { identityRouteFixture } from '../helpers/identityRouteFixture';
 import { mountIdentityLinkRoutes } from '../../src/http/express/identityLinks';
 
 describe('Identity route target precedence', () => {
@@ -148,7 +148,7 @@ describe('Identity route target precedence', () => {
   ]) {
     it(`keeps hiddenUsers as a browser setting for ${suffix}`, async () => {
       const user = { id: selected, username: 'hidden', name: 'Hidden', roles: [] };
-      const fixture = await httpRouteFixture((router, input) =>
+      const fixture = await identityRouteFixture((router, input) =>
         mountIdentityLinkRoutes(router, {
           ...input,
           hiddenUsers: ['Hidden'],

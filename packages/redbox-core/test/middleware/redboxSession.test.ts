@@ -1,22 +1,26 @@
-import * as http from 'node:http';
-import type { AddressInfo } from 'node:net';
-import * as sinon from 'sinon';
-import MongoStore from 'connect-mongo';
 let expect: Chai.ExpectStatic;
 import("chai").then(mod => expect = mod.expect);
-import { buildRedboxSessionOptions, composeHttpSession } from '../../src/http/express/session';
-import { drainHttpRequests, runHttpRequestHandler } from '../../src/middleware/requestLifetime';
+import * as http from 'node:http';
+import type { AddressInfo } from 'node:net';
+import { buildRedboxSessionOptions, redboxSession } from '../../src/middleware/redboxSession';
 import { createServer } from 'node:http';
 import express from 'express';
+import * as sinon from 'sinon';
+import MongoStore from 'connect-mongo';
 import { initializePersistence, cleanupPersistence, persistenceOperation, persistenceReady } from '../../src/persistence/runtime';
-import { createDomainFixture } from '../services/testHelper';
+import { createMockSails } from '../services/testHelper';
 
 describe('Middleware: redboxSession', () => {
 
   it('should return a function', () => {
-    const owned = composeHttpSession({ secret: 'test-secret' });
-    expect(owned.middleware).to.be.a('function');
-
+    const original = global.sails;
+    try {
+      global.sails = createMockSails();
+      const middleware = redboxSession({ secret: 'test-secret' });
+      expect(middleware).to.be.a('function');
+    } finally {
+      global.sails = original;
+    }
   });
 
   it('should default session cookies to secure, httpOnly, and SameSite=Lax', () => {
@@ -47,29 +51,31 @@ describe('Middleware: redboxSession', () => {
   });
 
   it('lets an accepted HTTP request finish persistence writes before shutdown', async () => {
-    const app = createDomainFixture();
+    const original = global.sails;
+    const app = createMockSails();
+    global.sails = app;
     await initializePersistence(app);
     let release!: () => void, entered!: () => void;
     let written = false;
     const pending = new Promise<void>(resolve => { release = resolve; });
     const started = new Promise<void>(resolve => { entered = resolve; });
     const web = express();
-    web.use(composeHttpSession({ secret: 'test-secret', cookie: { secure: false } }, app).middleware);
-    web.get('/', (req, res) => runHttpRequestHandler(req, async () => {
+    web.use(redboxSession({ secret: 'test-secret', cookie: { secure: false } }));
+    web.get('/', async (_req, res) => {
       entered();
       await pending;
       try {
         await persistenceOperation(app, async () => { written = true; });
         res.end('finished');
       } catch { res.status(500).end('unavailable'); }
-    }));
+    });
     const server = createServer(web);
     await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
     const address = server.address();
     if (!address || typeof address === 'string') throw Error('Missing fixture address');
     const request = fetch(`http://127.0.0.1:${address.port}/`).then(response => response.text());
     await started;
-    const shutdown = drainHttpRequests(app).then(() => cleanupPersistence(app));
+    const shutdown = new Promise<void>((resolve, reject) => app.config.beforeShutdown!(error => error ? reject(error) : resolve()));
     try {
       await new Promise<void>(resolve => setImmediate(resolve));
       expect(persistenceReady(app)).to.equal(true);
@@ -84,10 +90,12 @@ describe('Middleware: redboxSession', () => {
       await shutdown.catch(() => {});
       await new Promise<void>(resolve => server.close(() => resolve()));
       await cleanupPersistence(app);
+      global.sails = original;
     }
   });
+
   it('rejects per-request cookie functions instead of dropping them', () => {
-    expect(() => composeHttpSession({ secret: 'test-secret', cookie: () => ({ secure: true }) } as never)).to.throw(
+    expect(() => redboxSession({ secret: 'test-secret', cookie: () => ({ secure: true }) } as never)).to.throw(
       TypeError,
       /cookie must be an object/
     );
@@ -96,7 +104,7 @@ describe('Middleware: redboxSession', () => {
   it('rejects a cookie function before creating a Mongo session store', () => {
     const create = sinon.stub(MongoStore, 'create');
     try {
-      expect(() => composeHttpSession({ adapter: 'mongo', secret: 'test-secret', cookie: () => ({ secure: true }) } as never))
+      expect(() => redboxSession({ adapter: 'mongo', secret: 'test-secret', cookie: () => ({ secure: true }) } as never))
         .to.throw(TypeError, /cookie must be an object/);
       expect(create.called).to.equal(false);
     } finally {
@@ -115,10 +123,10 @@ describe('Middleware: redboxSession', () => {
       cookie: Record<string, unknown>,
       transport: { proxy?: boolean; trustProxy?: boolean } = { proxy: true }
     ) => new Promise<void>(resolve => {
-      const owned = composeHttpSession({ secret: 'test-secret', cookie, ...('proxy' in transport ? { proxy: transport.proxy } : {}) } as never);
+      const middleware = redboxSession({ secret: 'test-secret', cookie, ...('proxy' in transport ? { proxy: transport.proxy } : {}) } as never);
       const app = express();
       app.set('trust proxy', transport.trustProxy === true);
-      app.use(owned.middleware);
+      app.use(middleware);
       app.get('/', (req, res) => {
         (req as unknown as { session: Record<string, unknown> }).session.started = true;
         res.end('ok');
@@ -182,5 +190,4 @@ describe('Middleware: redboxSession', () => {
       expect((await setCookie('https'))[0]).to.match(/;\s*Secure/i);
     });
   });
-
 });

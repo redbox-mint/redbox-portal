@@ -1,10 +1,10 @@
 import _ from 'lodash';
-import { Observable, of, firstValueFrom, isObservable, defer } from 'rxjs';
+import { Observable, Subscription, of, firstValueFrom, isObservable, defer } from 'rxjs';
 import { mergeMap as flatMap, map } from 'rxjs/operators';
-import { type IdentityRepositories } from '../persistence/identity/IdentityRepositories';
+import { type IdentityRepositories, type IdentityRows } from '../persistence/identity/IdentityRepositories';
 import { identityProfilePatch } from '../persistence/identity/profile';
 import type { UserAttributes } from '../persistence/rows';
-import type { UserModel } from '../model/storage/UserModel';
+import { evaluateAuthorizedEmail } from '../utilities/AuthorizedEmailAccess';
 import type { BrandingModel } from '../model/storage/BrandingModel';
 import type { RoleModel } from '../model/storage/RoleModel';
 import type { AuthorizedDomainsEmails } from '../configmodels/AuthorizedDomainsEmails';
@@ -15,6 +15,7 @@ const DEFAULT_AAF_USERNAME_FIELD = 'sub';
 export interface AuthBrandConfig {
   active?: string[];
   local?: {
+    postHookTimeoutMs?: number;
     hooks?: AnyRecord;
     usernameField?: string;
     passwordField?: string;
@@ -26,6 +27,8 @@ export interface AuthBrandConfig {
     };
   };
   aaf?: {
+    hooks?: AnyRecord;
+    postHookTimeoutMs?: number;
     defaultRole?: string;
     usernameField?: string;
     attributesField?: string;
@@ -36,6 +39,8 @@ export interface AuthBrandConfig {
 
 export interface OidcAuthConfig {
   identifier?: string;
+  hooks?: AnyRecord;
+  postHookTimeoutMs?: number;
   opts: {
     issuer: unknown;
     client: unknown;
@@ -63,9 +68,27 @@ export interface AuthenticationAccountsInput {
   event(info: Record<string, unknown>, errors?: unknown[], level?: 'debug' | 'info' | 'warn'): void;
 }
 export class AuthenticationRejected extends Error {}
+function isRecord(value: unknown): value is AnyRecord {
+  return value !== null && typeof value === 'object' && !Array.isArray(value);
+}
+
+// identityProfilePatch also supports administration. Login hooks may only enrich these fields.
+const profileFields = [
+  'name',
+  'email',
+  'additionalAttributes',
+  'displayname',
+  'cn',
+  'edupersonscopedaffiliation',
+  'edupersontargetedid',
+  'edupersonprincipalname',
+  'givenname',
+  'surname',
+];
+
 function oidcUsername(config: AnyRecord, info: AnyRecord): string {
   const mapping = String(_.get(config, 'claimMappings.username', ''));
-  const username = String(_.get(info, mapping, ''));
+  const username = String(_.get(info, mapping) ?? '');
   return _.get(config, 'claimMappingOptions.usernameToLowercase') === true ? username.toLowerCase() : username;
 }
 /** Local credentials share one implementation between the pilot and full login flow. */
@@ -99,7 +122,7 @@ export class AuthenticationAccounts {
       return null;
     }
     const resolved = await firstValueFrom(this.getEffectiveUser(user));
-    return (resolved as AnyRecord | null) ?? (user as AnyRecord);
+    return resolved;
   }
   public async resolveEffectiveDisabledState(user: UserAttributes): Promise<{
     effectiveLoginDisabled: boolean;
@@ -111,11 +134,11 @@ export class AuthenticationAccounts {
     }
     if (!_.isEmpty(user.linkedPrimaryUserId)) {
       const primaryUser = await firstValueFrom(this.getUserWithId(String(user.linkedPrimaryUserId)));
-      if (primaryUser != null && (primaryUser as AnyRecord).loginDisabled === true) {
+      if (primaryUser != null && primaryUser.loginDisabled === true) {
         return {
           effectiveLoginDisabled: true,
-          disabledByPrimaryUserId: String((primaryUser as AnyRecord).id ?? ''),
-          disabledByPrimaryUsername: String((primaryUser as AnyRecord).username ?? ''),
+          disabledByPrimaryUserId: String(primaryUser.id ?? ''),
+          disabledByPrimaryUsername: String(primaryUser.username ?? ''),
         };
       }
     }
@@ -128,32 +151,28 @@ export class AuthenticationAccounts {
     }
   }
   public hasPreSaveTriggerConfigured(config: unknown, mode: string) {
-    let hasPreTrigger = false;
-    const preSaveHooks = _.get(config, `hooks.${mode}.pre`, null) as unknown[] | null;
-    if (Array.isArray(preSaveHooks)) {
-      for (const preSaveHook of preSaveHooks) {
-        hasPreTrigger = (_.has(preSaveHook, 'function') && _.has(preSaveHook, 'options')) || hasPreTrigger;
-      }
-    }
-    return hasPreTrigger;
+    const hooks: unknown = _.get(config, `hooks.${mode}.pre`);
+    return Array.isArray(hooks) && hooks.some(hook => _.has(hook, 'function') && _.has(hook, 'options'));
   }
   public checkAllTriggersSuccessOrFailure(user: object) {
-    let preTriggersSuccessOrFailure = true;
-    const preSaveHooksSuccessOrFailure = _.get(user as unknown, 'additionalInfoFound') as unknown[] | undefined;
-    if (_.isArray(preSaveHooksSuccessOrFailure)) {
-      for (const preSaveHook of preSaveHooksSuccessOrFailure) {
-        preTriggersSuccessOrFailure = Boolean(_.get(preSaveHook, 'isSuccess')) && preTriggersSuccessOrFailure;
-      }
+    const outcomes: unknown = _.get(user, 'additionalInfoFound');
+    if (!Array.isArray(outcomes)) return true;
+    // Every required result must be present. Array.every skips holes.
+    for (const outcome of outcomes) {
+      if (!_.get(outcome, 'isSuccess')) return false;
     }
-    return preTriggersSuccessOrFailure;
+    return true;
   }
   public async triggerPreSaveTriggers(
     user: AnyRecord,
     config: AnyRecord,
     mode: string = 'onUpdate'
   ): Promise<AnyRecord> {
-    const preSaveUpdateHooks = _.get(config, `hooks.${mode}.pre`, null) as unknown[] | null;
-    this.updateChronicle({ usersPreSaveMode: mode, usersPreSaveHookCount: preSaveUpdateHooks?.length ?? 0 });
+    const preSaveUpdateHooks: unknown = _.get(config, `hooks.${mode}.pre`, null);
+    this.updateChronicle({
+      usersPreSaveMode: mode,
+      usersPreSaveHookCount: Array.isArray(preSaveUpdateHooks) ? preSaveUpdateHooks.length : 0,
+    });
 
     if (_.isArray(preSaveUpdateHooks)) {
       for (let i = 0; i < preSaveUpdateHooks.length; i++) {
@@ -163,16 +182,17 @@ export class AuthenticationAccounts {
           try {
             const preSaveUpdateHookFunction = this.input.resolveHook(String(preSaveUpdateHookFunctionString));
             const options = _.get(preSaveUpdateHook, 'options', {});
-            let failureMode = String(_.get(preSaveUpdateHook, 'failureMode', ''));
-            if (_.isUndefined(failureMode) || (failureMode != 'continue' && failureMode != 'stop')) {
-              failureMode = 'continue';
-            }
+            const failureMode = _.get(preSaveUpdateHook, 'failureMode') === 'stop' ? 'stop' : 'continue';
 
             const hookResponse = preSaveUpdateHookFunction(user, options, failureMode);
-            user = (await this.resolveHookResponse(hookResponse)) as AnyRecord;
+            const next = await this.resolveHookResponse(hookResponse);
+            if (!isRecord(next)) throw new AuthenticationRejected('Invalid authentication hook result');
+            user = next;
             this.updateChronicle({ usersPreSaveHookIndex: i, usersPreSaveOutcome: 'success' });
           } catch (err) {
-            this.updateChronicle({ usersOperation: 'triggerPreSaveTriggers', usersOutcome: 'failed' }, [err]);
+            this.updateChronicle({ usersOperation: 'triggerPreSaveTriggers', usersOutcome: 'failed' }, [
+              new Error('User hook failed'),
+            ]);
             throw err;
           }
         }
@@ -181,13 +201,16 @@ export class AuthenticationAccounts {
     return user;
   }
   public async triggerPostSaveSyncTriggers(
-    user: AnyRecord,
+    user: AnyRecord | AnyRecord[],
     config: AnyRecord,
     mode: string = 'onUpdate',
     response: unknown = {}
   ) {
-    const postSaveSyncHooks = _.get(config, `hooks.${mode}.postSync`, null) as unknown[] | null;
-    this.updateChronicle({ usersPostSaveSyncMode: mode, usersPostSaveSyncHookCount: postSaveSyncHooks?.length ?? 0 });
+    const postSaveSyncHooks: unknown = _.get(config, `hooks.${mode}.postSync`, null);
+    this.updateChronicle({
+      usersPostSaveSyncMode: mode,
+      usersPostSaveSyncHookCount: Array.isArray(postSaveSyncHooks) ? postSaveSyncHooks.length : 0,
+    });
     if (_.isArray(postSaveSyncHooks)) {
       for (let i = 0; i < postSaveSyncHooks.length; i++) {
         const postSaveSyncHook = postSaveSyncHooks[i];
@@ -202,7 +225,9 @@ export class AuthenticationAccounts {
               response = await this.resolveHookResponse(hookResponse);
               this.updateChronicle({ usersPostSaveSyncHookIndex: i, usersPostSaveSyncOutcome: 'success' });
             } catch (err) {
-              this.updateChronicle({ usersOperation: 'triggerPostSaveSyncTriggers', usersOutcome: 'failed' }, [err]);
+              this.updateChronicle({ usersOperation: 'triggerPostSaveSyncTriggers', usersOutcome: 'failed' }, [
+                new Error('User hook failed'),
+              ]);
               throw err;
             }
           } else {
@@ -215,23 +240,79 @@ export class AuthenticationAccounts {
     }
     return response;
   }
-  public async triggerPostSaveTriggers(user: AnyRecord, config: AnyRecord, mode = 'onUpdate'): Promise<void> {
-    const hooks: unknown = _.get(config, `hooks.${mode}.post`, []);
-    if (!Array.isArray(hooks)) return;
-    await Promise.all(
-      hooks.map(async hook => {
-        const name: unknown = _.get(hook, 'function');
-        if (name == null) return;
+  public triggerPostSaveTriggers(
+    user: AnyRecord | AnyRecord[],
+    config: AnyRecord,
+    mode: string = 'onUpdate'
+  ): Promise<PromiseSettledResult<unknown>[]> {
+    const hooks = _.get(config, `hooks.${mode}.post`, null);
+    this.updateChronicle({
+      usersPostSaveMode: mode,
+      usersPostSaveHookCount: Array.isArray(hooks) ? hooks.length : 0,
+    });
+    if (!Array.isArray(hooks)) {
+      return Promise.resolve([]);
+    }
+    const configuredTimeout = config.postHookTimeoutMs;
+    const timeoutMs =
+      typeof configuredTimeout === 'number' &&
+      Number.isInteger(configuredTimeout) &&
+      configuredTimeout > 0 &&
+      configuredTimeout <= 2147483647
+        ? configuredTimeout
+        : 30000;
+    const responses = hooks
+      .filter(hook => _.get(hook, 'function', null) != null)
+      .map(async hook => {
+        const functionString = _.get(hook, 'function');
         try {
-          const operation = this.input.resolveHook(String(name));
-          await this.resolveHookResponse(operation(user, _.get(hook, 'options', {})));
+          const hookFunction = this.input.resolveHook(String(functionString));
+          if (!_.isFunction(hookFunction)) {
+            throw new TypeError('Invalid user post-save hook');
+          }
+          const hookResponse = hookFunction(user, _.get(hook, 'options', {}));
+          const result = await this.resolvePostHookResponse(hookResponse, timeoutMs);
           this.updateChronicle({ usersPostSaveOutcome: 'success' });
+          return result;
         } catch (error) {
-          this.updateChronicle({ usersOperation: 'triggerPostSaveTriggers', usersOutcome: 'failed' }, [error]);
+          this.updateChronicle({ usersOperation: 'triggerPostSaveTriggers', usersOutcome: 'failed' }, [
+            new Error('User post-save hook failed'),
+          ]);
+          throw error;
         }
-      })
-    );
+      });
+    return Promise.allSettled(responses);
   }
+
+  private async resolvePostHookResponse(response: unknown, timeoutMs: number): Promise<unknown> {
+    const subscription = new Subscription();
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    try {
+      const deadline = new Promise<never>((_resolve, reject) => {
+        timer = setTimeout(() => reject(new Error(`User post-save hook timed out after ${timeoutMs}ms`)), timeoutMs);
+      });
+      const completion = isObservable(response)
+        ? new Promise<unknown>((resolve, reject) => {
+            let value: unknown;
+            subscription.add(
+              response.subscribe({
+                next: next => {
+                  value = next;
+                },
+                error: reject,
+                complete: () => resolve(value),
+              })
+            );
+          })
+        : Promise.resolve(response);
+      // race attaches rejection handlers even when a Promise rejects after timeout.
+      return await Promise.race([completion, deadline]);
+    } finally {
+      clearTimeout(timer);
+      subscription.unsubscribe();
+    }
+  }
+
   public resolveHookResponse(hookResponse: unknown) {
     if (isObservable(hookResponse)) {
       return firstValueFrom(hookResponse);
@@ -239,75 +320,82 @@ export class AuthenticationAccounts {
       return Promise.resolve(hookResponse);
     }
   }
-  /** Await login profile writes and all configured hooks before issuing a session. */
+  // A primary can represent several concurrent alias logins. Never attach the
+  // authenticated ID to a shared repository row or trust an ID from the caller.
+  readonly #authenticatedIds = new WeakMap<AnyRecord, string>();
+
+  /** Called by the session owner only after interactive sign-in succeeds. */
+  public async recordSuccessfulLogin(result: AnyRecord): Promise<void> {
+    const id = this.#authenticatedIds.get(result);
+    if (!id) throw new AuthenticationRejected('Unknown authentication result');
+    await this.input.repository.update('user', { id }, { lastLogin: new Date().toISOString() });
+  }
+
   public async authenticateLocal(username: string, password: string): Promise<AnyRecord | null> {
     const user = await localCredentialUser(this.input.repository, username, password);
     if (!user) return null;
-    await this.assertAuthenticationAllowed(user);
-    const authenticatedId = user.id;
-    const authenticatedUsername = user.username;
-    const original = structuredClone(user) as unknown as AnyRecord;
     const config = this.getAuthConfig(this.input.defaultBrand().name).local ?? {};
-    let candidate = user as unknown as AnyRecord;
-    if (this.hasPreSaveTriggerConfigured(config, 'onUpdate')) {
-      candidate = await this.triggerPreSaveTriggers(candidate, config as AnyRecord);
-      if (!this.checkAllTriggersSuccessOrFailure(candidate))
-        throw new AuthenticationRejected('All required conditions for login not met');
-    }
-    if (candidate.id !== authenticatedId || candidate.username !== authenticatedUsername)
-      throw new AuthenticationRejected('Authentication hook changed the account identity');
-    await this.input.repository.update(
-      'user',
-      { id: authenticatedId },
-      {
-        ...identityProfilePatch(candidate, original),
-        lastLogin: new Date(),
-      }
-    );
-    await this.triggerPostSaveTriggers(candidate, config as AnyRecord);
-    await this.triggerPostSaveSyncTriggers(candidate, config as AnyRecord);
-    return this.resolveLinkedUserCandidate(candidate);
+    return this.saveProfile(user, config, user, true);
   }
 
-  private async saveExternalProfile(
-    brand: BrandingModel,
-    profile: AnyRecord,
-    config: AnyRecord
-  ): Promise<AnyRecord | null> {
-    const authenticatedUsername = profile.username;
-    const existing = await this.input.repository.one('user', { username: authenticatedUsername });
-    const mode = existing ? 'onUpdate' : 'onCreate';
-    if (existing) await this.assertAuthenticationAllowed(existing);
-    else if (!this.checkAuthorizedEmail(String(profile.email ?? ''), brand.name, String(profile.type)))
+  private async saveExternalProfile(brand: BrandingModel, profile: AnyRecord, config: AnyRecord): Promise<AnyRecord> {
+    const existing = await this.input.repository.one('user', { username: profile.username });
+    if (!existing && !this.checkAuthorizedEmail(String(profile.email ?? ''), brand.name, String(profile.type)))
       throw new AuthenticationRejected('authorized-email-denied');
-    const original = existing ? structuredClone(existing) : undefined;
-    let candidate = existing ? { ...existing, ...profile, type: existing.type, roles: existing.roles } : profile;
+    return this.saveProfile(profile, config, existing, false);
+  }
+
+  private async saveProfile(
+    profile: AnyRecord,
+    config: AnyRecord,
+    existing: IdentityRows['user'] | null,
+    local: boolean
+  ): Promise<AnyRecord> {
+    if (existing) await this.assertAuthenticationAllowed(existing);
+    const mode = existing ? 'onUpdate' : 'onCreate';
+    const original = existing ? { ...existing, ...profile, type: existing.type, roles: existing.roles } : profile;
+    let candidate = structuredClone(original);
     if (this.hasPreSaveTriggerConfigured(config, mode)) {
       candidate = await this.triggerPreSaveTriggers(candidate, config, mode);
       if (!this.checkAllTriggersSuccessOrFailure(candidate))
         throw new AuthenticationRejected('All required conditions for login not met');
     }
-    // Hooks can enrich profiles but cannot change the authenticated account identity.
-    if (candidate.username !== authenticatedUsername || (existing && candidate.id !== existing.id))
-      throw new AuthenticationRejected('Authentication hook changed the account identity');
-    let saved: AnyRecord;
-    let postSubject: AnyRecord;
-    if (existing) {
-      const rows = await this.input.repository.update(
-        'user',
-        { id: existing.id },
-        identityProfilePatch(candidate, original)
-      );
-      if (!rows[0]) throw new AuthenticationRejected('No user found');
-      saved = rows[0] as unknown as AnyRecord;
-      postSubject = rows as unknown as AnyRecord;
-    } else {
-      saved = (await this.input.repository.create('user', candidate)) as unknown as AnyRecord;
-      postSubject = saved;
+    for (const key of ['id', 'username', 'type', 'linkedPrimaryUserId', 'accountLinkState', 'loginDisabled']) {
+      if (candidate[key] !== original[key])
+        throw new AuthenticationRejected('Authentication hook changed the account identity');
     }
+    const fields = _.pick(candidate, profileFields);
+    let saved: IdentityRows['user'];
+    let subject: AnyRecord | AnyRecord[];
+    if (existing) {
+      const patch = identityProfilePatch(fields, existing);
+      const rows =
+        local && !Object.keys(patch).length
+          ? [existing]
+          : await this.input.repository.update('user', { id: existing.id }, patch);
+      if (!rows[0]) throw new AuthenticationRejected('No user found');
+      // Preserve populated local roles and the historical external update array.
+      saved = local ? { ...existing, ...patch } : rows[0];
+      subject = local ? candidate : rows;
+    } else {
+      saved = await this.input.repository.create('user', {
+        ...fields,
+        username: profile.username,
+        type: profile.type,
+        roles: profile.roles,
+      });
+      subject = saved;
+    }
+    const authenticated = structuredClone(saved);
+    const postSubject = structuredClone(subject);
     await this.triggerPostSaveTriggers(postSubject, config, mode);
     await this.triggerPostSaveSyncTriggers(postSubject, config, mode);
-    return this.resolveLinkedUserCandidate(saved);
+    const effective = await this.resolveLinkedUserCandidate(authenticated);
+    if (!effective) throw new AuthenticationRejected('No user found');
+    if (effective.loginDisabled === true) throw new AuthenticationRejected('Account is disabled');
+    const result = structuredClone(effective);
+    this.#authenticatedIds.set(result, authenticated.id);
+    return result;
   }
 
   public async authenticateOidc(
@@ -331,9 +419,9 @@ export class AuthenticationAccounts {
         session.logoutUrl = url.toString();
       }
     } else session.logoutUrl = this.input.postLogoutRedirect;
-    const claims = typeof tokens.claims === 'function' ? (tokens.claims() as AnyRecord) : {};
-    const info = userinfo ?? claims;
-    const mappings = (config.claimMappings ?? {}) as AnyRecord;
+    const claims: unknown = userinfo ?? (typeof tokens.claims === 'function' ? tokens.claims() : {});
+    const info = isRecord(claims) ? claims : {};
+    const mappings = isRecord(config.claimMappings) ? config.claimMappings : {};
     const username = oidcUsername(config, info);
     if (!username) throw new AuthenticationRejected('Rejected as username does not have a value');
     const brand = this.input.getBrand(String(session.branding ?? this.input.defaultBrand().name));
@@ -341,11 +429,10 @@ export class AuthenticationAccounts {
     const profile: AnyRecord = {
       username,
       type: 'oidc',
-      lastLogin: new Date(),
       roles: this.input.nestedRoles(role?.name ?? 'Researcher', brand.roles).map(item => item.id),
       additionalAttributes: this.mapAdditionalAttributes(
         info,
-        (mappings.additionalAttributes ?? {}) as Record<string, string>
+        isRecord(mappings.additionalAttributes) ? mappings.additionalAttributes : {}
       ),
     };
     for (const [field, mapping] of Object.entries({
@@ -365,17 +452,15 @@ export class AuthenticationAccounts {
 
   public async authenticateAaf(brand: BrandingModel, payload: AnyRecord): Promise<AnyRecord | null> {
     const auth = this.getAuthConfig(brand.name);
-    const config = (auth.aaf ?? {}) as AnyRecord;
+    const config = auth.aaf ?? {};
     const username = String(payload[String(config.usernameField ?? DEFAULT_AAF_USERNAME_FIELD)] ?? '');
     if (!username) throw new AuthenticationRejected('Missing AAF username');
     const attributes = payload[String(config.attributesField ?? DEFAULT_AAF_ATTRIBUTES_FIELD)];
-    if (!attributes || typeof attributes !== 'object' || Array.isArray(attributes))
-      throw new AuthenticationRejected('Invalid AAF attributes');
-    const attrs = attributes as AnyRecord;
+    if (!isRecord(attributes)) throw new AuthenticationRejected('Invalid AAF attributes');
+    const attrs = attributes;
     const profile: AnyRecord = {
       username: Buffer.from(username).toString('base64'),
       type: 'aaf',
-      lastLogin: new Date(),
       email: String(attrs.mail ?? '').toLowerCase(),
     };
     for (const field of [
@@ -397,35 +482,21 @@ export class AuthenticationAccounts {
     return this.saveExternalProfile(brand, profile, config);
   }
 
-  public mapAdditionalAttributes(profile: unknown, attributeMappings: Record<string, string>) {
+  public mapAdditionalAttributes(profile: unknown, attributeMappings: AnyRecord) {
     const additionalAttributes: Record<string, unknown> = {};
-    for (const attributeMapping in attributeMappings) {
+    for (const attributeMapping of Object.keys(attributeMappings)) {
       const value: unknown = _.get(profile, attributeMapping);
       if (value !== undefined) additionalAttributes[attributeMapping] = value;
     }
     return additionalAttributes;
   }
-  public getUserWithUsername(username: string): Observable<UserModel | null> {
-    return defer(
-      async () =>
-        (await this.input.repository.one(
-          'user',
-          { username: username },
-          { populate: ['roles'] }
-        )) as unknown as UserModel | null
-    );
+  public getUserWithUsername(username: string): Observable<IdentityRows['user'] | null> {
+    return defer(() => this.input.repository.one('user', { username }, { populate: ['roles'] }));
   }
-  public getUserWithId(userid: string | number): Observable<UserModel | null> {
-    return defer(
-      async () =>
-        (await this.input.repository.one(
-          'user',
-          { id: userid },
-          { populate: ['roles'] }
-        )) as unknown as UserModel | null
-    );
+  public getUserWithId(userid: string | number): Observable<IdentityRows['user'] | null> {
+    return defer(() => this.input.repository.one('user', { id: userid }, { populate: ['roles'] }));
   }
-  public getEffectiveUser(userOrId: unknown): Observable<UserModel | null> {
+  public getEffectiveUser(userOrId: unknown): Observable<AnyRecord | null> {
     if (_.isEmpty(userOrId)) {
       return of(null);
     }
@@ -452,83 +523,19 @@ export class AuthenticationAccounts {
       );
     }
 
-    const userObj = userOrId as UserModel;
-    this.normalizeAccountLinkState(userObj);
-    if (_.isEmpty(userObj.linkedPrimaryUserId)) {
-      return of(userObj as UserModel);
-    }
-
-    return this.getUserWithId(String(userObj.linkedPrimaryUserId)).pipe(
-      map(primaryUser => {
-        if (primaryUser == null) {
-          return userObj as UserModel;
-        }
-        return primaryUser;
-      })
-    );
+    if (!isRecord(userOrId)) return of(null);
+    const userObj = { ...userOrId };
+    if (_.isEmpty(userObj.accountLinkState)) userObj.accountLinkState = 'active';
+    if (_.isEmpty(userObj.linkedPrimaryUserId)) return of(userObj);
+    return this.getUserWithId(String(userObj.linkedPrimaryUserId)).pipe(map(primary => primary ?? userObj));
   }
   public checkAuthorizedEmail(email: string, branding: string, authType: string): boolean {
-    // Must pass email.
-    if (!email) {
-      this.updateChronicle({ usersEmailAccessOutcome: 'missing-email' }, [], 'warn');
-      return false;
-    }
-
-    // Assess email address.
-    const emailParts = email.includes('@') ? email.split('@') : [];
-    if (emailParts.length !== 2) {
-      this.updateChronicle({ usersEmailAccessOutcome: 'invalid-address' }, [], 'warn');
-      return false;
-    }
-
-    // Get the configuration data.
-    const brandingAwareData = { authorizedDomainsEmails: this.input.authorizedEmails(branding) };
-    const authorizedDomainsEmails = _.get(
-      brandingAwareData,
-      'authorizedDomainsEmails',
-      {}
-    ) as Partial<AuthorizedDomainsEmails>;
-
-    if (authorizedDomainsEmails.enabled?.toString() !== 'true') {
-      this.updateChronicle({ usersEmailAccessOutcome: 'disabled' }, [], 'warn');
-      return true;
-    }
-
-    const domains = [];
-    const emails = [];
-    if (authType === 'aaf') {
-      domains.push(...(authorizedDomainsEmails.domainsAaf || []));
-      emails.push(...(authorizedDomainsEmails.emailsAaf || []));
-    } else if (authType === 'oidc') {
-      domains.push(...(authorizedDomainsEmails.domainsOidc || []));
-      emails.push(...(authorizedDomainsEmails.emailsOidc || []));
-    } else {
-      this.updateChronicle({ usersEmailAccessOutcome: 'unsupported-provider' }, [], 'warn');
-      return false;
-    }
-
-    // Check configuration.
-    if (domains.length === 0 && emails.length === 0) {
-      this.updateChronicle({ usersEmailAccessOutcome: 'unrestricted' });
-      return true;
-    }
-
-    // Assess domains and exceptions.
-    const emailDomain = emailParts[1];
-    const isAllowedDomain = domains.indexOf(emailDomain) !== -1;
-    if (isAllowedDomain) {
-      this.updateChronicle({ usersEmailAccessOutcome: 'allowed-domain' });
-      return true;
-    }
-
-    const isAllowedException = emails.indexOf(email) !== -1;
-    if (isAllowedException) {
-      this.updateChronicle({ usersEmailAccessOutcome: 'allowed-exception' });
-      return true;
-    }
-
-    // Checks did not pass, so email is not allowed.
-    this.updateChronicle({ usersEmailAccessOutcome: 'denied', usersAuthProvider: authType }, [], 'warn');
-    return false;
+    const config = this.input.authorizedEmails(branding);
+    const result = evaluateAuthorizedEmail(email, config, authType);
+    const details = result.reason === 'denied' ? { usersAuthProvider: authType } : {};
+    // Retain sign-in outcome logging; never log an address or the matched rule.
+    const level = result.reason === 'disabled' || !result.allowed ? 'warn' : 'debug';
+    this.updateChronicle({ usersEmailAccessOutcome: result.reason, ...details }, [], level);
+    return result.allowed;
   }
 }

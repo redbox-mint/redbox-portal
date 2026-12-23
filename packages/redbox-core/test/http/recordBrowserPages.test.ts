@@ -136,12 +136,18 @@ describe('Owned record browser pages', function () {
         f.forms.getFormByName.returns(of({ configuration: {} }));
         const suffix = selection === 'named' ? '/record/finalise/rdmp/edit/oid-1' : '/record/edit/oid-1';
         const response = await request(suffix);
+        if (selection === 'named') {
+          expect(response.status).to.equal(409);
+          expect(f.loadRecord.calledOnceWithExactly('oid-1')).to.equal(true);
+          expect(f.forms.getFormByName.called).to.equal(Boolean(type));
+          return;
+        }
         expect(response.status).to.equal(200);
         expect(response.text.match(/<title>([\s\S]*?)<\/title>/)?.[1].trim()).to.equal('Saved title | Site');
         expect(f.loadRecord.calledOnceWithExactly('oid-1')).to.equal(true);
         expect(
           f.forms.getFormByName.calledOnceWithExactly(
-            selection === 'named' ? 'default-1.0-draft' : 'saved-form',
+            'saved-form',
             true,
             'brand-1'
           )

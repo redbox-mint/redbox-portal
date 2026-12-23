@@ -74,8 +74,18 @@ export async function runApplicationMigrations<Context extends object>(
     return;
   }
 
-  const orderedMigrations = [...migrations].sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
-  const migrationsByName = new Map(orderedMigrations.map(migration => [migration.name, migration]));
+  // Validate the entire set before sorting, consulting history or running any body.
+  const migrationsByName = new Map<string, ApplicationMigration<Context>>();
+  for (const migration of migrations) {
+    const { name } = migration;
+    if (typeof name !== 'string' || name.length === 0)
+      throw new TypeError('A migration requires a nonempty string name.');
+    if (migrationsByName.has(name)) throw new Error(`Duplicate migration name: ${name}`);
+    migrationsByName.set(name, migration);
+  }
+  const orderedMigrations = [...migrationsByName.values()].sort((a, b) =>
+    a.name < b.name ? -1 : a.name > b.name ? 1 : 0
+  );
   const { ledger, appVersion } = input;
   const startTimes = new Map<string, number>();
   const storage = createMigrationStorage(ledger, migrationsByName, appVersion, startTimes);

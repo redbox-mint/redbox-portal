@@ -34,7 +34,7 @@ export async function prepareRecordReads(
   const brand = Object.assign(new BrandingModel(), f.brand);
   const workflows = new Workflows.WorkflowSteps({
     references: refs,
-    config: { appmode: {}, workflow: {} },
+    config: { appmode: { bootstrapAlways: false, hidePlaceholderPages: false }, workflow: {}, recordtype: {} },
     log: nothingLogger,
     initialiseDashboardSettings: async () => {},
   });
@@ -82,7 +82,8 @@ export async function prepareRecordReads(
     recordTypes: types,
     workflowSteps: workflows,
     validation,
-    records: { getMeta: storage.getMeta.bind(storage), hasViewAccess, hasEditAccess, hasTransitionRoleAuthorization },
+    records: {
+        resolveRelatedMetadata: async () => { throw new Error('Unexpected related metadata request'); }, getMeta: storage.getMeta.bind(storage), hasViewAccess, hasEditAccess, hasTransitionRoleAuthorization },
     vocabulary: { defaultBrand: () => brand.name, getEntries: async () => ({ entries: [], meta: { total: 0 } }) },
   });
   await refs.forms.createDefinition({
@@ -140,6 +141,17 @@ export async function prepareRecordReads(
   schemas.init();
   registerPersistenceResource(f.owner, 'read-schemas', { close: () => schemas.close() });
   mountRecordReadRoutes(router, {
+    records: {
+      getRecords: storage.getRecords.bind(storage),
+      getRecordsForDisplay: storage.getRecords.bind(storage),
+      getDeletedRecords: (workflowState, recordType, start, rows, username, roles, brand, editAccessOnly,
+        packageType, sort, fieldNames, filterString, filterMode, deletionFilters) =>
+        storage.getDeletedRecords(
+          workflowState, recordType, start, rows, username, roles, brand, editAccessOnly,
+          packageType, sort, fieldNames, filterString, filterMode, undefined, deletionFilters
+        ),
+      getConsumerView: async record => structuredClone(record),
+    },
     storage,
     audit,
     forms,

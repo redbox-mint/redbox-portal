@@ -47,6 +47,7 @@ export namespace Services {
         repository: Pick<VocabularyRepositories, 'getVocabulary' | 'reviseVocabulary'>;
         vocabulary: Pick<VocabularyServiceModule.VocabularyService, 'create' | 'upsertEntries'>;
         log: ILogger;
+        reportSyncFailure?(message: string, error: unknown): void;
         baseUrl(): string;
         defaultBrand(): string;
       }
@@ -157,7 +158,9 @@ export namespace Services {
       try {
         await updaterQuery;
       } catch (error) {
-        this.input.log.error('RVA sync failed after entry upsert; retry may be required.');
+        const message = 'RVA sync failed after entry upsert; retry may be required.';
+        if (this.input.reportSyncFailure) this.input.reportSyncFailure(message, error);
+        else this.input.log.error(message);
         throw new Error(`Sync failed after updating entries: ${String(error)}`);
       }
 
