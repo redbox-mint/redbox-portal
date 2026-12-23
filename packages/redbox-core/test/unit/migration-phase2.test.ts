@@ -123,6 +123,60 @@ describe('Phase 2 v4.6.1 ordered subscriptions', () => {
     assert.ok(rules.some(r => r.status === 'unsupported' && /Silent v4 assignment/.test(r.reason)));
     assert.equal(form.componentDefinitions[1].expressions?.length ?? 0, 0);
   });
+  it('preserves the v4.6.1 default draft grant object for publication', async () => {
+    const name = 'foaf:fundedBy_vivo:Grant';
+    const fieldNames = ['dc_title', 'grant_number', 'foaf_name', 'dc_identifier', 'known_ids', 'repository_name'];
+    const lookup = {
+      vocabId: 'Research Activities',
+      sourceType: 'mint',
+      fieldNames,
+      searchFields: 'grant_number,dc_title',
+      titleFieldArr: ['grant_number', 'repository_name', 'dc_title'],
+      stringLabelToField: 'dc_title',
+    };
+    const source = {
+      class: 'RepeatableContainer',
+      compClass: 'RepeatableVocabComponent',
+      definition: {
+        name,
+        fields: [{ class: 'VocabField', definition: lookup }],
+        publish: {
+          onValueUpdate: {
+            modelEventSource: 'valueChanges',
+            fields: [{ grant_number: 'grant_number[0]' }, { dc_title: 'dc_title' }],
+          },
+        },
+      },
+    };
+    const target = {
+      class: 'HiddenValue',
+      compClass: 'HiddenValueComponent',
+      definition: {
+        name: 'grant_number_name',
+        subscribe: {
+          [name]: {
+            onValueUpdate: [
+              { action: 'utilityService.concatenate', fields: ['grant_number', 'dc_title'], delim: ' - ' },
+            ],
+          },
+        },
+      },
+    };
+    const { form, rules } = await migrate([source, target]);
+    assert.ok(rules.some(r => r.status === 'converted'));
+    const [driver, output] = form.componentDefinitions;
+    const config = driver.component.config.elementTemplate.component.config;
+    assert.equal(config.valueMode, 'optionObject');
+    assert.deepEqual(config.optionObjectFields, Object.fromEntries(fieldNames.map(key => [key, key])));
+    const grant = { grant_number: ['G123'], dc_title: 'Something' };
+    assert.deepEqual(await evaluate(output.expressions[0].config.template, { formData: { [name]: [grant] } }), [
+      'G123 - Something',
+    ]);
+
+    Object.assign(lookup, { storeLabelOnly: true });
+    const scalar = await migrate([source, target]);
+    assert.ok(scalar.rules.some(r => r.status === 'unsupported' && /scalar typeahead/.test(r.reason)));
+  });
   it('reads migrated contributor controls in the v4.6.1 default draft subscriptions', async () => {
     for (const [name, target] of [
       ['contributor_ci', 'dataowner_name'],
