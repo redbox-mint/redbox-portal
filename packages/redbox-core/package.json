@@ -137,7 +137,7 @@
     "react-router": "8.5.4",
     "@ai-sdk/amazon-bedrock": "5.0.151",
     "@ai-sdk/openai-compatible": "3.0.103",
-    "@aws-sdk/credential-provider-node": "3.972.100",
+    "@aws-sdk/credential-provider-node": "3.973.0",
     "ai": "7.1.1",
     "mammoth": "1.13.1",
     "pdfjs-dist": "6.5.438"
