@@ -74,6 +74,32 @@ describe('form-config commands', () => {
     });
   }
 
+  it('verifies the serialized contributor config written to disk', async () => {
+    const input = path.join(tempRoot, 'contributors.js');
+    const output = path.join(tempRoot, 'output.ts');
+    fs.writeFileSync(input, `module.exports = {name:'sample',fields:[
+      {class:'ContributorField',definition:{name:'contributor_ci'}}
+    ]}`);
+    const core = require('@researchdatabox/redbox-core');
+    const cached = require.cache[require.resolve('@researchdatabox/redbox-core')]!;
+    let verified: unknown;
+    try {
+      cached.exports = {
+        ...core,
+        migrateFormConfigVerify: async (config: unknown, logger: unknown) => {
+          verified = config;
+          return core.migrateFormConfigVerify(config, logger);
+        },
+      };
+      await buildProgram().parseAsync(['node', 'cli', 'migrate-form-config', '-i', input, '-o', output]);
+    } finally {
+      cached.exports = core;
+    }
+    const emitted = JSON.parse(fs.readFileSync(output, 'utf8').split('const formConfig = ')[1].split(' as unknown as')[0]);
+    expect(emitted.componentDefinitions[0].name).to.equal('contributor_ci');
+    require('node:assert/strict').deepEqual(verified, emitted);
+  });
+
   it('writes both reports with acknowledged warnings and evicts shared legacy modules', async () => {
     const input = path.join(tempRoot, 'legacy.js');
     const output = path.join(tempRoot, 'output.ts');

@@ -63,7 +63,9 @@ export function registerMigrateFormConfigCommand(program: Command): void {
         }
         const migrated = await core.migrateFormConfigFile(migrateVisitor, inputPath, outputFormat);
 
-        await core.migrateFormConfigVerify(migrated.migrated, migrationLogger);
+        // Undefined overrides disappear in the emitted JSON and can change reusable component expansion.
+        const emittedConfig = JSON.parse(JSON.stringify(migrated.migrated));
+        await core.migrateFormConfigVerify(emittedConfig, migrationLogger);
         const report = core.migrationReport(migrateVisitor.graph, overrides, options.redact);
         const destinations = [outputPath, options.reportJson, options.reportMd].filter(Boolean).map(file => path.resolve(file));
         if (new Set(destinations).size !== destinations.length || destinations.includes(inputPath) ||

@@ -198,6 +198,16 @@ describe('migration verification and contracts', () => {
     assert.equal(companion.companion, true);
     assert.notEqual(heading.pointer, companion.pointer);
   });
+  it('reports the disabled rule on the edit link and keeps the hidden view pointer', async () => {
+    const visitor = new MigrationV4ToV5FormConfigVisitor(logger);
+    const link = { class: 'LinkValueComponent', definition: { name: 'citation_url', disabledExpression: 'true' } };
+    await visitor.start({ data: { name: 'sample', fields: [link] } });
+    const [edit, companion] = visitor.graph.resolve('citation_url', 'edit')[0].bindings;
+    assert.equal(edit.pointer, '/citation_url-link-value');
+    assert.equal(companion.pointer, '/citation_url');
+    assert.equal(companion.companion, true);
+    assert.equal(migrationReport(visitor.graph).rules[0].pointer, edit.pointer);
+  });
   it('reports indexed component and metadata paths for scalar and grouped rows', async () => {
     const title = { class: 'TextField', definition: { name: 'title', disabledExpression: 'true' } };
     const group = {

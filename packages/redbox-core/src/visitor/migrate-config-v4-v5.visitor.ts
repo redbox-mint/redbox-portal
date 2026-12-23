@@ -1030,6 +1030,7 @@ export class MigrationV4ToV5FormConfigVisitor extends FormConfigVisitor {
       const valuePath = typeof definition.name === 'string' ? definition.name.trim() : '';
       if (valuePath) {
         item.name = `${valuePath}-link-value`;
+        this.updatePrimaryBindingPointer(item.name, []);
       }
     }
   }
@@ -2805,9 +2806,13 @@ export class MigrationV4ToV5FormConfigVisitor extends FormConfigVisitor {
     const pathSuffix = (v4FormPathMore ?? []).map(i => `${i}`).join('-');
     const fallback = sourceName.length > 0 ? sourceName : 'content';
     formComponent.name = `ContentComponent-${pathSuffix || fallback}`;
+    this.updatePrimaryBindingPointer(formComponent.name, v4FormPathMore);
+  }
+
+  private updatePrimaryBindingPointer(name: string, v4FormPathMore: LineagePath): void {
     const path = [...this.v4FormPath, ...v4FormPathMore].join('/');
     const binding = this.graph.fields.get('/' + path)?.bindings[0];
-    if (binding) binding.pointer = binding.pointer.slice(0, binding.pointer.lastIndexOf('/') + 1) + formComponent.name;
+    if (binding) binding.pointer = binding.pointer.slice(0, binding.pointer.lastIndexOf('/') + 1) + name;
   }
 
   protected async populateFormComponent(item: FormComponentDefinitionOutline): Promise<void> {
