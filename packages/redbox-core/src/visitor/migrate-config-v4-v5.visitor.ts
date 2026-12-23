@@ -1,3 +1,4 @@
+import { reusableFormDefinitions } from '../config/reusableFormDefinitions.config';
 import { LegacyFormGraph } from './migration-contracts';
 import { cloneDeep as _cloneDeep, get as _get } from 'lodash';
 import {
@@ -277,6 +278,8 @@ import { ILogger } from '@researchdatabox/sails-ng-common';
 import { ExpressionsConditionKind, FormExpressionsConfigFrame } from '@researchdatabox/sails-ng-common';
 import {
   ReusableComponentName,
+  FormOverride,
+  AvailableFormComponentDefinitionFrames,
   ReusableFieldComponentDefinitionOutline,
   ReusableFormComponentDefinitionOutline,
 } from '@researchdatabox/sails-ng-common';
@@ -690,6 +693,8 @@ export class MigrationV4ToV5FormConfigVisitor extends FormConfigVisitor {
     this.sharedProps = new PropertiesHelper();
   }
 
+  private readonly companions = new WeakSet<object>();
+  private readonly reusableOverrides = new WeakSet<object>();
   graph = new LegacyFormGraph({});
 
   async start(options: { data: unknown }): Promise<FormConfigOutline> {
@@ -2345,7 +2350,7 @@ export class MigrationV4ToV5FormConfigVisitor extends FormConfigVisitor {
         this.sharedPopulateFieldLayoutConfig(reusableComponentItem.layout.config as FieldLayoutConfigFrame, field);
       }
 
-      // Visit children
+      this.reusableOverrides.add(reusableComponentItem);
       await this.acceptV4FormConfigPath(
         reusableComponentItem,
         this.formPathHelper.lineagePathsForReusableFieldComponentDefinition(reusableComponentItem, 0)
@@ -2726,6 +2731,7 @@ export class MigrationV4ToV5FormConfigVisitor extends FormConfigVisitor {
     };
     const hiddenPath = [...(v4FormPathMore ?? [])];
     const hiddenComponent = this.constructFormComponent(hiddenField, hiddenPath);
+    this.companions.add(hiddenComponent);
     hiddenComponent.name = sourceName;
     const allowRoles = Array.isArray(field?.roles) ? (field.roles as string[]) : [];
     await this.enforceLegacyHiddenBindingConfig(hiddenComponent, allowRoles);
@@ -2800,10 +2806,27 @@ export class MigrationV4ToV5FormConfigVisitor extends FormConfigVisitor {
   protected async populateFormComponent(item: FormComponentDefinitionOutline): Promise<void> {
     const field = this.graph.fields.get('/' + this.v4FormPath.join('/'));
     const { angularComponentsJsonPointer, dataModel } = this.formPathHelper.formPath;
-    if (field && angularComponentsJsonPointer) {
-      field.bindings.push({ pointer: angularComponentsJsonPointer, dataModel: [...dataModel], companion: field.bindings.length > 0 });
-    }
     await this.formPathHelper.acceptFormComponentDefinition(item);
+    if (field && angularComponentsJsonPointer && !this.reusableOverrides.has(item)) {
+      const companion = this.companions.has(item);
+      if (item.component.class === ReusableComponentName) {
+        const expanded = new FormOverride(this.logger).applyOverridesReusable(
+          [item as AvailableFormComponentDefinitionFrames], reusableFormDefinitions
+        );
+        const parent = item.name
+          ? angularComponentsJsonPointer.slice(0, angularComponentsJsonPointer.lastIndexOf('/'))
+          : angularComponentsJsonPointer;
+        for (const component of expanded) {
+          field.bindings.push({
+            pointer: component.name ? `${parent}/${component.name}` : parent,
+            dataModel: [...dataModel, ...FormPathHelper.metadataTokensForComponent(component as FormComponentDefinitionOutline)],
+            companion,
+          });
+        }
+      } else {
+        field.bindings.push({ pointer: angularComponentsJsonPointer, dataModel: [...dataModel], companion });
+      }
+    }
     // this.acceptV4FormConfigPath(item.component, {formConfig: ['component']});
     // if (item.model) {
     //     this.acceptV4FormConfigPath(item.model, {formConfig: ['model']});

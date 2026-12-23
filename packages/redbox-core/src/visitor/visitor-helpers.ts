@@ -69,11 +69,12 @@ export async function migrateFormConfigVerify(
     const clientForm = await clientVisitor.start({
       form: _cloneDeep(constructResult),
       formMode,
+      reusableFormDefs: reusableFormDefinitions,
       userRoles: ['Admin', 'Librarians', 'Researcher', 'Guest'],
     });
 
     const pointers = new MigrationTemplateVisitor(logger);
-    await pointers.start({ form: clientForm });
+    await verifyMigrationTemplates(await pointers.start({ form: clientForm }));
     pointers.verifyPointers();
     return constructResult;
   }

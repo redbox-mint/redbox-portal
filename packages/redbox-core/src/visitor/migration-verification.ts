@@ -1,5 +1,6 @@
 import {
   FormComponentDefinitionOutline,
+  RepeatableComponentName,
   FormExpressionsConfigFrame,
   FormBehaviourConfigFrame,
   handlebarsCompile,
@@ -65,25 +66,41 @@ export async function verifyMigrationTemplates(templates: TemplateCompileInput[]
 // component lineage paths are known. Never inspect arbitrary user data as config.
 export class MigrationTemplateVisitor extends TemplateFormConfigVisitor {
   private readonly pointers = new Set<string>();
-  private readonly repeatablePointers = new Set<string>();
+  private readonly nonRepeatablePointers = new Set<string>();
+  private readonly repeatablePointers: (string | null)[][] = [];
+  private readonly rowOffsets: number[] = [];
   private readonly logicalReferences = new Set<string>();
   private readonly references = new Set<string>();
 
   protected override async acceptFormComponentDefinition(item: FormComponentDefinitionOutline) {
     const pointer = this.formPathHelper.formPath.angularComponentsJsonPointer;
+    const repeatable = item.component.class === RepeatableComponentName;
+    const tokens = pointer?.split('/') ?? [];
     if (pointer) {
       this.pointers.add(pointer);
-      if (this.formPathHelper.formPath.formConfig?.includes('elementTemplate')) this.repeatablePointers.add(pointer);
+      if (repeatable || this.rowOffsets.length) {
+        // Unnamed element templates omit the runtime row index from their lineage.
+        const path: (string | null)[] = [...tokens];
+        for (const offset of [...this.rowOffsets].reverse()) path.splice(offset, 0, null);
+        this.repeatablePointers.push(path);
+      } else {
+        this.nonRepeatablePointers.add(pointer);
+      }
     }
-    await super.acceptFormComponentDefinition(item);
+    if (repeatable) this.rowOffsets.push(tokens.length);
+    try {
+      await super.acceptFormComponentDefinition(item);
+    } finally {
+      if (repeatable) this.rowOffsets.pop();
+    }
   }
 
-  private reference(value?: string) {
+  private reference(value?: string, logical = false) {
     if (value === undefined) return;
     if (typeof value !== 'string' || !value.startsWith('/') || value.includes('::')) {
       throw new Error(`Invalid component pointer ${value}`);
     }
-    this.references.add(value);
+    (logical ? this.logicalReferences : this.references).add(value);
   }
 
   private condition(value?: string) {
@@ -112,8 +129,7 @@ export class MigrationTemplateVisitor extends TemplateFormConfigVisitor {
             if (entry.fieldPath === undefined || behaviour.onError?.includes(action)) {
               throw new Error('Logical targets require a fieldPath in actions');
             }
-            this.reference(entry.fieldPath);
-            this.logicalReferences.add(entry.fieldPath);
+            this.reference(entry.fieldPath, true);
           }
           this.reference(entry.fieldId);
         }
@@ -127,7 +143,19 @@ export class MigrationTemplateVisitor extends TemplateFormConfigVisitor {
       if (!this.pointers.has(pointer)) throw new Error(`Unresolved component pointer ${pointer}`);
     }
     for (const pointer of this.logicalReferences) {
-      if (!this.repeatablePointers.has(pointer)) throw new Error(`Logical target must be repeatable: ${pointer}`);
+      const tokens = pointer.split('/');
+      if (
+        this.repeatablePointers.some(
+          path =>
+            path.length === tokens.length &&
+            path.every((token, index) =>
+              token === null ? /^(0|[1-9]\d*)$/.test(tokens[index]) : token === tokens[index]
+            )
+        )
+      )
+        continue;
+      if (this.nonRepeatablePointers.has(pointer)) throw new Error(`Logical target must be repeatable: ${pointer}`);
+      throw new Error(`Unresolved component pointer ${pointer}`);
     }
   }
 }

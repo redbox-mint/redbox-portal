@@ -198,6 +198,15 @@ describe('migration verification and contracts', () => {
     assert.equal(companion.companion, true);
     assert.notEqual(heading.pointer, companion.pointer);
   });
+  it('records only the expanded contributor binding', async () => {
+    const visitor = new MigrationV4ToV5FormConfigVisitor(logger);
+    await visitor.start({
+      data: { name: 'sample', fields: [{ class: 'ContributorField', definition: { name: 'contributor_ci' } }] },
+    });
+    assert.deepEqual(visitor.graph.resolve('contributor_ci', 'edit')[0].bindings, [
+      { pointer: '/contributor_ci', dataModel: ['contributor_ci'], companion: false },
+    ]);
+  });
   it('resolves nested pointers independently of metadata paths', async () => {
     const visitor = new MigrationV4ToV5FormConfigVisitor(logger);
     await visitor.start({ data: fixtures.nested });
@@ -308,6 +317,18 @@ describe('migration verification and contracts', () => {
     await assert.rejects(
       verify({
         componentDefinitions: [
+          {
+            name: 'group',
+            component: { class: 'GroupComponent', config: { componentDefinitions: frame.componentDefinitions } },
+            overrides: { formModeClasses: { view: { component: 'ContentComponent', template: '{{#if content}}' } } },
+          },
+        ],
+      }),
+      /Invalid handlebars/
+    );
+    await assert.rejects(
+      verify({
+        componentDefinitions: [
           { name: 'bad', component: { class: 'ContentComponent', config: { template: '{{#if x}}' } } },
         ],
       }),
@@ -352,10 +373,17 @@ describe('migration verification and contracts', () => {
       ],
       behaviours: behaviours({ values: [logical('/rows/title')] }),
     };
-    const editForm = await new ConstructFormConfigVisitor(logger).start({ data: repeatable, formMode: 'edit' });
-    const pointers = new MigrationTemplateVisitor(logger);
-    await pointers.start({ form: editForm });
-    pointers.verifyPointers();
+    const verifyLogical = async (target: string) => {
+      const data = { ...repeatable, behaviours: behaviours({ values: [logical(target)] }) };
+      const form = await new ConstructFormConfigVisitor(logger).start({ data, formMode: 'edit' });
+      const pointers = new MigrationTemplateVisitor(logger);
+      await pointers.start({ form });
+      pointers.verifyPointers();
+    };
+    await verifyLogical('/rows');
+    await verifyLogical('/rows/0/title');
+    await assert.rejects(verifyLogical('/rows/title'), /Unresolved component pointer/);
+    await assert.rejects(verifyLogical('/rows/x/title'), /Unresolved component pointer/);
     // The empty repeatable is absent from the sample view.
     await assert.rejects(verify(repeatable), /Unresolved component pointer .*rows\/title/);
 
