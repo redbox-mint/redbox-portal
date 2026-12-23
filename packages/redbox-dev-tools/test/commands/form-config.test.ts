@@ -167,7 +167,7 @@ describe('form-config commands', () => {
       {class:'Custom',definition:{name:'driver'}},
       {class:'TextField',definition:{name:'title',disabledExpression:'<%= custom() %>',visibilityCriteria:'yes',
         subscribe:{driver:{formModel_$_valueChanges:[{action:'setVisibility'}]}}}},
-      {class:'TextField',definition:{name:'out',subscribe:{driver:{formModel_$_valueChanges:[{action:'custom'}]}}}},
+      {class:'TextField',definition:{name:'out',subscribe:{driver:{formModel_$_valueChanges:[{action:'setValue'}]}}}},
       {class:'PageTitle',definition:{name:'omit'}}
     ]}`);
     fs.writeFileSync(overrides, JSON.stringify({version:1,classes:{Custom:'TextField'},fields:{'/fields/1':'renamed'},
