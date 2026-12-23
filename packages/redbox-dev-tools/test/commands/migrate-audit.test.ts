@@ -100,6 +100,45 @@ describe('migrate-audit', function () {
     });
   }
 
+  it('registers the source of a forwarded form property once', () => {
+    write('config/form.js', "module.exports.form = require('../form-config/all').form;");
+    write('form-config/all.js', "module.exports.form = {forms: {a: {action:'setVisibility'}}};");
+    const r = audit([root]);
+    assert.equal(r.inventory.registeredFormModules, 1);
+    assert.equal(r.expanded['action.setVisibility'], 1);
+  });
+
+  it('keeps both inline and mutation uses of the same import', () => {
+    write('config/form.js', '');
+    write('index.js', `const tab = require('./form-config/tab');
+      cfg.forms.a = {fields: [tab]};
+      cfg.forms.b = require('./form-config/b');
+      cfg.forms.b.fields.push(tab);`);
+    write('form-config/tab.js', "module.exports = {action:'setProp'};");
+    assert.equal(audit([root]).expanded['action.setProp'], 2);
+  });
+
+  it('resolves shorthand references but ignores property names in mutations', () => {
+    write('form-config/b.ts', 'module.exports = {fields: []};');
+    write('form-config/tab.js', "module.exports = {action:'setProp'};");
+    write('index.js', `const fields = require('./form-config/tab');
+      cfg.forms.PrivateA.fields.push(fields);
+      cfg.forms.PrivateB.fields.push({definition: {fields: []}});`);
+    assert.equal(audit([root]).expanded['action.setProp'], 1);
+    write('index.js', `const fields = require('./form-config/tab');
+      cfg.forms.PrivateA.fields.push(fields);
+      cfg.forms.PrivateB.fields.push({definition: {fields}});`);
+    assert.equal(audit([root]).expanded['action.setProp'], 2);
+  });
+
+  it('resolves directory imports with a trailing slash', () => {
+    write('config/form.js', "module.exports.forms = {a: require('../form-config/tab/')};");
+    write('form-config/tab/index.js', "module.exports = {action:'setProp'};");
+    const r = audit([root]);
+    assert.equal(r.errors.unresolved, undefined);
+    assert.equal(r.expanded['action.setProp'], 1);
+  });
+
   it('keeps imported registrations separate from inline dependencies', () => {
     write('config/form.js', "module.exports = {forms: {a: {fields: []}, b: require('../form-config/b')}};");
     write('form-config/b.ts', "module.exports = {disabledExpression: 'once'};");
