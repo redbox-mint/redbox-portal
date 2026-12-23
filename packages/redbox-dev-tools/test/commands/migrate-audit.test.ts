@@ -11,11 +11,15 @@ describe('migrate-audit', function () {
   function write(file: string, source: string) {
     const dest = path.join(root, file);
     fs.mkdirSync(path.dirname(dest), { recursive: true });
-    fs.writeFileSync(dest, source);
+    const sentinel = "require('fs').writeFileSync('PrivateMarker', 'executed'); throw Error('PrivateException');";
+    fs.writeFileSync(dest, /\.[jt]s$/.test(file) ? sentinel + '\n' + source : source);
   }
   function cli(...args: string[]) {
+    return rawCli('migrate-audit', '--redact', ...args);
+  }
+  function rawCli(...args: string[]) {
     return spawnSync(process.execPath, ['-r', require.resolve('ts-node/register'),
-      path.resolve(__dirname, '../../src/cli.ts'), 'migrate-audit', '--redact', ...args], {
+      path.resolve(__dirname, '../../src/cli.ts'), ...args], {
       cwd: root, encoding: 'utf8', env: { ...process.env, TS_NODE_TRANSPILE_ONLY: 'true',
         TS_NODE_PROJECT: path.resolve(__dirname, '../../tsconfig.json') }
     });
@@ -23,8 +27,7 @@ describe('migrate-audit', function () {
   beforeEach(() => {
     root = fs.mkdtempSync(path.join(os.tmpdir(), 'PrivateHook-'));
     write('package.json', '{"name":"PrivatePackage","dependencies":{"PrivateDep":"1.0.0"}}');
-    write('index.js', `require('fs').writeFileSync('PrivateMarker','');
-      sails.config.PrivateName = _.cloneDeep({}); throw Error('PrivateException');`);
+    write('index.js', 'sails.config.PrivateName = _.cloneDeep({});');
     write('config/form.js', `const a = require('../form-config/PrivateForm');
       module.exports.form = {forms: {PrivateA: a, PrivateB: _.cloneDeep(require('../form-config/b'))}};`);
     write('form-config/PrivateForm.js', "module.exports = require('./shared');");
@@ -90,14 +93,94 @@ describe('migrate-audit', function () {
     assert.doesNotMatch(JSON.stringify(r), /Private/);
   });
 
+  function snapshot() {
+    return fs.readdirSync(root, { recursive: true, encoding: 'utf8' }).sort().map(file => {
+      const absolute = path.join(root, file);
+      return [file, fs.statSync(absolute).isFile() ? fs.readFileSync(absolute) : null];
+    });
+  }
+
+  it('keeps imported registrations separate from inline dependencies', () => {
+    write('config/form.js', "module.exports = {forms: {a: {fields: []}, b: require('../form-config/b')}};");
+    write('form-config/b.ts', "module.exports = {disabledExpression: 'once'};");
+    const r = audit([root]);
+    assert.equal(r.inventory.registeredFormModules, 2);
+    assert.equal(r.expanded.disabledExpression, 1);
+  });
+
+  it('deduplicates nested assignments and array mutations and reports computed targets', () => {
+    write('index.js', `const tab = require('./form-config/tab');
+      const footer = require('./form-config/footer');
+      cfg.forms.PrivateA.fields[0] = tab[0];
+      cfg.forms['PrivateA'].fields.push(tab[1]);
+      cfg.forms.PrivateB.fields.unshift(tab[0]);
+      cfg.forms[key].fields[i].definition.fields[0] = footer[0];
+      cfg.forms[key].fields.push(footer[1]);`);
+    write('form-config/tab.js', "module.exports = [{action:'setProp'}];");
+    write('form-config/footer.js', "module.exports = [{action:'updateVisibility'}];");
+    const r = audit([root], true);
+    assert.equal(r.inventory.unreferenced, undefined);
+    assert.equal(r.expanded['action.setProp'], 2);
+    assert.equal(r.expanded['action.updateVisibility'], 1);
+    assert.equal(r.errors.dynamicMutationTarget, 2);
+    assert.doesNotMatch(JSON.stringify(r), /Private/);
+  });
+
+  it('fails closed for swallowed flags and parent parser errors', () => {
+    const before = snapshot();
+    for (const args of [
+      ['migrate-audit', '--root', '--redact', './PrivateMissing'],
+      ['migrate-audit', '--output-json', '--redact'],
+      ['migrate-audit', '--output-json', '--redact', '--output-json', 'PrivateReport.json'],
+      ['migrate-audit', '--output-md', '--PrivatePath', '--redact'],
+      ['--PrivateOption', 'migrate-audit', '--redact'],
+      ['migrate-audit', '--redact', '--root=--PrivatePath']
+    ]) {
+      const result = rawCli(...args);
+      assert.equal(result.status, 1, args.join(' '));
+      assert.equal(result.stdout, '');
+      assert.doesNotMatch(result.stderr, /Private/);
+    }
+    assert.deepEqual(snapshot(), before);
+  });
+
+  it('prints either requested format without writing during dry-run', () => {
+    const before = snapshot();
+    const json = cli('--dry-run', '--output-json', 'PrivateReport.json');
+    const md = cli('--dry-run', '--output-md', 'PrivateReport.md');
+    assert.equal(json.status, 0, json.stderr);
+    assert.equal(md.status, 0, md.stderr);
+    assert.equal(JSON.parse(json.stdout).inventory.hooks, 1);
+    assert.match(md.stdout, /^# ReDBox migration audit/);
+    assert.deepEqual(snapshot(), before);
+  });
+
+  it('makes no filesystem writes during a default audit', () => {
+    const native: typeof fs = require('node:fs');
+    const writes: string[] = [];
+    const restore: (() => void)[] = [];
+    const before = snapshot();
+    try {
+      for (const name of ['writeFileSync', 'appendFileSync', 'writeSync', 'mkdirSync',
+        'renameSync', 'unlinkSync', 'rmSync', 'truncateSync', 'createWriteStream', 'writeFile'] as const) {
+        const original = native[name];
+        restore.push(() => Object.assign(native, { [name]: original }));
+        Object.assign(native, { [name]: () => { writes.push(name); throw Error(name); } });
+      }
+      audit([root]);
+    } finally { restore.forEach(fn => fn()); }
+    assert.deepEqual(writes, []);
+    assert.deepEqual(snapshot(), before);
+  });
+
   it('keeps stdout read-only and redacts both reports, diagnostics and failures', () => {
     write('form-config/PrivateBroken.ts', 'const PrivateParse = ;');
     write('config/PrivateBad.js', "require('./PrivateMissing'); require(PrivateDynamic);");
-    const before = fs.readdirSync(root, { recursive: true });
+    const before = snapshot();
     const stdout = cli();
     assert.equal(stdout.status, 0, stdout.stderr);
     assert.equal(stdout.stderr, '');
-    assert.deepEqual(fs.readdirSync(root, { recursive: true }), before);
+    assert.deepEqual(snapshot(), before);
     const files = cli('--output-json', 'PrivateReport.json', '--output-md', 'PrivateReport.md');
     assert.equal(files.status, 0, files.stderr);
     assert.equal(files.stdout, '');

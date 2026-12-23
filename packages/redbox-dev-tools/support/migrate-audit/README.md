@@ -11,17 +11,17 @@ bash support/migrate-audit/reproduce.sh /path/to/client-clones/*
 
 The script finds each commit locally, extracts its tracked files to a temporary directory in manifest order, runs the CLI with redaction and compares the entire result to [baseline.json](baseline.json). It exits unsuccessfully for missing revisions or any difference. It never checks out a branch or installs hook dependencies.
 
-The scan identified 77 registered modules, 79 shared fragments, 13 other reachable dependencies and 31 unreferenced candidates. Two duplicate files left 198 unique files. Expanded counts include each dependency once per registered module. They exclude unreferenced candidates.
+The scan identified 77 registered modules, 81 shared fragments, 27 other reachable dependencies and 15 unreferenced candidates. Two duplicate files left 198 unique files. Expanded counts include each dependency once per registered module. Fragments added to computed or external targets count once per hook if no registered module reaches them. Unreferenced candidates are excluded.
 
 | Pattern | Unique files, summed occurrences | Expanded occurrences |
 | --- | ---: | ---: |
-| setVisibility | 387 | 665 |
-| disabledExpression | 261 | 776 |
+| setVisibility | 387 | 676 |
+| disabledExpression | 261 | 826 |
 | setProp | 67 | 67 |
 | updateVisibility | 21 | 21 |
 | publish.fields | 7 | 7 |
-| setRequired* | 20 | 66 |
-| runTemplate | 368 | 629 |
-| Unmapped class and component pairs | 242 | 350 |
+| setRequired* | 20 | 70 |
+| runTemplate | 368 | 632 |
+| Unmapped class and component pairs | 242 | 362 |
 
-There were zero read, package or source parse failures. The graph has 22 unresolved relative imports and two dynamic require calls. Some imports refer to portal or generated files outside the snapshots. Counts describe the available static source only. The defence team's separate profile is still needed to prioritise migration work.
+There were zero read, package or source parse failures. The graph has 22 unresolved relative imports, two dynamic require calls and 16 fragment mutations with computed form targets. Some imports refer to portal or generated files outside the snapshots. Counts describe the available static source only. The defence team's separate profile is still needed to prioritise migration work.
