@@ -27,7 +27,7 @@ const choice = (def: any = {}) => ({
 });
 const subscribe = (key: string, event?: string) => ({
   [key]: Object.fromEntries(
-    (event ? [event] : ['onValueLoaded', 'onValueUpdate']).map(name => [
+    (event ? [event] : ['onValueLoaded', 'formModel_$_valueChanges']).map(name => [
       name,
       [{ action: 'setVisibility', dataAsArray: true }],
     ])
@@ -88,6 +88,30 @@ async function viewOf(form: any, record: any) {
   })) as any;
 }
 describe('Phase 1 behavioural migration', () => {
+  it('requires a valueChanges publisher for standalone Toggle onValueUpdate visibility', async () => {
+    for (const published of [false, true]) {
+      const driver = {
+        class: 'Toggle',
+        compClass: 'ToggleComponent',
+        definition: {
+          name: 'driver',
+          ...(published && { publish: { onValueUpdate: { modelEventSource: 'valueChanges' } } }),
+        },
+      };
+      const target = text('target', {
+        required: true,
+        visibilityCriteria: true,
+        subscribe: subscribe('driver', 'onValueUpdate'),
+      });
+      const { items, form, report } = await migrate([driver, target]);
+      assert.equal(items[1].expressions?.length ?? 0, published ? 1 : 0);
+      assert.equal(form.validators.length, published ? 1 : 0);
+      assert.equal(
+        report.rules.some(rule => rule.status === 'unsupported' && /Inactive in v4/.test(rule.reason)),
+        !published
+      );
+    }
+  });
   it('preserves target and ancestor roles and modes for hoisted validators', async () => {
     const rule = { visibilityCriteria: true, subscribe: subscribe('driver'), required: true };
     const group = structuredClone(fixtures.nested.fields[0].definition.fields[0].definition.fields[0]);
@@ -115,7 +139,7 @@ describe('Phase 1 behavioural migration', () => {
     const target = text('target', {
       required: true,
       visibilityCriteria: 'yes',
-      subscribe: subscribe('contact', 'onValueUpdate'),
+      subscribe: subscribe('contact', 'formModel_$_valueChanges'),
     });
     const legacy = new Field({ ...target.definition, validators: ['required'] });
     const { form, items } = await migrate([...fixtures.nested.fields, target]);
@@ -141,7 +165,7 @@ describe('Phase 1 behavioural migration', () => {
         validatorDefinitions: formValidatorsSharedDefinitions,
       });
       assert.equal(failures.length, email === 'no' ? 0 : 1);
-      if (email) legacy.fire('contact', 'onValueUpdate', email);
+      if (email) legacy.fire('contact', 'formModel_$_valueChanges', email);
       const current = { person: { email }, target: '' };
       assert.equal(
         await jsonataCompile(validator.expression).evaluate({ current, changed: [!!email] }),
@@ -224,7 +248,7 @@ describe('Phase 1 behavioural migration', () => {
       visible: false,
       required: true,
       visibilityCriteria: 'yes',
-      subscribe: subscribe('choice', 'onValueUpdate'),
+      subscribe: subscribe('choice', 'formModel_$_valueChanges'),
     });
     const { form } = await migrate([choice(), target]);
     assert.deepEqual(form.validators[0].config.driverDefaults, ['yes']);
@@ -260,16 +284,19 @@ describe('Phase 1 behavioural migration', () => {
     assert(!items[1].expressions?.length);
   });
   it('rejects per-element updateVisibility from a checkbox selection', async () => {
-    const target = text('target', { subscribe: { choice: { onValueUpdate: [fixtures.update] } } });
+    const target = text('target', { subscribe: { choice: { formModel_$_valueChanges: [fixtures.update] } } });
     const { report, items } = await migrate([choice({ controlType: 'checkbox' }), target]);
     assert(report.rules.length && report.rules.every(r => r.status === 'unsupported' && /Per-element/.test(r.reason)));
     assert(!items[1].expressions?.length);
   });
   it('retains required when updateVisibility writes the visible property', async () => {
-    const target = text('target', { required: true, subscribe: { choice: { onValueUpdate: [fixtures.update] } } });
+    const target = text('target', {
+      required: true,
+      subscribe: { choice: { formModel_$_valueChanges: [fixtures.update] } },
+    });
     const legacy = new Field({ ...target.definition, validators: ['required'] });
     legacy.fieldMap.choice = { field: { value: 'no' } };
-    legacy.fire('choice', 'onValueUpdate', true);
+    legacy.fire('choice', 'formModel_$_valueChanges', true);
     const { items, form } = await migrate([text('choice'), target]);
     assert.equal(legacy.visible, false);
     assert.deepEqual(
@@ -387,7 +414,7 @@ describe('Phase 1 behavioural migration', () => {
   for (const [reason, subscription, visibilityCriteria] of [
     [
       'Multi-source',
-      { ...subscribe('a', 'onValueUpdate'), ...subscribe('b', 'onValueUpdate') },
+      { ...subscribe('a', 'formModel_$_valueChanges'), ...subscribe('b', 'formModel_$_valueChanges') },
       [
         { ...fn('data === "yes"'), fieldName: 'a' },
         { ...fn('!_.isEmpty(data)'), fieldName: 'b' },
@@ -396,7 +423,7 @@ describe('Phase 1 behavioural migration', () => {
     ['form.onValueChange', subscribe('form', 'onValueChange'), fn('data.a === "yes"')],
     ['Load-only', subscribe('a', 'onValueLoaded'), true],
     ['Load-only updateVisibility', { choice: { onValueLoaded: [fixtures.update] } }, undefined],
-    ['updateVisibility source differs', { a: { onValueUpdate: [fixtures.update] } }, undefined],
+    ['updateVisibility source differs', { a: { formModel_$_valueChanges: [fixtures.update] } }, undefined],
     ['supplies only data.oid', subscribe('form', 'onFormLoaded'), fn('data.a === "yes"')],
     ['Load-only', subscribe('form', 'onFormLoaded'), fn('!_.isEmpty(data.oid)')],
   ] as const) {
@@ -411,14 +438,14 @@ describe('Phase 1 behavioural migration', () => {
     });
   }
   it('matches updateVisibility membership against the named field', async () => {
-    const target = text('target', { subscribe: { choice: { onValueUpdate: [fixtures.update] } } });
+    const target = text('target', { subscribe: { choice: { formModel_$_valueChanges: [fixtures.update] } } });
     const { items } = await migrate([text('choice'), target]);
     const legacy = new Field(target.definition);
     assert.equal(items[1].expressions[0].config.runOnFormReady, false);
     const expr = jsonataCompile(items[1].expressions[0].config.template);
     for (const value of ['yes!', ['yes!'], ['yes'], null, undefined]) {
       legacy.fieldMap.choice = { field: { value } };
-      legacy.fire('choice', 'onValueUpdate', true);
+      legacy.fire('choice', 'formModel_$_valueChanges', true);
       assert.equal(await expr.evaluate({ formData: { choice: value } }), legacy.visible);
     }
   });
@@ -429,7 +456,7 @@ describe('Phase 1 behavioural migration', () => {
     });
     const target = text('target', {
       visibilityCriteria: true,
-      subscribe: { driver: { ...subscribe('driver').driver, onValueUpdate: [{ action: 'setVisibility' }] } },
+      subscribe: { driver: { ...subscribe('driver').driver, formModel_$_valueChanges: [{ action: 'setVisibility' }] } },
       required: true,
       minLength: 2,
       maxLength: 10,
@@ -449,7 +476,7 @@ describe('Phase 1 behavioural migration', () => {
     assert.equal(items[1].expressions.length, 1);
     driver.fire('form', 'onFormLoaded', true);
     for (const enabled of [false, true, false]) {
-      if (enabled !== legacy.visible) driver.fire('driver', 'onValueUpdate', enabled);
+      if (enabled !== legacy.visible) driver.fire('driver', 'formModel_$_valueChanges', enabled);
       for (const v of form.validators) {
         assert.deepEqual(v.targetField, { dataModel: ['target'] });
         const invalid: any = { required: '', minLength: 'a', maxLength: '12345678901', pattern: '123', email: 'bad' };

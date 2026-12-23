@@ -108,7 +108,14 @@ describe('Phase 3 v4.6.1 validation and components', () => {
         groups(from)
       );
       const dest = await migrate([], { name: 'dest' }, groups(to));
-      const link = () => linkMigrationWorkflow([source, dest], [{ name: 'review', config: { form: 'dest' } }]);
+      const link = () =>
+        linkMigrationWorkflow(
+          [source, dest],
+          [
+            { name: 'draft', config: { form: source.form.name } },
+            { name: 'review', config: { form: 'dest' } },
+          ]
+        );
       if (from === to) link();
       else {
         assert.throws(link, /validation group/);
@@ -192,10 +199,17 @@ describe('Phase 3 v4.6.1 validation and components', () => {
         if (skip) assert.deepEqual(source.form.validationOperations[save.operation].enabledValidationGroups, ['none']);
         assert(!source.form.validationOperations?.[send.operation]);
         assert(source.report.warnings.some(w => w.id.endsWith('/transition')));
-        linkMigrationWorkflow([source, dest], [{ name: 'review', config: { form: 'review-form' } }]);
+        linkMigrationWorkflow(
+          [source, dest],
+          [
+            { name: 'draft', config: { form: source.form.name } },
+            { name: 'review', config: { form: 'review-form' } },
+          ]
+        );
         assert.deepEqual(dest.form.validationOperations[send.operation], {
           enabledValidationGroups: save.enabledValidationGroups,
           allowedTargetSteps: ['review'],
+          allowedSourceSteps: ['draft'],
           requireTargetStep: true,
         });
         await migrateFormConfigVerify(dest.form, logger);
@@ -293,7 +307,14 @@ describe('Phase 3 v4.6.1 validation and components', () => {
     assert(!source.form.validationOperations.view);
     const dest = await migrate([], { name: 'review-form' }, { version: 1, validationOperations: { send: ['none'] } });
     assert.throws(
-      () => linkMigrationWorkflow([source, dest], [{ name: 'review', config: { form: 'review-form' } }]),
+      () =>
+        linkMigrationWorkflow(
+          [source, dest],
+          [
+            { name: 'draft', config: { form: source.form.name } },
+            { name: 'review', config: { form: 'review-form' } },
+          ]
+        ),
       /Conflicting/
     );
   });

@@ -8,16 +8,29 @@ export interface MigratedWorkflowForm {
   graph: LegacyFormGraph;
 }
 
-function install(form: FormConfigFrame, operation: string, groups: string[], roles?: string[], targetStep?: string) {
+function install(
+  form: FormConfigFrame,
+  operation: string,
+  groups: string[],
+  roles?: string[],
+  targetStep?: string,
+  allowedSourceSteps?: string[]
+) {
   const operations = (form.validationOperations ??= {});
   const existing = Object.hasOwn(operations, operation) && operations[operation];
   if (existing) {
     if (
       JSON.stringify(existing.roles) !== JSON.stringify(roles) ||
       JSON.stringify(existing.enabledValidationGroups) !== JSON.stringify(groups) ||
-      (targetStep && (!existing.requireTargetStep || !existing.allowedTargetSteps?.includes(targetStep)))
+      (targetStep &&
+        (!existing.requireTargetStep ||
+          existing.allowedTargetSteps?.length !== 1 ||
+          existing.allowedTargetSteps[0] !== targetStep ||
+          !existing.allowedSourceSteps))
     )
       throw Error('Conflicting validation operation ' + operation);
+    if (allowedSourceSteps)
+      existing.allowedSourceSteps = [...new Set([...existing.allowedSourceSteps!, ...allowedSourceSteps])];
     return;
   }
   if (!VALIDATION_OPERATION_NAME_PATTERN.test(operation) || operation === 'constructor')
@@ -27,7 +40,7 @@ function install(form: FormConfigFrame, operation: string, groups: string[], rol
       throw Error('Unknown validation group ' + group + ' for operation ' + operation);
   operations[operation] = {
     ...(roles && { roles }),
-    ...(targetStep && { requireTargetStep: true }),
+    ...(targetStep && { requireTargetStep: true, allowedSourceSteps }),
     enabledValidationGroups: groups,
     allowedTargetSteps: targetStep ? [targetStep] : [],
   };
@@ -136,7 +149,17 @@ export function linkMigrationWorkflow(
         });
         if (membership[0] !== membership[1]) throw Error('Conflicting validation group membership for ' + group);
       }
-      install(destinations[0].form, operation, enabledValidationGroups, roles, targetStep);
+      const sources = steps.filter(step => step.config.form === form.name && step.name !== targetStep);
+      if (!sources.length || sources.some(source => steps.filter(step => step.name === source.name).length !== 1))
+        throw Error('Unknown or ambiguous workflow source for ' + form.name);
+      install(
+        destinations[0].form,
+        operation,
+        enabledValidationGroups,
+        roles,
+        targetStep,
+        sources.map(step => step.name)
+      );
       graph.warnings.delete(path + '/transition');
     }
 }

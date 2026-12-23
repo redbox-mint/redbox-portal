@@ -44,6 +44,8 @@ export interface ValidationOperationDefinition {
   allowedTargetSteps?: string[];
   /** Require a transition to one of the allowed targets, even for ordinary updates. */
   requireTargetStep?: boolean;
+  /** Originating workflow steps for a migrated transition operation. */
+  allowedSourceSteps?: string[];
 }
 
 /**

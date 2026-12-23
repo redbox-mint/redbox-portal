@@ -2,6 +2,7 @@ import {
   checkContributorPath,
   checkSourceRead,
   contributorControl,
+  publishesChanges,
   selectorOid,
   synthesisePipelines,
 } from './migration-pipelines';
@@ -168,6 +169,8 @@ export function synthesiseRules(
           const driver = graph.resolve(e.source, 'edit')[0];
           if (driver?.raw.class === 'RecordMetadataRetriever')
             throw Error('Emitted metadata requires a population pipeline');
+          if (driver && e.event !== 'onValueLoaded' && !publishesChanges(driver, e.event))
+            throw Error('Inactive in v4: no matching change publisher for ' + e.event);
           if (driver && definition(driver).publish?.[e.event]?.fields) throw Error('Transformed publish payload');
           if (driver?.shape === 'array' && !e.actions[0].dataAsArray)
             throw Error('Per-element visibility needs row handling');

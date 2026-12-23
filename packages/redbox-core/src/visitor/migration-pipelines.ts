@@ -6,7 +6,7 @@ type Config = Record<string, any>;
 // Its onValueUpdate output exists but needs a valueChanges publisher.
 const controlChanges = (event: string) => event.replaceAll('_$_', '.') === 'formModel.valueChanges';
 const def = (f: LegacyField) => ({ ...f.raw, ...f.raw.definition });
-const publishesChanges = (source: LegacyField, event: string) =>
+export const publishesChanges = (source: LegacyField, event: string) =>
   controlChanges(event) ||
   (event === 'onValueUpdate' && def(source).publish?.onValueUpdate?.modelEventSource === 'valueChanges');
 const is = (f: LegacyField, type: string) => f.raw.class === type || f.raw.compClass === type + 'Component';
