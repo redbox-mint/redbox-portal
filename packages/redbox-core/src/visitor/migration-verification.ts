@@ -77,6 +77,8 @@ export class MigrationTemplateVisitor extends TemplateFormConfigVisitor {
 
   protected override async acceptFormComponentDefinition(item: FormComponentDefinitionOutline) {
     const pointer = this.formPathHelper.formPath.angularComponentsJsonPointer;
+    // Pruning the final child can leave a tab content wrapper without a component.
+    if (!item.component) return super.acceptFormComponentDefinition(item);
     const repeatable = item.component.class === RepeatableComponentName;
     const tokens = pointer?.split('/') ?? [];
     if (pointer) {

@@ -5,10 +5,25 @@ export function filterHoistedValidators(form: FormConfigOutline, mode: string, r
   if (!form.validators) return;
   form.validators = form.validators.filter(({ config }) => {
     if (config?.['rawFormValue'] !== true) return true;
-    const groups = config['roleGroups'] as string[][] | undefined;
-    const modes = config['targetModes'] as string[] | undefined;
-    return (
-      (!modes || modes.includes(mode)) && (!groups || groups.every(group => group.some(role => roles.includes(role))))
-    );
+    return eligible(config, mode, roles);
   });
+}
+
+export function filterSelectorGates(form: FormConfigOutline, mode: string, roles: readonly string[]) {
+  if (!form.behaviours) return;
+  form.behaviours = form.behaviours.filter(behaviour => {
+    if (!behaviour.name?.startsWith('disable-until-selector-')) return true;
+    const config = behaviour.actions?.[0]?.config;
+    if (!config || !('properties' in config)) return true;
+    config.properties = config.properties.filter(p => !('targetModes' in p) || eligible(p, mode, roles));
+    return config.properties.length > 0;
+  });
+}
+
+function eligible(config: object, mode: string, roles: readonly string[]) {
+  const { roleGroups, targetModes } = config as { roleGroups?: string[][]; targetModes?: string[] };
+  return (
+    (!targetModes || targetModes.includes(mode)) &&
+    (!roleGroups || roleGroups.every(group => group.some(role => roles.includes(role))))
+  );
 }

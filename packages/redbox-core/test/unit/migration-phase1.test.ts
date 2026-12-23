@@ -20,8 +20,13 @@ const Field = require('../resources/v4-migration/field-base.cjs');
 const fixtures = require('../resources/v4-migration/fixtures.cjs');
 const _ = require('lodash');
 const text = (name: string, def: any = {}) => ({ class: 'TextField', definition: { name, ...def } });
-const subscribe = (key: string, event = 'onValueLoaded') => ({
-  [key]: { [event]: [{ action: 'setVisibility', dataAsArray: true }] },
+const subscribe = (key: string, event?: string) => ({
+  [key]: Object.fromEntries(
+    (event ? [event] : ['onValueLoaded', 'onValueUpdate']).map(name => [
+      name,
+      [{ action: 'setVisibility', dataAsArray: true }],
+    ])
+  ),
 });
 const fn = (template: string) => ({
   type: 'function',
@@ -173,10 +178,10 @@ describe('Phase 1 behavioural migration', () => {
     });
   }
   it('retains required when updateVisibility writes the visible property', async () => {
-    const target = text('target', { required: true, subscribe: { form: { onFormLoaded: [fixtures.update] } } });
+    const target = text('target', { required: true, subscribe: { choice: { onValueUpdate: [fixtures.update] } } });
     const legacy = new Field({ ...target.definition, validators: ['required'] });
     legacy.fieldMap.choice = { field: { value: 'no' } };
-    legacy.fire('form', 'onFormLoaded', true);
+    legacy.fire('choice', 'onValueUpdate', true);
     const { items, form } = await migrate([text('choice'), target]);
     assert.equal(legacy.visible, false);
     assert.deepEqual(
@@ -291,41 +296,39 @@ describe('Phase 1 behavioural migration', () => {
       }
     }
   });
-  it('matches multi-source criteria and form event dependencies', async () => {
-    const criteria = [
-      { ...fn('data === "yes"'), fieldName: 'a' },
-      { ...fn('!_.isEmpty(data)'), fieldName: 'b' },
-    ];
-    const multi = text('multi', { visibilityCriteria: criteria, subscribe: { ...subscribe('a'), ...subscribe('b') } });
-    const combined = text('combined', {
-      visibilityCriteria: fn('data.a === "yes" && !_.isEmpty(data.b)'),
-      subscribe: subscribe('form', 'onValueChange'),
+  for (const [reason, subscription, visibilityCriteria] of [
+    [
+      'Multi-source',
+      { ...subscribe('a', 'onValueUpdate'), ...subscribe('b', 'onValueUpdate') },
+      [
+        { ...fn('data === "yes"'), fieldName: 'a' },
+        { ...fn('!_.isEmpty(data)'), fieldName: 'b' },
+      ],
+    ],
+    ['form.onValueChange', subscribe('form', 'onValueChange'), fn('data.a === "yes"')],
+    ['Load-only', subscribe('a', 'onValueLoaded'), true],
+    ['updateVisibility source differs', { a: { onValueUpdate: [fixtures.update] } }, undefined],
+    ['supplies only data.oid', subscribe('form', 'onFormLoaded'), fn('data.a === "yes"')],
+    ['Load-only', subscribe('form', 'onFormLoaded'), fn('!_.isEmpty(data.oid)')],
+  ] as const) {
+    it('reports unsupported visibility for ' + reason, async () => {
+      const target = text('target', {
+        subscribe: subscription,
+        ...(visibilityCriteria !== undefined && { visibilityCriteria }),
+      });
+      const { items, report } = await migrate([text('a'), text('b'), text('choice'), target]);
+      assert(report.rules.length && report.rules.every(r => r.status === 'unsupported' && r.reason.includes(reason)));
+      assert(!items[3].expressions?.length);
     });
-    const { items } = await migrate([text('a'), text('b'), multi, combined]);
-    for (const [i, f] of [multi, combined].entries()) {
-      const legacy = new Field({ ...f.definition, utilityService });
-      const expressions = items[i + 2].expressions;
-      assert.deepEqual(
-        expressions.map((e: any) => e.config.condition),
-        ['/a::field.value.changed', '/b::field.value.changed']
-      );
-      for (const b of ['', 'yes', null]) {
-        const formData = { a: 'yes', b };
-        legacy.fire('a', 'onValueLoaded', 'yes');
-        legacy.fire('b', 'onValueLoaded', b);
-        legacy.fire('form', 'onValueChange', formData);
-        assert.equal(await jsonataCompile(expressions[0].config.template).evaluate({ formData }), legacy.visible);
-      }
-    }
-  });
+  }
   it('matches updateVisibility membership against the named field', async () => {
-    const target = text('target', { subscribe: { form: { onFormLoaded: [fixtures.update] } } });
+    const target = text('target', { subscribe: { choice: { onValueUpdate: [fixtures.update] } } });
     const { items } = await migrate([text('choice'), target]);
     const legacy = new Field(target.definition);
     const expr = jsonataCompile(items[1].expressions[0].config.template);
     for (const value of ['yes!', ['yes!'], ['yes'], null, undefined]) {
       legacy.fieldMap.choice = { field: { value } };
-      legacy.fire('form', 'onFormLoaded', true);
+      legacy.fire('choice', 'onValueUpdate', true);
       assert.equal(await expr.evaluate({ formData: { choice: value } }), legacy.visible);
     }
   });
@@ -448,6 +451,33 @@ describe('Phase 1 behavioural migration', () => {
     const { items: plain } = await migrate([{ class: 'ContributorField', definition: { name: 'ci' } }]);
     assert.equal(plain[0].component.class, 'ReusableComponent');
   });
+  for (const restriction of ['nested group', 'restricted ancestor', 'restricted target']) {
+    it('prunes selector gates for ' + restriction, async () => {
+      const nested = restriction !== 'restricted target';
+      const selector = { class: 'RelatedObjectSelector', definition: { name: 'selector' } };
+      const target = text('target', { disabledExpression: '<%= _.isEmpty(relatedRecordId) %>' });
+      const tabs = structuredClone(fixtures.nested.fields[0]);
+      const group = tabs.definition.fields[0].definition.fields[0];
+      group.definition.fields = [target];
+      if (restriction !== 'nested group') Object.assign(nested ? group : target, { roles: ['WorkflowManager'] });
+      const { form, report } = await migrate([selector, nested ? tabs : target]);
+      assert.equal(report.rules[0].status, 'converted');
+      for (const userRoles of [[], ['WorkflowManager']]) {
+        const constructed = await new ConstructFormConfigVisitor(logger).start({
+          data: structuredClone(form),
+          formMode: 'edit',
+          reusableFormDefs: reusableFormDefinitions,
+        });
+        const client = await new ClientFormConfigVisitor(logger).start({
+          form: constructed,
+          formMode: 'edit',
+          userRoles,
+        });
+        assert.equal(client.behaviours?.length, restriction === 'nested group' ? 1 : userRoles.length);
+      }
+      assert.equal((await viewOf(form, {})).behaviours.length, 0);
+    });
+  }
   it('shares a fail-closed selector processor and supports selector disambiguation', async () => {
     const disabledExpression = '<%= _.isEmpty(relatedRecordId) %>';
     const selector = { class: 'RelatedObjectSelector', definition: { name: 'selector' } };

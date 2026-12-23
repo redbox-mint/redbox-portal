@@ -2366,7 +2366,7 @@ describe('RecordValidationService', function () {
         } },
         { class: 'TextField', definition: {
           name: 'conditional', required: true, maxLength: 3, visibilityCriteria: 'show',
-          subscribe: { driver: { onValueLoaded: [{ action: 'setVisibility' }] } },
+          subscribe: { driver: { onValueLoaded: [{ action: 'setVisibility' }], onValueUpdate: [{ action: 'setVisibility' }] } },
         } },
       ],
     } });
@@ -2387,7 +2387,7 @@ describe('RecordValidationService', function () {
     const visitor = new MigrationV4ToV5FormConfigVisitor(require('@researchdatabox/sails-ng-common').consoleLogger);
     const rule = {
       required: true, visibilityCriteria: 'show',
-      subscribe: { driver: { onValueLoaded: [{ action: 'setVisibility' }] } },
+      subscribe: { driver: { onValueLoaded: [{ action: 'setVisibility' }], onValueUpdate: [{ action: 'setVisibility' }] } },
     };
     const migrated = await visitor.start({ data: {
       name: 'restricted',

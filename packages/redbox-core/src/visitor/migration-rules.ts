@@ -18,6 +18,13 @@ function ancestors(graph: LegacyFormGraph, field: LegacyField) {
   return result;
 }
 
+function eligibilityFor(graph: LegacyFormGraph, field: LegacyField, targetModes = field.modes) {
+  const roleGroups = ancestors(graph, field)
+    .map(a => definition(a).roles)
+    .filter(r => Array.isArray(r) && r.length);
+  return { targetModes, ...(roleGroups.length && { roleGroups }) };
+}
+
 export function synthesiseRules(
   graph: LegacyFormGraph,
   components: Map<string, Config>,
@@ -101,7 +108,9 @@ export function synthesiseRules(
           c.template,
           ([root, ...keys]) => {
             if (root !== 'data') throw Error('Unsupported template argument');
-            return key === 'form' ? resolve([root, ...keys]) : access(value, keys);
+            if (key !== 'form') return access(value, keys);
+            if (keys.length !== 1 || keys[0] !== 'oid') throw Error('form.onFormLoaded supplies only data.oid');
+            return 'runtimeContext.oid';
           },
           checkLabel
         );
@@ -113,9 +122,12 @@ export function synthesiseRules(
         if (!edges.length || edges.some(e => e.actions.length !== 1))
           throw Error('Missing subscription or ordered action pipeline');
         const keys = [...new Set(edges.map(e => e.source))];
+        const loadOnly = edges.every(e => ['onFormLoaded', 'onValueLoaded'].includes(e.event));
+        if (keys.length > 1 && !loadOnly) throw Error('Multi-source visibility waits for every source to emit');
         for (const e of edges) {
-          if (e.source === 'form' && !['onValueChange', 'onFormLoaded'].includes(e.event))
-            throw Error('Unsupported form event');
+          if (e.source === 'form' && e.event === 'onValueChange')
+            throw Error('form.onValueChange fires on every form edit');
+          if (e.source === 'form' && e.event !== 'onFormLoaded') throw Error('Unsupported form event');
           const driver = graph.resolve(e.source, 'edit')[0];
           if (driver?.raw.class === 'RecordMetadataRetriever')
             throw Error('Emitted metadata requires a population pipeline');
@@ -127,9 +139,15 @@ export function synthesiseRules(
         if (action.action === 'updateVisibility') {
           if (edges.length !== 1 || action.targetProperty !== 'visible' || typeof action.fieldValue !== 'string')
             throw Error('Expected updateVisibility targeting visible with a string fieldValue');
+          if (edges[0].source !== action.field) throw Error('updateVisibility source differs from action.field');
           return includes(source(action.field), JSON.stringify(action.fieldValue));
         }
         if (edges.some(e => e.actions[0].action !== 'setVisibility')) throw Error('Mixed visibility actions');
+        if (loadOnly && keys.includes('form')) {
+          const criteria = d.visibilityCriteria;
+          criterion(Array.isArray(criteria) ? criteria.find(c => c.fieldName === 'form') : criteria, 'form');
+        }
+        if (loadOnly) throw Error('Load-only setVisibility does not react to edits');
         const criteria = d.visibilityCriteria;
         if (Array.isArray(criteria)) {
           if (
@@ -165,7 +183,7 @@ export function synthesiseRules(
             !b?.dataModel.length ||
             driver.repeatableDescendant ||
             driver.modes.length !== 2 ||
-            field.modes.length !== 2 ||
+            !field.modes.includes('edit') ||
             ancestors(graph, driver).some(a => Object.keys(definition(a).roles ?? {}).length)
           )
             throw Error('Selector or target restricted by mode, role or repeatable scope');
@@ -184,7 +202,8 @@ export function synthesiseRules(
             });
             gates.set(b.pointer, properties);
           }
-          properties.push({ fieldPath: pointer, target: 'field.disabled' });
+          // Disabled state only applies in edit mode. View transforms can remove the target.
+          properties.push({ fieldPath: pointer, target: 'field.disabled', ...eligibilityFor(graph, field, ['edit']) });
         } else {
           const condition = override ?? (visible ? visibility() : translate(d.disabledExpression, resolve));
           const predicate = visible || override ? truth(condition) : `($string(${condition}) = "true")`;
@@ -280,12 +299,8 @@ export function synthesiseRules(
         return `((${fired}) ? ${predicate} : ${definition(a).visible !== false})`;
       })
       .join(' and ');
-    const roleGroups = ancestors(graph, f)
-      .map(a => definition(a).roles)
-      .filter(r => Array.isArray(r) && r.length);
     const eligibility = {
-      targetModes: f.modes,
-      ...(roleGroups.length && { roleGroups }),
+      ...eligibilityFor(graph, f),
       ...(changeDrivers.length && { changeDrivers, driverDefaults }),
     };
     const item = components.get(f.path);
