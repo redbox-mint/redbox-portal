@@ -15,6 +15,22 @@ describe('form-config commands', () => {
   let inputLegacyFormPath: string;
   let inputLegacyDataClassifyDefFormPath: string;
 
+  it('creates helpers exclusively and refuses different files and symlinks', () => {
+    const helper = path.join(tempRoot, '_helpers.ts');
+    const target = path.join(tempRoot, 'missing.ts');
+    const write = (value: string) => formConfigCommands.writeMigrationHelper(helper, value);
+    write('existing');
+    write('existing');
+    expect(() => write('different')).to.throw(/different/);
+    expect(fs.readFileSync(helper, 'utf8')).to.equal('existing');
+    fs.unlinkSync(helper);
+    fs.symlinkSync(target, helper);
+    expect(() => write('existing')).to.throw(/non-regular/);
+    expect(fs.existsSync(target)).to.equal(false);
+    fs.writeFileSync(target, 'existing');
+    expect(() => write('existing')).to.throw(/non-regular/);
+  });
+
   beforeEach(() => {
     tempRoot = path.join(testRoot, '.tmp', 'migrate-form-config');
     fs.rmSync(tempRoot, { recursive: true, force: true });
@@ -126,10 +142,10 @@ describe('form-config commands', () => {
     const input = path.join(tempRoot, 'legacy.js');
     const overrides = path.join(tempRoot, 'overrides.json');
     fs.writeFileSync(input, `module.exports = {name:'sample',fields:[
-      {class:'Custom',definition:{name:'driver'}},
+      {class:'Custom',definition:{name:'driver',publish:{onValueUpdate:{modelEventSource:'valueChanges'}}}},
       {class:'TextField',definition:{name:'title',disabledExpression:'custom()',visibilityCriteria:'yes',
         subscribe:{driver:{onValueUpdate:[{action:'setVisibility'}]}}}},
-      {class:'TextField',definition:{name:'out',subscribe:{driver:{changed:[{action:'custom'}]}}}},
+      {class:'TextField',definition:{name:'out',subscribe:{driver:{formModel_$_valueChanges:[{action:'custom'}]}}}},
       {class:'PageTitle',definition:{name:'omit'}}
     ]}`);
     fs.writeFileSync(overrides, JSON.stringify({version:1,classes:{Custom:'TextField'},fields:{'/fields/1':'renamed'},

@@ -20,14 +20,21 @@ describe('Phase 3 v4.6.1 validation and components', () => {
     it('matches ' + action + ' on changes', async () => {
       const dependencies = action === 'setRequiredIfDependenciesHaveValue';
       const names = dependencies ? ['driver', 'other'] : ['driver'];
-      const subscribe = Object.fromEntries(names.map(name => [name, { changed: [{ action, dataAsArray: true }] }]));
+      const subscribe = Object.fromEntries(
+        names.map(name => [name, { formModel_$_valueChanges: [{ action, dataAsArray: true }] }])
+      );
       const current: any = { out: 'old' };
       const target = text('out', { required: true, subscribe, requiredIfHasValue: names });
-      const legacy = new Field({
-        ...target.definition,
-        value: 'old',
-        fieldMap: { _rootComp: { getFieldValue: (name: string) => current[name] } },
-      });
+      const bus = { events: new Map(), pending: [] };
+      const source = new Field({ name: 'driver' }, bus);
+      const legacy = new Field(
+        {
+          ...target.definition,
+          value: 'old',
+          fieldMap: { _rootComp: { getFieldValue: (name: string) => current[name] } },
+        },
+        bus
+      );
       const { form, report } = await migrate([...names.map(n => text(n)), target]);
       assert(
         report.rules.every(r => r.status === 'converted'),
@@ -42,7 +49,7 @@ describe('Phase 3 v4.6.1 validation and components', () => {
         current.driver = driver;
         current.out = 'old';
         legacy.formModel.setValue('old');
-        legacy.fire('driver', 'changed', driver);
+        source.setValue(driver);
         for (const { config } of out.expressions ?? [])
           current.out = await jsonataCompile(config.template).evaluate({ formData: current });
         assert.deepEqual(current.out, legacy.formModel.value);
@@ -56,12 +63,111 @@ describe('Phase 3 v4.6.1 validation and components', () => {
       }
     });
   }
+  for (const event of ['changed', 'onValueUpdate', 'valueChanges', 'onValueChange']) {
+    for (const action of ['setRequired', 'setRequiredAndClearValueOnFalse', 'setRequiredIfDependenciesHaveValue']) {
+      it('ignores inactive TextField ' + event + ' for ' + action, async () => {
+        const target = text('out', {
+          requiredIfHasValue: ['driver'],
+          subscribe: { driver: { [event]: [{ action }] } },
+        });
+        const bus = { events: new Map(), pending: [] };
+        const driver = new Field({ name: 'driver' }, bus);
+        const legacy = new Field({ ...target.definition, required: false }, bus);
+        driver.setValue('yes');
+        assert.equal(legacy.required, false);
+        const { form, report } = await migrate([text('driver'), target]);
+        assert(report.rules.some(r => r.status === 'unsupported' && /Inactive in v4/.test(r.reason)));
+        assert(!form.validators.length);
+        assert(!form.componentDefinitions[1].expressions?.length);
+      });
+    }
+  }
+  it('checks both transition group definitions before installing an operation', async () => {
+    for (const [from, to] of [
+      [undefined, 'all'],
+      ['none', undefined],
+      ['none', 'all'],
+      ['all', 'all'],
+    ]) {
+      const groups = (membership?: string) => ({
+        version: 1,
+        validationGroups: membership ? { check: membership } : {},
+      });
+      const source = await migrate(
+        [
+          {
+            class: 'SaveButton',
+            definition: {
+              name: 'send',
+              targetStep: 'review',
+              enabledValidationGroups: ['check'],
+            },
+          },
+        ],
+        {},
+        groups(from)
+      );
+      const dest = await migrate([], { name: 'dest' }, groups(to));
+      const link = () => linkMigrationWorkflow([source, dest], [{ name: 'review', config: { form: 'dest' } }]);
+      if (from === to) link();
+      else {
+        assert.throws(link, /validation group/);
+        assert(!dest.form.validationOperations?.['submit-review']);
+      }
+    }
+  });
+  it('allows pristine submission while preserving validation groups', async () => {
+    const { form } = await migrate([
+      {
+        class: 'SaveButton',
+        definition: {
+          name: 'send',
+          isSubmissionButton: true,
+          enabledValidationGroups: ['all'],
+        },
+      },
+    ]);
+    const button = form.componentDefinitions[0].component.config;
+    assert.equal(button.disableWhenPristine, false);
+    assert.equal(button.forceSave, true);
+    assert.deepEqual(button.enabledValidationGroups, ['all']);
+  });
+  for (const [kind, definition, reason] of [
+    ['SaveButton', { additionalData: { state: 'sent' } }, /additionalData/],
+    ['SaveButton', { redirectLocation: '/edit/@referrer_rdmp' }, /@referrer_rdmp/],
+    ['Toggle', { required: true }, /empty initial/],
+    ['HtmlRaw', { template: '<%= data.title %>' }, /Dynamic HtmlRaw/],
+    ['CustomConsent', { controlType: 'checkbox' }, /CustomConsent/],
+    ['CustomConsent', { controlType: 'radio' }, /CustomConsent/],
+  ] as const) {
+    it('reports ' + kind + JSON.stringify(definition), async () => {
+      const { report } = await migrate([{ class: kind, definition: { name: 'item', ...definition } }]);
+      assert(
+        report.rules.some(r => r.status === 'unsupported' && reason.test(r.reason)),
+        JSON.stringify(report.rules)
+      );
+    });
+  }
+  it('accepts an explicit checkbox class mapping before post-processing', async () => {
+    const { form, report } = await migrate(
+      [{ class: 'CustomConsent', definition: { name: 'item', controlType: 'checkbox' } }],
+      {},
+      { version: 1, classes: { CustomConsent: 'Toggle' } }
+    );
+    assert.equal(form.componentDefinitions[0].component.class, 'CheckboxInputComponent');
+    assert(report.rules.some(r => r.status === 'overridden'));
+  });
+  it('preserves static HtmlRaw templates', async () => {
+    const template = '<b>Static</b>';
+    const { form } = await migrate([{ class: 'HtmlRaw', definition: { name: 'body', template } }]);
+    assert.equal(form.componentDefinitions[0].component.config.content, template);
+  });
   it('diagnoses row and timing dependent required rules', async () => {
     const { report } = await migrate([
       text('driver'),
       text('out', {
         requiredIfHasValue: ['driver', 'missing'],
-        subscribe: { driver: { changed: [{ action: 'setRequiredIfDependenciesHaveValue' }] } },
+        subscribe: { driver: { formModel_$_valueChanges: [{ action: 'setRequiredIfDependenciesHaveValue' }] } },
       }),
     ]);
     assert.equal(report.rules[0].status, 'unsupported');
@@ -90,6 +196,7 @@ describe('Phase 3 v4.6.1 validation and components', () => {
         assert.deepEqual(dest.form.validationOperations[send.operation], {
           enabledValidationGroups: save.enabledValidationGroups,
           allowedTargetSteps: ['review'],
+          requireTargetStep: true,
         });
         await migrateFormConfigVerify(dest.form, logger);
       }
@@ -163,7 +270,10 @@ describe('Phase 3 v4.6.1 validation and components', () => {
       { action: 'utilityService.getPropertyFromObject', field: 'missing' },
       { action: 'setRequiredAndClearValueOnFalse' },
     ];
-    const { form, report } = await migrate([text('driver'), text('out', { subscribe: { driver: { changed } } })]);
+    const { form, report } = await migrate([
+      text('driver'),
+      text('out', { subscribe: { driver: { formModel_$_valueChanges: changed } } }),
+    ]);
     assert.equal(report.rules.length, 2);
     assert(report.rules.every(r => r.status === 'unsupported'));
     assert(!form.validators.length);

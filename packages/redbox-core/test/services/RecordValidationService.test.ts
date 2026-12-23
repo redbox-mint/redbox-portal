@@ -901,6 +901,32 @@ describe('RecordValidationService', function () {
     expect(result.mode).to.equal('enforce');
   });
 
+  it('blocks a plain update using a migrated destination bypass', async function () {
+    configure('enforce');
+    const { MigrationV4ToV5FormConfigVisitor, linkMigrationWorkflow } = require('../../src');
+    const { consoleLogger } = require('@researchdatabox/sails-ng-common');
+    async function migrate(name: string, fields: unknown[]) {
+      const visitor = new MigrationV4ToV5FormConfigVisitor(consoleLogger);
+      const form = await visitor.start({ data: { name, type: 'dataset', skipValidationOnSave: true, fields } });
+      return { form, graph: visitor.graph };
+    }
+    const source = await migrate('review', [{ class: 'SaveButton', definition: { name: 'send', targetStep: 'draft' } }]);
+    const dest = await migrate('dataset-2.4-draft', [{ class: 'TextField', definition: { name: 'title', required: true } }]);
+    linkMigrationWorkflow([source, dest], [{ name: 'draft', config: { form: dest.form.name } }]);
+    const fixture = createRecordValidationFixture({ mode: 'enforce', form: dest.form, candidate: { metadata: {} } });
+    (global as any).sails.config.validators = { definitions: formValidatorsSharedDefinitions };
+    const { constructForm: _construct, executeValidators: _execute, ...dependencies } = fixture.dependencies;
+    const service = new Services.RecordValidation(dependencies);
+    const ordinary = requireResolved(await service.resolve(fixture.request));
+    expect(ordinary.blockingErrors.length).to.equal(1);
+    expect(ordinary.shouldBlock).to.equal(true);
+    const request = { ...fixture.request, validationOperation: 'draft-draft' };
+    const result = await service.resolve(request);
+    expect(result.shouldBlock).to.equal(true);
+    expect(codes(result)).to.include(RECORD_VALIDATION_DIAGNOSTIC_CODES.operationTargetUnauthorized);
+    expect((await service.resolve({ ...request, writeKind: 'transition', targetStep: 'draft' })).shouldBlock).to.equal(false);
+  });
+
   it('returns stable role and target authorization diagnostics', async function () {
     const fixture = createRecordValidationFixture();
     const noMovement = await new Services.RecordValidation(fixture.dependencies).resolve({
@@ -2364,7 +2390,7 @@ describe('RecordValidationService', function () {
     const conditional = [
       { class: 'TextField', definition: { name: 'driver' } },
       { class: 'TextField', definition: { name: 'answer', required: true,
-        subscribe: { driver: { changed: [{ action: 'setRequired' }] } } } },
+        subscribe: { driver: { formModel_$_valueChanges: [{ action: 'setRequired' }] } } } },
     ];
     const source = await migrate('dataset-2.4-draft', [...conditional,
       { class: 'SaveButton', definition: { name: 'draft', disableValidation: true } },

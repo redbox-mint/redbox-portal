@@ -2,7 +2,13 @@ import { LegacyField, LegacyEdge, LegacyFormGraph, MigrationReport } from './mig
 import { access, checked, translate, truth } from './lodash-to-jsonata';
 
 type Config = Record<string, any>;
+// FieldBase.getEventEmitter resolves dotted control paths (also Mongo-escaped).
+// Its onValueUpdate output exists but needs a valueChanges publisher.
+const controlChanges = (event: string) => event.replaceAll('_$_', '.') === 'formModel.valueChanges';
 const def = (f: LegacyField) => ({ ...f.raw, ...f.raw.definition });
+const publishesChanges = (source: LegacyField, event: string) =>
+  controlChanges(event) ||
+  (event === 'onValueUpdate' && def(source).publish?.onValueUpdate?.modelEventSource === 'valueChanges');
 const is = (f: LegacyField, type: string) => f.raw.class === type || f.raw.compClass === type + 'Component';
 const getter = (f: LegacyField) => is(f, 'RecordMetadataRetriever');
 const refresh = (f: LegacyField) => is(f, 'PublishDataLocationRefresh');
@@ -258,6 +264,8 @@ export function synthesisePipelines(
         // independent copies and do not wait for multiple emitters.
         const sources = incoming(t);
         if (actions.length === 1 && actions[0].action === 'setRequiredIfDependenciesHaveValue') {
+          if (sources.some(edge => !publishesChanges(resolve(edge), edge.event)))
+            throw Error('Inactive in v4: dependency has no matching change publisher');
           const names = def(t).requiredIfHasValue;
           if (
             !Array.isArray(names) ||
@@ -267,7 +275,7 @@ export function synthesisePipelines(
                 edge.actions.length === 1 &&
                 edge.actions[0].action === actions[0].action &&
                 !edge.actions[0].targetProperty &&
-                ['changed', 'onValueUpdate', 'onValueChange', 'valueChanges'].includes(edge.event)
+                controlChanges(edge.event)
             )
           )
             throw Error('Unsupported dependency list or event timing');
@@ -328,13 +336,10 @@ export function synthesisePipelines(
         if (eligibility(s).roleGroups?.length) throw Error('Role-restricted driver');
         const synthetic = getter(s) || refresh(s);
         const publish = def(s).publish?.[e.event];
-        if (
-          synthetic
-            ? e.event !== 'onValueUpdate'
-            : !source.dataModel.length ||
-              (!publish && !['changed', 'onValueUpdate', 'onValueChange', 'valueChanges'].includes(e.event))
-        )
+        if (synthetic ? e.event !== 'onValueUpdate' : !source.dataModel.length)
           throw Error('Unsupported event or load-only source');
+        if (!synthetic && !publishesChanges(s, e.event))
+          throw Error('Inactive in v4: no matching change publisher for ' + e.event);
         if (publish && publish.modelEventSource !== 'valueChanges') throw Error('Unsupported publisher event source');
         const replacement = overrides.expressions?.[b.pointer]?.value;
         if (replacement && sources.length !== 1) throw Error('Value override requires one subscription');

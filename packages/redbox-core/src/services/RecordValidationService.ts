@@ -233,6 +233,7 @@ export interface EffectiveValidationOperationPolicy {
   readonly description?: string;
   readonly roles?: readonly string[];
   readonly allowedTargetSteps?: readonly string[];
+  readonly requireTargetStep?: boolean;
 }
 
 export interface RecordValidationResolvedState {
@@ -818,6 +819,7 @@ function applyPolicyLayer(
     label: layer.label ?? policy.label,
     description: layer.description ?? policy.description,
     roles: intersectRestrictions(policy.roles, roles),
+    requireTargetStep: policy.requireTargetStep || layer.requireTargetStep,
     allowedTargetSteps: intersectRestrictions(policy.allowedTargetSteps, targetSteps),
   };
 }
@@ -2350,6 +2352,7 @@ export namespace Services {
         label: formPolicy.label,
         description: formPolicy.description,
         roles,
+        requireTargetStep: formPolicy.requireTargetStep,
         allowedTargetSteps: targetSteps,
       };
       policy = applyPolicyLayer(
@@ -2384,9 +2387,10 @@ export namespace Services {
         return false;
       }
       if (
-        request.targetStep !== undefined &&
-        policy.allowedTargetSteps !== undefined &&
-        !policy.allowedTargetSteps.includes(request.targetStep)
+        (policy.requireTargetStep && (!request.targetStep || !policy.allowedTargetSteps)) ||
+        (request.targetStep !== undefined &&
+          policy.allowedTargetSteps !== undefined &&
+          !policy.allowedTargetSteps.includes(request.targetStep))
       ) {
         diagnostics.push(
           createDiagnostic(

@@ -987,6 +987,17 @@ export class MigrationV4ToV5FormConfigVisitor extends FormConfigVisitor {
        * <p *ngSwitchDefault [ngClass]="field.cssClasses" [innerHtml]="field.value == null? '' : field.value"></p>
        */
 
+      if (field.class === 'HtmlRaw' && typeof field.definition?.template === 'string' && field.definition.template.length) {
+        const template = field.definition.template;
+        if (/<%|{{|\$\{/.test(template)) {
+          this.graph.outcomes.set('/' + this.v4FormPath.join('/') + '/component', {
+            status: 'unsupported', reason: 'Dynamic HtmlRaw template requires manual conversion.',
+          });
+          item.config.content = '';
+        } else item.config.content = template;
+        item.config.template = '{{{content}}}';
+        return;
+      }
       const v4Value = field?.definition?.value ?? '';
       const v4Type = field?.definition?.type;
       const v4ValueIsTranslationKey = this.isLegacyTranslationKey(v4Value);
@@ -2515,6 +2526,7 @@ export class MigrationV4ToV5FormConfigVisitor extends FormConfigVisitor {
     const v4CompClassName = v4Field?.compClass?.toString() ?? '';
 
     const matched = formConfigV4ToV5Mapping[v4ClassName]?.[v4CompClassName] ?? {};
+    if (!matched.componentClassName) return matched;
     const v4ClassNames = { v4ClassName, v4CompClassName };
     return postProcessingFormConfigV4ToV5Mapping(v4Field, v4ClassNames, matched);
   }
@@ -2540,14 +2552,16 @@ export class MigrationV4ToV5FormConfigVisitor extends FormConfigVisitor {
     const omitted = this.overrides.omissions?.includes(path);
     if (
       v4ClassName === 'Toggle' &&
-      (definition.modifies ||
+      (definition.required || definition.modifies ||
         (definition.valueCheck && definition.checkedWhen) ||
         (definition.value && typeof definition.value !== 'boolean'))
     ) {
       this.graph.outcomes.set(path + '/component', {
         status: 'unsupported',
         reason:
-          'Toggle requires a custom value comparison or confirmation. Implement its edit-mode behaviour explicitly.',
+          definition.required
+            ? 'Required Toggle has an empty initial value in v4 but defaults to false in v5.'
+            : 'Toggle requires a custom value comparison or confirmation. Implement its edit-mode behaviour explicitly.',
       });
     }
     if (

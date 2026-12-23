@@ -21,6 +21,22 @@ function atomicWrite(destination: string, content: string) {
   }
 }
 
+export function writeMigrationHelper(destination: string, content: string) {
+  fs.mkdirSync(path.dirname(destination), { recursive: true });
+  try {
+    fs.writeFileSync(destination, content, { flag: 'wx' });
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error;
+    if (!fs.lstatSync(destination).isFile()) throw Error('Refusing non-regular _helpers.ts');
+    const fd = fs.openSync(destination, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW);
+    try {
+      if (fs.readFileSync(fd, 'utf8') !== content) throw Error('Refusing to overwrite a different _helpers.ts');
+    } finally {
+      fs.closeSync(fd);
+    }
+  }
+}
+
 function markdown(report: import('@researchdatabox/redbox-core').MigrationReport) {
   const { portal, sailsNgCommon } = report.minimumVersions;
   return [
@@ -65,8 +81,6 @@ export function registerMigrateFormConfigCommand(program: Command): void {
         await core.migrateFormConfigVerify(emittedConfig, migrationLogger);
         const report = core.migrationReport(migrateVisitor.graph, overrides, options.redact);
         const helperPath = path.join(path.dirname(outputPath), '_helpers.ts');
-        if (migrated.helperSource && fs.existsSync(helperPath) && fs.readFileSync(helperPath,'utf8') !== migrated.helperSource)
-          throw Error('Refusing to overwrite a different _helpers.ts');
         const destinations = [outputPath, ...(migrated.helperSource ? [helperPath] : []), options.reportJson, options.reportMd].filter(Boolean).map(file => path.resolve(file));
         if (new Set(destinations).size !== destinations.length || destinations.includes(inputPath) ||
             (options.overrides && destinations.includes(path.resolve(options.overrides)))) {
@@ -77,9 +91,9 @@ export function registerMigrateFormConfigCommand(program: Command): void {
         if (globalOptions.dryRun) {
           console.log('[dry-run] Migration completed; no file written.');
         } else {
+          if (migrated.helperSource) writeMigrationHelper(helperPath, migrated.helperSource);
           if (options.reportJson) atomicWrite(options.reportJson, JSON.stringify(report, null, 2) + '\n');
           if (options.reportMd) atomicWrite(options.reportMd, markdown(report));
-          if (migrated.helperSource && !fs.existsSync(helperPath)) atomicWrite(helperPath, migrated.helperSource);
           atomicWrite(outputPath, migrated.tsContent);
           console.log(`✅ Wrote migrated form config: ${outputPath}`);
         }

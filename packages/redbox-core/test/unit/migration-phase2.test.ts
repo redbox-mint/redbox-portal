@@ -30,7 +30,7 @@ const checkbox = (values: any[]) => ({
   },
 });
 async function compare(actions: any[], values: any[], options: any = {}) {
-  const subscribe = { driver: { changed: actions } };
+  const subscribe = { driver: { [options.source?.publish ? 'onValueUpdate' : 'formModel_$_valueChanges']: actions } };
   const source = text('driver', options.source);
   if (options.checkbox) Object.assign(source, checkbox(options.checkbox));
   if (options.toggle) source.definition.controlType = 'checkbox';
@@ -56,8 +56,7 @@ async function compare(actions: any[], values: any[], options: any = {}) {
   const formData: any = { out: legacy.value };
   for (const driverValue of values) {
     formData.driver = driverValue;
-    if (source.definition.publish) driver.setValue(driverValue);
-    else legacy.fire('driver', 'changed', driverValue);
+    driver.setValue(driverValue);
     for (const { config } of form.componentDefinitions[1].expressions ?? []) {
       const value = await evaluate(config.template, { formData, event: { value: 'wrong' } });
       if (config.target === 'field.visible') assert.equal(value, legacy.visible);
@@ -81,7 +80,10 @@ describe('Phase 2 v4.6.1 ordered subscriptions', () => {
       get('manager.text_full_name'),
       { action: 'utilityService.runTemplate', template: '<%= data.manager.text_full_name %>' },
     ]) {
-      const { form, rules } = await migrate([group, text('out', { subscribe: { person: { changed: [action] } } })]);
+      const { form, rules } = await migrate([
+        group,
+        text('out', { subscribe: { person: { formModel_$_valueChanges: [action] } } }),
+      ]);
       assert(rules.some(r => r.status === 'unsupported' && /nested contributor/.test(r.reason)));
       assert(!form.componentDefinitions[1].component.config.disabled);
     }
@@ -92,7 +94,7 @@ describe('Phase 2 v4.6.1 ordered subscriptions', () => {
     const { rules } = await migrate([
       group,
       text('out', {
-        subscribe: { person: { changed: [get('manager'), get('text_full_name')] } },
+        subscribe: { person: { formModel_$_valueChanges: [get('manager'), get('text_full_name')] } },
       }),
     ]);
     assert(rules.some(r => r.status === 'unsupported' && /nested contributor/.test(r.reason)));
@@ -113,19 +115,23 @@ describe('Phase 2 v4.6.1 ordered subscriptions', () => {
       for (const value of [{ id: 'a' }, ['a']]) {
         const { rules } = await migrate([
           checkbox([value]),
-          text('out', { subscribe: { driver: { changed: [action] } } }),
+          text('out', { subscribe: { driver: { formModel_$_valueChanges: [action] } } }),
         ]);
         assert(rules.some(r => r.status === 'unsupported' && /array coercion/.test(r.reason)));
       }
     });
   }
   it('reads nested dataModel paths and routes by the component pointer', async () => {
-    const subscribe = { contact: { changed: [{ action: 'utilityService.runTemplate', template: '<%= data %>' }] } };
+    const subscribe = {
+      contact: { formModel_$_valueChanges: [{ action: 'utilityService.runTemplate', template: '<%= data %>' }] },
+    };
     const { form } = await migrate([...nested.fields, text('target', { subscribe })]);
     const config = form.componentDefinitions[1].expressions[0].config;
     assert.equal(config.condition, '/tabs/about/person/email::field.value.changed');
-    const legacy = new Related({ name: 'target', subscribe, utilityService: new Utility() });
-    legacy.fire('contact', 'changed', 'nested');
+    const bus = { events: new Map(), pending: [] };
+    const driver = new Related({ name: 'contact' }, bus);
+    const legacy = new Related({ name: 'target', subscribe, utilityService: new Utility() }, bus);
+    driver.setValue('nested');
     assert.equal(
       await evaluate(config.template, {
         formData: { email: 'wrong', person: { email: 'nested' } },
@@ -147,7 +153,7 @@ describe('Phase 2 v4.6.1 ordered subscriptions', () => {
         { grant: ['new'] },
         {},
       ],
-      { source: { publish: { changed: { modelEventSource: 'valueChanges', fields: [{ id: 'grant[0]' }] } } } }
+      { source: { publish: { onValueUpdate: { modelEventSource: 'valueChanges', fields: [{ id: 'grant[0]' }] } } } }
     );
   });
   it('distinguishes whole arrays, per-entry concatenation and flattened properties', async () => {
@@ -173,10 +179,10 @@ describe('Phase 2 v4.6.1 ordered subscriptions', () => {
     const { rules, form } = await migrate([
       text('a'),
       text('b', {
-        subscribe: { a: { changed: [get('b')] } },
-        publish: { changed: { modelEventSource: 'valueChanges' } },
+        subscribe: { a: { formModel_$_valueChanges: [get('b')] } },
+        publish: { onValueUpdate: { modelEventSource: 'valueChanges' } },
       }),
-      text('c', { subscribe: { b: { changed: [get('c')] } } }),
+      text('c', { subscribe: { b: { onValueUpdate: [get('c')] } } }),
     ]);
     assert.ok(rules.some(r => r.status === 'unsupported' && /Silent v4 assignment/.test(r.reason)));
     assert.equal(form.componentDefinitions[1].expressions?.length ?? 0, 0);
@@ -279,7 +285,10 @@ describe('Phase 2 v4.6.1 ordered subscriptions', () => {
         assert.equal(!!form.componentDefinitions[1].expressions?.length, supported);
       }
       for (const action of [get('email'), { action: 'setProp', valueSet: true }]) {
-        const { form, rules } = await migrate([driver, text('out', { subscribe: { person: { changed: [action] } } })]);
+        const { form, rules } = await migrate([
+          driver,
+          text('out', { subscribe: { person: { formModel_$_valueChanges: [action] } } }),
+        ]);
         const rule = rules.find(r => r.kind === 'subscribe');
         assert.equal(rule?.status, 'unsupported', JSON.stringify(rules));
         assert.match(rule!.reason, storeLabelOnly ? /scalar value/ : /missing property (email|checked)/);
@@ -307,7 +316,7 @@ describe('Phase 2 v4.6.1 ordered subscriptions', () => {
         { action: 'setProp', valueSet: true },
         { action: 'utilityService.runTemplate', template: '<%= data.label %>' },
       ]) {
-        const target = text('out', { value: 'Apple', subscribe: { fruit: { onValueUpdate: [action] } } });
+        const target = text('out', { value: 'Apple', subscribe: { fruit: { formModel_$_valueChanges: [action] } } });
         const { form, rules } = await migrate([driver, target]);
         assert.ok(
           rules.some(r => r.kind === 'subscribe' && r.status === 'unsupported' && /storeValueAndLabel/.test(r.reason)),
@@ -388,7 +397,7 @@ describe('Phase 2 v4.6.1 ordered subscriptions', () => {
   });
   it('imports dataRecord draft contributors into non-split controls', async () => {
     const { form } = await migrate([
-      text('rdmpGetter'),
+      text('rdmpGetter', { publish: { onValueUpdate: { modelEventSource: 'valueChanges' } } }),
       {
         class: 'RepeatableContributor',
         compClass: 'RepeatableContributorComponent',
@@ -498,7 +507,7 @@ describe('Phase 2 v4.6.1 ordered subscriptions', () => {
         definition: {
           name: 'creators',
           fields: [{ class: 'ContributorField', definition: { splitNames: true } }],
-          subscribe: { driver: { changed: [get('creators')] } },
+          subscribe: { driver: { formModel_$_valueChanges: [get('creators')] } },
         },
       },
     ]);
@@ -513,7 +522,7 @@ describe('Phase 2 v4.6.1 ordered subscriptions', () => {
     const { form } = await migrate([
       text('driver'),
       text('out', {
-        subscribe: { driver: { changed: [{ action: 'setProp', valueSet: true }] } },
+        subscribe: { driver: { formModel_$_valueChanges: [{ action: 'setProp', valueSet: true }] } },
       }),
     ]);
     const template = form.componentDefinitions[1].expressions[0].config.template;
@@ -524,7 +533,7 @@ describe('Phase 2 v4.6.1 ordered subscriptions', () => {
     ]) {
       const { rules } = await migrate([
         text('driver'),
-        text('out', { subscribe: { driver: { changed: [{ action: 'setProp', ...variant }] } } }),
+        text('out', { subscribe: { driver: { formModel_$_valueChanges: [{ action: 'setProp', ...variant }] } } }),
       ]);
       assert.ok(rules.some(r => r.status === 'unsupported' && /translation key/.test(r.reason)));
     }
@@ -541,7 +550,7 @@ describe('Phase 2 v4.6.1 ordered subscriptions', () => {
         people('out', {
           subscribe: {
             driver: {
-              changed: [
+              formModel_$_valueChanges: [
                 {
                   action: 'utilityService.getMergedObjectArrayAsArray',
                   fieldsToMatch: [key],
@@ -651,7 +660,7 @@ describe('Phase 2 v4.6.1 ordered subscriptions', () => {
     ]) {
       const { form, rules } = await migrate([
         text('driver'),
-        text('out', { subscribe: { driver: { changed: [{ action: 'setVisibility' }, action] } } }),
+        text('out', { subscribe: { driver: { formModel_$_valueChanges: [{ action: 'setVisibility' }, action] } } }),
       ]);
       assert.ok(rules.every(r => r.status === 'unsupported'));
       assert.equal(form.componentDefinitions[1].expressions?.length ?? 0, 0);
