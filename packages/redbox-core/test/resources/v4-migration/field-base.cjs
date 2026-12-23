@@ -17,12 +17,13 @@
 // with this program; if not, write to the Free Software Foundation, Inc.,
 // 51 Franklin Street, Fifth Floor, Boston, MA 02110-1301 USA.
 // Extracted from v4.6.1:angular-legacy/shared/form/field-base.ts
-// Lines 245–396, 464–543, 665–683, 738–871. Only Angular infrastructure is stubbed.
+// Lines 245–396, 464–543, 571–573, 665–683, 738–871. Only Angular infrastructure is stubbed.
 const _ = require('lodash');
 const Validators = { required: function required() {} };
 class Field {
   constructor(options, bus = { events: new Map(), pending: [] }) {
     Object.assign(this, { visible: true, validators: [], subscriptionData: {}, fieldMap: {} }, options);
+    this.bus = bus;
     this.pending = bus.pending;
     this.events = bus.events;
     const valueChanges = this.getEventEmitter('formModel.valueChanges', 'this');
@@ -45,13 +46,30 @@ class Field {
     const key = owner + ':' + name?.replaceAll('_$_', '.');
     if (!this.events.has(key)) {
       const listeners = [];
-      this.events.set(key, { subscribe: fn => listeners.push(fn), emit: v => listeners.forEach(fn => fn(v)) });
+      const bus = this.bus;
+      this.events.set(key, {
+        subscribe: fn => listeners.push(fn),
+        emit: value => {
+          const outermost = !bus.dispatching;
+          bus.dispatching = true;
+          try {
+            listeners.forEach(fn => fn(value));
+            if (outermost) {
+              while (bus.pending.length) bus.pending.shift()();
+            }
+          } finally {
+            if (outermost) bus.dispatching = false;
+          }
+        },
+      });
     }
     return this.events.get(key);
   }
   fire(source, name, value) {
     this.getEventEmitter(name, source).emit(value);
-    while (this.pending.length) this.pending.shift()();
+  }
+  publishValueLoaded(data, config) {
+    this.getEventEmitter('onValueLoaded', 'this').emit(this.value);
   }
   emitEvent(name, value) {
     this.published = { name, value };

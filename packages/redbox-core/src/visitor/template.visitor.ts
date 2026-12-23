@@ -765,8 +765,7 @@ export class TemplateFormConfigVisitor extends FormConfigVisitor {
           | { template?: string; condition?: string; conditionKind?: string }
           | undefined;
         const value = config?.[prop];
-        const kind = config?.conditionKind;
-        if ((kind === 'jsonpointer' || (!kind && (value?.startsWith('/') || value?.startsWith('::')))) && prop === 'condition') {
+        if (prop === 'condition' && (config?.conditionKind ?? 'jsonpointer') === 'jsonpointer') {
           // Ignore JSONPointer conditions, no need to compile these
           continue;
         }

@@ -4,13 +4,14 @@ import {
   ClientFormConfigVisitor,
   ConstructFormConfigVisitor,
   LegacyFormGraph,
+  TemplateFormConfigVisitor,
   MigrationOverridesSchema,
   MigrationReportSchema,
   migrationReport,
   migrateFormConfigVerify,
   MigrationV4ToV5FormConfigVisitor,
 } from '../../src';
-import { verifyMigrationTemplates } from '../../src/visitor/migration-verification';
+import { MigrationTemplateVisitor, verifyMigrationTemplates } from '../../src/visitor/migration-verification';
 const Field = require('../resources/v4-migration/field-base.cjs');
 const fixtures = require('../resources/v4-migration/fixtures.cjs');
 
@@ -68,6 +69,47 @@ describe('v4.6.1 behavioural reference', () => {
     // Characterise current unguarded output until the related-record synthesis phase.
     for (const value of fixtures.selectors)
       assert.deepEqual(await expression('first', 1).evaluate({ event: { value } }), value.oid ?? value);
+  });
+
+  it('initialises visibility on form load and flushes after the outermost model change', () => {
+    const bus = { events: new Map(), pending: [] };
+    const source = new Field(
+      {
+        name: 'toggle',
+        value: false,
+        subscribe: { form: { onFormLoaded: [{ action: 'publishValueLoaded' }] } },
+        publish: { onValueUpdate: { modelEventSource: 'valueChanges' } },
+      },
+      bus
+    );
+    const dependent = new Field(
+      {
+        name: 'dependent',
+        visibilityCriteria: true,
+        validators: ['required', 'pattern'],
+        subscribe: {
+          toggle: {
+            onValueLoaded: [{ action: 'setVisibility' }],
+            onValueUpdate: [{ action: 'setVisibility' }],
+          },
+        },
+      },
+      bus
+    );
+    source.fire('form', 'onFormLoaded', true);
+    assert.equal(source.reacted, undefined);
+    assert.equal(source.value, false);
+    assert.equal(dependent.visible, false);
+    assert.deepEqual(dependent.formModel.validators, []);
+    const beforeFlush: boolean[] = [];
+    source.formModel.valueChanges.subscribe(() => beforeFlush.push(dependent.visible));
+    source.setValue(true);
+    assert.equal(dependent.visible, true);
+    assert.deepEqual(dependent.formModel.validators, ['required', 'pattern']);
+    source.setValue(false);
+    assert.deepEqual(beforeFlush, [false, true]);
+    assert.equal(dependent.visible, false);
+    assert.deepEqual(dependent.formModel.validators, []);
   });
 
   it('distinguishes null controls, restores all validators and preserves action return semantics', () => {
@@ -232,6 +274,25 @@ describe('migration verification and contracts', () => {
     await check(template, 'handlebars');
     assert.equal(handlebarsCompile(template)({ title: 'A & B' }), 'A &amp; B');
   });
+  it('extracts only explicitly typed JSONata conditions', async () => {
+    const form = await new ConstructFormConfigVisitor(logger).start({
+      formMode: 'edit',
+      data: {
+        name: 'sample',
+        componentDefinitions: [],
+        expressions: [
+          { config: { condition: 'missing' } },
+          { config: { condition: 'explicit', conditionKind: 'jsonata' } },
+        ],
+      } as any,
+    });
+    const templates = await new TemplateFormConfigVisitor(logger).start({ form });
+    assert.deepEqual(
+      templates.map(template => template.value),
+      ['explicit']
+    );
+  });
+
   it('rejects dangling pointers and malformed form validators through the public verifier', async () => {
     const frame: any = {
       name: 'sample',
@@ -266,6 +327,38 @@ describe('migration verification and contracts', () => {
       }),
       /Unresolved component/
     );
+    await assert.rejects(verify({ expressions: [{ config: { condition: 'missing' } }] }), /Invalid component pointer/);
+    await verify({ expressions: [{ config: { condition: 'missing', conditionKind: 'jsonata' } }] });
+    const logical = (fieldPath: string) => ({ fieldPathKind: 'logical', fieldPath });
+    const behaviours = (config: any) => [{ condition: '::form.definition.ready', actions: [{ config }] }];
+    await assert.rejects(verify({ behaviours: behaviours(logical('/title')) }), /must be repeatable/);
+    const repeatable = {
+      ...frame,
+      componentDefinitions: [
+        {
+          name: 'rows',
+          component: {
+            class: 'RepeatableComponent',
+            config: {
+              elementTemplate: {
+                name: '',
+                component: { class: 'GroupComponent', config: { componentDefinitions: frame.componentDefinitions } },
+                model: { class: 'GroupModel', config: {} },
+              },
+            },
+          },
+          model: { class: 'RepeatableModel', config: {} },
+        },
+      ],
+      behaviours: behaviours({ values: [logical('/rows/title')] }),
+    };
+    const editForm = await new ConstructFormConfigVisitor(logger).start({ data: repeatable, formMode: 'edit' });
+    const pointers = new MigrationTemplateVisitor(logger);
+    await pointers.start({ form: editForm });
+    pointers.verifyPointers();
+    // The empty repeatable is absent from the sample view.
+    await assert.rejects(verify(repeatable), /Unresolved component pointer .*rows\/title/);
+
     for (const mode of ['edit', 'view']) {
       const selector = { ...frame.componentDefinitions[0], name: 'selector', constraints: { allowModes: [mode] } };
       await assert.rejects(
@@ -296,6 +389,9 @@ describe('migration verification and contracts', () => {
     }
     for (const config of [
       { fieldPath: '/missing' },
+      logical('/missing'),
+      { values: [logical('/missing')] },
+      { properties: [logical('/missing')] },
       { fieldId: '/missing' },
       { values: [{ fieldPath: '/missing' }] },
     ]) {

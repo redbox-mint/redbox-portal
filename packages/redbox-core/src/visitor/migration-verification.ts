@@ -65,11 +65,16 @@ export async function verifyMigrationTemplates(templates: TemplateCompileInput[]
 // component lineage paths are known. Never inspect arbitrary user data as config.
 export class MigrationTemplateVisitor extends TemplateFormConfigVisitor {
   private readonly pointers = new Set<string>();
+  private readonly repeatablePointers = new Set<string>();
+  private readonly logicalReferences = new Set<string>();
   private readonly references = new Set<string>();
 
   protected override async acceptFormComponentDefinition(item: FormComponentDefinitionOutline) {
     const pointer = this.formPathHelper.formPath.angularComponentsJsonPointer;
-    if (pointer) this.pointers.add(pointer);
+    if (pointer) {
+      this.pointers.add(pointer);
+      if (this.formPathHelper.formPath.formConfig?.includes('elementTemplate')) this.repeatablePointers.add(pointer);
+    }
     await super.acceptFormComponentDefinition(item);
   }
 
@@ -91,11 +96,7 @@ export class MigrationTemplateVisitor extends TemplateFormConfigVisitor {
 
   protected override async extractExpressions(expressions?: FormExpressionsConfigFrame[]) {
     for (const { config } of expressions ?? []) {
-      if (
-        config?.conditionKind === 'jsonpointer' ||
-        (!config?.conditionKind && /^(\/|::)/.test(config?.condition ?? ''))
-      )
-        this.condition(config?.condition);
+      if ((config?.conditionKind ?? 'jsonpointer') === 'jsonpointer') this.condition(config?.condition);
     }
     await super.extractExpressions(expressions);
   }
@@ -107,6 +108,13 @@ export class MigrationTemplateVisitor extends TemplateFormConfigVisitor {
         const config = action.config as Record<string, any>;
         for (const entry of [config, ...(config.values ?? []), ...(config.properties ?? [])]) {
           if (!entry.fieldPathKind || entry.fieldPathKind === 'componentJsonPointer') this.reference(entry.fieldPath);
+          if (entry.fieldPathKind === 'logical') {
+            if (entry.fieldPath === undefined || behaviour.onError?.includes(action)) {
+              throw new Error('Logical targets require a fieldPath in actions');
+            }
+            this.reference(entry.fieldPath);
+            this.logicalReferences.add(entry.fieldPath);
+          }
           this.reference(entry.fieldId);
         }
       }
@@ -117,6 +125,9 @@ export class MigrationTemplateVisitor extends TemplateFormConfigVisitor {
   verifyPointers() {
     for (const pointer of this.references) {
       if (!this.pointers.has(pointer)) throw new Error(`Unresolved component pointer ${pointer}`);
+    }
+    for (const pointer of this.logicalReferences) {
+      if (!this.repeatablePointers.has(pointer)) throw new Error(`Logical target must be repeatable: ${pointer}`);
     }
   }
 }
