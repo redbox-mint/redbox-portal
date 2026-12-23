@@ -2632,16 +2632,13 @@ export class MigrationV4ToV5FormConfigVisitor extends FormConfigVisitor {
     const omitted = this.overrides.omissions?.includes(path);
     if (
       v4ClassName === 'Toggle' &&
-      (definition.required || definition.modifies ||
+      (definition.modifies ||
         (definition.valueCheck && definition.checkedWhen) ||
         (definition.value && typeof definition.value !== 'boolean'))
     ) {
       this.graph.outcomes.set(path + '/component', {
         status: 'unsupported',
-        reason:
-          definition.required
-            ? 'Required Toggle has an empty initial value in v4 so verify the initial checkbox state.'
-            : 'Toggle requires a custom value comparison or confirmation. Implement its edit-mode behaviour explicitly.',
+        reason: 'Toggle requires a custom value comparison or confirmation. Implement its edit-mode behaviour explicitly.',
       });
     }
     if (

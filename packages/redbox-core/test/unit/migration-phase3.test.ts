@@ -512,10 +512,12 @@ describe('Phase 3 v4.6.1 validation and components', () => {
   it('retains static checks when the required driver has a static load value', async () => {
     const [driver, date] = structuredClone(require('../resources/v4-migration/publication.json').embargo);
     driver.definition.value = true;
+    date.class = 'TextField';
+    delete date.compClass;
     date.definition.required = true;
     const { form, report } = await migrate([driver, date]);
     assert.equal(report.rules.filter(r => r.weakensValidation).length, 2);
-    assert.deepEqual(form.componentDefinitions[1].model.config.validators, [{ class: 'required' }]);
+    assert.equal(form.componentDefinitions[1].model.config.validators[0].class, 'required');
     assert(!form.validators?.length);
   });
   it('diagnoses a change-only required setProp without partially converting the pipeline', async () => {
@@ -665,7 +667,7 @@ describe('Phase 3 v4.6.1 validation and components', () => {
     ['SaveButton', { label: 'Publish', clickedValue: 'published' }, /Publish.*clickedValue.*control item/],
     ['SaveButton', { additionalData: { state: 'sent' } }, /additionalData/],
     ['SaveButton', { redirectLocation: '/edit/@referrer_rdmp' }, /@referrer_rdmp/],
-    ['Toggle', { required: true }, /empty initial/],
+    ['Toggle', { required: true }, /stored false/],
     ['HtmlRaw', { template: '<%= data.title %>' }, /Dynamic HtmlRaw/],
     ['CustomConsent', { controlType: 'checkbox' }, /CustomConsent/],
     ['CustomConsent', { controlType: 'radio' }, /CustomConsent/],

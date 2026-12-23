@@ -173,12 +173,23 @@ describe('Phase 1 behavioural migration', () => {
     for (const title of ['😀', 'a😀😀', 'a'])
       assert.equal(await jsonataCompile(expr).evaluate({ title }), title.length);
   });
+  it('blocks validation filtered by child mode inside a populated group', async () => {
+    const group = structuredClone(fixtures.nested.fields[0].definition.fields[0].definition.fields[0]);
+    group.definition.fields = [{ ...text('restricted', { groupName: 'person', required: true }), viewOnly: true }];
+    const { report } = await migrate([group]);
+    assert(report.rules.some(r => r.weakensValidation && /Populated/.test(r.reason)));
+  });
   it('preserves target and ancestor roles and modes for hoisted validators', async () => {
     const rule = { visibilityCriteria: true, subscribe: subscribe('driver'), required: true };
     const group = structuredClone(fixtures.nested.fields[0].definition.fields[0].definition.fields[0]);
     group.roles = ['Researcher'];
     group.definition.fields = [{ ...text('restricted', { ...rule, groupName: 'person' }), roles: ['Admin'] }];
-    const { form } = await migrate([text('driver', publishOnLoad()), group, { ...text('view', rule), viewOnly: true }]);
+    const { form, report } = await migrate([
+      text('driver', publishOnLoad()),
+      group,
+      { ...text('view', rule), viewOnly: true },
+    ]);
+    assert(report.rules.some(r => r.weakensValidation && /Populated/.test(r.reason)));
     for (const userRoles of [['Guest'], ['Admin'], ['Researcher'], ['Admin', 'Researcher']]) {
       const constructed = await new ConstructFormConfigVisitor(logger).start({
         data: structuredClone(form),
@@ -768,7 +779,6 @@ describe('Phase 1 behavioural migration', () => {
     text('driver'),
     { class: 'TextArea' },
     { class: 'HiddenValue' },
-    { class: 'DateTime' },
     choice({ controlType: 'radio' }),
     choice({ controlType: 'dropdown' }),
     {
@@ -807,6 +817,57 @@ describe('Phase 1 behavioural migration', () => {
       }
     );
   }
+  it('retains static validation when DateTime drives visibility', async () => {
+    const { report, items } = await migrate([
+      { class: 'DateTime', definition: { name: 'driver', ...publishOnLoad() } },
+      text('out', { required: true, visibilityCriteria: fn('_.isEmpty(data)'), subscribe: subscribe('driver') }),
+    ]);
+    assert(report.rules.some(r => r.weakensValidation && /DateTime/.test(r.reason)));
+    assert.equal(items[1].model.config.validators[0].class, 'required');
+    assert(!items[1].expressions?.length);
+  });
+  it('blocks changed paths for reusable controls, repeatable rows and validation drivers', async () => {
+    const { creators, embargo } = require('../resources/v4-migration/publication.json');
+    const renamed = { version: 1, fields: { '/fields/0': 'authors' } };
+    const [driver, target] = structuredClone(embargo);
+    target.class = 'TextField';
+    delete target.compClass;
+    for (const fields of [
+      [structuredClone(creators)],
+      [
+        text('driver', publishOnLoad()),
+        text('out', { required: true, visibilityCriteria: 'yes', subscribe: subscribe('driver') }),
+      ],
+      [driver, target],
+    ]) {
+      const { report } = await migrate(fields, renamed);
+      assert(
+        report.rules.some(r => r.weakensValidation && /path changed|model path/.test(r.reason)),
+        JSON.stringify(report.rules)
+      );
+    }
+    const { report } = await migrate([
+      { class: 'ContributorField', definition: { name: 'author', groupName: 'missing' } },
+    ]);
+    assert(report.rules.some(r => r.weakensValidation && /model path/.test(r.reason)));
+  });
+  it('blocks unsupported required controls both static and gated', async () => {
+    for (const extra of [{}, { visibilityCriteria: 'yes', subscribe: subscribe('driver') }]) {
+      for (const field of [
+        choice({ controlType: 'radio', options: [{ value: true }, { value: false }, { value: 1 }] }),
+        { class: 'DateTime', definition: { name: 'date' } },
+        { class: 'Toggle', definition: { name: 'enabled' } },
+      ]) {
+        Object.assign(field.definition, extra, { required: true });
+        const { items, report } = await migrate([text('driver', publishOnLoad()), field]);
+        assert(report.rules.some(r => r.weakensValidation && /boolean, number|DateTime|Toggle/.test(r.reason)));
+        assert.deepEqual(
+          items[1].model.config.validators.map((v: any) => v.class),
+          ['required']
+        );
+      }
+    }
+  });
   it('matches FieldBase default selection for empty and non-string values', async () => {
     for (const value of [undefined, '', [], {}, 0, false])
       for (const defaultValue of [undefined, false, 0, [], {}, 'fallback']) {

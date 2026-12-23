@@ -2488,6 +2488,7 @@ describe('RecordValidationService', function () {
           name: 'answer', required: true, controlType, options: [{ value: 'ok', label: 'OK' }],
         } };
         if (controlType === 'checkbox') {
+          expect((await save(field, [])).pointers).to.have.length(1);
           for (const value of [['stale'], [null]]) await save(field, value);
           await save(field, ['ok'], 'hide', 'Admin', false);
         } else await save(field, 'stale', 'hide', 'Admin', false);
@@ -2804,11 +2805,20 @@ describe('RecordValidationService', function () {
       }
     });
 
-    it('enforces both publication embargo actions on load and change', async function () {
+    it('rejects stored false for required HiddenValue', async function () {
+      for (const extra of [{}, conditional])
+        await save({ class: 'HiddenValue', definition: { name: 'answer', required: true, ...extra } }, false, 'show');
+    });
+
+    it('blocks publication date migration and enforces both actions for text targets', async function () {
       const { jsonataCompile } = require('@researchdatabox/sails-ng-common');
       for (const action of ['setRequired', 'setRequiredAndClearValueOnFalse']) {
         const [driver, date] = structuredClone(publication.embargo);
         for (const event of ['onValueLoaded', 'onValueUpdate']) date.definition.subscribe.embargoByDate[event][0].action = action;
+        const result = await save(date, '2025-02-29', true, 'Admin', false, driver);
+        expect(result.rules.filter((r: any) => r.weakensValidation && /Moment/.test(r.reason))).to.have.length(2);
+        date.class = 'TextField';
+        delete date.compClass;
         for (const enabled of [true, false]) {
           const { rules, item } = await save(date, '', enabled, 'Admin', enabled, driver);
           expect(rules.filter((r: any) => r.kind === 'subscribe').every((r: any) => r.status === 'converted')).to.equal(true);

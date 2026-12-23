@@ -15,7 +15,7 @@ import {
   FormOverride,
   formValidatorsSharedDefinitions,
 } from '@researchdatabox/sails-ng-common';
-import { LegacyField, LegacyFormGraph, MigrationOverrides, migrationReport } from './migration-contracts';
+import { LegacyField, LegacyFormGraph, MigrationOverrides, legacyModes, migrationReport } from './migration-contracts';
 import { access, checked, includes, interpolate, jsLength, translate, truth } from './lodash-to-jsonata';
 
 type Config = Record<string, any>;
@@ -66,24 +66,47 @@ export function synthesiseRules(
   overrides: MigrationOverrides,
   reusable: FormOverride
 ) {
+  const redirected = new Set<LegacyField>();
+  function block(field: LegacyField, reason: string) {
+    graph.validationGaps.add(field.path);
+    const id = field.path + '/component';
+    graph.outcomes.set(id, {
+      status: 'unsupported',
+      reason: [graph.outcomes.get(id)?.reason, reason].filter(Boolean).join('. '),
+    });
+  }
   // Compare final bindings, including expanded reusables, before any rule reads a path.
   for (const field of graph.fields.values()) {
     const item = components.get(field.path);
     const binding = primary(field);
     if (!binding || !item) continue;
     const validated = fieldValidators(field, item).length || !isEmpty(definition(field).activeValidators);
-    if (!validated && !(item.model && field.name)) continue;
+    const bound = item.model || item.component?.class === 'ReusableComponent';
+    if (!validated && !(bound && (field.name || field.rowTemplate))) continue;
     const path = binding.dataModel;
-    const relative = path.slice(path.lastIndexOf(0) + 1);
-    const parent = ancestors(graph, field).at(-2);
+    const chain = ancestors(graph, field);
+    const parent = chain.at(-2);
+    const prefix = chain.flatMap((row, i) => {
+      if (!row.rowTemplate) return [];
+      const collection = chain[i - 1];
+      const group = definition(collection).groupName;
+      return [
+        ...(group && !(chain[i - 2]?.rowTemplate && group === chain[i - 2].name) ? [group] : []),
+        collection.name,
+        0,
+      ];
+    });
     const groupName = definition(field).groupName;
     // A row group is the row itself, including when its children reference it by name.
     const group = parent?.rowTemplate && parent.name === groupName ? undefined : groupName;
-    // A field rename may redirect UI expressions, but cannot redirect validation.
-    const name = validated ? field.name : (overrides.fields?.[field.path] ?? field.name);
-    const expected = field.rowTemplate ? [] : [group, name].filter(Boolean);
-    if (relative.length !== expected.length || expected.some((token, i) => relative[i] !== token))
-      field.unmatchedGroup = true;
+    const matches = (name?: string) => {
+      const expected = field.rowTemplate ? prefix : [...prefix, ...[group, name].filter(Boolean)];
+      return path.length === expected.length && expected.every((token, i) => path[i] === token);
+    };
+    if (!matches(field.name)) {
+      redirected.add(field);
+      if (validated || !matches(overrides.fields?.[field.path] ?? field.name)) field.unmatchedGroup = true;
+    }
   }
   const rules = migrationReport(graph, { version: 1 }, true).rules.filter(r =>
     /\/fields\/\d+\/(definition\/(subscribe\/|publish\/|visibilityCriteria$|disabledExpression$)|component$)/.test(r.id)
@@ -158,6 +181,16 @@ export function synthesiseRules(
           key === 'this' ? [field] : graph.eventSources(key, field.modes.includes('edit') ? 'edit' : 'view');
         const source = matches[0],
           b = source && primary(source);
+        const guardsValidation =
+          validated.has(field) && edges.some(e => e.actions.some(a => a?.action === 'setVisibility'));
+        if (visible && source && (source.raw.class === 'DateTime' || (guardsValidation && redirected.has(source)))) {
+          const reason =
+            source.raw.class === 'DateTime'
+              ? 'DateTime publishes a Date object instead of the stored string'
+              : 'Visibility driver metadata path changed';
+          if (guardsValidation) block(field, reason);
+          throw Error(reason);
+        }
         if (source?.unmatchedGroup) throw Error('Unsupported standalone groupName');
         if (matches.length !== 1 || !b?.dataModel.length || source.repeatableDescendant)
           throw Error('Missing, ambiguous or row-scoped source');
@@ -431,6 +464,8 @@ export function synthesiseRules(
       [target.path, target.path + '/definition'].some(prefix => r.id.startsWith(prefix + '/subscribe/'))
     );
     try {
+      if (redirected.has(target) || redirected.has(driver)) throw Error('Conditional required metadata path changed');
+      if (target.raw.class === 'DateTime') throw Error('Conditional required DateTime needs v4 Moment parsing');
       checkLoadValue(driver);
       if (
         !publishingFields.has(driver) ||
@@ -635,9 +670,10 @@ export function synthesiseRules(
       targets.push({ field: f, item, config });
     }
     if (item.model?.config?.validators?.some((v: Config) => (v.class ?? v) === 'required')) {
-      const extra = requiredValueCheck(f);
-      if (extra === false) {
-        issues.push('Unsupported required checkbox options');
+      const reason = unsupportedRequired(f);
+      const extra = reason ? undefined : requiredValueCheck(f);
+      if (reason) {
+        issues.push(reason);
         graph.validationGaps.add(f.path);
       } else if (extra && !restricted) {
         // Keep the native required marker. Only test additional v4 empty values here.
@@ -654,7 +690,11 @@ export function synthesiseRules(
       }
     }
     if (targets.length && (expandContributor || (!contributor && isEmpty(d.activeValidators)))) carried.add(f);
-    if (issues.length) graph.outcomes.set(f.path + '/component', { status: 'unsupported', reason: issues.join('. ') });
+    if (issues.length)
+      graph.outcomes.set(f.path + '/component', {
+        status: 'unsupported',
+        reason: [graph.outcomes.get(f.path + '/component')?.reason, ...issues].filter(Boolean).join('. '),
+      });
     // Even when visibility fails, objectRequired must reject empty vocabulary objects and scalars.
     if (
       restricted ||
@@ -726,15 +766,17 @@ export function synthesiseRules(
   // Account for source fields that traversal skipped, including descendants of omitted containers.
   for (const field of graph.fields.values()) {
     const d = definition(field);
+    // mergeFieldsSync fills populated groups directly, skipping child access filters.
+    const chain = ancestors(graph, field);
+    const group = chain.findIndex(a => a.name && a !== field && Array.isArray(definition(a).fields));
+    if (
+      group >= 0 &&
+      (validated.has(field) || pipelines.requiredPairs.has(field)) &&
+      chain.slice(group + 1).some(a => legacyRoles(a.raw).length || legacyModes(a.raw).length !== 2)
+    )
+      block(field, 'Populated v4 groups bypass child role and mode filters during validation');
     if (carried.has(field) || (!fieldValidators(field, undefined).length && isEmpty(d.activeValidators))) continue;
-    graph.validationGaps.add(field.path);
-    const id = field.path + '/component';
-    graph.outcomes.set(id, {
-      status: 'unsupported',
-      reason: [graph.outcomes.get(id)?.reason, 'Missing validation for ' + (field.name ?? field.raw.class)]
-        .filter(Boolean)
-        .join('. '),
-    });
+    block(field, 'Missing validation for ' + (field.name ?? field.raw.class));
   }
 }
 
@@ -766,20 +808,36 @@ export function requiredTextRows(value: '$' | '$v') {
             )})) = 0)`;
 }
 
-function requiredValueCheck(f: LegacyField): string | false | undefined {
+function unsupportedRequired(f: LegacyField): string | undefined {
   const d = definition(f);
-  if (f.raw.class === 'SelectionField' && d.controlType === 'checkbox') {
-    if (
-      d.selectFor ||
+  if (f.raw.class === 'DateTime') return 'Required DateTime needs v4 Moment parsing';
+  if (f.raw.class === 'Toggle') return 'Required Toggle loads stored false as an empty control in v4';
+  if (f.raw.class !== 'SelectionField') return;
+  if (d.controlType === 'radio' && Array.isArray(d.options)) {
+    const types = new Set(d.options.map((o: Config) => (o?.value === null ? 'null' : typeof o?.value)));
+    if ([...types].some(type => type !== 'string'))
+      return 'Unsupported required radio option types: ' + [...types].join(', ');
+  }
+  if (
+    d.controlType === 'checkbox' &&
+    (d.selectFor ||
       d.storeValueAndLabel ||
       !Array.isArray(d.options) ||
-      !d.options.every((o: Config) => typeof o?.value === 'string' && o.value && !o.value.startsWith('@'))
-    )
-      return false;
+      !d.options.every((o: Config) => typeof o?.value === 'string' && o.value && !o.value.startsWith('@')))
+  )
+    return 'Unsupported required checkbox options';
+}
+
+function requiredValueCheck(f: LegacyField): string | undefined {
+  const d = definition(f);
+  if (f.raw.class === 'SelectionField' && d.controlType === 'checkbox') {
     const values = JSON.stringify(d.options.map((o: Config) => o.value));
-    return `$type($v) = "array" and $count($filter($v,function($x){$x in ${values}})) > 0`;
+    return `$not($exists($v)) or $v = null or $v = "" or ($type($v) = "array" and ($count($v) = 0 or $count($filter($v,function($x){$x in ${values}})) > 0))`;
   }
-  if (!f.rowTemplate && ['TextField', 'TextArea', 'MarkdownTextArea', 'SelectionField'].includes(f.raw.class))
+  if (
+    !f.rowTemplate &&
+    ['TextField', 'TextArea', 'MarkdownTextArea', 'SelectionField', 'HiddenValue'].includes(f.raw.class)
+  )
     // FieldBase.getTranslated discards lodash-empty values before createFormModel.
     return '$not($type($v) in ["boolean","number"] or ($type($v) = "object" and $count($keys($v)) = 0))';
 }
@@ -806,8 +864,8 @@ function gateValidators(
       if (name === 'required' && f.raw.class === 'VocabField')
         test = '$type($v) = "object" ? $count($keys($v)) > 0 : $size > 0';
       else if (name === 'required' && !v.config?.anyOfFields) {
+        if (unsupportedRequired(f)) throw Error();
         const extra = requiredValueCheck(f);
-        if (extra === false) throw Error();
         test = extra ? `$not($empty) and (${extra})` : '$not($empty)';
       } else if (
         name === 'jsonata-expression' &&
