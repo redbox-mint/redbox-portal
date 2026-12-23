@@ -65,8 +65,7 @@ export async function verifyMigrationTemplates(templates: TemplateCompileInput[]
 // Collect references during extraction, then resolve forward references once all
 // component lineage paths are known. Never inspect arbitrary user data as config.
 export class MigrationTemplateVisitor extends TemplateFormConfigVisitor {
-  private readonly pointers = new Set<string>();
-  private readonly nonRepeatablePointers = new Set<string>();
+  private readonly staticPointers = new Set<string>();
   private readonly repeatablePointers: (string | null)[][] = [];
   private readonly rowOffsets: number[] = [];
   private readonly logicalReferences = new Set<string>();
@@ -77,14 +76,13 @@ export class MigrationTemplateVisitor extends TemplateFormConfigVisitor {
     const repeatable = item.component.class === RepeatableComponentName;
     const tokens = pointer?.split('/') ?? [];
     if (pointer) {
-      this.pointers.add(pointer);
-      if (repeatable || this.rowOffsets.length) {
+      if (this.rowOffsets.length) {
         // Unnamed element templates omit the runtime row index from their lineage.
         const path: (string | null)[] = [...tokens];
         for (const offset of [...this.rowOffsets].reverse()) path.splice(offset, 0, null);
         this.repeatablePointers.push(path);
       } else {
-        this.nonRepeatablePointers.add(pointer);
+        this.staticPointers.add(pointer);
       }
     }
     if (repeatable) this.rowOffsets.push(tokens.length);
@@ -138,23 +136,24 @@ export class MigrationTemplateVisitor extends TemplateFormConfigVisitor {
     await super.extractBehaviours(behaviours);
   }
 
+  private matchesRow(pointer: string) {
+    const tokens = pointer.split('/');
+    return this.repeatablePointers.some(
+      path =>
+        path.length === tokens.length &&
+        path.every((token, index) => (token === null ? /^(0|[1-9]\d*)$/.test(tokens[index]) : token === tokens[index]))
+    );
+  }
+
   verifyPointers() {
     for (const pointer of this.references) {
-      if (!this.pointers.has(pointer)) throw new Error(`Unresolved component pointer ${pointer}`);
+      if (!this.staticPointers.has(pointer) && !this.matchesRow(pointer)) {
+        throw new Error(`Unresolved component pointer ${pointer}`);
+      }
     }
     for (const pointer of this.logicalReferences) {
-      const tokens = pointer.split('/');
-      if (
-        this.repeatablePointers.some(
-          path =>
-            path.length === tokens.length &&
-            path.every((token, index) =>
-              token === null ? /^(0|[1-9]\d*)$/.test(tokens[index]) : token === tokens[index]
-            )
-        )
-      )
-        continue;
-      if (this.nonRepeatablePointers.has(pointer)) throw new Error(`Logical target must be repeatable: ${pointer}`);
+      if (this.matchesRow(pointer)) continue;
+      if (this.staticPointers.has(pointer)) throw new Error(`Logical target must be repeatable: ${pointer}`);
       throw new Error(`Unresolved component pointer ${pointer}`);
     }
   }

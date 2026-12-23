@@ -11,7 +11,7 @@ import {
   migrateFormConfigVerify,
   MigrationV4ToV5FormConfigVisitor,
 } from '../../src';
-import { MigrationTemplateVisitor, verifyMigrationTemplates } from '../../src/visitor/migration-verification';
+import { verifyMigrationTemplates } from '../../src/visitor/migration-verification';
 const Field = require('../resources/v4-migration/field-base.cjs');
 const fixtures = require('../resources/v4-migration/fixtures.cjs');
 
@@ -358,11 +358,13 @@ describe('migration verification and contracts', () => {
       componentDefinitions: [
         {
           name: 'rows',
+          overrides: { formModeClasses: { view: { component: 'RepeatableComponent' } } },
           component: {
             class: 'RepeatableComponent',
             config: {
               elementTemplate: {
                 name: '',
+                overrides: { formModeClasses: { view: { component: 'GroupComponent' } } },
                 component: { class: 'GroupComponent', config: { componentDefinitions: frame.componentDefinitions } },
                 model: { class: 'GroupModel', config: {} },
               },
@@ -373,18 +375,23 @@ describe('migration verification and contracts', () => {
       ],
       behaviours: behaviours({ values: [logical('/rows/title')] }),
     };
-    const verifyLogical = async (target: string) => {
-      const data = { ...repeatable, behaviours: behaviours({ values: [logical(target)] }) };
-      const form = await new ConstructFormConfigVisitor(logger).start({ data, formMode: 'edit' });
-      const pointers = new MigrationTemplateVisitor(logger);
-      await pointers.start({ form });
-      pointers.verifyPointers();
-    };
-    await verifyLogical('/rows');
+    const verifyLogical = (target: string) =>
+      verify({ ...repeatable, behaviours: behaviours({ values: [logical(target)] }) });
+    await assert.rejects(verifyLogical('/rows'), /must be repeatable/);
+    await verifyLogical('/rows/0');
     await verifyLogical('/rows/0/title');
     await assert.rejects(verifyLogical('/rows/title'), /Unresolved component pointer/);
     await assert.rejects(verifyLogical('/rows/x/title'), /Unresolved component pointer/);
-    // The empty repeatable is absent from the sample view.
+    await verify({ ...repeatable, behaviours: behaviours({ fieldPath: '/rows' }) });
+    for (const reference of [
+      (fieldPath: string) => ({ behaviours: behaviours({ fieldPath }) }),
+      (fieldId: string) => ({ behaviours: behaviours({ fieldId }) }),
+      (path: string) => ({ behaviours: [{ condition: path + '::field.value.changed', actions: [] }] }),
+      (path: string) => ({ expressions: [{ config: { condition: path + '::field.value.changed' } }], behaviours: [] }),
+    ]) {
+      await verify({ ...repeatable, ...reference('/rows/0/title') });
+      await assert.rejects(verify({ ...repeatable, ...reference('/rows/title') }), /Unresolved component pointer/);
+    }
     await assert.rejects(verify(repeatable), /Unresolved component pointer .*rows\/title/);
 
     for (const mode of ['edit', 'view']) {
