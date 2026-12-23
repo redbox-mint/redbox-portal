@@ -1,5 +1,9 @@
 import { reusableFormDefinitions } from '../config/reusableFormDefinitions.config';
-import { FORM_VALIDATOR_EMAIL_REGEXP, FormOverride } from '@researchdatabox/sails-ng-common';
+import {
+  DropdownInputComponentName,
+  FORM_VALIDATOR_EMAIL_REGEXP,
+  FormOverride,
+} from '@researchdatabox/sails-ng-common';
 import { LegacyField, LegacyFormGraph, MigrationOverrides, migrationReport } from './migration-contracts';
 import { access, checked, includes, translate, truth } from './lodash-to-jsonata';
 
@@ -79,6 +83,8 @@ export function synthesiseRules(
           ancestors(graph, source).some(a => !a.modes.includes('view') || Object.keys(definition(a).roles ?? {}).length)
         )
           throw Error('Driver restricted by mode or roles in view');
+        if (definition(source).storeValueAndLabel === true)
+          throw Error('storeValueAndLabel emits an option object instead of a scalar');
         dependencies.add(source);
         return access('$d', b.dataModel);
       };
@@ -132,7 +138,7 @@ export function synthesiseRules(
           if (driver?.raw.class === 'RecordMetadataRetriever')
             throw Error('Emitted metadata requires a population pipeline');
           if (driver && definition(driver).publish?.[e.event]?.fields) throw Error('Transformed publish payload');
-          if (driver?.shape === 'array' && !e.actions[0].dataAsArray && e.actions[0].action === 'setVisibility')
+          if (driver?.shape === 'array' && !e.actions[0].dataAsArray)
             throw Error('Per-element visibility needs row handling');
         }
         const action = edges[0].actions[0];
@@ -290,7 +296,17 @@ export function synthesiseRules(
     if (!parents.length) continue;
     const drivers = [...new Set(parents.flatMap(a => changes.get(a) ?? []))];
     const changeDrivers = drivers.map(driver => primary(driver)!.dataModel);
-    const driverDefaults = drivers.map(driver => definition(driver).value ?? definition(driver).defaultValue ?? null);
+    const driverDefaults = drivers.map(driver => {
+      const item = components.get(driver.path);
+      if (item?.component.class !== DropdownInputComponentName)
+        return definition(driver).value ?? definition(driver).defaultValue ?? null;
+      // DropdownInputComponent selects silently before validators capture their baseline.
+      const value = item.model.config.defaultValue;
+      if (value != null && value !== '') return value;
+      const { options, placeholder } = item.component.config;
+      if (placeholder || options.some((option: Config) => option.value === '')) return '';
+      return options[0]?.value ?? value ?? null;
+    });
     const guard = parents
       .map(a => {
         const changed = changes.get(a);

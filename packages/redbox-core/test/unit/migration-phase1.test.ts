@@ -20,6 +20,11 @@ const Field = require('../resources/v4-migration/field-base.cjs');
 const fixtures = require('../resources/v4-migration/fixtures.cjs');
 const _ = require('lodash');
 const text = (name: string, def: any = {}) => ({ class: 'TextField', definition: { name, ...def } });
+const choice = (def: any = {}) => ({
+  class: 'SelectionField',
+  compClass: 'SelectionFieldComponent',
+  definition: { name: 'choice', options: [{ value: 'yes', label: 'Yes' }], ...def },
+});
 const subscribe = (key: string, event?: string) => ({
   [key]: Object.fromEntries(
     (event ? [event] : ['onValueLoaded', 'onValueUpdate']).map(name => [
@@ -177,6 +182,30 @@ describe('Phase 1 behavioural migration', () => {
       assert(!items[1].expressions?.length);
     });
   }
+  it('uses the first dropdown option as the change-only validation baseline', async () => {
+    const target = text('target', {
+      visible: false,
+      required: true,
+      visibilityCriteria: 'yes',
+      subscribe: subscribe('choice', 'onValueUpdate'),
+    });
+    const { form } = await migrate([choice(), target]);
+    assert.deepEqual(form.validators[0].config.driverDefaults, ['yes']);
+  });
+  it('rejects templates reading a stored option object from a scalar dropdown', async () => {
+    const target = text('target', { visibilityCriteria: fn('data.value === "yes"'), subscribe: subscribe('choice') });
+    const { report, items } = await migrate([choice({ storeValueAndLabel: true }), target]);
+    assert(
+      report.rules.length && report.rules.every(r => r.status === 'unsupported' && /storeValueAndLabel/.test(r.reason))
+    );
+    assert(!items[1].expressions?.length);
+  });
+  it('rejects per-element updateVisibility from a checkbox selection', async () => {
+    const target = text('target', { subscribe: { choice: { onValueUpdate: [fixtures.update] } } });
+    const { report, items } = await migrate([choice({ controlType: 'checkbox' }), target]);
+    assert(report.rules.length && report.rules.every(r => r.status === 'unsupported' && /Per-element/.test(r.reason)));
+    assert(!items[1].expressions?.length);
+  });
   it('retains required when updateVisibility writes the visible property', async () => {
     const target = text('target', { required: true, subscribe: { choice: { onValueUpdate: [fixtures.update] } } });
     const legacy = new Field({ ...target.definition, validators: ['required'] });
