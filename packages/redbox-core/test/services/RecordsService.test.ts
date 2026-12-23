@@ -12341,7 +12341,7 @@ describe('RecordsService', function () {
       }
     }
 
-    it('creates directly in queued and persists a synchronous hook under a migrated submit operation', async function () {
+    async function verifyMigratedSubmission(clearAnswer: boolean) {
       installAuthoritativeStorage();
       const { MigrationV4ToV5FormConfigVisitor, linkMigrationWorkflow } = require('../../src');
       const migrate = async (name: string, fields: unknown[]) => {
@@ -12353,13 +12353,17 @@ describe('RecordsService', function () {
         { class: 'SaveButton', definition: { name: 'submit', targetStep: 'queued' } },
       ]);
       const destination = await migrate('queued-form', [
-        { class: 'TextField', definition: { name: 'title', required: true } },
+        { class: 'TextField', definition: { name: 'driver' } },
+        { class: 'TextField', definition: { name: 'title',
+          subscribe: { driver: { formModel_$_valueChanges: [{ action: 'setRequired' }] } } } },
       ]);
       const queued = { name: 'queued', config: { form: 'queued-form', workflow: { stage: 'queued' } } };
       linkMigrationWorkflow([source, destination], [queued]);
       const recordType = {
         name: 'rdmp', searchable: false, recordValidation: { mode: 'enforce' },
-        hooks: { onCreate: { postSync: [{ function: '() => ({ metadata: { title: "After hook" } })' }] } },
+        hooks: { onCreate: { postSync: [{ function: clearAnswer
+          ? '() => ({ metadata: { driver: "yes", title: "" } })'
+          : '() => ({ metadata: { driver: "yes", title: "After hook" } })' }] } },
       };
       mockSails.config.recordValidation = { mode: 'enforce', timeoutMs: 5_000 };
       mockSails.config.validators = { definitions: formValidatorsSharedDefinitions };
@@ -12373,15 +12377,22 @@ describe('RecordsService', function () {
       const resolve = sinon.spy(validation, 'resolve');
       mockSails.services.recordvalidationservice = validation;
       const result = await RecordsService.create(
-        { id: 'brand-1' }, { metadata: { title: 'Submitted' } }, recordType, { username: 'user-1' },
+        { id: 'brand-1' }, { metadata: { driver: 'yes', title: 'Submitted' } }, recordType, { username: 'user-1' },
         true, true, 'queued', createRecordSaveContext({ validationOperation: 'submit-queued' })
       );
-      expect(result.outcome, JSON.stringify(result)).to.equal('saved');
+      expect(result.outcome, JSON.stringify(result)).to.equal(clearAnswer ? 'saved-with-warnings' : 'saved');
       expect(resolve.callCount).to.equal(2);
       expect(resolve.firstCall.args[0].currentStep).to.equal(undefined);
       expect(resolve.secondCall.args[0].phase).to.equal('post-save');
-      expect(mockStorageService.updateMeta.firstCall.args[2].metadata.title).to.equal('After hook');
-    });
+      if (clearAnswer) expect(mockStorageService.updateMeta.called).to.equal(false);
+      else expect(mockStorageService.updateMeta.firstCall.args[2].metadata.title).to.equal('After hook');
+    }
+
+    it('creates directly in queued and persists a synchronous hook under a migrated submit operation', () =>
+      verifyMigratedSubmission(false));
+
+    it('blocks a postSync clear of an answer required by the primary submission', () =>
+      verifyMigratedSubmission(true));
 
     it('uses one complete candidate for create postSync validation, persistence, and detached hooks', async function () {
       (globalThis as any).__createPartialPostRecord = undefined;

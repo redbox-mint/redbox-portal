@@ -156,6 +156,7 @@ type ValidatorFormConfigOptions = {
   /** Traverse schema-owned values for transformations without executing validators. */
   transformationOnly?: boolean;
   previousMetadata?: Readonly<Record<string, unknown>>;
+  changeBaseline?: Readonly<Record<string, unknown>>;
 };
 
 type CheckboxVocabularyInspectionOptions = Pick<ValidatorFormConfigOptions,
@@ -323,6 +324,7 @@ export class ValidatorFormConfigVisitor extends FormConfigVisitor {
   private transformationOnly: boolean;
   private requiredCheckboxVocabs?: Set<string>;
   private readonly blankDropdownSelections = new Map<string, unknown>();
+  private changeBaseline?: Readonly<Record<string, unknown>>;
   private previousMetadata?: Readonly<Record<string, unknown>>;
   private priorRow?: PriorRepeatableRow;
 
@@ -397,6 +399,7 @@ export class ValidatorFormConfigVisitor extends FormConfigVisitor {
     this.transformationOnly = options.transformationOnly === true;
     this.blankDropdownSelections.clear();
     this.previousMetadata = options.previousMetadata;
+    this.changeBaseline = options.changeBaseline ?? options.previousMetadata;
     this.priorRow = undefined;
 
     this.validationErrors = [];
@@ -973,7 +976,7 @@ export class ValidatorFormConfigVisitor extends FormConfigVisitor {
 
   async visitDropdownInputFormComponentDefinition(item: DropdownInputFormComponentDefinitionOutline): Promise<void> {
     const path = this.formPathHelper.formPath.dataModel;
-    const stored = _get(this.previousMetadata, path);
+    const stored = _get(this.changeBaseline, path);
     if (stored === null || stored === '') {
       this.blankDropdownSelections.set(JSON.stringify(path), initialDropdownSelection(stored, item.component.config));
     }
@@ -1332,7 +1335,7 @@ export class ValidatorFormConfigVisitor extends FormConfigVisitor {
           const defaults = validator.config['driverDefaults'] as unknown[] | undefined;
           const changed = drivers.map((path, index) => {
             const previous = this.blankDropdownSelections.get(JSON.stringify(path)) ??
-              _get(this.previousMetadata, path, defaults?.[index]);
+              _get(this.changeBaseline, path, defaults?.[index]);
             return !_isEqual(_get(value, path) ?? null, previous ?? null);
           });
           return () => evaluate({ current: structuredClone(value), changed });

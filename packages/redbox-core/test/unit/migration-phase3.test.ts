@@ -16,10 +16,47 @@ async function migrate(fields: any[], options: any = {}, overrides: any = { vers
   return { form, graph: visitor.graph, report: migrationReport(visitor.graph, overrides) };
 }
 describe('Phase 3 v4.6.1 validation and components', () => {
-  for (const action of ['setRequired', 'setRequiredAndClearValueOnFalse', 'setRequiredIfDependenciesHaveValue']) {
+  it('rejects value overrides that would discard required side effects', async () => {
+    for (const action of [
+      { action: 'setRequiredAndClearValueOnFalse' },
+      { action: 'setProp', valueTest: [true], valueFalse: [false], props: [{ key: 'required', val: true }] },
+    ]) {
+      const out = text('out', { subscribe: { driver: { formModel_$_valueChanges: [action] } } });
+      await assert.rejects(
+        migrate([text('driver'), out], {}, { version: 1, expressions: { '/out': { value: 'null' } } }),
+        /Value override would discard the conditional required predicate/
+      );
+    }
+  });
+  it('diagnoses previous-parent timing even with matching dependency subscriptions', async () => {
+    const out = text('out', {
+      requiredIfHasValue: ['driver'],
+      subscribe: { driver: { formModel_$_valueChanges: [{ action: 'setRequiredIfDependenciesHaveValue' }] } },
+    });
+    const { report, form } = await migrate([text('driver'), out]);
+    assert(report.rules.some(r => r.status === 'unsupported' && /previous parent value/.test(r.reason)));
+    assert(!form.validators.length);
+  });
+  it('keeps transitions unlinked when destination overrides narrow validation', async () => {
+    for (const group of [' NONE ', 'partial']) {
+      const source = await migrate([
+        { class: 'SaveButton', definition: { name: 'send', targetStep: 'review' } },
+      ]);
+      const dest = await migrate([], { name: 'dest' });
+      dest.form.validationGroups = { partial: { initialMembership: 'none' } };
+      const recordValidation = { operations: { 'submit-review': { enabledValidationGroups: [group] } } };
+      if (group === 'partial') dest.form.config = { recordValidation };
+      const config = { form: 'dest', ...(group !== 'partial' && { recordValidation }) };
+      linkMigrationWorkflow([source, dest], [{ name: 'review', config }]);
+      const report = migrationReport(source.graph, { version: 1 });
+      assert(report.rules.some(r => r.status === 'unsupported' && /Full validation required/.test(r.reason)));
+      assert(report.warnings.some(w => w.id.endsWith('/transition')));
+      assert(!dest.form.validationOperations?.['submit-review']);
+    }
+  });
+  for (const action of ['setRequired', 'setRequiredAndClearValueOnFalse']) {
     it('matches ' + action + ' on changes', async () => {
-      const dependencies = action === 'setRequiredIfDependenciesHaveValue';
-      const names = dependencies ? ['driver', 'other'] : ['driver'];
+      const names = ['driver'];
       const subscribe = Object.fromEntries(
         names.map(name => [name, { formModel_$_valueChanges: [{ action, dataAsArray: true }] }])
       );

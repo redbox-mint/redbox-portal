@@ -143,7 +143,7 @@ export function migrateSaveOperations(
 // Resolve against the same destination form that RecordValidationService selects.
 export function linkMigrationWorkflow(
   forms: MigratedWorkflowForm[],
-  steps: { name: string; config: { form: string } }[]
+  steps: { name: string; config: { form: string; recordValidation?: Config } }[]
 ) {
   for (const { graph, form } of forms)
     for (const [path, transition] of graph.transitions) {
@@ -153,7 +153,24 @@ export function linkMigrationWorkflow(
       if (matches.length !== 1 || destinations.length !== 1)
         throw Error('Unknown or ambiguous workflow destination ' + targetStep);
       fullValidationGroups(form, operation, enabledValidationGroups);
-      install(destinations[0].form, operation, enabledValidationGroups, roles, targetStep);
+      const destination = destinations[0].form;
+      const stepPolicy = matches[0].config.recordValidation?.operations?.[operation];
+      const formPolicy = (destination as Config).config?.recordValidation?.operations?.[operation];
+      const groups = stepPolicy?.enabledValidationGroups === undefined
+        ? formPolicy?.enabledValidationGroups
+        : stepPolicy.enabledValidationGroups;
+      if (groups !== undefined) {
+        try {
+          fullValidationGroups(destination, operation, groups);
+        } catch (error) {
+          const id = path + '/component';
+          const prior = graph.outcomes.get(id);
+          const reason = prior?.status === 'unsupported' ? prior.reason + '. ' : '';
+          graph.outcomes.set(id, { status: 'unsupported', reason: reason + String(error) });
+          continue;
+        }
+      }
+      install(destination, operation, enabledValidationGroups, roles, targetStep);
       graph.warnings.delete(path + '/transition');
     }
 }

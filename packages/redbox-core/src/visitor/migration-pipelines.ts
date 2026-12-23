@@ -252,6 +252,14 @@ export function synthesisePipelines(
     const owned = rules.filter(r =>
       [t.path, t.path + '/definition'].some(p => r.id.startsWith(p + '/subscribe/' + e.source + '/' + e.event + '/'))
     );
+    if (
+      t.bindings.some(b => !b.companion && overrides.expressions?.[b.pointer]?.value) &&
+      actions.some(a =>
+        ['setRequired', 'setRequiredAndClearValueOnFalse', 'setRequiredIfDependenciesHaveValue'].includes(a.action) ||
+        (a.action === 'setProp' && Array.isArray(a.props) && a.props.some((prop: Config) => prop.key === 'required'))
+      )
+    )
+      throw Error('Value override would discard the conditional required predicate for ' + t.name);
     try {
       if (getter(t) || refresh(t)) related(e);
       else {
@@ -266,58 +274,7 @@ export function synthesisePipelines(
         if (actions.length === 1 && actions[0].action === 'setRequiredIfDependenciesHaveValue') {
           if (sources.some(edge => !publishesChanges(resolve(edge), edge.event)))
             throw Error('Inactive in v4: dependency has no matching change publisher');
-          const names = def(t).requiredIfHasValue;
-          if (
-            !Array.isArray(names) ||
-            !names.length ||
-            !sources.every(
-              edge =>
-                edge.actions.length === 1 &&
-                edge.actions[0].action === actions[0].action &&
-                !edge.actions[0].targetProperty &&
-                controlChanges(edge.event)
-            )
-          )
-            throw Error('Unsupported dependency list or event timing');
-          const dependencies = names.map((name: string) => {
-            const matches = graph.resolve(name, 'edit');
-            if (matches.length !== 1) throw Error('Ambiguous or missing dependency ' + name);
-            const dep = matches[0];
-            if (
-              binding(dep).dataModel.length !== 1 ||
-              binding(dep).dataModel[0] !== name ||
-              def(dep).disabled ||
-              def(dep).disabledExpression ||
-              eligibility(dep).roleGroups?.length ||
-              getter(dep) ||
-              def(dep).publish
-            )
-              throw Error('Unsupported dependency scope or publisher');
-            return dep;
-          });
-          const drivers = sources.map(resolve);
-          if (sources.some((edge, i) => drivers[i].shape === 'array' && !edge.actions[0].dataAsArray))
-            throw Error('Per-element dependency events do not fire on an empty array');
-          if (!drivers.every(f => dependencies.includes(f)) || !dependencies.every(f => drivers.includes(f)))
-            throw Error('Dependencies without matching change subscriptions require v4 timing');
-          if (
-            def(t).validators ||
-            ['pattern', 'email', 'minLength', 'maxLength'].some(k => def(t)[k] != null) ||
-            item.model.config?.validators?.some((v: Config) => v.class !== 'required') ||
-            !['TextField', 'TextArea'].includes(t.raw.class)
-          )
-            throw Error('Unsupported conditional validator replacement');
-          const predicate = dependencies
-            .map((dep: LegacyField) => {
-              const value = access('$d', binding(dep).dataModel);
-              return `($v:=${value}; $type($v)="string" ? $length($v)>0 : $type($v)="array" ? $count($v)>0 : $exists($v) and $v!=null)`;
-            })
-            .join(' or ');
-          required.set(t, { predicate: checked('(' + predicate + ')'), sources: drivers });
-          graph.warnings.set(t.path + '/timing', timing);
-          for (const r of owned)
-            graph.outcomes.set(r.id, { status: 'converted', reason: 'Required if any dependency has a value' });
-          continue;
+          throw Error('setRequiredIfDependenciesHaveValue reads the previous parent value during Angular 4 change events');
         }
         if (sources.length !== 1) {
           const pair = sources.map(resolve);

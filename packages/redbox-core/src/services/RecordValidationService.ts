@@ -157,6 +157,8 @@ export interface RecordValidationRequest {
   readonly candidate: RecordValidationCandidate;
   /** Authoritative pre-write metadata for preserving retired option values. */
   readonly previousMetadata?: Readonly<Record<string, unknown>>;
+  /** Original save baseline for change-only validators across chained writes. */
+  readonly changeBaseline?: Readonly<Record<string, unknown>>;
   /** Process-local source-contract capability; never populated from request parameters. */
   readonly routeFormContract?: unknown;
   readonly writeKind: RecordValidationWriteKind;
@@ -409,7 +411,8 @@ export interface RecordValidationServiceDependencies {
     jsonataEvaluatorFactory: (expression: string) => JSONataEvaluate,
     excludedOnlyValidationGroups?: readonly string[],
     checkDeadline?: () => void,
-    previousMetadata?: Readonly<Record<string, unknown>>
+    previousMetadata?: Readonly<Record<string, unknown>>,
+    changeBaseline?: Readonly<Record<string, unknown>>
   ): Promise<ValidatorFormConfigResult>;
 }
 
@@ -1652,7 +1655,8 @@ export namespace Services {
             advisoryGroups,
             deadline,
             relatedMetadata,
-            request.previousMetadata
+            request.previousMetadata,
+            request.changeBaseline
           );
           timing?.complete();
           timing?.begin('blocking_validator_transformations');
@@ -1783,7 +1787,8 @@ export namespace Services {
             [],
             deadline,
             relatedMetadata,
-            request.previousMetadata
+            request.previousMetadata,
+            request.changeBaseline
           );
           timing?.complete();
           timing?.begin('advisory_validator_transformations');
@@ -2032,7 +2037,8 @@ export namespace Services {
           evaluatorFactory,
           excludedOnlyValidationGroups,
           checkDeadline,
-          previousMetadata
+          previousMetadata,
+          changeBaseline
         ) =>
           await new ValidatorFormConfigVisitor(this.logger).startWithResult({
             form,
@@ -2042,6 +2048,7 @@ export namespace Services {
             excludedOnlyValidationGroups: [...(excludedOnlyValidationGroups ?? [])],
             checkDeadline,
             previousMetadata,
+            changeBaseline,
           }),
       };
       this.resolvedDependencies = { ...defaults, ...this.dependencyOverrides };
@@ -2764,7 +2771,8 @@ export namespace Services {
       excludedOnlyGroups: readonly string[],
       deadline: ValidationDeadline,
       relatedMetadata?: ReadonlyRelatedMetadata,
-      previousMetadata?: Readonly<Record<string, unknown>>
+      previousMetadata?: Readonly<Record<string, unknown>>,
+      changeBaseline?: Readonly<Record<string, unknown>>
     ): Promise<ValidatorFormConfigResult> {
       const execute = this.dependencies().executeValidators;
       if (!execute) throw new Error('Record validation executor is unavailable.');
@@ -2776,7 +2784,8 @@ export namespace Services {
         expression => this.jsonataEvaluator(expression, deadline, relatedMetadata),
         excludedOnlyGroups,
         () => this.checkDeadline(deadline),
-        previousMetadata
+        previousMetadata,
+        changeBaseline
       );
       return result;
     }
