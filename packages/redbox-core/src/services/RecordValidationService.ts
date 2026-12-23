@@ -67,6 +67,7 @@ import type {
   RecordContractUpdateContext,
 } from '../record-contract/record-contract-context';
 import type { FormAttributes } from '../waterline-models/Form';
+import { filterHoistedValidators } from '../visitor/validator-eligibility';
 import { ConstructFormConfigVisitor } from '../visitor/construct.visitor';
 import {
   ValidatorFormConfigVisitor,
@@ -1422,6 +1423,7 @@ export namespace Services {
       try {
         timing?.begin('form_construction');
         constructedForm = await this.constructForm(form, request.candidate.metadata);
+        filterHoistedValidators(constructedForm, 'edit', normalized.actorRoles);
         timing?.complete();
       } catch {
         diagnostics.push(
@@ -1589,6 +1591,7 @@ export namespace Services {
           if (transformationApplication.applied.length > 0) {
             timing?.begin('transformed_form_construction');
             validationForm = await this.constructForm(form, transformedCandidate.metadata);
+            filterHoistedValidators(validationForm, 'edit', normalized.actorRoles);
             timing?.complete();
           }
           timing?.begin('group_resolution');

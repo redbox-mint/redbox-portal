@@ -9,6 +9,7 @@ import { projectViewMetadata } from '../../src/ViewFormMetadata';
 import { reusableFormDefinitions } from '../../src/config';
 import {
   ConstructFormConfigVisitor,
+  ValidatorFormConfigVisitor,
   ClientFormConfigVisitor,
   MigrationV4ToV5FormConfigVisitor,
   migrationReport,
@@ -48,6 +49,7 @@ const inputs = [
   [],
   {},
   { title: 'Example' },
+  [{ title: 'Example' }],
   ['irds'],
   ['birds'],
   'birds',
@@ -76,6 +78,152 @@ async function viewOf(form: any, record: any) {
   })) as any;
 }
 describe('Phase 1 behavioural migration', () => {
+  it('preserves target and ancestor roles and modes for hoisted validators', async () => {
+    const rule = { visibilityCriteria: true, subscribe: subscribe('driver'), required: true };
+    const group = structuredClone(fixtures.nested.fields[0].definition.fields[0].definition.fields[0]);
+    group.roles = ['Researcher'];
+    group.definition.fields = [{ ...text('restricted', rule), roles: ['Admin'] }];
+    const { form } = await migrate([text('driver'), group, text('view', { ...rule, viewOnly: true })]);
+    for (const userRoles of [['Guest'], ['Admin'], ['Researcher'], ['Admin', 'Researcher']]) {
+      const constructed = await new ConstructFormConfigVisitor(logger).start({
+        data: structuredClone(form),
+        formMode: 'edit',
+        reusableFormDefs: reusableFormDefinitions,
+      });
+      const client = await new ClientFormConfigVisitor(logger).start({
+        form: constructed,
+        formMode: 'edit',
+        userRoles,
+      });
+      assert.deepEqual(
+        client.validators?.map(v => v.targetField?.dataModel),
+        userRoles.length === 2 ? [['person', 'restricted']] : []
+      );
+    }
+  });
+  it('keeps the initial required state until a nested change-only driver fires', async () => {
+    const target = text('target', {
+      required: true,
+      visibilityCriteria: 'yes',
+      subscribe: subscribe('contact', 'onValueUpdate'),
+    });
+    const legacy = new Field({ ...target.definition, validators: ['required'] });
+    const { form, items } = await migrate([...fixtures.nested.fields, target]);
+    const config = items[1].expressions[0].config;
+    assert.equal(config.condition, '/tabs/about/person/email::field.value.changed');
+    assert.equal(config.runOnFormReady, false);
+    assert.equal(config.runInViewMode, false);
+    assert.equal(
+      (await viewOf(form, { person: { email: 'no' } })).componentDefinitions[1].component.config.visible,
+      legacy.visible
+    );
+    const validator = form.validators[0].config;
+    assert.deepEqual(validator.changeDrivers, [['person', 'email']]);
+    for (const email of [undefined, 'no', 'yes']) {
+      const constructed = await new ConstructFormConfigVisitor(logger).start({
+        data: structuredClone(form),
+        formMode: 'edit',
+        record: { person: { email: email ?? 'original' }, target: '' },
+      });
+      const failures = await new ValidatorFormConfigVisitor(logger).start({
+        form: constructed,
+        previousMetadata: { person: { email: 'original' } },
+        validatorDefinitions: formValidatorsSharedDefinitions,
+      });
+      assert.equal(failures.length, email === 'no' ? 0 : 1);
+      if (email) legacy.fire('contact', 'onValueUpdate', email);
+      const current = { person: { email }, target: '' };
+      assert.equal(
+        await jsonataCompile(validator.expression).evaluate({ current, changed: [!!email] }),
+        !legacy.formModel.validators.length
+      );
+    }
+  });
+  it('compares disabled templates to the rendered true string', async () => {
+    const disabledExpression = '<%= user.roles.includes("admin") ? "true" : "false" %>';
+    const { items } = await migrate([text('target', { disabledExpression })]);
+    for (const roles of [['Guest'], ['admin']]) {
+      const user = { roles };
+      assert.equal(
+        await jsonataCompile(items[0].expressions[0].config.template).evaluate({ runtimeContext: { user } }),
+        _.template(disabledExpression)({ user }) === 'true'
+      );
+    }
+  });
+  it('does not project object properties over arrays', async () => {
+    const target = text('target', { visibilityCriteria: fn('data.title === "ok"'), subscribe: subscribe('driver') });
+    const { items } = await migrate([text('driver'), target]);
+    const legacy = new Field({ ...target.definition, utilityService });
+    for (const driver of [[{ title: 'ok' }], { title: 'ok' }]) {
+      legacy.fire('driver', 'onValueLoaded', driver);
+      assert.equal(
+        await jsonataCompile(items[1].expressions[0].config.template).evaluate({ formData: { driver } }),
+        legacy.visible
+      );
+    }
+  });
+  for (const criteria of [fn('data === []'), fn('data == []'), fn('data !== ({})'), { ...fn('data'), json: true }]) {
+    it('reports unsupported ' + JSON.stringify(criteria), async () => {
+      const { report, items } = await migrate([
+        text('driver'),
+        text('target', { visibilityCriteria: criteria, subscribe: subscribe('driver') }),
+      ]);
+      assert(report.rules.every(r => r.status === 'unsupported' && /literal|json: true/.test(r.reason)));
+      assert(!items[1].expressions?.length);
+    });
+  }
+  it('retains required when updateVisibility writes the visible property', async () => {
+    const target = text('target', { required: true, subscribe: { form: { onFormLoaded: [fixtures.update] } } });
+    const legacy = new Field({ ...target.definition, validators: ['required'] });
+    legacy.fieldMap.choice = { field: { value: 'no' } };
+    legacy.fire('form', 'onFormLoaded', true);
+    const { items, form } = await migrate([text('choice'), target]);
+    assert.equal(legacy.visible, false);
+    assert.deepEqual(
+      items[1].model.config.validators.map((v: any) => v.class),
+      legacy.formModel.validators
+    );
+    assert(!form.validators?.length);
+  });
+  it('rejects empty required vocabulary objects only when visible', async () => {
+    const { form } = await migrate([
+      text('driver'),
+      {
+        class: 'VocabField',
+        compClass: 'VocabFieldComponent',
+        definition: {
+          name: 'term',
+          required: true,
+          visibilityCriteria: true,
+          subscribe: subscribe('driver'),
+          sourceType: 'query',
+          vocabQueryId: 'lookup-contributor',
+        },
+      },
+    ]);
+    const expression = jsonataCompile(form.validators[0].config.expression);
+    for (const term of [{}, { label: 'value' }])
+      for (const driver of [true, false])
+        assert.equal(await expression.evaluate({ term, driver }), !driver || !_.isEmpty(term));
+  });
+  for (const extra of [{ splitNames: true }, { activeValidators: ['email'] }]) {
+    it('reports custom contributor validation ' + JSON.stringify(extra), async () => {
+      const { report } = await migrate([
+        text('driver'),
+        {
+          class: 'ContributorField',
+          definition: {
+            name: 'ci',
+            required: true,
+            ...extra,
+            visibilityCriteria: true,
+            subscribe: subscribe('driver'),
+          },
+        },
+      ]);
+      assert(report.rules.some(r => r.status === 'unsupported' && r.reason.includes('Contributor')));
+    });
+  }
   it('imports the built core without loading TypeScript', function () {
     if (!require('fs').existsSync('dist/index.js')) this.skip();
     execFileSync(process.execPath, [
@@ -84,6 +232,8 @@ describe('Phase 1 behavioural migration', () => {
     ]);
   });
   for (const expression of [
+    'data != null && data.length === 0',
+    '_.includes(data, 1)',
     '!data',
     '_.isEmpty(data)',
     'data != "rhd"',
@@ -267,7 +417,23 @@ describe('Phase 1 behavioural migration', () => {
       { class: 'ContributorField', definition: { name: 'ci', required: true, ...rule } },
     ]);
     assert.equal(items[1].component.class, 'GroupComponent');
-    assert.equal(form.validators.length, 3);
+    assert.equal(form.validators.length, 4);
+    const required = form.validators.filter((v: any) => v.config.description.startsWith('required'));
+    assert.deepEqual(required.map((v: any) => v.targetField.dataModel[1]).sort(), ['email', 'name']);
+    for (const ci of [
+      { text_full_name: '', email: '' },
+      { text_full_name: 'Alice', email: 'a@example.org' },
+      { name: 'Alice', email: '' },
+      { name: '', email: 'a@example.org' },
+      { name: 'Alice', email: 'a@example.org' },
+    ]) {
+      for (const driver of [false, true]) {
+        const results = await Promise.all(
+          required.map((v: any) => jsonataCompile(v.config.expression).evaluate({ ci, driver }))
+        );
+        assert.equal(results.every(Boolean), !driver || !!((ci.name ?? ci.text_full_name) && ci.email));
+      }
+    }
     for (const name of ['email', 'orcid']) {
       const validator = form.validators.find((v: any) => v.targetField.dataModel[1] === name);
       const expression = jsonataCompile(validator.config.expression);

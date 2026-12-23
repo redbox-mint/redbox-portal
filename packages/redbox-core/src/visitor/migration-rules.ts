@@ -26,6 +26,7 @@ export function synthesiseRules(
   reusable: FormOverride
 ) {
   const rules = migrationReport(graph, { version: 1 }, true).rules;
+  const changes = new Map<LegacyField, LegacyField[]>();
   const guards = new Map<LegacyField, string>();
   const gates = new Map<string, Config[]>();
   const unused = new Set(Object.keys(overrides.selectors ?? {}).map(p => 'selector:' + p));
@@ -95,6 +96,7 @@ export function synthesiseRules(
         if (!Array.isArray(d.visibilityCriteria) && c?.type !== 'function') throw Error('Expected function criteria');
         if (c?.action !== 'utilityService.runTemplate' || c.passCriteria !== true || typeof c.template !== 'string')
           throw Error('Unsupported visibility function or passCriteria signature');
+        if (c.json === true) throw Error('runTemplate json: true is unsupported');
         const result = translate(
           c.template,
           ([root, ...keys]) => {
@@ -185,9 +187,9 @@ export function synthesiseRules(
           properties.push({ fieldPath: pointer, target: 'field.disabled' });
         } else {
           const condition = override ?? (visible ? visibility() : translate(d.disabledExpression, resolve));
-          const predicate = truth(condition);
+          const predicate = visible || override ? truth(condition) : `($string(${condition}) = "true")`;
           const template = checked(`($d := ${visible ? modeData : 'formData'}; ${predicate})`);
-          if (visible) guards.set(field, predicate);
+
           const triggers = [...dependencies].map(f => primary(f)!.pointer + '::field.value.changed');
           if (!triggers.length) triggers.push('::field.value.changed');
           const ready =
@@ -196,6 +198,11 @@ export function synthesiseRules(
             edges.some(
               e => ['onFormLoaded', 'onValueLoaded'].includes(e.event) || e.actions[0].action === 'updateVisibility'
             );
+          // updateVisibility assigns visible directly, without touching validators.
+          if (visible && edges[0]?.actions[0]?.action !== 'updateVisibility') {
+            guards.set(field, predicate);
+            if (!ready) changes.set(field, [...dependencies]);
+          }
           for (const condition of triggers) {
             const list = (item.expressions ??= []);
             list.push({
@@ -204,7 +211,7 @@ export function synthesiseRules(
                 conditionKind: 'jsonpointer',
                 condition,
                 runOnFormReady: ready,
-                runInViewMode: visible,
+                runInViewMode: visible && ready,
                 target: 'field.' + (visible ? 'visible' : 'disabled'),
                 template,
                 hasTemplate: true,
@@ -261,9 +268,41 @@ export function synthesiseRules(
   for (const f of graph.fields.values()) {
     const parents = ancestors(graph, f).filter(a => guards.has(a));
     if (!parents.length) continue;
-    const guard = parents.map(a => guards.get(a)).join(' and ');
+    const drivers = [...new Set(parents.flatMap(a => changes.get(a) ?? []))];
+    const changeDrivers = drivers.map(driver => primary(driver)!.dataModel);
+    const driverDefaults = drivers.map(driver => definition(driver).value ?? definition(driver).defaultValue ?? null);
+    const guard = parents
+      .map(a => {
+        const changed = changes.get(a);
+        const predicate = guards.get(a)!;
+        if (!changed) return predicate;
+        const fired = changed.map(driver => `$changed[${drivers.indexOf(driver)}] = true`).join(' or ') || 'false';
+        return `((${fired}) ? ${predicate} : ${definition(a).visible !== false})`;
+      })
+      .join(' and ');
+    const roleGroups = ancestors(graph, f)
+      .map(a => definition(a).roles)
+      .filter(r => Array.isArray(r) && r.length);
+    const eligibility = {
+      targetModes: f.modes,
+      ...(roleGroups.length && { roleGroups }),
+      ...(changeDrivers.length && { changeDrivers, driverDefaults }),
+    };
     const item = components.get(f.path);
     const binding = primary(f);
+    if (f.raw.class === 'ContributorField' && (definition(f).splitNames || definition(f).activeValidators != null)) {
+      for (const parent of parents) {
+        for (const [id, outcome] of graph.outcomes) {
+          if (id === parent.path + '/visibilityCriteria' || id === parent.path + '/definition/visibilityCriteria')
+            graph.outcomes.set(id, {
+              ...outcome,
+              status: 'unsupported',
+              reason: 'Contributor splitNames or activeValidators requires manual validation',
+            });
+        }
+      }
+      continue;
+    }
     if (item && binding && f.raw.class === 'ContributorField' && item.component.class === 'ReusableComponent') {
       // Merge semantics preserve validators from reusable definitions even when
       // a wrapper supplies an empty array. Materialise just this gated group,
@@ -276,18 +315,36 @@ export function synthesiseRules(
         reusableFormDefinitions
       );
       for (const child of config.componentDefinitions) {
+        if (definition(f).required && ['name', 'email'].includes(child.name)) {
+          (child.model.config ??= {}).validators ??= [];
+          child.model.config.validators.push({ class: 'required' });
+        }
         if (!child.model?.config?.validators?.length) continue;
         const dataModel = [...binding.dataModel, child.name];
-        gateValidators({ ...f, raw: {}, bindings: [{ ...binding, dataModel }] }, child, guard, form, graph);
+        gateValidators(
+          { ...f, raw: {}, bindings: [{ ...binding, dataModel }] },
+          child,
+          guard,
+          form,
+          graph,
+          eligibility
+        );
       }
     }
-    gateValidators(f, item, guard, form, graph);
+    gateValidators(f, item, guard, form, graph, eligibility);
   }
 }
 
-// Form validators receive the raw model as their root, without the event envelope.
+// Form validators evaluate the raw model, independently of UI event payloads.
 // Hoisting removes the automatic required asterisk attached to field validators.
-function gateValidators(f: LegacyField, item: Config | undefined, guard: string, form: Config, graph: LegacyFormGraph) {
+function gateValidators(
+  f: LegacyField,
+  item: Config | undefined,
+  guard: string,
+  form: Config,
+  graph: LegacyFormGraph,
+  eligibility: Config
+) {
   const d = definition(f),
     config = item?.model?.config,
     b = primary(f);
@@ -304,7 +361,10 @@ function gateValidators(f: LegacyField, item: Config | undefined, guard: string,
     try {
       if (!b?.dataModel.length || !config) throw Error();
       let test: string;
-      if (name === 'required' && !v.config?.anyOfFields) test = '$not($empty)';
+      if (name === 'required' && f.raw.class === 'ContributorField') continue;
+      if (name === 'required' && f.raw.class === 'VocabField')
+        test = '$not($empty) and ($type($v) != "object" or $count($keys($v)) > 0)';
+      else if (name === 'required' && !v.config?.anyOfFields) test = '$not($empty)';
       else if (['minLength', 'maxLength'].includes(name) && Number.isInteger(v.config?.[name]))
         test = `$empty or $not($type($v) in ["array","string"]) or $size ${name === 'minLength' ? '>=' : '<='} ${v.config[name]}`;
       else if (name === 'orcid') {
@@ -325,13 +385,26 @@ function gateValidators(f: LegacyField, item: Config | undefined, guard: string,
         const row = path.indexOf(0);
         if (row !== -1)
           return `$count($filter(${access(root, path.slice(0, row))},function($row){$not(${validate('$row', path.slice(row + 1))})})) = 0`;
-        return `($v := ${access(root, path)}; $size := $type($v) = "array" ? $count($v) : $type($v) = "string" ? $length($v) : 0; $empty := $not($exists($v)) or $v = null or ($type($v) in ["array","string"] and $size = 0); ${test})`;
+        let value = access(root, path);
+        // The v5 reusable group calls the legacy text_full_name control "name".
+        if (item?.name === 'name' && graph.fields.get(f.path)?.raw.class === 'ContributorField') {
+          const legacy = access(root, [...path.slice(0, -1), 'text_full_name']);
+          value = `($exists(${value}) ? ${value} : ${legacy})`;
+        }
+        return `($v := ${value}; $size := $type($v) = "array" ? $count($v) : $type($v) = "string" ? $length($v) : 0; $empty := $not($exists($v)) or $v = null or ($type($v) in ["array","string"] and $size = 0); ${test})`;
       }
-      const expression = checked(`($d := $; $not(${guard}) or ${validate('$d', b.dataModel)})`);
+
+      // View-only inputs have no edit-time validation. A change-only rule
+      // receives an event mask separately from the raw record.
+      if (!f.modes.includes('edit')) continue;
+      const context = eligibility.changeDrivers
+        ? '$changed := changed; $d := $exists(changed) ? current : $'
+        : '$d := $';
+      const expression = checked(`(${context}; $not(${guard}) or ${validate('$d', b.dataModel)})`);
       (form.validators ??= []).push({
         class: 'jsonata-expression',
         targetField: { dataModel: b.dataModel },
-        config: { expression, rawFormValue: true, description: name + ' when visible' },
+        config: { expression, rawFormValue: true, ...eligibility, description: name + ' when visible' },
       });
       graph.warnings.set(
         f.path + '/validators',

@@ -12,9 +12,8 @@ export function access(root: string, keys: (string | number)[]) {
     (path, key) =>
       typeof key === 'number'
         ? path + '[' + key + ']'
-        : key.includes('`')
-          ? '$lookup(' + path + ', ' + JSON.stringify(key) + ')'
-          : path + '.`' + key + '`',
+        : // JS reads a single property. JSONata's dot and $lookup both project across arrays.
+          `($base := ${path}; $type($base) = "object" ? $lookup($base, ${JSON.stringify(key)}))`,
     root
   );
 }
@@ -22,7 +21,7 @@ export function access(root: string, keys: (string | number)[]) {
 export const truth = (value: string) =>
   `($v := ${value}; $exists($v) and ($type($v) in ["array","object"] or $boolean($v)))`;
 export const includes = (value: string, needle: string) =>
-  `($collection := ${value}; $type($collection) = "array" ? (${needle} in $collection) : $type($collection) = "string" ? $contains($collection, ${needle}) : $type($collection) = "object" ? (${needle} in $each($collection,function($x){$x})) : false)`;
+  `($collection := ${value}; $type($collection) = "array" ? (${needle} in $collection) : $type($collection) = "string" ? $contains($collection, $string(${needle})) : $type($collection) = "object" ? (${needle} in $each($collection,function($x){$x})) : false)`;
 
 // Convert JSON primitives to the numeric operand of JS abstract equality.
 // An invalid numeric string must never reach JSONata's throwing $number.
@@ -66,6 +65,15 @@ export function translate(expression: string, resolve: (keys: string[]) => strin
     if (ts.isConditionalExpression(node))
       return `(${truth(emit(node.condition))} ? ${emit(node.whenTrue)} : ${emit(node.whenFalse)})`;
     if (ts.isBinaryExpression(node)) {
+      const literalOperand = (operand: Expression): boolean =>
+        ts.isParenthesizedExpression(operand)
+          ? literalOperand(operand.expression)
+          : ts.isArrayLiteralExpression(operand) || ts.isObjectLiteralExpression(operand);
+      if (
+        ['===', '!==', '==', '!='].includes(node.operatorToken.getText()) &&
+        (literalOperand(node.left) || literalOperand(node.right))
+      )
+        throw Error('Equality against array or object literals is unsupported');
       const a = emit(node.left),
         b = emit(node.right),
         op = node.operatorToken.getText();
@@ -98,6 +106,10 @@ export function translate(expression: string, resolve: (keys: string[]) => strin
     }
     if (ts.isIdentifier(node)) {
       if (node.text === 'undefined' && !keys.length) return '$lookup({}, "missing")';
+      if (keys.at(-1) === 'length') {
+        const base = resolve([node.text, ...keys.slice(0, -1)]);
+        return `($base := ${base}; $type($base) = "array" ? $count($base) : $type($base) = "string" ? $length($base) : $type($base) = "object" ? $lookup($base,"length"))`;
+      }
       return resolve([node.text, ...keys]);
     }
     throw Error('Unsupported Lodash expression');

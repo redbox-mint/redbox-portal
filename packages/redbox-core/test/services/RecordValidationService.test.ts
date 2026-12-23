@@ -2381,6 +2381,33 @@ describe('RecordValidationService', function () {
     }
   });
 
+  it('applies actor roles and edit mode to migrated root validation during saves', async function () {
+    (global as any).sails.config.validators = { definitions: formValidatorsSharedDefinitions };
+    const { MigrationV4ToV5FormConfigVisitor } = require('../../src');
+    const visitor = new MigrationV4ToV5FormConfigVisitor(require('@researchdatabox/sails-ng-common').consoleLogger);
+    const rule = {
+      required: true, visibilityCriteria: 'show',
+      subscribe: { driver: { onValueLoaded: [{ action: 'setVisibility' }] } },
+    };
+    const migrated = await visitor.start({ data: {
+      name: 'restricted',
+      fields: [
+        { class: 'TextField', definition: { name: 'driver' } },
+        { class: 'TextField', roles: ['Admin'], definition: { ...rule, name: 'privateField' } },
+        { class: 'TextField', viewOnly: true, definition: { ...rule, name: 'display' } },
+      ],
+    } });
+    for (const role of ['Guest', 'Admin']) {
+      const form = validationForm({ componentDefinitions: migrated.componentDefinitions, validators: migrated.validators });
+      const fixture = createRecordValidationFixture({ form, candidate: { metadata: { driver: 'show' } } });
+      const { constructForm: _construct, executeValidators: _execute, ...dependencies } = fixture.dependencies;
+      const result = requireResolved(await new Services.RecordValidation(dependencies).resolve({
+        ...fixture.request, actor: { authenticated: true, roles: [role] },
+      }));
+      expect(result.blockingErrors.length).to.equal(role === 'Admin' ? 1 : 0);
+    }
+  });
+
   it('keeps disabled required controls blocking without a migration validation gate', async function () {
     (global as any).sails.config.validators = { definitions: formValidatorsSharedDefinitions };
     const form = validationForm({

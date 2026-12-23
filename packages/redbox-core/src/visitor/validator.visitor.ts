@@ -1316,7 +1316,17 @@ export class ValidatorFormConfigVisitor extends FormConfigVisitor {
         (validator: FormValidatorConfig, index: number): unknown => {
           const expr = validator?.config?.['expression']?.toString() ?? '';
           const evaluate = this.jsonataEvaluatorFactory(expr);
-          return validator.config?.['rawFormValue'] === true ? () => evaluate(structuredClone(value)) : evaluate;
+          if (validator.config?.['rawFormValue'] !== true) return evaluate;
+          const drivers = validator.config['changeDrivers'] as string[][] | undefined;
+          if (!drivers) return () => evaluate(structuredClone(value));
+          // Saves carry a snapshot, so infer driver changes from persisted values
+          // (or the configured initial values for a new record).
+          const defaults = validator.config['driverDefaults'] as unknown[] | undefined;
+          const changed = drivers.map((path, index) => {
+            const previous = _get(this.previousMetadata, path, defaults?.[index]);
+            return !_isEqual(_get(value, path) ?? null, previous ?? null);
+          });
+          return () => evaluate({ current: structuredClone(value), changed });
         }
       );
 

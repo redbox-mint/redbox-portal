@@ -33,7 +33,7 @@ import {
 import { FormValidationGroupsChangeInitial } from "./form-state";
 import { VocabTreeService } from "./service/vocab-tree.service";
 import { setUpDynamicAssets } from "./helpers.spec";
-import { FormControl } from "@angular/forms";
+import { FormControl, FormGroup } from "@angular/forms";
 import { parseFormLoadConcurrency } from './form-concurrency-state';
 
 
@@ -271,6 +271,38 @@ describe('The FormService', () => {
       const actual = await service.getSuggestedValidatorSummaryErrors(mapEntry, enabledValidationGroups, validationGroups);
       expect(actual).toEqual(expected);
     });
+
+    it('keeps initial validation until the driver changes, including across group refreshes', async () => {
+      const root = new FormGroup({ driver: new FormControl('no'), target: new FormControl('') });
+      const refresh = () => service.setValidators(root, [{ class: 'jsonata-expression', config: {
+        rawFormValue: true, changeDrivers: [['driver']],
+        expression: '(changed[0] and current.driver != "yes") or current.target != ""',
+      } }], ['all'], {}, { doUpdate: true, rootForm: {} as any });
+      refresh();
+      await waitForAsyncValidation();
+      expect(root.invalid).toBeTrue();
+      root.controls.driver.setValue('other');
+      await waitForAsyncValidation();
+      expect(root.valid).toBeTrue();
+      root.controls.driver.setValue('no');
+      refresh();
+      await waitForAsyncValidation();
+      expect(root.valid).toBeTrue();
+      service.clearRootAsyncValidation(root);
+    });
+
+    for (const disabled of ['driver', 'target']) {
+      it('validates the raw root with a disabled ' + disabled, async () => {
+        const root = new FormGroup({ driver: new FormControl(true), target: new FormControl(disabled === 'target' ? 'ok' : '') });
+        root.get(disabled)!.disable();
+        service.setValidators(root, [{ class: 'jsonata-expression', config: {
+          rawFormValue: true, expression: '$not(driver = true) or target = "ok"',
+        } }], ['all'], {}, { doUpdate: true, rootForm: {} as any });
+        await waitForAsyncValidation();
+        expect(root.invalid).toBe(disabled === 'driver');
+        service.clearRootAsyncValidation(root);
+      });
+    }
 
     it('should attach jsonata-expression as a hard async validator failure', async () => {
       const control = new FormControl("hello world 2!");

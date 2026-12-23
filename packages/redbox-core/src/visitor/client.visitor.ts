@@ -1,3 +1,4 @@
+import { filterHoistedValidators } from './validator-eligibility';
 import {
   CheckboxWithDetailsComponentName,
   CheckboxWithDetailsFormComponentDefinitionOutline,
@@ -261,6 +262,7 @@ export class ClientFormConfigVisitor extends FormConfigVisitor {
     this.formMode = options.formMode ?? 'view';
     this.formModeProvided = options.formMode !== undefined;
     this.userRoles = options.userRoles ?? [];
+    filterHoistedValidators(this.clientFormConfig, this.formMode, this.userRoles);
     this.reusableFormDefs = options.reusableFormDefs ?? {};
     this.relatedViewPhase = options.deferRelatedViewTransforms ? 'defer' : undefined;
 

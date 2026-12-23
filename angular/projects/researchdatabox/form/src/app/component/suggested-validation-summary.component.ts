@@ -120,7 +120,7 @@ export class SuggestedValidationSummaryFieldComponent extends ValidationSummaryF
     if (this.formComponent?.form) {
       const formErrors = await this.formService.getCachedSuggestedValidatorComponentErrors(
         this.formComponent.form,
-        this.formService.prepareValidatorConfigs(this.formComponent.formValidators),
+        this.formService.prepareValidatorConfigs(this.formComponent.formValidators, undefined, undefined, this.formComponent.form),
         this.enabledValidationGroups,
         this.formComponent.validationGroups,
       );

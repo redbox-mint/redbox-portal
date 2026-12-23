@@ -22,6 +22,7 @@ import { Inject, Injectable, WritableSignal } from '@angular/core';
 import { AbstractControl, AsyncValidatorFn, FormArray, FormControl, FormGroup, ValidatorFn, Validators } from '@angular/forms';
 import {
   isEmpty as _isEmpty,
+  isEqual as _isEqual,
   isFinite as _isFinite,
   merge as _merge,
   set as _set,
@@ -148,6 +149,8 @@ export class FormService extends HttpClientService {
   private formCompiledItems?: Promise<DynamicScriptResponse>;
   private currentFormMode: FormModesConfig = 'edit';
   private readonly validatorConfigsByErrorKey = new WeakMap<AbstractControl, Map<string, FormValidatorConfig>>();
+  // Enabling a validation group rebuilds validators without resetting the form.
+  private readonly driverStates = new WeakMap<AbstractControl, { initial: unknown; changed: boolean }>();
   private readonly rootAsyncValidations = new WeakMap<AbstractControl, {
     validation: FormControl<unknown>;
     subscription: Subscription;
@@ -838,7 +841,9 @@ export class FormService extends HttpClientService {
 
     const originalValidators = validators ?? [];
     const rootForm = updateValueAndValidityOpts?.rootForm;
-    const prepared = this.prepareValidatorConfigs(originalValidators, mapEntry, rootForm ? rootForm.compiledItems ?? null : undefined);
+    const prepared = this.prepareValidatorConfigs(
+      originalValidators, mapEntry, rootForm ? rootForm.compiledItems ?? null : undefined, formControl
+    );
     const enabledValidators = this.validatorsSupport.enabledValidators(validationGroups ?? {}, enabledValidationGroups ?? [], prepared);
 
     // Error keys can change when a same-class rule is enabled or disabled.
@@ -1393,6 +1398,7 @@ export class FormService extends HttpClientService {
     validators: FormValidatorConfig[],
     mapEntry?: FormFieldCompMapEntry,
     rootCompiledItems?: Promise<DynamicScriptResponse> | null,
+    control?: AbstractControl,
   ): FormValidatorConfig[] {
     const prepared = validators.map(validator => ({
       ...validator,
@@ -1401,7 +1407,30 @@ export class FormService extends HttpClientService {
     this.validatorsSupport.assignJsonataEvaluators(prepared, (validator: FormValidatorConfig, index: number): unknown => {
       const expression = validator?.config?.['expression']?.toString() ?? "";
       const keys = this.getValidatorCompiledItemKeys(mapEntry, index);
+      const drivers = validator.config?.['changeDrivers'] as string[][] | undefined;
+      const sources = drivers?.map(path => {
+        const source = control?.get(path);
+        if (!source) return undefined;
+        let state = this.driverStates.get(source);
+        if (!state) {
+          state = { initial: structuredClone(source.getRawValue()), changed: false };
+          this.driverStates.set(source, state);
+        }
+        return { source, state };
+      });
       return async (value: unknown) => {
+        if (control && validator.config?.['rawFormValue'] === true) {
+          value = control.getRawValue();
+          if (sources) {
+            const changed = sources.map(entry => {
+              if (!entry) return false;
+              const { source, state } = entry;
+              state.changed ||= !_isEqual(state.initial, source.getRawValue());
+              return state.changed;
+            });
+            value = { current: value, changed };
+          }
+        }
         const compiled = rootCompiledItems === undefined ? this.formCompiledItems : rootCompiledItems;
         if (compiled && keys.length > 0) {
           try {
