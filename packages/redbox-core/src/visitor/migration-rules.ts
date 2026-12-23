@@ -140,9 +140,12 @@ export function synthesiseRules(
           if (edges.length !== 1 || action.targetProperty !== 'visible' || typeof action.fieldValue !== 'string')
             throw Error('Expected updateVisibility targeting visible with a string fieldValue');
           if (edges[0].source !== action.field) throw Error('updateVisibility source differs from action.field');
+          if (loadOnly) throw Error('Load-only updateVisibility does not react to edits');
           return includes(source(action.field), JSON.stringify(action.fieldValue));
         }
         if (edges.some(e => e.actions[0].action !== 'setVisibility')) throw Error('Mixed visibility actions');
+        if (edges.some(e => e.actions[0].returnData === true))
+          throw Error('setVisibility with returnData also assigns a value');
         if (loadOnly && keys.includes('form')) {
           const criteria = d.visibilityCriteria;
           criterion(Array.isArray(criteria) ? criteria.find(c => c.fieldName === 'form') : criteria, 'form');
@@ -214,9 +217,7 @@ export function synthesiseRules(
           const ready =
             !visible ||
             !!override ||
-            edges.some(
-              e => ['onFormLoaded', 'onValueLoaded'].includes(e.event) || e.actions[0].action === 'updateVisibility'
-            );
+            edges.some(e => ['onFormLoaded', 'onValueLoaded'].includes(e.event));
           // updateVisibility assigns visible directly, without touching validators.
           if (visible && edges[0]?.actions[0]?.action !== 'updateVisibility') {
             guards.set(field, predicate);

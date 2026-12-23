@@ -752,6 +752,32 @@ describe('FormRecordConsistencyService', function () {
         }
     });
 
+    it('compiles the remaining selector at the client index after role pruning', async function () {
+      const item = {
+        name: 'selectors',
+        componentDefinitions: [],
+        behaviours: ['first', 'second'].map((selector, index) => ({
+          name: 'disable-until-selector-' + index,
+          conditionKind: 'jsonpointer',
+          condition: '/' + selector + '::field.value.changed',
+          processors: [{ type: 'jsonataTransform', config: { template: 'formData.' + selector, hasTemplate: true } }],
+          actions: [{ type: 'setUIProperties', config: { properties: [{
+            fieldPath: '/' + selector + 'Target',
+            target: 'field.disabled',
+            targetModes: ['edit'],
+            roleGroups: index === 0 ? [['Admin']] : []
+          }] } }]
+        }))
+      } as any;
+
+      const result = await FormRecordConsistencyService.extractRawTemplates(item, 'edit', ['Guest']);
+      expect(result.filter(entry => entry.key[0] === 'behaviours' && entry.key[2] === 'processors')).to.deep.equal([{
+        key: ['behaviours', '0', 'processors', '0', 'config', 'template'],
+        kind: 'jsonata',
+        value: 'formData.second'
+      }]);
+    });
+
     it('should extract form behaviour compiled item entries before client stripping', async function () {
       const item = {
         name: 'behaviour-form',

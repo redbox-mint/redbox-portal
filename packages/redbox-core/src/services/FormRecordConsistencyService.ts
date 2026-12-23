@@ -31,6 +31,7 @@ import {firstValueFrom} from "rxjs";
 import { ValidatorFormConfigVisitor } from "../visitor/validator.visitor";
 import { DataValueFormConfigVisitor } from "../visitor/data-value.visitor";
 import { JsonTypeDefSchemaFormConfigVisitor } from "../visitor/json-type-def.visitor";
+import { filterSelectorGates } from "../visitor/validator-eligibility";
 import { TemplateFormConfigVisitor } from "../visitor/template.visitor";
 import { ConstructFormConfigVisitor } from "../visitor/construct.visitor";
 import { projectViewMetadata } from '../ViewFormMetadata';
@@ -603,6 +604,7 @@ export namespace Services {
               reusableFormDefs, branding, undefined, recordAccessContext, false, false, { existingRecordPresentation });
             // The client carrier strips behaviour templates; compile their raw definitions.
             form.behaviours = _.cloneDeep(item.behaviours);
+            filterSelectorGates(form, formMode, userRoles ?? []);
             return await new TemplateFormConfigVisitor(this.logger).start({ form });
           }
           const constructor = new ConstructFormConfigVisitor(this.logger);
@@ -626,6 +628,7 @@ export namespace Services {
 
           const form = clientForm;
           form.behaviours = rawBehaviours;
+          filterSelectorGates(form, formMode, userRoles ?? []);
 
           const visitor = new TemplateFormConfigVisitor(this.logger);
           return await visitor.start({form});
