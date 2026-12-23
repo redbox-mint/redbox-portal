@@ -358,7 +358,7 @@ describe('form-config commands', () => {
     }}]}`);
     fs.writeFileSync(overrides, JSON.stringify({version:1,acknowledgedWarnings:['/fields/0/disabled']}));
     const args = ['node', 'cli', 'migrate-form-config', '-i', input, '-o', output,
-      '--report-json', json, '--report-md', md, '--redact', '--overrides', overrides];
+      '--report-json', json, '--report-md', md, '--overrides', overrides];
     await buildProgram().parseAsync([...args, '--dry-run']);
     for (const file of [json, md, output]) expect(fs.existsSync(file)).to.equal(false);
     await buildProgram().parseAsync(args);
@@ -366,7 +366,6 @@ describe('form-config commands', () => {
     expect(report.rules[0].pointer).to.equal('/field1');
     expect(report.warnings[0].acknowledged).to.equal(true);
     expect(fs.readFileSync(md, 'utf8')).to.contain('disabledExpression');
-    for (const file of [json, md]) expect(fs.readFileSync(file, 'utf8')).not.to.contain('privateSnippet');
   });
 
   describe('migrate-form-config', () => {

@@ -120,7 +120,6 @@ export function registerMigrateFormConfigCommand(program: Command): void {
     .option('--format <name>', "The output format, either 'esm' or 'cjs'")
     .option('--report-json <path>', 'Write a structured migration report')
     .option('--report-md <path>', 'Write a Markdown migration report')
-    .option('--redact', 'Omit legacy snippets from reports')
     .option('--overrides <path>', 'Read versioned migration-overrides.json')
     .option('--accept-weakened-validation', 'Write output despite unresolved validation gaps')
     .option('--helpers', 'Use shared TypeScript expression builders in _helpers.ts')
@@ -152,7 +151,7 @@ export function registerMigrateFormConfigCommand(program: Command): void {
           .catch(error => {
             // Access checks run before synthesis, so validation overrides cannot be resolved yet.
             if (migrateVisitor.accessBlocks.length)
-              writeReport(core.migrationReport(migrateVisitor.graph, { version: 1 }, options.redact));
+              writeReport(core.migrationReport(migrateVisitor.graph, { version: 1 }));
             throw error;
           });
 
@@ -163,7 +162,7 @@ export function registerMigrateFormConfigCommand(program: Command): void {
           .map(item => item.prototype));
         assertJsonSafe(migrated.migrated, records);
         const emittedConfig = JSON.parse(JSON.stringify(migrated.migrated));
-        const report = core.migrationReport(migrateVisitor.graph, overrides, options.redact);
+        const report = core.migrationReport(migrateVisitor.graph, overrides);
         writeReport(report);
         const gaps = report.rules.filter(rule => rule.weakensValidation);
         if (gaps.length) {

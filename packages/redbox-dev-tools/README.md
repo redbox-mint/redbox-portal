@@ -267,10 +267,9 @@ Only outer `viewOnly` and `editOnly` affect modes, as in v4.6.1.
 For optional split-name contributors, a per-rule `validationOverrides` entry
 can record acceptance of validating the saved name after typing and clearing it.
 
-**Keep form migration reports private.** `migrate-form-config --redact` omits
-snippets but retains field, button and class names. For an inventory safe to
-share externally, use `migrate-audit --redact`, which outputs only allowlisted
-labels and anonymous counts.
+**Keep form migration reports private.** They include legacy snippets and field,
+button and class names. For an inventory safe to share externally, use
+`migrate-audit --redact`, which outputs only allowlisted labels and anonymous counts.
 
 #### Supply overrides
 

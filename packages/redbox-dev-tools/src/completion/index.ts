@@ -13,7 +13,7 @@ function getCompletionSpec(): CompletionSpec {
 
   const commandOptions: Record<string, string[]> = {
     'migrate-audit': ['--redact', '--output-json', '--output-md'],
-    'migrate-form-config': ['-i', '--input', '-o', '--output', '--format', '--report-json', '--report-md', '--overrides', '--redact', '--helpers', '--accept-weakened-validation'],
+    'migrate-form-config': ['-i', '--input', '-o', '--output', '--format', '--report-json', '--report-md', '--overrides', '--helpers', '--accept-weakened-validation'],
     'check': [],
     'completion': [],
     'init': [],
@@ -136,8 +136,8 @@ function generateFishCompletion(): string {
   }
   lines.push('complete -c $__rbhk_cmd -n "__fish_seen_subcommand_from migrate-form-config" -s i -l input -r');
   lines.push('complete -c $__rbhk_cmd -n "__fish_seen_subcommand_from migrate-form-config" -s o -l output -r');
-  for (const option of ['format', 'report-json', 'report-md', 'overrides', 'redact', 'helpers', 'accept-weakened-validation']) {
-    const takesValue = !['redact', 'helpers', 'accept-weakened-validation'].includes(option);
+  for (const option of ['format', 'report-json', 'report-md', 'overrides', 'helpers', 'accept-weakened-validation']) {
+    const takesValue = !['helpers', 'accept-weakened-validation'].includes(option);
     lines.push(`complete -c $__rbhk_cmd -n "__fish_seen_subcommand_from migrate-form-config" -l ${option}${takesValue ? ' -r' : ''}`);
   }
   lines.push('complete -c $__rbhk_cmd -n "__fish_seen_subcommand_from completion" -a "bash zsh fish powershell pwsh"');
