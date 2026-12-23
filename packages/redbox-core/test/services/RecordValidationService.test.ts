@@ -2404,9 +2404,11 @@ describe('RecordValidationService', function () {
       return { form: JSON.parse(JSON.stringify(form)), graph: visitor.graph };
     };
     const conditional = [
-      { class: 'TextField', definition: { name: 'driver' } },
-      { class: 'TextField', definition: { name: 'answer', required: true,
-        subscribe: { driver: { formModel_$_valueChanges: [{ action: 'setRequired' }] } } } },
+      { class: 'TextField', definition: { name: 'driver',
+        subscribe: { form: { onFormLoaded: [{ action: 'publishValueLoaded' }] } } } },
+      { class: 'TextField', definition: { name: 'answer', required: true, visibilityCriteria: 'yes',
+        subscribe: { driver: { onValueLoaded: [{ action: 'setVisibility' }],
+          formModel_$_valueChanges: [{ action: 'setVisibility' }] } } } },
     ];
     const source = await migrate('dataset-2.4-draft', [...conditional,
       { class: 'SaveButton', definition: { name: 'draft', disableValidation: true } },

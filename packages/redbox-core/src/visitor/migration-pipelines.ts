@@ -242,9 +242,6 @@ export function synthesisePipelines(
     });
   }
   const visibility = new Map<LegacyEdge, string>();
-  const required = new Map<LegacyField, { predicate: string; sources: LegacyField[] }>();
-  const timing =
-    'Change-only required rules use changed values. Verify repeated events and edits reverted to their original values.';
   for (const e of graph.edges) {
     const { target: t, actions } = e;
     if (actions.length === 1 && ['publishValueLoaded', 'updateVisibility'].includes(actions[0]?.action)) continue;
@@ -301,7 +298,7 @@ export function synthesisePipelines(
         const replacement = overrides.expressions?.[b.pointer]?.value;
         if (replacement && sources.length !== 1) throw Error('Value override requires one subscription');
         const result = replacement
-          ? { template: checked(replacement), visible: undefined, required: undefined }
+          ? { template: checked(replacement), visible: undefined }
           : compile(
               e,
               s,
@@ -310,18 +307,6 @@ export function synthesisePipelines(
               (operation, key) => checkSourceRead(s, t, components.get(s.path)?.component, operation, key),
               publish
             );
-        if (
-          result.required &&
-          (item.model.config?.validators?.some((v: Config) => v.class !== 'required') ||
-            ['pattern', 'email', 'minLength', 'maxLength'].some(k => def(t)[k]))
-        )
-          throw Error('Conditional required replaces other validators');
-        if (
-          result.required &&
-          (s.shape === 'boolean' || s.shape === 'string') &&
-          actions.some(a => a.action === 'utilityService.getPropertyFromObject')
-        )
-          throw Error('Required predicate reads a property outside the scalar source model');
         if (result.visible) {
           checkSourceRead(s, t, components.get(s.path)?.component, 'comparison');
           if (def(s).options?.some?.((o: Config) => typeof o.value === 'string' && o.value.startsWith('@')))
@@ -338,8 +323,6 @@ export function synthesisePipelines(
           throw Error('Contributor splitNames requires v4 setMissingFields');
         if (replacement) unusedValues.delete(b.pointer);
         if (result.visible) visibility.set(e, result.visible);
-        if (result.required) graph.warnings.set(t.path + '/timing', timing);
-        if (result.required) required.set(t, { predicate: result.required, sources: [s] });
         if (result.template)
           (item.expressions ??= []).push({
             name: 'populate-' + e.source + '-' + item.name,
@@ -385,7 +368,7 @@ export function synthesisePipelines(
     }
   if (unusedSources.size || unusedValues.size)
     throw Error('Unused migration overrides: ' + [...unusedSources, ...unusedValues]);
-  return { visibility, required };
+  return { visibility };
 }
 
 export function checkContributorPath(source: LegacyField, path: (string | number)[], intermediate = false) {
@@ -457,6 +440,10 @@ function translatedLiteral(value: unknown) {
   return `(${nonempty(v)} ? ${v} : ${missing})`;
 }
 
+// Both truth values can be emitted, so either static requirement can be reversed.
+// v4 retains the last event's state across saves in the same editing session.
+const sessionRequired = 'Change-only required state persists across saves in v4 and needs manual validation';
+
 function compile(
   e: LegacyEdge,
   s: LegacyField,
@@ -496,7 +483,7 @@ function compile(
   // Accumulate the return stream separately from side effects. Undefined is
   // still passed to the next action and only suppresses the final reactEvent.
   const steps = ['$v:=$input'];
-  let visible: string | undefined, required: string | undefined, side: string | undefined;
+  let visible: string | undefined, side: string | undefined;
   const pipeline = (result: string) => '(' + steps.join(';') + ';' + result + ')';
   const predicate = (result: string) => checked(`($input:=${value};${pipeline(result)})`);
   const perRow = !whole && s.shape === 'array';
@@ -524,23 +511,7 @@ function compile(
     switch (a.action) {
       case 'setRequired':
       case 'setRequiredAndClearValueOnFalse':
-        if (
-          perRow ||
-          required ||
-          publish ||
-          d.validators ||
-          !['TextField', 'TextArea'].includes(e.target.raw.class) ||
-          getter(s) ||
-          refresh(s) ||
-          a !== actions.at(-1) ||
-          side
-        )
-          throw Error('Unsupported required action scope, replacement or timing');
-        required = predicate(truth('$v'));
-        if (a.action === 'setRequiredAndClearValueOnFalse') side = pipeline(`${truth('$v')} ? ${old} : null`);
-        returns = false;
-        next = missing;
-        break;
+        throw Error(sessionRequired);
       case 'utilityService.getPropertyFromObject':
         next = sourceRead('$v', a.field);
         break;
@@ -633,7 +604,8 @@ function compile(
               side = pipeline(
                 `(${yes} and $checked ? ${translatedLiteral(prop.val)} : ${prop.clear ? '(' + yes + ' or ' + no + ' ? "" : ' + old + ')' : old})`
               );
-            else if (['visible', 'required'].includes(prop.key) && typeof prop.val === 'boolean') {
+            else if (prop.key === 'required') throw Error(sessionRequired);
+            else if (prop.key === 'visible' && typeof prop.val === 'boolean') {
               if (
                 s.shape !== 'boolean' ||
                 !Array.isArray(a.valueFalse) ||
@@ -642,11 +614,8 @@ function compile(
                 steps.length !== 4
               )
                 throw Error('Stateful setProp needs exhaustive boolean cases');
-              const test = predicate(`(${yes} and $checked ? ${prop.val} : ${!prop.val})`);
-              if (prop.key === 'visible' && !visible) visible = test;
-              else if (prop.key === 'required' && !required && !d.validators && !e.target.repeatableDescendant)
-                required = test;
-              else throw Error('Conflicting setProp effects');
+              if (visible) throw Error('Conflicting setProp effects');
+              visible = predicate(`(${yes} and $checked ? ${prop.val} : ${!prop.val})`);
             } else throw Error('Unsupported setProp key');
           }
         } else throw Error('Unsupported setProp variant');
@@ -677,13 +646,13 @@ function compile(
     visible = predicate('$v');
     returns = false;
   }
-  if ((visible || required) && (def(s).editOnly || !s.modes.includes('view')))
+  if (visible && (def(s).editOnly || !s.modes.includes('view')))
     throw Error('Mode restricted visibility or validation source');
-  if (!returns && !side && !perRow) return { visible, required };
+  if (!returns && !side && !perRow) return { visible };
   const run = pipeline('$v');
   // Append one wrapped result at a time, including when the only result is itself an array.
   const mapped = `$reduce($input,function($rows,$input){($row:=${run};${nonempty('$row')} ? $append($rows,${wrapRow('$row')}) : $rows)},[])`;
-  const result = side ?? (whole || visible || required ? run : `$type($input)="array" ? ${mapped} : ${run}`);
+  const result = side ?? (whole || visible ? run : `$type($input)="array" ? ${mapped} : ${run}`);
   // A configured lookup can populate every fieldNames key. Reject the import
   // before projecting rows if a legacy value has no migrated control.
   if (is(e.target, 'RepeatableContributor')) {
@@ -716,5 +685,5 @@ function compile(
         ? `$raw=null or ($type($raw)="array" and $raw[0]=null) ? ${old} : `
         : '';
   const template = checked(`($d:=formData;$raw:=${input};$input:=${value};$out:=${result};${guard}${assign})`);
-  return { visible, required, template };
+  return { visible, template };
 }

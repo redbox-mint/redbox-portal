@@ -1,4 +1,9 @@
-import { VALIDATION_OPERATION_NAME_PATTERN, type ValidationOperationOverride, type FormConfigFrame } from '@researchdatabox/sails-ng-common';
+import {
+  VALIDATION_OPERATION_NAME_PATTERN,
+  type ValidationOperationOverride,
+  type FormConfigFrame,
+} from '@researchdatabox/sails-ng-common';
+import { resolveOperationPolicy } from '../validation-operation-policy';
 import { LegacyFormGraph, MigrationOverrides } from './migration-contracts';
 
 type Config = Record<string, any>;
@@ -11,7 +16,7 @@ export interface MigratedWorkflowForm {
 function fullValidationGroups(form: FormConfigFrame, operation: string, groups: string[]) {
   if (!Array.isArray(groups) || !groups.length) throw Error('Full validation required for operation ' + operation);
   return groups.map(value => {
-    const group = typeof value === 'string' ? value.trim().toLowerCase() : '';
+    const group = typeof value === 'string' ? value.trim() : '';
     if (group === 'all') return group;
     if (
       !group ||
@@ -53,7 +58,7 @@ export function migrateSaveOperations(
   overrides: MigrationOverrides
 ) {
   for (const [rawName, membership] of Object.entries(overrides.validationGroups ?? {})) {
-    const name = rawName.trim().toLowerCase();
+    const name = rawName.trim();
     if (!name || ['all', 'none', '__proto__'].includes(name) || Object.hasOwn(form.validationGroups ?? {}, name))
       throw Error('Invalid validation group ' + rawName);
     if (membership !== 'all') throw Error('Full validation required for validation group ' + name);
@@ -120,6 +125,7 @@ export function migrateSaveOperations(
     if (nestedRoles) continue;
     if (step) {
       graph.transitions.set(path, {
+        buttonIssue: unsupported.join('. ') || undefined,
         roles,
         targetStep: step,
         operation: button.operation,
@@ -157,26 +163,41 @@ export function linkMigrationWorkflow(
       fullValidationGroups(form, operation, enabledValidationGroups);
       const destination = destinations[0].form;
       const warning = path + '/transition';
-      if (recordTypeOperations === undefined)
-        graph.warnings.set(warning, 'Operation ' + operation + ': record-type policy unknown; verify manually');
-      // install validates the form policy. Workflow groups take precedence over record-type groups.
-      let groups: string[] | undefined;
-      for (const layer of [recordTypeOperations, matches[0].config.recordValidation?.operations]) {
-        if (layer && Object.hasOwn(layer, operation) && layer[operation]?.enabledValidationGroups !== undefined)
-          groups = layer[operation].enabledValidationGroups;
+      // Check a prospective installation before mutating the destination.
+      const candidate = { ...destination, validationOperations: { ...destination.validationOperations } };
+      install(candidate, operation, enabledValidationGroups, roles, targetStep);
+      const { policy, diagnostics } = resolveOperationPolicy(
+        operation,
+        candidate.validationOperations,
+        recordTypeOperations,
+        matches[0].config.recordValidation?.operations
+      );
+      const id = path + '/component';
+      // Re-linking with a known policy clears only the previous policy diagnostic.
+      const diagnose = (reason: string) =>
+        graph.outcomes.set(id, {
+          status: 'unsupported',
+          reason: [transition.buttonIssue, reason].filter(Boolean).join('. '),
+        });
+      try {
+        if (!policy || diagnostics.length) throw Error(diagnostics.map(d => d.message).join(' '));
+        fullValidationGroups(destination, operation, [...policy.enabledValidationGroups]);
+        if (policy.roles?.length === 0) throw Error('No common role can perform operation ' + operation);
+        if (policy.allowedTargetSteps && !policy.allowedTargetSteps.includes(targetStep))
+          throw Error('Operation ' + operation + ' excludes target step ' + targetStep);
+      } catch (error) {
+        diagnose(String(error));
+        continue;
       }
-      if (groups !== undefined) {
-        try {
-          fullValidationGroups(destination, operation, groups);
-        } catch (error) {
-          const id = path + '/component';
-          const prior = graph.outcomes.get(id);
-          const reason = prior?.status === 'unsupported' ? prior.reason + '. ' : '';
-          graph.outcomes.set(id, { status: 'unsupported', reason: reason + String(error) });
-          continue;
-        }
+      destination.validationOperations = candidate.validationOperations;
+      if (recordTypeOperations === undefined) {
+        const reason = 'Operation ' + operation + ': record-type policy unknown; verify manually';
+        graph.warnings.set(warning, reason);
+        diagnose(reason);
+      } else {
+        graph.warnings.delete(warning);
+        if (transition.buttonIssue) diagnose('');
+        else graph.outcomes.delete(id);
       }
-      install(destination, operation, enabledValidationGroups, roles, targetStep);
-      if (recordTypeOperations !== undefined) graph.warnings.delete(warning);
     }
 }

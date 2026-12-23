@@ -12354,8 +12354,10 @@ describe('RecordsService', function () {
       ]);
       const destination = await migrate('queued-form', [
         { class: 'TextField', definition: { name: 'driver' } },
-        { class: 'TextField', definition: { name: 'title',
-          subscribe: { driver: { formModel_$_valueChanges: [{ action: 'setRequired' }] } } } },
+        { class: 'TextField', definition: {
+          name: 'title', required: true, visible: false, visibilityCriteria: 'yes',
+          subscribe: { driver: { formModel_$_valueChanges: [{ action: 'setVisibility' }] } },
+        } },
       ]);
       const queued = { name: 'queued', config: { form: 'queued-form', workflow: { stage: 'queued' } } };
       linkMigrationWorkflow([source, destination], [queued]);

@@ -1531,7 +1531,7 @@ describe('Migrate v4 to v5 Visitor', async () => {
     const migratedConfig = migratedField.component.config as Record<string, unknown>;
     expect(migratedConfig.operation).to.equal('submit');
     expect(migratedConfig.targetStep).to.equal('queued');
-    expect(migratedConfig.enabledValidationGroups).to.deep.equal(['all', 'transitiondrafttosubmitted']);
+    expect(migratedConfig.enabledValidationGroups).to.deep.equal(['all', 'transitionDraftToSubmitted']);
     expect(migratedConfig.disableWhenInvalid).to.equal(false);
     expect(migratedConfig.disableWhenPristine).to.equal(true);
     expect((migrated.componentDefinitions[1].component.config as Record<string, unknown>).disableWhenPristine).to.be

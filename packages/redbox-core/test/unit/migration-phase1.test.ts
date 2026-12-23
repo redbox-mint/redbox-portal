@@ -247,9 +247,11 @@ describe('Phase 1 behavioural migration', () => {
   it('keeps a missing defaulted driver unchanged but detects an explicit clear', async () => {
     const { form } = await migrate([
       text('driver', { value: 'yes' }),
-      text('answer', { required: true, subscribe: {
-        driver: { formModel_$_valueChanges: [{ action: 'setRequired' }] },
-      } }),
+      text('answer', {
+        required: true,
+        visibilityCriteria: 'yes',
+        subscribe: subscribe('driver', 'formModel_$_valueChanges'),
+      }),
     ]);
     assert.deepEqual(form.validators[0].config.driverDefaults, ['yes']);
     for (const clear of [false, true]) {

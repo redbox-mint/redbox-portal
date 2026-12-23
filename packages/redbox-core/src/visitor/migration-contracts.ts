@@ -79,6 +79,7 @@ function legacyShape(raw: Legacy, type: string): LegacyField['shape'] {
 }
 
 export interface MigrationTransition {
+  buttonIssue?: string;
   targetStep: string;
   operation: string;
   enabledValidationGroups: string[];

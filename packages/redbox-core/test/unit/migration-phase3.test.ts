@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { consoleLogger as logger, jsonataCompile } from '@researchdatabox/sails-ng-common';
+import { consoleLogger as logger } from '@researchdatabox/sails-ng-common';
 import {
   MigrationV4ToV5FormConfigVisitor,
   migrateFormConfigVerify,
@@ -51,23 +51,34 @@ describe('Phase 3 v4.6.1 validation and components', () => {
     const steps = [{ name: 'review', config: { form: 'dest' } }];
     linkMigrationWorkflow([source, dest], steps);
     assert([...source.graph.warnings.values()].some(w => w.includes('record-type policy unknown; verify manually')));
+    assert(
+      migrationReport(source.graph).rules.some(r => r.status === 'unsupported' && /policy unknown/.test(r.reason))
+    );
     const operations = { 'submit-review': { enabledValidationGroups: ['none'] } };
-    const config = { form: 'dest', recordValidation: { operations: {
-      'submit-review': { enabledValidationGroups: ['all'] },
-    } } };
+    const config = {
+      form: 'dest',
+      recordValidation: {
+        operations: {
+          'submit-review': { enabledValidationGroups: ['all'] },
+        },
+      },
+    };
     linkMigrationWorkflow([source, dest], [{ name: 'review', config }], operations);
+    assert(!migrationReport(source.graph).rules.some(r => /policy unknown/.test(r.reason)));
     assert(![...source.graph.warnings.keys()].some(key => key.endsWith('/transition')));
   });
   it('keeps transitions unlinked when destination overrides narrow validation', async () => {
     for (const group of [' NONE ', 'none', 'partial']) {
-      const source = await migrate([
-        { class: 'SaveButton', definition: { name: 'send', targetStep: 'review' } },
-      ]);
+      const source = await migrate([{ class: 'SaveButton', definition: { name: 'send', targetStep: 'review' } }]);
       const dest = await migrate([], { name: 'dest' });
       dest.form.validationGroups = { partial: { initialMembership: 'none' } };
       const recordValidation = { operations: { 'submit-review': { enabledValidationGroups: [group] } } };
       const config = { form: 'dest', ...(group === ' NONE ' && { recordValidation }) };
-      linkMigrationWorkflow([source, dest], [{ name: 'review', config }], group === ' NONE ' ? {} : recordValidation.operations);
+      linkMigrationWorkflow(
+        [source, dest],
+        [{ name: 'review', config }],
+        group === ' NONE ' ? {} : recordValidation.operations
+      );
       const report = migrationReport(source.graph, { version: 1 });
       assert(report.rules.some(r => r.status === 'unsupported' && /Full validation required/.test(r.reason)));
       assert(report.warnings.some(w => w.id.endsWith('/transition')));
@@ -75,51 +86,84 @@ describe('Phase 3 v4.6.1 validation and components', () => {
     }
   });
   for (const action of ['setRequired', 'setRequiredAndClearValueOnFalse']) {
-    it('matches ' + action + ' on changes', async () => {
-      const names = ['driver'];
-      const subscribe = Object.fromEntries(
-        names.map(name => [name, { formModel_$_valueChanges: [{ action, dataAsArray: true }] }])
-      );
-      const current: any = { out: 'old' };
-      const target = text('out', { required: true, subscribe, requiredIfHasValue: names });
-      const bus = { events: new Map(), pending: [] };
-      const source = new Field({ name: 'driver' }, bus);
-      const legacy = new Field(
-        {
-          ...target.definition,
-          value: 'old',
-          fieldMap: { _rootComp: { getFieldValue: (name: string) => current[name] } },
-        },
-        bus
-      );
-      const { form, report } = await migrate([...names.map(n => text(n)), target]);
-      assert(
-        report.rules.every(r => r.status === 'converted'),
-        JSON.stringify(report.rules)
-      );
-      const out = form.componentDefinitions.find((c: any) => c.name === 'out');
-      assert.deepEqual(out.model.config.validators, []);
-      const rule = form.validators[0];
-      assert.deepEqual(rule.targetField.dataModel, ['out']);
-      assert.equal(rule.config.rawFormValue, true);
-      for (const driver of [true, false, 0, '', '  ', null, [], {}, ['a'], undefined]) {
-        current.driver = driver;
-        current.out = 'old';
-        legacy.formModel.setValue('old');
-        source.setValue(driver);
-        for (const { config } of out.expressions ?? [])
-          current.out = await jsonataCompile(config.template).evaluate({ formData: current });
-        assert.deepEqual(current.out, legacy.formModel.value);
-        assert.equal(
-          await jsonataCompile(rule.config.expression).evaluate({
-            current: { ...current, out: '' },
-            changed: [true, false],
-          }),
-          !legacy.required
-        );
-      }
+    for (const required of [true, false]) {
+      it('diagnoses session state for ' + action + ' with required=' + required, async () => {
+        const subscribe = { driver: { formModel_$_valueChanges: [{ action }] } };
+        const target = text('out', { required, subscribe });
+        const bus = { events: new Map(), pending: [] };
+        const driver = new Field({ name: 'driver' }, bus);
+        const legacy = new Field(target.definition, bus);
+        driver.setValue(!required);
+        new Field({ name: 'other' }, bus).setValue('later edit');
+        assert.equal(legacy.required, !required);
+        const { form, report } = await migrate([text('driver'), target]);
+        assert(report.rules.some(r => r.status === 'unsupported' && /across saves/.test(r.reason)));
+        assert(!form.validators.length);
+        assert(!form.componentDefinitions[1].expressions?.length);
+      });
+    }
+  }
+  it('diagnoses a change-only required setProp without partially converting the pipeline', async () => {
+    const action = {
+      action: 'setProp',
+      valueTest: [true],
+      valueFalse: [false],
+      props: [
+        { key: 'visible', val: true },
+        { key: 'required', val: true },
+      ],
+    };
+    const { report, form } = await migrate([
+      { class: 'Toggle', definition: { name: 'driver', value: false } },
+      text('out', { subscribe: { driver: { formModel_$_valueChanges: [action] } } }),
+    ]);
+    assert(report.rules.some(r => r.status === 'unsupported' && /across saves/.test(r.reason)));
+    assert(!form.componentDefinitions[1].expressions?.length);
+  });
+  for (const [layer, reason] of [
+    [{ roles: ['Reviewer'] }, /common role/],
+    [{ allowedTargetSteps: ['other'] }, /excludes target step/],
+    [{ enabledValidationGroups: ['fullreview'] }, /unknown validation group/],
+    [{ enabledValidationGroups: [1] }, /malformed/],
+  ] as const) {
+    it('diagnoses impossible or invalid workflow policy ' + JSON.stringify(layer), async () => {
+      const source = await migrate([
+        { class: 'SaveButton', roles: ['Editor', 'Reviewer'], definition: { name: 'send', targetStep: 'review' } },
+      ]);
+      const dest = await migrate([], { name: 'dest' }, { version: 1, validationGroups: { fullReview: 'all' } });
+      const config = { form: 'dest', recordValidation: { operations: { 'submit-review': layer } } };
+      linkMigrationWorkflow([source, dest], [{ name: 'review', config }], { 'submit-review': { roles: ['Editor'] } });
+      const report = migrationReport(source.graph);
+      assert(report.rules.some(r => r.status === 'unsupported' && reason.test(r.reason)));
+      assert(report.warnings.some(w => w.id.endsWith('/transition')));
+      assert(!dest.form.validationOperations?.['submit-review']);
     });
   }
+  it('preserves mixed-case group names across form and workflow policy resolution', async () => {
+    const overrides = { version: 1, validationGroups: { fullReview: 'all' } };
+    const source = await migrate(
+      [
+        {
+          class: 'SaveButton',
+          definition: { name: 'send', targetStep: 'review', enabledValidationGroups: ['fullReview'] },
+        },
+      ],
+      {},
+      overrides
+    );
+    const dest = await migrate([], { name: 'dest' }, overrides);
+    const config = {
+      form: 'dest',
+      recordValidation: {
+        operations: {
+          'submit-review': { enabledValidationGroups: ['fullReview'] },
+        },
+      },
+    };
+    linkMigrationWorkflow([source, dest], [{ name: 'review', config }], {});
+    assert.deepEqual(dest.form.validationOperations['submit-review'].enabledValidationGroups, ['fullReview']);
+    assert(!migrationReport(source.graph).warnings.some(w => w.id.endsWith('/transition')));
+  });
   for (const event of ['changed', 'onValueUpdate', 'valueChanges', 'onValueChange']) {
     for (const action of ['setRequired', 'setRequiredAndClearValueOnFalse', 'setRequiredIfDependenciesHaveValue']) {
       it('ignores inactive TextField ' + event + ' for ' + action, async () => {
@@ -379,9 +423,9 @@ describe('Phase 3 v4.6.1 validation and components', () => {
     const { form } = await migrate(
       [],
       {},
-      { version: 1, validationGroups: { ' Check ': 'all' }, validationOperations: { save: [' CHECK '] } }
+      { version: 1, validationGroups: { ' Check ': 'all' }, validationOperations: { save: [' Check '] } }
     );
-    assert.deepEqual(form.validationOperations.save.enabledValidationGroups, ['check']);
+    assert.deepEqual(form.validationOperations.save.enabledValidationGroups, ['Check']);
   });
   it('keeps pristine submission enabled when removing a legacy bypass', async () => {
     const { form } = await migrate([{ class: 'SaveButton', definition: { name: 'send', isSubmissionButton: true } }], {

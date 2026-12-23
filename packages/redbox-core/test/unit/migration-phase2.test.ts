@@ -63,13 +63,6 @@ async function compare(actions: any[], values: any[], options: any = {}) {
       else formData.out = value;
     }
     assert.deepEqual(structuredClone(formData.out), legacy.formModel.value);
-    if (legacy.required !== undefined) {
-      const test = form.validators[0].config;
-      assert.equal(
-        await evaluate(test.expression, { current: { ...formData, out: '' }, changed: [true] }),
-        !legacy.required
-      );
-    }
   }
 }
 describe('Phase 2 v4.6.1 ordered subscriptions', () => {
@@ -626,7 +619,7 @@ describe('Phase 2 v4.6.1 ordered subscriptions', () => {
       old: ['old'],
     });
   });
-  it('handles setProp cases, checked values, clear and conditional validators', async () => {
+  it('handles setProp cases, checked values, clear and visibility', async () => {
     await compare(
       [{ action: 'setProp', valueCase: [{ val: 'a', set: 'A' }] }],
       ['a', 'other', { value: 'a', checked: false }]
@@ -642,10 +635,7 @@ describe('Phase 2 v4.6.1 ordered subscriptions', () => {
           action: 'setProp',
           valueTest: [true],
           valueFalse: [false],
-          props: [
-            { key: 'visible', val: true },
-            { key: 'required', val: true },
-          ],
+          props: [{ key: 'visible', val: true }],
         },
       ],
       [false, true, false],

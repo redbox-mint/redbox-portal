@@ -334,10 +334,8 @@ export function synthesiseRules(
   if (unused.size) throw Error('Unused migration overrides: ' + [...unused].join(', '));
   for (const f of graph.fields.values()) {
     const parents = ancestors(graph, f).filter(a => guards.has(a));
-    const required = pipelines.required.get(f);
-    if (!parents.length && !required) continue;
+    if (!parents.length) continue;
     const drivers = [...new Set(parents.flatMap(a => changes.get(a) ?? []))];
-    for (const source of required?.sources ?? []) if (!drivers.includes(source)) drivers.push(source);
     const changeDrivers = drivers.map(driver => primary(driver)!.dataModel);
     const driverDefaults = drivers.map(driver => {
       const item = components.get(driver.path);
@@ -403,16 +401,7 @@ export function synthesiseRules(
         );
       }
     }
-    const requiredWhen = required
-      ? '(' +
-        required.sources.map(source => '$changed[' + drivers.indexOf(source) + ']=true').join(' or ') +
-        ' ? ' +
-        required.predicate +
-        ' : ' +
-        !!definition(f).required +
-        ')'
-      : undefined;
-    gateValidators(f, item, guard, form, graph, eligibility, requiredWhen);
+    gateValidators(f, item, guard, form, graph, eligibility);
   }
 }
 
@@ -424,8 +413,7 @@ function gateValidators(
   guard: string,
   form: Config,
   graph: LegacyFormGraph,
-  eligibility: Config,
-  requiredWhen?: string
+  eligibility: Config
 ) {
   const d = definition(f),
     config = item?.model?.config,
@@ -436,7 +424,6 @@ function gateValidators(
       validators.push({ class: name, config: { [name]: d[name] } });
   }
   if (d.validators != null) validators.push(...(Array.isArray(d.validators) ? d.validators : [d.validators]));
-  if (requiredWhen && !validators.some(v => v.class === 'required')) validators.push({ class: 'required' });
   if (!validators.length) return;
   const remaining = [];
   for (const v of validators) {
@@ -483,8 +470,7 @@ function gateValidators(
       const context = eligibility.changeDrivers
         ? '$changed := changed; $d := $exists(changed) ? current : $'
         : '$d := $';
-      const active = name === 'required' && requiredWhen ? `(${guard}) and ${requiredWhen}` : guard;
-      const expression = checked(`(${context}; $not(${active}) or ${validate('$d', b.dataModel)})`);
+      const expression = checked(`(${context}; $not(${guard}) or ${validate('$d', b.dataModel)})`);
       (form.validators ??= []).push({
         class: 'jsonata-expression',
         targetField: { dataModel: b.dataModel },
