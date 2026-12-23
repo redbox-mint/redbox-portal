@@ -692,7 +692,7 @@ describe('Phase 1 behavioural migration', () => {
     }
     await assert.rejects(migrate([text('invalid', { roles: [{ value: 'Admin' }] })]), /string array/);
   });
-  it('leaves optional contributor rows blank and reports every conditional validator key', async () => {
+  it('leaves optional contributor rows blank and reports only unmapped validator keys', async () => {
     for (const required of [false, true]) {
       const { items, report } = await migrate([
         {
@@ -702,7 +702,7 @@ describe('Phase 1 behavioural migration', () => {
       ]);
       const unsupported = report.rules.find(r => r.status === 'unsupported' && r.reason.includes('role'));
       assert(unsupported);
-      if (!required) assert(unsupported.reason.includes('email'));
+      assert(!unsupported.reason.includes('email'));
       const children = items[0].component.config.componentDefinitions;
       for (const name of ['name', 'email']) {
         const child = children.find((c: any) => c.name === name);
@@ -711,6 +711,105 @@ describe('Phase 1 behavioural migration', () => {
           Number(required)
         );
       }
+    }
+  });
+  it('rejects invalid outer roles on fields and groups', async () => {
+    for (const roles of [[], 'Admin', [null], ['']]) {
+      for (const field of [
+        text('private'),
+        {
+          class: 'Container',
+          compClass: 'GenericGroupComponent',
+          definition: { name: 'group', fields: [text('private')] },
+        },
+      ])
+        await assert.rejects(migrate([{ ...field, roles }]), /Unsupported outer roles/);
+    }
+  });
+  it('reports an unmapped project role selector', async () => {
+    const { report } = await migrate([
+      { class: 'ContributorField', definition: { name: 'ci', showRole: true, roles: [{ value: 'pi' }] } },
+    ]);
+    assert(report.rules.some(r => r.status === 'unsupported' && r.reason.includes('showRole')));
+  });
+  // RepeatableContributor fields extracted verbatim from v4.6.1:form-config/<name>.js.
+  for (const [name, field] of Object.entries<any>(require('../resources/v4-migration/contributors.json'))) {
+    it('validates each optional contributor independently in ' + name, async () => {
+      const { form } = await migrate([structuredClone(field)]);
+      assert.equal(form.validators.length, 2);
+      for (const [row, valid] of [
+        [{}, true],
+        [{ name: 'Alice' }, false],
+        [{ text_full_name: 'Alice', email: '' }, false],
+        [{ name: 'Alice', email: 'bad' }, false],
+        [{ name: 'Alice', email: 'a@example.org' }, true],
+      ] as const) {
+        const results = await Promise.all(
+          form.validators.map((v: any) => jsonataCompile(v.config.expression).evaluate({ contributors: [{}, row, {}] }))
+        );
+        assert.equal(results.every(Boolean), valid, JSON.stringify(row));
+      }
+      const invalid = structuredClone(field);
+      invalid.definition.fields[0].definition.activeValidators.email = ['bogus'];
+      await assert.rejects(migrate([invalid]), /Unknown contributor validator/);
+    });
+  }
+  for (const driver of [
+    text('driver'),
+    { class: 'TextArea' },
+    { class: 'HiddenValue' },
+    { class: 'DateTime' },
+    choice({ controlType: 'radio' }),
+    choice({ controlType: 'dropdown' }),
+    {
+      class: 'VocabField',
+      compClass: 'VocabFieldComponent',
+      definition: { sourceType: 'query', vocabQueryId: 'lookup-contributor' },
+    },
+  ] as any[]) {
+    it(
+      'preserves validation on blank load/change for ' + driver.class + ' ' + (driver.definition?.controlType ?? ''),
+      async () => {
+        for (const defaultValue of [undefined, 'yes']) {
+          const definition = { ...driver.definition, name: 'driver', value: '', defaultValue, ...publishOnLoad() };
+          const legacy = new Field(definition);
+          const events: unknown[] = [];
+          for (const event of ['onValueLoaded', 'formModel.valueChanges'])
+            legacy.getEventEmitter(event, 'this').subscribe((v: unknown) => events.push(v));
+          legacy.publishValueLoaded();
+          legacy.setValue('');
+          assert.deepEqual(events, [defaultValue, '']);
+          const { items, report } = await migrate([
+            { ...driver, definition },
+            text('out', { required: true, visibilityCriteria: defaultValue, subscribe: subscribe('driver') }),
+          ]);
+          assert(
+            report.rules.some(r => r.status === 'unsupported' && /on load/.test(r.reason)),
+            JSON.stringify(report.rules)
+          );
+          assert.deepEqual(items[1].model.config.validators, [{ class: 'required' }]);
+          assert(!items[1].expressions?.length);
+          if (defaultValue) assert.equal(items[0].model.config.defaultValue, defaultValue);
+        }
+      }
+    );
+  }
+  it('matches the v4 MarkdownTextArea and Toggle constructor resets on blank loads', async () => {
+    for (const [type, reset] of [
+      ['MarkdownTextArea', ''],
+      ['Toggle', false],
+    ] as const) {
+      const definition = { name: 'driver', value: '', ...publishOnLoad() };
+      const legacy = new Field(definition);
+      // field-textfield.component.ts resets undefined to '', field-simple.ts uses options.value || false.
+      legacy.value = type === 'MarkdownTextArea' ? (legacy.value ?? '') : definition.value || false;
+      legacy.getEventEmitter('onValueLoaded', 'this').subscribe((value: unknown) => assert.equal(value, reset));
+      legacy.publishValueLoaded();
+      const { form } = await migrate([
+        { class: type, compClass: type + 'Component', definition },
+        text('out', { required: true, visibilityCriteria: reset, subscribe: subscribe('driver') }),
+      ]);
+      assert.equal(await jsonataCompile(form.validators[0].config.expression).evaluate({ driver: reset }), false);
     }
   });
   it('keeps static validation when empty text has different load and change predicates', async () => {
@@ -759,6 +858,7 @@ describe('Phase 1 behavioural migration', () => {
       },
     ]);
     for (const item of items.slice(0, 2)) assert.deepEqual(item.model.config.validators, [{ class: 'required' }]);
+    assert(!items[0].expressions?.length);
     assert.equal(report.rules.filter(r => r.kind === 'visibilityCriteria' && r.status === 'unsupported').length, 2);
   });
   it('diagnoses change-only setProp visibility on a validated target', async () => {

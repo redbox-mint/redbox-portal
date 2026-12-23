@@ -456,9 +456,15 @@ export function accountPublishers(graph: LegacyFormGraph, rules: MigrationReport
 }
 
 export function checkContributorPath(source: LegacyField, path: (string | number)[], intermediate = false) {
-  let fields = def(source).fields;
+  function children(field: Config) {
+    const fields = field.definition?.fields ?? field.fields;
+    if (/Repeatable/.test([field.class, field.compClass].join(' ')) && fields?.length === 1)
+      return fields[0].definition?.fields ?? fields[0].fields ?? fields;
+    return fields;
+  }
+  let fields = children(source.raw);
   for (const part of intermediate ? path : path.slice(0, -1)) {
-    if (typeof part === 'number') continue;
+    if (typeof part === 'number' || /^(0|[1-9]\d*)$/.test(part)) continue;
     const child = fields?.find?.((f: Config) => (f.definition?.name ?? f.name) === part);
     if (!child) return;
     if (
@@ -467,7 +473,7 @@ export function checkContributorPath(source: LegacyField, path: (string | number
       )
     )
       throw Error('Unsupported nested contributor property read through ' + part);
-    fields = child.definition?.fields ?? child.fields;
+    fields = children(child);
   }
 }
 

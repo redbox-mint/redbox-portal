@@ -2769,11 +2769,12 @@ export class MigrationV4ToV5FormConfigVisitor extends FormConfigVisitor {
       return undefined;
     }
 
+    const allowRoles = legacyRoles(field);
     const hiddenField: Record<string, unknown> = {
       class: 'HiddenValue',
       compClass: 'HiddenValueComponent',
       viewOnly: true,
-      roles: legacyRoles(field),
+      ...(allowRoles.length && { roles: allowRoles }),
       definition: {
         name: sourceName,
         type: 'hidden',
@@ -2783,7 +2784,6 @@ export class MigrationV4ToV5FormConfigVisitor extends FormConfigVisitor {
     const hiddenComponent = this.constructFormComponent(hiddenField, hiddenPath);
     this.companions.add(hiddenComponent);
     hiddenComponent.name = sourceName;
-    const allowRoles = legacyRoles(field);
     await this.enforceLegacyHiddenBindingConfig(hiddenComponent, allowRoles);
     hiddenComponent.overrides = {
       ...(hiddenComponent.overrides ?? {}),
@@ -2943,7 +2943,9 @@ export class MigrationV4ToV5FormConfigVisitor extends FormConfigVisitor {
       item.validators.push({ class: 'maxLength', config: { maxLength: definition.maxLength } });
     }
     const config = {
-      defaultValue: definition.value ?? definition.defaultValue,
+      defaultValue: definition.value === '' && definition.defaultValue != null
+        ? definition.defaultValue
+        : definition.value ?? definition.defaultValue,
     };
     // TODO: Components that are a descendant of a repeatable element template cannot have a default value.
     //       The default values should be collected and set as the element template newEntryValue.

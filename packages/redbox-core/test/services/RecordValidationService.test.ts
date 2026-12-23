@@ -2402,7 +2402,7 @@ describe('RecordValidationService', function () {
       subscribe: { driver: { ...change, onValueLoaded: [show] } },
     };
 
-    async function save(field: any, value: unknown, driver = 'hide') {
+    async function save(field: any, value: unknown, driver = 'hide', role = 'Admin', shouldBlock = true) {
       configure('enforce');
       (global as any).sails.config.validators = { definitions: formValidatorsSharedDefinitions };
       const { MigrationV4ToV5FormConfigVisitor, migrationReport } = require('../../src');
@@ -2420,14 +2420,34 @@ describe('RecordValidationService', function () {
       });
       const { constructForm: _construct, executeValidators: _execute, ...dependencies } = fixture.dependencies;
       const result = requireResolved(await new Services.RecordValidation(dependencies).resolve({
-        ...fixture.request, actor: { authenticated: true, roles: ['Admin'] },
+        ...fixture.request, actor: { authenticated: true, roles: [role] },
       }));
       expect(result.mode).to.equal('enforce');
-      expect(result.shouldBlock, JSON.stringify(result.diagnostics)).to.equal(true);
+      expect(result.shouldBlock, JSON.stringify(result.diagnostics)).to.equal(shouldBlock);
       const pointers = result.blockingErrors.map(issue => issue.pointer);
-      expect(pointers.length).to.be.greaterThan(0);
+      expect(pointers.length > 0).to.equal(shouldBlock);
       return { pointers, item: migrated.componentDefinitions[1], migrated, rules: migrationReport(visitor.graph).rules };
     }
+
+    it('enforces a restricted contributor only for eligible editors', async function () {
+      const field = { class: 'ContributorField', roles: ['Admin'], definition: { name: 'answer', required: true } };
+      await save(field, undefined, 'hide', 'Guest', false);
+      const { pointers, migrated } = await save(field, undefined);
+      expect(pointers).to.have.length(3);
+      expect(migrated.validators.map((v: any) => v.targetField.dataModel.join('/')))
+        .to.include.members(['answer', 'answer/name', 'answer/email']);
+    });
+
+    it('enforces optional contributor email only in named rows', async function () {
+      const field = {
+        class: 'RepeatableContributor', compClass: 'RepeatableContributorComponent',
+        definition: { name: 'answer', fields: [
+          { class: 'ContributorField', definition: { activeValidators: { email: ['required', 'email'] } } },
+        ] },
+      };
+      await save(field, [{}, { name: 'Alice', email: '' }]);
+      await save(field, [{}, { name: 'Alice', email: 'alice@example.org' }], 'hide', 'Admin', false);
+    });
 
     for (const [scenario, options, required] of [
       ['plain', {}, ['name', 'email']],

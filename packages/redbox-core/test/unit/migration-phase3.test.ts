@@ -140,6 +140,9 @@ describe('Phase 3 v4.6.1 validation and components', () => {
         driver.setValue(!required);
         new Field({ name: 'other' }, bus).setValue('later edit');
         assert.equal(legacy.required, !required);
+        // Reopening the same saved driver value does not replay a change event.
+        const reopened = new Field(target.definition);
+        assert.equal(reopened.required, required);
         const { form, report } = await migrate([text('driver'), target]);
         assert(report.rules.some(r => r.status === 'unsupported' && /across saves/.test(r.reason)));
         assert(!form.validators.length);

@@ -140,6 +140,34 @@ describe('Phase 2 v4.6.1 ordered subscriptions', () => {
     assert.equal(form.behaviours.length, 1);
     assert.deepEqual(form.behaviours[0].actions[1].config.properties, [{ fieldPath: '/ok' }]);
   });
+  it('reads numeric string properties as JS code units', async () => {
+    await compare([get('items.0')], [{ items: 'apple' }, { items: '😀' }, { items: 'a' }, { items: '' }]);
+  });
+  it('rejects contributor reads through a repeatable group template', async () => {
+    const row = {
+      class: 'Container',
+      compClass: 'GenericGroupComponent',
+      definition: { name: 'row', fields: [{ class: 'ContributorField', definition: { name: 'ci' } }] },
+    };
+    for (const action of [
+      get('ci.text_full_name'),
+      { ...get('0.ci.text_full_name'), dataAsArray: true },
+      { action: 'utilityService.runTemplate', template: '<%= data.ci.text_full_name %>' },
+    ]) {
+      const { rules } = await migrate([
+        {
+          class: 'RepeatableContainer',
+          compClass: 'RepeatableGroupComponent',
+          definition: { name: 'rows', fields: [row] },
+        },
+        text('out', { subscribe: { rows: { formModel_$_valueChanges: [action] } } }),
+      ]);
+      assert(
+        rules.some(r => r.status === 'unsupported' && /nested contributor/.test(r.reason)),
+        JSON.stringify(rules)
+      );
+    }
+  });
   it('rejects property and template reads through a nested contributor', async () => {
     const group = structuredClone(nested.fields[0].definition.fields[0].definition.fields[0]);
     group.definition.fields = [{ class: 'ContributorField', definition: { name: 'manager' } }];

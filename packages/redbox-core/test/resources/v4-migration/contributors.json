@@ -1,0 +1,160 @@
+{
+  "default-1.0-draft": {
+    "class": "RepeatableContributor",
+    "compClass": "RepeatableContributorComponent",
+    "definition": {
+      "name": "contributors",
+      "skipClone": [
+        "showHeader",
+        "initialValue"
+      ],
+      "forceClone": [
+        {
+          "field": "vocabField",
+          "skipClone": [
+            "injector"
+          ]
+        }
+      ],
+      "fields": [
+        {
+          "class": "ContributorField",
+          "showHeader": true,
+          "definition": {
+            "required": false,
+            "label": "@dmpt-people-tab-contributors",
+            "help": "@dmpt-people-tab-contributors-help",
+            "role": "@dmpt-people-tab-contributors-role",
+            "freeText": false,
+            "vocabId": "Parties AND repository_name:People",
+            "sourceType": "mint",
+            "fieldNames": [
+              {
+                "text_full_name": "text_full_name"
+              },
+              {
+                "full_name_honorific": "text_full_name_honorific"
+              },
+              {
+                "email": "Email[0]"
+              },
+              {
+                "given_name": "Given_Name[0]"
+              },
+              {
+                "family_name": "Family_Name[0]"
+              },
+              {
+                "honorific": "Honorific[0]"
+              },
+              {
+                "full_name_family_name_first": "dc_title"
+              }
+            ],
+            "searchFields": "autocomplete_given_name,autocomplete_family_name,autocomplete_full_name",
+            "titleFieldArr": [
+              "text_full_name"
+            ],
+            "titleFieldDelim": "",
+            "nameColHdr": "@dmpt-people-tab-name-hdr",
+            "emailColHdr": "@dmpt-people-tab-email-hdr",
+            "orcidColHdr": "@dmpt-people-tab-orcid-hdr",
+            "showRole": false,
+            "activeValidators": {
+              "email": [
+                "required",
+                "email"
+              ]
+            }
+          }
+        }
+      ]
+    }
+  },
+  "dataRecord-1.0-draft": {
+    "class": "RepeatableContributor",
+    "compClass": "RepeatableContributorComponent",
+    "definition": {
+      "name": "contributors",
+      "skipClone": [
+        "showHeader",
+        "initialValue"
+      ],
+      "forceClone": [
+        {
+          "field": "vocabField",
+          "skipClone": [
+            "injector"
+          ]
+        }
+      ],
+      "fields": [
+        {
+          "class": "ContributorField",
+          "showHeader": true,
+          "definition": {
+            "required": false,
+            "label": "@dmpt-people-tab-contributors",
+            "help": "@dmpt-people-tab-contributors-help",
+            "role": "@dmpt-people-tab-contributors-role",
+            "freeText": false,
+            "vocabId": "Parties AND repository_name:People",
+            "sourceType": "mint",
+            "fieldNames": [
+              {
+                "text_full_name": "text_full_name"
+              },
+              {
+                "full_name_honorific": "text_full_name_honorific"
+              },
+              {
+                "email": "Email[0]"
+              },
+              {
+                "given_name": "Given_Name[0]"
+              },
+              {
+                "family_name": "Family_Name[0]"
+              },
+              {
+                "honorific": "Honorific[0]"
+              },
+              {
+                "full_name_family_name_first": "dc_title"
+              }
+            ],
+            "searchFields": "autocomplete_given_name,autocomplete_family_name,autocomplete_full_name,autocomplete_full_name_honorific",
+            "titleFieldArr": [
+              "text_full_name"
+            ],
+            "titleFieldDelim": "",
+            "nameColHdr": "@dmpt-people-tab-name-hdr",
+            "emailColHdr": "@dmpt-people-tab-email-hdr",
+            "orcidColHdr": "@dmpt-people-tab-orcid-hdr",
+            "publish": {
+              "onValueUpdate": {
+                "modelEventSource": "valueChanges"
+              }
+            },
+            "activeValidators": {
+              "email": [
+                "required",
+                "email"
+              ]
+            }
+          }
+        }
+      ],
+      "subscribe": {
+        "rdmpGetter": {
+          "onValueUpdate": [
+            {
+              "action": "utilityService.getPropertyFromObject",
+              "field": "contributors"
+            }
+          ]
+        }
+      }
+    }
+  }
+}

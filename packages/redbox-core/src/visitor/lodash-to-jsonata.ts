@@ -11,11 +11,12 @@ export function checked(template: string) {
 export const jsLength = (v: string) =>
   String.raw`($length(${v}) + $count($match(${v}, /[\uD800-\uDBFF][\uDC00-\uDFFF]/)))`;
 
+// A non-Unicode regex reads UTF-16 code units, including individual surrogate halves.
 export function access(root: string, keys: (string | number)[]) {
   return keys.reduce<string>(
     (path, key) =>
       typeof key === 'number' || /^(0|[1-9]\d*)$/.test(key)
-        ? `($base := ${path}; $type($base) = "array" ? $base[${key}] : $type($base) = "object" ? $lookup($base,"${key}"))`
+        ? String.raw`($base := ${path}; $type($base) = "string" ? $match($base, /[\s\S]/)[${key}].match : $type($base) = "array" ? $base[${key}] : $type($base) = "object" ? $lookup($base,"${key}"))`
         : // JS reads a single property. JSONata's dot and $lookup both project across arrays.
           `($base := ${path}; $type($base) = "object" ? $lookup($base, ${JSON.stringify(key)}))`,
     root
