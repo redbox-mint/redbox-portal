@@ -298,8 +298,9 @@ export function synthesisePipelines(
     const owned = rules.filter(r =>
       [t.path, t.path + '/definition'].some(p => r.id.startsWith(p + '/subscribe/' + e.source + '/' + e.event + '/'))
     );
+    const hasValueOverride = t.bindings.some(b => !b.companion && overrides.expressions?.[b.pointer]?.value);
     if (
-      t.bindings.some(b => !b.companion && overrides.expressions?.[b.pointer]?.value) &&
+      hasValueOverride &&
       actions.some(
         a =>
           ['setRequired', 'setRequiredAndClearValueOnFalse', 'setRequiredIfDependenciesHaveValue'].includes(a.action) ||
@@ -308,9 +309,11 @@ export function synthesisePipelines(
     )
       throw Error('Value override would discard the conditional required predicate for ' + t.name);
     try {
-      actions.forEach(a => checkActionOptions(a));
-      if (actions.length === 1 && ['publishValueLoaded', 'updateVisibility'].includes(actions[0]?.action)) continue;
-      if (actions.length === 1 && actions[0]?.action === 'setVisibility' && !actions[0].returnData) continue;
+      if (!hasValueOverride || getter(t) || refresh(t)) {
+        actions.forEach(a => checkActionOptions(a));
+        if (actions.length === 1 && ['publishValueLoaded', 'updateVisibility'].includes(actions[0]?.action)) continue;
+        if (actions.length === 1 && actions[0]?.action === 'setVisibility' && !actions[0].returnData) continue;
+      }
       if (getter(t) || refresh(t)) related(e);
       else {
         const s = resolve(e),

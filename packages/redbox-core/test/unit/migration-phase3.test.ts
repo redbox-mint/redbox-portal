@@ -16,6 +16,17 @@ async function migrate(fields: any[], options: any = {}, overrides: any = { vers
   return { form, graph: visitor.graph, report: migrationReport(visitor.graph, overrides) };
 }
 describe('Phase 3 v4.6.1 validation and components', () => {
+  it('replaces unsupported subscription actions and rejects unused value overrides', async () => {
+    const out = text('out', { subscribe: { driver: { formModel_$_valueChanges: [{ action: 'custom' }] } } });
+    const value = 'formData.driver';
+    const overrides = { version: 1, expressions: { '/out': { value } } };
+    const original = await migrate([text('driver'), out]);
+    assert(original.report.rules.some(r => r.id.includes('/subscribe/driver/') && r.status === 'unsupported'));
+    const { form, report } = await migrate([text('driver'), out], {}, overrides);
+    assert(report.rules.some(r => r.id.includes('/subscribe/driver/') && r.status === 'overridden'));
+    assert.equal(form.componentDefinitions[1].expressions[0].config.template, value);
+    await assert.rejects(migrate([text('driver'), text('out')], {}, overrides), /Unused migration overrides/);
+  });
   it('rejects value overrides that would discard required side effects', async () => {
     for (const action of [
       { action: 'setRequiredAndClearValueOnFalse' },
