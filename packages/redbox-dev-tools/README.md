@@ -249,11 +249,20 @@ has a legacy ID, a v5 component pointer (`null` if unmapped), and a status.
 - `unsupported` means manual work remains. Follow the report's suggested fix.
 
 If a rule has `weakensValidation: true`, migration exits unsuccessfully and
-lists the affected rule IDs before writing any files. Replace the missing checks
+withholds the form and helper files. Requested JSON and Markdown reports are
+still written unless you use `--dry-run`. Markdown marks each gap with
+`[weakens validation]`. The check includes descendants of skipped containers,
+omissions, class mappings and unknown subscription actions. Structural and
+expression overrides cannot resolve missing validation. Replace the missing checks
 and document each replacement in `migration-overrides.json`. The override records
 your decision and adds no validation code. Unknown or stale IDs are rejected.
 For a draft only, `--accept-weakened-validation` writes the files with a warning
 and leaves the unresolved flags in the report.
+
+Outer `needsEditAccess` has no equivalent in migrated forms. Migration stops
+even with `--accept-weakened-validation`. Explicitly omit the protected field
+or its container and restore access controls before deployment. Only outer
+`viewOnly` and `editOnly` affect modes, as in v4.6.1.
 
 **Keep form migration reports private.** `migrate-form-config --redact` omits
 snippets but retains field, button and class names. For an inventory safe to

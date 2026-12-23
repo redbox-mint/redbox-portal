@@ -155,6 +155,36 @@ describe('form-config commands', () => {
     require('node:assert/strict').deepEqual(verified, emitted);
   });
 
+  it('refuses to write when source validation is lost or edit access cannot be enforced', function () {
+    this.timeout(60000);
+    const input = path.join(tempRoot, 'legacy.js');
+    const output = path.join(tempRoot, 'output.ts');
+    const overrides = path.join(tempRoot, 'overrides.json');
+    const child = { class: 'TextField', definition: { name: 'answer', required: true } };
+    const parent = (type: string, fields = [child]) => ({ class: type, definition: { name: 'group', fields } });
+    const omit = { omissions: ['/fields/0'] };
+    for (const [field, options, error] of [
+      ...['CustomTabs', 'Unknown', 'AsynchField', 'RecordPermissionsField', 'TabOrAccordionContainer']
+        .map(type => [parent(type), {}, '/fields/0/definition/fields/0/component']),
+      [parent('RepeatableContainer', [child, { ...child, definition: { ...child.definition, name: 'second' } }]), {}, '/fields/0/definition/fields/1/component'],
+      [child, omit, '/fields/0/component'],
+      [parent('Container'), omit, '/fields/0/definition/fields/0/component'],
+      [child, { classes: { TextField: 'HtmlRaw' } }, '/fields/0/component'],
+      [{ ...child, class: 'WorkspaceSelectorField' }, {}, '/fields/0/component'],
+      [{ ...child, needsEditAccess: true }, {}, 'needsEditAccess'],
+    ] as any[]) {
+      fs.writeFileSync(input, 'module.exports = ' + JSON.stringify({ name: 'sample', fields: [field] }));
+      fs.writeFileSync(overrides, JSON.stringify({ version: 1, ...options }));
+      const result = spawnSync(process.execPath, ['-r', require.resolve('ts-node/register'),
+        path.join(packageRoot, 'src/cli.ts'), 'migrate-form-config', '-i', input, '-o', output, '--overrides', overrides,
+        ...(field.needsEditAccess ? ['--accept-weakened-validation'] : [])],
+        { encoding: 'utf8', env: { ...process.env, TS_NODE_TRANSPILE_ONLY: 'true' } });
+      expect(result.status, field.class).to.equal(1);
+      expect(result.stderr, field.class).to.include(error);
+      expect(fs.existsSync(output)).to.equal(false);
+    }
+  });
+
   it('blocks unresolved validation gaps before writing and supports both explicit escape routes', async function () {
     this.timeout(20000);
     const input = path.join(tempRoot, 'legacy.js');
@@ -168,13 +198,15 @@ describe('form-config commands', () => {
     ]}`);
     const run = (...args: string[]) => spawnSync(process.execPath, ['-r', require.resolve('ts-node/register'),
       path.join(packageRoot, 'src/cli.ts'), 'migrate-form-config', '--helpers',
-      '-i', input, '-o', output, '--report-json', report, ...args], {
+      '-i', input, '-o', output, '--report-json', report, '--report-md', report + '.md', ...args], {
       encoding: 'utf8', env: { ...process.env, TS_NODE_TRANSPILE_ONLY: 'true' }
     });
     const blocked = run();
     expect(blocked.status).to.equal(1);
     expect(blocked.stderr).to.include(id).and.include('migration-overrides.json');
-    expect(fs.readdirSync(tempRoot)).to.deep.equal(['legacy.js']);
+    expect(fs.readdirSync(tempRoot).sort()).to.deep.equal(['legacy.js', 'report.json', 'report.json.md']);
+    expect(fs.readFileSync(report + '.md', 'utf8')).to.include('[weakens validation]');
+    expect(JSON.parse(fs.readFileSync(report, 'utf8')).rules[0].weakensValidation).to.equal(true);
     const accepted = run('--accept-weakened-validation');
     expect(accepted.status, accepted.stderr).to.equal(0);
     expect(accepted.stderr).to.include('WARNING: WEAKENED VALIDATION');
@@ -219,7 +251,7 @@ describe('form-config commands', () => {
       {class:'PageTitle',definition:{name:'omit'}}
     ]}`);
     fs.writeFileSync(overrides, JSON.stringify({version:1,classes:{Custom:'TextField'},fields:{'/fields/1':'renamed'},
-      omissions:['/fields/3'], expressions:{'/renamed':{disabled:'true'},'/out':{value:'formData.driver'}},
+      omissions:['/fields/3'], validationOverrides:{'/fields/2/definition/subscribe/driver/formModel_$_valueChanges/0':'Reviewed custom action'}, expressions:{'/renamed':{disabled:'true'},'/out':{value:'formData.driver'}},
       validationGroups:{custom:'all'},validationOperations:{check:['custom']}}));
     const files = ['default.ts', 'builders.ts'].map(name => path.join(tempRoot,name));
     for (const file of files) {

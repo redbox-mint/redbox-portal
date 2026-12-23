@@ -399,7 +399,7 @@ export function synthesiseRules(
     }
   }
   // FieldBase replaces the target validators on each event. Only hoist when both events agree.
-  const requiredSubscribers = new Set<LegacyField>();
+  const carried = new Set<LegacyField>();
   for (const [target, driver] of pipelines.requiredPairs) {
     const item = components.get(target.path)!;
     const source = primary(driver)!;
@@ -413,6 +413,7 @@ export function synthesiseRules(
         graph.edges.some(e => e.target === driver && !loadPublishers.includes(e)) ||
         !components.get(driver.path)?.model ||
         [target, driver].some(f => graph.outcomes.get(f.path + '/component')?.status === 'unsupported') ||
+        !isEmpty(definition(target).activeValidators) ||
         fieldValidators(target, item).some(v => v.class !== 'required')
       )
         throw Error('Conditional required needs a reliable load publisher and no other validators');
@@ -438,7 +439,7 @@ export function synthesiseRules(
       }
       (item.model.config ??= {}).validators = [];
       (form.validators ??= []).push(...pending);
-      requiredSubscribers.add(target);
+      carried.add(target);
       for (const r of subscriptions)
         graph.outcomes.set(r.id, { status: 'converted', reason: 'Required on load and change' });
     } catch (err) {
@@ -453,7 +454,7 @@ export function synthesiseRules(
       !recipients.length ||
       recipients.some(
         e =>
-          !requiredSubscribers.has(e.target) &&
+          !carried.has(e.target) &&
           (!visibilitySubscribers.has(e.target) || e.actions.length !== 1 || e.actions[0]?.action !== 'setVisibility')
       )
     )
@@ -503,13 +504,7 @@ export function synthesiseRules(
     const item = components.get(f.path),
       binding = primary(f),
       d = definition(f);
-    if (
-      !item?.model &&
-      graph.outcomes.get(f.path + '/component')?.status === 'unsupported' &&
-      (fieldValidators(f, item).length || d.activeValidators)
-    )
-      graph.validationGaps.add(f.path);
-    if (!item || !binding || requiredSubscribers.has(f)) continue;
+    if (!item || !binding || carried.has(f)) continue;
     const guard = guards.get(f)?.predicate;
     const eligibility = eligibilityFor(graph, f);
     const contributor = f.raw.class === 'ContributorField';
@@ -530,11 +525,11 @@ export function synthesiseRules(
       }
     }
     const targets: { field: LegacyField; config: Config; item: Config }[] = [];
-    if (
-      f.raw.class === 'ContributorField' &&
+    const expandContributor =
+      contributor &&
       item.component.class === 'ReusableComponent' &&
-      (guard || restricted || d.required || d.activeValidators)
-    ) {
+      (guard || restricted || fieldValidators(f, item).length || d.activeValidators);
+    if (expandContributor) {
       const [group] = reusable.applyOverridesReusable(JSON.parse(JSON.stringify([item])), reusableFormDefinitions);
       Object.assign(item, group, { constraints: item.constraints });
       if (item.model) {
@@ -548,12 +543,19 @@ export function synthesiseRules(
         reusableFormDefinitions
       );
       const remaining = new Set(Object.keys(d.activeValidators ?? {}));
+      if (d.splitNames && !d.required && remaining.size)
+        graph.warnings.set(
+          f.path + '/splitNames',
+          'In v4, typing and clearing a split name keeps validation active for the session. Migrated checks use the saved name.'
+        );
       for (const child of config.componentDefinitions) {
         if (!child.model) continue;
         const model = (child.model.config ??= {});
         const key = child.name === 'name' ? 'text_full_name' : child.name;
         const configured = d.activeValidators?.[key];
-        const custom = d.required ? configured : undefined;
+        // Reusable controls include email and ORCID checks even when absent in v4.
+        model.validators = d.required && key === 'email' ? [{ class: 'email' }] : [];
+        const custom = d.required || configured === null ? configured : undefined;
         if (custom === null || (Array.isArray(custom) && custom.every(name => typeof name === 'string'))) {
           remaining.delete(key);
           model.validators = (custom ?? []).map((name: string) => ({ class: name }));
@@ -597,14 +599,24 @@ export function synthesiseRules(
         );
       }
     } else if (f.raw.class === 'ContributorField' && item.component.class === 'ReusableComponent') {
+      graph.warnings.set(
+        f.path + '/validators',
+        'Reusable contributor adds email and ORCID validation absent in v4. Review these stronger checks.'
+      );
       item.component.config.componentDefinitions[0].constraints = item.constraints;
     } else if (item.model) {
       const config = (item.model.config ??= {});
       config.validators = fieldValidators(f, item);
       targets.push({ field: f, item, config });
     }
+    if (targets.length && (expandContributor || (!contributor && isEmpty(d.activeValidators)))) carried.add(f);
     if (issues.length) graph.outcomes.set(f.path + '/component', { status: 'unsupported', reason: issues.join('. ') });
-    if (restricted)
+    // Even when visibility fails, objectRequired must reject empty vocabulary objects and scalars.
+    if (
+      restricted ||
+      (f.raw.class === 'VocabField' &&
+        targets.some(t => t.config.validators.some((v: Config) => (v.class ?? v) === 'required')))
+    )
       staticChecks.set(f, () => {
         const checks: Config[] = [];
         if (targets.every(t => gateValidators(t.field, t.item, 'true', checks, graph, eligibility))) {
@@ -614,7 +626,12 @@ export function synthesiseRules(
           graph.validationGaps.add(f.path);
           graph.outcomes.set(f.path + '/component', {
             status: 'unsupported',
-            reason: [...issues, 'Restricted contributor validation requires manual migration'].join('. '),
+            reason: [
+              ...issues,
+              restricted
+                ? 'Restricted contributor validation requires manual migration'
+                : 'Vocabulary validation requires manual migration',
+            ].join('. '),
           });
         }
       });
@@ -662,6 +679,19 @@ export function synthesiseRules(
       );
     }
   }
+  // Account for source fields that traversal skipped, including descendants of omitted containers.
+  for (const field of graph.fields.values()) {
+    const d = definition(field);
+    if (carried.has(field) || (!fieldValidators(field, undefined).length && isEmpty(d.activeValidators))) continue;
+    graph.validationGaps.add(field.path);
+    const id = field.path + '/component';
+    graph.outcomes.set(id, {
+      status: 'unsupported',
+      reason: [graph.outcomes.get(id)?.reason, 'Missing validation for ' + (field.name ?? field.raw.class)]
+        .filter(Boolean)
+        .join('. '),
+    });
+  }
 }
 
 function fieldValidators(f: LegacyField, item: Config | undefined) {
@@ -703,7 +733,7 @@ function gateValidators(
       if (!b?.dataModel.length || !config) throw Error();
       let test: string;
       if (name === 'required' && f.raw.class === 'VocabField')
-        test = '$not($empty) and ($type($v) != "object" or $count($keys($v)) > 0)';
+        test = '$type($v) = "object" ? $count($keys($v)) > 0 : $size > 0';
       else if (name === 'required' && !v.config?.anyOfFields) test = '$not($empty)';
       else if (['minLength', 'maxLength'].includes(name) && Number.isInteger(v.config?.[name]))
         test = `$empty or $not($type($v) in ["array","string"]) or $size ${name === 'minLength' ? '>=' : '<='} ${v.config[name]}`;
@@ -735,8 +765,13 @@ function gateValidators(
         let rowTest = test;
         if (whenNamed) {
           const parent = path.slice(0, -1);
-          const keys = definition(graph.fields.get(f.path)!).splitNames
-            ? ['given_name', 'family_name']
+          const contributor = definition(graph.fields.get(f.path)!);
+          const keys = contributor.splitNames
+            ? [
+                'given_name',
+                'family_name',
+                ...(contributor.freeText && !contributor.forceLookupOnly ? [] : ['text_full_name']),
+              ]
             : ['name', 'text_full_name'];
           const named = keys
             .map(key => {

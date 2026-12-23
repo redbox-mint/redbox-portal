@@ -732,6 +732,11 @@ export class MigrationV4ToV5FormConfigVisitor extends FormConfigVisitor {
     for (const path of [...Object.keys(this.overrides.fields ?? {}), ...(this.overrides.omissions ?? [])])
       if (!this.graph.fields.has(path)) throw Error('Unknown legacy field ' + path);
     for (const { path, raw } of this.graph.fields.values()) {
+      if (raw.needsEditAccess && !this.overrides.omissions?.some(id => path === id || path.startsWith(id + '/')))
+        throw Error(
+          'Unsupported needsEditAccess at ' + path +
+          '. Explicitly omit the protected field or its container to prevent unauthorised access.'
+        );
       const field = _get(this.v4FormConfig, path.slice(1).split('/')) as any;
       const alias = Object.hasOwn(this.overrides.classes ?? {}, raw.class)
         ? this.overrides.classes![raw.class]
@@ -763,9 +768,14 @@ export class MigrationV4ToV5FormConfigVisitor extends FormConfigVisitor {
 
     migrateSaveOperations(this.graph, this.migratedFields, this.v5FormConfig, this.overrides);
     for (const { path, raw } of this.graph.fields.values()) {
-      if (['ContributorField', 'RepeatableContributor'].includes(raw.class) || isEmpty(raw.definition?.roles)) continue;
       const id = path + '/component';
-      const reason = 'Unsupported definition.roles ignored for access. Only outer roles restrict access';
+      if (this.overrides.omissions?.includes(path) && !this.graph.validationGaps.has(path)) continue;
+      const issues = ['viewOnly', 'editOnly'].filter(key => Object.hasOwn(raw.definition ?? {}, key))
+        .map(key => 'Unsupported definition.' + key + ' ignored. Only outer mode flags apply');
+      if (!['ContributorField', 'RepeatableContributor'].includes(raw.class) && !isEmpty(raw.definition?.roles))
+        issues.push('Unsupported definition.roles ignored for access. Only outer roles restrict access');
+      if (!issues.length) continue;
+      const reason = issues.join('. ');
       this.graph.outcomes.set(id, {
         status: 'unsupported',
         reason: [this.graph.outcomes.get(id)?.reason, reason].filter(Boolean).join('. '),
@@ -2674,8 +2684,8 @@ export class MigrationV4ToV5FormConfigVisitor extends FormConfigVisitor {
     // Set the constraints
     currentData.constraints = {};
 
-    const editOnly = field?.editOnly === true || definition?.editOnly === true;
-    const viewOnly = field?.viewOnly === true || definition?.viewOnly === true;
+    const editOnly = field?.editOnly === true;
+    const viewOnly = field?.viewOnly === true;
     if (editOnly || viewOnly) {
       currentData.constraints.allowModes = [];
       if (editOnly) {
@@ -2773,7 +2783,7 @@ export class MigrationV4ToV5FormConfigVisitor extends FormConfigVisitor {
       ['h1', 'h2', 'h3', 'h4', 'h5', 'h6'].includes(sourceType) &&
       sourceName.length > 0 &&
       (sourceValue === undefined || sourceValue === null || sourceValue === '') &&
-      (field?.viewOnly === true || definition?.viewOnly === true);
+      field?.viewOnly === true;
     if (!isLegacyHeadingTextBlock && !isLegacyLinkValue) {
       return undefined;
     }

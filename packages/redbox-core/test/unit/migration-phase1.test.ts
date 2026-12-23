@@ -170,7 +170,7 @@ describe('Phase 1 behavioural migration', () => {
     const group = structuredClone(fixtures.nested.fields[0].definition.fields[0].definition.fields[0]);
     group.roles = ['Researcher'];
     group.definition.fields = [{ ...text('restricted', rule), roles: ['Admin'] }];
-    const { form } = await migrate([text('driver', publishOnLoad()), group, text('view', { ...rule, viewOnly: true })]);
+    const { form } = await migrate([text('driver', publishOnLoad()), group, { ...text('view', rule), viewOnly: true }]);
     for (const userRoles of [['Guest'], ['Admin'], ['Researcher'], ['Admin', 'Researcher']]) {
       const constructed = await new ConstructFormConfigVisitor(logger).start({
         data: structuredClone(form),
@@ -436,7 +436,7 @@ describe('Phase 1 behavioural migration', () => {
       },
     ]);
     const expression = jsonataCompile(form.validators[0].config.expression);
-    for (const term of [{}, { label: 'value' }])
+    for (const term of [{}, false, 0, true, 1, [], ['term'], '', 'text', { label: 'value' }])
       for (const driver of [true, false])
         assert.equal(await expression.evaluate({ term, driver }), !driver || !_.isEmpty(term));
   });
@@ -931,7 +931,7 @@ describe('Phase 1 behavioural migration', () => {
     ]);
     assert.equal(items[1].component.class, 'GroupComponent');
     assert.deepEqual(items[1].model.config.validators, []);
-    assert.equal(form.validators.length, 5);
+    assert.equal(form.validators.length, 4);
     const group = form.validators.find((v: any) => v.targetField.dataModel.length === 1);
     for (const driver of [true, false])
       assert.equal(await jsonataCompile(group.config.expression).evaluate({ driver }), !driver);
@@ -957,16 +957,15 @@ describe('Phase 1 behavioural migration', () => {
         assert.equal(results.every(Boolean), !driver || !!((ci.name ?? ci.text_full_name) && ci.email));
       }
     }
-    for (const name of ['email', 'orcid']) {
-      const validator = form.validators.find((v: any) => v.targetField.dataModel[1] === name);
-      const expression = jsonataCompile(validator.config.expression);
-      const shared: any = formValidatorsSharedDefinitions.find(v => v.class === name);
-      const validate = shared.create({ class: name, message: shared.message });
-      for (const value of ['', 'bad', 'test@example.org', '0000-0002-1825-0097', '0000000218250098']) {
-        const ci = { [name]: value };
-        assert.equal(await expression.evaluate({ driver: false, ci }), true);
-        assert.equal(await expression.evaluate({ driver: true, ci }), validate({ value }) === null);
-      }
+    assert(!form.validators.some((v: any) => v.targetField.dataModel[1] === 'orcid'));
+    const email = form.validators.find((v: any) => v.targetField.dataModel[1] === 'email');
+    const expression = jsonataCompile(email.config.expression);
+    const shared: any = formValidatorsSharedDefinitions.find(v => v.class === 'email');
+    const validate = shared.create({ class: 'email', message: shared.message });
+    for (const value of ['', 'bad', 'test@example.org']) {
+      const ci = { email: value };
+      assert.equal(await expression.evaluate({ driver: false, ci }), true);
+      assert.equal(await expression.evaluate({ driver: true, ci }), validate({ value }) === null);
     }
     const { items: plain } = await migrate([{ class: 'ContributorField', definition: { name: 'ci' } }]);
     assert.equal(plain[0].component.class, 'ReusableComponent');

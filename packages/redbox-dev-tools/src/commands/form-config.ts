@@ -71,7 +71,7 @@ function markdown(report: import('@researchdatabox/redbox-core').MigrationReport
   const { portal, sailsNgCommon } = report.minimumVersions;
   return [
     '# Migration report', '', `Minimum portal ${portal}, sails-ng-common ${sailsNgCommon}`, '',
-    ...report.rules.map(rule => `- **${rule.status}** \`${rule.id}\` → \`${rule.pointer ?? 'unmapped'}\` — ${rule.reason}. ${rule.recipe}` +
+    ...report.rules.map(rule => `- **${rule.status}**${rule.weakensValidation ? " [weakens validation]" : ""} \`${rule.id}\` → \`${rule.pointer ?? 'unmapped'}\` — ${rule.reason}. ${rule.recipe}` +
       (rule.snippet ? '\n    ' + rule.snippet : '')),
     ...report.warnings.map(w => `- ${w.acknowledged ? 'Acknowledged' : 'Warning'} \`${w.id}\` — ${w.message}`), ''
   ].join('\n');
@@ -148,8 +148,15 @@ export function registerMigrateFormConfigCommand(program: Command): void {
           .map(item => item.prototype));
         assertJsonSafe(migrated.migrated, records);
         const emittedConfig = JSON.parse(JSON.stringify(migrated.migrated));
-        await core.migrateFormConfigVerify(emittedConfig, migrationLogger);
         const report = core.migrationReport(migrateVisitor.graph, overrides, options.redact);
+        const helperPath = path.join(path.dirname(outputPath), '_helpers.ts');
+        checkMigrationPaths([
+          inputPath, options.overrides, outputPath, migrated.helperSource && helperPath, options.reportJson, options.reportMd
+        ].filter(Boolean));
+        if (!globalOptions.dryRun) {
+          if (options.reportJson) atomicWrite(path.resolve(options.reportJson), JSON.stringify(report, null, 2) + '\n');
+          if (options.reportMd) atomicWrite(path.resolve(options.reportMd), markdown(report));
+        }
         const gaps = report.rules.filter(rule => rule.weakensValidation);
         if (gaps.length) {
           const details = gaps.map(rule => `  ${rule.id} — ${rule.reason}`).join('\n');
@@ -157,18 +164,13 @@ export function registerMigrateFormConfigCommand(program: Command): void {
           if (!options.acceptWeakenedValidation) throw Error(message + ' Refusing to write output.');
           console.warn('WARNING: ' + message + ' Writing output with unresolved validation gaps.');
         }
-        const helperPath = path.join(path.dirname(outputPath), '_helpers.ts');
-        checkMigrationPaths([
-          inputPath, options.overrides, outputPath, migrated.helperSource && helperPath, options.reportJson, options.reportMd
-        ].filter(Boolean));
+        await core.migrateFormConfigVerify(emittedConfig, migrationLogger);
         const review = report.rules.filter(rule => ['unsupported', 'best-effort'].includes(rule.status)).length;
         if (review || report.warnings.some(w => !w.acknowledged)) console.warn(`${review} legacy rules need review. Check warnings. Use --report-json or --report-md for details.`);
         if (globalOptions.dryRun) {
           console.log('[dry-run] Migration completed; no file written.');
         } else {
           if (migrated.helperSource) writeMigrationHelper(helperPath, migrated.helperSource);
-          if (options.reportJson) atomicWrite(path.resolve(options.reportJson), JSON.stringify(report, null, 2) + '\n');
-          if (options.reportMd) atomicWrite(path.resolve(options.reportMd), markdown(report));
           atomicWrite(outputPath, migrated.tsContent);
           console.log(`✅ Wrote migrated form config: ${outputPath}`);
         }

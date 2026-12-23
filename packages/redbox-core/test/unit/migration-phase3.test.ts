@@ -16,6 +16,53 @@ async function migrate(fields: any[], options: any = {}, overrides: any = { vers
   return { form, graph: visitor.graph, report: migrationReport(visitor.graph, overrides) };
 }
 describe('Phase 3 v4.6.1 validation and components', () => {
+  it('classifies indexed actions, property writes and unknown validation effects', async () => {
+    const actions = [
+      { action: 'setRequiredCustom' },
+      { action: 'enableValidators' },
+      { action: 'toggleConditionalValidation' },
+      { action: 'custom' },
+      ...['required', 'validators'].flatMap(key => [
+        { action: 'setProp', props: { first: { key } } },
+        { action: 'setAnotherProperty', propertyPath: key },
+      ]),
+    ];
+    const { report } = await migrate([
+      text('source'),
+      text('out', {
+        subscribe: { source: { formModel_$_valueChanges: { ...actions } } },
+      }),
+    ]);
+    assert.equal(report.rules.filter(r => r.weakensValidation).length, actions.length);
+    const inactive = await migrate([
+      text('source'),
+      text('out', {
+        subscribe: { source: { onValueUpdate: [{ action: 'setProp', props: { x: { key: 'required' } } }] } },
+      }),
+    ]);
+    assert(inactive.report.rules.some(r => !r.weakensValidation && /Inactive in v4/.test(r.reason)));
+  });
+  it('preserves omissions with inner roles and allows explicit omission of protected fields', async () => {
+    const field = { ...text('private', { roles: ['Admin'] }), needsEditAccess: true };
+    await assert.rejects(migrate([field]), /needsEditAccess/);
+    const { report } = await migrate([field], {}, { version: 1, omissions: ['/fields/0'] });
+    assert.equal(report.rules[0].status, 'overridden');
+  });
+  it('warns about split-name session state and accepts removed optional validators', async () => {
+    const { report } = await migrate([
+      {
+        class: 'ContributorField',
+        definition: {
+          name: 'person',
+          splitNames: true,
+          activeValidators: { email: ['required'] },
+        },
+      },
+      { class: 'ContributorField', definition: { name: 'other', activeValidators: { email: null } } },
+    ]);
+    assert(report.warnings.some(w => w.message.includes('session')));
+    assert(!report.rules.some(r => r.weakensValidation));
+  });
   it('replaces unsupported subscription actions and rejects unused value overrides', async () => {
     const out = text('out', { subscribe: { driver: { formModel_$_valueChanges: [{ action: 'custom' }] } } });
     const value = 'formData.driver';
@@ -23,7 +70,7 @@ describe('Phase 3 v4.6.1 validation and components', () => {
     const original = await migrate([text('driver'), out]);
     assert(original.report.rules.some(r => r.id.includes('/subscribe/driver/') && r.status === 'unsupported'));
     const { form, report } = await migrate([text('driver'), out], {}, overrides);
-    assert(report.rules.some(r => r.id.includes('/subscribe/driver/') && r.status === 'overridden'));
+    assert(report.rules.some(r => r.id.includes('/subscribe/driver/') && r.weakensValidation));
     assert.equal(form.componentDefinitions[1].expressions[0].config.template, value);
     await assert.rejects(migrate([text('driver'), text('out')], {}, overrides), /Unused migration overrides/);
   });
@@ -51,7 +98,10 @@ describe('Phase 3 v4.6.1 validation and components', () => {
       form.componentDefinitions[2].expressions.map((e: any) => e.config.target),
       ['model.value', 'field.visible']
     );
-    for (const r of report.rules) assert.equal(r.status, r.id.includes('/driver/') ? 'overridden' : 'converted');
+    for (const r of report.rules) {
+      if (r.id.endsWith('/driver/formModel_$_valueChanges/0')) assert(r.weakensValidation);
+      else assert.equal(r.status, r.id.includes('/driver/') ? 'overridden' : 'converted');
+    }
   });
   it('rejects value overrides that would discard required side effects', async () => {
     for (const action of [
@@ -64,6 +114,14 @@ describe('Phase 3 v4.6.1 validation and components', () => {
         /Value override would discard the conditional required predicate/
       );
     }
+  });
+  it('names both dependencies when the form event cannot be resolved', async () => {
+    const out = text('endDate', {
+      requiredIfHasValue: ['startDate', 'endDate'],
+      subscribe: { form: { onValueChange: [{ action: 'setRequiredIfDependenciesHaveValue' }] } },
+    });
+    const { report } = await migrate([text('startDate'), out]);
+    assert(report.rules.some(r => r.weakensValidation && r.reason.includes('requiredIfHasValue: startDate, endDate')));
   });
   it('diagnoses previous-parent timing even with matching dependency subscriptions', async () => {
     const out = text('out', {

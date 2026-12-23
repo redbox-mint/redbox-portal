@@ -13,8 +13,11 @@ export const publishesChanges = (source: LegacyField, event: string) =>
   (controlChanges(event) ||
     (event === 'onValueUpdate' && def(source).publish?.onValueUpdate?.modelEventSource === 'valueChanges'));
 
+class InactiveSubscription extends Error {}
+
 export function checkChangeSource(source: LegacyField, event: string, visibility: boolean) {
-  if (!publishesChanges(source, event)) throw Error('Inactive in v4: no matching change publisher for ' + event);
+  if (!publishesChanges(source, event))
+    throw new InactiveSubscription('Inactive in v4: no matching change publisher for ' + event);
   if (def(source).options?.some?.((o: Config) => typeof o.value === 'string' && o.value.startsWith('@')))
     throw Error('Translated option values cannot be compared without resolving translation keys');
   if (visibility && event === 'onValueUpdate')
@@ -29,9 +32,7 @@ function groupRows(config: Config, old: string) {
   // Container.setValue patches the surviving row. addElem creates every child control afresh.
   const group = config.fields?.[0];
   const children: Config[] = (group?.definition ?? group)?.fields ?? [];
-  const controls = children.filter(
-    child => !child.viewOnly && !child.definition?.viewOnly && (child.definition ?? child).controlType !== 'none'
-  );
+  const controls = children.filter(child => !child.viewOnly && (child.definition ?? child).controlType !== 'none');
   if (!controls.length) throw Error('Missing repeatable group controls');
   const entries = controls.map(child => {
     const { name } = child.definition ?? child;
@@ -150,7 +151,7 @@ const actionOptions: Record<string, string[]> = {
 
 export function checkActionOptions(a: Config, criterion = false) {
   const allowed = actionOptions[a?.action];
-  if (!Array.isArray(allowed)) throw Error('Unsupported action ' + a?.action);
+  if (!Array.isArray(allowed)) throw Error('Unsupported action ' + (a?.action ?? '(missing method)'));
   const common = criterion
     ? ['action', 'type', 'fieldName', 'passCriteria', 'includeFieldInFnCall']
     : ['action', 'dataAsArray'];
@@ -450,7 +451,13 @@ export function synthesisePipelines(
             : { status: 'converted', reason: 'Ordered subscription pipeline' }
         );
     } catch (err) {
-      for (const r of owned) graph.outcomes.set(r.id, { status: 'unsupported', reason: String(err) });
+      if (err instanceof InactiveSubscription) for (const rule of owned) graph.inactiveSubscriptions.add(rule.id);
+      const dependencies = def(t).requiredIfHasValue;
+      const detail =
+        actions.some(a => a.action === 'setRequiredIfDependenciesHaveValue') && Array.isArray(dependencies)
+          ? ' (requiredIfHasValue: ' + dependencies.join(', ') + ')'
+          : '';
+      for (const r of owned) graph.outcomes.set(r.id, { status: 'unsupported', reason: String(err) + detail });
     }
   }
   if (unusedSources.size || unusedValues.size)
@@ -768,8 +775,7 @@ function compile(
     visible = predicate('$v');
     returns = false;
   }
-  if (visible && (def(s).editOnly || !s.modes.includes('view')))
-    throw Error('Mode restricted visibility or validation source');
+  if (visible && !s.modes.includes('view')) throw Error('Mode restricted visibility or validation source');
   if (!returns && !side && !perRow) return { visible };
   const run = pipeline('$v');
   // Append one wrapped result at a time, including when the only result is itself an array.

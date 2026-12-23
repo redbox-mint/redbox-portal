@@ -2430,6 +2430,33 @@ describe('RecordValidationService', function () {
 
     // Extracted from v4.6.1 form-config/publication/tab-{citation,submit}-1.0.js.
     const publication = require('../resources/v4-migration/publication.json');
+    it('keeps required checks for inner mode flags', async function () {
+      for (const flag of ['viewOnly', 'editOnly']) {
+        const { rules, item } = await save({ class: 'TextField', definition: {
+          name: 'answer', required: true, [flag]: true, ...conditional,
+        } }, '', 'show');
+        expect(item.constraints.allowModes ?? []).to.be.empty;
+        expect(rules.some((r: any) => r.status === 'unsupported' && r.reason.includes('definition.' + flag))).to.equal(true);
+      }
+    });
+
+    it('enforces vocabulary objectRequired with and without a working visibility guard', async function () {
+      for (const extra of [{}, conditional, { ...conditional, subscribe: { driver: change } }]) {
+        const field = { class: 'VocabField', compClass: 'VocabFieldComponent', definition: {
+          name: 'answer', required: true, sourceType: 'query', vocabQueryId: 'lookup-contributor', ...extra,
+        } };
+        for (const term of [{}, false, 0, [], '', { label: 'term' }, ['term'], 'term'])
+          await save(field, term, 'show', 'Admin', require('lodash').isEmpty(term));
+      }
+    });
+
+    it('checks legacy full names on lookup rows and permits stock creator ORCID text', async function () {
+      const creators = structuredClone(publication.creators);
+      await save(creators, [{ given_name: 'Jane', email: 'j@example.org', orcid: 'legacy' }], 'hide', 'Admin', false);
+      delete creators.definition.fields[0].definition.freeText;
+      await save(creators, [{ text_full_name: 'Jane Doe', email: '' }]);
+    });
+
     it('ignores inner roles for Guest and Admin saves', async function () {
       for (const role of ['Guest', 'Admin']) {
         const { item, rules } = await save({ class: 'TextField', definition: {

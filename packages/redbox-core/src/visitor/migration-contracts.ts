@@ -1,3 +1,4 @@
+import { map, toPath } from 'lodash';
 import { z } from 'zod';
 
 const text = z.string().min(1);
@@ -88,6 +89,39 @@ export interface MigrationTransition {
   roles?: string[];
 }
 
+function actionList(value: any): Legacy[] {
+  return map(value, (a: Legacy) =>
+    a?.action === 'setProp' && a.props ? { ...a, props: map(a.props, prop => prop) } : (a ?? {})
+  );
+}
+
+function validationRisk(a: Legacy, inactive: boolean) {
+  if (a?.action === 'setProp') {
+    const keys = a.props?.map((p: Legacy) => p?.key) ?? [];
+    return keys.includes('validators') || (keys.includes('required') && !inactive);
+  }
+  if (a?.action === 'setAnotherProperty')
+    return toPath(a.propertyPath).some(key => key === 'required' || key === 'validators');
+  // Unknown methods can change validation too. Only exempt known non-validation actions.
+  return ![
+    'publishValueLoaded',
+    'publishMetadata',
+    'getRelatedRecordId',
+    'updateVisibility',
+    'setVisibility',
+    'setValue',
+    'reset',
+    'recordSelected',
+    'updateTitle',
+    'utilityService.getPropertyFromObject',
+    'utilityService.getPropertyFromObjectConcat',
+    'utilityService.getPropertyFromObjectMapping',
+    'utilityService.concatenate',
+    'utilityService.getMergedObjectArrayAsArray',
+    'utilityService.runTemplate',
+  ].includes(a?.action);
+}
+
 export interface LegacyEdge {
   source: string;
   target: LegacyField;
@@ -98,6 +132,7 @@ export interface LegacyEdge {
 // Preserve the original definition, including ordered actions, publish maps, roles,
 // validation flags and own properties whose values cannot round-trip through JSON.
 export class LegacyFormGraph {
+  readonly inactiveSubscriptions = new Set<string>();
   readonly validationGaps = new Set<string>();
   readonly transitions = new Map<string, MigrationTransition>();
   readonly outcomes = new Map<string, Pick<MigrationReport['rules'][number], 'status' | 'reason'>>();
@@ -120,7 +155,7 @@ export class LegacyFormGraph {
       const type = [raw.class, raw.compClass].join(' ');
       const modes = parentModes.filter(mode => {
         const flag = mode === 'view' ? 'editOnly' : 'viewOnly';
-        return !raw[flag] && !d[flag];
+        return !raw[flag];
       });
       const field: LegacyField = {
         modes,
@@ -143,7 +178,7 @@ export class LegacyFormGraph {
       for (const owner of [raw, d]) {
         for (const [source, events] of Object.entries(owner.subscribe ?? {})) {
           for (const [event, actions] of Object.entries(events ?? {})) {
-            this.edges.push({ source, target: field, event, actions: Array.isArray(actions) ? actions : [actions] });
+            this.edges.push({ source, target: field, event, actions: actionList(actions) });
           }
         }
       }
@@ -225,15 +260,12 @@ export function migrationReport(
       function add(kind: MigrationReport['rules'][number]['kind'], suffix: string, value: unknown) {
         const id = prefix + '/' + kind + suffix;
         const action = value as Legacy;
+        const outcome = graph.outcomes.get(id);
         const risky =
           kind === 'subscribe'
-            ? ['setRequired', 'setRequiredAndClearValueOnFalse', 'setRequiredIfDependenciesHaveValue'].includes(
-                action?.action
-              ) ||
-              (action?.action === 'setProp' &&
-                Array.isArray(action.props) &&
-                action.props.some((p: Legacy) => p?.key === 'required'))
+            ? validationRisk(action, graph.inactiveSubscriptions.has(id))
             : kind === 'component' && graph.validationGaps.has(path);
+        const gap = risky && (kind === 'component' || outcome?.status !== 'converted');
         rules.push({
           id,
           kind,
@@ -245,21 +277,19 @@ export function migrationReport(
             : repeatableDescendant
               ? 'Repeatable row scope requires review'
               : 'Behavioural equivalence has not been established',
-          ...graph.outcomes.get(id),
-          ...(risky &&
-            (graph.outcomes.get(id)?.status ?? 'unsupported') === 'unsupported' && {
-              weakensValidation: true as const,
-            }),
-          recipe: ['converted', 'overridden'].includes(graph.outcomes.get(id)?.status ?? '')
-            ? 'Verify the generated rule against saved records and edit events.'
-            : {
-                component:
-                  'Implement an equivalent v5 control or map a supported legacy class in overrides.classes and verify its data model.',
-                subscribe: 'Rebuild the ordered actions in a form behaviour and test each event in edit and view.',
-                publish: 'Map the published fields into a JSONata transform and check each subscriber.',
-                visibilityCriteria: 'Add a field.visible expression and gate all affected validators at form level.',
-                disabledExpression: 'Add a field.disabled expression and test server validation on save.',
-              }[kind],
+          ...outcome,
+          ...(gap && { status: 'unsupported' as const, weakensValidation: true as const }),
+          recipe:
+            !gap && ['converted', 'overridden'].includes(outcome?.status ?? '')
+              ? 'Verify the generated rule against saved records and edit events.'
+              : {
+                  component:
+                    'Implement an equivalent v5 control or map a supported legacy class in overrides.classes and verify its data model.',
+                  subscribe: 'Rebuild the ordered actions in a form behaviour and test each event in edit and view.',
+                  publish: 'Map the published fields into a JSONata transform and check each subscriber.',
+                  visibilityCriteria: 'Add a field.visible expression and gate all affected validators at form level.',
+                  disabledExpression: 'Add a field.disabled expression and test server validation on save.',
+                }[kind],
         });
       }
       if (prefix === path && graph.outcomes.has(path + '/component')) add('component', '', raw.class);
@@ -270,9 +300,7 @@ export function migrationReport(
       for (const [source, events] of Object.entries(owner.subscribe ?? {})) {
         if (!Object.keys(events ?? {}).length) add('subscribe', '/' + source, events);
         for (const [event, actions] of Object.entries(events ?? {})) {
-          (Array.isArray(actions) && actions.length ? actions : [actions]).forEach((action, i) =>
-            add('subscribe', `/${source}/${event}/${i}`, action)
-          );
+          actionList(actions).forEach((action, i) => add('subscribe', `/${source}/${event}/${i}`, action));
         }
       }
       if (Object.hasOwn(owner, 'disabledExpression'))
