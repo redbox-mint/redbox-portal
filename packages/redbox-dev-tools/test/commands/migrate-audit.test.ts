@@ -233,6 +233,22 @@ describe('migrate-audit', function () {
     assert.equal(audit([root]).expanded['action.setProp'], 1);
   });
 
+  it('checks all report destinations before replacing any file', () => {
+    const source = path.join(root, 'index.js');
+    const original = fs.readFileSync(source);
+    fs.linkSync(source, path.join(root, '.hardlink'));
+    fs.symlinkSync(root, path.join(root, '.alias'), 'dir');
+    fs.symlinkSync('missing', path.join(root, '.link'));
+    for (const output of ['index.js', '.hardlink', '.link', 'report', '.alias/report']) {
+      const result = cli('--output-json', 'report', '--output-md', output);
+      assert.equal(result.status, 1, output);
+      assert.equal(fs.existsSync(path.join(root, 'report')), false);
+      assert.deepEqual(fs.readFileSync(source), original);
+      assert.equal(fs.existsSync(path.join(root, 'missing')), false);
+      assert.equal(fs.readlinkSync(path.join(root, '.link')), 'missing');
+    }
+  });
+
   it('limits redacted argument diagnostics to the audit command', () => {
     const form = rawCli('migrate-form-config', '--redact');
     assert.equal(form.status, 1);
@@ -249,13 +265,15 @@ describe('migrate-audit', function () {
       ['migrate-audit', '--output-json', '--redact'],
       ['migrate-audit', '--output-json', '--redact', '--output-json', 'PrivateReport.json'],
       ['migrate-audit', '--output-md', '--PrivatePath', '--redact'],
+      ['migrate-form-config', '--PrivateOption', 'migrate-audit', '--redact'],
+      ['--PrivateOption=/clients/Acme', 'PrivateValue', 'migrate-audit', '--redact'],
       ['--PrivateOption', 'migrate-audit', '--redact'],
       ['migrate-audit', '--redact', '--root=--PrivatePath']
     ]) {
       const result = rawCli(...args);
       assert.equal(result.status, 1, args.join(' '));
       assert.equal(result.stdout, '');
-      assert.doesNotMatch(result.stderr, /Private/);
+      assert.equal(result.stderr.trim(), 'Invalid migration audit arguments.');
     }
     assert.deepEqual(snapshot(), before);
   });

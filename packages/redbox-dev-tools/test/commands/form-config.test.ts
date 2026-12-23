@@ -323,6 +323,18 @@ describe('form-config commands', () => {
   });
 
   describe('migrate-data-classification', () => {
+    it('rejects an output hard-linked to the input', async () => {
+      const input = path.join(tempRoot, 'input.js');
+      const output = path.join(tempRoot, 'output.ts');
+      fs.copyFileSync(inputLegacyDataClassifyDefFormPath, input);
+      fs.linkSync(input, output);
+      await require('node:assert/strict').rejects(
+        buildProgram().parseAsync(['node', 'cli', 'migrate-data-classification', '-i', input, '-o', output]),
+        /Unexpected process\.exit\(1\)/
+      );
+      expect(fs.statSync(output).ino).to.equal(fs.statSync(input).ino);
+    });
+
     it('should migrate a legacy data classification and write question tree config TS output', async () => {
       const program = buildProgram();
       const outputPath = path.join(tempRoot, 'fixture-migrate-question-tree.ts');

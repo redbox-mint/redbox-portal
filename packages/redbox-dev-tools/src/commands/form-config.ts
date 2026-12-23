@@ -21,9 +21,9 @@ function canonicalDirectory(directory: string): string {
   }
 }
 
-function checkMigrationPaths(files: string[]) {
+export function checkMigrationPaths(files: string[], inputs: string[] = []) {
   const seen = new Set<string>();
-  for (const file of files) {
+  function check(file: string, remember: boolean) {
     const absolute = path.resolve(file);
     const canonical = path.join(canonicalDirectory(path.dirname(absolute)), path.basename(absolute));
     // Also protect new files on case-insensitive volumes, before they have inodes.
@@ -33,11 +33,14 @@ function checkMigrationPaths(files: string[]) {
       if (entry) keys.push(`${entry.dev}:${entry.ino}`);
     }
     if (keys.some(key => seen.has(key))) throw Error('Input, output and report paths must be distinct');
-    keys.forEach(key => seen.add(key));
+    if (remember) keys.forEach(key => seen.add(key));
   }
+  for (const file of files) check(file, true);
+  // Scanned inputs may alias each other across overlapping audit roots.
+  for (const input of inputs) check(input, false);
 }
 
-function atomicWrite(destination: string, content: string) {
+export function atomicWrite(destination: string, content: string) {
   fs.mkdirSync(path.dirname(destination), { recursive: true });
   const temporary = destination + '.' + randomUUID() + '.tmp';
   try {
@@ -149,6 +152,7 @@ export function registerMigrateDataClassificationCommand(program: Command): void
         console.log(`\n🛠️  Migrating data classification to question tree to ${outputFormat} format: ${inputPath} -> ${outputPath}\n`);
 
         const migrateVisitor = new core.MigrationV4ToV5FormConfigVisitor(migrationLogger);
+        checkMigrationPaths([inputPath, outputPath]);
         const migrated = core.migrateDataClassification(migrateVisitor, inputPath, outputFormat);
 
         await core.migrateFormConfigVerify(migrated.formConfig, migrationLogger);

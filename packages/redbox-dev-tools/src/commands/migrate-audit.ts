@@ -1,3 +1,4 @@
+import { atomicWrite, checkMigrationPaths } from './form-config';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { createHash } from 'node:crypto';
@@ -269,7 +270,7 @@ const excluded = new Set(['node_modules', 'dist', 'coverage', 'build', 'test', '
 const script = /\.[cm]?[jt]s$/;
 const formFile = /(?:^|\/)(?:[\w-]+-)?form-config\//;
 
-export function audit(roots: string[], redact = false) {
+export function audit(roots: string[], redact = false, inputs?: string[]) {
   const ts: typeof TS = require('typescript');
   const label = labels(redact);
   const inventory = counts(), errors = counts(), unique = counts(), expanded = counts();
@@ -295,6 +296,7 @@ export function audit(roots: string[], redact = false) {
           const stat = fs.lstatSync(absolute);
           if (stat.isDirectory()) { walk(file); continue; }
           if (!stat.isFile()) continue;
+          inputs?.push(absolute);
           if (file.startsWith('views/')) add(inventory, 'views');
           if (file.endsWith('.scss')) add(inventory, 'scss');
           if (!script.test(file) && !/\.(ejs|html|hbs|txt|tpl|scss|json|lodash|md)$/.test(file)) continue;
@@ -448,34 +450,34 @@ export function registerAudit(program: Command) {
             command.error('Invalid migration audit arguments.');
           }
         }
-        const report = audit(hooks.length ? hooks : [globals.root ?? '.'], options.redact);
+        const outputs = [options.outputJson, options.outputMd].filter(Boolean).map(file => path.resolve(file));
+        const inputs = outputs.length && !globals.dryRun ? [] : undefined;
+        const report = audit(hooks.length ? hooks : [globals.root ?? '.'], options.redact, inputs);
         if (globals.dryRun) {
           if (options.outputJson) process.stdout.write(JSON.stringify(report, null, 2) + '\n');
           if (options.outputMd || !options.outputJson) process.stdout.write(markdown(report));
           return;
         }
-        if (options.outputJson) fs.writeFileSync(options.outputJson, JSON.stringify(report, null, 2) + '\n');
-        if (options.outputMd) fs.writeFileSync(options.outputMd, markdown(report));
+        if (inputs) {
+          for (const output of outputs) {
+            // Preserve the audit requirement that report directories already exist.
+            fs.realpathSync(path.dirname(output));
+            if (fs.lstatSync(output, { throwIfNoEntry: false })?.isSymbolicLink()) throw Error('Symlink destination');
+          }
+          checkMigrationPaths(outputs, inputs);
+        }
+        if (options.outputJson) atomicWrite(path.resolve(options.outputJson), JSON.stringify(report, null, 2) + '\n');
+        if (options.outputMd) atomicWrite(path.resolve(options.outputMd), markdown(report));
         if (!options.outputJson && !options.outputMd) process.stdout.write(markdown(report));
       } catch {
         console.error('Migration audit failed. Check input and output permissions.');
         process.exitCode = 1;
       }
     });
-  if (process.argv.includes('--redact')) {
+  // Malformed global options can prevent Commander from reaching the audit command.
+  const args = process.argv.slice(2);
+  if (args.includes('--redact') && args.includes(command.name())) {
     const writeErr = () => process.stderr.write('Invalid migration audit arguments.\n');
-    // Commander reports malformed global options on the parent before dispatch.
-    const args = process.argv.slice(2);
-    for (let i = 0; i < args.length; i++) {
-      const arg = args[i];
-      if (program.options.some(option => option.required && (option.long === arg || option.short === arg))) {
-        i++;
-        continue;
-      }
-      if (arg.startsWith('-')) continue;
-      if (arg === command.name()) program.configureOutput({ writeErr });
-      break;
-    }
-    command.configureOutput({ writeErr });
+    for (const parser of [program, ...program.commands]) parser.configureOutput({ writeErr });
   }
 }
