@@ -73,7 +73,7 @@ async function migrate(fields: any[], overrides: any = { version: 1 }) {
   await migrateFormConfigVerify(structuredClone(form), logger);
   return { form, items: form.componentDefinitions, report: migrationReport(v.graph) };
 }
-async function viewOf(form: any, record: any) {
+async function viewOf(form: any, record: any, userRoles = ['Admin']) {
   const constructed = await new ConstructFormConfigVisitor(logger).start({
     data: structuredClone(form),
     formMode: 'view',
@@ -83,7 +83,7 @@ async function viewOf(form: any, record: any) {
   return (await new ClientFormConfigVisitor(logger).start({
     form: constructed,
     formMode: 'view',
-    userRoles: ['Admin'],
+    userRoles,
     reusableFormDefs: reusableFormDefinitions,
   })) as any;
 }
@@ -154,6 +154,14 @@ describe('Phase 1 behavioural migration', () => {
         !published
       );
     }
+  });
+  it('excludes edit-only links from Guest view metadata', async () => {
+    const { form } = await migrate([
+      { class: 'LinkValueComponent', editOnly: true, definition: { name: 'secret' } },
+      text('public'),
+    ]);
+    const saved = { secret: 'private', public: 'visible' };
+    assert.deepEqual(projectViewMetadata(saved, await viewOf(form, saved, ['Guest'])), { public: 'visible' });
   });
   it('uses only outer roles for access', async () => {
     const { items, report } = await migrate([{ ...text('secret', { roles: ['Admin'] }), roles: ['Guest'] }]);
@@ -646,7 +654,7 @@ describe('Phase 1 behavioural migration', () => {
     for (const node of [accordion, panelView, panelView.component.config.componentDefinitions[0]])
       assert.equal(node.expressions[0].config.runInViewMode, true);
     assert(!form.validators?.length);
-    assert(report.rules.some(r => r.status === 'unsupported' && /Repeatable visibility/.test(r.reason)));
+    assert(report.rules.some(r => r.weakensValidation && /Repeatable visibility/.test(r.reason)));
     assert(!items[2].expressions?.length);
     for (const Container of [Field, Field.RepeatableContainer]) {
       const child = new Field({ name: 'entry', validators: ['required'] });

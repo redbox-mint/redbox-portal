@@ -543,11 +543,12 @@ export function synthesiseRules(
         reusableFormDefinitions
       );
       const remaining = new Set(Object.keys(d.activeValidators ?? {}));
-      if (d.splitNames && !d.required && remaining.size)
-        graph.warnings.set(
-          f.path + '/splitNames',
-          'In v4, typing and clearing a split name keeps validation active for the session. Migrated checks use the saved name.'
+      if (d.splitNames && !d.required && remaining.size) {
+        graph.validationGaps.add(f.path);
+        issues.push(
+          'Typing and clearing a split name keeps validation active for the v4 session. Migrated checks use the saved name.'
         );
+      }
       for (const child of config.componentDefinitions) {
         if (!child.model) continue;
         const model = (child.model.config ??= {});

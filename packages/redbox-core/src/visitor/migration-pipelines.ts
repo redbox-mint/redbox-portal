@@ -1,4 +1,12 @@
-import { LegacyField, LegacyEdge, LegacyFormGraph, MigrationReport } from './migration-contracts';
+import {
+  adjustsRange,
+  legacyModes,
+  mutableTemplate,
+  LegacyField,
+  LegacyEdge,
+  LegacyFormGraph,
+  MigrationReport,
+} from './migration-contracts';
 import { access, checked, interpolate, translate, truth } from './lodash-to-jsonata';
 
 type Config = Record<string, any>;
@@ -16,8 +24,18 @@ export const publishesChanges = (source: LegacyField, event: string) =>
 class InactiveSubscription extends Error {}
 
 export function checkChangeSource(source: LegacyField, event: string, visibility: boolean) {
-  if (!publishesChanges(source, event))
-    throw new InactiveSubscription('Inactive in v4: no matching change publisher for ' + event);
+  if (!publishesChanges(source, event)) {
+    // Only ordinary controls without a publisher can be proven silent.
+    const dead =
+      event === 'onValueUpdate' &&
+      !source.publishesValueUpdate &&
+      ['TextField', 'TextArea', 'MarkdownTextArea', 'DateTime', 'Toggle', 'HiddenValue'].includes(source.raw.class) &&
+      !/ParameterRetriever|RecordMetadataRetriever|PublishDataLocationRefresh|SelectionField/.test(
+        source.raw.compClass
+      );
+    if (dead) throw new InactiveSubscription('Inactive in v4: no matching change publisher for ' + event);
+    throw Error('Unsupported v4 event or publisher: ' + event);
+  }
   if (def(source).options?.some?.((o: Config) => typeof o.value === 'string' && o.value.startsWith('@')))
     throw Error('Translated option values cannot be compared without resolving translation keys');
   if (visibility && event === 'onValueUpdate')
@@ -32,7 +50,9 @@ function groupRows(config: Config, old: string) {
   // Container.setValue patches the surviving row. addElem creates every child control afresh.
   const group = config.fields?.[0];
   const children: Config[] = (group?.definition ?? group)?.fields ?? [];
-  const controls = children.filter(child => !child.viewOnly && (child.definition ?? child).controlType !== 'none');
+  const controls = children.filter(
+    child => legacyModes(child).includes('edit') && (child.definition ?? child).controlType !== 'none'
+  );
   if (!controls.length) throw Error('Missing repeatable group controls');
   const entries = controls.map(child => {
     const { name } = child.definition ?? child;
@@ -150,8 +170,9 @@ const actionOptions: Record<string, string[]> = {
 };
 
 export function checkActionOptions(a: Config, criterion = false) {
+  if (!criterion && mutableTemplate(a)) throw Error('Template may mutate field validators');
   const allowed = actionOptions[a?.action];
-  if (!Array.isArray(allowed)) throw Error('Unsupported action ' + (a?.action ?? '(missing method)'));
+  if (!Array.isArray(allowed)) throw Error('Unsupported action ' + (a?.action ?? '(pass-through reactEvent)'));
   const common = criterion
     ? ['action', 'type', 'fieldName', 'passCriteria', 'includeFieldInFnCall']
     : ['action', 'dataAsArray'];
@@ -317,6 +338,7 @@ export function synthesisePipelines(
     )
       throw Error('Value override would discard the conditional required predicate for ' + t.name);
     try {
+      if (adjustsRange(t.raw)) throw Error('Unsupported DateTime adjustStartRange');
       if (isVisibilityOrLoadOnly(e)) {
         actions.forEach(a => checkActionOptions(a));
         continue;
@@ -333,8 +355,7 @@ export function synthesisePipelines(
         // independent copies and do not wait for multiple emitters.
         const sources = incoming(t).filter(edge => !hasValueOverride || !isVisibilityOrLoadOnly(edge));
         if (actions.length === 1 && actions[0].action === 'setRequiredIfDependenciesHaveValue') {
-          if (sources.some(edge => !publishesChanges(resolve(edge), edge.event)))
-            throw Error('Inactive in v4: dependency has no matching change publisher');
+          checkChangeSource(s, e.event, false);
           throw Error(
             'setRequiredIfDependenciesHaveValue reads the previous parent value during Angular 4 change events'
           );

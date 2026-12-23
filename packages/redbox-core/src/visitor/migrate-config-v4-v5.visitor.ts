@@ -1,7 +1,7 @@
 import { migrateSaveOperations } from './migration-save';
 import { reusableFormDefinitions } from '../config/reusableFormDefinitions.config';
 import { legacyRoles, synthesiseRules } from './migration-rules';
-import { LegacyFormGraph, MigrationOverrides } from './migration-contracts';
+import { legacyModes, LegacyFormGraph, MigrationOverrides } from './migration-contracts';
 import { cloneDeep as _cloneDeep, get as _get, isEmpty } from 'lodash';
 import {
   FormConfig,
@@ -719,6 +719,7 @@ export class MigrationV4ToV5FormConfigVisitor extends FormConfigVisitor {
   private readonly companions = new WeakSet<object>();
   private readonly reusableOverrides = new WeakSet<object>();
   graph = new LegacyFormGraph({});
+  accessBlocks: string[] = [];
   overrides: MigrationOverrides = { version: 1 };
   private readonly migratedFields = new Map<string, FormComponentDefinitionOutline>();
 
@@ -726,17 +727,37 @@ export class MigrationV4ToV5FormConfigVisitor extends FormConfigVisitor {
     this.v4FormConfig = _cloneDeep(this.normaliseV4FormConfig(options.data));
     this.v5FormConfig = new FormConfig();
     this.migratedFields.clear();
+    const omitted = (path: string) => this.overrides.omissions?.some(id => path === id || path.startsWith(id + '/'));
+    this.accessBlocks = [];
     this.graph = new LegacyFormGraph(_cloneDeep(this.v4FormConfig));
+    for (const path of this.overrides.editOnly ?? []) {
+      const field = this.graph.fields.get(path);
+      if (!field?.raw.needsEditAccess || omitted(path) || !field.modes.includes('edit'))
+        throw Error('Invalid editOnly override at ' + path);
+      const original = _get(this.v4FormConfig, path.slice(1).split('/')) as any;
+      original.editOnly = true;
+    }
+    if (this.overrides.editOnly?.length) this.graph = new LegacyFormGraph(_cloneDeep(this.v4FormConfig));
     // Structural overrides address the original indexed paths, before names and pointers change.
     const unused = new Set(Object.keys(this.overrides.classes ?? {}));
     for (const path of [...Object.keys(this.overrides.fields ?? {}), ...(this.overrides.omissions ?? [])])
       if (!this.graph.fields.has(path)) throw Error('Unknown legacy field ' + path);
     for (const { path, raw } of this.graph.fields.values()) {
-      if (raw.needsEditAccess && !this.overrides.omissions?.some(id => path === id || path.startsWith(id + '/')))
-        throw Error(
-          'Unsupported needsEditAccess at ' + path +
-          '. Explicitly omit the protected field or its container to prevent unauthorised access.'
-        );
+      if (omitted(path)) continue;
+      if (raw.needsEditAccess) {
+        const resolved = this.overrides.editOnly?.includes(path);
+        if (!resolved) this.accessBlocks.push(path);
+        this.graph.outcomes.set(path + '/component', {
+          status: resolved ? 'overridden' : 'unsupported',
+          reason: resolved
+            ? 'Explicit edit-only mapping for needsEditAccess'
+            : 'Unsupported needsEditAccess. Omit this field or explicitly map it to edit-only.',
+        });
+      }
+    }
+    if (this.accessBlocks.length) throw Error('Unsupported needsEditAccess at ' + this.accessBlocks.join(', '));
+    for (const { path, raw } of this.graph.fields.values()) {
+      if (!omitted(path) && !legacyModes(raw).length) throw Error('Conflicting viewOnly and editOnly at ' + path);
       const field = _get(this.v4FormConfig, path.slice(1).split('/')) as any;
       const alias = Object.hasOwn(this.overrides.classes ?? {}, raw.class)
         ? this.overrides.classes![raw.class]
@@ -769,7 +790,7 @@ export class MigrationV4ToV5FormConfigVisitor extends FormConfigVisitor {
     migrateSaveOperations(this.graph, this.migratedFields, this.v5FormConfig, this.overrides);
     for (const { path, raw } of this.graph.fields.values()) {
       const id = path + '/component';
-      if (this.overrides.omissions?.includes(path) && !this.graph.validationGaps.has(path)) continue;
+      if (omitted(path) && !this.graph.validationGaps.has(path)) continue;
       const issues = ['viewOnly', 'editOnly'].filter(key => Object.hasOwn(raw.definition ?? {}, key))
         .map(key => 'Unsupported definition.' + key + ' ignored. Only outer mode flags apply');
       if (!['ContributorField', 'RepeatableContributor'].includes(raw.class) && !isEmpty(raw.definition?.roles))
@@ -2684,8 +2705,9 @@ export class MigrationV4ToV5FormConfigVisitor extends FormConfigVisitor {
     // Set the constraints
     currentData.constraints = {};
 
-    const editOnly = field?.editOnly === true;
-    const viewOnly = field?.viewOnly === true;
+    const modes = legacyModes(field);
+    const editOnly = !modes.includes('view');
+    const viewOnly = !modes.includes('edit');
     if (editOnly || viewOnly) {
       currentData.constraints.allowModes = [];
       if (editOnly) {
@@ -2776,6 +2798,9 @@ export class MigrationV4ToV5FormConfigVisitor extends FormConfigVisitor {
     const sourceName = typeof definition.name === 'string' ? definition.name.trim() : '';
     const sourceType = typeof definition.type === 'string' ? definition.type.trim().toLowerCase() : '';
     const sourceValue = definition.value;
+    const path = '/' + [...this.v4FormPath, ...(v4FormPathMore ?? [])].join('/');
+    if (!legacyModes(field).includes('view') || this.graph.fields.get(path)?.modes.includes('view') === false)
+      return undefined;
     const isLegacyLinkValue = `${field?.class ?? ''}`.trim() === 'LinkValueComponent' && sourceName.length > 0;
     const isLegacyHeadingTextBlock =
       `${field?.class ?? ''}`.trim() === 'Container' &&
@@ -2783,7 +2808,7 @@ export class MigrationV4ToV5FormConfigVisitor extends FormConfigVisitor {
       ['h1', 'h2', 'h3', 'h4', 'h5', 'h6'].includes(sourceType) &&
       sourceName.length > 0 &&
       (sourceValue === undefined || sourceValue === null || sourceValue === '') &&
-      field?.viewOnly === true;
+      !legacyModes(field).includes('edit');
     if (!isLegacyHeadingTextBlock && !isLegacyLinkValue) {
       return undefined;
     }

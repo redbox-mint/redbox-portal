@@ -139,7 +139,22 @@ export function registerMigrateFormConfigCommand(program: Command): void {
         const overrides = core.MigrationOverridesSchema.parse(options.overrides
           ? JSON.parse(fs.readFileSync(options.overrides, 'utf8')) : { version: 1 });
         migrateVisitor.overrides = overrides;
-        const migrated = await core.migrateFormConfigFile(migrateVisitor, inputPath, outputFormat, options.helpers);
+        const helperPath = path.join(path.dirname(outputPath), '_helpers.ts');
+        checkMigrationPaths([
+          inputPath, options.overrides, outputPath, options.helpers && helperPath, options.reportJson, options.reportMd
+        ].filter(Boolean));
+        const writeReport = (report: import('@researchdatabox/redbox-core').MigrationReport) => {
+          if (globalOptions.dryRun) return;
+          if (options.reportJson) atomicWrite(path.resolve(options.reportJson), JSON.stringify(report, null, 2) + '\n');
+          if (options.reportMd) atomicWrite(path.resolve(options.reportMd), markdown(report));
+        };
+        const migrated = await core.migrateFormConfigFile(migrateVisitor, inputPath, outputFormat, options.helpers)
+          .catch(error => {
+            // Access checks run before synthesis, so validation overrides cannot be resolved yet.
+            if (migrateVisitor.accessBlocks.length)
+              writeReport(core.migrationReport(migrateVisitor.graph, { version: 1 }, options.redact));
+            throw error;
+          });
 
         // Undefined overrides disappear in the emitted JSON and can change reusable component expansion.
         const common = require('@researchdatabox/sails-ng-common');
@@ -149,14 +164,7 @@ export function registerMigrateFormConfigCommand(program: Command): void {
         assertJsonSafe(migrated.migrated, records);
         const emittedConfig = JSON.parse(JSON.stringify(migrated.migrated));
         const report = core.migrationReport(migrateVisitor.graph, overrides, options.redact);
-        const helperPath = path.join(path.dirname(outputPath), '_helpers.ts');
-        checkMigrationPaths([
-          inputPath, options.overrides, outputPath, migrated.helperSource && helperPath, options.reportJson, options.reportMd
-        ].filter(Boolean));
-        if (!globalOptions.dryRun) {
-          if (options.reportJson) atomicWrite(path.resolve(options.reportJson), JSON.stringify(report, null, 2) + '\n');
-          if (options.reportMd) atomicWrite(path.resolve(options.reportMd), markdown(report));
-        }
+        writeReport(report);
         const gaps = report.rules.filter(rule => rule.weakensValidation);
         if (gaps.length) {
           const details = gaps.map(rule => `  ${rule.id} — ${rule.reason}`).join('\n');

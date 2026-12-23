@@ -260,9 +260,14 @@ For a draft only, `--accept-weakened-validation` writes the files with a warning
 and leaves the unresolved flags in the report.
 
 Outer `needsEditAccess` has no equivalent in migrated forms. Migration stops
-even with `--accept-weakened-validation`. Explicitly omit the protected field
-or its container and restore access controls before deployment. Only outer
-`viewOnly` and `editOnly` affect modes, as in v4.6.1.
+after listing every unresolved path in the requested reports, even with
+`--accept-weakened-validation`. Explicitly omit the protected field or its
+container, or use `{"version":1,"editOnly":["/fields/0"]}` to restrict that
+field to `allowModes: ["edit"]`. Verify edit permissions before deployment.
+Only outer `viewOnly` and `editOnly` affect modes, as in v4.6.1.
+
+For optional split-name contributors, a per-rule `validationOverrides` entry
+can record acceptance of validating the saved name after typing and clearing it.
 
 **Keep form migration reports private.** `migrate-form-config --redact` omits
 snippets but retains field, button and class names. For an inventory safe to

@@ -25,6 +25,7 @@ export const MigrationOverridesSchema = z.strictObject({
   validationOverrides: z.record(text, z.string().trim().min(1)).optional(),
   validationGroups: z.record(text, z.enum(['all', 'none'])).optional(),
   validationOperations: z.record(text, z.array(text)).optional(),
+  editOnly: z.array(text).optional(),
   omissions: z.array(text).optional(),
   acknowledgedWarnings: z.array(text).optional(),
 });
@@ -58,6 +59,7 @@ export interface LegacyField {
   name?: string;
   id?: string;
   hasVisibilityCriteria: boolean;
+  publishesValueUpdate: boolean;
   shape: 'array' | 'string' | 'boolean' | 'object';
   repeatableDescendant: boolean;
   bindings: { pointer: string; dataModel: (string | number)[]; companion: boolean }[];
@@ -90,18 +92,47 @@ export interface MigrationTransition {
 }
 
 function actionList(value: any): Legacy[] {
-  return map(value, (a: Legacy) =>
+  const actions = map(value, (a: Legacy) =>
     a?.action === 'setProp' && a.props ? { ...a, props: map(a.props, prop => prop) } : (a ?? {})
+  );
+  return actions.length ? actions : [{}];
+}
+
+export function legacyModes(raw: Legacy): Mode[] {
+  // v4 uses loose comparisons, including for numeric and string flags.
+  const modes: Mode[] = [];
+  if (raw.viewOnly != true) modes.push('edit');
+  if (raw.editOnly != true) modes.push('view');
+  return modes;
+}
+
+const validationProperties = new Set(['required', 'validators', 'activeValidators', 'requiredIfHasValue']);
+const validationPath = (path: string) => toPath(path).some(key => validationProperties.has(key));
+
+export function adjustsRange(raw: Legacy) {
+  return (
+    (raw.class === 'DateTime' || raw.compClass === 'DateTimeComponent') && !!(raw.definition ?? raw).adjustStartRange
   );
 }
 
-function validationRisk(a: Legacy, inactive: boolean) {
-  if (a?.action === 'setProp') {
-    const keys = a.props?.map((p: Legacy) => p?.key) ?? [];
-    return keys.includes('validators') || (keys.includes('required') && !inactive);
-  }
-  if (a?.action === 'setAnotherProperty')
-    return toPath(a.propertyPath).some(key => key === 'required' || key === 'validators');
+function validatedRows(raw: Legacy): boolean {
+  const d = raw.definition ?? raw;
+  return (
+    /Contributor/.test([raw.class, raw.compClass].join(' ')) ||
+    [...validationProperties, 'minLength', 'maxLength', 'pattern', 'email'].some(key => !!d[key]) ||
+    !!d.fields?.some(validatedRows)
+  );
+}
+
+export function mutableTemplate(a: Legacy) {
+  return a?.action === 'utilityService.runTemplate' && (a.includeFieldInFnCall || /\bfield\b/.test(a.template));
+}
+
+function validationRisk(a: Legacy) {
+  if (!a.action) return false;
+  if (a.action === 'setProp') return a.props?.some((p: Legacy) => validationPath(p?.key));
+  if (a.action === 'setAnotherProperty') return validationPath(a.propertyPath) || !!a.template;
+  if (mutableTemplate(a)) return true;
   // Unknown methods can change validation too. Only exempt known non-validation actions.
   return ![
     'publishValueLoaded',
@@ -116,9 +147,9 @@ function validationRisk(a: Legacy, inactive: boolean) {
     'utilityService.getPropertyFromObject',
     'utilityService.getPropertyFromObjectConcat',
     'utilityService.getPropertyFromObjectMapping',
+    'utilityService.runTemplate',
     'utilityService.concatenate',
     'utilityService.getMergedObjectArrayAsArray',
-    'utilityService.runTemplate',
   ].includes(a?.action);
 }
 
@@ -153,16 +184,14 @@ export class LegacyFormGraph {
       const path = parent + '/fields/' + index;
       const d = raw.definition ?? {};
       const type = [raw.class, raw.compClass].join(' ');
-      const modes = parentModes.filter(mode => {
-        const flag = mode === 'view' ? 'editOnly' : 'viewOnly';
-        return !raw[flag];
-      });
+      const modes = legacyModes(raw).filter(mode => parentModes.includes(mode));
       const field: LegacyField = {
         modes,
         path,
         raw,
         name: d.name ?? raw.name,
         id: d.id ?? raw.id,
+        publishesValueUpdate: !!(raw.publish?.onValueUpdate || d.publish?.onValueUpdate),
         hasVisibilityCriteria: Object.hasOwn(d, 'visibilityCriteria'),
         repeatableDescendant: repeatable,
         bindings: [],
@@ -178,7 +207,10 @@ export class LegacyFormGraph {
       for (const owner of [raw, d]) {
         for (const [source, events] of Object.entries(owner.subscribe ?? {})) {
           for (const [event, actions] of Object.entries(events ?? {})) {
-            this.edges.push({ source, target: field, event, actions: actionList(actions) });
+            const list = actionList(actions);
+            if (list.some(a => ['publishValueUpdated', 'publishProcessedValueUpdated'].includes(a.action)))
+              field.publishesValueUpdate = true;
+            this.edges.push({ source, target: field, event, actions: list });
           }
         }
       }
@@ -261,11 +293,22 @@ export function migrationReport(
         const id = prefix + '/' + kind + suffix;
         const action = value as Legacy;
         const outcome = graph.outcomes.get(id);
-        const risky =
-          kind === 'subscribe'
-            ? validationRisk(action, graph.inactiveSubscriptions.has(id))
-            : kind === 'component' && graph.validationGaps.has(path);
-        const gap = risky && (kind === 'component' || outcome?.status !== 'converted');
+        const live = kind === 'subscribe' && !graph.inactiveSubscriptions.has(id);
+        const range = live && adjustsRange(raw);
+        const visibility =
+          kind === 'visibilityCriteria' ||
+          (live &&
+            (['setVisibility', 'updateVisibility'].includes(action.action) ||
+              action.targetProperty === 'visible' ||
+              (action.action === 'setProp' && action.props?.some((p: Legacy) => p?.key === 'visible'))));
+        const gap =
+          (kind === 'component' && graph.validationGaps.has(path)) ||
+          range ||
+          (live && validationPath(action.targetProperty)) ||
+          (outcome?.status !== 'converted' &&
+            ((kind === 'visibilityCriteria' && (Array.isArray(action) ? action : [action]).some(mutableTemplate)) ||
+              (live && validationRisk(action)) ||
+              (visibility && /Repeatable/.test([raw.class, raw.compClass].join(' ')) && validatedRows(raw))));
         rules.push({
           id,
           kind,
@@ -279,8 +322,16 @@ export function migrationReport(
               : 'Behavioural equivalence has not been established',
           ...outcome,
           ...(gap && { status: 'unsupported' as const, weakensValidation: true as const }),
-          recipe:
-            !gap && ['converted', 'overridden'].includes(outcome?.status ?? '')
+          ...(range && {
+            reason:
+              'DateTime adjustStartRange raises blank or earlier end dates and sets the picker minimum date.' +
+              (action.action === 'setRequiredIfDependenciesHaveValue'
+                ? ' Also restore requiredIfHasValue for ' + (raw.definition?.requiredIfHasValue ?? []).join(', ')
+                : ''),
+          }),
+          recipe: range
+            ? 'Set dynamic bsFullConfig.minDate and raise blank or earlier end dates to the start date.'
+            : !gap && ['converted', 'overridden'].includes(outcome?.status ?? '')
               ? 'Verify the generated rule against saved records and edit events.'
               : {
                   component:
@@ -298,7 +349,6 @@ export function migrationReport(
       }
       for (const [event, value] of Object.entries(owner.publish ?? {})) add('publish', '/' + event, value);
       for (const [source, events] of Object.entries(owner.subscribe ?? {})) {
-        if (!Object.keys(events ?? {}).length) add('subscribe', '/' + source, events);
         for (const [event, actions] of Object.entries(events ?? {})) {
           actionList(actions).forEach((action, i) => add('subscribe', `/${source}/${event}/${i}`, action));
         }

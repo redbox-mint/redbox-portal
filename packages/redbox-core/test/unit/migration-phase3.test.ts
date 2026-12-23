@@ -22,9 +22,14 @@ describe('Phase 3 v4.6.1 validation and components', () => {
       { action: 'enableValidators' },
       { action: 'toggleConditionalValidation' },
       { action: 'custom' },
-      ...['required', 'validators'].flatMap(key => [
+      { action: 'utilityService.runTemplate', includeFieldInFnCall: true, template: '<%= data %>' },
+      { action: 'utilityService.runTemplate', template: '<%= field.setRequired(true) %>' },
+      { action: 'setAnotherProperty', propertyPath: 'title', template: '<%= data.field.setRequired(true) %>' },
+      ...['required', 'validators', 'activeValidators', 'requiredIfHasValue'].flatMap(key => [
         { action: 'setProp', props: { first: { key } } },
-        { action: 'setAnotherProperty', propertyPath: key },
+        { action: 'setAnotherProperty', propertyPath: 'nested.' + key },
+        { action: 'setValue', targetProperty: 'nested[' + key + ']' },
+        { action: 'utilityService.runTemplate', targetProperty: key },
       ]),
     ];
     const { report } = await migrate([
@@ -42,14 +47,88 @@ describe('Phase 3 v4.6.1 validation and components', () => {
     ]);
     assert(inactive.report.rules.some(r => !r.weakensValidation && /Inactive in v4/.test(r.reason)));
   });
+  it('keeps loaded and status events live and exempts only silent updates', async () => {
+    const action = { action: 'setProp', valueTest: ['yes'], props: [{ key: 'required', val: true }] };
+    const target = text('out', {
+      subscribe: { driver: { onValueLoaded: [action] } },
+    });
+    const bus = { events: new Map(), pending: [] };
+    const driver = new Field({ name: 'driver', value: 'yes' }, bus);
+    const legacy = new Field(structuredClone(target.definition), bus);
+    driver.publishValueLoaded();
+    assert.equal(legacy.required, true);
+    for (const event of ['onValueLoaded', 'formModel_$_statusChanges']) {
+      const out = text('out', { subscribe: { driver: { [event]: [action] } } });
+      const { report } = await migrate([text('driver'), out]);
+      assert(report.rules.some(r => r.weakensValidation && r.id.includes(event)));
+    }
+    for (const method of ['publishValueUpdated', 'publishProcessedValueUpdated']) {
+      const source = text('driver', { subscribe: { form: { onFormLoaded: [{ action: method }] } } });
+      const out = text('out', { subscribe: { driver: { onValueUpdate: [action] } } });
+      assert((await migrate([source, out])).report.rules.some(r => r.id.includes('/driver/') && r.weakensValidation));
+    }
+  });
+  it('gates unsupported visibility templates with a mutable field argument', async () => {
+    const visibilityCriteria = {
+      type: 'function',
+      action: 'utilityService.runTemplate',
+      passCriteria: true,
+      includeFieldInFnCall: true,
+      template: '<%= field.setRequired(true) %>',
+    };
+    const { report } = await migrate([text('out', { visibilityCriteria })]);
+    assert(report.rules.some(r => r.kind === 'visibilityCriteria' && r.weakensValidation));
+  });
+  it('reports pass-through reactions and date minimum changes', async () => {
+    for (const actions of [
+      [],
+      {},
+      [{}],
+      [{ action: 'utilityService.runTemplate', template: '<%= data %>' }],
+      [{ action: 'utilityService.getPropertyFromObject', field: 'date' }],
+    ]) {
+      const subscribe = { driver: { formModel_$_valueChanges: actions } };
+      const target = { class: 'DateTime', definition: { name: 'end', adjustStartRange: true, subscribe } };
+      const { report } = await migrate([text('driver'), target]);
+      assert(
+        report.rules.some(
+          r => r.weakensValidation && r.reason.includes('adjustStartRange') && r.recipe.includes('bsFullConfig.minDate')
+        )
+      );
+      if (!Object.keys(actions).length) {
+        const legacy = new Field({ name: 'out', subscribe });
+        legacy.fire('driver', 'formModel.valueChanges', 'date');
+        assert.equal(legacy.reacted.value, 'date');
+        const plain = await migrate([text('driver'), text('out', { subscribe })]);
+        assert(plain.report.rules.some(r => !r.weakensValidation && r.reason.includes('pass-through reactEvent')));
+      }
+    }
+    const empty = await migrate([text('driver'), text('out', { subscribe: { driver: {} } })]);
+    assert(!empty.report.rules.some(r => r.weakensValidation));
+  });
+  it('rejects conflicting modes and retains vocabulary validation for a string false flag', async () => {
+    await assert.rejects(migrate([{ ...text('out'), viewOnly: true, editOnly: true }]), /Conflicting/);
+    const { form, graph } = await migrate([
+      {
+        class: 'VocabField',
+        compClass: 'VocabFieldComponent',
+        viewOnly: 'false',
+        definition: { name: 'term', required: true, sourceType: 'query', vocabQueryId: 'lookup-contributor' },
+      },
+    ]);
+    assert(graph.fields.get('/fields/0')?.modes.includes('edit'));
+    assert(form.componentDefinitions[0].model.config.validators.length || form.validators.length);
+  });
   it('preserves omissions with inner roles and allows explicit omission of protected fields', async () => {
     const field = { ...text('private', { roles: ['Admin'] }), needsEditAccess: true };
-    await assert.rejects(migrate([field]), /needsEditAccess/);
+    await assert.rejects(migrate([field, field]), /needsEditAccess.*fields\/0.*fields\/1/);
+    const resolved = await migrate([field], {}, { version: 1, editOnly: ['/fields/0'] });
+    assert.deepEqual(resolved.form.componentDefinitions[0].constraints.allowModes, ['edit']);
     const { report } = await migrate([field], {}, { version: 1, omissions: ['/fields/0'] });
     assert.equal(report.rules[0].status, 'overridden');
   });
-  it('warns about split-name session state and accepts removed optional validators', async () => {
-    const { report } = await migrate([
+  it('gates split-name session state and accepts removed optional validators', async () => {
+    const { graph, report } = await migrate([
       {
         class: 'ContributorField',
         definition: {
@@ -60,8 +139,14 @@ describe('Phase 3 v4.6.1 validation and components', () => {
       },
       { class: 'ContributorField', definition: { name: 'other', activeValidators: { email: null } } },
     ]);
-    assert(report.warnings.some(w => w.message.includes('session')));
-    assert(!report.rules.some(r => r.weakensValidation));
+    const gap = report.rules.filter(r => r.weakensValidation);
+    assert.equal(gap.length, 1);
+    assert(gap[0].reason.includes('session'));
+    const accepted = migrationReport(graph, {
+      version: 1,
+      validationOverrides: { [gap[0].id]: 'Accept saved-name semantics' },
+    });
+    assert(accepted.rules.some(r => r.id === gap[0].id && r.status === 'overridden' && !r.weakensValidation));
   });
   it('replaces unsupported subscription actions and rejects unused value overrides', async () => {
     const out = text('out', { subscribe: { driver: { formModel_$_valueChanges: [{ action: 'custom' }] } } });
@@ -303,7 +388,7 @@ describe('Phase 3 v4.6.1 validation and components', () => {
   });
   for (const event of ['changed', 'onValueUpdate', 'valueChanges', 'onValueChange']) {
     for (const action of ['setRequired', 'setRequiredAndClearValueOnFalse', 'setRequiredIfDependenciesHaveValue']) {
-      it('ignores inactive TextField ' + event + ' for ' + action, async () => {
+      it('classifies TextField ' + event + ' for ' + action, async () => {
         const target = text('out', {
           requiredIfHasValue: ['driver'],
           subscribe: { driver: { [event]: [{ action }] } },
@@ -314,7 +399,15 @@ describe('Phase 3 v4.6.1 validation and components', () => {
         driver.setValue('yes');
         assert.equal(legacy.required, false);
         const { form, report } = await migrate([text('driver'), target]);
-        assert(report.rules.some(r => r.status === 'unsupported' && /Inactive in v4/.test(r.reason)));
+        assert(
+          report.rules.some(
+            r =>
+              r.status === 'unsupported' &&
+              (event === 'onValueUpdate'
+                ? !r.weakensValidation && /Inactive in v4/.test(r.reason)
+                : r.weakensValidation)
+          )
+        );
         assert(!form.validators.length);
         assert(!form.componentDefinitions[1].expressions?.length);
       });

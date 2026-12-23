@@ -121,7 +121,7 @@ describe('Phase 2 v4.6.1 ordered subscriptions', () => {
         driver,
         text('out', { subscribe: { driver: { formModel_$_valueChanges: [map] } } }),
       ]);
-      assert(rules.some(r => r.status === 'unsupported' && /Translated option|Inactive in v4/.test(r.reason)));
+      assert(rules.some(r => r.status === 'unsupported' && /Translated option|Unsupported v4 event/.test(r.reason)));
       assert(!form.componentDefinitions[1].expressions?.length);
     }
   });
