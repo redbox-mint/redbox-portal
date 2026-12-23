@@ -1,3 +1,6 @@
+import { By } from '@angular/platform-browser';
+import { FormComponentEventBus } from '../form-state/events/form-component-event-bus.service';
+import { FormComponentEventType } from '../form-state/events/form-component-event.types';
 import { TestBed } from '@angular/core/testing';
 import { createFormAndWaitForReady, createTestbedModule } from '../helpers.spec';
 import { RecordSelectorComponent } from './record-selector.component';
@@ -9,7 +12,7 @@ describe('RecordSelectorComponent', () => {
   let translationService: any;
 
   beforeEach(async () => {
-    recordService = jasmine.createSpyObj<RecordService>('RecordService', ['waitForInit', 'getRecords', 'getType']);
+    recordService = jasmine.createSpyObj<RecordService>('RecordService', ['waitForInit', 'getRecords', 'getType', 'getRecordMeta']);
     recordService.waitForInit.and.resolveTo(recordService);
     recordService.getRecords.and.resolveTo({
       records: [
@@ -59,6 +62,55 @@ describe('RecordSelectorComponent', () => {
     const fixture = TestBed.createComponent(RecordSelectorComponent);
     expect(fixture.componentInstance).toBeDefined();
   });
+
+  for (const reimportOnReselect of [false, true]) {
+    it(`handles identical explicit selections with reimportOnReselect=${reimportOnReselect}`, async () => {
+      const { fixture, formComponent } = await createFormAndWaitForReady({
+        name: 'testing',
+        componentDefinitions: [{
+          name: 'source',
+          component: { class: 'RecordSelectorComponent', config: { recordType: 'rdmp' } },
+          model: { class: 'RecordSelectorModel', config: { value: null } },
+        }],
+        behaviours: [{
+          name: 'fetch',
+          condition: '/source::field.value.changed',
+          runOnFormReady: false,
+          processors: [
+            { type: 'jsonataTransform', config: { hasTemplate: true } },
+            { type: 'fetchMetadata' },
+          ],
+          actions: [{
+            type: 'emitEvent',
+            config: { fieldId: '/getter', sourceId: '*', eventType: 'field.value.changed', reimportOnReselect },
+          }],
+        }],
+      }, { editMode: true }, undefined, { entries: [{
+        urlKeyStart: 'http://localhost/default/rdmp/dynamicAsset/formCompiledItems/rdmp/oid-generated-',
+        callable: (_key, _path, context) => context.event.value.oid,
+      }] });
+      const selector: RecordSelectorComponent = fixture.debugElement.query(By.directive(RecordSelectorComponent)).componentInstance;
+      const imports: unknown[] = [];
+      const sub = TestBed.inject(FormComponentEventBus).select$(FormComponentEventType.FIELD_VALUE_CHANGED).subscribe(event => {
+        if (event.fieldId === '/getter') imports.push(event.value);
+      });
+      const record = { oid: 'rec-1', title: 'Alpha record' };
+      recordService.getRecordMeta.and.resolveTo({ title: record.title, finalKeywords: ['old'] });
+      fixture.ngZone!.run(() => selector.selectRecord(record));
+      await fixture.whenStable();
+      expect(imports).toEqual([{ ...record, finalKeywords: ['old'] }]);
+
+      recordService.getRecordMeta.and.resolveTo({ title: record.title, finalKeywords: ['new'] });
+      formComponent.form!.get('source')!.setValue({ ...record });
+      await fixture.whenStable();
+      expect(recordService.getRecordMeta).toHaveBeenCalledTimes(1);
+      fixture.ngZone!.run(() => selector.selectRecord(record));
+      await fixture.whenStable();
+      expect(recordService.getRecordMeta).toHaveBeenCalledTimes(reimportOnReselect ? 2 : 1);
+      expect(imports.at(-1)).toEqual({ ...record, finalKeywords: [reimportOnReselect ? 'new' : 'old'] });
+      sub.unsubscribe();
+    });
+  }
 
   it('marks a manual record selection dirty for the navigation warning', async () => {
     const formConfig: FormConfigFrame = {

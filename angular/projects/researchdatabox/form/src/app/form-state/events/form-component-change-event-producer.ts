@@ -77,6 +77,20 @@ export class FormComponentValueChangeEventProducer extends FormComponentEventBas
 
 		this.eventBus.publish(baseEvent);
 	}
+  private isExplicitReimport(fieldId: string, value: unknown): boolean {
+    const component = this.options?.component;
+    if (!value || !component || !('explicitSelection' in component) || component.explicitSelection !== value) {
+      return false;
+    }
+    const form = this.options?.formComponent ?? this.formComponent;
+    return form?.formDefMap?.formConfig?.behaviours?.some(behaviour => {
+      if (behaviour.enabled === false || (behaviour.conditionKind ?? 'jsonpointer') !== 'jsonpointer') return false;
+      const { jsonPointer, event } = this.getEventJSONPointerCondition(behaviour.condition);
+      return jsonPointer === fieldId && (event === '*' || event === FormComponentEventType.FIELD_VALUE_CHANGED) &&
+        behaviour.actions.some(action => action.type === 'emitEvent' && action.config.reimportOnReselect);
+    }) ?? false;
+  }
+
 	/**
 	 * Tear down active subscriptions.
 	 */
@@ -101,7 +115,7 @@ export class FormComponentValueChangeEventProducer extends FormComponentEventBas
     const previousValue = this.previousValue;
 
     // Compare contents so replacing a control with an equivalent value does not notify dependants.
-    if (isEqual(value, previousValue)) {
+    if (isEqual(value, previousValue) && !this.isExplicitReimport(fieldId, value)) {
       return;
     }
     const valueClone = structuredClone(value);

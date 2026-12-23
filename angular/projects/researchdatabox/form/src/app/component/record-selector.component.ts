@@ -358,8 +358,16 @@ export class RecordSelectorComponent extends FormFieldBaseComponent<RecordSelect
     this.statusMessageKey = 'record-selector-status-idle';
   }
 
+  // Only the synchronous control notification for this user choice may bypass deduplication.
+  public explicitSelection?: SelectableRecord;
+
   public selectRecord(record: SelectableRecord): void {
-    this.model?.setValue({ oid: record.oid, title: record.title });
+    this.explicitSelection = { oid: record.oid, title: record.title };
+    try {
+      this.model?.setValue(this.explicitSelection);
+    } finally {
+      this.explicitSelection = undefined;
+    }
     this.formControl.markAsDirty();
     this.formControl.markAsTouched();
     this.isChangingSelection = false;
