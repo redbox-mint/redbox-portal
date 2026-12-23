@@ -122,8 +122,10 @@ export class MigrationTemplateVisitor extends TemplateFormConfigVisitor {
         // View transforms can remove nested source pointers. Change-only
         // visibility retains its initial state in view and never reads them.
         ((config?.runInViewMode && config.runOnFormReady !== false) ||
-          (config?.runInViewMode === false && config.runOnFormReady === false &&
-            'target' in config && config.target === 'field.visible')) &&
+          (config?.runInViewMode === false &&
+            config.runOnFormReady === false &&
+            'target' in config &&
+            config.target === 'field.visible')) &&
         config.hasTemplate &&
         config.condition?.endsWith('::field.value.changed') &&
         this.editPointers?.references.has(config.condition.split('::')[0])

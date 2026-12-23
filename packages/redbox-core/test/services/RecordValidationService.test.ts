@@ -2428,6 +2428,25 @@ describe('RecordValidationService', function () {
       return { pointers, item: migrated.componentDefinitions[1], migrated, rules: migrationReport(visitor.graph).rules };
     }
 
+    it('enforces truthy required strings even on readonly text fields', async function () {
+      for (const required of ['false', '0', 'no']) {
+        const { item, pointers } = await save({ class: 'TextField', definition: {
+          name: 'answer', required, readOnly: true,
+        } }, '');
+        expect(item.model.config.validators).to.deep.include({ class: 'required' });
+        expect(pointers).to.include('/answer');
+      }
+    });
+
+    it('blocks migration when an empty repeatable bypasses required row validation in enforce mode', async function () {
+      const { rules } = await save({ class: 'RepeatableContainer', compClass: 'RepeatableTextfieldComponent',
+        definition: { name: 'rows', allowZeroRows: true, fields: [
+          { class: 'TextField', definition: { name: 'entry', required: true } },
+        ] },
+      }, [], 'hide', 'Admin', false);
+      expect(rules.some((r: any) => r.weakensValidation && r.reason.includes('allowZeroRows'))).to.equal(true);
+    });
+
     // Extracted from v4.6.1 form-config/publication/tab-{citation,submit}-1.0.js.
     const publication = require('../resources/v4-migration/publication.json');
     it('keeps required checks for inner mode flags', async function () {

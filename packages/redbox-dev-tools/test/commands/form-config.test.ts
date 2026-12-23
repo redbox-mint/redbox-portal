@@ -171,18 +171,22 @@ describe('form-config commands', () => {
       [parent('Container'), omit, '/fields/0/definition/fields/0/component'],
       [child, { classes: { TextField: 'HtmlRaw' } }, '/fields/0/component'],
       [{ ...child, class: 'WorkspaceSelectorField' }, {}, '/fields/0/component'],
+      ...[{ action: 'setRequired' }, [{ action: 'enableValidators' }], { action: 'custom' }, null, [null]]
+        .map(visibilityCriteria => [{ ...child, definition: { name: 'answer', visibilityCriteria } }, {}, '/fields/0/definition/visibilityCriteria']),
+      [{ ...child, viewOnly: true, editOnly: true }, {}, 'Conflicting'],
       [{ ...child, needsEditAccess: true }, {}, 'needsEditAccess'],
     ] as any[]) {
-      const fields = field.needsEditAccess ? [field, field] : [field];
+      const accessBlock = field.needsEditAccess || field.viewOnly;
+      const fields = accessBlock ? [field, field] : [field];
       fs.writeFileSync(input, 'module.exports = ' + JSON.stringify({ name: 'sample', fields }));
       fs.writeFileSync(overrides, JSON.stringify({ version: 1, ...options }));
       const result = spawnSync(process.execPath, ['-r', require.resolve('ts-node/register'),
         path.join(packageRoot, 'src/cli.ts'), 'migrate-form-config', '-i', input, '-o', output, '--overrides', overrides,
-        ...(field.needsEditAccess ? ['--accept-weakened-validation', '--report-json', output + '.json'] : [])],
+        ...(accessBlock ? ['--accept-weakened-validation', '--report-json', output + '.json'] : [])],
         { encoding: 'utf8', env: { ...process.env, TS_NODE_TRANSPILE_ONLY: 'true' } });
       expect(result.status, field.class).to.equal(1);
       expect(result.stderr, field.class).to.include(error);
-      if (field.needsEditAccess) {
+      if (accessBlock) {
         const report = JSON.parse(fs.readFileSync(output + '.json', 'utf8'));
         expect(report.rules.map((rule: { id: string }) => rule.id)).to.deep.equal(['/fields/0/component', '/fields/1/component']);
       }

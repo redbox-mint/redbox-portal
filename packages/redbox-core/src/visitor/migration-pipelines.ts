@@ -338,7 +338,10 @@ export function synthesisePipelines(
     )
       throw Error('Value override would discard the conditional required predicate for ' + t.name);
     try {
-      if (adjustsRange(t.raw)) throw Error('Unsupported DateTime adjustStartRange');
+      if (adjustsRange(t.raw, actions)) {
+        if (e.event === 'onValueUpdate') checkChangeSource(resolve(e), e.event, false);
+        throw Error('Unsupported DateTime adjustStartRange');
+      }
       if (isVisibilityOrLoadOnly(e)) {
         actions.forEach(a => checkActionOptions(a));
         continue;
@@ -384,6 +387,9 @@ export function synthesisePipelines(
             (actions[0].action === 'setRequiredAndClearValueOnFalse' && graph.outgoing(t, 'edit').length)
           )
             throw Error('Unsupported conditional required driver or target');
+          // Only the change edge can be proven inactive by its missing publisher.
+          if (e.event === 'onValueLoaded' && !publishesChanges(s, change.event))
+            throw Error('Cannot pair the load subscription with an unsupported change publisher');
           checkChangeSource(s, change.event, false);
           sources.forEach(edge => checkActionOptions(edge.actions[0]));
           requiredPairs.set(t, s);

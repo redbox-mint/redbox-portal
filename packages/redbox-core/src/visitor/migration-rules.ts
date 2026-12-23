@@ -543,12 +543,6 @@ export function synthesiseRules(
         reusableFormDefinitions
       );
       const remaining = new Set(Object.keys(d.activeValidators ?? {}));
-      if (d.splitNames && !d.required && remaining.size) {
-        graph.validationGaps.add(f.path);
-        issues.push(
-          'Typing and clearing a split name keeps validation active for the v4 session. Migrated checks use the saved name.'
-        );
-      }
       for (const child of config.componentDefinitions) {
         if (!child.model) continue;
         const model = (child.model.config ??= {});
@@ -591,6 +585,12 @@ export function synthesiseRules(
           }
         }
         targets.push({ field: childField, item: child, config: model });
+      }
+      if (d.splitNames && conditionalChecks) {
+        graph.validationGaps.add(f.path);
+        issues.push(
+          'Typing and clearing a split name keeps validation active for the v4 session. Migrated checks use the saved name.'
+        );
       }
       if (remaining.size) {
         graph.validationGaps.add(f.path);
@@ -700,8 +700,9 @@ function fieldValidators(f: LegacyField, item: Config | undefined) {
     config = item?.model?.config;
   const validators: Config[] = [...(config?.validators ?? [])];
   for (const name of ['required', 'minLength', 'maxLength', 'pattern', 'email']) {
-    if (d[name] != null && d[name] !== false && !validators.some(v => v.class === name))
-      validators.push({ class: name, config: { [name]: d[name] } });
+    const value = ['required', 'email'].includes(name) ? !!d[name] : d[name];
+    if (value != null && value !== false && !validators.some(v => v.class === name))
+      validators.push({ class: name, config: { [name]: value } });
   }
   if (d.validators != null) validators.push(...(Array.isArray(d.validators) ? d.validators : [d.validators]));
   for (const validator of validators) {

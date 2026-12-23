@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { consoleLogger as logger } from '@researchdatabox/sails-ng-common';
 import {
+  ConstructFormConfigVisitor,
   MigrationV4ToV5FormConfigVisitor,
   migrateFormConfigVerify,
   migrationReport,
@@ -16,6 +17,93 @@ async function migrate(fields: any[], options: any = {}, overrides: any = { vers
   return { form, graph: visitor.graph, report: migrationReport(visitor.graph, overrides) };
 }
 describe('Phase 3 v4.6.1 validation and components', () => {
+  it('keeps a saved true load live when a Toggle has no update publisher', async () => {
+    const source = {
+      class: 'Toggle',
+      definition: {
+        name: 'driver',
+        value: true,
+        subscribe: { form: { onFormLoaded: [{ action: 'publishValueLoaded' }] } },
+      },
+    };
+    for (const action of ['setRequired', 'setRequiredAndClearValueOnFalse']) {
+      const target = text('out', {
+        subscribe: { driver: { onValueLoaded: [{ action }], onValueUpdate: [{ action }] } },
+      });
+      const bus = { events: new Map(), pending: [] };
+      const driver = new Field(structuredClone(source.definition), bus);
+      const legacy = new Field(structuredClone(target.definition), bus);
+      driver.setValue(Field.setToggle(source.definition, true));
+      driver.fire('form', 'onFormLoaded', {});
+      assert.equal(legacy.required, true);
+      const { report } = await migrate([source, target]);
+      assert.deepEqual(
+        report.rules.filter(r => r.weakensValidation).map(r => r.id),
+        ['/fields/1/definition/subscribe/driver/onValueLoaded/0']
+      );
+    }
+  });
+  it('does not assume criteria and arbitrary methods are silent', async () => {
+    for (const d of [
+      { visibilityCriteria: { action: 'publishValueUpdated' } },
+      { visibilityCriteria: [{ action: 'custom' }] },
+      { subscribe: { form: { onFormLoaded: [{ action: 'onValueUpdate.emit' }] } } },
+    ]) {
+      const { report } = await migrate([
+        text('driver', d),
+        text('out', { subscribe: { driver: { onValueUpdate: [{ action: 'setRequired' }] } } }),
+      ]);
+      assert(report.rules.some(r => r.id.includes('/driver/') && r.weakensValidation));
+    }
+  });
+  it('separates range reactions from void actions and dead updates', async () => {
+    const subscribe = {
+      driver: { onValueUpdate: [{}] },
+      form: {
+        onValueChange: [{ action: 'setRequiredIfDependenciesHaveValue' }],
+        onFormLoaded: [{ action: 'publishValueLoaded' }],
+        other: [{ action: 'setVisibility' }],
+      },
+    };
+    const { report } = await migrate([
+      text('driver'),
+      {
+        class: 'DateTime',
+        definition: { name: 'end', adjustStartRange: true, requiredIfHasValue: ['driver', 'end'], subscribe },
+      },
+    ]);
+    assert(!report.rules.some(r => r.reason.includes('adjustStartRange')));
+    assert(
+      report.rules.some(
+        r => r.weakensValidation && r.reason.includes('requiredIfHasValue') && r.recipe.includes('requiredIfHasValue')
+      )
+    );
+  });
+  it('preserves native readonly after constructing default and publication text controls', async () => {
+    const names = ['raidUrl', 'dataowner_name', 'dataLicensingAccess_manager', 'citation_generated'];
+    const { form } = await migrate(names.map(name => text(name, { type: 'text', readOnly: true, required: true })));
+    const constructed = await new ConstructFormConfigVisitor(logger).start({ data: form, formMode: 'edit' });
+    const controls = constructed.componentDefinitions.filter(field => names.includes(field.name));
+    for (const field of controls) {
+      assert.equal(field.component.config.readonly, true, field.name);
+      assert(field.model.config.validators.some(v => v.class === 'required'));
+    }
+    assert.equal(controls.length, names.length);
+    const { report } = await migrate([{ class: 'Toggle', definition: { name: 'flag', readOnly: true } }]);
+    assert(report.rules.some(r => r.reason.includes('Unsupported readOnly')));
+  });
+  it('flags explicit repeatable limits', async () => {
+    for (const key of ['minimumEntries', 'maximumEntries']) {
+      const { report } = await migrate([
+        {
+          class: 'RepeatableContainer',
+          compClass: 'RepeatableTextfieldComponent',
+          definition: { name: 'rows', [key]: 2, fields: [text('entry')] },
+        },
+      ]);
+      assert(report.rules.some(r => r.weakensValidation && r.reason.includes(key)));
+    }
+  });
   it('classifies indexed actions, property writes and unknown validation effects', async () => {
     const actions = [
       { action: 'setRequiredCustom' },
@@ -137,7 +225,8 @@ describe('Phase 3 v4.6.1 validation and components', () => {
           activeValidators: { email: ['required'] },
         },
       },
-      { class: 'ContributorField', definition: { name: 'other', activeValidators: { email: null } } },
+      { class: 'ContributorField', definition: { name: 'other', splitNames: true, activeValidators: { email: null } } },
+      { class: 'ContributorField', definition: { name: 'empty', splitNames: true, activeValidators: { email: [] } } },
     ]);
     const gap = report.rules.filter(r => r.weakensValidation);
     assert.equal(gap.length, 1);

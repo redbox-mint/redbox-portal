@@ -1,7 +1,7 @@
 import { migrateSaveOperations } from './migration-save';
 import { reusableFormDefinitions } from '../config/reusableFormDefinitions.config';
 import { legacyRoles, synthesiseRules } from './migration-rules';
-import { legacyModes, LegacyFormGraph, MigrationOverrides } from './migration-contracts';
+import { validatedRows, legacyModes, LegacyFormGraph, MigrationOverrides } from './migration-contracts';
 import { cloneDeep as _cloneDeep, get as _get, isEmpty } from 'lodash';
 import {
   FormConfig,
@@ -742,22 +742,27 @@ export class MigrationV4ToV5FormConfigVisitor extends FormConfigVisitor {
     const unused = new Set(Object.keys(this.overrides.classes ?? {}));
     for (const path of [...Object.keys(this.overrides.fields ?? {}), ...(this.overrides.omissions ?? [])])
       if (!this.graph.fields.has(path)) throw Error('Unknown legacy field ' + path);
+    const errors: string[] = [];
     for (const { path, raw } of this.graph.fields.values()) {
       if (omitted(path)) continue;
-      if (raw.needsEditAccess) {
-        const resolved = this.overrides.editOnly?.includes(path);
-        if (!resolved) this.accessBlocks.push(path);
+      const reasons: string[] = [];
+      if (raw.needsEditAccess && !this.overrides.editOnly?.includes(path))
+        reasons.push('Unsupported needsEditAccess. Omit this field or explicitly map it to edit-only.');
+      if (!legacyModes(raw).length) reasons.push('Conflicting viewOnly and editOnly');
+      if (reasons.length) {
+        const reason = reasons.join(' ');
+        this.accessBlocks.push(path);
+        errors.push(reason + ' at ' + path);
+        this.graph.outcomes.set(path + '/component', { status: 'unsupported', reason });
+      } else if (raw.needsEditAccess) {
         this.graph.outcomes.set(path + '/component', {
-          status: resolved ? 'overridden' : 'unsupported',
-          reason: resolved
-            ? 'Explicit edit-only mapping for needsEditAccess'
-            : 'Unsupported needsEditAccess. Omit this field or explicitly map it to edit-only.',
+          status: 'overridden',
+          reason: 'Explicit edit-only mapping for needsEditAccess',
         });
       }
     }
-    if (this.accessBlocks.length) throw Error('Unsupported needsEditAccess at ' + this.accessBlocks.join(', '));
+    if (errors.length) throw Error(errors.join('. '));
     for (const { path, raw } of this.graph.fields.values()) {
-      if (!omitted(path) && !legacyModes(raw).length) throw Error('Conflicting viewOnly and editOnly at ' + path);
       const field = _get(this.v4FormConfig, path.slice(1).split('/')) as any;
       const alias = Object.hasOwn(this.overrides.classes ?? {}, raw.class)
         ? this.overrides.classes![raw.class]
@@ -795,6 +800,21 @@ export class MigrationV4ToV5FormConfigVisitor extends FormConfigVisitor {
         .map(key => 'Unsupported definition.' + key + ' ignored. Only outer mode flags apply');
       if (!['ContributorField', 'RepeatableContributor'].includes(raw.class) && !isEmpty(raw.definition?.roles))
         issues.push('Unsupported definition.roles ignored for access. Only outer roles restrict access');
+      const component = this.migratedFields.get(path)?.component;
+      const d = raw.definition ?? {};
+      if (d.readOnly) {
+        const supported = [SimpleInputComponentName, TextAreaComponentName, DateInputComponentName, TypeaheadInputComponentName];
+        if (component?.config && supported.some(name => name === component.class)) {
+          Object.assign(component.config, { readonly: true });
+        } else issues.push('Unsupported readOnly on ' + raw.class);
+      }
+      if (/Repeatable/.test([raw.class, raw.compClass].join(' '))) {
+        const limits = ['minimumEntries', 'maximumEntries'].filter(key => d[key] != null);
+        const skipsRow = d.allowZeroRows && validatedRows(raw);
+        if (limits.length) issues.push('Unsupported repeatable limits: ' + limits.join(', '));
+        if (skipsRow) issues.push('allowZeroRows may skip the initial validated row required in v4');
+        if (limits.length || skipsRow) this.graph.validationGaps.add(path);
+      }
       if (!issues.length) continue;
       const reason = issues.join('. ');
       this.graph.outcomes.set(id, {
@@ -2980,7 +3000,7 @@ export class MigrationV4ToV5FormConfigVisitor extends FormConfigVisitor {
     if (!item.validators) {
       item.validators = [];
     }
-    if (definition.required === true) {
+    if (definition.required) {
       item.validators.push({ class: 'required' });
     }
     if (definition.maxLength !== undefined) {

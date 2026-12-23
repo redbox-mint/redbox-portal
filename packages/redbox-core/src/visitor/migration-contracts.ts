@@ -109,13 +109,39 @@ export function legacyModes(raw: Legacy): Mode[] {
 const validationProperties = new Set(['required', 'validators', 'activeValidators', 'requiredIfHasValue']);
 const validationPath = (path: string) => toPath(path).some(key => validationProperties.has(key));
 
-export function adjustsRange(raw: Legacy) {
-  return (
-    (raw.class === 'DateTime' || raw.compClass === 'DateTimeComponent') && !!(raw.definition ?? raw).adjustStartRange
-  );
+// FieldBase only calls reactEvent for a defined result without a target property.
+export function adjustsRange(raw: Legacy, actions: Legacy[]) {
+  if ((raw.class !== 'DateTime' && raw.compClass !== 'DateTimeComponent') || !(raw.definition ?? raw).adjustStartRange)
+    return false;
+  if (
+    actions.some(
+      a =>
+        typeof a.targetProperty === 'string' &&
+        a.targetProperty &&
+        !['name', 'id', 'controlType', 'compClass'].includes(a.targetProperty)
+    )
+  )
+    return false;
+  const last = actions.findLast(a => a.action);
+  if (!last) return true;
+  if (
+    [
+      'setValue',
+      'setProp',
+      'publishValueUpdated',
+      'setRequired',
+      'setRequiredAndClearValueOnFalse',
+      'setRequiredIfDependenciesHaveValue',
+      'publishValueLoaded',
+    ].includes(last.action) ||
+    (last.action === 'setVisibility' && last.returnData != true) ||
+    (['publishProcessedValueLoaded', 'publishProcessedValueUpdated'].includes(last.action) && last.returnData == false)
+  )
+    return false;
+  return true;
 }
 
-function validatedRows(raw: Legacy): boolean {
+export function validatedRows(raw: Legacy): boolean {
   const d = raw.definition ?? raw;
   return (
     /Contributor/.test([raw.class, raw.compClass].join(' ')) ||
@@ -128,9 +154,27 @@ export function mutableTemplate(a: Legacy) {
   return a?.action === 'utilityService.runTemplate' && (a.includeFieldInFnCall || /\bfield\b/.test(a.template));
 }
 
+// An arbitrary field method can emit onValueUpdate even without a configured publisher.
+function mayEmit(a: Legacy) {
+  return (
+    !!a?.action &&
+    ![
+      'publishValueLoaded',
+      'setRequired',
+      'setRequiredIfDependenciesHaveValue',
+      'updateVisibility',
+      'utilityService.getPropertyFromObject',
+      'utilityService.getPropertyFromObjectConcat',
+      'utilityService.getPropertyFromObjectMapping',
+      'utilityService.concatenate',
+      'utilityService.getMergedObjectArrayAsArray',
+    ].includes(a.action)
+  );
+}
+
 function validationRisk(a: Legacy) {
   if (!a.action) return false;
-  if (a.action === 'setProp') return a.props?.some((p: Legacy) => validationPath(p?.key));
+  if (a.action === 'setProp') return Object.values(a.props ?? {}).some((p: any) => validationPath(p?.key));
   if (a.action === 'setAnotherProperty') return validationPath(a.propertyPath) || !!a.template;
   if (mutableTemplate(a)) return true;
   // Unknown methods can change validation too. Only exempt known non-validation actions.
@@ -205,11 +249,12 @@ export class LegacyFormGraph {
         if (key) map.set(key, [...(map.get(key) ?? []), field]);
       }
       for (const owner of [raw, d]) {
+        const criteria = owner.visibilityCriteria;
+        if ((Array.isArray(criteria) ? criteria : [criteria]).some(mayEmit)) field.publishesValueUpdate = true;
         for (const [source, events] of Object.entries(owner.subscribe ?? {})) {
           for (const [event, actions] of Object.entries(events ?? {})) {
             const list = actionList(actions);
-            if (list.some(a => ['publishValueUpdated', 'publishProcessedValueUpdated'].includes(a.action)))
-              field.publishesValueUpdate = true;
+            if (list.some(mayEmit)) field.publishesValueUpdate = true;
             this.edges.push({ source, target: field, event, actions: list });
           }
         }
@@ -289,12 +334,17 @@ export function migrationReport(
       [path, raw],
       [path + '/definition', raw.definition ?? {}],
     ] as const) {
-      function add(kind: MigrationReport['rules'][number]['kind'], suffix: string, value: unknown) {
+      function add(
+        kind: MigrationReport['rules'][number]['kind'],
+        suffix: string,
+        value: unknown,
+        chain: Legacy[] = []
+      ) {
         const id = prefix + '/' + kind + suffix;
         const action = value as Legacy;
         const outcome = graph.outcomes.get(id);
         const live = kind === 'subscribe' && !graph.inactiveSubscriptions.has(id);
-        const range = live && adjustsRange(raw);
+        const range = live && adjustsRange(raw, chain);
         const visibility =
           kind === 'visibilityCriteria' ||
           (live &&
@@ -306,7 +356,8 @@ export function migrationReport(
           range ||
           (live && validationPath(action.targetProperty)) ||
           (outcome?.status !== 'converted' &&
-            ((kind === 'visibilityCriteria' && (Array.isArray(action) ? action : [action]).some(mutableTemplate)) ||
+            ((kind === 'visibilityCriteria' &&
+              (Array.isArray(action) ? action : [action]).some(c => c === null || validationRisk(c ?? {}))) ||
               (live && validationRisk(action)) ||
               (visibility && /Repeatable/.test([raw.class, raw.compClass].join(' ')) && validatedRows(raw))));
         rules.push({
@@ -323,24 +374,25 @@ export function migrationReport(
           ...outcome,
           ...(gap && { status: 'unsupported' as const, weakensValidation: true as const }),
           ...(range && {
-            reason:
-              'DateTime adjustStartRange raises blank or earlier end dates and sets the picker minimum date.' +
-              (action.action === 'setRequiredIfDependenciesHaveValue'
-                ? ' Also restore requiredIfHasValue for ' + (raw.definition?.requiredIfHasValue ?? []).join(', ')
-                : ''),
+            reason: 'DateTime adjustStartRange raises blank or earlier end dates and sets the picker minimum date.',
           }),
           recipe: range
             ? 'Set dynamic bsFullConfig.minDate and raise blank or earlier end dates to the start date.'
-            : !gap && ['converted', 'overridden'].includes(outcome?.status ?? '')
-              ? 'Verify the generated rule against saved records and edit events.'
-              : {
-                  component:
-                    'Implement an equivalent v5 control or map a supported legacy class in overrides.classes and verify its data model.',
-                  subscribe: 'Rebuild the ordered actions in a form behaviour and test each event in edit and view.',
-                  publish: 'Map the published fields into a JSONata transform and check each subscriber.',
-                  visibilityCriteria: 'Add a field.visible expression and gate all affected validators at form level.',
-                  disabledExpression: 'Add a field.disabled expression and test server validation on save.',
-                }[kind],
+            : live && action.action === 'setRequiredIfDependenciesHaveValue'
+              ? 'Restore requiredIfHasValue for ' +
+                (raw.definition?.requiredIfHasValue ?? []).join(', ') +
+                ' and test parent change timing.'
+              : !gap && ['converted', 'overridden'].includes(outcome?.status ?? '')
+                ? 'Verify the generated rule against saved records and edit events.'
+                : {
+                    component:
+                      'Implement an equivalent v5 control or map a supported legacy class in overrides.classes and verify its data model.',
+                    subscribe: 'Rebuild the ordered actions in a form behaviour and test each event in edit and view.',
+                    publish: 'Map the published fields into a JSONata transform and check each subscriber.',
+                    visibilityCriteria:
+                      'Add a field.visible expression and gate all affected validators at form level.',
+                    disabledExpression: 'Add a field.disabled expression and test server validation on save.',
+                  }[kind],
         });
       }
       if (prefix === path && graph.outcomes.has(path + '/component')) add('component', '', raw.class);
@@ -350,7 +402,8 @@ export function migrationReport(
       for (const [event, value] of Object.entries(owner.publish ?? {})) add('publish', '/' + event, value);
       for (const [source, events] of Object.entries(owner.subscribe ?? {})) {
         for (const [event, actions] of Object.entries(events ?? {})) {
-          actionList(actions).forEach((action, i) => add('subscribe', `/${source}/${event}/${i}`, action));
+          const chain = actionList(actions);
+          chain.forEach((action, i) => add('subscribe', `/${source}/${event}/${i}`, action, chain));
         }
       }
       if (Object.hasOwn(owner, 'disabledExpression'))
