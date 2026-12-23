@@ -53,7 +53,9 @@ describe('form-config commands', () => {
     });
   }
 
+  const originalExit = process.exit;
   beforeEach(() => {
+    process.exit = code => { throw new Error(`Unexpected process.exit(${code})`); };
     tempRoot = path.join(testRoot, '.tmp', 'migrate-form-config');
     fs.rmSync(tempRoot, { recursive: true, force: true });
     fs.mkdirSync(tempRoot, { recursive: true });
@@ -62,6 +64,7 @@ describe('form-config commands', () => {
   });
 
   afterEach(() => {
+    process.exit = originalExit;
     fs.rmSync(tempRoot, { recursive: true, force: true });
   });
 
@@ -88,7 +91,6 @@ describe('form-config commands', () => {
       fs.writeFileSync(output, 'original');
       const core = require('@researchdatabox/redbox-core');
       const cached = require.cache[require.resolve('@researchdatabox/redbox-core')]!;
-      const exit = process.exit;
       let verified = false;
       try {
         cached.exports = {
@@ -98,16 +100,14 @@ describe('form-config commands', () => {
             throw new Error('deliberate failure');
           },
         };
-        process.exit = () => { throw new Error('exit'); };
         await require('node:assert/strict').rejects(
-          buildProgram().parseAsync(['node', 'cli', command, '-i', input, '-o', output]), /exit/
+          buildProgram().parseAsync(['node', 'cli', command, '-i', input, '-o', output]), /Unexpected process\.exit\(1\)/
         );
         expect(verified).to.equal(true);
         expect(fs.readFileSync(output, 'utf8')).to.equal('original');
         expect(fs.readdirSync(tempRoot)).to.deep.equal(['existing.ts']);
       } finally {
         cached.exports = core;
-        process.exit = exit;
       }
     });
   }
@@ -146,8 +146,8 @@ describe('form-config commands', () => {
     fs.writeFileSync(input, `module.exports = {name:'sample',fields:[
       {class:'RelatedObjectSelector',definition:{name:'first'}},
       {class:'RelatedObjectSelector',definition:{name:'second'}},
-      {class:'TextField',definition:{name:'title',disabledExpression:'_.isEmpty(relatedRecordId)'}},
-      {class:'TextField',definition:{name:'other',disabledExpression:'custom()'}}
+      {class:'TextField',definition:{name:'title',disabledExpression:'<%= _.isEmpty(relatedRecordId) %>'}},
+      {class:'TextField',definition:{name:'other',disabledExpression:'<%= custom() %>'}}
     ]}`);
     fs.writeFileSync(overrides, JSON.stringify({
       version: 1, selectors: { '/title': '/second' }, expressions: { '/other': { disabled: 'true' } },
@@ -164,9 +164,9 @@ describe('form-config commands', () => {
     const input = path.join(tempRoot, 'legacy.js');
     const overrides = path.join(tempRoot, 'overrides.json');
     fs.writeFileSync(input, `module.exports = {name:'sample',fields:[
-      {class:'Custom',definition:{name:'driver',publish:{onValueUpdate:{modelEventSource:'valueChanges'}}}},
-      {class:'TextField',definition:{name:'title',disabledExpression:'custom()',visibilityCriteria:'yes',
-        subscribe:{driver:{onValueUpdate:[{action:'setVisibility'}]}}}},
+      {class:'Custom',definition:{name:'driver'}},
+      {class:'TextField',definition:{name:'title',disabledExpression:'<%= custom() %>',visibilityCriteria:'yes',
+        subscribe:{driver:{formModel_$_valueChanges:[{action:'setVisibility'}]}}}},
       {class:'TextField',definition:{name:'out',subscribe:{driver:{formModel_$_valueChanges:[{action:'custom'}]}}}},
       {class:'PageTitle',definition:{name:'omit'}}
     ]}`);
@@ -200,7 +200,7 @@ describe('form-config commands', () => {
     const md = path.join(tempRoot, 'report.md');
     fs.writeFileSync(path.join(tempRoot, 'state.js'), 'module.exports = {count:0}');
     fs.writeFileSync(input, `module.exports = {name:'fixture',fields:[{class:'TextField',definition:{
-      name:'field' + ++require('./state').count,disabledExpression:'privateSnippet'
+      name:'field' + ++require('./state').count,disabledExpression:'<%= custom("privateSnippet") %>'
     }}]}`);
     fs.writeFileSync(overrides, JSON.stringify({version:1,acknowledgedWarnings:['/fields/0/disabled']}));
     const args = ['node', 'cli', 'migrate-form-config', '-i', input, '-o', output,
