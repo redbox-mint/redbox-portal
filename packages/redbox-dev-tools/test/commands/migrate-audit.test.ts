@@ -108,6 +108,14 @@ describe('migrate-audit', function () {
     assert.equal(r.expanded['action.setVisibility'], 1);
   });
 
+  it('registers the source of a forwarded aliased form property once', () => {
+    write('config/form.js', "const all = require('../form-config/all'); module.exports.form = all.form;");
+    write('form-config/all.js', "module.exports.form = {forms: {a: {action:'setVisibility'}}};");
+    const r = audit([root]);
+    assert.equal(r.inventory.registeredFormModules, 1);
+    assert.equal(r.expanded['action.setVisibility'], 1);
+  });
+
   it('keeps both inline and mutation uses of the same import', () => {
     write('config/form.js', '');
     write('index.js', `const tab = require('./form-config/tab');
@@ -165,16 +173,18 @@ describe('migrate-audit', function () {
     assert.doesNotMatch(JSON.stringify(r), /Private/);
   });
 
-  it('redacts asynchronous stdout errors when the reader exits', () => {
-    const result = spawnSync('bash', ['-o', 'pipefail', '-c', '"$@" | true', 'audit',
-      process.execPath, '-r', require.resolve('ts-node/register'), path.resolve(__dirname, '../../src/cli.ts'),
-      'migrate-audit', '--redact', './PrivateMissing'], {
-      cwd: root, encoding: 'utf8', env: { ...process.env, TS_NODE_TRANSPILE_ONLY: 'true',
-        TS_NODE_PROJECT: path.resolve(__dirname, '../../tsconfig.json') }
+  for (const flag of ['', '--dry-run', '--redact']) {
+    it(`handles a closed stdout pipe in ${flag || 'default'} mode`, () => {
+      const result = spawnSync('bash', ['-o', 'pipefail', '-c', '"$@" | true', 'audit',
+        process.execPath, '-r', require.resolve('ts-node/register'), path.resolve(__dirname, '../../src/cli.ts'),
+        'migrate-audit', ...(flag ? [flag] : []), './PrivateMissing'], {
+        cwd: root, encoding: 'utf8', env: { ...process.env, TS_NODE_TRANSPILE_ONLY: 'true',
+          TS_NODE_PROJECT: path.resolve(__dirname, '../../tsconfig.json') }
+      });
+      assert.equal(result.status, 1);
+      assert.equal(result.stderr, '');
     });
-    assert.equal(result.status, 1);
-    assert.equal(result.stderr, '');
-  });
+  }
 
   it('counts local fragments inserted through iterator aliases once per hook', () => {
     write('index.js', `function initialize() {

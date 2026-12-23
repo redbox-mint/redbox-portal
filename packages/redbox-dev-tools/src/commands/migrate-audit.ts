@@ -206,8 +206,10 @@ function inspect(ts: typeof TS, file: string, source: Buffer, label: ReturnType<
       if (/^config\/[^/]+\.js$/.test(file) && ['module.exports.forms', 'exports.forms'].includes(lhs)
           && ts.isObjectLiteralExpression(node.right)) registerForms(node.right);
       if (lhs === 'module.exports.form' && ts.isPropertyAccessExpression(node.right)) {
-        if (node.right.name.text === 'form' && dependency(node.right.expression)?.startsWith('.')) {
-          register(node.right.expression, undefined);
+        const receiver = node.right.expression;
+        const source = ts.isIdentifier(receiver) ? bindings.get(receiver.text) ?? receiver : receiver;
+        if (node.right.name.text === 'form' && dependency(source)?.startsWith('.')) {
+          register(source, undefined);
         } else inline.add(undefined);
       }
       if (/^index\.[jt]s$/.test(file) && !/^module\.exports$/.test(lhs)) add(patterns, 'indexAssignments');
@@ -428,6 +430,10 @@ export function registerAudit(program: Command) {
     .option('--output-json <path>', 'Write a JSON report')
     .option('--output-md <path>', 'Write a Markdown report')
     .action((hooks: string[], options) => {
+      process.stdout.on('error', (error: NodeJS.ErrnoException) => {
+        process.exitCode = 1;
+        if (error.code !== 'EPIPE') process.stderr.write('Migration audit output failed.\n');
+      });
       try {
         const globals = program.opts();
         // Check every occurrence before Commander can hide a swallowed flag behind a later value.
@@ -454,10 +460,6 @@ export function registerAudit(program: Command) {
       }
     });
   if (process.argv.includes('--redact')) {
-    process.stdout.on('error', (error: NodeJS.ErrnoException) => {
-      process.exitCode = 1;
-      if (error.code !== 'EPIPE') process.stderr.write('Migration audit output failed.\n');
-    });
     const writeErr = () => process.stderr.write('Invalid migration audit arguments.\n');
     program.configureOutput({ writeErr });
     command.configureOutput({ writeErr });
