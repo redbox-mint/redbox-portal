@@ -464,7 +464,18 @@ export function registerAudit(program: Command) {
     });
   if (process.argv.includes('--redact')) {
     const writeErr = () => process.stderr.write('Invalid migration audit arguments.\n');
-    program.configureOutput({ writeErr });
+    // Commander reports malformed global options on the parent before dispatch.
+    const args = process.argv.slice(2);
+    for (let i = 0; i < args.length; i++) {
+      const arg = args[i];
+      if (program.options.some(option => option.required && (option.long === arg || option.short === arg))) {
+        i++;
+        continue;
+      }
+      if (arg.startsWith('-')) continue;
+      if (arg === command.name()) program.configureOutput({ writeErr });
+      break;
+    }
     command.configureOutput({ writeErr });
   }
 }

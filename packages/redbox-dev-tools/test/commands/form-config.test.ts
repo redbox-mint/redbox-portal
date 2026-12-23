@@ -31,6 +31,28 @@ describe('form-config commands', () => {
     expect(() => write('existing')).to.throw(/non-regular/);
   });
 
+  for (const alias of ['symlinked directory', 'hard link']) {
+    it('rejects a report aliasing a migration destination via a ' + alias, function () {
+      this.timeout(20000);
+      const output = path.join(tempRoot, 'form.ts');
+      const helper = path.join(tempRoot, '_helpers.ts');
+      const link = path.join(tempRoot, 'alias');
+      const report = alias === 'hard link' ? link : path.join(link, '_helpers.ts');
+      fs.writeFileSync(output, 'original');
+      if (alias === 'hard link') fs.linkSync(output, report);
+      else fs.symlinkSync(tempRoot, link, 'dir');
+      const result = spawnSync(process.execPath, ['-r', require.resolve('ts-node/register'),
+        path.join(packageRoot, 'src/cli.ts'), 'migrate-form-config', '--helpers',
+        '-i', inputLegacyFormPath, '-o', output, '--report-json', report], {
+        encoding: 'utf8', env: { ...process.env, TS_NODE_TRANSPILE_ONLY: 'true' }
+      });
+      expect(result.status, result.stderr).to.equal(1);
+      expect(result.stderr).to.include('paths must be distinct');
+      expect(fs.existsSync(helper)).to.equal(false);
+      expect(fs.readFileSync(output, 'utf8')).to.equal('original');
+    });
+  }
+
   beforeEach(() => {
     tempRoot = path.join(testRoot, '.tmp', 'migrate-form-config');
     fs.rmSync(tempRoot, { recursive: true, force: true });

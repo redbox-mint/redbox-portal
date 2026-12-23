@@ -233,31 +233,54 @@ npx @researchdatabox/redbox-dev-tools migrate-form-config \
 JavaScript modules even with `--dry-run`. Cache eviction reduces shared state
 between files. It provides no isolation from filesystem, network or process effects.
 
-Both commands verify edit and view forms before replacing each output by rename.
-Use `--report-json report.json --report-md report.md` for rule-level findings.
-`--redact` omits snippets only. Names and paths remain in migration reports.
-Use the static audit with redaction for sharing an inventory externally.
+Both commands verify edit and view forms before replacing the output. For
+`migrate-form-config`, add `--helpers` to share one `_helpers.ts` beside the
+generated forms. An identical file is reused. A differing file stops migration
+and is never overwritten.
 
-The version 1 contracts are exported from redbox-core as `MigrationReportSchema`,
-`MigrationOverridesSchema` and `LegacyFormGraph`. The target baseline is portal
-5.0.0 with sails-ng-common 0.2.1. Reports conservatively mark rules unsupported
-until their behavioural equivalence is established. A null pointer identifies
-a legacy field without an emitted component. Copy warning IDs from the report
-into `migration-overrides.json` and pass `--overrides migration-overrides.json`.
+#### Review the migration
 
-```json
-{"version":1,"acknowledgedWarnings":["/fields/0/disabled"]}
-```
+Add `--report-json report.json` or `--report-md report.md` (or both). Each rule
+has a legacy ID, a v5 component pointer (`null` if unmapped), and a status.
 
-The schema reserves field and class mappings, expressions, selectors, related
-sources, omissions and validation mappings for later converters. The command
-rejects these and `--helpers` until their generators exist.
+- `converted` means the converter translated the rule automatically.
+- `overridden` means an explicit mapping or replacement was applied.
+- `best-effort` means the translation is approximate. Check its behaviour.
+- `unsupported` means manual work remains. Follow the report's suggested fix.
 
-Conditional validation will use form-level `jsonata-expression` validators
-with `targetField` and remove the superseded field validators. This preserves
-server enforcement without framework changes. The field label loses its
-automatic required asterisk. Test disabled required fields on server save,
-since disabling a control alone does not suppress server validation.
+**Keep form migration reports private.** `migrate-form-config --redact` omits
+snippets but retains field, button and class names. For an inventory safe to
+share externally, use `migrate-audit --redact`, which outputs only allowlisted
+labels and anonymous counts.
+
+#### Supply overrides
+
+Run again with `--overrides migration-overrides.json`. Start with
+`{"version":1}` and add only the entries that apply to your form. Use original
+zero-based paths such as `/fields/0` for structural changes. For rules, copy
+the v5 pointer from the report after any renames.
+
+| Property | Example value | Effect |
+| --- | --- | --- |
+| `fields` | `{"/fields/0":"title"}` | Rename a legacy field. |
+| `classes` | `{"CustomConsent":"Toggle"}` | Map a legacy class name to a supported class or `Class\|CompClass` pair. |
+| `omissions` | `["/fields/3"]` | Skip a legacy field. |
+| `expressions` | `{"/title":{"disabled":"true"}}` | Replace a target's `visibility`, `disabled` or `value` expression with JSONata. |
+| `selectors` | `{"/title":"/dataset"}` | Choose the selector pointer that controls a target's disabled state. |
+| `relatedSources` | `{"/lookup":"/dataset"}` | Choose the source pointer for a related-object lookup. |
+| `validationGroups` | `{"review":"all"}` | Define a named group. Migration requires full membership (`all`). |
+| `validationOperations` | `{"send":["review"]}` | Map an operation name to its enabled validation groups. |
+| `acknowledgedWarnings` | `["/fields/0/validators"]` | Mark a warning ID from the report as reviewed. |
+
+Supported conditional validators move to form-level JSONata rules targeting
+the field. Required labels then lose their automatic asterisk. Unsupported
+rules keep the original, stricter validation. Test server saves with hidden
+and disabled required fields.
+
+For each workflow-transition button, the report lists the required
+`validationOperations` entry on the **destination form**. Apply that entry
+before enabling the button, or use `linkMigrationWorkflow` from redbox-core
+to link the migrated forms and workflow steps together.
 
 ### `generate form-component`
 

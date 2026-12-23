@@ -10,6 +10,33 @@ function migrationRuntime() {
   return { core, migrationLogger: consoleLogger };
 }
 
+// Dry runs and new output trees may have several missing parent directories.
+function canonicalDirectory(directory: string): string {
+  try {
+    return fs.realpathSync(directory);
+  } catch (error) {
+    const parent = path.dirname(directory);
+    if ((error as NodeJS.ErrnoException).code !== 'ENOENT' || parent === directory) throw error;
+    return path.join(canonicalDirectory(parent), path.basename(directory));
+  }
+}
+
+function checkMigrationPaths(files: string[]) {
+  const seen = new Set<string>();
+  for (const file of files) {
+    const absolute = path.resolve(file);
+    const canonical = path.join(canonicalDirectory(path.dirname(absolute)), path.basename(absolute));
+    // Also protect new files on case-insensitive volumes, before they have inodes.
+    const keys = [canonical.normalize('NFC').toLowerCase()];
+    for (const inspect of [fs.lstatSync, fs.statSync]) {
+      const entry = inspect(absolute, { bigint: true, throwIfNoEntry: false });
+      if (entry) keys.push(`${entry.dev}:${entry.ino}`);
+    }
+    if (keys.some(key => seen.has(key))) throw Error('Input, output and report paths must be distinct');
+    keys.forEach(key => seen.add(key));
+  }
+}
+
 function atomicWrite(destination: string, content: string) {
   fs.mkdirSync(path.dirname(destination), { recursive: true });
   const temporary = destination + '.' + randomUUID() + '.tmp';
@@ -81,19 +108,17 @@ export function registerMigrateFormConfigCommand(program: Command): void {
         await core.migrateFormConfigVerify(emittedConfig, migrationLogger);
         const report = core.migrationReport(migrateVisitor.graph, overrides, options.redact);
         const helperPath = path.join(path.dirname(outputPath), '_helpers.ts');
-        const destinations = [outputPath, ...(migrated.helperSource ? [helperPath] : []), options.reportJson, options.reportMd].filter(Boolean).map(file => path.resolve(file));
-        if (new Set(destinations).size !== destinations.length || destinations.includes(inputPath) ||
-            (options.overrides && destinations.includes(path.resolve(options.overrides)))) {
-          throw new Error('Input, output and report paths must be distinct');
-        }
+        checkMigrationPaths([
+          inputPath, options.overrides, outputPath, migrated.helperSource && helperPath, options.reportJson, options.reportMd
+        ].filter(Boolean));
         const review = report.rules.filter(rule => ['unsupported', 'best-effort'].includes(rule.status)).length;
         if (review || report.warnings.some(w => !w.acknowledged)) console.warn(`${review} legacy rules need review. Check warnings. Use --report-json or --report-md for details.`);
         if (globalOptions.dryRun) {
           console.log('[dry-run] Migration completed; no file written.');
         } else {
           if (migrated.helperSource) writeMigrationHelper(helperPath, migrated.helperSource);
-          if (options.reportJson) atomicWrite(options.reportJson, JSON.stringify(report, null, 2) + '\n');
-          if (options.reportMd) atomicWrite(options.reportMd, markdown(report));
+          if (options.reportJson) atomicWrite(path.resolve(options.reportJson), JSON.stringify(report, null, 2) + '\n');
+          if (options.reportMd) atomicWrite(path.resolve(options.reportMd), markdown(report));
           atomicWrite(outputPath, migrated.tsContent);
           console.log(`✅ Wrote migrated form config: ${outputPath}`);
         }

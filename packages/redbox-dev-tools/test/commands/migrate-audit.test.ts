@@ -233,6 +233,15 @@ describe('migrate-audit', function () {
     assert.equal(audit([root]).expanded['action.setProp'], 1);
   });
 
+  it('limits redacted argument diagnostics to the audit command', () => {
+    const form = rawCli('migrate-form-config', '--redact');
+    assert.equal(form.status, 1);
+    assert.match(form.stderr, /required option .*--input/);
+    const audit = cli('--PrivateOption');
+    assert.equal(audit.status, 1);
+    assert.equal(audit.stderr.trim(), 'Invalid migration audit arguments.');
+  });
+
   it('fails closed for swallowed flags and parent parser errors', () => {
     const before = snapshot();
     for (const args of [

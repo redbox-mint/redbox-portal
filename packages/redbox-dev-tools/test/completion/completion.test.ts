@@ -3,6 +3,16 @@ const loadTs = require('../support/load-ts.cjs');
 const completionModule = loadTs(module, '../../src/completion');
 
 describe('completion scripts', () => {
+  for (const shell of ['bash', 'zsh', 'fish', 'powershell']) {
+    it('offers form migration flags in ' + shell, () => {
+      const script = completionModule.generateCompletionScript(shell);
+      const lines = script.split('\n').filter((line: string) => line.includes('migrate-form-config')).join('\n');
+      for (const flag of ['report-json', 'report-md', 'overrides', 'redact', 'helpers']) {
+        expect(lines).to.include((shell === 'fish' ? '-l ' : '--') + flag);
+      }
+    });
+  }
+
   it('should generate bash completion script', () => {
     const script = completionModule.generateCompletionScript('bash');
     expect(script).to.contain('complete -F _redbox_dev_tools_completion redbox-dev-tools');

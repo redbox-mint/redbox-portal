@@ -13,7 +13,7 @@ function getCompletionSpec(): CompletionSpec {
 
   const commandOptions: Record<string, string[]> = {
     'migrate-audit': ['--redact', '--output-json', '--output-md'],
-    'migrate-form-config': ['-i', '--input', '-o', '--output'],
+    'migrate-form-config': ['-i', '--input', '-o', '--output', '--format', '--report-json', '--report-md', '--overrides', '--redact', '--helpers'],
     'check': [],
     'completion': [],
     'init': [],
@@ -31,7 +31,7 @@ function getCompletionSpec(): CompletionSpec {
     'generate model': ['--identity', '--attrs', '--belongs-to', '--has-many']
   };
 
-  const fileValueOptions = ['--root', '--core-types-root', '--angular-root', '--input', '--output', '--output-json', '--output-md', '--file'];
+  const fileValueOptions = ['--root', '--core-types-root', '--angular-root', '--input', '--output', '--output-json', '--output-md', '--report-json', '--report-md', '--overrides', '--file'];
   return { globalOptions, topLevelCommands, generateCommands, commandOptions, fileValueOptions };
 }
 
@@ -85,7 +85,7 @@ _redbox_dev_tools_completion() {
   local opts=""
   case "\${words[1]}" in
     "migrate-audit") opts="--redact --output-json --output-md" ;;
-    "migrate-form-config") opts="-i --input -o --output" ;;
+    "migrate-form-config") opts="${spec.commandOptions['migrate-form-config'].join(' ')}" ;;
     "check") opts="" ;;
     "completion") opts="" ;;
     "init") opts="" ;;
@@ -136,6 +136,10 @@ function generateFishCompletion(): string {
   }
   lines.push('complete -c $__rbhk_cmd -n "__fish_seen_subcommand_from migrate-form-config" -s i -l input -r');
   lines.push('complete -c $__rbhk_cmd -n "__fish_seen_subcommand_from migrate-form-config" -s o -l output -r');
+  for (const option of ['format', 'report-json', 'report-md', 'overrides', 'redact', 'helpers']) {
+    const takesValue = !['redact', 'helpers'].includes(option);
+    lines.push(`complete -c $__rbhk_cmd -n "__fish_seen_subcommand_from migrate-form-config" -l ${option}${takesValue ? ' -r' : ''}`);
+  }
   lines.push('complete -c $__rbhk_cmd -n "__fish_seen_subcommand_from completion" -a "bash zsh fish powershell pwsh"');
 
   lines.push('complete -c $__rbhk_cmd -n "__fish_seen_subcommand_from generate; and __fish_seen_subcommand_from controller" -l actions -r');
@@ -212,7 +216,7 @@ Register-ArgumentCompleter -Native -CommandName redbox-dev-tools -ScriptBlock {
 
   $opts = switch ($tokens[1]) {
     'migrate-audit' { @('--redact','--output-json','--output-md') }
-    'migrate-form-config' { @('-i','--input','-o','--output') }
+    'migrate-form-config' { @('${getCompletionSpec().commandOptions['migrate-form-config'].join("','")}') }
     'completion' { @('bash','zsh','fish','powershell','pwsh') }
     default { @() }
   }
