@@ -8,29 +8,17 @@ export interface MigratedWorkflowForm {
   graph: LegacyFormGraph;
 }
 
-function install(
-  form: FormConfigFrame,
-  operation: string,
-  groups: string[],
-  roles?: string[],
-  targetStep?: string,
-  allowedSourceSteps?: string[]
-) {
+function install(form: FormConfigFrame, operation: string, groups: string[], roles?: string[], targetStep?: string) {
+  if (groups.includes('none')) throw Error('Configure validation bypasses manually in v5: ' + operation);
   const operations = (form.validationOperations ??= {});
   const existing = Object.hasOwn(operations, operation) && operations[operation];
   if (existing) {
     if (
       JSON.stringify(existing.roles) !== JSON.stringify(roles) ||
       JSON.stringify(existing.enabledValidationGroups) !== JSON.stringify(groups) ||
-      (targetStep &&
-        (!existing.requireTargetStep ||
-          existing.allowedTargetSteps?.length !== 1 ||
-          existing.allowedTargetSteps[0] !== targetStep ||
-          !existing.allowedSourceSteps))
+      JSON.stringify(existing.allowedTargetSteps) !== JSON.stringify(targetStep ? [targetStep] : [])
     )
       throw Error('Conflicting validation operation ' + operation);
-    if (allowedSourceSteps)
-      existing.allowedSourceSteps = [...new Set([...existing.allowedSourceSteps!, ...allowedSourceSteps])];
     return;
   }
   if (!VALIDATION_OPERATION_NAME_PATTERN.test(operation) || operation === 'constructor')
@@ -40,7 +28,6 @@ function install(
       throw Error('Unknown validation group ' + group + ' for operation ' + operation);
   operations[operation] = {
     ...(roles && { roles }),
-    ...(targetStep && { requireTargetStep: true, allowedSourceSteps }),
     enabledValidationGroups: groups,
     allowedTargetSteps: targetStep ? [targetStep] : [],
   };
@@ -68,11 +55,6 @@ export function migrateSaveOperations(
       unsupported.push('additionalData must be merged into submitted metadata explicitly');
     if (/@referrer_\w+/.test(button.redirectLocation ?? ''))
       unsupported.push('Unresolved redirect substitution ' + button.redirectLocation);
-    if (unsupported.length)
-      graph.outcomes.set(path + '/component', {
-        status: 'unsupported',
-        reason: unsupported.join('. '),
-      });
     if (legacy.isSubmissionButton === true && !button.targetStep) {
       button.disableWhenPristine = false;
       button.forceSave = true;
@@ -87,24 +69,30 @@ export function migrateSaveOperations(
     const bypass =
       (skip === true && !legacy.disableValidation) || (skip === false && legacy.disableValidation === true);
     const step = button.targetStep;
-    if (!button.operation && (bypass || legacy.enabledValidationGroups || step))
-      button.operation = (bypass ? 'draft' : 'submit') + (step ? '-' + step : '');
-    const groups = overrides.validationOperations?.[button.operation] ??
-      legacy.enabledValidationGroups ?? [bypass ? 'none' : 'all'];
+    if (!button.operation && (legacy.enabledValidationGroups || step))
+      button.operation = 'submit' + (step ? '-' + step : '');
+    let groups = overrides.validationOperations?.[button.operation] ?? legacy.enabledValidationGroups ?? ['all'];
     standalone.delete(button.operation);
-    if (button.operation && roleGroups.length > 1) {
-      graph.outcomes.set(path + '/component', {
-        status: 'unsupported',
-        reason:
-          'Nested role restrictions cannot be expressed by one validation operation. Configure an equivalent server authorization policy.',
-      });
-      continue;
+    if (bypass || groups.includes('none')) {
+      const action = step ? 'transition ' + form.name + '→' + step : 'button ' + legacy.name;
+      unsupported.push('v4 ' + action + ' skipped validation; configure a v5 validation policy manually');
+      groups = ['all'];
+      delete button.forceSave;
+      delete button.disableWhenInvalid;
+      if (!step) delete button.operation;
     }
     button.enabledValidationGroups = groups;
-    if (groups.length === 1 && groups[0] === 'none') {
-      button.forceSave = true;
-      button.disableWhenInvalid = false;
-    }
+    const nestedRoles = button.operation && roleGroups.length > 1;
+    if (nestedRoles)
+      unsupported.push(
+        'Nested role restrictions cannot be expressed by one validation operation. Configure an equivalent server authorization policy.'
+      );
+    if (unsupported.length)
+      graph.outcomes.set(path + '/component', {
+        status: 'unsupported',
+        reason: unsupported.join('. '),
+      });
+    if (nestedRoles) continue;
     if (step) {
       graph.transitions.set(path, {
         roles,
@@ -149,17 +137,7 @@ export function linkMigrationWorkflow(
         });
         if (membership[0] !== membership[1]) throw Error('Conflicting validation group membership for ' + group);
       }
-      const sources = steps.filter(step => step.config.form === form.name && step.name !== targetStep);
-      if (!sources.length || sources.some(source => steps.filter(step => step.name === source.name).length !== 1))
-        throw Error('Unknown or ambiguous workflow source for ' + form.name);
-      install(
-        destinations[0].form,
-        operation,
-        enabledValidationGroups,
-        roles,
-        targetStep,
-        sources.map(step => step.name)
-      );
+      install(destinations[0].form, operation, enabledValidationGroups, roles, targetStep);
       graph.warnings.delete(path + '/transition');
     }
 }

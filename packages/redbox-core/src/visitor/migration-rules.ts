@@ -54,6 +54,14 @@ export function synthesiseRules(
   for (const [pointer, expressions] of Object.entries(overrides.expressions ?? {})) {
     for (const key of Object.keys(expressions)) if (key !== 'value') unused.add(key + ':' + pointer);
   }
+  const loadPublishers = graph.edges.filter(
+    edge =>
+      edge.source === 'form' &&
+      edge.event === 'onFormLoaded' &&
+      edge.actions.length === 1 &&
+      edge.actions[0]?.action === 'publishValueLoaded'
+  );
+  const publishingFields = new Set(loadPublishers.map(edge => edge.target));
   const visibilitySubscribers = new Set<LegacyField>();
   for (const field of graph.fields.values()) {
     const { path } = field,
@@ -252,7 +260,14 @@ export function synthesiseRules(
 
           const triggers = [...dependencies].map(f => primary(f)!.pointer + '::field.value.changed');
           if (!triggers.length) triggers.push('::field.value.changed');
-          const ready = !visible || !!override || edges.some(e => ['onFormLoaded', 'onValueLoaded'].includes(e.event));
+          const ready =
+            !visible ||
+            !!override ||
+            edges.some(
+              e =>
+                e.event === 'onFormLoaded' ||
+                (e.event === 'onValueLoaded' && publishingFields.has(graph.resolve(e.source, 'edit')[0]))
+            );
           // updateVisibility assigns visible directly, without touching validators.
           if (
             visible &&
@@ -299,14 +314,7 @@ export function synthesiseRules(
   }
   // publishValueLoaded emits onValueLoaded to every subscriber. Account for the
   // publisher only when all consumers were migrated and run at form ready.
-  for (const edge of graph.edges) {
-    if (
-      edge.source !== 'form' ||
-      edge.event !== 'onFormLoaded' ||
-      edge.actions.length !== 1 ||
-      edge.actions[0]?.action !== 'publishValueLoaded'
-    )
-      continue;
+  for (const edge of loadPublishers) {
     const recipients = graph.outgoing(edge.target, 'edit').filter(e => e.event === 'onValueLoaded');
     if (
       !recipients.length ||

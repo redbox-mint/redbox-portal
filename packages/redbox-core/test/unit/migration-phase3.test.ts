@@ -179,7 +179,7 @@ describe('Phase 3 v4.6.1 validation and components', () => {
     ]);
     assert.equal(report.rules[0].status, 'unsupported');
   });
-  it('matches invalid-form bypass and links only the destination policy', async () => {
+  it('diagnoses skipped validation and links only fully validated destination policies', async () => {
     for (const skipValidationOnSave of [true, false, undefined])
       for (const disableValidation of [true, false, undefined]) {
         const button = {
@@ -194,9 +194,20 @@ describe('Phase 3 v4.6.1 validation and components', () => {
         const dest = await migrate([text('required', { required: true })], { name: 'review-form' });
         const [save, send] = source.form.componentDefinitions.map((c: any) => c.component.config);
         const skip = Field.bypassesInvalid(skipValidationOnSave, disableValidation);
-        assert.deepEqual(save.enabledValidationGroups, [skip ? 'none' : 'all']);
-        assert.equal(!!save.forceSave, skip);
-        if (skip) assert.deepEqual(source.form.validationOperations[save.operation].enabledValidationGroups, ['none']);
+        assert.deepEqual(save.enabledValidationGroups, ['all']);
+        assert.deepEqual(source.form.enabledValidationGroups, ['all']);
+        assert(!save.forceSave && !send.forceSave);
+        assert(!save.operation);
+        assert.equal(send.operation, 'submit-review');
+        const reasons = source.report.rules.filter(r => r.status === 'unsupported').map(r => r.reason);
+        assert.equal(
+          reasons.includes('v4 button save skipped validation; configure a v5 validation policy manually'),
+          skip
+        );
+        assert.equal(
+          reasons.includes('v4 transition draft→review skipped validation; configure a v5 validation policy manually'),
+          skip
+        );
         assert(!source.form.validationOperations?.[send.operation]);
         assert(source.report.warnings.some(w => w.id.endsWith('/transition')));
         linkMigrationWorkflow(
@@ -209,8 +220,6 @@ describe('Phase 3 v4.6.1 validation and components', () => {
         assert.deepEqual(dest.form.validationOperations[send.operation], {
           enabledValidationGroups: save.enabledValidationGroups,
           allowedTargetSteps: ['review'],
-          allowedSourceSteps: ['draft'],
-          requireTargetStep: true,
         });
         await migrateFormConfigVerify(dest.form, logger);
       }
@@ -293,8 +302,18 @@ describe('Phase 3 v4.6.1 validation and components', () => {
     assert(!form.validators.length);
     assert(!form.componentDefinitions[1].expressions?.length);
   });
+  it('rejects standalone bypass operations and replaces explicit button bypasses with full validation', async () => {
+    await assert.rejects(migrate([], {}, { version: 1, validationOperations: { skip: ['none'] } }), /manually/);
+    const { form, report } = await migrate([
+      { class: 'SaveButton', definition: { name: 'skip', operation: 'skip', enabledValidationGroups: ['none'] } },
+    ]);
+    const button = form.componentDefinitions[0].component.config;
+    assert(!button.operation && !form.validationOperations?.skip);
+    assert.deepEqual(button.enabledValidationGroups, ['all']);
+    assert(report.rules.some(r => r.status === 'unsupported' && r.reason.includes('skipped validation')));
+  });
   it('retains role restrictions, skips view-only buttons and rejects conflicting destination policies', async () => {
-    const button = { class: 'SaveButton', roles: ['Editors'], definition: { name: 'save', disableValidation: true } };
+    const button = { class: 'SaveButton', roles: ['Editors'], definition: { name: 'save', operation: 'save' } };
     const source = await migrate(
       [
         button,
@@ -303,9 +322,9 @@ describe('Phase 3 v4.6.1 validation and components', () => {
       ],
       { skipValidationOnSave: false }
     );
-    assert.deepEqual(source.form.validationOperations.draft.roles, ['Editors']);
+    assert.deepEqual(source.form.validationOperations.save.roles, ['Editors']);
     assert(!source.form.validationOperations.view);
-    const dest = await migrate([], { name: 'review-form' }, { version: 1, validationOperations: { send: ['none'] } });
+    const dest = await migrate([], { name: 'review-form' }, { version: 1, validationOperations: { send: ['all'] } });
     assert.throws(
       () =>
         linkMigrationWorkflow(

@@ -42,10 +42,6 @@ export interface ValidationOperationDefinition {
   roles?: string[];
   /** Workflow targets allowed for the operation. Omission adds no target restriction. */
   allowedTargetSteps?: string[];
-  /** Require a transition to one of the allowed targets, even for ordinary updates. */
-  requireTargetStep?: boolean;
-  /** Originating workflow steps for a migrated transition operation. */
-  allowedSourceSteps?: string[];
 }
 
 /**

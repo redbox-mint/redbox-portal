@@ -785,18 +785,7 @@ export class MigrationV4ToV5FormConfigVisitor extends FormConfigVisitor {
     // TODO: form.messages?
     // TODO: form.attachmentFields?
 
-    // Convert skipValidationOnSave to enabledValidationGroups.
-    if (Object.hasOwn(currentData, 'skipValidationOnSave')) {
-      switch (currentData.skipValidationOnSave) {
-        case true:
-          item.enabledValidationGroups = ['none'];
-          break;
-        case false:
-        default:
-          item.enabledValidationGroups = ['all'];
-          break;
-      }
-    }
+    if (Object.hasOwn(currentData, 'skipValidationOnSave')) item.enabledValidationGroups = ['all'];
 
     // Convert fields to components
     const fields: Record<string, unknown>[] = currentData.fields ?? [];

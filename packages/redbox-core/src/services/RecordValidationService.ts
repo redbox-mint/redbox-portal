@@ -233,8 +233,6 @@ export interface EffectiveValidationOperationPolicy {
   readonly description?: string;
   readonly roles?: readonly string[];
   readonly allowedTargetSteps?: readonly string[];
-  readonly requireTargetStep?: boolean;
-  readonly allowedSourceSteps?: readonly string[];
 }
 
 export interface RecordValidationResolvedState {
@@ -798,12 +796,10 @@ function applyPolicyLayer(
       ? [...policy.enabledValidationGroups]
       : normalizeUniqueStrings(layer.enabledValidationGroups);
   const roles = normalizeUniqueStrings(layer.roles);
-  const sourceSteps = normalizeUniqueStrings(layer.allowedSourceSteps);
   const targetSteps = normalizeUniqueStrings(layer.allowedTargetSteps);
   if (
     groups === undefined ||
     (layer.roles !== undefined && roles === undefined) ||
-    (layer.allowedSourceSteps !== undefined && sourceSteps === undefined) ||
     (layer.allowedTargetSteps !== undefined && targetSteps === undefined)
   ) {
     diagnostics.push(
@@ -822,8 +818,6 @@ function applyPolicyLayer(
     label: layer.label ?? policy.label,
     description: layer.description ?? policy.description,
     roles: intersectRestrictions(policy.roles, roles),
-    allowedSourceSteps: intersectRestrictions(policy.allowedSourceSteps, sourceSteps),
-    requireTargetStep: policy.requireTargetStep || layer.requireTargetStep,
     allowedTargetSteps: intersectRestrictions(policy.allowedTargetSteps, targetSteps),
   };
 }
@@ -2334,12 +2328,10 @@ export namespace Services {
       }
       const groups = normalizeUniqueStrings(formPolicy.enabledValidationGroups);
       const roles = normalizeUniqueStrings(formPolicy.roles);
-      const sourceSteps = normalizeUniqueStrings(formPolicy.allowedSourceSteps);
       const targetSteps = normalizeUniqueStrings(formPolicy.allowedTargetSteps);
       if (
         groups === undefined ||
         (formPolicy.roles !== undefined && roles === undefined) ||
-        (formPolicy.allowedSourceSteps !== undefined && sourceSteps === undefined) ||
         (formPolicy.allowedTargetSteps !== undefined && targetSteps === undefined)
       ) {
         diagnostics.push(
@@ -2358,8 +2350,6 @@ export namespace Services {
         label: formPolicy.label,
         description: formPolicy.description,
         roles,
-        allowedSourceSteps: sourceSteps,
-        requireTargetStep: formPolicy.requireTargetStep,
         allowedTargetSteps: targetSteps,
       };
       policy = applyPolicyLayer(
@@ -2394,16 +2384,9 @@ export namespace Services {
         return false;
       }
       if (
-        (policy.requireTargetStep && (!policy.allowedTargetSteps || !policy.allowedSourceSteps)) ||
-        (policy.allowedSourceSteps !== undefined &&
-          (request.source.writeKind !== 'transition' ||
-            !request.currentStep ||
-            !request.targetStep ||
-            request.currentStep === request.targetStep ||
-            !policy.allowedSourceSteps.includes(request.currentStep))) ||
-        (request.targetStep !== undefined &&
-          policy.allowedTargetSteps !== undefined &&
-          !policy.allowedTargetSteps.includes(request.targetStep))
+        request.targetStep !== undefined &&
+        policy.allowedTargetSteps !== undefined &&
+        !policy.allowedTargetSteps.includes(request.targetStep)
       ) {
         diagnostics.push(
           createDiagnostic(

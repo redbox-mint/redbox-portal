@@ -20,6 +20,7 @@ const Field = require('../resources/v4-migration/field-base.cjs');
 const fixtures = require('../resources/v4-migration/fixtures.cjs');
 const _ = require('lodash');
 const text = (name: string, def: any = {}) => ({ class: 'TextField', definition: { name, ...def } });
+const publishOnLoad = () => ({ subscribe: { form: { onFormLoaded: [{ action: 'publishValueLoaded' }] } } });
 const choice = (def: any = {}) => ({
   class: 'SelectionField',
   compClass: 'SelectionFieldComponent',
@@ -307,7 +308,7 @@ describe('Phase 1 behavioural migration', () => {
   });
   it('rejects empty required vocabulary objects only when visible', async () => {
     const { form } = await migrate([
-      text('driver'),
+      text('driver', publishOnLoad()),
       {
         class: 'VocabField',
         compClass: 'VocabFieldComponent',
@@ -386,7 +387,11 @@ describe('Phase 1 behavioural migration', () => {
     const fields = criteria.map((visibilityCriteria, i) =>
       text('target' + i, { visibilityCriteria, subscribe: subscribe('contact') })
     );
-    const { items, form } = await migrate([...fixtures.nested.fields, ...fields]);
+    const nested = structuredClone(fixtures.nested.fields);
+    nested[0].definition.fields[0].definition.fields[0].definition.fields[0].definition.subscribe = {
+      form: { onFormLoaded: [{ action: 'publishValueLoaded' }] },
+    };
+    const { items, form } = await migrate([...nested, ...fields]);
     const saved = { person: { email: 'rhd' } };
     const view = await viewOf(form, saved);
     const projected = projectViewMetadata(saved, view);
@@ -449,6 +454,16 @@ describe('Phase 1 behavioural migration', () => {
       assert.equal(await expr.evaluate({ formData: { choice: value } }), legacy.visible);
     }
   });
+  it('waits for changes when mixed visibility subscriptions have no load publisher', async () => {
+    const { items } = await migrate([
+      text('driver'),
+      text('target', { visibilityCriteria: true, subscribe: subscribe('driver') }),
+    ]);
+    const { config } = items[1].expressions[0];
+    assert.equal(config.condition, '/driver::field.value.changed');
+    assert.equal(config.runOnFormReady, false);
+    assert.equal(config.runInViewMode, false);
+  });
   it('clears and restores validators on load and changes, including non-required constraints', async () => {
     const source = text('driver', {
       subscribe: { form: { onFormLoaded: [{ action: 'publishValueLoaded' }] } },
@@ -502,7 +517,7 @@ describe('Phase 1 behavioural migration', () => {
       compClass: 'RepeatableTextfieldComponent',
       definition: { ...rule, name: 'rows', fields: [text('entry', { required: true })] },
     };
-    const { form, items } = await migrate([text('driver'), tabs, rows]);
+    const { form, items } = await migrate([text('driver', publishOnLoad()), tabs, rows]);
     const tab = items[1],
       content = tab.component.config.tabs[0];
     for (const item of [tab, content, content.component.config.componentDefinitions[0], items[2]]) {
@@ -533,7 +548,7 @@ describe('Phase 1 behavioural migration', () => {
   it('gates reusable contributor validators without mutating the shared definitions', async () => {
     const rule = { visibilityCriteria: true, subscribe: subscribe('driver') };
     const { form, items } = await migrate([
-      text('driver'),
+      text('driver', publishOnLoad()),
       { class: 'ContributorField', definition: { name: 'ci', required: true, ...rule } },
     ]);
     assert.equal(items[1].component.class, 'GroupComponent');

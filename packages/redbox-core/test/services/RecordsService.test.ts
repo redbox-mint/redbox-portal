@@ -12341,6 +12341,48 @@ describe('RecordsService', function () {
       }
     }
 
+    it('creates directly in queued and persists a synchronous hook under a migrated submit operation', async function () {
+      installAuthoritativeStorage();
+      const { MigrationV4ToV5FormConfigVisitor, linkMigrationWorkflow } = require('../../src');
+      const migrate = async (name: string, fields: unknown[]) => {
+        const visitor = new MigrationV4ToV5FormConfigVisitor(require('@researchdatabox/sails-ng-common').consoleLogger);
+        const form = await visitor.start({ data: { name, type: 'rdmp', fields } });
+        return { form, graph: visitor.graph };
+      };
+      const source = await migrate('default-form', [
+        { class: 'SaveButton', definition: { name: 'submit', targetStep: 'queued' } },
+      ]);
+      const destination = await migrate('queued-form', [
+        { class: 'TextField', definition: { name: 'title', required: true } },
+      ]);
+      const queued = { name: 'queued', config: { form: 'queued-form', workflow: { stage: 'queued' } } };
+      linkMigrationWorkflow([source, destination], [queued]);
+      const recordType = {
+        name: 'rdmp', searchable: false, recordValidation: { mode: 'enforce' },
+        hooks: { onCreate: { postSync: [{ function: '() => ({ metadata: { title: "After hook" } })' }] } },
+      };
+      mockSails.config.recordValidation = { mode: 'enforce', timeoutMs: 5_000 };
+      mockSails.config.validators = { definitions: formValidatorsSharedDefinitions };
+      mockSails.config.reusableFormDefinitions = {};
+      const validation = new RecordValidationServices.RecordValidation({
+        loadRecordType: async () => recordType,
+        loadWorkflowStep: async () => queued,
+        loadWorkflowSteps: async () => [queued],
+        loadForm: async name => ({ name, branding: 'brand-1', configuration: destination.form } as FormAttributes),
+      });
+      const resolve = sinon.spy(validation, 'resolve');
+      mockSails.services.recordvalidationservice = validation;
+      const result = await RecordsService.create(
+        { id: 'brand-1' }, { metadata: { title: 'Submitted' } }, recordType, { username: 'user-1' },
+        true, true, 'queued', createRecordSaveContext({ validationOperation: 'submit-queued' })
+      );
+      expect(result.outcome, JSON.stringify(result)).to.equal('saved');
+      expect(resolve.callCount).to.equal(2);
+      expect(resolve.firstCall.args[0].currentStep).to.equal(undefined);
+      expect(resolve.secondCall.args[0].phase).to.equal('post-save');
+      expect(mockStorageService.updateMeta.firstCall.args[2].metadata.title).to.equal('After hook');
+    });
+
     it('uses one complete candidate for create postSync validation, persistence, and detached hooks', async function () {
       (globalThis as any).__createPartialPostRecord = undefined;
       installAuthoritativeStorage();

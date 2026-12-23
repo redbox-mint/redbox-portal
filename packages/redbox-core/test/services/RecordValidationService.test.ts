@@ -901,36 +901,46 @@ describe('RecordValidationService', function () {
     expect(result.mode).to.equal('enforce');
   });
 
-  it('restricts a migrated destination bypass to the originating workflow transition', async function () {
+  it('discovers and enforces migrated create-and-submit and synchronous post-save operations without a source step', async function () {
     configure('enforce');
     const { MigrationV4ToV5FormConfigVisitor, linkMigrationWorkflow } = require('../../src');
     const { consoleLogger } = require('@researchdatabox/sails-ng-common');
     async function migrate(name: string, fields: unknown[]) {
       const visitor = new MigrationV4ToV5FormConfigVisitor(consoleLogger);
-      const form = await visitor.start({ data: { name, type: 'dataset', skipValidationOnSave: true, fields } });
+      const form = await visitor.start({ data: { name, type: 'dataset', fields } });
       return { form, graph: visitor.graph };
     }
-    const source = await migrate('review', [{ class: 'SaveButton', definition: { name: 'send', targetStep: 'draft' } }]);
-    const dest = await migrate('dataset-2.4-draft', [{ class: 'TextField', definition: { name: 'title', required: true } }]);
-    linkMigrationWorkflow([source, dest], [{ name: 'assessment', config: { form: source.form.name } }, { name: 'draft', config: { form: dest.form.name } }]);
-    const fixture = createRecordValidationFixture({ mode: 'enforce', form: dest.form, candidate: { metadata: {} } });
+    const source = await migrate('dataset-2.4-draft', [{ class: 'SaveButton', definition: { name: 'send', targetStep: 'queued' } }]);
+    const dest = await migrate('dataset-2.4-queued', [{ class: 'TextField', definition: { name: 'title', required: true } }]);
+    const queued = { name: 'queued', config: { form: dest.form.name, workflow: { stage: 'submitted' } } };
+    linkMigrationWorkflow([source, dest], [queued]);
     (global as any).sails.config.validators = { definitions: formValidatorsSharedDefinitions };
+    const fixture = createRecordValidationFixture({
+      mode: 'enforce', form: dest.form, workflowSteps: { queued }, candidate: {
+        metadata: { title: 'Ready' },
+        metaMetadata: { brandId: 'brand-1', type: 'dataset', form: dest.form.name },
+        workflow: queued.config.workflow,
+      },
+    });
     const { constructForm: _construct, executeValidators: _execute, ...dependencies } = fixture.dependencies;
     const service = new Services.RecordValidation(dependencies);
-    const ordinary = requireResolved(await service.resolve(fixture.request));
-    expect(ordinary.blockingErrors.length).to.equal(1);
-    expect(ordinary.shouldBlock).to.equal(true);
-    const request = { ...fixture.request, validationOperation: 'draft-draft' };
-    const result = await service.resolve(request);
-    expect(result.shouldBlock).to.equal(true);
-    expect(codes(result)).to.include(RECORD_VALIDATION_DIAGNOSTIC_CODES.operationTargetUnauthorized);
-    const transition = { ...request, writeKind: 'transition' as const, targetStep: 'draft' };
-    for (const currentStep of ['draft', 'other', undefined]) {
-      const denied = await service.resolve({ ...transition, currentStep });
-      expect(denied.shouldBlock).to.equal(true);
-      expect(codes(denied)).to.include(RECORD_VALIDATION_DIAGNOSTIC_CODES.operationTargetUnauthorized);
+    const request = { ...fixture.request, validationOperation: 'submit-queued', targetStep: 'queued' };
+    const operations = await service.discoverOperations({
+      candidate: request.candidate, actor: request.actor, writeKind: 'create', canEdit: true, authorizedTargetSteps: ['queued'],
+    });
+    expect(operations).to.deep.include({ name: 'submit-queued', allowedTargetSteps: ['queued'] });
+    for (const scenario of [
+      { writeKind: 'create' as const },
+      { writeKind: 'transition' as const, phase: 'post-save' as const, currentStep: 'queued' },
+    ]) {
+      const valid = requireResolved(await service.resolve({ ...request, ...scenario }));
+      expect(valid.shouldBlock, JSON.stringify(valid.diagnostics)).to.equal(false);
+      const invalid = requireResolved(await service.resolve({
+        ...request, ...scenario, candidate: { ...request.candidate, metadata: {} },
+      }));
+      expect(invalid.shouldBlock).to.equal(true);
+      expect(invalid.blockingErrors).to.have.length(1);
     }
-    expect(requireResolved(await service.resolve({ ...transition, currentStep: 'assessment' })).shouldBlock).to.equal(false);
   });
 
   it('returns stable role and target authorization diagnostics', async function () {
@@ -2384,7 +2394,7 @@ describe('RecordValidationService', function () {
     });
   });
 
-  it('enforces migrated conditional validation on strict saves and the destination operation, bypassing only draft saves', async function () {
+  it('enforces migrated conditional validation on draft saves and the destination operation', async function () {
     (global as any).sails.config.validators = { definitions: formValidatorsSharedDefinitions };
     const { MigrationV4ToV5FormConfigVisitor, linkMigrationWorkflow, migrateFormConfigVerify } = require('../../src');
     const logger = require('@researchdatabox/sails-ng-common').consoleLogger;
@@ -2405,7 +2415,7 @@ describe('RecordValidationService', function () {
     const destination = await migrate('dataset-2.4-review', conditional);
     linkMigrationWorkflow([source, destination], [{ name: 'draft', config: { form: source.form.name } }, { name: 'review', config: { form: destination.form.name } }]);
     const [draft, submit] = source.form.componentDefinitions.slice(2, 4).map((item: any) => item.component.config.operation);
-    for (const [operation, driver, count] of [[draft, 'yes', 0], [undefined, 'yes', 1], [undefined, '', 0], [submit, 'yes', 1], [submit, '', 0]]) {
+    for (const [operation, driver, count] of [[draft, 'yes', 1], [undefined, 'yes', 1], [undefined, '', 0], [submit, 'yes', 1], [submit, '', 0]]) {
       const transition = operation === submit;
       const form = transition ? destination.form : source.form;
       await migrateFormConfigVerify(form, logger);
@@ -2426,7 +2436,7 @@ describe('RecordValidationService', function () {
       name: 'gated',
       fields: [
         { class: 'RelatedObjectSelector', definition: { name: 'selector' } },
-        { class: 'TextField', definition: { name: 'driver' } },
+        { class: 'TextField', definition: { name: 'driver', subscribe: { form: { onFormLoaded: [{ action: 'publishValueLoaded' }] } } } },
         { class: 'TextField', definition: {
           name: 'dependent', required: true, disabledExpression: '_.isEmpty(relatedRecordId)',
         } },
@@ -2458,7 +2468,7 @@ describe('RecordValidationService', function () {
     const migrated = await visitor.start({ data: {
       name: 'restricted',
       fields: [
-        { class: 'TextField', definition: { name: 'driver' } },
+        { class: 'TextField', definition: { name: 'driver', subscribe: { form: { onFormLoaded: [{ action: 'publishValueLoaded' }] } } } },
         { class: 'TextField', roles: ['Admin'], definition: { ...rule, name: 'privateField' } },
         { class: 'TextField', viewOnly: true, definition: { ...rule, name: 'display' } },
       ],
