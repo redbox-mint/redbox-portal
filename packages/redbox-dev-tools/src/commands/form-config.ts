@@ -122,6 +122,7 @@ export function registerMigrateFormConfigCommand(program: Command): void {
     .option('--report-md <path>', 'Write a Markdown migration report')
     .option('--redact', 'Omit legacy snippets from reports')
     .option('--overrides <path>', 'Read versioned migration-overrides.json')
+    .option('--accept-weakened-validation', 'Write output despite unresolved validation gaps')
     .option('--helpers', 'Use shared TypeScript expression builders in _helpers.ts')
     .action(async (options) => {
       try {
@@ -149,6 +150,13 @@ export function registerMigrateFormConfigCommand(program: Command): void {
         const emittedConfig = JSON.parse(JSON.stringify(migrated.migrated));
         await core.migrateFormConfigVerify(emittedConfig, migrationLogger);
         const report = core.migrationReport(migrateVisitor.graph, overrides, options.redact);
+        const gaps = report.rules.filter(rule => rule.weakensValidation);
+        if (gaps.length) {
+          const details = gaps.map(rule => `  ${rule.id} — ${rule.reason}`).join('\n');
+          const message = `WEAKENED VALIDATION\n${details}\nResolve each rule in validationOverrides using --overrides migration-overrides.json.`;
+          if (!options.acceptWeakenedValidation) throw Error(message + ' Refusing to write output.');
+          console.warn('WARNING: ' + message + ' Writing output with unresolved validation gaps.');
+        }
         const helperPath = path.join(path.dirname(outputPath), '_helpers.ts');
         checkMigrationPaths([
           inputPath, options.overrides, outputPath, migrated.helperSource && helperPath, options.reportJson, options.reportMd
@@ -167,7 +175,7 @@ export function registerMigrateFormConfigCommand(program: Command): void {
 
         console.log('\n✅ Done!\n');
       } catch (error) {
-        console.error(`\n❌ Error: `, error);
+        console.error(`\n❌ Error: `, error instanceof Error ? error.message : error);
         process.exit(1);
       }
     });

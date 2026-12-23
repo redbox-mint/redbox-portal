@@ -248,6 +248,13 @@ has a legacy ID, a v5 component pointer (`null` if unmapped), and a status.
 - `best-effort` means the translation is approximate. Check its behaviour.
 - `unsupported` means manual work remains. Follow the report's suggested fix.
 
+If a rule has `weakensValidation: true`, migration exits unsuccessfully and
+lists the affected rule IDs before writing any files. Replace the missing checks
+and document each replacement in `migration-overrides.json`. The override records
+your decision and adds no validation code. Unknown or stale IDs are rejected.
+For a draft only, `--accept-weakened-validation` writes the files with a warning
+and leaves the unresolved flags in the report.
+
 **Keep form migration reports private.** `migrate-form-config --redact` omits
 snippets but retains field, button and class names. For an inventory safe to
 share externally, use `migrate-audit --redact`, which outputs only allowlisted
@@ -268,13 +275,14 @@ the v5 pointer from the report after any renames.
 | `expressions` | `{"/title":{"disabled":"true"}}` | Replace a target's `visibility`, `disabled` or `value` expression with JSONata. |
 | `selectors` | `{"/title":"/dataset"}` | Choose the selector pointer that controls a target's disabled state. |
 | `relatedSources` | `{"/lookup":"/dataset"}` | Choose the source pointer for a related-object lookup. |
+| `validationOverrides` | `{"/fields/1/definition/subscribe/driver/onValueUpdate/0":"Enforced by the submission validator"}` | Record a manual replacement by legacy rule ID. |
 | `validationGroups` | `{"review":"all"}` | Define a named group. Migration requires full membership (`all`). |
 | `validationOperations` | `{"send":["review"]}` | Map an operation name to its enabled validation groups. |
 | `acknowledgedWarnings` | `["/fields/0/validators"]` | Mark a warning ID from the report as reviewed. |
 
 Supported conditional validators move to form-level JSONata rules targeting
 the field. Required labels then lose their automatic asterisk. Unsupported
-rules keep the original, stricter validation. Test server saves with hidden
+visibility rules retain static validation. Test server saves with hidden
 and disabled required fields.
 
 For each workflow-transition button, the report lists the required

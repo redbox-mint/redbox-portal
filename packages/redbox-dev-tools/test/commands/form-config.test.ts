@@ -155,6 +155,37 @@ describe('form-config commands', () => {
     require('node:assert/strict').deepEqual(verified, emitted);
   });
 
+  it('blocks unresolved validation gaps before writing and supports both explicit escape routes', async function () {
+    this.timeout(20000);
+    const input = path.join(tempRoot, 'legacy.js');
+    const output = path.join(tempRoot, 'output.ts');
+    const overrides = path.join(tempRoot, 'migration-overrides.json');
+    const report = path.join(tempRoot, 'report.json');
+    const id = '/fields/1/definition/subscribe/driver/formModel_$_valueChanges/0';
+    fs.writeFileSync(input, `module.exports = {name:'sample',fields:[
+      {class:'TextField',definition:{name:'driver'}},
+      {class:'TextField',definition:{name:'answer',subscribe:{driver:{formModel_$_valueChanges:[{action:'setRequired'}]}}}}
+    ]}`);
+    const run = (...args: string[]) => spawnSync(process.execPath, ['-r', require.resolve('ts-node/register'),
+      path.join(packageRoot, 'src/cli.ts'), 'migrate-form-config', '--helpers',
+      '-i', input, '-o', output, '--report-json', report, ...args], {
+      encoding: 'utf8', env: { ...process.env, TS_NODE_TRANSPILE_ONLY: 'true' }
+    });
+    const blocked = run();
+    expect(blocked.status).to.equal(1);
+    expect(blocked.stderr).to.include(id).and.include('migration-overrides.json');
+    expect(fs.readdirSync(tempRoot)).to.deep.equal(['legacy.js']);
+    const accepted = run('--accept-weakened-validation');
+    expect(accepted.status, accepted.stderr).to.equal(0);
+    expect(accepted.stderr).to.include('WARNING: WEAKENED VALIDATION');
+    expect(JSON.parse(fs.readFileSync(report, 'utf8')).rules[0].weakensValidation).to.equal(true);
+    fs.writeFileSync(overrides, JSON.stringify({ version: 1, validationOverrides: { [id]: 'Custom save validator' } }));
+    const resolved = run('--overrides', overrides);
+    expect(resolved.status, resolved.stderr).to.equal(0);
+    expect(JSON.parse(fs.readFileSync(report, 'utf8')).rules[0].status).to.equal('overridden');
+    expect(fs.existsSync(output)).to.equal(true);
+  });
+
   it('applies Phase 1 selector and expression overrides before verification', async () => {
     const input = path.join(tempRoot, 'legacy.js');
     const output = path.join(tempRoot, 'output.ts');

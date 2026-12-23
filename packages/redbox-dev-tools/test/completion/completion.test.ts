@@ -7,7 +7,7 @@ describe('completion scripts', () => {
     it('offers form migration flags in ' + shell, () => {
       const script = completionModule.generateCompletionScript(shell);
       const lines = script.split('\n').filter((line: string) => line.includes('migrate-form-config')).join('\n');
-      for (const flag of ['report-json', 'report-md', 'overrides', 'redact', 'helpers']) {
+      for (const flag of ['report-json', 'report-md', 'overrides', 'redact', 'helpers', 'accept-weakened-validation']) {
         expect(lines).to.include((shell === 'fish' ? '-l ' : '--') + flag);
       }
     });
