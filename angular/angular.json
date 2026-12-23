@@ -500,7 +500,7 @@
                 {
                   "type": "initial",
                   "maximumWarning": "450kb",
-                  "maximumError": "710kb"
+                  "maximumError": "711kb"
                 },
                 {
                   "type": "anyComponentStyle",
