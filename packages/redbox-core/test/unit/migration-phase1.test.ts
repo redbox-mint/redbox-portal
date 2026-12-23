@@ -244,6 +244,28 @@ describe('Phase 1 behavioural migration', () => {
       assert(!items[1].expressions?.length);
     });
   }
+  it('keeps a missing defaulted driver unchanged but detects an explicit clear', async () => {
+    const { form } = await migrate([
+      text('driver', { value: 'yes' }),
+      text('answer', { required: true, subscribe: {
+        driver: { formModel_$_valueChanges: [{ action: 'setRequired' }] },
+      } }),
+    ]);
+    assert.deepEqual(form.validators[0].config.driverDefaults, ['yes']);
+    for (const clear of [false, true]) {
+      const constructed = await new ConstructFormConfigVisitor(logger).start({
+        data: structuredClone(form),
+        formMode: 'edit',
+        record: { answer: '', ...(clear && { driver: '' }) },
+      });
+      const failures = await new ValidatorFormConfigVisitor(logger).start({
+        form: constructed,
+        previousMetadata: { answer: 'old', ...(clear && { driver: 'yes' }) },
+        validatorDefinitions: formValidatorsSharedDefinitions,
+      });
+      assert.equal(failures.length, clear ? 0 : 1);
+    }
+  });
   it('uses the first dropdown option as the change-only validation baseline', async () => {
     const target = text('target', {
       visible: false,

@@ -1334,9 +1334,11 @@ export class ValidatorFormConfigVisitor extends FormConfigVisitor {
           // (or the configured initial values for a new record).
           const defaults = validator.config['driverDefaults'] as unknown[] | undefined;
           const changed = drivers.map((path, index) => {
+            const current = _get(value, path);
+            if (current === undefined && _get(this.changeBaseline, path) === undefined) return false;
             const previous = this.blankDropdownSelections.get(JSON.stringify(path)) ??
               _get(this.changeBaseline, path, defaults?.[index]);
-            return !_isEqual(_get(value, path) ?? null, previous ?? null);
+            return !_isEqual(current ?? null, previous ?? null);
           });
           return () => evaluate({ current: structuredClone(value), changed });
         }

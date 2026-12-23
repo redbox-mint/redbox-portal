@@ -37,17 +37,37 @@ describe('Phase 3 v4.6.1 validation and components', () => {
     assert(report.rules.some(r => r.status === 'unsupported' && /previous parent value/.test(r.reason)));
     assert(!form.validators.length);
   });
+  it('requires changes for non-submission transitions', async () => {
+    for (const options of [{}, { isSubmissionButton: false }]) {
+      const { form } = await migrate([
+        { class: 'SaveButton', definition: { name: 'send', targetStep: 'review', ...options } },
+      ]);
+      assert.equal(form.componentDefinitions[0].component.config.disableWhenPristine, true);
+    }
+  });
+  it('warns for unknown record-type policies and applies workflow overrides last', async () => {
+    const source = await migrate([{ class: 'SaveButton', definition: { name: 'send', targetStep: 'review' } }]);
+    const dest = await migrate([], { name: 'dest' });
+    const steps = [{ name: 'review', config: { form: 'dest' } }];
+    linkMigrationWorkflow([source, dest], steps);
+    assert([...source.graph.warnings.values()].some(w => w.includes('record-type policy unknown; verify manually')));
+    const operations = { 'submit-review': { enabledValidationGroups: ['none'] } };
+    const config = { form: 'dest', recordValidation: { operations: {
+      'submit-review': { enabledValidationGroups: ['all'] },
+    } } };
+    linkMigrationWorkflow([source, dest], [{ name: 'review', config }], operations);
+    assert(![...source.graph.warnings.keys()].some(key => key.endsWith('/transition')));
+  });
   it('keeps transitions unlinked when destination overrides narrow validation', async () => {
-    for (const group of [' NONE ', 'partial']) {
+    for (const group of [' NONE ', 'none', 'partial']) {
       const source = await migrate([
         { class: 'SaveButton', definition: { name: 'send', targetStep: 'review' } },
       ]);
       const dest = await migrate([], { name: 'dest' });
       dest.form.validationGroups = { partial: { initialMembership: 'none' } };
       const recordValidation = { operations: { 'submit-review': { enabledValidationGroups: [group] } } };
-      if (group === 'partial') dest.form.config = { recordValidation };
-      const config = { form: 'dest', ...(group !== 'partial' && { recordValidation }) };
-      linkMigrationWorkflow([source, dest], [{ name: 'review', config }]);
+      const config = { form: 'dest', ...(group === ' NONE ' && { recordValidation }) };
+      linkMigrationWorkflow([source, dest], [{ name: 'review', config }], group === ' NONE ' ? {} : recordValidation.operations);
       const report = migrationReport(source.graph, { version: 1 });
       assert(report.rules.some(r => r.status === 'unsupported' && /Full validation required/.test(r.reason)));
       assert(report.warnings.some(w => w.id.endsWith('/transition')));

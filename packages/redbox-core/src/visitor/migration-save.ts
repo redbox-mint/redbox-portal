@@ -1,4 +1,4 @@
-import { VALIDATION_OPERATION_NAME_PATTERN, type FormConfigFrame } from '@researchdatabox/sails-ng-common';
+import { VALIDATION_OPERATION_NAME_PATTERN, type ValidationOperationOverride, type FormConfigFrame } from '@researchdatabox/sails-ng-common';
 import { LegacyFormGraph, MigrationOverrides } from './migration-contracts';
 
 type Config = Record<string, any>;
@@ -101,6 +101,7 @@ export function migrateSaveOperations(
       delete button.disableWhenInvalid;
       if (!step) delete button.operation;
     }
+    if (step && legacy.isSubmissionButton !== true) button.disableWhenPristine = true;
     if (legacy.isSubmissionButton === true && !button.targetStep) {
       button.disableWhenPristine = false;
       button.forceSave = true;
@@ -143,7 +144,8 @@ export function migrateSaveOperations(
 // Resolve against the same destination form that RecordValidationService selects.
 export function linkMigrationWorkflow(
   forms: MigratedWorkflowForm[],
-  steps: { name: string; config: { form: string; recordValidation?: Config } }[]
+  steps: { name: string; config: { form: string; recordValidation?: Config } }[],
+  recordTypeOperations?: Readonly<Record<string, ValidationOperationOverride>>
 ) {
   for (const { graph, form } of forms)
     for (const [path, transition] of graph.transitions) {
@@ -154,11 +156,15 @@ export function linkMigrationWorkflow(
         throw Error('Unknown or ambiguous workflow destination ' + targetStep);
       fullValidationGroups(form, operation, enabledValidationGroups);
       const destination = destinations[0].form;
-      const stepPolicy = matches[0].config.recordValidation?.operations?.[operation];
-      const formPolicy = (destination as Config).config?.recordValidation?.operations?.[operation];
-      const groups = stepPolicy?.enabledValidationGroups === undefined
-        ? formPolicy?.enabledValidationGroups
-        : stepPolicy.enabledValidationGroups;
+      const warning = path + '/transition';
+      if (recordTypeOperations === undefined)
+        graph.warnings.set(warning, 'Operation ' + operation + ': record-type policy unknown; verify manually');
+      // install validates the form policy. Workflow groups take precedence over record-type groups.
+      let groups: string[] | undefined;
+      for (const layer of [recordTypeOperations, matches[0].config.recordValidation?.operations]) {
+        if (layer && Object.hasOwn(layer, operation) && layer[operation]?.enabledValidationGroups !== undefined)
+          groups = layer[operation].enabledValidationGroups;
+      }
       if (groups !== undefined) {
         try {
           fullValidationGroups(destination, operation, groups);
@@ -171,6 +177,6 @@ export function linkMigrationWorkflow(
         }
       }
       install(destination, operation, enabledValidationGroups, roles, targetStep);
-      graph.warnings.delete(path + '/transition');
+      if (recordTypeOperations !== undefined) graph.warnings.delete(warning);
     }
 }
