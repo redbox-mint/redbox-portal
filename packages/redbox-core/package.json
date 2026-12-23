@@ -56,7 +56,7 @@
     "@types/express": "5.0.6",
     "@types/lodash": "4.17.28",
     "@types/node": "26.6.12",
-    "@uppy/companion": "7.2.4",
+    "@uppy/companion": "7.3.0",
     "agenda": "6.2.8",
     "ajv": "8.20.0",
     "async": "3.2.6",
