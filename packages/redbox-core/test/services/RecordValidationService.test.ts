@@ -2403,29 +2403,65 @@ describe('RecordValidationService', function () {
     };
 
     const defaultDriver = { class: 'TextField', definition: { name: 'driver', subscribe: { form: { onFormLoaded: [{ action: 'publishValueLoaded' }] } } } };
-    async function save(field: any, value: unknown, driver: unknown = 'hide', role = 'Admin', shouldBlock = true,
-      source: any = defaultDriver, metadata = { [source.definition.name]: driver, ...(value !== undefined && { [field.definition.name]: value }) }) {
+    async function save(
+      field: any,
+      value: unknown,
+      driver: unknown = 'hide',
+      role = 'Admin',
+      shouldBlock = true,
+      source: any = defaultDriver,
+      metadata = { [source.definition.name]: driver, ...(value !== undefined && { [field.definition.name]: value }) },
+      overrides = { version: 1 }
+    ) {
       configure('enforce');
       (global as any).sails.config.validators = { definitions: formValidatorsSharedDefinitions };
       const { MigrationV4ToV5FormConfigVisitor, migrationReport } = require('../../src');
       const visitor = new MigrationV4ToV5FormConfigVisitor(require('@researchdatabox/sails-ng-common').consoleLogger);
-      const migrated = JSON.parse(JSON.stringify(await visitor.start({ data: {
-        name: 'conservative',
-        fields: [structuredClone(source), structuredClone(field)],
-      } })));
-      const form = validationForm({ componentDefinitions: migrated.componentDefinitions, validators: migrated.validators });
+      visitor.overrides = overrides;
+      const migrated = JSON.parse(
+        JSON.stringify(
+          await visitor.start({
+            data: {
+              name: 'conservative',
+              fields: [structuredClone(source), structuredClone(field)],
+            },
+          })
+        )
+      );
+      const form = validationForm({
+        componentDefinitions: migrated.componentDefinitions,
+        validators: migrated.validators,
+      });
       const fixture = createRecordValidationFixture({
-        mode: 'enforce', form, candidate: { metadata },
+        mode: 'enforce',
+        form,
+        candidate: { metadata },
       });
       const { constructForm: _construct, executeValidators: _execute, ...dependencies } = fixture.dependencies;
-      const result = requireResolved(await new Services.RecordValidation(dependencies).resolve({
-        ...fixture.request, actor: { authenticated: true, roles: [role] },
-      }));
+      const result = requireResolved(
+        await new Services.RecordValidation(dependencies).resolve({
+          ...fixture.request,
+          actor: { authenticated: true, roles: [role] },
+        })
+      );
       expect(result.mode).to.equal('enforce');
-      expect(result.shouldBlock, JSON.stringify({ source, metadata, diagnostics: result.diagnostics, rules: migrationReport(visitor.graph).rules })).to.equal(shouldBlock);
+      expect(
+        result.shouldBlock,
+        JSON.stringify({
+          source,
+          metadata,
+          diagnostics: result.diagnostics,
+          rules: migrationReport(visitor.graph).rules,
+        })
+      ).to.equal(shouldBlock);
       const pointers = result.blockingErrors.map(issue => issue.pointer);
       expect(pointers.length > 0).to.equal(shouldBlock);
-      return { pointers, item: migrated.componentDefinitions[1], migrated, rules: migrationReport(visitor.graph).rules };
+      return {
+        pointers,
+        item: migrated.componentDefinitions[1],
+        migrated,
+        rules: migrationReport(visitor.graph).rules,
+      };
     }
 
     it('enforces truthy required strings even on readonly text fields', async function () {
@@ -2461,25 +2497,115 @@ describe('RecordValidationService', function () {
       expect(rules.some((r: any) => r.weakensValidation && r.reason.includes('groupName'))).to.equal(true);
     });
 
+    it('blocks mismatched group paths in both directions', async function () {
+      const group = (name: string, child: unknown) => ({ class: 'Container', definition: { name, fields: [child] } });
+      const a = { class: 'TextField', definition: { name: 'a', required: true } };
+      const g = group('g', a);
+      const nested = group('o', group('g', { ...a, definition: { ...a.definition, groupName: 'g' } }));
+      for (const [field, data, pointer] of [
+        [g, { a: '', g: { a: 'ok' } }, undefined],
+        [g, { a: 'ok' }, '/g/a'],
+        [nested, { g: { a: '' }, o: { g: { a: 'ok' } } }, undefined],
+      ] as const) {
+        const { pointers, rules } = await save(field, undefined, 'hide', 'Admin', !!pointer, defaultDriver, data);
+        expect(pointers).to.deep.equal(pointer ? [pointer] : []);
+        expect(rules.some((r: any) => r.pointer === (field === g ? '/g/a' : '/o/g/a') && r.weakensValidation)).to.equal(
+          true
+        );
+      }
+    });
+
+    it('ignores outer behaviour and validation keys in enforce mode', async function () {
+      const text = { class: 'TextField', definition: { name: 'answer' } };
+      const { item, rules } = await save(
+        { ...text, required: true, validators: ['required'], disabledExpression: 'true' },
+        '',
+        'hide',
+        'Admin',
+        false
+      );
+      expect(item.expressions ?? []).to.be.empty;
+      for (const key of ['required', 'validators', 'disabledExpression'])
+        expect(rules.some((r: any) => r.reason.includes(key + ' is not used in v4') && !r.weakensValidation)).to.equal(
+          true
+        );
+      const hidden = await save(
+        {
+          ...text,
+          visibilityCriteria: 'show',
+          definition: { name: 'answer', required: true, subscribe: conditional.subscribe },
+        },
+        ''
+      );
+      expect(hidden.pointers).to.include('/answer');
+      const contributor = await save(
+        {
+          class: 'ContributorField',
+          activeValidators: { email: null },
+          definition: { name: 'answer', required: true },
+        },
+        {}
+      );
+      expect(contributor.pointers).to.include('/answer/email');
+    });
+
+    it('preserves initial row checks across class overrides and accepts optional blank rows', async function () {
+      const field = {
+        class: 'RepeatableContainer',
+        compClass: 'RepeatableTextfieldComponent',
+        definition: {
+          name: 'rows',
+          required: false,
+          fields: [{ class: 'TextField', definition: { required: true } }],
+        },
+      };
+      const overrides = { version: 1, classes: { TextField: 'TextField' } };
+      const result = await save(field, [], 'hide', 'Admin', true, defaultDriver, undefined, overrides);
+      expect(result.pointers).to.deep.equal(['/rows']);
+      expect(result.rules.some((r: any) => r.weakensValidation)).to.equal(false);
+      for (const value of [[false], [0], [['']], ['x', ['x']]]) await save(field, value);
+      for (const value of [[true], [1], [['x']], ['x', ['', 'y']]]) await save(field, value, 'hide', 'Admin', false);
+      field.definition.required = true;
+      field.definition.fields[0].definition.required = false;
+      for (const value of [[], [''], undefined]) await save(field, value, 'hide', 'Admin', false);
+    });
+
     it('enforces stock finalKeywords and child-only required text rows', async function () {
       // v4.6.1 form-config/default-1.0-draft.js
       const field = {
-        class: 'RepeatableContainer', compClass: 'RepeatableTextfieldComponent',
+        class: 'RepeatableContainer',
+        compClass: 'RepeatableTextfieldComponent',
         definition: {
-          label: '@dmpt-finalKeywords', help: '@dmpt-finalKeywords-help', name: 'finalKeywords', editOnly: true,
+          label: '@dmpt-finalKeywords',
+          help: '@dmpt-finalKeywords-help',
+          name: 'finalKeywords',
+          editOnly: true,
           required: true,
-          fields: [{ class: 'TextField', definition: {
-            required: true, type: 'text', validationMessages: { required: '@dataRecord-keywords-required' },
-          } }],
+          fields: [
+            {
+              class: 'TextField',
+              definition: {
+                required: true,
+                type: 'text',
+                validationMessages: { required: '@dataRecord-keywords-required' },
+              },
+            },
+          ],
         },
       };
       for (const required of [true, false]) {
         field.definition.required = required;
-        for (const [value, pointer] of [[[], '/finalKeywords'], [null, '/finalKeywords'], [undefined, '/finalKeywords'],
-          [[''], '/finalKeywords/0'], [['x', ''], '/finalKeywords/1'], [['x'], undefined]] as const) {
+        for (const [value, pointer] of [
+          [[], '/finalKeywords'],
+          [null, '/finalKeywords'],
+          [undefined, '/finalKeywords'],
+          [[''], '/finalKeywords/0'],
+          [['x', ''], '/finalKeywords/1'],
+          [['x'], undefined],
+        ] as const) {
           const { rules, pointers, item } = await save(field, value, 'hide', 'Admin', !!pointer);
           expect(pointers).to.deep.equal(pointer ? [pointer] : []);
-          expect(item.model.config.validators).to.deep.equal([{ class: 'required' }]);
+          expect(item.model.config.validators).to.deep.include({ class: 'required' });
           expect(rules.some((r: any) => r.weakensValidation)).to.equal(false);
         }
       }
@@ -2487,10 +2613,20 @@ describe('RecordValidationService', function () {
 
     it('keeps the initial row gate for conditional or custom text validation', async function () {
       for (const extra of [{ visibilityCriteria: 'show' }, { validators: ['custom'] }]) {
-        const { rules } = await save({
-          class: 'RepeatableContainer', compClass: 'RepeatableTextfieldComponent',
-          definition: { name: 'rows', fields: [{ class: 'TextField', definition: { name: 'entry', required: true, ...extra } }] },
-        }, [], 'hide', 'Admin', false);
+        const { rules } = await save(
+          {
+            class: 'RepeatableContainer',
+            compClass: 'RepeatableTextfieldComponent',
+            definition: {
+              name: 'rows',
+              fields: [{ class: 'TextField', definition: { name: 'entry', required: true, ...extra } }],
+            },
+          },
+          [],
+          'hide',
+          'Admin',
+          false
+        );
         expect(rules.some((r: any) => r.weakensValidation && r.reason.includes('initial v4 row'))).to.equal(true);
       }
     });

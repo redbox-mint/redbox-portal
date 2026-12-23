@@ -2045,6 +2045,7 @@ describe('Migrate v4 to v5 Visitor', async () => {
                   class: 'RecordMetadataRetriever',
                   compClass: 'RecordMetadataRetrieverComponent',
                   definition: {
+                    groupName: 'tab_data',
                     name: 'dataRecordGetter',
                   },
                 },
@@ -2052,6 +2053,7 @@ describe('Migrate v4 to v5 Visitor', async () => {
                   class: 'PublishDataLocationSelector',
                   compClass: 'PublishDataLocationSelectorComponent',
                   definition: {
+                    groupName: 'tab_data',
                     name: 'dataLocations',
                     subscribe: {
                       dataRecordGetter: {

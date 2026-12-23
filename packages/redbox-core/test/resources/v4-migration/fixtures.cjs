@@ -43,7 +43,7 @@ const nested = {
                 {
                   class: 'Container',
                   compClass: 'GenericGroupComponent',
-                  definition: { name: 'person', fields: [text('email', { id: 'contact' })] },
+                  definition: { name: 'person', fields: [text('email', { id: 'contact', groupName: 'person' })] },
                 },
               ],
             },

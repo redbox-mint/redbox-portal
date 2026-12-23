@@ -72,7 +72,7 @@ export function migrateSaveOperations(
     const button = item.component.config;
     const field = graph.fields.get(path)!;
     if (!field.modes.includes('edit')) continue;
-    const legacy = { ...field.raw, ...field.raw.definition };
+    const legacy = field.raw.definition ?? {};
     const unsupported = [];
     if (legacy.clickedValue != null)
       unsupported.push(

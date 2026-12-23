@@ -62,13 +62,14 @@ export interface LegacyField {
   publishesValueUpdate: boolean;
   shape: 'array' | 'string' | 'boolean' | 'object';
   unmatchedGroup?: boolean;
+  textCollection?: 'required' | 'optional';
   repeatableDescendant: boolean;
   bindings: { pointer: string; dataModel: (string | number)[]; companion: boolean }[];
 }
 
 function legacyShape(raw: Legacy, type: string): LegacyField['shape'] {
-  const d = raw.definition ?? raw;
-  const control = String(d.controlType ?? raw.controlType ?? '').toLowerCase();
+  const d = raw.definition ?? {};
+  const control = String(d.controlType ?? '').toLowerCase();
   const value = d.value ?? d.defaultValue ?? d.options?.[0]?.value;
   if (/Toggle/.test(type) || control === 'toggle') return 'boolean';
   // SelectionField creates a FormArray even for a single checkbox option.
@@ -112,7 +113,7 @@ const validationPath = (path: string) => toPath(path).some(key => validationProp
 
 // FieldBase only calls reactEvent for a defined result without a target property.
 export function adjustsRange(raw: Legacy, actions: Legacy[], arraySource = false) {
-  if ((raw.class !== 'DateTime' && raw.compClass !== 'DateTimeComponent') || !(raw.definition ?? raw).adjustStartRange)
+  if ((raw.class !== 'DateTime' && raw.compClass !== 'DateTimeComponent') || !(raw.definition ?? {}).adjustStartRange)
     return false;
   if (
     actions.some(
@@ -146,29 +147,49 @@ export function adjustsRange(raw: Legacy, actions: Legacy[], arraySource = false
 
 // v4.6.1 getInitArrayEntry creates a blank control and RepeatableTextfieldComponent
 // disables removal of the last row. Only lift unconditional, plain text required checks.
-export function requiresTextCollection(raw: Legacy): boolean {
+function textCollectionMode(raw: Legacy): LegacyField['textCollection'] {
   const d = raw.definition;
   const child = d?.fields?.[0];
   const row = child?.definition;
-  return raw.class === 'RepeatableContainer' && raw.compClass === 'RepeatableTextfieldComponent' &&
-    d?.fields?.length === 1 && child?.class === 'TextField' &&
-    Object.keys(child).every(key => ['class', 'definition'].includes(key)) &&
-    Object.keys(raw).every(key => ['class', 'compClass', 'definition'].includes(key)) &&
-    row?.required === true && (row.type === undefined || row.type === 'text') &&
+  const eligible =
+    raw.class === 'RepeatableContainer' &&
+    raw.compClass === 'RepeatableTextfieldComponent' &&
+    d?.fields?.length === 1 &&
+    child?.class === 'TextField' &&
+    !child.compClass &&
+    !child.viewOnly &&
+    !child.editOnly &&
+    !child.roles &&
+    !child.needsEditAccess &&
+    !!row &&
+    (row.required === undefined || typeof row.required === 'boolean') &&
+    (row.type === undefined || row.type === 'text') &&
     Object.keys(row).every(key => ['name', 'type', 'required', 'validationMessages', 'label', 'help'].includes(key)) &&
-    Object.keys(d).every(key => ['name', 'label', 'help', 'editOnly', 'required', 'fields', 'disabledExpression', 'subscribe'].includes(key)) &&
+    Object.keys(d).every(key =>
+      ['name', 'label', 'help', 'editOnly', 'required', 'fields', 'disabledExpression', 'subscribe'].includes(key)
+    ) &&
     Object.values<Legacy>(d.subscribe ?? {}).every(events =>
-      Object.entries(events ?? {}).every(([event, actions]) => event === 'onValueUpdate' && Array.isArray(actions) &&
-        actions.every(action => action?.action === 'utilityService.getPropertyFromObject')));
+      Object.entries(events ?? {}).every(
+        ([event, actions]) =>
+          event === 'onValueUpdate' &&
+          Array.isArray(actions) &&
+          actions.every(action => !action?.targetProperty && action?.action === 'utilityService.getPropertyFromObject')
+      )
+    );
+  if (eligible) return row.required ? 'required' : 'optional';
+}
+
+export function requiresTextCollection(raw: Legacy): boolean {
+  return textCollectionMode(raw) === 'required';
 }
 
 export function requiresRow(raw: Legacy): boolean {
-  const d = raw.definition ?? raw;
+  const d = raw.definition ?? {};
   return !!d.required || !!d.fields?.some(requiresRow);
 }
 
 export function validatedRows(raw: Legacy): boolean {
-  const d = raw.definition ?? raw;
+  const d = raw.definition ?? {};
   return (
     /Contributor/.test([raw.class, raw.compClass].join(' ')) ||
     [...validationProperties, 'minLength', 'maxLength', 'pattern', 'email'].some(key => !!d[key]) ||
@@ -258,10 +279,11 @@ export class LegacyFormGraph {
       const modes = legacyModes(raw).filter(mode => parentModes.includes(mode));
       const field: LegacyField = {
         modes,
+        textCollection: textCollectionMode(raw),
         path,
         raw,
-        name: d.name ?? raw.name,
-        id: d.id ?? raw.id,
+        name: d.name,
+        id: d.id,
         publishesValueUpdate: !!d.publish?.onValueUpdate,
         hasVisibilityCriteria: Object.hasOwn(d, 'visibilityCriteria'),
         repeatableDescendant: repeatable,
@@ -374,7 +396,7 @@ export function migrationReport(
         const id = prefix + '/' + kind + suffix;
         const action = value as Legacy;
         const outcome = graph.outcomes.get(id);
-        const outer = prefix === path && (kind === 'subscribe' || kind === 'publish');
+        const outer = prefix === path && (kind !== 'component' || !!suffix);
         const live = !outer && kind === 'subscribe' && !graph.inactiveSubscriptions.has(id);
         const range = live && adjustsRange(raw, chain, graph.arraySource(source, field));
         const visibility =
@@ -384,14 +406,15 @@ export function migrationReport(
               action.targetProperty === 'visible' ||
               (action.action === 'setProp' && action.props?.some((p: Legacy) => p?.key === 'visible'))));
         const gap =
-          (kind === 'component' && graph.validationGaps.has(path)) ||
-          range ||
-          (live && validationPath(action.targetProperty)) ||
-          (outcome?.status !== 'converted' &&
-            ((kind === 'visibilityCriteria' &&
-              (Array.isArray(action) ? action : [action]).some(c => c === null || validationRisk(c ?? {}))) ||
-              (live && validationRisk(action)) ||
-              (visibility && /Repeatable/.test([raw.class, raw.compClass].join(' ')) && validatedRows(raw))));
+          !outer &&
+          ((kind === 'component' && graph.validationGaps.has(path)) ||
+            range ||
+            (live && validationPath(action.targetProperty)) ||
+            (outcome?.status !== 'converted' &&
+              ((kind === 'visibilityCriteria' &&
+                (Array.isArray(action) ? action : [action]).some(c => c === null || validationRisk(c ?? {}))) ||
+                (live && validationRisk(action)) ||
+                (visibility && /Repeatable/.test([raw.class, raw.compClass].join(' ')) && validatedRows(raw)))));
         rules.push({
           id,
           kind,
@@ -404,7 +427,10 @@ export function migrationReport(
               ? 'Repeatable row scope requires review'
               : 'Behavioural equivalence has not been established',
           ...outcome,
-          ...(outer && { status: 'unsupported' as const, reason: 'Outer ' + kind + ' is not executed in v4' }),
+          ...(outer && {
+            status: 'unsupported' as const,
+            reason: 'Outer ' + (kind === 'component' ? suffix.slice(1) : kind) + ' is not used in v4',
+          }),
           ...(gap && { status: 'unsupported' as const, weakensValidation: true as const }),
           ...(range && {
             reason: 'DateTime adjustStartRange raises blank or earlier end dates and sets the picker minimum date.',
@@ -432,6 +458,27 @@ export function migrationReport(
         });
       }
       if (prefix === path && graph.outcomes.has(path + '/component')) add('component', '', raw.class);
+      if (prefix === path) {
+        for (const key of Object.keys(raw)) {
+          if (
+            ![
+              'class',
+              'compClass',
+              'definition',
+              'variableSubstitutionFields',
+              'roles',
+              'viewOnly',
+              'editOnly',
+              'needsEditAccess',
+              'subscribe',
+              'publish',
+              'visibilityCriteria',
+              'disabledExpression',
+            ].includes(key)
+          )
+            add('component', '/' + key, raw[key]);
+        }
+      }
       for (const kind of ['visibilityCriteria', 'disabledExpression'] as const) {
         if (Object.hasOwn(owner, kind)) add(kind, '', owner[kind]);
       }
@@ -442,7 +489,7 @@ export function migrationReport(
           chain.forEach((action, i) => add('subscribe', `/${source}/${event}/${i}`, action, chain, source));
         }
       }
-      if (Object.hasOwn(owner, 'disabledExpression'))
+      if (prefix !== path && Object.hasOwn(owner, 'disabledExpression'))
         warnings.set(
           path + '/disabled',
           warnings.get(path + '/disabled') ?? 'Disabled fields may still block server validation.'

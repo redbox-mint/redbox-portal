@@ -13,7 +13,7 @@ type Config = Record<string, any>;
 // FieldBase.getEventEmitter resolves dotted control paths (also Mongo-escaped).
 // Its onValueUpdate output exists but needs a valueChanges publisher.
 const controlChanges = (event: string) => event.replaceAll('_$_', '.') === 'formModel.valueChanges';
-const def = (f: LegacyField) => ({ ...f.raw, ...f.raw.definition, publish: f.raw.definition?.publish });
+const def = (f: LegacyField) => f.raw.definition ?? {};
 export const publishesChanges = (source: LegacyField, event: string) =>
   // RelatedObjectSelectorField.setValue patches silently. Only relatedObjectSelected is emitted.
   source.raw.class !== 'RelatedObjectSelectorField' &&
@@ -49,13 +49,13 @@ const literal = (v: unknown) => JSON.stringify(v) ?? missing;
 function groupRows(config: Config, old: string) {
   // Container.setValue patches the surviving row. addElem creates every child control afresh.
   const group = config.fields?.[0];
-  const children: Config[] = (group?.definition ?? group)?.fields ?? [];
+  const children: Config[] = group?.definition?.fields ?? [];
   const controls = children.filter(
-    child => legacyModes(child).includes('edit') && (child.definition ?? child).controlType !== 'none'
+    child => legacyModes(child).includes('edit') && child.definition?.controlType !== 'none'
   );
   if (!controls.length) throw Error('Missing repeatable group controls');
   const entries = controls.map(child => {
-    const { name } = child.definition ?? child;
+    const { name } = child.definition ?? {};
     if (!name || !['TextField', 'TextArea'].includes(child.class))
       throw Error('Unsupported repeatable group control ' + child.class);
     const value = `$lookup($r,${literal(name)})`;
@@ -443,7 +443,7 @@ export function synthesisePipelines(
           result.template &&
           ((is(t, 'ContributorField') && def(t).splitNames) ||
             (is(t, 'RepeatableContributor') &&
-              (def(t).splitNames || def(t).fields?.some((f: Config) => f.definition?.splitNames || f.splitNames))))
+              (def(t).splitNames || def(t).fields?.some((f: Config) => f.definition?.splitNames))))
         )
           throw Error('Contributor splitNames requires v4 setMissingFields');
         if (replacement) {
@@ -522,15 +522,15 @@ export function accountPublishers(graph: LegacyFormGraph, rules: MigrationReport
 
 export function checkContributorPath(source: LegacyField, path: (string | number)[], intermediate = false) {
   function children(field: Config) {
-    const fields = field.definition?.fields ?? field.fields;
+    const fields = field.definition?.fields;
     if (/Repeatable/.test([field.class, field.compClass].join(' ')) && fields?.length === 1)
-      return fields[0].definition?.fields ?? fields[0].fields ?? fields;
+      return fields[0].definition?.fields ?? fields;
     return fields;
   }
   let fields = children(source.raw);
   for (const part of intermediate ? path : path.slice(0, -1)) {
     if (typeof part === 'number' || /^(0|[1-9]\d*)$/.test(part)) continue;
-    const child = fields?.find?.((f: Config) => (f.definition?.name ?? f.name) === part);
+    const child = fields?.find?.((f: Config) => f.definition?.name === part);
     if (!child) return;
     if (
       ['ContributorField', 'RepeatableContributor'].some(
@@ -545,7 +545,7 @@ export function checkContributorPath(source: LegacyField, path: (string | number
 export function contributorControl(s: LegacyField, key: string) {
   const contributor = is(s, 'ContributorField') || is(s, 'RepeatableContributor');
   const split =
-    contributor && (def(s).splitNames || def(s).fields?.some((f: Config) => f.definition?.splitNames || f.splitNames));
+    contributor && (def(s).splitNames || def(s).fields?.some((f: Config) => f.definition?.splitNames));
   if (!contributor || key === 'email' || key === 'orcid') return key;
   if (split && ['honorific', 'family_name', 'given_name'].includes(key)) return key;
   if (!split && ['name', 'text_full_name'].includes(key)) return 'name';
@@ -812,8 +812,8 @@ function compile(
   // A configured lookup can populate every fieldNames key. Reject the import
   // before projecting rows if a legacy value has no migrated control.
   if (is(e.target, 'RepeatableContributor')) {
-    for (const field of [d, ...(d.fields ?? [])]) {
-      for (const mapping of (field.definition ?? field).fieldNames ?? []) {
+    for (const field of [d, ...(d.fields ?? []).map((child: Config) => child.definition ?? {})]) {
+      for (const mapping of field.fieldNames ?? []) {
         for (const key of Object.keys(mapping)) contributorControl(e.target, key);
       }
     }

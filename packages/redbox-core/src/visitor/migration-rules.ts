@@ -22,7 +22,7 @@ type Config = Record<string, any>;
 const modeData = '$exists(runtimeContext.record.metadata) ? runtimeContext.record.metadata : formData';
 const oidGate = /^<%[-=]\s*_\.isEmpty\(\s*relatedRecordId\s*\)\s*%>$/;
 const primary = (f: LegacyField) => f.bindings.find(b => !b.companion);
-const definition = (f: LegacyField) => ({ ...f.raw, ...f.raw.definition, publish: f.raw.definition?.publish });
+const definition = (f: LegacyField) => f.raw.definition ?? {};
 function ancestors(graph: LegacyFormGraph, field: LegacyField) {
   const result = [field];
   let path = field.path;
@@ -67,7 +67,7 @@ export function synthesiseRules(
   reusable: FormOverride
 ) {
   const rules = migrationReport(graph, { version: 1 }, true).rules.filter(
-    r => !/\/fields\/\d+\/(subscribe|publish)\//.test(r.id)
+    r => /\/fields\/\d+\/(definition\/(subscribe\/|publish\/|visibilityCriteria$|disabledExpression$)|component$)/.test(r.id)
   );
   const pipelines = synthesisePipelines(graph, components, form, rules, overrides, f => eligibilityFor(graph, f));
   // FieldBase.setVisibility changes only the target control. Repeatable overrides need separate handling.
@@ -704,6 +704,7 @@ function fieldValidators(f: LegacyField, item: Config | undefined) {
     config = item?.model?.config;
   const validators: Config[] = [...(config?.validators ?? [])];
   for (const name of ['required', 'minLength', 'maxLength', 'pattern', 'email']) {
+    if (name === 'required' && f.textCollection === 'optional') continue;
     const value = ['required', 'email'].includes(name) ? !!d[name] : d[name];
     if (value != null && value !== false && !validators.some(v => v.class === name))
       validators.push({ class: name, config: { [name]: value } });

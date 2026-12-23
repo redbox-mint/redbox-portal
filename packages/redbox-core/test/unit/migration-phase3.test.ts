@@ -17,6 +17,25 @@ async function migrate(fields: any[], options: any = {}, overrides: any = { vers
   return { form, graph: visitor.graph, report: migrationReport(visitor.graph, overrides) };
 }
 describe('Phase 3 v4.6.1 validation and components', () => {
+  it('keeps the initial row blocker when a getter writes a target property', async () => {
+    const { report } = await migrate([
+      text('driver'),
+      {
+        class: 'RepeatableContainer',
+        compClass: 'RepeatableTextfieldComponent',
+        definition: {
+          name: 'rows',
+          fields: [text('entry', { required: true })],
+          subscribe: {
+            driver: {
+              onValueUpdate: [{ action: 'utilityService.getPropertyFromObject', field: 'x', targetProperty: 'value' }],
+            },
+          },
+        },
+      },
+    ]);
+    assert(report.rules.some(r => r.weakensValidation && r.reason.includes('initial v4 row')));
+  });
   it('ignores outer subscriptions and publishers when deciding whether to remove required', async () => {
     const load = { form: { onFormLoaded: [{ action: 'publishValueLoaded' }] } };
     for (const action of ['setRequired', 'setVisibility']) {
@@ -30,7 +49,7 @@ describe('Phase 3 v4.6.1 validation and components', () => {
         assert(form.componentDefinitions[1].model.config.validators.some((v: any) => v.class === 'required'));
         assert(
           report.rules.some(
-            r => r.status === 'unsupported' && !r.weakensValidation && r.reason.includes('not executed in v4')
+            r => r.status === 'unsupported' && !r.weakensValidation && r.reason.includes('not used in v4')
           )
         );
       }
@@ -39,7 +58,7 @@ describe('Phase 3 v4.6.1 validation and components', () => {
       { ...text('driver'), publish: { onValueUpdate: { modelEventSource: 'valueChanges' } } },
     ]);
     assert.equal(graph.fields.get('/fields/0')?.publishesValueUpdate, false);
-    assert.match(report.rules[0].reason, /not executed in v4/);
+    assert.match(report.rules[0].reason, /not used in v4/);
   });
   it('reacts to arrays of void results unless the whole array is passed to the action', async () => {
     for (const dataAsArray of [true, false]) {

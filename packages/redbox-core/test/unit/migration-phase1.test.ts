@@ -177,7 +177,7 @@ describe('Phase 1 behavioural migration', () => {
     const rule = { visibilityCriteria: true, subscribe: subscribe('driver'), required: true };
     const group = structuredClone(fixtures.nested.fields[0].definition.fields[0].definition.fields[0]);
     group.roles = ['Researcher'];
-    group.definition.fields = [{ ...text('restricted', rule), roles: ['Admin'] }];
+    group.definition.fields = [{ ...text('restricted', { ...rule, groupName: 'person' }), roles: ['Admin'] }];
     const { form } = await migrate([text('driver', publishOnLoad()), group, { ...text('view', rule), viewOnly: true }]);
     for (const userRoles of [['Guest'], ['Admin'], ['Researcher'], ['Admin', 'Researcher']]) {
       const constructed = await new ConstructFormConfigVisitor(logger).start({
@@ -242,7 +242,7 @@ describe('Phase 1 behavioural migration', () => {
     it('preserves validators below a session-dependent group, ready=' + ready, async () => {
       const group = structuredClone(fixtures.nested.fields[0].definition.fields[0].definition.fields[0]);
       Object.assign(group.definition, { visible: !ready, visibilityCriteria: true, subscribe: subscribe('driver') });
-      group.definition.fields = [text('answer', { minLength: 2 })];
+      group.definition.fields = [text('answer', { minLength: 2, groupName: 'person' })];
       const { form, report } = await migrate([text('driver', ready ? publishOnLoad() : {}), group]);
       assert(report.rules.every(r => r.status === 'converted'));
       assert(!form.validators?.length);
@@ -985,6 +985,7 @@ describe('Phase 1 behavioural migration', () => {
       const target = text('target', { disabledExpression: '<%= _.isEmpty(relatedRecordId) %>' });
       const tabs = structuredClone(fixtures.nested.fields[0]);
       const group = tabs.definition.fields[0].definition.fields[0];
+      if (nested) Object.assign(target.definition, { groupName: 'person' });
       group.definition.fields = [target];
       if (restriction !== 'nested group') Object.assign(nested ? group : target, { roles: ['WorkflowManager'] });
       const { form, report } = await migrate([selector, nested ? tabs : target]);
@@ -1010,7 +1011,7 @@ describe('Phase 1 behavioural migration', () => {
     const selector = { class: 'RelatedObjectSelector', definition: { name: 'selector' } };
     const fields = [
       selector,
-      { ...text('a', { required: true }), disabledExpression },
+      text('a', { required: true, disabledExpression }),
       text('b', { disabledExpression }),
     ];
     const { form, report } = await migrate(fields);

@@ -222,6 +222,43 @@ describe('form-config commands', () => {
     }
   });
 
+  it('keeps collection validation with an identity TextField override', function () {
+    this.timeout(20000);
+    const input = path.join(tempRoot, 'rows.js');
+    const output = path.join(tempRoot, 'rows.ts');
+    const overrides = path.join(tempRoot, 'overrides.json');
+    fs.writeFileSync(
+      input,
+      `module.exports = {name:'sample',fields:[
+      {class:'RepeatableContainer',compClass:'RepeatableTextfieldComponent',definition:{
+        name:'rows',fields:[{class:'TextField',definition:{required:true}}]
+      }}
+    ]}`
+    );
+    fs.writeFileSync(overrides, JSON.stringify({ version: 1, classes: { TextField: 'TextField' } }));
+    const result = spawnSync(
+      process.execPath,
+      [
+        '-r',
+        require.resolve('ts-node/register'),
+        path.join(packageRoot, 'src/cli.ts'),
+        'migrate-form-config',
+        '-i',
+        input,
+        '-o',
+        output,
+        '--overrides',
+        overrides,
+      ],
+      {
+        encoding: 'utf8',
+        env: { ...process.env, TS_NODE_TRANSPILE_ONLY: 'true' },
+      }
+    );
+    expect(result.status, result.stderr).to.equal(0);
+    expect(fs.readFileSync(output, 'utf8')).to.include('Required text rows');
+  });
+
   it('blocks unresolved validation gaps before writing and supports both explicit escape routes', async function () {
     this.timeout(20000);
     const input = path.join(tempRoot, 'legacy.js');

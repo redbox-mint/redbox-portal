@@ -1,7 +1,7 @@
 import { migrateSaveOperations } from './migration-save';
 import { reusableFormDefinitions } from '../config/reusableFormDefinitions.config';
 import { legacyRoles, synthesiseRules } from './migration-rules';
-import { requiresTextCollection, requiresRow, validatedRows, legacyModes, LegacyFormGraph, MigrationOverrides } from './migration-contracts';
+import { requiresRow, validatedRows, legacyModes, LegacyFormGraph, MigrationOverrides } from './migration-contracts';
 import { cloneDeep as _cloneDeep, get as _get, isEmpty } from 'lodash';
 import {
   FormConfig,
@@ -793,7 +793,7 @@ export class MigrationV4ToV5FormConfigVisitor extends FormConfigVisitor {
     synthesiseRules(this.graph, this.migratedFields, this.v5FormConfig, this.overrides, new FormOverride(this.logger));
 
     migrateSaveOperations(this.graph, this.migratedFields, this.v5FormConfig, this.overrides);
-    for (const { path, raw, unmatchedGroup } of this.graph.fields.values()) {
+    for (const { path, raw, unmatchedGroup, textCollection } of this.graph.fields.values()) {
       const id = path + '/component';
       if (omitted(path) && !this.graph.validationGaps.has(path)) continue;
       const issues = ['viewOnly', 'editOnly']
@@ -804,7 +804,7 @@ export class MigrationV4ToV5FormConfigVisitor extends FormConfigVisitor {
       const component = this.migratedFields.get(path)?.component;
       const d = raw.definition ?? {};
       if (unmatchedGroup) {
-        issues.push('Standalone groupName is missing from the migrated model path');
+        issues.push('Migrated model path differs from the v4 groupName and field name');
         this.graph.validationGaps.add(path);
       }
       if (d.readOnly) {
@@ -819,7 +819,16 @@ export class MigrationV4ToV5FormConfigVisitor extends FormConfigVisitor {
         const zeroFlags = ['allowZeroRows', 'hideWhenZeroRows'].filter(key => d[key]);
         if (limits.length) issues.push('Unsupported repeatable limits: ' + limits.join(', '));
         if (zeroFlags.length) issues.push('Unsupported repeatable options: ' + zeroFlags.join(', '));
-        const initialRow = !d.allowZeroRows && d.fields?.some(requiresRow) && !requiresTextCollection(raw);
+        const validators = this.migratedFields.get(path)?.model?.config?.validators;
+        const initialRow =
+          !d.allowZeroRows &&
+          d.fields?.some(requiresRow) &&
+          !(
+            textCollection === 'required' &&
+            component?.class === RepeatableComponentName &&
+            validators?.some(v => v.class === 'required') &&
+            validators.some(v => v.class === 'jsonata-expression')
+          );
         if (initialRow) issues.push('Empty or missing collections bypass required validation on the initial v4 row');
         if (limits.length || initialRow || (zeroFlags.length && validatedRows(raw)))
           this.graph.validationGaps.add(path);
@@ -1256,9 +1265,26 @@ export class MigrationV4ToV5FormConfigVisitor extends FormConfigVisitor {
   async visitRepeatableFieldModelDefinition(item: RepeatableFieldModelDefinitionOutline): Promise<void> {
     const field = this.getV4Data();
     item.config = new RepeatableFieldModelConfig();
-    this.sharedPopulateFieldModelConfig(item.config, field && requiresTextCollection(field)
-      ? { ...field, definition: { ...field.definition, required: true } }
-      : field);
+    const mode = this.graph.fields.get('/' + this.v4FormPath.join('/'))?.textCollection;
+    this.sharedPopulateFieldModelConfig(
+      item.config,
+      mode ? { ...field, definition: { ...field.definition, required: mode === 'required' } } : field
+    );
+    if (mode === 'required') {
+      // v4 RepeatableContainer selects row[i] for array-valued rows before
+      // FieldBase normalises falsy values. Plain empty rows already fail required.
+      item.config.validators!.push({
+        class: 'jsonata-expression',
+        config: {
+          description: 'Required text rows',
+          rawFormValue: true,
+          expression: `$type($) != "array" or $count($filter($, function($row, $i) {(
+              $v := $type($row) = "array" ? $row[$i] : $row;
+              $type($row) = "array" ? ($not($exists($v)) or $v = null or $v = "" or $v = false or $v = 0 or ($type($v) = "array" and $count($v) = 0)) : ($v = false or $v = 0)
+            )})) = 0`,
+        },
+      });
+    }
   }
 
   async visitRepeatableElementFieldLayoutDefinition(
@@ -2058,7 +2084,7 @@ export class MigrationV4ToV5FormConfigVisitor extends FormConfigVisitor {
     item.config = new CheckboxInputFieldModelConfig();
     this.sharedPopulateFieldModelConfig(item.config, field);
     if (field.class === 'Toggle' && !this.isRepeatableElementTemplateDescendant())
-      item.config.defaultValue = field.definition?.value || (field.definition?.required || field.required ? '' : false);
+      item.config.defaultValue = field.definition?.value || (field.definition?.required ? '' : false);
   }
 
   /**
@@ -2699,8 +2725,13 @@ export class MigrationV4ToV5FormConfigVisitor extends FormConfigVisitor {
     const definition = (field?.definition ?? {}) as Record<string, unknown>;
     const isLegacyInlineContainer = this.isLegacyInlineContainer(field);
 
+    // An unnamed inline action row must not introduce a metadata key for its controls.
     const name = String(
-      definition.name ?? definition.id ?? [componentClassName, ...this.v4FormPath, ...(more ?? [])].join('-')
+      definition.name ??
+        definition.id ??
+        (isLegacyInlineContainer && componentClassName === GroupFieldComponentName
+          ? ''
+          : [componentClassName, ...this.v4FormPath, ...(more ?? [])].join('-'))
     );
 
     // Build the form component definition frame
@@ -2949,7 +2980,13 @@ export class MigrationV4ToV5FormConfigVisitor extends FormConfigVisitor {
       if (!companion) {
         this.migratedFields.set(field.path, item);
         const group = field.raw.definition?.groupName;
-        if (group && dataModel.at(-2) !== group && !field.repeatableDescendant) field.unmatchedGroup = true;
+        const expected = group ? [group, item.name] : [item.name];
+        if (
+          item.model &&
+          !field.repeatableDescendant &&
+          (dataModel.length !== expected.length || expected.some((token, i) => token !== dataModel[i]))
+        )
+          field.unmatchedGroup = true;
       }
       if (item.component.class === ReusableComponentName) {
         const expanded = new FormOverride(this.logger).applyOverridesReusable(
