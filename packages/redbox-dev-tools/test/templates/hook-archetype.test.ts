@@ -142,7 +142,16 @@ describe('generateHookArchetype standard template', () => {
     expect(readGenerated('src/migrations/index.ts')).to.contain('export function registerRedboxMigrations()');
     expect(readGenerated('Dockerfile')).to.contain('npm pack --pack-destination /tmp --silent');
     expect(readGenerated('support/development/docker-compose.yml')).to.contain('minio:');
-    expect(readGenerated('support/development/docker-compose.core-mount.yml')).to.contain('@researchdatabox/redbox-core');
+    const compose = readGenerated('support/development/docker-compose.core-mount.yml');
+    expect(compose).to.contain('@researchdatabox/redbox-core');
+    for (const target of [
+      'packages/redbox-hook-dev',
+      'node_modules/@researchdatabox/redbox-hook-dev',
+      'node_modules/redbox-hook-demo-client/node_modules/@researchdatabox/redbox-hook-dev',
+    ]) {
+      expect(compose).to.contain(`/packages/redbox-hook-dev:/opt/redbox-portal/${target}:delegated`);
+    }
+    expect(readGenerated('support/development/prepare-core-mount.sh')).to.contain('packages/redbox-hook-dev/package.json');
     expect(readGenerated('support/integration-testing/run-mocha-hook.sh')).to.contain('RBPORTAL_MOCHA_TEST_PATHS');
     const coreMochaRunner = readGenerated('support/integration-testing/run-mocha-redbox.sh');
     expect(coreMochaRunner).to.contain('generateAllShims');

@@ -3,7 +3,7 @@ import { Command } from 'commander';
 import * as fs from 'fs';
 import * as path from 'path';
 import { resolvePaths } from './utils/paths';
-import { generateHookArchetype } from './templates/hook-archetype';
+import { generateHookArchetype, isExactVersion, resolveHookVersions } from './templates/hook-archetype';
 import {
   registerClientFormConfigCommand,
   registerMigrateDataClassificationCommand,
@@ -67,9 +67,18 @@ function migrateHookDependencyContract(pkg: any): any {
     delete nextPkg.peerDependencies[depName];
   }
 
-  nextPkg.peerDependencies['@researchdatabox/redbox-core'] = nextPkg.peerDependencies['@researchdatabox/redbox-core'] ?? '*';
-  nextPkg.devDependencies['@researchdatabox/redbox-core'] = nextPkg.devDependencies['@researchdatabox/redbox-core'] ?? nextPkg.peerDependencies['@researchdatabox/redbox-core'];
-  nextPkg.devDependencies['@researchdatabox/redbox-dev-tools'] = nextPkg.devDependencies['@researchdatabox/redbox-dev-tools'] ?? '*';
+  const { redboxCoreVersion, redboxDevToolsVersion } = resolveHookVersions();
+  const core = '@researchdatabox/redbox-core';
+  const tools = '@researchdatabox/redbox-dev-tools';
+  if (!isExactVersion(nextPkg.peerDependencies[core])) {
+    nextPkg.peerDependencies[core] = redboxCoreVersion;
+  }
+  if (!isExactVersion(nextPkg.devDependencies[core])) {
+    nextPkg.devDependencies[core] = nextPkg.peerDependencies[core];
+  }
+  if (!isExactVersion(nextPkg.devDependencies[tools])) {
+    nextPkg.devDependencies[tools] = redboxDevToolsVersion;
+  }
 
   return nextPkg;
 }

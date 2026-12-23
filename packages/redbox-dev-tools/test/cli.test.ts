@@ -35,6 +35,26 @@ describe('cli smoke test', function () {
     }
   });
 
+  it('pins missing and ranged hook dependencies while preserving exact versions', () => {
+    tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'hook-deps-'));
+    const manifest = path.join(tempRoot, 'package.json');
+    const core = '@researchdatabox/redbox-core';
+    const tools = '@researchdatabox/redbox-dev-tools';
+    for (const spec of [undefined, '*', '^1.0.0', '1.2.3-beta.1']) {
+      fs.writeFileSync(manifest, JSON.stringify({
+        peerDependencies: { [core]: spec },
+        devDependencies: { [core]: spec, [tools]: spec },
+      }));
+      const result = runCli(['migrate-hook-dependencies'], tempRoot);
+      expect(result.status).to.equal(0, result.stderr);
+      const pkg = JSON.parse(fs.readFileSync(manifest, 'utf8'));
+      const pinned = spec === '1.2.3-beta.1';
+      expect(pkg.peerDependencies[core]).to.equal(pinned ? spec : require('@researchdatabox/redbox-core/package.json').version);
+      expect(pkg.devDependencies[core]).to.equal(pkg.peerDependencies[core]);
+      expect(pkg.devDependencies[tools]).to.equal(pinned ? spec : require('../package.json').version);
+    }
+  });
+
   it('should print help for the full command tree and exit 0', () => {
     const result = runCli(['--help']);
     expect(result.status).to.equal(0, result.stderr);

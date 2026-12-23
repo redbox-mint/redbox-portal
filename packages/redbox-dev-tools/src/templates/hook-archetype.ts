@@ -158,8 +158,25 @@ function readDependencyPackageVersion(packageRoot: string, packageName: string):
   throw new Error(`Could not determine version for ${getScopedPackageName(packageName)}`);
 }
 
-function buildTemplateContext(options: HookArchetypeOptions): HookTemplateContext {
+export function isExactVersion(version: string): boolean {
+  return /^\d+\.\d+\.\d+(?:-[\w.-]+)?(?:\+[\w.-]+)?$/.test(version);
+}
+
+export function resolveHookVersions() {
   const packageRoot = getPackageRoot();
+  const versions = {
+    redboxCoreVersion: readDependencyPackageVersion(packageRoot, 'redbox-core'),
+    redboxDevToolsVersion: readOwnPackageVersion(packageRoot),
+  };
+  for (const [name, version] of Object.entries(versions)) {
+    if (!isExactVersion(version)) {
+      throw new Error(`Expected an exact version for ${name}, got ${version}`);
+    }
+  }
+  return versions;
+}
+
+function buildTemplateContext(options: HookArchetypeOptions): HookTemplateContext {
   const packageName = normalizePackageName(options.packageName);
   const hookShortName = packageName.replace(/^redbox-hook-/, '');
   const hookPascalName = toPascalCase(hookShortName);
@@ -170,8 +187,7 @@ function buildTemplateContext(options: HookArchetypeOptions): HookTemplateContex
     hookPascalName,
     description: options.description ?? `ReDBox hook for ${hookPascalName}`,
     integrationDirName: `hook-${hookShortName}`,
-    redboxCoreVersion: readDependencyPackageVersion(packageRoot, 'redbox-core'),
-    redboxDevToolsVersion: readOwnPackageVersion(packageRoot),
+    ...resolveHookVersions(),
   };
 }
 
