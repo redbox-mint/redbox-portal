@@ -123,7 +123,7 @@ describe('Phase 2 v4.6.1 ordered subscriptions', () => {
     assert.ok(rules.some(r => r.status === 'unsupported' && /Silent v4 assignment/.test(r.reason)));
     assert.equal(form.componentDefinitions[1].expressions?.length ?? 0, 0);
   });
-  it('preserves the v4.6.1 default draft grant object for publication', async () => {
+  it('rejects the v4.6.1 default draft grant projection without changing the typeahead', async () => {
     const name = 'foaf:fundedBy_vivo:Grant';
     const fieldNames = ['dc_title', 'grant_number', 'foaf_name', 'dc_identifier', 'known_ids', 'repository_name'];
     const lookup = {
@@ -163,19 +163,20 @@ describe('Phase 2 v4.6.1 ordered subscriptions', () => {
       },
     };
     const { form, rules } = await migrate([source, target]);
-    assert.ok(rules.some(r => r.status === 'converted'));
+    assert.ok(
+      rules.some(
+        r =>
+          r.status === 'unsupported' &&
+          r.reason.includes(`Unsupported publish.fields projection from typeahead ${name} to grant_number_name`)
+      )
+    );
     const [driver, output] = form.componentDefinitions;
+    assert.equal(output.expressions?.length ?? 0, 0);
     const config = driver.component.config.elementTemplate.component.config;
-    assert.equal(config.valueMode, 'optionObject');
-    assert.deepEqual(config.optionObjectFields, Object.fromEntries(fieldNames.map(key => [key, key])));
-    const grant = { grant_number: ['G123'], dc_title: 'Something' };
-    assert.deepEqual(await evaluate(output.expressions[0].config.template, { formData: { [name]: [grant] } }), [
-      'G123 - Something',
-    ]);
-
-    Object.assign(lookup, { storeLabelOnly: true });
-    const scalar = await migrate([source, target]);
-    assert.ok(scalar.rules.some(r => r.status === 'unsupported' && /scalar typeahead/.test(r.reason)));
+    const baseline = await migrate([{ ...source, definition: { name, fields: source.definition.fields } }]);
+    assert.deepEqual(config, baseline.form.componentDefinitions[0].component.config.elementTemplate.component.config);
+    assert.equal(config.valueMode, 'value');
+    assert.equal(config.optionObjectFields, undefined);
   });
   it('reads migrated contributor controls in the v4.6.1 default draft subscriptions', async () => {
     for (const [name, target] of [

@@ -45,29 +45,6 @@ const changed = (f: LegacyField) => binding(f).pointer + '::field.value.changed'
 const nonempty = (v: string) =>
   `($type(${v})="string" ? $length(${v})>0 : $type(${v})="array" ? $count(${v})>0 : $type(${v})="object" ? $count($keys(${v}))>0 : false)`;
 
-function preservePublishedOption(source: LegacyField, item: Config | undefined, fields: Config[]) {
-  const component = item?.component;
-  const row = component?.config?.elementTemplate?.component;
-  const typeahead = row ?? component;
-  if (typeahead?.class !== 'TypeaheadInputComponent') return;
-  const legacy = row ? def(source).fields?.[0]?.definition : def(source);
-  const config = typeahead.config;
-  // V4 VocabField stored the selected object unless storeLabelOnly was enabled.
-  if (!legacy || (legacy.storeLabelOnly != null && config.valueMode === 'value'))
-    throw Error('Cannot project publish.fields from a scalar typeahead');
-  // Keep complete top-level values (including arrays read via paths like grant_number[0]).
-  const paths = Object.values(Object.assign({}, ...fields) as Record<string, string>);
-  const names = [
-    ...(Array.isArray(legacy.fieldNames) ? legacy.fieldNames : []),
-    ...paths.map(path => path.match(/^[-\w]+/)![0]),
-  ];
-  config.optionObjectFields = {
-    ...Object.fromEntries(names.map(name => [name, name])),
-    ...config.optionObjectFields,
-  };
-  config.valueMode = 'optionObject';
-}
-
 export function synthesisePipelines(
   graph: LegacyFormGraph,
   components: Map<string, Config>,
@@ -224,6 +201,12 @@ export function synthesisePipelines(
         )
           throw Error('Unsupported event or load-only source');
         if (publish && publish.modelEventSource !== 'valueChanges') throw Error('Unsupported publisher event source');
+        if (publish?.fields?.length) {
+          const component = components.get(s.path)?.component;
+          const sourceComponent = component?.config?.elementTemplate?.component ?? component;
+          if (sourceComponent?.class === 'TypeaheadInputComponent')
+            throw Error(`Unsupported publish.fields projection from typeahead ${s.name} to ${t.name}`);
+        }
         const result = compile(
           e,
           s,
@@ -252,7 +235,6 @@ export function synthesisePipelines(
               (def(t).splitNames || def(t).fields?.some((f: Config) => f.definition?.splitNames || f.splitNames))))
         )
           throw Error('Contributor splitNames requires v4 setMissingFields');
-        if (publish?.fields?.length) preservePublishedOption(s, components.get(s.path), publish.fields);
         if (result.visible) visibility.set(e, result.visible);
         if (result.required) required.set(t, { predicate: result.required, source: s });
         if (result.template)
