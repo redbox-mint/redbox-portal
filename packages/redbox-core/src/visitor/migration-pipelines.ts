@@ -14,11 +14,11 @@ function binding(f: LegacyField) {
     throw Error('Missing, ambiguous, view-only or row-scoped binding');
   return matches[0];
 }
-function read(root: string, path: string, source?: LegacyField) {
+function read(root: string, path: string, source?: LegacyField, intermediate = false) {
   if (typeof path !== 'string' || !/^[-\w]+(?:\[\d+\]|\.[-\w]+)*$/.test(path))
     throw Error('Expected a simple property path');
   const parts = path.match(/[-\w]+|\[\d+\]/g)!.map(k => (k.startsWith('[') ? Number(k.slice(1, -1)) : k));
-  if (source) checkContributorPath(source, parts);
+  if (source) checkContributorPath(source, parts, intermediate);
   return access(root, parts);
 }
 export const selectorOid = (input: string) =>
@@ -297,9 +297,9 @@ export function synthesisePipelines(
   return { visibility, required };
 }
 
-export function checkContributorPath(source: LegacyField, path: (string | number)[]) {
+export function checkContributorPath(source: LegacyField, path: (string | number)[], intermediate = false) {
   let fields = def(source).fields;
-  for (const part of path.slice(0, -1)) {
+  for (const part of intermediate ? path : path.slice(0, -1)) {
     if (typeof part === 'number') continue;
     const child = fields?.find?.((f: Config) => (f.definition?.name ?? f.name) === part);
     if (!child) return;
@@ -391,7 +391,7 @@ function compile(
   const control = (key: string) => (original ? contributorControl(s, key) : key);
   const sourceRead = (root: string, key: string) => {
     checkProperty(key.split(/[.\[]/, 1)[0]);
-    return read(root, control(key), original ? s : undefined);
+    return read(root, control(key), original ? s : undefined, actions.length > 1);
   };
   let value = input;
   if (publish?.fields?.length) {
@@ -463,12 +463,12 @@ function compile(
         if (a.json || !/^<%=[\s\S]*%>$/.test(a.template)) throw Error('Expected a single runTemplate interpolation');
         const expr = translate(a.template, ([root, ...path]) => {
           if (root !== 'data') throw Error('Unsupported template input');
-          if (original) checkContributorPath(s, path);
+          if (original) checkContributorPath(s, path, actions.length > 1);
           if (path.length) checkProperty(path[0]);
           if (path.length && typeof path[0] === 'string') path[0] = control(path[0]);
           return access('$v', path);
         });
-        next = `($r:=${expr}; $exists($r) and $r!=null ? ${stringify('$r', expr === '$v')} : "")`;
+        next = `($r:=${expr}; $exists($r) and $r!=null ? ${stringify('$r', true)} : "")`;
         break;
       }
       case 'setVisibility': {
@@ -574,9 +574,21 @@ function compile(
   // Append one wrapped result at a time, including when the only result is itself an array.
   const mapped = `$reduce($input,function($rows,$input){($row:=${run};${nonempty('$row')} ? $append($rows,${wrapRow('$row')}) : $rows)},[])`;
   const result = side ?? (whole || visible || required ? run : `$type($input)="array" ? ${mapped} : ${run}`);
+  // A configured lookup can populate every fieldNames key. Reject the import
+  // before projecting rows if a legacy value has no migrated control.
+  if (is(e.target, 'RepeatableContributor')) {
+    for (const field of [d, ...(d.fields ?? [])]) {
+      for (const mapping of (field.definition ?? field).fieldNames ?? []) {
+        for (const key of Object.keys(mapping)) contributorControl(e.target, key);
+      }
+    }
+  }
   // Repeatable.reactEvent removes all but the template before iterating.
+  // Metadata can also contain values absent from the lookup configuration.
+  const unsupportedKeys =
+    '$filter($keys($r),function($k){($x:=$lookup($r,$k);$not($k in ["text_full_name","name","email","orcid"]) and $x!=null and $x!="")})';
   const rows = is(e.target, 'RepeatableContributor')
-    ? '[$map($out,function($r){{"name":$exists($r.text_full_name)?$r.text_full_name:$r.name,"email":$r.email,"orcid":$r.orcid}})]'
+    ? `[$map($out,function($r){($extra:=${unsupportedKeys};$exists($extra) ? $error("Unsupported contributor property " & $extra[0]) : {"name":$exists($r.text_full_name)?$r.text_full_name:$r.name,"email":$r.email,"orcid":$r.orcid})})]`
     : '$out[]';
   const projected = /Repeatable/.test(e.target.raw.class)
     ? `($out=null or ($type($out)="array" and $count($out)=0) ? ($first:=${old}[0];${wrapRow('$first')}) : ${rows})`

@@ -84,6 +84,24 @@ describe('Phase 2 v4.6.1 ordered subscriptions', () => {
       assert(!form.componentDefinitions[1].component.config.disabled);
     }
   });
+  it('rejects a nested contributor carried between property actions', async () => {
+    const group = structuredClone(nested.fields[0].definition.fields[0].definition.fields[0]);
+    group.definition.fields = [{ class: 'ContributorField', definition: { name: 'manager' } }];
+    const { rules } = await migrate([
+      group,
+      text('out', {
+        subscribe: { person: { changed: [get('manager'), get('text_full_name')] } },
+      }),
+    ]);
+    assert(rules.some(r => r.status === 'unsupported' && /nested contributor/.test(r.reason)));
+  });
+  it('coerces the result of a whole-array template fallback like v4', async () => {
+    await compare(
+      [{ action: 'utilityService.runTemplate', template: '<%= data || "" %>', dataAsArray: true }],
+      [['a', 'b'], [], ['a']],
+      { checkbox: ['a', 'b'] }
+    );
+  });
   for (const action of [
     { ...map, mapping: [{ key: 'a', value: 'matched' }], default: 'other', dataAsArray: true },
     { action: 'utilityService.runTemplate', template: '<%= data %>', dataAsArray: true },
@@ -334,6 +352,38 @@ describe('Phase 2 v4.6.1 ordered subscriptions', () => {
       assert.ok(rules.some(r => r.status === 'unsupported' && /contributor property username/.test(r.reason)));
     }
   });
+  it('rejects the v4.6.1 dataRecord draft import with unmapped contributor fields', async () => {
+    const fieldNames = [
+      { text_full_name: 'text_full_name' },
+      { full_name_honorific: 'text_full_name_honorific' },
+      { email: 'Email[0]' },
+      { given_name: 'Given_Name[0]' },
+      { family_name: 'Family_Name[0]' },
+      { honorific: 'Honorific[0]' },
+      { full_name_family_name_first: 'dc_title' },
+    ];
+    const { form, rules } = await migrate([
+      {
+        class: 'RecordMetadataRetriever',
+        compClass: 'RecordMetadataRetrieverComponent',
+        definition: { name: 'rdmpGetter' },
+      },
+      {
+        class: 'RepeatableContributor',
+        compClass: 'RepeatableContributorComponent',
+        definition: {
+          name: 'contributors',
+          fields: [{ class: 'ContributorField', definition: { fieldNames } }],
+          subscribe: { rdmpGetter: { onValueUpdate: [get('contributors')] } },
+        },
+      },
+    ]);
+    assert(
+      rules.some(r => r.status === 'unsupported' && /contributor property full_name_honorific/.test(r.reason)),
+      JSON.stringify(rules)
+    );
+    assert(!form.componentDefinitions[1].expressions?.length);
+  });
   it('imports dataRecord draft contributors into non-split controls', async () => {
     const { form } = await migrate([
       text('rdmpGetter'),
@@ -353,6 +403,9 @@ describe('Phase 2 v4.6.1 ordered subscriptions', () => {
       { name: 'Ada', email: 'ada@example.org', orcid: '123' },
       { name: 'Grace' },
     ]);
+    await assert.rejects(evaluate(template, { formData: { rdmpGetter: { contributors: [{ given_name: 'Ada' }] } } }), {
+      message: 'Unsupported contributor property given_name',
+    });
   });
   it('keeps all keywords for missing dataRecord metadata and only the first for null', async () => {
     await compare([get('finalKeywords')], [{}, { finalKeywords: null }], { rows: true, old: ['one', 'two'] });
