@@ -15,6 +15,23 @@ describe('form-config commands', () => {
   let inputLegacyFormPath: string;
   let inputLegacyDataClassifyDefFormPath: string;
 
+  it('rejects cycles at the back reference and permits shared objects', () => {
+    const shared = { optional: undefined };
+    expect(() => formConfigCommands.assertJsonSafe([shared, shared], new Set())).not.to.throw();
+    const items: unknown[] = [];
+    items.push({ parent: items });
+    expect(() => formConfigCommands.assertJsonSafe({ items }, new Set()))
+      .to.throw('cannot be preserved in JSON at /items/0/parent (cycle)');
+  });
+
+  it('reports the escaped JSON pointer and type of unsupported values', () => {
+    for (const [value, type] of [[/abc/, 'RegExp'], [new Date(), 'Date'], [() => true, 'function'], [undefined, 'undefined']]) {
+      const form = { componentDefinitions: [{ config: { 'a/b~': [value] } }] };
+      expect(() => formConfigCommands.assertJsonSafe(form, new Set()))
+        .to.throw(`cannot be preserved in JSON at /componentDefinitions/0/config/a~1b~0/0 (${type})`);
+    }
+  });
+
   it('creates helpers exclusively and refuses different files and symlinks', () => {
     const helper = path.join(tempRoot, '_helpers.ts');
     const target = path.join(tempRoot, 'missing.ts');

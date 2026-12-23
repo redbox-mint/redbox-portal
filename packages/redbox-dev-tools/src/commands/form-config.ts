@@ -78,28 +78,37 @@ function markdown(report: import('@researchdatabox/redbox-core').MigrationReport
 }
 
 // The visitor builds data records using sails-ng-common classes as well as plain objects.
-function assertJsonSafe(value: unknown, records: Set<object>): void {
+export function assertJsonSafe(value: unknown, records: Set<object>, pointer = '', ancestors = new Set<object>()): void {
   if (value === null || typeof value === 'string' || typeof value === 'boolean' || Number.isFinite(value)) return;
-  const invalid = () => new Error('Migrated form contains a value that cannot be preserved in JSON');
-  if (typeof value !== 'object') throw invalid();
+  const invalid = (type: string, location = pointer) =>
+    new Error(`Migrated form contains a value that cannot be preserved in JSON at ${location || '<root>'} (${type})`);
+  if (typeof value !== 'object') throw invalid(typeof value);
+  if (ancestors.has(value)) throw invalid('cycle');
+  ancestors.add(value);
   const prototype = Object.getPrototypeOf(value);
   if (Array.isArray(value)) {
     // Only dense arrays without extra properties survive JSON serialization.
-    if (prototype !== Array.prototype || Reflect.ownKeys(value).length !== value.length + 1) throw invalid();
+    if (prototype !== Array.prototype || Reflect.ownKeys(value).length !== value.length + 1) throw invalid('Array');
     for (let i = 0; i < value.length; i++) {
-      if (!Object.hasOwn(value, i)) throw invalid();
-      assertJsonSafe(value[i], records);
+      if (!Object.hasOwn(value, i)) throw invalid('array hole', `${pointer}/${i}`);
+      assertJsonSafe(value[i], records, `${pointer}/${i}`, ancestors);
     }
-    return;
+  } else {
+    if (prototype !== Object.prototype && prototype !== null && !records.has(prototype)) {
+      throw invalid(prototype.constructor?.name || 'object');
+    }
+    if (typeof (value as { toJSON?: unknown }).toJSON === 'function') throw invalid('function', `${pointer}/toJSON`);
+    for (const key of Reflect.ownKeys(value)) {
+      const property = Object.getOwnPropertyDescriptor(value, key)!;
+      const location = pointer + '/' + String(key).replace(/~/g, '~0').replace(/\//g, '~1');
+      if (typeof key !== 'string') throw invalid('symbol', location);
+      if (!('value' in property)) throw invalid('accessor', location);
+      if (!property.enumerable) throw invalid('non-enumerable ' + typeof property.value, location);
+      // The visitor uses undefined to omit optional object properties.
+      if (property.value !== undefined) assertJsonSafe(property.value, records, location, ancestors);
+    }
   }
-  if (prototype !== Object.prototype && prototype !== null && !records.has(prototype)) throw invalid();
-  if (typeof (value as { toJSON?: unknown }).toJSON === 'function') throw invalid();
-  for (const key of Reflect.ownKeys(value)) {
-    const property = Object.getOwnPropertyDescriptor(value, key)!;
-    if (typeof key !== 'string' || !property.enumerable || !('value' in property)) throw invalid();
-    // The visitor uses undefined to omit optional object properties.
-    if (property.value !== undefined) assertJsonSafe(property.value, records);
-  }
+  ancestors.delete(value);
 }
 
 export function registerMigrateFormConfigCommand(program: Command): void {
