@@ -124,7 +124,21 @@ export function synthesiseRules(
         const mapped = path.map((part, i) =>
           i === index && typeof part === 'string' ? contributorControl(source, part) : part
         );
-        return access(access('$d', b.dataModel), mapped);
+        const value = access(access('$d', b.dataModel), mapped);
+        // Existing records bypass create defaults. v4 publishes an unset Toggle as false.
+        return visible && source.raw.class === 'Toggle' && !path.length
+          ? `($toggle := ${value}; $exists($toggle) and $boolean($toggle))`
+          : value;
+      };
+      const checkEmptyDropdown = (key: string) => {
+        const driver = graph.resolve(key, 'edit')[0];
+        const item = driver && components.get(driver.path);
+        if (
+          item?.component?.class === 'DropdownInputComponent' &&
+          item.model?.config?.defaultValue == null &&
+          item.component.config.options?.some((option: Config) => option.value === '')
+        )
+          throw Error('Dropdown without a default publishes undefined in v4 but selects an empty option in v5');
       };
       const resolve = ([key, ...rest]: string[]) => {
         if (!visible && ['user', 'oid'].includes(key)) return access('runtimeContext', [key, ...rest]);
@@ -140,6 +154,7 @@ export function synthesiseRules(
       }
       function criterion(c: any, key: string) {
         const value = key === 'form' ? '$d' : source(key, c != null);
+        if (c == null || c === '') checkEmptyDropdown(key);
         if (typeof c === 'string') checkLabel(c);
         if (c === undefined) return `($not($exists(${value})) or ${value} = null)`;
         if (c === null || ['string', 'number', 'boolean'].includes(typeof c))
@@ -150,7 +165,8 @@ export function synthesiseRules(
         if (c.json === true) throw Error('runTemplate json: true is unsupported');
         const result = translate(
           c.template,
-          ([root, ...keys]) => {
+          ([root, ...keys], emptySafe) => {
+            if (!emptySafe) checkEmptyDropdown(key);
             if (root !== 'data') throw Error('Unsupported template argument');
             if (key !== 'form') return keys.length ? source(key, true, keys) : value;
             if (keys.length !== 1 || keys[0] !== 'oid') throw Error('form.onFormLoaded supplies only data.oid');
@@ -191,6 +207,7 @@ export function synthesiseRules(
             throw Error('Expected updateVisibility targeting visible with a string fieldValue');
           if (edges[0].source !== action.field) throw Error('updateVisibility source differs from action.field');
           if (loadOnly) throw Error('Load-only updateVisibility does not react to edits');
+          if (action.fieldValue === '') checkEmptyDropdown(action.field);
           return includes(source(action.field), JSON.stringify(action.fieldValue));
         }
         if (edges.some(e => e.actions[0].action !== 'setVisibility')) throw Error('Mixed visibility actions');

@@ -88,6 +88,49 @@ async function viewOf(form: any, record: any) {
   })) as any;
 }
 describe('Phase 1 behavioural migration', () => {
+  it('normalises unset Toggle values for visibility and required validation on existing records', async () => {
+    const { items, form } = await migrate([
+      { class: 'Toggle', compClass: 'ToggleComponent', definition: { name: 'driver', ...publishOnLoad() } },
+      text('answer', { required: true, visibilityCriteria: false, subscribe: subscribe('driver') }),
+    ]);
+    const visible = jsonataCompile(items[1].expressions[0].config.template);
+    const valid = jsonataCompile(form.validators[0].config.expression);
+    for (const metadata of [{}, { driver: null }, { driver: '' }, { driver: false }, { driver: true }]) {
+      assert.equal(await visible.evaluate({ formData: metadata }), !metadata.driver);
+      assert.equal(await visible.evaluate({ runtimeContext: { record: { metadata } } }), !metadata.driver);
+      assert.equal(await valid.evaluate(metadata), !!metadata.driver);
+    }
+  });
+  it('diagnoses dropdown criteria sensitive to an unset value becoming an empty option', async () => {
+    const driver = choice({
+      ...publishOnLoad(),
+      options: [
+        { value: '', label: 'Choose' },
+        { value: 'yes', label: 'Yes' },
+      ],
+    });
+    for (const [visibilityCriteria, safe] of [
+      [undefined, false],
+      [null, false],
+      ['', false],
+      [fn('data === undefined'), false],
+      [fn('data == false'), false],
+      ['yes', true],
+      [fn('data === "yes"'), true],
+      [fn('!data'), true],
+    ] as const) {
+      const { items, form, report } = await migrate([
+        driver,
+        text('answer', { required: true, visibilityCriteria, subscribe: subscribe('choice') }),
+      ]);
+      assert.equal(
+        report.rules.some(r => r.status === 'unsupported' && /Dropdown without/.test(r.reason)),
+        !safe
+      );
+      assert.equal(!!items[1].expressions?.length, safe);
+      assert.equal(!!form.validators?.length, safe);
+    }
+  });
   it('requires a valueChanges publisher for standalone Toggle onValueUpdate visibility', async () => {
     for (const published of [false, true]) {
       const driver = {

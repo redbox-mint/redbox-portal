@@ -43,7 +43,11 @@ function equality(a: string, b: string, loose: boolean) {
     $type($a) = $type($b) ? $a = $b : (${numeric('$a')} = ${numeric('$b')}))`;
 }
 
-export function translate(expression: string, resolve: (keys: string[]) => string, literal?: (value: string) => void) {
+export function translate(
+  expression: string,
+  resolve: (keys: string[], emptySafe?: boolean) => string,
+  literal?: (value: string) => void
+) {
   const ts: typeof import('typescript') = require('typescript');
   const source = expression.trim().replace(/^<%[=-]([\s\S]*?)%>$/, '$1');
   const file = ts.createSourceFile('rule.js', '(' + source + ')', ts.ScriptTarget.Latest, true, ts.ScriptKind.JS);
@@ -109,6 +113,17 @@ export function translate(expression: string, resolve: (keys: string[]) => strin
       if (keys.at(-1) === 'length') {
         const base = resolve([node.text, ...keys.slice(0, -1)]);
         return `($base := ${base}; $type($base) = "array" ? $count($base) : $type($base) = "string" ? $length($base) : $type($base) = "object" ? $lookup($base,"length"))`;
+      }
+      // A nonempty string comparison treats undefined and the empty string alike.
+      const parent = node.parent;
+      if (
+        (ts.isPrefixUnaryExpression(parent) && parent.operator === ts.SyntaxKind.ExclamationToken) ||
+        (ts.isCallExpression(parent) && parent.expression.getText() === '_.isEmpty')
+      )
+        return resolve([node.text, ...keys], true);
+      if (ts.isBinaryExpression(parent) && ['===', '!==', '==', '!='].includes(parent.operatorToken.getText())) {
+        const other = parent.left === node ? parent.right : parent.left;
+        if (ts.isStringLiteral(other) && other.text !== '') return resolve([node.text, ...keys], true);
       }
       return resolve([node.text, ...keys]);
     }
