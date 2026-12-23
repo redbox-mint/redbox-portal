@@ -15,7 +15,7 @@ import {
   FormOverride,
   formValidatorsSharedDefinitions,
 } from '@researchdatabox/sails-ng-common';
-import { LegacyField, LegacyFormGraph, MigrationOverrides, legacyModes, migrationReport } from './migration-contracts';
+import { LegacyField, LegacyFormGraph, MigrationOverrides, migrationReport } from './migration-contracts';
 import { access, checked, includes, interpolate, jsLength, translate, truth } from './lodash-to-jsonata';
 
 type Config = Record<string, any>;
@@ -43,9 +43,21 @@ export function legacyRoles(field?: Config): string[] {
   return outer ?? [];
 }
 
+function hasClass(field: LegacyField, ...classes: string[]) {
+  return classes.includes(field.raw.class) || (!!field.effectiveClass && classes.includes(field.effectiveClass));
+}
+
 function checkLoadValue(driver: LegacyField) {
+  const { controlType, options } = definition(driver);
+  if (
+    hasClass(driver, 'SelectionField') &&
+    (controlType === 'checkbox' ||
+      (controlType === 'radio' && (!Array.isArray(options) || options.some(o => typeof o?.value !== 'string'))))
+  )
+    throw Error('SelectionField normalises empty checkbox arrays and non-string radio values on load');
+  if (hasClass(driver, 'DateTime')) throw Error('DateTime publishes a Date object instead of the stored string');
   const { value, defaultValue } = definition(driver);
-  const toggle = driver.raw.class === 'Toggle';
+  const toggle = hasClass(driver, 'Toggle');
   if (!isEmpty(value) || (toggle ? !!value : typeof value === 'number' || typeof value === 'boolean'))
     throw Error('Static value differs from missing record data on load');
   if (!toggle && !isEmpty(defaultValue))
@@ -183,11 +195,10 @@ export function synthesiseRules(
           b = source && primary(source);
         const guardsValidation =
           validated.has(field) && edges.some(e => e.actions.some(a => a?.action === 'setVisibility'));
-        if (visible && source && (source.raw.class === 'DateTime' || (guardsValidation && redirected.has(source)))) {
-          const reason =
-            source.raw.class === 'DateTime'
-              ? 'DateTime publishes a Date object instead of the stored string'
-              : 'Visibility driver metadata path changed';
+        if (visible && source && (hasClass(source, 'DateTime') || (guardsValidation && redirected.has(source)))) {
+          const reason = hasClass(source, 'DateTime')
+            ? 'DateTime publishes a Date object instead of the stored string'
+            : 'Visibility driver metadata path changed';
           if (guardsValidation) block(field, reason);
           throw Error(reason);
         }
@@ -208,8 +219,18 @@ export function synthesiseRules(
           definition(source).options?.some?.((o: Config) => typeof o.value === 'string' && o.value.startsWith('@'))
         )
           throw Error('Translated option values cannot be compared without resolving translation keys');
-        if (visible && publishingFields.has(source) && edges.some(e => e.source === key && e.event === 'onValueLoaded'))
-          checkLoadValue(source);
+        if (
+          visible &&
+          publishingFields.has(source) &&
+          edges.some(e => e.source === key && e.event === 'onValueLoaded')
+        ) {
+          try {
+            checkLoadValue(source);
+          } catch (error) {
+            if (guardsValidation && hasClass(source, 'SelectionField')) block(field, String(error));
+            throw error;
+          }
+        }
         dependencies.add(source);
         checkContributorPath(source, path);
         const index = typeof property === 'number' ? 1 : 0;
@@ -218,9 +239,9 @@ export function synthesiseRules(
         );
         const value = access(access('$d', b.dataModel), mapped);
         // Existing records bypass create defaults. v4 publishes an unset Toggle as false.
-        if (visible && source.raw.class === 'MarkdownTextArea' && !path.length)
+        if (visible && hasClass(source, 'MarkdownTextArea') && !path.length)
           return `($text := ${value}; $exists($text) and $text != null ? $text : "")`;
-        return visible && source.raw.class === 'Toggle' && !path.length
+        return visible && hasClass(source, 'Toggle') && !path.length
           ? `($toggle := ${value}; $exists($toggle) and $boolean($toggle))`
           : value;
       };
@@ -232,11 +253,11 @@ export function synthesiseRules(
           item.model?.config?.defaultValue == null &&
           item.component.config.options?.some((option: Config) => option.value === '')
         )
-          throw Error('Dropdown without a default publishes undefined in v4 but selects an empty option in v5');
+          throw Error('Dropdown without a default publishes undefined on load in v4 but selects an empty option in v5');
         if (
           driver &&
           publishingFields.has(driver) &&
-          !['MarkdownTextArea', 'Toggle'].includes(driver.raw.class) &&
+          !hasClass(driver, 'MarkdownTextArea', 'Toggle') &&
           edges.some(e => e.source === key && e.event === 'onValueLoaded')
         )
           throw Error('Empty text is undefined on load but an empty string on change');
@@ -465,7 +486,7 @@ export function synthesiseRules(
     );
     try {
       if (redirected.has(target) || redirected.has(driver)) throw Error('Conditional required metadata path changed');
-      if (target.raw.class === 'DateTime') throw Error('Conditional required DateTime needs v4 Moment parsing');
+      if (hasClass(target, 'DateTime')) throw Error('Conditional required DateTime needs v4 Moment parsing');
       checkLoadValue(driver);
       if (
         !publishingFields.has(driver) ||
@@ -645,10 +666,12 @@ export function synthesiseRules(
         }
         targets.push({ field: childField, item: child, config: model });
       }
-      if (d.splitNames && conditionalChecks) {
+      if ((d.splitNames || d.freeText) && conditionalChecks) {
         graph.validationGaps.add(f.path);
         issues.push(
-          'Typing and clearing a split name keeps validation active for the v4 session. Migrated checks use the saved name.'
+          d.splitNames
+            ? 'Typing and clearing a split name keeps validation active for the v4 session. Migrated checks use the saved name.'
+            : 'Free-text contributor validation depends on the name loaded at session start.'
         );
       }
       if (remaining.size) {
@@ -772,9 +795,9 @@ export function synthesiseRules(
     if (
       group >= 0 &&
       (validated.has(field) || pipelines.requiredPairs.has(field)) &&
-      chain.slice(group + 1).some(a => legacyRoles(a.raw).length || legacyModes(a.raw).length !== 2)
+      chain.slice(group + 1).some(a => legacyRoles(a.raw).length)
     )
-      block(field, 'Populated v4 groups bypass child role and mode filters during validation');
+      block(field, 'Populated v4 groups bypass child role filters during validation');
     if (carried.has(field) || (!fieldValidators(field, undefined).length && isEmpty(d.activeValidators))) continue;
     block(field, 'Missing validation for ' + (field.name ?? field.raw.class));
   }
@@ -785,7 +808,7 @@ function fieldValidators(f: LegacyField, item: Config | undefined) {
     config = item?.model?.config;
   const validators: Config[] = [...(config?.validators ?? [])];
   for (const name of ['required', 'minLength', 'maxLength', 'pattern', 'email']) {
-    if (name === 'required' && f.textCollection === 'optional') continue;
+    if (name === 'required' && (f.textCollection === 'optional' || f.raw.class === 'RelatedObjectSelector')) continue;
     const value = ['required', 'email'].includes(name) ? !!d[name] : d[name];
     if (value != null && value !== false && !validators.some(v => v.class === name))
       validators.push({ class: name, config: { [name]: value } });
@@ -810,9 +833,9 @@ export function requiredTextRows(value: '$' | '$v') {
 
 function unsupportedRequired(f: LegacyField): string | undefined {
   const d = definition(f);
-  if (f.raw.class === 'DateTime') return 'Required DateTime needs v4 Moment parsing';
-  if (f.raw.class === 'Toggle') return 'Required Toggle loads stored false as an empty control in v4';
-  if (f.raw.class !== 'SelectionField') return;
+  if (hasClass(f, 'DateTime')) return 'Required DateTime needs v4 Moment parsing';
+  if (hasClass(f, 'Toggle')) return 'Required Toggle loads stored false as an empty control in v4';
+  if (!hasClass(f, 'SelectionField')) return;
   if (d.controlType === 'radio' && Array.isArray(d.options)) {
     const types = new Set(d.options.map((o: Config) => (o?.value === null ? 'null' : typeof o?.value)));
     if ([...types].some(type => type !== 'string'))
@@ -830,14 +853,11 @@ function unsupportedRequired(f: LegacyField): string | undefined {
 
 function requiredValueCheck(f: LegacyField): string | undefined {
   const d = definition(f);
-  if (f.raw.class === 'SelectionField' && d.controlType === 'checkbox') {
+  if (hasClass(f, 'SelectionField') && d.controlType === 'checkbox') {
     const values = JSON.stringify(d.options.map((o: Config) => o.value));
     return `$not($exists($v)) or $v = null or $v = "" or ($type($v) = "array" and ($count($v) = 0 or $count($filter($v,function($x){$x in ${values}})) > 0))`;
   }
-  if (
-    !f.rowTemplate &&
-    ['TextField', 'TextArea', 'MarkdownTextArea', 'SelectionField', 'HiddenValue'].includes(f.raw.class)
-  )
+  if (!f.rowTemplate && hasClass(f, 'TextField', 'TextArea', 'MarkdownTextArea', 'SelectionField', 'HiddenValue'))
     // FieldBase.getTranslated discards lodash-empty values before createFormModel.
     return '$not($type($v) in ["boolean","number"] or ($type($v) = "object" and $count($keys($v)) = 0))';
 }

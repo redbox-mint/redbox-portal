@@ -101,6 +101,49 @@ describe('Phase 1 behavioural migration', () => {
       assert.equal(await valid.evaluate(metadata), !!metadata.driver);
     }
   });
+  it('keeps a required dropdown blank on load', async () => {
+    const { items } = await migrate([choice({ required: true })]);
+    assert.equal(items[0].component.config.options[0].value, '');
+    assert(items[0].model.config.validators.some((v: any) => v.class === 'required'));
+  });
+  for (const controlType of ['checkbox', 'radio']) {
+    it('blocks conditional required for a ' + controlType + ' load driver', async () => {
+      const driver = choice({
+        ...publishOnLoad(),
+        controlType,
+        options: [{ value: controlType === 'radio' ? true : 'yes' }],
+      });
+      const actions = [{ action: 'setRequired' }];
+      const { items, report, form } = await migrate([
+        driver,
+        text('answer', {
+          required: true,
+          subscribe: { choice: { onValueLoaded: actions, formModel_$_valueChanges: actions } },
+        }),
+      ]);
+      assert(report.rules.some(r => r.weakensValidation && r.id.includes('/subscribe/choice/')));
+      assert(items[1].model.config.validators.some((v: any) => v.class === 'required'));
+      assert(!form.validators?.length);
+    });
+    it('keeps static validation for normalised ' + controlType + ' load values', async () => {
+      const driver = choice({
+        ...publishOnLoad(),
+        controlType,
+        options: [{ value: controlType === 'radio' ? true : 'yes' }],
+      });
+      const { items, report, form } = await migrate([
+        driver,
+        text('answer', { required: true, visibilityCriteria: fn('!data'), subscribe: subscribe('choice') }),
+      ]);
+      assert(
+        report.rules.some(r => r.weakensValidation && /normalises/.test(r.reason)),
+        JSON.stringify(report.rules)
+      );
+      assert(items[1].model.config.validators.some((v: any) => v.class === 'required'));
+      assert(!form.validators?.length);
+      assert(!items[1].expressions?.length);
+    });
+  }
   it('diagnoses dropdown criteria sensitive to an unset value becoming an empty option', async () => {
     const driver = choice({
       ...publishOnLoad(),
@@ -173,9 +216,12 @@ describe('Phase 1 behavioural migration', () => {
     for (const title of ['😀', 'a😀😀', 'a'])
       assert.equal(await jsonataCompile(expr).evaluate({ title }), title.length);
   });
-  it('blocks validation filtered by child mode inside a populated group', async () => {
+  it('converts edit-only validation and blocks child role filters inside a populated group', async () => {
     const group = structuredClone(fixtures.nested.fields[0].definition.fields[0].definition.fields[0]);
-    group.definition.fields = [{ ...text('restricted', { groupName: 'person', required: true }), viewOnly: true }];
+    group.definition.fields = [{ ...text('restricted', { groupName: 'person', required: true }), editOnly: true }];
+    const converted = await migrate([group]);
+    assert(!converted.report.rules.some(r => r.weakensValidation));
+    group.definition.fields = [{ ...text('restricted', { groupName: 'person', required: true }), roles: ['Admin'] }];
     const { report } = await migrate([group]);
     assert(report.rules.some(r => r.weakensValidation && /Populated/.test(r.reason)));
   });

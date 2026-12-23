@@ -161,16 +161,51 @@ export function migrateSaveOperations(
 // Resolve against the same destination form that RecordValidationService selects.
 export function linkMigrationWorkflow(
   forms: MigratedWorkflowForm[],
-  steps: { name: string; config: { form: string; recordValidation?: Config } }[],
+  steps: {
+    name: string;
+    config: { form: string; recordValidation?: Config; authorization?: { transitionRoles?: string[] } };
+  }[],
   recordTypeOperations?: Readonly<Record<string, ValidationOperationOverride>>
 ) {
   for (const { graph, form } of forms)
     for (const [path, transition] of graph.transitions) {
-      const { targetStep, operation, enabledValidationGroups, roles } = transition;
+      const { targetStep, operation, enabledValidationGroups } = transition;
+      let roles = transition.roles;
       const matches = steps.filter(step => step.name === targetStep);
       const destinations = forms.filter(f => f.form.name === matches[0]?.config.form);
       if (matches.length !== 1 || destinations.length !== 1)
         throw Error('Unknown or ambiguous workflow destination ' + targetStep);
+      const transitionRoles = matches[0].config.authorization?.transitionRoles;
+      if (transitionRoles != null) {
+        const allowed =
+          Array.isArray(transitionRoles) && !transitionRoles.length ? [] : legacyRoles({ roles: transitionRoles });
+        roles = roles ? roles.filter(role => allowed.includes(role)) : allowed;
+        const pointer = graph.fields.get(path)?.bindings.find(b => !b.companion)?.pointer;
+        let container: Config = form;
+        let button: Config | undefined;
+        let siblings: Config[] = [];
+        for (const name of pointer?.split('/').slice(1) ?? []) {
+          siblings = container.componentDefinitions;
+          const children = siblings?.filter((child: Config) => child.name === name);
+          if (children?.length !== 1) throw Error('Ambiguous transition button ' + pointer);
+          button = children[0];
+          container = button!.component.config;
+        }
+        if (button?.component.class !== 'SaveButtonComponent' || container.targetStep !== targetStep)
+          throw Error('Unknown transition button ' + pointer);
+        // An empty allowRoles would expose the button to everyone.
+        if (!roles.length) {
+          siblings.splice(siblings.indexOf(button), 1);
+          graph.transitions.delete(path);
+          graph.warnings.delete(path + '/transition');
+          graph.outcomes.set(path + '/component', {
+            status: 'unsupported',
+            reason: 'Removed button with no common transition role for ' + targetStep,
+          });
+          continue;
+        }
+        button.constraints.authorization.allowRoles = roles;
+      }
       fullValidationGroups(form, operation, enabledValidationGroups);
       const destination = destinations[0].form;
       const warning = path + '/transition';

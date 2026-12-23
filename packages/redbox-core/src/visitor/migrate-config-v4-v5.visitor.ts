@@ -772,6 +772,7 @@ export class MigrationV4ToV5FormConfigVisitor extends FormConfigVisitor {
         if (alias.split('|').length > 2) throw Error('Invalid class mapping ' + alias);
         unused.delete(raw.class);
         [field.class, field.compClass = ''] = alias.split('|');
+        this.graph.fields.get(path)!.effectiveClass = field.class;
         if (!this.mapV4ToV5(field).componentClassName) throw Error('Unknown class mapping ' + alias);
       }
       if (name) (field.definition ??= {}).name = name;
@@ -803,6 +804,15 @@ export class MigrationV4ToV5FormConfigVisitor extends FormConfigVisitor {
         issues.push('Unsupported definition.roles ignored for access. Only outer roles restrict access');
       const component = this.migratedFields.get(path)?.component;
       const d = raw.definition ?? {};
+      if (component?.class === DateInputComponentName)
+        issues.push(
+          'DateTime storage changes from ' +
+            (d.valueFormat || 'YYYY-MM-DD') +
+            (d.timePickerOpts ? ' with timePickerOpts' : '') +
+            ' to a Date/ISO value'
+        );
+      if (raw.class === 'RelatedObjectSelector' && d.required)
+        issues.push('v4 RelatedObjectSelector ignored required');
       if (unmatchedGroup) {
         issues.push('Migrated model path differs from the v4 groupName and field name');
         this.graph.validationGaps.add(path);
@@ -2237,6 +2247,9 @@ export class MigrationV4ToV5FormConfigVisitor extends FormConfigVisitor {
     this.sharedPopulateFieldComponentConfig(item.config, field);
 
     const options = this.migrateOptions(field);
+    // Without a blank option v5 selects the first value, even on a blank saved record.
+    if (options.length && !options.some(option => option.value === ''))
+      options.unshift({ label: '', value: '', disabled: undefined });
     this.sharedProps.setPropOverride('options', item.config, { options: options });
   }
 
@@ -3035,7 +3048,7 @@ export class MigrationV4ToV5FormConfigVisitor extends FormConfigVisitor {
     if (!item.validators) {
       item.validators = [];
     }
-    if (definition.required) {
+    if (definition.required && field?.class !== 'RelatedObjectSelector') {
       item.validators.push({ class: 'required' });
     }
     if (definition.maxLength !== undefined) {

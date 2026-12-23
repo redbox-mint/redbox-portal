@@ -56,6 +56,7 @@ export interface LegacyField {
   modes: Mode[];
   path: string;
   raw: Legacy;
+  effectiveClass?: string;
   name?: string;
   id?: string;
   hasVisibilityCriteria: boolean;

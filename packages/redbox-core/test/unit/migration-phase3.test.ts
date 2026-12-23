@@ -17,6 +17,61 @@ async function migrate(fields: any[], options: any = {}, overrides: any = { vers
   return { form, graph: visitor.graph, report: migrationReport(visitor.graph, overrides) };
 }
 describe('Phase 3 v4.6.1 validation and components', () => {
+  it('intersects destination transition roles with button roles', async () => {
+    const source = await migrate([
+      { class: 'SaveButton', roles: ['Editor', 'Admin'], definition: { name: 'send', targetStep: 'review' } },
+    ]);
+    const dest = await migrate([], { name: 'dest' });
+    linkMigrationWorkflow(
+      [source, dest],
+      [{ name: 'review', config: { form: 'dest', authorization: { transitionRoles: ['Admin', 'Reviewer'] } } }],
+      {}
+    );
+    assert.deepEqual(source.form.componentDefinitions[0].constraints.authorization.allowRoles, ['Admin']);
+    assert.deepEqual(dest.form.validationOperations['submit-review'].roles, ['Admin']);
+  });
+  it('never emits unrestricted buttons for empty transition role intersections', async () => {
+    for (const transitionRoles of [[], ['Reviewer']]) {
+      const source = await migrate([
+        { class: 'SaveButton', roles: ['Editor'], definition: { name: 'send', targetStep: 'review' } },
+      ]);
+      const dest = await migrate([], { name: 'dest' });
+      linkMigrationWorkflow(
+        [source, dest],
+        [{ name: 'review', config: { form: 'dest', authorization: { transitionRoles } } }],
+        {}
+      );
+      assert(!source.form.componentDefinitions.some((item: any) => item.component.config?.targetStep === 'review'));
+      assert(
+        migrationReport(source.graph).rules.some(
+          r => r.status === 'unsupported' && /no common transition role/.test(r.reason)
+        )
+      );
+    }
+  });
+  for (const [name, mapped] of [
+    ['CustomConsent', 'Toggle'],
+    ['CustomDate', 'DateTime'],
+  ]) {
+    it('blocks required ' + name + ' mapped to ' + mapped, async () => {
+      const { report } = await migrate(
+        [{ class: name, definition: { name: 'item', required: true } }],
+        {},
+        { version: 1, classes: { [name]: mapped } }
+      );
+      assert(report.rules.some(r => r.weakensValidation && r.reason.includes('Required ' + mapped)));
+    });
+  }
+  it('reports ignored selector required and DateTime storage without blocking', async () => {
+    const { form, report } = await migrate([
+      { class: 'RelatedObjectSelector', definition: { name: 'record', required: true } },
+      { class: 'DateTime', definition: { name: 'date', valueFormat: 'DD/MM/YYYY', timePickerOpts: {} } },
+    ]);
+    assert(!form.componentDefinitions[0].model.config.validators.some((v: any) => v.class === 'required'));
+    assert(!report.rules.some(r => r.weakensValidation));
+    assert(report.rules.some(r => r.status === 'unsupported' && /ignored required/.test(r.reason)));
+    assert(report.rules.some(r => r.status === 'unsupported' && /DD.MM.YYYY.*timePickerOpts.*ISO/.test(r.reason)));
+  });
   it('keeps the initial row blocker when a getter writes a target property', async () => {
     const { report } = await migrate([
       text('driver'),
@@ -319,28 +374,32 @@ describe('Phase 3 v4.6.1 validation and components', () => {
     const { report } = await migrate([field], {}, { version: 1, omissions: ['/fields/0'] });
     assert.equal(report.rules[0].status, 'overridden');
   });
-  it('gates split-name session state and accepts removed optional validators', async () => {
-    const { graph, report } = await migrate([
-      {
-        class: 'ContributorField',
-        definition: {
-          name: 'person',
-          splitNames: true,
-          activeValidators: { email: ['required'] },
+  for (const mode of ['splitNames', 'freeText'])
+    it('gates ' + mode + ' session state and accepts removed optional validators', async () => {
+      const { graph, report } = await migrate([
+        {
+          class: 'ContributorField',
+          definition: {
+            name: 'person',
+            [mode]: true,
+            activeValidators: { email: ['required'] },
+          },
         },
-      },
-      { class: 'ContributorField', definition: { name: 'other', splitNames: true, activeValidators: { email: null } } },
-      { class: 'ContributorField', definition: { name: 'empty', splitNames: true, activeValidators: { email: [] } } },
-    ]);
-    const gap = report.rules.filter(r => r.weakensValidation);
-    assert.equal(gap.length, 1);
-    assert(gap[0].reason.includes('session'));
-    const accepted = migrationReport(graph, {
-      version: 1,
-      validationOverrides: { [gap[0].id]: 'Accept saved-name semantics' },
+        {
+          class: 'ContributorField',
+          definition: { name: 'other', splitNames: true, activeValidators: { email: null } },
+        },
+        { class: 'ContributorField', definition: { name: 'empty', splitNames: true, activeValidators: { email: [] } } },
+      ]);
+      const gap = report.rules.filter(r => r.weakensValidation);
+      assert.equal(gap.length, 1);
+      assert(gap[0].reason.includes('session'));
+      const accepted = migrationReport(graph, {
+        version: 1,
+        validationOverrides: { [gap[0].id]: 'Accept saved-name semantics' },
+      });
+      assert(accepted.rules.some(r => r.id === gap[0].id && r.status === 'overridden' && !r.weakensValidation));
     });
-    assert(accepted.rules.some(r => r.id === gap[0].id && r.status === 'overridden' && !r.weakensValidation));
-  });
   it('replaces unsupported subscription actions and rejects unused value overrides', async () => {
     const out = text('out', { subscribe: { driver: { formModel_$_valueChanges: [{ action: 'custom' }] } } });
     const value = 'formData.driver';
