@@ -3,7 +3,7 @@ import * as path from 'node:path';
 import { ModuleInfo } from './scanner';
 import { hash, readJson } from './files';
 import { literalText, memberPath } from './bindings';
-import { toPath } from 'lodash';
+import { merge, toPath } from 'lodash';
 
 export type Value = string | number | boolean | null | undefined | Value[] | Config;
 export interface Config { [key: string]: Value }
@@ -91,13 +91,52 @@ export function literals(root: string, files: Set<string>, modules: Map<string, 
       (parent as Config)[key] = value;
       return true;
     }
+    // Apply only the literal subset of common v4 lodash edits. Never invoke
+    // an iteratee, customizer, or function supplied by the source module.
+    function modelEdit(call: ts.CallExpression) {
+      const [first, second] = call.arguments;
+      if (!first || !second) return;
+      const target = evaluate(first);
+      if (call.expression.getText() === '_.mergeWith' && object(target) && call.arguments.length === 2 &&
+          ts.isObjectLiteralExpression(second)) {
+        const source = evaluate(second);
+        let literal = true;
+        visitValues(source, (_, value) => { if (value === undefined || value === target) literal = false; });
+        if (literal && object(source)) merge(target, source);
+      }
+      if (call.expression.getText() !== '_.remove' || !Array.isArray(target) || !ts.isArrowFunction(second) ||
+          second.parameters.length !== 1 || !ts.isBinaryExpression(second.body)) return;
+      const { left, right, operatorToken } = second.body;
+      if (operatorToken.kind !== ts.SyntaxKind.EqualsEqualsEqualsToken || !ts.isPropertyAccessExpression(left) ||
+          left.expression.getText() !== second.parameters[0].name.getText()) return;
+      const expected = evaluate(right);
+      if (expected === undefined || typeof expected === 'object') return;
+      for (let index = target.length - 1; index >= 0; index--) {
+        if (lookup(target[index], [left.name.text]) === expected) target.splice(index, 1);
+      }
+    }
     for (const stmt of ast.statements) {
       if (ts.isVariableStatement(stmt)) for (const decl of stmt.declarationList.declarations) {
         if (ts.isIdentifier(decl.name)) bindings.set(decl.name.text, decl.initializer && evaluate(decl.initializer));
       }
-      if (!ts.isExpressionStatement(stmt) || !ts.isBinaryExpression(stmt.expression)) continue;
+      if (!ts.isExpressionStatement(stmt)) continue;
+      if (ts.isCallExpression(stmt.expression)) modelEdit(stmt.expression);
+      if (!ts.isBinaryExpression(stmt.expression)) continue;
       const { left, right, operatorToken } = stmt.expression;
       if (operatorToken.kind === ts.SyntaxKind.EqualsToken && assign(left, evaluate(right))) handled.add(stmt.expression);
+    }
+    function referencesBinding(node: ts.Expression): boolean {
+      if (ts.isIdentifier(node)) return bindings.has(node.text);
+      if (ts.isPropertyAccessExpression(node) || ts.isElementAccessExpression(node) ||
+          ts.isParenthesizedExpression(node) || ts.isAsExpression(node) || ts.isSpreadElement(node)) {
+        return referencesBinding(node.expression);
+      }
+      if (ts.isArrayLiteralExpression(node)) return node.elements.some(referencesBinding);
+      if (ts.isObjectLiteralExpression(node)) return node.properties.some(p =>
+        ts.isPropertyAssignment(p) ? referencesBinding(p.initializer) :
+          ts.isShorthandPropertyAssignment(p) ? referencesBinding(p.name) :
+            ts.isSpreadAssignment(p) && referencesBinding(p.expression));
+      return ts.isCallExpression(node) && node.expression.getText() === 'require';
     }
     function checkWrites(node: ts.Node) {
       if (ts.isBinaryExpression(node) && node.operatorToken.kind >= ts.SyntaxKind.FirstAssignment &&
@@ -106,9 +145,11 @@ export function literals(root: string, files: Set<string>, modules: Map<string, 
           (ts.isPrefixUnaryExpression(node) && [ts.SyntaxKind.PlusPlusToken, ts.SyntaxKind.MinusMinusToken].includes(node.operator))) unresolved(node);
       if (ts.isCallExpression(node)) {
         const method = memberPath(node.expression).at(-1);
-        if (method && /^(push|pop|shift|unshift|splice|sort|reverse|copyWithin|fill|set|unset|merge|assign|defineProperty|defineProperties)$/.test(method)) {
-          unresolved(node);
-        }
+        const pure = ['require', 'Array.isArray', 'Object.keys', '_.cloneDeep', '_.clone', '_.get', '_.has'].includes(node.expression.getText());
+        const mutator = method && /^(push|pop|shift|unshift|splice|sort|reverse|copyWithin|fill|set|unset|merge|mergeWith|remove|assign|defineProperty|defineProperties)$/.test(method);
+        const receiver = ts.isPropertyAccessExpression(node.expression) || ts.isElementAccessExpression(node.expression)
+          ? node.expression.expression : undefined;
+        if (!pure && (mutator || node.arguments.some(referencesBinding) || (receiver && referencesBinding(receiver)))) unresolved(node);
       }
       ts.forEachChild(node, checkWrites);
     }

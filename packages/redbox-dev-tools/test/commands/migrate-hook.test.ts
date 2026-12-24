@@ -353,4 +353,90 @@ describe('migrate-hook plan', function () {
     write('old/Dockerfile', 'FROM --platform=linux/amd64 example/redbox-portal:4.6.1 AS build\nFROM example/redbox-portal:4.5.1');
     assert(planMigration(options()).plan.findings.some(f => f.code === 'BASE_VERSION_UNKNOWN'));
   });
+
+  it('requires evidence for incomplete keyed definitions and workflow stages', () => {
+    write('old/index.js', 'module.exports={};');
+    write('old/config/form.js', "exports.form={forms:{'default-1.0-draft':{skipValidationOnSave:true}}};");
+    write('old/config/patches.js', `
+      exports.dashboardtype={standard:{formatRules:{filterBy:{filterBase:'record'}}}};
+      exports.workspacetype={'existing-locations':{logo:'updated.png'}};
+      exports.dashboardview={combined:{titleLabelKey:'patched'}};
+      exports.workflow={other:{draft:{config:{authorization:{viewRoles:['User']}}}}};`);
+    const { plan } = planMigration({ ...options(), v4Base: undefined });
+    for (const key of ['form', 'dashboardtype', 'dashboardview', 'workspacetype', 'workflow']) {
+      const item = plan.contributions.find(c => c.subject === key && c.registration)!;
+      assert(item.reasons.includes('MISSING_V4_DEFINITION'), key);
+      assert.equal(item.action, 'review');
+    }
+  });
+
+  it('models literal lodash edits and flags unknown functions receiving tracked objects or subpaths', () => {
+    write('old/index.js', 'module.exports={};');
+    write('old/legacy-form-config/draft.js', `
+      const draft={fields:[{name:'keep'},{name:'hidden',viewOnly:true}]};
+      _.remove(draft.fields, f => f.viewOnly === true);
+      module.exports=draft;`);
+    write('old/config/rdmp-recordtype.js', `
+      const rdmp={packageType:'rdmp'};
+      _.mergeWith(rdmp,{hooks:[{function:'MissingService.removed'}]});
+      exports.recordtype={rdmp};`);
+    write('old/config/settings.js', 'const settings={nested:{enabled:true}}; mutate(settings.nested); exports.appmode=settings;');
+    const { plan } = planMigration({ ...options(), v4Base: undefined });
+    assert.deepEqual(plan.fields.filter(f => f.form === 'draft').map(f => f.path), ['keep']);
+    assert(plan.findings.some(f => f.code === 'MISSING_TRIGGER' && f.subject === 'MissingService.removed'));
+    for (const name of ['form', 'recordtype', 'appmode']) {
+      const item = plan.contributions.find(c => c.subject === name && c.registration)!;
+      assert(item.reasons.includes('DYNAMIC_WRITE'), name);
+      assert.equal(item.action, 'review');
+    }
+  });
+
+  it('registers only required inherited forms and coordinates registry and placeholder changes', () => {
+    write('old/index.js', 'module.exports={};');
+    write('old/config/form.js', 'exports.appmode={bootstrapAlways:false};');
+    write('base/config/form.js', "exports.form={forms:{'default-1.0-draft':require('../form-config/draft'),other:{fields:[{name:'unused'}]}}};");
+    write('base/form-config/draft.js', "module.exports={fields:[{name:'title'}]};");
+    write('base/config/workflow.js', "exports.workflow={rdmp:{draft:{config:{form:'default-1.0-draft'}}}};");
+    write('old/config/rdmp-workflow.js', "exports.workflow={rdmp:{draft:{config:{authorization:{viewRoles:['Admin']}}}}};");
+    const { plan } = planMigration(options());
+    assert.deepEqual(plan.registrations.map(r => r.id), ['default-1.0-draft']);
+    assert.deepEqual(plan.registrations[0].files, ['base/form-config/draft.js']);
+    assert.deepEqual(plan.registrations[0].steps, ['rdmp.draft.config']);
+    assert.deepEqual(plan.fields.map(f => f.path), ['title']);
+    const pair = ['src/form-config/index.ts', 'src/form-config/default-1.0-draft.ts'];
+    for (const file of pair) assert.equal(plan.operations.find(o => o.file === file)?.action, 'replace');
+    write('new/src/form-config/index.ts', '// manual registry');
+    const blocked = planMigration(options()).plan;
+    for (const file of pair) assert.equal(blocked.operations.find(o => o.file === file)?.action, 'conflict');
+  });
+
+  it('attaches missing related and base record types to their respective owners', () => {
+    write('old/config/rdmp-recordtype.js', "exports.recordtype={rdmp:{packageType:'rdmp',relatedTo:[{recordType:'dataRecord'}]}};");
+    write('old/config/rdmp-workflow.js', "exports.workflow={rdmp:{draft:{config:{form:'draft',baseRecordType:'parent'}}}};");
+    const { plan } = planMigration(options());
+    for (const [registry, id] of [['recordtype','dataRecord'],['workflow','parent']]) {
+      assert(plan.findings.some(f => f.code === 'MISSING_V4_RECORDTYPE' && f.subject === id && f.scope?.[0] === registry));
+      assert(plan.contributions.find(c => c.subject === registry)!.reasons.includes('MISSING_V4_RECORDTYPE'));
+    }
+    write('base/config/types.js', "exports.recordtype={dataRecord:{packageType:'dataRecord'},parent:{packageType:'parent'}};");
+    assert(!planMigration(options()).plan.findings.some(f => f.code === 'MISSING_V4_RECORDTYPE'));
+  });
+
+  it('reports only locations for YAML map and list credentials', () => {
+    write('old/support/docker-compose.yml', "environment:\n  sails_redbox__apiKey: privateMapValue\n  PASSWORD: ${PASSWORD}\n");
+    write('old/compose.yaml', "environment:\n  - 'sails_redbox__apiKey=privateListValue'\n  - SMTP_PASSWORD=privateSmtp\n");
+    const result = planMigration(options());
+    const credentials = result.plan.findings.filter(f => f.code === 'SECRET_REVIEW' && /ya?ml$/.test(f.file));
+    assert.deepEqual(credentials.map(f => [f.file, f.line]), [['compose.yaml',2],['compose.yaml',3],['support/docker-compose.yml',2]]);
+    assert(credentials.every(f => !f.subject));
+    assert(!/privateMapValue|privateListValue|privateSmtp/.test(JSON.stringify(result)));
+  });
+
+  it('tracks fragments passed to unknown entry-point calls without affecting other proposals', () => {
+    write('old/index.js', "const draft=require('./legacy-form-config/draft'); customise(draft);");
+    write('old/config/settings.js', 'exports.appmode={bootstrapAlways:false};');
+    const { plan } = planMigration(options());
+    assert(plan.contributions.find(c => c.subject === 'form')!.reasons.includes('DYNAMIC_WRITE'));
+    assert.equal(plan.contributions.find(c => c.subject === 'appmode')!.action, 'propose');
+  });
 });

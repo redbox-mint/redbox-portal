@@ -53,7 +53,7 @@ function groupFor(file: string) {
 // A workflow, record type or form is registered by ID. Other configuration
 // can share an output module as long as its written paths do not overlap.
 function exportPaths(key: string, value: Value) {
-  if (object(value) && ['recordtype', 'workflow', 'dashboardtype', 'dashboardview', 'forms'].includes(key)) {
+  if (object(value) && ['recordtype', 'workflow', 'dashboardtype', 'dashboardview', 'workspacetype', 'forms'].includes(key)) {
     return Object.keys(value).filter(id => !id.startsWith('_')).map(id => key === 'forms' ? ['form', 'forms', id] : [key, id]);
   }
   const paths: string[][] = [];
@@ -94,6 +94,15 @@ export function discover(root: string, inputs: Input[], report: Report, base = f
     }
     if (/\.[cm]?[jt]s$/.test(file)) {
       modules.set(file, inspect(ts, file, fs.readFileSync(path.join(root, file)), label, code => report(file, code)));
+    } else if (/\.ya?ml$/i.test(file)) {
+      const lines = fs.readFileSync(path.join(root, file), 'utf8').split(/\r?\n/);
+      lines.forEach((line, index) => {
+        // Compose accepts both KEY: value mappings and quoted or bare - KEY=value lists.
+        const assignment = /^\s*(?:-\s*)?["']?([\w.-]+)["']?\s*[:=]\s*(.*)$/.exec(line);
+        if (!assignment || !sensitive.test(assignment[1].split('__').at(-1)!)) return;
+        const value = assignment[2].replace(/\s+#.*$/, '').replace(/^["']|["']$/g, '').trim();
+        if (value && !/^\$(?:[\w]+|\{[\w]+\})$/.test(value)) report(file, 'SECRET_REVIEW', index + 1);
+      });
     } else if (/\.sh$|Dockerfile|\.json$/.test(file)) {
       const source = fs.readFileSync(path.join(root, file), 'utf8');
       for (const match of source.matchAll(/(?:^|\s)((?:@[\w.-]+\/)?(?:redbox|sails)-hook-[\w.-]+)/gm)) {
@@ -154,12 +163,26 @@ export function discover(root: string, inputs: Input[], report: Report, base = f
           }
           const parts = memberPath(node.expression);
           const method = parts.at(-1);
-          if (method && ['push', 'splice', 'unshift', 'pop', 'shift', 'sort', 'reverse', 'fill', 'merge', 'assign', 'set', 'unset'].includes(method)) {
-            const receiver = first && ['set', 'merge', 'assign', 'unset'].includes(method) ? memberPath(first) : parts;
-            if (receiver.some(key => key === 'forms' || key === 'fields') ||
+          if (method !== 'require' && method !== 'mergeHookConfig') {
+            const fieldPath = (keys: (string | undefined)[]) => keys.some(key => key === 'forms' || key === 'fields');
+            if (fieldPath(parts) || node.arguments.some(arg => fieldPath(memberPath(arg))) ||
                 (node.arguments[1] && /\b(forms|fields)\b/.test(literalText(node.arguments[1]) ?? ''))) mutation(line);
           }
           if (entry) {
+            // Passing an imported config or fragment to arbitrary startup code
+            // can change the same object later returned by require in config/.
+            if (!['require', 'Array.isArray', 'Object.keys', '_.clone', '_.cloneDeep', '_.get', '_.has'].includes(callee) && method !== 'mergeHookConfig') {
+              for (const arg of node.arguments) {
+                let source = resolveLiteral(arg);
+                while (ts.isPropertyAccessExpression(source) || ts.isElementAccessExpression(source)) source = resolveLiteral(source.expression);
+                if (!ts.isCallExpression(source) || source.expression.getText() !== 'require' || !source.arguments[0]) continue;
+                const ref = literalText(source.arguments[0]);
+                const child = ref?.startsWith('.') && resolveLocal(files, file, ref);
+                if (child) {
+                  report(file, 'DYNAMIC_WRITE', line, child);
+                }
+              }
+            }
             const action = method && /^[a-zA-Z0-9_]+$/.test(method) ? method : 'dynamic';
             add('call.' + action, line, end);
             if (action === 'mergeHookConfig') {
@@ -336,15 +359,55 @@ export function fieldsOf(config: Config) {
   return fields;
 }
 
-export function checkReferences(config: Config, target: string, destinations: Input[], report: Report, owned: Config) {
-  // V4 generated this form at runtime. The v5 core registry ships it directly.
-  const builtInForms = new Set(['generated-view-only', 'party-1.0-draft']);
-  if (object(owned.recordtype)) for (const id of Object.keys(owned.recordtype)) {
-    if (id.startsWith('_')) continue;
-    const record = object(config.recordtype) && config.recordtype[id];
-    if (!object(record) || typeof record.packageType !== 'string') report('config', 'MISSING_V4_DEFINITION', 1, id, ['recordtype', id]);
-    if (!object(config.workflow) || !config.workflow[id]) report('config', 'MISSING_V4_WORKFLOW', 1, id, ['recordtype', id]);
+// The pristine v5 portal provides only these two forms. Other registries
+// must be complete after layering the hook over a matching portal snapshot.
+export const builtInForms = new Set(['generated-view-only', 'party-1.0-draft']);
+
+function checkDefinitions(config: Config, owned: Config, report: Report) {
+  const hasStrings = (v: Config, names: string[]) => names.every(name => typeof v[name] === 'string' && v[name] !== '');
+  const complete: Record<string, (v: Config) => boolean> = {
+    recordtype: v => hasStrings(v, ['packageType']),
+    workspacetype: v => hasStrings(v, ['name', 'label', 'subtitle', 'description', 'logo']),
+    dashboardtype: v => object(v.formatRules) && object(v.formatRules.filterBy) &&
+      (Array.isArray(v.formatRules.filterWorkflowStepsBy) || object(v.formatRules.queryFilters) || object(v.tableConfig)),
+    dashboardview: v => hasStrings(v, ['name', 'titleLabelKey', 'dashboardType', 'sourceRecordType']) &&
+      Array.isArray(v.steps) && v.steps.length > 0,
+    forms: v => Array.isArray(v.fields),
+  };
+  for (const [registry, check] of Object.entries(complete)) {
+    const definitions = registry === 'forms' && object(owned.form) ? owned.form.forms : owned[registry];
+    const merged = registry === 'forms' && object(config.form) ? config.form.forms : config[registry];
+    if (!object(definitions)) continue;
+    for (const id of Object.keys(definitions)) {
+      if (id.startsWith('_') || (registry === 'forms' && builtInForms.has(id))) continue;
+      const definition = object(merged) && merged[id];
+      const scope = registry === 'forms' ? ['form', 'forms', id] : [registry, id];
+      if (!object(definition) || !check(definition)) report('config', 'MISSING_V4_DEFINITION', 1, id, scope);
+      if (registry === 'recordtype' && (!object(config.workflow) || !config.workflow[id])) {
+        report('config', 'MISSING_V4_WORKFLOW', 1, id, scope);
+      }
+    }
   }
+  if (object(owned.workflow)) for (const id of Object.keys(owned.workflow)) {
+    if (id.startsWith('_')) continue;
+    const stages = object(config.workflow) && config.workflow[id];
+    const entries = stages && typeof stages === 'object' ? Object.entries(stages).filter(([key]) => !key.startsWith('_')) : [];
+    if (!entries.length) report('config', 'MISSING_V4_WORKFLOW', 1, id, ['workflow', id]);
+    for (const [name, stage] of entries) {
+      const step = object(stage) && object(stage.config) ? stage.config : stage;
+      const completeStage = object(step) && typeof step.form === 'string' && step.form.length > 0 &&
+        (Array.isArray(stages) ? typeof step.name === 'string' :
+          object(step.workflow) && hasStrings(step.workflow, ['stage', 'stageLabel']) &&
+          object(step.authorization) && Array.isArray(step.authorization.viewRoles) && Array.isArray(step.authorization.editRoles));
+      if (!completeStage) {
+        report('config', 'MISSING_V4_DEFINITION', 1, id + '.' + name, ['workflow', id, name]);
+      }
+    }
+  }
+}
+
+export function checkReferences(config: Config, target: string, destinations: Input[], report: Report, owned: Config) {
+  checkDefinitions(config, owned, report);
   const forms = object(config.form) ? config.form.forms : config.forms;
   if (object(config.workflow)) for (const id of Object.keys(config.workflow)) {
     if (!object(config.recordtype) || !object(config.recordtype[id])) report('config', 'MISSING_V4_RECORDTYPE', 1, id, ['workflow', id]);
@@ -352,6 +415,11 @@ export function checkReferences(config: Config, target: string, destinations: In
   visitValues(config, (keys, value) => {
     if (typeof value !== 'string') return;
     const key = keys.at(-1)!;
+    const recordReference = (keys[0] === 'recordtype' && keys.includes('relatedTo') && key === 'recordType') ||
+      (['workflow', 'dashboardview'].includes(keys[0]) && ['baseRecordType', 'sourceRecordType'].includes(key));
+    if (recordReference && (!object(config.recordtype) || !object(config.recordtype[value]))) {
+      report('config', 'MISSING_V4_RECORDTYPE', 1, value, keys);
+    }
     if (keys[0] === 'workflow' && ['form', 'formId', 'formName'].includes(key) && !builtInForms.has(value) && (!object(forms) || !(value in forms))) {
       report('config', 'MISSING_V4_FORM', 1, value, keys);
     }

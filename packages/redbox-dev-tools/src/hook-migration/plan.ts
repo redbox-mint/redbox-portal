@@ -3,9 +3,9 @@ import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { toPath } from 'lodash';
 import { z } from 'zod';
-import { checkReferences, Contribution, discover, fieldsOf, Finding, registryKeys, registryVersion, Report } from './discovery';
+import { builtInForms, checkReferences, Contribution, discover, fieldsOf, Finding, registryKeys, registryVersion, Report } from './discovery';
 import { hash, inventory, json, readJson, safePath, separate } from './files';
-import { comparison, dictionary, lookup, mergeV4, visitValues } from './static-config';
+import { comparison, dictionary, lookup, mergeV4, object, visitValues } from './static-config';
 import { isExactVersion, renderArchetype, resolveHookVersions, starterFile, starterHashes } from '../templates/hook-archetype';
 
 export interface PlanOptions {
@@ -130,8 +130,14 @@ export function planMigration(options: PlanOptions) {
   const data = discover(from, inputs, report);
   const effective = dictionary();
   const formDependencies = new Map<string, Set<string>>();
+  const inheritedProviders = new Map<string, string[]>();
   function collectFormDependencies(source: typeof data, prefix: string) {
     for (const [id, providers] of source.graph.targets) {
+      if (prefix) {
+        const local = lookup(data.config, ['form', 'forms', id]) ?? lookup(data.config, ['forms', id]);
+        if (object(local) && Array.isArray(local.fields)) continue;
+        inheritedProviders.set(id, [...providers].map(file => prefix + file));
+      }
       const files = formDependencies.get(id) ?? new Set<string>();
       for (const provider of providers) {
         for (const dependency of dependenciesOf(provider, source.imports)) files.add(prefix + dependency);
@@ -177,24 +183,36 @@ export function planMigration(options: PlanOptions) {
     if (current === undefined) report(finding.file, 'MISSING_V4_DEPENDENCY', finding.line, finding.subject);
   }
   checkReferences(effective, to, destinations, report, data.config);
-  const registrations = Array.from(data.graph.targets, ([id, files]) => {
-    const dependencies = new Set<string>();
-    const pending = [...files];
-    while (pending.length) {
-      const file = pending.pop()!;
-      if (dependencies.has(file)) continue;
-      dependencies.add(file);
-      pending.push(...(data.graph.edges.get(file) ?? []));
-    }
-    const steps: string[] = [];
-    visitValues(effective.workflow, (keys, value) => {
-      if (value === id && ['form', 'formId', 'formName'].includes(keys.at(-1)!)) steps.push(keys.slice(0, -1).join('.'));
-    });
-    return { id, files: [...files], dependencies: [...dependencies], steps };
+  const required = new Map<string, string[]>();
+  const ownedTypes = new Set<string>();
+  for (const registry of [data.config.recordtype, data.config.workflow]) {
+    if (object(registry)) for (const name of Object.keys(registry)) ownedTypes.add(name);
+  }
+  visitValues(effective.workflow, (keys, value) => {
+    if (typeof value !== 'string' || !['form', 'formId', 'formName'].includes(keys.at(-1)!)) return;
+    if (!ownedTypes.has(keys[0]) && !data.graph.targets.has(value)) return;
+    const steps = required.get(value) ?? [];
+    steps.push(keys.slice(0, -1).join('.'));
+    required.set(value, steps);
   });
-  const fields = fieldsOf(effective);
+  const registrations = [];
+  for (const id of new Set([...data.graph.targets.keys(), ...required.keys()])) {
+    const files = [...(data.graph.targets.get(id) ?? [])];
+    const inherited = inheritedProviders.get(id) ?? [];
+    const core = builtInForms.has(id);
+    if (!files.length && !inherited.length && !core) continue;
+    registrations.push({ id, files: [...files, ...inherited], core,
+      dependencies: [...(formDependencies.get(id) ?? [])], steps: required.get(id) ?? [] });
+  }
+  const fields = fieldsOf(effective).filter(field => required.has(field.form) || data.graph.targets.has(field.form));
   const fingerprint = hash(json({ versions, registryVersion, inputs, destinations, baseHash, baseVersion, envNames }));
   const targets = new Set(data.contributions.map(c => c.target).filter((t): t is string => !!t));
+  // The standard registry imports the example draft. Always update both sides
+  // together, even when all required forms were inherited from the v4 portal.
+  const registryFile = 'src/form-config/index.ts';
+  const draftFile = 'src/form-config/default-1.0-draft.ts';
+  targets.add(registryFile);
+  if (registrations.some(r => r.id === 'default-1.0-draft')) targets.add(draftFile);
   const trustedVersion = target.devDependencies?.['@researchdatabox/redbox-dev-tools'] === versions.redboxDevToolsVersion &&
     (!recorded || (recorded.redboxDevToolsVersion === versions.redboxDevToolsVersion && recorded.redboxCoreVersion === coreVersion));
   const operations = destinations.map(item => {
@@ -206,7 +224,7 @@ export function planMigration(options: PlanOptions) {
     if (item.excluded === 'symlink or special file') report(item.file, 'UNSAFE_DESTINATION');
     if (!starter && targets.has(item.file)) report(item.file, 'DESTINATION_CONFLICT');
     const action = item.excluded === 'symlink or special file' || modified || (!starter && targets.has(item.file)) ? 'conflict'
-      : example && starter ? 'remove' : registration || targets.has(item.file) ? 'replace' : 'unchanged';
+      : example && starter && !targets.has(item.file) ? 'remove' : registration || targets.has(item.file) ? 'replace' : 'unchanged';
     return { file: item.file, action, group: item.file.split('/')[0] };
   });
   for (const file of targets) {
@@ -215,6 +233,12 @@ export function planMigration(options: PlanOptions) {
       i.file.normalize('NFC').toLowerCase() === file.normalize('NFC').toLowerCase());
     if (conflict) report(file, 'DESTINATION_CONFLICT');
     operations.push({ file, action: conflict ? 'conflict' : 'create', group: file.startsWith('src/form-config/') ? 'forms' : 'config' });
+  }
+  const registryOp = operations.find(o => o.file === registryFile);
+  const draftOp = operations.find(o => o.file === draftFile);
+  if (draftOp && registryOp && (registryOp.action === 'conflict' || draftOp.action === 'conflict')) {
+    draftOp.action = registryOp.action = 'conflict';
+    report(registryFile, 'FORM_REGISTRY_CONFLICT');
   }
   const competitors = collisions(data.contributions);
   for (const id of competitors.keys()) {
@@ -244,6 +268,7 @@ export function planMigration(options: PlanOptions) {
       if (f.file === item.file || f.file === item.target) return true;
       if (!item.registration) return false;
       if (f.code.startsWith('BASE_')) return true;
+      if (f.code === 'DYNAMIC_WRITE' && f.file === data.entryFile && f.subject) return related.has(f.subject);
       if (f.file === data.entryFile && ['CUSTOM_MERGE_REVIEW', 'MERGE_ORDER_UNKNOWN'].includes(f.code)) return true;
       if (f.code === 'FORM_TARGET_UNKNOWN') {
         if (f.file === data.entryFile) return ['form', 'forms', 'workflow'].includes(item.subject);
