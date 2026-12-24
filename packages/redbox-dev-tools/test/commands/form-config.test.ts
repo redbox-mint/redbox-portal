@@ -612,7 +612,11 @@ describe('form-config commands', () => {
       enabled: 'true',
       namedQuery: 'queued-records',
       targetStep: 'published',
-      paramMap: { status: 'queued', auth: 'Bearer private-value', sessionCookie: 'private-value', headers: { Cookie: 'private-value' }, nested: [{ client_secret: 'private-value', apiKey: 'private-value', auth: { pass: 'private-value' } }] },
+      paramMap: {
+        status: 'queued', auth: 'Bearer private-value', basicAuth: 'private-value',
+        'x-amz-signature': 'private-value', sessionCookie: 'private-value', headers: { Cookie: 'private-value' },
+        nested: [{ client_secret: 'private-value', apiKey: 'private-value', auth: { pass: 'private-value' } }]
+      },
       figshareTargetFieldKey: 'status',
       figshareTargetFieldValue: 'public',
       username: 'job-user',
@@ -681,6 +685,18 @@ describe('form-config commands', () => {
       expect(migrated.workflow.transitionJob.username).to.equal('job-user');
       expect(migrated.testing.mode).to.equal('fixture');
       expect(migrated.migrationReport.unsupportedLegacyTemplates).to.deep.equal(['templates.customField']);
+    });
+
+    it('rejects protocol-relative and unsupported credential URLs without including their values', () => {
+      for (const url of ['//private-value@host', 'ftp://private-value@host', 'http:private-value@host']) {
+        for (const config of [
+          { baseURL: url }, { frontEndURL: url },
+          { mapping: { figshareScheduledTransitionRecordWorkflowFromArticlePropertiesJob: { paramMap: { url } } } },
+        ]) {
+          expect(() => formConfigCommands.createMigratedFigsharePublishingConfig('default', config))
+            .to.throw(/^Expected an absolute HTTP\(S\) URL in Figshare configuration$/);
+        }
+      }
     });
 
     it('keeps malformed Figshare URL credentials out of stderr and output', function () {

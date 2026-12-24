@@ -69,11 +69,15 @@ export function deploymentIdentifiers(packageName: string) {
   const hash = createHash('sha256').update(packageName).digest('hex').slice(0, 12);
   const id = slug === packageName && slug.length <= 42 && !/-[0-9a-f]{12}$/.test(slug)
     ? slug : slug.slice(0, 29).replace(/-+$/, '') + '-' + hash;
+  // Only canonical redbox-hook names can use an unhashed short route.
+  // Reserve hash suffixes above so a literal package cannot mimic one.
   const short = id.replace(/^redbox-hook-/, '');
+  const routeSegment = packageName.startsWith('redbox-hook-') && short
+    ? short : id === packageName ? id.slice(0, 29) + '-' + hash : id;
   return {
     dockerStage: id,
     bucketName: 'test-aws-' + id + '-attachments',
-    routeSegment: packageName.startsWith('redbox-hook-') && short.startsWith('sails-hook-') ? id : short || id,
+    routeSegment,
   };
 }
 

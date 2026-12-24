@@ -355,14 +355,21 @@ function toNumericStatusCodes(value: unknown): number[] {
 
 function scrubCredentials(key: string, value: unknown): unknown {
   const normalized = key.replace(/[^a-z0-9]/gi, '').toLowerCase();
-  if (/^(?:pass|pwd|auth|bearer|session|sessionid)$|(?:cookies?|token|password|passwd|secret|apikey|accesskey|privatekey|authorization|credentials?)$/.test(normalized)) {
+  // Preserve the schema's field-name mapping while removing credential keys
+  // carried by arbitrary legacy parameters, including vendor-prefixed headers.
+  if (/^(?:pass|pwd|session|sessionid)$|auth$|authorization|bearer|cookie|token|password|passwd|secret|signature|credential/.test(normalized) ||
+      (normalized.endsWith('key') && key !== 'figshareTargetFieldKey')) {
     return '';
   }
   // Connection URLs can carry basic auth or signed query parameters.
   if (typeof value !== 'string') return value;
   const trimmed = value.trim();
-  if (/^bearer\s+/i.test(trimmed)) return '';
-  if (/^https?:/i.test(trimmed)) {
+  if (/^(?:basic|bearer)\s+/i.test(trimmed)) return '';
+  const connectionUrl = key === 'baseUrl' || key === 'frontEndUrl';
+  if (trimmed && (connectionUrl || /^(?:[a-z][a-z0-9+.-]*:)?[\\/]{2}/i.test(trimmed) || /^https?:/i.test(trimmed))) {
+    if (!/^https?:\/\/[^/\\\s]/i.test(trimmed)) {
+      throw new Error('Expected an absolute HTTP(S) URL in Figshare configuration');
+    }
     let url: URL;
     try {
       url = new URL(trimmed);

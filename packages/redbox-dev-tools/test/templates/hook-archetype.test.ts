@@ -120,6 +120,13 @@ describe('generateHookArchetype standard template', () => {
     return fs.readFileSync(path.join(tempRoot, relativePath), 'utf8');
   }
 
+  it('keeps routes distinct across repeated hook prefixes', () => {
+    const names = ['sails-hook-x', 'redbox-hook-sails-hook-x', 'redbox-hook-redbox-hook-sails-hook-x'];
+    const routes = names.map(name => hookArchetypeModule.deploymentIdentifiers(name).routeSegment);
+    expect(new Set(routes).size).to.equal(names.length);
+    expect(hookArchetypeModule.deploymentIdentifiers('redbox-hook-' + routes[0]).routeSegment).not.to.equal(routes[0]);
+  });
+
   it('preserves scoped names with leading underscores and rejects unsafe subpaths', () => {
     hookArchetypeModule.generateHookArchetype({ cwd: tempRoot, packageName: '@org/_client', coreVersion: '5.1.2' });
     expect(JSON.parse(readGenerated('package.json')).name).to.equal('@org/_client');
