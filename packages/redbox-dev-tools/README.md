@@ -483,7 +483,13 @@ do not test filesystem permissions or migrate existing attachments.
   tenant-specific settings before migrating them to the intended brand.
 * For `SECRET_REVIEW`, remove credentials from configuration and URLs before
   migration. External vocabulary provider options are sent as URL parameters,
-  so keep API keys out of those options too. Use private deployment configuration.
+  so keep API keys out of those options too. This includes populated `code`
+  parameters on Azure Functions hosts and `/api/` paths. Package verification
+  also flags long, high-entropy query values on external URLs, even under
+  unfamiliar names. Use private deployment configuration for secrets.
+* For `NAMED_QUERY_COLLECTION_REVIEW`, check the model identity and brand scope.
+  The converter maps `records` to `record` and `users` to `user`. Other names
+  must resolve through the installed core model registry and query service.
 * For `STAGING_DISK_REVIEW`, check that the staging disk exists, uses the
   filesystem driver and is separate from the primary disk.
 * `FORM_SUBSTITUTION_REVIEW` identifies a form that needs manual presentation

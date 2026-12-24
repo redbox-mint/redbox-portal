@@ -282,7 +282,38 @@ export function urlLiteral(node: ts.Node) {
   return undefined;
 }
 
-export function credentialUrl(value: Value) {
+// Last line of defence for unfamiliar parameter names in external URLs.
+// Review long opaque tokens, not ordinary phrases or runtime placeholders.
+function opaqueParameter(value: string) {
+  if (value.length < 24 || /\s/.test(value) || /^\{\{.*\}\}$/.test(value)) return false;
+  const counts = new Map<string, number>();
+  for (const char of value) counts.set(char, (counts.get(char) ?? 0) + 1);
+  let entropy = 0;
+  for (const count of counts.values()) {
+    const p = count / value.length;
+    entropy -= p * Math.log2(p);
+  }
+  return entropy >= 3.5;
+}
+
+function endpointParameter(url: URL, key: string, value: string, packed: boolean) {
+  if (!value.trim()) return false;
+  if (key.toLowerCase() === 'code' &&
+      (url.hostname.replace(/\.$/, '').endsWith('.azurewebsites.net') || /^\/api\//i.test(url.pathname))) return true;
+  return packed && !/^(?:migration\.invalid|localhost|127\.0\.0\.1|\[::1\])$/i.test(url.hostname) &&
+    opaqueParameter(value);
+}
+
+export function providerCredential(provider: Value, packed = false) {
+  if (!object(provider) || typeof provider.url !== 'string' || !object(provider.options)) return false;
+  let url: URL;
+  try { url = new URL(provider.url, 'https://migration.invalid/'); }
+  catch { return Object.keys(provider.options).some(k => k.toLowerCase() === 'code'); }
+  return Object.entries(provider.options).some(([key, value]) =>
+    (typeof value === 'string' || typeof value === 'number') && endpointParameter(url, key, String(value), packed));
+}
+
+export function credentialUrl(value: Value, packed = false) {
   if (typeof value !== 'string' || (!value.includes('?') && !value.includes('@'))) return false;
   const normalized = value.replace(/\$\{[^{}]*\}/g, 'placeholder');
   // URL accepts relative paths with a base. URLSearchParams decodes escaped
@@ -290,12 +321,14 @@ export function credentialUrl(value: Value) {
   try {
     const parsed = new URL(normalized, 'https://migration.invalid/');
     if (parsed.password || (parsed.username && normalized.includes(':@'))) return true;
-    for (const key of parsed.searchParams.keys()) if (sensitiveParameter(key)) return true;
+    // Preserve literal plus signs in opaque base64 tokens.
+    for (const [key, literal] of new URLSearchParams(parsed.search.replace(/\+/g, '%2B')))
+      if (sensitiveParameter(key) || endpointParameter(parsed, key, literal, packed)) return true;
   } catch {
     // Even malformed endpoints must be checked before manual review.
     const query = normalized.indexOf('?');
     if (query >= 0) for (const key of new URLSearchParams(normalized.slice(query + 1)).keys())
-      if (sensitiveParameter(key)) return true;
+      if (sensitiveParameter(key) || key.toLowerCase() === 'code') return true;
   }
   // Shell assignments and text assets can embed a connection URI in prose.
   return /[a-z][a-z0-9+.\-]*:\/\/[^\s/?#@:]*:[^\s/?#@]+@/i.test(normalized);
@@ -303,6 +336,8 @@ export function credentialUrl(value: Value) {
 export function comparison(config: Config) {
   const known: Record<string, string> = Object.create(null);
   visitValues(config, (keys, value) => {
+    if (keys[0] === 'vocab' && keys[1] === 'external' && keys[3] === 'options' &&
+        providerCredential(lookup(config, keys.slice(0,3)))) return;
     if (value !== undefined && (!value || typeof value !== 'object') && !credentialUrl(value) && !credentialPath(keys, value)) {
       known[keys.join('.')] = hash(JSON.stringify(value));
     }

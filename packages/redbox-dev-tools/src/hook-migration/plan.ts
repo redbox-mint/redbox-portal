@@ -13,7 +13,7 @@ import { seeds } from './seed-inventory';
 import { reviewLookups, seedTarget } from './lookup-review';
 import { fieldReferences, hasStage, transitionForms } from './references';
 import { hash, inventory, json, readJson, safePath, separate } from './files';
-import { comparison, dictionary, hasFormSubstitutions, lookup, mergeV4, object, visitValues } from './static-config';
+import { comparison, dictionary, hasFormSubstitutions, lookup, mergeV4, object, providerCredential, visitValues } from './static-config';
 import { implicitHookName, isExactVersion, renderArchetype, resolveHookVersions, starterFile, starterHashes } from '../templates/hook-archetype';
 
 export interface PlanOptions {
@@ -262,6 +262,10 @@ export function planMigration(options: PlanOptions) {
   }
   // Replay the individual files against the base. Directives have already been consumed in data.config.
   for (const layer of data.layers) mergeV4(effective, layer);
+  // An endpoint and its options can come from different merged layers.
+  const providers = lookup(effective, ['vocab','external']);
+  if (object(providers)) for (const [id, provider] of Object.entries(providers))
+    if (providerCredential(provider)) report('config', 'SECRET_REVIEW', 1, undefined, ['vocab','external',id]);
   const required = new Map<string, string[]>();
   let unresolvedFormRead = findings.some(f => data.production.has(f.file) &&
     ['FORM_TARGET_UNKNOWN', 'dynamicRequire', 'parse'].includes(f.code));

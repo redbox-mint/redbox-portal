@@ -17,6 +17,7 @@ import {
   visitValues,
   credentialUrl,
   credentialPath,
+  providerCredential,
 } from './static-config';
 
 export type Review = ReturnType<typeof planMigration>;
@@ -108,6 +109,13 @@ export async function verifyForms(
 // Accept only static paths. Never evaluate legacy lodash expressions or helpers.
 function namedQueries(core: Runtime, definitions: Config, registered?: Config) {
   const queries = structuredClone(definitions);
+  // v4.6.1 stock queries use record and user. Only normalize their
+  // unambiguous plural aliases. Other models must resolve by exact identity.
+  for (const query of Object.values(queries)) {
+    if (!object(query)) throw new Blocked('INVALID_NAMED_QUERY');
+    if (query.collectionName === 'records') query.collectionName = 'record';
+    if (query.collectionName === 'users') query.collectionName = 'user';
+  }
   let service: InstanceType<typeof core.NamedQueryService.Services.NamedQueryService> | undefined;
   visitValues(queries, (keys, value) => {
     if (typeof value !== 'string' || !/<%|%>|\$\{|\{\{|\}\}/.test(value)) return;
@@ -290,16 +298,23 @@ function jobsByName(jobs: unknown): Config {
 
 // getBrand reads the Sails global synchronously. Restore it before returning
 // and omit live brandingAware overrides from this offline verification.
-function withConfig<T>(config: Record<string, unknown>, read: () => T) {
+function withConfig<T>(config: Record<string, unknown>, read: () => T, models?: Record<string, unknown>) {
   const previous = Object.getOwnPropertyDescriptor(globalThis, 'sails');
+  const lodash = Object.getOwnPropertyDescriptor(globalThis, '_');
   try {
+    // NamedQueryService.resolveBrandScope uses Sails' global Lodash binding.
+    if (models) Object.defineProperty(globalThis, '_', { configurable: true, value: require('lodash') });
     Object.defineProperty(globalThis, 'sails', {
       configurable: true,
       writable: true,
-      value: { config, log: { warn() {} } },
+      value: { config, models, log: { warn() {} } },
     });
     return read();
   } finally {
+    if (models) {
+      if (lodash) Object.defineProperty(globalThis, '_', lodash);
+      else Reflect.deleteProperty(globalThis, '_');
+    }
     if (previous) Object.defineProperty(globalThis, 'sails', previous);
     else Reflect.deleteProperty(globalThis, 'sails');
   }
@@ -390,6 +405,24 @@ export function verifyConfig(core: Runtime, review: Review, config: Config) {
         )
           throw new Blocked('INVALID_NAMED_QUERY');
         actual = merged.namedQuery.queries?.[name];
+        if (actual?.collectionName !== value.collectionName) throw new Blocked('CONFIG_PARITY namedQuery.' + name);
+        // Bootstrap uses resolveBrandScope, which also rejects registered
+        // models lacking the branding attribute. Never infer scope from a name.
+        const models = Object.fromEntries(Object.values(core.WaterlineModels).map(model => [model.identity, model]));
+        try {
+          withConfig(
+            merged,
+            () => {
+              const service = new core.NamedQueryService.Services.NamedQueryService();
+              service.resolveBrandScope(actual.collectionName);
+              for (const filter of actual.relatedRecordFilters ?? [])
+                if (filter.collectionName !== undefined) service.resolveBrandScope(filter.collectionName);
+            },
+            models
+          );
+        } catch {
+          throw new Blocked('NAMED_QUERY_COLLECTION_REVIEW ' + name);
+        }
       } else if (key === 'agendaQueue' && name === 'jobs') {
         const base = replacing ? {} : jobsByName(core.Config.agendaQueue.jobs ?? {});
         wanted = merge({}, base, jobsByName(value));
@@ -500,6 +533,7 @@ export async function convert(review: Review) {
     if (legacyTemplate(keys.slice(1), value)) throw new Blocked('LEGACY_TEMPLATE_REVIEW');
     if (
       credentialUrl(value) ||
+      (keys.length === 4 && keys[1] === 'vocab' && keys[2] === 'external' && providerCredential(value)) ||
       credentialPath(keys, value) ||
       keys.some(k => ['__proto__', 'constructor', 'prototype'].includes(k))
     ) {

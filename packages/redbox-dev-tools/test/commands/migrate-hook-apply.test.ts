@@ -5,7 +5,7 @@ import * as os from 'node:os';
 import * as path from 'node:path';
 import * as sinon from 'sinon';
 import { verifyPackage } from '../../src/hook-migration/verify';
-import { verifyConfig } from '../../src/hook-migration/convert';
+import { convert, verifyConfig } from '../../src/hook-migration/convert';
 import { apply, reviewed } from '../../src/hook-migration/apply';
 import { hash, inventory, json, publish, readJson } from '../../src/hook-migration/files';
 import { planMigration } from '../../src/hook-migration/plan';
@@ -105,10 +105,57 @@ describe('migrate-hook publication', function () {
     assert.equal(fs.readFileSync(file('new/dist/index.js'), 'utf8'), 'edited');
   });
 
+  it('blocks Azure function keys during discovery and conversion without exposing values', async () => {
+    for (const provider of [
+      { url: 'https://client.azurewebsites.net/run?%63ode=FAKE_KEY' },
+      { url: 'https://example.test/api/run', options: { code: 'FAKE_KEY' } },
+    ]) {
+      fs.writeFileSync(
+        file('old/config/extra.js'),
+        'exports.vocab=' + JSON.stringify({ external: { places: { method: 'get', ...provider } } })
+      );
+      const review = planMigration(options());
+      assert(review.plan.findings.some(f => f.code === 'SECRET_REVIEW'));
+      assert(!JSON.stringify(review.plan).includes('FAKE_KEY'));
+      await assert.rejects(convert(review), /UNSAFE_CONFIGURATION/);
+    }
+  });
+
+  it('allows ordinary search codes and empty function keys', async () => {
+    fs.writeFileSync(
+      file('old/config/extra.js'),
+      "exports.vocab={external:{places:{method:'get',url:'https://example.test/search?code=AU',options:{code:'SA'}},other:{method:'get',url:'https://client.azurewebsites.net/run?code='}}};"
+    );
+    assert(!plan().findings.some(f => f.code === 'SECRET_REVIEW'));
+    await apply(planFile(), false, false);
+  });
+
+  it('normalizes plural legacy collections and checks branded models with the core service', async () => {
+    fs.writeFileSync(
+      file('old/config/query.js'),
+      "exports.namedQuery={a:{collectionName:'records'},b:{collectionName:'users'},c:{collectionName:'role'}};"
+    );
+    plan();
+    await apply(planFile(), false, false);
+    const source = fs.readFileSync(file('new/src/config/namedQuery.ts'), 'utf8');
+    for (const identity of ['record', 'user', 'role']) assert(source.includes('"' + identity + '"'));
+  });
+
+  it('blocks missing models and models without a brand scope before publication', async () => {
+    for (const identity of ['unknowncollection', 'cacheentry']) {
+      fs.writeFileSync(file('old/config/query.js'), "exports.namedQuery={a:{collectionName:'" + identity + "'}};");
+      plan();
+      await assert.rejects(apply(planFile(), false, false), /NAMED_QUERY_COLLECTION_REVIEW a/);
+      assert(!fs.existsSync(file('review/manifest.json')));
+    }
+  });
+
   it('scans provider options and escaped nested keys in packed configuration', () => {
     fs.cpSync(file('new'), file('clean'), { recursive: true });
     fs.mkdirSync(file('new/dist/config'), { recursive: true });
     for (const source of [
+      'exports.default = {external:{places:{options:{code:"FAKE"},url:"https://app.azurewebsites.net/run"}}};',
+      'exports.default = {external:{places:{url:"https://example.test/api/run?code=FAKE"}}};',
       'exports.default = {external:{places:{options:{key:"FAKE"}}}};',
       'exports.default = {external:{places:{options:{signature:"FAKE"}}}};',
       'exports.default = {external:{places:{options:{"subscription-key":"FAKE"}}}};',
@@ -118,6 +165,16 @@ describe('migrate-hook publication', function () {
       fs.writeFileSync(file('new/dist/config/vocab.js'), source);
       assert.throws(() => verifyPackage(file('new'), file('clean')), /PACKAGE_SECRET_REVIEW/);
     }
+  });
+
+  it('flags opaque query parameters even under unfamiliar names in packed assets', () => {
+    fs.cpSync(file('new'), file('clean'), { recursive: true });
+    fs.mkdirSync(file('new/assets'), { recursive: true });
+    fs.writeFileSync(
+      file('new/assets/link.json'),
+      JSON.stringify({ text: 'See https://example.test/run?custom=7VawKl28aP4qQ7zS6m1fJ9BHk2' })
+    );
+    assert.throws(() => verifyPackage(file('new'), file('clean')), /^Error: SECRET_REVIEW assets\/link.json/);
   });
 
   it('registers legacy queries at the loader read path and rejects direct keys', async () => {

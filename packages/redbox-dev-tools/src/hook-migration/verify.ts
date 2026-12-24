@@ -9,7 +9,14 @@ import { isExactVersion } from '../templates/hook-archetype';
 import { checkSummary, reviewed } from './apply';
 import { Blocked, blockers, convert, verifyConfig, Runtime, verifyForms } from './convert';
 import { hash, inventory, readJson, safePath } from './files';
-import { credentialPath, credentialUrl, legacyTemplate, urlLiteral, visitValues } from './static-config';
+import {
+  credentialPath,
+  credentialUrl,
+  legacyTemplate,
+  providerCredential,
+  urlLiteral,
+  visitValues,
+} from './static-config';
 import { lockPath } from './transaction';
 
 function npm(cwd: string, args: string[], project?: string) {
@@ -29,25 +36,52 @@ function npm(cwd: string, args: string[], project?: string) {
   return result.stdout;
 }
 
+function checkPackedUrls(name: string, value: unknown) {
+  if (typeof value !== 'string' || !value.includes('?')) return;
+  function check(url: string) {
+    if (credentialUrl(url)) throw new Blocked('PACKAGE_SECRET_REVIEW ' + name);
+    if (credentialUrl(url, true)) throw new Blocked('SECRET_REVIEW ' + name);
+  }
+  check(value);
+  // URLs can also occur inside prose, HTML or serialized config.
+  for (const match of value.matchAll(/(?:https?:)?\/\/[^\s<>"'`]+/gi)) check(match[0]);
+}
+
 // Decode escaped property names and values in both named and default
 // exports without evaluating any JavaScript from the target package.
 function checkPackedConfig(name: string, source: string) {
   const module = /^dist\/config\/([^/]+)\.js$/.exec(name);
   if (!/\.[cm]?js$/i.test(name)) return;
-  function inspect(node: ts.Node, keys: string[]) {
+  function inspect(node: ts.Node, keys: string[], endpoint?: string) {
+    if (ts.isObjectLiteralExpression(node) && keys.length === 3 && keys[0] === 'vocab' && keys[1] === 'external') {
+      for (const property of node.properties) {
+        if (!ts.isPropertyAssignment(property)) continue;
+        const key = ts.isComputedPropertyName(property.name) ? property.name.expression : property.name;
+        if ((ts.isIdentifier(key) || ts.isStringLiteralLike(key)) && key.text === 'url')
+          endpoint = urlLiteral(property.initializer);
+      }
+    }
     if (ts.isPropertyAssignment(node)) {
       const key = ts.isComputedPropertyName(node.name) ? node.name.expression : node.name;
       if (module && !ts.isIdentifier(key) && !ts.isStringLiteralLike(key) && !ts.isNumericLiteral(key))
         throw new Blocked('PACKAGE_CONFIG_REVIEW ' + name);
       if (ts.isIdentifier(key) || ts.isStringLiteralLike(key) || ts.isNumericLiteral(key)) keys = [...keys, key.text];
-      inspect(node.initializer, keys);
+      inspect(node.initializer, keys, endpoint);
       return;
     }
     const literal = ts.isNumericLiteral(node) ? node.text : urlLiteral(node);
-    if (credentialUrl(literal) || credentialPath(keys, literal)) throw new Blocked('PACKAGE_SECRET_REVIEW ' + name);
+    checkPackedUrls(name, literal);
+    if (
+      credentialPath(keys, literal) ||
+      (endpoint &&
+        keys[3] === 'options' &&
+        keys.length === 5 &&
+        providerCredential({ url: endpoint, options: { [keys[4]]: literal } }, true))
+    )
+      throw new Blocked('PACKAGE_SECRET_REVIEW ' + name);
     if (module && (ts.isTemplateExpression(node) || legacyTemplate(keys, literal)))
       throw new Blocked('LEGACY_TEMPLATE_REVIEW ' + name);
-    ts.forEachChild(node, child => inspect(child, keys));
+    ts.forEachChild(node, child => inspect(child, keys, endpoint));
   }
   inspect(
     ts.createSourceFile(name, source, ts.ScriptTarget.Latest, false, ts.ScriptKind.JS),
@@ -73,11 +107,13 @@ function packedFiles(root: string) {
     checkPackedConfig(name, source);
     if (name.endsWith('.json')) {
       visitValues(JSON.parse(source), (keys, value) => {
-        if (credentialUrl(value) || credentialPath(keys, value)) throw new Blocked('PACKAGE_SECRET_REVIEW ' + name);
+        checkPackedUrls(name, value);
+        if (credentialPath(keys, value) || providerCredential(value, true))
+          throw new Blocked('PACKAGE_SECRET_REVIEW ' + name);
       });
     }
+    if (!/\.(?:[cm]?js|json)$/i.test(name)) for (const line of source.split(/\r?\n/)) checkPackedUrls(name, line);
     if (
-      (!/\.(?:[cm]?js|json)$/i.test(name) && source.split(/\r?\n/).some(credentialUrl)) ||
       /BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY/.test(source) ||
       [...source.matchAll(/["']?([\w.-]{1,120})["']?\s*[:=]\s*["']([^"'\n]+)["']/g)].some(([, key, value]) =>
         credentialPath([key], value)

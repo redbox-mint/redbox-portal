@@ -10,7 +10,7 @@ import { checkRegistryReferences, fieldLinks } from './references';
 import { isBuiltin } from 'node:module';
 import { Input, hash, readJson } from './files';
 import { inspect, labels, formGraph, ModuleInfo } from './scanner';
-import { Config, Value, credentialHeader, credentialUrl, credentialPath, urlLiteral, dictionary, literals, mergeV4, object, resolveLocal, visitValues } from './static-config';
+import { Config, Value, credentialHeader, credentialUrl, credentialPath, providerCredential, urlLiteral, dictionary, literals, mergeV4, object, resolveLocal, visitValues } from './static-config';
 import { findForbiddenHookDeps } from '../hook-dependencies';
 import { isExactVersion } from '../templates/hook-archetype';
 
@@ -386,7 +386,8 @@ export function discover(root: string, inputs: Input[], report: Report, base = f
           paths, replacedPaths: replacements.get(key), target, registration: forms ? 'FormConfigExports' : valid ? 'registerRedboxConfig' : undefined });
       }
       visitValues(exported, (parts, value) => {
-        if (credentialPath(parts, value) || credentialUrl(value)) report(file, 'SECRET_REVIEW');
+        if (credentialPath(parts, value) || credentialUrl(value) ||
+            (parts[0] === 'vocab' && parts[1] === 'external' && parts.length === 3 && providerCredential(value))) report(file, 'SECRET_REVIEW');
         if (['recordValidation.mode', 'enforceFormWritePolicy', 'appmode.refreshConfiguredDefinitions'].some(key => parts.join('.').endsWith(key))) {
           report(file, 'POLICY_CHOICE', 1, parts.join('.'));
         }
