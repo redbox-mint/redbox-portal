@@ -14,15 +14,39 @@ import {ClientFormConfigVisitor} from './client.visitor';
 import {VocabInlineFormConfigVisitor} from './vocab-inline.visitor';
 import {AttachmentFieldsVisitor} from './attachment-fields.visitor';
 import {reusableFormDefinitions} from '../config';
+import type { VocabConfig } from '../config/vocab.config';
 import {cloneDeep as _cloneDeep} from 'lodash';
 import {QuestionTreeHelper} from "@researchdatabox/sails-ng-common";
 
+
+export interface OfflineLookupInventory {
+  vocabRefs: ReadonlySet<string>;
+  queryIds: ReadonlySet<string>;
+  providerIds?: ReadonlySet<string>;
+  serviceIds?: ReadonlySet<string>;
+}
+
+/** Supply the merged core and hook vocab config, plus local vocabulary slugs. */
+export function buildOfflineLookupInventory(
+  vocab: Partial<Pick<VocabConfig, 'queries' | 'external' | 'services'>>,
+  vocabRefs: Iterable<string>
+) {
+  const ids = (registry: Record<string, unknown> = {}) => new Set(
+    Object.keys(registry).filter(id => registry[id] != null)
+  );
+  return {
+    vocabRefs: new Set(vocabRefs),
+    queryIds: ids(vocab.queries),
+    providerIds: ids(vocab.external),
+    serviceIds: ids(vocab.services),
+  };
+}
 
 export interface MigrationVerificationOptions {
   branding?: string;
   portal?: string;
   reusableFormDefs?: ReusableFormDefinitions;
-  offline?: { vocabRefs: ReadonlySet<string>; queryIds: ReadonlySet<string> };
+  offline?: OfflineLookupInventory;
 }
 
 function hasTreeChoiceSource(config: Record<string, unknown>, vocabulary: boolean): boolean {
@@ -76,7 +100,7 @@ function hasChoiceSource(component: unknown, config: Record<string, unknown>): b
   }
 }
 
-function checkOfflineReferences(form: FormConfigFrame, inventory: NonNullable<MigrationVerificationOptions['offline']>) {
+function checkOfflineReferences(form: FormConfigFrame, inventory: OfflineLookupInventory) {
   const seen = new WeakSet<object>();
   const configurationErrors: string[] = [];
   const inventoryErrors: string[] = [];
@@ -103,14 +127,20 @@ function checkOfflineReferences(form: FormConfigFrame, inventory: NonNullable<Mi
     if (!value || typeof value !== 'object') return;
     const sourceType = 'sourceType' in value ? value.sourceType : undefined;
     const vocabRef = 'vocabRef' in value ? value.vocabRef : undefined;
-    // Named-query typeaheads can carry a domain label in vocabRef. Only
-    // vocabulary-backed typeaheads depend on a local vocabulary.
+    // Resolve only the alias for the selected source. A named query may
+    // carry a domain label in vocabRef without using a local vocabulary.
+    function requireId(raw: unknown, ids: ReadonlySet<string> | undefined, kind: string) {
+      const id = typeof raw === 'string' ? raw.trim() : '';
+      if (!id || !ids?.has(id)) inventoryErrors.push(`Unknown ${kind}: ${id}`);
+    }
     if (sourceType === 'namedQuery') {
-      const id = 'queryId' in value && typeof value.queryId === 'string' ? value.queryId.trim() : '';
-      if (!inventory.queryIds.has(id)) inventoryErrors.push(`Unknown named query: ${id}`);
+      requireId(Reflect.get(value, 'queryId'), inventory.queryIds, 'named query');
+    } else if (typeahead && sourceType === 'external') {
+      requireId(Reflect.get(value, 'provider'), inventory.providerIds, 'external provider');
+    } else if (typeahead && sourceType === 'service') {
+      requireId(Reflect.get(value, 'serviceId'), inventory.serviceIds, 'service lookup');
     } else if (sourceType === 'vocabulary' || (!typeahead && vocabRef)) {
-      const id = typeof vocabRef === 'string' ? vocabRef.trim() : '';
-      if (!id || !inventory.vocabRefs.has(id)) inventoryErrors.push(`Unknown vocabulary: ${id}`);
+      requireId(vocabRef, inventory.vocabRefs, 'vocabulary');
     }
     // Model defaults and static option values can also carry sourceType.
     // Follow only slots that contain form component definitions.

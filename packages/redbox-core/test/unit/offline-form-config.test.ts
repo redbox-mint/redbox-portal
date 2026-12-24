@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { consoleLogger, FormConfigFrame } from '@researchdatabox/sails-ng-common';
-import { migrateFormConfigVerify } from '../../src/visitor/visitor-helpers';
+import { vocab } from '../../src/config/vocab.config';
+import { buildOfflineLookupInventory, migrateFormConfigVerify } from '../../src/visitor/visitor-helpers';
 import { ConstructFormConfigVisitor } from '../../src/visitor/construct.visitor';
 import { VocabInlineFormConfigVisitor } from '../../src/visitor/vocab-inline.visitor';
 import { MigrationV4ToV5FormConfigVisitor } from '../../src/visitor/migrate-config-v4-v5.visitor';
@@ -118,6 +119,35 @@ describe('offline form configuration verification', () => {
       });
       const offline = { vocabRefs: new Set<string>(), queryIds: new Set<string>() };
       await assert.rejects(migrateFormConfigVerify(migrated, logger, { offline }), new RegExp(error));
+    });
+  }
+
+  for (const [sourceType, field, id, error] of [
+    ['external', 'provider', 'ror', /Unknown external provider: ror/],
+    ['service', 'serviceId', 'institutionalPeople', /Unknown service lookup: institutionalPeople/],
+  ] as const) {
+    it(`requires a registered ${sourceType} alias for migrated required VocabFields`, async () => {
+      const form = await new MigrationV4ToV5FormConfigVisitor(logger).start({
+        data: { name: 'legacy', fields: [{
+          class: 'VocabField', compClass: 'VocabFieldComponent',
+          definition: { name: 'party', required: true, sourceType, [field]: id },
+        }] },
+      });
+      const otherIds = { vocabRefs: new Set([id]), queryIds: new Set([id]) };
+      await assert.rejects(migrateFormConfigVerify(form, logger, { offline: otherIds }), error);
+      const wrongRegistry = buildOfflineLookupInventory({
+        external: { institutionalPeople: vocab.external.geonames },
+        services: { ror: vocab.services.dataciteDois },
+      }, []);
+      await assert.rejects(migrateFormConfigVerify(form, logger, { offline: wrongRegistry }), error);
+      const offline = buildOfflineLookupInventory({
+        ...vocab,
+        external: { ...vocab.external, ror: { method: 'get', url: 'https://example.org', options: {} } },
+        services: { ...vocab.services, institutionalPeople: { serviceName: 'PeopleService', methodName: 'find' } },
+      }, ['subjects']);
+      assert.ok(offline.queryIds.has('party') && offline.vocabRefs.has('subjects'));
+      assert.ok(offline.providerIds.has('geonames') && offline.serviceIds.has('dataciteDois'));
+      await migrateFormConfigVerify(form, logger, { offline });
     });
   }
 
