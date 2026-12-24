@@ -56,6 +56,64 @@ describe('migrate-hook publication', function () {
     );
   }
 
+  it('requires a stock base for descendant deletes even when no hook keys survive', async () => {
+    inheritWorkflow();
+    fs.unlinkSync(file('old/config/settings.js'));
+    for (const [id, patch] of [
+      ['dataRecord-1.0-draft', "exports.form={_delete:[['forms','dataRecord-1.0-draft','messages']]};"],
+      ['rdmp', "exports.recordtype={_delete:['rdmp.relatedTo']};"],
+    ]) {
+      fs.writeFileSync(file('old/config/patch.js'), patch);
+      const result = planMigration({ ...options(), v4Base: undefined });
+      publish(result.plan.out, result.reports);
+      assert(
+        result.plan.findings.some(f => !f.informational && f.code === 'MISSING_V4_STOCK_BASE' && f.subject === id)
+      );
+      await assert.rejects(apply(planFile(), false, false), /MISSING_V4_STOCK_BASE/);
+      assert(!fs.existsSync(file('review/manifest.json')));
+    }
+  });
+
+  it('rejects ineffective directives against a matching snapshot during apply and verification', async () => {
+    inheritWorkflow();
+    for (const patch of [
+      "_delete:['forms.draft.messages']",
+      "_dontMerge:['saveSuccess'],forms:{review:{messages:{saveSuccess:['Saved']}}}",
+    ]) {
+      fs.writeFileSync(file('old/config/form.js'), 'exports.form={' + patch + '};');
+      plan();
+      const { review } = reviewed(planFile());
+      assert.throws(() => verifyConfig(require('@researchdatabox/redbox-core'), review, {}), /INEFFECTIVE_DIRECTIVE/);
+      await assert.rejects(apply(planFile(), false, false), /INEFFECTIVE_DIRECTIVE/);
+    }
+  });
+
+  for (const mixed of [true, false]) {
+    it('bootstraps a starting core alias ' + (mixed ? 'alongside migrated forms' : 'without local forms'), async () => {
+      if (!mixed) inheritWorkflow();
+      fs.writeFileSync(
+        file('old/config/harvest.js'),
+        "exports.recordtype={harvest:{packageType:'harvest',labels:{name:'Harvest',namePlural:'Harvests'}}};exports.workflow={harvest:{draft:{config:{workflow:{stage:'draft',stageLabel:'Draft'},authorization:{viewRoles:['Admin'],editRoles:['Admin']},form:'generated-view-only'},starting:true}}};"
+      );
+      const registrations = plan().registrations;
+      assert.equal(registrations.length, mixed ? 3 : 1);
+      await apply(planFile(), false, false);
+      const { review } = reviewed(planFile());
+      const { config, emitted } = await convert(review);
+      const core = require('@researchdatabox/redbox-core');
+      assert.deepEqual(
+        Object.keys(emitted),
+        registrations.map(r => r.id)
+      );
+      assert.deepEqual(emitted['generated-view-only'], core.FormConfigExports['generated-view-only']);
+      delete emitted['generated-view-only'];
+      await assert.rejects(
+        verifyBootstrap(core, review, config, verifyConfig(core, review, config), emitted),
+        /MISSING_FORM_REGISTRATION/
+      );
+    });
+  }
+
   it('selects inherited form consumers of a patched named query through a vocabulary alias', async () => {
     inheritWorkflow();
     fs.writeFileSync(

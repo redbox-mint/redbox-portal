@@ -141,9 +141,7 @@ export async function verifyBootstrap(
         if (entry.slice(0, parts.length).every((part, i) => parts[i] === part)) expected.add(id);
       }
   }
-  for (const id of expected)
-    if (!Object.hasOwn(forms, id) && !review.plan.registrations.some(entry => entry.id === id && entry.core))
-      throw new Blocked('MISSING_FORM_REGISTRATION ' + id);
+  for (const id of expected) if (!Object.hasOwn(forms, id)) throw new Blocked('MISSING_FORM_REGISTRATION ' + id);
   for (const [id, stages] of Object.entries(review.effective.workflow ?? {}))
     for (const name of Object.keys(stages ?? {})) {
       const form = lookup(review.effective, ['workflow', id, name, 'config', 'form']);

@@ -4,7 +4,7 @@ import { examples, loadManifest, registryFiles } from './manifest';
 import { spawnSync } from 'node:child_process';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
-import { toPath } from 'lodash';
+import { isEqual, toPath } from 'lodash';
 import { z } from 'zod';
 import { builtInForms, checkReferences, Contribution, discover, fieldsOf, Finding, keyedRegistries, registryRoots, registryKeys, registryVersion, Report } from './discovery';
 import { checkArrayOverlays } from './array-overlays';
@@ -271,7 +271,9 @@ export function planMigration(options: PlanOptions) {
     for (const id of ids) {
       const scope = [...path, id];
       const local = lookup(data.config, scope) ?? (registry === 'form.forms' ? lookup(data.config, ['forms', id]) : undefined);
-      if (local === undefined || replaced(scope)) continue;
+      const scopes = registry === 'form.forms' ? [scope, ['forms', id]] : [scope];
+      const patched = scopes.some(entry => replacements.some(parts => parts.length > entry.length && overlaps(parts, entry)));
+      if ((local === undefined && !patched) || scopes.some(replaced)) continue;
       const original = lookup(effective, scope) ?? (registry === 'form.forms' ? lookup(effective, ['forms', id]) : undefined);
       if (!original || typeof original !== 'object') report('config', 'MISSING_V4_STOCK_BASE', 1, id, scope);
     }
@@ -284,7 +286,15 @@ export function planMigration(options: PlanOptions) {
   // Capture the matching v4 snapshot before mergeV4 applies hook edits by index.
   const baseRules = structuredClone(lookup(effective, ['auth', 'rules']));
   // Replay the individual files against the base. Directives have already been consumed in data.config.
-  for (const layer of data.layers) mergeV4(effective, layer);
+  const directives: string[][] = [];
+  for (const layer of data.layers) mergeV4(effective, layer, (parts, explicit) => {
+    if (explicit) directives.push(parts);
+  });
+  // Compare the result of the complete replay, including later layers that
+  // might silently restore a deleted value. Implicit fields merges are not
+  // explicit directives and can legitimately repeat the stock fields.
+  const ineffectiveDirectives = directives.filter(parts =>
+    isEqual(lookup(snapshot?.config, parts), lookup(effective, parts)));
   // An endpoint and its options can come from different merged layers.
   const providers = lookup(effective, ['vocab','external']);
   if (object(providers)) for (const [id, provider] of Object.entries(providers))
@@ -885,6 +895,6 @@ export function planMigration(options: PlanOptions) {
     'Example decision with a manual target', json({ id: contributions[0].id, evidence: contributions[0].evidence,
       choice: { action: 'manual', target: 'src/index.ts' } }),
     'Available config keys', registry.join(', '), ''].join('\n');
-  return { plan, markdown, production: data.production, baseRules, effective, owned, choices: parsed.data.decisions, reports: { 'plan.json': json(plan), 'plan.md': markdown,
+  return { plan, markdown, production: data.production, baseRules, ineffectiveDirectives, effective, owned, choices: parsed.data.decisions, reports: { 'plan.json': json(plan), 'plan.md': markdown,
     'decisions.schema.json': json(z.toJSONSchema(schema)), 'decisions.md': guide, ...(!exists ? { 'decisions.json': json(empty) } : {}) } };
 }

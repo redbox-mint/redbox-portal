@@ -251,7 +251,7 @@ export function legacyTemplate(keys: string[], value: Value) {
   return !vocabularyUrl && value.includes('${');
 }
 
-export function mergeV4(base: Config, source: Config, replaced?: (path: string[]) => void) {
+export function mergeV4(base: Config, source: Config, replaced?: (path: string[], explicit: boolean) => void) {
   // v4.6.1 ConfigService uses a separate findKey for each directive.
   function firstWith(name: string) {
     return Object.values(source).find((item): item is Config => object(item) && !!item[name]);
@@ -263,7 +263,7 @@ export function mergeV4(base: Config, source: Config, replaced?: (path: string[]
   function merge(previous: Value, next: Value, path: string[]): Value {
     const key = path.at(-1);
     const replacing = key !== undefined && replace.has(key);
-    if (replacing) replaced?.(path);
+    if (replacing) replaced?.(path, key !== 'fields' || (Array.isArray(names) ? names.includes(key) : names === key));
     if (!next || typeof next !== 'object') return next;
     const old = replacing ? undefined : previous;
     if (Array.isArray(next)) {
@@ -280,7 +280,7 @@ export function mergeV4(base: Config, source: Config, replaced?: (path: string[]
           : Array.isArray(name) && name.every(k => typeof k === 'string' || typeof k === 'number')
             ? name.map(String) : [];
         if (!parts.length || parts.some(part => unsafe.has(part))) continue;
-        replaced?.([...path, ...parts]);
+        replaced?.([...path, ...parts], true);
         const parent = lookup(dest, parts.slice(0, -1));
         const key = parts.at(-1);
         if (key !== undefined && parent && typeof parent === 'object' && !unsafe.has(key) && Object.hasOwn(parent, key)) {

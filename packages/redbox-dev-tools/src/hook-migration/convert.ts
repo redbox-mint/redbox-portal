@@ -553,6 +553,8 @@ export function verifyConfig(core: Runtime, review: Review, config: Config) {
         throw new Blocked('CONFIG_PARITY ' + key + '.' + name);
     }
   }
+  if (review.ineffectiveDirectives.length)
+    throw new Blocked('INEFFECTIVE_DIRECTIVE ' + review.ineffectiveDirectives[0].join('.'));
   return merged;
 }
 
@@ -658,8 +660,6 @@ export async function convert(review: Review) {
     });
   }
   if (forms.size) files.set('src/form-config/_helpers.ts', core.migrationHelperSource);
-  await verifyForms(core, emitted, merged);
-  await verifyBootstrap(core, review, config, merged, emitted);
   visitValues({ config, forms: emitted } as unknown as Config, (keys, value) => {
     if (legacyTemplate(keys.slice(1), value)) throw new Blocked('LEGACY_TEMPLATE_REVIEW');
     if (
@@ -671,6 +671,12 @@ export async function convert(review: Review) {
       throw new Blocked('UNSAFE_CONFIGURATION');
     }
   });
+  // Match the generated registry, including aliases that have no local
+  // module. Only generated source needs the legacy template/secret scan.
+  const registry: typeof emitted = Object.create(null);
+  for (const { id, core: alias } of plan.registrations) registry[id] = alias ? core.FormConfigExports[id] : emitted[id];
+  await verifyForms(core, registry, merged);
+  await verifyBootstrap(core, review, config, merged, registry);
   if (plan.registrations.some(r => r.core))
     imports.push("import { FormConfigExports as CoreForms } from '@researchdatabox/redbox-core';");
   files.set(
@@ -754,5 +760,5 @@ export async function convert(review: Review) {
       ].join('\n')
     );
   }
-  return { files, summary, config, emitted };
+  return { files, summary, config, emitted: registry };
 }

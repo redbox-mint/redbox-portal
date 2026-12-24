@@ -489,6 +489,13 @@ do not test filesystem permissions or migrate existing attachments.
 
 #### Troubleshooting and history
 
+* For `MISSING_V4_STOCK_BASE`, supply a matching `--v4-base` snapshot that
+  includes the original definition. This also applies to a delete-only patch
+  inside a stock entry. For `INEFFECTIVE_DIRECTIVE`, check that the target
+  exists and that later layers do not restore its original value. Use an
+  array path such as `_delete: [['forms', 'dataRecord-1.0-draft', 'messages']]`
+  to keep dotted form IDs intact.
+
 * Default login settings move from `auth.default` to `brandingConfigurationDefaults.auth`.
   Verification calls `ConfigService.getBrand` with the merged defaults. Review
   database-backed branding overrides separately. For `BRAND_AUTH_REVIEW`, check
