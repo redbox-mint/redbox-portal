@@ -1,22 +1,26 @@
 import * as ts from 'typescript';
-import { literalText, memberPath } from './bindings';
+import { literalText, memberPath, resolveLiteral } from './bindings';
 
 interface Write {
   node: ts.Node;
   names: Set<string>;
   arrays: Set<ts.ArrayLiteralExpression>;
   imports: Set<string>;
-  config: Set<string>;
+  config: Set<ConfigPath>;
   fields: boolean;
   mutator: boolean;
 }
 
-type ConfigPath = (string | undefined)[];
+// Keep lodash strings distinct until the effective config is known: an own
+// key containing dots takes precedence over parsing the string as a path.
+export type ConfigPath = (string | undefined | { lodash: string })[];
 interface Analysis {
   writes: Write[];
+  leaves: Set<ts.Identifier>;
   configPaths: (expr: ts.Expression) => ConfigPath[];
 }
 const cache = new WeakMap<ts.SourceFile, Analysis>();
+export function destructuredLeaves(ast: ts.SourceFile) { return analyze(ast).leaves; }
 export function writesOf(ast: ts.SourceFile) { return analyze(ast).writes; }
 export function configPaths(expr: ts.Expression) { return analyze(expr.getSourceFile()).configPaths(expr); }
 export const configReaders = new Set(['_.get', '_.has', '_.result']);
@@ -30,6 +34,7 @@ function analyze(ast: ts.SourceFile): Analysis {
   if (cached) return cached;
   const sources = new Map<string, { value: ts.Expression; path: string[] }[]>();
   const writes: Write[] = [];
+  const leaves = new Set<ts.Identifier>();
   const pending: (() => void)[] = [];
   function property(name: ts.PropertyName) {
     if (ts.isComputedPropertyName(name)) return literalText(name.expression) ?? '';
@@ -37,6 +42,7 @@ function analyze(ast: ts.SourceFile): Analysis {
   }
   function bind(name: ts.Node, value: ts.Expression, path: string[] = []) {
     if (ts.isIdentifier(name)) {
+      if (path.length) leaves.add(name);
       const values = sources.get(name.text) ?? [];
       values.push({ value, path });
       sources.set(name.text, values);
@@ -46,7 +52,8 @@ function analyze(ast: ts.SourceFile): Analysis {
         ? [...path, property(key)] : path);
       if (name.initializer) bind(name.name, name.initializer);
     } else if (ts.isArrayBindingPattern(name) || ts.isObjectBindingPattern(name) || ts.isArrayLiteralExpression(name)) {
-      for (const element of name.elements) bind(element, value, path);
+      name.elements.forEach((element, i) => bind(element, value,
+        ts.isObjectBindingPattern(name) ? path : [...path, String(i)]));
     } else if (ts.isObjectLiteralExpression(name)) {
       for (const p of name.properties) {
         if (ts.isPropertyAssignment(p)) bind(p.initializer, value, [...path, property(p.name)]);
@@ -68,7 +75,7 @@ function analyze(ast: ts.SourceFile): Analysis {
       active.delete(expr);
     }
     function follow(expr: ts.Expression, path: ConfigPath = []) {
-      const key = JSON.stringify(write ? path.slice(0, 2) : path);
+      const key = JSON.stringify(path);
       const paths = seen.get(expr) ?? new Set<string>();
       if (paths.has(key)) return;
       paths.add(key);
@@ -76,7 +83,7 @@ function analyze(ast: ts.SourceFile): Analysis {
       if (ts.isIdentifier(expr)) {
         if (expr.text === 'sails' && path[0] === 'config') {
           pathsFound.push(path.slice(1));
-          write?.config.add(path[1] ?? '');
+          write?.config.add(path.slice(1));
         }
         write?.names.add(expr.text);
         for (const source of sources.get(expr.text) ?? []) trace(source.value, [...source.path, ...path]);
@@ -91,7 +98,12 @@ function analyze(ast: ts.SourceFile): Analysis {
         trace(expr.right, path);
       } else if (ts.isParenthesizedExpression(expr) || ts.isAsExpression(expr) || ts.isNonNullExpression(expr) ||
           ts.isSpreadElement(expr) || ts.isAwaitExpression(expr)) trace(expr.expression, path);
-      else if (!write) return;
+      else if (ts.isCallExpression(expr) && configReaders.has(expr.expression.getText()) && expr.arguments[1]) {
+        const arg = resolveLiteral(expr.arguments[1]);
+        const keys: ConfigPath = ts.isArrayLiteralExpression(arg) && !writes.some(w => w.arrays.has(arg))
+          ? arg.elements.map(literalText) : ts.isStringLiteralLike(arg) ? [{ lodash: arg.text }] : [undefined];
+        trace(expr.arguments[0], [...keys, ...path]);
+      } else if (!write) return;
       else if (ts.isCallExpression(expr)) {
         if (expr.expression.getText() === 'require' && expr.arguments[0]) {
           const ref = literalText(expr.arguments[0]);
@@ -171,7 +183,7 @@ function analyze(ast: ts.SourceFile): Analysis {
   }
   visit(ast);
   pending.forEach(resolve => resolve());
-  const analysis: Analysis = { writes, configPaths: expr => resolve([expr]) };
+  const analysis: Analysis = { writes, leaves, configPaths: expr => resolve([expr]) };
   cache.set(ast, analysis);
   return analysis;
 }

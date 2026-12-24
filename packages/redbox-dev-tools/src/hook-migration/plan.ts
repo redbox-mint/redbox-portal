@@ -129,6 +129,7 @@ export function planMigration(options: PlanOptions) {
     description: target.description, coreVersion }));
   const recorded = destinations.some(i => i.file === starterFile && i.hash) ? readJson(path.join(to, starterFile)) : undefined;
   const data = discover(from, inputs, report);
+  const accesses = [...data.accesses];
   const effective = dictionary();
   // A replacement can shadow an environment value even when the resulting
   // object no longer contains that descendant. Preserve the owning export.
@@ -175,6 +176,7 @@ export function planMigration(options: PlanOptions) {
     const image = docker && portalImage(fs.readFileSync(path.join(from, docker.file), 'utf8'));
     if (!baseVersion || !/^4\./.test(baseVersion) || image !== baseVersion) report('Dockerfile', image && baseVersion ? 'BASE_VERSION_MISMATCH' : 'BASE_VERSION_UNKNOWN');
     const legacy = discover(base, baseInputs, (file, code, line, subject) => report('base/' + file, code, line, subject), true);
+    accesses.push(...legacy.accesses.map(a => ({ ...a, file: 'base/' + a.file })));
     if (image === baseVersion && baseVersion?.startsWith('4.')) {
       collectFormDependencies(legacy, 'base/');
       mergeV4(effective, legacy.config);
@@ -200,9 +202,30 @@ export function planMigration(options: PlanOptions) {
   }
   // Replay the individual files against the base. Directives have already been consumed in data.config.
   for (const layer of data.layers) mergeV4(effective, layer);
-  for (const finding of findings.filter(f => f.code === 'V4_DEPENDENCY')) {
-    const current = lookup(effective, toPath(finding.subject!));
-    if (current === undefined) report(finding.file, 'MISSING_V4_DEPENDENCY', finding.line, finding.subject);
+  const required = new Map<string, string[]>();
+  for (const access of accesses) {
+    const { file, line } = access;
+    const keys: string[] = [];
+    let dynamic = false;
+    for (const part of access.path) {
+      if (part === undefined) { dynamic = true; break; }
+      if (typeof part === 'string') keys.push(part);
+      else {
+        const parent = lookup(effective, keys);
+        if (parent && typeof parent === 'object' && Object.hasOwn(parent, part.lodash)) keys.push(part.lodash);
+        else keys.push(...toPath(part.lodash));
+      }
+    }
+    if (access.write) {
+      report(file, 'DYNAMIC_WRITE', line, undefined, keys.slice(0, 1));
+      continue;
+    }
+    const form = keys[0] === 'form' && keys[1] === 'forms' ? keys[2] : keys[0] === 'forms' ? keys[1] : undefined;
+    if (form && data.production.has(file)) required.set(form, []);
+    if (dynamic) { report(file, 'DYNAMIC_V4_DEPENDENCY', line); continue; }
+    const subject = keys.map((key, i) => /^[\w$-]+$/.test(key) ? (i ? '.' : '') + key : '[' + JSON.stringify(key) + ']').join('');
+    report(file, 'V4_DEPENDENCY', line, subject);
+    if (lookup(effective, keys) === undefined) report(file, 'MISSING_V4_DEPENDENCY', line, subject);
   }
   // A directive can be the only mention of an inherited workflow. Its ID
   // disappears from the merged hook layer, but still owns the affected forms.
@@ -219,18 +242,18 @@ export function planMigration(options: PlanOptions) {
     types.add(owner);
     owners.set(form, types);
   }
-  const required = new Map<string, string[]>();
   const ownedTypes = new Set<string>();
   for (const registry of [data.config.recordtype, ownedWorkflows]) {
     if (object(registry)) for (const name of Object.keys(registry)) ownedTypes.add(name);
   }
+  const workflowSteps = new Map<string, string[]>();
   visitValues(effective.workflow, (keys, value) => {
     if (typeof value !== 'string' || !['form', 'formId', 'formName'].includes(keys.at(-1)!)) return;
-    if (!ownedTypes.has(keys[0]) && !data.graph.targets.has(value)) return;
+    if (ownedTypes.has(keys[0]) || data.graph.targets.has(value)) required.set(value, []);
     own(value, keys[0]);
-    const steps = required.get(value) ?? [];
+    const steps = workflowSteps.get(value) ?? [];
     steps.push(keys.slice(0, -1).join('.'));
-    required.set(value, steps);
+    workflowSteps.set(value, steps);
   });
   const transitions = new Map<string, Set<string>>();
   transitionForms(effective, (owner, form, path) => {
@@ -245,10 +268,31 @@ export function planMigration(options: PlanOptions) {
   });
   const defaultForm = lookup(data.config, ['form', 'defaultForm']);
   if (typeof defaultForm === 'string' && !required.has(defaultForm)) required.set(defaultForm, []);
+  // Follow only structural field links reachable from a selected form.
+  // Set iteration visits newly added IDs once, including cyclic references.
+  const inventoryFields = fieldsOf(effective);
+  const links = new Map<string, Set<string>>();
+  for (const field of inventoryFields) {
+    for (const [key, id] of Object.entries(field.references ?? {})) {
+      if (fieldReferences[key as keyof typeof fieldReferences] !== 'form') continue;
+      const targets = links.get(field.form) ?? new Set<string>();
+      targets.add(id);
+      links.set(field.form, targets);
+    }
+  }
+  const selected = new Set([...data.graph.targets.keys(), ...required.keys()]);
+  for (const id of selected) for (const target of links.get(id) ?? []) {
+    selected.add(target);
+    if (!required.has(target)) required.set(target, []);
+  }
+  for (const id of selected) {
+    const steps = workflowSteps.get(id);
+    if (steps) required.set(id, [...steps, ...(required.get(id) ?? [])]);
+  }
   const registrations = [];
   const unresolvedRegistrations: { id: string; files: string[]; steps: string[] }[] = [];
   const effectiveForms = object(effective.form) ? effective.form.forms : effective.forms;
-  for (const id of new Set([...data.graph.targets.keys(), ...required.keys()])) {
+  for (const id of selected) {
     const files = [...(data.graph.targets.get(id) ?? [])];
     const inherited = inheritedProviders.get(id) ?? [];
     const core = builtInForms.has(id);
@@ -265,7 +309,7 @@ export function planMigration(options: PlanOptions) {
       dependencies: [...(formDependencies.get(id) ?? [])], steps: required.get(id) ?? [] });
   }
   const registeredIds = new Set(registrations.map(r => r.id));
-  const fields = fieldsOf(effective).filter(field => registeredIds.has(field.form));
+  const fields = inventoryFields.filter(field => registeredIds.has(field.form));
   for (const { form, targetStep, references } of fields) {
     for (const [key, id] of Object.entries(references ?? {})) {
       const registry = fieldReferences[key as keyof typeof fieldReferences];
@@ -299,7 +343,7 @@ export function planMigration(options: PlanOptions) {
   const registryFile = 'src/form-config/index.ts';
   const draftFile = 'src/form-config/default-1.0-draft.ts';
   targets.add(registryFile);
-  if (registrations.some(r => r.id === 'default-1.0-draft')) targets.add(draftFile);
+  if (required.has('default-1.0-draft') || registeredIds.has('default-1.0-draft')) targets.add(draftFile);
   const trustedVersion = target.devDependencies?.['@researchdatabox/redbox-dev-tools'] === versions.redboxDevToolsVersion &&
     (!recorded || (recorded.redboxDevToolsVersion === versions.redboxDevToolsVersion && recorded.redboxCoreVersion === coreVersion));
   const operations = destinations.map(item => {
@@ -340,7 +384,11 @@ export function planMigration(options: PlanOptions) {
     const id = hash(identity + occurrence).slice(0, 20);
     const related = dependenciesOf(item.file, data.imports);
     const includeForm = (id: string) => {
-      for (const dep of formDependencies.get(id) ?? []) related.add(dep);
+      const reachable = new Set([id]);
+      for (const form of reachable) {
+        for (const target of links.get(form) ?? []) reachable.add(target);
+        for (const dep of formDependencies.get(form) ?? []) related.add(dep);
+      }
     };
     for (const [root, id, form] of item.paths ?? []) {
       if (root === 'form' && id === 'forms') includeForm(form);

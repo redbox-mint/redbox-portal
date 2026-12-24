@@ -762,7 +762,7 @@ describe('migrate-hook plan', function () {
       _.result(authentication,['default','saml']);
     `);
     const missing = () => planMigration(options()).plan.findings.filter(f => f.code === 'MISSING_V4_DEPENDENCY').map(f => f.subject);
-    assert.deepEqual(missing(), ['form.forms["default-1.0-draft"]','auth.default.oidc','auth.default.saml']);
+    assert.deepEqual(missing(), ['auth','form.forms["default-1.0-draft"]','auth.default.oidc','auth.default.saml']);
     write('base/config/refs.js', "exports.form={forms:{'default-1.0-draft':{fields:[]}}};exports.auth={default:{oidc:false,saml:true}};");
     assert.deepEqual(missing(), []);
   });
@@ -789,5 +789,58 @@ describe('migrate-hook plan', function () {
     const { plan } = planMigration(options());
     assert(plan.findings.some(f => f.code === 'MISSING_V4_WORKFLOW' && f.subject === 'publication'));
     assert(plan.contributions.find(c => c.subject === 'workflow')!.reasons.includes('MISSING_V4_WORKFLOW'));
+  });
+
+  for (const reader of ['get', 'has', 'result']) {
+    it('checks literal keys before splitting dotted _.' + reader + ' paths', () => {
+      write('old/index.js', "_." + reader + "(sails.config.form.forms,'default-1.0-draft');");
+      write('base/config/refs.js', "exports.form={forms:{'default-1.0-draft':{fields:[]}}};");
+      const { plan } = planMigration(options());
+      assert(!plan.findings.some(f => f.code === 'MISSING_V4_DEPENDENCY'));
+      assert(plan.registrations.some(r => r.id === 'default-1.0-draft'));
+      assert.equal(plan.operations.find(o => o.file.endsWith('default-1.0-draft.ts'))!.action, 'replace');
+    });
+  }
+
+  it('reports renamed destructured leaves even when only the bare alias is returned', () => {
+    write('old/index.js', "function read(){const {'default-1.0-active': draft}=sails.config.form.forms; return draft;}");
+    const { plan } = planMigration(options());
+    assert(plan.findings.some(f => f.code === 'MISSING_V4_DEPENDENCY' && f.subject === 'form.forms["default-1.0-active"]'));
+  });
+
+  it('resolves destructuring assignment from a lodash result', () => {
+    write('old/index.js', "let draft; ({'other.1':draft}=_.get(sails.config,'form.forms'));");
+    assert(planMigration(options()).plan.findings.some(f => f.code === 'MISSING_V4_DEPENDENCY' && f.subject === 'form.forms["other.1"]'));
+  });
+
+  it('tracks downstream reads and writes through a lodash result', () => {
+    write('old/index.js', "const forms=_.get(sails.config,'form.forms'); forms['default-1.0-retired']; delete forms.draft.fields[0];");
+    const { plan } = planMigration(options());
+    assert(plan.findings.some(f => f.code === 'MISSING_V4_DEPENDENCY' && f.subject === 'form.forms["default-1.0-retired"]'));
+    assert(plan.contributions.find(c => c.subject === 'form')!.reasons.includes('DYNAMIC_WRITE'));
+  });
+
+  it('retains forms referenced transitively through fields, including cycles', () => {
+    write('old/index.js', 'module.exports={};');
+    write('old/config/form.js', "exports.form={forms:{client:{fields:[{definition:{formId:'parent'}}]}}};");
+    write('old/config/rdmp-workflow.js', 'exports.workflow={};');
+    write('base/config/links.js', `exports.form={forms:{
+      parent:{fields:[{definition:{targetForm:'default-1.0-draft'}}]},
+      'default-1.0-draft':{fields:[{definition:{formName:'client'}}]}
+    }};`);
+    const { plan } = planMigration(options());
+    assert.deepEqual(plan.registrations.map(r => r.id).sort(), ['client','default-1.0-draft','parent']);
+    assert.equal(plan.operations.find(o => o.file.endsWith('default-1.0-draft.ts'))!.action, 'replace');
+  });
+
+  it('includes forms used only in Sails services and excludes test-only reads', () => {
+    write('old/index.js', 'module.exports={};');
+    write('old/api/services/ClientService.js', "exports.fields=()=>sails.config.form.forms['default-1.0-draft'].fields;");
+    write('old/test/test.js', 'sails.config.form.forms.unrelated;');
+    write('base/config/links.js', "exports.form={forms:{'default-1.0-draft':{fields:[]},unrelated:{fields:[]}}};");
+    const { plan } = planMigration(options());
+    assert(plan.registrations.some(r => r.id === 'default-1.0-draft'));
+    assert(!plan.registrations.some(r => r.id === 'unrelated'));
+    assert.equal(plan.operations.find(o => o.file.endsWith('default-1.0-draft.ts'))!.action, 'replace');
   });
 });

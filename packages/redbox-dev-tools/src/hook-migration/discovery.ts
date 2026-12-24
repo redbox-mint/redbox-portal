@@ -1,8 +1,7 @@
 import * as ts from 'typescript';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
-import { toPath } from 'lodash';
-import { configPaths, configReaders, writesOf } from './writes';
+import { ConfigPath, configPaths, configReaders, destructuredLeaves, writesOf } from './writes';
 import { literalText, memberPath, resolveLiteral } from './bindings';
 import { checkRegistryReferences, fieldLinks } from './references';
 import { isBuiltin } from 'node:module';
@@ -123,6 +122,7 @@ export function discover(root: string, inputs: Input[], report: Report, base = f
   }
   const load = literals(root, files, modules, report);
   const entryFile = base ? undefined : (readJson(path.join(root, 'package.json')).main ?? 'index.js').replace(/^\.\//, '');
+  const accesses: { file: string; line: number; path: ConfigPath; write?: boolean }[] = [];
   const mutations = new Map<string, Set<number>>();
   const imports = new Map<string, Set<string>>();
   const defaults = base ? ['config'] : ['form-config', 'config'];
@@ -165,20 +165,10 @@ export function discover(root: string, inputs: Input[], report: Report, base = f
           const child = ref.startsWith('.') && resolveLocal(files, file, ref);
           if (child) report(file, 'DYNAMIC_WRITE', line, child);
         }
-        for (const key of write.config) {
-          report(file, 'DYNAMIC_WRITE', line, undefined, key ? [key] : []);
-        }
+        for (const path of write.config) accesses.push({ file, line, path, write: true });
       }
-      function dependency(root: ts.Expression, line: number, suffix: (string | undefined)[] = []) {
-        for (const prefix of configPaths(root)) {
-          const keys = [...prefix, ...suffix];
-          if (!keys.length) continue;
-          if (keys.includes(undefined)) report(file, 'DYNAMIC_V4_DEPENDENCY', line);
-          else {
-            const subject = keys.map((key, index) => /^[\w$-]+$/.test(key!) ? (index ? '.' : '') + key : '[' + JSON.stringify(key) + ']').join('');
-            report(file, 'V4_DEPENDENCY', line, subject);
-          }
-        }
+      function dependency(root: ts.Expression, line: number) {
+        for (const path of configPaths(root)) if (path.length) accesses.push({ file, line, path });
       }
       function visit(node: ts.Node) {
         const line = lineAt(node.getStart());
@@ -189,12 +179,7 @@ export function discover(root: string, inputs: Input[], report: Report, base = f
         if (ts.isCallExpression(node)) {
           const callee = node.expression.getText();
           const first = node.arguments[0];
-          if (configReaders.has(callee) && first && node.arguments[1]) {
-            const arg = resolveLiteral(node.arguments[1]);
-            const keys = ts.isArrayLiteralExpression(arg) && !writesOf(ast).some(write => write.arrays.has(arg))
-              ? arg.elements.map(literalText) : ts.isStringLiteralLike(arg) ? toPath(arg.text) : [undefined];
-            dependency(first, line, keys);
-          }
+          if (configReaders.has(callee) && first && node.arguments[1]) dependency(node, line);
           if ((callee === 'require' || callee === 'import') && first) {
             const ref = literalText(first);
             if (ref) refs.add(ref);
@@ -244,6 +229,7 @@ export function discover(root: string, inputs: Input[], report: Report, base = f
           if (name && sensitive.test(name)) report(file, 'SECRET_REVIEW', line);
           if (entry && name && ['configure', 'initialize', 'defaults', 'routes'].includes(name)) add(name, line, end);
         }
+        if (ts.isIdentifier(node) && destructuredLeaves(ast).has(node)) dependency(node, line);
         if ((ts.isPropertyAccessExpression(node) || ts.isElementAccessExpression(node)) &&
             !((ts.isPropertyAccessExpression(node.parent) || ts.isElementAccessExpression(node.parent)) && node.parent.expression === node)) {
           const parent = node.parent;
@@ -327,7 +313,8 @@ export function discover(root: string, inputs: Input[], report: Report, base = f
   if (entryFile) roots.add(entryFile);
   const graph = formGraph(modules, () => {}, roots);
   const production = new Set<string>();
-  const pending = [...roots];
+  // Sails loads API modules independently of the hook's main entry.
+  const pending = [...roots, ...[...modules.keys()].filter(file => /^(?:typescript\/)?api\//.test(file))];
   while (pending.length) {
     const file = pending.pop()!;
     if (production.has(file)) continue;
@@ -344,7 +331,7 @@ export function discover(root: string, inputs: Input[], report: Report, base = f
       if (!id.startsWith('_') && !graph.targets.has(id)) graph.targets.set(id, new Set([file]));
     }
   }
-  return { contributions, dependencies, config, order, graph, layers, environment, imports, entryFile, production };
+  return { accesses, contributions, dependencies, config, order, graph, layers, environment, imports, entryFile, production };
 }
 
 export function fieldsOf(config: Config) {
