@@ -49,6 +49,21 @@ describe('offline form configuration verification', () => {
     }
   });
 
+  it('checks offline references after expanding hook reusable definitions', async () => {
+    const shared = frame().componentDefinitions;
+    Object.assign(shared[0].component.config!, { vocabRef: 'people' });
+    const form = JSON.parse(JSON.stringify({ name: 'offline', componentDefinitions: [
+      { name: 'hook', component: { class: 'ReusableComponent' }, overrides: { reusableFormName: 'hook' } }
+    ] }));
+    const offline = { vocabRefs: new Set<string>(), queryIds: new Set<string>() };
+    const verify = () => migrateFormConfigVerify(form, logger, { reusableFormDefs: { hook: shared }, offline });
+    await assert.rejects(verify(), /Unknown vocabulary: people/);
+    offline.vocabRefs.add('people');
+    await assert.rejects(verify(), /Unknown named query: party/);
+    offline.queryIds.add('party');
+    assert.equal((await verify()).componentDefinitions[0].name, 'party');
+  });
+
   it('accepts a JSON named-query typeahead without runtime globals and warns that compatibility is unverified', async () => {
     assert.ok(globals.every(key => !Reflect.has(globalThis, key)));
     const result = await migrateFormConfigVerify(frame(), logger);

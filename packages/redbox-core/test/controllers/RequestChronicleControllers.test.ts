@@ -23,6 +23,7 @@ describe('Request chronicle controller integration', function () {
     'sails',
     'BrandingService',
     'UsersService',
+    'RolesService',
     'RvaImportService',
     'PathRulesService',
     'Vocabulary',
@@ -48,6 +49,10 @@ describe('Request chronicle controller integration', function () {
       log: logger,
       services: {},
     };
+    Object.assign(global, {
+      RolesService: { getAdminFromBrand: () => ({ id: 'admin' }) },
+      UsersService: { hasRole: () => true },
+    });
     (global as any).BrandingService = {
       getBrand: sinon.stub().returns({ id: 'brand-1' }),
       getBrandNameFromReq: sinon.stub().returns('default'),
@@ -155,6 +160,17 @@ describe('Request chronicle controller integration', function () {
       getBundleApp: ['getBundle', 'translationGetBundleFailed'],
       setBundleApp: ['setBundle', 'translationSetBundleFailed'],
     } as const;
+
+    it('denies translation management without the brand admin role', async () => {
+      Object.assign(global, { UsersService: { hasRole: () => false } });
+      for (const method of ['listEntriesApp', 'setEntryApp', 'getBundleApp', 'setBundleApp'] as const) {
+        const req = createReq({ params: { branding: 'default' } });
+        const forbidden = sinon.spy();
+        const res = Object.assign(createRes(req), { forbidden });
+        await new TranslationControllers.Translation()[method](req, res as unknown as Sails.Res);
+        sinon.assert.calledOnce(forbidden);
+      }
+    });
 
     for (const method of Object.keys(methods) as (keyof typeof methods)[]) {
       it(`preserves the unknown-brand response for ${method}`, async function () {

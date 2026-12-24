@@ -18,9 +18,33 @@ import {cloneDeep as _cloneDeep} from 'lodash';
 import {QuestionTreeHelper} from "@researchdatabox/sails-ng-common";
 
 
+export interface MigrationVerificationOptions {
+  branding?: string;
+  portal?: string;
+  reusableFormDefs?: ReusableFormDefinitions;
+  offline?: { vocabRefs: ReadonlySet<string>; queryIds: ReadonlySet<string> };
+}
+
+function checkOfflineReferences(form: FormConfigFrame, inventory: NonNullable<MigrationVerificationOptions['offline']>) {
+  const seen = new WeakSet<object>();
+  function visit(value: unknown) {
+    if (!value || typeof value !== 'object' || seen.has(value)) return;
+    seen.add(value);
+    if ('vocabRef' in value && value.vocabRef && !inventory.vocabRefs.has(String(value.vocabRef))) {
+      throw new Error(`Unknown vocabulary: ${value.vocabRef}`);
+    }
+    if ('sourceType' in value && value.sourceType === 'namedQuery') {
+      const id = 'queryId' in value ? String(value.queryId ?? '').trim() : '';
+      if (!id || !inventory.queryIds.has(id)) throw new Error(`Unknown named query: ${id}`);
+    }
+    Object.values(value).forEach(visit);
+  }
+  visit(form.componentDefinitions);
+}
+
 export async function migrateFormConfigVerify(
   formConfig: FormConfigFrame, logger: ILogger,
-  lookupScope?: { branding?: string; portal?: string }
+  lookupScope?: MigrationVerificationOptions
 ) {
   console.log(`ℹ️ Run form visitors to confirm migrated config is valid.`);
 
@@ -33,7 +57,7 @@ export async function migrateFormConfigVerify(
     const record = formMode === 'view' ? { title: 'Example' } : undefined;
     const constructVisitor = new ConstructFormConfigVisitor(logger);
     const constructResult = await constructVisitor.start({
-      data: _cloneDeep(formConfig), formMode, record, reusableFormDefs: reusableFormDefinitions
+      data: _cloneDeep(formConfig), formMode, record, reusableFormDefs: lookupScope?.reusableFormDefs ?? reusableFormDefinitions
     });
 
     // Dev-tools also verifies forms without Sails. Only inspect saved queries when
@@ -44,7 +68,9 @@ export async function migrateFormConfigVerify(
       typeof FormVocabularyService !== 'undefined' && typeof FormVocabularyService.inspectNamedQueryLookup === 'function' &&
       typeof NamedQueryService !== 'undefined' && typeof NamedQueryService.getNamedQueryConfig === 'function' &&
       typeof RecordGraphqlService !== 'undefined' && typeof RecordGraphqlService.getBootstrapReadSchema === 'function';
-    if (formMode === 'edit' && (lookupScope || runtimeLookupsAvailable)) {
+    if (lookupScope?.offline) {
+      checkOfflineReferences(constructResult, lookupScope.offline);
+    } else if (formMode === 'edit' && (lookupScope?.branding || lookupScope?.portal || runtimeLookupsAvailable)) {
       await new VocabInlineFormConfigVisitor(logger).resolveVocabs(constructResult, lookupScope?.branding, {
         portal: lookupScope?.portal,
         validateLookupsOnly: true,
@@ -71,7 +97,7 @@ export async function migrateFormConfigVerify(
     const clientForm = await clientVisitor.start({
       form: _cloneDeep(constructResult),
       formMode,
-      reusableFormDefs: reusableFormDefinitions,
+      reusableFormDefs: lookupScope?.reusableFormDefs ?? reusableFormDefinitions,
       userRoles: ['Admin', 'Librarians', 'Researcher', 'Guest'],
     });
 

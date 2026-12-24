@@ -922,6 +922,20 @@ describe('redbox-loader', function () {
     });
 
     describe('findAndRegisterHooks', function () {
+        it('reports throwing registrations at error level', async function () {
+            const name = 'redbox-hook-broken';
+            await createHookModule(sandboxDir, name, { name, sails: { hasServices: true } },
+                "exports.registerRedboxServices = () => { throw new Error('registration failed'); };");
+            await fsPromises.writeFile(path.join(sandboxDir, 'package.json'), JSON.stringify({ dependencies: { [name]: '1.0.0' } }));
+            const error = sinon.stub(console, 'error');
+            try {
+                await redboxLoader.findAndRegisterHooks(sandboxDir);
+                sinon.assert.calledWith(error, '[redbox-loader:error]', sinon.match(/redbox-hook-broken.*registration failed/));
+            } finally {
+                error.restore();
+            }
+        });
+
         it('should return empty arrays for hooks when no dependencies have sails config', async function () {
             const result = await redboxLoader.findAndRegisterHooks(sandboxDir);
             expect(result.hookModels).to.deep.equal({});

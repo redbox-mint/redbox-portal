@@ -47,12 +47,16 @@ export namespace Controllers {
     private adminBrand(req: Sails.Req, res: Sails.Res) {
       const brand = BrandingService.getBrand(toParamString(req.params.branding));
       if (!brand) { res.badRequest({ message: 'Unknown branding' }); return null; }
+      return this.requireAdmin(req, res, brand) ? brand : null;
+    }
+
+    private requireAdmin(req: Sails.Req, res: Sails.Res, brand: NonNullable<ReturnType<typeof BrandingService.getBrand>>) {
       const admin = RolesService.getAdminFromBrand(brand);
       if (!req.user || !admin || !UsersService.hasRole(req.user, admin)) {
         res.forbidden({ message: 'Brand Admin permission required' });
-        return null;
+        return false;
       }
-      return brand;
+      return true;
     }
 
     public async languageSummaries(req: Sails.Req, res: Sails.Res) {
@@ -250,6 +254,7 @@ export namespace Controllers {
           this.updateChronicle(req, {translationBrandingUnknown: true});
           return res.badRequest({ message: `Unknown branding: ${brandingName}` });
         }
+        if (!this.requireAdmin(req, res, branding)) return;
         const locale = req.param('locale');
         const namespace = req.param('namespace') || 'translation';
         const keyPrefix = req.param('keyPrefix');
@@ -276,6 +281,7 @@ export namespace Controllers {
           this.updateChronicle(req, {translationBrandingUnknown: true});
           return res.badRequest({ message: `Unknown branding: ${brandingName}` });
         }
+        if (!this.requireAdmin(req, res, branding)) return;
         const locale = req.param('locale');
         const namespace = req.param('namespace') || 'translation';
         const key = req.param('key');
@@ -322,6 +328,7 @@ export namespace Controllers {
           this.updateChronicle(req, {translationBrandingUnknown: true});
           return res.badRequest({ message: `Unknown branding: ${brandingName}` });
         }
+        if (!this.requireAdmin(req, res, branding)) return;
         const locale = req.param('locale');
         const namespace = req.param('namespace') || 'translation';
         this.updateChronicle(req, {translationLocale: locale, translationNamespace: namespace});
@@ -347,6 +354,7 @@ export namespace Controllers {
           this.updateChronicle(req, {translationBrandingUnknown: true});
           return res.badRequest({ message: `Unknown branding: ${brandingName}` });
         }
+        if (!this.requireAdmin(req, res, branding)) return;
         const locale = req.param('locale');
         const namespace = req.param('namespace') || 'translation';
         const data = req.body?.data || req.body;

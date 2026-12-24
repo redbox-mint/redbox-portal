@@ -63,6 +63,7 @@ export namespace Controllers {
 
     /** Canonical Admin state: active, draft, versions, limits, counters, warnings */
     async config(req: Sails.Req, res: Sails.Res) {
+      if (!this.requireBrandAdmin(req, res)) return;
       try {
         const branding = getRouteParam(req, 'branding');
         this.updateChronicle(req, { brandingAppBranding: branding });
@@ -75,6 +76,7 @@ export namespace Controllers {
 
     /** Replace validated colour draft with expected revision */
     async draft(req: Sails.Req, res: Sails.Res) {
+      if (!this.requireBrandAdmin(req, res)) return;
       const branding = getRouteParam(req, 'branding');
       this.updateChronicle(req, { brandingAppBranding: branding });
       const actor = req.user;
@@ -107,6 +109,7 @@ export namespace Controllers {
 
     /** Multipart face upload (`face`) with expected revision field */
     async uploadFace(req: Sails.Req, res: Sails.Res) {
+      if (!this.requireBrandAdmin(req, res)) return;
       const branding = getRouteParam(req, 'branding');
       const slot = getRouteParam(req, 'slot');
       const actor = req.user;
@@ -151,6 +154,7 @@ export namespace Controllers {
 
     /** Remove one draft face */
     async deleteFace(req: Sails.Req, res: Sails.Res) {
+      if (!this.requireBrandAdmin(req, res)) return;
       const branding = getRouteParam(req, 'branding');
       const slot = getRouteParam(req, 'slot');
       const actor = req.user;
@@ -170,6 +174,7 @@ export namespace Controllers {
 
     /** Set draft typeface to Default Typography */
     async useDefault(req: Sails.Req, res: Sails.Res) {
+      if (!this.requireBrandAdmin(req, res)) return;
       const branding = getRouteParam(req, 'branding');
       const actor = req.user;
       try {
@@ -187,6 +192,7 @@ export namespace Controllers {
 
     /** Copy active typeface to draft only */
     async revert(req: Sails.Req, res: Sails.Res) {
+      if (!this.requireBrandAdmin(req, res)) return;
       const branding = getRouteParam(req, 'branding');
       const actor = req.user;
       try {
@@ -204,6 +210,7 @@ export namespace Controllers {
 
     /** Create a single-use CSS preview for the exact draft revision */
     async preview(req: Sails.Req, res: Sails.Res) {
+      if (!this.requireBrandAdmin(req, res)) return;
       const branding = getRouteParam(req, 'branding');
       const portal = getRouteParam(req, 'portal');
       this.updateChronicle(req, { brandingAppBranding: branding, brandingAppPortal: portal });
@@ -226,6 +233,7 @@ export namespace Controllers {
 
     /** List newest retained versions */
     async versions(req: Sails.Req, res: Sails.Res) {
+      if (!this.requireBrandAdmin(req, res)) return;
       try {
         const branding = getRouteParam(req, 'branding');
         const versions = await BrandingService.listVersions(branding);
@@ -237,6 +245,7 @@ export namespace Controllers {
 
     /** Preview a retained version without mutating draft */
     async versionPreview(req: Sails.Req, res: Sails.Res) {
+      if (!this.requireBrandAdmin(req, res)) return;
       const branding = getRouteParam(req, 'branding');
       const portal = getRouteParam(req, 'portal');
       const versionId = getRouteParam(req, 'versionId');
@@ -254,6 +263,7 @@ export namespace Controllers {
 
     /** Publish the draft using both expected counters */
     async publish(req: Sails.Req, res: Sails.Res) {
+      if (!this.requireBrandAdmin(req, res)) return;
       const branding = getRouteParam(req, 'branding');
       const portal = getRouteParam(req, 'portal');
       this.updateChronicle(req, { brandingAppBranding: branding, brandingAppPortal: portal });
@@ -276,6 +286,7 @@ export namespace Controllers {
 
     /** Immediately restore a retained version as a new version */
     async restore(req: Sails.Req, res: Sails.Res) {
+      if (!this.requireBrandAdmin(req, res)) return;
       const branding = getRouteParam(req, 'branding');
       const versionId = getRouteParam(req, 'versionId');
       const actor = req.user;
@@ -299,6 +310,7 @@ export namespace Controllers {
      * Returns a Deprecation header; removal is scheduled for the next major release.
      */
     async rollback(req: Sails.Req, res: Sails.Res) {
+      if (!this.requireBrandAdmin(req, res)) return;
       const branding = getRouteParam(req, 'branding');
       const versionId = getRouteParam(req, 'versionId');
       const actor = req.user;
@@ -385,9 +397,11 @@ export namespace Controllers {
     }
 
     async logo(req: Sails.Req, res: Sails.Res) {
+      if (!this.requireBrandAdmin(req, res)) return;
       return this.uploadImage(req, res, 'logo');
     }
     async favicon(req: Sails.Req, res: Sails.Res) {
+      if (!this.requireBrandAdmin(req, res)) return;
       return this.uploadImage(req, res, 'favicon');
     }
 

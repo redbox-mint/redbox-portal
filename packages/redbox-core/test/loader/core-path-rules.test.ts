@@ -1,0 +1,33 @@
+import assert from 'node:assert/strict';
+import { auth, emitMigration, migrationHelperSource } from '../../src';
+
+const migration = require('../../../../api/migrations/20261224T000000-core-path-rules');
+
+describe('core migration prerequisites', () => {
+  it('exports the emitter and shared source', () => {
+    assert.equal(typeof emitMigration, 'function');
+    assert.match(migrationHelperSource, /visibilityExpression/);
+  });
+
+  it('leaves empty databases to bootstrap and fills gaps once per brand and role', async () => {
+    const rows: Array<Record<string, unknown>> = [];
+    const roles = ['a', 'b'].map(branding => ({ branding, name: 'Admin', id: branding + '-admin' }));
+    const models = {
+      role: { find: async () => roles },
+      pathrule: { find: async () => rows, create: async (row: Record<string, unknown>) => rows.push(row) },
+    };
+    const run = () => migration.up({ context: { models } });
+    await run();
+    assert.equal(rows.length, 0);
+    const paths = new Set(auth.rules.filter(rule => rule.role === 'Admin').map(rule => rule.path));
+    const custom = { branding: 'a', role: 'a-admin', path: [...paths][0], can_update: false };
+    rows.push({ ...custom });
+    await run();
+    await run();
+    assert.deepEqual(rows[0], custom);
+    assert.equal(rows.length, paths.size * 2);
+    for (const role of roles) {
+      assert.deepEqual(new Set(rows.filter(row => row.role === role.id && row.branding === role.branding).map(row => row.path)), paths);
+    }
+  });
+});

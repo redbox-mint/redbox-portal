@@ -637,7 +637,7 @@ export async function findAndRegisterHooks(appPath: string): Promise<HookRegistr
             }
         } catch (err) {
             const message = err instanceof Error ? err.message : String(err);
-            log.verbose(`Could not process dependency ${depName}: ${message}`);
+            log.error(`Could not process dependency ${depName}: ${message}`);
         }
     }
 
@@ -1126,7 +1126,7 @@ export async function findAndRegisterHookConfigs(appPath: string): Promise<HookC
             }
         } catch (err) {
             const message = err instanceof Error ? err.message : String(err);
-            log.verbose(`Could not process dependency ${depName} for config: ${message}`);
+            log.error(`Could not process dependency ${depName} for config: ${message}`);
         }
     }
 

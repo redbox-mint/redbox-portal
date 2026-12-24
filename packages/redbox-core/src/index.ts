@@ -298,6 +298,7 @@ export * from './visitor/validator.visitor';
 export * from './visitor/vocab-inline.visitor';
 export * from './utilities/ContextVariableUtils';
 export * from './visitor/visitor-helpers';
+export { emitMigration, migrationHelperSource } from './visitor/migration-emitter';
 export * from './api-routes';
 
 export * from './reporting';

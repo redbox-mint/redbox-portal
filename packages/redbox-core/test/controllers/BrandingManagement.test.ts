@@ -280,7 +280,7 @@ describe('Branding management controllers and contracts', function () {
   });
 
   it('denies anonymous and foreign-brand users before reading or resetting drafts', async function () {
-    for (const action of ['draftImage', 'resetDraft']) {
+    for (const action of new AjaxControllers.BrandingApp()._exportedMethods) {
       for (const user of [undefined, { roles: [] }, { roles: [{ id: 'other-admin' }] }]) {
         const app = new AjaxControllers.BrandingApp();
         const sent = captureSendResp(sandbox, app);
@@ -387,6 +387,7 @@ describe('Branding management controllers and contracts', function () {
       try {
         const req = {
           params: { branding: 'other', portal: 'rdmp' },
+          user: { roles: [{ id: 'other-admin' }] },
           body: { expectedDraftRevision: '2' },
           headers: {},
           _fileparser: true,
@@ -451,7 +452,7 @@ describe('Branding management controllers and contracts', function () {
         fs.writeFileSync(tempFile, buildWoff2());
         try {
           const params = { branding: 'default', portal: 'rdmp', slot: 'regular' };
-          const req = surface === 'REST' ? restReq({ params }) : { params, headers: {}, method: 'PUT' };
+          const req = surface === 'REST' ? restReq({ params }) : { params, user: { roles: [{ id: 'default-admin' }] }, headers: {}, method: 'PUT' };
           Object.assign(req, {
             _fileparser: true,
             body: { expectedDraftRevision: '2' },
@@ -519,7 +520,7 @@ describe('Branding management controllers and contracts', function () {
     const req = {
       params: { branding: 'default', portal: 'rdmp' },
       body: { variables: { primary: '#ffffff' }, expectedDraftRevision: 4 },
-      user: { id: 'u1' },
+      user: { id: 'u1', roles: [{ id: 'default-admin' }] },
       method: 'POST',
       headers: {},
     };
@@ -528,7 +529,7 @@ describe('Branding management controllers and contracts', function () {
       branding: 'default',
       variables: { primary: '#ffffff' },
       expectedDraftRevision: 4,
-      actor: { id: 'u1' },
+      actor: req.user,
     });
     expect(sent[0].data).to.have.property('draft');
     sent.length = 0;
@@ -537,7 +538,7 @@ describe('Branding management controllers and contracts', function () {
     const rbReq = {
       params: { branding: 'default', versionId: 'h9' },
       body: { expectedVersion: 1, expectedDraftRevision: 2 },
-      user: { id: 'u1' },
+      user: { id: 'u1', roles: [{ id: 'default-admin' }] },
       method: 'POST',
       headers: {},
     };
