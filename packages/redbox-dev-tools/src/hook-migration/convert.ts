@@ -1,3 +1,4 @@
+import { migrationTargets } from './targets';
 import { Blocked, verifyBootstrap } from './bootstrap';
 import * as path from 'node:path';
 import { cloneDeep, isEqual, isPlainObject, merge, set } from 'lodash';
@@ -210,13 +211,38 @@ function moveSettings(config: Config, review: Review, core: Runtime) {
   }
 }
 
+// Resolve literal directive paths after relocation. v5 consumes _dontMerge
+// on the immediate parent. Never replace an ancestor to remove a descendant.
+function* replacements(review: Review) {
+  for (const item of review.plan.contributions)
+    for (const parts of item.replacedPaths ?? []) {
+      const [root, property, ...tail] = parts;
+      if (root === 'form' || root === 'forms') continue;
+      if (root === 'agendaQueue' && property === 'jobs') {
+        if (tail.length) throw new Blocked('CORE_DEFAULT_REVIEW agendaQueue.jobs');
+        continue; // The v5 queue is keyed by job name.
+      }
+      if (!property || root === 'namedQuery' || (root === 'solr' && parts.includes('schema')))
+        throw new Blocked('CONFIG_MOVE_REVIEW ' + root);
+      let destination = parts;
+      for (const [source, target] of Object.entries(configMoves)) {
+        const prefix = source.split('.');
+        if (!prefix.slice(0, parts.length).every((key, index) => key === parts[index])) continue;
+        if (typeof target !== 'string' || prefix.length > parts.length)
+          throw new Blocked('CONFIG_MOVE_REVIEW ' + source);
+        destination = [...target.split('.'), ...parts.slice(prefix.length)];
+        break;
+      }
+      yield { parts, destination };
+    }
+}
+
 function configOf(review: Review, core: Runtime) {
-  const { plan, owned } = review;
+  const owned = migrationTargets(review, core);
   const config = dictionary();
   visitValues(owned, (keys, value) => {
     if (['_delete', '_dontMerge'].includes(keys.at(-1)!) || value === undefined) throw new Blocked('UNRESOLVED_MERGE');
   });
-  // Replay only hook layers. The v4 snapshot supplies evidence, never v5 defaults.
   for (const [key, value] of Object.entries(owned)) {
     if (key === 'form' || key === 'forms') continue;
     if (!object(value) || !Object.hasOwn(core.Config, key)) throw new Blocked('CONFIG_REVIEW ' + key);
@@ -224,34 +250,6 @@ function configOf(review: Review, core: Runtime) {
     if (key === 'routes' && Object.keys(value).length) throw new Blocked('UNRESOLVED_ROUTE');
     config[key] = key === 'namedQuery' ? namedQueries(core, value) : structuredClone(value);
   }
-  // v4 replaces at every depth. Replace the hook-owned sibling
-  // at the top level so the loader cannot merge an old array tail back in.
-  for (const item of plan.contributions)
-    for (const [key, property, ...tail] of item.replacedPaths ?? []) {
-      if (key === 'namedQuery') throw new Blocked('NAMED_QUERY_MERGE_REVIEW');
-      const changed = [key, property, ...tail].join('.');
-      if (
-        Object.keys(configMoves).some(
-          source => source === changed || source.startsWith(changed + '.') || changed.startsWith(source + '.')
-        )
-      )
-        throw new Blocked('CONFIG_MOVE_REVIEW ' + key);
-      const layer = config[key];
-      if (!object(layer) || !property) continue;
-      if (!Object.hasOwn(layer, property)) {
-        if (lookup(core.Config as unknown as Config, [key, property, ...tail]) !== undefined)
-          throw new Blocked('DELETE_REVIEW ' + key);
-        continue;
-      }
-      // The v4 array has already been reconstructed. Let v5 merge it by
-      // job name so workers introduced after v4 remain registered.
-      if (key === 'agendaQueue' && property === 'jobs') {
-        if (tail.length) throw new Blocked('CORE_DEFAULT_REVIEW agendaQueue.jobs');
-        continue;
-      }
-      const previous = Array.isArray(layer._dontMerge) ? layer._dontMerge : [];
-      layer._dontMerge = [...new Set([...previous, property])];
-    }
   // v5 reads bootstrap rules from auth, but resolves login settings through
   // ConfigService.getBrand. Never flatten a tenant-specific override globally.
   const auth = config.auth;
@@ -264,6 +262,18 @@ function configOf(review: Review, core: Runtime) {
     if (Object.hasOwn(auth, 'default') && !object(auth.default)) throw new Blocked('BRAND_AUTH_REVIEW');
   }
   moveSettings(config, review, core);
+  for (const { destination } of replacements(review)) {
+    const before = lookup(core.Config as unknown as Config, destination);
+    if (before === undefined) continue;
+    const value = lookup(config, destination);
+    if (value === undefined) throw new Blocked('CORE_DEFAULT_REVIEW ' + destination.join('.'));
+    // Branding arrays are replaced natively by mergeRedboxConfig.
+    if (destination[0] === 'brandingConfigurationDefaults' && Array.isArray(value)) continue;
+    const parent = lookup(config, destination.slice(0, -1));
+    if (!object(parent)) throw new Blocked('CONFIG_MOVE_REVIEW ' + destination.join('.'));
+    const previous = Array.isArray(parent._dontMerge) ? parent._dontMerge : [];
+    parent._dontMerge = [...new Set([...previous, destination.at(-1)!])];
+  }
   // A service in the scaffold (notably ExampleService) is not a runtime
   // provider. Resolve only methods actually exported by the core registry.
   visitValues(config, (keys, value) => {
@@ -432,15 +442,22 @@ export function verifyConfig(core: Runtime, review: Review, config: Config) {
         checkDefaults(before, after, keys.join('.'));
     }
   });
+  for (const { parts, destination } of replacements(review)) {
+    if (!Object.hasOwn(config, parts[0])) continue;
+    const actual = lookup(merged, destination);
+    const wanted = lookup(review.effective, parts);
+    checkDefaults(lookup(core.Config as unknown as Config, destination), actual, destination.join('.'));
+    if (!isEqual(actual, wanted)) throw new Blocked('CONFIG_PARITY ' + destination.join('.'));
+  }
+  const targets = migrationTargets(review, core);
   const projected = dictionary();
   // Auth and named queries have dedicated read-path checks below.
   for (const key of new Set(Object.keys(configMoves).map(path => path.split('.')[0])))
-    if (key !== 'auth' && key !== 'namedQuery' && object(config[key]))
-      projected[key] = structuredClone(review.owned[key]);
-  if (object(review.owned.storage)) projected.storage = structuredClone(review.owned.storage);
+    if (key !== 'auth' && key !== 'namedQuery' && object(config[key])) projected[key] = structuredClone(targets[key]);
+  if (object(review.owned.storage)) projected.storage = structuredClone(targets.storage);
   moveSettings(projected, review, core);
   if (object(review.owned.record)) {
-    const fields = lookup(review.owned, ['record', 'customFields']);
+    const fields = lookup(targets, ['record', 'customFields']);
     if (object(fields)) verifyContext(core, merged, fields);
     const stage = lookup(review.owned, ['record', 'attachments', 'stageDir']);
     if (stage !== undefined) {
@@ -454,7 +471,7 @@ export function verifyConfig(core: Runtime, review: Review, config: Config) {
     }
   }
   for (const key of Object.keys(config)) {
-    const original = (projected[key] ?? review.owned[key] ?? {}) as Config;
+    const original = (projected[key] ?? targets[key] ?? {}) as Config;
     const expected = key === 'namedQuery' ? namedQueries(core, original, merged.namedQuery.queries) : original;
     const replace = lookup(config, [key, '_dontMerge']);
     if (Array.isArray(replace))
@@ -468,6 +485,17 @@ export function verifyConfig(core: Runtime, review: Review, config: Config) {
       let wanted: unknown = value;
       if (key === 'auth' && name === 'default') {
         actual = withConfig(merged, () => new core.ConfigService.Services.Config().getBrand('default', 'auth'));
+        visitValues(value, (parts, child) => {
+          if (Array.isArray(child) && !isEqual(lookup(actual, parts), child))
+            throw new Blocked('CONFIG_PARITY auth.default');
+        });
+      } else if (key === 'workflow') {
+        if (
+          !object(value) ||
+          !isEqual(actual, value) ||
+          Object.values(value).filter(step => object(step) && step.starting === true).length !== 1
+        )
+          throw new Blocked('WORKFLOW_START_OR_ACCESS_REVIEW ' + name);
       } else if (key === 'namedQuery') {
         if (
           !name ||

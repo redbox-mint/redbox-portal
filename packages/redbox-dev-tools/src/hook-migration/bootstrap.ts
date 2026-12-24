@@ -98,10 +98,11 @@ export async function verifyBootstrap(
   running = true;
   try {
     install('_', require('lodash'));
+    const services: Row = { brandingservice: { getDefault: () => brand, loadAvailableBrands: () => of(brand) } };
     install('sails', {
       config: settings,
       models,
-      services: { brandingservice: { getDefault: () => brand, loadAvailableBrands: () => of(brand) } },
+      services,
       log: {
         verbose() {},
         debug() {},
@@ -111,6 +112,46 @@ export async function verifyBootstrap(
         },
       },
     });
+    if (config.solr) {
+      scope = 'solr.schema';
+      const service = new core.SolrSearchService.Services.SolrSearchService();
+      for (const [id, definition] of Object.entries(merged.solr.cores)) {
+        const schema = Reflect.get(service, 'getMissingSchemaDefinitions').call(service, id, definition, {});
+        Reflect.get(service, 'assertExactAclSchema').call(service, {
+          fields: schema['add-field'],
+          copyFields: schema['add-copy-field'],
+          fieldTypes: [
+            ...(merged.solr.cores[id].schema['add-field-type'] ?? []),
+            { name: 'string', class: 'solr.StrField' },
+          ],
+        });
+      }
+    }
+    const jobs = (config.agendaQueue as Config | undefined)?.jobs;
+    if (jobs) {
+      scope = 'agendaQueue.jobs';
+      const queue = new core.AgendaQueueService.Services.AgendaQueue();
+      const defined = new Set<string>();
+      // Keep real handler lookup and backend selection, replacing only the
+      // final registration against a running queue.
+      Object.defineProperty(queue, 'getAgendaForBackend', {
+        value: () => ({
+          define(name: string, handler: unknown) {
+            if (typeof handler === 'function') defined.add(name);
+          },
+        }),
+      });
+      const names = Array.isArray(jobs) ? jobs.map(job => String((job as Config).name).trim()) : Object.keys(jobs);
+      for (const name of names) {
+        const job = merged.agendaQueue.jobs[name];
+        const [provider] = job.fnName.split('.');
+        const service = Object.keys(core.ServiceExports).find(key => key.toLowerCase() === provider);
+        if (!service) throw new Blocked('MISSING_JOB');
+        services[provider] = Reflect.get(core.ServiceExports, service);
+        queue.defineJobs([{ ...job, name }]);
+        if (!defined.has(name)) throw new Blocked('MISSING_JOB');
+      }
+    }
     const stores = new Map<string, ReturnType<typeof persistence>>();
     for (const name of ['NamedQuery', 'RecordType', 'DashboardType', 'WorkflowStep', 'Form', 'WorkspaceType', 'Role']) {
       const store = persistence(models[name.toLowerCase()] as Definition);

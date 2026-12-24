@@ -301,6 +301,102 @@ describe('migrate-hook publication', function () {
     await assert.rejects(apply(planFile(), false, false), /SECRET_REVIEW/);
   });
 
+  it('reconstructs touched workflow stages and checks their starting step and permissions', async () => {
+    const source = file('old/config/rdmp-workflow.js');
+    const original = fs.readFileSync(source, 'utf8');
+    fs.writeFileSync(file('base/config/workflow.js'), original.replaceAll("['Researcher']", "['Admin','Librarians']"));
+    fs.writeFileSync(
+      source,
+      "exports.workflow={rdmp:{draft:{config:{workflow:{stageLabel:'Custom'},authorization:{viewRoles:['Researcher'],editRoles:['Researcher']}}}}};"
+    );
+    plan();
+    await apply(planFile(), false, false);
+    const { review } = reviewed(planFile());
+    const { config } = await convert(review);
+    const core = require('@researchdatabox/redbox-core');
+    const draft = verifyConfig(core, review, config).workflow.rdmp.draft;
+    assert.equal(draft.starting, true);
+    assert.deepEqual(draft.config.authorization.viewRoles, ['Researcher', 'Librarians']);
+    assert.deepEqual(draft.config.authorization.editRoles, ['Researcher', 'Librarians']);
+    draft.starting = false;
+    assert.throws(
+      () => verifyConfig(core, review, { workflow: { rdmp: { draft } } }),
+      /WORKFLOW_START_OR_ACCESS_REVIEW/
+    );
+  });
+
+  it('maps a positional v4 Solr field to its v5 name and checks exact ACL fields', async () => {
+    const field = { name: 'full_text', type: 'text_general', indexed: true, stored: false, multiValued: true };
+    const schema = (entry: object) =>
+      'exports.solr=' + JSON.stringify({ cores: { default: { schema: { 'add-field': [entry] } } } }) + ';';
+    fs.writeFileSync(file('base/config/search.js'), schema(field));
+    fs.writeFileSync(file('old/config/search.js'), schema({ type: 'text_en' }));
+    plan();
+    await apply(planFile(), false, false);
+    const { review } = reviewed(planFile());
+    const { config } = await convert(review);
+    const core = require('@researchdatabox/redbox-core');
+    const fields = verifyConfig(core, review, config).solr.cores.default.schema['add-field'];
+    assert.deepEqual(
+      fields.find((f: any) => f.name === 'full_text'),
+      { ...field, type: 'text_en' }
+    );
+    assert.deepEqual(fields[0], core.Config.solr.cores.default.schema['add-field'][0]);
+    fs.writeFileSync(file('old/config/search.js'), schema({ name: 'redbox_acl2_view', type: 'text_en' }));
+    plan();
+    await assert.rejects(apply(planFile(), false, false), /BOOTSTRAP_REVIEW solr.schema/);
+  });
+
+  it('resolves inherited workers for positional concurrency patches and renamed jobs', async () => {
+    const job = {
+      name: 'SolrSearchService-CreateOrUpdateIndex',
+      fnName: 'solrsearchservice.solrAddOrUpdate',
+      options: { lockLifetime: 3000 },
+    };
+    fs.writeFileSync(file('base/config/queue.js'), 'exports.agendaQueue=' + JSON.stringify({ jobs: [job] }) + ';');
+    const core = require('@researchdatabox/redbox-core');
+    const define = sinon.spy(core.AgendaQueueService.Services.AgendaQueue.prototype, 'defineJobs');
+    for (const name of [undefined, 'Client-IndexRecord']) {
+      const patch = {
+        agendaQueue: { jobs: [{ name, options: { concurrency: 3 } }] },
+        solr: { createOrUpdateJobName: name ?? job.name },
+      };
+      fs.writeFileSync(file('old/config/queue.js'), 'module.exports=' + JSON.stringify(patch) + ';');
+      plan();
+      await apply(planFile(), false, false);
+      const { review } = reviewed(planFile());
+      const { config } = await convert(review);
+      const merged = verifyConfig(core, review, config);
+      const worker = merged.agendaQueue.jobs[name ?? job.name];
+      assert.equal(worker.fnName, job.fnName);
+      assert.equal(worker.options.lockLifetime, 3000);
+      assert.equal(worker.options.concurrency, 3);
+      assert(define.called);
+    }
+  });
+
+  it('reconstructs context variable sources and relocates auth array replacement', async () => {
+    fs.writeFileSync(
+      file('base/config/site.js'),
+      "exports.record={customFields:{'@user_name':{source:'request',type:'user',field:'name'}}};exports.auth={default:{active:['local','aaf']}};"
+    );
+    fs.writeFileSync(
+      file('old/config/site.js'),
+      "exports.record={customFields:{'@user_name':{field:'username'}}};exports.auth={_dontMerge:['active'],default:{active:['oidc']}};"
+    );
+    plan();
+    await apply(planFile(), false, false);
+    const { review } = reviewed(planFile());
+    const { config } = await convert(review);
+    const merged = verifyConfig(require('@researchdatabox/redbox-core'), review, config);
+    assert.deepEqual(merged.record.contextVariables['@user_name'], {
+      source: 'request',
+      type: 'user',
+      field: 'username',
+    });
+    assert.deepEqual(merged.brandingConfigurationDefaults.auth.active, ['oidc']);
+  });
+
   it('emits only hook-owned settings across namespaces and keeps the v5 Solr schema intact', async () => {
     const solr = { cores: { default: { options: { host: 'search.institution.edu.au' } } } };
     fs.writeFileSync(
