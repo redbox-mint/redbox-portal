@@ -391,7 +391,10 @@ the portal release explicitly with `--v4-base-version 4.6.1`. The npm version
 can differ from the portal release. Use `--env-names ./names.txt`
 for whitespace-separated variable names such as `sails_appmode__refreshConfiguredDefinitions`.
 Keep values out of that file. The planner checks both the original v4 keys
-and their v5 destinations. For example, moving `record.attachments.stageDir`
+and their v5 destinations. An override conflicts with an emitted value, its
+parent or a descendant. Independent siblings such as worker priority and
+concurrency can coexist. An explicit replacement covers its entire subtree.
+For example, moving `record.attachments.stageDir`
 also checks `record.attachments.file.directory` and the selected staging
 disk's root. Resolve `OVERRIDE_FLIPPED` findings before applying the plan.
 Use `--dry-run --json` for stdout only.
@@ -486,6 +489,11 @@ Test actual save permissions and production startup separately.
 | `views.engine` | `views.extension` | Check the merged EJS extension. Other engines need review |
 
 `NO_V5_READER` identifies a stock setting without a confirmed v5 reader.
+A legacy `vocab.nonAnds` URL needs manual migration to a vocabulary seed or
+import. A matching stock slug can return different entries. Check the actual
+terms before enabling the migrated form. The CLI also blocks unverified
+vocabulary sources such as `vocab.collection`.
+
 Review the setting and any companion hooks that consume it. The CLI omits
 unrelated unused base defaults and blocks explicit overrides. A conflicting
 destination or merge directive also requires review. Upload directory checks

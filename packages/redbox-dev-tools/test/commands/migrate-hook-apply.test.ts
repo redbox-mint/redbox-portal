@@ -1372,6 +1372,91 @@ describe('migrate-hook publication', function () {
     );
   });
 
+  it('blocks legacy vocabulary URLs even when a stock slug satisfies the field lookup', async () => {
+    fs.writeFileSync(
+      file('old/config/vocab.js'),
+      "exports.vocab={nonAnds:{'anzsrc-toa':{url:'https://campus.example/anzsrc-toa.json'}}};"
+    );
+    fs.writeFileSync(
+      file('old/legacy-form-config/title.js'),
+      "module.exports={class:'ANDSVocab',definition:{name:'activity',vocabId:'anzsrc-toa'}};"
+    );
+    const result = plan();
+    assert(!result.findings.some(f => f.code === 'VOCAB_UNKNOWN'));
+    assert(result.findings.some(f => f.code === 'NO_V5_READER' && f.subject === 'vocab.nonAnds' && !f.informational));
+    await assert.rejects(apply(planFile(), true, false), /NO_V5_READER/);
+    const { review } = reviewed(planFile());
+    assert.throws(
+      () => verifyConfig(require('@researchdatabox/redbox-core'), review, { vocab: review.owned.vocab }),
+      /NO_V5_READER vocab.nonAnds/
+    );
+    assert(!fs.existsSync(file('review/manifest.json')));
+  });
+
+  it('blocks unknown source overrides without treating unused snapshot vocabulary URLs as hook settings', async () => {
+    fs.writeFileSync(
+      file('base/config/vocab.js'),
+      "exports.vocab={nonAnds:{unused:{url:'https://legacy.example/unused'}}};"
+    );
+    const source = file('old/config/vocab.js');
+    fs.writeFileSync(source, "exports.vocab={_delete:['nonAnds.unused']};");
+    assert(plan().findings.some(f => f.code === 'NO_V5_READER' && f.subject === 'vocab.nonAnds'));
+    await assert.rejects(apply(planFile(), false, false), /NO_V5_READER/);
+    for (const key of ['collection', 'legacySources']) {
+      fs.writeFileSync(source, 'exports.vocab={' + key + ":{client:{url:'https://legacy.example/client'}}};");
+      assert(plan().findings.some(f => f.code === 'NO_V5_READER' && f.subject === 'vocab.' + key));
+      await assert.rejects(apply(planFile(), false, false), /NO_V5_READER/);
+    }
+    fs.writeFileSync(
+      source,
+      "exports.vocab={external:{places:{method:'get',url:'https://places.example/search?q=${query}'}}};"
+    );
+    plan();
+    await apply(planFile(), false, false);
+    assert(!fs.readFileSync(file('new/src/config/vocab.ts'), 'utf8').includes('unused'));
+  });
+
+  it('allows independent worker options but blocks emitted leaves, their parents and descendants', async () => {
+    fs.copyFileSync(path.join(__dirname, '../resources/hook-migration/v4.6.1-jobs.js'), file('base/config/jobs.js'));
+    fs.writeFileSync(file('old/config/jobs.js'), 'exports.agendaQueue={jobs:[{options:{concurrency:4}}]};');
+    const envNames = file('names');
+    const prefix = 'sails_agendaQueue__jobs__SolrSearchService-CreateOrUpdateIndex__';
+    const inspect = (names: string[]) => {
+      fs.writeFileSync(envNames, names.map(key => prefix + key).join('\n'));
+      const result = planMigration({ ...options(), envNames });
+      publish(result.plan.out, result.reports);
+      return result.plan.findings.filter(f => f.code === 'OVERRIDE_FLIPPED');
+    };
+    assert.deepEqual(inspect(['backend', 'options__priority']), []);
+    await apply(planFile(), false, false);
+    const conflicts = inspect([
+      'options',
+      'options__concurrency',
+      'options__concurrency__nested',
+      'options__lockLimit',
+      'backend',
+    ]);
+    assert.equal(conflicts.length, 4);
+    assert(conflicts.every(f => f.scope?.join('.') === 'agendaQueue.jobs.0' && !f.subject?.endsWith('backend')));
+    await assert.rejects(apply(planFile(), false, false), /OVERRIDE_FLIPPED/);
+  });
+
+  it('matches moved arrays by leaf unless a directive replaces the whole array', () => {
+    const envNames = file('names');
+    fs.writeFileSync(envNames, 'sails_brandingConfigurationDefaults__auth__active__2');
+    for (const replace of [false, true]) {
+      fs.writeFileSync(
+        file('old/config/login.js'),
+        'exports.auth={' + (replace ? "_dontMerge:['active']," : '') + "default:{active:['local']}};"
+      );
+      const result = planMigration({ ...options(), envNames });
+      assert.equal(
+        result.plan.findings.some(f => f.code === 'OVERRIDE_FLIPPED'),
+        replace
+      );
+    }
+  });
+
   it('blocks deployment overrides at either upload destination before publication', async () => {
     const source = file('old/config/uploads.js');
     fs.writeFileSync(source, "exports.record={attachments:{stageDir:'/client/staging'}};");

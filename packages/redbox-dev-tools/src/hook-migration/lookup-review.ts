@@ -5,6 +5,21 @@ import { Input, readJson } from './files';
 import { Config, lookup, object } from './static-config';
 import { seeds } from './seed-inventory';
 
+// FormVocabularyService reads these three provider registries. The client
+// routes and bootstrap switches also have v5 consumers. A matching vocabulary
+// slug alone cannot demonstrate parity with a v4 URL-backed source.
+const supportedVocab = new Set([
+  'queries', 'external', 'services', 'clientUri', 'collectionUri', 'userRootUri',
+  'bootstrapRvaImports', 'bootstrapFigshareImports',
+]);
+
+export function unsupportedVocab(config: Config, replacements: string[][] = []) {
+  const keys = new Set(Object.keys(config.vocab ?? {}));
+  // A delete-only override can disappear from the merged hook object.
+  for (const [root, key] of replacements) if (root === 'vocab' && key) keys.add(key);
+  return [...keys].filter(key => key !== '_dontMerge' && !supportedVocab.has(key));
+}
+
 export function seedTarget(registry: string, id: string, destination?: Set<string>) {
   const file = id + '.json';
   if (registry !== 'namedQuery' && registry !== 'reports') return;

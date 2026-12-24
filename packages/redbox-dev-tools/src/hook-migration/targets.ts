@@ -9,7 +9,13 @@ const schemaLists = new Set(['add-field', 'add-dynamic-field', 'add-field-type']
 // Select by hook ownership, read values from the v4 replay. A registry entry
 // is one definition, even when the hook changed just one of its properties.
 export function migrationTargets(review: Review, core: Runtime) {
-  const defaults = core.Config as unknown as Config;
+  return projectTargets(review, core.Config as unknown as Config);
+}
+
+export function projectTargets(
+  review: { owned: Config; effective: Config; touchedArrays: Map<string, Set<number>> },
+  defaults: Config
+) {
   function project(patch: Value, path: string[]): Value {
     const target = lookup(review.effective, path);
     const key = path.join('.');

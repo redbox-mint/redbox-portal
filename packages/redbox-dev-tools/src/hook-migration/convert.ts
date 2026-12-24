@@ -1,3 +1,4 @@
+import { unsupportedVocab } from './lookup-review';
 import { migrationTargets } from './targets';
 import { Blocked, verifyBootstrap } from './bootstrap';
 import * as path from 'node:path';
@@ -431,6 +432,8 @@ function verifySolrSchemas(cores: Config) {
 // Compare the loader's result with the v4 definitions at their runtime read paths.
 // Run this both before publication and against the compiled hook's registrations.
 export function verifyConfig(core: Runtime, review: Review, config: Config) {
+  const unsupported = unsupportedVocab(config)[0] ?? unsupportedVocab(review.owned)[0];
+  if (unsupported) throw new Blocked('NO_V5_READER vocab.' + unsupported);
   const merged = effectiveConfig(core, config);
   // Check the replay directly, even if an entry went missing from the
   // projection. v5 keys workers by inherited name, not array position.

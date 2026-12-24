@@ -1,4 +1,7 @@
 import { registryGraph } from './registry-graph';
+import { projectTargets } from './targets';
+import { Blocked } from './bootstrap';
+import { solr } from '@researchdatabox/redbox-core/dist/config/solr.config';
 import { storage as storageDefaults } from '@researchdatabox/redbox-core/dist/config/storage.config';
 import { configDestinations, configMoves } from './config-moves';
 import { examples, loadManifest, registryFiles } from './manifest';
@@ -12,10 +15,10 @@ import { checkArrayOverlays } from './array-overlays';
 import { stockRegistries } from './stock-registries';
 import { stockArrays } from './stock-arrays';
 import { seeds } from './seed-inventory';
-import { reviewLookups, seedTarget } from './lookup-review';
+import { reviewLookups, seedTarget, unsupportedVocab } from './lookup-review';
 import { fieldReferences, hasStage, transitionForms } from './references';
 import { hash, inventory, json, readJson, safePath, separate } from './files';
-import { arrayIndex, comparison, dictionary, hasFormSubstitutions, lookup, mergeV4, object, providerCredential, visitValues } from './static-config';
+import { Config, arrayIndex, comparison, dictionary, hasFormSubstitutions, lookup, mergeV4, object, providerCredential, visitValues } from './static-config';
 import { implicitHookName, isExactVersion, renderArchetype, resolveHookVersions, starterFile, starterHashes } from '../templates/hook-archetype';
 
 export interface PlanOptions {
@@ -584,24 +587,28 @@ export function planMigration(options: PlanOptions) {
   graph.includeForms(registeredIds);
   const requiredTypes = new Set(graph.ids('recordtype'));
   const owned = graph.definitions();
+  for (const key of unsupportedVocab(owned, replacements))
+    report('config', 'NO_V5_READER', 1, 'vocab.' + key, ['vocab', key]);
   if (overridesToCheck.length) {
+    // Use the same projection as conversion. Containers do not claim
+    // unrelated siblings. Explicit replacements still own their subtree.
+    let projected: Config = {};
+    try {
+      projected = projectTargets({ owned, effective, touchedArrays }, { solr } as unknown as Config);
+    } catch (error) {
+      if (!(error instanceof Blocked)) throw error;
+      report('config', error.message.split(' ')[0]);
+    }
     const disk = lookup(owned, ['storage', 'stagingDisk']) ?? storageDefaults.stagingDisk ?? 'staging';
     const stagingDisk = () => typeof disk === 'string' ? disk : 'staging';
     for (const [key, target] of Object.entries(configMoves)) {
       if (!target) continue;
       const source = key.split('.');
-      let patch = lookup(owned, source);
-      // Record context variables are emitted as complete definitions,
-      // including fields inherited from the v4 snapshot for each selected ID.
-      if (key === 'record.customFields' && object(patch))
-        patch = Object.fromEntries(Object.keys(patch).map(id => [id, lookup(effective, [...source, id])]));
+      const patch = lookup(projected, source);
       for (const destination of configDestinations(target, stagingDisk)) {
-        // Match only written branches. An unrelated sibling under auth or
-        // another named query can still be configured independently.
         if (patch !== undefined) visitValues(patch, (tail, value) => {
-          const path = [...source, ...tail];
-          if (object(value) && Object.keys(value).length && !Array.isArray(lookup(effective, path))) return;
-          movedPaths.push({ source: path, destination: [...destination, ...tail] });
+          if (value !== null && typeof value === 'object') return;
+          movedPaths.push({ source: [...source, ...tail], destination: [...destination, ...tail] });
         });
         for (const path of replacements) {
           if (!overlaps(source, path)) continue;
@@ -614,13 +621,25 @@ export function planMigration(options: PlanOptions) {
           movedPaths.push({ source, destination });
       }
     }
-    // v4 array indices become worker names under v5's queue registry.
+    // Include inherited leaves that the converter emits. Jobs become a
+    // registry keyed by name, with the name omitted from the definition.
     const jobs = ['agendaQueue', 'jobs'];
-    for (const index of touchedArrays.get(JSON.stringify(jobs)) ?? []) {
+    const positional = Array.isArray(lookup(projected, jobs));
+    if (positional) for (const index of touchedArrays.get(JSON.stringify(jobs)) ?? []) {
       const source = [...jobs, String(index)];
-      const name = lookup(effective, [...source, 'name']);
-      if (typeof name === 'string') movedPaths.push({ source, destination: [...jobs, name.trim()] });
+      const job = lookup(effective, source);
+      if (!object(job) || typeof job.name !== 'string') continue;
+      const { name, ...definition } = job;
+      visitValues(definition, (tail, value) => {
+        if (value !== null && typeof value === 'object') return;
+        movedPaths.push({ source, destination: [...jobs, name.trim(), ...tail] });
+      });
     }
+    visitValues(projected, (parts, value) => {
+      if (value !== null && typeof value === 'object') return;
+      if (positional && overlaps(parts, jobs)) return;
+      movedPaths.push({ source: parts, destination: parts });
+    });
     for (const { file, keys } of overridesToCheck) checkOverride(file, keys);
   }
   for (const id of requiredTypes) for (const registry of ['recordtype', 'workflow']) {
