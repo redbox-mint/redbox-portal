@@ -208,8 +208,22 @@ export function mergeV4(base: Config, source: Config, replaced?: (path: string[]
   merge(base, source, []);
 }
 
-export const sensitive = /password|secret|token|(?:api|private|access)[_-]?key|(?:pw|pwd|pass|passphrase)$|credential/i;
+export const sensitive = /password|secret|token|(?:api|private|access|subscription)[_-]?key|(?:pw|pwd|pass|passphrase)$|credential/i;
 export const credentialHeader = /^(?:(?:proxy[-_]?)?authorization|(?:set[-_]?)?cookie2?|x[-_]?api[-_]?key)$/i;
+// OIDC discovery metadata identifies endpoints and authentication methods.
+// Never exempt a credential merely because its key has a metadata suffix.
+function oauthMetadata(key: string, value: Value) {
+  if (typeof value !== 'string') return false;
+  if (/_(?:endpoint|uri)$/i.test(key)) {
+    try {
+      const url = new URL(value);
+      return ['http:', 'https:'].includes(url.protocol) && !url.username && !url.password && !credentialUrl(value);
+    } catch { return false; }
+  }
+  return /_method$/i.test(key) &&
+    /^(?:none|client_secret_basic|client_secret_post|client_secret_jwt|private_key_jwt|tls_client_auth|self_signed_tls_client_auth)$/.test(value);
+}
+
 function sensitiveParameter(key: string) {
   return sensitive.test(key) || /^(?:key|sig|signature|x-amz-signature|x-goog-signature)$/i.test(key);
 }
@@ -219,7 +233,7 @@ function sensitiveParameter(key: string) {
 export function credentialPath(keys: string[], value: Value) {
   if ((typeof value !== 'string' && typeof value !== 'number') || !String(value).trim()) return false;
   return keys.some((key, i) =>
-    (sensitive.test(key) && !/Field$/i.test(key) &&
+    (sensitive.test(key) && !/Field$/i.test(key) && !oauthMetadata(key, value) &&
       (i === keys.length - 1 || /^credentials?$/i.test(key) || /^\d+$/.test(keys[i + 1]))) ||
     (i > 0 && /headers$/i.test(keys[i - 1]) && credentialHeader.test(key)) ||
     (i >= 4 && keys[i - 4] === 'vocab' && keys[i - 3] === 'external' &&

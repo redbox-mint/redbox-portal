@@ -5,6 +5,7 @@ import { assertJsonSafe } from '../commands/form-config';
 import { migrateHookDependencyContract } from '../hook-dependencies';
 import { hash, json, readJson } from './files';
 import { planMigration } from './plan';
+import { configMoves } from './config-moves';
 import { seeds } from './seed-inventory';
 import { Config, dictionary, lookup, object, visitValues, credentialUrl, credentialPath } from './static-config';
 
@@ -134,6 +135,37 @@ function matchesLeaves(actual: unknown, expected: unknown): boolean {
   );
 }
 
+// Only relocate explicit, audited paths. Do not allow a legacy value to
+// overwrite an independently supplied v5 value or invalidate a merge directive.
+function moveSettings(config: Config, review: Review) {
+  for (const [source, target] of Object.entries(configMoves)) {
+    const parts = source.split('.');
+    const value = lookup(config, parts);
+    if (value === undefined) continue;
+    const [root, property] = parts;
+    const replace = lookup(config, [root, '_dontMerge']);
+    if (Array.isArray(replace) && replace.includes(property)) throw new Blocked('CONFIG_MOVE_REVIEW ' + source);
+    if (target === null) {
+      if (lookup(review.owned, parts) !== undefined) throw new Blocked('NO_V5_READER ' + source);
+      // An unrelated v4 base setting must not be copied into the hook.
+    } else {
+      const dest = target.split('.');
+      if (lookup(config, dest) !== undefined) throw new Blocked('CONFIG_MOVE_CONFLICT ' + source);
+      if (source === 'views.engine' && value !== 'ejs') throw new Blocked('VIEW_ENGINE_REVIEW');
+      if (source === 'record.customFields' && !object(value)) throw new Blocked('CONTEXT_VARIABLE_REVIEW');
+      if (source === 'record.attachments.stageDir' && (typeof value !== 'string' || !value.trim()))
+        throw new Blocked('UPLOAD_DIRECTORY_REVIEW');
+      for (let i = 1; i < dest.length; i++) {
+        const parent = lookup(config, dest.slice(0, i));
+        if (parent !== undefined && !object(parent)) throw new Blocked('CONFIG_MOVE_CONFLICT ' + source);
+      }
+    }
+    const parent = lookup(config, parts.slice(0, -1)) as Config;
+    delete parent[parts.at(-1)!];
+    if (target) set(config, target.split('.'), value);
+  }
+}
+
 function configOf(review: Review, core: Runtime) {
   const { plan, effective, owned } = review;
   const config = dictionary();
@@ -147,13 +179,20 @@ function configOf(review: Review, core: Runtime) {
     if (!object(value) || !Object.hasOwn(core.Config, key)) throw new Blocked('CONFIG_REVIEW ' + key);
     // Controller/action resolution needs the runtime registry introduced in H3.
     if (key === 'routes' && Object.keys(value).length) throw new Blocked('UNRESOLVED_ROUTE');
-    config[key] = key === 'namedQuery' ? { queries: namedQueries(core, value) } : structuredClone(value);
+    config[key] = key === 'namedQuery' ? namedQueries(core, value) : structuredClone(value);
   }
   // v4 replaces at every depth. Replace the complete, reconstructed sibling
   // at the top level so the loader cannot merge an old array tail back in.
   for (const item of plan.contributions)
     for (const [key, property, ...tail] of item.replacedPaths ?? []) {
       if (key === 'namedQuery') throw new Blocked('NAMED_QUERY_MERGE_REVIEW');
+      const changed = [key, property, ...tail].join('.');
+      if (
+        Object.keys(configMoves).some(
+          source => source === changed || source.startsWith(changed + '.') || changed.startsWith(source + '.')
+        )
+      )
+        throw new Blocked('CONFIG_MOVE_REVIEW ' + key);
       const layer = config[key];
       if (!object(layer) || !property) continue;
       if (!Object.hasOwn(layer, property)) {
@@ -173,19 +212,9 @@ function configOf(review: Review, core: Runtime) {
       (auth.defaultBrand !== undefined && auth.defaultBrand !== 'default')
     )
       throw new Blocked('BRAND_AUTH_REVIEW');
-    if (Object.hasOwn(auth, 'default')) {
-      const branding = (config.brandingConfigurationDefaults ??= dictionary());
-      if (
-        !object(auth.default) ||
-        !object(branding) ||
-        Object.hasOwn(branding, 'auth') ||
-        (Array.isArray(auth._dontMerge) && auth._dontMerge.includes('default'))
-      )
-        throw new Blocked('BRAND_AUTH_REVIEW');
-      branding.auth = auth.default;
-      delete auth.default;
-    }
+    if (Object.hasOwn(auth, 'default') && !object(auth.default)) throw new Blocked('BRAND_AUTH_REVIEW');
   }
+  moveSettings(config, review);
   // A service in the scaffold (notably ExampleService) is not a runtime
   // provider. Resolve only methods actually exported by the core registry.
   visitValues(config, (keys, value) => {
@@ -228,14 +257,58 @@ function jobsByName(jobs: unknown): Config {
 
 // getBrand reads the Sails global synchronously. Restore it before returning
 // and omit live brandingAware overrides from this offline verification.
-function readDefaultAuth(core: Runtime, config: Record<string, unknown>) {
+function withConfig<T>(config: Record<string, unknown>, read: () => T) {
   const previous = Object.getOwnPropertyDescriptor(globalThis, 'sails');
   try {
-    Object.defineProperty(globalThis, 'sails', { configurable: true, writable: true, value: { config } });
-    return new core.ConfigService.Services.Config().getBrand('default', 'auth');
+    Object.defineProperty(globalThis, 'sails', {
+      configurable: true,
+      writable: true,
+      value: { config, log: { warn() {} } },
+    });
+    return read();
   } finally {
     if (previous) Object.defineProperty(globalThis, 'sails', previous);
     else Reflect.deleteProperty(globalThis, 'sails');
+  }
+}
+
+// Probe the actual v5 substitution service with distinct request and record
+// values. A successful merge alone cannot detect a field read from the wrong source.
+function verifyContext(core: Runtime, merged: Record<string, any>, definitions: Config) {
+  for (const [id, field] of Object.entries(definitions)) {
+    if (!object(field)) throw new Blocked('CONTEXT_VARIABLE_REVIEW');
+    const { source, type, field: name, parseUrl, searchParams } = field;
+    const marker = 'migration-probe';
+    const request = {
+      session: {},
+      user: {},
+      param: (key: string) => (key === name ? sample : ''),
+      get: (key: string) => (typeof name === 'string' && key === name.toLowerCase() ? sample : ''),
+    };
+    const record = {};
+    const sample = parseUrl
+      ? 'https://migration.invalid/?' + encodeURIComponent(String(searchParams)) + '=' + marker
+      : marker;
+    let expected = parseUrl && !searchParams ? sample : marker;
+    if (name === undefined && (source === 'metadata' || source === 'record') && id === '@' + source) expected = '';
+    else if (
+      typeof name !== 'string' ||
+      !name.trim() ||
+      name.split(/[.[\]]/).some(k => ['__proto__', 'constructor', 'prototype'].includes(k))
+    )
+      throw new Blocked('CONTEXT_VARIABLE_REVIEW');
+    else if (source === 'metadata' || source === 'record')
+      set(record, source === 'metadata' ? 'metadata.' + name : name, marker);
+    else if (source === 'request' && (type === 'user' || type === 'session')) set(request[type], name, sample);
+    else if (source !== 'request' || (type !== 'param' && type !== 'header'))
+      throw new Blocked('CONTEXT_VARIABLE_REVIEW');
+    const values = withConfig(merged, () =>
+      core.ContextVariableUtils.evaluateContextVariables(
+        request as unknown as Parameters<typeof core.ContextVariableUtils.evaluateContextVariables>[0],
+        record
+      )
+    );
+    if (values[id] !== expected) throw new Blocked('CONTEXT_VARIABLE_REVIEW');
   }
 }
 
@@ -243,8 +316,24 @@ function readDefaultAuth(core: Runtime, config: Record<string, unknown>) {
 // Run this both before publication and against the compiled hook's registrations.
 export function verifyConfig(core: Runtime, review: Review, config: Config) {
   const merged = effectiveConfig(core, config);
+  const projected = dictionary();
+  // Auth and named queries have dedicated read-path checks below.
+  for (const key of new Set(Object.keys(configMoves).map(path => path.split('.')[0])))
+    if (key !== 'auth' && key !== 'namedQuery' && object(config[key]))
+      projected[key] = structuredClone(review.effective[key]);
+  moveSettings(projected, review);
+  if (object(review.owned.record)) {
+    const fields = lookup(review.effective, ['record', 'customFields']);
+    if (object(fields)) verifyContext(core, merged, fields);
+    const stage = lookup(review.effective, ['record', 'attachments', 'stageDir']);
+    if (stage !== undefined) {
+      const attachments = merged.record.attachments;
+      if ((attachments.store ?? 'file') !== 'file' || attachments.file?.directory !== stage)
+        throw new Blocked('UPLOAD_DIRECTORY_REVIEW');
+    }
+  }
   for (const key of Object.keys(config)) {
-    const original = (review.effective[key] ?? {}) as Config;
+    const original = (projected[key] ?? review.effective[key] ?? {}) as Config;
     const expected = key === 'namedQuery' ? namedQueries(core, original, merged.namedQuery.queries) : original;
     const replace = lookup(config, [key, '_dontMerge']);
     for (const [name, value] of Object.entries(expected)) {
@@ -252,7 +341,7 @@ export function verifyConfig(core: Runtime, review: Review, config: Config) {
       let actual = merged[key][name];
       let wanted: unknown = value;
       if (key === 'auth' && name === 'default') {
-        actual = readDefaultAuth(core, merged);
+        actual = withConfig(merged, () => new core.ConfigService.Services.Config().getBrand('default', 'auth'));
       } else if (key === 'namedQuery') {
         if (
           !name ||

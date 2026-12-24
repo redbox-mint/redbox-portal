@@ -1,3 +1,4 @@
+import { configMoves } from './config-moves';
 import { examples, loadManifest, registryFiles } from './manifest';
 import { spawnSync } from 'node:child_process';
 import * as fs from 'node:fs';
@@ -549,7 +550,7 @@ export function planMigration(options: PlanOptions) {
     }
     const bootstrap = registry === 'reports' || !!seed;
     const target = seed ?? (bootstrap ? 'bootstrap-data/reports' : 'src/config/' + path[0] + '.ts');
-    const targetPath = bootstrap ? [] : registry === 'namedQuery' ? ['namedQuery', 'queries', id] : scope;
+    const targetPath = bootstrap ? [] : registry === 'namedQuery' ? [...configMoves.namedQuery.split('.'), id] : scope;
     configCandidates.push({ registry, id, scope, target, targetPath, files, consumers, forms: [...forms], counterpart,
       registration: bootstrap ? 'bootstrapData' : 'registerRedboxConfig', inherited: files.some(file => file.startsWith('base/')) });
   }
@@ -563,7 +564,7 @@ export function planMigration(options: PlanOptions) {
   }
   const targets = new Set(data.contributions.map(c => c.target).filter((t): t is string => !!t));
   if (object(data.config.auth) && object(effective.auth) && Object.hasOwn(effective.auth, 'default'))
-    targets.add('src/config/brandingConfigurationDefaults.ts');
+    targets.add('src/config/' + configMoves['auth.default'].split('.')[0] + '.ts');
   for (const registration of configCandidates) {
     if (registration.registration === 'registerRedboxConfig') targets.add(registration.target);
   }

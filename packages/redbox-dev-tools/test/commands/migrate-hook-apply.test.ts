@@ -110,6 +110,8 @@ describe('migrate-hook publication', function () {
     for (const source of [
       'exports.default = {external:{places:{options:{key:"FAKE"}}}};',
       'exports.default = {external:{places:{options:{signature:"FAKE"}}}};',
+      'exports.default = {external:{places:{options:{"subscription-key":"FAKE"}}}};',
+      'exports.default = {external:{places:{url:"https://maps/?subscription-key=FAKE"}}};',
       'exports.default = {nested:[{"api\\u004bey":"FAKE"}]};',
     ]) {
       fs.writeFileSync(file('new/dist/config/vocab.js'), source);
@@ -199,6 +201,82 @@ describe('migrate-hook publication', function () {
     ]) {
       fs.writeFileSync(file('new/dist/config/auth.js'), source);
       assert.throws(check, /PACKAGE_SECRET_REVIEW/);
+    }
+  });
+
+  it('blocks Azure Maps subscription keys in URLs and external options', async () => {
+    for (const props of [
+      "url:'https://atlas.microsoft.com/search?query=${query}&subscription-key=FAKE'",
+      "url:'https://atlas.microsoft.com/search',options:{'subscription-key':'FAKE'}",
+      "url:'https://atlas.microsoft.com/search',options:{'ocp-apim-subscription-key':'FAKE'}",
+    ]) {
+      fs.writeFileSync(file('old/config/places.js'), "exports.vocab={external:{maps:{method:'get'," + props + '}}};');
+      assert(plan().findings.some(f => f.code === 'SECRET_REVIEW'));
+      await assert.rejects(apply(planFile(), false, false), /SECRET_REVIEW/);
+    }
+  });
+
+  it('permits OIDC endpoint metadata and blocks credential values and credential-bearing endpoints', async () => {
+    const write = (props: string) =>
+      fs.writeFileSync(file('old/config/oidc.js'), 'exports.auth={default:{oidc:{opts:{' + props + '}}}};');
+    write("token_endpoint:'https://login.example/token',token_endpoint_auth_method:'client_secret_post'");
+    plan();
+    await apply(planFile(), false, false);
+    for (const props of [
+      "client_secret:'FAKE'",
+      "token_endpoint:'https://login.example/token?key=FAKE'",
+      "token_endpoint_auth_method:'FAKE'",
+      "token_endpoint:'FAKE'",
+    ]) {
+      write(props);
+      assert(plan().findings.some(f => f.code === 'SECRET_REVIEW'));
+      await assert.rejects(apply(planFile(), false, false), /SECRET_REVIEW/);
+    }
+  });
+
+  it('verifies migrated variable substitutions and the effective upload directory', async () => {
+    fs.writeFileSync(
+      file('old/config/record.js'),
+      `exports.record={
+      customFields:{'@campus':{source:'request',type:'session',field:'campus'},
+        '@code':{source:'metadata',field:'project.code'},
+        '@ref':{source:'request',type:'header',field:'referrer',parseUrl:true,searchParams:'rdmp'}},
+      attachments:{stageDir:'/client/staging',path:'/client/upload'}};`
+    );
+    fs.writeFileSync(file('old/config/views.js'), "exports.views={engine:'ejs'};");
+    const core = require('@researchdatabox/redbox-core');
+    const spy = sinon.spy(core.ContextVariableUtils, 'evaluateContextVariables');
+    plan();
+    await apply(planFile(), false, false);
+    const read = (name: string) =>
+      JSON.parse(fs.readFileSync(file('new/src/config/' + name + '.ts'), 'utf8').slice('export default '.length, -2));
+    const record = read('record');
+    assert(!Object.hasOwn(record, 'customFields'));
+    assert.equal(record.contextVariables['@campus'].field, 'campus');
+    assert.deepEqual(record.attachments, { file: { directory: '/client/staging' }, path: '/client/upload' });
+    assert.deepEqual(read('views'), { extension: 'ejs' });
+    assert(spy.called);
+    const { review } = reviewed(planFile());
+    assert.throws(
+      () => verifyConfig(core, review, { record: { ...record, contextVariables: {} } }),
+      /CONTEXT_VARIABLE_REVIEW/
+    );
+    assert.throws(
+      () => verifyConfig(core, review, { record: { ...record, attachments: { stageDir: '/client/staging' } } }),
+      /UPLOAD_DIRECTORY_REVIEW/
+    );
+  });
+
+  it('blocks unread stock settings and conflicting or incompatible destinations', async () => {
+    for (const [source, code] of [
+      ["record={mongodbDisk:'/old'}", /NO_V5_READER/],
+      ["record={attachments:{stageDir:'/stage',file:{directory:'/new'}}}", /CONFIG_MOVE_CONFLICT/],
+      ["record={attachments:{store:'s3',stageDir:'/stage'}}", /UPLOAD_DIRECTORY_REVIEW/],
+      ['vocab={clientCacheExpiry:42}', /NO_V5_READER/],
+    ] as const) {
+      fs.writeFileSync(file('old/config/legacy.js'), 'exports.' + source + ';');
+      plan();
+      await assert.rejects(apply(planFile(), false, false), code);
     }
   });
 

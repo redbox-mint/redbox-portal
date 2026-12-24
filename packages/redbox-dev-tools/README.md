@@ -459,6 +459,22 @@ Add `--integration` for the generated Docker Compose registration tests. Use
 a disposable Docker environment with ports 1500, 27017 and 8983 available.
 Test actual save permissions and production startup separately.
 
+#### Configuration paths checked during migration
+
+| v4.6.1 setting | v5 setting | Verification |
+| --- | --- | --- |
+| `auth.default` | `brandingConfigurationDefaults.auth` | Read via `ConfigService.getBrand` |
+| `namedQuery.<id>` | `namedQuery.queries.<id>` | Inspect the query registry and render supported mappings |
+| `record.customFields` | `record.contextVariables` | Evaluate sample request and record values with `ContextVariableUtils` |
+| `record.attachments.stageDir` | `record.attachments.file.directory` | Check the effective file store and upload directory |
+| `views.engine` | `views.extension` | Check the merged EJS extension. Other engines need review |
+
+`NO_V5_READER` identifies a stock setting without a confirmed v5 reader.
+Review the setting and any companion hooks that consume it. The CLI omits
+unrelated unused base defaults and blocks explicit overrides. A conflicting
+destination or merge directive also requires review. Upload directory checks
+do not test filesystem permissions or migrate existing attachments.
+
 #### Troubleshooting and history
 
 * Default login settings move from `auth.default` to `brandingConfigurationDefaults.auth`.
