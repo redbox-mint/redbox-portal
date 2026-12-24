@@ -491,8 +491,14 @@ do not test filesystem permissions or migrate existing attachments.
 
 * `CORE_DEFAULT_REVIEW` can mean v5 would restore a deleted v4 setting.
   For example, deleting `agendaQueue.jobs` would leave core workers active.
-  Review their schedules before porting the queue. Supported job lists merge
-  by worker name.
+  For a replacement job list, the CLI checks that v5 preserves each v4
+  definition, including omitted schedules and options, and keeps unrelated
+  core workers. Review any worker that v5 would restore by name.
+* For `BOOTSTRAP_SEED_COLLISION`, compare the production JSON files under
+  `bootstrap-data/` with the proposed configuration. Named queries and reports
+  use the filename as their key. Vocabulary slugs can collide across files.
+  Named query files load before config, so the CLI checks the saved definition
+  through the named query service. Resolve conflicts manually and replan.
 * With an explicit merge directory such as `config/site`, the plan lists
   statically resolved JSON and literal CommonJS helpers under `config/` in
   `configDependencies`. Executable helpers still require manual review.
@@ -519,9 +525,6 @@ do not test filesystem permissions or migrate existing attachments.
   matching the legacy manifest stays in the v4 tree. Running `npm install`
   in v5 generates the target lock from its own dependencies. For
   `LOCKFILE_REVIEW`, inspect dependency entries and package version drift.
-* For `CORE_DEFAULT_REVIEW`, check whether a replacement or deletion would
-  discard v5 defaults. The converter merges v4 Agenda jobs by name and checks
-  that the resulting registry includes the core workers and hook jobs.
 * For `SHARED_WORKFLOW_FORM`, compare transition roles and validation operations
   across record types. The converter links each workflow separately and shares
   a form only when the resulting configurations agree.

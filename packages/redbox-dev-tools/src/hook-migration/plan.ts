@@ -284,6 +284,7 @@ export function planMigration(options: PlanOptions) {
     checkArrayOverlays(data.config, image, replacements, report);
   }
   // Capture the matching v4 snapshot before mergeV4 applies hook edits by index.
+  const baseJobs = structuredClone(lookup(effective, ['agendaQueue', 'jobs']));
   const baseRules = structuredClone(lookup(effective, ['auth', 'rules']));
   // Replay the individual files against the base. Directives have already been consumed in data.config.
   const directives: string[][] = [];
@@ -567,7 +568,8 @@ export function planMigration(options: PlanOptions) {
   }
   for (const id of graph.ids('workspacetype')) if (!object(lookup(effective, ['workspacetype', id])))
     report('config', 'MISSING_V4_WORKSPACETYPE', 1, id, ['recordtype', id]);
-  const collisionsWithSeeds = reviewLookups(effective, fields, owners, from, inputs, report);
+  const bootstrapSeeds = reviewLookups(effective, fields, owners, from, inputs, report, to, destinations);
+  const collisionsWithSeeds = bootstrapSeeds.collisions;
   for (const { form, targetStep, references } of fields) {
     for (const [key, id] of Object.entries(references ?? {})) {
       const registry = fieldReferences[key as keyof typeof fieldReferences];
@@ -608,7 +610,7 @@ export function planMigration(options: PlanOptions) {
       (call.kind === registry || (counterpart && ['starting', 'stage', 'workflow'].includes(call.kind))))
       .map(({ file, line, kind }) => ({ file, line, kind }));
     // ReportsService.bootstrapData reads JSON files. There is no reports config shim.
-    const seed = seedTarget(registry, id);
+    const seed = seedTarget(registry, id, bootstrapSeeds.destination);
     if (seed && (lookup(owned, scope) !== undefined || consumers.length)) {
       report('config', 'BOOTSTRAP_SEED_COLLISION', 1, seed, scope);
       collisionsWithSeeds.add(seed);
@@ -902,6 +904,6 @@ export function planMigration(options: PlanOptions) {
     'Example decision with a manual target', json({ id: contributions[0].id, evidence: contributions[0].evidence,
       choice: { action: 'manual', target: 'src/index.ts' } }),
     'Available config keys', registry.join(', '), ''].join('\n');
-  return { plan, markdown, production: data.production, baseRules, ineffectiveDirectives, effective, owned, choices: parsed.data.decisions, reports: { 'plan.json': json(plan), 'plan.md': markdown,
+  return { plan, markdown, production: data.production, bootstrapSeeds, baseJobs, baseRules, ineffectiveDirectives, effective, owned, choices: parsed.data.decisions, reports: { 'plan.json': json(plan), 'plan.md': markdown,
     'decisions.schema.json': json(z.toJSONSchema(schema)), 'decisions.md': guide, ...(!exists ? { 'decisions.json': json(empty) } : {}) } };
 }

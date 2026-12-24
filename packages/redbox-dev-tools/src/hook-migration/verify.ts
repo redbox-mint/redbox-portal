@@ -220,7 +220,7 @@ export async function verify(file: string, scoped: boolean, integration: boolean
       if (!isEqual(forms[id], form)) throw new Blocked('FORM_MISMATCH ' + id);
     const core: Runtime = require('@researchdatabox/redbox-core');
     const merged = verifyConfig(core, review, config);
-    await verifyForms(core, forms, merged);
+    await verifyForms(core, forms, merged, review.bootstrapSeeds);
     await verifyBootstrap(core, review, config, merged, forms);
     verifyPackage(to, build);
     if (integration) {

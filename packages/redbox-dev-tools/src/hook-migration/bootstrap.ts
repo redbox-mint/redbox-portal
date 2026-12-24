@@ -1,3 +1,5 @@
+import { seeds } from './seed-inventory';
+import { basename } from 'node:path';
 import { verifyPathRules } from './path-rules';
 import { isEqual } from 'lodash';
 import { firstValueFrom, of } from 'rxjs';
@@ -265,7 +267,18 @@ export async function verifyBootstrap(
       scope = 'namedQuery';
       if (typeof models.namedquery?.beforeCreate !== 'function') throw new Blocked('BOOTSTRAP_REVIEW ' + scope);
       const service = new core.NamedQueryService.Services.NamedQueryService();
-      Object.defineProperty(service, 'getBootstrapFileOps', { value: () => ({ readdir: async () => [] }) });
+      // Run file-first bootstrap for each migrated name, without letting
+      // unrelated portal seeds or live filesystem changes affect the check.
+      const files = { ...seeds.namedQueries, ...review.bootstrapSeeds.namedQueries };
+      Object.defineProperty(service, 'getBootstrapFileOps', {
+        value: () => ({
+          readdir: async () =>
+            Object.keys(files)
+              .filter(file => Object.hasOwn(settings.namedQuery.queries, file.slice(0, -5)))
+              .map(name => ({ name, isFile: () => true })),
+          readFile: async (file: string) => JSON.stringify(files[basename(file)]),
+        }),
+      });
       for (const name of Object.keys((config.namedQuery as Config).queries ?? {})) {
         scope = 'namedQuery.' + name;
         const definition = merged.namedQuery.queries[name];
@@ -273,7 +286,22 @@ export async function verifyBootstrap(
         settings.namedQuery.queries = { [name]: definition };
         await service.bootstrapData(brand);
         // bootstrapData logs and continues after invalid definitions.
-        if (failed || !stores.get('NamedQuery')!.created.has(name)) throw new Blocked('BOOTSTRAP_REVIEW ' + scope);
+        const expected = lookup(config, ['namedQuery', 'queries', name]) as Config;
+        const saved = await service.getNamedQueryConfig(brand, name);
+        if (
+          failed ||
+          !saved ||
+          saved.source === 'graphql' ||
+          saved.collectionName !== expected.collectionName ||
+          !isEqual(saved.mongoQuery, expected.mongoQuery) ||
+          !isEqual(saved.queryParams, expected.queryParams) ||
+          !isEqual(saved.resultObjectMapping, expected.resultObjectMapping) ||
+          !isEqual(saved.sort, expected.sort ?? []) ||
+          !isEqual(saved.relatedRecordFilters, expected.relatedRecordFilters ?? []) ||
+          saved.expandRelations !== (expected.expandRelations === true) ||
+          (saved.description ?? null) !== (expected.description ?? null)
+        )
+          throw new Blocked('BOOTSTRAP_REVIEW ' + scope);
       }
     }
     if (config.recordtype) {

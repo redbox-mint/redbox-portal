@@ -1,7 +1,7 @@
 import { migrationTargets } from './targets';
 import { Blocked, verifyBootstrap } from './bootstrap';
 import * as path from 'node:path';
-import { cloneDeep, isEqual, isPlainObject, merge, set } from 'lodash';
+import { cloneDeep, isEqual, isPlainObject, set } from 'lodash';
 import type { MigratedWorkflowForm, MigrationOverrides } from '@researchdatabox/redbox-core';
 import { assertJsonSafe } from '../commands/form-config';
 import { migrateHookDependencyContract } from '../hook-dependencies';
@@ -91,13 +91,21 @@ function substitutionReview(id: string) {
 export async function verifyForms(
   core: Runtime,
   forms: Record<string, MigratedWorkflowForm['form']>,
-  merged: Record<string, any>
+  merged: Record<string, any>,
+  bootstrap: Review['bootstrapSeeds']
 ) {
   const { consoleLogger } = require('@researchdatabox/sails-ng-common');
   const offline = core.buildOfflineLookupInventory(
     merged.vocab ?? {},
-    [...Object.keys(seeds.vocabularies), ...(merged.vocab?.bootstrapRvaImports === false ? [] : seeds.rvaRefs)],
-    { namedQueries: merged.namedQuery?.queries, bootstrapDefinitions: seeds.namedQueries }
+    [
+      ...Object.keys(seeds.vocabularies),
+      ...bootstrap.slugs,
+      ...(merged.vocab?.bootstrapRvaImports === false ? [] : seeds.rvaRefs),
+    ],
+    {
+      namedQueries: merged.namedQuery?.queries,
+      bootstrapDefinitions: { ...seeds.namedQueries, ...bootstrap.namedQueries },
+    }
   );
   for (const [id, form] of Object.entries(forms)) {
     try {
@@ -546,14 +554,34 @@ export function verifyConfig(core: Runtime, review: Review, config: Config) {
         }
       } else if (key === 'agendaQueue' && name === 'jobs') {
         const base = jobsByName(core.Config.agendaQueue.jobs ?? {});
-        wanted = merge({}, base, jobsByName(value));
+        const workers = jobsByName(value);
+        const replaced = review.plan.contributions.some(item =>
+          item.replacedPaths?.some(parts => parts.length === 2 && parts[0] === 'agendaQueue' && parts[1] === 'jobs')
+        );
+        // v4 replacement removes omitted options and schedules. Compare
+        // whole worker definitions, preserving only unrelated v5 workers.
+        // Positional patches may still inherit additional v5 defaults.
+        if (!object(actual)) throw new Blocked('CONFIG_PARITY agendaQueue.jobs');
+        if (replaced && review.baseJobs !== undefined)
+          for (const id of Object.keys(jobsByName(review.baseJobs)))
+            if (!Object.hasOwn(workers, id) && Object.hasOwn(actual, id))
+              throw new Blocked('CORE_DEFAULT_REVIEW agendaQueue.jobs.' + id);
+        for (const [id, worker] of Object.entries(workers))
+          if (!(replaced ? isEqual(actual[id], worker) : matchesLeaves(actual[id], worker)))
+            throw new Blocked('CONFIG_PARITY agendaQueue.jobs.' + id);
+        for (const [id, worker] of Object.entries(base))
+          if (!Object.hasOwn(workers, id) && !isEqual(actual[id], worker))
+            throw new Blocked('CORE_DEFAULT_REVIEW agendaQueue.jobs.' + id);
+        if (Object.keys(actual).some(id => !Object.hasOwn(workers, id) && !Object.hasOwn(base, id)))
+          throw new Blocked('CONFIG_PARITY agendaQueue.jobs');
+        continue;
       } else if (key === 'auth' && name === 'rules') {
         // Check the emitted hook rules here. Bootstrap
         // checks effective access after v5 adds its own grants.
         actual = lookup(config, ['auth', 'rules']);
         if (!Array.isArray(value) || !Array.isArray(merged.auth.rules)) throw new Blocked('AUTH_RULE_REVIEW');
       }
-      const exact = replacing || (key === 'agendaQueue' && name === 'jobs') || (key === 'auth' && name === 'rules');
+      const exact = replacing || (key === 'auth' && name === 'rules');
       if (!(exact ? isEqual(actual, wanted) : matchesLeaves(actual, wanted)))
         throw new Blocked('CONFIG_PARITY ' + key + '.' + name);
     }
@@ -680,7 +708,7 @@ export async function convert(review: Review) {
   // module. Only generated source needs the legacy template/secret scan.
   const registry: typeof emitted = Object.create(null);
   for (const { id, core: alias } of plan.registrations) registry[id] = alias ? core.FormConfigExports[id] : emitted[id];
-  await verifyForms(core, registry, merged);
+  await verifyForms(core, registry, merged, review.bootstrapSeeds);
   await verifyBootstrap(core, review, config, merged, registry);
   if (plan.registrations.some(r => r.core))
     imports.push("import { FormConfigExports as CoreForms } from '@researchdatabox/redbox-core';");

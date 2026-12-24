@@ -56,6 +56,80 @@ describe('migrate-hook publication', function () {
     );
   }
 
+  it('blocks replaced worker schedules and options refilled by v5 core defaults', async () => {
+    const source = fs.readFileSync(path.join(__dirname, '../resources/hook-migration/v4.6.1-jobs.js'), 'utf8');
+    fs.writeFileSync(file('base/config/jobs.js'), source);
+    for (const [key, pattern] of [
+      ['MoveCompletedJobsToHistory', /schedule:\s*\{[^}]+\}/],
+      ['SolrSearchService-CreateOrUpdateIndex', /lockLimit: 1,/],
+    ] as const) {
+      fs.writeFileSync(file('old/config/jobs.js'), source.replace(pattern, ''));
+      plan();
+      await assert.rejects(apply(planFile(), false, false), new RegExp('CONFIG_PARITY agendaQueue.jobs.' + key));
+      assert(!fs.existsSync(file('review/manifest.json')));
+    }
+  });
+
+  it('rejects a worker removed by a whole-list replacement when core would restore it', async () => {
+    fs.copyFileSync(path.join(__dirname, '../resources/hook-migration/v4.6.1-jobs.js'), file('base/config/jobs.js'));
+    fs.writeFileSync(file('old/config/jobs.js'), "exports.agendaQueue={_dontMerge:['jobs'],jobs:[]};");
+    plan();
+    await assert.rejects(apply(planFile(), false, false), /CORE_DEFAULT_REVIEW agendaQueue.jobs/);
+  });
+
+  it('checks the persisted file-first query and protects the destination seed', async () => {
+    const query = (type: string) => ({
+      collectionName: 'record',
+      mongoQuery: { 'metaMetadata.type': type },
+      queryParams: {},
+      resultObjectMapping: { title: 'Title' },
+    });
+    fs.writeFileSync(
+      file('old/config/query.js'),
+      'exports.namedQuery=' + JSON.stringify({ campusRecords: query('rdmp') }) + ';'
+    );
+    plan();
+    const { review } = reviewed(planFile());
+    const { config, emitted } = await convert(review);
+    const core = require('@researchdatabox/redbox-core');
+    const merged = verifyConfig(core, review, config);
+    const seed = 'bootstrap-data/namedqueries/campusRecords.json';
+    const target = file('new/' + seed);
+    fs.mkdirSync(path.dirname(target), { recursive: true });
+    const human = JSON.stringify(query('dataRecord'));
+    fs.writeFileSync(target, human);
+    const result = plan();
+    assert(result.findings.some(f => f.code === 'BOOTSTRAP_SEED_COLLISION' && f.subject === seed));
+    assert.equal(result.operations.find(op => op.file === seed)?.action, 'conflict');
+    await assert.rejects(apply(planFile(), true, false), /BOOTSTRAP_SEED_COLLISION/);
+    assert.equal(fs.readFileSync(target, 'utf8'), human);
+    const conflict = planMigration(options());
+    await assert.rejects(
+      verifyBootstrap(core, conflict, config, merged, emitted),
+      /BOOTSTRAP_REVIEW namedQuery.campusRecords/
+    );
+    conflict.bootstrapSeeds.namedQueries['campusRecords.json'] = query('rdmp');
+    await verifyBootstrap(core, conflict, config, merged, emitted);
+  });
+
+  it('flags destination report names, vocabulary slugs and manifests that collide with portal seeds', async () => {
+    const files = [
+      'reports/rdmpRecords.json',
+      'vocabularies/client.json',
+      'vocabularies/rva-imports.json',
+      'vocabularies/figshare-imports.json',
+    ];
+    for (const name of files) {
+      const dest = file('new/bootstrap-data/' + name);
+      fs.mkdirSync(path.dirname(dest), { recursive: true });
+      fs.writeFileSync(dest, JSON.stringify({ name: 'Client', slug: 'anzsrc-toa' }));
+    }
+    const result = plan();
+    for (const name of files)
+      assert.equal(result.operations.find(op => op.file === 'bootstrap-data/' + name)?.action, 'conflict');
+    await assert.rejects(apply(planFile(), false, false), /BOOTSTRAP_SEED_COLLISION/);
+  });
+
   it('blocks deletion of the v4 worker registry when the v5 loader restores core jobs', async () => {
     fs.copyFileSync(path.join(__dirname, '../resources/hook-migration/v4.6.1-jobs.js'), file('base/config/jobs.js'));
     fs.writeFileSync(file('old/config/jobs.js'), "exports.agendaQueue={_delete:['jobs']};");

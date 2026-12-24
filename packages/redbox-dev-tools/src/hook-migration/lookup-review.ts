@@ -5,10 +5,12 @@ import { Input, readJson } from './files';
 import { Config, lookup, object } from './static-config';
 import { seeds } from './seed-inventory';
 
-export function seedTarget(registry: string, id: string) {
+export function seedTarget(registry: string, id: string, destination?: Set<string>) {
   const file = id + '.json';
-  if (registry === 'namedQuery' && Object.hasOwn(seeds.namedQueries, file)) return 'bootstrap-data/namedqueries/' + file;
-  if (registry === 'reports' && seeds.reports.includes(file)) return 'bootstrap-data/reports/' + file;
+  if (registry !== 'namedQuery' && registry !== 'reports') return;
+  const target = 'bootstrap-data/' + (registry === 'namedQuery' ? 'namedqueries' : 'reports') + '/' + file;
+  const stock = registry === 'namedQuery' ? Object.hasOwn(seeds.namedQueries, file) : seeds.reports.includes(file);
+  if (stock || destination?.has(target)) return target;
 }
 
 // The offline validator checks lookup bindings. Also require the inputs
@@ -27,20 +29,34 @@ function completeQuery(alias: unknown) {
 }
 
 export function reviewLookups(config: Config, fields: ReturnType<typeof fieldsOf>, owners: Map<string, Set<string>>,
-  from: string, inputs: Input[], report: Report) {
+  from: string, inputs: Input[], report: Report, to: string, destinations: Input[]) {
   const definitions = Object.assign(Object.create(null), seeds.namedQueries);
   const vocabularyIds = new Set(Object.keys(seeds.vocabularies));
   const collisions = new Set<string>();
-  for (const input of inputs) {
+  const files = new Set<string>();
+  const destination = new Set<string>();
+  const namedQueries: Record<string, unknown> = Object.create(null);
+  const slugs = new Set<string>();
+  for (const [root, entries] of [[from, inputs], [to, destinations]] as const) for (const input of entries) {
     const match = /^bootstrap-data\/(namedqueries|reports|vocabularies)\/([^/]+)\.json$/.exec(input.file);
     if (!input.hash || !match) continue;
     const [, directory, id] = match;
     const file = id + '.json';
-    const value = readJson(path.join(from, input.file));
+    const value = readJson(path.join(root, input.file));
+    if (root === to) {
+      destination.add(input.file);
+      if (directory === 'namedqueries') namedQueries[file] = value;
+    }
     if (directory === 'namedqueries') definitions[file] = value;
-    if (directory === 'vocabularies' && typeof value?.slug === 'string') vocabularyIds.add(value.slug);
-    if (directory === 'vocabularies' ? seeds.vocabularyFiles.includes(file) || Object.hasOwn(seeds.vocabularies, value?.slug)
-      : seedTarget(directory === 'reports' ? 'reports' : 'namedQuery', id)) {
+    const slug = directory === 'vocabularies' && typeof value?.slug === 'string' ? value.slug.trim() : undefined;
+    const duplicate = files.has(input.file) || (slug && vocabularyIds.has(slug));
+    files.add(input.file);
+    if (slug) {
+      vocabularyIds.add(slug);
+      if (root === to) slugs.add(slug);
+    }
+    if (duplicate || (directory === 'vocabularies' ? seeds.vocabularyFiles.includes(file) || seeds.rvaRefs.includes(slug)
+      : seedTarget(directory === 'reports' ? 'reports' : 'namedQuery', id))) {
       collisions.add(input.file);
       report(input.file, 'BOOTSTRAP_SEED_COLLISION');
     }
@@ -66,7 +82,7 @@ export function reviewLookups(config: Config, fields: ReturnType<typeof fieldsOf
         const alias = lookup(entries, [id]);
         if (!completeQuery(alias)) codes.push('MISSING_V4_DEFINITION');
         const target = lookup(entries, [id, 'databaseQuery', 'queryName']);
-        if (typeof target === 'string' && seedTarget('namedQuery', target) && object(config.namedQuery) &&
+        if (typeof target === 'string' && seedTarget('namedQuery', target, destination) && object(config.namedQuery) &&
             Object.hasOwn(config.namedQuery, target)) codes.push('BOOTSTRAP_SEED_COLLISION');
       }
       return codes;
@@ -90,5 +106,5 @@ export function reviewLookups(config: Config, fields: ReturnType<typeof fieldsOf
       }
     }
   }
-  return collisions;
+  return { collisions, destination, namedQueries, slugs };
 }
