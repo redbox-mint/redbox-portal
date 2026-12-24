@@ -413,8 +413,9 @@ The `config` group includes the package, linked workflow forms, registration
 functions and their tests. Those files change together. The converter accepts
 literal data and never imports legacy modules. It blocks custom lifecycle code,
 ambiguous collisions, unresolved lookups, manual replacements and unsupported
-form rules. Port those separately. For a hook with independent development or
-presentation files use `--only config` on both apply and verify. This scope
+form rules. Port those separately. For independent development files, presentation
+assets, root documentation and ignore files, use `--only config` on both apply
+and verify. Those files stay in the inventory for review. This scope
 does not verify those files, data compatibility or production readiness.
 
 #### Worked example
@@ -488,6 +489,11 @@ do not test filesystem permissions or migrate existing attachments.
   also flags long, high-entropy query values on external URLs, even under
   unfamiliar names. Runtime placeholders, UUIDs and structured search expressions
   are excluded from entropy scoring. Use private deployment configuration for secrets.
+* For `BOOTSTRAP_REVIEW auth.rules`, compare the effective v4 grants with the
+  inherited v5 policy. Verification checks read and write decisions for each
+  role on matching paths. Resolve conflicting grants before publishing.
+  Replacing the whole list can remove protections for new v5 routes. Existing
+  database rules still require a separate upgrade review.
 * For `BOOTSTRAP_REVIEW`, inspect the reported seed in the merged configuration.
   Apply and verify run the installed core's fresh-install bootstrap services
   with in-memory persistence for database queries, record types, workflows,

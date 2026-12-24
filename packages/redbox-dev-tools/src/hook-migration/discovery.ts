@@ -45,7 +45,12 @@ export function registryKeys() {
   throw Error('Cannot identify installed core Config keys');
 }
 
-function groupFor(file: string) {
+const inDirectory = (file: string, dir: string) => file.startsWith(dir + '/');
+
+function groupFor(file: string, directories: string[]) {
+  if (directories.some(dir => inDirectory(file, dir))) return file.startsWith('form-config/') ? 'forms' : 'config';
+  if (/^(?:readme|licen[sc]e|changelog|changes|notice|authors|contributing|code_of_conduct|security)(?:[-_][\w-]+)?(?:\.(?:md|markdown|txt|rst|adoc))?$/i.test(file)) return 'repository';
+  if (/^\.(?:gitignore|gitattributes|npmignore|editorconfig|dockerignore|prettierignore|eslintignore)$/.test(file)) return 'repository';
   if (/^(test|tests|support)\//.test(file)) return 'development';
   if (/classification|question-tree/i.test(file)) return 'classification';
   if (/form-config\//.test(file)) return 'forms';
@@ -219,9 +224,12 @@ export function discover(root: string, inputs: Input[], report: Report, base = f
   const layers: Config[] = [];
   const environment = new Map<string, Config>();
 
-  for (const file of files) {
+  // Resolve the entry's merge directories before classifying any file,
+  // including directories that sort before the entry.
+  const ordered = entryFile ? [entryFile, ...[...files].filter(file => file !== entryFile)] : files;
+  for (const file of ordered) {
     if (base && !/^(config|form-config)\//.test(file)) continue;
-    const group = file === entryFile ? 'code' : groupFor(file);
+    const group = file === entryFile ? 'code' : groupFor(file, explicitMerge ? directories : defaults);
     const info = modules.get(file);
     const refs = new Set<string>();
     const portalMerges = new Set<string>();
@@ -388,7 +396,7 @@ export function discover(root: string, inputs: Input[], report: Report, base = f
   for (const dir of directories) {
     // inventory() already visits sorted directory entries depth first, as walkDirSync did in v4.
     for (const file of files) {
-      if (!file.startsWith(dir + '/')) continue;
+      if (!inDirectory(file, dir)) continue;
       if (base && (/^config\/(?:env|locales)\//.test(file) || environment.has(file) ||
           !/\.(?:js|json)$/.test(file) || file.split('/').some(part => part.startsWith('.')))) continue;
       order.push(file);

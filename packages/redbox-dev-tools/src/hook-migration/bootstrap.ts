@@ -1,3 +1,4 @@
+import { verifyPathRules } from './path-rules';
 import { firstValueFrom, of } from 'rxjs';
 import type { Runtime } from './convert';
 import type { Config } from './static-config';
@@ -109,6 +110,19 @@ export async function verifyBootstrap(core: Runtime, config: Config, merged: Rec
       const store = persistence(models[name.toLowerCase()] as Definition);
       stores.set(name, store);
       install(name, store);
+    }
+    const rules = (config.auth as Config | undefined)?.rules;
+    if (rules !== undefined) {
+      scope = 'auth.rules';
+      if (!Array.isArray(rules)) throw Error('Invalid rules');
+      await verifyPathRules(
+        core,
+        rules as unknown as typeof core.Config.auth.rules,
+        merged.auth.rules,
+        merged.auth.roles.map((role: { name: string }) => role.name),
+        brand,
+        install
+      );
     }
     if (config.namedQuery) {
       scope = 'namedQuery';

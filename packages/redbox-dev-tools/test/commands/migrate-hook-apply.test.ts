@@ -785,6 +785,61 @@ describe('migrate-hook publication', function () {
     assert(fs.existsSync(file('new/src/api/controllers/ExampleController.ts')));
   });
 
+  it('blocks inherited read and write grants absent from the effective v4 policy', async () => {
+    const userFind = '/:branding/:portal/user/find(/*)';
+    const base = { path: userFind, role: 'Researcher', can_read: true };
+    fs.writeFileSync(file('base/config/auth.js'), 'exports.auth=' + JSON.stringify({ rules: [base] }) + ';');
+    for (const rule of [
+      { role: 'Librarians' },
+      { path: '/:branding/:portal/record(/*)', role: 'Researcher', can_update: false, can_read: true },
+      { path: '/:branding/:portal/user(/*)', role: 'Librarians', can_read: true },
+    ]) {
+      fs.writeFileSync(file('old/config/auth.js'), 'exports.auth=' + JSON.stringify({ rules: [rule] }) + ';');
+      plan();
+      await assert.rejects(apply(planFile(), false, false), /BOOTSTRAP_REVIEW auth.rules/);
+      assert(!fs.existsSync(file('review/manifest.json')));
+    }
+    fs.writeFileSync(file('old/config/auth.js'), 'exports.auth=' + JSON.stringify({ rules: [base] }) + ';');
+    plan();
+    await apply(planFile(), false, false);
+  });
+
+  it('classifies explicit merge directories before inventorying their files', async () => {
+    fs.writeFileSync(
+      file('old/index.js'),
+      "ConfigService.mergeHookConfig('client', sails.config, ['config','client-config']);"
+    );
+    fs.mkdirSync(file('old/client-config'));
+    fs.writeFileSync(file('old/client-config/settings.js'), 'exports.appmode={clientFlag:true};');
+    const result = plan();
+    assert(result.mergeOrder.includes('client-config/settings.js'));
+    assert(!result.findings.some(f => f.code === 'UNCLASSIFIED_FILE'));
+    assert(result.contributions.filter(c => c.file === 'client-config/settings.js').every(c => c.group === 'config'));
+    await apply(planFile(), false, false);
+    assert.match(fs.readFileSync(file('new/src/config/appmode.ts'), 'utf8'), /clientFlag/);
+  });
+
+  it('retains repository metadata for review without blocking only config', async () => {
+    const files = [
+      '.gitignore',
+      '.npmignore',
+      '.editorconfig',
+      '.gitattributes',
+      'README.md',
+      'LICENSE',
+      'CHANGELOG.rst',
+    ];
+    for (const name of files) fs.writeFileSync(file('old/' + name), 'review');
+    const result = plan();
+    for (const name of files) assert(result.contributions.some(c => c.file === name && c.group === 'repository'));
+    await assert.rejects(apply(planFile(), false, false), /UNSUPPORTED_REPOSITORY/);
+    await apply(planFile(), true, false);
+    assert(fs.existsSync(file('new/src/config/recordtype.ts')));
+    fs.writeFileSync(file('old/README.js'), 'run();');
+    plan();
+    await assert.rejects(apply(planFile(), true, false), /UNCLASSIFIED_FILE/);
+  });
+
   it('compares normalized job maps and appended auth rules', async () => {
     fs.writeFileSync(file('base/config/jobs.js'), 'exports.agendaQueue={jobs:[]};exports.auth={rules:[]};');
     fs.writeFileSync(

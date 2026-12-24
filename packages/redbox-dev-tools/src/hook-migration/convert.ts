@@ -1,6 +1,6 @@
 import { Blocked, verifyBootstrap } from './bootstrap';
 import * as path from 'node:path';
-import { isEqual, merge, set, uniqWith } from 'lodash';
+import { isEqual, merge, set } from 'lodash';
 import type { MigratedWorkflowForm, MigrationOverrides } from '@researchdatabox/redbox-core';
 import { assertJsonSafe } from '../commands/form-config';
 import { migrateHookDependencyContract } from '../hook-dependencies';
@@ -31,7 +31,7 @@ export function blockers({ plan, choices, production }: Review, scoped: boolean)
       .filter(
         c =>
           !production.has(c.file) &&
-          ['development', 'assets', 'views', 'locales', 'language-defaults'].includes(c.group)
+          ['development', 'assets', 'views', 'locales', 'language-defaults', 'repository'].includes(c.group)
       )
       .map(c => c.file)
   );
@@ -427,8 +427,11 @@ export function verifyConfig(core: Runtime, review: Review, config: Config) {
       } else if (key === 'agendaQueue' && name === 'jobs') {
         const base = replacing ? {} : jobsByName(core.Config.agendaQueue.jobs ?? {});
         wanted = merge({}, base, jobsByName(value));
-      } else if (key === 'auth' && name === 'rules' && Array.isArray(value) && !replacing) {
-        wanted = uniqWith([...(core.Config.auth.rules ?? []), ...value], isEqual);
+      } else if (key === 'auth' && name === 'rules') {
+        // The emitted rules must be the reconstructed v4 list. Bootstrap
+        // checks effective access after v5 adds its own grants.
+        actual = lookup(config, ['auth', 'rules']);
+        if (!Array.isArray(value) || !Array.isArray(merged.auth.rules)) throw new Blocked('AUTH_RULE_REVIEW');
       }
       const exact = replacing || (key === 'agendaQueue' && name === 'jobs') || (key === 'auth' && name === 'rules');
       if (!(exact ? isEqual(actual, wanted) : matchesLeaves(actual, wanted)))
