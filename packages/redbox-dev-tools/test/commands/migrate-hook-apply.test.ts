@@ -1,5 +1,6 @@
 import { strict as assert } from 'node:assert';
 import * as fs from 'node:fs';
+import { spawnSync } from 'node:child_process';
 import * as os from 'node:os';
 import * as path from 'node:path';
 import * as sinon from 'sinon';
@@ -326,38 +327,95 @@ describe('migrate-hook publication', function () {
     }
   });
 
-  it('renders the v4 associated-RDMP anchor through the v5 client form service', async () => {
-    const anchor = {
-      class: 'AnchorOrButton',
-      viewOnly: true,
-      definition: {
-        label: '@dmp-associated-rdmp-link',
-        value: '/@branding/@portal/record/view/@metadata[rdmp.oid]',
-        cssClasses: 'btn',
-        controlType: 'anchor',
-        visible: '@metadata[rdmp.oid]',
-        skip: '@metadata[rdmp.oid]',
-      },
-      variableSubstitutionFields: ['value', 'visible'],
-    };
-    fs.writeFileSync(file('old/legacy-form-config/title.js'), 'module.exports=' + JSON.stringify(anchor) + ';');
-    const core = require('@researchdatabox/redbox-core');
-    const spy = sinon.spy(core.FormsService.Services.Forms.prototype, 'buildClientFormConfig');
-    plan();
+  for (const [scenario, definition, roles] of [
+    ['workspace edit', { value: '/@branding/@portal/record/edit/@oid?rdmp=@metadata[rdmpOid]' }, []],
+    ['workspace Cancel', { value: '/default/rdmp/record/edit/@referrer_rdmp?focusTabId=workspaces' }, []],
+    [
+      'conditional associated RDMP',
+      { value: '/record/view/', visible: '@metadata[rdmp.oid]', skip: '@metadata[rdmp.oid]' },
+      [],
+    ],
+    ['custom-role workflow', { value: '/record/view/@record[workflow.stage]' }, ['DataManager']],
+  ] as const) {
+    it('reports ' + scenario + ' substitutions before converting linked forms', async () => {
+      const anchor = {
+        class: 'AnchorOrButton',
+        roles,
+        viewOnly: true,
+        definition: { ...definition, controlType: 'anchor' },
+      };
+      fs.writeFileSync(file('old/legacy-form-config/title.js'), 'module.exports=' + JSON.stringify(anchor) + ';');
+      const before = inventory(file('new'));
+      const result = plan();
+      assert.deepEqual(
+        result.findings
+          .filter(f => f.code === 'FORM_SUBSTITUTION_REVIEW')
+          .map(f => f.subject)
+          .sort(),
+        ['draft', 'review']
+      );
+      assert(
+        result.contributions.some(
+          c => c.subject === 'form' && c.action === 'review' && c.reasons.includes('FORM_SUBSTITUTION_REVIEW')
+        )
+      );
+      await assert.rejects(apply(planFile(), true, false), /FORM_SUBSTITUTION_REVIEW draft.*H4.*decisions\.md/);
+      assert.deepEqual(inventory(file('new')), before);
+      assert(!fs.existsSync(file('review/manifest.json')));
+    });
+  }
+
+  it('flags stock v4.6.1 data-record and workspace forms for presentation review', function () {
+    const forms = ['dataRecord-1.0-draft', 'existing-locations-workspace-1.0-draft'];
+    for (const id of forms) {
+      const stock = spawnSync('git', ['show', 'v4.6.1:form-config/' + id + '.js'], { encoding: 'utf8' });
+      if (stock.status !== 0) return this.skip();
+      fs.writeFileSync(file('old/legacy-form-config/' + id + '.js'), stock.stdout);
+    }
+    fs.writeFileSync(
+      file('old/config/form.js'),
+      "exports.form={forms:{draft:require('../legacy-form-config/" +
+        forms[0] +
+        "'),review:require('../legacy-form-config/" +
+        forms[1] +
+        "')}};"
+    );
+    assert.deepEqual(
+      plan()
+        .findings.filter(f => f.code === 'FORM_SUBSTITUTION_REVIEW')
+        .map(f => f.subject)
+        .sort(),
+      ['draft', 'review']
+    );
+  });
+
+  it('checks other substitution tokens and templates while retaining plain forms', async () => {
+    for (const value of [
+      '@user_email',
+      '@branding',
+      '@portal',
+      '@oid',
+      '@campus_code',
+      '<%= metadata.title %>',
+      '<% if (record) { %>',
+      '${metadata.title}',
+    ]) {
+      fs.writeFileSync(
+        file('old/legacy-form-config/title.js'),
+        'module.exports=' + JSON.stringify({ class: 'TextField', definition: { name: 'title', value } }) + ';'
+      );
+      assert(
+        plan().findings.some(f => f.code === 'FORM_SUBSTITUTION_REVIEW'),
+        value
+      );
+    }
+    fs.writeFileSync(
+      file('old/legacy-form-config/title.js'),
+      "module.exports={class:'TextField',definition:{name:'title',label:'Contact help@example.org'}};"
+    );
+    assert(!plan().findings.some(f => f.code === 'FORM_SUBSTITUTION_REVIEW'));
     await apply(planFile(), false, false);
-    assert(spy.called);
-    const output = fs.readFileSync(file('new/src/form-config/draft.ts'), 'utf8');
-    assert.match(output, /formData.rdmp.oid/);
-    assert(!output.includes('@metadata['));
-    anchor.definition.value = '/@branding/@portal/record/edit/@oid?rdmp=@metadata[rdmpOid]';
-    fs.writeFileSync(file('old/legacy-form-config/title.js'), 'module.exports=' + JSON.stringify(anchor) + ';');
-    plan();
-    await apply(planFile(), false, false);
-    assert.match(fs.readFileSync(file('new/src/form-config/draft.ts'), 'utf8'), /formData.rdmpOid/);
-    anchor.definition.value = '/@branding/@portal/record/view/@record[private.value]';
-    fs.writeFileSync(file('old/legacy-form-config/title.js'), 'module.exports=' + JSON.stringify(anchor) + ';');
-    plan();
-    await assert.rejects(apply(planFile(), false, false), /FORM_LOOKUP_REVIEW/);
+    assert(fs.existsSync(file('new/src/form-config/draft.ts')));
   });
 
   it('blocks unread stock settings and conflicting or incompatible destinations', async () => {

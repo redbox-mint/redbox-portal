@@ -486,9 +486,13 @@ do not test filesystem permissions or migrate existing attachments.
   so keep API keys out of those options too. Use private deployment configuration.
 * For `STAGING_DISK_REVIEW`, check that the staging disk exists, uses the
   filesystem driver and is separate from the primary disk.
-* For `FORM_LOOKUP_REVIEW`, inspect bracketed record references. The converter
-  renders supported metadata and workflow links with a sample record through
-  the v5 client form service. Other references require manual conversion.
+* `FORM_SUBSTITUTION_REVIEW` identifies a form that needs manual presentation
+  migration in H4. H2 blocks the linked group before publication for legacy
+  substitutions, including `@metadata[...]`, `@record[...]`, user, referrer,
+  branding and custom tokens, substitution declarations and lodash/EJS templates.
+  Check links, redirects and visibility with actual client controls, both with
+  and without the related record, for each permitted role. A field override
+  cannot waive this check.
 * For `LEGACY_TEMPLATE_REVIEW`, port remaining lodash or EJS templates manually.
   Dashboard templates containing `<%` cannot be published as Handlebars.
 * For `NAMED_QUERY_TEMPLATE_REVIEW`, inspect each mapping and parameter template.

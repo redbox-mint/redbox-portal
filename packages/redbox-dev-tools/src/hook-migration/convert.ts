@@ -1,5 +1,4 @@
 import * as path from 'node:path';
-import Handlebars from 'handlebars';
 import { isEqual, merge, set, uniqWith } from 'lodash';
 import type { MigratedWorkflowForm, MigrationOverrides } from '@researchdatabox/redbox-core';
 import { assertJsonSafe } from '../commands/form-config';
@@ -8,7 +7,16 @@ import { hash, json, readJson } from './files';
 import { planMigration } from './plan';
 import { configMoves } from './config-moves';
 import { seeds } from './seed-inventory';
-import { Config, dictionary, lookup, object, visitValues, credentialUrl, credentialPath } from './static-config';
+import {
+  Config,
+  dictionary,
+  hasFormSubstitutions,
+  lookup,
+  object,
+  visitValues,
+  credentialUrl,
+  credentialPath,
+} from './static-config';
 
 export type Review = ReturnType<typeof planMigration>;
 export type Runtime = typeof import('@researchdatabox/redbox-core');
@@ -31,7 +39,9 @@ export function blockers({ plan, choices, production }: Review, scoped: boolean)
         !informational.includes(f.code) &&
         !(scoped && independent.has(f.file) && !f.scope && !['SECRET_REVIEW', 'UNSAFE_SOURCE'].includes(f.code))
     )
-    .map(f => f.code + ' ' + f.file);
+    .map(f =>
+      f.code === 'FORM_SUBSTITUTION_REVIEW' ? substitutionReview(f.subject ?? f.file) : f.code + ' ' + f.file
+    );
   const covered = new Set([
     ...plan.mergeOrder,
     ...plan.registrations.flatMap(r => r.dependencies),
@@ -66,93 +76,8 @@ export function effectiveConfig(core: Runtime, config: Config) {
   return result;
 }
 
-const legacyLookup = /@(?:metadata|record)\s*\[/;
-const anchorLookup = /\{\{((?:formData|workflow)(?:\.[a-zA-Z_][\w]*)+)\}\}/g;
-
-// ContentComponent's template context exposes formData and workflow. The
-// v4 visitor quotes bracketed paths inside concat, which makes them literal.
-function migrateAnchors(form: Config) {
-  visitValues(form, (_, config) => {
-    if (!object(config) || typeof config.template !== 'string' || !object(config.content)) return;
-    const href = config.content.href;
-    if (typeof href !== 'string' || !legacyLookup.test(href)) return;
-    if (
-      !href.startsWith('/@branding/@portal/') ||
-      /[{}"<>\\]/.test(href) ||
-      !config.template.startsWith('<a href="{{concat ')
-    )
-      throw new Blocked('FORM_LOOKUP_REVIEW');
-    const mapped = href
-      .replace(/@(branding|portal|oid)\b/g, '{{$1}}')
-      .replace(/@(metadata|record)\[([a-zA-Z_]\w*(?:\.[a-zA-Z_]\w*)*)\]/g, (_, source, path: string) => {
-        if (
-          path.split('.').some(k => Object.hasOwn(Object.prototype, k) || k === 'prototype') ||
-          (source === 'record' && !path.startsWith('workflow.'))
-        )
-          throw new Blocked('FORM_LOOKUP_REVIEW');
-        return '{{' + (source === 'metadata' ? 'formData.' : '') + path + '}}';
-      });
-    config.template = config.template.replace(/^<a href="\{\{concat [^{}]+\}\}"/, () => '<a href="' + mapped + '"');
-    config.content.href = mapped;
-  });
-  visitValues(form, (_, value) => {
-    if (typeof value === 'string' && legacyLookup.test(value)) throw new Blocked('FORM_LOOKUP_REVIEW');
-  });
-}
-
-async function verifyAnchors(core: Runtime, form: MigratedWorkflowForm['form'], merged: Record<string, any>) {
-  const expected = new Map<string, string>();
-  const context = { branding: 'default', portal: 'rdmp', oid: 'record-id', formData: {}, workflow: {} };
-  visitValues(form as unknown as Config, (_, config) => {
-    if (!object(config) || !object(config.content) || typeof config.content.href !== 'string') return;
-    const href = config.content.href;
-    if (!href.startsWith('/{{branding}}/{{portal}}/')) return;
-    const rendered = href
-      .replace(anchorLookup, (_, path: string) => {
-        const sample = 'sample-' + path.replaceAll('.', '-');
-        set(context, path, sample);
-        return sample;
-      })
-      .replaceAll('{{branding}}', 'default')
-      .replaceAll('{{portal}}', 'rdmp')
-      .replaceAll('{{oid}}', 'record-id');
-    expected.set(href, rendered);
-  });
-  if (!expected.size) return;
-  const service = new core.FormsService.Services.Forms();
-  const client = await service.buildClientFormConfig(
-    structuredClone(form),
-    'view',
-    ['Researcher', 'Admin', 'Librarians'],
-    context.formData,
-    merged.reusableFormDefinitions,
-    'default',
-    {},
-    undefined,
-    false,
-    true,
-    { hydrateVocabulary: false }
-  );
-  const handlebars = Handlebars.create();
-  handlebars.registerHelper('t', (key: string) => key);
-  visitValues(client as unknown as Config, (_, config) => {
-    if (
-      !object(config) ||
-      !object(config.content) ||
-      typeof config.content.href !== 'string' ||
-      typeof config.template !== 'string'
-    )
-      return;
-    const href = config.content.href;
-    const wanted = expected.get(href);
-    if (!wanted) return;
-    const html = handlebars.compile(config.template)({ ...context, content: config.content });
-    // Only substitutions are escaped by Handlebars. Probe values are URL-safe,
-    // and literal query separators such as '=' must remain unchanged.
-    if (!html.includes('href="' + wanted + '"')) throw new Blocked('FORM_LOOKUP_REVIEW');
-    expected.delete(href);
-  });
-  if (expected.size) throw new Blocked('FORM_LOOKUP_REVIEW');
+function substitutionReview(id: string) {
+  return 'FORM_SUBSTITUTION_REVIEW ' + id + ' requires manual presentation review in H4. See decisions.md.';
 }
 
 export async function verifyForms(
@@ -168,7 +93,6 @@ export async function verifyForms(
   );
   for (const [id, form] of Object.entries(forms)) {
     try {
-      await verifyAnchors(core, form, merged);
       await core.migrateFormConfigVerify(form, consoleLogger, {
         offline,
         reusableFormDefs: merged.reusableFormDefinitions,
@@ -503,6 +427,7 @@ export async function convert(review: Review) {
     }
     const raw = lookup(effective, ['form', 'forms', id]) ?? lookup(effective, ['forms', id]);
     if (!object(raw)) throw new Blocked('FORM_REVIEW ' + id);
+    if (hasFormSubstitutions(raw)) throw new Blocked(substitutionReview(id));
     const visitor = new core.MigrationV4ToV5FormConfigVisitor(common.consoleLogger);
     const override = plan.overrides.find(i => i.file === id + '.json');
     const parsed = core.MigrationOverridesSchema.safeParse(
@@ -557,7 +482,7 @@ export async function convert(review: Review) {
     if (gap) throw new Blocked('RULE_REVIEW ' + id + ' ' + gap.id);
     assertJsonSafe(form, records);
     emitted[id] = JSON.parse(json(form));
-    migrateAnchors(emitted[id] as unknown as Config);
+    if (hasFormSubstitutions(emitted[id] as unknown as Config)) throw new Blocked(substitutionReview(id));
     const source = core.emitMigration(emitted[id], true);
     files.set('src/form-config/' + id + '.ts', source);
     summary.push({

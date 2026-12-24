@@ -13,7 +13,7 @@ import { seeds } from './seed-inventory';
 import { reviewLookups, seedTarget } from './lookup-review';
 import { fieldReferences, hasStage, transitionForms } from './references';
 import { hash, inventory, json, readJson, safePath, separate } from './files';
-import { comparison, dictionary, lookup, mergeV4, object, visitValues } from './static-config';
+import { comparison, dictionary, hasFormSubstitutions, lookup, mergeV4, object, visitValues } from './static-config';
 import { implicitHookName, isExactVersion, renderArchetype, resolveHookVersions, starterFile, starterHashes } from '../templates/hook-archetype';
 
 export interface PlanOptions {
@@ -478,6 +478,8 @@ export function planMigration(options: PlanOptions) {
     const present = object(effectiveForms) && Object.hasOwn(effectiveForms, id);
     if (!present && !required.has(id) && !core) continue;
     const definition = object(effectiveForms) ? effectiveForms[id] : undefined;
+    if (hasFormSubstitutions(definition))
+      report(files[0] ?? inherited[0] ?? 'config', 'FORM_SUBSTITUTION_REVIEW', 1, id, ['form', 'forms', id]);
     if (!core && (!object(definition) || !Array.isArray(definition.fields))) {
       unresolvedRegistrations.push({ id, files: [...inherited, ...files], steps: required.get(id) ?? [] });
       continue;
@@ -780,6 +782,7 @@ export function planMigration(options: PlanOptions) {
     'EDIT_ACCESS blocks publication. For a reviewed edit-only field, use a version 1 override with editOnly containing its /fields/N path.',
     'EDITED_OUTPUT means the generated hash or mode changed. Preserve your changes and compare a freshly generated sibling.',
     'UNSUPPORTED_ENTRY requires a static snapshot. Never run an unknown entry point to produce a plan.',
+    'FORM_SUBSTITUTION_REVIEW requires manual presentation migration in H4. Check links, display conditions, redirects and custom roles using actual client form controls. See the hook migration guide in the dev-tools README.',
     'For FORM_TARGET_UNKNOWN, manually port affected forms and check field order and role access for each step.',
     'For MISSING_V4_STOCK_BASE, supply the matching --v4-base definition or review a complete manual replacement. Replacing fields retains other form properties.',
     'For MISSING_V4_ARRAY_BASE, supply the matching --v4-base array or review a complete manual replacement. Index merges retain omitted options and later entries.',

@@ -162,6 +162,24 @@ export function visitValues(value: Value, visit: (keys: string[], value: Value) 
   }
 }
 
+// H2 never infers presentation behavior. Inspect the complete legacy form
+// before the visitor can discard visibility, skip or substitution metadata.
+// Do not print the matched value, which can contain private configuration.
+export function hasFormSubstitutions(form: Value) {
+  let found = false;
+  visitValues(form, (keys, value) => {
+    if (keys.at(-1) === 'variableSubstitutionFields' && Array.isArray(value) && value.length) found = true;
+    if (typeof value !== 'string') return;
+    if (/<%|%>|\$\{|@(?:metadata\s*\[|record\s*\[|referrer_|user_|branding\b|portal\b|oid\b)/i.test(value)) found = true;
+    // The core visitor supplies translation keys such as
+    // noResultsMessageKey = '@typeahead-no-matches-found' even on plain fields.
+    if (/(?:MessageKey|LabelKey)$/.test(keys.at(-1) ?? '') && /^@[\w]+(?:-[\w]+)+$/.test(value)) return;
+    // A literal email address is not a custom substitution token.
+    if (/@[\w$]/.test(value.replace(/[\w.+%-]+@[\w-]+(?:\.[\w-]+)+/g, ''))) found = true;
+  });
+  return found;
+}
+
 export function mergeV4(base: Config, source: Config, replaced?: (path: string[]) => void) {
   // v4.6.1 ConfigService uses a separate findKey for each directive.
   function firstWith(name: string) {
