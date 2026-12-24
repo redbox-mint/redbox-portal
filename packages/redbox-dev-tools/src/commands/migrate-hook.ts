@@ -10,6 +10,7 @@ export function registerHookMigration(program: Command) {
     .requiredOption('--out <path>', 'Private review directory')
     .option('--decisions <path>', 'Reviewed decisions JSON')
     .option('--v4-base <path>', 'Matching legacy portal checkout')
+    .option('--v4-base-version <version>', 'Explicit portal release for an untagged snapshot')
     .option('--env-names <path>', 'Whitespace-separated sails_* names only')
     .option('--json', 'Print the plan as JSON')
     .action((options: PlanOptions & { json?: boolean }) => {

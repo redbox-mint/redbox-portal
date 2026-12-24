@@ -385,14 +385,17 @@ For a history-preserving branch, first run
 `git -C ./v4 worktree add --no-checkout -b feature/v5-refactor ../v5 HEAD`.
 Review the staged deletions before committing. The CLI leaves Git metadata alone.
 
-Use `--v4-base ./portal-v4` for inherited definitions and `--env-names ./names.txt`
+Use `--v4-base ./portal-v4` for inherited definitions. The planner checks the
+release tag at HEAD against the Docker image. For an untagged snapshot, supply
+the portal release explicitly with `--v4-base-version 4.6.1`. The npm version
+can differ from the portal release. Use `--env-names ./names.txt`
 for whitespace-separated variable names such as `sails_appmode__refreshConfiguredDefinitions`.
 Keep values out of that file. Use `--dry-run --json` for stdout only.
 
 Read the private review directory's plan.md and decisions.md. Copy a contribution's
 id and evidence into decisions.json with its choice, then rerun the same command.
 Use `--decisions <path>` to read a separate file. A successful plan exits 0 even
-with findings. Invalid inputs and I/O errors exit 1. Planning uses literal
+with findings. Invalid inputs and I/O errors exit 1. Planning uses JSON and literal
 CommonJS exports and fingerprints of known values. Runtime expressions, dynamic
 patches and compiled registrations still need verification. This command only
 plans changes. Keep the review directory outside both hooks and out of Git.

@@ -1,7 +1,9 @@
 import * as ts from 'typescript';
 import * as path from 'node:path';
 import { ModuleInfo } from './scanner';
-import { hash } from './files';
+import { hash, readJson } from './files';
+import { literalText } from './bindings';
+import { toPath } from 'lodash';
 
 export type Value = string | number | boolean | null | undefined | Value[] | Config;
 export interface Config { [key: string]: Value }
@@ -16,12 +18,21 @@ export function resolveLocal(files: Set<string>, file: string, ref: string) {
 }
 
 // Deliberately small CommonJS subset. No loader, VM, property getters or hook-provided functions.
-export function literals(modules: Map<string, ModuleInfo>, issue: (file: string, code: string, line: number) => void) {
-  const files = new Set(modules.keys());
+export function literals(root: string, files: Set<string>, modules: Map<string, ModuleInfo>, issue: (file: string, code: string, line: number) => void) {
   const cache = new Map<string, Value>();
   function load(file: string): Value {
     if (cache.has(file)) return cache.get(file);
     cache.set(file, undefined);
+    if (file.endsWith('.json')) {
+      const value = readJson(path.join(root, file));
+      visitValues(value, (keys, child) => {
+        if (unsafe.has(keys.at(-1)!)) throw Error('Unsafe JSON configuration key');
+        if (object(child)) Object.setPrototypeOf(child, null);
+      });
+      cache.set(file, value);
+      return value;
+    }
+    if (!modules.has(file)) return undefined;
     const ast = modules.get(file)!.ast;
     const bindings = new Map<string, Value>();
     let result: Value = dictionary();
@@ -43,14 +54,14 @@ export function literals(modules: Map<string, ModuleInfo>, issue: (file: string,
         }
         return value;
       }
-      if (ts.isPropertyAccessExpression(node)) {
-        const parent = evaluate(node.expression);
-        return object(parent) ? parent[node.name.text] : undefined;
+      if (ts.isPropertyAccessExpression(node) || ts.isElementAccessExpression(node)) {
+        const key = ts.isPropertyAccessExpression(node) ? node.name.text : literalText(node.argumentExpression);
+        return key === undefined ? undefined : lookup(evaluate(node.expression), [key]);
       }
       if (ts.isCallExpression(node) && node.expression.getText() === 'require') {
-        const ref = node.arguments[0];
-        if (ref && ts.isStringLiteralLike(ref) && ref.text.startsWith('.')) {
-          const child = resolveLocal(files, file, ref.text);
+        const ref = node.arguments[0] && literalText(node.arguments[0]);
+        if (ref?.startsWith('.')) {
+          const child = resolveLocal(files, file, ref);
           if (child) return load(child);
         }
       }
@@ -83,6 +94,14 @@ export function literals(modules: Map<string, ModuleInfo>, issue: (file: string,
   return load;
 }
 
+export function lookup(value: Value, keys: string[]): Value {
+  for (const key of keys) {
+    if (!value || typeof value !== 'object' || !Object.hasOwn(value, key) || unsafe.has(key)) return undefined;
+    value = (value as Config)[key];
+  }
+  return value;
+}
+
 export function visitValues(value: Value, visit: (keys: string[], value: Value) => void, keys: string[] = []) {
   visit(keys, value);
   if (value && typeof value === 'object') {
@@ -110,10 +129,12 @@ export function mergeV4(base: Config, source: Config) {
     const dest = object(old) ? old : dictionary();
     if (next === deletion && Array.isArray(deletion._delete)) {
       for (const name of deletion._delete) if (typeof name === 'string') {
-        const parts = name.split('.');
-        let parent: Value = dest;
-        for (const part of parts.slice(0, -1)) parent = object(parent) ? parent[part] : undefined;
-        if (object(parent)) delete parent[parts.at(-1)!];
+        const parts = Object.hasOwn(dest, name) ? [name] : toPath(name);
+        const parent = lookup(dest, parts.slice(0, -1));
+        const key = parts.at(-1);
+        if (key !== undefined && parent && typeof parent === 'object' && !unsafe.has(key) && Object.hasOwn(parent, key)) {
+          Reflect.deleteProperty(parent, key);
+        }
       }
     }
     for (const [name, item] of Object.entries(next)) {

@@ -1,3 +1,4 @@
+import { literalText, resolveLiteral } from './bindings';
 import * as path from 'node:path';
 import { createHash } from 'node:crypto';
 import type * as TS from 'typescript';
@@ -103,7 +104,7 @@ export function inspect(ts: typeof TS, file: string, source: Buffer, label: Retu
   function dependency(node: TS.Node) {
     if (ts.isCallExpression(node) && ts.isIdentifier(node.expression) && node.expression.text === 'require') {
       const arg = node.arguments[0];
-      return arg && ts.isStringLiteralLike(arg) ? arg.text : '';
+      return arg ? literalText(arg) ?? '' : '';
     }
   }
   // Resolve simple aliases and cloneDeep(require(...)) without evaluating either.
@@ -121,7 +122,9 @@ export function inspect(ts: typeof TS, file: string, source: Buffer, label: Retu
       collectImports(node, inlineImports);
     }
   }
-  function registerForms(value: TS.ObjectLiteralExpression) {
+  function registerForms(expression: TS.Expression) {
+    const value = resolveLiteral(expression);
+    if (!ts.isObjectLiteralExpression(value)) return;
     for (const p of value.properties) {
       if (key(p).startsWith('_')) continue;
       if (ts.isPropertyAssignment(p)) register(p.initializer, key(p));
@@ -200,8 +203,7 @@ export function inspect(ts: typeof TS, file: string, source: Buffer, label: Retu
     }
     if (ts.isBinaryExpression(node) && node.operatorToken.kind >= ts.SyntaxKind.FirstAssignment && node.operatorToken.kind <= ts.SyntaxKind.LastAssignment) {
       const lhs = node.left.getText(ast);
-      if (/^config\/[^/]+\.js$/.test(file) && ['module.exports.forms', 'exports.forms'].includes(lhs)
-          && ts.isObjectLiteralExpression(node.right)) registerForms(node.right);
+      if (['module.exports.forms', 'exports.forms'].includes(lhs)) registerForms(node.right);
       if (lhs === 'module.exports.form' && ts.isPropertyAccessExpression(node.right)) {
         const receiver = node.right.expression;
         const source = ts.isIdentifier(receiver) ? bindings.get(receiver.text) ?? receiver : receiver;
@@ -214,12 +216,13 @@ export function inspect(ts: typeof TS, file: string, source: Buffer, label: Retu
       if (dest && !dest.nested) register(node.right, dest.target);
       if (dest?.nested && /^index\.[jt]s$/.test(file)) mutation(dest.target, [node.right]);
     }
+    if (ts.isShorthandPropertyAssignment(node) && key(node) === 'forms') registerForms(node.name);
     if (ts.isPropertyAssignment(node)) {
       const name = key(node);
       const value = node.initializer;
       const literal = ts.isStringLiteralLike(value) ? value.text : undefined;
       if (['subscribe', 'publish', 'disabledExpression', 'visibilityCriteria'].includes(name)) add(output, name);
-      if (name === 'forms' && ts.isObjectLiteralExpression(value)) registerForms(value);
+      if (name === 'forms') registerForms(value);
       if (name === 'publish' && ts.isObjectLiteralExpression(value)) {
         for (const event of value.properties) {
           if (key(event) !== 'fields') add(output, 'publishEvent.' + label('event', key(event)));
@@ -261,7 +264,7 @@ export function inspect(ts: typeof TS, file: string, source: Buffer, label: Retu
 
 const formFile = /(?:^|\/)(?:[\w-]+-)?form-config\//;
 
-export function formGraph(modules: Map<string, ModuleInfo>, issue: (file: string, code: string) => void) {
+export function formGraph(modules: Map<string, ModuleInfo>, issue: (file: string, code: string) => void, roots?: Set<string>) {
   const forms = new Set<string>();
   const edges = new Map<string, string[]>();
   const targets = new Map<string, Set<string>>();
@@ -274,7 +277,8 @@ export function formGraph(modules: Map<string, ModuleInfo>, issue: (file: string
   const candidates = new Set<string>();
   for (const [file, info] of modules) {
     if (formFile.test(file)) candidates.add(file);
-    if (info.inline.size && (formFile.test(file) || /^(config\/[^/]+|index)\.[jt]s$/.test(file))) {
+    const root = !roots || roots.has(file);
+    if (info.inline.size && (roots ? root : formFile.test(file) || /^(config\/[^/]+|index)\.[jt]s$/.test(file))) {
       forms.add(file);
       for (const target of info.inline) associate(target, file);
     }
@@ -288,6 +292,7 @@ export function formGraph(modules: Map<string, ModuleInfo>, issue: (file: string
         if (!ref.endsWith('.json')) issue(file + ' -> ' + ref, 'unresolved');
         continue;
       }
+      if (!root) { children.push(child); continue; }
       let fragment = false;
       for (const [target, refs] of info.mutations) {
         if (refs.has(ref)) {

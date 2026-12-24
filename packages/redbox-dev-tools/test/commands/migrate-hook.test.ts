@@ -146,4 +146,122 @@ describe('migrate-hook plan', function () {
     write('old/assets/logo.png', 'changed');
     assert.equal(planMigration(options()).plan.decisions[0].stale, true);
   });
+  it('rejects review output under a source whose POSIX basename ends with a backslash', function () {
+    if (path.sep !== '/') this.skip();
+    const from = file('old\\');
+    fs.renameSync(file('old'), from);
+    const out = path.join(from, 'review');
+    assert.throws(() => planMigration({ ...options(), from, out }), /overlap/);
+    assert(!fs.existsSync(out));
+  });
+
+  it('uses a portal release tag or explicit snapshot version independently of the npm version', () => {
+    write('base/package.json', '{"version":"2.1.0"}');
+    write('base/config/inherited.js', 'exports.dashboardtype={existing:true};');
+    const snapshot = planMigration({ ...options(), v4BaseVersion: '4.6.1' }).plan;
+    assert(snapshot.knownConfig['dashboardtype.existing']);
+    for (const cmd of [['init'], ['-c', 'user.name=Fixture', '-c', 'user.email=test@example.org', 'commit', '--allow-empty', '-m', 'snapshot'], ['tag', 'v4.6.1']]) {
+      const git = spawnSync('git', ['-C', file('base'), ...cmd], { encoding: 'utf8' });
+      assert.equal(git.status, 0, git.stderr);
+    }
+    const { plan } = planMigration(options());
+    assert.equal(plan.baseVersion, '4.6.1');
+    assert(plan.knownConfig['dashboardtype.existing']);
+    assert.throws(() => planMigration({ ...options(), v4BaseVersion: '4.5.1' }), /disagrees/);
+  });
+
+  it('compares private starters by fingerprint without disclosing credentials', () => {
+    assert(!planMigration(options()).plan.findings.some(f => f.code === 'MODIFIED_STARTER'));
+    write('new/.npmrc', '//registry.example/:_authToken=doNotPrint');
+    const result = planMigration(options());
+    assert(result.plan.findings.some(f => f.file === '.npmrc' && f.code === 'MODIFIED_STARTER'));
+    assert(!JSON.stringify(result).includes('doNotPrint'));
+  });
+
+  for (const location of ['lib/start.js', 'config/form.js', 'legacy-form-config/draft.js']) {
+    it('blocks unresolved field mutations in ' + location, () => {
+      write('old/package.json', '{"main":"lib/start.js","name":"@org/client","sails":{"isHook":true}}');
+      write('old/lib/start.js', "const draft = require('../legacy-form-config/draft');");
+      write('old/legacy-form-config/draft.js', 'const draft={fields:[]}; module.exports=draft;');
+      fs.appendFileSync(file('old/' + location), 'const list=draft.fields; list.splice(offset,0,extra);');
+      const { plan } = planMigration(options());
+      assert(plan.findings.some(f => f.code === 'FORM_TARGET_UNKNOWN' && f.file === location));
+      const form = plan.contributions.find(c => c.subject === 'form')!;
+      assert(form.reasons.includes('FORM_TARGET_UNKNOWN'));
+      assert.equal(form.action, 'review');
+    });
+  }
+
+  it('resolves element access and retains literal dots inside inherited keys', () => {
+    write('old/index.js', "const forms=sails.config.form.forms; const id='draft.v4'; forms[id]; forms['missing-v4-form'];");
+    write('base/config/existing.js', "exports.form={forms:{'draft.v4':{fields:[]}}};");
+    const { plan } = planMigration(options());
+    assert.deepEqual(plan.findings.filter(f => f.code === 'MISSING_V4_DEPENDENCY').map(f => f.subject), ['form.forms.missing-v4-form']);
+  });
+
+  it('merges JSON in v4 order and checks its references, keys and nested array deletion', () => {
+    write('old/index.js', 'module.exports = {};');
+    write('old/config/first.json', '{"appmode":{"rules":[{"active":true,"remain":1}]},"customKey":true,"workflow":{"rdmp":[{"form":"absent"}]}}');
+    write('old/config/last.js', "exports.appmode={_delete:['rules[0].active']};");
+    write('old/config/rdmp-workflow.js', 'exports.workflow={};');
+    const { plan } = planMigration(options());
+    assert(plan.mergeOrder.includes('config/first.json'));
+    assert(plan.findings.some(f => f.code === 'NON_CORE_KEY' && f.subject === 'customKey'));
+    assert(plan.findings.some(f => f.code === 'MISSING_V4_FORM' && f.subject === 'absent'));
+    assert(!plan.knownConfig['appmode.rules.0.active']);
+    assert(plan.knownConfig['appmode.rules.0.remain']);
+  });
+
+  it('follows literal directory aliases, refusing to assume default directories for unresolved calls', () => {
+    write('old/index.js', "const name='extras'; const dirs=[name]; ConfigService.mergeHookConfig('client',sails.config,dirs);");
+    write('old/extras/custom.json', '{"appmode":{"feature":true}}');
+    assert.deepEqual(planMigration(options()).plan.mergeOrder, ['extras/custom.json']);
+    write('old/index.js', "ConfigService.mergeHookConfig('client',sails.config,findDirs());");
+    const { plan } = planMigration(options());
+    assert.deepEqual(plan.mergeOrder, []);
+    assert(plan.findings.some(f => f.code === 'MERGE_ORDER_UNKNOWN'));
+  });
+
+  it('resolves shorthand registration aliases and ignores test-only registration roots', () => {
+    write('old/config/form.js', "const forms={draft:require('../legacy-form-config/draft')}; exports.form={forms};");
+    write('old/test/test.js', "exports.form={forms:{fake:require('../legacy-form-config/review')}};");
+    const { plan } = planMigration(options());
+    assert.deepEqual(plan.registrations.map(r => [r.id, r.files]), [['draft', ['legacy-form-config/draft.js']]]);
+  });
+
+  it('matches lowercased Sails service identities while checking exported methods', () => {
+    write('old/config/rdmp-recordtype.js', "exports.recordtype={rdmp:{hooks:[{function:'sails.services.rdmpservice.assignPermissions'},{function:'sails.services.rdmpservice.absent'}]}};");
+    const { plan } = planMigration(options());
+    assert.deepEqual(plan.findings.filter(f => f.code === 'MISSING_TRIGGER').map(f => f.subject), ['rdmpservice.absent']);
+  });
+
+  it('attaches flipped base overrides to the affected proposal and detects shorthand credentials', () => {
+    write('old/index.js', 'module.exports={};');
+    write('old/config/settings.js', 'exports.appmode={feature:true};');
+    write('base/config/env/production.js', 'exports.appmode={feature:false};');
+    write('old/config/rdmp-recordtype.js', 'exports.recordtype={rdmp:{}};');
+    write('old/config/mail.js', "const password='privateValue'; exports.mail={password};");
+    const { plan } = planMigration(options());
+    const item = plan.contributions.find(c => c.subject === 'appmode')!;
+    assert.equal(item.action, 'review');
+    assert(item.reasons.includes('OVERRIDE_FLIPPED'));
+    assert(plan.findings.some(f => f.code === 'SECRET_REVIEW' && f.file === 'config/mail.js'));
+    assert(!JSON.stringify(plan).includes('privateValue'));
+  });
+
+  it('accepts one consistent winner only for actual competing sources', () => {
+    const select = () => planMigration(options()).plan.contributions.filter(c => c.subject === 'workflow')
+      .map(({ id, evidence, file }) => ({ id, evidence, choice: { action: 'select', source: file } }));
+    const save = (decisions: unknown) => write('review/decisions.json', JSON.stringify({ version: 1, decisions }));
+    save(select());
+    assert.throws(() => planMigration(options()), /collision/);
+    save([]);
+    write('old/config/other.js', 'exports.workflow={rdmp:[]};');
+    const choices = select();
+    save(choices);
+    assert.throws(() => planMigration(options()), /Contradictory/);
+    choices[1].choice.source = choices[0].choice.source;
+    save(choices);
+    assert.equal(planMigration(options()).plan.decisions.length, 2);
+  });
 });

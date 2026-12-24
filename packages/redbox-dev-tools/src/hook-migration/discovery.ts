@@ -1,6 +1,7 @@
 import * as ts from 'typescript';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
+import { literalText, memberPath, resolveLiteral } from './bindings';
 import { isBuiltin } from 'node:module';
 import { Input, hash, readJson } from './files';
 import { inspect, labels, formGraph, ModuleInfo } from './scanner';
@@ -83,16 +84,22 @@ export function discover(root: string, inputs: Input[], report: Report, base = f
       if (/["']?(?:api[_-]?key|apiToken|password|client_secret|pass)["']?\s*[:=]/i.test(source)) report(file, 'SECRET_REVIEW');
     }
   }
-  const load = literals(modules, report);
+  const load = literals(root, files, modules, report);
+  const entryFile = base ? undefined : (readJson(path.join(root, 'package.json')).main ?? 'index.js').replace(/^\.\//, '');
+  const mutations = new Map<string, Set<number>>();
+  const imports = new Map<string, Set<string>>();
+  const defaults = ['form-config', 'config'];
+  const directories: string[] = [];
+  let explicitMerge = false;
   const config = dictionary();
   const keys = new Set(registryKeys());
   const order: string[] = [];
   const layers: Config[] = [];
   const environment = new Map<string, Config>();
-  let directories = ['form-config', 'config'];
+
   for (const file of files) {
     if (base && !/^(config|form-config)\//.test(file)) continue;
-    const group = groupFor(file);
+    const group = file === entryFile ? 'code' : groupFor(file);
     const info = modules.get(file);
     const refs = new Set<string>();
     const before = contributions.length;
@@ -107,7 +114,12 @@ export function discover(root: string, inputs: Input[], report: Report, base = f
     if (info) {
       const { ast } = info;
       const lineAt = (pos: number) => ast.getLineAndCharacterOfPosition(pos).line + 1;
-      const entry = /^index\.[cm]?[jt]s$/.test(file);
+      const entry = file === entryFile;
+      function mutation(line: number) {
+        const lines = mutations.get(file) ?? new Set<number>();
+        lines.add(line);
+        mutations.set(file, lines);
+      }
       function visit(node: ts.Node) {
         const line = lineAt(node.getStart());
         const end = lineAt(node.end);
@@ -117,50 +129,62 @@ export function discover(root: string, inputs: Input[], report: Report, base = f
         if (ts.isCallExpression(node)) {
           const callee = node.expression.getText();
           const first = node.arguments[0];
-          if ((callee === 'require' || callee === 'import') && first && ts.isStringLiteralLike(first)) refs.add(first.text);
-          if (entry && first && /\.(?:set|merge|assign)$/.test(callee) && /\b(forms|fields)\b/.test(first.getText())) {
-            report(file, 'FORM_TARGET_UNKNOWN', line);
+          if ((callee === 'require' || callee === 'import') && first) {
+            const ref = literalText(first);
+            if (ref) refs.add(ref);
+          }
+          const parts = memberPath(node.expression);
+          const method = parts.at(-1);
+          if (method && ['push', 'splice', 'unshift', 'pop', 'shift', 'sort', 'reverse', 'fill', 'merge', 'assign', 'set', 'unset'].includes(method)) {
+            const receiver = first && ['set', 'merge', 'assign', 'unset'].includes(method) ? memberPath(first) : parts;
+            if (receiver.some(key => key === 'forms' || key === 'fields') ||
+                (node.arguments[1] && /\b(forms|fields)\b/.test(literalText(node.arguments[1]) ?? ''))) mutation(line);
           }
           if (entry) {
-            const action = /([\w$]+)$/.exec(callee)?.[1] ?? 'dynamic';
+            const action = method && /^[a-zA-Z0-9_]+$/.test(method) ? method : 'dynamic';
             add('call.' + action, line, end);
             if (action === 'mergeHookConfig') {
               // mergeHookConfig(hookName, configMap, config_dirs, branded_dirs, dontMergeFields)
-              const arg = node.arguments[2];
-              if (arg && ts.isArrayLiteralExpression(arg) && arg.elements.every(ts.isStringLiteralLike)) {
-                const dirs = arg.elements.filter(ts.isStringLiteralLike).map(dir => dir.text.replace(/^\.\//, '').replace(/\/$/, ''));
-                if (dirs.every(d => /^[\w-]+(?:\/[\w-]+)*$/.test(d))) directories = dirs;
+              explicitMerge = true;
+              const arg = node.arguments[2] && resolveLiteral(node.arguments[2]);
+              if (!arg || arg.getText() === 'undefined') directories.push(...defaults);
+              else {
+                const dirs = ts.isArrayLiteralExpression(arg)
+                  ? arg.elements.map(e => literalText(e)?.replace(/^\.\//, '').replace(/\/$/, '')) : undefined;
+                if (dirs && dirs.every((d): d is string => !!d && /^[\w-]+(?:\/[\w-]+)*$/.test(d))) directories.push(...dirs);
                 else report(file, 'MERGE_ORDER_UNKNOWN', line);
-              } else if (arg && arg.getText() !== 'undefined') report(file, 'MERGE_ORDER_UNKNOWN', line);
+              }
               if (node.arguments[4]) report(file, 'CUSTOM_MERGE_REVIEW', line);
             }
             if (action === 'after') {
-              const events = first && ts.isArrayLiteralExpression(first) ? [...first.elements] : first ? [first] : [];
-              const names = events.filter(ts.isStringLiteralLike).map(e => e.text).filter(e => /^[\w:.-]+$/.test(e));
+              const event = first && resolveLiteral(first);
+              const events = event && ts.isArrayLiteralExpression(event) ? [...event.elements] : event ? [event] : [];
+              const names = events.map(literalText).filter(e => e && /^[\w:.-]+$/.test(e));
               report(file, 'RUNTIME_DEPENDENCY', line, names.join(', ') || undefined);
             }
-            if (/\b(fields|forms)\b/.test(callee) && /push|splice|unshift|merge|set|assign/.test(action)) {
-              report(file, 'FORM_TARGET_UNKNOWN', line);
+          }
+        }
+        if (ts.isBinaryExpression(node) && node.operatorToken.kind >= ts.SyntaxKind.FirstAssignment && node.operatorToken.kind <= ts.SyntaxKind.LastAssignment) {
+          const keys = memberPath(node.left);
+          if (entry) add('assignment', line, end);
+          if (keys.some(key => key === 'forms' || key === 'fields') && !['exports', 'module'].includes(keys[0] ?? '')) mutation(line);
+          if (keys.some(key => key && sensitive.test(key))) report(file, 'SECRET_REVIEW', line);
+        }
+        if (ts.isPropertyAssignment(node) || ts.isShorthandPropertyAssignment(node) || ts.isMethodDeclaration(node)) {
+          const name = ts.isComputedPropertyName(node.name) ? literalText(node.name.expression) : node.name.getText().replace(/^['"]|['"]$/g, '');
+          if (name && sensitive.test(name)) report(file, 'SECRET_REVIEW', line);
+          if (entry && name && ['configure', 'initialize', 'defaults', 'routes'].includes(name)) add(name, line, end);
+        }
+        if ((ts.isPropertyAccessExpression(node) || ts.isElementAccessExpression(node)) &&
+            !((ts.isPropertyAccessExpression(node.parent) || ts.isElementAccessExpression(node.parent)) && node.parent.expression === node)) {
+          const [global, config, ...keys] = memberPath(node);
+          if (global === 'sails' && config === 'config' && keys.length) {
+            if (keys.includes(undefined)) report(file, 'DYNAMIC_V4_DEPENDENCY', line);
+            else {
+              const subject = keys.map((key, index) => /^[\w$-]+$/.test(key!) ? (index ? '.' : '') + key : '[' + JSON.stringify(key) + ']').join('');
+              report(file, 'V4_DEPENDENCY', line, subject);
             }
           }
-        }
-        if (ts.isBinaryExpression(node) && node.operatorToken.kind === ts.SyntaxKind.EqualsToken) {
-          const lhs = node.left.getText();
-          if (entry) {
-            add('assignment', line, end);
-            if (/\b(forms|fields)\b/.test(lhs)) report(file, 'FORM_TARGET_UNKNOWN', line);
-          }
-          if (sensitive.test(lhs.split('.').at(-1)!)) report(file, 'SECRET_REVIEW', line);
-        }
-        if (ts.isPropertyAssignment(node) || ts.isMethodDeclaration(node)) {
-          const name = node.name.getText().replace(/^['"]|['"]$/g, '');
-          if (sensitive.test(name)) report(file, 'SECRET_REVIEW', line);
-          if (entry && ['configure', 'initialize', 'defaults', 'routes'].includes(name)) add(name, line, end);
-        }
-        if (ts.isPropertyAccessExpression(node) && node.expression.getText() === 'sails.config') {
-          let current: ts.Node = node;
-          while (ts.isPropertyAccessExpression(current.parent) && current.parent.expression === current) current = current.parent;
-          report(file, 'V4_DEPENDENCY', line, current.getText().slice('sails.config.'.length));
         }
         if (entry && ts.isStatement(node) && !ts.isBlock(node) && !ts.isExpressionStatement(node)) {
           add(ts.SyntaxKind[node.kind], line, end);
@@ -172,8 +196,12 @@ export function discover(root: string, inputs: Input[], report: Report, base = f
       for (const ref of refs) {
         if (ref.startsWith('.')) {
           const child = resolveLocal(files, file, ref);
-          if (child) info.imports.add(ref);
-          else report(file, 'UNRESOLVED_IMPORT', 1, /^[\w./-]+$/.test(ref) ? ref : undefined);
+          if (child) {
+            info.imports.add(ref);
+            const children = imports.get(file) ?? new Set<string>();
+            children.add(child);
+            imports.set(file, children);
+          } else report(file, 'UNRESOLVED_IMPORT', 1, /^[\w./-]+$/.test(ref) ? ref : undefined);
         } else if (!isBuiltin(ref) && !packages.has(ref.split('/').slice(0, ref.startsWith('@') ? 2 : 1).join('/'))) {
           report(file, 'UNDECLARED_IMPORT', 1, /^[\w@./-]+$/.test(ref) ? ref : undefined);
         }
@@ -182,18 +210,19 @@ export function discover(root: string, inputs: Input[], report: Report, base = f
     if (before === contributions.length) add(group);
     for (const item of contributions.slice(before)) item.dependencies = [...refs].filter(r => /^[\w@./-]+$/.test(r));
   }
-  // Missing imports have already been checked against the full inventory, including JSON.
-  const graph = formGraph(modules, () => {});
-  for (const file of modules.keys()) {
-    if (!/^config\/(local|env\/[^/]+)\.[cm]?js$/.test(file)) continue;
+  if (!explicitMerge) directories.push(...defaults);
+  for (const file of files) {
+    if (!/^config\/(local|env\/[^/]+)\.(?:[cm]?js|json)$/.test(file)) continue;
     const value = load(file);
     if (object(value)) environment.set(file, value);
   }
   for (const dir of directories) {
     // inventory() already visits sorted directory entries depth first, as walkDirSync did in v4.
-    for (const [file, info] of modules) {
+    for (const file of files) {
       if (!file.startsWith(dir + '/') || (base && file.startsWith('config/env/'))) continue;
       order.push(file);
+      const info = modules.get(file);
+      if (!info && !file.endsWith('.json')) { report(file, 'UNSUPPORTED_CONFIG'); continue; }
       const exported = load(file);
       if (!object(exported) || !Object.keys(exported).length) { report(file, 'DYNAMIC_EXPORT'); continue; }
       for (const key of Object.keys(exported)) {
@@ -205,7 +234,7 @@ export function discover(root: string, inputs: Input[], report: Report, base = f
         }
         const target = forms ? 'src/form-config/index.ts' : valid ? 'src/config/' + key + '.ts' : undefined;
         const entry = contributions.find(c => c.file === file)!;
-        contributions.push({ ...entry, subject: key, endLine: info.ast.getLineAndCharacterOfPosition(info.ast.end).line + 1,
+        contributions.push({ ...entry, group: 'config', subject: key, endLine: info ? info.ast.getLineAndCharacterOfPosition(info.ast.end).line + 1 : 1,
           target, registration: forms ? 'FormConfigExports' : valid ? 'registerRedboxConfig' : undefined });
       }
       visitValues(exported, (parts, value) => {
@@ -219,7 +248,28 @@ export function discover(root: string, inputs: Input[], report: Report, base = f
       mergeV4(config, exported);
     }
   }
-  return { contributions, dependencies, config, order, graph, layers, environment };
+  const roots = new Set<string>(order);
+  if (entryFile) roots.add(entryFile);
+  const graph = formGraph(modules, () => {}, roots);
+  const production = new Set<string>();
+  const pending = [...roots];
+  while (pending.length) {
+    const file = pending.pop()!;
+    if (production.has(file)) continue;
+    production.add(file);
+    for (const line of mutations.get(file) ?? []) report(file, 'FORM_TARGET_UNKNOWN', line);
+    pending.push(...(imports.get(file) ?? []));
+  }
+  // JSON and forwarded exports may have no registration syntax in this module.
+  for (const file of order) {
+    const exported = load(file);
+    if (!object(exported)) continue;
+    const forms = object(exported.form) ? exported.form.forms : exported.forms;
+    if (object(forms)) for (const id of Object.keys(forms)) {
+      if (!id.startsWith('_') && !graph.targets.has(id)) graph.targets.set(id, new Set([file]));
+    }
+  }
+  return { contributions, dependencies, config, order, graph, layers, environment, production };
 }
 
 export function fieldsOf(config: Config) {
@@ -264,8 +314,14 @@ export function checkReferences(config: Config, target: string, destinations: In
     const match = /(?:^|\.)([\w$]+)\.([\w$]+)$/.exec(value);
     if (!match) { report('config', 'DYNAMIC_REFERENCE', 1, keys.join('.')); return; }
     const [, service, method] = match;
-    const local = destinations.find(i => i.hash && i.file === 'src/api/services/' + service + '.ts');
-    const file = local ? path.join(target, local.file) : path.join(coreRoot, 'services', service + '.js');
+    const identity = service.toLowerCase();
+    const local = destinations.find(i => i.hash && i.file.toLowerCase() === 'src/api/services/' + identity + '.ts');
+    const registered = fs.readdirSync(path.join(coreRoot, 'services')).find(name => name.toLowerCase() === identity + '.js');
+    if (!local && !registered) {
+      report('config', key === 'function' ? 'MISSING_TRIGGER' : 'MISSING_JOB', 1, service + '.' + method);
+      return;
+    }
+    const file = local ? path.join(target, local.file) : path.join(coreRoot, 'services', registered!);
     const code = fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : '';
     const exported = /_exportedMethods\s*=\s*\[([^\]]*)\]/.exec(code)?.[1] ?? '';
     if (!exported.split(/['"]/).includes(method) && !(code.includes('PopulateExportedMethods') && code.includes(method + '('))) {

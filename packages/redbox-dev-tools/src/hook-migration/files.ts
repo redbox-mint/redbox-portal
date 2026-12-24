@@ -15,8 +15,11 @@ export function safePath(input: string) {
 }
 
 export function separate(...roots: string[]) {
-  const keys = roots.map(root => root.normalize('NFC').toLowerCase().replace(/[\\/]+$/, '') + path.sep);
-  if (keys.some((key, i) => keys.some((other, j) => i !== j && key.startsWith(other)))) {
+  const keys = roots.map(root => root.normalize('NFC').toLowerCase());
+  if (keys.some((key, i) => keys.some((other, j) => {
+    const relative = path.relative(other, key);
+    return i !== j && !path.isAbsolute(relative) && relative !== '..' && !relative.startsWith('..' + path.sep);
+  }))) {
     throw Error('Migration paths must not overlap');
   }
 }
@@ -39,7 +42,7 @@ export interface Input {
   excluded?: string;
 }
 
-export function inventory(root: string) {
+export function inventory(root: string, privateStarters = new Set<string>()) {
   const inputs: Input[] = [];
   const seen = new Set<string>();
   function walk(dir: string) {
@@ -53,7 +56,8 @@ export function inventory(root: string) {
       if (['.git', 'node_modules', 'dist', 'build', 'coverage', '.cache', '.tmp'].includes(name)) {
         inputs.push({ file, excluded: 'metadata, dependencies or generated output' });
       } else if (/^(\.env($|\.)|\.npmrc$|.*\.(pem|key|p12)$)/i.test(name)) {
-        inputs.push({ file, excluded: 'private input' });
+        const fingerprint = privateStarters.has(file) && stat.isFile() ? hash(fs.readFileSync(absolute)) : undefined;
+        inputs.push({ file, excluded: 'private input', ...(fingerprint ? { hash: fingerprint } : {}) });
       } else if (stat.isDirectory()) walk(file);
       else if (!stat.isFile()) inputs.push({ file, excluded: 'symlink or special file' });
       else inputs.push({ file, hash: hash(fs.readFileSync(absolute)), mode: stat.mode & 0o777 });

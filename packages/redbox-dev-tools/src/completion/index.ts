@@ -17,7 +17,7 @@ function getCompletionSpec(): CompletionSpec {
     'check': [],
     'completion': [],
     'init': ['--core-version', '--directory', '--hook-name'],
-    'migrate-hook': ['plan', '--from', '--to', '--out', '--env-names', '--decisions', '--v4-base', '--json', '--dry-run'],
+    'migrate-hook': ['plan', '--from', '--to', '--out', '--env-names', '--decisions', '--v4-base', '--v4-base-version', '--json', '--dry-run'],
     'install-skills': [],
     'migrate-hook-dependencies': [],
     'skills': [],

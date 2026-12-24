@@ -1,13 +1,15 @@
+import { spawnSync } from 'node:child_process';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
+import { toPath } from 'lodash';
 import { z } from 'zod';
 import { checkReferences, discover, fieldsOf, Finding, registryKeys, registryVersion, Report } from './discovery';
 import { hash, inventory, json, readJson, safePath, separate } from './files';
-import { comparison, dictionary, object, mergeV4, visitValues, Value } from './static-config';
+import { comparison, dictionary, lookup, mergeV4, visitValues } from './static-config';
 import { isExactVersion, renderArchetype, resolveHookVersions, starterFile, starterHashes } from '../templates/hook-archetype';
 
 export interface PlanOptions {
-  from: string; to: string; out: string; v4Base?: string; envNames?: string; decisions?: string;
+  from: string; to: string; out: string; v4Base?: string; v4BaseVersion?: string; envNames?: string; decisions?: string;
 }
 
 const decision = z.strictObject({
@@ -29,9 +31,30 @@ function hook(root: string) {
   return pkg;
 }
 
+// v4 portal package.json can carry the application version (2.1.0) across releases.
+function portalRelease(root: string, snapshot?: string): string | undefined {
+  if (snapshot && !isExactVersion(snapshot)) throw Error('Invalid snapshot version');
+  const git = safePath(path.join(root, '.git'));
+  if (fs.existsSync(git)) {
+    const result = spawnSync('git', ['--no-optional-locks', '-C', root, 'tag', '--points-at', 'HEAD'], {
+      encoding: 'utf8', timeout: 5000, env: { PATH: process.env.PATH, GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: '/dev/null' },
+    });
+    const tags = new Set(result.stdout?.split(/\r?\n/).map(tag => tag.replace(/^v/, '')).filter(isExactVersion));
+    if (tags.size === 1) {
+      const [release] = tags;
+      if (snapshot && release !== snapshot) throw Error('Snapshot version disagrees with Git tag');
+      return release;
+    }
+    return snapshot;
+  }
+  const version = snapshot ?? readJson(path.join(root, 'package.json')).version;
+  return typeof version === 'string' && version.startsWith('4.') && isExactVersion(version) ? version : undefined;
+}
+
 export function planMigration(options: PlanOptions) {
   const from = safePath(options.from), to = safePath(options.to), out = safePath(options.out);
   const base = options.v4Base && safePath(options.v4Base);
+  if (!base && options.v4BaseVersion) throw Error('--v4-base-version requires --v4-base');
   const roots = [from, to, ...(base ? [base] : [])];
   separate(...roots, out);
   const decisionPath = safePath(options.decisions ?? path.join(out, 'decisions.json'));
@@ -39,7 +62,7 @@ export function planMigration(options: PlanOptions) {
   const outputs = ['plan.json', 'plan.md', 'decisions.schema.json', 'decisions.md'].map(name => path.join(out, name));
   separate(...roots, decisionPath, ...outputs, ...(envPath ? [envPath] : []));
   const source = hook(from), target = hook(to);
-  const inputs = inventory(from), destinations = inventory(to);
+  const inputs = inventory(from), destinations = inventory(to, new Set(['.npmrc']));
   if (source.name !== target.name || !inputs.some(i => i.hash && i.file === (source.main ?? 'index.js').replace(/^\.\//, ''))
       || target.main !== 'dist/index.js' || !destinations.some(i => i.hash && i.file === 'src/index.ts')) throw Error('Hook identity or layout mismatch');
   const coreVersion = target.devDependencies?.['@researchdatabox/redbox-core'];
@@ -60,18 +83,17 @@ export function planMigration(options: PlanOptions) {
   if (base) {
     const baseInputs = inventory(base);
     baseHash = hash(json(baseInputs));
-    baseVersion = readJson(path.join(base, 'package.json')).version;
+    baseVersion = portalRelease(base, options.v4BaseVersion);
     const docker = inputs.find(i => i.file === 'Dockerfile' && i.hash);
     const image = docker && /FROM\s+[^\s]*redbox[^\s]*:v?(\d+\.\d+\.\d+(?:-[\w.-]+)?)/i.exec(fs.readFileSync(path.join(from, docker.file), 'utf8'))?.[1];
-    if (!baseVersion || !/^4\./.test(baseVersion) || image !== baseVersion) report('Dockerfile', image ? 'BASE_VERSION_MISMATCH' : 'BASE_VERSION_UNKNOWN');
+    if (!baseVersion || !/^4\./.test(baseVersion) || image !== baseVersion) report('Dockerfile', image && baseVersion ? 'BASE_VERSION_MISMATCH' : 'BASE_VERSION_UNKNOWN');
     const legacy = discover(base, baseInputs, (file, code, line, subject) => report('base/' + file, code, line, subject), true);
     if (image === baseVersion && baseVersion?.startsWith('4.')) {
       mergeV4(effective, legacy.config);
       for (const [file, override] of legacy.environment) {
         visitValues(override, (keys, value) => {
           if (value && typeof value === 'object') return;
-          let current: Value = data.config;
-          for (const key of keys) current = object(current) ? current[key] : undefined;
+          const current = lookup(data.config, keys);
           if (current !== undefined) report('base/' + file, 'OVERRIDE_FLIPPED', 1, keys.join('.'));
         });
       }
@@ -88,8 +110,7 @@ export function planMigration(options: PlanOptions) {
   // Replay the individual files against the base. Directives have already been consumed in data.config.
   for (const layer of data.layers) mergeV4(effective, layer);
   for (const finding of findings.filter(f => f.code === 'V4_DEPENDENCY')) {
-    let current: Value = effective;
-    for (const key of finding.subject!.split('.')) current = object(current) ? current[key] : undefined;
+    const current = lookup(effective, toPath(finding.subject!));
     if (current === undefined) report(finding.file, 'MISSING_V4_DEPENDENCY', finding.line, finding.subject);
   }
   checkReferences(effective, to, destinations, report);
@@ -109,7 +130,7 @@ export function planMigration(options: PlanOptions) {
     return { id, files: [...files], dependencies: [...dependencies], steps };
   });
   const fields = fieldsOf(effective);
-  const fingerprint = hash(json({ versions, registryVersion, inputs, destinations, baseHash, envNames }));
+  const fingerprint = hash(json({ versions, registryVersion, inputs, destinations, baseHash, baseVersion, envNames }));
   const targets = new Set(data.contributions.map(c => c.target).filter((t): t is string => !!t));
   const trustedVersion = target.devDependencies?.['@researchdatabox/redbox-dev-tools'] === versions.redboxDevToolsVersion &&
     (!recorded || (recorded.redboxDevToolsVersion === versions.redboxDevToolsVersion && recorded.redboxCoreVersion === coreVersion));
@@ -132,14 +153,26 @@ export function planMigration(options: PlanOptions) {
     if (conflict) report(file, 'DESTINATION_CONFLICT');
     operations.push({ file, action: conflict ? 'conflict' : 'create', group: file.startsWith('src/form-config/') ? 'forms' : 'config' });
   }
+  const competitors = new Map<string, Set<string>>();
+  for (const item of data.contributions) if (item.target) {
+    const files = competitors.get(item.target) ?? new Set<string>();
+    files.add(item.file);
+    competitors.set(item.target, files);
+  }
+  for (const [target, files] of competitors) if (files.size > 1) report(target, 'COLLISION_REVIEW');
   const occurrences = new Map<string, number>();
   const contributions = data.contributions.map((item, order) => {
     const identity = json([item.file, item.subject]);
     const occurrence = occurrences.get(identity) ?? 0;
     occurrences.set(identity, occurrence + 1);
     const id = hash(identity + occurrence).slice(0, 20);
-    const reasons = findings.filter(f => f.file === item.file || f.file === item.target ||
-      (['config', 'forms'].includes(item.group) && (f.file === 'config' || f.code.startsWith('BASE_') || f.code === 'FORM_TARGET_UNKNOWN'))).map(f => f.code);
+    const reasons = findings.filter(f => {
+      if (f.file === item.file || f.file === item.target) return true;
+      if (!['config', 'forms'].includes(item.group)) return false;
+      if (f.code === 'OVERRIDE_FLIPPED') return f.subject?.split('.')[0] === item.subject;
+      if (f.file === 'config' || f.code.startsWith('BASE_') || f.code === 'FORM_TARGET_UNKNOWN') return true;
+      return data.production.has(f.file) && /^(?:DYNAMIC_|MISSING_|UNRESOLVED_|UNDECLARED_IMPORT|UNSUPPORTED_CONFIG|CUSTOM_MERGE_REVIEW|MERGE_ORDER_UNKNOWN|parse|dynamicRequire)/.test(f.code);
+    }).map(f => f.code);
     return { ...item, id, order, evidence: hash(json([fingerprint, item])), reasons,
       action: reasons.length ? 'review' : item.target ? 'propose' : 'manual review',
       check: item.registration ? 'Compare effective registration with v4' : 'Verify retained behaviour' };
@@ -150,14 +183,20 @@ export function planMigration(options: PlanOptions) {
   if (!parsed.success) throw Error('Invalid decisions file');
   const seen = new Set<string>();
   const registry = registryKeys().filter(k => !['form', 'datastores', 'bootstrap'].includes(k));
+  const winners = new Map<string, string>();
   const decisions = parsed.data.decisions.map(({ id, evidence, choice }) => {
     const item = contributions.find(c => c.id === id);
     if (!item || seen.has(id)) throw Error('Unknown or duplicate contribution');
     seen.add(id);
     if ((choice.action === 'map' && (item.group !== 'config' || !registry.includes(choice.key))) ||
-        (choice.action === 'manual' && !destinations.some(i => i.hash && i.file === choice.target)) ||
-        (choice.action === 'select' && (!item.target || !contributions.some(c => c.target === item.target && c.file === choice.source)))) {
+        (choice.action === 'manual' && !destinations.some(i => !i.excluded && i.hash && i.file === choice.target))) {
       throw Error('Decision does not match inventory');
+    }
+    if (choice.action === 'select') {
+      const group = item.target && competitors.get(item.target);
+      if (!item.target || !group || group.size < 2 || !group.has(choice.source)) throw Error('No matching collision');
+      if (winners.has(item.target) && winners.get(item.target) !== choice.source) throw Error('Contradictory collision decisions');
+      winners.set(item.target, choice.source);
     }
     const stale = item.evidence !== evidence;
     if (stale) report(item.file, 'STALE_DECISION', item.line);
