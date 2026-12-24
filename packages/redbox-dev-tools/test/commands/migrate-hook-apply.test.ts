@@ -893,6 +893,86 @@ describe('migrate-hook publication', function () {
     await assert.rejects(apply(planFile(), true, false), /UNCLASSIFIED_FILE/);
   });
 
+  it('retains all core workers when v4 stock jobs replace the legacy queue', async () => {
+    fs.copyFileSync(path.join(__dirname, '../resources/hook-migration/v4.6.1-jobs.js'), file('old/config/jobs.js'));
+    plan();
+    await apply(planFile(), true, false);
+    const core = require('@researchdatabox/redbox-core');
+    const queue = JSON.parse(
+      fs.readFileSync(file('new/src/config/agendaQueue.ts'), 'utf8').slice('export default '.length, -2)
+    );
+    assert.equal(queue.jobs.length, 7);
+    assert.equal(queue.jobs[0].options.lockLifetime, 3000);
+    const { review } = reviewed(planFile());
+    const { jobs } = verifyConfig(core, review, { agendaQueue: queue }).agendaQueue;
+    for (const id of Object.keys(core.Config.agendaQueue.jobs)) assert(Object.hasOwn(jobs, id), id);
+    assert(jobs['ExportService-GenerateCsv'] && jobs['RecordsService-DispatchSavedRevisionHooks']);
+    assert.throws(
+      () => verifyConfig(core, review, { agendaQueue: { ...queue, _dontMerge: ['jobs'] } }),
+      /CORE_DEFAULT_REVIEW|CONFIG_PARITY/
+    );
+  });
+
+  it('blocks directives that remove core registry entries under an ancestor', async () => {
+    for (const directive of ["_dontMerge:['disks']", "_delete:['disks.primary']"]) {
+      fs.writeFileSync(
+        file('old/config/storage.js'),
+        'exports.storage={' + directive + ",disks:{client:{driver:'fs'}}};"
+      );
+      plan();
+      await assert.rejects(apply(planFile(), true, false), /CORE_DEFAULT_REVIEW storage.disks/);
+      assert(!fs.existsSync(file('review/manifest.json')));
+    }
+  });
+
+  it('blocks implicit registry removal and replacement of inherited access rules', async () => {
+    const source = file('old/config/site.js');
+    for (const config of [
+      'exports.storage={disks:null};',
+      'exports.storage={disks:[]};',
+      "exports.auth={_dontMerge:['rules'],rules:[{role:'Researcher',path:'/client',can_read:true}]};",
+    ]) {
+      fs.writeFileSync(source, config);
+      plan();
+      await assert.rejects(apply(planFile(), true, false), /CORE_DEFAULT_REVIEW/);
+    }
+  });
+
+  it('decodes signed literals, negative zero and expression-free templates without running code', async () => {
+    const source = file('old/config/jobs.js');
+    fs.writeFileSync(
+      source,
+      "exports.agendaQueue={_dontMerge:['jobs'],jobs:[{name:`client`,fnName:'solrsearchservice.solrAddOrUpdate',options:{priority:-10,lockLifetime:+1000,concurrency:-0}}]};"
+    );
+    assert(!plan().findings.some(f => f.code === 'DYNAMIC_VALUE'));
+    await apply(planFile(), true, false);
+    const queue = JSON.parse(
+      fs.readFileSync(file('new/src/config/agendaQueue.ts'), 'utf8').slice('export default '.length, -2)
+    );
+    assert.deepEqual(queue.jobs[0].options, { priority: -10, lockLifetime: 1000, concurrency: -0 });
+    fs.writeFileSync(source, "exports.appmode={priority:-computePriority(),unknown:+('10'),overflow:1e999};");
+    assert.equal(plan().findings.filter(f => f.code === 'DYNAMIC_VALUE').length, 3);
+  });
+
+  it('links a shared form independently and rejects divergent transition permissions', async () => {
+    const workflow = fs.readFileSync(file('old/config/rdmp-workflow.js'), 'utf8').replace('rdmp:', 'project:');
+    const shared = file('old/config/project.js');
+    const record =
+      "exports.recordtype={project:{packageType:'project',labels:{name:'Project',namePlural:'Projects'}}};";
+    fs.writeFileSync(shared, record + workflow);
+    plan();
+    await apply(planFile(), false, false);
+    const original = fs.readFileSync(file('new/src/form-config/draft.ts'), 'utf8');
+    assert.match(original, /Researcher/);
+    fs.writeFileSync(
+      shared,
+      record + workflow.replace("transitionRoles: ['Researcher']", "transitionRoles: ['Librarians']")
+    );
+    plan();
+    await assert.rejects(apply(planFile(), false, false), /SHARED_WORKFLOW_FORM/);
+    assert.equal(fs.readFileSync(file('new/src/form-config/draft.ts'), 'utf8'), original);
+  });
+
   it('compares normalized job maps and appended auth rules', async () => {
     fs.writeFileSync(file('base/config/jobs.js'), 'exports.agendaQueue={jobs:[]};exports.auth={rules:[]};');
     fs.writeFileSync(

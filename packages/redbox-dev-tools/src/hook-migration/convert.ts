@@ -1,6 +1,6 @@
 import { Blocked, verifyBootstrap } from './bootstrap';
 import * as path from 'node:path';
-import { isEqual, merge, set } from 'lodash';
+import { cloneDeep, isEqual, isPlainObject, merge, set } from 'lodash';
 import type { MigratedWorkflowForm, MigrationOverrides } from '@researchdatabox/redbox-core';
 import { assertJsonSafe } from '../commands/form-config';
 import { migrateHookDependencyContract } from '../hook-dependencies';
@@ -244,6 +244,12 @@ function configOf(review: Review, core: Runtime) {
           throw new Blocked('DELETE_REVIEW ' + key);
         continue;
       }
+      // The v4 array has already been reconstructed. Let v5 merge it by
+      // job name so workers introduced after v4 remain registered.
+      if (key === 'agendaQueue' && property === 'jobs') {
+        if (tail.length) throw new Blocked('CORE_DEFAULT_REVIEW agendaQueue.jobs');
+        continue;
+      }
       const previous = Array.isArray(layer._dontMerge) ? layer._dontMerge : [];
       layer._dontMerge = [...new Set([...previous, property])];
     }
@@ -363,10 +369,39 @@ function verifyContext(core: Runtime, merged: Record<string, any>, definitions: 
   }
 }
 
+// A v4 directive can replace an entire ancestor in v5. Check that no
+// default registry key or array entry disappeared beneath that ancestor.
+function checkDefaults(before: unknown, after: unknown, path: string) {
+  if (Array.isArray(before)) {
+    if (!Array.isArray(after) || before.some(entry => !after.some(candidate => isEqual(entry, candidate))))
+      throw new Blocked('CORE_DEFAULT_REVIEW ' + path);
+  } else if (isPlainObject(before)) {
+    if (!isPlainObject(after)) throw new Blocked('CORE_DEFAULT_REVIEW ' + path);
+    for (const [name, value] of Object.entries(before as Record<string, unknown>)) {
+      const child = path + '.' + name;
+      if (!after || typeof after !== 'object' || !Object.hasOwn(after, name))
+        throw new Blocked('CORE_DEFAULT_REVIEW ' + child);
+      checkDefaults(value, Reflect.get(after, name), child);
+    }
+  }
+}
+
 // Compare the loader's result with the v4 definitions at their runtime read paths.
 // Run this both before publication and against the compiled hook's registrations.
 export function verifyConfig(core: Runtime, review: Review, config: Config) {
   const merged = effectiveConfig(core, config);
+  // Even without a directive a scalar or null can replace a keyed registry.
+  visitValues(config, (keys, value) => {
+    if (keys.length < 2 || object(value)) return;
+    const before = lookup(core.Config as unknown as Config, keys);
+    if (isPlainObject(before) || Array.isArray(before)) {
+      const after = lookup(merged, keys);
+      if (Array.isArray(before) ? !Array.isArray(after) : !object(after))
+        throw new Blocked('CORE_DEFAULT_REVIEW ' + keys.join('.'));
+      if (Array.isArray(before) && keys[0] === 'brandingConfigurationDefaults')
+        checkDefaults(before, after, keys.join('.'));
+    }
+  });
   const projected = dictionary();
   // Auth and named queries have dedicated read-path checks below.
   for (const key of new Set(Object.keys(configMoves).map(path => path.split('.')[0])))
@@ -392,6 +427,11 @@ export function verifyConfig(core: Runtime, review: Review, config: Config) {
     const original = (projected[key] ?? review.effective[key] ?? {}) as Config;
     const expected = key === 'namedQuery' ? namedQueries(core, original, merged.namedQuery.queries) : original;
     const replace = lookup(config, [key, '_dontMerge']);
+    if (Array.isArray(replace))
+      for (const name of replace) {
+        if (typeof name !== 'string') throw new Blocked('INVALID_REPLACEMENT');
+        checkDefaults(lookup(core.Config as unknown as Config, [key, name]), merged[key][name], key + '.' + name);
+      }
     for (const [name, value] of Object.entries(expected)) {
       const replacing = Array.isArray(replace) && replace.includes(name);
       let actual = merged[key][name];
@@ -427,7 +467,7 @@ export function verifyConfig(core: Runtime, review: Review, config: Config) {
           throw new Blocked('NAMED_QUERY_COLLECTION_REVIEW ' + name);
         }
       } else if (key === 'agendaQueue' && name === 'jobs') {
-        const base = replacing ? {} : jobsByName(core.Config.agendaQueue.jobs ?? {});
+        const base = jobsByName(core.Config.agendaQueue.jobs ?? {});
         wanted = merge({}, base, jobsByName(value));
       } else if (key === 'auth' && name === 'rules') {
         // The emitted rules must be the reconstructed v4 list. Bootstrap
@@ -487,7 +527,9 @@ export async function convert(review: Review) {
     entries.push(JSON.stringify(id) + ': ' + variable);
     forms.set(id, { form, graph: visitor.graph, overrides });
   }
-  const linked = new Set<string>();
+  // Linking mutates both the source button and the destination operations.
+  // Start each workflow with pristine forms and retain every graph for review.
+  const linked = new Map<string, (MigratedWorkflowForm & { overrides: MigrationOverrides })[]>();
   for (const [owner, stages] of Object.entries(merged.workflow ?? {})) {
     if (Array.isArray(stages)) throw new Blocked('WORKFLOW_SHAPE ' + owner);
     const steps = Object.entries(stages as Record<string, any>).map(([key, stage]) => ({
@@ -502,9 +544,7 @@ export async function convert(review: Review) {
         if (!plan.registrations.some(r => r.core && r.id === id)) throw new Blocked('MISSING_WORKFLOW_FORM ' + owner);
         return [];
       }
-      if (linked.has(id)) throw new Blocked('SHARED_WORKFLOW_FORM ' + id);
-      linked.add(id);
-      return [member];
+      return [cloneDeep(member)];
     });
     if (!merged.recordtype?.[owner]) throw new Blocked('MISSING_RECORDTYPE ' + owner);
     try {
@@ -512,13 +552,24 @@ export async function convert(review: Review) {
     } catch {
       throw new Blocked('WORKFLOW_LINK ' + owner);
     }
+    for (const member of members) {
+      const id = member.form.name!;
+      const variants = linked.get(id) ?? [];
+      if (variants.length && !isEqual(variants[0].form, member.form)) throw new Blocked('SHARED_WORKFLOW_FORM ' + id);
+      variants.push(member);
+      linked.set(id, variants);
+    }
   }
   const summary = [];
   const emitted: Record<string, MigratedWorkflowForm['form']> = Object.create(null);
-  for (const [id, { form, graph, overrides }] of forms) {
-    const report = core.migrationReport(graph, overrides, true);
-    const rules = report.rules.map(({ id, status, weakensValidation }) => ({ id, status, weakensValidation }));
-    const gap = rules.find(r => r.weakensValidation || r.status === 'unsupported' || r.status === 'best-effort');
+  for (const [id, original] of forms) {
+    const variants = linked.get(id) ?? [original];
+    const { form, graph } = variants[0];
+    const reports = variants.map(v => core.migrationReport(v.graph, v.overrides, true));
+    const rules = reports[0].rules.map(({ id, status, weakensValidation }) => ({ id, status, weakensValidation }));
+    const gap = reports
+      .flatMap(r => r.rules)
+      .find(r => r.weakensValidation || r.status === 'unsupported' || r.status === 'best-effort');
     if (gap) throw new Blocked('RULE_REVIEW ' + id + ' ' + gap.id);
     assertJsonSafe(form, records);
     emitted[id] = JSON.parse(json(form));
@@ -529,7 +580,7 @@ export async function convert(review: Review) {
       id,
       hash: hash(source),
       rules,
-      warnings: report.warnings.map(w => w.id),
+      warnings: [...new Set(reports.flatMap(r => r.warnings.map(w => w.id)))],
       fields: [...graph.fields.values()].map(({ path, shape, bindings }) => ({ path, shape, bindings })),
     });
   }
@@ -558,7 +609,13 @@ export async function convert(review: Review) {
     const type = key === 'recordtype' ? 'RecordTypeConfig' : key === 'workflow' ? 'WorkflowConfig' : undefined;
     const annotation =
       type && !lookup(config, [key, '_dontMerge']) ? " satisfies import('@researchdatabox/redbox-core')." + type : '';
-    files.set('src/config/' + key + '.ts', 'export default ' + json(config[key]).trimEnd() + annotation + ';\n');
+    // JSON.stringify normally turns -0 into 0. Node 24 supports raw JSON numbers.
+    const source = JSON.stringify(
+      config[key],
+      (_, value) => (Object.is(value, -0) ? Reflect.get(JSON, 'rawJSON')('-0') : value),
+      2
+    );
+    files.set('src/config/' + key + '.ts', 'export default ' + source + annotation + ';\n');
     return 'import config' + i + " from './config/" + key + "';";
   });
   const hasForms = entries.length > 0;

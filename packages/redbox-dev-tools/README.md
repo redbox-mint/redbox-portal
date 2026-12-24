@@ -494,6 +494,12 @@ do not test filesystem permissions or migrate existing attachments.
   matching the legacy manifest stays in the v4 tree. Running `npm install`
   in v5 generates the target lock from its own dependencies. For
   `LOCKFILE_REVIEW`, inspect dependency entries and package version drift.
+* For `CORE_DEFAULT_REVIEW`, check whether a replacement or deletion would
+  discard v5 defaults. The converter merges v4 Agenda jobs by name and checks
+  that the resulting registry includes the core workers and hook jobs.
+* For `SHARED_WORKFLOW_FORM`, compare transition roles and validation operations
+  across record types. The converter links each workflow separately and shares
+  a form only when the resulting configurations agree.
 * For `BOOTSTRAP_REVIEW auth.rules`, compare the effective v4 grants with the
   inherited v5 policy. Verification checks read and write decisions changed by
   the hook relative to the matching v4 base snapshot. For newly protected

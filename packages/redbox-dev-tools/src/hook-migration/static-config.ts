@@ -45,7 +45,22 @@ export function literals(root: string, files: Set<string>, modules: Map<string, 
     function evaluate(node: ts.Expression): Value {
       if (ts.isParenthesizedExpression(node) || ts.isAsExpression(node)) return evaluate(node.expression);
       if (ts.isStringLiteralLike(node)) return node.text;
-      if (ts.isNumericLiteral(node)) return Number(node.text);
+      if (ts.isNumericLiteral(node)) {
+        const value = Number(node.text);
+        return Number.isFinite(value) ? value : undefined;
+      }
+      // Decode signed priorities and stock durations such as 30 * 1000.
+      // No coercion, user-defined operators or execution of source expressions.
+      if (ts.isPrefixUnaryExpression(node)) {
+        const value = evaluate(node.operand);
+        if (typeof value !== 'number') return undefined;
+        if (node.operator === ts.SyntaxKind.MinusToken) return -value;
+        if (node.operator === ts.SyntaxKind.PlusToken) return value;
+      }
+      if (ts.isBinaryExpression(node) && node.operatorToken.kind === ts.SyntaxKind.AsteriskToken) {
+        const left = evaluate(node.left), right = evaluate(node.right);
+        if (typeof left === 'number' && typeof right === 'number' && Number.isFinite(left * right)) return left * right;
+      }
       if (node.kind === ts.SyntaxKind.TrueKeyword || node.kind === ts.SyntaxKind.FalseKeyword) return node.kind === ts.SyntaxKind.TrueKeyword;
       if (node.kind === ts.SyntaxKind.NullKeyword) return null;
       if (ts.isIdentifier(node)) return bindings.get(node.text);
