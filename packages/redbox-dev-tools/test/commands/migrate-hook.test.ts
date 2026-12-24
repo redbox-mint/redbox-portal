@@ -1333,7 +1333,7 @@ describe('migrate-hook plan', function () {
     };
     check(planMigration({ ...options(), v4Base: undefined }).plan);
     write('base/config/types.js', "exports.recordtype={rdmp:{packageType:'rdmp'}};");
-    check(planMigration(options()).plan);
+    assert(!planMigration(options()).plan.findings.some(f => f.code === 'MISSING_V4_ARRAY_BASE'));
     write('base/config/types.js', `exports.recordtype={rdmp:{packageType:'rdmp',hooks:{onCreate:{pre:[
       {function:'${fn}',options:{emailProperty:'email',recordCreatorPermissions:'view&edit'}},
       {function:'${fn}',options:{emailProperty:'other'}}]},onUpdate:{pre:[{function:'${fn}'}]}}}};`);
@@ -1359,5 +1359,31 @@ describe('migrate-hook plan', function () {
     write('old/Dockerfile', 'FROM example/redbox-portal:4.5.0');
     assert(planMigration({ ...options(), v4Base: undefined }).plan.findings.some(f =>
       f.code === 'MISSING_V4_ARRAY_BASE' && f.scope?.[0] === 'recordtype'));
+  });
+
+  it('distinguishes stock attachment arrays from customer form IDs containing dots', () => {
+    write('old/config/form.js', `exports.form={forms:{
+      'client-1.0-review':{attachmentFields:['licences_agreements'],fields:[{class:'FileUpload',definition:{name:'licences_agreements'}}]},
+      'default-1.0-draft':{attachmentFields:['licences_agreements'],fields:[]}
+    }};`);
+    const missing = (v4Base?: string) => planMigration({ ...options(), v4Base }).plan.findings
+      .filter(f => f.code === 'MISSING_V4_ARRAY_BASE' && f.scope?.[0] === 'form').map(f => f.scope);
+    assert.deepEqual(missing(), [['form','forms','default-1.0-draft','attachmentFields']]);
+    write('base/config/form.js', "exports.form={forms:{'default-1.0-draft':{attachmentFields:['old'],fields:[]}}};");
+    assert.deepEqual(missing(file('base')), []);
+  });
+
+  it('treats new stages and hook phases on existing record types as additions', () => {
+    write('old/config/rdmp-workflow.js', `exports.workflow={party:{review:{config:{form:'generated-view-only',
+      workflow:{stage:'review',stageLabel:'Review'},authorization:{viewRoles:['Admin'],editRoles:['Admin']}}}}};`);
+    write('old/config/rdmp-recordtype.js', `exports.recordtype={party:{hooks:{onCreate:{post:[
+      {function:'sails.services.emailservice.sendRecordNotification'}]}}}};`);
+    write('base/config/types.js', `exports.recordtype={party:{packageType:'party',hooks:{onCreate:{pre:[]}}}};
+      exports.workflow={party:{draft:{starting:true,config:{form:'generated-view-only',workflow:{stage:'draft',stageLabel:'Draft'},
+        authorization:{viewRoles:[],editRoles:[]}}}}};`);
+    for (const v4Base of [undefined, file('base')]) {
+      const { plan } = planMigration({ ...options(), v4Base });
+      assert(!plan.findings.some(f => f.code === 'MISSING_V4_ARRAY_BASE'));
+    }
   });
 });

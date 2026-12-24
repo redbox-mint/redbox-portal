@@ -4,7 +4,8 @@ import * as path from 'node:path';
 import { toPath } from 'lodash';
 import { z } from 'zod';
 import { builtInForms, checkReferences, Contribution, discover, fieldsOf, Finding, keyedRegistries, registryRoots, registryKeys, registryVersion, Report } from './discovery';
-import { checkArrayOverlays, stockRegistries } from './array-overlays';
+import { checkArrayOverlays } from './array-overlays';
+import { stockArrays } from './stock-arrays';
 import { seeds } from './seed-inventory';
 import { reviewLookups, seedTarget } from './lookup-review';
 import { fieldReferences, hasStage, transitionForms } from './references';
@@ -216,7 +217,11 @@ export function planMigration(options: PlanOptions) {
       }
     }
   }
-  checkArrayOverlays(data.config, effective, image, replacements, report);
+  // A matching snapshot supplies the original arrays. Paths absent from
+  // that snapshot are additions, even when the parent registry ID exists.
+  if (!baseVersion?.startsWith('4.') || image !== baseVersion) {
+    checkArrayOverlays(data.config, image, replacements, report);
+  }
   // Replay the individual files against the base. Directives have already been consumed in data.config.
   for (const layer of data.layers) mergeV4(effective, layer);
   const required = new Map<string, string[]>();
@@ -381,7 +386,7 @@ export function planMigration(options: PlanOptions) {
     }
   }
   includeLinkedForms();
-  const fingerprint = hash(json({ versions, registryVersion, seeds, stockRegistries, inputs, destinations, baseHash, baseVersion, envNames }));
+  const fingerprint = hash(json({ versions, registryVersion, seeds, stockArrays, inputs, destinations, baseHash, baseVersion, envNames }));
   const exists = fs.existsSync(decisionPath);
   if (!exists && options.decisions) throw Error('Missing decisions file');
   const parsed = schema.safeParse(exists ? readJson(decisionPath) : empty);
