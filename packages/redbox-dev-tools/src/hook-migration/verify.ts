@@ -13,6 +13,7 @@ import {
   credentialPath,
   credentialUrl,
   legacyTemplate,
+  normalizeUrlPlaceholders,
   providerCredential,
   urlLiteral,
   visitValues,
@@ -37,14 +38,14 @@ function npm(cwd: string, args: string[], project?: string) {
 }
 
 function checkPackedUrls(name: string, value: unknown) {
-  if (typeof value !== 'string' || !value.includes('?')) return;
+  if (typeof value !== 'string' || (!value.includes('?') && !value.includes('@'))) return;
   function check(url: string) {
     if (credentialUrl(url)) throw new Blocked('PACKAGE_SECRET_REVIEW ' + name);
     if (credentialUrl(url, true)) throw new Blocked('SECRET_REVIEW ' + name);
   }
   check(value);
   // URLs can also occur inside prose, HTML or serialized config.
-  for (const match of value.matchAll(/(?:https?:)?\/\/[^\s<>"'`]+/gi)) check(match[0]);
+  for (const match of normalizeUrlPlaceholders(value).matchAll(/(?:https?:)?\/\/[^\s<>"'`]+/gi)) check(match[0]);
 }
 
 // Decode escaped property names and values in both named and default

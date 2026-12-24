@@ -263,10 +263,14 @@ function sensitiveParameter(key: string) {
   return sensitive.test(key) || /^(?:key|sig|signature|x-amz-signature|x-goog-signature)$/i.test(key);
 }
 
+function runtimePlaceholder(value: string) {
+  return /^(?:\$\{\s*[\w.]+\s*\}|\{\{\s*[\w.]+\s*\}\}|\$[A-Za-z_]\w*)$/.test(value.trim());
+}
+
 // Only populated leaves carry credentials. A field selector or an options
 // container describes configuration, not a password or token value.
 export function credentialPath(keys: string[], value: Value) {
-  if ((typeof value !== 'string' && typeof value !== 'number') || !String(value).trim()) return false;
+  if ((typeof value !== 'string' && typeof value !== 'number') || !String(value).trim() || runtimePlaceholder(String(value))) return false;
   return keys.some((key, i) =>
     (sensitive.test(key) && !/Field$/i.test(key) && !oauthMetadata(key, value) &&
       (i === keys.length - 1 || /^credentials?$/i.test(key) || /^\d+$/.test(keys[i + 1]))) ||
@@ -278,14 +282,18 @@ export function credentialPath(keys: string[], value: Value) {
 // The TypeScript parser decodes escapes and keeps quoted Solr filters intact.
 export function urlLiteral(node: ts.Node) {
   if (ts.isStringLiteralLike(node)) return node.text;
-  if (ts.isTemplateExpression(node)) return node.head.text + node.templateSpans.map(span => 'placeholder' + span.literal.text).join('');
+  if (ts.isTemplateExpression(node)) return node.head.text + node.templateSpans.map(span =>
+    (ts.isIdentifier(span.expression) || ts.isPropertyAccessExpression(span.expression) ? '${query}' : 'expression') + span.literal.text).join('');
   return undefined;
 }
 
 // Last line of defence for unfamiliar parameter names in external URLs.
 // Review long opaque tokens, not ordinary phrases or runtime placeholders.
 function opaqueParameter(value: string) {
-  if (value.length < 24 || /\s/.test(value) || /^\{\{.*\}\}$/.test(value)) return false;
+  // Score only single base64/base64url or hex-like tokens. Decoded Solr
+  // expressions, wildcard searches and runtime substitutions are structured.
+  if (value.length < 24 || !/^[A-Za-z0-9+/_-]+={0,2}$/.test(value) ||
+      /^[a-f\d]{8}-(?:[a-f\d]{4}-){3}[a-f\d]{12}$/i.test(value)) return false;
   const counts = new Map<string, number>();
   for (const char of value) counts.set(char, (counts.get(char) ?? 0) + 1);
   let entropy = 0;
@@ -297,9 +305,8 @@ function opaqueParameter(value: string) {
 }
 
 function endpointParameter(url: URL, key: string, value: string, packed: boolean) {
-  if (!value.trim()) return false;
-  if (key.toLowerCase() === 'code' &&
-      (url.hostname.replace(/\.$/, '').endsWith('.azurewebsites.net') || /^\/api\//i.test(url.pathname))) return true;
+  if (!value.trim() || runtimePlaceholder(value)) return false;
+  if (key.toLowerCase() === 'code' && /(?:^|\.)(?:azurewebsites|azure-api)\.net\.?$/i.test(url.hostname)) return true;
   return packed && !/^(?:migration\.invalid|localhost|127\.0\.0\.1|\[::1\])$/i.test(url.hostname) &&
     opaqueParameter(value);
 }
@@ -308,30 +315,38 @@ export function providerCredential(provider: Value, packed = false) {
   if (!object(provider) || typeof provider.url !== 'string' || !object(provider.options)) return false;
   let url: URL;
   try { url = new URL(provider.url, 'https://migration.invalid/'); }
-  catch { return Object.keys(provider.options).some(k => k.toLowerCase() === 'code'); }
+  catch { return false; }
   return Object.entries(provider.options).some(([key, value]) =>
     (typeof value === 'string' || typeof value === 'number') && endpointParameter(url, key, String(value), packed));
 }
 
+export function normalizeUrlPlaceholders(value: string) {
+  return value.replace(/\$\{\s*[\w.]+\s*\}|\{\{\s*[\w.]+\s*\}\}/g, '${query}');
+}
+
 export function credentialUrl(value: Value, packed = false) {
   if (typeof value !== 'string' || (!value.includes('?') && !value.includes('@'))) return false;
-  const normalized = value.replace(/\$\{[^{}]*\}/g, 'placeholder');
-  // URL accepts relative paths with a base. URLSearchParams decodes escaped
-  // names and preserves every parameter following spaces or quoted filters.
+  // Normalize placeholders before parsing so spaces inside them do not
+  // split a URL. URLSearchParams decodes both form-style '+' and '%20'.
+  const normalized = normalizeUrlPlaceholders(value);
+  function password(text: string) {
+    try { return !runtimePlaceholder(decodeURIComponent(text)); }
+    catch { return true; }
+  }
   try {
     const parsed = new URL(normalized, 'https://migration.invalid/');
-    if (parsed.password || (parsed.username && normalized.includes(':@'))) return true;
-    // Preserve literal plus signs in opaque base64 tokens.
-    for (const [key, literal] of new URLSearchParams(parsed.search.replace(/\+/g, '%2B')))
-      if (sensitiveParameter(key) || endpointParameter(parsed, key, literal, packed)) return true;
+    if ((parsed.password && password(parsed.password)) || (parsed.username && normalized.includes(':@'))) return true;
+    for (const [key, literal] of parsed.searchParams)
+      if ((sensitiveParameter(key) && !runtimePlaceholder(literal)) || endpointParameter(parsed, key, literal, packed)) return true;
   } catch {
-    // Even malformed endpoints must be checked before manual review.
     const query = normalized.indexOf('?');
-    if (query >= 0) for (const key of new URLSearchParams(normalized.slice(query + 1)).keys())
-      if (sensitiveParameter(key) || key.toLowerCase() === 'code') return true;
+    if (query >= 0) for (const [key, literal] of new URLSearchParams(normalized.slice(query + 1)))
+      if (sensitiveParameter(key) && !runtimePlaceholder(literal)) return true;
   }
   // Shell assignments and text assets can embed a connection URI in prose.
-  return /[a-z][a-z0-9+.\-]*:\/\/[^\s/?#@:]*:[^\s/?#@]+@/i.test(normalized);
+  for (const match of normalized.matchAll(/[a-z][a-z0-9+.\-]*:\/\/[^\s/?#@:]*:([^\s/?#@]+)@/gi))
+    if (password(match[1])) return true;
+  return false;
 }
 export function comparison(config: Config) {
   const known: Record<string, string> = Object.create(null);

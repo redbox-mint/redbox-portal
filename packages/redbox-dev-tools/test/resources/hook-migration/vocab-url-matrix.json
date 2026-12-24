@@ -1,0 +1,54 @@
+[
+  {
+    "url": "https://geonames.redboxresearchdata.com.au/select?q=basic_name%3A${query}*&timeAllowed=1000&rows=7&fq=%28%28feature_class%3AP+AND+-population%3A0%29+OR+feature_class%3AH+OR+feature_class%3AT+OR+feature_class%3AA%29&defType=edismax&bq=feature_code%3ACOUNTRY%5E1.5+feature_class%3AA%5E2.0+feature_class%3AP%5E2.0",
+    "blocked": false
+  },
+  {
+    "url": "https://geonames.redboxresearchdata.com.au/select?q=basic_name%3A${query}*&timeAllowed=1000&rows=7&fq=feature_class%3AA+AND+feature_code%3ACOUNTRY",
+    "blocked": false
+  },
+  {
+    "url": "https://example.test/api/search?q=basic_name%3A${query}*",
+    "blocked": false
+  },
+  {
+    "url": "https://example.test/api/search?q=preferred_label_en%3A${query}*",
+    "blocked": false
+  },
+  {
+    "url": "https://example.test/api/search?q=${query}&id=6ba7b810-9dad-11d1-80b4-00c04fd430c8",
+    "blocked": false
+  },
+  {
+    "url": "https://example.test/api/search?id=123e4567-e89b-42d3-a456-426614174000",
+    "blocked": false
+  },
+  {
+    "url": "https://example.test/api/search?id=dc6f42d3-b5c1-4e95-a67b-dcba617f03b1",
+    "blocked": false
+  },
+  {
+    "url": "https://example.test/api/search?id=1234567",
+    "blocked": false
+  },
+  {
+    "url": "https://example.test/api/search?version=4.6.1",
+    "blocked": false
+  },
+  {
+    "url": "https://example.test/api/search?version=2024-03-01",
+    "blocked": false
+  },
+  {
+    "url": "https://example.test/api/search?version=2024-03-01T12:00:00.000Z",
+    "blocked": false
+  },
+  {
+    "url": "https://example.test/api/search?code=AU",
+    "blocked": false
+  },
+  {
+    "url": "https://example.test/api/search?custom=7VawKl28aP4qQ7zS6m1fJ9BHk2",
+    "blocked": true
+  }
+]

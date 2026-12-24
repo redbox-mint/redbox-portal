@@ -108,7 +108,7 @@ describe('migrate-hook publication', function () {
   it('blocks Azure function keys during discovery and conversion without exposing values', async () => {
     for (const provider of [
       { url: 'https://client.azurewebsites.net/run?%63ode=FAKE_KEY' },
-      { url: 'https://example.test/api/run', options: { code: 'FAKE_KEY' } },
+      { url: 'https://client.azure-api.net/api/run', options: { code: 'FAKE_KEY' } },
     ]) {
       fs.writeFileSync(
         file('old/config/extra.js'),
@@ -124,7 +124,7 @@ describe('migrate-hook publication', function () {
   it('allows ordinary search codes and empty function keys', async () => {
     fs.writeFileSync(
       file('old/config/extra.js'),
-      "exports.vocab={external:{places:{method:'get',url:'https://example.test/search?code=AU',options:{code:'SA'}},other:{method:'get',url:'https://client.azurewebsites.net/run?code='}}};"
+      "exports.vocab={external:{places:{method:'get',url:'https://example.test/api/search?code=AU',options:{code:'SA'}},other:{method:'get',url:'https://client.azurewebsites.net/run?code='}}};"
     );
     assert(!plan().findings.some(f => f.code === 'SECRET_REVIEW'));
     await apply(planFile(), false, false);
@@ -155,7 +155,7 @@ describe('migrate-hook publication', function () {
     fs.mkdirSync(file('new/dist/config'), { recursive: true });
     for (const source of [
       'exports.default = {external:{places:{options:{code:"FAKE"},url:"https://app.azurewebsites.net/run"}}};',
-      'exports.default = {external:{places:{url:"https://example.test/api/run?code=FAKE"}}};',
+      'exports.default = {external:{places:{url:"https://client.azure-api.net/api/run?code=FAKE"}}};',
       'exports.default = {external:{places:{options:{key:"FAKE"}}}};',
       'exports.default = {external:{places:{options:{signature:"FAKE"}}}};',
       'exports.default = {external:{places:{options:{"subscription-key":"FAKE"}}}};',
@@ -165,6 +165,51 @@ describe('migrate-hook publication', function () {
       fs.writeFileSync(file('new/dist/config/vocab.js'), source);
       assert.throws(() => verifyPackage(file('new'), file('clean')), /PACKAGE_SECRET_REVIEW/);
     }
+  });
+
+  it('checks the 13 packed URL cases including both stock v4.6.1 GeoNames queries', () => {
+    const cases: { url: string; blocked: boolean }[] = readJson(
+      path.join(__dirname, '../resources/hook-migration/vocab-url-matrix.json')
+    );
+    assert.equal(cases.length, 13);
+    fs.cpSync(file('new'), file('clean'), { recursive: true });
+    fs.mkdirSync(file('clean/dist/config'), { recursive: true });
+    fs.writeFileSync(file('clean/dist/index.js'), 'module.exports = {};');
+    const check = (urls: string[]) => {
+      fs.writeFileSync(
+        file('clean/dist/config/vocab.js'),
+        'exports.default = ' + JSON.stringify({ external: Object.fromEntries(urls.map((url, i) => [i, { url }])) })
+      );
+      verifyPackage(file('new'), file('clean'));
+    };
+    check(cases.filter(c => !c.blocked).map(c => c.url));
+    for (const { url } of cases.filter(c => c.blocked)) assert.throws(() => check([url]), /SECRET_REVIEW/);
+  });
+
+  it('checks packed URL passwords without a query and exempts pure runtime placeholders', async () => {
+    fs.writeFileSync(
+      file('old/config/extra.js'),
+      "exports.vocab={external:{places:{method:'get',url:'https://example.test/api/search?code=${query}'},other:{method:'get',url:'https://client.azurewebsites.net/run?code=${query}&key=${query}',options:{code:'${query}',key:'${query}'}}}};"
+    );
+    assert(!plan().findings.some(f => f.code === 'SECRET_REVIEW'));
+    // Provider options are literal in v5. Interpolation there requires
+    // separate template review even when no credential is present.
+    fs.writeFileSync(
+      file('old/config/extra.js'),
+      "exports.vocab={external:{places:{method:'get',url:'https://client.azurewebsites.net/run?code=${query}&key=${query}'}}};"
+    );
+    plan();
+    await apply(planFile(), false, false);
+    fs.cpSync(file('new'), file('clean'), { recursive: true });
+    fs.mkdirSync(file('clean/dist'), { recursive: true });
+    fs.writeFileSync(file('clean/dist/index.js'), 'module.exports = {};');
+    fs.mkdirSync(file('new/assets'), { recursive: true });
+    const check = (url: string) => {
+      fs.writeFileSync(file('new/assets/link.json'), JSON.stringify({ url, apiKey: '${query}' }));
+      verifyPackage(file('new'), file('clean'));
+    };
+    check('https://reader:${password}@host/vocab?key=${ query }');
+    assert.throws(() => check('https://reader:SECRET@host/vocab'), /PACKAGE_SECRET_REVIEW/);
   });
 
   it('flags opaque query parameters even under unfamiliar names in packed assets', () => {
