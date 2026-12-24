@@ -26,7 +26,7 @@
     "lucene-escape-query": "1.0.1",
     "luxon": "3.7.2",
     "moment": "2.31.0",
-    "mongodb": "7.10.0",
+    "mongodb": "7.10.1",
     "numeral": "2.0.6",
     "pino": "10.4.0",
     "rc": "1.2.8",
@@ -217,7 +217,7 @@
     },
     "sails-mongo": {
       "qs": "6.17.1",
-      "mongodb": "7.10.0"
+      "mongodb": "7.10.1"
     },
     "postcss": "8.5.23",
     "srvx": "0.11.13",
