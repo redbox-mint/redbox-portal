@@ -60,7 +60,7 @@ services:
         condition: service_healthy
 
   mongodb:
-    image: 'mongo:latest@sha256:b0c835c26e5997413e985000f1013c275377cd9607761c1784d486f6dd620b7f'
+    image: 'mongo:9.0.4@sha256:452bdaf2127b8ff851e31410a267809b9829eded219979f2210e7c7efb85a058'
     networks:
       main:
         aliases:
@@ -71,7 +71,7 @@ services:
       - ".tmp/mongo:/data/db"
 
   solr:
-    image: 'solr:latest@sha256:f396e075c4a09e1ec5009fa736792b80e5886319804817e7e334d1c8f05e9c58'
+    image: 'solr:latest@sha256:8a731ef4d81455d17f3770966999a6bde4da7f294db5d5b40c3dec16d4cbbb69'
     networks:
       main:
         aliases:

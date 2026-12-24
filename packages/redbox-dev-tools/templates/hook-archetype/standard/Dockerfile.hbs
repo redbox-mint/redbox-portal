@@ -22,6 +22,10 @@ RUN --mount=type=cache,target=/root/.npm \
   && node ./support/merge-language-defaults.cjs /opt/{{packageName}}/language-defaults \
   && if [ -d /opt/{{packageName}}/bootstrap-data ]; then cp -a /opt/{{packageName}}/bootstrap-data/. /opt/redbox-portal/bootstrap-data/; fi
 
+# Bake the installed hook's shims. A production lift reuses the image as-is.
+WORKDIR /opt/redbox-portal
+RUN LOAD_DEFAULT_FORMS=false NODE_ENV=production node -e "require('@researchdatabox/redbox-core').generateAllShims(process.cwd(), { forceRegenerate: true }).then(() => process.exit(0)).catch(e => { console.error(e); process.exit(1); })"
+
 FROM ${REDBOX_PORTAL_IMAGE} AS {{dockerStage}}
 USER root
 

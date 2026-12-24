@@ -172,8 +172,8 @@ describe('generateHookArchetype standard template', () => {
       expect(compose).to.include('LOAD_DEFAULT_FORMS=false');
       expect(compose).to.include('support/bootstrap-data:/opt/hook-fixtures:ro');
       expect(compose).to.include('language-defaults:/opt/hook-language:ro');
-      expect(compose).to.include('mongo:latest@sha256:b0c835');
-      expect(compose).to.include('solr:latest@sha256:f396e0');
+      expect(compose).to.include('mongo:9.0.4@sha256:452bda');
+      expect(compose).to.include('solr:latest@sha256:8a731e');
     }
     function write(file: string, value: string) {
       const target = path.join(tempRoot, file);
