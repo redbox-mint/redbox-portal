@@ -39,3 +39,25 @@ export const configMoves = {
   'redboxToCkan.urlBase': null,
   'redboxToCkan.ckan': null,
 } as const;
+
+// These v4 namespaces cannot be copied to the top level. The publishing
+// readers take per-brand settings, with different schemas and secret storage.
+// H4 must review these conversions before any legacy override is emitted.
+export const brandedSettings: Record<string, string> = {
+  raid: 'raidPublishing',
+  datacite: 'doiPublishing',
+  doi: 'doiPublishing',
+  figshareAPI: 'figsharePublishing',
+  figshareAPIEnv: 'figsharePublishing',
+  figshareReDBoxFORMapping: 'figsharePublishing',
+  figshare: 'figsharePublishing',
+  oni: 'oniPublishing',
+  webAnalytics: 'webAnalytics',
+  authorizedDomainsEmails: 'authorizedDomainsEmails',
+  integrationNotification: 'integrationNotification',
+  systemMessage: 'systemMessage',
+  menu: 'menu',
+  homePanels: 'homePanels',
+  adminSidebar: 'adminSidebar',
+  generationProviderSecrets: 'generationProviderSecrets',
+};

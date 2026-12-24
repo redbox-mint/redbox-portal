@@ -634,7 +634,82 @@ describe('migrate-hook publication', function () {
     await assert.rejects(apply(planFile(), false, false), /BOOTSTRAP_REVIEW solr.schema/);
   });
 
-  it('resolves inherited workers for positional concurrency patches and renamed jobs', async () => {
+  it('rejects duplicate startup schedules after a positional worker rename', async () => {
+    fs.copyFileSync(path.join(__dirname, '../resources/hook-migration/v4.6.1-jobs.js'), file('base/config/jobs.js'));
+    const source = file('old/config/jobs.js');
+    fs.writeFileSync(
+      source,
+      "exports.agendaQueue={jobs:[{},{},{},{},{name:'Campus-History',schedule:{intervalOrSchedule:'1 day'}}]};"
+    );
+    plan();
+    await assert.rejects(
+      apply(planFile(), false, false),
+      /CORE_DEFAULT_REVIEW agendaQueue.jobs.MoveCompletedJobsToHistory/
+    );
+    const core = require('@researchdatabox/redbox-core');
+    const startup = sinon.spy(core.AgendaQueueService.Services.AgendaQueue.prototype, 'runConfiguredStartupSchedules');
+    fs.writeFileSync(source, "exports.agendaQueue={jobs:[{},{},{},{},{schedule:{intervalOrSchedule:'1 day'}}]};");
+    plan();
+    await apply(planFile(), false, false);
+    const definitions = startup.firstCall.args[0];
+    const history = definitions.filter((job: any) => job.fnName === 'agendaqueueservice.moveCompletedJobsToHistory');
+    assert.equal(history.length, 1);
+    assert.equal(history[0].schedule.intervalOrSchedule, '1 day');
+  });
+
+  it('rejects a schedule inherited by name when the v4 worker was unscheduled', async () => {
+    fs.writeFileSync(
+      file('base/config/jobs.js'),
+      "exports.agendaQueue={jobs:[{name:'MoveCompletedJobsToHistory',fnName:'agendaqueueservice.moveCompletedJobsToHistory'}]};"
+    );
+    fs.writeFileSync(file('old/config/jobs.js'), 'exports.agendaQueue={jobs:[{options:{concurrency:2}}]};');
+    plan();
+    await assert.rejects(apply(planFile(), false, false), /JOB_SCHEDULE_REVIEW/);
+  });
+
+  it('blocks legacy operational settings shadowed by branded AppConfig readers', async () => {
+    fs.writeFileSync(
+      file('old/config/raid.js'),
+      "exports.raid={basePath:'https://api.raid.org.au',retryJobSchedule:'in 1 hour',saveBodyInMeta:false};"
+    );
+    plan();
+    await assert.rejects(apply(planFile(), false, false), /APPCONFIG_REVIEW raid/);
+    assert(!fs.existsSync(file('review/manifest.json')));
+    fs.unlinkSync(file('old/config/raid.js'));
+    const core = require('@researchdatabox/redbox-core');
+    const review = planMigration(options());
+    for (const key of [
+      'datacite',
+      'figshareAPI',
+      'figshareAPIEnv',
+      'figshareReDBoxFORMapping',
+      'oni',
+      'webAnalytics',
+      'authorizedDomainsEmails',
+    ]) {
+      assert.throws(
+        () => verifyConfig(core, { ...review, owned: { [key]: { enabled: true } } }, {}),
+        /APPCONFIG_REVIEW/
+      );
+    }
+  });
+
+  it('resolves explicit branded RAiD settings with the runtime service', async () => {
+    fs.writeFileSync(
+      file('old/config/publishing.js'),
+      "exports.brandingConfigurationDefaults={raidPublishing:{connection:{baseUrl:'https://api.raid.org.au'},durableRetry:{schedule:'in 1 hour'},saveBodyInMeta:false}};"
+    );
+    const core = require('@researchdatabox/redbox-core');
+    const resolve = sinon.spy(core.RaidService.Services.Raid.prototype, 'resolveConfig');
+    plan();
+    await apply(planFile(), false, false);
+    const resolved = resolve.firstCall.returnValue.config;
+    assert.equal(resolved.connection.baseUrl, 'https://api.raid.org.au');
+    assert.equal(resolved.durableRetry.schedule, 'in 1 hour');
+    assert.equal(resolved.saveBodyInMeta, false);
+  });
+
+  it('resolves positional concurrency patches and blocks restored names after a rename', async () => {
     const job = {
       name: 'SolrSearchService-CreateOrUpdateIndex',
       fnName: 'solrsearchservice.solrAddOrUpdate',
@@ -650,6 +725,13 @@ describe('migrate-hook publication', function () {
       };
       fs.writeFileSync(file('old/config/queue.js'), 'module.exports=' + JSON.stringify(patch) + ';');
       plan();
+      if (name) {
+        await assert.rejects(
+          apply(planFile(), false, false),
+          /CORE_DEFAULT_REVIEW agendaQueue.jobs.SolrSearchService-CreateOrUpdateIndex/
+        );
+        continue;
+      }
       await apply(planFile(), false, false);
       const { review } = reviewed(planFile());
       const { config } = await convert(review);

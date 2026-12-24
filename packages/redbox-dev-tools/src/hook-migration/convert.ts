@@ -7,7 +7,7 @@ import { assertJsonSafe } from '../commands/form-config';
 import { migrateHookDependencyContract } from '../hook-dependencies';
 import { hash, json, readJson } from './files';
 import { planMigration } from './plan';
-import { configMoves } from './config-moves';
+import { brandedSettings, configMoves } from './config-moves';
 import { seeds } from './seed-inventory';
 import {
   Config,
@@ -449,6 +449,10 @@ export function verifyConfig(core: Runtime, review: Review, config: Config) {
     if (Object.values(value).some(field => object(field) && Object.hasOwn(field, 'src')))
       throw new Blocked('RAID_MAPPING_REVIEW ' + keys[0]);
   });
+  for (const [legacy, reader] of Object.entries(brandedSettings)) {
+    if ([legacy, reader].some(key => Object.hasOwn(config, key) || Object.hasOwn(review.owned, key)))
+      throw new Blocked('APPCONFIG_REVIEW ' + legacy + ' -> brandingConfigurationDefaults.' + reader);
+  }
   if (config.solr) verifySolrSchemas(merged.solr.cores);
   // A record type can rely on stages inherited from the portal snapshot.
   // Without those stages in v5 its forms would silently become unreachable.
@@ -555,6 +559,7 @@ export function verifyConfig(core: Runtime, review: Review, config: Config) {
       } else if (key === 'agendaQueue' && name === 'jobs') {
         const base = jobsByName(core.Config.agendaQueue.jobs ?? {});
         const workers = jobsByName(value);
+        const legacy = jobsByName(lookup(review.effective, ['agendaQueue', 'jobs']));
         const replaced = review.plan.contributions.some(item =>
           item.replacedPaths?.some(parts => parts.length === 2 && parts[0] === 'agendaQueue' && parts[1] === 'jobs')
         );
@@ -562,9 +567,9 @@ export function verifyConfig(core: Runtime, review: Review, config: Config) {
         // whole worker definitions, preserving only unrelated v5 workers.
         // Positional patches may still inherit additional v5 defaults.
         if (!object(actual)) throw new Blocked('CONFIG_PARITY agendaQueue.jobs');
-        if (replaced && review.baseJobs !== undefined)
+        if (review.baseJobs !== undefined)
           for (const id of Object.keys(jobsByName(review.baseJobs)))
-            if (!Object.hasOwn(workers, id) && Object.hasOwn(actual, id))
+            if (!Object.hasOwn(legacy, id) && Object.hasOwn(actual, id))
               throw new Blocked('CORE_DEFAULT_REVIEW agendaQueue.jobs.' + id);
         for (const [id, worker] of Object.entries(workers))
           if (!(replaced ? isEqual(actual[id], worker) : matchesLeaves(actual[id], worker)))
@@ -574,6 +579,17 @@ export function verifyConfig(core: Runtime, review: Review, config: Config) {
             throw new Blocked('CORE_DEFAULT_REVIEW agendaQueue.jobs.' + id);
         if (Object.keys(actual).some(id => !Object.hasOwn(workers, id) && !Object.hasOwn(base, id)))
           throw new Blocked('CONFIG_PARITY agendaQueue.jobs');
+        // A positional edit in v4 can rename a job. The v5 keyed merge
+        // can leave its old schedule active, or add a schedule to a job
+        // which was never scheduled in v4. Preserve only v5-only defaults.
+        const expectedSchedules = Object.assign(dictionary(), base, legacy);
+        const schedules = (jobs: Config) =>
+          Object.fromEntries(
+            Object.entries(jobs)
+              .filter(([, job]) => object(job) && job.schedule != null)
+              .map(([id, job]) => [id, lookup(job, ['schedule'])])
+          );
+        if (!isEqual(schedules(actual), schedules(expectedSchedules))) throw new Blocked('JOB_SCHEDULE_REVIEW');
         continue;
       } else if (key === 'auth' && name === 'rules') {
         // Check the emitted hook rules here. Bootstrap

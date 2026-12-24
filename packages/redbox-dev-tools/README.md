@@ -493,7 +493,16 @@ do not test filesystem permissions or migrate existing attachments.
   For example, deleting `agendaQueue.jobs` would leave core workers active.
   For a replacement job list, the CLI checks that v5 preserves each v4
   definition, including omitted schedules and options, and keeps unrelated
-  core workers. Review any worker that v5 would restore by name.
+  core workers. A positional rename can leave the old worker running because
+  v5 merges jobs by name. For `JOB_SCHEDULE_REVIEW`, compare the complete
+  v4 schedule list with the v5 startup schedules, including inherited jobs.
+* `APPCONFIG_REVIEW` identifies a legacy override that a brand-specific
+  reader can ignore. Port integration settings to the matching AppConfig
+  schema and review stored settings separately. For RAiD, the old
+  `basePath`, `retryJobSchedule` and `saveBodyInMeta` correspond to
+  `connection.baseUrl`, `durableRetry.schedule` and `saveBodyInMeta` in
+  `brandingConfigurationDefaults.raidPublishing`. Offline verification
+  calls the RAiD service with fresh-install defaults and makes no HTTP calls.
 * For `BOOTSTRAP_SEED_COLLISION`, compare the production JSON files under
   `bootstrap-data/` with the proposed configuration. Named queries and reports
   use the filename as their key. Vocabulary slugs can collide across files.

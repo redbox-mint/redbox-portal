@@ -202,6 +202,25 @@ export async function verifyBootstrap(
         },
       },
     });
+    if (config.brandingConfigurationDefaults) {
+      scope = 'brandingConfigurationDefaults';
+      const app = new core.AppConfigService.Services.AppConfigs();
+      const resolved = app.getAppConfigurationForBrand(brand.name);
+      for (const key of Object.keys(config.brandingConfigurationDefaults)) {
+        if (key === '_dontMerge') continue;
+        if (!isEqual(Reflect.get(resolved, key), merged.brandingConfigurationDefaults[key]))
+          throw new Blocked('APPCONFIG_REVIEW ' + key);
+      }
+      if (lookup(config, ['brandingConfigurationDefaults', 'raidPublishing']) !== undefined) {
+        scope = 'raidPublishing';
+        install('AppConfigService', app);
+        install('BrandingService', { getBrandById: () => brand });
+        const raid = new core.RaidService.Services.Raid();
+        const result = Reflect.get(raid, 'resolveConfig').call(raid, { metaMetadata: { brandId: brand.id } });
+        if (!isEqual(result.config, merged.brandingConfigurationDefaults.raidPublishing))
+          throw new Blocked('APPCONFIG_REVIEW raidPublishing');
+      }
+    }
     if (config.solr) {
       scope = 'solr.schema';
       const service = new core.SolrSearchService.Services.SolrSearchService();
@@ -241,6 +260,20 @@ export async function verifyBootstrap(
         queue.defineJobs([{ ...job, name }]);
         if (!defined.has(name)) throw new Blocked('MISSING_JOB');
       }
+      // Drive the real startup reader without opening a queue or submitting
+      // work. Malformed schedules are logged and skipped by the service.
+      scope = 'agendaQueue.schedules';
+      const started = new Set<string>();
+      for (const method of ['every', 'schedule', 'submitNow'])
+        Object.defineProperty(queue, method, {
+          value: async (name: string) => {
+            started.add(name);
+          },
+        });
+      const definitions = Reflect.get(queue, 'normalizeJobDefinitions').call(queue, merged.agendaQueue.jobs);
+      await Reflect.get(queue, 'runConfiguredStartupSchedules').call(queue, definitions);
+      for (const [name, job] of Object.entries(merged.agendaQueue.jobs) as [string, Row][])
+        if (started.has(name) !== (job.schedule != null)) throw new Blocked('JOB_SCHEDULE_REVIEW');
     }
     const stores = new Map<string, ReturnType<typeof persistence>>();
     for (const name of ['NamedQuery', 'RecordType', 'DashboardType', 'WorkflowStep', 'Form', 'WorkspaceType', 'Role']) {
