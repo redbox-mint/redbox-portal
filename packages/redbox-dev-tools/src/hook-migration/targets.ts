@@ -50,10 +50,20 @@ export function projectTargets(
             throw new Blocked('SOLR_SCHEMA_REVIEW ' + key);
           return JSON.stringify(parts);
         }
+        // Solr accepts one source and multiple destinations. Expand after
+        // v4 positional replay so ownership still refers to the source index.
+        function* rules(entries: Value[]): Generator<[number, Value]> {
+          for (const [i, entry] of entries.entries()) {
+            if (copy && object(entry) && Array.isArray(entry.dest)) {
+              if (!entry.dest.length) throw new Blocked('SOLR_SCHEMA_REVIEW ' + key);
+              for (const dest of entry.dest) yield [i, { ...entry, dest }];
+            } else yield [i, entry];
+          }
+        }
         const positions = new Map(stock.map((item, index) => [identity(item), index]));
         if (positions.size !== stock.length) throw new Blocked('SOLR_SCHEMA_REVIEW ' + key);
         const seen = new Set<string>();
-        for (const [i, entry] of target.entries()) {
+        for (const [i, entry] of rules(target)) {
           const id = identity(entry);
           if (!object(entry) || seen.has(id)) throw new Blocked('SOLR_SCHEMA_REVIEW ' + key);
           seen.add(id);
@@ -69,7 +79,7 @@ export function projectTargets(
         const original = lookup(review.baseSolr, path.slice(1));
         if (original !== undefined) {
           if (!Array.isArray(original)) throw new Blocked('SOLR_SCHEMA_REVIEW ' + key);
-          for (const entry of original) {
+          for (const [, entry] of rules(original)) {
             const id = identity(entry);
             if (positions.has(id) && !seen.has(id)) throw new Blocked('SOLR_SCHEMA_REVIEW ' + key);
           }

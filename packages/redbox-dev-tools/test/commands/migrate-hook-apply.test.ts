@@ -1248,6 +1248,37 @@ describe('migrate-hook publication', function () {
     }
   });
 
+  it('expands Solr copy destinations after replay and verifies each rule and ACL boundary', async () => {
+    const core = require('@researchdatabox/redbox-core');
+    const stock = core.Config.solr.cores.default.schema['add-copy-field'];
+    const schema = (entries: object) =>
+      'exports.solr=' + JSON.stringify({ cores: { default: { schema: { 'add-copy-field': entries } } } }) + ';';
+    const source = file('old/config/search.js');
+    const rule = { source: 'project_title', dest: ['project_title_sort', 'project_title_facet'], maxChars: 64 };
+    fs.writeFileSync(file('base/config/search.js'), schema([{ ...stock[0], dest: [stock[0].dest] }]));
+    fs.writeFileSync(source, schema({ 1: rule }));
+    plan();
+    await apply(planFile(), false, false);
+    const { review } = reviewed(planFile());
+    const { config } = await convert(review);
+    const merged = verifyConfig(core, review, config).solr.cores.default.schema;
+    assert.deepEqual(merged['add-copy-field'], [...stock, ...rule.dest.map(dest => ({ ...rule, dest }))]);
+    const edited = structuredClone(config) as any;
+    edited.solr.cores.default.schema['add-copy-field'].pop();
+    assert.throws(() => verifyConfig(core, review, edited), /CONFIG_PARITY/);
+    for (const [patch, error] of [
+      [{ dest: [] }, /MISSING_V4_DEFINITION/],
+      [{ dest: ['ok', ' '] }, /MISSING_V4_DEFINITION/],
+      [{ source: ['project_title'] }, /MISSING_V4_DEFINITION/],
+      [{ dest: ['ok', 'ok'] }, /SOLR_SCHEMA_REVIEW/],
+      [{ dest: ['ok', 'redbox_acl2_view'] }, /BOOTSTRAP_REVIEW solr.schema/],
+    ] as const) {
+      fs.writeFileSync(source, schema({ 1: { ...rule, ...patch } }));
+      plan();
+      await assert.rejects(apply(planFile(), false, false), error);
+    }
+  });
+
   it('matches copy fields by source and destination, preserving v5 entries and rejecting ACL writes', async () => {
     const core = require('@researchdatabox/redbox-core');
     const stock = core.Config.solr.cores.default.schema['add-copy-field'];
