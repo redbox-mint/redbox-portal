@@ -439,4 +439,76 @@ describe('migrate-hook plan', function () {
     assert(plan.contributions.find(c => c.subject === 'form')!.reasons.includes('DYNAMIC_WRITE'));
     assert.equal(plan.contributions.find(c => c.subject === 'appmode')!.action, 'propose');
   });
+
+  it('requires a starting stage unless the workflow explicitly contains only consolidated steps', () => {
+    write('old/index.js', 'module.exports={};');
+    write('old/config/rdmp-recordtype.js', "exports.recordtype={rdmp:{packageType:'rdmp'}};");
+    const config = "{workflow:{stage:'draft',stageLabel:'Draft'},authorization:{viewRoles:[],editRoles:[]},form:'draft'}";
+    const workflow = () => planMigration(options()).plan.contributions.find(c => c.subject === 'workflow')!;
+    write('old/config/rdmp-workflow.js', 'exports.workflow={rdmp:{draft:{config:' + config + '}}};');
+    assert(workflow().reasons.includes('MISSING_V4_STARTING_STEP'));
+    write('base/config/workflow.js', 'exports.workflow={rdmp:{draft:{starting:true}}};');
+    assert.equal(workflow().action, 'propose');
+    write('old/config/rdmp-workflow.js', 'exports.workflow={rdmp:{draft:{starting:false,consolidated:true,config:' + config + '}}};');
+    assert.equal(workflow().action, 'propose');
+  });
+
+  it('validates literal record, stage and form references against their owning registries', () => {
+    write('old/index.js', 'module.exports={};');
+    write('old/config/workspace.js', `exports.workspacetype={workspace:{name:'existing-locations',label:'L',subtitle:'S',description:'D',logo:'image'}};`);
+    write('old/config/dashboard.js', `exports.dashboardtype={standard:{formatRules:{filterBy:{},recordTypeFilterBy:'existing-locations',
+      filterWorkflowStepsBy:['absent-stage'],hideWorkflowStepTitleForRecordType:['hidden-type'],queryFilters:{workspace:[]}}},other:{formatRules:{filterBy:{},queryFilters:{unknown:[]}}}};`);
+    write('old/config/view.js', `exports.dashboardview={view:{name:'view',titleLabelKey:'title',dashboardType:'standard',sourceRecordType:'rdmp',
+      steps:[{sourceRecordType:'rdmp',sourceWorkflowStage:'draft'},{sourceRecordType:'rdmp',sourceWorkflowStage:'other-stage'}]}};`);
+    write('old/config/rdmp-recordtype.js', `exports.recordtype={rdmp:{packageType:'rdmp',workflowGuards:{initialStages:['draft'],
+      saves:{unknownSave:{}}, transitions:{draft:{unknownTransition:true}}}}};`);
+    write('old/config/context.js', "exports.jsonld={contexts:{draft:{},'missing-form':{}}}; exports.raid={mapping:{dmp:{}}};");
+    write('old/config/pin.js', "exports.recordSchema={integrationPins:[{recordType:'unknownPin'}]};");
+    fs.appendFileSync(file('old/config/form.js'), "exports.form.defaultForm='missing-default';");
+    const { plan } = planMigration(options());
+    for (const name of ['workspacetype', 'dashboardtype', 'recordSchema']) {
+      assert(plan.contributions.find(c => c.subject === name)!.reasons.includes('MISSING_V4_RECORDTYPE'), name);
+    }
+    for (const id of ['existing-locations', 'hidden-type', 'unknown', 'unknownPin']) {
+      assert(plan.findings.some(f => f.code === 'MISSING_V4_RECORDTYPE' && f.subject === id), id);
+    }
+    assert.deepEqual(plan.findings.filter(f => f.code === 'MISSING_V4_STAGE').map(f => f.subject).sort(),
+      ['absent-stage','other-stage','unknownSave','unknownTransition']);
+    assert(plan.findings.some(f => f.code === 'MISSING_V4_FORM' && f.subject === 'missing-default'));
+    assert(plan.findings.some(f => f.code === 'MISSING_V4_FORM' && f.subject === 'missing-form'));
+    assert(!plan.findings.some(f => f.code === 'MISSING_V4_RECORDTYPE' && ['workspace','dmp'].includes(f.subject!)));
+  });
+
+  for (const declaration of ['var', 'let']) {
+    it('tracks ' + declaration + ' imports through mutations and blocks ambiguous reassignment', () => {
+      const start = declaration + " draft=require('./legacy-form-config/draft');";
+      for (const reassignment of ['', "if(flag) draft=require('./legacy-form-config/review');"]) {
+        write('old/index.js', start + reassignment + '_.merge(draft,patch);');
+        const { plan } = planMigration(options());
+        assert(plan.contributions.find(c => c.subject === 'form')!.reasons.includes('DYNAMIC_WRITE'));
+        const finding = plan.findings.find(f => f.file === 'index.js' && f.code === 'DYNAMIC_WRITE');
+        assert(finding);
+        assert.equal(finding.subject, reassignment ? undefined : 'legacy-form-config/draft.js');
+      }
+    });
+  }
+
+  it('reconciles deleted, unresolved and replacement forms against the final registry', () => {
+    write('old/config/form.js', "exports.form={forms:{'default-1.0-draft':{fields:[{name:'gone'}]},unknown:build(),keep:{fields:[]}}};");
+    write('old/config/z.js', "exports.form={_delete:['forms[\"default-1.0-draft\"]']};");
+    write('old/config/rdmp-workflow.js', "exports.workflow={rdmp:[{name:'draft',starting:true,form:'keep'}]};");
+    const { plan } = planMigration({ ...options(), v4Base: undefined });
+    assert.deepEqual(plan.registrations.map(r => r.id), ['keep']);
+    assert.deepEqual(plan.unresolvedRegistrations.map(r => r.id), ['unknown']);
+    assert(!plan.fields.some(f => f.path === 'gone'));
+    assert.equal(plan.operations.find(o => o.file === 'src/form-config/default-1.0-draft.ts')!.action, 'remove');
+    assert.equal(plan.operations.find(o => o.file === 'src/form-config/index.ts')!.action, 'replace');
+  });
+
+  it('uses the base manifest for portal imports while preserving genuine missing imports', () => {
+    write('base/package.json', '{"version":"4.6.1","dependencies":{"lodash":"^4.17.21"},"devDependencies":{"debug":"4.0.0"}}');
+    write('base/config/refs.js', "require('lodash/get');require('debug');require('missing');exports.appmode={};");
+    const { plan } = planMigration(options());
+    assert.deepEqual(plan.findings.filter(f => f.file === 'base/config/refs.js' && f.code === 'UNDECLARED_IMPORT').map(f => f.subject), ['missing']);
+  });
 });

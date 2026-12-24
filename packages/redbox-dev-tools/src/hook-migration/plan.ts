@@ -195,16 +195,29 @@ export function planMigration(options: PlanOptions) {
     steps.push(keys.slice(0, -1).join('.'));
     required.set(value, steps);
   });
+  const defaultForm = lookup(data.config, ['form', 'defaultForm']);
+  if (typeof defaultForm === 'string' && !required.has(defaultForm)) required.set(defaultForm, []);
   const registrations = [];
+  const unresolvedRegistrations: { id: string; files: string[]; steps: string[] }[] = [];
+  const effectiveForms = object(effective.form) ? effective.form.forms : effective.forms;
   for (const id of new Set([...data.graph.targets.keys(), ...required.keys()])) {
     const files = [...(data.graph.targets.get(id) ?? [])];
     const inherited = inheritedProviders.get(id) ?? [];
     const core = builtInForms.has(id);
-    if (!files.length && !inherited.length && !core) continue;
+    // The graph records candidates before merge. A later _delete can remove
+    // a previously registered form, while a dynamic export remains unresolved.
+    const present = object(effectiveForms) && Object.hasOwn(effectiveForms, id);
+    if (!present && !required.has(id) && !core) continue;
+    const definition = object(effectiveForms) ? effectiveForms[id] : undefined;
+    if (!core && (!object(definition) || !Array.isArray(definition.fields))) {
+      unresolvedRegistrations.push({ id, files: [...files, ...inherited], steps: required.get(id) ?? [] });
+      continue;
+    }
     registrations.push({ id, files: [...files, ...inherited], core,
       dependencies: [...(formDependencies.get(id) ?? [])], steps: required.get(id) ?? [] });
   }
-  const fields = fieldsOf(effective).filter(field => required.has(field.form) || data.graph.targets.has(field.form));
+  const registeredIds = new Set(registrations.map(r => r.id));
+  const fields = fieldsOf(effective).filter(field => registeredIds.has(field.form));
   const fingerprint = hash(json({ versions, registryVersion, inputs, destinations, baseHash, baseVersion, envNames }));
   const targets = new Set(data.contributions.map(c => c.target).filter((t): t is string => !!t));
   // The standard registry imports the example draft. Always update both sides
@@ -268,7 +281,7 @@ export function planMigration(options: PlanOptions) {
       if (f.file === item.file || f.file === item.target) return true;
       if (!item.registration) return false;
       if (f.code.startsWith('BASE_')) return true;
-      if (f.code === 'DYNAMIC_WRITE' && f.file === data.entryFile && f.subject) return related.has(f.subject);
+      if (f.code === 'DYNAMIC_WRITE' && f.file === data.entryFile) return !f.subject || related.has(f.subject);
       if (f.file === data.entryFile && ['CUSTOM_MERGE_REVIEW', 'MERGE_ORDER_UNKNOWN'].includes(f.code)) return true;
       if (f.code === 'FORM_TARGET_UNKNOWN') {
         if (f.file === data.entryFile) return ['form', 'forms', 'workflow'].includes(item.subject);
@@ -310,7 +323,7 @@ export function planMigration(options: PlanOptions) {
   });
   const plan = { version: 1, registryVersion, identity: { name: source.name, hookName: source.sails.hookName ?? source.name }, ...versions, from, to, out, base, baseHash, baseVersion, envNames, fingerprint,
     decisionHash: hash(json(parsed.data)), decisions, inputs, destinations, contributions, operations,
-    findings, fields, registrations, dependencies: data.dependencies, mergeOrder: data.order,
+    findings, fields, registrations, unresolvedRegistrations, dependencies: data.dependencies, mergeOrder: data.order,
     knownConfig: comparison(effective), status: { hook: 'untested', data: 'untested', readiness: 'untested' } };
   const markdown = ['# Static hook migration plan', '', 'Hook, data and readiness checks remain untested.',
     'Review base dependencies and secrets first, then resolve config, form and runtime findings.',
@@ -318,6 +331,7 @@ export function planMigration(options: PlanOptions) {
     '## Proposed files', ...operations.map(o => '- ' + o.group + ' ' + o.action + ' ' + o.file),
     '## Contributions', ...contributions.map(c => '- ' + c.id + ' ' + c.file + ':' + c.line + ' ' + c.subject + ' ' + c.action + ' ' + (c.registration ?? '')),
     '## Registered forms', ...registrations.map(r => '- ' + r.id + ' ' + r.dependencies.join(', ') + ' ' + r.steps.join(', ')),
+    '## Unresolved form registrations', ...unresolvedRegistrations.map(r => '- ' + r.id + ' ' + r.steps.join(', ')),
     '## Pending field mappings', ...fields.map(f => '- ' + f.form + ' ' + (f.path ?? 'unknown') + ' ' + f.shape),
     'Edit decisions.json and rerun migrate-hook plan with the same arguments.', ''].join('\n');
   const guide = ['# Review decisions', 'Copy the contribution id and evidence from plan.json. Choose one action.',

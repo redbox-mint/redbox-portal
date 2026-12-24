@@ -1,6 +1,36 @@
 import * as ts from 'typescript';
 
-// Follow lexical const aliases only. Stop at shadowed, ambiguous or cyclic bindings.
+// A reassigned alias can point to more than one module. Never use its first
+// initializer as definitive evidence. Cache per AST to keep repeated lookups cheap.
+const writes = new WeakMap<ts.Node, Set<string>>();
+function writtenNames(scope: ts.Node): Set<string> {
+  const cached = writes.get(scope);
+  if (cached) return cached;
+  const names = new Set<string>();
+  const declarations = new Set<string>();
+  function visit(node: ts.Node) {
+    if (ts.isVariableDeclaration(node) && ts.isIdentifier(node.name)) {
+      if (declarations.has(node.name.text)) names.add(node.name.text);
+      declarations.add(node.name.text);
+    }
+    if (ts.isBinaryExpression(node) && ts.isIdentifier(node.left) &&
+        node.operatorToken.kind >= ts.SyntaxKind.FirstAssignment && node.operatorToken.kind <= ts.SyntaxKind.LastAssignment) {
+      names.add(node.left.text);
+    }
+    if ((ts.isPostfixUnaryExpression(node) || ts.isPrefixUnaryExpression(node)) && ts.isIdentifier(node.operand) &&
+        [ts.SyntaxKind.PlusPlusToken, ts.SyntaxKind.MinusMinusToken].includes(node.operator)) names.add(node.operand.text);
+    ts.forEachChild(node, visit);
+  }
+  visit(scope);
+  writes.set(scope, names);
+  return names;
+}
+
+export function ambiguousBinding(node: ts.Identifier) {
+  return writtenNames(node.getSourceFile()).has(node.text);
+}
+
+// Follow lexical aliases only when they have a single known initializer.
 export function resolveLiteral(node: ts.Expression, seen = new Set<ts.Node>()): ts.Expression {
   if (seen.has(node)) return node;
   seen.add(node);
@@ -13,7 +43,8 @@ export function resolveLiteral(node: ts.Expression, seen = new Set<ts.Node>()): 
       if (!ts.isVariableStatement(stmt)) continue;
       for (const binding of stmt.declarationList.declarations) {
         if (!ts.isIdentifier(binding.name) || binding.name.text !== node.text) continue;
-        if (!(stmt.declarationList.flags & ts.NodeFlags.Const) || !binding.initializer || binding.end > node.pos) return node;
+        if (!binding.initializer || binding.end > node.pos) return node;
+        if (!(stmt.declarationList.flags & ts.NodeFlags.Const) && writtenNames(scope).has(node.text)) return node;
         return resolveLiteral(binding.initializer, seen);
       }
     }

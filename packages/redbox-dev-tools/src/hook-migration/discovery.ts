@@ -1,7 +1,8 @@
 import * as ts from 'typescript';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
-import { literalText, memberPath, resolveLiteral } from './bindings';
+import { ambiguousBinding, literalText, memberPath, resolveLiteral } from './bindings';
+import { checkRegistryReferences } from './references';
 import { isBuiltin } from 'node:module';
 import { Input, hash, readJson } from './files';
 import { inspect, labels, formGraph, ModuleInfo } from './scanner';
@@ -74,6 +75,12 @@ export function discover(root: string, inputs: Input[], report: Report, base = f
   const label = labels(false);
   const packages = new Set<string>();
   const dependencies: { file: string; section: string; name: string; version?: string }[] = [];
+  if (base && files.has('package.json')) {
+    const pkg = readJson(path.join(root, 'package.json'));
+    for (const section of ['dependencies', 'devDependencies', 'peerDependencies', 'optionalDependencies']) {
+      for (const name of Object.keys(pkg[section] ?? {})) packages.add(name);
+    }
+  }
   for (const file of files) {
     if (base && !/^(config|form-config)\//.test(file)) continue;
     if (/(^|\/)package.json$/.test(file)) {
@@ -175,6 +182,7 @@ export function discover(root: string, inputs: Input[], report: Report, base = f
               for (const arg of node.arguments) {
                 let source = resolveLiteral(arg);
                 while (ts.isPropertyAccessExpression(source) || ts.isElementAccessExpression(source)) source = resolveLiteral(source.expression);
+                if (ts.isIdentifier(source) && ambiguousBinding(source)) report(file, 'DYNAMIC_WRITE', line);
                 if (!ts.isCallExpression(source) || source.expression.getText() !== 'require' || !source.arguments[0]) continue;
                 const ref = literalText(source.arguments[0]);
                 const child = ref?.startsWith('.') && resolveLocal(files, file, ref);
@@ -189,14 +197,7 @@ export function discover(root: string, inputs: Input[], report: Report, base = f
               // mergeHookConfig(hookName, configMap, config_dirs, branded_dirs, dontMergeFields)
               const call = node.expression;
               if (ts.isPropertyAccessExpression(call) || ts.isElementAccessExpression(call)) {
-                let receiver = resolveLiteral(call.expression);
-                // Legacy hooks also declare the service with var at module scope.
-                if (ts.isIdentifier(receiver)) {
-                  const name = receiver.text;
-                  const declaration = ast.statements.filter(ts.isVariableStatement)
-                    .flatMap(s => [...s.declarationList.declarations]).find(d => d.name.getText() === name);
-                  if (declaration?.initializer) receiver = declaration.initializer;
-                }
+                const receiver = resolveLiteral(call.expression);
                 if (ts.isCallExpression(receiver) && receiver.expression.getText() === 'require' && receiver.arguments[0]) {
                   const ref = literalText(receiver.arguments[0]);
                   if (ref && /^(?:\.\.\/)+api\/services\/ConfigService(?:\.js)?$/.test(ref) &&
@@ -393,6 +394,10 @@ function checkDefinitions(config: Config, owned: Config, report: Report) {
     const stages = object(config.workflow) && config.workflow[id];
     const entries = stages && typeof stages === 'object' ? Object.entries(stages).filter(([key]) => !key.startsWith('_')) : [];
     if (!entries.length) report('config', 'MISSING_V4_WORKFLOW', 1, id, ['workflow', id]);
+    else if (!entries.some(([, stage]) => object(stage) && stage.starting === true) &&
+        !entries.every(([, stage]) => object(stage) && stage.consolidated === true)) {
+      report('config', 'MISSING_V4_STARTING_STEP', 1, id, ['workflow', id]);
+    }
     for (const [name, stage] of entries) {
       const step = object(stage) && object(stage.config) ? stage.config : stage;
       const completeStage = object(step) && typeof step.form === 'string' && step.form.length > 0 &&
@@ -408,21 +413,10 @@ function checkDefinitions(config: Config, owned: Config, report: Report) {
 
 export function checkReferences(config: Config, target: string, destinations: Input[], report: Report, owned: Config) {
   checkDefinitions(config, owned, report);
-  const forms = object(config.form) ? config.form.forms : config.forms;
-  if (object(config.workflow)) for (const id of Object.keys(config.workflow)) {
-    if (!object(config.recordtype) || !object(config.recordtype[id])) report('config', 'MISSING_V4_RECORDTYPE', 1, id, ['workflow', id]);
-  }
+  checkRegistryReferences(config, builtInForms, report);
   visitValues(config, (keys, value) => {
     if (typeof value !== 'string') return;
     const key = keys.at(-1)!;
-    const recordReference = (keys[0] === 'recordtype' && keys.includes('relatedTo') && key === 'recordType') ||
-      (['workflow', 'dashboardview'].includes(keys[0]) && ['baseRecordType', 'sourceRecordType'].includes(key));
-    if (recordReference && (!object(config.recordtype) || !object(config.recordtype[value]))) {
-      report('config', 'MISSING_V4_RECORDTYPE', 1, value, keys);
-    }
-    if (keys[0] === 'workflow' && ['form', 'formId', 'formName'].includes(key) && !builtInForms.has(value) && (!object(forms) || !(value in forms))) {
-      report('config', 'MISSING_V4_FORM', 1, value, keys);
-    }
     if (key !== 'function' && key !== 'fnName') return;
     const match = /(?:^|\.)([\w$]+)\.([\w$]+)$/.exec(value);
     if (!match) { report('config', 'DYNAMIC_REFERENCE', 1, keys.join('.'), keys); return; }

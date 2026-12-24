@@ -1,0 +1,82 @@
+import type { Report } from './discovery';
+import { Config, lookup, object, Value, visitValues } from './static-config';
+
+type Reference = {
+  path: string;
+  registry: 'recordtype' | 'stage' | 'form' | 'dashboardtype';
+  key?: boolean;
+  record?: 'owner' | 'dashboard' | 'view';
+};
+
+// Each * consumes one path component, including IDs containing literal dots.
+// Some registries use the property name itself as the foreign key.
+const references: Reference[] = [
+  { path: 'workflow.*', registry: 'recordtype', key: true },
+  { path: 'workspacetype.*.name', registry: 'recordtype' },
+  { path: 'recordtype.*.relatedTo.*.recordType', registry: 'recordtype' },
+  { path: 'recordSchema.integrationPins.*.recordType', registry: 'recordtype' },
+  { path: 'adminDashboard.*', registry: 'recordtype', key: true },
+  // raid.mapping is indexed by mapping profile, which can differ from a record type.
+  { path: 'dashboardtype.*.formatRules.recordTypeFilterBy', registry: 'recordtype' },
+  { path: 'dashboardtype.*.formatRules.queryFilters.*', registry: 'recordtype', key: true },
+  { path: 'dashboardtype.*.formatRules.hideWorkflowStepTitleForRecordType.*', registry: 'recordtype' },
+  { path: 'dashboardtype.*.formatRules.filterWorkflowStepsBy.*', registry: 'stage', record: 'dashboard' },
+  { path: 'dashboardview.*.dashboardType', registry: 'dashboardtype' },
+  { path: 'dashboardview.*.sourceRecordType', registry: 'recordtype' },
+  { path: 'dashboardview.*.steps.*.sourceRecordType', registry: 'recordtype' },
+  { path: 'dashboardview.*.steps.*.baseRecordType', registry: 'recordtype' },
+  { path: 'dashboardview.*.steps.*.sourceWorkflowStage', registry: 'stage', record: 'view' },
+  { path: 'recordtype.*.workflowGuards.initialStages.*', registry: 'stage', record: 'owner' },
+  { path: 'recordtype.*.workflowGuards.saves.*', registry: 'stage', record: 'owner', key: true },
+  { path: 'recordtype.*.workflowGuards.transitions.*', registry: 'stage', record: 'owner', key: true },
+  { path: 'recordtype.*.workflowGuards.transitions.*.*', registry: 'stage', record: 'owner', key: true },
+  // RecordsService indexes JSON-LD contexts by metaMetadata.form.
+  { path: 'jsonld.contexts.*', registry: 'form', key: true },
+  { path: 'form.defaultForm', registry: 'form' },
+];
+for (const prefix of ['workflow.*.*', 'workflow.*.*.config']) {
+  references.push({ path: prefix + '.baseRecordType', registry: 'recordtype' });
+  for (const key of ['form', 'formId', 'formName']) references.push({ path: prefix + '.' + key, registry: 'form' });
+}
+
+const rules = references.map(rule => ({ ...rule, parts: rule.path.split('.') }));
+
+function hasStage(workflow: Value, id: string) {
+  return !!workflow && typeof workflow === 'object' && Object.entries(workflow).some(([name, stage]) =>
+    object(stage) && (name === id || stage.name === id || lookup(stage, ['config', 'workflow', 'stage']) === id));
+}
+
+export function checkRegistryReferences(config: Config, builtIns: Set<string>, report: Report) {
+  const forms = object(config.form) ? config.form.forms : config.forms;
+  visitValues(config, (keys, value) => {
+    for (const rule of rules) {
+      if (rule.parts.length !== keys.length || !rule.parts.every((part, i) => part === '*' || part === keys[i])) continue;
+      // DashboardLegacyConversion uses the page slug for queryFilters, but
+      // recordTypeFilterBy (checked separately) for the actual lookup.
+      if (rule.path === 'dashboardtype.*.formatRules.queryFilters.*' &&
+          typeof lookup(config, keys.slice(0, 3).concat('recordTypeFilterBy')) === 'string') continue;
+      const id = rule.key ? keys.at(-1) : value;
+      if (typeof id !== 'string' || !id || (rule.key && id.startsWith('_'))) continue;
+      let exists: boolean;
+      switch (rule.registry) {
+        case 'recordtype':
+        case 'dashboardtype':
+          exists = object(lookup(config, [rule.registry, id]));
+          break;
+        case 'form':
+          exists = builtIns.has(id) || (object(forms) && object(forms[id]));
+          break;
+        case 'stage': {
+          const type = rule.record === 'owner' ? keys[1]
+            : rule.record === 'dashboard' ? lookup(config, keys.slice(0, 3).concat('recordTypeFilterBy'))
+            : rule.record === 'view' ? lookup(config, keys.slice(0, -1).concat('sourceRecordType')) ??
+              lookup(config, keys.slice(0, 2).concat('sourceRecordType')) : undefined;
+          exists = typeof type === 'string' ? hasStage(lookup(config, ['workflow', type]), id)
+            : object(config.workflow) && Object.values(config.workflow).some(workflow => hasStage(workflow, id));
+          break;
+        }
+      }
+      if (!exists) report('config', 'MISSING_V4_' + rule.registry.toUpperCase(), 1, id, keys);
+    }
+  });
+}
