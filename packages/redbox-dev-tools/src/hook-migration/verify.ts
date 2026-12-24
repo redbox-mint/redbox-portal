@@ -41,7 +41,7 @@ function packedFiles(root: string) {
   )
     throw new Blocked('PACKAGE_CONTENTS');
   for (const name of names) {
-    if (!/\.(?:js|json|hbs|ejs|css|html|md)$/i.test(name)) continue;
+    // Scan every shipped extension, including source maps and custom assets.
     const source = fs.readFileSync(safePath(path.join(root, name)), 'utf8');
     if (
       credentialUrl(source) ||

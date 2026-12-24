@@ -13,7 +13,7 @@ import { reviewLookups, seedTarget } from './lookup-review';
 import { fieldReferences, hasStage, transitionForms } from './references';
 import { hash, inventory, json, readJson, safePath, separate } from './files';
 import { comparison, dictionary, lookup, mergeV4, object, visitValues } from './static-config';
-import { isExactVersion, renderArchetype, resolveHookVersions, starterFile, starterHashes } from '../templates/hook-archetype';
+import { implicitHookName, isExactVersion, renderArchetype, resolveHookVersions, starterFile, starterHashes } from '../templates/hook-archetype';
 
 export interface PlanOptions {
   from: string; to: string; out: string; v4Base?: string; v4BaseVersion?: string; envNames?: string; decisions?: string;
@@ -134,7 +134,8 @@ export function planMigration(options: PlanOptions) {
   const report: Report = (file, code, line = 1, subject, scope) => findings.push({ file, code, line, subject, scope });
   if (target.devDependencies?.['@researchdatabox/redbox-dev-tools'] !== versions.redboxDevToolsVersion) report('package.json', 'TEMPLATE_VERSION_UNKNOWN');
   if (registryVersion !== coreVersion) report('package.json', 'CORE_REGISTRY_VERSION_MISMATCH');
-  if ((source.sails.hookName ?? source.name) !== target.sails.hookName) report('package.json', 'HOOK_NAME_CHANGE');
+  const hookName = source.sails.hookName || implicitHookName(source.name);
+  if (hookName !== (target.sails.hookName || implicitHookName(target.name))) report('package.json', 'HOOK_NAME_CHANGE');
   const expected = starterHashes(renderArchetype({ cwd: to, packageName: target.name, hookName: target.sails.hookName,
     description: target.description, coreVersion }));
   const recorded = destinations.some(i => i.file === starterFile && i.hash) ? readJson(path.join(to, starterFile)) : undefined;
@@ -740,12 +741,12 @@ export function planMigration(options: PlanOptions) {
     return { id, action: choice.action, stale };
   });
   if (!staticEntry) report(data.entryFile!, 'UNSUPPORTED_ENTRY');
-  if (!/^[\w@./-]+$/.test(source.sails.hookName ?? source.name)) report('package.json', 'INVALID_HOOK_NAME');
+  if (!/^[\w@./-]+$/.test(hookName)) report('package.json', 'INVALID_HOOK_NAME');
   for (const input of inputs) if (input.excluded === 'symlink or special file') report(input.file, 'UNSAFE_SOURCE');
   // Hash ownership, excluding the back-reference to the preceding plan.
   const manifestHash = hash(json(manifest ? { ...manifest, planHash: undefined } : null));
   const plan = { version: 2, destinationHash, decisionPath, envPath, snapshot: options.v4BaseVersion, overrides,
-    manifestHash, registryVersion, identity: { name: source.name, hookName: source.sails.hookName ?? source.name }, ...versions, from, to, out, base, baseHash, baseVersion, envNames, fingerprint,
+    manifestHash, registryVersion, identity: { name: source.name, hookName }, ...versions, from, to, out, base, baseHash, baseVersion, envNames, fingerprint,
     decisionHash: hash(json(parsed.data)), decisions, inputs, destinations, contributions, operations,
     findings, fields, retention, registrations, configRegistrations, unresolvedRegistrations, dependencies: data.dependencies, mergeOrder: data.order,
     knownConfig: comparison(effective), status: { hook: 'untested', data: 'untested', readiness: 'untested' } };

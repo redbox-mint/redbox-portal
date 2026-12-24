@@ -1,5 +1,5 @@
 import * as path from 'node:path';
-import { isEqual, merge, uniqWith } from 'lodash';
+import { isEqual, merge, set, uniqWith } from 'lodash';
 import type { MigratedWorkflowForm, MigrationOverrides } from '@researchdatabox/redbox-core';
 import { assertJsonSafe } from '../commands/form-config';
 import { migrateHookDependencyContract } from '../hook-dependencies';
@@ -73,7 +73,7 @@ export async function verifyForms(
   const offline = core.buildOfflineLookupInventory(
     merged.vocab ?? {},
     [...Object.keys(seeds.vocabularies), ...(merged.vocab?.bootstrapRvaImports === false ? [] : seeds.rvaRefs)],
-    { namedQueries: merged.namedQuery, bootstrapDefinitions: seeds.namedQueries }
+    { namedQueries: merged.namedQuery?.queries, bootstrapDefinitions: seeds.namedQueries }
   );
   for (const [id, form] of Object.entries(forms)) {
     try {
@@ -85,6 +85,53 @@ export async function verifyForms(
       throw new Blocked('FORM_VERIFICATION ' + id);
     }
   }
+}
+
+// Accept only static paths. Never evaluate legacy lodash expressions or helpers.
+function namedQueries(core: Runtime, definitions: Config, registered?: Config) {
+  const queries = structuredClone(definitions);
+  let service: InstanceType<typeof core.NamedQueryService.Services.NamedQueryService> | undefined;
+  visitValues(queries, (keys, value) => {
+    if (typeof value !== 'string' || !/<%|%>|\$\{|\{\{|\}\}/.test(value)) return;
+    const [, group, , property] = keys;
+    const result = group === 'resultObjectMapping' && keys.length === 3;
+    const parameter = group === 'queryParams' && property === 'template' && keys.length === 4;
+    if (!result && !parameter) throw new Blocked('NAMED_QUERY_TEMPLATE_REVIEW');
+    const sample = dictionary();
+    const pattern = /<%=\s*([\w.]+)\s*%>|\{\{\s*([\w.]+)\s*\}\}/g;
+    let count = 0;
+    const converted = value.replace(pattern, (_, legacy, current) => {
+      const path = String(legacy ?? current);
+      const parts = path.split('.');
+      if (
+        !(result ? parts[0] === 'record' : ['value', 'queryParams', 'paramMap'].includes(parts[0])) ||
+        parts.some(
+          part => !/^[a-zA-Z_]\w*$/.test(part) || Object.hasOwn(Object.prototype, part) || part === 'prototype'
+        )
+      )
+        throw new Blocked('NAMED_QUERY_TEMPLATE_REVIEW');
+      set(sample, parts, 'sample-' + path);
+      count++;
+      return '{{' + path + '}}';
+    });
+    if (!count || /<%|%>|\$\{|\{\{|\}\}/.test(value.replace(pattern, '')))
+      throw new Blocked('NAMED_QUERY_TEMPLATE_REVIEW');
+    const expected = value.replace(pattern, (_, legacy, current) => 'sample-' + (legacy ?? current));
+    const template = registered ? lookup(registered, keys) : converted;
+    service ??= new core.NamedQueryService.Services.NamedQueryService();
+    if (template !== converted || service.runTemplate(template, sample) !== expected)
+      throw new Blocked('NAMED_QUERY_TEMPLATE_REVIEW');
+    set(queries, keys, converted);
+  });
+  return queries;
+}
+
+function matchesLeaves(actual: unknown, expected: unknown): boolean {
+  if (!expected || typeof expected !== 'object') return isEqual(actual, expected);
+  if (!actual || typeof actual !== 'object' || Array.isArray(actual) !== Array.isArray(expected)) return false;
+  return Object.entries(expected).every(
+    ([key, value]) => Object.hasOwn(actual, key) && matchesLeaves(Reflect.get(actual, key), value)
+  );
 }
 
 function configOf(review: Review, core: Runtime) {
@@ -100,7 +147,7 @@ function configOf(review: Review, core: Runtime) {
     if (!object(value) || !Object.hasOwn(core.Config, key)) throw new Blocked('CONFIG_REVIEW ' + key);
     // Controller/action resolution needs the runtime registry introduced in H3.
     if (key === 'routes' && Object.keys(value).length) throw new Blocked('UNRESOLVED_ROUTE');
-    config[key] = key === 'namedQuery' ? { queries: structuredClone(value) } : structuredClone(value);
+    config[key] = key === 'namedQuery' ? { queries: namedQueries(core, value) } : structuredClone(value);
   }
   // v4 replaces at every depth. Replace the complete, reconstructed sibling
   // at the top level so the loader cannot merge an old array tail back in.
@@ -162,7 +209,8 @@ function jobsByName(jobs: unknown): Config {
 export function verifyConfig(core: Runtime, review: Review, config: Config) {
   const merged = effectiveConfig(core, config);
   for (const key of Object.keys(config)) {
-    const expected = review.effective[key] as Config;
+    const original = review.effective[key] as Config;
+    const expected = key === 'namedQuery' ? namedQueries(core, original, merged.namedQuery.queries) : original;
     const replace = lookup(config, [key, '_dontMerge']);
     for (const [name, value] of Object.entries(expected)) {
       const replacing = Array.isArray(replace) && replace.includes(name);
@@ -184,7 +232,9 @@ export function verifyConfig(core: Runtime, review: Review, config: Config) {
       } else if (key === 'auth' && name === 'rules' && Array.isArray(value) && !replacing) {
         wanted = uniqWith([...(core.Config.auth.rules ?? []), ...value], isEqual);
       }
-      if (!isEqual(actual, wanted)) throw new Blocked('CONFIG_PARITY ' + key + '.' + name);
+      const exact = replacing || (key === 'agendaQueue' && name === 'jobs') || (key === 'auth' && name === 'rules');
+      if (!(exact ? isEqual(actual, wanted) : matchesLeaves(actual, wanted)))
+        throw new Blocked('CONFIG_PARITY ' + key + '.' + name);
     }
   }
   return merged;

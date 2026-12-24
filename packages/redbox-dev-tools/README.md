@@ -405,8 +405,9 @@ plans changes. Keep the review directory outside both hooks and out of Git.
 Use Node 24 and install the released CLI with its matching core. Run
 `redbox-dev-tools migrate-hook --help` to see the subcommands. The version
 passed to `init --core-version` must equal the CLI's installed core version.
-Keep the original package name and supply the original `sails.hookName` with
-`--hook-name` when they differ. A scoped name such as `@org/client` works too.
+Keep the original package name. Supply an explicit v4 `sails.hookName` with
+`--hook-name`. Otherwise init follows Sails and strips the npm scope and
+`sails-hook-` prefix, so `@org/sails-hook-client` registers as `client`.
 
 The `config` group includes the package, linked workflow forms, registration
 functions and their tests. Those files change together. The converter accepts
@@ -460,6 +461,11 @@ Test actual save permissions and production startup separately.
 
 #### Troubleshooting and history
 
+* For `SECRET_REVIEW`, remove credentials from configuration and URLs before
+  migration. Supply them through private deployment configuration.
+* For `NAMED_QUERY_TEMPLATE_REVIEW`, inspect each mapping and parameter template.
+  Simple paths such as `<%= record.metadata.title %>` become Handlebars expressions.
+  Functions and other executable expressions need manual conversion.
 * For `PACKAGE_CONTENTS`, inspect `npm pack --dry-run --ignore-scripts --json`
   in the target. Move private assets outside the package. For `STALE_DIST`,
   preserve any edits, move the old dist directory aside and run `npm run compile`.

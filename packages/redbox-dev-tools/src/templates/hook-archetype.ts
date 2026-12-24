@@ -216,6 +216,11 @@ export function resolveHookVersions(coreVersion?: string) {
   return versions;
 }
 
+// Match Sails moduleloader's fallback when no explicit hook identity is set.
+export function implicitHookName(identity: string) {
+  return identity.replace(/^(@.+?[\/\\])?(sails-hook-)?/, '');
+}
+
 function buildTemplateContext(options: HookArchetypeOptions): HookTemplateContext {
   const packageName = normalizePackageName(options.packageName);
   const versions = resolveHookVersions(options.coreVersion);
@@ -232,7 +237,7 @@ function buildTemplateContext(options: HookArchetypeOptions): HookTemplateContex
     hookPascalName,
     description: options.description ?? `ReDBox hook for ${hookPascalName}`,
     integrationDirName: `hook-${hookShortName}`,
-    hookName: options.hookName ?? packageName,
+    hookName: options.hookName || implicitHookName(packageName),
     ...identifiers,
     ...versions,
   };

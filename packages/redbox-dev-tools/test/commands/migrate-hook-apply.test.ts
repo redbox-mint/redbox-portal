@@ -92,6 +92,9 @@ describe('migrate-hook publication', function () {
     fs.writeFileSync(file('new/assets/client.pem'), 'private');
     assert.throws(check, /PACKAGE_CONTENTS/);
     fs.unlinkSync(file('new/assets/client.pem'));
+    fs.writeFileSync(file('new/assets/places.txt'), 'https://places/?input=${query}&key=FAKE');
+    assert.throws(check, /PACKAGE_SECRET_REVIEW/);
+    fs.unlinkSync(file('new/assets/places.txt'));
     fs.mkdirSync(file('new/dist'));
     fs.writeFileSync(file('new/dist/ExampleController.js'), 'old');
     assert.throws(check, /PACKAGE_CONTENTS/);
@@ -110,6 +113,72 @@ describe('migrate-hook publication', function () {
     const { review } = reviewed(planFile());
     assert.throws(
       () => verifyConfig(require('@researchdatabox/redbox-core'), review, { namedQuery: review.effective.namedQuery }),
+      /CONFIG_PARITY/
+    );
+  });
+
+  it('blocks URL credentials before publishing and redacts the plan', async () => {
+    fs.writeFileSync(
+      file('old/config/places.js'),
+      "exports.vocab={external:{places:{method:'get',url:'https://places/?input=${query}&key=FAKE'}}};"
+    );
+    assert(!JSON.stringify(plan()).includes('FAKE'));
+    await assert.rejects(apply(planFile(), false, false), /SECRET_REVIEW/);
+    assert(!fs.existsSync(file('new/src/config/vocab.ts')));
+  });
+
+  it('renders simple record templates and resolves hook-owned database lookups', async () => {
+    fs.writeFileSync(
+      file('old/config/query.js'),
+      `exports.namedQuery={records:{collectionName:'record',
+      queryParams:{title:{type:'string'}},resultObjectMapping:{title:'Title: <%= record.metadata.title %>'}}};
+      exports.vocab={queries:{clientRecords:{querySource:'database',databaseQuery:{queryName:'records'},
+        queryField:{type:'text',property:'title'}}}};`
+    );
+    fs.writeFileSync(
+      file('old/legacy-form-config/title.js'),
+      "module.exports={class:'VocabField',definition:{name:'title',sourceType:'query',vocabQueryId:'clientRecords'}};"
+    );
+    plan();
+    await apply(planFile(), false, false);
+    const source = fs.readFileSync(file('new/src/config/namedQuery.ts'), 'utf8');
+    assert.match(source, /Title: {{record.metadata.title}}/);
+    const service = new (require('@researchdatabox/redbox-core').NamedQueryService.Services.NamedQueryService)();
+    const mapping = JSON.parse(source.slice('export default '.length, -2)).queries.records.resultObjectMapping;
+    assert.equal(service.runTemplate(mapping.title, { record: { metadata: { title: 'A & B' } } }), 'Title: A & B');
+  });
+
+  it('blocks executable query expressions', async () => {
+    fs.writeFileSync(
+      file('old/config/query.js'),
+      "exports.namedQuery={records:{collectionName:'record',resultObjectMapping:{title:'<%= record.title.trim() %>'}}};"
+    );
+    plan();
+    await assert.rejects(apply(planFile(), false, false), /NAMED_QUERY_TEMPLATE_REVIEW/);
+  });
+
+  for (const name of ['sails-hook-client', '@org/sails-hook-client', '@org/client']) {
+    it('preserves implicit Sails identity for ' + name, async () => {
+      fs.writeFileSync(file('old/package.json'), json({ name, sails: { isHook: true } }));
+      generateHookArchetype({ cwd: file('implicit'), packageName: name, coreVersion: '5.1.2', recordStarter: true });
+      const result = planMigration({ ...options(), to: file('implicit') });
+      publish(result.plan.out, result.reports);
+      assert.equal(result.plan.identity.hookName, 'client');
+      await apply(planFile(), false, false);
+      assert.equal(readJson(file('implicit/package.json')).sails.hookName, 'client');
+    });
+  }
+
+  it('allows inherited option siblings but checks each supplied leaf', async () => {
+    fs.writeFileSync(file('old/config/queue.js'), "exports.agendaQueue={options:{processEvery:'30 seconds'}};");
+    plan();
+    await apply(planFile(), false, false);
+    const { review } = reviewed(planFile());
+    assert.throws(
+      () =>
+        verifyConfig(require('@researchdatabox/redbox-core'), review, {
+          agendaQueue: { options: { processEvery: '60 seconds' } },
+        }),
       /CONFIG_PARITY/
     );
   });

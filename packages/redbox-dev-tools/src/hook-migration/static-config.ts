@@ -220,7 +220,7 @@ export function credentialUrl(value: Value) {
   if (typeof value !== 'string') return false;
   if (/[a-z][a-z0-9+.\-]*:\/\/[^\s/?#@:]*:[^\s/?#@]+@/i.test(value)) return true;
   for (const match of value.matchAll(/\?([^\s#"'<>]+)/g)) {
-    for (const key of new URLSearchParams(match[1]).keys()) if (sensitive.test(key)) return true;
+    for (const key of new URLSearchParams(match[1]).keys()) if (sensitive.test(key) || /^(?:key|sig|signature|x-amz-signature|x-goog-signature)$/i.test(key)) return true;
   }
   return false;
 }

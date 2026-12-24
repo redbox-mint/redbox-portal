@@ -1207,7 +1207,7 @@ describe('migrate-hook plan', function () {
     assert.deepEqual(reasons(), []);
   });
 
-  for (const key of ['apiKey','client_secret','access%54oken','adminPw']) {
+  for (const key of ['key','signature','access_token','apiKey','client_secret','access%54oken','adminPw']) {
     it('redacts sensitive URL query parameter ' + key, () => {
       write('old/config/endpoint.js', "exports.appmode={endpoint:'https://host/path?q=ok&" + key + "=demo-sentinel',public:'https://host/?q=ok'};");
       const { plan, reports } = planMigration(options());
