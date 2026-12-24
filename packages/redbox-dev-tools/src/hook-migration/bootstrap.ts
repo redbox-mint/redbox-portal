@@ -221,21 +221,6 @@ export async function verifyBootstrap(
           throw new Blocked('APPCONFIG_REVIEW raidPublishing');
       }
     }
-    if (config.solr) {
-      scope = 'solr.schema';
-      const service = new core.SolrSearchService.Services.SolrSearchService();
-      for (const [id, definition] of Object.entries(merged.solr.cores)) {
-        const schema = Reflect.get(service, 'getMissingSchemaDefinitions').call(service, id, definition, {});
-        Reflect.get(service, 'assertExactAclSchema').call(service, {
-          fields: schema['add-field'],
-          copyFields: schema['add-copy-field'],
-          fieldTypes: [
-            ...(merged.solr.cores[id].schema['add-field-type'] ?? []),
-            { name: 'string', class: 'solr.StrField' },
-          ],
-        });
-      }
-    }
     const jobs = (config.agendaQueue as Config | undefined)?.jobs;
     if (jobs) {
       scope = 'agendaQueue.jobs';

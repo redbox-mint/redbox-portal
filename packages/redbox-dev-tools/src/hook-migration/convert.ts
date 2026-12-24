@@ -411,12 +411,27 @@ function checkDefaults(before: unknown, after: unknown, path: string) {
   }
 }
 
-function verifySolrSchemas(cores: Config) {
+function verifySolrSchemas(core: Runtime, cores: Config) {
+  const service = new core.SolrSearchService.Services.SolrSearchService();
   if (!object(cores)) throw new Blocked('SOLR_SCHEMA_REVIEW');
   for (const [id, definition] of Object.entries(cores)) {
     const schema = object(definition) && definition.schema;
     if (!object(schema)) throw new Blocked('SOLR_SCHEMA_REVIEW ' + id);
-    for (const key of ['add-field', 'add-dynamic-field', 'add-field-type']) {
+    // An empty live schema makes the service send every configured rule.
+    // It may append ACL and initialization fields after the configured list.
+    let request: Config;
+    try {
+      request = Reflect.get(service, 'getMissingSchemaDefinitions').call(service, id, definition, {});
+    } catch {
+      throw new Blocked('SOLR_SCHEMA_REVIEW ' + id);
+    }
+    for (const [key, entries] of Object.entries(schema)) {
+      const sent = request[key];
+      if (!Array.isArray(entries)) throw new Blocked('SOLR_SCHEMA_REVIEW ' + id + '.' + key);
+      if (entries.length && (!Array.isArray(sent) || !isEqual(sent.slice(0, entries.length), entries)))
+        throw new Blocked('SOLR_SCHEMA_REVIEW ' + id + '.' + key);
+    }
+    for (const key of ['add-field', 'add-dynamic-field']) {
       const entries = schema[key];
       if (entries === undefined) continue;
       const names = new Set<string>();
@@ -427,6 +442,15 @@ function verifySolrSchemas(cores: Config) {
           throw new Blocked('SOLR_SCHEMA_REVIEW ' + id + '.' + key);
         names.add(name);
       }
+    }
+    try {
+      Reflect.get(service, 'assertExactAclSchema').call(service, {
+        fields: request['add-field'],
+        copyFields: request['add-copy-field'],
+        fieldTypes: [{ name: 'string', class: 'solr.StrField' }],
+      });
+    } catch {
+      throw new Blocked('BOOTSTRAP_REVIEW solr.schema');
     }
   }
 }
@@ -469,7 +493,7 @@ export function verifyConfig(core: Runtime, review: Review, config: Config) {
     if ([legacy, reader].some(key => Object.hasOwn(config, key) || Object.hasOwn(review.owned, key)))
       throw new Blocked('APPCONFIG_REVIEW ' + legacy + ' -> brandingConfigurationDefaults.' + reader);
   }
-  if (config.solr) verifySolrSchemas(merged.solr.cores);
+  if (config.solr) verifySolrSchemas(core, merged.solr.cores);
   // A record type can rely on stages inherited from the portal snapshot.
   // Without those stages in v5 its forms would silently become unreachable.
   for (const id of Object.keys(config.recordtype ?? {})) {

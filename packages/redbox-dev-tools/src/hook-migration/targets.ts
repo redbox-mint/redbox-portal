@@ -6,7 +6,7 @@ import { keyedRegistries } from './discovery';
 import { Config, Value, dictionary, lookup, object } from './static-config';
 
 const registries = new Set<string>([...keyedRegistries, 'record.customFields', 'agendaQueue.jobs']);
-const schemaLists = new Set(['add-field', 'add-dynamic-field', 'add-field-type']);
+const schemaLists = new Set(['add-field', 'add-dynamic-field']);
 
 export function schemaList(path: string[]) {
   return path.length === 5 && path[0] === 'solr' && path[1] === 'cores' && path[3] === 'schema' &&
@@ -51,6 +51,7 @@ export function projectTargets(
         const replacement = replaced.some(parts => isEqual(parts, path));
         const field = path[4] === 'add-field' || path[4] === 'add-dynamic-field';
         const copy = path[4] === 'add-copy-field';
+        if (path[4] === 'add-field-type' && !target.length) return [];
         if (!copy && !schemaLists.has(path[4])) throw new Blocked('SOLR_SCHEMA_REVIEW ' + key);
         const stock = lookup(defaults, path) ?? [];
         if (!Array.isArray(stock)) throw new Blocked('SOLR_SCHEMA_REVIEW ' + key);

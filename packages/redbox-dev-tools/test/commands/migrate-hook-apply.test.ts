@@ -1248,6 +1248,37 @@ describe('migrate-hook publication', function () {
     }
   });
 
+  it('blocks schema sections and rules omitted by the v5 Solr request builder', async () => {
+    const core = require('@researchdatabox/redbox-core');
+    const source = file('old/config/search.js');
+    const schema = {
+      'add-field-type': [{ name: 'title_sort_type', class: 'solr.TextField' }],
+      'add-field': [{ name: 'title_sort', type: 'title_sort_type' }],
+    };
+    const solr = { cores: { publications: { schema } } };
+    fs.writeFileSync(source, 'exports.solr=' + JSON.stringify(solr) + ';');
+    plan();
+    const { review } = reviewed(planFile());
+    assert.throws(() => verifyConfig(core, review, { solr }), /SOLR_SCHEMA_REVIEW publications.add-field-type/);
+    await assert.rejects(apply(planFile(), false, false), /SOLR_SCHEMA_REVIEW.*add-field-type/);
+    assert(!fs.existsSync(file('new/src/config/solr.ts')));
+
+    fs.writeFileSync(source, "exports.solr={cores:{default:{options:{host:'search'}}}};");
+    plan();
+    const control = reviewed(planFile()).review;
+    const service = core.SolrSearchService.Services.SolrSearchService.prototype;
+    const build = service.getMissingSchemaDefinitions;
+    const stub = sinon.stub(service, 'getMissingSchemaDefinitions');
+    for (const key of ['add-field', 'add-dynamic-field', 'add-copy-field']) {
+      stub.callsFake(function (this: unknown, ...args: unknown[]) {
+        const request = build.apply(this, args);
+        request[key].shift();
+        return request;
+      });
+      assert.throws(() => verifyConfig(core, control, { solr: control.owned.solr }), new RegExp('SOLR_SCHEMA_REVIEW default.' + key));
+    }
+  });
+
   it('projects lossless Solr list replacements and normalizes quoted flags without changing defaults', async () => {
     const core = require('@researchdatabox/redbox-core');
     const stock = core.Config.solr.cores.default.schema;
