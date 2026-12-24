@@ -447,6 +447,13 @@ export function planMigration(options: PlanOptions) {
   }
   const registeredIds = new Set(registrations.map(r => r.id));
   const fields = inventoryFields.filter(field => registeredIds.has(field.form));
+  for (const { code, scope } of [...findings]) {
+    if (code !== 'MISSING_V4_DEFINITION' || scope?.[0] !== 'form' || scope[1] !== 'forms' || scope[3] !== 'fields') continue;
+    for (const owner of owners.get(scope[2]) ?? []) {
+      report('config', code, 1, scope[2], ['workflow', owner]);
+      report('config', code, 1, scope[2], ['recordtype', owner]);
+    }
+  }
   const collisionsWithSeeds = reviewLookups(effective, fields, owners, from, inputs, report);
   for (const { form, targetStep, references } of fields) {
     for (const [key, id] of Object.entries(references ?? {})) {

@@ -1,3 +1,4 @@
+import { checkArrayEntries } from './array-entries';
 import { resolveTypeaheadSourceType, legacyLookupId } from '@researchdatabox/redbox-core/dist/visitor/legacy-lookup';
 import * as ts from 'typescript';
 import { toPath } from 'lodash';
@@ -545,6 +546,7 @@ function serviceMethods(file: string) {
 export function checkReferences(config: Config, target: string, destinations: Input[], report: Report, owned: Config) {
   const methods = new Map<string, Set<string>>();
   checkDefinitions(config, owned, report);
+  checkArrayEntries(config, report);
   checkRegistryReferences(config, builtInForms, report);
   visitValues(config, (keys, value) => {
     if (typeof value !== 'string') return;

@@ -1259,4 +1259,64 @@ describe('migrate-hook plan', function () {
       assert(!JSON.stringify(reports).includes('demo-sentinel'));
     });
   }
+
+  for (const phase of ['pre', 'post', 'postSync']) {
+    it('requires the inherited function for a partial ' + phase + ' hook and validates the effective phase', () => {
+      write('old/config/rdmp-recordtype.js', `exports.recordtype={rdmp:{packageType:'rdmp',hooks:{
+        onCreate:{${phase}:[{options:{emailProperty:'changed'}}]}}}};`);
+      const reasons = () => planMigration(options()).plan.contributions.find(c => c.subject === 'recordtype')!.reasons;
+      assert(reasons().includes('MISSING_V4_DEFINITION'));
+      const fn = 'sails.services.rdmpservice.assignPermissions';
+      write('base/config/hooks.js', `exports.recordtype={rdmp:{hooks:{onCreate:{${phase}:[{function:'${fn}'}]}}}};`);
+      assert(!reasons().includes('MISSING_V4_DEFINITION'));
+      write('base/config/hooks.js', `exports.recordtype={rdmp:{hooks:{onCreate:{${phase}:[
+        {id:'same',function:'${fn}'},{id:'same',function:'${fn}'}]}}}};`);
+      assert(reasons().includes('MISSING_V4_DEFINITION'));
+    });
+  }
+
+  it('requires nonblank functions in flat and wrapped hook entries', () => {
+    write('old/config/rdmp-recordtype.js', `exports.recordtype={rdmp:{packageType:'rdmp',hooks:[
+      {function:' '},{triggerConfiguration:{options:{}}},{function:'sails.services.rdmpservice.assignPermissions'}]}};`);
+    const { plan } = planMigration(options());
+    assert.deepEqual(plan.findings.filter(f => f.code === 'MISSING_V4_DEFINITION' && f.scope?.[2] === 'hooks')
+      .map(f => f.subject), ['recordtype.rdmp.hooks.0','recordtype.rdmp.hooks.1']);
+  });
+
+  it('checks both name and fnName for each merged Agenda index', () => {
+    const job = "{name:'test',fnName:'agendaqueueservice.sampleFunctionToDemonstrateHowToDefineAJobFunction'}";
+    write('old/config/agendaQueue.js', "exports.agendaQueue={jobs:[{options:{concurrency:4}}]};");
+    const item = () => planMigration(options()).plan.contributions.find(c => c.subject === 'agendaQueue')!;
+    assert(item().reasons.includes('MISSING_V4_DEFINITION'));
+    write('base/config/jobs.js', 'exports.agendaQueue={jobs:[' + job + ']};');
+    assert.equal(item().action, 'propose');
+    for (const partial of ["{name:'unnamed'}", "{fnName:'service.method'}", "{name:' ',fnName:'service.method'}"]) {
+      write('old/config/agendaQueue.js', 'exports.agendaQueue={jobs:[{},' + partial + ']};');
+      assert(item().reasons.includes('MISSING_V4_DEFINITION'));
+    }
+  });
+
+  it('checks typed array entries beyond hooks and jobs and retains complete inherited keys', () => {
+    write('old/config/rdmp-recordtype.js', `exports.recordtype={rdmp:{packageType:'rdmp',
+      relatedTo:[{recordType:'rdmp'}],searchFilters:[{alwaysActive:true}]}};`);
+    write('old/config/reports.js', "exports.reports={report:{columns:[{label:'Title'}]}};");
+    const missing = () => planMigration(options()).plan.findings.filter(f => f.code === 'MISSING_V4_DEFINITION').map(f => f.subject);
+    const absent = missing();
+    for (const path of ['recordtype.rdmp.relatedTo.0','recordtype.rdmp.searchFilters.0','reports.report.columns.0']) {
+      assert(absent.includes(path), path);
+    }
+    write('base/config/types.js', `exports.recordtype={rdmp:{relatedTo:[{foreignField:'metadata.oid'}],
+      searchFilters:[{name:'title',title:'Title',type:'facet',typeLabel:null}]}};
+      exports.reports={report:{columns:[{property:'title'}]}};`);
+    assert(!missing().some(path => absent.includes(path) && path?.endsWith('.0') && !path.startsWith('workflow.')));
+  });
+
+  it('checks nested replacement fields without borrowing a class from the replaced array', () => {
+    write('base/config/defaults.js', "exports.form={forms:{draft:{fields:[{class:'Container',definition:{fields:[{class:'TextField'}]}}]}}};");
+    write('old/legacy-form-config/draft.js', "module.exports={fields:[{class:'Container',definition:{fields:[{definition:{required:true}}]}}]};");
+    const { plan } = planMigration(options());
+    assert(plan.contributions.find(c => c.subject === 'form')!.reasons.includes('MISSING_V4_DEFINITION'));
+    assert(plan.findings.some(f => f.subject === 'form.forms.draft.fields.0.definition.fields.0'));
+    assert(plan.findings.some(f => f.code === 'MISSING_V4_DEFINITION' && f.subject === 'draft' && f.scope?.[0] === 'workflow'));
+  });
 });

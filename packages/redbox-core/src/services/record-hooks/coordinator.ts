@@ -138,10 +138,11 @@ function planPhase(
 export function validateRecordHookConfiguration(
   recordType: unknown,
   modes: readonly string[],
-  resolveHook: RecordHookResolver
+  resolveHook: RecordHookResolver,
+  phases: readonly ActionExecutionPhase[] = ['pre']
 ): void {
   for (const mode of modes) {
-    planPhase(recordType, mode, 'pre', resolveHook);
+    for (const phase of phases) planPhase(recordType, mode, phase, resolveHook);
   }
 }
 

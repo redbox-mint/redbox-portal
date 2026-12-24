@@ -123,7 +123,7 @@ export function isRecordSchemaEnabled(value: unknown): boolean {
   return isObjectRecord(normalized) && normalized.enabled === true;
 }
 
-function isRecordSchemaIntegrationPinConfig(value: unknown): value is RecordSchemaIntegrationPinConfig {
+export function isRecordSchemaIntegrationPinConfig(value: unknown): value is RecordSchemaIntegrationPinConfig {
   if (!isObjectRecord(value)) {
     return false;
   }
