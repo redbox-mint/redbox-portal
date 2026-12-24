@@ -689,6 +689,33 @@ describe('form-config commands', () => {
       expect(migrated.migrationReport.unsupportedLegacyTemplates).to.deep.equal(['templates.customField']);
     });
 
+    it('rejects objects in Figshare scalar and array fields before serialization', () => {
+      const credential = { path: 'metadata.article', apiPass: 'SYNTHETIC-CREDENTIAL' };
+      const convert = formConfigCommands.createMigratedFigsharePublishingConfig;
+      const invalid = /^Invalid legacy Figshare field type or value$/;
+      const job = 'figshareScheduledTransitionRecordWorkflowFromArticlePropertiesJob';
+      for (const mapping of [
+        { recordFigArticleURL: ['metadata.article', credential] },
+        ...['recordFigArticleURL', 'recordFigArticleId', 'recordDataLocations', 'recordAllFilesUploaded',
+          'recordLicensePath', 'recordCategoryPath', 'recordAuthorExternalName', 'recordAuthorUniqueBy',
+          'figshareItemType', 'figshareItemGroupId', 'figshareNeedsPublishAfterFileUpload',
+          'figshareOnlyPublishSelectedAttachmentFiles', 'figshareOnlyPublishSelectedLocationURLs',
+          'figshareForceEmbargoUpdateAlways', 'schedulePublishAfterUploadJob', 'scheduleUploadedFilesCleanupJob']
+          .map(key => ({ [key]: credential })),
+        ...['enabled', 'namedQuery', 'targetStep', 'figshareTargetFieldKey', 'figshareTargetFieldValue', 'username', 'userType']
+          .map(key => ({ [job]: { [key]: credential } })),
+      ]) {
+        expect(() => convert('default', { mapping })).to.throw(invalid);
+        expect(() => convert('default', {}, { overrideArtifacts: { mapping } })).to.throw(invalid);
+      }
+      for (const api of [{ baseURL: credential }, { frontEndURL: credential }, { testMode: credential },
+        { retry: { maxAttempts: credential } }, { retry: { retryOnStatusCodes: [credential] } }]) {
+        expect(() => convert('default', api)).to.throw(invalid);
+      }
+      expect(() => convert('default', {}, {}, { FORMapping: [{ redboxCode: credential }] })).to.throw(invalid);
+      expect(() => convert('default', {}, {}, { FORMapping: [{ figCode: credential }] })).to.throw(invalid);
+    });
+
     it('only forwards validated transition selectors and removes signed relative URLs', () => {
       const migrate = (paramMap: unknown) => formConfigCommands.createMigratedFigsharePublishingConfig('default', {
         mapping: {

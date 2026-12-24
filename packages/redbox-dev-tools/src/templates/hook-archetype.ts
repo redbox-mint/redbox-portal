@@ -75,7 +75,7 @@ export function deploymentIdentifiers(packageName: string) {
   const routeSegment = packageName.startsWith('redbox-hook-') && short
     ? short : id === packageName ? id.slice(0, 29) + '-' + hash : id;
   return {
-    dockerStage: id,
+    dockerStage: /^[a-z]/.test(id) ? id : 'hook-' + id,
     bucketName: 'test-aws-' + id + '-attachments',
     routeSegment,
   };

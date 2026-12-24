@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { Command } from 'commander';
+import { z } from 'zod';
 import fs from "fs";
 import * as path from 'path';
 
@@ -344,14 +345,57 @@ function pickLegacyExport<T extends Record<string, unknown>>(moduleExports: Lega
   return moduleExports as T;
 }
 
-function toNumericStatusCodes(value: unknown): number[] {
-  if (!Array.isArray(value)) {
-    return [408, 429, 500, 502, 503, 504];
-  }
-  return value
-    .map((entry) => Number(entry))
-    .filter((entry) => Number.isFinite(entry));
-}
+// Parse only the legacy fields the converter understands. Never serialize a
+// legacy object into a scalar destination or coerce one via String/Number.
+const legacyInteger = z.union([z.int(), z.string().regex(/^\d+$/).transform(Number).pipe(z.int())]);
+const legacyFlag = z.union([z.boolean(), z.enum(['true', 'false']).transform(value => value === 'true')]);
+const legacyText = z.string().optional();
+const figshareInput = z.object({
+  brand: z.string(),
+  baseURL: legacyText,
+  frontEndURL: legacyText,
+  testMode: legacyFlag.optional(),
+  retry: z.object({
+    maxAttempts: legacyInteger.optional(),
+    baseDelayMs: legacyInteger.optional(),
+    maxDelayMs: legacyInteger.optional(),
+    retryOnStatusCodes: z.array(legacyInteger).optional(),
+  }).optional(),
+  categories: z.array(z.object({
+    redboxCode: z.union([z.string(), z.int()]).optional(),
+    sourceCode: z.union([z.string(), z.int()]).optional(),
+    figshareCategoryId: legacyInteger.optional(),
+    figCode: legacyInteger.optional(),
+  })).optional(),
+  mapping: z.object({
+    figshareItemType: z.enum(['dataset', 'fileset', 'figure', 'media', 'poster', 'paper', 'presentation', 'thesis', 'code', 'metadata']).optional(),
+    figshareItemGroupId: legacyInteger.optional(),
+    figshareNeedsPublishAfterFileUpload: legacyFlag.optional(),
+    figshareOnlyPublishSelectedAttachmentFiles: legacyFlag.optional(),
+    figshareOnlyPublishSelectedLocationURLs: legacyFlag.optional(),
+    figshareForceEmbargoUpdateAlways: legacyFlag.optional(),
+    recordFigArticleURL: z.union([z.string(), z.array(z.string())]).optional(),
+    recordFigArticleId: legacyText,
+    recordDataLocations: legacyText,
+    recordAllFilesUploaded: legacyText,
+    recordAuthorUniqueBy: z.enum(['email', 'orcid', 'username', 'none']).optional(),
+    recordAuthorExternalName: legacyText,
+    recordLicensePath: legacyText,
+    recordCategoryPath: legacyText,
+    schedulePublishAfterUploadJob: legacyText,
+    scheduleUploadedFilesCleanupJob: legacyText,
+    figshareScheduledTransitionRecordWorkflowFromArticlePropertiesJob: z.object({
+      enabled: legacyFlag.optional(),
+      namedQuery: legacyText,
+      targetStep: legacyText,
+      paramMap: z.unknown().optional(), // reduced to validated selectors by migrateTransitionParameters
+      figshareTargetFieldKey: legacyText,
+      figshareTargetFieldValue: legacyText,
+      username: legacyText,
+      userType: legacyText,
+    }).optional(),
+  }),
+});
 
 function scrubCredentials(key: string, value: unknown): unknown {
   const normalized = key.replace(/[^a-z0-9]/gi, '').toLowerCase();
@@ -417,20 +461,27 @@ export function createMigratedFigsharePublishingConfig(
   figshareForMapping: Record<string, unknown> = {}
 ) {
   const overrideArtifacts = (figshareApiEnv.overrideArtifacts as Record<string, unknown> | undefined) ?? {};
-  const mapping = {
+  const rawMapping = {
     ...((figshareApi.mapping as Record<string, unknown> | undefined) ?? {}),
     ...((overrideArtifacts.mapping as Record<string, unknown> | undefined) ?? {})
   };
-  const transition = (mapping.figshareScheduledTransitionRecordWorkflowFromArticlePropertiesJob as Record<string, unknown> | undefined) ?? {};
+  const parsed = figshareInput.safeParse({
+    brand, mapping: rawMapping, retry: figshareApi.retry, testMode: figshareApi.testMode,
+    categories: figshareForMapping.FORMapping,
+    baseURL: overrideArtifacts.baseURL ?? figshareApi.baseURL,
+    frontEndURL: overrideArtifacts.frontEndURL ?? figshareApi.frontEndURL,
+  });
+  // Validation errors can include sensitive source values.
+  if (!parsed.success) throw new Error('Invalid legacy Figshare field type or value');
+  const { mapping, retry, categories, baseURL, frontEndURL, testMode } = parsed.data;
+  const transition = mapping.figshareScheduledTransitionRecordWorkflowFromArticlePropertiesJob ?? {};
   const { paramMap, omitted } = migrateTransitionParameters(transition.paramMap);
-  const resolvedBaseUrl = String(overrideArtifacts.baseURL ?? figshareApi.baseURL ?? '');
-  const resolvedFrontEndUrl = String(overrideArtifacts.frontEndURL ?? figshareApi.frontEndURL ?? '');
 
   const config = {
     enabled: false,
     connection: {
-      baseUrl: resolvedBaseUrl,
-      frontEndUrl: resolvedFrontEndUrl,
+      baseUrl: baseURL ?? '',
+      frontEndUrl: frontEndURL ?? '',
       token: '',
       timeoutMs: 30000,
       operationTimeouts: {
@@ -440,10 +491,10 @@ export function createMigratedFigsharePublishingConfig(
         publishMs: 60000
       },
       retry: {
-        maxAttempts: Number((figshareApi.retry as Record<string, unknown> | undefined)?.maxAttempts ?? 3),
-        baseDelayMs: Number((figshareApi.retry as Record<string, unknown> | undefined)?.baseDelayMs ?? 500),
-        maxDelayMs: Number((figshareApi.retry as Record<string, unknown> | undefined)?.maxDelayMs ?? 4000),
-        retryOnStatusCodes: toNumericStatusCodes((figshareApi.retry as Record<string, unknown> | undefined)?.retryOnStatusCodes),
+        maxAttempts: retry?.maxAttempts ?? 3,
+        baseDelayMs: retry?.baseDelayMs ?? 500,
+        maxDelayMs: retry?.maxDelayMs ?? 4000,
+        retryOnStatusCodes: retry?.retryOnStatusCodes ?? [408, 429, 500, 502, 503, 504],
         retryOnMethods: ['get', 'put', 'delete']
       }
     },
@@ -484,7 +535,7 @@ export function createMigratedFigsharePublishingConfig(
       customFields: []
     },
     categories: {
-      mappingTable: (((figshareForMapping.FORMapping as Record<string, unknown>[] | undefined) ?? []).map((entry) => ({
+      mappingTable: ((categories ?? []).map((entry) => ({
         sourceCode: String(entry.redboxCode ?? entry.sourceCode ?? ''),
         figshareCategoryId: Number(entry.figshareCategoryId ?? entry.figCode ?? 0)
       }))).filter((entry) => entry.sourceCode !== ''),
@@ -513,18 +564,18 @@ export function createMigratedFigsharePublishingConfig(
     },
     workflow: {
       transitionJob: {
-        enabled: omitted === 0 && String(transition.enabled ?? 'false') === 'true',
-        namedQuery: String(transition.namedQuery ?? ''),
-        targetStep: String(transition.targetStep ?? ''),
+        enabled: omitted === 0 && transition.enabled === true,
+        namedQuery: transition.namedQuery ?? '',
+        targetStep: transition.targetStep ?? '',
         paramMap,
-        figshareTargetFieldKey: String(transition.figshareTargetFieldKey ?? ''),
-        figshareTargetFieldValue: String(transition.figshareTargetFieldValue ?? ''),
-        username: String(transition.username ?? ''),
-        userType: String(transition.userType ?? '')
+        figshareTargetFieldKey: transition.figshareTargetFieldKey ?? '',
+        figshareTargetFieldValue: transition.figshareTargetFieldValue ?? '',
+        username: transition.username ?? '',
+        userType: transition.userType ?? ''
       }
     },
     testing: {
-      mode: figshareApi.testMode ? 'fixture' : 'live'
+      mode: testMode ? 'fixture' : 'live'
     },
     writeBack: {
       articleId: 'metadata.figshare_article_id',
@@ -540,7 +591,7 @@ export function createMigratedFigsharePublishingConfig(
       brand,
       omittedTransitionParameters: omitted,
       unsupportedLegacyTemplates: collectLegacyTemplates({
-        ...mapping,
+        ...rawMapping,
         figshareScheduledTransitionRecordWorkflowFromArticlePropertiesJob: { ...transition, paramMap },
       })
     }

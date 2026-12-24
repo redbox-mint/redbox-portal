@@ -120,6 +120,17 @@ describe('generateHookArchetype standard template', () => {
     return fs.readFileSync(path.join(tempRoot, relativePath), 'utf8');
   }
 
+  it('uses a letter-leading Docker stage for numeric scopes in both Compose targets', () => {
+    hookArchetypeModule.generateHookArchetype({ cwd: tempRoot, packageName: '@123/client', coreVersion: '5.1.2' });
+    const stage = hookArchetypeModule.deploymentIdentifiers('@123/client').dockerStage;
+    expect(stage).to.match(/^[a-z][a-z0-9-]*$/);
+    expect(readGenerated('Dockerfile')).to.include('AS ' + stage);
+    for (const file of ['support/development/docker-compose.yml', 'support/integration-testing/docker-compose.mocha.yml']) {
+      expect(readGenerated(file)).to.include("target: '" + stage + "'");
+    }
+    expect(JSON.parse(readGenerated('package.json')).name).to.equal('@123/client');
+  });
+
   it('keeps routes distinct across repeated hook prefixes', () => {
     const names = ['sails-hook-x', 'redbox-hook-sails-hook-x', 'redbox-hook-redbox-hook-sails-hook-x'];
     const routes = names.map(name => hookArchetypeModule.deploymentIdentifiers(name).routeSegment);
