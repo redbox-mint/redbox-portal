@@ -120,6 +120,14 @@ describe('generateHookArchetype standard template', () => {
     return fs.readFileSync(path.join(tempRoot, relativePath), 'utf8');
   }
 
+  it('preserves scoped names with leading underscores and rejects unsafe subpaths', () => {
+    hookArchetypeModule.generateHookArchetype({ cwd: tempRoot, packageName: '@org/_client', coreVersion: '5.1.2' });
+    expect(JSON.parse(readGenerated('package.json')).name).to.equal('@org/_client');
+    for (const name of ['@org/.client', '@org/../client', '@org/', '@org/bad name']) {
+      expect(() => hookArchetypeModule.normalizePackageName(name)).to.throw('Invalid hook package name');
+    }
+  });
+
   it('separates scoped package, hook and deployment names and preserves production data', function () {
     this.timeout(15000);
     const { execFileSync } = require('node:child_process');
@@ -135,6 +143,7 @@ describe('generateHookArchetype standard template', () => {
     expect(pkg.sails.hookName).to.equal('client');
     expect(readGenerated('src/index.ts')).to.include('/hooks/' + ids.routeSegment + '/status');
     const docker = readGenerated('Dockerfile');
+    expect(docker).to.match(/mkdir -p [^\n]*\/opt\/redbox-portal\/support\b[\s\S]*cp .*merge-language-defaults\.cjs \.\/support\//);
     expect(docker).to.include('AS ' + ids.dockerStage);
     expect(docker).to.include('/opt/' + name + '/bootstrap-data/.');
     expect(docker).not.to.include('support/bootstrap-data');

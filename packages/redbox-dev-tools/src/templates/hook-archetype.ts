@@ -55,7 +55,7 @@ function toPascalCase(value: string): string {
 export function normalizePackageName(value: string): string {
   const name = value.trim();
   if (/^(?:@|sails-hook-|redbox-hook-)/.test(name)) {
-    if (name.length > 214 || !/^(?:@[a-z0-9-][a-z0-9._-]*\/)?[a-z0-9-][a-z0-9._-]*$/.test(name)) {
+    if (name.length > 214 || !/^(?:@[a-z0-9._-]+\/)?[a-z0-9_-][a-z0-9._-]*$/.test(name)) {
       throw new Error('Invalid hook package name');
     }
     return name;

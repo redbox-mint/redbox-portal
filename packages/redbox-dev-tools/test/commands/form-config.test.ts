@@ -612,7 +612,7 @@ describe('form-config commands', () => {
       enabled: 'true',
       namedQuery: 'queued-records',
       targetStep: 'published',
-      paramMap: { status: 'queued', nested: [{ client_secret: 'private-value', apiKey: 'private-value', auth: { pass: 'private-value' } }] },
+      paramMap: { status: 'queued', auth: 'Bearer private-value', sessionCookie: 'private-value', headers: { Cookie: 'private-value' }, nested: [{ client_secret: 'private-value', apiKey: 'private-value', auth: { pass: 'private-value' } }] },
       figshareTargetFieldKey: 'status',
       figshareTargetFieldValue: 'public',
       username: 'job-user',
@@ -628,7 +628,7 @@ describe('form-config commands', () => {
       fs.writeFileSync(figshareApiEnvPath, `module.exports.figshareAPIEnv = {
   overrideArtifacts: {
     APIToken: 'override-token',
-    baseURL: 'https://private-value:private-value@override.api.figshare.com/api?apiKey=private-value',
+    baseURL: '  https://private-value:private-value@override.api.figshare.com/api?apiKey=private-value  ',
     frontEndURL: 'https://override.figshare.com'
   }
 };`, 'utf8');
@@ -681,6 +681,21 @@ describe('form-config commands', () => {
       expect(migrated.workflow.transitionJob.username).to.equal('job-user');
       expect(migrated.testing.mode).to.equal('fixture');
       expect(migrated.migrationReport.unsupportedLegacyTemplates).to.deep.equal(['templates.customField']);
+    });
+
+    it('keeps malformed Figshare URL credentials out of stderr and output', function () {
+      this.timeout(30000);
+      const input = path.join(tempRoot, 'bad-url.js');
+      const output = path.join(tempRoot, 'bad-output');
+      fs.writeFileSync(input, "module.exports = { baseURL: ' https://private-value:private-value@[bad' };");
+      const result = spawnSync(process.execPath, [
+        '-r', require.resolve('ts-node/register'), path.join(packageRoot, 'src/cli.ts'),
+        'migrate-figshare-config', '--figshare-api', input, '--output', output,
+      ], { encoding: 'utf8', env: { ...process.env, TS_NODE_TRANSPILE_ONLY: 'true' }, timeout: 25000 });
+      expect(result.status).to.equal(1);
+      expect(result.stderr).to.include('Figshare migration failed');
+      expect(result.stdout + result.stderr).not.to.include('private-value');
+      expect(fs.existsSync(path.join(output, 'default.figsharePublishing.json'))).to.equal(false);
     });
 
     it('should support migrating with only the required figshare-api input', async () => {

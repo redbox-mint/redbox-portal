@@ -355,16 +355,26 @@ function toNumericStatusCodes(value: unknown): number[] {
 
 function scrubCredentials(key: string, value: unknown): unknown {
   const normalized = key.replace(/[^a-z0-9]/gi, '').toLowerCase();
-  if (/^(?:pass|pwd)$|(?:token|password|passwd|secret|apikey|accesskey|privatekey|authorization|credentials?)$/.test(normalized)) {
+  if (/^(?:pass|pwd|auth|bearer|session|sessionid)$|(?:cookies?|token|password|passwd|secret|apikey|accesskey|privatekey|authorization|credentials?)$/.test(normalized)) {
     return '';
   }
   // Connection URLs can carry basic auth or signed query parameters.
-  if (typeof value === 'string' && /^https?:\/\//i.test(value)) {
-    const url = new URL(value);
+  if (typeof value !== 'string') return value;
+  const trimmed = value.trim();
+  if (/^bearer\s+/i.test(trimmed)) return '';
+  if (/^https?:/i.test(trimmed)) {
+    let url: URL;
+    try {
+      url = new URL(trimmed);
+    } catch {
+      // Node's URL error includes the raw input, which may contain credentials.
+      throw new Error('Invalid URL in Figshare configuration');
+    }
     if (url.username || url.password || url.search || url.hash) {
       url.username = url.password = url.search = url.hash = '';
       return url.toString();
     }
+    return trimmed;
   }
   return value;
 }
@@ -544,8 +554,8 @@ export function registerMigrateFigshareConfigCommand(program: Command): void {
           console.log('[dry-run] Migration report generated; no files written.');
         }
         console.log(JSON.stringify(report, null, 2));
-      } catch (error) {
-        console.error(`\n❌ Error: `, error);
+      } catch {
+        console.error('Figshare migration failed. Check the legacy configuration, URLs and output directory.');
         process.exit(1);
       }
     });
