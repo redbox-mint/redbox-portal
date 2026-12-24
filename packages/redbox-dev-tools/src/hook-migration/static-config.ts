@@ -28,6 +28,7 @@ export function literals(root: string, files: Set<string>, modules: Map<string, 
       const value = readJson(path.join(root, file));
       visitValues(value, (keys, child) => {
         if (unsafe.has(keys.at(-1)!)) throw Error('Unsafe JSON configuration key');
+        if (credentialUrl(child)) issue(file, 'SECRET_REVIEW', 1);
         if (object(child)) Object.setPrototypeOf(child, null);
       });
       cache.set(file, value);
@@ -208,10 +209,15 @@ export function mergeV4(base: Config, source: Config, replaced?: (path: string[]
 }
 
 export const sensitive = /password|secret|token|(?:api|private|access)[_-]?key|(?:pw|pwd|pass|passphrase)$|credential/i;
+// URL schemes used by deployments include MongoDB SRV, Redis and custom
+// adapters. Restrict matching to the authority to exclude path/query colons.
+export function credentialUrl(value: Value) {
+  return typeof value === 'string' && /[a-z][a-z0-9+.\-]*:\/\/[^\s/?#@:]*:[^\s/?#@]+@/i.test(value);
+}
 export function comparison(config: Config) {
   const known: Record<string, string> = Object.create(null);
   visitValues(config, (keys, value) => {
-    if (value !== undefined && (!value || typeof value !== 'object') && !keys.some(k => sensitive.test(k))) {
+    if (value !== undefined && (!value || typeof value !== 'object') && !credentialUrl(value) && !keys.some(k => sensitive.test(k))) {
       known[keys.join('.')] = hash(JSON.stringify(value));
     }
   });

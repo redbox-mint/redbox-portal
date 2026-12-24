@@ -3,7 +3,7 @@ import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { toPath } from 'lodash';
 import { z } from 'zod';
-import { builtInForms, checkReferences, Contribution, discover, fieldsOf, Finding, registryKeys, registryVersion, Report } from './discovery';
+import { builtInForms, checkReferences, Contribution, discover, fieldsOf, Finding, keyedRegistries, registryRoots, registryKeys, registryVersion, Report } from './discovery';
 import { fieldReferences, hasStage, transitionForms } from './references';
 import { hash, inventory, json, readJson, safePath, separate } from './files';
 import { comparison, dictionary, lookup, mergeV4, object, visitValues } from './static-config';
@@ -182,7 +182,7 @@ export function planMigration(options: PlanOptions) {
     if (image === baseVersion && baseVersion?.startsWith('4.')) {
       collectFormDependencies(legacy, 'base/');
       for (const item of legacy.contributions) {
-        if (item.subject === 'recordtype' || item.subject === 'workflow') {
+        if (registryRoots.has(item.subject)) {
           registrySources.push({ ...item, file: 'base/' + item.file });
         }
       }
@@ -201,10 +201,16 @@ export function planMigration(options: PlanOptions) {
     checkOverride('config', name.slice(6).split('__'));
   }
   // Replacing the entire registry also affects IDs omitted from the hook.
-  if (object(effective.workflow)) for (const item of data.contributions) {
-    if (!item.replacedPaths?.some(parts => parts.length === 1 && parts[0] === 'workflow')) continue;
-    for (const id of Object.keys(effective.workflow)) {
-      if (!item.paths?.some(parts => parts[1] === id)) item.paths?.push(['workflow', id]);
+  for (const registry of keyedRegistries) {
+    const path = registry.split('.');
+    const definitions = lookup(effective, path);
+    if (!object(definitions)) continue;
+    for (const item of data.contributions) {
+      if (!item.replacedPaths?.some(parts => parts.length <= path.length && overlaps(parts, path))) continue;
+      for (const id of Object.keys(definitions)) {
+        const scope = [...path, id];
+        if (!item.paths?.some(parts => parts.length >= scope.length && overlaps(parts, scope))) item.paths?.push(scope);
+      }
     }
   }
   // Replay the individual files against the base. Directives have already been consumed in data.config.
@@ -253,7 +259,7 @@ export function planMigration(options: PlanOptions) {
       if (registry === 'workflow' && id && !Object.hasOwn(ownedWorkflows, id)) ownedWorkflows[id] = dictionary();
     }
   }
-  checkReferences(effective, to, destinations, report, { ...data.config, recordtype: recordTypes, workflow: ownedWorkflows });
+  checkReferences(effective, to, destinations, report, { ...effective, ...data.config, recordtype: recordTypes, workflow: ownedWorkflows });
   const owners = new Map<string, Set<string>>();
   function own(form: string, owner: string) {
     const types = owners.get(form) ?? new Set<string>();
@@ -289,6 +295,17 @@ export function planMigration(options: PlanOptions) {
     if (!required.has(id)) required.set(id, []);
     if (!builtInForms.has(id) && !object(lookup(effectiveForms, [id]))) report(file, 'MISSING_V4_FORM', line, id);
   }
+  // WorkspaceTypesService.create persists definition.name, whereas the
+  // remaining config-backed services use the entry key as their identity.
+  const definitionsByRegistry = keyedRegistries.flatMap(registry => {
+    const path = registry.split('.');
+    const definitions = lookup(effective, path);
+    if (!object(definitions)) return [];
+    return Object.entries(definitions).filter(([id]) => !id.startsWith('_')).map(([id, definition]) => {
+      const name = registry === 'workspacetype' ? lookup(definition, ['name']) : id;
+      return { registry, path, id, name, definition };
+    });
+  });
   for (const { file, line, kind, id, stage } of data.lookups) {
     if (!data.production.has(file)) continue;
     if (!id || (kind === 'stage' && !stage)) {
@@ -300,8 +317,19 @@ export function planMigration(options: PlanOptions) {
       requireForm(file, line, id);
       continue;
     }
+    if (kind === 'branding') {
+      if (id !== 'default') report(file, 'BRANDING_DATA_REVIEW', line, id);
+      continue;
+    }
+    if (kind !== 'starting' && kind !== 'stage' && kind !== 'workflow') {
+      if (!definitionsByRegistry.some(entry => entry.registry === kind && entry.name === id && entry.definition != null)) {
+        // VocabService.getVocab falls back to an external endpoint.
+        const code = kind === 'vocab.nonAnds' ? 'EXTERNAL_VOCAB_REVIEW' : 'MISSING_V4_' + kind.replace('.', '_').toUpperCase();
+        report(file, code, line, id);
+      }
+      continue;
+    }
     if (!object(lookup(effective.recordtype, [id]))) report(file, 'MISSING_V4_RECORDTYPE', line, id);
-    if (kind === 'recordtype') continue;
     const workflow = lookup(effective.workflow, [id]);
     const steps = workflow && typeof workflow === 'object' ? Object.entries(workflow).filter(([name, step]) =>
       object(step) && (kind === 'starting' ? step.starting === true :
@@ -447,25 +475,26 @@ export function planMigration(options: PlanOptions) {
   // so a partial hook override cannot replace the inherited definition.
   registrySources.push(...data.contributions);
   const configCandidates = [];
-  for (const registry of ['recordtype', 'workflow'] as const) {
-    const definitions = effective[registry];
-    if (!object(definitions)) continue;
-    for (const id of Object.keys(definitions)) {
-      if (id.startsWith('_')) continue;
-      const files = registrySources.filter(item => item.paths?.some(p => p[0] === registry && p[1] === id)).map(item => item.file);
-      const forms = new Set([...owners].filter(([, types]) => types.has(id)).map(([form]) => form));
-      for (const form of forms) for (const dep of links.get(form) ?? []) forms.add(dep);
-      const consumers = data.lookups.filter(call => data.production.has(call.file) && call.kind !== 'form' &&
-        call.id === id && (registry === 'recordtype' || call.kind !== 'recordtype'))
-        .map(({ file, line, kind }) => ({ file, line, kind }));
-      const target = 'src/config/' + registry + '.ts';
-      const counterpart = registry === 'recordtype' ? 'workflow' : 'recordtype';
-      configCandidates.push({ registry, id, target, files, consumers, forms: [...forms], counterpart,
-        registration: 'registerRedboxConfig', inherited: files.some(file => file.startsWith('base/')) });
-    }
+  for (const { registry, path, id, name } of definitionsByRegistry) {
+    const scope = [...path, id];
+    const files = registrySources.filter(item => item.paths?.some(parts => overlaps(parts, scope))).map(item => item.file);
+    const counterpart = registry === 'recordtype' ? 'workflow' : registry === 'workflow' ? 'recordtype' : undefined;
+    const forms = new Set(counterpart ? [...owners].filter(([, types]) => types.has(id)).map(([form]) => form) : []);
+    for (const form of forms) for (const dep of links.get(form) ?? []) forms.add(dep);
+    const consumers = data.lookups.filter(call => data.production.has(call.file) && call.id === name &&
+      (call.kind === registry || (counterpart && ['starting', 'stage', 'workflow'].includes(call.kind))))
+      .map(({ file, line, kind }) => ({ file, line, kind }));
+    // ReportsService.bootstrapData reads JSON files. There is no reports config shim.
+    const bootstrap = registry === 'reports';
+    const target = bootstrap ? 'bootstrap-data/reports' : 'src/config/' + path[0] + '.ts';
+    const targetPath = registry === 'namedQuery' ? ['namedQuery', 'queries', id] : scope;
+    configCandidates.push({ registry, id, scope, target, targetPath, files, consumers, forms: [...forms], counterpart,
+      registration: bootstrap ? 'bootstrapData' : 'registerRedboxConfig', inherited: files.some(file => file.startsWith('base/')) });
   }
   const targets = new Set(data.contributions.map(c => c.target).filter((t): t is string => !!t));
-  for (const registration of configCandidates) targets.add(registration.target);
+  for (const registration of configCandidates) {
+    if (registration.registration === 'registerRedboxConfig') targets.add(registration.target);
+  }
   // The standard registry imports the example draft. Always update both sides
   // together, even when all required forms were inherited from the v4 portal.
   const registryFile = 'src/form-config/index.ts';
@@ -566,15 +595,16 @@ export function planMigration(options: PlanOptions) {
       check: item.registration ? 'Compare effective registration with v4' : 'Verify retained behaviour' };
   });
   const configRegistrations = configCandidates.map(candidate => {
-    const { id, registry, counterpart, files, target } = candidate;
+    const { id, counterpart, files, target } = candidate;
     const reasons = new Set<string>();
+    if (candidate.registration === 'bootstrapData') reasons.add('REPORT_BOOTSTRAP_REVIEW');
     for (const finding of findings) {
       const scope = finding.scope;
-      if (scope && [registry, counterpart].includes(scope[0]) && scope[1] === id) reasons.add(finding.code);
-      if (files.includes(finding.file) && /^(DYNAMIC_|MISSING_|SECRET_REVIEW|UNRESOLVED_)/.test(finding.code)) reasons.add(finding.code);
+      if (scope && (overlaps(scope, candidate.scope) || (counterpart && scope[0] === counterpart && scope[1] === id))) reasons.add(finding.code);
+      if (files.includes(finding.file) && /^(DYNAMIC_|MISSING_|SECRET_REVIEW|UNRESOLVED_|MERGE_DIRECTIVE)/.test(finding.code)) reasons.add(finding.code);
     }
     for (const item of contributions) {
-      if (item.paths?.some(parts => parts[0] === registry && parts[1] === id)) {
+      if (item.paths?.some(parts => overlaps(parts, candidate.scope))) {
         for (const reason of item.reasons) reasons.add(reason);
       }
     }
@@ -622,7 +652,7 @@ export function planMigration(options: PlanOptions) {
     ...findings.map(f => '- ' + f.code + ' ' + f.file + ':' + f.line + ' ' + (f.subject ?? '')),
     '## Proposed files', ...operations.map(o => '- ' + o.group + ' ' + o.action + ' ' + o.file),
     '## Contributions', ...contributions.map(c => '- ' + c.id + ' ' + c.file + ':' + c.line + ' ' + c.subject + ' ' + c.action + ' ' + (c.registration ?? '')),
-    '## Record type and workflow registrations', ...configRegistrations.map(r =>
+    '## Configuration registrations', ...configRegistrations.map(r =>
       '- ' + r.action + ' ' + r.registry + ' ' + r.id + ' → ' + r.target + ' from ' + r.files.join(', ')),
     '## Registered forms', ...registrations.map(r => '- ' + r.id + ' ' + r.dependencies.join(', ') + ' ' + r.steps.join(', ')),
     '## Unresolved form registrations', ...unresolvedRegistrations.map(r => '- ' + r.id + ' ' + r.steps.join(', ')),
@@ -637,6 +667,7 @@ export function planMigration(options: PlanOptions) {
     'For FORM_TARGET_UNKNOWN, manually port affected forms and check field order and role access for each step.',
     'For MISSING_V4_DEPENDENCY, supply a matching --v4-base or identify a complete manual replacement.',
     'For OVERRIDE_FLIPPED, review the deployment override and select the intended value in the manual target.',
+    'For REPORT_BOOTSTRAP_REVIEW, migrate the report as a JSON definition under bootstrap-data/reports.',
     'For MISSING_TRIGGER, port the service method and verify its exported registration before saving records.',
     'For MODIFIED_STARTER, compare the destination with the scaffold and retain customer changes.',
     'Example decision with a manual target', json({ id: contributions[0].id, evidence: contributions[0].evidence,

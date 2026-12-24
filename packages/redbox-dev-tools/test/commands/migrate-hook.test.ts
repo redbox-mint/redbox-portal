@@ -1079,4 +1079,78 @@ describe('migrate-hook plan', function () {
     assert(plan.findings.some(f => f.code === 'SECRET_REVIEW' && f.file === 'config/auth.js'));
     assert(!JSON.stringify(reports).includes('sentinel'));
   });
+
+  it('resolves dashboard, workspace and other keyed service lookups from the base', () => {
+    write('old/index.js', `
+      DashboardTypesService.get(brand,'standard');
+      WorkspaceTypesService.getOne(brand,'existing-locations');
+      NamedQueryService.getNamedQueryConfig(brand,'records');
+      ReportsService.get(brand,'counts');
+      VocabService.findRecords('people',brand,query);
+      VocabService.findInExternalService('places',params);
+      BrandingService.getBrand('campus');
+    `);
+    const missing = planMigration({ ...options(), v4Base: undefined }).plan;
+    for (const code of ['MISSING_V4_DASHBOARDTYPE','MISSING_V4_WORKSPACETYPE','MISSING_V4_NAMEDQUERY',
+      'MISSING_V4_REPORTS','MISSING_V4_VOCAB_QUERIES','MISSING_V4_VOCAB_EXTERNAL','BRANDING_DATA_REVIEW']) {
+      assert(missing.findings.some(f => f.file === 'index.js' && f.code === code), code);
+    }
+    write('base/config/registry.js', `
+      exports.dashboardtype={standard:{formatRules:{filterBy:{},filterWorkflowStepsBy:[]}}};
+      exports.workspacetype={workspace:{name:'existing-locations',label:'L',subtitle:'S',description:'D',logo:'logo'}};
+      exports.namedQuery={records:{collectionName:'record'}};
+      exports.reports={counts:{name:'counts'}};
+      exports.vocab={queries:{people:{querySource:'solr'}},external:{places:{method:'get'}},nonAnds:{custom:{url:'https://example.org'}}};
+      exports.action={publish:{service:'publish',method:'run'}};
+      exports.dashboardview={example:{}};
+    `);
+    const { plan } = planMigration(options());
+    for (const registry of ['dashboardtype','workspacetype','namedQuery','reports','vocab.queries','vocab.external','vocab.nonAnds','action','dashboardview']) {
+      const item = plan.configRegistrations.find(r => r.registry === registry)!;
+      assert(item?.inherited, registry);
+      assert.deepEqual(item.files, ['base/config/registry.js']);
+      if (!['action','dashboardview','vocab.nonAnds'].includes(registry)) assert.equal(item.consumers.length, 1);
+      if (registry === 'reports') {
+        assert.equal(item.registration, 'bootstrapData');
+        assert.equal(item.action, 'review');
+      } else assert(plan.operations.some(o => o.file === item.target && o.action === 'create'));
+      if (registry === 'workspacetype') assert.equal(item.id, 'workspace');
+      if (registry === 'namedQuery') assert.deepEqual(item.targetPath, ['namedQuery','queries','records']);
+    }
+  });
+
+  it('attributes directive-only patches to each affected registry ID', () => {
+    write('old/index.js', 'module.exports={};');
+    write('base/config/types.js', `exports.recordtype={rdmp:{packageType:'rdmp',hooks:{onCreate:{pre:['assignPermissions']}}}};
+      exports.dashboardtype={standard:{formatRules:{filterBy:{},filterWorkflowStepsBy:[],sortBy:'name'}}};`);
+    write('old/config/rdmp-recordtype.js', "exports.recordtype={_delete:['rdmp.hooks.onCreate.pre']};");
+    write('old/config/patch.js', "exports.dashboardtype={_delete:[['standard','formatRules','sortBy']]};");
+    const { plan } = planMigration(options());
+    for (const [registry, source] of [['recordtype','rdmp-recordtype'],['dashboardtype','patch']]) {
+      const item = plan.configRegistrations.find(r => r.registry === registry)!;
+      assert.deepEqual(item.files, ['base/config/types.js','config/' + source + '.js']);
+      assert.equal(item.action, 'review');
+      assert(item.reasons.includes('MERGE_DIRECTIVE'));
+    }
+    assert(!plan.knownConfig['recordtype.rdmp.hooks.onCreate.pre.0']);
+  });
+
+  for (const scheme of ['mongodb+srv', 'redis', 'custom.v1-protocol']) {
+    it('redacts credential-bearing ' + scheme + ' connection strings regardless of key', () => {
+      const url = scheme + '://user:demo-sentinel@host/db';
+      write('old/config/session.js', "exports.redboxSession={mongoUrl:'" + url + "',publicUrl:'https://host:8080/path'};");
+      const { plan, reports } = planMigration(options());
+      assert(!plan.knownConfig['redboxSession.mongoUrl']);
+      assert(plan.knownConfig['redboxSession.publicUrl']);
+      assert(plan.contributions.find(c => c.subject === 'redboxSession')!.reasons.includes('SECRET_REVIEW'));
+      assert(!JSON.stringify(reports).includes('demo-sentinel'));
+    });
+  }
+  it('checks connection strings after JSON escape decoding', () => {
+    write('old/config/session.json', String.raw`{"redboxSession":{"mongoUrl":"mongodb:\/\/user:demo-sentinel@host/db"}}`);
+    const { plan, reports } = planMigration(options());
+    assert(!plan.knownConfig['redboxSession.mongoUrl']);
+    assert(plan.contributions.find(c => c.subject === 'redboxSession')!.reasons.includes('SECRET_REVIEW'));
+    assert(!JSON.stringify(reports).includes('demo-sentinel'));
+  });
 });

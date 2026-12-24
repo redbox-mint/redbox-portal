@@ -8,7 +8,7 @@ import { checkRegistryReferences, fieldLinks } from './references';
 import { isBuiltin } from 'node:module';
 import { Input, hash, readJson } from './files';
 import { inspect, labels, formGraph, ModuleInfo } from './scanner';
-import { Config, Value, dictionary, literals, mergeV4, object, resolveLocal, sensitive, visitValues } from './static-config';
+import { Config, Value, credentialUrl, dictionary, literals, mergeV4, object, resolveLocal, sensitive, visitValues } from './static-config';
 import { findForbiddenHookDeps } from '../hook-dependencies';
 import { isExactVersion } from '../templates/hook-archetype';
 
@@ -54,10 +54,20 @@ function groupFor(file: string) {
   return 'unclassified';
 }
 
+// Registry paths in v4. The v5 target differs for named queries and reports.
+// BrandingService reads persisted BrandingConfig rows, not config.branding.
+export const keyedRegistries = [
+  'recordtype', 'workflow', 'dashboardtype', 'dashboardview', 'workspacetype',
+  'action', 'namedQuery', 'reports', 'jsonld.contexts', 'vocab.nonAnds',
+  'vocab.queries', 'vocab.external',
+] as const;
+type Registry = typeof keyedRegistries[number];
+export const registryRoots = new Set(keyedRegistries.map(name => name.split('.')[0]));
+
 // A workflow, record type or form is registered by ID. Other configuration
 // can share an output module as long as its written paths do not overlap.
 function exportPaths(key: string, value: Value) {
-  if (object(value) && ['recordtype', 'workflow', 'dashboardtype', 'dashboardview', 'workspacetype', 'forms'].includes(key)) {
+  if (object(value) && (key === 'forms' || keyedRegistries.some(name => name === key))) {
     return Object.keys(value).filter(id => !id.startsWith('_')).map(id => key === 'forms' ? ['form', 'forms', id] : [key, id]);
   }
   const paths: string[][] = [];
@@ -73,11 +83,21 @@ function exportPaths(key: string, value: Value) {
 
 // v4.6.1 service signatures. WorkflowStepsService normally receives a
 // record model, so a nonliteral owner must stay unresolved.
-type ServiceLookup = { kind: 'form' | 'recordtype' | 'starting' | 'stage' | 'workflow'; index: number; stage?: number };
+type ServiceLookup = { kind: 'form' | Registry | 'starting' | 'stage' | 'branding'; index: number; stage?: number };
 const serviceLookups = new Map<string, ServiceLookup>([
   ['formsservice.getFormByName', { kind: 'form', index: 0 }],
   ['formsservice.getForm', { kind: 'form', index: 1 }],
   ['formsservice.getFormByStartingWorkflowStep', { kind: 'starting', index: 1 }],
+  ['dashboardtypesservice.get', { kind: 'dashboardtype', index: 1 }],
+  ['workspacetypesservice.getOne', { kind: 'workspacetype', index: 1 }],
+  ['namedqueryservice.getNamedQueryConfig', { kind: 'namedQuery', index: 1 }],
+  ['reportsservice.get', { kind: 'reports', index: 1 }],
+  ['reportsservice.getResults', { kind: 'reports', index: 1 }],
+  ['reportsservice.getCSVResult', { kind: 'reports', index: 1 }],
+  ['vocabservice.findRecords', { kind: 'vocab.queries', index: 0 }],
+  ['vocabservice.findInExternalService', { kind: 'vocab.external', index: 0 }],
+  ['vocabservice.getVocab', { kind: 'vocab.nonAnds', index: 0 }],
+  ['brandingservice.getBrand', { kind: 'branding', index: 0 }],
   ['recordtypesservice.get', { kind: 'recordtype', index: 1 }],
   ['workflowstepsservice.get', { kind: 'stage', index: 0, stage: 1 }],
   ['workflowstepsservice.getFirst', { kind: 'starting', index: 0 }],
@@ -120,6 +140,7 @@ export function discover(root: string, inputs: Input[], report: Report, base = f
     } else if (/\.ya?ml$/i.test(file)) {
       const lines = fs.readFileSync(path.join(root, file), 'utf8').split(/\r?\n/);
       lines.forEach((line, index) => {
+        if (credentialUrl(line)) report(file, 'SECRET_REVIEW', index + 1);
         // Compose accepts both KEY: value mappings and quoted or bare - KEY=value lists.
         const assignment = /^\s*(?:-\s*)?["']?([\w.-]+)["']?\s*[:=]\s*(.*)$/.exec(line);
         if (!assignment || !sensitive.test(assignment[1].split('__').at(-1)!)) return;
@@ -128,6 +149,7 @@ export function discover(root: string, inputs: Input[], report: Report, base = f
       });
     } else if (/\.sh$|Dockerfile|\.json$/.test(file)) {
       const source = fs.readFileSync(path.join(root, file), 'utf8');
+      if (!file.endsWith('.json') && credentialUrl(source)) report(file, 'SECRET_REVIEW');
       for (const match of source.matchAll(/(?:^|\s)((?:@[\w.-]+\/)?(?:redbox|sails)-hook-[\w.-]+)/gm)) {
         report(file, 'COMPANION_REVIEW', 1, match[1]);
       }
@@ -256,6 +278,7 @@ export function discover(root: string, inputs: Input[], report: Report, base = f
           if (entry) add('assignment', line, end);
           if (keys.some(key => key && sensitive.test(key))) report(file, 'SECRET_REVIEW', line);
         }
+        if (ts.isStringLiteralLike(node) && credentialUrl(node.text)) report(file, 'SECRET_REVIEW', line);
         if (ts.isVariableDeclaration(node) && ts.isIdentifier(node.name) && sensitive.test(node.name.text) &&
             node.initializer && literalText(node.initializer) !== undefined) report(file, 'SECRET_REVIEW', line);
         if (ts.isPropertyAssignment(node) || ts.isShorthandPropertyAssignment(node) || ts.isMethodDeclaration(node)) {
@@ -330,8 +353,11 @@ export function discover(root: string, inputs: Input[], report: Report, base = f
         }
         const target = forms ? 'src/form-config/index.ts' : valid ? 'src/config/' + key + '.ts' : undefined;
         const paths = exportPaths(key, exported[key]);
-        if (key === 'workflow') for (const [, id] of replacements.get(key) ?? []) {
-          if (id && !paths.some(parts => parts[1] === id)) paths.push([key, id]);
+        if (registryRoots.has(key)) for (const replaced of replacements.get(key) ?? []) {
+          const registry = keyedRegistries.find(name => name.split('.').every((part, i) => replaced[i] === part));
+          if (!registry) continue;
+          const scope = replaced.slice(0, registry.split('.').length + 1);
+          if (!paths.some(parts => scope.every((part, i) => parts[i] === part))) paths.push(scope);
         }
         const entry = contributions.find(c => c.file === file)!;
         contributions.push({ ...entry, group: 'config', subject: key, endLine: info ? info.ast.getLineAndCharacterOfPosition(info.ast.end).line + 1 : 1,
