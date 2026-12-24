@@ -613,7 +613,7 @@ describe('form-config commands', () => {
       namedQuery: 'queued-records',
       targetStep: 'published',
       paramMap: {
-        status: 'queued', auth: 'Bearer private-value', basicAuth: 'private-value',
+        status: 'queued', apiPass: 'private-value', arbitrary: 'private-value', auth: 'Bearer private-value', basicAuth: 'private-value',
         'x-amz-signature': 'private-value', sessionCookie: 'private-value', headers: { Cookie: 'private-value' },
         nested: [{ client_secret: 'private-value', apiKey: 'private-value', auth: { pass: 'private-value' } }]
       },
@@ -677,7 +677,9 @@ describe('form-config commands', () => {
       expect(migrated.connection.baseUrl).to.equal('https://override.api.figshare.com/api');
       expect(migrated.connection.token).to.equal('');
       expect(JSON.stringify(migrated)).not.to.match(/private-value|override-token|secret-token/);
-      expect(migrated.workflow.transitionJob.paramMap.status).to.equal('queued');
+      expect(migrated.workflow.transitionJob.paramMap).to.deep.equal({ status: 'queued' });
+      expect(migrated.workflow.transitionJob.enabled).to.equal(false);
+      expect(migrated.migrationReport.omittedTransitionParameters).to.equal(8);
       expect(migrated.categories.mappingTable[0].figshareCategoryId).to.equal(100);
       expect(migrated.record.allFilesUploadedPath).to.equal('metadata.figshare_all_files_uploaded');
       expect(migrated.queue.publishAfterUploadDelay).to.equal('immediate');
@@ -685,6 +687,27 @@ describe('form-config commands', () => {
       expect(migrated.workflow.transitionJob.username).to.equal('job-user');
       expect(migrated.testing.mode).to.equal('fixture');
       expect(migrated.migrationReport.unsupportedLegacyTemplates).to.deep.equal(['templates.customField']);
+    });
+
+    it('only forwards validated transition selectors and removes signed relative URLs', () => {
+      const migrate = (paramMap: unknown) => formConfigCommands.createMigratedFigsharePublishingConfig('default', {
+        mapping: {
+          figshareScheduledTransitionRecordWorkflowFromArticlePropertiesJob: { enabled: true, paramMap },
+          recordFigArticleURL: ['/v2/article?access_token=private-value', '../article?apiPass=private-value',
+            '?signature=private-value', 'https://user:private-value@example.org/article?token=private-value'],
+        },
+      });
+      const safe = migrate({ status: 'queued' });
+      expect(safe.workflow.transitionJob.enabled).to.equal(true);
+      expect(safe.workflow.transitionJob.paramMap).to.deep.equal({ status: 'queued' });
+      expect(safe.writeBack.articleUrls).to.deep.equal(['/v2/article', '../article', '', 'https://example.org/article']);
+      for (const input of [{ apiPass: 'private-value' }, { unknown: 'private-value' }, { status: 'private-value' },
+        { status: { nested: 'private-value' } }, { url: '/v2/article?access_token=private-value' }, ['private-value']]) {
+        const migrated = migrate(input);
+        expect(migrated.workflow.transitionJob.paramMap).to.deep.equal({});
+        expect(migrated.workflow.transitionJob.enabled).to.equal(false);
+        expect(JSON.stringify(migrated)).not.to.include('private-value');
+      }
     });
 
     it('rejects protocol-relative and unsupported credential URLs without including their values', () => {

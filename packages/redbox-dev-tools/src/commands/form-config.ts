@@ -383,7 +383,31 @@ function scrubCredentials(key: string, value: unknown): unknown {
     }
     return trimmed;
   }
+  // Relative references (including query-only references) can also carry
+  // signed credentials. Never carry query strings or fragments into output.
+  const suffix = trimmed.search(/[?#]/);
+  if (suffix !== -1) return trimmed.slice(0, suffix);
   return value;
+}
+
+function migrateTransitionParameters(input: unknown) {
+  const paramMap: Record<string, string> = {};
+  if (input == null) return { paramMap, omitted: 0 };
+  if (typeof input !== 'object' || Array.isArray(input)) return { paramMap, omitted: 1 };
+
+  // Only the known queue selector has a defined legacy-to-v5 mapping.
+  // Arbitrary keys, nested data and unrecognized values need manual review.
+  let omitted = 0;
+  for (const [key, value] of Object.entries(input)) {
+    if (key === 'status' && value === 'queued') {
+      paramMap.status = 'queued';
+    } else {
+      // Preserve the converter's rejection of unsupported URL formats.
+      if (typeof value === 'string') scrubCredentials('', value);
+      omitted++;
+    }
+  }
+  return { paramMap, omitted };
 }
 
 export function createMigratedFigsharePublishingConfig(
@@ -397,6 +421,8 @@ export function createMigratedFigsharePublishingConfig(
     ...((figshareApi.mapping as Record<string, unknown> | undefined) ?? {}),
     ...((overrideArtifacts.mapping as Record<string, unknown> | undefined) ?? {})
   };
+  const transition = (mapping.figshareScheduledTransitionRecordWorkflowFromArticlePropertiesJob as Record<string, unknown> | undefined) ?? {};
+  const { paramMap, omitted } = migrateTransitionParameters(transition.paramMap);
   const resolvedBaseUrl = String(overrideArtifacts.baseURL ?? figshareApi.baseURL ?? '');
   const resolvedFrontEndUrl = String(overrideArtifacts.frontEndURL ?? figshareApi.frontEndURL ?? '');
 
@@ -487,14 +513,14 @@ export function createMigratedFigsharePublishingConfig(
     },
     workflow: {
       transitionJob: {
-        enabled: String((mapping.figshareScheduledTransitionRecordWorkflowFromArticlePropertiesJob as Record<string, unknown> | undefined)?.enabled ?? 'false') === 'true',
-        namedQuery: String((mapping.figshareScheduledTransitionRecordWorkflowFromArticlePropertiesJob as Record<string, unknown> | undefined)?.namedQuery ?? ''),
-        targetStep: String((mapping.figshareScheduledTransitionRecordWorkflowFromArticlePropertiesJob as Record<string, unknown> | undefined)?.targetStep ?? ''),
-        paramMap: ((mapping.figshareScheduledTransitionRecordWorkflowFromArticlePropertiesJob as Record<string, unknown> | undefined)?.paramMap as Record<string, unknown> | undefined) ?? {},
-        figshareTargetFieldKey: String((mapping.figshareScheduledTransitionRecordWorkflowFromArticlePropertiesJob as Record<string, unknown> | undefined)?.figshareTargetFieldKey ?? ''),
-        figshareTargetFieldValue: String((mapping.figshareScheduledTransitionRecordWorkflowFromArticlePropertiesJob as Record<string, unknown> | undefined)?.figshareTargetFieldValue ?? ''),
-        username: String((mapping.figshareScheduledTransitionRecordWorkflowFromArticlePropertiesJob as Record<string, unknown> | undefined)?.username ?? ''),
-        userType: String((mapping.figshareScheduledTransitionRecordWorkflowFromArticlePropertiesJob as Record<string, unknown> | undefined)?.userType ?? '')
+        enabled: omitted === 0 && String(transition.enabled ?? 'false') === 'true',
+        namedQuery: String(transition.namedQuery ?? ''),
+        targetStep: String(transition.targetStep ?? ''),
+        paramMap,
+        figshareTargetFieldKey: String(transition.figshareTargetFieldKey ?? ''),
+        figshareTargetFieldValue: String(transition.figshareTargetFieldValue ?? ''),
+        username: String(transition.username ?? ''),
+        userType: String(transition.userType ?? '')
       }
     },
     testing: {
@@ -512,7 +538,11 @@ export function createMigratedFigsharePublishingConfig(
     },
     migrationReport: {
       brand,
-      unsupportedLegacyTemplates: collectLegacyTemplates(mapping)
+      omittedTransitionParameters: omitted,
+      unsupportedLegacyTemplates: collectLegacyTemplates({
+        ...mapping,
+        figshareScheduledTransitionRecordWorkflowFromArticlePropertiesJob: { ...transition, paramMap },
+      })
     }
   };
   return JSON.parse(JSON.stringify(config, scrubCredentials)) as typeof config;
@@ -553,6 +583,7 @@ export function registerMigrateFigshareConfigCommand(program: Command): void {
           return {
             brand,
             outputPath,
+            omittedTransitionParameters: migrated.migrationReport.omittedTransitionParameters,
             unsupportedLegacyTemplates: migrated.migrationReport.unsupportedLegacyTemplates
           };
         });
