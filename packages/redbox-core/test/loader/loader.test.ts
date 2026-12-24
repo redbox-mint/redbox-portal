@@ -922,6 +922,26 @@ describe('redbox-loader', function () {
     });
 
     describe('findAndRegisterHooks', function () {
+        it('logs missing compiled entry points during hook and config registration', async function () {
+            const name = 'redbox-hook-unbuilt';
+            const dir = path.join(sandboxDir, 'node_modules', name);
+            await fsPromises.mkdir(dir, { recursive: true });
+            await fsPromises.writeFile(path.join(dir, 'package.json'), JSON.stringify({
+                name, main: 'dist/index.js', sails: { hasServices: true, hasConfig: true },
+            }));
+            await fsPromises.writeFile(path.join(sandboxDir, 'package.json'), JSON.stringify({ dependencies: { [name]: '1.0.0' } }));
+            const error = sinon.stub(console, 'error');
+            try {
+                for (const register of [redboxLoader.findAndRegisterHooks, redboxLoader.findAndRegisterHookConfigs]) {
+                    await register(sandboxDir);
+                    sinon.assert.calledWith(error, '[redbox-loader:error]', sinon.match(/entry point.*redbox-hook-unbuilt/));
+                    error.resetHistory();
+                }
+            } finally {
+                error.restore();
+            }
+        });
+
         it('reports throwing registrations at error level', async function () {
             const name = 'redbox-hook-broken';
             await createHookModule(sandboxDir, name, { name, sails: { hasServices: true } },

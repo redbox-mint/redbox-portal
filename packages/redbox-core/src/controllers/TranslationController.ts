@@ -17,6 +17,7 @@
 // with this program; if not, write to the Free Software Foundation, Inc.,
 // 51 Franklin Street, Fifth Floor, Boston, MA 02110-1301 USA.
 
+import { isBrandAdmin } from '../BrandRoleAuthorization';
 import { translationTarget, translationDisplayNameBody, revertTranslationBody, translationImportBody, translationImportApplyBody, translationImportMaxBytes } from '../api-routes/groups/admin-translation';
 import { Controllers as controllers } from '../CoreController';
 import * as path from 'node:path';
@@ -51,8 +52,7 @@ export namespace Controllers {
     }
 
     private requireAdmin(req: Sails.Req, res: Sails.Res, brand: NonNullable<ReturnType<typeof BrandingService.getBrand>>) {
-      const admin = RolesService.getAdminFromBrand(brand);
-      if (!req.user || !admin || !UsersService.hasRole(req.user, admin)) {
+      if (!isBrandAdmin(brand, req.user)) {
         res.forbidden({ message: 'Brand Admin permission required' });
         return false;
       }

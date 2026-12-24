@@ -1,3 +1,4 @@
+import { isBrandAdmin } from '../../BrandRoleAuthorization';
 import {
   APIActionResponse,
   APIErrorResponse,
@@ -30,12 +31,23 @@ export namespace Controllers {
       'updateBundleEnabled',
     ];
 
+    private adminBrand(req: Sails.Req, res: Sails.Res): BrandingModel | undefined {
+      const brand = BrandingService.getBrand(BrandingService.getBrandNameFromReq(req));
+      if (isBrandAdmin(brand, req.user)) return brand;
+      this.sendResp(req, res, {
+        status: 403,
+        displayErrors: [{ detail: 'Brand Admin permission required' }],
+        headers: this.getNoCacheHeaders(),
+      });
+      return undefined;
+    }
+
     public async listEntries(req: Sails.Req, res: Sails.Res) {
       try {
+        const branding = this.adminBrand(req, res);
+        if (!branding) return;
         const validated = getValidatedApiRequest(req);
         const { query } = validated;
-        const brandName: string = BrandingService.getBrandNameFromReq(req);
-        const branding: BrandingModel = BrandingService.getBrand(brandName);
         const locale = query.locale as string;
         const namespace = (query.namespace as string) || 'translation';
         const keyPrefix = query.keyPrefix as string | undefined;
@@ -56,10 +68,10 @@ export namespace Controllers {
 
     public async getEntry(req: Sails.Req, res: Sails.Res) {
       try {
+        const branding = this.adminBrand(req, res);
+        if (!branding) return;
         const validated = getValidatedApiRequest(req);
         const { params } = validated;
-        const brandName: string = BrandingService.getBrandNameFromReq(req);
-        const branding: BrandingModel = BrandingService.getBrand(brandName);
         const locale = params.locale as string;
         const namespace = (params.namespace as string) || 'translation';
         const key = params.key as string;
@@ -87,10 +99,10 @@ export namespace Controllers {
 
     public async setEntry(req: Sails.Req, res: Sails.Res) {
       try {
+        const branding = this.adminBrand(req, res);
+        if (!branding) return;
         const validated = getValidatedApiRequest(req);
         const { params, body } = validated;
-        const brandName: string = BrandingService.getBrandNameFromReq(req);
-        const branding: BrandingModel = BrandingService.getBrand(brandName);
         const locale = params.locale as string;
         const namespace = (params.namespace as string) || 'translation';
         const key = params.key as string;
@@ -125,10 +137,10 @@ export namespace Controllers {
 
     public async deleteEntry(req: Sails.Req, res: Sails.Res) {
       try {
+        const branding = this.adminBrand(req, res);
+        if (!branding) return;
         const validated = getValidatedApiRequest(req);
         const { params } = validated;
-        const brandName: string = BrandingService.getBrandNameFromReq(req);
-        const branding: BrandingModel = BrandingService.getBrand(brandName);
         const locale = params.locale as string;
         const namespace = (params.namespace as string) || 'translation';
         const key = params.key as string;
@@ -162,10 +174,10 @@ export namespace Controllers {
 
     public async getBundle(req: Sails.Req, res: Sails.Res) {
       try {
+        const branding = this.adminBrand(req, res);
+        if (!branding) return;
         const validated = getValidatedApiRequest(req);
         const { params } = validated;
-        const brandName: string = BrandingService.getBrandNameFromReq(req);
-        const branding: BrandingModel = BrandingService.getBrand(brandName);
         const locale = params.locale as string;
         const namespace = (params.namespace as string) || 'translation';
 
@@ -192,10 +204,10 @@ export namespace Controllers {
 
     public async setBundle(req: Sails.Req, res: Sails.Res) {
       try {
+        const branding = this.adminBrand(req, res);
+        if (!branding) return;
         const validated = getValidatedApiRequest(req);
         const { params, body, query } = validated;
-        const brandName: string = BrandingService.getBrandNameFromReq(req);
-        const branding: BrandingModel = BrandingService.getBrand(brandName);
         const locale = params.locale as string;
         const namespace = (params.namespace as string) || 'translation';
         const bodyObj = body as Record<string, unknown>;
@@ -227,8 +239,8 @@ export namespace Controllers {
 
     public async updateBundleEnabled(req: Sails.Req, res: Sails.Res) {
       try {
-        const brandName: string = BrandingService.getBrandNameFromReq(req);
-        const branding: BrandingModel = BrandingService.getBrand(brandName);
+        const branding = this.adminBrand(req, res);
+        if (!branding) return;
         const locale = String(req.params['locale'] ?? '');
         const namespace = String(req.params['namespace'] ?? 'translation');
         const enabled = req.query['enabled'] === 'true' || req.body?.enabled === true || req.body?.enabled === 'true';

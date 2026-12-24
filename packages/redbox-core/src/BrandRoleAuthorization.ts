@@ -26,3 +26,8 @@ export function hasBrandRole(
     return !!id && actorRoles.some(role => role && typeof role === 'object' && 'id' in role && role.id === id);
   });
 }
+
+export function isBrandAdmin(brand: BrandingModel | undefined, user: Sails.Req['user']): boolean {
+  const admin = brand && RolesService.getAdminFromBrand(brand);
+  return Boolean(user && admin && UsersService.hasRole(user, admin));
+}

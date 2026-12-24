@@ -495,6 +495,7 @@ export async function findAndRegisterHooks(appPath: string): Promise<HookRegistr
         try {
             const depModulePath = resolveDependencyModulePath(depName, appPath);
             if (!depModulePath) {
+                log.error(`Cannot resolve entry point for hook ${depName}. Check the package main and compiled output.`);
                 continue;
             }
 
@@ -1109,6 +1110,7 @@ export async function findAndRegisterHookConfigs(appPath: string): Promise<HookC
         try {
             const depModulePath = resolveDependencyModulePath(depName, appPath);
             if (!depModulePath) {
+                log.error(`Cannot resolve entry point for hook ${depName}. Check the package main and compiled output.`);
                 continue;
             }
 

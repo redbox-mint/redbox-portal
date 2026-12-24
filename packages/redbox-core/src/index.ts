@@ -317,3 +317,5 @@ export type { GridStorageRequest, GridStoragePage, RecordCollectionStorage } fro
 import './visitor/validator-eligibility';
 export * from './visitor/migration-contracts';
 export * from './visitor/migration-save';
+
+export { normalizeRulePath } from './services/PathRulesService';

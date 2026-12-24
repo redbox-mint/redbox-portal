@@ -36,6 +36,10 @@ describe('Webservice TranslationController', () => {
             },
             log: createSinonStubLogger(sinon),
         };
+        Object.assign(global, {
+            RolesService: { getAdminFromBrand: () => ({ id: 'default-admin' }) },
+            UsersService: { hasRole: (user: { roles: string[] }, role: { id: string }) => user.roles.includes(role.id) },
+        });
         controller = new Controllers.Translation();
         (global as any).BrandingService = (global as any).sails.services.brandingservice;
         (global as any).I18nEntriesService = (global as any).sails.services.i18nentriesservice;
@@ -44,14 +48,28 @@ describe('Webservice TranslationController', () => {
 
     afterEach(() => {
         sinon.restore();
+        Reflect.deleteProperty(global, 'RolesService');
+        Reflect.deleteProperty(global, 'UsersService');
         delete (global as any).BrandingService;
         delete (global as any).I18nEntriesService;
         delete (global as any).TranslationService;
         delete (global as any).sails;
     });
 
+    for (const action of ['listEntries', 'getEntry', 'setEntry', 'deleteEntry', 'getBundle', 'setBundle', 'updateBundleEnabled'] as const) {
+        it('denies anonymous, foreign-brand and non-admin access to ' + action, async () => {
+            const send = sinon.stub(controller, 'sendResp');
+            for (const user of [undefined, { roles: ['other-admin'] }, { roles: ['librarian'] }]) {
+                await controller[action](makeReq({ user }), {} as Sails.Res);
+                expect(send.lastCall.args[2]).to.include({ status: 403 });
+                send.resetHistory();
+            }
+        });
+    }
+
     it('preserves false query params when setting a bundle', async () => {
         const req = makeReq({
+            user: { roles: ['default-admin'] },
             params: { locale: 'en', namespace: 'translation' },
             query: { splitToEntries: false, overwriteEntries: false },
             body: { data: { greeting: 'hello' } },

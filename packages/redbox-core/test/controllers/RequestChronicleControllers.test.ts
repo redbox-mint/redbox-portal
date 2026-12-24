@@ -1,3 +1,7 @@
+import { checkAuth } from '../../src/policies/checkAuth';
+import { auth } from '../../src/config/auth.config';
+import { Services as PathServices } from '../../src/services/PathRulesService';
+import { firstValueFrom } from 'rxjs';
 let expect: Chai.ExpectStatic;
 import('chai').then(mod => (expect = mod.expect));
 import * as sinon from 'sinon';
@@ -26,6 +30,7 @@ describe('Request chronicle controller integration', function () {
     'RolesService',
     'RvaImportService',
     'PathRulesService',
+    'PathRule',
     'Vocabulary',
     'ReportsService',
     'TranslationService',
@@ -160,6 +165,29 @@ describe('Request chronicle controller integration', function () {
       getBundleApp: ['getBundle', 'translationGetBundleFailed'],
       setBundleApp: ['setBundle', 'translationSetBundleFailed'],
     } as const;
+
+    it('allows a brand Admin through checkAuth and translation management', async () => {
+      const brand = { id: 'brand-1', name: 'default' };
+      const rules = auth.rules.map(rule => ({ ...rule, branding: brand, role: { id: rule.role } }));
+      const query = { populate: () => query, exec: (done: Function) => done(null, rules) };
+      const service = new PathServices.PathRules();
+      Object.assign(global, {
+        PathRule: { find: () => query }, PathRulesService: service,
+        BrandingService: { getBrand: () => brand },
+        RolesService: { getAdminFromBrand: () => ({ id: 'Admin' }) },
+        UsersService: { hasRole: (user: { roles: { id: string }[] }, role: { id: string }) => user.roles.some(item => item.id === role.id) },
+        I18nEntriesService: { listEntries: sinon.stub().resolves(['allowed']) },
+      });
+      await firstValueFrom(service.loadRules());
+      const req = createReq({ path: '/default/rdmp/app/i18n/entries', user: { roles: [{ id: 'Admin' }] }, params: { locale: 'en' } });
+      const res = createRes(req);
+      const next = sinon.spy();
+      expect(service.getRulesFromPath(req.path, brand)).not.to.equal(null);
+      checkAuth(req, res as unknown as Sails.Res, next);
+      sinon.assert.calledOnce(next);
+      await new TranslationControllers.Translation().listEntriesApp(req, res as unknown as Sails.Res);
+      expect(res.body).to.deep.equal(['allowed']);
+    });
 
     it('denies translation management without the brand admin role', async () => {
       Object.assign(global, { UsersService: { hasRole: () => false } });

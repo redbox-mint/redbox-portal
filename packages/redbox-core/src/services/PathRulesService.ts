@@ -45,6 +45,11 @@ type RoleLike = {
   branding?: { name: string };
 };
 
+/** Sails matches paths case-insensitively and permits a trailing slash. */
+export function normalizeRulePath(path: string): string {
+  return (path.length > 1 ? path.replace(/\/$/, '') : path).toLowerCase();
+}
+
 export namespace Services {
 
   /**
@@ -136,7 +141,7 @@ export namespace Services {
                     this.pathRules = rules;
                     this.rulePatterns = [];
                     _.forEach(rules, (rule: PathRuleModel) => {
-                      this.rulePatterns.push({pattern: new UrlPattern(this.normalizePath(rule.path ?? '')), rule: rule});
+                      this.rulePatterns.push({pattern: new UrlPattern(normalizeRulePath(rule.path ?? '')), rule: rule});
                     });
                     return of(this.pathRules);
                   }));
@@ -146,7 +151,7 @@ export namespace Services {
     @return PathRule[]
     */
     public getRulesFromPath = (path: string, brand: BrandingModel): PathRuleModel[] | null => {
-      const normalizedPath = this.normalizePath(path);
+      const normalizedPath = normalizeRulePath(path);
       const matchedRulePatterns =  _.filter(this.rulePatterns, (rulePattern: PathRulePattern) => {
         const pattern = rulePattern.pattern;
         // matching by path and brand, meaning only brand-specific rules apply
@@ -157,12 +162,6 @@ export namespace Services {
       } else {
         return null;
       }
-    }
-
-    private normalizePath(path: string): string {
-      // Sails dispatches routes without case sensitivity or a required trailing slash.
-      // Apply the same normalization to stored rules and requests before matching.
-      return (path.length > 1 ? path.replace(/\/$/, '') : path).toLowerCase();
     }
 
     public canRead = (rules: PathRuleModel[], roles: RoleLike[], brandName: string): boolean => {

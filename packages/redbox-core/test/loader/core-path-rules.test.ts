@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { auth, emitMigration, migrationHelperSource } from '../../src';
+import { normalizeRulePath, auth, emitMigration, migrationHelperSource } from '../../src';
 
 const migration = require('../../../../api/migrations/20261224T000000-core-path-rules');
 
@@ -20,14 +20,14 @@ describe('core migration prerequisites', () => {
     await run();
     assert.equal(rows.length, 0);
     const paths = new Set(auth.rules.filter(rule => rule.role === 'Admin').map(rule => rule.path));
-    const custom = { branding: 'a', role: 'a-admin', path: [...paths][0], can_update: false };
+    const custom = { branding: 'a', role: 'a-admin', path: '/:branding/:portal/APP/BRANDING(/*)/', can_update: false };
     rows.push({ ...custom });
     await run();
     await run();
     assert.deepEqual(rows[0], custom);
     assert.equal(rows.length, paths.size * 2);
     for (const role of roles) {
-      assert.deepEqual(new Set(rows.filter(row => row.role === role.id && row.branding === role.branding).map(row => row.path)), paths);
+      assert.deepEqual(new Set(rows.filter(row => row.role === role.id && row.branding === role.branding).map(row => normalizeRulePath(String(row.path)))), new Set([...paths].map(normalizeRulePath)));
     }
   });
 });

@@ -125,6 +125,23 @@ describe('PathRulesService', function() {
       } }));
     });
 
+    it('preserves a disabled Librarian record grant through migration and bootstrap', async function() {
+      const migration = require('../../../../api/migrations/20261224T000000-core-path-rules');
+      rows[0].can_update = false;
+      const roles = [librarian, researcher];
+      const models = {
+        role: { find: async () => roles.map(role => ({ ...role, branding: brand.id })) },
+        pathrule: {
+          find: async () => rows.map(row => ({ ...row, role: row.role.id, branding: brand.id })),
+          create: async (row: { role: string }) => rows.push({ ...row, branding: brand, role: roles.find(role => role.id === row.role) }),
+        },
+      };
+      await migration.up({ context: { models } });
+      await firstValueFrom(service.bootstrap(null, roles));
+      expect(rows.some(row => row.role.id === librarian.id && row.path === metadataPath)).to.equal(false);
+      expect(rows[0].can_update).to.equal(false);
+    });
+
     it('repairs the stock upgrade once and reloads authorization without changing existing rules', async function() {
       const before = structuredClone(rows);
       await firstValueFrom(service.bootstrap(null, [librarian, researcher]));
