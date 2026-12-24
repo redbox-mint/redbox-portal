@@ -589,12 +589,9 @@ export function planMigration(options: PlanOptions) {
   const targets = new Set(data.contributions.map(c => c.target).filter((t): t is string => !!t));
   for (const [sourcePath, destinations] of Object.entries(configMoves)) {
     const parts = sourcePath.split('.');
-    if (!destinations || !object(data.config[parts[0]]) || lookup(effective, parts) === undefined) continue;
+    if (!destinations || !object(data.config[parts[0]]) || lookup(data.config, parts) === undefined) continue;
     for (const dest of typeof destinations === 'string' ? [destinations] : destinations)
       if (dest.split('.')[0] !== parts[0]) targets.add('src/config/' + dest.split('.')[0] + '.ts');
-  }
-  for (const registration of configCandidates) {
-    if (registration.registration === 'registerRedboxConfig') targets.add(registration.target);
   }
   // The standard registry imports the example draft. Always update both sides
   // together, even when all required forms were inherited from the v4 portal.

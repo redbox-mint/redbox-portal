@@ -211,21 +211,20 @@ function moveSettings(config: Config, review: Review, core: Runtime) {
 }
 
 function configOf(review: Review, core: Runtime) {
-  const { plan, effective, owned } = review;
+  const { plan, owned } = review;
   const config = dictionary();
-  visitValues(effective, (keys, value) => {
+  visitValues(owned, (keys, value) => {
     if (['_delete', '_dontMerge'].includes(keys.at(-1)!) || value === undefined) throw new Blocked('UNRESOLVED_MERGE');
   });
-  const keys = new Set([...Object.keys(owned), ...plan.configRegistrations.map(c => c.scope[0])]);
-  for (const key of keys) {
+  // Replay only hook layers. The v4 snapshot supplies evidence, never v5 defaults.
+  for (const [key, value] of Object.entries(owned)) {
     if (key === 'form' || key === 'forms') continue;
-    const value = effective[key];
     if (!object(value) || !Object.hasOwn(core.Config, key)) throw new Blocked('CONFIG_REVIEW ' + key);
     // Controller/action resolution needs the runtime registry introduced in H3.
     if (key === 'routes' && Object.keys(value).length) throw new Blocked('UNRESOLVED_ROUTE');
     config[key] = key === 'namedQuery' ? namedQueries(core, value) : structuredClone(value);
   }
-  // v4 replaces at every depth. Replace the complete, reconstructed sibling
+  // v4 replaces at every depth. Replace the hook-owned sibling
   // at the top level so the loader cannot merge an old array tail back in.
   for (const item of plan.contributions)
     for (const [key, property, ...tail] of item.replacedPaths ?? []) {
@@ -373,7 +372,10 @@ function verifyContext(core: Runtime, merged: Record<string, any>, definitions: 
 // default registry key or array entry disappeared beneath that ancestor.
 function checkDefaults(before: unknown, after: unknown, path: string) {
   if (Array.isArray(before)) {
-    if (!Array.isArray(after) || before.some(entry => !after.some(candidate => isEqual(entry, candidate))))
+    if (
+      !Array.isArray(after) ||
+      before.some(entry => entry !== '' && !after.some(candidate => isEqual(entry, candidate)))
+    )
       throw new Blocked('CORE_DEFAULT_REVIEW ' + path);
   } else if (isPlainObject(before)) {
     if (!isPlainObject(after)) throw new Blocked('CORE_DEFAULT_REVIEW ' + path);
@@ -386,10 +388,38 @@ function checkDefaults(before: unknown, after: unknown, path: string) {
   }
 }
 
+function verifySolrSchemas(cores: Config) {
+  if (!object(cores)) throw new Blocked('SOLR_SCHEMA_REVIEW');
+  for (const [id, definition] of Object.entries(cores)) {
+    const schema = object(definition) && definition.schema;
+    if (!object(schema)) throw new Blocked('SOLR_SCHEMA_REVIEW ' + id);
+    for (const key of ['add-field', 'add-dynamic-field', 'add-field-type']) {
+      const entries = schema[key];
+      if (entries === undefined) continue;
+      const names = new Set<string>();
+      if (!Array.isArray(entries)) throw new Blocked('SOLR_SCHEMA_REVIEW ' + id + '.' + key);
+      for (const entry of entries) {
+        const name = object(entry) && entry.name;
+        if (typeof name !== 'string' || !name.trim() || names.has(name))
+          throw new Blocked('SOLR_SCHEMA_REVIEW ' + id + '.' + key);
+        names.add(name);
+      }
+    }
+  }
+}
+
 // Compare the loader's result with the v4 definitions at their runtime read paths.
 // Run this both before publication and against the compiled hook's registrations.
 export function verifyConfig(core: Runtime, review: Review, config: Config) {
   const merged = effectiveConfig(core, config);
+  if (config.solr) verifySolrSchemas(merged.solr.cores);
+  // A record type can rely on stages inherited from the portal snapshot.
+  // Without those stages in v5 its forms would silently become unreachable.
+  for (const id of Object.keys(config.recordtype ?? {})) {
+    const stages = lookup(review.effective, ['workflow', id]);
+    if (object(stages) && Object.keys(stages).some(stage => !merged.workflow?.[id]?.[stage]))
+      throw new Blocked('MISSING_WORKFLOW_STAGE ' + id);
+  }
   // Even without a directive a scalar or null can replace a keyed registry.
   visitValues(config, (keys, value) => {
     if (keys.length < 2 || object(value)) return;
@@ -406,13 +436,13 @@ export function verifyConfig(core: Runtime, review: Review, config: Config) {
   // Auth and named queries have dedicated read-path checks below.
   for (const key of new Set(Object.keys(configMoves).map(path => path.split('.')[0])))
     if (key !== 'auth' && key !== 'namedQuery' && object(config[key]))
-      projected[key] = structuredClone(review.effective[key]);
-  if (object(review.owned.storage)) projected.storage = structuredClone(review.effective.storage);
+      projected[key] = structuredClone(review.owned[key]);
+  if (object(review.owned.storage)) projected.storage = structuredClone(review.owned.storage);
   moveSettings(projected, review, core);
   if (object(review.owned.record)) {
-    const fields = lookup(review.effective, ['record', 'customFields']);
+    const fields = lookup(review.owned, ['record', 'customFields']);
     if (object(fields)) verifyContext(core, merged, fields);
-    const stage = lookup(review.effective, ['record', 'attachments', 'stageDir']);
+    const stage = lookup(review.owned, ['record', 'attachments', 'stageDir']);
     if (stage !== undefined) {
       const attachments = merged.record.attachments;
       if ((attachments.store ?? 'file') !== 'file' || attachments.file?.directory !== stage)
@@ -424,7 +454,7 @@ export function verifyConfig(core: Runtime, review: Review, config: Config) {
     }
   }
   for (const key of Object.keys(config)) {
-    const original = (projected[key] ?? review.effective[key] ?? {}) as Config;
+    const original = (projected[key] ?? review.owned[key] ?? {}) as Config;
     const expected = key === 'namedQuery' ? namedQueries(core, original, merged.namedQuery.queries) : original;
     const replace = lookup(config, [key, '_dontMerge']);
     if (Array.isArray(replace))
@@ -470,7 +500,7 @@ export function verifyConfig(core: Runtime, review: Review, config: Config) {
         const base = jobsByName(core.Config.agendaQueue.jobs ?? {});
         wanted = merge({}, base, jobsByName(value));
       } else if (key === 'auth' && name === 'rules') {
-        // The emitted rules must be the reconstructed v4 list. Bootstrap
+        // Check the emitted hook rules here. Bootstrap
         // checks effective access after v5 adds its own grants.
         actual = lookup(config, ['auth', 'rules']);
         if (!Array.isArray(value) || !Array.isArray(merged.auth.rules)) throw new Blocked('AUTH_RULE_REVIEW');
@@ -586,7 +616,7 @@ export async function convert(review: Review) {
   }
   if (forms.size) files.set('src/form-config/_helpers.ts', core.migrationHelperSource);
   await verifyForms(core, emitted, merged);
-  await verifyBootstrap(core, review.baseRules, config, merged, emitted);
+  await verifyBootstrap(core, review, config, merged, emitted);
   visitValues({ config, forms: emitted } as unknown as Config, (keys, value) => {
     if (legacyTemplate(keys.slice(1), value)) throw new Blocked('LEGACY_TEMPLATE_REVIEW');
     if (
@@ -666,7 +696,9 @@ export async function convert(review: Review) {
                 r => "    assert.ok(require(process.cwd() + '/api/form-config').forms[" + JSON.stringify(r.id) + ']);'
               ),
               ...plan.configRegistrations
-                .filter(r => ['workflow', 'recordtype'].includes(r.registry))
+                .filter(
+                  r => ['workflow', 'recordtype'].includes(r.registry) && lookup(review.owned, r.scope) !== undefined
+                )
                 .map(
                   r =>
                     '    assert.ok((globalThis as any).sails.config.' + r.registry + '[' + JSON.stringify(r.id) + ']);'

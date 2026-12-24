@@ -61,7 +61,7 @@ let running = false;
 // hook code while the temporary Sails globals are installed.
 export async function verifyBootstrap(
   core: Runtime,
-  baseRules: Review['baseRules'],
+  review: Review,
   config: Config,
   merged: Record<string, any>,
   forms: Row
@@ -117,8 +117,9 @@ export async function verifyBootstrap(
       stores.set(name, store);
       install(name, store);
     }
-    const rules = (config.auth as Config | undefined)?.rules;
-    if (rules !== undefined) {
+    if ((config.auth as Config | undefined)?.rules !== undefined) {
+      const { baseRules } = review;
+      const rules = (review.effective.auth as Config | undefined)?.rules;
       scope = 'auth.rules';
       if (!Array.isArray(rules) || (baseRules !== undefined && !Array.isArray(baseRules))) throw Error('Invalid rules');
       await verifyPathRules(

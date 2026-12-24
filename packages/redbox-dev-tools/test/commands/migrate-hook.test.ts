@@ -1132,7 +1132,7 @@ describe('migrate-hook plan', function () {
       if (registry === 'reports') {
         assert.equal(item.registration, 'bootstrapData');
         assert.equal(item.action, 'review');
-      } else assert(plan.operations.some(o => o.file === item.target && o.action === 'create'));
+      } else assert(!plan.operations.some(o => o.file === item.target && o.action === 'create'), registry);
       if (registry === 'workspacetype') assert.equal(item.id, 'workspace');
       if (registry === 'namedQuery') assert.deepEqual(item.targetPath, ['namedQuery','queries','records']);
     }

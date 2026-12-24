@@ -301,6 +301,75 @@ describe('migrate-hook publication', function () {
     await assert.rejects(apply(planFile(), false, false), /SECRET_REVIEW/);
   });
 
+  it('emits only hook-owned settings across namespaces and keeps the v5 Solr schema intact', async () => {
+    const solr = { cores: { default: { options: { host: 'search.institution.edu.au' } } } };
+    fs.writeFileSync(
+      file('base/config/site.js'),
+      `exports.solr={cores:{default:{options:{port:'8999'},
+      schema:{'add-field':[{name:'legacy',type:'string',indexed:true,stored:true,multiValued:false}]}}}};
+      exports.auth={default:{local:{postLoginRedir:'stock'}}};
+      exports.appmode={legacy:true};`
+    );
+    fs.writeFileSync(
+      file('old/config/site.js'),
+      'exports.solr=' + JSON.stringify(solr) + ";exports.auth={loginPath:'site/login'};"
+    );
+    const result = plan();
+    assert(
+      !result.operations.some(op => op.file === 'src/config/brandingConfigurationDefaults.ts' && op.action === 'create')
+    );
+    await apply(planFile(), false, false);
+    const { review } = reviewed(planFile());
+    const { config } = await convert(review);
+    assert.deepEqual(config.solr, solr);
+    assert.deepEqual(config.auth, { loginPath: 'site/login' });
+    assert(!Object.hasOwn(config.appmode as object, 'legacy'));
+    const core = require('@researchdatabox/redbox-core');
+    const merged = verifyConfig(core, review, config);
+    assert.deepEqual(merged.solr.cores.default.schema, core.Config.solr.cores.default.schema);
+    for (const key of ['add-field', 'add-dynamic-field', 'add-field-type']) {
+      const entry = { name: 'duplicate', type: 'string' };
+      const schema = { [key]: [entry, entry] };
+      assert.throws(
+        () => verifyConfig(core, review, { solr: { cores: { default: { schema } } } }),
+        /SOLR_SCHEMA_REVIEW/
+      );
+    }
+  });
+
+  it('blocks a record type whose required workflow exists only in the v4 snapshot', async () => {
+    fs.renameSync(file('old/config/rdmp-workflow.js'), file('base/config/rdmp-workflow.js'));
+    plan();
+    await assert.rejects(apply(planFile(), false, false), /MISSING_WORKFLOW_STAGE rdmp/);
+    assert(!fs.existsSync(file('review/manifest.json')));
+  });
+
+  it('allows OIDC URLs to replace empty placeholders and protects populated defaults', async () => {
+    const client = {
+      redirect_uris: ['https://portal.example/login'],
+      post_logout_redirect_uris: ['https://portal.example/logout'],
+    };
+    fs.writeFileSync(
+      file('base/config/auth.js'),
+      "exports.auth={default:{oidc:{opts:{client:{redirect_uris:[''],post_logout_redirect_uris:['']}}}}};"
+    );
+    fs.writeFileSync(
+      file('old/config/auth.js'),
+      'exports.auth=' + JSON.stringify({ default: { oidc: { opts: { client } } } }) + ';'
+    );
+    plan();
+    await apply(planFile(), false, false);
+    const { review } = reviewed(planFile());
+    const { config } = await convert(review);
+    const core = require('@researchdatabox/redbox-core');
+    for (const key of Object.keys(client)) {
+      const defaults = require('lodash').cloneDeep(core.Config.brandingConfigurationDefaults);
+      defaults.auth.oidc.opts.client[key] = ['https://existing.example/callback'];
+      const runtime = { ...core, Config: { ...core.Config, brandingConfigurationDefaults: defaults } };
+      assert.throws(() => verifyConfig(runtime, review, config), /CORE_DEFAULT_REVIEW/);
+    }
+  });
+
   it('moves default login settings to getBrand while retaining auth bootstrap settings', async () => {
     fs.writeFileSync(
       file('old/config/auth.js'),
