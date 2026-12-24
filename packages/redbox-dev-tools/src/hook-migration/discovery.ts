@@ -212,7 +212,8 @@ export function discover(root: string, inputs: Input[], report: Report, base = f
       }
     }
   }
-  const load = literals(root, files, modules, report);
+  const resolved = new Map<string, Set<string>>();
+  const load = literals(root, files, modules, report, resolved);
   const entryFile = base ? undefined : (readJson(path.join(root, 'package.json')).main ?? 'index.js').replace(/^\.\//, '');
   const lookups: { file: string; line: number; kind: ServiceLookup['kind']; id?: string; stage?: string }[] = [];
   const accesses: { file: string; line: number; path: ConfigPath; write?: boolean }[] = [];
@@ -481,9 +482,14 @@ export function discover(root: string, inputs: Input[], report: Report, base = f
       if (!id.startsWith('_') && !graph.targets.has(id)) graph.targets.set(id, new Set([file]));
     }
   }
+  // Only literal dependencies reached from a merge root are covered.
+  // Scanned imports also include dead branches and unrelated code.
+  const loaded = new Set(order);
+  for (const file of loaded) for (const child of resolved.get(file) ?? []) loaded.add(child);
+  const configDependencies = [...loaded].filter(file => !order.includes(file) && file.startsWith('config/'));
   const entryAst = entryFile && modules.get(entryFile)?.ast;
   const staticEntry = !!entryAst && staticEntryPoint(entryAst, staticMerges);
-  return { staticEntry, accesses, lookups, contributions, dependencies, config, order, graph, layers, environment, imports, entryFile, production };
+  return { staticEntry, configDependencies, accesses, lookups, contributions, dependencies, config, order, graph, layers, environment, imports, entryFile, production };
 }
 
 export function fieldsOf(config: Config) {

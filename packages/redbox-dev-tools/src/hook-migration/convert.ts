@@ -49,6 +49,7 @@ export function blockers({ plan, choices, production }: Review, scoped: boolean)
     );
   const covered = new Set([
     ...plan.mergeOrder,
+    ...plan.configDependencies,
     ...plan.registrations.flatMap(r => r.dependencies),
     'package.json',
     'Dockerfile',
@@ -221,7 +222,10 @@ function* replacements(review: Review) {
       if (root === 'form' || root === 'forms') continue;
       if (root === 'agendaQueue' && property === 'jobs') {
         if (tail.length) throw new Blocked('CORE_DEFAULT_REVIEW agendaQueue.jobs');
-        continue; // The v5 queue is keyed by job name.
+        // Only a real replacement list can be projected by worker name.
+        // An absent list would silently reactivate every core worker.
+        if (!Array.isArray(lookup(review.effective, parts))) throw new Blocked('CORE_DEFAULT_REVIEW agendaQueue.jobs');
+        continue;
       }
       if (!property || root === 'namedQuery' || (root === 'solr' && parts.includes('schema')))
         throw new Blocked('CONFIG_MOVE_REVIEW ' + root);
@@ -458,9 +462,10 @@ export function verifyConfig(core: Runtime, review: Review, config: Config) {
     }
   });
   for (const { parts, destination } of replacements(review)) {
-    if (!Object.hasOwn(config, parts[0])) continue;
     const actual = lookup(merged, destination);
     const wanted = lookup(review.effective, parts);
+    if (wanted === undefined && actual !== undefined) throw new Blocked('CORE_DEFAULT_REVIEW ' + destination.join('.'));
+    if (!Object.hasOwn(config, parts[0])) continue;
     checkDefaults(lookup(core.Config as unknown as Config, destination), actual, destination.join('.'));
     if (!isEqual(actual, wanted)) throw new Blocked('CONFIG_PARITY ' + destination.join('.'));
   }

@@ -295,6 +295,13 @@ export function planMigration(options: PlanOptions) {
   // explicit directives and can legitimately repeat the stock fields.
   const ineffectiveDirectives = directives.filter(parts =>
     isEqual(lookup(snapshot?.config, parts), lookup(effective, parts)));
+  // Core aliases are registered separately from Config. Omitting a hook
+  // export cannot remove one, even when a parent registry was deleted.
+  for (const id of builtInForms) {
+    const original = lookup(snapshot?.config, ['form', 'forms', id]) ?? lookup(snapshot?.config, ['forms', id]);
+    if (original !== undefined && lookup(effective, ['form', 'forms', id]) === undefined &&
+        lookup(effective, ['forms', id]) === undefined) report('config', 'CORE_DEFAULT_REVIEW', 1, id);
+  }
   // An endpoint and its options can come from different merged layers.
   const providers = lookup(effective, ['vocab','external']);
   if (object(providers)) for (const [id, provider] of Object.entries(providers))
@@ -857,7 +864,7 @@ export function planMigration(options: PlanOptions) {
   const plan = { version: 2, destinationHash, decisionPath, envPath, snapshot: options.v4BaseVersion, overrides,
     manifestHash, registryVersion, identity: { name: source.name, hookName }, ...versions, from, to, out, base, baseHash, baseVersion, envNames, fingerprint,
     decisionHash: hash(json(parsed.data)), decisions, inputs, destinations, contributions, operations,
-    findings, fields, retention, registrations, configRegistrations, unresolvedRegistrations, dependencies: data.dependencies, mergeOrder: data.order,
+    findings, fields, retention, registrations, configRegistrations, unresolvedRegistrations, dependencies: data.dependencies, mergeOrder: data.order, configDependencies: data.configDependencies,
     knownConfig: comparison(effective), status: { hook: 'untested', data: 'untested', readiness: 'untested' } };
   const markdown = ['# Static hook migration plan', '', 'Hook, data and readiness checks remain untested.',
     'Review base dependencies and secrets first, then resolve config, form and runtime findings.',

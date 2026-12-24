@@ -56,6 +56,63 @@ describe('migrate-hook publication', function () {
     );
   }
 
+  it('blocks deletion of the v4 worker registry when the v5 loader restores core jobs', async () => {
+    fs.copyFileSync(path.join(__dirname, '../resources/hook-migration/v4.6.1-jobs.js'), file('base/config/jobs.js'));
+    fs.writeFileSync(file('old/config/jobs.js'), "exports.agendaQueue={_delete:['jobs']};");
+    plan();
+    const { review } = reviewed(planFile());
+    assert(!Object.hasOwn(review.effective.agendaQueue as object, 'jobs'));
+    const core = require('@researchdatabox/redbox-core');
+    assert(Object.keys(core.Config.agendaQueue.jobs).length);
+    assert.throws(() => verifyConfig(core, review, { agendaQueue: {} }), /CORE_DEFAULT_REVIEW agendaQueue.jobs/);
+    await assert.rejects(apply(planFile(), true, false), /CORE_DEFAULT_REVIEW agendaQueue.jobs/);
+    assert(!fs.existsSync(file('review/manifest.json')));
+  });
+
+  it('blocks deleted defaults even when the hook omits the entire namespace', async () => {
+    fs.writeFileSync(file('base/config/storage.js'), "exports.storage={disks:{primary:{driver:'fs'}}};");
+    fs.writeFileSync(file('old/config/storage.js'), "exports.storage={_delete:['disks.primary']};");
+    plan();
+    const { review } = reviewed(planFile());
+    assert.throws(
+      () => verifyConfig(require('@researchdatabox/redbox-core'), review, {}),
+      /CORE_DEFAULT_REVIEW storage.disks.primary/
+    );
+    fs.unlinkSync(file('old/config/storage.js'));
+    fs.writeFileSync(file('base/config/core.js'), "exports.form={forms:{'generated-view-only':{fields:[]}}};");
+    fs.writeFileSync(file('old/config/core.js'), "exports.form={_delete:['forms.generated-view-only']};");
+    assert(plan().findings.some(f => f.code === 'CORE_DEFAULT_REVIEW' && f.subject === 'generated-view-only'));
+    await assert.rejects(apply(planFile(), false, false), /CORE_DEFAULT_REVIEW/);
+  });
+
+  it('covers only statically evaluated dependencies of an explicit config merge directory', async () => {
+    inheritWorkflow();
+    fs.unlinkSync(file('old/config/settings.js'));
+    fs.mkdirSync(file('old/config/site'));
+    fs.writeFileSync(
+      file('old/index.js'),
+      "ConfigService.mergeHookConfig('@org/client', sails.config, ['config/site']);"
+    );
+    const source = file('old/config/site/record.js');
+    const helper = file('old/config/helper.js');
+    fs.writeFileSync(file('old/config/limits.json'), '{"maxUploadSize":209715200}');
+    fs.writeFileSync(source, "exports.record=require('../limits.json');");
+    assert.deepEqual(plan().configDependencies, ['config/limits.json']);
+    await apply(planFile(), false, false);
+    const inline = fs.readFileSync(file('new/src/config/record.ts'), 'utf8');
+    assert(inline.includes('209715200'));
+    fs.writeFileSync(source, "exports.record=require('../helper');");
+    fs.writeFileSync(helper, "module.exports=require('./limits.json');");
+    assert.deepEqual(plan().configDependencies.sort(), ['config/helper.js', 'config/limits.json']);
+    await apply(planFile(), true, false);
+    assert.equal(fs.readFileSync(file('new/src/config/record.ts'), 'utf8'), inline);
+    for (const extra of ['runSideEffect();', 'const unused=process.env.VALUE;', 'const unused = require(getName());']) {
+      fs.writeFileSync(helper, extra + "module.exports=require('./limits.json');");
+      assert(!plan().configDependencies.includes('config/helper.js'));
+      await assert.rejects(apply(planFile(), true, false), /UNSUPPORTED_CONFIG|DYNAMIC_|dynamicRequire/);
+    }
+  });
+
   it('requires a stock base for descendant deletes even when no hook keys survive', async () => {
     inheritWorkflow();
     fs.unlinkSync(file('old/config/settings.js'));

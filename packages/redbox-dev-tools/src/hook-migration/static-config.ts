@@ -59,8 +59,10 @@ function builderScopes(ast: ts.SourceFile, node: ts.Node): string[][] {
 }
 
 // Deliberately small CommonJS subset. No loader, VM, property getters or hook-provided functions.
-export function literals(root: string, files: Set<string>, modules: Map<string, ModuleInfo>, issue: (file: string, code: string, line: number, subject?: string, scope?: string[]) => void) {
+export function literals(root: string, files: Set<string>, modules: Map<string, ModuleInfo>, issue: (file: string, code: string, line: number, subject?: string, scope?: string[]) => void,
+    resolved = new Map<string, Set<string>>()) {
   const cache = new Map<string, Value>();
+  const complete = new Set<string>();
   function load(file: string): Value {
     if (cache.has(file)) return cache.get(file);
     cache.set(file, undefined);
@@ -71,6 +73,7 @@ export function literals(root: string, files: Set<string>, modules: Map<string, 
         if (credentialUrl(child) || credentialPath(keys, child)) issue(file, 'SECRET_REVIEW', 1);
         if (object(child)) Object.setPrototypeOf(child, null);
       });
+      complete.add(file);
       cache.set(file, value);
       return value;
     }
@@ -82,7 +85,15 @@ export function literals(root: string, files: Set<string>, modules: Map<string, 
     commonJS.exports = initial;
     bindings.set('module', commonJS);
     bindings.set('exports', initial);
+    // A readable export does not cover executable statements or unused
+    // dynamic initializers in a helper outside the merge directories.
+    let literalModule = true;
     function evaluate(node: ts.Expression): Value {
+      const value = decode(node);
+      if (value === undefined) literalModule = false;
+      return value;
+    }
+    function decode(node: ts.Expression): Value {
       if (ts.isParenthesizedExpression(node) || ts.isAsExpression(node)) return evaluate(node.expression);
       if (ts.isStringLiteralLike(node)) return node.text;
       if (ts.isNumericLiteral(node)) {
@@ -131,7 +142,15 @@ export function literals(root: string, files: Set<string>, modules: Map<string, 
         const ref = node.arguments[0] && literalText(node.arguments[0]);
         if (ref?.startsWith('.')) {
           const child = resolveLocal(files, file, ref);
-          if (child) return load(child);
+          if (child && node.arguments.length === 1) {
+            const value = load(child);
+            if (complete.has(child)) {
+              const dependencies = resolved.get(file) ?? new Set<string>();
+              dependencies.add(child);
+              resolved.set(file, dependencies);
+            } else literalModule = false;
+            return value;
+          }
         }
       }
       return undefined;
@@ -186,14 +205,23 @@ export function literals(root: string, files: Set<string>, modules: Map<string, 
       }
     }
     for (const stmt of ast.statements) {
-      if (ts.isVariableStatement(stmt)) for (const decl of stmt.declarationList.declarations) {
-        if (ts.isIdentifier(decl.name)) bindings.set(decl.name.text, decl.initializer && evaluate(decl.initializer));
+      if (ts.isVariableStatement(stmt)) {
+        for (const decl of stmt.declarationList.declarations) {
+          if (ts.isIdentifier(decl.name)) bindings.set(decl.name.text, decl.initializer && evaluate(decl.initializer));
+          else literalModule = false;
+        }
+        continue;
       }
-      if (!ts.isExpressionStatement(stmt)) continue;
-      if (ts.isCallExpression(stmt.expression)) modelEdit(stmt.expression);
-      if (!ts.isBinaryExpression(stmt.expression)) continue;
+      if (!ts.isExpressionStatement(stmt)) { literalModule = false; continue; }
+      if (ts.isStringLiteralLike(stmt.expression)) continue;
+      if (!ts.isBinaryExpression(stmt.expression)) {
+        literalModule = false;
+        if (ts.isCallExpression(stmt.expression)) modelEdit(stmt.expression);
+        continue;
+      }
       const { left, right, operatorToken } = stmt.expression;
       if (operatorToken.kind === ts.SyntaxKind.EqualsToken && assign(left, evaluate(right))) handled.add(stmt.expression);
+      else literalModule = false;
     }
     for (const write of writesOf(ast)) {
       if (handled.has(write.node)) continue;
@@ -201,6 +229,7 @@ export function literals(root: string, files: Set<string>, modules: Map<string, 
           [...write.names].some(name => bindings.has(name))) unresolved(write.node);
     }
     const result = commonJS.exports;
+    if (literalModule && result !== undefined) complete.add(file);
     cache.set(file, result);
     return result;
   }

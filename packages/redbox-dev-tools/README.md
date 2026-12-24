@@ -489,6 +489,13 @@ do not test filesystem permissions or migrate existing attachments.
 
 #### Troubleshooting and history
 
+* `CORE_DEFAULT_REVIEW` can mean v5 would restore a deleted v4 setting.
+  For example, deleting `agendaQueue.jobs` would leave core workers active.
+  Review their schedules before porting the queue. Supported job lists merge
+  by worker name.
+* With an explicit merge directory such as `config/site`, the plan lists
+  statically resolved JSON and literal CommonJS helpers under `config/` in
+  `configDependencies`. Executable helpers still require manual review.
 * For `MISSING_V4_STOCK_BASE`, supply a matching `--v4-base` snapshot that
   includes the original definition. This also applies to a delete-only patch
   inside a stock entry. For `INEFFECTIVE_DIRECTIVE`, check that the target
