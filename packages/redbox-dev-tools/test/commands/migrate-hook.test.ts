@@ -391,7 +391,7 @@ describe('migrate-hook plan', function () {
     }
   });
 
-  it('registers only required inherited forms and coordinates registry and placeholder changes', () => {
+  it('retains unreferenced inherited forms and coordinates registry and placeholder changes', () => {
     write('old/index.js', 'module.exports={};');
     write('old/config/form.js', 'exports.appmode={bootstrapAlways:false};');
     write('base/config/form.js', "exports.form={forms:{'default-1.0-draft':require('../form-config/draft'),other:{fields:[{name:'unused'}]}}};");
@@ -399,10 +399,11 @@ describe('migrate-hook plan', function () {
     write('base/config/workflow.js', "exports.workflow={rdmp:{draft:{config:{form:'default-1.0-draft'}}}};");
     write('old/config/rdmp-workflow.js', "exports.workflow={rdmp:{draft:{config:{authorization:{viewRoles:['Admin']}}}}};");
     const { plan } = planMigration(options());
-    assert.deepEqual(plan.registrations.map(r => r.id), ['default-1.0-draft']);
+    assert.deepEqual(plan.registrations.map(r => r.id), ['default-1.0-draft','draft','other']);
+    assert(plan.findings.some(f => f.code === 'FORM_RETAINED' && f.subject === 'other'));
     assert.deepEqual(plan.registrations[0].files, ['base/form-config/draft.js']);
     assert.deepEqual(plan.registrations[0].steps, ['rdmp.draft.config']);
-    assert.deepEqual(plan.fields.map(f => f.path), ['title']);
+    assert.deepEqual(plan.fields.filter(f => f.form !== 'draft').map(f => f.path), ['title','unused']);
     const pair = ['src/form-config/index.ts', 'src/form-config/default-1.0-draft.ts'];
     for (const file of pair) assert.equal(plan.operations.find(o => o.file === file)?.action, 'replace');
     write('new/src/form-config/index.ts', '// manual registry');
@@ -501,7 +502,7 @@ describe('migrate-hook plan', function () {
     assert.deepEqual(plan.registrations.map(r => r.id), ['keep']);
     assert.deepEqual(plan.unresolvedRegistrations.map(r => r.id), ['unknown']);
     assert(!plan.fields.some(f => f.path === 'gone'));
-    assert.equal(plan.operations.find(o => o.file === 'src/form-config/default-1.0-draft.ts')!.action, 'remove');
+    assert.equal(plan.operations.find(o => o.file === 'src/form-config/default-1.0-draft.ts')!.action, 'unchanged');
     assert.equal(plan.operations.find(o => o.file === 'src/form-config/index.ts')!.action, 'replace');
   });
 
@@ -830,7 +831,7 @@ describe('migrate-hook plan', function () {
       'default-1.0-draft':{fields:[{definition:{formName:'client'}}]}
     }};`);
     const { plan } = planMigration(options());
-    assert.deepEqual(plan.registrations.map(r => r.id).sort(), ['client','default-1.0-draft','parent']);
+    assert.deepEqual(plan.registrations.map(r => r.id).sort(), ['client','default-1.0-draft','draft','parent']);
     assert.equal(plan.operations.find(o => o.file.endsWith('default-1.0-draft.ts'))!.action, 'replace');
   });
 
@@ -841,7 +842,7 @@ describe('migrate-hook plan', function () {
     write('base/config/links.js', "exports.form={forms:{'default-1.0-draft':{fields:[]},unrelated:{fields:[]}}};");
     const { plan } = planMigration(options());
     assert(plan.registrations.some(r => r.id === 'default-1.0-draft'));
-    assert(!plan.registrations.some(r => r.id === 'unrelated'));
+    assert(plan.retention.some(r => r.form === 'unrelated' && !r.referenced));
     assert.equal(plan.operations.find(o => o.file.endsWith('default-1.0-draft.ts'))!.action, 'replace');
   });
 
@@ -899,12 +900,69 @@ describe('migrate-hook plan', function () {
     write('old/index.js', 'module.exports={};');
     write('old/test/test.js', 'sails.config.form.forms[id];');
     const action = () => planMigration(options()).plan.operations.find(o => o.file.endsWith('default-1.0-draft.ts'))!.action;
-    assert.equal(action(), 'remove');
+    assert.equal(action(), 'unchanged');
     write('old/api/services/Client.js', 'exports.get=()=>selectForm(sails.config.form.forms);');
     assert.equal(action(), 'conflict');
     write('old/api/services/Client.js', 'exports.get=id=>sails.config.form.forms[id];');
     assert.equal(action(), 'conflict');
     write('old/api/services/Client.js', 'exports.get=id=>_.get(sails.config.form.forms,id);');
     assert.equal(action(), 'conflict');
+  });
+
+  it('requires current explicit evidence to drop the starter draft and inherited registration', () => {
+    write('old/index.js', 'module.exports={};');
+    write('base/config/stock.js', "exports.form={forms:{'default-1.0-draft':{fields:[]}}};");
+    const first = planMigration(options()).plan;
+    const { id, evidence } = first.retention.find(r => r.form === 'default-1.0-draft')!;
+    const action = (plan: typeof first) => plan.operations.find(o => o.file.endsWith('default-1.0-draft.ts'))!.action;
+    assert.equal(action(first), 'replace');
+    write('review/decisions.json', JSON.stringify({version:1, decisions:[{id,evidence,choice:{action:'drop-form',reason:'unused'}}]}));
+    const dropped = planMigration(options()).plan;
+    assert.equal(action(dropped), 'remove');
+    assert(!dropped.registrations.some(r => r.id === 'default-1.0-draft'));
+    write('old/index.js', 'module.exports={updated:true};');
+    const stale = planMigration(options()).plan;
+    assert(stale.decisions[0].stale);
+    assert.equal(action(stale), 'replace');
+  });
+
+  for (const code of [
+    "FormsService.getFormByName('default-1.0-draft',true)",
+    "sails.services.formsservice.getForm(branding,'default-1.0-draft',true)",
+    "exports.routes={'get /edit':{locals:{localFormName:'default-1.0-draft'}}}",
+  ]) {
+    it('requires and validates forms from ' + code, () => {
+      write('old/index.js', 'module.exports={};');
+      write(code.startsWith('exports') ? 'old/config/routes.js' : 'old/api/controllers/Read.js', code);
+      const missing = planMigration(options()).plan;
+      assert(missing.findings.some(f => f.code === 'MISSING_V4_FORM' && f.subject === 'default-1.0-draft'));
+      assert(missing.unresolvedRegistrations.some(r => r.id === 'default-1.0-draft'));
+      write('base/config/stock.js', "exports.form={forms:{'default-1.0-draft':{fields:[]}}};");
+      const resolved = planMigration(options()).plan;
+      assert(resolved.retention.some(r => r.form === 'default-1.0-draft' && r.referenced));
+      assert(resolved.registrations.some(r => r.id === 'default-1.0-draft'));
+    });
+  }
+
+  it('validates the entire case-sensitive Agenda service path', () => {
+    const method = 'sampleFunctionToDemonstrateHowToDefineAJobFunction';
+    const paths = ['agendaqueueservice','AgendaQueueService','sails.services.agendaqueueservice'].map(s => s + '.' + method);
+    write('old/config/agendaQueue.js', 'exports.agendaQueue=' + JSON.stringify({jobs:paths.map(fnName => ({fnName}))}));
+    const { plan } = planMigration(options());
+    assert.deepEqual(plan.findings.filter(f => f.code === 'MISSING_JOB').map(f => f.subject), paths.slice(1));
+  });
+
+  it('flags sensitive literal variables without exposing credentials', () => {
+    write('old/index.js', "const APIToken='demo-sentinel';\nconst headers={Authorization:'Bearer '+APIToken};");
+    const { plan, reports } = planMigration(options());
+    assert(plan.findings.some(f => f.code === 'SECRET_REVIEW' && f.file === 'index.js' && f.line === 1 && !f.subject));
+    assert(!JSON.stringify(reports).includes('demo-sentinel'));
+  });
+
+  it('ignores JSON-LD contexts only when context injection is disabled', () => {
+    write('old/config/context.js', "exports.jsonld={addJsonLdContext:false,contexts:{'default-1.0-active':{},'default-1.0-retired':{}}};");
+    assert(!planMigration(options()).plan.findings.some(f => f.code === 'MISSING_V4_FORM'));
+    write('old/config/context.js', "exports.jsonld={addJsonLdContext:true,contexts:{'default-1.0-active':{}}};");
+    assert(planMigration(options()).plan.findings.some(f => f.code === 'MISSING_V4_FORM' && f.subject === 'default-1.0-active'));
   });
 });

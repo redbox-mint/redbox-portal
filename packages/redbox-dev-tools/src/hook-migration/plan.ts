@@ -19,6 +19,7 @@ const decision = z.strictObject({
     z.strictObject({ action: z.literal('map'), key: z.string() }),
     z.strictObject({ action: z.literal('select'), source: z.string() }),
     z.strictObject({ action: z.literal('manual'), target: z.string() }),
+    z.strictObject({ action: z.literal('drop-form'), reason: z.string().trim().min(1) }),
     z.strictObject({ action: z.literal('exclude'), reason: z.string().trim().min(1) }),
   ]),
 });
@@ -271,6 +272,21 @@ export function planMigration(options: PlanOptions) {
     steps.push(path.slice(0, -1).join('.'));
     required.set(form, steps);
   });
+  const effectiveForms = object(effective.form) ? effective.form.forms : effective.forms;
+  for (const { file, line, id } of data.formLookups) {
+    if (!data.production.has(file)) continue;
+    if (!id) {
+      unresolvedFormRead = true;
+      report(file, 'FORM_TARGET_UNKNOWN', line);
+      continue;
+    }
+    if (!required.has(id)) required.set(id, []);
+    if (!builtInForms.has(id) && !object(lookup(effectiveForms, [id]))) report(file, 'MISSING_V4_FORM', line, id);
+  }
+  visitValues(data.config.routes, (keys, value) => {
+    if (keys.length === 3 && keys[1] === 'locals' && keys[2] === 'localFormName' && typeof value === 'string' &&
+        !required.has(value)) required.set(value, []);
+  });
   const defaultForm = lookup(data.config, ['form', 'defaultForm']);
   if (typeof defaultForm === 'string' && !required.has(defaultForm)) required.set(defaultForm, []);
   // Follow only structural field links reachable from a selected form.
@@ -286,17 +302,54 @@ export function planMigration(options: PlanOptions) {
     }
   }
   const selected = new Set([...data.graph.targets.keys(), ...required.keys()]);
-  for (const id of selected) for (const target of links.get(id) ?? []) {
-    selected.add(target);
-    if (!required.has(target)) required.set(target, []);
+  const dropped = new Set<string>();
+  function includeLinkedForms() {
+    for (const id of selected) for (const target of links.get(id) ?? []) {
+      if (dropped.has(target)) throw Error('Cannot drop a referenced form');
+      selected.add(target);
+      if (!required.has(target)) required.set(target, []);
+    }
   }
+  includeLinkedForms();
+  const fingerprint = hash(json({ versions, registryVersion, inputs, destinations, baseHash, baseVersion, envNames }));
+  const exists = fs.existsSync(decisionPath);
+  if (!exists && options.decisions) throw Error('Missing decisions file');
+  const parsed = schema.safeParse(exists ? readJson(decisionPath) : empty);
+  if (!parsed.success) throw Error('Invalid decisions file');
+  // Missing references are not evidence that an inherited form is unused.
+  // Keep a separate, fingerprinted decision for each inherited ID and the
+  // starter placeholder, independent of source contribution exclusions.
+  const stockDraft = 'default-1.0-draft';
+  const inheritedIds = new Set([...inheritedProviders.keys(), stockDraft]);
+  const retention = [...inheritedIds].map(form => ({
+    form, id: hash(json(['retain-form', form])).slice(0, 20),
+    evidence: hash(json([fingerprint, 'retain-form', form])), referenced: selected.has(form),
+  }));
+  for (const item of retention) {
+    const choice = parsed.data.decisions.find(d => d.id === item.id);
+    if (choice?.choice.action === 'drop-form' && choice.evidence === item.evidence) {
+      if (item.referenced || unresolvedFormRead) throw Error('Cannot drop a referenced or unresolved form');
+      dropped.add(item.form);
+      continue;
+    }
+    if (item.referenced) continue;
+    if (inheritedProviders.has(item.form)) {
+      selected.add(item.form);
+      if (!object(lookup(effectiveForms, [item.form]))) {
+        required.set(item.form, []);
+        report('config', 'MISSING_V4_FORM', 1, item.form, ['form', 'forms', item.form]);
+        continue;
+      }
+    }
+    report('config', 'FORM_RETAINED', 1, item.form);
+  }
+  includeLinkedForms();
   for (const id of selected) {
     const steps = workflowSteps.get(id);
     if (steps) required.set(id, [...steps, ...(required.get(id) ?? [])]);
   }
   const registrations = [];
   const unresolvedRegistrations: { id: string; files: string[]; steps: string[] }[] = [];
-  const effectiveForms = object(effective.form) ? effective.form.forms : effective.forms;
   for (const id of selected) {
     const files = [...(data.graph.targets.get(id) ?? [])];
     const inherited = inheritedProviders.get(id) ?? [];
@@ -341,20 +394,20 @@ export function planMigration(options: PlanOptions) {
       }
     }
   }
-  const fingerprint = hash(json({ versions, registryVersion, inputs, destinations, baseHash, baseVersion, envNames }));
   const targets = new Set(data.contributions.map(c => c.target).filter((t): t is string => !!t));
   // The standard registry imports the example draft. Always update both sides
   // together, even when all required forms were inherited from the v4 portal.
   const registryFile = 'src/form-config/index.ts';
   const draftFile = 'src/form-config/default-1.0-draft.ts';
   targets.add(registryFile);
-  if (required.has('default-1.0-draft') || registeredIds.has('default-1.0-draft')) targets.add(draftFile);
+  if (required.has(stockDraft) || registeredIds.has(stockDraft)) targets.add(draftFile);
   const trustedVersion = target.devDependencies?.['@researchdatabox/redbox-dev-tools'] === versions.redboxDevToolsVersion &&
     (!recorded || (recorded.redboxDevToolsVersion === versions.redboxDevToolsVersion && recorded.redboxCoreVersion === coreVersion));
   const operations = destinations.map(item => {
     const starter = Object.hasOwn(expected, item.file);
     const modified = starter && (!trustedVersion || expected[item.file] !== item.hash || (recorded && recorded.files?.[item.file] !== expected[item.file]));
-    const example = /Example(Service|Controller)|default-1\.0-draft/.test(item.file);
+    const example = /Example(Service|Controller)/.test(item.file) ||
+      (item.file === draftFile && dropped.has(stockDraft));
     const registration = /^(src\/(index|api\/(services|controllers)\/index)|test\/(unit\/index|integration\/hook-registration)\.test)\.ts$/.test(item.file);
     if (modified) report(item.file, 'MODIFIED_STARTER');
     if (item.excluded === 'symlink or special file') report(item.file, 'UNSAFE_DESTINATION');
@@ -377,7 +430,7 @@ export function planMigration(options: PlanOptions) {
   }
   const registryOp = operations.find(o => o.file === registryFile);
   const draftOp = operations.find(o => o.file === draftFile);
-  if (draftOp?.action === 'remove' && unresolvedFormRead) {
+  if (draftOp?.action === 'unchanged' && unresolvedFormRead) {
     report(draftFile, 'FORM_TARGET_UNKNOWN');
     draftOp.action = 'conflict';
   }
@@ -441,14 +494,18 @@ export function planMigration(options: PlanOptions) {
       action: reasons.length ? 'review' : item.target ? 'propose' : 'manual review',
       check: item.registration ? 'Compare effective registration with v4' : 'Verify retained behaviour' };
   });
-  const exists = fs.existsSync(decisionPath);
-  if (!exists && options.decisions) throw Error('Missing decisions file');
-  const parsed = schema.safeParse(exists ? readJson(decisionPath) : empty);
-  if (!parsed.success) throw Error('Invalid decisions file');
   const seen = new Set<string>();
   const registry = registryKeys().filter(k => !['form', 'datastores', 'bootstrap'].includes(k));
   const winners = new Map<string, string>();
   const decisions = parsed.data.decisions.map(({ id, evidence, choice }) => {
+    if (choice.action === 'drop-form') {
+      const retained = retention.find(r => r.id === id);
+      if (!retained || seen.has(id)) throw Error('Unknown or duplicate form decision');
+      seen.add(id);
+      const stale = retained.evidence !== evidence;
+      if (stale) report('config', 'STALE_DECISION', 1, retained.form);
+      return { id, action: choice.action, stale };
+    }
     const item = contributions.find(c => c.id === id);
     if (!item || seen.has(id)) throw Error('Unknown or duplicate contribution');
     seen.add(id);
@@ -471,7 +528,7 @@ export function planMigration(options: PlanOptions) {
   });
   const plan = { version: 1, registryVersion, identity: { name: source.name, hookName: source.sails.hookName ?? source.name }, ...versions, from, to, out, base, baseHash, baseVersion, envNames, fingerprint,
     decisionHash: hash(json(parsed.data)), decisions, inputs, destinations, contributions, operations,
-    findings, fields, registrations, unresolvedRegistrations, dependencies: data.dependencies, mergeOrder: data.order,
+    findings, fields, retention, registrations, unresolvedRegistrations, dependencies: data.dependencies, mergeOrder: data.order,
     knownConfig: comparison(effective), status: { hook: 'untested', data: 'untested', readiness: 'untested' } };
   const markdown = ['# Static hook migration plan', '', 'Hook, data and readiness checks remain untested.',
     'Review base dependencies and secrets first, then resolve config, form and runtime findings.',
@@ -484,6 +541,7 @@ export function planMigration(options: PlanOptions) {
     'Edit decisions.json and rerun migrate-hook plan with the same arguments.', ''].join('\n');
   const guide = ['# Review decisions', 'Copy the contribution id and evidence from plan.json. Choose one action.',
     'Use map with a core key, select with a competing source path, manual with an existing target path, or exclude with a reason.',
+    'Inherited forms and the starter draft are retained by default. To drop an unused form, copy its retention id and evidence from plan.json and set choice.action to drop-form with a reason.',
     'Decisions cannot waive verification. Recheck stale evidence before resubmitting.',
     'For field rules use overrides/<formId>.json in the migrate-form-config format.',
     'For FORM_TARGET_UNKNOWN, manually port affected forms and check field order and role access for each step.',

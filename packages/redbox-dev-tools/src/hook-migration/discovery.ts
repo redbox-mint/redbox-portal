@@ -1,4 +1,5 @@
 import * as ts from 'typescript';
+import { toPath } from 'lodash';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { ConfigPath, configPaths, configReaders, destructuredLeaves, writesOf } from './writes';
@@ -122,6 +123,7 @@ export function discover(root: string, inputs: Input[], report: Report, base = f
   }
   const load = literals(root, files, modules, report);
   const entryFile = base ? undefined : (readJson(path.join(root, 'package.json')).main ?? 'index.js').replace(/^\.\//, '');
+  const formLookups: { file: string; line: number; id?: string }[] = [];
   const accesses: { file: string; line: number; path: ConfigPath; write?: boolean }[] = [];
   const mutations = new Map<string, Set<number>>();
   const imports = new Map<string, Set<string>>();
@@ -186,6 +188,10 @@ export function discover(root: string, inputs: Input[], report: Report, base = f
           }
           const parts = memberPath(node.expression);
           const method = parts.at(-1);
+          if (parts.at(-2)?.toLowerCase() === 'formsservice' && (method === 'getFormByName' || method === 'getForm')) {
+            const arg = node.arguments[method === 'getForm' ? 1 : 0];
+            formLookups.push({ file, line, id: arg && literalText(arg) });
+          }
           if (entry) {
             const action = method && /^[a-zA-Z0-9_]+$/.test(method) ? method : 'dynamic';
             add('call.' + action, line, end);
@@ -224,6 +230,8 @@ export function discover(root: string, inputs: Input[], report: Report, base = f
           if (entry) add('assignment', line, end);
           if (keys.some(key => key && sensitive.test(key))) report(file, 'SECRET_REVIEW', line);
         }
+        if (ts.isVariableDeclaration(node) && ts.isIdentifier(node.name) && sensitive.test(node.name.text) &&
+            node.initializer && literalText(node.initializer) !== undefined) report(file, 'SECRET_REVIEW', line);
         if (ts.isPropertyAssignment(node) || ts.isShorthandPropertyAssignment(node) || ts.isMethodDeclaration(node)) {
           const name = ts.isComputedPropertyName(node.name) ? literalText(node.name.expression) : node.name.getText().replace(/^['"]|['"]$/g, '');
           if (name && sensitive.test(name)) report(file, 'SECRET_REVIEW', line);
@@ -331,7 +339,7 @@ export function discover(root: string, inputs: Input[], report: Report, base = f
       if (!id.startsWith('_') && !graph.targets.has(id)) graph.targets.set(id, new Set([file]));
     }
   }
-  return { accesses, contributions, dependencies, config, order, graph, layers, environment, imports, entryFile, production };
+  return { accesses, formLookups, contributions, dependencies, config, order, graph, layers, environment, imports, entryFile, production };
 }
 
 export function fieldsOf(config: Config) {
@@ -471,7 +479,13 @@ export function checkReferences(config: Config, target: string, destinations: In
     if (typeof value !== 'string') return;
     const key = keys.at(-1)!;
     if (key !== 'function' && key !== 'fnName') return;
-    const match = /(?:^|\.)([\w$]+)\.([\w$]+)$/.exec(value);
+    // Agenda uses _.get(sails.services, job.fnName), with no prefix or case normalization.
+    const job = key === 'fnName' ? toPath(value) : undefined;
+    if (job && (job.length !== 2 || job[0] !== job[0].toLowerCase())) {
+      report('config', 'MISSING_JOB', 1, /^[\w$.]+$/.test(value) ? value : keys.join('.'), keys);
+      return;
+    }
+    const match = job ? [value, ...job] : /(?:^|\.)([\w$]+)\.([\w$]+)$/.exec(value);
     if (!match) { report('config', 'DYNAMIC_REFERENCE', 1, keys.join('.'), keys); return; }
     const [, service, method] = match;
     const identity = service.toLowerCase();
