@@ -40,6 +40,13 @@ export const configMoves = {
   'redboxToCkan.ckan': null,
 } as const;
 
+// Resolve placeholders as literal path components, even for disk names
+// containing dots. Planning and conversion must agree on every destination.
+export function configDestinations(target: string | readonly string[] | null, stagingDisk: () => string) {
+  return (typeof target === 'string' ? [target] : target ?? []).map(destination =>
+    destination.split('.').map(part => part === '$stagingDisk' ? stagingDisk() : part));
+}
+
 // These v4 namespaces cannot be copied to the top level. The publishing
 // readers take per-brand settings, with different schemas and secret storage.
 // H4 must review these conversions before any legacy override is emitted.

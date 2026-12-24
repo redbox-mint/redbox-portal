@@ -1,5 +1,6 @@
 import { registryGraph } from './registry-graph';
-import { configMoves } from './config-moves';
+import { storage as storageDefaults } from '@researchdatabox/redbox-core/dist/config/storage.config';
+import { configDestinations, configMoves } from './config-moves';
 import { examples, loadManifest, registryFiles } from './manifest';
 import { spawnSync } from 'node:child_process';
 import * as fs from 'node:fs';
@@ -171,6 +172,8 @@ export function planMigration(options: PlanOptions) {
   // object no longer contains that descendant. Preserve the owning export.
   const replacements = data.contributions.flatMap(item => item.replacedPaths ?? []);
   const replaced = (keys: string[]) => replacements.some(path => path.length <= keys.length && overlaps(path, keys));
+  const overridesToCheck: { file: string; keys: string[] }[] = [];
+  const movedPaths: { source: string[]; destination: string[] }[] = [];
   function checkOverride(file: string, keys: string[]) {
     if (!keys.length) return;
     const matches = (path: string[]) => path.length <= keys.length &&
@@ -183,6 +186,15 @@ export function planMigration(options: PlanOptions) {
           scope = [...parts, ...keys.slice(parts.length)];
         }
       });
+    }
+    // Retain the v4 scope for contribution attribution, but report the
+    // actual deployment path. An override of a parent replaces its subtree.
+    for (const { source, destination } of movedPaths) {
+      const length = Math.min(destination.length, keys.length);
+      if (!matches(destination.slice(0, length))) continue;
+      const subject = [...destination.slice(0, length), ...keys.slice(length)].join('.');
+      report(file, 'OVERRIDE_FLIPPED', 1, subject, source);
+      return;
     }
     if (scope) report(file, 'OVERRIDE_FLIPPED', 1, scope.join('.'), scope);
   }
@@ -241,15 +253,15 @@ export function planMigration(options: PlanOptions) {
       for (const [file, override] of legacy.environment) {
         visitValues(override, (keys, value) => {
           if (value && typeof value === 'object') return;
-          checkOverride('base/' + file, keys);
+          overridesToCheck.push({ file: 'base/' + file, keys });
         });
       }
     }
   }
   const envNames = envPath ? fs.readFileSync(envPath, 'utf8').split(/\s+/).filter(Boolean) : [];
   for (const name of envNames) {
-    if (!/^sails_[\w]+$/.test(name)) throw Error('Expected sails_* names only, without values');
-    checkOverride('config', name.slice(6).split('__'));
+    if (!/^sails_[\w@.-]+$/.test(name)) throw Error('Expected sails_* names only, without values');
+    overridesToCheck.push({ file: 'config', keys: name.slice(6).split('__') });
   }
   // Replacing the entire registry also affects IDs omitted from the hook.
   for (const registry of keyedRegistries) {
@@ -572,6 +584,45 @@ export function planMigration(options: PlanOptions) {
   graph.includeForms(registeredIds);
   const requiredTypes = new Set(graph.ids('recordtype'));
   const owned = graph.definitions();
+  if (overridesToCheck.length) {
+    const disk = lookup(owned, ['storage', 'stagingDisk']) ?? storageDefaults.stagingDisk ?? 'staging';
+    const stagingDisk = () => typeof disk === 'string' ? disk : 'staging';
+    for (const [key, target] of Object.entries(configMoves)) {
+      if (!target) continue;
+      const source = key.split('.');
+      let patch = lookup(owned, source);
+      // Record context variables are emitted as complete definitions,
+      // including fields inherited from the v4 snapshot for each selected ID.
+      if (key === 'record.customFields' && object(patch))
+        patch = Object.fromEntries(Object.keys(patch).map(id => [id, lookup(effective, [...source, id])]));
+      for (const destination of configDestinations(target, stagingDisk)) {
+        // Match only written branches. An unrelated sibling under auth or
+        // another named query can still be configured independently.
+        if (patch !== undefined) visitValues(patch, (tail, value) => {
+          const path = [...source, ...tail];
+          if (object(value) && Object.keys(value).length && !Array.isArray(lookup(effective, path))) return;
+          movedPaths.push({ source: path, destination: [...destination, ...tail] });
+        });
+        for (const path of replacements) {
+          if (!overlaps(source, path)) continue;
+          movedPaths.push({ source: path, destination: [...destination, ...path.slice(source.length)] });
+        }
+      }
+      if (key === 'record.attachments.stageDir' && patch !== undefined) {
+        for (const destination of [['storage', 'stagingDisk'], ['storage', 'primaryDisk'],
+          ['storage', 'disks', stagingDisk(), 'driver'], ['record', 'attachments', 'store']])
+          movedPaths.push({ source, destination });
+      }
+    }
+    // v4 array indices become worker names under v5's queue registry.
+    const jobs = ['agendaQueue', 'jobs'];
+    for (const index of touchedArrays.get(JSON.stringify(jobs)) ?? []) {
+      const source = [...jobs, String(index)];
+      const name = lookup(effective, [...source, 'name']);
+      if (typeof name === 'string') movedPaths.push({ source, destination: [...jobs, name.trim()] });
+    }
+    for (const { file, keys } of overridesToCheck) checkOverride(file, keys);
+  }
   for (const id of requiredTypes) for (const registry of ['recordtype', 'workflow']) {
     if (lookup(effective, [registry, id]) === undefined)
       report('config', 'MISSING_V4_' + registry.toUpperCase(), 1, id, [registry, id]);

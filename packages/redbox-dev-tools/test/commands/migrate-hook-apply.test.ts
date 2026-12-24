@@ -1372,6 +1372,102 @@ describe('migrate-hook publication', function () {
     );
   });
 
+  it('blocks deployment overrides at either upload destination before publication', async () => {
+    const source = file('old/config/uploads.js');
+    fs.writeFileSync(source, "exports.record={attachments:{stageDir:'/client/staging'}};");
+    const envNames = file('names');
+    for (const [disk, extra] of [
+      ['staging', ''],
+      ['incoming', "exports.storage={stagingDisk:'incoming',disks:{incoming:{driver:'fs'}}};"],
+    ]) {
+      fs.writeFileSync(source, "exports.record={attachments:{stageDir:'/client/staging'}};" + extra);
+      for (const variable of [
+        'sails_record__attachments__file__directory',
+        'sails_storage__disks__' + disk + '__config__root',
+        'sails_storage__stagingDisk',
+        'sails_storage__disks__' + disk + '__config',
+      ]) {
+        fs.writeFileSync(envNames, variable);
+        const result = planMigration({ ...options(), envNames });
+        publish(result.plan.out, result.reports);
+        assert(
+          result.plan.findings.some(f => f.code === 'OVERRIDE_FLIPPED' && !f.informational),
+          variable
+        );
+        await assert.rejects(apply(planFile(), true, false), /OVERRIDE_FLIPPED/);
+        assert(!fs.existsSync(file('review/manifest.json')));
+      }
+    }
+    fs.writeFileSync(envNames, 'sails_storage__disks__staging__config__root');
+    const result = planMigration({ ...options(), envNames });
+    assert(!result.plan.findings.some(f => f.code === 'OVERRIDE_FLIPPED'));
+    publish(result.plan.out, result.reports);
+    await apply(planFile(), false, false);
+  });
+
+  it('attributes moved v5 environment paths to their v4 sources and ignores unrelated siblings', async () => {
+    fs.writeFileSync(
+      file('old/config/settings.js'),
+      `
+      exports.auth={default:{local:{postLoginRedir:'client/home'}}};
+      exports.views={engine:'ejs'};
+      exports.record={customFields:{title:{source:'metadata',field:'title'}}};
+      exports.namedQuery={campus:{collectionName:'record',mongoQuery:{},queryParams:{},resultObjectMapping:{title:'Title'}}};
+      exports.agendaQueue={_dontMerge:['jobs'],jobs:[{name:'campus-worker',fnName:'solrsearchservice.solrAddOrUpdate',options:{concurrency:2}}]};
+    `
+    );
+    const paths = [
+      ['brandingConfigurationDefaults.auth.local.postLoginRedir', 'auth.default.local.postLoginRedir'],
+      ['views.extension', 'views.engine'],
+      ['record.contextVariables.title.field', 'record.customFields.title.field'],
+      ['namedQuery.queries.campus.collectionName', 'namedQuery.campus.collectionName'],
+      ['agendaQueue.jobs.campus-worker.options.concurrency', 'agendaQueue.jobs.0'],
+    ];
+    const envNames = file('names');
+    fs.writeFileSync(
+      envNames,
+      [
+        ...paths.map(([key]) => key),
+        'namedQuery.queries.other.collectionName',
+        'brandingConfigurationDefaults.auth.oidc.defaultRole',
+      ]
+        .map(key => 'sails_' + key.replaceAll('.', '__'))
+        .join('\n')
+    );
+    const result = planMigration({ ...options(), envNames });
+    const conflicts = result.plan.findings.filter(f => f.code === 'OVERRIDE_FLIPPED');
+    assert.deepEqual(
+      conflicts.map(f => [f.subject, f.scope?.join('.')]),
+      paths
+    );
+    for (const [, scope] of paths)
+      assert(
+        result.plan.contributions.some(
+          c => c.subject === scope.split('.')[0] && c.reasons.includes('OVERRIDE_FLIPPED')
+        ),
+        scope
+      );
+    publish(result.plan.out, result.reports);
+    await assert.rejects(apply(planFile(), false, false), /OVERRIDE_FLIPPED/);
+  });
+
+  it('checks relocated destinations against v4 deployment files without exposing values', async () => {
+    fs.writeFileSync(file('old/config/uploads.js'), "exports.record={attachments:{stageDir:'/client/staging'}};");
+    fs.mkdirSync(file('base/config/env'), { recursive: true });
+    fs.writeFileSync(
+      file('base/config/env/production.js'),
+      "exports.storage={disks:{staging:{config:{root:'/private/override'}}}};"
+    );
+    const result = plan();
+    const conflict = result.findings.find(
+      f => f.code === 'OVERRIDE_FLIPPED' && f.file === 'base/config/env/production.js'
+    );
+    assert.equal(conflict?.subject, 'storage.disks.staging.config.root');
+    assert.deepEqual(conflict?.scope, ['record', 'attachments', 'stageDir']);
+    assert(!JSON.stringify(result).includes('/private/override'));
+    await assert.rejects(apply(planFile(), false, false), /OVERRIDE_FLIPPED/);
+  });
+
   it('configures the selected staging disk and checks both v5 readers', async () => {
     const directory = file('uploads');
     const storage = { stagingDisk: 'incoming', disks: { incoming: { driver: 'fs' } } };

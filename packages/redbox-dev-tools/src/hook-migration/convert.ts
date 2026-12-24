@@ -7,7 +7,7 @@ import { assertJsonSafe } from '../commands/form-config';
 import { migrateHookDependencyContract } from '../hook-dependencies';
 import { hash, json, readJson } from './files';
 import { planMigration } from './plan';
-import { brandedSettings, configMoves } from './config-moves';
+import { brandedSettings, configDestinations, configMoves } from './config-moves';
 import { seeds } from './seed-inventory';
 import {
   Config,
@@ -193,28 +193,25 @@ function moveSettings(config: Config, review: Review, core: Runtime) {
       if (source === 'record.attachments.stageDir' && (typeof value !== 'string' || !value.trim()))
         throw new Blocked('UPLOAD_DIRECTORY_REVIEW');
     }
-    const destinations = typeof target === 'string' ? [target] : (target ?? []);
-    const paths = destinations.map(destination => {
-      const dest = destination.split('.').map(part => {
-        if (part !== '$stagingDisk') return part;
-        const storage = effectiveConfig(core, config.storage ? { storage: config.storage } : {}).storage;
-        const name = storage.stagingDisk ?? 'staging';
-        if (
-          typeof name !== 'string' ||
-          !name ||
-          ['__proto__', 'constructor', 'prototype', storage.primaryDisk ?? 'primary'].includes(name) ||
-          storage.disks?.[name]?.driver !== 'fs'
-        )
-          throw new Blocked('STAGING_DISK_REVIEW');
-        return name;
-      });
+    const paths = configDestinations(target, () => {
+      const storage = effectiveConfig(core, config.storage ? { storage: config.storage } : {}).storage;
+      const name = storage.stagingDisk ?? 'staging';
+      if (
+        typeof name !== 'string' ||
+        !name ||
+        ['__proto__', 'constructor', 'prototype', storage.primaryDisk ?? 'primary'].includes(name) ||
+        storage.disks?.[name]?.driver !== 'fs'
+      )
+        throw new Blocked('STAGING_DISK_REVIEW');
+      return name;
+    });
+    for (const dest of paths) {
       if (lookup(config, dest) !== undefined) throw new Blocked('CONFIG_MOVE_CONFLICT ' + source);
       for (let i = 1; i < dest.length; i++) {
         const parent = lookup(config, dest.slice(0, i));
         if (parent !== undefined && !object(parent)) throw new Blocked('CONFIG_MOVE_CONFLICT ' + source);
       }
-      return dest;
-    });
+    }
     const parent = lookup(config, parts.slice(0, -1)) as Config;
     delete parent[parts.at(-1)!];
     for (const dest of paths) set(config, dest, value);

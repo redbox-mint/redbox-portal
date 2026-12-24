@@ -390,7 +390,11 @@ release tag at HEAD against the Docker image. For an untagged snapshot, supply
 the portal release explicitly with `--v4-base-version 4.6.1`. The npm version
 can differ from the portal release. Use `--env-names ./names.txt`
 for whitespace-separated variable names such as `sails_appmode__refreshConfiguredDefinitions`.
-Keep values out of that file. Use `--dry-run --json` for stdout only.
+Keep values out of that file. The planner checks both the original v4 keys
+and their v5 destinations. For example, moving `record.attachments.stageDir`
+also checks `record.attachments.file.directory` and the selected staging
+disk's root. Resolve `OVERRIDE_FLIPPED` findings before applying the plan.
+Use `--dry-run --json` for stdout only.
 
 Read the private review directory's plan.md and decisions.md. Copy a contribution's
 id and evidence into decisions.json with its choice, then rerun the same command.
