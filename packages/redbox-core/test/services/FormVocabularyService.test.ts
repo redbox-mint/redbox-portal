@@ -150,6 +150,45 @@ describe('FormVocabularyService', function () {
     expect((await inspect())[0].reason).to.equal('Undeclared lookup parameter: title');
   });
 
+  it('resolves Handlebars contexts and literal lookups without accepting unrelated keys', async () => {
+    const alias = mockSails.config.vocab.queries['db-source'];
+    alias.userQueryFields = [];
+    const search = { template: '' };
+    (global as any).NamedQueryService.getNamedQueryConfig.resolves({ queryParams: { search } });
+    const inspect = () => FormVocabularyService.inspectNamedQueryLookup('db-source', {}, 'rdmp');
+    for (const template of [
+      '{{#with paramMap}}{{toLower title}}{{/with}}',
+      '{{lookup @root.paramMap "title"}}',
+      '{{#with paramMap as |p|}}{{lookup p "title"}}{{/with}}',
+      '{{#with paramMap as |p|}}{{#with p.title}}{{../title}}{{/with}}{{/with}}',
+      '{{#with paramMap as |p|}}{{#if value}}{{p.title}}{{/if}}{{/with}}',
+      '{{#with @root as |r|}}{{r.paramMap.title}}{{/with}}',
+      '{{#with paramMap}}{{lookup this "title"}}{{/with}}',
+      '{{#with value}}{{../paramMap.title}}{{/with}}',
+    ]) {
+      search.template = template;
+      alias.queryField.property = 'title';
+      expect(await inspect(), template).to.deep.equal([]);
+      alias.queryField.property = 'stale';
+      expect((await inspect())[0]?.code, template).to.equal('LOOKUP_PARAMETER_UNKNOWN');
+    }
+  });
+
+  it('skips unknown keys across a query with opaque parameter access while preserving required checks', async () => {
+    const search = { template: '' };
+    const queryParams = { search, owner: { required: true } };
+    (global as any).NamedQueryService.getNamedQueryConfig.resolves({ queryParams });
+    for (const template of [
+      'paramMap', '{{lookup paramMap value}}', '{{helper paramMap}}', '{{> filter}}',
+      '{{#each paramMap}}{{this}}{{/each}}', '{{#with paramMap as |p|}}{{helper p}}{{/with}}',
+      '{{helper data=@root.paramMap}}', '{{#with paramMap}}{{lookup this @root.value}}{{/with}}',
+    ]) {
+      search.template = template;
+      const issues = await FormVocabularyService.inspectNamedQueryLookup('db-source', {}, 'rdmp');
+      expect(issues.map((d: { code: string }) => d.code), template).to.deep.equal(['LOOKUP_PARAMETER_REQUIRED']);
+    }
+  });
+
   describe('buildNamedQueryParamMap', function () {
     it('should build param map from config and user', function () {
       const config = mockSails.config.vocab.queries['db-source'];

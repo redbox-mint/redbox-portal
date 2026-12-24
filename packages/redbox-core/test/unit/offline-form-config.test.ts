@@ -203,7 +203,7 @@ describe('offline form configuration verification', () => {
         definition: { name: 'party', required: true, sourceType: 'query', vocabQueryId: 'party' },
       }] },
     });
-    const saved = require('../../../../bootstrap-data/namedqueries/listParties.json');
+    const saved = structuredClone(require('../../../../bootstrap-data/namedqueries/listParties.json'));
     const verify = (party = vocab.queries.party) => migrateFormConfigVerify(form, logger, {
       offline: buildOfflineLookupInventory({ queries: { party } }, [], {
         bootstrapDefinitions: { 'listParties.json': saved },
@@ -214,6 +214,15 @@ describe('offline form configuration verification', () => {
       /LOOKUP_PARAMETER_UNKNOWN: Undeclared lookup parameter: title/);
     await assert.rejects(verify({ ...vocab.queries.party, userQueryFields: [{ property: 'email', userValueProperty: 'email' }] }),
       /Undeclared lookup parameter: email/);
+    saved.queryParams.search.whenUndefined = 'defaultValue';
+    for (const template of [
+      '{{#with paramMap}}{{toLower title}}{{/with}}',
+      '{{lookup @root.paramMap "title"}}',
+      '{{lookup paramMap value}}',
+    ]) {
+      saved.queryParams.search.template = template;
+      await verify({ ...vocab.queries.party, queryField: vocab.queries.rdmp.queryField });
+    }
   });
 
   it('rejects unsupported sources and accepts Solr without a database seed', () => {
