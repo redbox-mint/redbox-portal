@@ -116,9 +116,16 @@ export function checkArrayEntries(config: Config, report: Report) {
       }
     }
     if (!Array.isArray(value)) return;
+    // Solr inherits omitted flags from the field type. Preserve omission
+    // even though the core declaration describes fully specified fields.
+    const solrField = root === 'solr' && keys[1] === 'cores' && keys.length === 5 && mode === 'schema' &&
+      (phase === 'add-field' || phase === 'add-dynamic-field');
     const validate = (entryValidator ??= configTypes())(keys);
     for (const [index, entry] of value.entries()) {
       const valid = jobs ? object(entry) && text(entry.name) && text(entry.fnName)
+        : solrField ? object(entry) && text(entry.name) && text(entry.type) &&
+          ['indexed', 'stored', 'multiValued', 'required', 'docValues'].every(flag =>
+            !Object.hasOwn(entry, flag) || typeof entry[flag] === 'boolean')
         : root === 'recordSchema' && keys[1] === 'integrationPins' ? isRecordSchemaIntegrationPinConfig(entry)
         : validate(entry);
       if (!valid) missing([...keys, String(index)]);

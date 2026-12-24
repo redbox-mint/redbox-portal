@@ -1204,6 +1204,33 @@ describe('migrate-hook publication', function () {
     await assert.rejects(apply(planFile(), true, false), /MISSING_V4_RECORDTYPE|MISSING_V4_WORKFLOW/);
   });
 
+  it('preserves omitted Solr field flags on additions and checks explicit flags and type', async () => {
+    const core = require('@researchdatabox/redbox-core');
+    const stock = core.Config.solr.cores.default.schema;
+    const schema = (entries: object) =>
+      'exports.solr=' + JSON.stringify({ cores: { default: { schema: entries } } }) + ';';
+    const field = { name: 'campus_id', type: 'string' };
+    const dynamic = { name: 'campus_*', type: 'string', stored: false };
+    fs.writeFileSync(file('base/config/search.js'), schema({
+      'add-field': [stock['add-field'].find((f: any) => f.name === 'full_text')],
+      'add-dynamic-field': [stock['add-dynamic-field'][0]],
+    }));
+    const source = file('old/config/search.js');
+    fs.writeFileSync(source, schema({ 'add-field': { 1: field }, 'add-dynamic-field': { 1: dynamic } }));
+    plan();
+    await apply(planFile(), false, false);
+    const { review } = reviewed(planFile());
+    const { config } = await convert(review);
+    const merged = verifyConfig(core, review, config).solr.cores.default.schema;
+    assert.deepEqual(merged['add-field'], [...stock['add-field'], field]);
+    assert.deepEqual(merged['add-dynamic-field'], [...stock['add-dynamic-field'], dynamic]);
+    for (const invalid of [{ name: 'campus_id' }, { ...field, indexed: 'yes' }, { ...field, stored: null }]) {
+      fs.writeFileSync(source, schema({ 'add-field': { 1: invalid } }));
+      plan();
+      await assert.rejects(apply(planFile(), false, false), /MISSING_V4_DEFINITION/);
+    }
+  });
+
   it('blocks positional schema edits that leave a superseded v4 identity in v5 stock', async () => {
     for (const [key, original, patch] of [
       ['add-copy-field', { source: '*', dest: 'full_text' }, [{ source: 'title' }]],
