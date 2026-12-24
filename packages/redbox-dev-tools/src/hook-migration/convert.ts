@@ -1,0 +1,318 @@
+import * as path from 'node:path';
+import { isEqual } from 'lodash';
+import type { MigratedWorkflowForm, MigrationOverrides } from '@researchdatabox/redbox-core';
+import { assertJsonSafe } from '../commands/form-config';
+import { migrateHookDependencyContract } from '../hook-dependencies';
+import { hash, json, readJson } from './files';
+import { planMigration } from './plan';
+import { seeds } from './seed-inventory';
+import { Config, dictionary, lookup, object, visitValues, sensitive, credentialUrl, headerPath } from './static-config';
+
+export type Review = ReturnType<typeof planMigration>;
+export type Runtime = typeof import('@researchdatabox/redbox-core');
+export class Blocked extends Error {}
+
+export function blockers({ plan, choices, production }: Review, scoped: boolean) {
+  const independent = new Set(
+    plan.contributions
+      .filter(
+        c =>
+          !production.has(c.file) &&
+          ['development', 'assets', 'views', 'locales', 'language-defaults'].includes(c.group)
+      )
+      .map(c => c.file)
+  );
+  const informational = ['FORM_RETAINED', 'POLICY_CHOICE', 'V4_DEPENDENCY', 'MERGE_DIRECTIVE', 'SHARED_DEPENDENCY'];
+  const issues = plan.findings
+    .filter(
+      f =>
+        !informational.includes(f.code) &&
+        !(scoped && independent.has(f.file) && !f.scope && !['SECRET_REVIEW', 'UNSAFE_SOURCE'].includes(f.code))
+    )
+    .map(f => f.code + ' ' + f.file);
+  const covered = new Set([
+    ...plan.mergeOrder,
+    ...plan.registrations.flatMap(r => r.dependencies),
+    'package.json',
+    'Dockerfile',
+  ]);
+  for (const c of plan.contributions) {
+    if (covered.has(c.file)) continue;
+    if (
+      c.group === 'code' &&
+      ['assignment', 'call.mergeHookConfig', 'code'].includes(c.subject) &&
+      !/^(api|typescript)\//.test(c.file)
+    )
+      continue;
+    if (scoped && independent.has(c.file)) continue;
+    issues.push('UNSUPPORTED_' + c.group.toUpperCase() + ' ' + c.file);
+  }
+  for (const { choice } of choices) if (choice.action !== 'drop-form') issues.push('MANUAL_DECISION_REVIEW');
+  if (plan.unresolvedRegistrations.length) issues.push('UNRESOLVED_FORMS');
+  if (plan.operations.some(o => o.action === 'conflict')) issues.push('FILE_CONFLICT');
+  if (plan.dependencies.some(d => d.section !== 'dependencies' || d.file !== 'package.json'))
+    issues.push('DEPENDENCY_REVIEW');
+  return [...new Set(issues)];
+}
+
+export function effectiveConfig(core: Runtime, config: Config) {
+  const result: Record<string, any> = { ...core.Config };
+  for (const [key, value] of Object.entries(config)) {
+    if (!object(value) || !Object.hasOwn(core.Config, key)) throw new Blocked('CONFIG_REVIEW ' + key);
+    result[key] = core.mergeRedboxConfig(key, result[key], value);
+  }
+  return result;
+}
+
+export async function verifyForms(
+  core: Runtime,
+  forms: Record<string, MigratedWorkflowForm['form']>,
+  merged: Record<string, any>
+) {
+  const { consoleLogger } = require('@researchdatabox/sails-ng-common');
+  const offline = core.buildOfflineLookupInventory(
+    merged.vocab ?? {},
+    [...Object.keys(seeds.vocabularies), ...(merged.vocab?.bootstrapRvaImports === false ? [] : seeds.rvaRefs)],
+    { namedQueries: merged.namedQuery, bootstrapDefinitions: seeds.namedQueries }
+  );
+  for (const [id, form] of Object.entries(forms)) {
+    try {
+      await core.migrateFormConfigVerify(form, consoleLogger, {
+        offline,
+        reusableFormDefs: merged.reusableFormDefinitions,
+      });
+    } catch {
+      throw new Blocked('FORM_VERIFICATION ' + id);
+    }
+  }
+}
+
+function configOf(review: Review, core: Runtime) {
+  const { plan, effective, owned } = review;
+  const config = dictionary();
+  visitValues(effective, (keys, value) => {
+    if (['_delete', '_dontMerge'].includes(keys.at(-1)!) || value === undefined) throw new Blocked('UNRESOLVED_MERGE');
+  });
+  const keys = new Set([...Object.keys(owned), ...plan.configRegistrations.map(c => c.scope[0])]);
+  for (const key of keys) {
+    if (key === 'form' || key === 'forms') continue;
+    const value = effective[key];
+    if (!object(value) || !Object.hasOwn(core.Config, key)) throw new Blocked('CONFIG_REVIEW ' + key);
+    config[key] = structuredClone(value);
+  }
+  // v4 replaces at every depth. Replace the complete, reconstructed sibling
+  // at the top level so the loader cannot merge an old array tail back in.
+  for (const item of plan.contributions)
+    for (const [key, property, ...tail] of item.replacedPaths ?? []) {
+      const layer = config[key];
+      if (!object(layer) || !property) continue;
+      if (!Object.hasOwn(layer, property)) {
+        if (lookup(core.Config as unknown as Config, [key, property, ...tail]) !== undefined)
+          throw new Blocked('DELETE_REVIEW ' + key);
+        continue;
+      }
+      const previous = Array.isArray(layer._dontMerge) ? layer._dontMerge : [];
+      layer._dontMerge = [...new Set([...previous, property])];
+    }
+  // A service in the scaffold (notably ExampleService) is not a runtime
+  // provider. Resolve only methods actually exported by the core registry.
+  visitValues(config, (keys, value) => {
+    const key = keys.at(-1);
+    if (key !== 'function' && key !== 'fnName') return;
+    const match = typeof value === 'string' && /^(?:sails\.services\.)?([\w$]+)\.([\w$]+)$/.exec(value);
+    if (!match) throw new Blocked('DYNAMIC_REFERENCE');
+    const name = Object.keys(core.ServiceExports).find(n => n.toLowerCase() === match[1].toLowerCase());
+    try {
+      if (!name) throw Error();
+      const service = Reflect.get(core.ServiceExports, name);
+      if (!Object.hasOwn(service, match[2]) || typeof service[match[2]] !== 'function') throw Error();
+    } catch {
+      throw new Blocked(key === 'fnName' ? 'MISSING_JOB' : 'MISSING_TRIGGER');
+    }
+  });
+  const merged = effectiveConfig(core, config);
+  for (const key of Object.keys(config)) {
+    const expected = effective[key] as Config;
+    for (const [name, value] of Object.entries(expected)) {
+      if (!isEqual(merged[key][name], value)) throw new Blocked('CONFIG_PARITY ' + key + '.' + name);
+    }
+  }
+  return { config, merged };
+}
+
+export async function convert(review: Review) {
+  const { plan, effective } = review;
+  const core: Runtime = require('@researchdatabox/redbox-core');
+  const common = require('@researchdatabox/sails-ng-common');
+  const records = new Set(
+    Object.values(common)
+      .filter((v): v is Function => typeof v === 'function' && v.prototype)
+      .map(v => v.prototype)
+  );
+  const { config, merged } = configOf(review, core);
+  const files = new Map<string, string>();
+  const forms = new Map<string, MigratedWorkflowForm & { overrides: MigrationOverrides }>();
+  const imports: string[] = [],
+    entries: string[] = [];
+  for (const { id, core: alias } of plan.registrations) {
+    if (alias) {
+      if (!Object.hasOwn(core.FormConfigExports, id)) throw new Blocked('MISSING_CORE_FORM ' + id);
+      if (lookup(effective, ['form', 'forms', id]) || lookup(effective, ['forms', id]))
+        throw new Blocked('CORE_FORM_OVERRIDE ' + id);
+      entries.push(JSON.stringify(id) + ': CoreForms[' + JSON.stringify(id) + ']');
+      continue;
+    }
+    const raw = lookup(effective, ['form', 'forms', id]) ?? lookup(effective, ['forms', id]);
+    if (!object(raw)) throw new Blocked('FORM_REVIEW ' + id);
+    const visitor = new core.MigrationV4ToV5FormConfigVisitor(common.consoleLogger);
+    const override = plan.overrides.find(i => i.file === id + '.json');
+    const parsed = core.MigrationOverridesSchema.safeParse(
+      override ? readJson(path.join(plan.out, 'overrides', override.file)) : { version: 1 }
+    );
+    if (!parsed.success) throw Error('Invalid migration override for ' + id);
+    const overrides = parsed.data;
+    if (Object.keys(overrides.validationOverrides ?? {}).length) throw new Blocked('MANUAL_VALIDATION ' + id);
+    visitor.overrides = overrides;
+    const form = await visitor.start({ data: { ...raw, name: id } }).catch(() => {
+      if (visitor.accessBlocks.length) throw new Blocked('EDIT_ACCESS ' + id + ' ' + visitor.accessBlocks.join(', '));
+      throw new Blocked('FORM_CONVERSION ' + id);
+    });
+    form.name = id;
+    const variable = 'form' + forms.size;
+    imports.push('import ' + variable + " from './" + id + "';");
+    entries.push(JSON.stringify(id) + ': ' + variable);
+    forms.set(id, { form, graph: visitor.graph, overrides });
+  }
+  const linked = new Set<string>();
+  for (const [owner, stages] of Object.entries(merged.workflow ?? {})) {
+    if (Array.isArray(stages)) throw new Blocked('WORKFLOW_SHAPE ' + owner);
+    const steps = Object.entries(stages as Record<string, any>).map(([key, stage]) => ({
+      name: key,
+      config: stage.config,
+    }));
+    if (steps.some(step => !step.config?.form || step.config.workflow?.stage !== step.name))
+      throw new Blocked('WORKFLOW_SHAPE ' + owner);
+    const members = [...new Set(steps.map(s => s.config.form))].flatMap(id => {
+      const member = forms.get(id);
+      if (!member) {
+        if (!plan.registrations.some(r => r.core && r.id === id)) throw new Blocked('MISSING_WORKFLOW_FORM ' + owner);
+        return [];
+      }
+      if (linked.has(id)) throw new Blocked('SHARED_WORKFLOW_FORM ' + id);
+      linked.add(id);
+      return [member];
+    });
+    if (!merged.recordtype?.[owner]) throw new Blocked('MISSING_RECORDTYPE ' + owner);
+    try {
+      core.linkMigrationWorkflow(members, steps, merged.recordtype?.[owner]?.recordValidation?.operations ?? {});
+    } catch {
+      throw new Blocked('WORKFLOW_LINK ' + owner);
+    }
+  }
+  const summary = [];
+  const emitted: Record<string, MigratedWorkflowForm['form']> = Object.create(null);
+  for (const [id, { form, graph, overrides }] of forms) {
+    const report = core.migrationReport(graph, overrides, true);
+    const rules = report.rules.map(({ id, status, weakensValidation }) => ({ id, status, weakensValidation }));
+    const gap = rules.find(r => r.weakensValidation || r.status === 'unsupported' || r.status === 'best-effort');
+    if (gap) throw new Blocked('RULE_REVIEW ' + id + ' ' + gap.id);
+    assertJsonSafe(form, records);
+    emitted[id] = JSON.parse(json(form));
+    const source = core.emitMigration(emitted[id], true);
+    files.set('src/form-config/' + id + '.ts', source);
+    summary.push({
+      id,
+      hash: hash(source),
+      rules,
+      warnings: report.warnings.map(w => w.id),
+      fields: [...graph.fields.values()].map(({ path, shape, bindings }) => ({ path, shape, bindings })),
+    });
+  }
+  if (forms.size) files.set('src/form-config/_helpers.ts', core.migrationHelperSource);
+  await verifyForms(core, emitted, merged);
+  visitValues({ config, forms: emitted } as unknown as Config, (keys, value) => {
+    if (
+      credentialUrl(value) ||
+      headerPath(keys) ||
+      keys.some(k => sensitive.test(k) || ['__proto__', 'constructor', 'prototype'].includes(k))
+    ) {
+      throw new Blocked('UNSAFE_CONFIGURATION');
+    }
+  });
+  if (plan.registrations.some(r => r.core))
+    imports.push("import { FormConfigExports as CoreForms } from '@researchdatabox/redbox-core';");
+  files.set(
+    'src/form-config/index.ts',
+    [...imports, 'export const FormConfigExports = { ' + entries.join(', ') + ' };', ''].join('\n')
+  );
+  const configKeys = Object.keys(config);
+  const header = configKeys.map((key, i) => {
+    const type = key === 'recordtype' ? 'RecordTypeConfig' : key === 'workflow' ? 'WorkflowConfig' : undefined;
+    const annotation =
+      type && !lookup(config, [key, '_dontMerge']) ? " satisfies import('@researchdatabox/redbox-core')." + type : '';
+    files.set('src/config/' + key + '.ts', 'export default ' + json(config[key]).trimEnd() + annotation + ';\n');
+    return 'import config' + i + " from './config/" + key + "';";
+  });
+  const hasForms = entries.length > 0;
+  const hasConfig = configKeys.length > 0;
+  if (hasForms) header.push("import { FormConfigExports } from './form-config';");
+  files.set(
+    'src/index.ts',
+    [
+      "import { defineRedboxHook } from '@researchdatabox/redbox-core';",
+      ...header,
+      'module.exports = defineRedboxHook({',
+      ...(hasConfig
+        ? [
+            '  registerRedboxConfig: () => ({ ' +
+              configKeys.map((k, i) => JSON.stringify(k) + ': config' + i).join(', ') +
+              ' }),',
+          ]
+        : []),
+      ...(hasForms
+        ? ['  registerRedboxFormConfigs: () => FormConfigExports,', '  additionalExports: { FormConfigExports },']
+        : []),
+      '});',
+      '',
+    ].join('\n')
+  );
+  const pkg = readJson(path.join(plan.to, 'package.json'));
+  pkg.sails = { isHook: true, hookName: plan.identity.hookName, hasConfig, hasFormConfigs: hasForms };
+  pkg.dependencies = Object.fromEntries(plan.dependencies.map(d => [d.name, d.version]));
+  files.set('package.json', json(migrateHookDependencyContract(pkg, plan.redboxCoreVersion)));
+  for (const integration of [false, true]) {
+    const target = integration ? 'integration/hook-registration' : 'unit/index';
+    const specifier = integration ? pkg.name : '../../dist/index.js';
+    files.set(
+      'test/' + target + '.test.ts',
+      [
+        '/// <reference types="mocha" />',
+        "import { strict as assert } from 'node:assert';",
+        "describe('Migrated hook', () => {",
+        "  it('registers the reviewed configuration and forms', () => {",
+        '    const hook = require(' + JSON.stringify(specifier) + ');',
+        '    assert.deepEqual(Object.keys(hook.registerRedboxConfig?.() ?? {}), ' + JSON.stringify(configKeys) + ');',
+        '    assert.deepEqual(Object.keys(hook.registerRedboxFormConfigs?.() ?? {}), ' +
+          JSON.stringify(plan.registrations.map(r => r.id)) +
+          ');',
+        ...(integration
+          ? [
+              ...plan.registrations.map(
+                r => "    assert.ok(require(process.cwd() + '/api/form-config').forms[" + JSON.stringify(r.id) + ']);'
+              ),
+              ...plan.configRegistrations
+                .filter(r => ['workflow', 'recordtype'].includes(r.registry))
+                .map(
+                  r =>
+                    '    assert.ok((globalThis as any).sails.config.' + r.registry + '[' + JSON.stringify(r.id) + ']);'
+                ),
+            ]
+          : []),
+        '  });',
+        '});',
+        '',
+      ].join('\n')
+    );
+  }
+  return { files, summary, config, emitted };
+}

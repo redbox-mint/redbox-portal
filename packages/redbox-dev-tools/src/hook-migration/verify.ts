@@ -1,0 +1,146 @@
+import * as fs from 'node:fs';
+import { randomUUID } from 'node:crypto';
+import * as path from 'node:path';
+import { spawnSync } from 'node:child_process';
+import { isEqual } from 'lodash';
+import { checkHookDependencies } from '../hook-dependencies';
+import { isExactVersion } from '../templates/hook-archetype';
+import { checkSummary, reviewed } from './apply';
+import { Blocked, blockers, convert, effectiveConfig, Runtime, verifyForms } from './convert';
+import { hash, inventory, readJson, safePath } from './files';
+import { credentialUrl, sensitive } from './static-config';
+import { lockPath } from './transaction';
+
+function npm(cwd: string, args: string[], project?: string) {
+  const result = spawnSync('npm', args, {
+    cwd,
+    encoding: 'utf8',
+    timeout: project ? 900000 : 180000,
+    maxBuffer: 8 * 1024 * 1024,
+    env: {
+      ...process.env,
+      ...(project ? { COMPOSE_PROJECT_NAME: project } : {}),
+      LOAD_DEFAULT_FORMS: 'false',
+      NODE_ENV: 'development',
+    },
+  });
+  if (result.status !== 0) throw new Blocked('CHECK_FAILED npm ' + args.join(' '));
+  return result.stdout;
+}
+
+export async function verify(file: string, scoped: boolean, integration: boolean) {
+  const { review, manifest, applied } = reviewed(file);
+  const { plan } = review;
+  const { to, out } = plan;
+  if (!manifest || !applied) throw new Blocked('Run migrate-hook apply --plan ' + JSON.stringify(file));
+  if (fs.existsSync(lockPath(to)) || fs.existsSync(path.join(out, 'journal.json')))
+    throw new Blocked('APPLY_IN_PROGRESS');
+  checkSummary(out, manifest);
+  const issues = blockers(review, scoped);
+  if (issues.length) throw new Blocked(issues.join('\n'));
+  const pkg = readJson(path.join(to, 'package.json'));
+  if (
+    checkHookDependencies(to).length ||
+    ['dependencies', 'devDependencies', 'peerDependencies'].some(section =>
+      Object.values(pkg[section] ?? {}).some(v => typeof v !== 'string' || !isExactVersion(v))
+    )
+  )
+    throw new Blocked('DEPENDENCY_CONTRACT');
+  for (const name of ['redbox-core', 'redbox-dev-tools']) {
+    const dep = '@researchdatabox/' + name;
+    const location = path.join(to, 'node_modules', dep, 'package.json');
+    if (
+      !fs.existsSync(location) ||
+      JSON.parse(fs.readFileSync(location, 'utf8')).version !== pkg.devDependencies[dep]
+    ) {
+      throw new Blocked(
+        'Install ' +
+          dep +
+          '@' +
+          pkg.devDependencies[dep] +
+          ' with cd ' +
+          JSON.stringify(to) +
+          ' && npm install --ignore-scripts'
+      );
+    }
+  }
+  const expected = await convert(review);
+  for (const [name, source] of expected.files) {
+    if (manifest.files[name]?.hash !== hash(source)) throw new Blocked('GENERATED_FILE_MISMATCH ' + name);
+  }
+  // Never follow a pre-existing dist tree or compile over human work.
+  const build = fs.mkdtempSync(path.join(out, '.verify-'));
+  try {
+    for (const input of inventory(to, new Set(['.npmrc']))) {
+      if (!input.hash) continue;
+      const target = path.join(build, input.file);
+      fs.mkdirSync(path.dirname(target), { recursive: true });
+      fs.copyFileSync(safePath(path.join(to, input.file)), target);
+    }
+    fs.symlinkSync(path.join(to, 'node_modules'), path.join(build, 'node_modules'), 'dir');
+    npm(build, ['run', 'compile']);
+    npm(build, ['run', 'test:unit']);
+    const hook = require(path.join(build, 'dist/index.js'));
+    const permitted = ['registerRedboxConfig', 'registerRedboxFormConfigs', 'registerFormConfig'];
+    for (const key of Object.keys(hook))
+      if (key.startsWith('register') && !permitted.includes(key)) throw new Blocked('UNEXPECTED_REGISTRATION');
+    const config = hook.registerRedboxConfig?.() ?? {};
+    const forms = hook.registerRedboxFormConfigs?.() ?? {};
+    if (
+      pkg.sails.hasConfig !== !!hook.registerRedboxConfig ||
+      pkg.sails.hasFormConfigs !== !!hook.registerRedboxFormConfigs ||
+      !isEqual(config, expected.config) ||
+      !isEqual(forms, hook.FormConfigExports ?? {}) ||
+      !isEqual(forms, hook.registerFormConfig?.() ?? {}) ||
+      !isEqual(
+        Object.keys(forms),
+        plan.registrations.map(r => r.id)
+      )
+    )
+      throw new Blocked('REGISTRATION_MISMATCH');
+    for (const [id, form] of Object.entries(expected.emitted))
+      if (!isEqual(forms[id], form)) throw new Blocked('FORM_MISMATCH ' + id);
+    const core: Runtime = require('@researchdatabox/redbox-core');
+    await verifyForms(core, forms, effectiveConfig(core, config));
+    const [pack] = JSON.parse(npm(build, ['pack', '--dry-run', '--ignore-scripts', '--json']));
+    const names: string[] = pack.files.map((entry: { path: string }) => entry.path);
+    if (
+      !names.includes('dist/index.js') ||
+      names.some(
+        n =>
+          /(^|\/)(?:(?:support|legacy-form-config|test|review)\/|\.env|\.npmrc|Example(Service|Controller)|manifest\.json|plan\.json)/i.test(
+            n
+          ) || /\.(pem|key|p12|scss)$/i.test(n)
+      )
+    )
+      throw new Blocked('PACKAGE_CONTENTS');
+    for (const name of names) {
+      if (!/\.(?:js|json|hbs|ejs|css|html|md)$/i.test(name)) continue;
+      const source = fs.readFileSync(safePath(path.join(build, name)), 'utf8');
+      if (
+        credentialUrl(source) ||
+        /BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY/.test(source) ||
+        [...source.matchAll(/["']?([\w.-]{1,120})["']?\s*[:=]\s*["']([^"'\n]+)["']/g)].some(([, key]) =>
+          sensitive.test(key)
+        )
+      ) {
+        throw new Blocked('PACKAGE_SECRET_REVIEW ' + name);
+      }
+    }
+    if (integration) {
+      const project = 'migration-' + randomUUID();
+      try {
+        npm(build, ['run', 'test:integration:mocha'], project);
+      } finally {
+        npm(build, ['run', 'test:integration:mocha:clean'], project);
+      }
+    }
+  } catch (error) {
+    if (error instanceof Blocked) throw error;
+    if ((error as NodeJS.ErrnoException).code?.startsWith('E')) throw error;
+    throw new Blocked('REGISTRATION_OR_PACKAGE_CHECK_FAILED');
+  } finally {
+    fs.rmSync(build, { recursive: true, force: true });
+  }
+  if (!reviewed(file).applied) throw new Blocked('STALE_RESULT');
+}

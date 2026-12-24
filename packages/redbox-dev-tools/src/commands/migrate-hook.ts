@@ -3,8 +3,10 @@ import type { PlanOptions } from '../hook-migration/plan';
 import { publish } from '../hook-migration/files';
 
 export function registerHookMigration(program: Command) {
-  program.command('migrate-hook').description('Review a v4 hook migration')
-    .command('plan').description('Discover contributions without executing hook code')
+  const migration = program.command('migrate-hook').description('Plan, apply and verify a static v4 hook migration');
+  migration
+    .command('plan')
+    .description('Discover contributions without executing hook code')
     .requiredOption('--from <path>', 'Legacy hook')
     .requiredOption('--to <path>', 'Standard v5 scaffold')
     .requiredOption('--out <path>', 'Private review directory')
@@ -24,4 +26,79 @@ export function registerHookMigration(program: Command) {
         process.exitCode = 1;
       }
     });
+  for (const operation of ['apply', 'verify']) {
+    const command = migration
+      .command(operation)
+      .description(
+        operation === 'apply'
+          ? 'Stage and publish reviewed static configuration, linked forms and package registrations'
+          : 'Build and test the reviewed v5 hook with its installed dependencies'
+      );
+    if (operation === 'verify')
+      command.option('--integration', 'Run the generated disposable Docker Compose integration suite');
+    command
+      .requiredOption('--plan <path>', 'Private plan.json from migrate-hook plan')
+      .option('--only <groups...>', 'Select the config group (includes linked forms and packaging)')
+      .option('--json', 'Print machine-readable check status')
+      .action(async (options: { plan: string; only?: string[]; json?: boolean; integration?: boolean }) => {
+        const { Blocked }: typeof import('../hook-migration/convert') = require('../hook-migration/convert');
+        const dryRun = !!program.opts().dryRun;
+        const result = {
+          operation,
+          applied: [] as string[],
+          changes: [] as string[],
+          issues: [] as string[],
+          hook: 'untested',
+          runtime: 'untested',
+          code: 'unsupported',
+          presentation: 'untested',
+          data: 'untested',
+          readiness: 'untested',
+          next: '',
+        };
+        // Core visitors can print legacy values. Keep them out of CI output and private reports.
+        const original = { ...console };
+        try {
+          for (const level of ['log', 'warn', 'debug', 'info', 'error'] as const) console[level] = () => {};
+          if (options.only?.some(name => name !== 'config'))
+            throw new Blocked('Unsupported group. Available group is config.');
+          if (operation === 'apply') {
+            const { apply }: typeof import('../hook-migration/apply') = require('../hook-migration/apply');
+            result.changes = await apply(options.plan, !!options.only, dryRun);
+            if (!dryRun) result.applied.push('config');
+            result.next =
+              'redbox-dev-tools migrate-hook ' +
+              (dryRun ? 'apply' : 'verify') +
+              ' --plan ' +
+              JSON.stringify(options.plan) +
+              (options.only ? ' --only config' : '');
+          } else {
+            if (dryRun) throw new Error('verify does not support --dry-run');
+            const { verify }: typeof import('../hook-migration/verify') = require('../hook-migration/verify');
+            await verify(options.plan, !!options.only, !!options.integration);
+            result.hook = 'verified (config)';
+            if (options.integration) result.runtime = 'registration tests passed';
+            else
+              result.next =
+                'redbox-dev-tools migrate-hook verify --plan ' +
+                JSON.stringify(options.plan) +
+                ' --integration' +
+                (options.only ? ' --only config' : '');
+          }
+        } catch (error) {
+          process.exitCode = error instanceof Blocked ? 2 : 1;
+          result.issues = error instanceof Error ? error.message.split('\n') : ['Migration failed'];
+          if (operation === 'verify') result.hook = 'failed';
+        } finally {
+          Object.assign(console, original);
+        }
+        process.stdout.write(
+          options.json
+            ? JSON.stringify(result) + '\n'
+            : Object.entries(result)
+                .map(([key, value]) => key + ' ' + (Array.isArray(value) ? value.join('\n') : value))
+                .join('\n') + '\n'
+        );
+      });
+  }
 }

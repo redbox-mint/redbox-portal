@@ -399,3 +399,84 @@ with findings. Invalid inputs and I/O errors exit 1. Planning uses JSON and lite
 CommonJS exports and fingerprints of known values. Runtime expressions, dynamic
 patches and compiled registrations still need verification. This command only
 plans changes. Keep the review directory outside both hooks and out of Git.
+
+### Apply and verify a configuration-driven hook
+
+Use Node 24 and install the released CLI with its matching core. Run
+`redbox-dev-tools migrate-hook --help` to see the subcommands. The version
+passed to `init --core-version` must equal the CLI's installed core version.
+Keep the original package name and supply the original `sails.hookName` with
+`--hook-name` when they differ. A scoped name such as `@org/client` works too.
+
+The `config` group includes the package, linked workflow forms, registration
+functions and their tests. Those files change together. The converter accepts
+literal data and never imports legacy modules. It blocks custom lifecycle code,
+ambiguous collisions, unresolved lookups, manual replacements and unsupported
+form rules. Port those separately. For a hook with independent development or
+presentation files use `--only config` on both apply and verify. This scope
+does not verify those files, data compatibility or production readiness.
+
+#### Worked example
+
+Make a disposable v4 fixture in a new parent directory. Its field is visible in
+both modes in v4 but marked as needing edit access. The first apply should stop.
+
+```sh
+mkdir -p v4/config
+echo '{"name":"sails-hook-example","sails":{"isHook":true,"hookName":"example"}}' > v4/package.json
+echo "ConfigService.mergeHookConfig('example', sails.config);" > v4/index.js
+cat > v4/config/form.js <<'JS'
+exports.form = { forms: { intake: { fields: [
+  { class: 'TextField', needsEditAccess: true, definition: { name: 'title', required: true } }
+] } } };
+JS
+redbox-dev-tools init sails-hook-example --hook-name example --directory v5
+redbox-dev-tools migrate-hook plan --from v4 --to v5 --out review
+redbox-dev-tools migrate-hook apply --plan review/plan.json
+```
+
+If the field should be visible only while editing, record that choice against
+its original field path. Otherwise leave the blocker open for a manual port.
+
+```sh
+mkdir -p review/overrides
+echo '{"version":1,"editOnly":["/fields/0"]}' > review/overrides/intake.json
+redbox-dev-tools migrate-hook plan --from v4 --to v5 --out review
+redbox-dev-tools migrate-hook apply --plan review/plan.json
+(cd v5 && npm install --ignore-scripts)
+redbox-dev-tools migrate-hook verify --plan review/plan.json
+```
+
+The private summary records field paths and bindings. The manifest records
+output hashes and modes. Keep both beside the reviewed plan. Use `--json` in CI.
+Exit 0 means the requested scope passed, 1 means invalid input or a tool error,
+and 2 means a blocker or an incomplete check. Verification runs the generated
+hook's build and tests with its installed dependencies in a temporary copy,
+then checks registrations, loader merges, edit and view construction, lookups
+and npm package contents. Only verify trusted v5 dependencies and test code.
+Add `--integration` for the generated Docker Compose registration tests. Use
+a disposable Docker environment with ports 1500, 27017 and 8983 available.
+Test actual save permissions and production startup separately.
+
+#### Troubleshooting and history
+
+* For stale plans, regenerate the plan with the same arguments and inspect
+  changes before applying. Keep decisions and overrides outside both hooks.
+  A changed input invalidates old evidence. Never edit plan.json by hand.
+* For an edited output, compare the file with the last reviewed version and
+  reconcile it manually. Generate into a fresh sibling if needed. Keep the
+  original manifest until all generated files have been accounted for.
+* For an interrupted apply, stop competing writers. Check the PID in the
+  sibling .redbox-apply-*.lock file. Inspect review/journal.json and its
+  private staging directory. Compare each target with the recorded before and
+  after hashes before restoring backups. Preserve any intervening edits.
+  Archive the journal and clear the lock only after recovery.
+* For a worktree created with --no-checkout, Git initially stages deletion of
+  the whole v4 tree. After verification, explicitly stage reviewed changes.
+  Run `git -C v5 diff --cached --name-status` and reconcile every deletion,
+  including licence, CI and support files. The CLI never stages or commits.
+* Keep production seeds in bootstrap-data and local fixtures in
+  support/bootstrap-data. The development and integration containers overlay
+  fixtures at startup. Production images generate shims while building.
+  Check a production lift with LOAD_DEFAULT_FORMS=false and REGENERATE_SHIMS
+  unset, without redbox-hook-dev.

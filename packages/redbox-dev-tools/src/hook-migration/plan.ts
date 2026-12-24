@@ -1,3 +1,4 @@
+import { examples, loadManifest, registryFiles } from './manifest';
 import { spawnSync } from 'node:child_process';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
@@ -117,8 +118,11 @@ export function planMigration(options: PlanOptions) {
   separate(...roots, out);
   const decisionPath = safePath(options.decisions ?? path.join(out, 'decisions.json'));
   const envPath = options.envNames && safePath(options.envNames);
-  const outputs = ['plan.json', 'plan.md', 'decisions.schema.json', 'decisions.md'].map(name => path.join(out, name));
+  const outputs = ['plan.json', 'plan.md', 'decisions.schema.json', 'decisions.md', 'manifest.json', 'summary.json', 'journal.json'].map(name => path.join(out, name));
   separate(...roots, decisionPath, ...outputs, ...(envPath ? [envPath] : []));
+  const manifest = loadManifest(out, from, to);
+  const overridesRoot = safePath(path.join(out, 'overrides'));
+  const overrides = fs.existsSync(overridesRoot) ? inventory(overridesRoot) : [];
   const source = hook(from), target = hook(to);
   const inputs = inventory(from), destinations = inventory(to, new Set(['.npmrc']));
   if (source.name !== target.name || !inputs.some(i => i.hash && i.file === (source.main ?? 'index.js').replace(/^\.\//, ''))
@@ -130,11 +134,15 @@ export function planMigration(options: PlanOptions) {
   const report: Report = (file, code, line = 1, subject, scope) => findings.push({ file, code, line, subject, scope });
   if (target.devDependencies?.['@researchdatabox/redbox-dev-tools'] !== versions.redboxDevToolsVersion) report('package.json', 'TEMPLATE_VERSION_UNKNOWN');
   if (registryVersion !== coreVersion) report('package.json', 'CORE_REGISTRY_VERSION_MISMATCH');
-  if (source.sails.hookName && source.sails.hookName !== target.sails.hookName) report('package.json', 'HOOK_NAME_CHANGE');
+  if ((source.sails.hookName ?? source.name) !== target.sails.hookName) report('package.json', 'HOOK_NAME_CHANGE');
   const expected = starterHashes(renderArchetype({ cwd: to, packageName: target.name, hookName: target.sails.hookName,
     description: target.description, coreVersion }));
   const recorded = destinations.some(i => i.file === starterFile && i.hash) ? readJson(path.join(to, starterFile)) : undefined;
   const data = discover(from, inputs, report);
+  const entry = fs.readFileSync(safePath(path.join(from, data.entryFile!)), 'utf8').trim();
+  // Only an empty entry point or the isolated, conventional merge is static.
+  const staticEntry = /^(?:module\.exports\s*=\s*\{\s*\}|ConfigService\.mergeHookConfig\(\s*['"][\w@./-]+['"]\s*,\s*sails\.config\s*\))?\s*;?$/.test(entry);
+
   const accesses = [...data.accesses];
   const effective = dictionary();
   // A replacement can shadow an environment value even when the resulting
@@ -414,7 +422,10 @@ export function planMigration(options: PlanOptions) {
     }
   }
   includeLinkedForms();
-  const fingerprint = hash(json({ versions, registryVersion, seeds, stockArrays, stockRegistries, inputs, destinations, baseHash, baseVersion, envNames }));
+  // Contribution evidence survives publication. The reviewed plan separately
+  // binds the original destination state and the external ownership manifest.
+  const destinationHash = hash(json(destinations));
+  const fingerprint = hash(json({ versions, registryVersion, seeds, stockArrays, stockRegistries, inputs, overrides, baseHash, baseVersion, envNames }));
   const exists = fs.existsSync(decisionPath);
   if (!exists && options.decisions) throw Error('Missing decisions file');
   const parsed = schema.safeParse(exists ? readJson(decisionPath) : empty);
@@ -559,14 +570,32 @@ export function planMigration(options: PlanOptions) {
   const draftFile = 'src/form-config/default-1.0-draft.ts';
   targets.add(registryFile);
   if (required.has(stockDraft) || registeredIds.has(stockDraft)) targets.add(draftFile);
+  const generated = manifest?.files ?? {};
+  for (const file of registryFiles) targets.add(file);
+  for (const { id, core } of registrations) {
+    if (!/^[a-zA-Z0-9_-][\w.-]*$/.test(id) || ['index', '_helpers'].includes(id.toLowerCase())) {
+      report('config', 'INVALID_FORM_ID');
+    } else if (!core) targets.add('src/form-config/' + id + '.ts');
+  }
+  if (registrations.some(r => !r.core)) targets.add('src/form-config/_helpers.ts');
+  if (new Set([...targets].map(t => t.toLowerCase())).size !== targets.size) report('config', 'DESTINATION_CONFLICT');
+  for (const override of overrides) {
+    if (override.excluded || !registrations.some(r => !r.core && override.file === r.id + '.json')) throw Error('Invalid form override path');
+  }
   const trustedVersion = target.devDependencies?.['@researchdatabox/redbox-dev-tools'] === versions.redboxDevToolsVersion &&
     (!recorded || (recorded.redboxDevToolsVersion === versions.redboxDevToolsVersion && recorded.redboxCoreVersion === coreVersion));
   const operations = destinations.map(item => {
+    if (Object.hasOwn(generated, item.file)) {
+      const previous = generated[item.file];
+      const changed = !previous || previous.hash !== item.hash || previous.mode !== item.mode;
+      if (changed) report(item.file, 'EDITED_OUTPUT');
+      return { file: item.file, action: changed ? 'conflict' : targets.has(item.file) ? 'replace' : 'remove', group: 'config' };
+    }
     const starter = Object.hasOwn(expected, item.file);
     const modified = starter && (!trustedVersion || expected[item.file] !== item.hash || (recorded && recorded.files?.[item.file] !== expected[item.file]));
-    const example = /Example(Service|Controller)/.test(item.file) ||
+    const example = examples.includes(item.file) ||
       (item.file === draftFile && dropped.has(stockDraft));
-    const registration = /^(src\/(index|api\/(services|controllers)\/index)|test\/(unit\/index|integration\/hook-registration)\.test)\.ts$/.test(item.file);
+    const registration = registryFiles.includes(item.file);
     if (modified) report(item.file, 'MODIFIED_STARTER');
     if (item.excluded === 'symlink or special file') report(item.file, 'UNSAFE_DESTINATION');
     if (!starter && targets.has(item.file)) report(item.file, 'DESTINATION_CONFLICT');
@@ -574,9 +603,10 @@ export function planMigration(options: PlanOptions) {
       : example && starter && !targets.has(item.file) ? 'remove' : registration || targets.has(item.file) ? 'replace' : 'unchanged';
     return { file: item.file, action, group: item.file.split('/')[0] };
   });
-  for (const file of new Set([...targets, ...Object.keys(expected)])) {
+  for (const file of new Set([...targets, ...Object.keys(expected), ...Object.keys(generated)])) {
     if (destinations.some(i => i.file === file)) continue;
-    if (Object.hasOwn(expected, file)) {
+    if (generated[file] === null && !targets.has(file)) continue;
+    if (generated[file] || (Object.hasOwn(expected, file) && generated[file] !== null)) {
       report(file, 'MISSING_STARTER');
       operations.push({ file, action: 'conflict', group: file.split('/')[0] });
       continue;
@@ -601,6 +631,7 @@ export function planMigration(options: PlanOptions) {
     draftOp.action = registryOp.action = 'conflict';
     report(registryFile, 'FORM_REGISTRY_CONFLICT');
   }
+  for (const operation of operations) if (operation.action !== 'unchanged') operation.group = 'config';
   const competitors = collisions(data.contributions);
   for (const id of competitors.keys()) {
     const scope: string[] = JSON.parse(id);
@@ -707,12 +738,18 @@ export function planMigration(options: PlanOptions) {
     if (stale) report(item.file, 'STALE_DECISION', item.line);
     return { id, action: choice.action, stale };
   });
-  const plan = { version: 1, registryVersion, identity: { name: source.name, hookName: source.sails.hookName ?? source.name }, ...versions, from, to, out, base, baseHash, baseVersion, envNames, fingerprint,
+  if (!staticEntry) report(data.entryFile!, 'UNSUPPORTED_ENTRY');
+  if (!/^[\w@./-]+$/.test(source.sails.hookName ?? source.name)) report('package.json', 'INVALID_HOOK_NAME');
+  for (const input of inputs) if (input.excluded === 'symlink or special file') report(input.file, 'UNSAFE_SOURCE');
+  const plan = { version: 2, destinationHash, decisionPath, envPath, snapshot: options.v4BaseVersion, overrides,
+    manifestHash: hash(json(manifest ?? null)), registryVersion, identity: { name: source.name, hookName: source.sails.hookName ?? source.name }, ...versions, from, to, out, base, baseHash, baseVersion, envNames, fingerprint,
     decisionHash: hash(json(parsed.data)), decisions, inputs, destinations, contributions, operations,
     findings, fields, retention, registrations, configRegistrations, unresolvedRegistrations, dependencies: data.dependencies, mergeOrder: data.order,
     knownConfig: comparison(effective), status: { hook: 'untested', data: 'untested', readiness: 'untested' } };
   const markdown = ['# Static hook migration plan', '', 'Hook, data and readiness checks remain untested.',
     'Review base dependencies and secrets first, then resolve config, form and runtime findings.',
+    'The config group publishes configuration, forms, package metadata, registrations and their tests together.',
+    'Custom code, runtime comparisons, existing records and operational readiness remain unverified.',
     ...findings.map(f => '- ' + f.code + ' ' + f.file + ':' + f.line + ' ' + (f.subject ?? '')),
     '## Proposed files', ...operations.map(o => '- ' + o.group + ' ' + o.action + ' ' + o.file),
     '## Contributions', ...contributions.map(c => '- ' + c.id + ' ' + c.file + ':' + c.line + ' ' + c.subject + ' ' + c.action + ' ' + (c.registration ?? '')),
@@ -721,13 +758,17 @@ export function planMigration(options: PlanOptions) {
     '## Registered forms', ...registrations.map(r => '- ' + r.id + ' ' + r.dependencies.join(', ') + ' ' + r.steps.join(', ')),
     '## Unresolved form registrations', ...unresolvedRegistrations.map(r => '- ' + r.id + ' ' + r.steps.join(', ')),
     '## Pending field mappings', ...fields.map(f => '- ' + f.form + ' ' + (f.path ?? 'unknown') + ' ' + f.shape),
-    'Edit decisions.json and rerun migrate-hook plan with the same arguments.', ''].join('\n');
+    'Edit decisions.json and rerun migrate-hook plan with the same arguments. Then run redbox-dev-tools migrate-hook apply --plan ' + JSON.stringify(path.join(out, 'plan.json')), ''].join('\n');
   const guide = ['# Review decisions', 'Copy the contribution id and evidence from plan.json. Choose one action.',
     'Use map with a core key, select with a competing source path, manual with an existing target path, or exclude with a reason.',
     'Inherited forms and the starter draft are retained by default. To drop an unused form, copy its retention id and evidence from plan.json and set choice.action to drop-form with a reason.',
     'FORM_DROP_REVIEW keeps the form registered. Resolve pending production lookups before requesting removal.',
+    'Only drop-form is applied automatically. Mapping, collision, manual and exclusion decisions require a reviewed static replacement.',
     'Decisions cannot waive verification. Recheck stale evidence before resubmitting.',
     'For field rules use overrides/<formId>.json in the migrate-form-config format.',
+    'EDIT_ACCESS blocks publication. For a reviewed edit-only field, use a version 1 override with editOnly containing its /fields/N path.',
+    'EDITED_OUTPUT means the generated hash or mode changed. Preserve your changes and compare a freshly generated sibling.',
+    'UNSUPPORTED_ENTRY requires a static snapshot. Never run an unknown entry point to produce a plan.',
     'For FORM_TARGET_UNKNOWN, manually port affected forms and check field order and role access for each step.',
     'For MISSING_V4_STOCK_BASE, supply the matching --v4-base definition or review a complete manual replacement. Replacing fields retains other form properties.',
     'For MISSING_V4_ARRAY_BASE, supply the matching --v4-base array or review a complete manual replacement. Index merges retain omitted options and later entries.',
@@ -740,6 +781,6 @@ export function planMigration(options: PlanOptions) {
     'Example decision with a manual target', json({ id: contributions[0].id, evidence: contributions[0].evidence,
       choice: { action: 'manual', target: 'src/index.ts' } }),
     'Available config keys', registry.join(', '), ''].join('\n');
-  return { plan, markdown, reports: { 'plan.json': json(plan), 'plan.md': markdown,
+  return { plan, markdown, production: data.production, effective, owned: data.config, choices: parsed.data.decisions, reports: { 'plan.json': json(plan), 'plan.md': markdown,
     'decisions.schema.json': json(z.toJSONSchema(schema)), 'decisions.md': guide, ...(!exists ? { 'decisions.json': json(empty) } : {}) } };
 }
