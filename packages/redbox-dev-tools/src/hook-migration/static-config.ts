@@ -28,7 +28,7 @@ export function literals(root: string, files: Set<string>, modules: Map<string, 
       const value = readJson(path.join(root, file));
       visitValues(value, (keys, child) => {
         if (unsafe.has(keys.at(-1)!)) throw Error('Unsafe JSON configuration key');
-        if (credentialUrl(child)) issue(file, 'SECRET_REVIEW', 1);
+        if (credentialUrl(child) || headerPath(keys)) issue(file, 'SECRET_REVIEW', 1);
         if (object(child)) Object.setPrototypeOf(child, null);
       });
       cache.set(file, value);
@@ -209,6 +209,11 @@ export function mergeV4(base: Config, source: Config, replaced?: (path: string[]
 }
 
 export const sensitive = /password|secret|token|(?:api|private|access)[_-]?key|(?:pw|pwd|pass|passphrase)$|credential/i;
+export const credentialHeader = /^(?:(?:proxy[-_]?)?authorization|(?:set[-_]?)?cookie2?|x[-_]?api[-_]?key)$/i;
+// Workflow authorization contains role lists, not HTTP credentials.
+export function headerPath(keys: string[]) {
+  return keys.some((key, i) => i > 0 && /headers$/i.test(keys[i - 1]) && credentialHeader.test(key));
+}
 // URLSearchParams decodes escaped parameter names before applying the same
 // credential policy used for object keys. Never include the URL in diagnostics.
 export function credentialUrl(value: Value) {
@@ -222,7 +227,7 @@ export function credentialUrl(value: Value) {
 export function comparison(config: Config) {
   const known: Record<string, string> = Object.create(null);
   visitValues(config, (keys, value) => {
-    if (value !== undefined && (!value || typeof value !== 'object') && !credentialUrl(value) && !keys.some(k => sensitive.test(k))) {
+    if (value !== undefined && (!value || typeof value !== 'object') && !credentialUrl(value) && !headerPath(keys) && !keys.some(k => sensitive.test(k))) {
       known[keys.join('.')] = hash(JSON.stringify(value));
     }
   });

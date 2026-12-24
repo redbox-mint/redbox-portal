@@ -18,7 +18,12 @@ function portalSeeds() {
     const slug = read('vocabularies', file).slug;
     if (typeof slug === 'string') vocabularies[slug] = file;
   }
-  return { namedQueries, reports: files('reports'), vocabularies, vocabularyFiles: files('vocabularies') };
+  // RVA imports have no local vocabulary JSON. These stock registry IDs
+  // supply the two ANZSRC 2020 slugs used by the v4 forms.
+  const imports = read('vocabularies', 'rva-imports.json').imports;
+  const rvaRefs = ['316', '317'].every(id => imports.some((entry: { rvaId: string }) => entry.rvaId === id))
+    ? ['anzsrc-2020-for', 'anzsrc-2020-seo'] : [];
+  return { namedQueries, rvaRefs, reports: files('reports'), vocabularies, vocabularyFiles: files('vocabularies') };
 }
 
 if (require.main === module) fs.writeFileSync(bundle, JSON.stringify(portalSeeds()) + '\n');

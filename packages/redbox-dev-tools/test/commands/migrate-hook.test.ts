@@ -1194,7 +1194,7 @@ describe('migrate-hook plan', function () {
     write('old/config/vocab.js', "exports.vocab={queries:{party:{resultObjectMapping:{label:'title'}}}};");
     const item = () => planMigration(options()).plan.configRegistrations.find(r => r.registry === 'vocab.queries')!;
     assert(item().reasons.includes('MISSING_V4_DEFINITION'));
-    write('base/config/vocab.js', "exports.vocab={queries:{party:{querySource:'solr',searchQuery:{searchCore:'main'},queryField:{type:'text',property:'title'}}}};");
+    write('base/config/vocab.js', "exports.vocab={queries:{party:{querySource:'solr',searchQuery:{searchCore:'main',baseQuery:'*:*'},queryField:{type:'text',property:'title'}}}};");
     assert.equal(item().action, 'propose');
   });
 
@@ -1212,6 +1212,50 @@ describe('migrate-hook plan', function () {
       assert(!plan.knownConfig['appmode.endpoint']);
       assert(plan.knownConfig['appmode.public']);
       assert(plan.contributions.find(c => c.file === 'config/endpoint.js' && c.subject === 'appmode')!.reasons.includes('SECRET_REVIEW'));
+      assert(!JSON.stringify(reports).includes('demo-sentinel'));
+    });
+  }
+
+  it('shares legacy lookup inference, including stock RVA imports and checkbox trees', () => {
+    write('old/legacy-form-config/draft.js', `module.exports={fields:[
+      {class:'ANDSVocab',definition:{vocabId:' missing ',options:[]}},
+      {class:'VocabField',definition:{vocabId:'anzsrc-2020-for'}},
+      {class:'TreeSelector',definition:{vocabId:'ignored',vocabRef:'anzsrc-2020-seo'}},
+      {class:'VocabField',definition:{options:[],vocabId:'ignored'}},
+      {class:'VocabField',definition:{sourceType:' NamedQuery ',queryId:' people '}}
+    ]};`);
+    const { plan } = planMigration(options());
+    assert.deepEqual(plan.fields.filter(f => f.form === 'draft').map(f => f.lookup?.id),
+      ['missing','anzsrc-2020-for','anzsrc-2020-seo',undefined,'people']);
+    const unknown = plan.findings.filter(f => f.code === 'VOCAB_UNKNOWN');
+    assert(unknown.length && unknown.every(f => JSON.stringify(f).includes('missing')));
+    for (const subject of ['form','workflow','recordtype']) {
+      assert(plan.contributions.find(c => c.subject === subject)!.reasons.includes('VOCAB_UNKNOWN'));
+    }
+    write('old/config/vocab.js', 'exports.vocab={bootstrapRvaImports:false};');
+    assert(planMigration(options()).plan.findings.some(f => f.code === 'VOCAB_UNKNOWN' && JSON.stringify(f).includes('anzsrc-2020-for')));
+  });
+
+  it('requires the Solr base query and retains the inherited result mapping for a partial alias', () => {
+    write('old/legacy-form-config/draft.js', "module.exports={fields:[{class:'VocabField',definition:{queryId:'party'}}]};");
+    write('old/config/vocab.js', "exports.vocab={queries:{party:{querySource:'solr',searchQuery:{searchCore:'main'},queryField:{type:'text',property:'title'}}}};");
+    const { plan } = planMigration(options());
+    for (const subject of ['form','workflow','recordtype','vocab']) {
+      assert(plan.contributions.find(c => c.subject === subject)!.reasons.includes('MISSING_V4_DEFINITION'), subject);
+    }
+    write('base/config/vocab.js', "exports.vocab={queries:{party:{searchQuery:{baseQuery:'type:party'},resultObjectMapping:{name:'fullName'}}}};");
+    const merged = planMigration(options()).plan;
+    assert(merged.knownConfig['vocab.queries.party.resultObjectMapping.name']);
+    assert.equal(merged.configRegistrations.find(r => r.registry === 'vocab.queries')!.action, 'propose');
+  });
+
+  for (const header of ['Authorization','proxy-authorization','COOKIE','Set-Cookie','X-API-Key']) {
+    it('omits credentials under ' + header + ' from known config', () => {
+      write('old/config/client.js', "exports.appmode={client:{headers:{'" + header + "':'Bearer demo-sentinel',Accept:'application/json'}}};");
+      const { plan, reports } = planMigration(options());
+      assert(plan.contributions.find(c => c.file === 'config/client.js' && c.subject === 'appmode')!.reasons.includes('SECRET_REVIEW'));
+      assert(!plan.knownConfig['appmode.client.headers.' + header]);
+      assert(plan.knownConfig['appmode.client.headers.Accept']);
       assert(!JSON.stringify(reports).includes('demo-sentinel'));
     });
   }

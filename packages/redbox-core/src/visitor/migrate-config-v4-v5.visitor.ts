@@ -1,3 +1,4 @@
+import { resolveTypeaheadSourceType, legacyLookupId } from './legacy-lookup';
 import { migrateSaveOperations } from './migration-save';
 import { reusableFormDefinitions } from '../config/reusableFormDefinitions.config';
 import { legacyRoles, requiredTextRows, synthesiseRules } from './migration-rules';
@@ -2116,7 +2117,7 @@ export class MigrationV4ToV5FormConfigVisitor extends FormConfigVisitor {
     this.sharedPopulateFieldComponentConfig(item.config, field);
 
     const rawDefinition = (field?.definition ?? {}) as Record<string, unknown>;
-    const vocabRef = String(rawDefinition.vocabRef ?? rawDefinition.vocabId ?? '').trim();
+    const vocabRef = legacyLookupId(rawDefinition, 'vocabulary');
     if (!vocabRef) {
       this.logger.warn(
         `${this.logName}: CheckboxTree migration missing vocabId/vocabRef at ${JSON.stringify(this.v4FormPath)}.`
@@ -2273,11 +2274,11 @@ export class MigrationV4ToV5FormConfigVisitor extends FormConfigVisitor {
     this.sharedPopulateFieldComponentConfig(itemConfig, field);
 
     const definition = (field?.definition ?? {}) as Record<string, unknown>;
-    const sourceType = this.resolveTypeaheadSourceType(definition);
+    const sourceType = resolveTypeaheadSourceType(definition);
     this.sharedProps.setPropOverride('sourceType', itemConfig, { sourceType });
 
     if (sourceType === 'namedQuery') {
-      const queryId = String(definition.vocabQueryId ?? definition.queryId ?? '').trim();
+      const queryId = legacyLookupId(definition, sourceType);
       if (queryId) {
         this.sharedProps.setPropOverride('queryId', itemConfig, { queryId });
       } else {
@@ -2296,7 +2297,7 @@ export class MigrationV4ToV5FormConfigVisitor extends FormConfigVisitor {
       this.sharedProps.setPropOverride('options', itemConfig, { options: normalizedOptions });
       this.sharedProps.setPropOverride('staticOptions', itemConfig, { staticOptions: normalizedOptions });
     } else if (sourceType === 'vocabulary') {
-      const vocabRef = String(definition.vocabRef ?? definition.vocabId ?? '').trim();
+      const vocabRef = legacyLookupId(definition, sourceType);
       if (vocabRef) {
         this.sharedProps.setPropOverride('vocabRef', itemConfig, { vocabRef });
       } else {
@@ -2305,7 +2306,7 @@ export class MigrationV4ToV5FormConfigVisitor extends FormConfigVisitor {
         );
       }
     } else if (sourceType === 'service') {
-      const serviceId = String(definition.serviceId ?? '').trim();
+      const serviceId = legacyLookupId(definition, sourceType);
       if (serviceId) {
         this.sharedProps.setPropOverride('serviceId', itemConfig, { serviceId });
       } else {
@@ -2314,7 +2315,7 @@ export class MigrationV4ToV5FormConfigVisitor extends FormConfigVisitor {
         );
       }
     } else if (sourceType === 'external') {
-      const provider = String(definition.provider ?? '').trim();
+      const provider = legacyLookupId(definition, sourceType);
       if (provider) {
         this.sharedProps.setPropOverride('provider', itemConfig, { provider });
       } else {
@@ -3695,42 +3696,6 @@ export class MigrationV4ToV5FormConfigVisitor extends FormConfigVisitor {
 
   private readObject(input: unknown): Record<string, unknown> {
     return input && typeof input === 'object' && !Array.isArray(input) ? (input as Record<string, unknown>) : {};
-  }
-
-  private resolveTypeaheadSourceType(
-    definition: Record<string, unknown>
-  ): 'namedQuery' | 'vocabulary' | 'static' | 'external' | 'service' {
-    const legacySourceType = String(definition.sourceType ?? '')
-      .trim()
-      .toLowerCase();
-    if (legacySourceType === 'query' || legacySourceType === 'namedquery') {
-      return 'namedQuery';
-    }
-    if (legacySourceType === 'service') {
-      return 'service';
-    }
-    if (legacySourceType === 'external') {
-      return 'external';
-    }
-    if (legacySourceType === 'vocabulary') {
-      return 'vocabulary';
-    }
-    if (Array.isArray(definition.options) || Array.isArray(definition.staticOptions)) {
-      return 'static';
-    }
-    if (definition.vocabQueryId || definition.queryId) {
-      return 'namedQuery';
-    }
-    if (definition.vocabRef || definition.vocabId) {
-      return 'vocabulary';
-    }
-    if (definition.serviceId) {
-      return 'service';
-    }
-    if (definition.provider) {
-      return 'external';
-    }
-    return 'namedQuery';
   }
 
   private normalizeLegacyTypeaheadStaticOptions(

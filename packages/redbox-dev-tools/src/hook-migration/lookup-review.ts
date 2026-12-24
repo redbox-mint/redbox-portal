@@ -11,6 +11,21 @@ export function seedTarget(registry: string, id: string) {
   if (registry === 'reports' && seeds.reports.includes(file)) return 'bootstrap-data/reports/' + file;
 }
 
+// The offline validator checks lookup bindings. Also require the inputs
+// consumed by FormVocabularyService when constructing the actual query.
+function completeQuery(alias: unknown) {
+  const text = (value: unknown) => typeof value === 'string' && !!value.trim();
+  if (!alias || typeof alias !== 'object') return false;
+  const { queryField, querySource, searchQuery, databaseQuery, userQueryFields, resultObjectMapping } = alias as Config;
+  if (!object(queryField) || !text(queryField.property) || !text(queryField.type)) return false;
+  if (userQueryFields !== undefined && (!Array.isArray(userQueryFields) ||
+      !userQueryFields.every(v => object(v) && text(v.property) && text(v.userValueProperty)))) return false;
+  if (resultObjectMapping !== undefined && (!object(resultObjectMapping) ||
+      !Object.values(resultObjectMapping).every(text))) return false;
+  if (querySource === 'solr') return object(searchQuery) && text(searchQuery.searchCore) && text(searchQuery.baseQuery);
+  return querySource === 'database' && object(databaseQuery) && text(databaseQuery.queryName);
+}
+
 export function reviewLookups(config: Config, fields: ReturnType<typeof fieldsOf>, owners: Map<string, Set<string>>,
   from: string, inputs: Input[], report: Report) {
   const definitions = Object.assign(Object.create(null), seeds.namedQueries);
@@ -31,6 +46,7 @@ export function reviewLookups(config: Config, fields: ReturnType<typeof fieldsOf
     }
   }
   const vocab = object(config.vocab) ? config.vocab : {};
+  if (vocab.bootstrapRvaImports !== false) for (const ref of seeds.rvaRefs) vocabularyIds.add(ref);
   const inventory = buildOfflineLookupInventory(vocab as Parameters<typeof buildOfflineLookupInventory>[0], vocabularyIds, {
     namedQueries: object(config.namedQuery) ? config.namedQuery : {}, bootstrapDefinitions: definitions,
   });
@@ -47,6 +63,8 @@ export function reviewLookups(config: Config, fields: ReturnType<typeof fieldsOf
       // Return codes only. Validator detail can contain private configuration.
       const codes = inventory.inspect(source, id, field).map(message => message.split(':')[0]);
       if (source === 'namedQuery') {
+        const alias = lookup(entries, [id]);
+        if (!completeQuery(alias)) codes.push('MISSING_V4_DEFINITION');
         const target = lookup(entries, [id, 'databaseQuery', 'queryName']);
         if (typeof target === 'string' && seedTarget('namedQuery', target) && object(config.namedQuery) &&
             Object.hasOwn(config.namedQuery, target)) codes.push('BOOTSTRAP_SEED_COLLISION');

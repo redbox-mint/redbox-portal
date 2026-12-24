@@ -1,3 +1,4 @@
+import { resolveTypeaheadSourceType, legacyLookupId } from '@researchdatabox/redbox-core/dist/visitor/legacy-lookup';
 import * as ts from 'typescript';
 import { toPath } from 'lodash';
 import * as fs from 'node:fs';
@@ -8,7 +9,7 @@ import { checkRegistryReferences, fieldLinks } from './references';
 import { isBuiltin } from 'node:module';
 import { Input, hash, readJson } from './files';
 import { inspect, labels, formGraph, ModuleInfo } from './scanner';
-import { Config, Value, credentialUrl, dictionary, literals, mergeV4, object, resolveLocal, sensitive, visitValues } from './static-config';
+import { Config, Value, credentialHeader, credentialUrl, headerPath, dictionary, literals, mergeV4, object, resolveLocal, sensitive, visitValues } from './static-config';
 import { findForbiddenHookDeps } from '../hook-dependencies';
 import { isExactVersion } from '../templates/hook-archetype';
 
@@ -284,7 +285,8 @@ export function discover(root: string, inputs: Input[], report: Report, base = f
             node.initializer && literalText(node.initializer) !== undefined) report(file, 'SECRET_REVIEW', line);
         if (ts.isPropertyAssignment(node) || ts.isShorthandPropertyAssignment(node) || ts.isMethodDeclaration(node)) {
           const name = ts.isComputedPropertyName(node.name) ? literalText(node.name.expression) : node.name.getText().replace(/^['"]|['"]$/g, '');
-          if (name && sensitive.test(name)) report(file, 'SECRET_REVIEW', line);
+          if (name && (sensitive.test(name) || (credentialHeader.test(name) && ts.isPropertyAssignment(node) &&
+              ts.isStringLiteralLike(node.initializer)))) report(file, 'SECRET_REVIEW', line);
           if (entry && name === 'localFormName') {
             const value = ts.isPropertyAssignment(node) ? node.initializer : ts.isShorthandPropertyAssignment(node) ? node.name : undefined;
             lookups.push({ file, line, kind: 'form', id: value && literalText(value) });
@@ -365,6 +367,7 @@ export function discover(root: string, inputs: Input[], report: Report, base = f
           paths, replacedPaths: replacements.get(key), target, registration: forms ? 'FormConfigExports' : valid ? 'registerRedboxConfig' : undefined });
       }
       visitValues(exported, (parts, value) => {
+        if (headerPath(parts)) report(file, 'SECRET_REVIEW');
         if (['recordValidation.mode', 'enforceFormWritePolicy', 'appmode.refreshConfiguredDefinitions'].some(key => parts.join('.').endsWith(key))) {
           report(file, 'POLICY_CHOICE', 1, parts.join('.'));
         }
@@ -421,12 +424,14 @@ export function fieldsOf(config: Config) {
         : object(validators) ? Object.keys(validators) : [];
       if (definition.required === true && !rules.includes('required')) rules.push('required');
       const references = fieldLinks(definition);
-      const source = definition.sourceType === 'query' ? 'namedQuery' : definition.sourceType ??
-        (definition.vocabQueryId ? 'namedQuery' : definition.vocabRef ? 'vocabulary' : undefined);
-      const lookupId = source === 'namedQuery' ? definition.vocabQueryId ?? definition.queryId
-        : source === 'external' ? definition.provider : source === 'service' ? definition.serviceId : definition.vocabRef;
-      const lookup = typeof source === 'string' && ['namedQuery', 'external', 'service', 'vocabulary'].includes(source)
-        ? { source, id: typeof lookupId === 'string' && !credentialUrl(lookupId) ? lookupId : undefined,
+      const tree = ['ANDSVocab', 'TreeSelector'].includes(component ?? '') ||
+        ['ANDSVocabComponent', 'TreeSelectorComponent'].includes(String(field.compClass ?? ''));
+      const typeahead = component === 'VocabField' || field.compClass === 'VocabFieldComponent' ||
+        ['sourceType', 'vocabQueryId', 'queryId', 'vocabRef', 'vocabId', 'provider', 'serviceId'].some(key => Object.hasOwn(definition, key));
+      const source = tree ? 'vocabulary' : typeahead ? resolveTypeaheadSourceType(definition) : 'static';
+      const lookupId = legacyLookupId(definition, source);
+      const lookup = source !== 'static'
+        ? { source, id: lookupId && !credentialUrl(lookupId) ? lookupId : undefined,
           labelField: typeof definition.labelField === 'string' ? definition.labelField : undefined,
           valueField: typeof definition.valueField === 'string' ? definition.valueField : undefined } : undefined;
       fields.push({ form, lookup, recordType: references.recordType, references: Object.keys(references).length ? references : undefined,
