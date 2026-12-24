@@ -125,6 +125,37 @@ export async function verifyBootstrap(
   forms: Row
 ) {
   if (running) throw new Blocked('BOOTSTRAP_BUSY');
+  // Derive expected owners from the snapshot independently of the
+  // planner's closure. Checking only emitted workflows misses an empty hook.
+  const expected = new Set(review.plan.registrations.map(entry => entry.id));
+  const definitions = lookup(review.effective, ['form', 'forms']) ?? review.effective.forms;
+  for (const id of Object.keys(definitions ?? {})) {
+    if (
+      lookup(review.effective, ['jsonld', 'addJsonLdContext']) !== false &&
+      lookup(review.owned, ['jsonld', 'contexts', id]) !== undefined
+    )
+      expected.add(id);
+    for (const contribution of review.plan.contributions)
+      for (const parts of contribution.replacedPaths ?? []) {
+        const entry = parts[0] === 'forms' ? ['forms', id] : ['form', 'forms', id];
+        if (entry.slice(0, parts.length).every((part, i) => parts[i] === part)) expected.add(id);
+      }
+  }
+  for (const id of expected)
+    if (!Object.hasOwn(forms, id) && !review.plan.registrations.some(entry => entry.id === id && entry.core))
+      throw new Blocked('MISSING_FORM_REGISTRATION ' + id);
+  for (const [id, stages] of Object.entries(review.effective.workflow ?? {}))
+    for (const name of Object.keys(stages ?? {})) {
+      const form = lookup(review.effective, ['workflow', id, name, 'config', 'form']);
+      if (typeof form !== 'string' || !expected.has(form)) continue;
+      if (
+        !lookup(config, ['recordtype', id]) ||
+        !lookup(config, ['workflow', id, name]) ||
+        !merged.recordtype?.[id] ||
+        merged.workflow?.[id]?.[name]?.config?.form !== form
+      )
+        throw new Blocked('MISSING_WORKFLOW_REGISTRATION ' + id + '.' + name);
+    }
   const models = Object.fromEntries(Object.values(core.WaterlineModels).map(model => [model.identity, model]));
   const select = (key: string) =>
     Object.fromEntries(

@@ -418,6 +418,17 @@ assets, root documentation and ignore files, use `--only config` on both apply
 and verify. Those files stay in the inventory for review. This scope
 does not verify those files, data compatibility or production readiness.
 
+A patch to an inherited form, its enabled JSON-LD context or its vocabulary
+query can bring the owning workflow and its other forms into the plan. Check
+the listed registrations against the v4 snapshot, even for a delete-only patch.
+
+`RAID_MAPPING_REVIEW` means the v5 mapper ignores a legacy `src` field.
+Port the field to a supported JSONata expression or Handlebars template and
+test the resulting request with sample records. `RAID_PROFILE_REVIEW` means
+the mint trigger cannot select a profile from a legacy `request.mint.fields`
+string. Set `request.mappingProfile` in the ported trigger and verify that
+the selected profile exists. Integration conversion requires manual review.
+
 #### Worked example
 
 Make a disposable v4 fixture in a new parent directory. Its field is visible in

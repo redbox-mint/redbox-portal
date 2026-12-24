@@ -423,6 +423,20 @@ function verifySolrSchemas(cores: Config) {
 // Run this both before publication and against the compiled hook's registrations.
 export function verifyConfig(core: Runtime, review: Review, config: Config) {
   const merged = effectiveConfig(core, config);
+  // The v5 mapper evaluates only JSONata or Handlebars. A legacy src
+  // survives deep merge but is ignored even when an engine is inherited.
+  visitValues(lookup(config, ['raid', 'mapping']), keys => {
+    if (keys.length === 3 && keys[2] === 'src') throw new Blocked('RAID_MAPPING_REVIEW ' + keys.join('.'));
+  });
+  visitValues(config.recordtype, (keys, value) => {
+    if (!keys.includes('hooks') || keys.slice(-4).join('.') !== 'options.request.mint.fields') return;
+    const trigger = lookup(config.recordtype, [...keys.slice(0, -4), 'function']);
+    if (typeof trigger !== 'string' || !/(?:^|\.)raidservice\.mintTrigger$/i.test(trigger)) return;
+    // Strings fall through to mappingProfile, recordType or dmp in v5.
+    if (!object(value)) throw new Blocked('RAID_PROFILE_REVIEW ' + keys[0]);
+    if (Object.values(value).some(field => object(field) && Object.hasOwn(field, 'src')))
+      throw new Blocked('RAID_MAPPING_REVIEW ' + keys[0]);
+  });
   if (config.solr) verifySolrSchemas(merged.solr.cores);
   // A record type can rely on stages inherited from the portal snapshot.
   // Without those stages in v5 its forms would silently become unreachable.

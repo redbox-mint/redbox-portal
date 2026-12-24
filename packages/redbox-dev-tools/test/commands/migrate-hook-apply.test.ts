@@ -42,6 +42,103 @@ describe('migrate-hook publication', function () {
     fs.rmSync(root, { recursive: true, force: true });
   });
 
+  function inheritWorkflow() {
+    for (const name of ['rdmp-recordtype', 'rdmp-workflow', 'form'])
+      fs.renameSync(file('old/config/' + name + '.js'), file('base/config/' + name + '.js'));
+    fs.renameSync(file('old/legacy-form-config'), file('base/form-config'));
+    const forms = file('base/config/form.js');
+    fs.writeFileSync(
+      forms,
+      fs
+        .readFileSync(forms, 'utf8')
+        .replace('legacy-form-config', 'form-config')
+        .replace('review: { fields', "review: { messages:{saveSuccess:['Saved']}, fields")
+    );
+  }
+
+  it('selects inherited form consumers of a patched named query through a vocabulary alias', async () => {
+    inheritWorkflow();
+    fs.writeFileSync(
+      file('base/form-config/title.js'),
+      "module.exports={class:'VocabField',definition:{name:'title',sourceType:'query',vocabQueryId:'clientRecords'}};"
+    );
+    fs.writeFileSync(
+      file('base/config/query.js'),
+      "exports.namedQuery={records:{collectionName:'record',mongoQuery:{},queryParams:{title:{type:'string'}},resultObjectMapping:{title:'Title'}}};exports.vocab={queries:{clientRecords:{querySource:'database',databaseQuery:{queryName:'records'},queryField:{type:'text',property:'title'}}}};"
+    );
+    fs.writeFileSync(
+      file('old/config/query.js'),
+      "exports.namedQuery={records:{resultObjectMapping:{title:'Plan title'}}};"
+    );
+    assert.deepEqual(
+      plan()
+        .registrations.map(entry => entry.id)
+        .sort(),
+      ['draft', 'review']
+    );
+    await apply(planFile(), false, false);
+  });
+
+  for (const kind of ['delete-only form patch', 'enabled context override']) {
+    it('registers inherited workflow owners for ' + kind, async () => {
+      inheritWorkflow();
+      fs.writeFileSync(
+        file('base/config/jsonld.js'),
+        "exports.jsonld={addJsonLdContext:true,contexts:{review:{title:'urn:title'}}};"
+      );
+      fs.writeFileSync(
+        file('old/config/form.js'),
+        kind.startsWith('delete')
+          ? "exports.form={_delete:['forms.review.messages']};"
+          : "exports.jsonld={contexts:{review:{funding:'https://schema.org/funding'}}};"
+      );
+      assert.deepEqual(
+        plan()
+          .registrations.map(entry => entry.id)
+          .sort(),
+        ['draft', 'review']
+      );
+      await apply(planFile(), false, false);
+      const { review } = reviewed(planFile());
+      const { config, emitted } = await convert(review);
+      const core = require('@researchdatabox/redbox-core');
+      const merged = verifyConfig(core, review, config);
+      assert.equal(merged.workflow.rdmp.review.config.form, 'review');
+      if (kind.startsWith('delete')) assert(!Object.hasOwn(emitted.review, 'messages'));
+      else assert.equal(merged.jsonld.contexts.review.funding, 'https://schema.org/funding');
+      delete config.workflow;
+      await assert.rejects(verifyBootstrap(core, review, config, merged, emitted), /MISSING_WORKFLOW_REGISTRATION/);
+      review.plan.registrations = [];
+      if (kind.startsWith('delete')) delete review.owned.jsonld;
+      await assert.rejects(verifyBootstrap(core, review, config, merged, {}), /MISSING_FORM_REGISTRATION review/);
+    });
+  }
+
+  it('blocks RAiD src overrides ignored by the v5 mapper', async () => {
+    fs.writeFileSync(
+      file('old/config/raid.js'),
+      "exports.raid={mapping:{dmp:{title_text:{src:'metadata.projectTitle'}}}};"
+    );
+    plan();
+    await assert.rejects(apply(planFile(), false, false), /RAID_MAPPING_REVIEW/);
+  });
+
+  it('blocks RAiD mint field strings ignored by v5 profile selection', async () => {
+    const source = file('old/config/rdmp-recordtype.js');
+    fs.writeFileSync(
+      source,
+      fs
+        .readFileSync(source, 'utf8')
+        .replace(
+          'rdmp: { packageType',
+          "rdmp: { hooks:{onCreate:{pre:[{function:'sails.services.raidservice.mintTrigger',options:{request:{mint:{fields:'raid.mapping.project'}}}}]}},packageType"
+        )
+    );
+    fs.writeFileSync(file('base/config/raid.js'), 'exports.raid={mapping:{project:{}}};');
+    plan();
+    await assert.rejects(apply(planFile(), false, false), /RAID_PROFILE_REVIEW/);
+  });
+
   it('uses the discovered static entry statements for both planning and apply', async () => {
     const expected = plan().mergeOrder;
     for (const source of [
