@@ -168,7 +168,7 @@ describe('offline form configuration verification', () => {
     await assert.rejects(verify('  '), /LOOKUP_QUERY_UNKNOWN/);
     await assert.rejects(verify('constructor'), /LOOKUP_QUERY_UNKNOWN/);
     await verify('listRDMPRecords', { bootstrapFilenames });
-    const namedQueries = { saved: { collectionName: 'records' } };
+    const namedQueries = { saved: { collectionName: 'records', queryParams: { title: { type: 'string' } } } };
     await verify('saved', { namedQueries });
     await assert.rejects(verify('saved', { namedQueries: { saved: {} } }), /LOOKUP_QUERY_INVALID/);
     await assert.rejects(verify('saved', { namedQueries, bootstrapDefinitions: { 'saved.json': { source: 'invalid' } } }), /LOOKUP_QUERY_INVALID/);
@@ -193,7 +193,27 @@ describe('offline form configuration verification', () => {
     const wrong = { ...vocab.queries.rdmp, queryField: vocab.queries.party.queryField };
     await assert.rejects(verify(wrong), /title is a required parameter/);
     await verify();
-    await verify({ ...wrong, userQueryFields: [{ property: 'title', userValueProperty: 'title' }] });
+    await verify({ ...wrong, queryField: { type: 'none', property: '' }, userQueryFields: [{ property: 'title', userValueProperty: 'title' }] });
+  });
+
+  it('rejects stale text and user bindings even when the party search is optional', async () => {
+    const form = await new MigrationV4ToV5FormConfigVisitor(logger).start({
+      data: { name: 'legacy', fields: [{
+        class: 'VocabField', compClass: 'VocabFieldComponent',
+        definition: { name: 'party', required: true, sourceType: 'query', vocabQueryId: 'party' },
+      }] },
+    });
+    const saved = require('../../../../bootstrap-data/namedqueries/listParties.json');
+    const verify = (party = vocab.queries.party) => migrateFormConfigVerify(form, logger, {
+      offline: buildOfflineLookupInventory({ queries: { party } }, [], {
+        bootstrapDefinitions: { 'listParties.json': saved },
+      }),
+    });
+    await verify();
+    await assert.rejects(verify({ ...vocab.queries.party, queryField: vocab.queries.rdmp.queryField }),
+      /LOOKUP_PARAMETER_UNKNOWN: Undeclared lookup parameter: title/);
+    await assert.rejects(verify({ ...vocab.queries.party, userQueryFields: [{ property: 'email', userValueProperty: 'email' }] }),
+      /Undeclared lookup parameter: email/);
   });
 
   it('rejects unsupported sources and accepts Solr without a database seed', () => {

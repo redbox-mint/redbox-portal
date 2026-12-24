@@ -119,6 +119,37 @@ describe('FormVocabularyService', function () {
     expect(await inspect()).to.deep.equal([]);
   });
 
+  it('rejects stale optional bindings and recognizes parameters consumed by active templates', async () => {
+    const alias = mockSails.config.vocab.queries['db-source'];
+    const lookup = (global as any).NamedQueryService.getNamedQueryConfig;
+    const inspect = () => FormVocabularyService.inspectNamedQueryLookup('db-source', {}, 'rdmp');
+    lookup.resolves(require('../../../../bootstrap-data/namedqueries/listParties.json'));
+    alias.queryField.property = 'title';
+    alias.userQueryFields = [{ property: 'email', userValueProperty: 'email' }];
+    expect((await inspect()).map((d: { reason: string }) => d.reason)).to.deep.equal([
+      'Undeclared lookup parameter: title', 'Undeclared lookup parameter: email',
+    ]);
+    alias.queryField.property = 'search';
+    alias.userQueryFields = [];
+    expect(await inspect()).to.deep.equal([]);
+    alias.queryField.property = 'title';
+    alias.userQueryFields = [{ property: 'email', userValueProperty: 'email' }];
+    const queryParams = {
+      search: { template: '{{toLower paramMap.title}}', whenUndefined: 'defaultValue' },
+      owner: { template: 'paramMap["email"]' },
+    };
+    lookup.resolves({ queryParams });
+    expect(await inspect()).to.deep.equal([]);
+    queryParams.search.template = '{{toLower (lookup paramMap "title")}}';
+    queryParams.owner.template = '{{lookup paramMap "email"}}';
+    expect(await inspect()).to.deep.equal([]);
+    queryParams.search.whenUndefined = 'ignore';
+    expect((await inspect())[0].reason).to.equal('Undeclared lookup parameter: title');
+    queryParams.search.whenUndefined = 'defaultValue';
+    queryParams.search.template = '{{! paramMap.title }}{{paramMap.titleSuffix}}';
+    expect((await inspect())[0].reason).to.equal('Undeclared lookup parameter: title');
+  });
+
   describe('buildNamedQueryParamMap', function () {
     it('should build param map from config and user', function () {
       const config = mockSails.config.vocab.queries['db-source'];
