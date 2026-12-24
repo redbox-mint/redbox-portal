@@ -1,5 +1,5 @@
 import * as path from 'node:path';
-import { isEqual } from 'lodash';
+import { isEqual, merge, uniqWith } from 'lodash';
 import type { MigratedWorkflowForm, MigrationOverrides } from '@researchdatabox/redbox-core';
 import { assertJsonSafe } from '../commands/form-config';
 import { migrateHookDependencyContract } from '../hook-dependencies';
@@ -98,12 +98,15 @@ function configOf(review: Review, core: Runtime) {
     if (key === 'form' || key === 'forms') continue;
     const value = effective[key];
     if (!object(value) || !Object.hasOwn(core.Config, key)) throw new Blocked('CONFIG_REVIEW ' + key);
-    config[key] = structuredClone(value);
+    // Controller/action resolution needs the runtime registry introduced in H3.
+    if (key === 'routes' && Object.keys(value).length) throw new Blocked('UNRESOLVED_ROUTE');
+    config[key] = key === 'namedQuery' ? { queries: structuredClone(value) } : structuredClone(value);
   }
   // v4 replaces at every depth. Replace the complete, reconstructed sibling
   // at the top level so the loader cannot merge an old array tail back in.
   for (const item of plan.contributions)
     for (const [key, property, ...tail] of item.replacedPaths ?? []) {
+      if (key === 'namedQuery') throw new Blocked('NAMED_QUERY_MERGE_REVIEW');
       const layer = config[key];
       if (!object(layer) || !property) continue;
       if (!Object.hasOwn(layer, property)) {
@@ -130,14 +133,61 @@ function configOf(review: Review, core: Runtime) {
       throw new Blocked(key === 'fnName' ? 'MISSING_JOB' : 'MISSING_TRIGGER');
     }
   });
+  return { config, merged: verifyConfig(core, review, config) };
+}
+
+function jobsByName(jobs: unknown): Config {
+  const result = dictionary();
+  if (!jobs || typeof jobs !== 'object') throw new Blocked('INVALID_JOBS');
+  for (const [id, job] of Object.entries(jobs)) {
+    if (!object(job)) throw new Blocked('INVALID_JOB');
+    const { name, ...definition } = job;
+    const key = Array.isArray(jobs) ? typeof name === 'string' && name.trim() : id;
+    if (
+      !key ||
+      !key.trim() ||
+      Object.hasOwn(result, key) ||
+      Object.hasOwn(Object.prototype, key) ||
+      key === 'prototype' ||
+      (!Array.isArray(jobs) && name !== undefined && name !== key)
+    )
+      throw new Blocked('INVALID_JOB_NAME');
+    result[key] = definition;
+  }
+  return result;
+}
+
+// Compare the loader's result with the v4 definitions at their runtime read paths.
+// Run this both before publication and against the compiled hook's registrations.
+export function verifyConfig(core: Runtime, review: Review, config: Config) {
   const merged = effectiveConfig(core, config);
   for (const key of Object.keys(config)) {
-    const expected = effective[key] as Config;
+    const expected = review.effective[key] as Config;
+    const replace = lookup(config, [key, '_dontMerge']);
     for (const [name, value] of Object.entries(expected)) {
-      if (!isEqual(merged[key][name], value)) throw new Blocked('CONFIG_PARITY ' + key + '.' + name);
+      const replacing = Array.isArray(replace) && replace.includes(name);
+      let actual = merged[key][name];
+      let wanted: unknown = value;
+      if (key === 'namedQuery') {
+        if (
+          !name ||
+          name === 'queries' ||
+          !object(value) ||
+          typeof value.collectionName !== 'string' ||
+          !value.collectionName.trim()
+        )
+          throw new Blocked('INVALID_NAMED_QUERY');
+        actual = merged.namedQuery.queries?.[name];
+      } else if (key === 'agendaQueue' && name === 'jobs') {
+        const base = replacing ? {} : jobsByName(core.Config.agendaQueue.jobs ?? {});
+        wanted = merge({}, base, jobsByName(value));
+      } else if (key === 'auth' && name === 'rules' && Array.isArray(value) && !replacing) {
+        wanted = uniqWith([...(core.Config.auth.rules ?? []), ...value], isEqual);
+      }
+      if (!isEqual(actual, wanted)) throw new Blocked('CONFIG_PARITY ' + key + '.' + name);
     }
   }
-  return { config, merged };
+  return merged;
 }
 
 export async function convert(review: Review) {

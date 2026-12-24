@@ -460,6 +460,12 @@ Test actual save permissions and production startup separately.
 
 #### Troubleshooting and history
 
+* For `PACKAGE_CONTENTS`, inspect `npm pack --dry-run --ignore-scripts --json`
+  in the target. Move private assets outside the package. For `STALE_DIST`,
+  preserve any edits, move the old dist directory aside and run `npm run compile`.
+  Verification compares existing packaged output with a clean build.
+* For `UNRESOLVED_ROUTE`, review the route and its controller together. The
+  configuration-only migration cannot establish controller availability.
 * For stale plans, regenerate the plan with the same arguments and inspect
   changes before applying. Keep decisions and overrides outside both hooks.
   A changed input invalidates old evidence. Never edit plan.json by hand.

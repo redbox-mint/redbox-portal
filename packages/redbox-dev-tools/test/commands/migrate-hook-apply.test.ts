@@ -3,6 +3,8 @@ import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
 import * as sinon from 'sinon';
+import { verifyPackage } from '../../src/hook-migration/verify';
+import { verifyConfig } from '../../src/hook-migration/convert';
 import { apply, reviewed } from '../../src/hook-migration/apply';
 import { hash, inventory, json, publish, readJson } from '../../src/hook-migration/files';
 import { planMigration } from '../../src/hook-migration/plan';
@@ -68,6 +70,77 @@ describe('migrate-hook publication', function () {
     assert(plan().findings.some(f => f.code === 'EDITED_OUTPUT'));
     await assert.rejects(apply(planFile(), false, false), /EDITED_OUTPUT/);
     assert.match(read('new/src/config/appmode.ts'), /human/);
+  });
+
+  it('converges after recording ownership, including the plan and manifest', async () => {
+    const cycles = [];
+    for (let i = 0; i < 3; i++) {
+      plan();
+      await apply(planFile(), false, false);
+      cycles.push([planFile(), file('review/manifest.json')].map(name => hash(fs.readFileSync(name))));
+    }
+    assert.deepEqual(cycles[2], cycles[1]);
+  });
+
+  it('checks the actual npm package for private assets and stale compiled output', () => {
+    fs.cpSync(file('new'), file('clean'), { recursive: true });
+    fs.mkdirSync(file('clean/dist'));
+    fs.writeFileSync(file('clean/dist/index.js'), 'module.exports = {};');
+    const check = () => verifyPackage(file('new'), file('clean'));
+    check();
+    fs.mkdirSync(file('new/assets'), { recursive: true });
+    fs.writeFileSync(file('new/assets/client.pem'), 'private');
+    assert.throws(check, /PACKAGE_CONTENTS/);
+    fs.unlinkSync(file('new/assets/client.pem'));
+    fs.mkdirSync(file('new/dist'));
+    fs.writeFileSync(file('new/dist/ExampleController.js'), 'old');
+    assert.throws(check, /PACKAGE_CONTENTS/);
+    fs.unlinkSync(file('new/dist/ExampleController.js'));
+    fs.writeFileSync(file('new/dist/index.js'), 'edited');
+    assert.throws(check, /STALE_DIST/);
+    assert.equal(fs.readFileSync(file('new/dist/index.js'), 'utf8'), 'edited');
+  });
+
+  it('registers legacy queries at the loader read path and rejects direct keys', async () => {
+    fs.writeFileSync(file('old/config/query.js'), "exports.namedQuery={records:{collectionName:'record'}};");
+    plan();
+    await apply(planFile(), false, false);
+    const source = fs.readFileSync(file('new/src/config/namedQuery.ts'), 'utf8');
+    assert.match(source, /"queries":\s*\{\s*"records"/);
+    const { review } = reviewed(planFile());
+    assert.throws(
+      () => verifyConfig(require('@researchdatabox/redbox-core'), review, { namedQuery: review.effective.namedQuery }),
+      /CONFIG_PARITY/
+    );
+  });
+
+  it('blocks removed controllers before publication', async () => {
+    fs.writeFileSync(file('old/config/routes.js'), "exports.routes={'GET /hook-status':'ExampleController.index'};");
+    plan();
+    await assert.rejects(apply(planFile(), false, false), /UNRESOLVED_ROUTE/);
+    assert(fs.existsSync(file('new/src/api/controllers/ExampleController.ts')));
+  });
+
+  it('compares normalized job maps and appended auth rules', async () => {
+    fs.writeFileSync(file('base/config/jobs.js'), 'exports.agendaQueue={jobs:[]};exports.auth={rules:[]};');
+    fs.writeFileSync(
+      file('old/config/jobs.js'),
+      "exports.agendaQueue={jobs:[{name:' job ',fnName:'solrsearchservice.solrAddOrUpdate'}]};"
+    );
+    fs.writeFileSync(
+      file('old/config/auth.js'),
+      "exports.auth={rules:[{role:'Researcher',path:'/client',can_update:true}]};"
+    );
+    plan();
+    await apply(planFile(), false, false);
+    assert(fs.existsSync(file('new/src/config/agendaQueue.ts')));
+    assert(fs.existsSync(file('new/src/config/auth.ts')));
+  });
+
+  it('rejects declaration module names before conversion', async () => {
+    fs.appendFileSync(file('old/config/form.js'), "exports.form.forms['intake.d']={fields:[]};");
+    assert(plan().findings.some(f => f.code === 'INVALID_FORM_ID'));
+    await assert.rejects(apply(planFile(), false, false), /INVALID_FORM_ID/);
   });
 
   it('only removes a manifest-owned obsolete file with matching contents', async () => {

@@ -6,7 +6,7 @@ import { isEqual } from 'lodash';
 import { checkHookDependencies } from '../hook-dependencies';
 import { isExactVersion } from '../templates/hook-archetype';
 import { checkSummary, reviewed } from './apply';
-import { Blocked, blockers, convert, effectiveConfig, Runtime, verifyForms } from './convert';
+import { Blocked, blockers, convert, verifyConfig, Runtime, verifyForms } from './convert';
 import { hash, inventory, readJson, safePath } from './files';
 import { credentialUrl, sensitive } from './static-config';
 import { lockPath } from './transaction';
@@ -26,6 +26,53 @@ function npm(cwd: string, args: string[], project?: string) {
   });
   if (result.status !== 0) throw new Blocked('CHECK_FAILED npm ' + args.join(' '));
   return result.stdout;
+}
+
+function packedFiles(root: string) {
+  const [pack] = JSON.parse(npm(root, ['pack', '--dry-run', '--ignore-scripts', '--json']));
+  const names: string[] = pack.files.map((entry: { path: string }) => entry.path);
+  if (
+    names.some(
+      n =>
+        /(^|\/)(?:(?:support|legacy-form-config|test|review)\/|\.env|\.npmrc|Example(Service|Controller)|manifest\.json|plan\.json)/i.test(
+          n
+        ) || /\.(pem|key|p12|scss)$/i.test(n)
+    )
+  )
+    throw new Blocked('PACKAGE_CONTENTS');
+  for (const name of names) {
+    if (!/\.(?:js|json|hbs|ejs|css|html|md)$/i.test(name)) continue;
+    const source = fs.readFileSync(safePath(path.join(root, name)), 'utf8');
+    if (
+      credentialUrl(source) ||
+      /BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY/.test(source) ||
+      [...source.matchAll(/["']?([\w.-]{1,120})["']?\s*[:=]\s*["']([^"'\n]+)["']/g)].some(([, key]) =>
+        sensitive.test(key)
+      )
+    ) {
+      throw new Blocked('PACKAGE_SECRET_REVIEW ' + name);
+    }
+  }
+  return names;
+}
+
+// Inspect npm's real publication set, including files excluded from the build inventory.
+export function verifyPackage(to: string, build: string) {
+  const actual = packedFiles(to);
+  const clean = packedFiles(build);
+  if (!clean.includes('dist/index.js')) throw new Blocked('PACKAGE_CONTENTS');
+  const dist = (names: string[]) => names.filter(n => n.startsWith('dist/')).sort();
+  const present = dist(actual);
+  // A fresh target can still be uncompiled. Existing output must be complete and current.
+  if (
+    present.length &&
+    (!isEqual(present, dist(clean)) ||
+      present.some(
+        name =>
+          !fs.readFileSync(safePath(path.join(to, name))).equals(fs.readFileSync(safePath(path.join(build, name))))
+      ))
+  )
+    throw new Blocked('STALE_DIST');
 }
 
 export async function verify(file: string, scoped: boolean, integration: boolean) {
@@ -101,32 +148,8 @@ export async function verify(file: string, scoped: boolean, integration: boolean
     for (const [id, form] of Object.entries(expected.emitted))
       if (!isEqual(forms[id], form)) throw new Blocked('FORM_MISMATCH ' + id);
     const core: Runtime = require('@researchdatabox/redbox-core');
-    await verifyForms(core, forms, effectiveConfig(core, config));
-    const [pack] = JSON.parse(npm(build, ['pack', '--dry-run', '--ignore-scripts', '--json']));
-    const names: string[] = pack.files.map((entry: { path: string }) => entry.path);
-    if (
-      !names.includes('dist/index.js') ||
-      names.some(
-        n =>
-          /(^|\/)(?:(?:support|legacy-form-config|test|review)\/|\.env|\.npmrc|Example(Service|Controller)|manifest\.json|plan\.json)/i.test(
-            n
-          ) || /\.(pem|key|p12|scss)$/i.test(n)
-      )
-    )
-      throw new Blocked('PACKAGE_CONTENTS');
-    for (const name of names) {
-      if (!/\.(?:js|json|hbs|ejs|css|html|md)$/i.test(name)) continue;
-      const source = fs.readFileSync(safePath(path.join(build, name)), 'utf8');
-      if (
-        credentialUrl(source) ||
-        /BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY/.test(source) ||
-        [...source.matchAll(/["']?([\w.-]{1,120})["']?\s*[:=]\s*["']([^"'\n]+)["']/g)].some(([, key]) =>
-          sensitive.test(key)
-        )
-      ) {
-        throw new Blocked('PACKAGE_SECRET_REVIEW ' + name);
-      }
-    }
+    await verifyForms(core, forms, verifyConfig(core, review, config));
+    verifyPackage(to, build);
     if (integration) {
       const project = 'migration-' + randomUUID();
       try {

@@ -573,7 +573,8 @@ export function planMigration(options: PlanOptions) {
   const generated = manifest?.files ?? {};
   for (const file of registryFiles) targets.add(file);
   for (const { id, core } of registrations) {
-    if (!/^[a-zA-Z0-9_-][\w.-]*$/.test(id) || ['index', '_helpers'].includes(id.toLowerCase())) {
+    if (!/^[a-zA-Z0-9_-][\w.-]*$/.test(id) ||
+        /(?:\.d|\.)$|^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)/i.test(id) || ['index', '_helpers'].includes(id.toLowerCase())) {
       report('config', 'INVALID_FORM_ID');
     } else if (!core) targets.add('src/form-config/' + id + '.ts');
   }
@@ -741,8 +742,10 @@ export function planMigration(options: PlanOptions) {
   if (!staticEntry) report(data.entryFile!, 'UNSUPPORTED_ENTRY');
   if (!/^[\w@./-]+$/.test(source.sails.hookName ?? source.name)) report('package.json', 'INVALID_HOOK_NAME');
   for (const input of inputs) if (input.excluded === 'symlink or special file') report(input.file, 'UNSAFE_SOURCE');
+  // Hash ownership, excluding the back-reference to the preceding plan.
+  const manifestHash = hash(json(manifest ? { ...manifest, planHash: undefined } : null));
   const plan = { version: 2, destinationHash, decisionPath, envPath, snapshot: options.v4BaseVersion, overrides,
-    manifestHash: hash(json(manifest ?? null)), registryVersion, identity: { name: source.name, hookName: source.sails.hookName ?? source.name }, ...versions, from, to, out, base, baseHash, baseVersion, envNames, fingerprint,
+    manifestHash, registryVersion, identity: { name: source.name, hookName: source.sails.hookName ?? source.name }, ...versions, from, to, out, base, baseHash, baseVersion, envNames, fingerprint,
     decisionHash: hash(json(parsed.data)), decisions, inputs, destinations, contributions, operations,
     findings, fields, retention, registrations, configRegistrations, unresolvedRegistrations, dependencies: data.dependencies, mergeOrder: data.order,
     knownConfig: comparison(effective), status: { hook: 'untested', data: 'untested', readiness: 'untested' } };
