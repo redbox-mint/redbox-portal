@@ -27,9 +27,15 @@ export interface MigrationVerificationOptions {
 
 function checkOfflineReferences(form: FormConfigFrame, inventory: NonNullable<MigrationVerificationOptions['offline']>) {
   const seen = new WeakSet<object>();
-  function visit(value: unknown) {
-    if (!value || typeof value !== 'object' || seen.has(value)) return;
-    seen.add(value);
+  function visit(definition: unknown) {
+    if (!definition || typeof definition !== 'object' || seen.has(definition)) return;
+    seen.add(definition);
+    if (Array.isArray(definition)) return definition.forEach(visit);
+    if (!('component' in definition)) return;
+    const component = definition.component;
+    if (!component || typeof component !== 'object' || !('config' in component)) return;
+    const value = component.config;
+    if (!value || typeof value !== 'object') return;
     const vocabRef = 'vocabRef' in value ? value.vocabRef : undefined;
     if (vocabRef || ('sourceType' in value && value.sourceType === 'vocabulary')) {
       const id = typeof vocabRef === 'string' ? vocabRef.trim() : '';
@@ -39,7 +45,14 @@ function checkOfflineReferences(form: FormConfigFrame, inventory: NonNullable<Mi
       const id = 'queryId' in value ? String(value.queryId ?? '').trim() : '';
       if (!id || !inventory.queryIds.has(id)) throw new Error(`Unknown named query: ${id}`);
     }
-    Object.values(value).forEach(visit);
+    // Model defaults and static option values can also carry sourceType.
+    // Follow only slots that contain form component definitions.
+    for (const slot of ['componentDefinitions', 'elementTemplate', 'tabs', 'panels', 'headerActions', 'detailFields']) {
+      visit(Reflect.get(value, slot));
+    }
+    if ('detailFieldsByValue' in value && value.detailFieldsByValue && typeof value.detailFieldsByValue === 'object') {
+      Object.values(value.detailFieldsByValue).forEach(visit);
+    }
   }
   visit(form.componentDefinitions);
 }

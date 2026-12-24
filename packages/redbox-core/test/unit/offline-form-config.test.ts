@@ -70,6 +70,21 @@ describe('offline form configuration verification', () => {
     assert.equal(result.componentDefinitions[0].component.class, 'TypeaheadInputComponent');
     assert.ok(warnings.some(message => message.includes('compatibility is unverified in offline config tooling')));
   });
+  it('checks nested component sources without interpreting model defaults as lookups', async () => {
+    for (const sourceType of ['vocabulary', 'namedQuery']) {
+      const child = frame().componentDefinitions[0];
+      Object.assign(child.model!.config!, { defaultValue: { label: 'Alex', value: '123', sourceType } });
+      const form = JSON.parse(JSON.stringify({ name: 'nested', componentDefinitions: [{
+        name: 'group', model: { class: 'GroupModel', config: {} },
+        component: { class: 'GroupComponent', config: { componentDefinitions: [child] } },
+      }] }));
+      const offline = { vocabRefs: new Set<string>(), queryIds: new Set<string>() };
+      await assert.rejects(migrateFormConfigVerify(form, logger, { offline }), /Unknown named query: party/);
+      offline.queryIds.add('party');
+      await migrateFormConfigVerify(form, logger, { offline });
+    }
+  });
+
   it('requires a nonempty known vocabulary for migrated typeaheads', async () => {
     const offline = { vocabRefs: new Set<string>(), queryIds: new Set<string>() };
     for (const vocabRef of [undefined, '   ', 'people']) {
