@@ -209,10 +209,15 @@ export function mergeV4(base: Config, source: Config, replaced?: (path: string[]
 }
 
 export const sensitive = /password|secret|token|(?:api|private|access)[_-]?key|(?:pw|pwd|pass|passphrase)$|credential/i;
-// URL schemes used by deployments include MongoDB SRV, Redis and custom
-// adapters. Restrict matching to the authority to exclude path/query colons.
+// URLSearchParams decodes escaped parameter names before applying the same
+// credential policy used for object keys. Never include the URL in diagnostics.
 export function credentialUrl(value: Value) {
-  return typeof value === 'string' && /[a-z][a-z0-9+.\-]*:\/\/[^\s/?#@:]*:[^\s/?#@]+@/i.test(value);
+  if (typeof value !== 'string') return false;
+  if (/[a-z][a-z0-9+.\-]*:\/\/[^\s/?#@:]*:[^\s/?#@]+@/i.test(value)) return true;
+  for (const match of value.matchAll(/\?([^\s#"'<>]+)/g)) {
+    for (const key of new URLSearchParams(match[1]).keys()) if (sensitive.test(key)) return true;
+  }
+  return false;
 }
 export function comparison(config: Config) {
   const known: Record<string, string> = Object.create(null);

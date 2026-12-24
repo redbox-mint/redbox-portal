@@ -4,6 +4,8 @@ import * as path from 'node:path';
 import { toPath } from 'lodash';
 import { z } from 'zod';
 import { builtInForms, checkReferences, Contribution, discover, fieldsOf, Finding, keyedRegistries, registryRoots, registryKeys, registryVersion, Report } from './discovery';
+import { seeds } from './seed-inventory';
+import { reviewLookups, seedTarget } from './lookup-review';
 import { fieldReferences, hasStage, transitionForms } from './references';
 import { hash, inventory, json, readJson, safePath, separate } from './files';
 import { comparison, dictionary, lookup, mergeV4, object, visitValues } from './static-config';
@@ -377,7 +379,7 @@ export function planMigration(options: PlanOptions) {
     }
   }
   includeLinkedForms();
-  const fingerprint = hash(json({ versions, registryVersion, inputs, destinations, baseHash, baseVersion, envNames }));
+  const fingerprint = hash(json({ versions, registryVersion, seeds, inputs, destinations, baseHash, baseVersion, envNames }));
   const exists = fs.existsSync(decisionPath);
   if (!exists && options.decisions) throw Error('Missing decisions file');
   const parsed = schema.safeParse(exists ? readJson(decisionPath) : empty);
@@ -445,6 +447,7 @@ export function planMigration(options: PlanOptions) {
   }
   const registeredIds = new Set(registrations.map(r => r.id));
   const fields = inventoryFields.filter(field => registeredIds.has(field.form));
+  const collisionsWithSeeds = reviewLookups(effective, fields, owners, from, inputs, report);
   for (const { form, targetStep, references } of fields) {
     for (const [key, id] of Object.entries(references ?? {})) {
       const registry = fieldReferences[key as keyof typeof fieldReferences];
@@ -485,11 +488,24 @@ export function planMigration(options: PlanOptions) {
       (call.kind === registry || (counterpart && ['starting', 'stage', 'workflow'].includes(call.kind))))
       .map(({ file, line, kind }) => ({ file, line, kind }));
     // ReportsService.bootstrapData reads JSON files. There is no reports config shim.
-    const bootstrap = registry === 'reports';
-    const target = bootstrap ? 'bootstrap-data/reports' : 'src/config/' + path[0] + '.ts';
-    const targetPath = registry === 'namedQuery' ? ['namedQuery', 'queries', id] : scope;
+    const seed = seedTarget(registry, id);
+    if (seed) {
+      report('config', 'BOOTSTRAP_SEED_COLLISION', 1, seed, scope);
+      collisionsWithSeeds.add(seed);
+    }
+    const bootstrap = registry === 'reports' || !!seed;
+    const target = seed ?? (bootstrap ? 'bootstrap-data/reports' : 'src/config/' + path[0] + '.ts');
+    const targetPath = bootstrap ? [] : registry === 'namedQuery' ? ['namedQuery', 'queries', id] : scope;
     configCandidates.push({ registry, id, scope, target, targetPath, files, consumers, forms: [...forms], counterpart,
       registration: bootstrap ? 'bootstrapData' : 'registerRedboxConfig', inherited: files.some(file => file.startsWith('base/')) });
+  }
+  for (const item of data.contributions) {
+    if (item.subject !== 'namedQuery' && item.subject !== 'reports') continue;
+    const matches = configCandidates.filter(c => c.registry === item.subject && c.files.includes(item.file));
+    if (matches.length && matches.every(c => c.registration === 'bootstrapData')) {
+      item.registration = 'bootstrapData';
+      item.target = undefined; // Individual JSON destinations are listed per ID.
+    }
   }
   const targets = new Set(data.contributions.map(c => c.target).filter((t): t is string => !!t));
   for (const registration of configCandidates) {
@@ -527,6 +543,11 @@ export function planMigration(options: PlanOptions) {
       i.file.normalize('NFC').toLowerCase() === file.normalize('NFC').toLowerCase());
     if (conflict) report(file, 'DESTINATION_CONFLICT');
     operations.push({ file, action: conflict ? 'conflict' : 'create', group: file.startsWith('src/form-config/') ? 'forms' : 'config' });
+  }
+  for (const file of collisionsWithSeeds) {
+    const existing = operations.find(op => op.file === file);
+    if (existing) existing.action = 'conflict';
+    else operations.push({ file, action: 'conflict', group: 'bootstrap-data' });
   }
   const registryOp = operations.find(o => o.file === registryFile);
   const draftOp = operations.find(o => o.file === draftFile);
@@ -597,7 +618,7 @@ export function planMigration(options: PlanOptions) {
   const configRegistrations = configCandidates.map(candidate => {
     const { id, counterpart, files, target } = candidate;
     const reasons = new Set<string>();
-    if (candidate.registration === 'bootstrapData') reasons.add('REPORT_BOOTSTRAP_REVIEW');
+    if (candidate.registry === 'reports') reasons.add('REPORT_BOOTSTRAP_REVIEW');
     for (const finding of findings) {
       const scope = finding.scope;
       if (scope && (overlaps(scope, candidate.scope) || (counterpart && scope[0] === counterpart && scope[1] === id))) reasons.add(finding.code);
@@ -667,6 +688,7 @@ export function planMigration(options: PlanOptions) {
     'For FORM_TARGET_UNKNOWN, manually port affected forms and check field order and role access for each step.',
     'For MISSING_V4_DEPENDENCY, supply a matching --v4-base or identify a complete manual replacement.',
     'For OVERRIDE_FLIPPED, review the deployment override and select the intended value in the manual target.',
+    'For BOOTSTRAP_SEED_COLLISION, review a replacement JSON file at the reported bootstrap path. A config override cannot replace a seeded definition.',
     'For REPORT_BOOTSTRAP_REVIEW, migrate the report as a JSON definition under bootstrap-data/reports.',
     'For MISSING_TRIGGER, port the service method and verify its exported registration before saving records.',
     'For MODIFIED_STARTER, compare the destination with the scaffold and retain customer changes.',

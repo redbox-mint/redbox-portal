@@ -23,7 +23,7 @@
     "README.md"
   ],
   "scripts": {
-    "build": "tsc",
+    "build": "tsc && node dist/hook-migration/seed-inventory.js",
     "test": "TS_NODE_PROJECT=test/tsconfig.json node --no-experimental-strip-types -r ts-node/register ./node_modules/mocha/bin/mocha.js --config .mocharc.js --exit"
   },
   "repository": {

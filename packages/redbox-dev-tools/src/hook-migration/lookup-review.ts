@@ -1,0 +1,76 @@
+import * as path from 'node:path';
+import { buildOfflineLookupInventory } from '@researchdatabox/redbox-core/dist/visitor/offline-lookup-inventory';
+import type { fieldsOf, Report } from './discovery';
+import { Input, readJson } from './files';
+import { Config, lookup, object } from './static-config';
+import { seeds } from './seed-inventory';
+
+export function seedTarget(registry: string, id: string) {
+  const file = id + '.json';
+  if (registry === 'namedQuery' && Object.hasOwn(seeds.namedQueries, file)) return 'bootstrap-data/namedqueries/' + file;
+  if (registry === 'reports' && seeds.reports.includes(file)) return 'bootstrap-data/reports/' + file;
+}
+
+export function reviewLookups(config: Config, fields: ReturnType<typeof fieldsOf>, owners: Map<string, Set<string>>,
+  from: string, inputs: Input[], report: Report) {
+  const definitions = Object.assign(Object.create(null), seeds.namedQueries);
+  const vocabularyIds = new Set(Object.keys(seeds.vocabularies));
+  const collisions = new Set<string>();
+  for (const input of inputs) {
+    const match = /^bootstrap-data\/(namedqueries|reports|vocabularies)\/([^/]+)\.json$/.exec(input.file);
+    if (!input.hash || !match) continue;
+    const [, directory, id] = match;
+    const file = id + '.json';
+    const value = readJson(path.join(from, input.file));
+    if (directory === 'namedqueries') definitions[file] = value;
+    if (directory === 'vocabularies' && typeof value?.slug === 'string') vocabularyIds.add(value.slug);
+    if (directory === 'vocabularies' ? seeds.vocabularyFiles.includes(file) || Object.hasOwn(seeds.vocabularies, value?.slug)
+      : seedTarget(directory === 'reports' ? 'reports' : 'namedQuery', id)) {
+      collisions.add(input.file);
+      report(input.file, 'BOOTSTRAP_SEED_COLLISION');
+    }
+  }
+  const vocab = object(config.vocab) ? config.vocab : {};
+  const inventory = buildOfflineLookupInventory(vocab as Parameters<typeof buildOfflineLookupInventory>[0], vocabularyIds, {
+    namedQueries: object(config.namedQuery) ? config.namedQuery : {}, bootstrapDefinitions: definitions,
+  });
+  const sources = [
+    ['queries', 'namedQuery', inventory.queryIds, 'LOOKUP_ALIAS_UNKNOWN'],
+    ['external', 'external', inventory.providerIds, 'external-vocab-not-configured'],
+    ['services', 'service', inventory.serviceIds, 'service-lookup-not-configured'],
+    ['nonAnds', 'vocabulary', inventory.vocabRefs, 'VOCAB_UNKNOWN'],
+  ] as const;
+  for (const [key, source, ids, missing] of sources) {
+    const entries = vocab[key];
+    function inspect(id: string, field: object) {
+      if (!id || !ids.has(id)) return [missing];
+      // Return codes only. Validator detail can contain private configuration.
+      const codes = inventory.inspect(source, id, field).map(message => message.split(':')[0]);
+      if (source === 'namedQuery') {
+        const target = lookup(entries, [id, 'databaseQuery', 'queryName']);
+        if (typeof target === 'string' && seedTarget('namedQuery', target) && object(config.namedQuery) &&
+            Object.hasOwn(config.namedQuery, target)) codes.push('BOOTSTRAP_SEED_COLLISION');
+      }
+      return codes;
+    }
+    if (object(entries)) for (const id of Object.keys(entries)) {
+      const scope = ['vocab', key, id];
+      const codes = source === 'vocabulary' ? [] : inspect(id, {});
+      if (source === 'vocabulary' ? typeof lookup(entries, [id, 'url']) !== 'string' : codes.some(code =>
+        [missing, 'LOOKUP_SOURCE_INVALID', 'query-vocab-invalid-config', 'external-vocab-invalid-config',
+          'service-lookup-invalid-target'].includes(code))) report('config', 'MISSING_V4_DEFINITION', 1, id, scope);
+      for (const code of codes) report('config', code, 1, id, scope);
+    }
+    for (const { form, lookup: field } of fields) {
+      if (field?.source !== source) continue;
+      for (const code of inspect(field.id ?? '', field)) {
+        report('config', code, 1, field.id, ['form', 'forms', form]);
+        for (const owner of owners.get(form) ?? []) {
+          report('config', code, 1, field.id, ['workflow', owner]);
+          report('config', code, 1, field.id, ['recordtype', owner]);
+        }
+      }
+    }
+  }
+  return collisions;
+}

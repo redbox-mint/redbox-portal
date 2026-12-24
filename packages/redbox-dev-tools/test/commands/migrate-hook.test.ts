@@ -1153,4 +1153,66 @@ describe('migrate-hook plan', function () {
     assert(plan.contributions.find(c => c.subject === 'redboxSession')!.reasons.includes('SECRET_REVIEW'));
     assert(!JSON.stringify(reports).includes('demo-sentinel'));
   });
+
+  it('requires reviewed JSON replacements for seeded queries, reports and vocabularies', () => {
+    write('old/config/queries.js', "exports.namedQuery={listRDMPRecords:{mongoQuery:{'metadata.faculty':'science'}}};");
+    write('old/config/reports.js', "exports.reports={rdmpRecords:{title:'changed'}};");
+    write('old/bootstrap-data/vocabularies/client.json', '{"slug":"anzsrc-toa","name":"changed"}');
+    const { plan } = planMigration(options());
+    for (const [registry, file] of [['namedQuery','namedqueries/listRDMPRecords.json'],['reports','reports/rdmpRecords.json']]) {
+      const candidate = plan.configRegistrations.find(r => r.registry === registry)!;
+      assert.equal(candidate.action, 'review');
+      assert.equal(candidate.target, 'bootstrap-data/' + file);
+      assert(!plan.operations.some(o => o.file === 'src/config/' + registry + '.ts'));
+      assert(candidate.reasons.includes('BOOTSTRAP_SEED_COLLISION'));
+      assert(plan.contributions.find(c => c.subject === registry)!.reasons.includes('BOOTSTRAP_SEED_COLLISION'));
+      assert.equal(plan.operations.find(o => o.file === candidate.target)!.action, 'conflict');
+    }
+    assert(plan.findings.some(f => f.code === 'BOOTSTRAP_SEED_COLLISION' && f.file.endsWith('client.json')));
+  });
+
+  it('propagates offline lookup errors from v4 controls to forms and both owning registries', () => {
+    write('old/legacy-form-config/draft.js', `module.exports={fields:[
+      {class:'ContributorField',definition:{sourceType:'query',vocabQueryId:'absent'}},
+      {class:'VocabField',definition:{sourceType:'external',provider:'places'}},
+      {class:'VocabField',definition:{sourceType:'query',vocabQueryId:'people'}}
+    ]};`);
+    write('old/config/vocab.js', `exports.vocab={queries:{people:{querySource:'database',
+      databaseQuery:{queryName:'notSeeded'},queryField:{type:'text',property:'search'}}}};`);
+    const { plan } = planMigration(options());
+    for (const subject of ['form','workflow','recordtype']) {
+      const item = plan.contributions.find(c => c.subject === subject)!;
+      for (const code of ['LOOKUP_ALIAS_UNKNOWN','external-vocab-not-configured','LOOKUP_QUERY_UNKNOWN']) {
+        assert(item.reasons.includes(code), subject + ' ' + code);
+      }
+    }
+    assert(plan.configRegistrations.find(r => r.registry === 'vocab.queries')!.reasons.includes('LOOKUP_QUERY_UNKNOWN'));
+    assert.deepEqual(plan.fields.filter(f => f.form === 'draft').map(f => f.lookup?.id), ['absent','places','people']);
+  });
+
+  it('requires an inherited definition for a partial vocabulary alias', () => {
+    write('old/config/vocab.js', "exports.vocab={queries:{party:{resultObjectMapping:{label:'title'}}}};");
+    const item = () => planMigration(options()).plan.configRegistrations.find(r => r.registry === 'vocab.queries')!;
+    assert(item().reasons.includes('MISSING_V4_DEFINITION'));
+    write('base/config/vocab.js', "exports.vocab={queries:{party:{querySource:'solr',searchQuery:{searchCore:'main'},queryField:{type:'text',property:'title'}}}};");
+    assert.equal(item().action, 'propose');
+  });
+
+  it('resolves database vocabularies against the bundled named query definition', () => {
+    write('old/config/vocab.js', "exports.vocab={queries:{rdmp:{querySource:'database',databaseQuery:{queryName:'listRDMPRecords'},queryField:{type:'text',property:'title'}}}};");
+    write('old/legacy-form-config/draft.js', "module.exports={fields:[{class:'VocabField',definition:{sourceType:'query',vocabQueryId:'rdmp'}}]};");
+    const { plan } = planMigration(options());
+    assert.deepEqual(plan.configRegistrations.find(r => r.registry === 'vocab.queries')!.reasons, []);
+  });
+
+  for (const key of ['apiKey','client_secret','access%54oken','adminPw']) {
+    it('redacts sensitive URL query parameter ' + key, () => {
+      write('old/config/endpoint.js', "exports.appmode={endpoint:'https://host/path?q=ok&" + key + "=demo-sentinel',public:'https://host/?q=ok'};");
+      const { plan, reports } = planMigration(options());
+      assert(!plan.knownConfig['appmode.endpoint']);
+      assert(plan.knownConfig['appmode.public']);
+      assert(plan.contributions.find(c => c.file === 'config/endpoint.js' && c.subject === 'appmode')!.reasons.includes('SECRET_REVIEW'));
+      assert(!JSON.stringify(reports).includes('demo-sentinel'));
+    });
+  }
 });

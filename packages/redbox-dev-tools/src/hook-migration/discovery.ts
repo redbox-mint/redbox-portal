@@ -59,7 +59,7 @@ function groupFor(file: string) {
 export const keyedRegistries = [
   'recordtype', 'workflow', 'dashboardtype', 'dashboardview', 'workspacetype',
   'action', 'namedQuery', 'reports', 'jsonld.contexts', 'vocab.nonAnds',
-  'vocab.queries', 'vocab.external',
+  'vocab.queries', 'vocab.external', 'vocab.services',
 ] as const;
 type Registry = typeof keyedRegistries[number];
 export const registryRoots = new Set(keyedRegistries.map(name => name.split('.')[0]));
@@ -72,7 +72,8 @@ function exportPaths(key: string, value: Value) {
   }
   const paths: string[][] = [];
   visitValues(value, (parts, child) => {
-    if (key === 'form' && parts[0] === 'forms' && parts.length >= 2) {
+    if (parts.length >= 2 && ((key === 'form' && parts[0] === 'forms') ||
+        keyedRegistries.some(name => name === key + '.' + parts[0]))) {
       if (parts.length === 2) paths.push([key, ...parts]);
     } else if (!object(child) && !parts.some(part => /^\d+$/.test(part))) {
       if (!parts.some(p => p.startsWith('_'))) paths.push([key, ...parts]);
@@ -400,6 +401,7 @@ export function discover(root: string, inputs: Input[], report: Report, base = f
 
 export function fieldsOf(config: Config) {
   const fields: { form: string; path?: string; component?: string; shape: string; validators: string[];
+    lookup?: { source: string; id?: string; labelField?: string; valueField?: string };
     recordType?: string; references?: ReturnType<typeof fieldLinks>;
     activeValidators?: Record<string, string[]>; requiredIfHasValue?: string[]; targetStep?: string;
     options?: string; mapping: string }[] = [];
@@ -419,7 +421,15 @@ export function fieldsOf(config: Config) {
         : object(validators) ? Object.keys(validators) : [];
       if (definition.required === true && !rules.includes('required')) rules.push('required');
       const references = fieldLinks(definition);
-      fields.push({ form, recordType: references.recordType, references: Object.keys(references).length ? references : undefined,
+      const source = definition.sourceType === 'query' ? 'namedQuery' : definition.sourceType ??
+        (definition.vocabQueryId ? 'namedQuery' : definition.vocabRef ? 'vocabulary' : undefined);
+      const lookupId = source === 'namedQuery' ? definition.vocabQueryId ?? definition.queryId
+        : source === 'external' ? definition.provider : source === 'service' ? definition.serviceId : definition.vocabRef;
+      const lookup = typeof source === 'string' && ['namedQuery', 'external', 'service', 'vocabulary'].includes(source)
+        ? { source, id: typeof lookupId === 'string' && !credentialUrl(lookupId) ? lookupId : undefined,
+          labelField: typeof definition.labelField === 'string' ? definition.labelField : undefined,
+          valueField: typeof definition.valueField === 'string' ? definition.valueField : undefined } : undefined;
+      fields.push({ form, lookup, recordType: references.recordType, references: Object.keys(references).length ? references : undefined,
         path: typeof name === 'string' ? name : undefined, component,
         shape: component?.startsWith('Repeatable') ? 'array' : /^(TextField|TextArea)$/.test(component ?? '') ? 'string' : 'unknown',
         validators: rules,
