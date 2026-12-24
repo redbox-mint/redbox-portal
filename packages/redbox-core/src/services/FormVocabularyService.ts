@@ -17,6 +17,7 @@
 // with this program; if not, write to the Free Software Foundation, Inc.,
 // 51 Franklin Street, Fifth Floor, Boston, MA 02110-1301 USA.
 
+import { parseExternalTemplatePath } from './vocabulary-template';
 import type { ResolvedNamedQueryConfig } from './NamedQueryService';
 import { SearchService } from '../SearchService';
 import type {
@@ -391,14 +392,15 @@ export namespace Services {
       return (map: Record<string, unknown>) => template.replace(/\$\{([^}]+)\}/g, (_match: string, rawPath: string) => {
         // Values are URL components, never raw URL syntax. The explicit solr
         // modifier escapes literal search punctuation before URL encoding.
-        const [propertyPath, modifier, ...extra] = String(rawPath ?? '').split('|').map(part => part.trim());
-        if (!this.isSafeTemplatePath(propertyPath) || extra.length || (modifier !== undefined && modifier !== 'solr')) {
+        const parsed = parseExternalTemplatePath(rawPath);
+        if (!parsed) {
           throw this.createFormVocabularyError(
             'external-vocab-invalid-config',
-            `External vocabulary provider '${providerName}' contains unsupported template path '${propertyPath}'.`
+            `External vocabulary provider '${providerName}' contains unsupported template path '${rawPath.split('|')[0].trim()}'.`
           );
         }
 
+        const { propertyPath, modifier } = parsed;
         const value = _.get(map, propertyPath);
         const text = this.normalizeTemplateValue(value);
         // Escape punctuation, regex delimiters, backslashes and Boolean words
@@ -508,16 +510,6 @@ export namespace Services {
 
     private isPlainObject(value: unknown): value is Record<string, unknown> {
       return typeof value === 'object' && value !== null && !Array.isArray(value);
-    }
-
-    private isSafeTemplatePath(propertyPath: string): boolean {
-      if (!/^[A-Za-z_$][A-Za-z0-9_$]*(?:\.(?:[A-Za-z_$][A-Za-z0-9_$]*|\d+))*$/.test(propertyPath)) {
-        return false;
-      }
-
-      return propertyPath
-        .split('.')
-        .every(segment => !['__proto__', 'constructor', 'prototype'].includes(segment));
     }
 
     private normalizeTemplateValue(value: unknown): string {

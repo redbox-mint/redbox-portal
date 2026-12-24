@@ -151,6 +151,53 @@ describe('offline form configuration verification', () => {
     });
   }
 
+  it('resolves a required migrated database alias against merged queries and bootstrap JSON names', async () => {
+    const form = await new MigrationV4ToV5FormConfigVisitor(logger).start({
+      data: { name: 'legacy', fields: [{
+        class: 'VocabField', compClass: 'VocabFieldComponent',
+        definition: { name: 'party', required: true, sourceType: 'query', vocabQueryId: 'rdmp' },
+      }] },
+    });
+    const verify = (queryName: string, sources: Parameters<typeof buildOfflineLookupInventory>[2] = {}) => {
+      const rdmp = { ...vocab.queries.rdmp, databaseQuery: { queryName } };
+      const offline = buildOfflineLookupInventory({ queries: { ...vocab.queries, rdmp } }, [], sources);
+      return migrateFormConfigVerify(form, logger, { offline });
+    };
+    const bootstrapFilenames = ['namedqueries/listRDMPRecords.json', 'listInstitutionRDMPRecords.txt'];
+    await assert.rejects(verify('listInstitutionRDMPRecords', { bootstrapFilenames }), /LOOKUP_QUERY_UNKNOWN: listInstitutionRDMPRecords/);
+    await assert.rejects(verify('  '), /LOOKUP_QUERY_UNKNOWN/);
+    await assert.rejects(verify('constructor'), /LOOKUP_QUERY_UNKNOWN/);
+    await verify('listRDMPRecords', { bootstrapFilenames });
+    const namedQueries = { saved: { collectionName: 'records' } };
+    await verify('saved', { namedQueries });
+    await assert.rejects(verify('saved', { namedQueries: { saved: {} } }), /LOOKUP_QUERY_INVALID/);
+    await assert.rejects(verify('saved', { namedQueries, bootstrapDefinitions: { 'saved.json': { source: 'invalid' } } }), /LOOKUP_QUERY_INVALID/);
+    await verify('saved', { namedQueries: { saved: {} }, bootstrapDefinitions: { 'saved.json': namedQueries.saved } });
+    await assert.rejects(migrateFormConfigVerify(form, logger, { offline: buildOfflineLookupInventory({}, []) }), /LOOKUP_ALIAS_UNKNOWN/);
+  });
+
+  it('rejects unsupported sources and accepts Solr without a database seed', () => {
+    const query = { ...vocab.queries.party, searchQuery: { searchCore: 'records', baseQuery: '' } };
+    const inspect = (querySource: string) => buildOfflineLookupInventory(
+      JSON.parse(JSON.stringify({ queries: { test: { ...query, querySource } } })), []
+    ).inspect('namedQuery', 'test', {});
+    assert.deepEqual(inspect('unknown'), ['LOOKUP_SOURCE_INVALID']);
+    assert.deepEqual(inspect('solr'), []);
+  });
+
+  it('checks Solr, external template and registered service targets without invoking them', () => {
+    const inspect = buildOfflineLookupInventory({
+      queries: { solr: { querySource: 'solr', queryField: vocab.queries.party.queryField, searchQuery: { searchCore: ' ', baseQuery: '' } } },
+      external: { ...vocab.external, bad: { ...vocab.external.geonames, url: 'https://example.org/?q=${query|raw}' } },
+      services: { ...vocab.services, missing: { serviceName: 'DoiService', methodName: 'missing' } },
+    }, [], { serviceMethods: { doiservice: new Set(['lookupDataciteDois']) } }).inspect;
+    assert.deepEqual(inspect('namedQuery', 'solr', {}), ['query-vocab-invalid-config']);
+    assert.deepEqual(inspect('external', 'geonames', {}), []);
+    assert.deepEqual(inspect('external', 'bad', {}), ['external-vocab-invalid-config']);
+    assert.deepEqual(inspect('service', 'dataciteDois', {}), []);
+    assert.deepEqual(inspect('service', 'missing', {}), ['service-lookup-invalid-target']);
+  });
+
   it('reports all typeahead configuration failures before inventory errors', async () => {
     const form = frame();
     Object.assign(form.componentDefinitions[0].component.config!, { queryId: '', multiSelect: true });

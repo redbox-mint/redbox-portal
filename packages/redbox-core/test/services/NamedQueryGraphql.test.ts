@@ -1,3 +1,5 @@
+import { buildOfflineLookupInventory } from '../../src/visitor/offline-lookup-inventory';
+import { vocab } from '../../src/config/vocab.config';
 import assert from 'node:assert/strict';
 import * as sinon from 'sinon';
 import { buildSchema, GraphQLScalarType, getVariableValues, GraphQLSchema, executeSync, parse } from 'graphql';
@@ -55,6 +57,25 @@ const definition = (): GraphqlNamedQueryDefinition => ({
     },
   },
 });
+describe('offline GraphQL lookup verification', () => {
+  it('checks file definitions against the read schema, alias and result fields', () => {
+    const saved = definition();
+    const sources = { bootstrapDefinitions: { 'listParties.json': saved } };
+    const inspect = (alias = vocab.queries.party, fields = {}) =>
+      buildOfflineLookupInventory({ queries: { party: alias } }, [], { ...sources, graphqlSchema: schema })
+        .inspect('namedQuery', 'party', fields);
+    assert.deepEqual(inspect(), []);
+    assert.match(buildOfflineLookupInventory(vocab, [], sources).inspect('namedQuery', 'party', {}).join(), /LOOKUP_CONFIG_UNAVAILABLE/);
+    assert.ok(inspect(vocab.queries.party, { labelField: 'other' }).includes('LOOKUP_RESULT_FIELDS'));
+    assert.ok(inspect({ ...vocab.queries.party, resultObjectMapping: { id: 'oid' } }).includes('GRAPHQL_VOCAB_MAPPING_UNSUPPORTED'));
+    assert.ok(inspect({ ...vocab.queries.party, queryField: vocab.queries.rdmp.queryField }).includes('LOOKUP_SEARCH_BINDING'));
+    saved.graphql.lookup!.collectionPath = ['missing'];
+    assert.ok(inspect().includes('LOOKUP_PAGE_SHAPE'));
+    delete saved.graphql.lookup;
+    assert.ok(inspect().includes('LOOKUP_PAGE_REQUIRED'));
+  });
+});
+
 function prepare(value = definition(), target = schema) {
   const result = validateGraphqlNamedQuery(value, target);
   assert.ok(result.prepared, JSON.stringify(result.validation));

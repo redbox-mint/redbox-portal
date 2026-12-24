@@ -14,33 +14,11 @@ import {ClientFormConfigVisitor} from './client.visitor';
 import {VocabInlineFormConfigVisitor} from './vocab-inline.visitor';
 import {AttachmentFieldsVisitor} from './attachment-fields.visitor';
 import {reusableFormDefinitions} from '../config';
-import type { VocabConfig } from '../config/vocab.config';
+import type { OfflineLookupInventory } from './offline-lookup-inventory';
+export * from './offline-lookup-inventory';
 import {cloneDeep as _cloneDeep} from 'lodash';
 import {QuestionTreeHelper} from "@researchdatabox/sails-ng-common";
 
-
-export interface OfflineLookupInventory {
-  vocabRefs: ReadonlySet<string>;
-  queryIds: ReadonlySet<string>;
-  providerIds?: ReadonlySet<string>;
-  serviceIds?: ReadonlySet<string>;
-}
-
-/** Supply the merged core and hook vocab config, plus local vocabulary slugs. */
-export function buildOfflineLookupInventory(
-  vocab: Partial<Pick<VocabConfig, 'queries' | 'external' | 'services'>>,
-  vocabRefs: Iterable<string>
-) {
-  const ids = (registry: Record<string, unknown> = {}) => new Set(
-    Object.keys(registry).filter(id => registry[id] != null)
-  );
-  return {
-    vocabRefs: new Set(vocabRefs),
-    queryIds: ids(vocab.queries),
-    providerIds: ids(vocab.external),
-    serviceIds: ids(vocab.services),
-  };
-}
 
 export interface MigrationVerificationOptions {
   branding?: string;
@@ -129,18 +107,23 @@ function checkOfflineReferences(form: FormConfigFrame, inventory: OfflineLookupI
     const vocabRef = 'vocabRef' in value ? value.vocabRef : undefined;
     // Resolve only the alias for the selected source. A named query may
     // carry a domain label in vocabRef without using a local vocabulary.
-    function requireId(raw: unknown, ids: ReadonlySet<string> | undefined, kind: string) {
+    function requireId(raw: unknown, ids: ReadonlySet<string> | undefined, kind: string, code: string) {
       const id = typeof raw === 'string' ? raw.trim() : '';
-      if (!id || !ids?.has(id)) inventoryErrors.push(`Unknown ${kind}: ${id}`);
+      if (!id || !ids?.has(id)) inventoryErrors.push(`${code}: Unknown ${kind}: ${id}`);
+      else if (inventory.inspect && typeof sourceType === 'string') {
+        for (const diagnostic of inventory.inspect(sourceType, id, value as object)) {
+          inventoryErrors.push(`${name}: ${diagnostic} (${id})`);
+        }
+      }
     }
     if (sourceType === 'namedQuery') {
-      requireId(Reflect.get(value, 'queryId'), inventory.queryIds, 'named query');
+      requireId(Reflect.get(value, 'queryId'), inventory.queryIds, 'named query', 'LOOKUP_ALIAS_UNKNOWN');
     } else if (typeahead && sourceType === 'external') {
-      requireId(Reflect.get(value, 'provider'), inventory.providerIds, 'external provider');
+      requireId(Reflect.get(value, 'provider'), inventory.providerIds, 'external provider', 'external-vocab-not-configured');
     } else if (typeahead && sourceType === 'service') {
-      requireId(Reflect.get(value, 'serviceId'), inventory.serviceIds, 'service lookup');
+      requireId(Reflect.get(value, 'serviceId'), inventory.serviceIds, 'service lookup', 'service-lookup-not-configured');
     } else if (sourceType === 'vocabulary' || (!typeahead && vocabRef)) {
-      requireId(vocabRef, inventory.vocabRefs, 'vocabulary');
+      requireId(vocabRef, inventory.vocabRefs, 'vocabulary', 'VOCAB_UNKNOWN');
     }
     // Model defaults and static option values can also carry sourceType.
     // Follow only slots that contain form component definitions.
