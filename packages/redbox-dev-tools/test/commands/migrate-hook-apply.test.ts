@@ -634,6 +634,65 @@ describe('migrate-hook publication', function () {
     await assert.rejects(apply(planFile(), false, false), /BOOTSTRAP_REVIEW solr.schema/);
   });
 
+  it('resolves sparse and numeric worker patches by inherited name against all seven stock jobs', async () => {
+    fs.copyFileSync(path.join(__dirname, '../resources/hook-migration/v4.6.1-jobs.js'), file('base/config/jobs.js'));
+    const edit = "{schedule:{intervalOrSchedule:'1 day'}}";
+    const core = require('@researchdatabox/redbox-core');
+    const lodash = require('lodash');
+    for (const patch of [
+      "{'4':" + edit + '}',
+      '{4:' + edit + '}',
+      '[,,,,' + edit + ']',
+      '[{},{},{},{},' + edit + ']',
+    ]) {
+      fs.writeFileSync(file('old/config/jobs.js'), 'exports.agendaQueue={jobs:' + patch + '};');
+      plan();
+      await apply(planFile(), false, false);
+      const { review } = reviewed(planFile());
+      const expected = lodash.merge(lodash.cloneDeep(review.baseJobs), {
+        4: { schedule: { intervalOrSchedule: '1 day' } },
+      });
+      assert.equal(expected.length, 7);
+      assert(lodash.isEqual((review.effective.agendaQueue as any).jobs, expected));
+      const { config } = await convert(review);
+      const workers = verifyConfig(core, review, config).agendaQueue.jobs;
+      for (const { name, ...definition } of expected) assert(lodash.isEqual(workers[name], definition), name);
+      assert(!Object.hasOwn(workers, '4'));
+    }
+  });
+
+  it('preserves untouched array entries and nested values outside the queue', async () => {
+    fs.writeFileSync(file('base/config/login.js'), "exports.auth={default:{active:['local','aaf','oidc']}};");
+    for (const patch of ["{1:'local'}", "[,'local']"]) {
+      fs.writeFileSync(file('old/config/login.js'), 'exports.auth={default:{active:' + patch + '}};');
+      plan();
+      await apply(planFile(), false, false);
+      const { review } = reviewed(planFile());
+      const { config } = await convert(review);
+      const merged = verifyConfig(require('@researchdatabox/redbox-core'), review, config);
+      assert.deepEqual(merged.brandingConfigurationDefaults.auth.active, ['local', 'local', 'oidc']);
+    }
+  });
+
+  it('keeps unresolved expressions distinct from holes and requires a base for numeric stock overlays', () => {
+    fs.writeFileSync(
+      file('old/config/jobs.js'),
+      "exports.agendaQueue={jobs:{4:{schedule:{intervalOrSchedule:'1 day'}}}};"
+    );
+    assert(
+      planMigration({ ...options(), v4Base: undefined }).plan.findings.some(
+        f => f.code === 'MISSING_V4_ARRAY_BASE' && f.subject === 'agendaQueue.jobs'
+      )
+    );
+    fs.writeFileSync(file('old/config/jobs.js'), 'exports.agendaQueue={jobs:[,getJob()]};');
+    assert.deepEqual(
+      plan()
+        .findings.filter(f => f.code === 'DYNAMIC_VALUE' && f.file === 'config/jobs.js')
+        .map(f => f.subject),
+      ['agendaQueue.jobs.1']
+    );
+  });
+
   it('rejects duplicate startup schedules after a positional worker rename', async () => {
     fs.copyFileSync(path.join(__dirname, '../resources/hook-migration/v4.6.1-jobs.js'), file('base/config/jobs.js'));
     const source = file('old/config/jobs.js');

@@ -489,6 +489,11 @@ do not test filesystem permissions or migrate existing attachments.
 
 #### Troubleshooting and history
 
+* For a positional override, supply the matching `--v4-base` snapshot.
+  A numeric object such as `jobs: {'4': {schedule: {intervalOrSchedule: '1 day'}}}`
+  and a sparse array with the same fifth entry update the inherited worker
+  by index. The CLI resolves its name before registering it with v5.
+  Empty slots preserve inherited values. Dynamic expressions need review.
 * `CORE_DEFAULT_REVIEW` can mean v5 would restore a deleted v4 setting.
   For example, deleting `agendaQueue.jobs` would leave core workers active.
   For a replacement job list, the CLI checks that v5 preserves each v4

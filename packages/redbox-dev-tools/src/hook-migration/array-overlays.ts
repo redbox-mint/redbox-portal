@@ -1,5 +1,5 @@
 import type { Report } from './discovery';
-import { Config, object, Value } from './static-config';
+import { arrayIndex, Config, object, Value } from './static-config';
 import { stockArrays } from './stock-arrays';
 
 const stockPaths = new Set(stockArrays.map(keys => JSON.stringify(keys)));
@@ -10,7 +10,8 @@ const stockPaths = new Set(stockArrays.map(keys => JSON.stringify(keys)));
 export function checkArrayOverlays(hook: Config, version: string | undefined,
   replacements: string[][], report: Report) {
   function walk(value: Value, keys: string[]) {
-    if (Array.isArray(value)) {
+    const numericPatch = object(value) && Object.keys(value).some(arrayIndex) && stockPaths.has(JSON.stringify(keys));
+    if (Array.isArray(value) || numericPatch) {
       // ConfigService replaces fields. Explicit replacement directives
       // are already held for review by the scanner.
       if (replacements.some(path => path.every((part, i) => keys[i] === part))) return;

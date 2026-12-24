@@ -9,6 +9,7 @@ import { merge, toPath } from 'lodash';
 export type Value = string | number | boolean | null | undefined | Value[] | Config;
 export interface Config { [key: string]: Value }
 export const object = (value: Value): value is Config => !!value && typeof value === 'object' && !Array.isArray(value);
+export const arrayIndex = (key: string) => /^(0|[1-9]\d*)$/.test(key) && Number(key) < 0xffffffff;
 export const dictionary = (): Config => Object.create(null);
 const unsafe = new Set(['constructor', 'prototype', '__proto__']);
 
@@ -115,12 +116,20 @@ export function literals(root: string, files: Set<string>, modules: Map<string, 
       if (node.kind === ts.SyntaxKind.TrueKeyword || node.kind === ts.SyntaxKind.FalseKeyword) return node.kind === ts.SyntaxKind.TrueKeyword;
       if (node.kind === ts.SyntaxKind.NullKeyword) return null;
       if (ts.isIdentifier(node)) return bindings.get(node.text);
-      if (ts.isArrayLiteralExpression(node)) return node.elements.map(evaluate);
+      if (ts.isArrayLiteralExpression(node)) {
+        // Leave elisions absent so visits and positional merges skip them.
+        // An actual expression that cannot be decoded remains an own undefined.
+        const items = new Array<Value>(node.elements.length);
+        node.elements.forEach((item, index) => {
+          if (!ts.isOmittedExpression(item)) items[index] = evaluate(item);
+        });
+        return items;
+      }
       if (ts.isObjectLiteralExpression(node)) {
         const value = dictionary();
         for (const item of node.properties) {
           if ((ts.isPropertyAssignment(item) || ts.isShorthandPropertyAssignment(item))
-              && (ts.isIdentifier(item.name) || ts.isStringLiteralLike(item.name)) && !unsafe.has(item.name.text)) {
+              && (ts.isIdentifier(item.name) || ts.isStringLiteralLike(item.name) || ts.isNumericLiteral(item.name)) && !unsafe.has(item.name.text)) {
             value[item.name.text] = evaluate(ts.isPropertyAssignment(item) ? item.initializer : item.name);
           } else issue(file, 'DYNAMIC_PROPERTY', ast.getLineAndCharacterOfPosition(item.getStart()).line + 1);
         }
@@ -299,6 +308,16 @@ export function mergeV4(base: Config, source: Config, replaced?: (path: string[]
       const items = Array.isArray(old) ? old : [];
       next.forEach((item, i) => { items[i] = merge(items[i], item, [...path, String(i)]); });
       return items;
+    }
+    // Lodash keeps the destination array when the source is an object
+    // keyed by index. Never infer an array from numeric registry IDs alone.
+    if (Array.isArray(old) && Object.keys(next).every(arrayIndex)) {
+      for (const [index, item] of Object.entries(next)) {
+        const i = Number(index);
+        if (i > old.length) throw Error('Missing v4 array entries at ' + path.join('.'));
+        old[i] = merge(old[i], item, [...path, index]);
+      }
+      return old;
     }
     const dest = object(old) ? old : dictionary();
     if (next === deletion && Array.isArray(deletion._delete)) {
