@@ -116,7 +116,7 @@ export function planMigration(options: PlanOptions) {
   const source = hook(from), target = hook(to);
   const inputs = inventory(from), destinations = inventory(to, new Set(['.npmrc']));
   if (source.name !== target.name || !inputs.some(i => i.hash && i.file === (source.main ?? 'index.js').replace(/^\.\//, ''))
-      || target.main !== 'dist/index.js' || !destinations.some(i => i.hash && i.file === 'src/index.ts')) throw Error('Hook identity or layout mismatch');
+      || target.main !== 'dist/index.js' || !destinations.some(i => i.hash && (i.file === 'src/index.ts' || i.file === starterFile))) throw Error('Hook identity or layout mismatch');
   const coreVersion = target.devDependencies?.['@researchdatabox/redbox-core'];
   if (!coreVersion || !isExactVersion(coreVersion)) throw Error('Expected exact target core version');
   const versions = resolveHookVersions(coreVersion);
@@ -203,6 +203,7 @@ export function planMigration(options: PlanOptions) {
   // Replay the individual files against the base. Directives have already been consumed in data.config.
   for (const layer of data.layers) mergeV4(effective, layer);
   const required = new Map<string, string[]>();
+  let unresolvedFormRead = false;
   for (const access of accesses) {
     const { file, line } = access;
     const keys: string[] = [];
@@ -221,7 +222,11 @@ export function planMigration(options: PlanOptions) {
       continue;
     }
     const form = keys[0] === 'form' && keys[1] === 'forms' ? keys[2] : keys[0] === 'forms' ? keys[1] : undefined;
-    if (form && data.production.has(file)) required.set(form, []);
+    if (data.production.has(file)) {
+      if (form) required.set(form, []);
+      const registry = keys[0] === 'forms' || (keys[0] === 'form' && keys[1] === 'forms');
+      if (registry && (!form || dynamic || lookup(effective, keys) === undefined)) unresolvedFormRead = true;
+    }
     if (dynamic) { report(file, 'DYNAMIC_V4_DEPENDENCY', line); continue; }
     const subject = keys.map((key, i) => /^[\w$-]+$/.test(key) ? (i ? '.' : '') + key : '[' + JSON.stringify(key) + ']').join('');
     report(file, 'V4_DEPENDENCY', line, subject);
@@ -358,8 +363,13 @@ export function planMigration(options: PlanOptions) {
       : example && starter && !targets.has(item.file) ? 'remove' : registration || targets.has(item.file) ? 'replace' : 'unchanged';
     return { file: item.file, action, group: item.file.split('/')[0] };
   });
-  for (const file of targets) {
+  for (const file of new Set([...targets, ...Object.keys(expected)])) {
     if (destinations.some(i => i.file === file)) continue;
+    if (Object.hasOwn(expected, file)) {
+      report(file, 'MISSING_STARTER');
+      operations.push({ file, action: 'conflict', group: file.split('/')[0] });
+      continue;
+    }
     const conflict = destinations.some(i => file.startsWith(i.file + '/') ||
       i.file.normalize('NFC').toLowerCase() === file.normalize('NFC').toLowerCase());
     if (conflict) report(file, 'DESTINATION_CONFLICT');
@@ -367,6 +377,10 @@ export function planMigration(options: PlanOptions) {
   }
   const registryOp = operations.find(o => o.file === registryFile);
   const draftOp = operations.find(o => o.file === draftFile);
+  if (draftOp?.action === 'remove' && unresolvedFormRead) {
+    report(draftFile, 'FORM_TARGET_UNKNOWN');
+    draftOp.action = 'conflict';
+  }
   if (draftOp && registryOp && (registryOp.action === 'conflict' || draftOp.action === 'conflict')) {
     draftOp.action = registryOp.action = 'conflict';
     report(registryFile, 'FORM_REGISTRY_CONFLICT');

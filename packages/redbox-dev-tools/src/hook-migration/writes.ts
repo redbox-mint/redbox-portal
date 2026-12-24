@@ -1,4 +1,5 @@
 import * as ts from 'typescript';
+import { toPath } from 'lodash';
 import { literalText, memberPath, resolveLiteral } from './bindings';
 
 interface Write {
@@ -74,6 +75,9 @@ function analyze(ast: ts.SourceFile): Analysis {
       follow(expr, path);
       active.delete(expr);
     }
+    function sharedValue(path: ConfigPath) {
+      return !write || path.length > 1 || ts.isCallExpression(write.node);
+    }
     function follow(expr: ts.Expression, path: ConfigPath = []) {
       const key = JSON.stringify(path);
       const paths = seen.get(expr) ?? new Set<string>();
@@ -81,9 +85,13 @@ function analyze(ast: ts.SourceFile): Analysis {
       paths.add(key);
       seen.set(expr, paths);
       if (ts.isIdentifier(expr)) {
-        if (expr.text === 'sails' && path[0] === 'config') {
-          pathsFound.push(path.slice(1));
-          write?.config.add(path.slice(1));
+        if (expr.text === 'sails') {
+          const [first, ...rest] = path;
+          const [root, ...keys] = typeof first === 'object' ? [...toPath(first.lodash), ...rest] : path;
+          if (root === 'config') {
+            pathsFound.push(keys);
+            write?.config.add(keys);
+          }
         }
         write?.names.add(expr.text);
         for (const source of sources.get(expr.text) ?? []) trace(source.value, [...source.path, ...path]);
@@ -103,12 +111,23 @@ function analyze(ast: ts.SourceFile): Analysis {
         const keys: ConfigPath = ts.isArrayLiteralExpression(arg) && !writes.some(w => w.arrays.has(arg))
           ? arg.elements.map(literalText) : ts.isStringLiteralLike(arg) ? [{ lodash: arg.text }] : [undefined];
         trace(expr.arguments[0], [...keys, ...path]);
+      } else if (ts.isCallExpression(expr) && ['_.clone', '_.cloneDeep'].includes(expr.expression.getText())) {
+        // Shallow copies share nested values, but their own properties are independent.
+        if (expr.arguments[0] && (!write || (sharedValue(path) && expr.expression.getText() === '_.clone'))) {
+          trace(expr.arguments[0], path);
+        }
+      } else if (ts.isCallExpression(expr) && expr.expression.getText() === 'Object.assign') {
+        for (const [i, source] of expr.arguments.entries()) {
+          if (i === 0 || sharedValue(path)) trace(source, path);
+        }
+      } else if (!write && ts.isObjectLiteralExpression(expr)) {
+        for (const prop of expr.properties) if (ts.isSpreadAssignment(prop)) trace(prop.expression, path);
       } else if (!write) return;
       else if (ts.isCallExpression(expr)) {
         if (expr.expression.getText() === 'require' && expr.arguments[0]) {
           const ref = literalText(expr.arguments[0]);
           if (ref) write.imports.add(ref);
-        } else if (expr.expression.getText() !== '_.cloneDeep') {
+        } else {
           expr.arguments.forEach(arg => trace(arg));
           if (ts.isPropertyAccessExpression(expr.expression) || ts.isElementAccessExpression(expr.expression)) trace(expr.expression.expression);
         }
@@ -119,7 +138,7 @@ function analyze(ast: ts.SourceFile): Analysis {
         for (const p of expr.properties) {
           if (ts.isPropertyAssignment(p)) trace(p.initializer);
           if (ts.isShorthandPropertyAssignment(p)) trace(p.name);
-          if (ts.isSpreadAssignment(p)) trace(p.expression);
+          if (ts.isSpreadAssignment(p) && sharedValue(path)) trace(p.expression, path);
         }
       } else if (ts.isStringLiteralLike(expr) && ts.isImportDeclaration(expr.parent)) write.imports.add(expr.text);
     }
@@ -173,7 +192,7 @@ function analyze(ast: ts.SourceFile): Analysis {
     if (ts.isCallExpression(node)) {
       const method = memberPath(node.expression).at(-1);
       if (!pure.has(node.expression.getText()) && method !== 'mergeHookConfig') {
-        const targets = [...node.arguments];
+        const targets = node.expression.getText() === 'Object.assign' ? node.arguments.slice(0, 1) : [...node.arguments];
         if (ts.isPropertyAccessExpression(node.expression) || ts.isElementAccessExpression(node.expression)) targets.push(node.expression.expression);
         const mutator = !!method && /^(push|pop|shift|unshift|splice|sort|reverse|copyWithin|fill|set|unset|merge|mergeWith|remove|assign|defineProperty|defineProperties)$/.test(method);
         record(node, targets, mutator, !!node.arguments[1] && /\b(forms|fields)\b/.test(literalText(node.arguments[1]) ?? ''));

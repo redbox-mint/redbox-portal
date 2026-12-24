@@ -1,9 +1,11 @@
+import { toPath } from 'lodash';
 import type { Report } from './discovery';
 import { Config, lookup, object, Value, visitValues } from './static-config';
 
 type Reference = {
   path: string;
-  registry: 'recordtype' | 'stage' | 'form' | 'dashboardtype';
+  registry: 'recordtype' | 'stage' | 'form' | 'dashboardtype' | 'config';
+  trigger?: RegExp;
   key?: boolean;
   record?: 'owner' | 'dashboard' | 'view';
 };
@@ -15,6 +17,7 @@ const references: Reference[] = [
   { path: 'workspacetype.*.name', registry: 'recordtype' },
   { path: 'recordtype.*.relatedTo.*.recordType', registry: 'recordtype' },
   { path: 'recordtype.*.hooks.**.targetWorkflowStageName', registry: 'stage', record: 'owner' },
+  { path: 'recordtype.*.hooks.**.options.request.mint.fields', registry: 'config', trigger: /(?:^|\.)raidservice\.mintTrigger$/i },
   { path: 'recordtype.*.hooks.**.targetForm', registry: 'form' },
   { path: 'recordSchema.integrationPins.*.recordType', registry: 'recordtype' },
   { path: 'adminDashboard.*', registry: 'recordtype', key: true },
@@ -96,6 +99,13 @@ export function checkRegistryReferences(config: Config, builtIns: Set<string>, r
       if (typeof id !== 'string' || !id || (rule.key && id.startsWith('_'))) continue;
       let exists: boolean;
       switch (rule.registry) {
+        case 'config': {
+          const trigger = lookup(config, [...keys.slice(0, -4), 'function']);
+          if (typeof trigger !== 'string' || !rule.trigger?.test(trigger)) continue;
+          const path = Object.hasOwn(config, id) ? [id] : toPath(id);
+          if (lookup(config, path) === undefined) report('config', 'MISSING_V4_DEPENDENCY', 1, id, keys);
+          continue;
+        }
         case 'recordtype':
         case 'dashboardtype':
           exists = object(lookup(config, [rule.registry, id]));

@@ -493,6 +493,7 @@ describe('migrate-hook plan', function () {
   }
 
   it('reconciles deleted, unresolved and replacement forms against the final registry', () => {
+    write('old/index.js', 'module.exports={};');
     write('old/config/form.js', "exports.form={forms:{'default-1.0-draft':{fields:[{name:'gone'}]},unknown:build(),keep:{fields:[]}}};");
     write('old/config/z.js', "exports.form={_delete:['forms[\"default-1.0-draft\"]']};");
     write('old/config/rdmp-workflow.js', "exports.workflow={rdmp:[{name:'draft',starting:true,form:'keep'}]};");
@@ -842,5 +843,68 @@ describe('migrate-hook plan', function () {
     assert(plan.registrations.some(r => r.id === 'default-1.0-draft'));
     assert(!plan.registrations.some(r => r.id === 'unrelated'));
     assert.equal(plan.operations.find(o => o.file.endsWith('default-1.0-draft.ts'))!.action, 'replace');
+  });
+
+  for (const source of [
+    "_.get(sails, 'config.form.forms[\"default-1.0-draft\"]')",
+    "const app=sails; _.has(app,['config','form','forms','default-1.0-draft'])",
+    "const forms=_.cloneDeep(sails.config.form.forms); forms['default-1.0-draft']",
+    "const forms=_.clone(sails.config.form.forms); forms['default-1.0-draft']",
+    "const forms=Object.assign({},sails.config.form.forms); forms['default-1.0-draft']",
+    "const forms={...sails.config.form.forms}; forms['default-1.0-draft']",
+  ]) {
+    it('retains a draft accessed via ' + source, () => {
+      write('old/index.js', source);
+      write('base/config/default.js', "exports.form={forms:{'default-1.0-draft':{fields:[]}}};");
+      const { plan } = planMigration(options());
+      assert(plan.registrations.some(r => r.id === 'default-1.0-draft'));
+      assert(plan.findings.some(f => f.code === 'V4_DEPENDENCY' && f.subject === 'form.forms["default-1.0-draft"]'));
+      assert(!plan.findings.some(f => f.code === 'DYNAMIC_WRITE' && f.file === 'index.js'));
+      assert.equal(plan.operations.find(o => o.file.endsWith('default-1.0-draft.ts'))!.action, 'replace');
+    });
+  }
+
+  it('keeps deep clone writes separate from writes through shared nested objects', () => {
+    for (const clone of ['cloneDeep', 'clone']) {
+      write('old/index.js', 'const forms=_.' + clone + '(sails.config.form.forms); delete forms.draft.fields;');
+      const { plan } = planMigration(options());
+      assert.equal(plan.findings.some(f => f.code === 'DYNAMIC_WRITE' && f.file === 'index.js'), clone === 'clone');
+    }
+  });
+
+  it('checks only string mapping options of RAiD mint triggers against effective config', () => {
+    write('old/index.js', 'module.exports={};');
+    write('old/config/rdmp-recordtype.js', `exports.recordtype={rdmp:{hooks:{onCreate:{pre:[
+      {function:'sails.services.raidservice.mintTrigger',options:{request:{mint:{fields:'raid.mapping.dmp'}}}},
+      {function:'sails.services.raidservice.mintTrigger',options:{request:{mint:{fields:{title:'metadata.title'}}}}},
+      {function:'otherService.other',options:{request:{mint:{fields:'unrelated'}}}}
+    ]}}}};`);
+    const { plan } = planMigration(options());
+    assert.deepEqual(plan.findings.filter(f => f.code === 'MISSING_V4_DEPENDENCY').map(f => f.subject), ['raid.mapping.dmp']);
+    assert(plan.contributions.find(c => c.subject === 'recordtype')!.reasons.includes('MISSING_V4_DEPENDENCY'));
+    write('base/config/raid.js', 'exports.raid={mapping:{dmp:{}}};');
+    assert(!planMigration(options()).plan.findings.some(f => f.code === 'MISSING_V4_DEPENDENCY'));
+  });
+
+  for (const index of ['src/api/services/index.ts', 'src/index.ts']) {
+    it('marks a missing fingerprinted file as a conflict at ' + index, () => {
+      fs.unlinkSync(file('new/' + index));
+      const { plan } = planMigration(options());
+      assert(plan.findings.some(f => f.code === 'MISSING_STARTER' && f.file === index));
+      assert.deepEqual(plan.operations.filter(o => o.file === index).map(o => o.action), ['conflict']);
+    });
+  }
+
+  it('blocks automatic draft removal for unresolved production reads only', () => {
+    write('old/index.js', 'module.exports={};');
+    write('old/test/test.js', 'sails.config.form.forms[id];');
+    const action = () => planMigration(options()).plan.operations.find(o => o.file.endsWith('default-1.0-draft.ts'))!.action;
+    assert.equal(action(), 'remove');
+    write('old/api/services/Client.js', 'exports.get=()=>selectForm(sails.config.form.forms);');
+    assert.equal(action(), 'conflict');
+    write('old/api/services/Client.js', 'exports.get=id=>sails.config.form.forms[id];');
+    assert.equal(action(), 'conflict');
+    write('old/api/services/Client.js', 'exports.get=id=>_.get(sails.config.form.forms,id);');
+    assert.equal(action(), 'conflict');
   });
 });
