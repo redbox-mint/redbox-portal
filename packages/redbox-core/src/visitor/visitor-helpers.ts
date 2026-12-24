@@ -36,14 +36,17 @@ function checkOfflineReferences(form: FormConfigFrame, inventory: NonNullable<Mi
     if (!component || typeof component !== 'object' || !('config' in component)) return;
     const value = component.config;
     if (!value || typeof value !== 'object') return;
+    const sourceType = 'sourceType' in value ? value.sourceType : undefined;
+    const typeahead = 'class' in component && component.class === 'TypeaheadInputComponent';
     const vocabRef = 'vocabRef' in value ? value.vocabRef : undefined;
-    if (vocabRef || ('sourceType' in value && value.sourceType === 'vocabulary')) {
+    // Named-query typeaheads can carry a domain label in vocabRef. Only
+    // vocabulary-backed typeaheads depend on a local vocabulary.
+    if (sourceType === 'namedQuery') {
+      const id = 'queryId' in value && typeof value.queryId === 'string' ? value.queryId.trim() : '';
+      if (!id || !inventory.queryIds.has(id)) throw new Error(`Unknown named query: ${id}`);
+    } else if (sourceType === 'vocabulary' || (!typeahead && vocabRef)) {
       const id = typeof vocabRef === 'string' ? vocabRef.trim() : '';
       if (!id || !inventory.vocabRefs.has(id)) throw new Error(`Unknown vocabulary: ${id}`);
-    }
-    if ('sourceType' in value && value.sourceType === 'namedQuery') {
-      const id = 'queryId' in value ? String(value.queryId ?? '').trim() : '';
-      if (!id || !inventory.queryIds.has(id)) throw new Error(`Unknown named query: ${id}`);
     }
     // Model defaults and static option values can also carry sourceType.
     // Follow only slots that contain form component definitions.

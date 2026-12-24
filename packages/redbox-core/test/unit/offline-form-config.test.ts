@@ -51,7 +51,11 @@ describe('offline form configuration verification', () => {
 
   it('checks offline references after expanding hook reusable definitions', async () => {
     const shared = frame().componentDefinitions;
-    Object.assign(shared[0].component.config!, { vocabRef: 'people' });
+    const vocabulary = frame().componentDefinitions[0];
+    vocabulary.name = 'person';
+    Reflect.deleteProperty(vocabulary.component.config!, 'queryId');
+    Object.assign(vocabulary.component.config!, { sourceType: 'vocabulary', vocabRef: 'people' });
+    shared.unshift(vocabulary);
     const form = JSON.parse(JSON.stringify({ name: 'offline', componentDefinitions: [
       { name: 'hook', component: { class: 'ReusableComponent' }, overrides: { reusableFormName: 'hook' } }
     ] }));
@@ -61,7 +65,20 @@ describe('offline form configuration verification', () => {
     offline.vocabRefs.add('people');
     await assert.rejects(verify(), /Unknown named query: party/);
     offline.queryIds.add('party');
-    assert.equal((await verify()).componentDefinitions[0].name, 'party');
+    assert.equal((await verify()).componentDefinitions[1].name, 'party');
+  });
+
+  it('resolves named-query typeaheads by queryId alone when vocabRef names the domain', async () => {
+    const form = frame();
+    const config = form.componentDefinitions[0].component.config!;
+    Object.assign(config, { queryId: 'ror-search', vocabRef: 'ror' });
+    const offline = { vocabRefs: new Set<string>(), queryIds: new Set(['ror-search']) };
+    await migrateFormConfigVerify(form, logger, { offline });
+    offline.vocabRefs.add('ror');
+    offline.queryIds.clear();
+    await assert.rejects(migrateFormConfigVerify(form, logger, { offline }), /Unknown named query: ror-search/);
+    Object.assign(config, { queryId: '   ' });
+    await assert.rejects(migrateFormConfigVerify(form, logger, { offline }), /Unknown named query/);
   });
 
   it('accepts a JSON named-query typeahead without runtime globals and warns that compatibility is unverified', async () => {
