@@ -488,6 +488,14 @@ do not test filesystem permissions or migrate existing attachments.
   also flags long, high-entropy query values on external URLs, even under
   unfamiliar names. Runtime placeholders, UUIDs and structured search expressions
   are excluded from entropy scoring. Use private deployment configuration for secrets.
+* For `BOOTSTRAP_REVIEW`, inspect the reported seed in the merged configuration.
+  Apply and verify run the installed core's fresh-install bootstrap services
+  with in-memory persistence for database queries, record types, workflows,
+  forms, dashboards, workspace types and roles. They also check email template
+  settings. Database queries need `mongoQuery`, `queryParams`, `collectionName`
+  and `resultObjectMapping`. Supply the intended definitions before replanning.
+  This check does not exercise live database constraints, existing rows,
+  external providers or refresh migrations.
 * For `NAMED_QUERY_COLLECTION_REVIEW`, check the model identity and brand scope.
   The converter maps `records` to `record` and `users` to `user`. Other names
   must resolve through the installed core model registry and query service.

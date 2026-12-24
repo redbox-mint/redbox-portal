@@ -1,3 +1,4 @@
+import { Blocked, verifyBootstrap } from './bootstrap';
 import * as path from 'node:path';
 import { isEqual, merge, set, uniqWith } from 'lodash';
 import type { MigratedWorkflowForm, MigrationOverrides } from '@researchdatabox/redbox-core';
@@ -22,7 +23,7 @@ import {
 
 export type Review = ReturnType<typeof planMigration>;
 export type Runtime = typeof import('@researchdatabox/redbox-core');
-export class Blocked extends Error {}
+export { Blocked };
 
 export function blockers({ plan, choices, production }: Review, scoped: boolean) {
   const independent = new Set(
@@ -529,6 +530,7 @@ export async function convert(review: Review) {
   }
   if (forms.size) files.set('src/form-config/_helpers.ts', core.migrationHelperSource);
   await verifyForms(core, emitted, merged);
+  await verifyBootstrap(core, config, merged, emitted);
   visitValues({ config, forms: emitted } as unknown as Config, (keys, value) => {
     if (legacyTemplate(keys.slice(1), value)) throw new Blocked('LEGACY_TEMPLATE_REVIEW');
     if (

@@ -133,7 +133,7 @@ describe('migrate-hook publication', function () {
   it('normalizes plural legacy collections and checks branded models with the core service', async () => {
     fs.writeFileSync(
       file('old/config/query.js'),
-      "exports.namedQuery={a:{collectionName:'records'},b:{collectionName:'users'},c:{collectionName:'role'}};"
+      "exports.namedQuery={a:{collectionName:'records',mongoQuery:{},queryParams:{},resultObjectMapping:{}},b:{collectionName:'users',mongoQuery:{},queryParams:{},resultObjectMapping:{}},c:{collectionName:'role',mongoQuery:{},queryParams:{},resultObjectMapping:{}}};"
     );
     plan();
     await apply(planFile(), false, false);
@@ -223,7 +223,10 @@ describe('migrate-hook publication', function () {
   });
 
   it('registers legacy queries at the loader read path and rejects direct keys', async () => {
-    fs.writeFileSync(file('old/config/query.js'), "exports.namedQuery={records:{collectionName:'record'}};");
+    fs.writeFileSync(
+      file('old/config/query.js'),
+      "exports.namedQuery={records:{collectionName:'record',mongoQuery:{},queryParams:{},resultObjectMapping:{}}};"
+    );
     plan();
     await apply(planFile(), false, false);
     const source = fs.readFileSync(file('new/src/config/namedQuery.ts'), 'utf8');
@@ -618,10 +621,67 @@ describe('migrate-hook publication', function () {
     assert(!fs.existsSync(file('new/src/config/dashboardtype.ts')));
   });
 
+  it('blocks incomplete database seeds and service validation errors before publication', async () => {
+    const core = require('@researchdatabox/redbox-core');
+    const model = Object.values(core.WaterlineModels as Record<string, any>).find(m => m.identity === 'namedquery');
+    const beforeCreate = sinon.spy(model, 'beforeCreate');
+    const bootstrap = sinon.spy(core.NamedQueryService.Services.NamedQueryService.prototype, 'bootstrapData');
+    const previous = Object.getOwnPropertyDescriptor(globalThis, 'NamedQuery');
+    for (const field of ['mongoQuery', 'queryParams', 'resultObjectMapping', 'description']) {
+      const definition: Record<string, unknown> = {
+        collectionName: 'record',
+        mongoQuery: {},
+        queryParams: {},
+        resultObjectMapping: { title: '<%= record.metadata.title %>' },
+      };
+      if (field === 'description') definition.description = 123;
+      else delete definition[field];
+      fs.writeFileSync(
+        file('old/config/query.js'),
+        'exports.namedQuery=' + JSON.stringify({ records: definition }) + ';'
+      );
+      plan();
+      await assert.rejects(apply(planFile(), false, false), /BOOTSTRAP_REVIEW namedQuery.records/);
+      assert.deepEqual(Object.getOwnPropertyDescriptor(globalThis, 'NamedQuery'), previous);
+      assert(!fs.existsSync(file('review/manifest.json')));
+    }
+    assert.equal(bootstrap.callCount, 4);
+    assert.equal(beforeCreate.callCount, 3);
+  });
+
+  it('runs core record-type bootstrap validation before publication', async () => {
+    const record = file('old/config/rdmp-recordtype.js');
+    fs.writeFileSync(
+      record,
+      fs.readFileSync(record, 'utf8').replace('packageType:', "concurrentModification:{mode:'unknown'},packageType:")
+    );
+    plan();
+    await assert.rejects(apply(planFile(), false, false), /BOOTSTRAP_REVIEW recordtype/);
+    assert(!fs.existsSync(file('review/manifest.json')));
+  });
+
+  it('exercises the installed bootstrap services for additional emitted registries', async () => {
+    const core = require('@researchdatabox/redbox-core');
+    const dashboard = sinon.spy(core.DashboardTypesService.Services.DashboardTypes.prototype, 'bootstrap');
+    const workflow = sinon.spy(core.WorkflowStepsService.Services.WorkflowSteps.prototype, 'bootstrap');
+    const form = sinon.spy(core.FormsService.Services.Forms.prototype, 'bootstrapConfiguredForms');
+    const email = sinon.spy(core.EmailTemplateService.Services.EmailTemplates.prototype, 'bootstrap');
+    fs.writeFileSync(
+      file('old/config/extra.js'),
+      `exports.dashboardtype={client:{formatRules:{filterBy:{}},tableConfig:{}}};
+      exports.workspacetype={client:{name:'rdmp',label:'Plan',subtitle:'Plans',description:'Data',logo:'logo.png'}};
+      exports.auth={roles:[{name:'Admin'}]};
+      exports.emailnotification={templates:{client:{description:'Example'}}};`
+    );
+    plan();
+    await apply(planFile(), false, false);
+    for (const spy of [dashboard, workflow, form, email]) assert(spy.called);
+  });
+
   it('renders simple record templates and resolves hook-owned database lookups', async () => {
     fs.writeFileSync(
       file('old/config/query.js'),
-      `exports.namedQuery={records:{collectionName:'record',
+      `exports.namedQuery={records:{collectionName:'record',mongoQuery:{},
       queryParams:{title:{type:'string'}},resultObjectMapping:{title:'Title: <%= record.metadata.title %>'}}};
       exports.vocab={queries:{clientRecords:{querySource:'database',databaseQuery:{queryName:'records'},
         queryField:{type:'text',property:'title'}}}};`

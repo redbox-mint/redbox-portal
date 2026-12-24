@@ -1,0 +1,173 @@
+import { firstValueFrom, of } from 'rxjs';
+import type { Runtime } from './convert';
+import type { Config } from './static-config';
+
+export class Blocked extends Error {}
+
+type Row = Record<string, unknown>;
+type Callback = (error?: Error, result?: unknown) => void;
+type Definition = {
+  attributes: Record<string, { required?: boolean }>;
+  beforeCreate?: (row: Row, done: Callback) => void;
+};
+
+// Core services consume Waterline queries both as promises and through exec().
+function query<T>(result: Promise<T>) {
+  return Object.assign(result, {
+    fetch: () => result,
+    exec: (done: Callback) =>
+      result.then(
+        value => done(undefined, value),
+        error => done(error)
+      ),
+  });
+}
+
+function persistence(model: Definition) {
+  const created = new Set<string>();
+  return {
+    created,
+    destroy: () => query(Promise.resolve([])),
+    find: () => query(Promise.resolve([])),
+    findOne: () => query(Promise.resolve(undefined)),
+    create(values: Row) {
+      const row = { ...values };
+      return query(
+        new Promise<Row>((resolve, reject) => {
+          // Mock persistence has no Waterline attribute normalization. Honour
+          // the installed model's required attributes before lifecycle hooks.
+          for (const [key, attribute] of Object.entries(model.attributes)) {
+            if (attribute.required && (row[key] == null || row[key] === ''))
+              return reject(new Error('Missing required attribute'));
+          }
+          const accept = (error?: Error) => {
+            if (error) return reject(error);
+            created.add(String(row.name));
+            resolve({ ...row, id: String(created.size) });
+          };
+          if (model.beforeCreate) model.beforeCreate(row, accept);
+          else accept();
+        })
+      );
+    },
+  };
+}
+
+let running = false;
+
+// Exercise fresh-install service validation and model callbacks on the actual
+// merged registrations. Never load bootstrap files, open a datastore, or run
+// hook code while the temporary Sails globals are installed.
+export async function verifyBootstrap(core: Runtime, config: Config, merged: Record<string, any>, forms: Row) {
+  if (running) throw new Blocked('BOOTSTRAP_BUSY');
+  const models = Object.fromEntries(Object.values(core.WaterlineModels).map(model => [model.identity, model]));
+  const select = (key: string) =>
+    Object.fromEntries(
+      Object.keys(config[key] ?? {})
+        .filter(name => name !== '_dontMerge')
+        .map(name => [name, merged[key][name]])
+    );
+  const settings = {
+    ...merged,
+    // CoreBase otherwise installs a namespace logger that writes to stdout
+    // after the CLI has printed its JSON result. Use the scoped log below.
+    log: {},
+    appmode: { ...merged.appmode, bootstrapAlways: false, refreshConfiguredDefinitions: false },
+    recordtype: select('recordtype'),
+    workflow: select('workflow'),
+    dashboardtype: select('dashboardtype'),
+    workspacetype: select('workspacetype'),
+    workspacetype_services: [],
+    namedQuery: { queries: {} as Row },
+  };
+  const brand = { id: 'offline', name: 'default', css: '', roles: [] };
+  const previous = new Map<string, PropertyDescriptor | undefined>();
+  function install(name: string, value: unknown) {
+    previous.set(name, Object.getOwnPropertyDescriptor(globalThis, name));
+    Object.defineProperty(globalThis, name, { configurable: true, writable: true, value });
+  }
+  let scope = 'models';
+  let failed = false;
+  running = true;
+  try {
+    install('_', require('lodash'));
+    install('sails', {
+      config: settings,
+      models,
+      services: { brandingservice: { getDefault: () => brand, loadAvailableBrands: () => of(brand) } },
+      log: {
+        verbose() {},
+        debug() {},
+        warn() {},
+        error() {
+          failed = true;
+        },
+      },
+    });
+    const stores = new Map<string, ReturnType<typeof persistence>>();
+    for (const name of ['NamedQuery', 'RecordType', 'DashboardType', 'WorkflowStep', 'Form', 'WorkspaceType', 'Role']) {
+      const store = persistence(models[name.toLowerCase()] as Definition);
+      stores.set(name, store);
+      install(name, store);
+    }
+    if (config.namedQuery) {
+      scope = 'namedQuery';
+      if (typeof models.namedquery?.beforeCreate !== 'function') throw new Blocked('BOOTSTRAP_REVIEW ' + scope);
+      const service = new core.NamedQueryService.Services.NamedQueryService();
+      Object.defineProperty(service, 'getBootstrapFileOps', { value: () => ({ readdir: async () => [] }) });
+      for (const name of Object.keys((config.namedQuery as Config).queries ?? {})) {
+        scope = 'namedQuery.' + name;
+        const definition = merged.namedQuery.queries[name];
+        if (definition.source === 'graphql') throw new Blocked('BOOTSTRAP_REVIEW ' + scope);
+        settings.namedQuery.queries = { [name]: definition };
+        await service.bootstrapData(brand);
+        // bootstrapData logs and continues after invalid definitions.
+        if (failed || !stores.get('NamedQuery')!.created.has(name)) throw new Blocked('BOOTSTRAP_REVIEW ' + scope);
+      }
+    }
+    if (config.recordtype) {
+      scope = 'recordtype';
+      await new core.RecordTypesService.Services.RecordTypes().bootstrap(brand);
+    }
+    if (config.workflow) {
+      scope = 'workflow';
+      const types = Object.keys(settings.workflow).map(name => ({ name, id: name }));
+      await new core.WorkflowStepsService.Services.WorkflowSteps().bootstrap(types);
+    }
+    if (config.dashboardtype) {
+      scope = 'dashboardtype';
+      await new core.DashboardTypesService.Services.DashboardTypes().bootstrap(brand);
+    }
+    if (config.workspacetype) {
+      scope = 'workspacetype';
+      await firstValueFrom(new core.WorkspaceTypesService.Services.WorkspaceTypes().bootstrap(brand));
+    }
+    if ((config.auth as Config | undefined)?.roles !== undefined) {
+      scope = 'auth.roles';
+      install('BrandingConfig', {
+        addToCollection: () => ({ members: () => ({ exec: (done: () => void) => done() }) }),
+      });
+      await firstValueFrom(new core.RolesService.Services.Roles().bootstrap(brand));
+    }
+    if (Object.keys(forms).length) {
+      scope = 'form';
+      const service = new core.FormsService.Services.Forms();
+      Object.defineProperty(service, 'getFormConfigRegistry', { value: () => forms });
+      await service.bootstrapConfiguredForms(brand.id, []);
+    }
+    if (config.emailnotification) {
+      scope = 'emailnotification';
+      install('EmailTemplate', { getDatastore: () => undefined });
+      await new core.EmailTemplateService.Services.EmailTemplates().bootstrap();
+    }
+    if (failed) throw new Blocked('BOOTSTRAP_REVIEW ' + scope);
+  } catch {
+    throw new Blocked('BOOTSTRAP_REVIEW ' + scope);
+  } finally {
+    for (const [name, descriptor] of previous) {
+      if (descriptor) Object.defineProperty(globalThis, name, descriptor);
+      else Reflect.deleteProperty(globalThis, name);
+    }
+    running = false;
+  }
+}

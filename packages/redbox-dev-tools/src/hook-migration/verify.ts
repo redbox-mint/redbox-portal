@@ -1,3 +1,4 @@
+import { verifyBootstrap } from './bootstrap';
 import * as fs from 'node:fs';
 import { randomUUID } from 'node:crypto';
 import * as path from 'node:path';
@@ -218,7 +219,9 @@ export async function verify(file: string, scoped: boolean, integration: boolean
     for (const [id, form] of Object.entries(expected.emitted))
       if (!isEqual(forms[id], form)) throw new Blocked('FORM_MISMATCH ' + id);
     const core: Runtime = require('@researchdatabox/redbox-core');
-    await verifyForms(core, forms, verifyConfig(core, review, config));
+    const merged = verifyConfig(core, review, config);
+    await verifyForms(core, forms, merged);
+    await verifyBootstrap(core, config, merged, forms);
     verifyPackage(to, build);
     if (integration) {
       const project = 'migration-' + randomUUID();
