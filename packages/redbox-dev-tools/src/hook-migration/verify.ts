@@ -9,7 +9,7 @@ import { isExactVersion } from '../templates/hook-archetype';
 import { checkSummary, reviewed } from './apply';
 import { Blocked, blockers, convert, verifyConfig, Runtime, verifyForms } from './convert';
 import { hash, inventory, readJson, safePath } from './files';
-import { credentialPath, credentialUrl, urlLiteral, visitValues } from './static-config';
+import { credentialPath, credentialUrl, legacyTemplate, urlLiteral, visitValues } from './static-config';
 import { lockPath } from './transaction';
 
 function npm(cwd: string, args: string[], project?: string) {
@@ -45,7 +45,8 @@ function checkPackedConfig(name: string, source: string) {
     }
     const literal = ts.isNumericLiteral(node) ? node.text : urlLiteral(node);
     if (credentialUrl(literal) || credentialPath(keys, literal)) throw new Blocked('PACKAGE_SECRET_REVIEW ' + name);
-    if (module && literal?.includes('<%')) throw new Blocked('LEGACY_TEMPLATE_REVIEW ' + name);
+    if (module && (ts.isTemplateExpression(node) || legacyTemplate(keys, literal)))
+      throw new Blocked('LEGACY_TEMPLATE_REVIEW ' + name);
     ts.forEachChild(node, child => inspect(child, keys));
   }
   inspect(

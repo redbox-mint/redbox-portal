@@ -494,7 +494,8 @@ do not test filesystem permissions or migrate existing attachments.
   and without the related record, for each permitted role. A field override
   cannot waive this check.
 * For `LEGACY_TEMPLATE_REVIEW`, port remaining lodash or EJS templates manually.
-  Dashboard templates containing `<%` cannot be published as Handlebars.
+  Dashboard templates containing `<%` or `${metadata.title}` cannot be published
+  as Handlebars. External vocabulary URLs retain their v5 `${query}` placeholders.
 * For `NAMED_QUERY_TEMPLATE_REVIEW`, inspect each mapping and parameter template.
   Simple paths such as `<%= record.metadata.title %>` become Handlebars expressions.
   Functions and other executable expressions need manual conversion.

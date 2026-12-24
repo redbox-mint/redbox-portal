@@ -11,6 +11,7 @@ import {
   Config,
   dictionary,
   hasFormSubstitutions,
+  legacyTemplate,
   lookup,
   object,
   visitValues,
@@ -427,7 +428,7 @@ export async function convert(review: Review) {
     }
     const raw = lookup(effective, ['form', 'forms', id]) ?? lookup(effective, ['forms', id]);
     if (!object(raw)) throw new Blocked('FORM_REVIEW ' + id);
-    if (hasFormSubstitutions(raw)) throw new Blocked(substitutionReview(id));
+    if (hasFormSubstitutions(raw, effective)) throw new Blocked(substitutionReview(id));
     const visitor = new core.MigrationV4ToV5FormConfigVisitor(common.consoleLogger);
     const override = plan.overrides.find(i => i.file === id + '.json');
     const parsed = core.MigrationOverridesSchema.safeParse(
@@ -482,7 +483,7 @@ export async function convert(review: Review) {
     if (gap) throw new Blocked('RULE_REVIEW ' + id + ' ' + gap.id);
     assertJsonSafe(form, records);
     emitted[id] = JSON.parse(json(form));
-    if (hasFormSubstitutions(emitted[id] as unknown as Config)) throw new Blocked(substitutionReview(id));
+    if (hasFormSubstitutions(emitted[id] as unknown as Config, effective)) throw new Blocked(substitutionReview(id));
     const source = core.emitMigration(emitted[id], true);
     files.set('src/form-config/' + id + '.ts', source);
     summary.push({
@@ -496,7 +497,7 @@ export async function convert(review: Review) {
   if (forms.size) files.set('src/form-config/_helpers.ts', core.migrationHelperSource);
   await verifyForms(core, emitted, merged);
   visitValues({ config, forms: emitted } as unknown as Config, (keys, value) => {
-    if (typeof value === 'string' && value.includes('<%')) throw new Blocked('LEGACY_TEMPLATE_REVIEW');
+    if (legacyTemplate(keys.slice(1), value)) throw new Blocked('LEGACY_TEMPLATE_REVIEW');
     if (
       credentialUrl(value) ||
       credentialPath(keys, value) ||

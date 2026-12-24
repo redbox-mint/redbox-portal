@@ -390,6 +390,10 @@ describe('migrate-hook publication', function () {
   });
 
   it('checks other substitution tokens and templates while retaining plain forms', async () => {
+    fs.writeFileSync(
+      file('old/config/record.js'),
+      "exports.record={customFields:{'@campus_code':{source:'request',type:'session',field:'campus'}}};"
+    );
     for (const value of [
       '@user_email',
       '@branding',
@@ -411,7 +415,7 @@ describe('migrate-hook publication', function () {
     }
     fs.writeFileSync(
       file('old/legacy-form-config/title.js'),
-      "module.exports={class:'TextField',definition:{name:'title',label:'Contact help@example.org'}};"
+      "module.exports={class:'TextField',definition:{name:'title',label:'Contact help@portal.example.edu or info+forms@branding.example.edu, ask @alice or @research_team and @portal-support'}};"
     );
     assert(!plan().findings.some(f => f.code === 'FORM_SUBSTITUTION_REVIEW'));
     await apply(planFile(), false, false);
@@ -446,6 +450,60 @@ describe('migrate-hook publication', function () {
     assert(!result.knownConfig['vocab.external.places.options.key']);
     await assert.rejects(apply(planFile(), false, false), /SECRET_REVIEW/);
     assert(!fs.existsSync(file('new/src/config/vocab.ts')));
+  });
+
+  it('blocks lodash interpolation in dashboard rows and query mappings but accepts vocabulary URL placeholders', async () => {
+    const source = file('old/config/template.js');
+    for (const [config, code] of [
+      [
+        "exports.dashboardtype={client:{formatRules:{filterBy:{}},tableConfig:{rowConfig:[{title:'Title',variable:'title',template:'${metadata.title}'}]}}};",
+        /LEGACY_TEMPLATE_REVIEW/,
+      ],
+      [
+        "exports.dashboardtype={client:{formatRules:{filterBy:{}},tableConfig:{rowTemplate:'${metadata.title}'}}};",
+        /LEGACY_TEMPLATE_REVIEW/,
+      ],
+      [
+        "exports.namedQuery={records:{collectionName:'record',resultObjectMapping:{title:'${record.metadata.title}'}}};",
+        /NAMED_QUERY_TEMPLATE_REVIEW/,
+      ],
+    ] as const) {
+      fs.writeFileSync(source, config);
+      plan();
+      await assert.rejects(apply(planFile(), false, false), code);
+      assert(!fs.existsSync(file('review/manifest.json')));
+    }
+    fs.writeFileSync(source, "exports.vocab={external:{places:{method:'get',url:'https://example.org/?q=${query}'}}};");
+    plan();
+    await apply(planFile(), false, false);
+    assert(fs.readFileSync(file('new/src/config/vocab.ts'), 'utf8').includes('${query}'));
+  });
+
+  it('checks packed template strings independently of the generated source', () => {
+    fs.cpSync(file('new'), file('clean'), { recursive: true });
+    for (const root of ['new', 'clean']) {
+      fs.mkdirSync(file(root + '/dist/config'), { recursive: true });
+      fs.writeFileSync(file(root + '/dist/index.js'), 'module.exports={};');
+      fs.writeFileSync(
+        file(root + '/dist/config/vocab.js'),
+        "exports.default={external:{places:{url:'https://example.org/?q=${query}'}}};"
+      );
+    }
+    const check = () => verifyPackage(file('new'), file('clean'));
+    check();
+    for (const [name, source] of [
+      [
+        'dashboardtype',
+        "exports.default={client:{tableConfig:{rowConfig:[{title:'Title',variable:'title',template:'${metadata.title}'}]}}};",
+      ],
+      ['namedQuery', "exports.default={queries:{records:{resultObjectMapping:{title:'${record.metadata.title}'}}}};"],
+      ['emailnotification', "exports.default={templates:{test:{body:'${metadata.title}'}}};"],
+    ]) {
+      const target = file('new/dist/config/' + name + '.js');
+      fs.writeFileSync(target, source);
+      assert.throws(check, /LEGACY_TEMPLATE_REVIEW/);
+      fs.unlinkSync(target);
+    }
   });
 
   it('blocks unconverted dashboard templates before publication', async () => {

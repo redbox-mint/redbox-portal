@@ -478,7 +478,7 @@ export function planMigration(options: PlanOptions) {
     const present = object(effectiveForms) && Object.hasOwn(effectiveForms, id);
     if (!present && !required.has(id) && !core) continue;
     const definition = object(effectiveForms) ? effectiveForms[id] : undefined;
-    if (hasFormSubstitutions(definition))
+    if (hasFormSubstitutions(definition, effective))
       report(files[0] ?? inherited[0] ?? 'config', 'FORM_SUBSTITUTION_REVIEW', 1, id, ['form', 'forms', id]);
     if (!core && (!object(definition) || !Array.isArray(definition.fields))) {
       unresolvedRegistrations.push({ id, files: [...inherited, ...files], steps: required.get(id) ?? [] });
