@@ -4,6 +4,7 @@ import { literalText, memberPath } from './bindings';
 interface Write {
   node: ts.Node;
   names: Set<string>;
+  arrays: Set<ts.ArrayLiteralExpression>;
   imports: Set<string>;
   config: Set<string>;
   fields: boolean;
@@ -19,67 +20,76 @@ const pure = new Set(['require', 'Array.isArray', 'Object.keys', '_.cloneDeep', 
 export function writesOf(ast: ts.SourceFile) {
   const cached = cache.get(ast);
   if (cached) return cached;
-  const sources = new Map<string, ts.Expression[]>();
+  const sources = new Map<string, { value: ts.Expression; path: string[] }[]>();
   const writes: Write[] = [];
   const pending: (() => void)[] = [];
-  function bind(name: ts.Node, value: ts.Expression) {
+  function property(name: ts.PropertyName) {
+    if (ts.isComputedPropertyName(name)) return literalText(name.expression) ?? '';
+    return name.text;
+  }
+  function bind(name: ts.Node, value: ts.Expression, path: string[] = []) {
     if (ts.isIdentifier(name)) {
       const values = sources.get(name.text) ?? [];
-      values.push(value);
+      values.push({ value, path });
       sources.set(name.text, values);
     } else if (ts.isBindingElement(name)) {
-      bind(name.name, value);
+      const key = name.propertyName ?? (ts.isIdentifier(name.name) ? name.name : undefined);
+      bind(name.name, value, key && !name.dotDotDotToken && ts.isObjectBindingPattern(name.parent)
+        ? [...path, property(key)] : path);
       if (name.initializer) bind(name.name, name.initializer);
     } else if (ts.isArrayBindingPattern(name) || ts.isObjectBindingPattern(name) || ts.isArrayLiteralExpression(name)) {
-      for (const element of name.elements) bind(element, value);
+      for (const element of name.elements) bind(element, value, path);
     } else if (ts.isObjectLiteralExpression(name)) {
       for (const p of name.properties) {
-        if (ts.isPropertyAssignment(p)) bind(p.initializer, value);
-        if (ts.isShorthandPropertyAssignment(p)) bind(p.name, value);
-        if (ts.isSpreadAssignment(p)) bind(p.expression, value);
+        if (ts.isPropertyAssignment(p)) bind(p.initializer, value, [...path, property(p.name)]);
+        if (ts.isShorthandPropertyAssignment(p)) bind(p.name, value, [...path, p.name.text]);
+        if (ts.isSpreadAssignment(p)) bind(p.expression, value, path);
       }
-    } else if (ts.isSpreadElement(name)) bind(name.expression, value);
+    } else if (ts.isSpreadElement(name)) bind(name.expression, value, path);
   }
   function record(node: ts.Node, targets: ts.Expression[], mutator = false, fields = false) {
-    const write: Write = { node, names: new Set(), imports: new Set(), config: new Set(), fields, mutator };
+    const write: Write = { node, arrays: new Set(), names: new Set(), imports: new Set(), config: new Set(), fields, mutator };
     writes.push(write);
-    const seen = new Set<ts.Node>();
-    function trace(expr: ts.Expression) {
-      if (seen.has(expr)) return;
-      seen.add(expr);
+    // Only the first two segments are needed to identify sails.config's registry.
+    const seen = new Map<ts.Node, Set<string>>();
+    function trace(expr: ts.Expression, path: string[] = []) {
+      const key = JSON.stringify(path.slice(0, 2));
+      const paths = seen.get(expr) ?? new Set<string>();
+      if (paths.has(key)) return;
+      paths.add(key);
+      seen.set(expr, paths);
       if (ts.isIdentifier(expr)) {
+        if (expr.text === 'sails' && path[0] === 'config') write.config.add(path[1] ?? '');
         write.names.add(expr.text);
-        sources.get(expr.text)?.forEach(trace);
+        for (const source of sources.get(expr.text) ?? []) trace(source.value, [...source.path, ...path]);
       } else if (ts.isPropertyAccessExpression(expr) || ts.isElementAccessExpression(expr)) {
-        const parts = memberPath(expr);
-        if (parts[0] === 'sails' && parts[1] === 'config') {
-          write.config.add(parts[2] ?? '');
-          return;
-        }
-        trace(expr.expression);
+        const part = ts.isPropertyAccessExpression(expr) ? expr.name.text : literalText(expr.argumentExpression) ?? '';
+        trace(expr.expression, [part, ...path]);
       } else if (ts.isCallExpression(expr)) {
         if (expr.expression.getText() === 'require' && expr.arguments[0]) {
           const ref = literalText(expr.arguments[0]);
           if (ref) write.imports.add(ref);
         } else if (expr.expression.getText() !== '_.cloneDeep') {
-          expr.arguments.forEach(trace);
+          expr.arguments.forEach(arg => trace(arg));
           if (ts.isPropertyAccessExpression(expr.expression) || ts.isElementAccessExpression(expr.expression)) trace(expr.expression.expression);
         }
       } else if (ts.isConditionalExpression(expr)) {
-        trace(expr.whenTrue);
-        trace(expr.whenFalse);
+        trace(expr.whenTrue, path);
+        trace(expr.whenFalse, path);
       } else if (ts.isBinaryExpression(expr)) {
-        trace(expr.left);
-        trace(expr.right);
-      } else if (ts.isArrayLiteralExpression(expr)) expr.elements.forEach(trace);
-      else if (ts.isObjectLiteralExpression(expr)) {
+        trace(expr.left, path);
+        trace(expr.right, path);
+      } else if (ts.isArrayLiteralExpression(expr)) {
+        write.arrays.add(expr);
+        expr.elements.forEach(item => trace(item));
+      } else if (ts.isObjectLiteralExpression(expr)) {
         for (const p of expr.properties) {
           if (ts.isPropertyAssignment(p)) trace(p.initializer);
           if (ts.isShorthandPropertyAssignment(p)) trace(p.name);
           if (ts.isSpreadAssignment(p)) trace(p.expression);
         }
       } else if (ts.isParenthesizedExpression(expr) || ts.isAsExpression(expr) || ts.isNonNullExpression(expr) ||
-          ts.isSpreadElement(expr) || ts.isAwaitExpression(expr)) trace(expr.expression);
+          ts.isSpreadElement(expr) || ts.isAwaitExpression(expr)) trace(expr.expression, path);
       else if (ts.isStringLiteralLike(expr) && ts.isImportDeclaration(expr.parent)) write.imports.add(expr.text);
     }
     pending.push(() => {
@@ -89,6 +99,18 @@ export function writesOf(ast: ts.SourceFile) {
         trace(target);
       }
     });
+  }
+  // Destructuring rebinds local names. Only member targets write through
+  // the previous binding, e.g. ({ value: settings.flag } = input).
+  function assignmentTargets(left: ts.Expression): ts.Expression[] {
+    if (ts.isIdentifier(left)) return [];
+    if (ts.isArrayLiteralExpression(left)) return left.elements.flatMap(assignmentTargets);
+    if (ts.isObjectLiteralExpression(left)) return left.properties.flatMap(p =>
+      ts.isPropertyAssignment(p) ? assignmentTargets(p.initializer) :
+        ts.isSpreadAssignment(p) ? assignmentTargets(p.expression) : []);
+    if (ts.isSpreadElement(left) || ts.isParenthesizedExpression(left)) return assignmentTargets(left.expression);
+    if (ts.isBinaryExpression(left)) return assignmentTargets(left.left);
+    return [left];
   }
   function visit(node: ts.Node) {
     if ((ts.isVariableDeclaration(node) || ts.isParameter(node)) && node.initializer) bind(node.name, node.initializer);
@@ -106,7 +128,7 @@ export function writesOf(ast: ts.SourceFile) {
     if (ts.isBinaryExpression(node) && node.operatorToken.kind >= ts.SyntaxKind.FirstAssignment &&
         node.operatorToken.kind <= ts.SyntaxKind.LastAssignment) {
       bind(node.left, node.right);
-      record(node, ts.isIdentifier(node.left) ? [] : [node.left]);
+      record(node, assignmentTargets(node.left));
     }
     if (ts.isDeleteExpression(node)) record(node, [node.expression]);
     if ((ts.isPrefixUnaryExpression(node) || ts.isPostfixUnaryExpression(node)) &&

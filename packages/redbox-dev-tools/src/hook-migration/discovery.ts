@@ -201,7 +201,7 @@ export function discover(root: string, inputs: Input[], report: Report, base = f
               const arg = node.arguments[2] && resolveLiteral(node.arguments[2]);
               if (!arg || arg.getText() === 'undefined') directories.push(...defaults);
               else {
-                const dirs = ts.isArrayLiteralExpression(arg)
+                const dirs = ts.isArrayLiteralExpression(arg) && !writesOf(ast).some(write => write.arrays.has(arg))
                   ? arg.elements.map(e => literalText(e)?.replace(/^\.\//, '').replace(/\/$/, '')) : undefined;
                 if (dirs && dirs.every((d): d is string => !!d && /^[\w-]+(?:\/[\w-]+)*$/.test(d))) directories.push(...dirs);
                 else report(file, 'MERGE_ORDER_UNKNOWN', line);
@@ -402,8 +402,10 @@ function checkDefinitions(config: Config, owned: Config, report: Report) {
     if (id.startsWith('_')) continue;
     const stages = object(config.workflow) && config.workflow[id];
     const entries = stages && typeof stages === 'object' ? Object.entries(stages).filter(([key]) => !key.startsWith('_')) : [];
+    const starting = entries.filter(([, stage]) => object(stage) && stage.starting === true).length;
     if (!entries.length) report('config', 'MISSING_V4_WORKFLOW', 1, id, ['workflow', id]);
-    else if (!entries.some(([, stage]) => object(stage) && stage.starting === true) &&
+    else if (starting > 1) report('config', 'MULTIPLE_V4_STARTING_STEPS', 1, id, ['workflow', id]);
+    else if (!starting &&
         !entries.every(([, stage]) => object(stage) && stage.consolidated === true)) {
       report('config', 'MISSING_V4_STARTING_STEP', 1, id, ['workflow', id]);
     }
@@ -420,7 +422,42 @@ function checkDefinitions(config: Config, owned: Config, report: Report) {
   }
 }
 
+// Mirror PopulateExportedMethods for both TypeScript and compiled core classes.
+// Calls to other services inside a method do not add to the public interface.
+function serviceMethods(file: string) {
+  const ast = ts.createSourceFile(file, fs.readFileSync(file, 'utf8'), ts.ScriptTarget.Latest, true);
+  const methods = new Set<string>();
+  const decorated = new Set<string>();
+  const classes: (ts.ClassDeclaration | ts.ClassExpression)[] = [];
+  const populate = (expr: ts.Expression) => memberPath(expr).at(-1) === 'PopulateExportedMethods';
+  function visit(node: ts.Node) {
+    if (ts.isClassDeclaration(node) || ts.isClassExpression(node)) classes.push(node);
+    if (ts.isCallExpression(node) && node.expression.getText() === '__decorate') {
+      const [list, target] = node.arguments;
+      if (list && target && ts.isArrayLiteralExpression(list) && list.elements.some(populate)) decorated.add(target.getText());
+    }
+    ts.forEachChild(node, visit);
+  }
+  visit(ast);
+  for (const cls of classes) {
+    const automatic = (cls.name && decorated.has(cls.name.text)) || ts.getDecorators(cls)?.some(d => populate(d.expression));
+    for (const member of cls.members) {
+      if (ts.isPropertyDeclaration(member) && member.name.getText() === '_exportedMethods' &&
+          member.initializer && ts.isArrayLiteralExpression(member.initializer)) {
+        for (const item of member.initializer.elements) if (ts.isStringLiteralLike(item)) methods.add(item.text);
+      }
+      if (automatic && ts.isMethodDeclaration(member) && member.body &&
+          !member.modifiers?.some(m => m.kind === ts.SyntaxKind.StaticKeyword) &&
+          (ts.isIdentifier(member.name) || ts.isStringLiteralLike(member.name)) && !member.name.text.startsWith('_')) {
+        methods.add(member.name.text);
+      }
+    }
+  }
+  return methods;
+}
+
 export function checkReferences(config: Config, target: string, destinations: Input[], report: Report, owned: Config) {
+  const methods = new Map<string, Set<string>>();
   checkDefinitions(config, owned, report);
   checkRegistryReferences(config, builtInForms, report);
   visitValues(config, (keys, value) => {
@@ -438,9 +475,8 @@ export function checkReferences(config: Config, target: string, destinations: In
       return;
     }
     const file = local ? path.join(target, local.file) : path.join(coreRoot, 'services', registered!);
-    const code = fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : '';
-    const exported = /_exportedMethods\s*=\s*\[([^\]]*)\]/.exec(code)?.[1] ?? '';
-    if (!exported.split(/['"]/).includes(method) && !(code.includes('PopulateExportedMethods') && code.includes(method + '('))) {
+    if (!methods.has(file)) methods.set(file, serviceMethods(file));
+    if (!methods.get(file)!.has(method)) {
       report('config', key === 'function' ? 'MISSING_TRIGGER' : 'MISSING_JOB', 1, service + '.' + method, keys);
     }
   });

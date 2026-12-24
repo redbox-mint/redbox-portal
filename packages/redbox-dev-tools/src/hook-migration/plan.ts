@@ -140,8 +140,10 @@ export function planMigration(options: PlanOptions) {
     const replacement = replacements.find(matches);
     let scope = replacement && [...replacement, ...keys.slice(replacement.length)];
     if (!scope) {
-      visitValues(data.config, parts => {
-        if (parts.length === keys.length && matches(parts)) scope = parts;
+      visitValues(data.config, (parts, value) => {
+        if (matches(parts) && (parts.length === keys.length || value === null || typeof value !== 'object')) {
+          scope = [...parts, ...keys.slice(parts.length)];
+        }
       });
     }
     if (scope) report(file, 'OVERRIDE_FLIPPED', 1, scope.join('.'), scope);

@@ -60,7 +60,7 @@ export function transitionForms(config: Config, include: (owner: string, form: s
 
 export function hasStage(workflow: Value, id: string) {
   return !!workflow && typeof workflow === 'object' && Object.entries(workflow).some(([name, stage]) =>
-    object(stage) && (name === id || stage.name === id || lookup(stage, ['config', 'workflow', 'stage']) === id));
+    object(stage) && (Array.isArray(workflow) ? stage.name === id : name === id));
 }
 
 export function checkRegistryReferences(config: Config, builtIns: Set<string>, report: Report) {

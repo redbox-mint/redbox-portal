@@ -625,4 +625,63 @@ describe('migrate-hook plan', function () {
     assert.deepEqual(fields[1].requiredIfHasValue, ['startDate','endDate']);
     assert.deepEqual(fields[1].validators, ['date']);
   });
+
+  it('checks button destinations against registered keys even when stage metadata matches', () => {
+    write('old/legacy-form-config/draft.js', "module.exports={fields:[{class:'SaveButton',definition:{targetStep:'queued'}}]};");
+    write('old/config/rdmp-workflow.js', "exports.workflow={rdmp:{draft:{starting:true,form:'draft'},review:{name:'queued',config:{workflow:{stage:'queued'},form:'review'}}}};");
+    const { plan } = planMigration(options());
+    assert(plan.findings.some(f => f.code === 'MISSING_V4_STAGE' && f.subject === 'queued'));
+    assert(plan.contributions.find(c => c.subject === 'workflow')!.reasons.includes('MISSING_V4_STAGE'));
+  });
+
+  it('rejects a second starting step alongside an inherited start', () => {
+    write('old/index.js', 'module.exports={};');
+    const config = "{workflow:{stage:'draft',stageLabel:'Draft'},authorization:{viewRoles:[],editRoles:[]},form:'draft'}";
+    write('base/config/workflow.js', 'exports.workflow={rdmp:{draft:{starting:true,config:' + config + '}}};');
+    write('old/config/rdmp-workflow.js', 'exports.workflow={rdmp:{initial:{starting:true,config:' + config + '}}};');
+    const { plan } = planMigration(options());
+    assert(plan.contributions.find(c => c.subject === 'workflow')!.reasons.includes('MULTIPLE_V4_STARTING_STEPS'));
+  });
+
+  for (const change of [
+    'const {config}=sails; delete config.recordtype.rdmp.hooks.onCreate',
+    'const {config:{recordtype:types}}=sails; delete types.rdmp.hooks.onCreate',
+    'const app=sails; let cfg; ({config:cfg}=app); const {recordtype:types}=cfg; types.rdmp.hooks.push(extra)',
+  ]) {
+    it('scopes live config writes through ' + change, () => {
+      write('old/index.js', change);
+      const { plan } = planMigration(options());
+      assert(plan.contributions.find(c => c.subject === 'recordtype')!.reasons.includes('DYNAMIC_WRITE'));
+      assert(!plan.contributions.find(c => c.subject === 'appmode')!.reasons.includes('DYNAMIC_WRITE'));
+    });
+  }
+
+  for (const edit of ["dirs.push('config')", "const alias=dirs; alias[0]='config'", 'patch(dirs)']) {
+    it('does not trust the original directory literal after ' + edit, () => {
+      write('old/index.js', "const dirs=['form-config'];" + edit + "; ConfigService.mergeHookConfig('client',sails.config,dirs);");
+      const { plan } = planMigration(options());
+      assert(plan.findings.some(f => f.code === 'MERGE_ORDER_UNKNOWN'));
+      assert.deepEqual(plan.mergeOrder, []);
+    });
+  }
+
+  it('distinguishes a decorated trigger method from calls to other services', () => {
+    write('old/config/rdmp-recordtype.js', `exports.recordtype={rdmp:{hooks:[
+      {function:'sails.services.triggerservice.getMeta'},
+      {function:'sails.services.triggerservice.transitionWorkflow'}
+    ]}};`);
+    const { plan } = planMigration(options());
+    assert.deepEqual(plan.findings.filter(f => f.code === 'MISSING_TRIGGER').map(f => f.subject), ['triggerservice.getMeta']);
+  });
+
+  for (const auth of ['null', 'false', "'disabled'"]) {
+    it('reports a nested deployed SMTP override when auth becomes ' + auth, () => {
+      write('old/index.js', 'module.exports={};');
+      write('old/config/settings.js', 'exports.emailnotification={settings:{serverOptions:{auth:' + auth + '}}};');
+      write('names', 'sails_emailnotification__settings__serverOptions__auth__user');
+      const { plan } = planMigration(options());
+      assert(plan.findings.some(f => f.code === 'OVERRIDE_FLIPPED' && f.subject === 'emailnotification.settings.serverOptions.auth.user'));
+      assert(plan.contributions.find(c => c.subject === 'emailnotification')!.reasons.includes('OVERRIDE_FLIPPED'));
+    });
+  }
 });
