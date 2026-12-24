@@ -25,7 +25,10 @@ export interface MigrationVerificationOptions {
   offline?: { vocabRefs: ReadonlySet<string>; queryIds: ReadonlySet<string> };
 }
 
-function hasSelectableTreeNode(config: Record<string, unknown>): boolean {
+function hasTreeChoiceSource(config: Record<string, unknown>, vocabulary: boolean): boolean {
+  // Inline hydration replaces treeData before Angular receives the field.
+  if (vocabulary && config.inlineVocab === true) return true;
+  const deferred = vocabulary && !config.inlineVocab;
   const seen = new Set<string>();
   function selectable(nodes: unknown, depth: number): boolean {
     if (!Array.isArray(nodes)) return false;
@@ -37,28 +40,37 @@ function hasSelectableTreeNode(config: Record<string, unknown>): boolean {
       const hasValue = String(node.notation ?? '').trim() || String(node.value ?? '').trim();
       if (hasValue && !node.disabled && (!branch || config.leafOnly === false)) return true;
       if (typeof config.maxDepth === 'number' && config.maxDepth > 0 && depth >= config.maxDepth) return false;
-      return selectable(node.children, depth + 1);
+      // Expanding a deferred branch requests children, even for static roots.
+      return (deferred && Boolean(branch)) || selectable(node.children, depth + 1);
     });
   }
-  return selectable(config.treeData, 1);
+  // Only an empty normalized root list triggers Angular's initial request.
+  return selectable(config.treeData, 1) || (deferred && seen.size === 0);
 }
 
 function hasChoiceSource(component: unknown, config: Record<string, unknown>): boolean {
   const vocabulary = typeof config.vocabRef === 'string' && config.vocabRef.trim() !== '';
   const options = Array.isArray(config.options) ? config.options : [];
+  const enabled = config.enabledOptionValues;
+  const selectable = (value: unknown) => typeof value === 'string' && value.trim() !== '' &&
+    (!Array.isArray(enabled) || enabled.includes(value));
   switch (component) {
     case 'CheckboxTreeComponent':
-      return vocabulary || hasSelectableTreeNode(config);
+      return hasTreeChoiceSource(config, vocabulary);
     case 'CheckboxWithDetailsComponent':
     case 'CheckboxInputComponent':
     case 'RadioInputComponent':
     case 'DropdownInputComponent':
       // Boolean checkboxes synthesize their own option. Only checkboxes with
       // details can fetch flat vocabulary entries without inline hydration.
-      if (component === 'CheckboxInputComponent' && config.booleanMode === true && !options.length) return true;
-      if (vocabulary && (component === 'CheckboxWithDetailsComponent' || config.inlineVocab === true)) return true;
-      return options.some(option => typeof option?.value === 'string' && option.value.trim() !== '' &&
-        !option.disabled && !option.historical);
+      if (vocabulary && (config.inlineVocab === true ||
+          (component === 'CheckboxWithDetailsComponent' && config.options === undefined))) {
+        // Offline inventories identify vocabularies, not their individual entries.
+        return !Array.isArray(enabled) || enabled.some(selectable);
+      }
+      if (component === 'CheckboxInputComponent' && config.booleanMode === true && !options.length) return selectable('true');
+      return options.some(option => selectable(option?.value) && !option.disabled &&
+        (component !== 'CheckboxWithDetailsComponent' || !option.historical));
     default:
       return true;
   }

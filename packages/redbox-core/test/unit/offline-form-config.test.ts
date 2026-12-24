@@ -157,7 +157,31 @@ describe('offline form configuration verification', () => {
       await assert.rejects(verify('CheckboxTree', { vocabRef: 'missing' }), /Unknown vocabulary/);
     });
 
+    it('only relies on a tree vocabulary when hydration or a deferred fetch can run', async () => {
+      const disabled = { id: 'a', label: 'A', value: 'a', disabled: true };
+      const deferred = { vocabRef: 'subjects', inlineVocab: false };
+      const treeData = [disabled];
+      await assert.rejects(verify('CheckboxTree', { ...deferred, treeData }), /no selectable options/);
+      await verify('CheckboxTree', { ...deferred, treeData, inlineVocab: true });
+      await verify('CheckboxTree', { ...deferred, treeData: [{ ...disabled, id: ' ' }] });
+      await verify('CheckboxTree', { ...deferred, treeData: [{ ...disabled, disabled: false }] });
+      const branch = { ...deferred, treeData: [{ ...disabled, hasChildren: true }] };
+      await verify('CheckboxTree', branch);
+      await assert.rejects(verify('CheckboxTree', { ...branch, maxDepth: 1 }), /no selectable options/);
+    });
+
     for (const kind of ['RadioInput', 'DropdownInput', 'CheckboxInput', 'CheckboxWithDetails']) {
+      it('intersects enabledOptionValues with selectable options for ' + kind, async () => {
+        const options = [{ value: 'a', label: 'A' }, { value: 'b', label: 'B', disabled: true }];
+        for (const enabledOptionValues of [[], ['b'], ['missing']]) {
+          await assert.rejects(verify(kind, { options, enabledOptionValues }), /no selectable options/);
+        }
+        await verify(kind, { options, enabledOptionValues: ['a'] });
+        await verify(kind, { options, enabledOptionValues: null });
+        await assert.rejects(verify(kind, { vocabRef: 'subjects', inlineVocab: true, enabledOptionValues: [] }),
+          /no selectable options/);
+      });
+
       it('requires static choices or a loadable vocabulary for ' + kind, async () => {
         await assert.rejects(verify(kind, {}), /no selectable options/);
         await verify(kind, { options: [{ label: 'A', value: 'a' }] });
@@ -170,6 +194,8 @@ describe('offline form configuration verification', () => {
 
     it('accepts standalone boolean toggles and rejects placeholder-only dropdowns', async () => {
       await verify('CheckboxInput', { booleanMode: true, options: [] });
+      await verify('CheckboxInput', { booleanMode: true, enabledOptionValues: ['true'] });
+      await assert.rejects(verify('CheckboxInput', { booleanMode: true, enabledOptionValues: ['false'] }), /no selectable options/);
       await assert.rejects(verify('DropdownInput', { options: [{ label: '', value: '' }] }), /no selectable options/);
     });
   });
