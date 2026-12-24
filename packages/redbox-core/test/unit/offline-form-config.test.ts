@@ -128,6 +128,52 @@ describe('offline form configuration verification', () => {
     await assert.rejects(migrateFormConfigVerify(form, logger, { offline }), /typeaheadQueryId.*typeaheadMultiSelect/);
   });
 
+  describe('offline choice sources', () => {
+    const offline = { vocabRefs: new Set(['subjects']), queryIds: new Set<string>() };
+    const verify = (kind: string, config: Record<string, unknown>) => migrateFormConfigVerify(
+      JSON.parse(JSON.stringify({ name: 'choices', componentDefinitions: [{
+        name: 'subjects', component: { class: kind + 'Component', config },
+        model: { class: kind + 'Model', config: {} },
+      }] })), logger, { offline });
+
+    it('rejects a migrated required ANDSVocab with no vocabulary or static tree', async () => {
+      const migrated = await new MigrationV4ToV5FormConfigVisitor(logger).start({
+        data: { name: 'legacy', fields: [{ class: 'ANDSVocab', definition: { name: 'subjects', required: true } }] },
+      });
+      await assert.rejects(migrateFormConfigVerify(migrated, logger, {
+        offline: { vocabRefs: new Set(), queryIds: new Set() },
+      }), /subjects: CheckboxTreeComponent has no selectable options/);
+    });
+
+    it('requires a reachable selectable tree node or a known vocabulary', async () => {
+      const leaf = { id: 'a', label: 'A', value: 'a' };
+      const branch = { id: 'b', label: 'B', value: 'b', hasChildren: true };
+      for (const treeData of [[], [branch], [{ ...leaf, disabled: true }], [{ ...leaf, id: '' }]]) {
+        await assert.rejects(verify('CheckboxTree', { treeData }), /no selectable options/);
+      }
+      await verify('CheckboxTree', { treeData: [{ ...branch, children: [leaf] }] });
+      await verify('CheckboxTree', { treeData: [branch], leafOnly: false });
+      await verify('CheckboxTree', { vocabRef: 'subjects' });
+      await assert.rejects(verify('CheckboxTree', { vocabRef: 'missing' }), /Unknown vocabulary/);
+    });
+
+    for (const kind of ['RadioInput', 'DropdownInput', 'CheckboxInput', 'CheckboxWithDetails']) {
+      it('requires static choices or a loadable vocabulary for ' + kind, async () => {
+        await assert.rejects(verify(kind, {}), /no selectable options/);
+        await verify(kind, { options: [{ label: 'A', value: 'a' }] });
+        await verify(kind, { vocabRef: 'subjects', inlineVocab: true });
+        await assert.rejects(verify(kind, { vocabRef: 'missing', inlineVocab: true }), /Unknown vocabulary/);
+        if (kind === 'CheckboxWithDetails') await verify(kind, { vocabRef: 'subjects' });
+        else await assert.rejects(verify(kind, { vocabRef: 'subjects' }), /no selectable options/);
+      });
+    }
+
+    it('accepts standalone boolean toggles and rejects placeholder-only dropdowns', async () => {
+      await verify('CheckboxInput', { booleanMode: true, options: [] });
+      await assert.rejects(verify('DropdownInput', { options: [{ label: '', value: '' }] }), /no selectable options/);
+    });
+  });
+
   it('requires a nonempty known vocabulary for migrated typeaheads', async () => {
     const offline = { vocabRefs: new Set<string>(), queryIds: new Set<string>() };
     for (const vocabRef of [undefined, '   ', 'people']) {

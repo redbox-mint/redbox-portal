@@ -25,6 +25,45 @@ export interface MigrationVerificationOptions {
   offline?: { vocabRefs: ReadonlySet<string>; queryIds: ReadonlySet<string> };
 }
 
+function hasSelectableTreeNode(config: Record<string, unknown>): boolean {
+  const seen = new Set<string>();
+  function selectable(nodes: unknown, depth: number): boolean {
+    if (!Array.isArray(nodes)) return false;
+    return nodes.some(node => {
+      const id = String(node?.id ?? '').trim();
+      if (!id || seen.has(id)) return false;
+      seen.add(id);
+      const branch = node.hasChildren || node.children?.length;
+      const hasValue = String(node.notation ?? '').trim() || String(node.value ?? '').trim();
+      if (hasValue && !node.disabled && (!branch || config.leafOnly === false)) return true;
+      if (typeof config.maxDepth === 'number' && config.maxDepth > 0 && depth >= config.maxDepth) return false;
+      return selectable(node.children, depth + 1);
+    });
+  }
+  return selectable(config.treeData, 1);
+}
+
+function hasChoiceSource(component: unknown, config: Record<string, unknown>): boolean {
+  const vocabulary = typeof config.vocabRef === 'string' && config.vocabRef.trim() !== '';
+  const options = Array.isArray(config.options) ? config.options : [];
+  switch (component) {
+    case 'CheckboxTreeComponent':
+      return vocabulary || hasSelectableTreeNode(config);
+    case 'CheckboxWithDetailsComponent':
+    case 'CheckboxInputComponent':
+    case 'RadioInputComponent':
+    case 'DropdownInputComponent':
+      // Boolean checkboxes synthesize their own option. Only checkboxes with
+      // details can fetch flat vocabulary entries without inline hydration.
+      if (component === 'CheckboxInputComponent' && config.booleanMode === true && !options.length) return true;
+      if (vocabulary && (component === 'CheckboxWithDetailsComponent' || config.inlineVocab === true)) return true;
+      return options.some(option => typeof option?.value === 'string' && option.value.trim() !== '' &&
+        !option.disabled && !option.historical);
+    default:
+      return true;
+  }
+}
+
 function checkOfflineReferences(form: FormConfigFrame, inventory: NonNullable<MigrationVerificationOptions['offline']>) {
   const seen = new WeakSet<object>();
   const configurationErrors: string[] = [];
@@ -37,12 +76,16 @@ function checkOfflineReferences(form: FormConfigFrame, inventory: NonNullable<Mi
     const component = definition.component;
     if (!component || typeof component !== 'object' || !('config' in component)) return;
     const value = component.config;
-    const typeahead = 'class' in component && component.class === 'TypeaheadInputComponent';
+    const componentClass = 'class' in component ? component.class : undefined;
+    const typeahead = componentClass === 'TypeaheadInputComponent';
+    const name = 'name' in definition ? String(definition.name) : String(componentClass);
+    if (!hasChoiceSource(componentClass, (value ?? {}) as Record<string, unknown>)) {
+      configurationErrors.push(`${name}: ${componentClass} has no selectable options or loadable vocabulary`);
+    }
     if (typeahead) {
       const errors = ValidatorFormConfigVisitor.typeaheadConfigurationErrors(
         value as TypeaheadInputPermissiveFieldComponentConfigOutline | undefined
       );
-      const name = 'name' in definition ? String(definition.name) : 'typeahead';
       for (const error of errors) configurationErrors.push(`${name}: ${error.class}`);
     }
     if (!value || typeof value !== 'object') return;
@@ -55,7 +98,7 @@ function checkOfflineReferences(form: FormConfigFrame, inventory: NonNullable<Mi
       if (!inventory.queryIds.has(id)) inventoryErrors.push(`Unknown named query: ${id}`);
     } else if (sourceType === 'vocabulary' || (!typeahead && vocabRef)) {
       const id = typeof vocabRef === 'string' ? vocabRef.trim() : '';
-      if (!inventory.vocabRefs.has(id)) inventoryErrors.push(`Unknown vocabulary: ${id}`);
+      if (!id || !inventory.vocabRefs.has(id)) inventoryErrors.push(`Unknown vocabulary: ${id}`);
     }
     // Model defaults and static option values can also carry sourceType.
     // Follow only slots that contain form component definitions.
