@@ -17,6 +17,8 @@ export function migrationTargets(review: Review, core: Runtime) {
     // the snapshot determines whether these were array index overrides.
     if (Array.isArray(patch) || (object(patch) && Array.isArray(target))) {
       if (!Array.isArray(target)) throw new Blocked('ARRAY_REVIEW ' + key);
+      const touched = review.touchedArrays.get(JSON.stringify(path));
+      const selected = (index: number) => touched?.has(index) ?? Object.hasOwn(patch, index);
       if (key === 'agendaQueue.jobs') {
         const names = new Set<string>();
         for (const job of target) {
@@ -24,7 +26,7 @@ export function migrationTargets(review: Review, core: Runtime) {
           if (!name || names.has(name)) throw new Blocked('INVALID_JOB_NAME');
           names.add(name);
         }
-        return structuredClone(target.filter((_, index) => Object.hasOwn(patch, index)));
+        return structuredClone(target.filter((_, index) => selected(index)));
       }
       if (path[0] === 'solr' && path[3] === 'schema') {
         const copy = path[4] === 'add-copy-field';
@@ -49,7 +51,7 @@ export function migrationTargets(review: Review, core: Runtime) {
           const id = identity(entry);
           if (!object(entry) || seen.has(id)) throw new Blocked('SOLR_SCHEMA_REVIEW ' + key);
           seen.add(id);
-          if (!Object.hasOwn(patch, i)) continue;
+          if (!selected(i)) continue;
           const index = positions.get(id) ?? -1;
           const position = index < 0 ? next++ : index;
           while (result.length <= position) result.push({});

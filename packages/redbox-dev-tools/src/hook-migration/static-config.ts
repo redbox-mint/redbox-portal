@@ -289,7 +289,8 @@ export function legacyTemplate(keys: string[], value: Value) {
   return !vocabularyUrl && value.includes('${');
 }
 
-export function mergeV4(base: Config, source: Config, replaced?: (path: string[], explicit: boolean) => void) {
+export function mergeV4(base: Config, source: Config, replaced?: (path: string[], explicit: boolean) => void,
+    options: { partial?: boolean; missingIndex?: (path: string[]) => void } = {}) {
   // v4.6.1 ConfigService uses a separate findKey for each directive.
   function firstWith(name: string) {
     return Object.values(source).find((item): item is Config => object(item) && !!item[name]);
@@ -304,6 +305,16 @@ export function mergeV4(base: Config, source: Config, replaced?: (path: string[]
     if (replacing) replaced?.(path, key !== 'fields' || (Array.isArray(names) ? names.includes(key) : names === key));
     if (!next || typeof next !== 'object') return next;
     const old = replacing ? undefined : previous;
+    // Discovery sees only hook layers. A short array is a patch, not a
+    // bound on the next layer's indices. Keep mixed patches as an index
+    // map until replay establishes the array shape from the v4 snapshot.
+    if (options.partial && ((Array.isArray(old) && object(next) && Object.keys(next).every(arrayIndex)) ||
+        (object(old) && Object.keys(old).every(arrayIndex) && Array.isArray(next)))) {
+      const entries = Object.assign(dictionary(), old);
+      for (const [index, item] of Object.entries(next))
+        entries[index] = merge(entries[index], item, [...path, index]);
+      return entries;
+    }
     if (Array.isArray(next)) {
       const items = Array.isArray(old) ? old : [];
       next.forEach((item, i) => { items[i] = merge(items[i], item, [...path, String(i)]); });
@@ -314,7 +325,11 @@ export function mergeV4(base: Config, source: Config, replaced?: (path: string[]
     if (Array.isArray(old) && Object.keys(next).every(arrayIndex)) {
       for (const [index, item] of Object.entries(next)) {
         const i = Number(index);
-        if (i > old.length) throw Error('Missing v4 array entries at ' + path.join('.'));
+        if (i > old.length) {
+          if (!options.missingIndex) throw Error('Missing v4 array entries at ' + path.join('.'));
+          options.missingIndex([...path, index]);
+          continue;
+        }
         old[i] = merge(old[i], item, [...path, index]);
       }
       return old;

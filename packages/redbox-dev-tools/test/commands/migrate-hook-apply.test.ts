@@ -634,6 +634,54 @@ describe('migrate-hook publication', function () {
     await assert.rejects(apply(planFile(), false, false), /BOOTSTRAP_REVIEW solr.schema/);
   });
 
+  for (const numericFirst of [true, false]) {
+    it('retains mixed positional patches with the numeric object ' + (numericFirst ? 'first' : 'last'), async () => {
+      fs.copyFileSync(path.join(__dirname, '../resources/hook-migration/v4.6.1-jobs.js'), file('base/config/jobs.js'));
+      fs.writeFileSync(file('base/config/login.js'), "exports.auth={default:{active:['local','aaf','oidc']}};");
+      const patches = [
+        "exports.agendaQueue={jobs:{2:{options:{concurrency:6}}}};exports.auth={default:{active:{2:'local'}}};",
+        "exports.agendaQueue={jobs:[{options:{concurrency:4}}]};exports.auth={default:{active:['oidc']}};",
+      ];
+      if (!numericFirst) patches.reverse();
+      patches.forEach((source, index) => fs.writeFileSync(file('old/config/layer-' + index + '.js'), source));
+      plan();
+      await apply(planFile(), false, false);
+      const { review } = reviewed(planFile());
+      const { config } = await convert(review);
+      const core = require('@researchdatabox/redbox-core');
+      const merged = verifyConfig(core, review, config);
+      const expected = require('lodash').merge(
+        require('lodash').cloneDeep(review.baseJobs),
+        { 2: { options: { concurrency: 6 } } },
+        [{ options: { concurrency: 4 } }]
+      );
+      assert.equal(expected.length, 7);
+      for (const { name, ...definition } of expected)
+        assert(require('lodash').isEqual(merged.agendaQueue.jobs[name], definition), name);
+      assert.deepEqual(merged.brandingConfigurationDefaults.auth.active, ['oidc', 'aaf', 'local']);
+      // A missing projected entry must fail even when the rest of the
+      // registration is valid and core supplies the worker by name.
+      const jobs = (config.agendaQueue as any).jobs;
+      assert.deepEqual(
+        jobs.map((job: any) => job.options.concurrency),
+        [4, 6]
+      );
+      for (const index of [0, 1]) {
+        const broken = structuredClone(config);
+        (broken.agendaQueue as any).jobs.splice(index, 1);
+        assert.throws(() => verifyConfig(core, review, broken), /CONFIG_PARITY agendaQueue.jobs/);
+      }
+    });
+  }
+
+  it('reports unresolved mixed indices after replay instead of throwing during discovery', () => {
+    fs.writeFileSync(file('old/config/a.js'), 'exports.agendaQueue={jobs:[{options:{concurrency:4}}]};');
+    fs.writeFileSync(file('old/config/b.js'), 'exports.agendaQueue={jobs:{2:{options:{concurrency:6}}}};');
+    const { plan: missing } = planMigration({ ...options(), v4Base: undefined });
+    assert(missing.findings.some(f => f.code === 'MISSING_V4_ARRAY_BASE' && f.subject === 'agendaQueue.jobs'));
+    assert(plan().findings.some(f => f.code === 'MISSING_V4_DEFINITION' && f.subject === 'agendaQueue.jobs.2'));
+  });
+
   it('resolves sparse and numeric worker patches by inherited name against all seven stock jobs', async () => {
     fs.copyFileSync(path.join(__dirname, '../resources/hook-migration/v4.6.1-jobs.js'), file('base/config/jobs.js'));
     const edit = "{schedule:{intervalOrSchedule:'1 day'}}";

@@ -14,7 +14,7 @@ import { seeds } from './seed-inventory';
 import { reviewLookups, seedTarget } from './lookup-review';
 import { fieldReferences, hasStage, transitionForms } from './references';
 import { hash, inventory, json, readJson, safePath, separate } from './files';
-import { comparison, dictionary, hasFormSubstitutions, lookup, mergeV4, object, providerCredential, visitValues } from './static-config';
+import { arrayIndex, comparison, dictionary, hasFormSubstitutions, lookup, mergeV4, object, providerCredential, visitValues } from './static-config';
 import { implicitHookName, isExactVersion, renderArchetype, resolveHookVersions, starterFile, starterHashes } from '../templates/hook-archetype';
 
 export interface PlanOptions {
@@ -290,6 +290,16 @@ export function planMigration(options: PlanOptions) {
   const directives: string[][] = [];
   for (const layer of data.layers) mergeV4(effective, layer, (parts, explicit) => {
     if (explicit) directives.push(parts);
+  }, { missingIndex: parts => report('config', 'MISSING_V4_DEFINITION', 1, parts.join('.'), parts) });
+  // Independent of the hook-only merge: retain the indices mentioned in
+  // any source layer for parity checks against the final v4 replay.
+  const touchedArrays = new Map<string, Set<number>>();
+  for (const layer of data.layers) visitValues(layer, (parts, patch) => {
+    if ((!object(patch) && !Array.isArray(patch)) || !Array.isArray(lookup(effective, parts))) return;
+    const key = JSON.stringify(parts);
+    const indices = touchedArrays.get(key) ?? new Set<number>();
+    for (const index of Object.keys(patch)) if (arrayIndex(index)) indices.add(Number(index));
+    touchedArrays.set(key, indices);
   });
   // Compare the result of the complete replay, including later layers that
   // might silently restore a deleted value. Implicit fields merges are not
@@ -904,6 +914,6 @@ export function planMigration(options: PlanOptions) {
     'Example decision with a manual target', json({ id: contributions[0].id, evidence: contributions[0].evidence,
       choice: { action: 'manual', target: 'src/index.ts' } }),
     'Available config keys', registry.join(', '), ''].join('\n');
-  return { plan, markdown, production: data.production, bootstrapSeeds, baseJobs, baseRules, ineffectiveDirectives, effective, owned, choices: parsed.data.decisions, reports: { 'plan.json': json(plan), 'plan.md': markdown,
+  return { plan, markdown, production: data.production, bootstrapSeeds, touchedArrays, baseJobs, baseRules, ineffectiveDirectives, effective, owned, choices: parsed.data.decisions, reports: { 'plan.json': json(plan), 'plan.md': markdown,
     'decisions.schema.json': json(z.toJSONSchema(schema)), 'decisions.md': guide, ...(!exists ? { 'decisions.json': json(empty) } : {}) } };
 }

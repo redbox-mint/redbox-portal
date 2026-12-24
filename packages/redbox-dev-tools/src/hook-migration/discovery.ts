@@ -413,7 +413,7 @@ export function discover(root: string, inputs: Input[], report: Report, base = f
         const paths = replacements.get(parts[0]) ?? [];
         paths.push(parts);
         replacements.set(parts[0], paths);
-      });
+      }, { partial: !base });
       for (const key of Object.keys(exported)) {
         const valid = keys.has(key) && !['form', 'datastores', 'bootstrap'].includes(key);
         const forms = key === 'form' || key === 'forms';

@@ -435,6 +435,20 @@ function verifySolrSchemas(cores: Config) {
 // Run this both before publication and against the compiled hook's registrations.
 export function verifyConfig(core: Runtime, review: Review, config: Config) {
   const merged = effectiveConfig(core, config);
+  // Check the replay directly, even if an entry went missing from the
+  // projection. v5 keys workers by inherited name, not array position.
+  const jobPath = ['agendaQueue', 'jobs'];
+  const replay = lookup(review.effective, jobPath);
+  if (Array.isArray(replay)) {
+    for (const index of review.touchedArrays.get(JSON.stringify(jobPath)) ?? []) {
+      const entry = replay[index];
+      if (entry === undefined) continue; // A later replacement removed it.
+      if (!object(entry) || typeof entry.name !== 'string') throw new Blocked('INVALID_JOB_NAME');
+      const { name, ...definition } = entry;
+      if (!matchesLeaves(merged.agendaQueue?.jobs?.[name.trim()], definition))
+        throw new Blocked('CONFIG_PARITY agendaQueue.jobs.' + name);
+    }
+  }
   // The v5 mapper evaluates only JSONata or Handlebars. A legacy src
   // survives deep merge but is ignored even when an engine is inherited.
   visitValues(lookup(config, ['raid', 'mapping']), keys => {
