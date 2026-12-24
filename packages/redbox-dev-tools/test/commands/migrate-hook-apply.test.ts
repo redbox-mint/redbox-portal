@@ -1248,6 +1248,40 @@ describe('migrate-hook publication', function () {
     }
   });
 
+  it('projects lossless Solr list replacements and normalizes quoted flags without changing defaults', async () => {
+    const core = require('@researchdatabox/redbox-core');
+    const stock = core.Config.solr.cores.default.schema;
+    const field = stock['add-field'].find((f: any) => f.name === 'full_text');
+    const copy = stock['add-copy-field'][0];
+    const extra = { name: 'campus_id', type: 'string', stored: 'true', indexed: 'false', default: 'false' };
+    const rule = { source: 'campus_id', dest: ['text_title', 'full_text'], maxChars: 64 };
+    const schema = (fields: object[], copies: object[], replace = true) =>
+      'exports.solr=' + JSON.stringify({
+        _dontMerge: replace ? ['add-field', 'add-copy-field'] : undefined,
+        cores: { default: { schema: { 'add-field': fields, 'add-copy-field': copies } } },
+      }) + ';';
+    const source = file('old/config/search.js');
+    fs.writeFileSync(file('base/config/search.js'), schema([field], [copy], false));
+    fs.writeFileSync(source, schema([extra, { ...field, indexed: 'true' }], [rule, copy]));
+    plan();
+    await apply(planFile(), false, false);
+    const { review } = reviewed(planFile());
+    const { config } = await convert(review);
+    const merged = verifyConfig(core, review, config).solr.cores.default.schema;
+    assert.deepEqual(merged['add-field'], [...stock['add-field'], { ...extra, stored: true, indexed: false }]);
+    assert.deepEqual(merged['add-copy-field'], [...stock['add-copy-field'], ...rule.dest.map(dest => ({ ...rule, dest }))]);
+    for (const invalid of [
+      schema([extra], [copy, rule]),
+      schema([field, extra], [rule]),
+      schema([{ ...field, stored: true }, extra], [copy, rule]),
+      schema([field, extra], [{ ...copy, maxChars: 8 }, rule]),
+    ]) {
+      fs.writeFileSync(source, invalid);
+      plan();
+      await assert.rejects(apply(planFile(), false, false), /SOLR_SCHEMA_REVIEW/);
+    }
+  });
+
   it('expands Solr copy destinations after replay and verifies each rule and ACL boundary', async () => {
     const core = require('@researchdatabox/redbox-core');
     const stock = core.Config.solr.cores.default.schema['add-copy-field'];

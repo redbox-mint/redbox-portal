@@ -1,3 +1,4 @@
+import { fieldFlags, normalizeField } from './solr';
 import * as path from 'node:path';
 import * as ts from 'typescript';
 import { validateRecordHookConfiguration } from '@researchdatabox/redbox-core/dist/services/record-hooks/coordinator';
@@ -121,12 +122,13 @@ export function checkArrayEntries(config: Config, report: Report) {
     const solrSchema = root === 'solr' && keys[1] === 'cores' && keys.length === 5 && mode === 'schema';
     const solrField = solrSchema && (phase === 'add-field' || phase === 'add-dynamic-field');
     const validate = (entryValidator ??= configTypes())(keys);
-    for (const [index, entry] of value.entries()) {
+    for (const [index, item] of value.entries()) {
+      const entry = solrField ? normalizeField(item) : item;
       const valid = jobs ? object(entry) && text(entry.name) && text(entry.fnName)
         : solrSchema && phase === 'add-copy-field' ? object(entry) && text(entry.source) &&
           (Array.isArray(entry.dest) ? entry.dest.length > 0 && entry.dest.every(text) : text(entry.dest))
         : solrField ? object(entry) && text(entry.name) && text(entry.type) &&
-          ['indexed', 'stored', 'multiValued', 'required', 'docValues'].every(flag =>
+          fieldFlags.every(flag =>
             !Object.hasOwn(entry, flag) || typeof entry[flag] === 'boolean')
         : root === 'recordSchema' && keys[1] === 'integrationPins' ? isRecordSchemaIntegrationPinConfig(entry)
         : validate(entry);

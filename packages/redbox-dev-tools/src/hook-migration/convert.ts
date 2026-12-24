@@ -1,5 +1,5 @@
 import { unsupportedVocab } from './lookup-review';
-import { migrationTargets } from './targets';
+import { migrationTargets, schemaList } from './targets';
 import { Blocked, verifyBootstrap } from './bootstrap';
 import * as path from 'node:path';
 import { cloneDeep, isEqual, isPlainObject, set } from 'lodash';
@@ -233,6 +233,8 @@ function* replacements(review: Review) {
         if (!Array.isArray(lookup(review.effective, parts))) throw new Blocked('CORE_DEFAULT_REVIEW agendaQueue.jobs');
         continue;
       }
+      // migrationTargets checks the complete replacement by identity.
+      if (schemaList(parts)) continue;
       if (!property || root === 'namedQuery' || (root === 'solr' && parts.includes('schema')))
         throw new Blocked('CONFIG_MOVE_REVIEW ' + root);
       let destination = parts;
@@ -616,8 +618,8 @@ export function verifyConfig(core: Runtime, review: Review, config: Config) {
         throw new Blocked('CONFIG_PARITY ' + key + '.' + name);
     }
   }
-  if (review.ineffectiveDirectives.length)
-    throw new Blocked('INEFFECTIVE_DIRECTIVE ' + review.ineffectiveDirectives[0].join('.'));
+  const ineffective = review.ineffectiveDirectives.find(parts => !schemaList(parts));
+  if (ineffective) throw new Blocked('INEFFECTIVE_DIRECTIVE ' + ineffective.join('.'));
   return merged;
 }
 

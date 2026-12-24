@@ -1,3 +1,5 @@
+import { isEqual } from 'lodash';
+import { normalizeField } from './solr';
 import { Blocked } from './bootstrap';
 import type { Review, Runtime } from './convert';
 import { keyedRegistries } from './discovery';
@@ -6,15 +8,26 @@ import { Config, Value, dictionary, lookup, object } from './static-config';
 const registries = new Set<string>([...keyedRegistries, 'record.customFields', 'agendaQueue.jobs']);
 const schemaLists = new Set(['add-field', 'add-dynamic-field', 'add-field-type']);
 
+export function schemaList(path: string[]) {
+  return path.length === 5 && path[0] === 'solr' && path[1] === 'cores' && path[3] === 'schema' &&
+    (schemaLists.has(path[4]) || path[4] === 'add-copy-field');
+}
+
 // Select by hook ownership, read values from the v4 replay. A registry entry
 // is one definition, even when the hook changed just one of its properties.
 export function migrationTargets(review: Review, core: Runtime) {
-  return projectTargets(review, core.Config as unknown as Config);
+  const replaced = review.plan.contributions.flatMap(item => item.replacedPaths ?? []).filter(schemaList);
+  for (const path of replaced) {
+    if (!Array.isArray(lookup(review.owned, path)) || !Array.isArray(lookup(review.effective, path)))
+      throw new Blocked('SOLR_SCHEMA_REVIEW ' + path.join('.'));
+  }
+  return projectTargets(review, core.Config as unknown as Config, replaced);
 }
 
 export function projectTargets(
   review: { baseSolr: Value; owned: Config; effective: Config; touchedArrays: Map<string, Set<number>> },
-  defaults: Config
+  defaults: Config,
+  replaced: string[][] = []
 ) {
   function project(patch: Value, path: string[]): Value {
     const target = lookup(review.effective, path);
@@ -35,6 +48,8 @@ export function projectTargets(
         return structuredClone(target.filter((_, index) => selected(index)));
       }
       if (path[0] === 'solr' && path[3] === 'schema') {
+        const replacement = replaced.some(parts => isEqual(parts, path));
+        const field = path[4] === 'add-field' || path[4] === 'add-dynamic-field';
         const copy = path[4] === 'add-copy-field';
         if (!copy && !schemaLists.has(path[4])) throw new Blocked('SOLR_SCHEMA_REVIEW ' + key);
         const stock = lookup(defaults, path) ?? [];
@@ -57,17 +72,19 @@ export function projectTargets(
             if (copy && object(entry) && Array.isArray(entry.dest)) {
               if (!entry.dest.length) throw new Blocked('SOLR_SCHEMA_REVIEW ' + key);
               for (const dest of entry.dest) yield [i, { ...entry, dest }];
-            } else yield [i, entry];
+            } else yield [i, field ? normalizeField(entry) : entry];
           }
         }
         const positions = new Map(stock.map((item, index) => [identity(item), index]));
         if (positions.size !== stock.length) throw new Blocked('SOLR_SCHEMA_REVIEW ' + key);
-        const seen = new Set<string>();
+        const seen = new Map<string, Config>();
         for (const [i, entry] of rules(target)) {
           const id = identity(entry);
           if (!object(entry) || seen.has(id)) throw new Blocked('SOLR_SCHEMA_REVIEW ' + key);
-          seen.add(id);
-          if (!selected(i)) continue;
+          seen.set(id, entry);
+          if (!replacement && !selected(i)) continue;
+          if (replacement && positions.has(id) && !isEqual(stock[positions.get(id)!], entry))
+            throw new Blocked('SOLR_SCHEMA_REVIEW ' + key);
           const index = positions.get(id) ?? -1;
           const position = index < 0 ? next++ : index;
           while (result.length <= position) result.push({});
@@ -81,6 +98,8 @@ export function projectTargets(
           if (!Array.isArray(original)) throw new Blocked('SOLR_SCHEMA_REVIEW ' + key);
           for (const [, entry] of rules(original)) {
             const id = identity(entry);
+            // No v5 deletion directive is needed for a lossless superset.
+            if (replacement && !isEqual(seen.get(id), entry)) throw new Blocked('SOLR_SCHEMA_REVIEW ' + key);
             if (positions.has(id) && !seen.has(id)) throw new Blocked('SOLR_SCHEMA_REVIEW ' + key);
           }
         }
