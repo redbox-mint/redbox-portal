@@ -1,7 +1,8 @@
 import type { GraphQLSchema } from 'graphql';
 import type { VocabConfig, VocabQuery } from '../config/vocab.config';
+import { inspectLookupBindings } from '../services/named-query/lookup-bindings';
 import { assertNamedQueryDefinition } from '../services/named-query/definition';
-import { validateGraphqlNamedQuery } from '../services/named-query/graphql-validation';
+import { validateGraphqlNamedQuery, type ValidatedGraphqlNamedQuery } from '../services/named-query/graphql-validation';
 import { parseExternalTemplatePath } from '../services/vocabulary-template';
 
 export interface OfflineLookupInventory {
@@ -30,15 +31,18 @@ function inspectDefinition(definition: unknown, alias: VocabQuery, fields: objec
   } catch {
     return ['LOOKUP_QUERY_INVALID'];
   }
+  const bindings = (prepared?: ValidatedGraphqlNamedQuery) =>
+    inspectLookupBindings(alias, definition, prepared).map(issue => `${issue.code}: ${issue.reason}`);
   if (definition.source !== 'graphql') {
-    return typeof definition.collectionName === 'string' && definition.collectionName.trim() ? [] : ['LOOKUP_QUERY_INVALID'];
+    return typeof definition.collectionName === 'string' && definition.collectionName.trim() ? bindings() : ['LOOKUP_QUERY_INVALID'];
   }
   const errors = new Set<string>();
   const { lookup, mappings } = definition.graphql;
   if (!lookup) errors.add('LOOKUP_PAGE_REQUIRED');
   if (!mappings?.oid || !mappings.title) errors.add('LOOKUP_MAPPING');
   if (schema) {
-    const { validation } = validateGraphqlNamedQuery(definition, schema);
+    const { validation, prepared } = validateGraphqlNamedQuery(definition, schema);
+    if (prepared) for (const error of bindings(prepared)) errors.add(error);
     for (const issue of [...validation.diagnostics, ...(validation.capabilities?.diagnostics ?? [])]) errors.add(issue.code);
     if (!validation.capabilities?.lookup && !errors.size) errors.add('GRAPHQL_LOOKUP_UNSUPPORTED');
   } else {

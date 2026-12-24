@@ -107,6 +107,18 @@ describe('FormVocabularyService', function () {
     sinon.restore();
   });
 
+  it('inspects database text and user bindings before applying defaults', async () => {
+    const queryParams = { text_field: { required: true }, user_field: { required: true },
+      title: { required: true, whenUndefined: 'defaultValue', defaultValue: '' } };
+    (global as any).NamedQueryService.getNamedQueryConfig.resolves({ queryParams });
+    const inspect = () => FormVocabularyService.inspectNamedQueryLookup('db-source', {}, 'rdmp');
+    const issues = await inspect();
+    expect(issues).to.have.length(1);
+    expect(issues[0].reason).to.equal('title is a required parameter');
+    queryParams.title.required = false;
+    expect(await inspect()).to.deep.equal([]);
+  });
+
   describe('buildNamedQueryParamMap', function () {
     it('should build param map from config and user', function () {
       const config = mockSails.config.vocab.queries['db-source'];

@@ -8,7 +8,7 @@ import { ConstructFormConfigVisitor } from '../../src/visitor/construct.visitor'
 import { VocabInlineFormConfigVisitor } from '../../src/visitor/vocab-inline.visitor';
 import { ValidatorFormConfigVisitor } from '../../src/visitor/validator.visitor';
 import { ClientFormConfigVisitor } from '../../src/visitor/client.visitor';
-import { migrateFormConfigVerify } from '../../src/visitor/visitor-helpers';
+import { buildOfflineLookupInventory, migrateFormConfigVerify } from '../../src/visitor/visitor-helpers';
 import { createMockSails, setupServiceTestGlobals, cleanupServiceTestGlobals } from './testHelper';
 import type { ReadCaller } from '../../src/record-graphql/read-record';
 import { createSinonStubLogger } from '../logger.test';
@@ -138,6 +138,35 @@ describe('named query lookup consumer contracts', () => {
     await assert.rejects(run(), { code: 'GRAPHQL_LOOKUP_CONFIG_INVALID' });
     assert.equal(engine.execute.callCount, 0);
   });
+  it('checks legacy user fields and consumer defaults identically offline and at runtime', async () => {
+    const alias = sails.config.vocab.queries.party;
+    const check = async (expected?: string) => {
+      const runtime = await service.inspectNamedQueryLookup('party', gridCaller.brand, 'rdmp');
+      const offline = buildOfflineLookupInventory(sails.config.vocab, [], {
+        bootstrapDefinitions: { 'lookup.json': saved }, graphqlSchema: h.schema,
+      }).inspect('namedQuery', 'party', {});
+      assert.deepEqual(runtime.map(d => d.code), expected ? [expected] : []);
+      assert.deepEqual(offline, runtime.map(d => `${d.code}: ${d.reason}`));
+    };
+    alias.userQueryFields = [{ property: 'userEmail', userValueProperty: 'email' }];
+    await check('INVALID_GRAPHQL_PARAMETER');
+    await assert.rejects(run(), { code: 'INVALID_GRAPHQL_PARAMETER' });
+    const operation = saved.graphql;
+    operation.document = operation.document.replace('$first:Int', '$email:String!, $first:Int')
+      .replace('workflowStages:["draft"]', 'workflowStages:[$email]');
+    const binding = { ownership: 'consumer' as const, parameter: 'userEmail', inputType: 'String!', required: true };
+    operation.variables.email = binding;
+    await check();
+    alias.userQueryFields = [];
+    await check('INVALID_GRAPHQL_PARAMETER');
+    operation.variables.email = { ...binding, defaultValue: 'draft' };
+    await check();
+    operation.variables.email = binding;
+    operation.document = operation.document.replace('$email:String!', '$email:String! = "draft"');
+    await check();
+    assert.equal(engine.execute.callCount, 0);
+  });
+
   it('validates alias search binding, wrapper fields and template incompatibility without executing records', async () => {
     const config = sails.config.vocab.queries.party;
     config.queryField.property = 'wrong';

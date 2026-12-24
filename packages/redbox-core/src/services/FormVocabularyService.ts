@@ -17,6 +17,7 @@
 // with this program; if not, write to the Free Software Foundation, Inc.,
 // 51 Franklin Street, Fifth Floor, Boston, MA 02110-1301 USA.
 
+import { inspectLookupBindings } from './named-query/lookup-bindings';
 import { parseExternalTemplatePath } from './vocabulary-template';
 import type { ResolvedNamedQueryConfig } from './NamedQueryService';
 import { SearchService } from '../SearchService';
@@ -89,7 +90,7 @@ export namespace Services {
       try { definition = await NamedQueryService.getNamedQueryConfig(brand, name); }
       catch { return issue('LOOKUP_QUERY_INVALID', 'queryId', 'Repair the named query referenced by this vocabulary alias.'); }
       if (!definition) return issue('LOOKUP_QUERY_UNKNOWN', 'queryId', 'The vocabulary alias references a missing named query.');
-      if (definition.source !== 'graphql') return [];
+      if (definition.source !== 'graphql') return inspectLookupBindings(config, definition);
       const inspected = caller
         ? await inspectGraphqlNamedQuery(definition, caller, String(brand.id))
         : validateGraphqlNamedQuery(definition, await RecordGraphqlService.getBootstrapReadSchema(brand, portal));
@@ -102,7 +103,7 @@ export namespace Services {
         return issue('LOOKUP_SEARCH_BINDING', 'queryId', 'Map the vocabulary text search to the declared lookup search parameter.');
       if (!['label', 'title'].includes(fields.labelField || 'label') || !['value', 'oid'].includes(fields.valueField || 'value'))
         return issue('LOOKUP_RESULT_FIELDS', 'queryId', 'Use title/oid (or label/value defaults) from the validated GraphQL lookup wrapper.');
-      return [];
+      return inspectLookupBindings(config, definition, inspected.prepared);
     }
 
     public async findRecords(sourceType: string, brand: BrandingModel, searchString: string, start: number, rows: number, user: FormVocabularyUserContext, caller?: ReadCaller): Promise<Record<string, unknown> | Array<Record<string, unknown>>> {

@@ -176,6 +176,26 @@ describe('offline form configuration verification', () => {
     await assert.rejects(migrateFormConfigVerify(form, logger, { offline: buildOfflineLookupInventory({}, []) }), /LOOKUP_ALIAS_UNKNOWN/);
   });
 
+  it('checks migrated text and user bindings against required parameters in a parsed RDMP seed', async () => {
+    const form = await new MigrationV4ToV5FormConfigVisitor(logger).start({
+      data: { name: 'legacy', fields: [{
+        class: 'VocabField', compClass: 'VocabFieldComponent',
+        definition: { name: 'party', required: true, sourceType: 'query', vocabQueryId: 'rdmp' },
+      }] },
+    });
+    const saved = structuredClone(require('../../../../bootstrap-data/namedqueries/listRDMPRecords.json'));
+    saved.queryParams.title.required = true;
+    const verify = (rdmp = vocab.queries.rdmp) => migrateFormConfigVerify(form, logger, {
+      offline: buildOfflineLookupInventory({ queries: { rdmp } }, [], {
+        bootstrapDefinitions: { 'listRDMPRecords.json': saved },
+      }),
+    });
+    const wrong = { ...vocab.queries.rdmp, queryField: vocab.queries.party.queryField };
+    await assert.rejects(verify(wrong), /title is a required parameter/);
+    await verify();
+    await verify({ ...wrong, userQueryFields: [{ property: 'title', userValueProperty: 'title' }] });
+  });
+
   it('rejects unsupported sources and accepts Solr without a database seed', () => {
     const query = { ...vocab.queries.party, searchQuery: { searchCore: 'records', baseQuery: '' } };
     const inspect = (querySource: string) => buildOfflineLookupInventory(
