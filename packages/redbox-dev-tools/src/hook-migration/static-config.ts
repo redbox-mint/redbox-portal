@@ -62,6 +62,14 @@ export function literals(root: string, files: Set<string>, modules: Map<string, 
         const key = ts.isPropertyAccessExpression(node) ? node.name.text : literalText(node.argumentExpression);
         return key === undefined ? undefined : lookup(evaluate(node.expression), [key]);
       }
+      // The publication forms use lodash to assemble tabs and snapshot each
+      // variant. Only operate on already decoded data, never on a hook function.
+      if (ts.isCallExpression(node) && node.expression.getText() === '_.concat') {
+        return node.arguments.map(evaluate).flat();
+      }
+      if (ts.isCallExpression(node) && node.expression.getText() === '_.cloneDeep' && node.arguments.length === 1) {
+        return structuredClone(evaluate(node.arguments[0]));
+      }
       if (ts.isCallExpression(node) && node.expression.getText() === 'require') {
         const ref = node.arguments[0] && literalText(node.arguments[0]);
         if (ref?.startsWith('.')) {
@@ -145,7 +153,7 @@ export function literals(root: string, files: Set<string>, modules: Map<string, 
           (ts.isPrefixUnaryExpression(node) && [ts.SyntaxKind.PlusPlusToken, ts.SyntaxKind.MinusMinusToken].includes(node.operator))) unresolved(node);
       if (ts.isCallExpression(node)) {
         const method = memberPath(node.expression).at(-1);
-        const pure = ['require', 'Array.isArray', 'Object.keys', '_.cloneDeep', '_.clone', '_.get', '_.has'].includes(node.expression.getText());
+        const pure = ['require', 'Array.isArray', 'Object.keys', '_.cloneDeep', '_.concat', '_.clone', '_.get', '_.has'].includes(node.expression.getText());
         const mutator = method && /^(push|pop|shift|unshift|splice|sort|reverse|copyWithin|fill|set|unset|merge|mergeWith|remove|assign|defineProperty|defineProperties)$/.test(method);
         const receiver = ts.isPropertyAccessExpression(node.expression) || ts.isElementAccessExpression(node.expression)
           ? node.expression.expression : undefined;
@@ -176,7 +184,7 @@ export function visitValues(value: Value, visit: (keys: string[], value: Value) 
   }
 }
 
-export function mergeV4(base: Config, source: Config) {
+export function mergeV4(base: Config, source: Config, replaced?: (path: string[]) => void) {
   // v4.6.1 ConfigService uses a separate findKey for each directive.
   function firstWith(name: string) {
     return Object.values(source).find((item): item is Config => object(item) && !!item[name]);
@@ -185,18 +193,22 @@ export function mergeV4(base: Config, source: Config) {
   const deletion = firstWith('_delete');
   const names = custom?._dontMerge;
   const replace = new Set<Value>(['fields', ...(Array.isArray(names) ? names : [names])]);
-  function merge(previous: Value, next: Value, key: string): Value {
+  function merge(previous: Value, next: Value, path: string[]): Value {
+    const key = path.at(-1);
+    const replacing = key !== undefined && replace.has(key);
+    if (replacing) replaced?.(path);
     if (!next || typeof next !== 'object') return next;
-    const old = replace.has(key) ? undefined : previous;
+    const old = replacing ? undefined : previous;
     if (Array.isArray(next)) {
       const items = Array.isArray(old) ? old : [];
-      next.forEach((item, i) => { items[i] = merge(items[i], item, String(i)); });
+      next.forEach((item, i) => { items[i] = merge(items[i], item, [...path, String(i)]); });
       return items;
     }
     const dest = object(old) ? old : dictionary();
     if (next === deletion && Array.isArray(deletion._delete)) {
       for (const name of deletion._delete) if (typeof name === 'string') {
         const parts = Object.hasOwn(dest, name) ? [name] : toPath(name);
+        replaced?.([...path, ...parts]);
         const parent = lookup(dest, parts.slice(0, -1));
         const key = parts.at(-1);
         if (key !== undefined && parent && typeof parent === 'object' && !unsafe.has(key) && Object.hasOwn(parent, key)) {
@@ -206,11 +218,11 @@ export function mergeV4(base: Config, source: Config) {
     }
     for (const [name, item] of Object.entries(next)) {
       if ((next === deletion && name === '_delete') || (next === custom && name === '_dontMerge')) continue;
-      dest[name] = merge(dest[name], item, name);
+      dest[name] = merge(dest[name], item, [...path, name]);
     }
     return dest;
   }
-  merge(base, source, '');
+  merge(base, source, []);
 }
 
 export const sensitive = /password|secret|token|api[_-]?key|^pass$|credential|private[_-]?key/i;

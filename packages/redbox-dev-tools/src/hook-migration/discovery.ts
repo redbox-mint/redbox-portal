@@ -21,6 +21,7 @@ export interface Contribution {
   target?: string;
   registration?: string;
   paths?: string[][];
+  replacedPaths?: string[][];
   dependencies: string[];
 }
 
@@ -155,6 +156,23 @@ export function discover(root: string, inputs: Input[], report: Report, base = f
         lines.add(line);
         mutations.set(file, lines);
       }
+      function importedWrite(expression: ts.Expression, line: number) {
+        let source = resolveLiteral(expression);
+        const seen = new Set<ts.Expression>();
+        while (ts.isPropertyAccessExpression(source) || ts.isElementAccessExpression(source)) {
+          if (seen.has(source)) return;
+          seen.add(source);
+          source = resolveLiteral(source.expression);
+        }
+        if (ts.isIdentifier(source) && ambiguousBinding(source)) {
+          if (entry) report(file, 'DYNAMIC_WRITE', line);
+          return;
+        }
+        if (!ts.isCallExpression(source) || source.expression.getText() !== 'require' || !source.arguments[0]) return;
+        const ref = literalText(source.arguments[0]);
+        const child = ref?.startsWith('.') && resolveLocal(files, file, ref);
+        if (child) report(file, 'DYNAMIC_WRITE', line, child);
+      }
       function visit(node: ts.Node) {
         const line = lineAt(node.getStart());
         const end = lineAt(node.end);
@@ -175,22 +193,15 @@ export function discover(root: string, inputs: Input[], report: Report, base = f
             if (fieldPath(parts) || node.arguments.some(arg => fieldPath(memberPath(arg))) ||
                 (node.arguments[1] && /\b(forms|fields)\b/.test(literalText(node.arguments[1]) ?? ''))) mutation(line);
           }
-          if (entry) {
-            // Passing an imported config or fragment to arbitrary startup code
-            // can change the same object later returned by require in config/.
-            if (!['require', 'Array.isArray', 'Object.keys', '_.clone', '_.cloneDeep', '_.get', '_.has'].includes(callee) && method !== 'mergeHookConfig') {
-              for (const arg of node.arguments) {
-                let source = resolveLiteral(arg);
-                while (ts.isPropertyAccessExpression(source) || ts.isElementAccessExpression(source)) source = resolveLiteral(source.expression);
-                if (ts.isIdentifier(source) && ambiguousBinding(source)) report(file, 'DYNAMIC_WRITE', line);
-                if (!ts.isCallExpression(source) || source.expression.getText() !== 'require' || !source.arguments[0]) continue;
-                const ref = literalText(source.arguments[0]);
-                const child = ref?.startsWith('.') && resolveLocal(files, file, ref);
-                if (child) {
-                  report(file, 'DYNAMIC_WRITE', line, child);
-                }
-              }
+          // Imported objects are shared by all consumers through the CommonJS cache.
+          // Both passing a fragment and invoking its methods can change registrations.
+          if (!['require', 'Array.isArray', 'Object.keys', '_.clone', '_.cloneDeep', '_.concat', '_.get', '_.has'].includes(callee) && method !== 'mergeHookConfig') {
+            for (const arg of node.arguments) importedWrite(arg, line);
+            if (ts.isPropertyAccessExpression(node.expression) || ts.isElementAccessExpression(node.expression)) {
+              importedWrite(node.expression.expression, line);
             }
+          }
+          if (entry) {
             const action = method && /^[a-zA-Z0-9_]+$/.test(method) ? method : 'dynamic';
             add('call.' + action, line, end);
             if (action === 'mergeHookConfig') {
@@ -224,11 +235,15 @@ export function discover(root: string, inputs: Input[], report: Report, base = f
           }
         }
         if (ts.isBinaryExpression(node) && node.operatorToken.kind >= ts.SyntaxKind.FirstAssignment && node.operatorToken.kind <= ts.SyntaxKind.LastAssignment) {
+          if (!ts.isIdentifier(node.left)) importedWrite(node.left, line);
           const keys = memberPath(node.left);
           if (entry) add('assignment', line, end);
           if (keys.some(key => key === 'forms' || key === 'fields') && !['exports', 'module'].includes(keys[0] ?? '')) mutation(line);
           if (keys.some(key => key && sensitive.test(key))) report(file, 'SECRET_REVIEW', line);
         }
+        if (ts.isDeleteExpression(node)) importedWrite(node.expression, line);
+        if ((ts.isPrefixUnaryExpression(node) || ts.isPostfixUnaryExpression(node)) &&
+            [ts.SyntaxKind.PlusPlusToken, ts.SyntaxKind.MinusMinusToken].includes(node.operator)) importedWrite(node.operand, line);
         if (ts.isPropertyAssignment(node) || ts.isShorthandPropertyAssignment(node) || ts.isMethodDeclaration(node)) {
           const name = ts.isComputedPropertyName(node.name) ? literalText(node.name.expression) : node.name.getText().replace(/^['"]|['"]$/g, '');
           if (name && sensitive.test(name)) report(file, 'SECRET_REVIEW', line);
@@ -286,6 +301,12 @@ export function discover(root: string, inputs: Input[], report: Report, base = f
       if (!info && !file.endsWith('.json')) { report(file, 'UNSUPPORTED_CONFIG'); continue; }
       const exported = load(file);
       if (!object(exported) || !Object.keys(exported).length) { report(file, 'DYNAMIC_EXPORT'); continue; }
+      const replacements = new Map<string, string[][]>();
+      mergeV4(config, exported, parts => {
+        const paths = replacements.get(parts[0]) ?? [];
+        paths.push(parts);
+        replacements.set(parts[0], paths);
+      });
       for (const key of Object.keys(exported)) {
         const valid = keys.has(key) && !['form', 'datastores', 'bootstrap'].includes(key);
         const forms = key === 'form' || key === 'forms';
@@ -296,7 +317,7 @@ export function discover(root: string, inputs: Input[], report: Report, base = f
         const target = forms ? 'src/form-config/index.ts' : valid ? 'src/config/' + key + '.ts' : undefined;
         const entry = contributions.find(c => c.file === file)!;
         contributions.push({ ...entry, group: 'config', subject: key, endLine: info ? info.ast.getLineAndCharacterOfPosition(info.ast.end).line + 1 : 1,
-          paths: exportPaths(key, exported[key]), target, registration: forms ? 'FormConfigExports' : valid ? 'registerRedboxConfig' : undefined });
+          paths: exportPaths(key, exported[key]), replacedPaths: replacements.get(key), target, registration: forms ? 'FormConfigExports' : valid ? 'registerRedboxConfig' : undefined });
       }
       visitValues(exported, (parts, value) => {
         if (['recordValidation.mode', 'enforceFormWritePolicy', 'appmode.refreshConfiguredDefinitions'].some(key => parts.join('.').endsWith(key))) {
@@ -306,7 +327,6 @@ export function discover(root: string, inputs: Input[], report: Report, base = f
         if (['_delete', '_dontMerge'].includes(parts.at(-1)!)) report(file, 'MERGE_DIRECTIVE', 1, parts.join('.'));
       });
       layers.push(exported);
-      mergeV4(config, exported);
     }
   }
   const roots = new Set<string>(order);
@@ -330,19 +350,19 @@ export function discover(root: string, inputs: Input[], report: Report, base = f
       if (!id.startsWith('_') && !graph.targets.has(id)) graph.targets.set(id, new Set([file]));
     }
   }
-  return { contributions, dependencies, config, order, graph, layers, environment, imports, entryFile };
+  return { contributions, dependencies, config, order, graph, layers, environment, imports, entryFile, production };
 }
 
 export function fieldsOf(config: Config) {
   const fields: { form: string; path?: string; component?: string; shape: string; validators: string[];
     options?: string; mapping: string }[] = [];
   const forms = object(config.form) ? config.form.forms : config.forms;
-  if (object(forms)) for (const [form, definition] of Object.entries(forms)) {
-    visitValues(definition, (keys, field) => {
-      if (keys.at(-2) !== 'fields') return;
+  function walk(form: string, controls: Value) {
+    if (!Array.isArray(controls)) return;
+    for (const field of controls) {
       if (!object(field)) {
         fields.push({ form, shape: 'unknown', validators: [], mapping: 'pending' });
-        return;
+        continue;
       }
       const definition = object(field.definition) ? field.definition : field;
       const name = definition.name ?? definition.path ?? definition.fieldName;
@@ -355,7 +375,12 @@ export function fieldsOf(config: Config) {
         shape: component?.startsWith('Repeatable') ? 'array' : /^(TextField|TextArea)$/.test(component ?? '') ? 'string' : 'unknown',
         validators: rules,
         options: Array.isArray(definition.options) ? hash(JSON.stringify(definition.options)) : undefined, mapping: 'pending' });
-    });
+      // Event mappings also have a fields property, but contain binding names.
+      walk(form, definition.fields ?? field.fields);
+    }
+  }
+  if (object(forms)) for (const [form, definition] of Object.entries(forms)) {
+    if (object(definition)) walk(form, definition.fields);
   }
   return fields;
 }

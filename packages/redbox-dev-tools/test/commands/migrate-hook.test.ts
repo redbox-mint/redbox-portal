@@ -511,4 +511,66 @@ describe('migrate-hook plan', function () {
     const { plan } = planMigration(options());
     assert.deepEqual(plan.findings.filter(f => f.file === 'base/config/refs.js' && f.code === 'UNDECLARED_IMPORT').map(f => f.subject), ['missing']);
   });
+
+  it('checks transition stages in the owning workflow and registers inherited target forms', () => {
+    write('old/index.js', 'module.exports={};');
+    write('old/config/rdmp-recordtype.js', `
+      exports.recordtype={rdmp:{packageType:'rdmp',hooks:{onCreate:{pre:[{
+        function:'sails.services.triggerservice.transitionWorkflow',
+        options:{targetWorkflowStageName:'embargoed',targetForm:'publication-embargoed'}
+      }]}}}};`);
+    write('old/config/rdmp-workflow.js', "exports.workflow={rdmp:{queued:{starting:true,config:{form:'draft'}}},other:{embargoed:{config:{form:'review'}}}};");
+    const initial = planMigration(options()).plan;
+    const reasons = initial.contributions.find(c => c.subject === 'recordtype')!.reasons;
+    assert(reasons.includes('MISSING_V4_STAGE'));
+    assert(reasons.includes('MISSING_V4_FORM'));
+    assert(initial.unresolvedRegistrations.some(r => r.id === 'publication-embargoed'));
+    write('base/config/embargo.js', `
+      exports.workflow={rdmp:{embargoed:{config:{form:'review'}}}};
+      exports.form={forms:{'publication-embargoed':_.cloneDeep(require('../form-config/embargoed'))}};`);
+    write('base/form-config/embargoed.js', "module.exports={fields:_.concat([{name:'title'}],[{name:'date'}])};");
+    const updated = planMigration(options()).plan;
+    assert(!updated.findings.some(f => ['MISSING_V4_STAGE','MISSING_V4_FORM'].includes(f.code)));
+    const registration = updated.registrations.find(r => r.id === 'publication-embargoed')!;
+    assert(registration.files.includes('base/form-config/embargoed.js'));
+    assert.equal(updated.fields.filter(f => f.form === registration.id).length, 2);
+  });
+
+  for (const writeExpression of ['alias.push(extra)', "alias[0].definition.name='clientTitle'", 'delete alias[0]']) {
+    it('tracks imported fragment writes from nested helpers using ' + writeExpression, () => {
+      write('old/index.js', "require('./startup/patch');");
+      write('old/startup/patch.js', "var header=require('../legacy-form-config/header'); const alias=header; " + writeExpression + ';');
+      write('old/legacy-form-config/header.js', "module.exports=[{class:'Container',definition:{name:'title'}}];");
+      write('old/legacy-form-config/draft.js', "module.exports={fields:require('./header')};");
+      write('old/config/settings.js', 'exports.appmode={bootstrapAlways:false};');
+      const { plan } = planMigration(options());
+      assert(plan.findings.some(f => f.file === 'startup/patch.js' && f.code === 'DYNAMIC_WRITE' && f.subject === 'legacy-form-config/header.js'));
+      assert(plan.contributions.find(c => c.subject === 'form')!.reasons.includes('DYNAMIC_WRITE'));
+      assert.equal(plan.contributions.find(c => c.subject === 'appmode')!.action, 'propose');
+    });
+  }
+
+  for (const edit of ["_delete:['baseUrl.mint']", "_dontMerge:['baseUrl'],baseUrl:{other:true}"]) {
+    it('identifies a deployed override removed by ' + edit, () => {
+      write('old/config/settings.js', 'exports.record={' + edit + '};');
+      write('old/config/unrelated.js', 'exports.record={different:true};');
+      write('names', 'sails_record__baseUrl__mint');
+      write('base/config/env/production.js', 'exports.record={baseUrl:{mint:true}};');
+      const { plan } = planMigration(options());
+      assert.equal(plan.findings.filter(f => f.code === 'OVERRIDE_FLIPPED' && f.subject === 'record.baseUrl.mint').length, 2);
+      const exports = plan.contributions.filter(c => c.subject === 'record');
+      assert(exports.find(c => c.file === 'config/settings.js')!.reasons.includes('OVERRIDE_FLIPPED'));
+      assert(!exports.find(c => c.file === 'config/unrelated.js')!.reasons.includes('OVERRIDE_FLIPPED'));
+    });
+  }
+
+  it('counts only controls in structural arrays, excluding publish and subscribe field lists', () => {
+    write('old/legacy-form-config/draft.js', `module.exports={fields:[
+      {class:'Container',definition:{name:'group',fields:[
+        {class:'TextField',definition:{name:'title',publish:{fields:['fake']},subscribe:{event:{fields:[{name:'fake'}]}}}}
+      ]}}
+    ]};`);
+    const { plan } = planMigration(options());
+    assert.deepEqual(plan.fields.filter(f => f.form === 'draft').map(f => f.path), ['group','title']);
+  });
 });

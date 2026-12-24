@@ -14,6 +14,8 @@ const references: Reference[] = [
   { path: 'workflow.*', registry: 'recordtype', key: true },
   { path: 'workspacetype.*.name', registry: 'recordtype' },
   { path: 'recordtype.*.relatedTo.*.recordType', registry: 'recordtype' },
+  { path: 'recordtype.*.hooks.**.targetWorkflowStageName', registry: 'stage', record: 'owner' },
+  { path: 'recordtype.*.hooks.**.targetForm', registry: 'form' },
   { path: 'recordSchema.integrationPins.*.recordType', registry: 'recordtype' },
   { path: 'adminDashboard.*', registry: 'recordtype', key: true },
   // raid.mapping is indexed by mapping profile, which can differ from a record type.
@@ -41,6 +43,21 @@ for (const prefix of ['workflow.*.*', 'workflow.*.*.config']) {
 
 const rules = references.map(rule => ({ ...rule, parts: rule.path.split('.') }));
 
+function matches(parts: string[], keys: string[]) {
+  const rest = parts.indexOf('**');
+  if (rest === -1 && parts.length !== keys.length) return false;
+  if (rest >= 0 && keys.length < parts.length - 1) return false;
+  return parts.every((part, i) => part === '*' || part === '**' ||
+    part === keys[rest >= 0 && i > rest ? keys.length - parts.length + i : i]);
+}
+
+export function transitionForms(config: Config, include: (owner: string, form: string, path: string[]) => void) {
+  const rule = rules.find(r => r.parts.at(-1) === 'targetForm')!;
+  visitValues(config.recordtype, (keys, value) => {
+    if (typeof value === 'string' && matches(rule.parts, ['recordtype', ...keys])) include(keys[0], value, keys);
+  });
+}
+
 function hasStage(workflow: Value, id: string) {
   return !!workflow && typeof workflow === 'object' && Object.entries(workflow).some(([name, stage]) =>
     object(stage) && (name === id || stage.name === id || lookup(stage, ['config', 'workflow', 'stage']) === id));
@@ -50,7 +67,7 @@ export function checkRegistryReferences(config: Config, builtIns: Set<string>, r
   const forms = object(config.form) ? config.form.forms : config.forms;
   visitValues(config, (keys, value) => {
     for (const rule of rules) {
-      if (rule.parts.length !== keys.length || !rule.parts.every((part, i) => part === '*' || part === keys[i])) continue;
+      if (!matches(rule.parts, keys)) continue;
       // DashboardLegacyConversion uses the page slug for queryFilters, but
       // recordTypeFilterBy (checked separately) for the actual lookup.
       if (rule.path === 'dashboardtype.*.formatRules.queryFilters.*' &&

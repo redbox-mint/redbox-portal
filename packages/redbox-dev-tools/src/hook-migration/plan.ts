@@ -4,6 +4,7 @@ import * as path from 'node:path';
 import { toPath } from 'lodash';
 import { z } from 'zod';
 import { builtInForms, checkReferences, Contribution, discover, fieldsOf, Finding, registryKeys, registryVersion, Report } from './discovery';
+import { transitionForms } from './references';
 import { hash, inventory, json, readJson, safePath, separate } from './files';
 import { comparison, dictionary, lookup, mergeV4, object, visitValues } from './static-config';
 import { isExactVersion, renderArchetype, resolveHookVersions, starterFile, starterHashes } from '../templates/hook-archetype';
@@ -129,6 +130,22 @@ export function planMigration(options: PlanOptions) {
   const recorded = destinations.some(i => i.file === starterFile && i.hash) ? readJson(path.join(to, starterFile)) : undefined;
   const data = discover(from, inputs, report);
   const effective = dictionary();
+  // A replacement can shadow an environment value even when the resulting
+  // object no longer contains that descendant. Preserve the owning export.
+  const replacements = data.contributions.flatMap(item => item.replacedPaths ?? []);
+  function checkOverride(file: string, keys: string[]) {
+    if (!keys.length) return;
+    const matches = (path: string[]) => path.length <= keys.length &&
+      path.every((part, i) => part.toLowerCase() === keys[i].toLowerCase());
+    const replacement = replacements.find(matches);
+    let scope = replacement && [...replacement, ...keys.slice(replacement.length)];
+    if (!scope) {
+      visitValues(data.config, parts => {
+        if (parts.length === keys.length && matches(parts)) scope = parts;
+      });
+    }
+    if (scope) report(file, 'OVERRIDE_FLIPPED', 1, scope.join('.'), scope);
+  }
   const formDependencies = new Map<string, Set<string>>();
   const inheritedProviders = new Map<string, string[]>();
   function collectFormDependencies(source: typeof data, prefix: string) {
@@ -162,8 +179,7 @@ export function planMigration(options: PlanOptions) {
       for (const [file, override] of legacy.environment) {
         visitValues(override, (keys, value) => {
           if (value && typeof value === 'object') return;
-          const current = lookup(data.config, keys);
-          if (current !== undefined) report('base/' + file, 'OVERRIDE_FLIPPED', 1, keys.join('.'), keys);
+          checkOverride('base/' + file, keys);
         });
       }
     }
@@ -171,10 +187,7 @@ export function planMigration(options: PlanOptions) {
   const envNames = envPath ? fs.readFileSync(envPath, 'utf8').split(/\s+/).filter(Boolean) : [];
   for (const name of envNames) {
     if (!/^sails_[\w]+$/.test(name)) throw Error('Expected sails_* names only, without values');
-    const parts = name.slice(6).split('__').join('.').toLowerCase();
-    visitValues(data.config, keys => {
-      if (keys.join('.').toLowerCase() === parts) report('config', 'OVERRIDE_FLIPPED', 1, keys.join('.'), keys);
-    });
+    checkOverride('config', name.slice(6).split('__'));
   }
   // Replay the individual files against the base. Directives have already been consumed in data.config.
   for (const layer of data.layers) mergeV4(effective, layer);
@@ -194,6 +207,16 @@ export function planMigration(options: PlanOptions) {
     const steps = required.get(value) ?? [];
     steps.push(keys.slice(0, -1).join('.'));
     required.set(value, steps);
+  });
+  const transitions = new Map<string, Set<string>>();
+  transitionForms(effective, (owner, form, path) => {
+    if (!ownedTypes.has(owner)) return;
+    const forms = transitions.get(owner) ?? new Set<string>();
+    forms.add(form);
+    transitions.set(owner, forms);
+    const steps = required.get(form) ?? [];
+    steps.push(path.slice(0, -1).join('.'));
+    required.set(form, steps);
   });
   const defaultForm = lookup(data.config, ['form', 'defaultForm']);
   if (typeof defaultForm === 'string' && !required.has(defaultForm)) required.set(defaultForm, []);
@@ -271,17 +294,24 @@ export function planMigration(options: PlanOptions) {
     for (const [root, id, form] of item.paths ?? []) {
       if (root === 'form' && id === 'forms') includeForm(form);
       if (root === 'workflow' || root === 'recordtype') {
+        for (const target of transitions.get(id) ?? []) includeForm(target);
         visitValues(lookup(effective, ['workflow', id]), (keys, value) => {
           if (typeof value === 'string' && ['form', 'formId', 'formName'].includes(keys.at(-1)!)) includeForm(value);
         });
       }
     }
     const reasons = findings.filter(f => {
-      if (f.scope) return item.paths?.some(parts => overlaps(parts, f.scope!));
+      if (f.scope) {
+        if (f.code === 'OVERRIDE_FLIPPED' && item.replacedPaths?.some(parts => overlaps(parts, f.scope!))) return true;
+        return item.paths?.some(parts => overlaps(parts, f.scope!));
+      }
       if (f.file === item.file || f.file === item.target) return true;
       if (!item.registration) return false;
       if (f.code.startsWith('BASE_')) return true;
-      if (f.code === 'DYNAMIC_WRITE' && f.file === data.entryFile) return !f.subject || related.has(f.subject);
+      if (f.code === 'DYNAMIC_WRITE' && data.production.has(f.file)) {
+        if (f.subject && related.has(f.subject)) return true;
+        if (!f.subject && f.file === data.entryFile) return true;
+      }
       if (f.file === data.entryFile && ['CUSTOM_MERGE_REVIEW', 'MERGE_ORDER_UNKNOWN'].includes(f.code)) return true;
       if (f.code === 'FORM_TARGET_UNKNOWN') {
         if (f.file === data.entryFile) return ['form', 'forms', 'workflow'].includes(item.subject);
