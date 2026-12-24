@@ -4,6 +4,7 @@ import * as path from 'node:path';
 import { toPath } from 'lodash';
 import { z } from 'zod';
 import { builtInForms, checkReferences, Contribution, discover, fieldsOf, Finding, keyedRegistries, registryRoots, registryKeys, registryVersion, Report } from './discovery';
+import { checkArrayOverlays, stockRegistries } from './array-overlays';
 import { seeds } from './seed-inventory';
 import { reviewLookups, seedTarget } from './lookup-review';
 import { fieldReferences, hasStage, transitionForms } from './references';
@@ -172,12 +173,12 @@ export function planMigration(options: PlanOptions) {
   const registrySources: Contribution[] = [];
   let baseHash: string | undefined;
   let baseVersion: string | undefined;
+  const docker = inputs.find(i => i.file === 'Dockerfile' && i.hash);
+  const image = docker && portalImage(fs.readFileSync(path.join(from, docker.file), 'utf8'));
   if (base) {
     const baseInputs = inventory(base);
     baseHash = hash(json(baseInputs));
     baseVersion = portalRelease(base, options.v4BaseVersion);
-    const docker = inputs.find(i => i.file === 'Dockerfile' && i.hash);
-    const image = docker && portalImage(fs.readFileSync(path.join(from, docker.file), 'utf8'));
     if (!baseVersion || !/^4\./.test(baseVersion) || image !== baseVersion) report('Dockerfile', image && baseVersion ? 'BASE_VERSION_MISMATCH' : 'BASE_VERSION_UNKNOWN');
     const legacy = discover(base, baseInputs, (file, code, line, subject) => report('base/' + file, code, line, subject), true);
     accesses.push(...legacy.accesses.map(a => ({ ...a, file: 'base/' + a.file })));
@@ -215,6 +216,7 @@ export function planMigration(options: PlanOptions) {
       }
     }
   }
+  checkArrayOverlays(data.config, effective, image, replacements, report);
   // Replay the individual files against the base. Directives have already been consumed in data.config.
   for (const layer of data.layers) mergeV4(effective, layer);
   const required = new Map<string, string[]>();
@@ -379,7 +381,7 @@ export function planMigration(options: PlanOptions) {
     }
   }
   includeLinkedForms();
-  const fingerprint = hash(json({ versions, registryVersion, seeds, inputs, destinations, baseHash, baseVersion, envNames }));
+  const fingerprint = hash(json({ versions, registryVersion, seeds, stockRegistries, inputs, destinations, baseHash, baseVersion, envNames }));
   const exists = fs.existsSync(decisionPath);
   if (!exists && options.decisions) throw Error('Missing decisions file');
   const parsed = schema.safeParse(exists ? readJson(decisionPath) : empty);
@@ -693,6 +695,7 @@ export function planMigration(options: PlanOptions) {
     'Decisions cannot waive verification. Recheck stale evidence before resubmitting.',
     'For field rules use overrides/<formId>.json in the migrate-form-config format.',
     'For FORM_TARGET_UNKNOWN, manually port affected forms and check field order and role access for each step.',
+    'For MISSING_V4_ARRAY_BASE, supply the matching --v4-base array or review a complete manual replacement. Index merges retain omitted options and later entries.',
     'For MISSING_V4_DEPENDENCY, supply a matching --v4-base or identify a complete manual replacement.',
     'For OVERRIDE_FLIPPED, review the deployment override and select the intended value in the manual target.',
     'For BOOTSTRAP_SEED_COLLISION, review a replacement JSON file at the reported bootstrap path. A config override cannot replace a seeded definition.',

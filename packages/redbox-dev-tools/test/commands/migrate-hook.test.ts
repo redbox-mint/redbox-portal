@@ -1319,4 +1319,45 @@ describe('migrate-hook plan', function () {
     assert(plan.findings.some(f => f.subject === 'form.forms.draft.fields.0.definition.fields.0'));
     assert(plan.findings.some(f => f.code === 'MISSING_V4_DEFINITION' && f.subject === 'draft' && f.scope?.[0] === 'workflow'));
   });
+
+  it('requires original permission options even when the patch repeats the complete hook function', () => {
+    write('old/index.js', 'module.exports={};');
+    const fn = 'sails.services.rdmpservice.assignPermissions';
+    write('old/config/rdmp-recordtype.js', `exports.recordtype={rdmp:{packageType:'rdmp',hooks:{onCreate:{pre:[
+      {function:'${fn}',options:{emailProperty:'institutionalEmail'}}]}}}};`);
+    const check = (plan: ReturnType<typeof planMigration>['plan']) => {
+      assert(plan.contributions.find(c => c.subject === 'recordtype')!.reasons.includes('MISSING_V4_ARRAY_BASE'));
+      const item = plan.configRegistrations.find(r => r.registry === 'recordtype' && r.id === 'rdmp')!;
+      assert.equal(item.action, 'review');
+      assert(item.reasons.includes('MISSING_V4_ARRAY_BASE'));
+    };
+    check(planMigration({ ...options(), v4Base: undefined }).plan);
+    write('base/config/types.js', "exports.recordtype={rdmp:{packageType:'rdmp'}};");
+    check(planMigration(options()).plan);
+    write('base/config/types.js', `exports.recordtype={rdmp:{packageType:'rdmp',hooks:{onCreate:{pre:[
+      {function:'${fn}',options:{emailProperty:'email',recordCreatorPermissions:'view&edit'}},
+      {function:'${fn}',options:{emailProperty:'other'}}]},onUpdate:{pre:[{function:'${fn}'}]}}}};`);
+    const merged = planMigration(options()).plan;
+    const prefix = 'recordtype.rdmp.hooks.';
+    assert(!merged.findings.some(f => f.code === 'MISSING_V4_ARRAY_BASE' && f.scope?.[0] === 'recordtype'));
+    assert(merged.knownConfig[prefix + 'onCreate.pre.0.options.recordCreatorPermissions']);
+    assert(merged.knownConfig[prefix + 'onCreate.pre.1.function']);
+    assert(merged.knownConfig[prefix + 'onUpdate.pre.0.function']);
+    write('old/Dockerfile', 'FROM example/redbox-portal:4.6.2');
+    check(planMigration(options()).plan);
+  });
+
+  it('distinguishes customer-only IDs and replacement fields from potentially inherited arrays', () => {
+    write('old/config/rdmp-recordtype.js', `exports.recordtype={client:{packageType:'client',hooks:{onCreate:{pre:[
+      {function:'sails.services.rdmpservice.assignPermissions'}]}}}};`);
+    write('old/config/jobs.js', "exports.agendaQueue={jobs:[{name:'job',fnName:'solrsearchservice.solrAddOrUpdate'}]};");
+    write('old/config/dashboard.js', "exports.dashboardtype={standard:{formatRules:{filterWorkflowStepsBy:['draft']}}};");
+    const { plan } = planMigration({ ...options(), v4Base: undefined });
+    const affected = plan.findings.filter(f => f.code === 'MISSING_V4_ARRAY_BASE').map(f => f.scope?.[0]);
+    assert(affected.includes('agendaQueue') && affected.includes('dashboardtype'));
+    assert(!affected.includes('recordtype') && !affected.includes('form'));
+    write('old/Dockerfile', 'FROM example/redbox-portal:4.5.0');
+    assert(planMigration({ ...options(), v4Base: undefined }).plan.findings.some(f =>
+      f.code === 'MISSING_V4_ARRAY_BASE' && f.scope?.[0] === 'recordtype'));
+  });
 });
