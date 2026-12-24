@@ -6,14 +6,14 @@ services:
     build:
       context: '../..'
       dockerfile: 'Dockerfile'
-      target: '{{packageName}}'
+      target: '{{dockerStage}}'
     ports:
       - "1500:1500"
       - "9876:9876"
     volumes:
       - "../../:/opt/redbox-portal/node_modules/{{packageName}}"
-      - "../../language-defaults:/opt/redbox-portal/language-defaults"
-      - "../../support/bootstrap-data:/opt/redbox-portal/bootstrap-data"
+      - "../../language-defaults:/opt/hook-language:ro"
+      - "../../support/bootstrap-data:/opt/hook-fixtures:ro"
       - "./.tmp/attachments/staging:/attachments/staging"
     expose:
       - "1500"
@@ -21,7 +21,7 @@ services:
       - sails_appUrl=http://localhost:1500
       - NODE_ENV=docker
       - NODE_PATH=/opt/redbox-portal/node_modules:/opt/redbox-portal/node_modules/@researchdatabox/redbox-core/node_modules
-      - LOAD_DEFAULT_FORMS=true
+      - 'LOAD_DEFAULT_FORMS=false'
       - PORT=1500
       - NODE_TLS_REJECT_UNAUTHORIZED=0
       - sails_security__csrf=false
@@ -31,7 +31,7 @@ services:
       - HOOK_S3_ACCESS_KEY=minioadmin
       - HOOK_S3_SECRET_KEY=minioadmin
       - HOOK_S3_REGION=ap-southeast-2
-      - HOOK_S3_BUCKET=test-aws-{{packageName}}-attachments
+      - 'HOOK_S3_BUCKET={{bucketName}}'
       - HOOK_S3_ENDPOINT=http://minio:9000
       - HOOK_S3_KEY_PREFIX=attachments/
       - HOOK_ATTACHMENTS_STAGE_DIR=/attachments/staging
@@ -47,6 +47,8 @@ services:
       /bin/bash -c "set -x;
       if [ -n \"$${HOOK_S3_BUCKET:-}\" ]; then bash /opt/redbox-portal/node_modules/{{packageName}}/support/prepare-minio.sh development || true; fi;
       cd /opt/redbox-portal &&
+      cp -R /opt/hook-fixtures/. bootstrap-data/ &&
+      node support/merge-language-defaults.cjs /opt/hook-language &&
       npm --prefix /opt/redbox-portal/node_modules/{{packageName}} run compile &&
       node --enable-source-maps --inspect=0.0.0.0:9876 app.js;"
     depends_on:
@@ -58,7 +60,7 @@ services:
         condition: service_healthy
 
   mongodb:
-    image: mongo:7
+    image: 'mongo:latest@sha256:b0c835c26e5997413e985000f1013c275377cd9607761c1784d486f6dd620b7f'
     networks:
       main:
         aliases:
@@ -69,7 +71,7 @@ services:
       - ".tmp/mongo:/data/db"
 
   solr:
-    image: solr:8.11.1
+    image: 'solr:latest@sha256:f396e075c4a09e1ec5009fa736792b80e5886319804817e7e334d1c8f05e9c58'
     networks:
       main:
         aliases:

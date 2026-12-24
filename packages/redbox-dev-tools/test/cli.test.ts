@@ -35,6 +35,29 @@ describe('cli smoke test', function () {
     }
   });
 
+  it('checks and migrates the specified dependency target without changing cwd', () => {
+    const { checkHookDependencies, migrateHookDependencies } = require('../src/hook-dependencies');
+    tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'hook-target-'));
+    const manifest = path.join(tempRoot, 'package.json');
+    fs.writeFileSync(manifest, JSON.stringify({ dependencies: { lodash: '1.2.3', owned: '1.2.3' } }));
+    expect(checkHookDependencies(tempRoot)).to.deep.equal(['dependencies.lodash']);
+    migrateHookDependencies(tempRoot);
+    expect(checkHookDependencies(tempRoot)).to.deep.equal([]);
+    expect(JSON.parse(fs.readFileSync(manifest, 'utf8')).dependencies).to.deep.equal({ owned: '1.2.3' });
+  });
+
+  it('rejects a placeholder before writing and accepts an exact core override', () => {
+    tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'hook-version-'));
+    const args = ['init', 'sails-hook-example', '--core-version'];
+    expect(runCli([...args, '0.0.1-beta.9022'], tempRoot).status).to.equal(1);
+    expect(fs.readdirSync(tempRoot)).to.deep.equal([]);
+    const result = runCli([...args, '5.1.2'], tempRoot);
+    expect(result.status).to.equal(0, result.stderr);
+    const pkg = JSON.parse(fs.readFileSync(path.join(tempRoot, 'package.json'), 'utf8'));
+    expect(pkg.name).to.equal('sails-hook-example');
+    expect(pkg.peerDependencies['@researchdatabox/redbox-core']).to.equal('5.1.2');
+  });
+
   it('pins missing and non-exact hook dependencies while preserving exact versions', () => {
     tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'hook-deps-'));
     const manifest = path.join(tempRoot, 'package.json');

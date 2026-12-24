@@ -143,7 +143,9 @@ Template variants are selected with `--template`:
 npx @researchdatabox/redbox-dev-tools init redbox-hook-my-client --template standard
 ```
 
-The generated project includes a typed migration registry under `src/migrations`, client customisation slots under `support/bootstrap-data`, `assets`, `views`, and `language-defaults`, and Docker-backed local development scripts:
+When running from a checkout with a placeholder core version, pass `--core-version <version>` with the exact published version for your portal. Scoped package names and `sails-hook-*` names are preserved.
+
+The generated project includes a typed migration registry under `src/migrations`. Put production seeds in `bootstrap-data`. Development and integration tests overlay `support/bootstrap-data` at startup. Hook language files merge with the portal defaults. Start the Docker development environment with the following commands.
 
 ```bash
 npm run dev:run:build

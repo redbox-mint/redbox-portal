@@ -17,7 +17,7 @@ const hook = defineRedboxHook({
     return {
       before: {},
       after: {
-        'GET /hooks/{{hookShortName}}/status': 'ExampleController.index'
+        'GET /hooks/{{routeSegment}}/status': 'ExampleController.index'
       }
     };
   },

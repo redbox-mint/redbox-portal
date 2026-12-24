@@ -120,10 +120,55 @@ describe('generateHookArchetype standard template', () => {
     return fs.readFileSync(path.join(tempRoot, relativePath), 'utf8');
   }
 
+  it('separates scoped package, hook and deployment names and preserves production data', function () {
+    this.timeout(15000);
+    const { execFileSync } = require('node:child_process');
+    const name = '@org/' + 'long-name.'.repeat(8) + 'client';
+    const ids = hookArchetypeModule.deploymentIdentifiers(name);
+    expect(ids.bucketName).to.have.lengthOf.at.most(63);
+    expect(ids.bucketName).to.match(/^[a-z0-9-]+$/);
+    expect(ids.dockerStage).not.to.equal(hookArchetypeModule.deploymentIdentifiers(name.replace('@org/', '@other/')).dockerStage);
+    expect(hookArchetypeModule.deploymentIdentifiers('@a/b.c')).not.to.deep.equal(hookArchetypeModule.deploymentIdentifiers('@a/b-c'));
+    hookArchetypeModule.generateHookArchetype({ cwd: tempRoot, packageName: name, hookName: 'client', coreVersion: '5.1.2' });
+    const pkg = JSON.parse(readGenerated('package.json'));
+    expect(pkg.name).to.equal(name);
+    expect(pkg.sails.hookName).to.equal('client');
+    expect(readGenerated('src/index.ts')).to.include('/hooks/' + ids.routeSegment + '/status');
+    const docker = readGenerated('Dockerfile');
+    expect(docker).to.include('AS ' + ids.dockerStage);
+    expect(docker).to.include('/opt/' + name + '/bootstrap-data/.');
+    expect(docker).not.to.include('support/bootstrap-data');
+    for (const file of ['support/development/docker-compose.yml', 'support/integration-testing/docker-compose.mocha.yml']) {
+      const compose = readGenerated(file);
+      expect(compose).to.include("target: '" + ids.dockerStage + "'");
+      expect(compose).to.include('HOOK_S3_BUCKET=' + ids.bucketName);
+      expect(compose).to.include('LOAD_DEFAULT_FORMS=false');
+      expect(compose).to.include('support/bootstrap-data:/opt/hook-fixtures:ro');
+      expect(compose).to.include('language-defaults:/opt/hook-language:ro');
+      expect(compose).to.include('mongo:latest@sha256:b0c835');
+      expect(compose).to.include('solr:latest@sha256:f396e0');
+    }
+    function write(file: string, value: string) {
+      const target = path.join(tempRoot, file);
+      fs.mkdirSync(path.dirname(target), { recursive: true });
+      fs.writeFileSync(target, value);
+    }
+    write('language-defaults/en/translation.json', '{"nested":{"core":1,"shared":1}}');
+    write('fixture/en/translation.json', '{"nested":{"hook":2,"shared":2}}');
+    execFileSync(process.execPath, ['support/merge-language-defaults.cjs', 'fixture'], { cwd: tempRoot });
+    expect(JSON.parse(readGenerated('language-defaults/en/translation.json')).nested).to.deep.equal({ core: 1, shared: 2, hook: 2 });
+    for (const dir of ['review', 'support/bootstrap-data', 'legacy-form-config', 'test', 'bootstrap-data']) write(dir + '/data.json', '{}');
+    write('dist/index.js', '');
+    const [pack] = JSON.parse(execFileSync('npm', ['pack', '--dry-run', '--json', '--ignore-scripts'], { cwd: tempRoot, encoding: 'utf8' }));
+    expect(pack.files.filter((file: { path: string }) => file.path.endsWith('/data.json')).map((file: { path: string }) => file.path))
+      .to.deep.equal(['bootstrap-data/data.json']);
+  });
+
   it('generates the richer client hook scaffold by default', () => {
     hookArchetypeModule.generateHookArchetype({
       cwd: tempRoot,
       packageName: 'redbox-hook-demo-client',
+      coreVersion: '5.1.2',
     });
 
     const pkg = JSON.parse(readGenerated('package.json'));

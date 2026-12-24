@@ -612,7 +612,7 @@ describe('form-config commands', () => {
       enabled: 'true',
       namedQuery: 'queued-records',
       targetStep: 'published',
-      paramMap: { status: 'queued' },
+      paramMap: { status: 'queued', nested: [{ client_secret: 'private-value', apiKey: 'private-value', auth: { pass: 'private-value' } }] },
       figshareTargetFieldKey: 'status',
       figshareTargetFieldValue: 'public',
       username: 'job-user',
@@ -628,7 +628,7 @@ describe('form-config commands', () => {
       fs.writeFileSync(figshareApiEnvPath, `module.exports.figshareAPIEnv = {
   overrideArtifacts: {
     APIToken: 'override-token',
-    baseURL: 'https://override.api.figshare.com',
+    baseURL: 'https://private-value:private-value@override.api.figshare.com/api?apiKey=private-value',
     frontEndURL: 'https://override.figshare.com'
   }
 };`, 'utf8');
@@ -670,8 +670,10 @@ describe('form-config commands', () => {
       expect(fs.existsSync(outputPath)).to.equal(true);
       const migrated = JSON.parse(fs.readFileSync(outputPath, 'utf8'));
 
-      expect(migrated.connection.baseUrl).to.equal('https://override.api.figshare.com');
-      expect(migrated.connection.token).to.equal('override-token');
+      expect(migrated.connection.baseUrl).to.equal('https://override.api.figshare.com/api');
+      expect(migrated.connection.token).to.equal('');
+      expect(JSON.stringify(migrated)).not.to.match(/private-value|override-token|secret-token/);
+      expect(migrated.workflow.transitionJob.paramMap.status).to.equal('queued');
       expect(migrated.categories.mappingTable[0].figshareCategoryId).to.equal(100);
       expect(migrated.record.allFilesUploadedPath).to.equal('metadata.figshare_all_files_uploaded');
       expect(migrated.queue.publishAfterUploadDelay).to.equal('immediate');
@@ -705,7 +707,7 @@ describe('form-config commands', () => {
       expect(migrated.categories.mappingTable).to.deep.equal([]);
     });
 
-    it('should enable the migrated config when connection values come from figshareAPIEnv overrides', async () => {
+    it('keeps publishing disabled until credentials are supplied separately', async () => {
       const program = buildProgram();
       const outputDir = path.join(tempRoot, 'figshare-output-overrides');
       const figshareApiPath = path.join(tempRoot, 'figshareAPI-overrides.js');
@@ -743,7 +745,7 @@ describe('form-config commands', () => {
 
       const outputPath = path.join(outputDir, 'default.figsharePublishing.json');
       const migrated = JSON.parse(fs.readFileSync(outputPath, 'utf8'));
-      expect(migrated.enabled).to.equal(true);
+      expect(migrated.enabled).to.equal(false);
       expect(migrated.connection.baseUrl).to.equal('https://override.api.figshare.com');
     });
   });

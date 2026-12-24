@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import * as fs from 'fs';
 import * as path from 'path';
 import Handlebars from 'handlebars';
@@ -9,6 +10,8 @@ export interface HookArchetypeOptions {
   description?: string;
   force?: boolean;
   templateName?: string;
+  coreVersion?: string;
+  hookName?: string;
 }
 
 export interface HookArchetypeResult {
@@ -18,6 +21,10 @@ export interface HookArchetypeResult {
 
 type HookTemplateContext = {
   packageName: string;
+  hookName: string;
+  dockerStage: string;
+  bucketName: string;
+  routeSegment: string;
   hookShortName: string;
   hookPascalName: string;
   description: string;
@@ -45,9 +52,29 @@ function toPascalCase(value: string): string {
     .join('');
 }
 
-function normalizePackageName(value: string): string {
-  const cleaned = value.trim().toLowerCase().replace(/[^a-z0-9-_]/g, '-');
-  return cleaned.startsWith('redbox-hook-') ? cleaned : `redbox-hook-${cleaned}`;
+export function normalizePackageName(value: string): string {
+  const name = value.trim();
+  if (/^(?:@|sails-hook-|redbox-hook-)/.test(name)) {
+    if (name.length > 214 || !/^(?:@[a-z0-9-][a-z0-9._-]*\/)?[a-z0-9-][a-z0-9._-]*$/.test(name)) {
+      throw new Error('Invalid hook package name');
+    }
+    return name;
+  }
+  return 'redbox-hook-' + name.toLowerCase().replace(/[^a-z0-9-_]/g, '-');
+}
+
+export function deploymentIdentifiers(packageName: string) {
+  const slug = packageName.replace(/[^a-z0-9-]+/g, '-').replace(/^-+|-+$/g, '') || 'hook';
+  // Keep common names readable. Distinguish scopes, punctuation and truncated names.
+  const hash = createHash('sha256').update(packageName).digest('hex').slice(0, 12);
+  const id = slug === packageName && slug.length <= 42 && !/-[0-9a-f]{12}$/.test(slug)
+    ? slug : slug.slice(0, 29).replace(/-+$/, '') + '-' + hash;
+  const short = id.replace(/^redbox-hook-/, '');
+  return {
+    dockerStage: id,
+    bucketName: 'test-aws-' + id + '-attachments',
+    routeSegment: packageName.startsWith('redbox-hook-') && short.startsWith('sails-hook-') ? id : short || id,
+  };
 }
 
 function getPackageRoot(): string {
@@ -170,10 +197,10 @@ export function isExactVersion(version: string): boolean {
   return exactVersion.test(version);
 }
 
-export function resolveHookVersions() {
+export function resolveHookVersions(coreVersion?: string) {
   const packageRoot = getPackageRoot();
   const versions = {
-    redboxCoreVersion: readDependencyPackageVersion(packageRoot, 'redbox-core'),
+    redboxCoreVersion: coreVersion ?? readDependencyPackageVersion(packageRoot, 'redbox-core'),
     redboxDevToolsVersion: readOwnPackageVersion(packageRoot),
   };
   for (const [name, version] of Object.entries(versions)) {
@@ -186,7 +213,12 @@ export function resolveHookVersions() {
 
 function buildTemplateContext(options: HookArchetypeOptions): HookTemplateContext {
   const packageName = normalizePackageName(options.packageName);
-  const hookShortName = packageName.replace(/^redbox-hook-/, '');
+  const versions = resolveHookVersions(options.coreVersion);
+  if (['0.0.0', '0.0.1-beta.9022'].includes(versions.redboxCoreVersion)) {
+    throw new Error('Placeholder redbox-core version. Supply --core-version with an exact published version.');
+  }
+  const identifiers = deploymentIdentifiers(packageName);
+  const hookShortName = identifiers.routeSegment;
   const hookPascalName = toPascalCase(hookShortName);
 
   return {
@@ -195,7 +227,9 @@ function buildTemplateContext(options: HookArchetypeOptions): HookTemplateContex
     hookPascalName,
     description: options.description ?? `ReDBox hook for ${hookPascalName}`,
     integrationDirName: `hook-${hookShortName}`,
-    ...resolveHookVersions(),
+    hookName: options.hookName ?? packageName,
+    ...identifiers,
+    ...versions,
   };
 }
 

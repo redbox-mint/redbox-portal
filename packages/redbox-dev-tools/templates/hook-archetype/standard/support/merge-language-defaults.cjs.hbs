@@ -1,0 +1,32 @@
+// Run from the portal root at image build and on dev/test startup.
+const fs = require('node:fs');
+const path = require('node:path');
+
+function isObject(value) {
+  return value !== null && typeof value === 'object' && !Array.isArray(value);
+}
+
+function merge(core, hook) {
+  if (!isObject(core) || !isObject(hook)) return hook;
+  return Object.fromEntries([
+    ...Object.entries(core),
+    ...Object.entries(hook).map(([key, value]) => [key, merge(core[key], value)]),
+  ]);
+}
+
+function overlay(source, target) {
+  if (!fs.existsSync(source)) return;
+  fs.mkdirSync(target, { recursive: true });
+  for (const entry of fs.readdirSync(source, { withFileTypes: true })) {
+    const from = path.join(source, entry.name);
+    const to = path.join(target, entry.name);
+    if (entry.isDirectory()) overlay(from, to);
+    else if (entry.isFile() && entry.name.endsWith('.json')) {
+      const core = fs.existsSync(to) ? JSON.parse(fs.readFileSync(to, 'utf8')) : {};
+      const hook = JSON.parse(fs.readFileSync(from, 'utf8'));
+      fs.writeFileSync(to, JSON.stringify(merge(core, hook), null, 2) + '\n');
+    }
+  }
+}
+
+overlay(process.argv[2], 'language-defaults');

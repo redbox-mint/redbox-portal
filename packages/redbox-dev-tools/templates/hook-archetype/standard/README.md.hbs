@@ -51,7 +51,8 @@ portal server packages, and writes the resolved path to
 - `src/config`: configuration and reusable form definition helpers registered through `registerRedboxConfig()`
 - `src/form-config`: form config exports
 - `src/migrations`: synchronous hook migration registry
-- `support/bootstrap-data`: bootstrap data copied into the portal image/harness
+- `bootstrap-data`: production seed data copied into the portal image
+- `support/bootstrap-data`: development and test fixtures overlaid at startup
 - `assets`, `views`, and `language-defaults`: client customisation material copied or resolved by the hook runtime
 - `test/unit`: fast hook-local TypeScript tests
 - `test/integration`: portal integration tests

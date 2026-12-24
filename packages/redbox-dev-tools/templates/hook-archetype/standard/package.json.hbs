@@ -2,10 +2,11 @@
   "name": {{json packageName}},
   "version": "1.0.0",
   "description": {{json description}},
+  "files": ["dist/", "assets/", "views/", "language-defaults/", "bootstrap-data/"],
   "main": "dist/index.js",
   "sails": {
     "isHook": true,
-    "hookName": {{json packageName}},
+    "hookName": {{json hookName}},
     "hasControllers": true,
     "hasServices": true,
     "hasConfig": true,

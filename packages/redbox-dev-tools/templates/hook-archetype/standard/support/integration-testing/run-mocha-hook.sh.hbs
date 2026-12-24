@@ -3,6 +3,8 @@
 set -euo pipefail
 
 cd /opt/redbox-portal
+cp -R /opt/hook-fixtures/. bootstrap-data/
+node support/merge-language-defaults.cjs /opt/hook-language
 
 export RBPORTAL_MOCHA_TEST_PATHS=${RBPORTAL_MOCHA_TEST_PATHS:-$'test/integration/{{integrationDirName}}/**/*.test.ts'}
 export RBPORTAL_SAILS_LOG_LEVEL=${RBPORTAL_SAILS_LOG_LEVEL:-error}

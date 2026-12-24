@@ -4,7 +4,8 @@ import { registerAudit } from './commands/migrate-audit';
 import * as fs from 'fs';
 import * as path from 'path';
 import { resolvePaths } from './utils/paths';
-import { generateHookArchetype, isExactVersion, resolveHookVersions } from './templates/hook-archetype';
+import { checkHookDependencies, migrateHookDependencies, readPackageJson } from './hook-dependencies';
+import { generateHookArchetype } from './templates/hook-archetype';
 import {
   registerClientFormConfigCommand,
   registerMigrateDataClassificationCommand,
@@ -24,88 +25,6 @@ import {registerSyncTranslationCommand} from "./commands/sync-translation";
 
 const program = new Command();
 const packageJson = readPackageJson(path.resolve(__dirname, '..', 'package.json')) as { version?: string };
-// List of dependencies that are common in our legacy hooks but should not be in modern hook packages as they are supplied by redbox-core
-const forbiddenHookDeps = ['axios', 'rxjs', 'lodash', 'mocha', 'chai', 'ts-node', 'typescript'];
-const allowedSharedHookDeps: Record<'dependencies' | 'devDependencies' | 'peerDependencies', Set<string>> = {
-  dependencies: new Set<string>(),
-  devDependencies: new Set(['@researchdatabox/redbox-core', '@researchdatabox/redbox-dev-tools']),
-  peerDependencies: new Set(['@researchdatabox/redbox-core']),
-};
-
-function readPackageJson(pkgPath: string): any {
-  return JSON.parse(fs.readFileSync(pkgPath, 'utf8'));
-}
-
-function writePackageJson(pkgPath: string, pkg: any): void {
-  fs.writeFileSync(pkgPath, JSON.stringify(pkg, null, 2) + '\n');
-}
-
-function isForbiddenSharedHookDep(section: keyof typeof allowedSharedHookDeps, depName: string): boolean {
-  if (!depName.startsWith('@researchdatabox/')) {
-    return false;
-  }
-
-  return !allowedSharedHookDeps[section].has(depName);
-}
-
-function migrateHookDependencyContract(pkg: any): any {
-  const nextPkg = { ...pkg };
-  nextPkg.dependencies = { ...(pkg.dependencies ?? {}) };
-  nextPkg.devDependencies = { ...(pkg.devDependencies ?? {}) };
-  nextPkg.peerDependencies = { ...(pkg.peerDependencies ?? {}) };
-
-  for (const section of Object.keys(allowedSharedHookDeps) as Array<keyof typeof allowedSharedHookDeps>) {
-    for (const depName of Object.keys(nextPkg[section] ?? {})) {
-      if (isForbiddenSharedHookDep(section, depName)) {
-        delete nextPkg[section][depName];
-      }
-    }
-  }
-
-  for (const depName of forbiddenHookDeps) {
-    delete nextPkg.dependencies[depName];
-    delete nextPkg.devDependencies[depName];
-    delete nextPkg.peerDependencies[depName];
-  }
-
-  const { redboxCoreVersion, redboxDevToolsVersion } = resolveHookVersions();
-  const core = '@researchdatabox/redbox-core';
-  const tools = '@researchdatabox/redbox-dev-tools';
-  if (!isExactVersion(nextPkg.peerDependencies[core])) {
-    nextPkg.peerDependencies[core] = redboxCoreVersion;
-  }
-  if (!isExactVersion(nextPkg.devDependencies[core])) {
-    nextPkg.devDependencies[core] = nextPkg.peerDependencies[core];
-  }
-  if (!isExactVersion(nextPkg.devDependencies[tools])) {
-    nextPkg.devDependencies[tools] = redboxDevToolsVersion;
-  }
-
-  return nextPkg;
-}
-
-function findForbiddenHookDeps(pkg: any): string[] {
-  const sections = ['dependencies', 'devDependencies', 'peerDependencies'] as const;
-  const findings: string[] = [];
-
-  for (const section of sections) {
-    const deps = pkg[section] ?? {};
-
-    for (const depName of Object.keys(deps)) {
-      if (isForbiddenSharedHookDep(section, depName)) {
-        findings.push(`${section}.${depName}`);
-      }
-    }
-
-    for (const depName of forbiddenHookDeps) {
-      if (deps[depName] != null) {
-        findings.push(`${section}.${depName}`);
-      }
-    }
-  }
-
-  return findings;
-}
 
 program
   .name('redbox-dev-tools')
@@ -146,8 +65,9 @@ program
   .description('Initialize a new ReDBox hook project from the standard archetype')
   .option('--template <template>', 'Archetype template name', 'standard')
   .option('--description <description>', 'Project description')
+  .option('--core-version <version>', 'Exact published redbox-core version')
   .option('--force', 'Overwrite existing archetype files', false)
-  .action((name: string | undefined, options: { template: string; description?: string; force?: boolean }) => {
+  .action((name: string | undefined, options: { coreVersion?: string; template: string; description?: string; force?: boolean }) => {
     if (options.template !== 'standard') {
       console.error(`❌ Unsupported template: ${options.template}. Supported templates: standard`);
       process.exit(1);
@@ -164,6 +84,7 @@ program
       description: options.description,
       force: options.force,
       templateName: options.template,
+      coreVersion: options.coreVersion,
     });
 
     for (const createdPath of result.created) {
@@ -192,8 +113,7 @@ program
       process.exit(1);
     }
 
-    const pkg = readPackageJson(packageJsonPath);
-    const findings = findForbiddenHookDeps(pkg);
+    const findings = checkHookDependencies(process.cwd());
 
     if (findings.length === 0) {
       console.log('✅ Hook dependency contract looks good.');
@@ -218,9 +138,7 @@ program
       process.exit(1);
     }
 
-    const pkg = readPackageJson(packageJsonPath);
-    const migratedPkg = migrateHookDependencyContract(pkg);
-    writePackageJson(packageJsonPath, migratedPkg);
+    migrateHookDependencies(process.cwd());
     console.log('✅ Updated package.json to use the minimal shared hook dependency contract.');
   });
 

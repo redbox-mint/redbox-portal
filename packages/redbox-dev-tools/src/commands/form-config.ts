@@ -353,7 +353,23 @@ function toNumericStatusCodes(value: unknown): number[] {
     .filter((entry) => Number.isFinite(entry));
 }
 
-function createMigratedFigsharePublishingConfig(
+function scrubCredentials(key: string, value: unknown): unknown {
+  const normalized = key.replace(/[^a-z0-9]/gi, '').toLowerCase();
+  if (/^(?:pass|pwd)$|(?:token|password|passwd|secret|apikey|accesskey|privatekey|authorization|credentials?)$/.test(normalized)) {
+    return '';
+  }
+  // Connection URLs can carry basic auth or signed query parameters.
+  if (typeof value === 'string' && /^https?:\/\//i.test(value)) {
+    const url = new URL(value);
+    if (url.username || url.password || url.search || url.hash) {
+      url.username = url.password = url.search = url.hash = '';
+      return url.toString();
+    }
+  }
+  return value;
+}
+
+export function createMigratedFigsharePublishingConfig(
   brand: string,
   figshareApi: Record<string, unknown>,
   figshareApiEnv: Record<string, unknown> = {},
@@ -366,14 +382,13 @@ function createMigratedFigsharePublishingConfig(
   };
   const resolvedBaseUrl = String(overrideArtifacts.baseURL ?? figshareApi.baseURL ?? '');
   const resolvedFrontEndUrl = String(overrideArtifacts.frontEndURL ?? figshareApi.frontEndURL ?? '');
-  const resolvedToken = String(overrideArtifacts.APIToken ?? figshareApi.APIToken ?? '');
 
-  return {
-    enabled: Boolean(resolvedToken && resolvedBaseUrl && resolvedFrontEndUrl),
+  const config = {
+    enabled: false,
     connection: {
       baseUrl: resolvedBaseUrl,
       frontEndUrl: resolvedFrontEndUrl,
-      token: resolvedToken,
+      token: '',
       timeoutMs: 30000,
       operationTimeouts: {
         metadataMs: 30000,
@@ -483,6 +498,7 @@ function createMigratedFigsharePublishingConfig(
       unsupportedLegacyTemplates: collectLegacyTemplates(mapping)
     }
   };
+  return JSON.parse(JSON.stringify(config, scrubCredentials)) as typeof config;
 }
 
 export function registerMigrateFigshareConfigCommand(program: Command): void {

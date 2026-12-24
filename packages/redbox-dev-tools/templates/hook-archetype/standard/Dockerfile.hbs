@@ -18,10 +18,11 @@ RUN --mount=type=cache,target=/root/.npm \
   && if [ -d /opt/{{packageName}}/views ]; then cp -a /opt/{{packageName}}/views/. /opt/redbox-portal/views/; fi \
   && if [ -d /opt/{{packageName}}/assets ]; then cp -a /opt/{{packageName}}/assets/. /opt/redbox-portal/assets/; fi \
   && if [ -d /opt/{{packageName}}/assets ]; then cp -a /opt/{{packageName}}/assets/. /opt/redbox-portal/.tmp/public/; fi \
-  && if [ -d /opt/{{packageName}}/language-defaults ]; then cp -a /opt/{{packageName}}/language-defaults/. /opt/redbox-portal/language-defaults/; fi \
-  && if [ -d /opt/{{packageName}}/support/bootstrap-data ]; then cp -a /opt/{{packageName}}/support/bootstrap-data/. /opt/redbox-portal/bootstrap-data/; fi
+  && cp /opt/{{packageName}}/support/merge-language-defaults.cjs ./support/merge-language-defaults.cjs \
+  && node ./support/merge-language-defaults.cjs /opt/{{packageName}}/language-defaults \
+  && if [ -d /opt/{{packageName}}/bootstrap-data ]; then cp -a /opt/{{packageName}}/bootstrap-data/. /opt/redbox-portal/bootstrap-data/; fi
 
-FROM ${REDBOX_PORTAL_IMAGE} AS {{packageName}}
+FROM ${REDBOX_PORTAL_IMAGE} AS {{dockerStage}}
 USER root
 
 COPY --from=builder --chown=node:node --chmod='u=rwx,g=rx,o=rx' /opt/redbox-portal /opt/redbox-portal
