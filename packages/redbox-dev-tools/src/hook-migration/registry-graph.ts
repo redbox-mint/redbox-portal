@@ -36,6 +36,13 @@ export function registryGraph(
   };
   for (const id of new Set([...Object.keys(effective.recordtype ?? {}), ...Object.keys(effective.workflow ?? {})])) {
     connect(node('recordtype', id), node('workflow', id), true);
+    // The standard table is also the fallback for hidden and filtered
+    // stages. A profile consumed by one page does not select every other
+    // record type listed in that profile's queryFilters.
+    if (lookup(effective, ['dashboardtype', 'standard']) !== undefined)
+      connect(node('workflow', id), node('profile', 'standard'));
+    if (lookup(effective, ['dashboardtype', 'workspace', 'formatRules', 'recordTypeFilterBy']) === id)
+      connect(node('workflow', id), node('profile', 'workspace'));
     if (
       lookup(effective, ['recordtype', id, 'packageType']) === 'workspace' &&
       !Object.values(effective.workspacetype ?? {}).some(entry => object(entry) && entry.name === id)
@@ -85,6 +92,10 @@ export function registryGraph(
         }
         parent[id] = value;
       }
+    for (const id of ids('profile')) {
+      const profiles = (owned.dashboardtype ??= dictionary());
+      if (object(profiles)) profiles[id] = lookup(effective, ['dashboardtype', id]);
+    }
     return owned;
   }
   return { reference, includeForms, ids, definitions };

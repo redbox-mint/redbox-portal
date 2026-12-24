@@ -78,7 +78,13 @@ function dashboardResult(core: Runtime, review: Review, source: Record<string, a
       };
     }),
   }));
-  const dashboardTypes = selected('dashboardtype').map(name => ({ ...source.dashboardtype[name], name }));
+  // Include fallback profiles independently of what the emitter selected.
+  // Otherwise omitting a profile on both sides would make parity vacuous.
+  const profiles = new Set(selected('dashboardtype'));
+  if (recordTypes.length && Object.hasOwn(source.dashboardtype ?? {}, 'standard')) profiles.add('standard');
+  if (recordTypes.some(type => type.name === source.dashboardtype?.workspace?.formatRules?.recordTypeFilterBy))
+    profiles.add('workspace');
+  const dashboardTypes = [...profiles].map(name => ({ ...source.dashboardtype[name], name }));
   const views = Object.fromEntries(selected('dashboardview').map(name => [name, source.dashboardview[name]]));
   const { targets, data } = core.convertLegacyDashboardConfiguration({
     recordTypes,
@@ -232,7 +238,7 @@ export async function verifyBootstrap(
       const types = stores.get('RecordType')!.rows.map(row => ({ name: String(row.name), id: String(row.id) }));
       await new core.WorkflowStepsService.Services.WorkflowSteps().bootstrap(types);
     }
-    if (config.dashboardtype || config.dashboardview) {
+    if (config.recordtype || config.workflow || config.dashboardtype || config.dashboardview) {
       scope = 'dashboard targets';
       if (!isEqual(dashboardResult(core, review, review.effective), dashboardResult(core, review, merged)))
         throw new Blocked('DASHBOARD_PARITY');

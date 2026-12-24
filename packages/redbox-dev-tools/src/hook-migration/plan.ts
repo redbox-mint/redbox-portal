@@ -227,7 +227,7 @@ export function planMigration(options: PlanOptions) {
     baseHash = hash(json(baseInputs));
     baseVersion = portalRelease(base, options.v4BaseVersion);
     if (!baseVersion || !/^4\./.test(baseVersion) || image !== baseVersion) report('Dockerfile', image && baseVersion ? 'BASE_VERSION_MISMATCH' : 'BASE_VERSION_UNKNOWN');
-    const legacy = discover(base, baseInputs, (file, code, line, subject) => report('base/' + file, code, line, subject), true);
+    const legacy = discover(base, baseInputs, (file, code, line, subject, scope) => report('base/' + file, code, line, subject, scope), true);
     snapshot = legacy;
     accesses.push(...legacy.accesses.map(a => ({ ...a, file: 'base/' + a.file })));
     if (image === baseVersion && baseVersion?.startsWith('4.')) {
@@ -750,7 +750,7 @@ export function planMigration(options: PlanOptions) {
     for (const finding of findings) {
       const scope = finding.scope;
       if (scope && (overlaps(scope, candidate.scope) || (counterpart && scope[0] === counterpart && scope[1] === id))) reasons.add(finding.code);
-      if (files.includes(finding.file) && /^(DYNAMIC_|MISSING_|SECRET_REVIEW|UNRESOLVED_|MERGE_DIRECTIVE)/.test(finding.code)) reasons.add(finding.code);
+      if (!scope && files.includes(finding.file) && /^(DYNAMIC_|MISSING_|SECRET_REVIEW|UNRESOLVED_|MERGE_DIRECTIVE)/.test(finding.code)) reasons.add(finding.code);
     }
     for (const item of contributions) {
       if (item.paths?.some(parts => overlaps(parts, candidate.scope))) {
@@ -799,6 +799,11 @@ export function planMigration(options: PlanOptions) {
   // Keep snapshot evidence in the report. Only providers of selected
   // definitions, their imports and relevant environment overrides block.
   const baseDependencies = new Set<string>();
+  const registryPaths = keyedRegistries.map(key => key.split('.'));
+  const entryScope = (scope: string[]) => {
+    const registry = registryPaths.find(parts => scope.length > parts.length && overlaps(parts, scope));
+    return registry && scope.slice(0, registry.length + 1);
+  };
   const relevant = (scope: string[]) => {
     if (!scope.length) return true;
     if (scope[0] === 'form' && scope[1] === 'forms') return selected.has(scope[2]);
@@ -806,10 +811,8 @@ export function planMigration(options: PlanOptions) {
     if (['recordtype','workflow'].includes(scope[0]) && scope[1]) return requiredTypes.has(scope[1]);
     if (replacements.some(path => overlaps(path, scope))) return true;
     if (lookup(owned, scope) !== undefined) return true;
-    return keyedRegistries.some(registry => {
-      const parts = registry.split('.');
-      return scope.length > parts.length && overlaps(parts, scope) && lookup(owned, scope.slice(0,parts.length+1)) !== undefined;
-    });
+    const entry = entryScope(scope);
+    return !!entry && lookup(owned, entry) !== undefined;
   };
   for (const registration of registrations) for (const file of registration.dependencies) baseDependencies.add(file);
   if (snapshot) for (const item of snapshot.contributions) {
@@ -818,6 +821,17 @@ export function planMigration(options: PlanOptions) {
   }
   for (const finding of findings) {
     if (finding.code === 'OVERRIDE_FLIPPED') continue;
+    if (finding.scope && (finding.file === 'config' || finding.file.startsWith('base/'))) {
+      const entry = entryScope(finding.scope);
+      const parent = entry && lookup(snapshot?.config, entry.slice(0, -1));
+      if (entry && object(parent) && Object.hasOwn(parent, entry.at(-1)!) && !relevant(entry))
+        finding.informational = true;
+      const [root, profile, group, field] = finding.scope;
+      if (root === 'dashboardtype' && graph.ids('profile').includes(profile) && !graph.ids('dashboardtype').includes(profile) &&
+          group === 'formatRules' && ['queryFilters', 'hideWorkflowStepTitleForRecordType'].includes(field) &&
+          finding.code === 'MISSING_V4_RECORDTYPE' && finding.subject && !requiredTypes.has(finding.subject))
+        finding.informational = true;
+    }
     // File-level matches include untouched sibling defaults. Conversion
     // checks the projected values and emitted forms before publication.
     if (finding.code === 'SECRET_REVIEW' && (finding.file.startsWith('base/') ||

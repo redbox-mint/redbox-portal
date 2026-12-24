@@ -4,6 +4,7 @@ import { spawnSync } from 'node:child_process';
 import * as os from 'node:os';
 import * as path from 'node:path';
 import * as sinon from 'sinon';
+import { verifyBootstrap } from '../../src/hook-migration/bootstrap';
 import { verifyPackage } from '../../src/hook-migration/verify';
 import { convert, verifyConfig } from '../../src/hook-migration/convert';
 import { apply, reviewed } from '../../src/hook-migration/apply';
@@ -431,6 +432,85 @@ describe('migrate-hook publication', function () {
         /SOLR_SCHEMA_REVIEW/
       );
     }
+  });
+
+  it('preserves inherited standard dashboard filters on every migrated stage and verifies fallback use', async () => {
+    const filters = [
+      { filterType: 'text', filterFields: [{ name: 'Contributor', path: 'metadata.contributor_ci.text_full_name' }] },
+    ];
+    const dashboard = {
+      standard: {
+        formatRules: {
+          filterBy: {},
+          filterWorkflowStepsBy: [],
+          queryFilters: { rdmp: filters, party: filters },
+          hideWorkflowStepTitleForRecordType: ['party'],
+        },
+      },
+    };
+    fs.writeFileSync(file('base/config/dashboard.js'), 'exports.dashboardtype=' + JSON.stringify(dashboard) + ';');
+    plan();
+    await apply(planFile(), false, false);
+    const { review } = reviewed(planFile());
+    const { config, emitted } = await convert(review);
+    const core = require('@researchdatabox/redbox-core');
+    const merged = verifyConfig(core, review, config);
+    const actual = core.convertLegacyDashboardConfiguration({
+      recordTypes: [{ name: 'rdmp', steps: [{ name: 'draft' }, { name: 'review' }] }],
+      dashboardTypes: [{ name: 'standard', ...merged.dashboardtype.standard }],
+      views: {},
+      overrides: null,
+    });
+    assert.equal(actual.targets.length, 2);
+    for (const stage of ['draft', 'review'])
+      assert.deepEqual(actual.data.workflows.rdmp[stage].tableConfig.formatRules.queryFilters.rdmp, filters);
+    assert.deepEqual(Object.keys(merged.recordtype), ['rdmp']);
+    const { dashboardtype, ...missing } = config;
+    await assert.rejects(
+      verifyBootstrap(core, review, missing, { ...merged, dashboardtype: {} }, emitted),
+      /BOOTSTRAP_REVIEW dashboard targets/
+    );
+  });
+
+  it('scopes dynamic builder and invalid provider findings to the inherited entry', async () => {
+    fs.writeFileSync(
+      file('base/config/vocab.js'),
+      "const params=new URLSearchParams();params.set('rows','7');module.exports.vocab={external:{'geo.names':{method:'get',url:`https://example.org/?${params.toString()}`}},queries:{bad:{querySource:'solr'}}};"
+    );
+    const fileName = file('old/config/places.js');
+    fs.writeFileSync(
+      fileName,
+      "exports.vocab={external:{places:{method:'get',url:'https://example.org/?q=${query}'}}};"
+    );
+    const result = plan();
+    for (const code of ['DYNAMIC_WRITE', 'DYNAMIC_VALUE', 'MISSING_V4_DEFINITION'])
+      assert(
+        result.findings.some(f => f.code === code && f.informational && f.scope?.[2] === 'geo.names'),
+        code
+      );
+    await apply(planFile(), false, false);
+    assert.deepEqual(Object.keys(((await convert(reviewed(planFile()).review)).config.vocab as any).external), [
+      'places',
+    ]);
+    fs.writeFileSync(fileName, "exports.vocab={external:{'geo.names':{method:'get'}}};");
+    plan();
+    await assert.rejects(apply(planFile(), false, false), /DYNAMIC_WRITE|DYNAMIC_VALUE/);
+  });
+
+  it('keeps a dynamic sibling informational when patching a different named query in the same file', async () => {
+    fs.writeFileSync(
+      file('base/config/shared.js'),
+      "exports.namedQuery={other:{collectionName:resolveCollection()},local:{collectionName:'record',mongoQuery:{},queryParams:[],resultObjectMapping:{title:'Title'}}};"
+    );
+    fs.writeFileSync(
+      file('old/config/query.js'),
+      "exports.namedQuery={local:{resultObjectMapping:{title:'<%= record.title %>'}}};"
+    );
+    const result = plan();
+    assert(result.findings.some(f => f.informational && f.code === 'DYNAMIC_VALUE' && f.scope?.[1] === 'other'));
+    assert(!result.configRegistrations.find(entry => entry.id === 'local')!.reasons.includes('DYNAMIC_VALUE'));
+    await apply(planFile(), false, false);
+    assert(!fs.readFileSync(file('new/src/config/namedQuery.ts'), 'utf8').includes('other'));
   });
 
   it('follows dashboard query filters to the inherited type, workflow and both forms', async () => {

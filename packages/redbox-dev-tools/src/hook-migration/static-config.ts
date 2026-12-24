@@ -2,7 +2,7 @@ import * as ts from 'typescript';
 import * as path from 'node:path';
 import { ModuleInfo } from './scanner';
 import { hash, readJson } from './files';
-import { literalText } from './bindings';
+import { literalText, memberPath, resolveLiteral } from './bindings';
 import { writesOf } from './writes';
 import { merge, toPath } from 'lodash';
 
@@ -18,8 +18,48 @@ export function resolveLocal(files: Set<string>, file: string, ref: string) {
     base + '/index.js', base + '/index.ts'].find(name => files.has(name));
 }
 
+// Attribute a local builder's writes only when every use can be traced to
+// literal CommonJS export paths. A shared or escaping alias stays unscoped.
+function builderScopes(ast: ts.SourceFile, node: ts.Node): string[][] {
+  if (!ts.isCallExpression(node) || !ts.isPropertyAccessExpression(node.expression)) return [];
+  const receiver = node.expression.expression;
+  if (!ts.isIdentifier(receiver) || !ts.isNewExpression(resolveLiteral(receiver))) return [];
+  const receiverName = receiver.text;
+  const paths: string[][] = [];
+  let ambiguous = false;
+  function visit(child: ts.Node) {
+    if (ts.isIdentifier(child) && child.text === receiverName) {
+      if (ts.isVariableDeclaration(child.parent) && child.parent.name === child) return;
+      if (!ts.isPropertyAccessExpression(child.parent) || child.parent.expression !== child ||
+          !ts.isCallExpression(child.parent.parent)) { ambiguous = true; return; }
+      let current: ts.Node = child.parent.parent;
+      if (ts.isExpressionStatement(current.parent)) return;
+      const parts: string[] = [];
+      while (current.parent) {
+        const parent = current.parent;
+        if (ts.isPropertyAssignment(parent) && (ts.isIdentifier(parent.name) || ts.isStringLiteralLike(parent.name)))
+          parts.unshift(parent.name.text);
+        else if (ts.isBinaryExpression(parent) && parent.right === current && parent.operatorToken.kind === ts.SyntaxKind.EqualsToken) {
+          const keys = memberPath(parent.left);
+          if (keys[0] === 'module') keys.shift();
+          if (keys.shift() === 'exports' && keys.every((key): key is string => key !== undefined)) {
+            paths.push([...keys, ...parts]);
+            return;
+          }
+          break;
+        } else if (!ts.isObjectLiteralExpression(parent) && !ts.isTemplateSpan(parent) && !ts.isTemplateExpression(parent)) break;
+        current = parent;
+      }
+      ambiguous = true;
+    }
+    ts.forEachChild(child, visit);
+  }
+  visit(ast);
+  return ambiguous ? [] : paths;
+}
+
 // Deliberately small CommonJS subset. No loader, VM, property getters or hook-provided functions.
-export function literals(root: string, files: Set<string>, modules: Map<string, ModuleInfo>, issue: (file: string, code: string, line: number) => void) {
+export function literals(root: string, files: Set<string>, modules: Map<string, ModuleInfo>, issue: (file: string, code: string, line: number, subject?: string, scope?: string[]) => void) {
   const cache = new Map<string, Value>();
   function load(file: string): Value {
     if (cache.has(file)) return cache.get(file);
@@ -99,7 +139,12 @@ export function literals(root: string, files: Set<string>, modules: Map<string, 
     // Model only unconditional writes through known references. Keep aliases pointing
     // at the same object, including the original exports after module.exports changes.
     const handled = new Set<ts.Node>();
-    const unresolved = (node: ts.Node) => issue(file, 'DYNAMIC_WRITE', ast.getLineAndCharacterOfPosition(node.getStart()).line + 1);
+    const unresolved = (node: ts.Node) => {
+      const line = ast.getLineAndCharacterOfPosition(node.getStart()).line + 1;
+      const paths = builderScopes(ast, node);
+      if (!paths.length) issue(file, 'DYNAMIC_WRITE', line);
+      for (const path of paths) issue(file, 'DYNAMIC_WRITE', line, undefined, path);
+    };
     function assign(left: ts.Expression, value: Value) {
       if (ts.isIdentifier(left) && bindings.has(left.text) && left.text !== 'module') {
         bindings.set(left.text, value);

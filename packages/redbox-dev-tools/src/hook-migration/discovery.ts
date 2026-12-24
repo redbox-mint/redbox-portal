@@ -434,7 +434,7 @@ export function discover(root: string, inputs: Input[], report: Report, base = f
         if (['recordValidation.mode', 'enforceFormWritePolicy', 'appmode.refreshConfiguredDefinitions'].some(key => parts.join('.').endsWith(key))) {
           report(file, 'POLICY_CHOICE', 1, parts.join('.'));
         }
-        if (value === undefined) report(file, 'DYNAMIC_VALUE', 1, parts.join('.'));
+        if (value === undefined) report(file, 'DYNAMIC_VALUE', 1, parts.join('.'), parts);
         if (['_delete', '_dontMerge'].includes(parts.at(-1)!)) report(file, 'MERGE_DIRECTIVE', 1, parts.join('.'));
       });
       layers.push(exported);
