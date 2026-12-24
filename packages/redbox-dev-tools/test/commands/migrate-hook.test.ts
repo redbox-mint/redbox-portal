@@ -4,6 +4,7 @@ import * as fs from 'node:fs';
 import * as path from 'node:path';
 import * as os from 'node:os';
 import { planMigration } from '../../src/hook-migration/plan';
+import { discover } from '../../src/hook-migration/discovery';
 import { comparison } from '../../src/hook-migration/static-config';
 import { generateHookArchetype } from '../../src/templates/hook-archetype';
 import { inventory, publish } from '../../src/hook-migration/files';
@@ -45,6 +46,24 @@ describe('migrate-hook plan', function () {
     generateHookArchetype({ cwd: file('new'), packageName: '@org/client', hookName: 'client', coreVersion: '5.1.2', recordStarter: true });
   });
   afterEach(() => fs.rmSync(root, { recursive: true, force: true }));
+
+  it('limits stock v4.6.1 secret findings to populated credential settings', function () {
+    const archive = spawnSync('git', ['archive', 'v4.6.1', 'config'], { cwd: path.resolve(__dirname, '../../../..'), maxBuffer: 8*1024*1024 });
+    if (archive.status !== 0) return this.skip(); // Shallow checkout without release tags.
+    fs.mkdirSync(file('stock'));
+    assert.equal(spawnSync('tar', ['-x', '-C', file('stock')], { input: archive.stdout }).status, 0);
+    const findings = new Set<string>();
+    discover(file('stock'), inventory(file('stock')), (name, code, line) => {
+      if (code === 'SECRET_REVIEW') findings.add(name.slice(7) + ':' + (line ?? 1));
+    }, true);
+    // Real literal credentials remain review items, even in the stock distribution.
+    assert.deepEqual([...findings].sort(), [
+      'auth.js:1','auth.js:213','datacite.js:1','datacite.js:3','emailnotification.js:1','emailnotification.js:15','env/acceptance.js:40','env/acceptance.js:50',
+      'env/development.js:49','env/development.js:65','env/development.js:68','env/docker.js:41','env/docker.js:44',
+      'env/docker.js:66','env/integrationtest.js:43','env/integrationtest.js:46','env/integrationtest.js:67',
+      'env/integrationtest.js:97','env/test.js:42','env/test.js:53','redboxSession.js:25','redboxToCKAN.js:1','redboxToCKAN.js:5'
+    ]);
+  });
 
   it('walks explicitly selected config directories and handles independent first directives', () => {
     write('old/index.js', "ConfigService.mergeHookConfig('client', sails.config, ['extras', 'overrides']);");

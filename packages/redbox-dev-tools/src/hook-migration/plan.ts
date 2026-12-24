@@ -562,6 +562,8 @@ export function planMigration(options: PlanOptions) {
     }
   }
   const targets = new Set(data.contributions.map(c => c.target).filter((t): t is string => !!t));
+  if (object(data.config.auth) && object(effective.auth) && Object.hasOwn(effective.auth, 'default'))
+    targets.add('src/config/brandingConfigurationDefaults.ts');
   for (const registration of configCandidates) {
     if (registration.registration === 'registerRedboxConfig') targets.add(registration.target);
   }

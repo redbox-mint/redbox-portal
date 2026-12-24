@@ -461,6 +461,10 @@ Test actual save permissions and production startup separately.
 
 #### Troubleshooting and history
 
+* Default login settings move from `auth.default` to `brandingConfigurationDefaults.auth`.
+  Verification calls `ConfigService.getBrand` with the merged defaults. Review
+  database-backed branding overrides separately. For `BRAND_AUTH_REVIEW`, check
+  tenant-specific settings before migrating them to the intended brand.
 * For `SECRET_REVIEW`, remove credentials from configuration and URLs before
   migration. External vocabulary provider options are sent as URL parameters,
   so keep API keys out of those options too. Use private deployment configuration.

@@ -28,7 +28,7 @@ export function literals(root: string, files: Set<string>, modules: Map<string, 
       const value = readJson(path.join(root, file));
       visitValues(value, (keys, child) => {
         if (unsafe.has(keys.at(-1)!)) throw Error('Unsafe JSON configuration key');
-        if (credentialUrl(child) || credentialPath(keys)) issue(file, 'SECRET_REVIEW', 1);
+        if (credentialUrl(child) || credentialPath(keys, child)) issue(file, 'SECRET_REVIEW', 1);
         if (object(child)) Object.setPrototypeOf(child, null);
       });
       cache.set(file, value);
@@ -214,31 +214,47 @@ function sensitiveParameter(key: string) {
   return sensitive.test(key) || /^(?:key|sig|signature|x-amz-signature|x-goog-signature)$/i.test(key);
 }
 
-// Workflow authorization contains role lists, not HTTP credentials.
-export function credentialPath(keys: string[]) {
-  return keys.some((key, i) => sensitive.test(key) ||
+// Only populated leaves carry credentials. A field selector or an options
+// container describes configuration, not a password or token value.
+export function credentialPath(keys: string[], value: Value) {
+  if ((typeof value !== 'string' && typeof value !== 'number') || !String(value).trim()) return false;
+  return keys.some((key, i) =>
+    (sensitive.test(key) && !/Field$/i.test(key) &&
+      (i === keys.length - 1 || /^credentials?$/i.test(key) || /^\d+$/.test(keys[i + 1]))) ||
     (i > 0 && /headers$/i.test(keys[i - 1]) && credentialHeader.test(key)) ||
-    // External vocabulary options become URL parameters. Other config uses
-    // ordinary "key" fields for identifiers.
     (i >= 4 && keys[i - 4] === 'vocab' && keys[i - 3] === 'external' &&
       keys[i - 1] === 'options' && sensitiveParameter(key)));
 }
-// URLSearchParams decodes escaped parameter names before applying the same
-// credential policy used for object keys. Never include the URL in diagnostics.
+
+// The TypeScript parser decodes escapes and keeps quoted Solr filters intact.
+export function urlLiteral(node: ts.Node) {
+  if (ts.isStringLiteralLike(node)) return node.text;
+  if (ts.isTemplateExpression(node)) return node.head.text + node.templateSpans.map(span => 'placeholder' + span.literal.text).join('');
+  return undefined;
+}
+
 export function credentialUrl(value: Value) {
-  if (typeof value !== 'string') return false;
-  if (/[a-z][a-z0-9+.\-]*:\/\/[^\s/?#@:]*:[^\s/?#@]+@/i.test(value)) return true;
-  // A template expression can contain whitespace even inside a URL.
-  const normalized = value.replace(/\$\{[^{}]*\}/g, expression => expression.replace(/\s/g, ''));
-  for (const match of normalized.matchAll(/\?([^\s#"'<>]+)/g)) {
-    for (const key of new URLSearchParams(match[1]).keys()) if (sensitiveParameter(key)) return true;
+  if (typeof value !== 'string' || (!value.includes('?') && !value.includes('@'))) return false;
+  const normalized = value.replace(/\$\{[^{}]*\}/g, 'placeholder');
+  // URL accepts relative paths with a base. URLSearchParams decodes escaped
+  // names and preserves every parameter following spaces or quoted filters.
+  try {
+    const parsed = new URL(normalized, 'https://migration.invalid/');
+    if (parsed.password || (parsed.username && normalized.includes(':@'))) return true;
+    for (const key of parsed.searchParams.keys()) if (sensitiveParameter(key)) return true;
+  } catch {
+    // Even malformed endpoints must be checked before manual review.
+    const query = normalized.indexOf('?');
+    if (query >= 0) for (const key of new URLSearchParams(normalized.slice(query + 1)).keys())
+      if (sensitiveParameter(key)) return true;
   }
-  return false;
+  // Shell assignments and text assets can embed a connection URI in prose.
+  return /[a-z][a-z0-9+.\-]*:\/\/[^\s/?#@:]*:[^\s/?#@]+@/i.test(normalized);
 }
 export function comparison(config: Config) {
   const known: Record<string, string> = Object.create(null);
   visitValues(config, (keys, value) => {
-    if (value !== undefined && (!value || typeof value !== 'object') && !credentialUrl(value) && !credentialPath(keys)) {
+    if (value !== undefined && (!value || typeof value !== 'object') && !credentialUrl(value) && !credentialPath(keys, value)) {
       known[keys.join('.')] = hash(JSON.stringify(value));
     }
   });

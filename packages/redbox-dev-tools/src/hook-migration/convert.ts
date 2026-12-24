@@ -164,6 +164,28 @@ function configOf(review: Review, core: Runtime) {
       const previous = Array.isArray(layer._dontMerge) ? layer._dontMerge : [];
       layer._dontMerge = [...new Set([...previous, property])];
     }
+  // v5 reads bootstrap rules from auth, but resolves login settings through
+  // ConfigService.getBrand. Never flatten a tenant-specific override globally.
+  const auth = config.auth;
+  if (object(auth)) {
+    if (
+      Object.keys(auth).some(k => !['default', '_dontMerge'].includes(k) && !Object.hasOwn(core.Config.auth, k)) ||
+      (auth.defaultBrand !== undefined && auth.defaultBrand !== 'default')
+    )
+      throw new Blocked('BRAND_AUTH_REVIEW');
+    if (Object.hasOwn(auth, 'default')) {
+      const branding = (config.brandingConfigurationDefaults ??= dictionary());
+      if (
+        !object(auth.default) ||
+        !object(branding) ||
+        Object.hasOwn(branding, 'auth') ||
+        (Array.isArray(auth._dontMerge) && auth._dontMerge.includes('default'))
+      )
+        throw new Blocked('BRAND_AUTH_REVIEW');
+      branding.auth = auth.default;
+      delete auth.default;
+    }
+  }
   // A service in the scaffold (notably ExampleService) is not a runtime
   // provider. Resolve only methods actually exported by the core registry.
   visitValues(config, (keys, value) => {
@@ -204,19 +226,34 @@ function jobsByName(jobs: unknown): Config {
   return result;
 }
 
+// getBrand reads the Sails global synchronously. Restore it before returning
+// and omit live brandingAware overrides from this offline verification.
+function readDefaultAuth(core: Runtime, config: Record<string, unknown>) {
+  const previous = Object.getOwnPropertyDescriptor(globalThis, 'sails');
+  try {
+    Object.defineProperty(globalThis, 'sails', { configurable: true, writable: true, value: { config } });
+    return new core.ConfigService.Services.Config().getBrand('default', 'auth');
+  } finally {
+    if (previous) Object.defineProperty(globalThis, 'sails', previous);
+    else Reflect.deleteProperty(globalThis, 'sails');
+  }
+}
+
 // Compare the loader's result with the v4 definitions at their runtime read paths.
 // Run this both before publication and against the compiled hook's registrations.
 export function verifyConfig(core: Runtime, review: Review, config: Config) {
   const merged = effectiveConfig(core, config);
   for (const key of Object.keys(config)) {
-    const original = review.effective[key] as Config;
+    const original = (review.effective[key] ?? {}) as Config;
     const expected = key === 'namedQuery' ? namedQueries(core, original, merged.namedQuery.queries) : original;
     const replace = lookup(config, [key, '_dontMerge']);
     for (const [name, value] of Object.entries(expected)) {
       const replacing = Array.isArray(replace) && replace.includes(name);
       let actual = merged[key][name];
       let wanted: unknown = value;
-      if (key === 'namedQuery') {
+      if (key === 'auth' && name === 'default') {
+        actual = readDefaultAuth(core, merged);
+      } else if (key === 'namedQuery') {
         if (
           !name ||
           name === 'queries' ||
@@ -334,7 +371,7 @@ export async function convert(review: Review) {
     if (typeof value === 'string' && value.includes('<%')) throw new Blocked('LEGACY_TEMPLATE_REVIEW');
     if (
       credentialUrl(value) ||
-      credentialPath(keys) ||
+      credentialPath(keys, value) ||
       keys.some(k => ['__proto__', 'constructor', 'prototype'].includes(k))
     ) {
       throw new Blocked('UNSAFE_CONFIGURATION');

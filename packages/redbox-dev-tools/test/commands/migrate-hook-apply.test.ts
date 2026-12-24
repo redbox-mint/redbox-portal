@@ -140,6 +140,68 @@ describe('migrate-hook publication', function () {
     assert(!fs.existsSync(file('new/src/config/vocab.ts')));
   });
 
+  it('checks quoted Solr filters and decoded parameter names in relative URLs', async () => {
+    fs.writeFileSync(
+      file('old/config/solr.js'),
+      'exports.appmode={url:\'/select?q=${query}&fq=country:"Australia"&%6bey=FAKE\'};'
+    );
+    assert(!plan().knownConfig['appmode.url']);
+    await assert.rejects(apply(planFile(), false, false), /SECRET_REVIEW/);
+  });
+
+  it('moves default login settings to getBrand while retaining auth bootstrap settings', async () => {
+    fs.writeFileSync(
+      file('old/config/auth.js'),
+      `exports.auth={loginPath:'client/login',default:{
+      local:{passwordField:'password',postLoginRedir:'client/home'},
+      aaf:{defaultRole:'Researcher',opts:{jsonWebTokenOptions:{issuer:'https://issuer/',clockTolerance:120}}}
+    }};`
+    );
+    const result = plan();
+    assert(!result.findings.some(f => f.code === 'SECRET_REVIEW'));
+    await apply(planFile(), false, false);
+    const read = (name: string) =>
+      JSON.parse(fs.readFileSync(file('new/src/config/' + name + '.ts'), 'utf8').slice('export default '.length, -2));
+    const auth = read('auth');
+    const brandingConfigurationDefaults = read('brandingConfigurationDefaults');
+    assert.deepEqual(auth, { loginPath: 'client/login' });
+    assert.equal(brandingConfigurationDefaults.auth.local.postLoginRedir, 'client/home');
+    assert.equal(brandingConfigurationDefaults.auth.aaf.defaultRole, 'Researcher');
+    const { review } = reviewed(planFile());
+    const core = require('@researchdatabox/redbox-core');
+    const spy = sinon.spy(core.ConfigService.Services.Config.prototype, 'getBrand');
+    verifyConfig(core, review, { auth, brandingConfigurationDefaults });
+    assert(spy.calledWith('default', 'auth'));
+    assert.throws(() => verifyConfig(core, review, { auth: review.effective.auth }), /CONFIG_PARITY auth.default/);
+  });
+
+  it('blocks tenant auth overrides instead of changing every brand', async () => {
+    fs.writeFileSync(file('old/config/auth.js'), "exports.auth={campus:{local:{postLoginRedir:'campus/home'}}};");
+    plan();
+    await assert.rejects(apply(planFile(), false, false), /BRAND_AUTH_REVIEW/);
+  });
+
+  it('accepts auth metadata in packed config and rejects secrets under options and quoted templates', () => {
+    fs.cpSync(file('new'), file('clean'), { recursive: true });
+    for (const root of ['new', 'clean']) {
+      fs.mkdirSync(file(root + '/dist/config'), { recursive: true });
+      fs.writeFileSync(file(root + '/dist/index.js'), 'module.exports={};');
+      fs.writeFileSync(
+        file(root + '/dist/config/auth.js'),
+        "exports.default={passwordField:'password',jsonWebTokenOptions:{issuer:'https://issuer',clockTolerance:30},client_secret:''};"
+      );
+    }
+    const check = () => verifyPackage(file('new'), file('clean'));
+    check();
+    for (const source of [
+      "exports.default={jsonWebTokenOptions:{secretOrKey:'FAKE'}};",
+      'exports.default={url:`/select?q=${query}&fq=country:"Australia"&key=FAKE`};',
+    ]) {
+      fs.writeFileSync(file('new/dist/config/auth.js'), source);
+      assert.throws(check, /PACKAGE_SECRET_REVIEW/);
+    }
+  });
+
   it('blocks credential-bearing external provider options during discovery', async () => {
     fs.writeFileSync(
       file('old/config/places.js'),

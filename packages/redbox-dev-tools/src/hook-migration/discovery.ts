@@ -10,7 +10,7 @@ import { checkRegistryReferences, fieldLinks } from './references';
 import { isBuiltin } from 'node:module';
 import { Input, hash, readJson } from './files';
 import { inspect, labels, formGraph, ModuleInfo } from './scanner';
-import { Config, Value, credentialHeader, credentialUrl, credentialPath, dictionary, literals, mergeV4, object, resolveLocal, sensitive, visitValues } from './static-config';
+import { Config, Value, credentialHeader, credentialUrl, credentialPath, urlLiteral, dictionary, literals, mergeV4, object, resolveLocal, visitValues } from './static-config';
 import { findForbiddenHookDeps } from '../hook-dependencies';
 import { isExactVersion } from '../templates/hook-archetype';
 
@@ -107,6 +107,18 @@ const serviceLookups = new Map<string, ServiceLookup>([
   ['workflowstepsservice.getAllForRecordType', { kind: 'workflow', index: 0 }],
 ]);
 
+// Check each literal fallback without evaluating an environment lookup.
+function credentialExpression(keys: string[], expression: ts.Expression, seen = new Set<ts.Node>()): boolean {
+  const value = resolveLiteral(expression);
+  if (seen.has(value)) return false;
+  seen.add(value);
+  if (ts.isConditionalExpression(value))
+    return credentialExpression(keys, value.whenTrue, seen) || credentialExpression(keys, value.whenFalse, seen);
+  if (ts.isBinaryExpression(value) && [ts.SyntaxKind.BarBarToken, ts.SyntaxKind.QuestionQuestionToken].includes(value.operatorToken.kind))
+    return credentialExpression(keys, value.left, seen) || credentialExpression(keys, value.right, seen);
+  return credentialPath(keys, urlLiteral(value) ?? literalText(value));
+}
+
 export function discover(root: string, inputs: Input[], report: Report, base = false) {
   const files = new Set(inputs.filter(i => i.hash).map(i => i.file));
   const modules = new Map<string, ModuleInfo>();
@@ -146,9 +158,9 @@ export function discover(root: string, inputs: Input[], report: Report, base = f
         if (credentialUrl(line)) report(file, 'SECRET_REVIEW', index + 1);
         // Compose accepts both KEY: value mappings and quoted or bare - KEY=value lists.
         const assignment = /^\s*(?:-\s*)?["']?([\w.-]+)["']?\s*[:=]\s*(.*)$/.exec(line);
-        if (!assignment || !sensitive.test(assignment[1].split('__').at(-1)!)) return;
+        if (!assignment) return;
         const value = assignment[2].replace(/\s+#.*$/, '').replace(/^["']|["']$/g, '').trim();
-        if (value && !/^\$(?:[\w]+|\{[\w]+\})$/.test(value)) report(file, 'SECRET_REVIEW', index + 1);
+        if (credentialPath(assignment[1].split('__'), value) && !/^\$(?:[\w]+|\{[\w]+\})$/.test(value)) report(file, 'SECRET_REVIEW', index + 1);
       });
     } else if (/\.sh$|Dockerfile|\.json$/.test(file)) {
       const source = fs.readFileSync(path.join(root, file), 'utf8');
@@ -156,8 +168,14 @@ export function discover(root: string, inputs: Input[], report: Report, base = f
       for (const match of source.matchAll(/(?:^|\s)((?:@[\w.-]+\/)?(?:redbox|sails)-hook-[\w.-]+)/gm)) {
         report(file, 'COMPANION_REVIEW', 1, match[1]);
       }
-      for (const match of source.matchAll(/([\w.-]+)["']?\s*[:=]/g)) {
-        if (sensitive.test(match[1])) { report(file, 'SECRET_REVIEW'); break; }
+      if (file.endsWith('.json')) {
+        try {
+          visitValues(JSON.parse(source), (keys, value) => {
+            if (credentialPath(keys, value) || credentialUrl(value)) report(file, 'SECRET_REVIEW');
+          });
+        } catch { report(file, 'parse'); }
+      } else for (const match of source.matchAll(/([\w.-]+)["']?\s*[:=]\s*["']?([^\s"']+)/g)) {
+        if (credentialPath([match[1]], match[2])) { report(file, 'SECRET_REVIEW'); break; }
       }
     }
   }
@@ -279,15 +297,15 @@ export function discover(root: string, inputs: Input[], report: Report, base = f
         if (ts.isBinaryExpression(node) && node.operatorToken.kind >= ts.SyntaxKind.FirstAssignment && node.operatorToken.kind <= ts.SyntaxKind.LastAssignment) {
           const keys = memberPath(node.left);
           if (entry) add('assignment', line, end);
-          if (keys.some(key => key && sensitive.test(key))) report(file, 'SECRET_REVIEW', line);
+          if (credentialExpression(keys.map(k => k ?? ''), node.right)) report(file, 'SECRET_REVIEW', line);
         }
-        if (ts.isStringLiteralLike(node) && credentialUrl(node.text)) report(file, 'SECRET_REVIEW', line);
-        if (ts.isVariableDeclaration(node) && ts.isIdentifier(node.name) && sensitive.test(node.name.text) &&
-            node.initializer && literalText(node.initializer) !== undefined) report(file, 'SECRET_REVIEW', line);
+        if (credentialUrl(urlLiteral(node))) report(file, 'SECRET_REVIEW', line);
+        if (ts.isVariableDeclaration(node) && ts.isIdentifier(node.name) && node.initializer &&
+            credentialExpression([node.name.text], node.initializer)) report(file, 'SECRET_REVIEW', line);
         if (ts.isPropertyAssignment(node) || ts.isShorthandPropertyAssignment(node) || ts.isMethodDeclaration(node)) {
           const name = ts.isComputedPropertyName(node.name) ? literalText(node.name.expression) : node.name.getText().replace(/^['"]|['"]$/g, '');
-          if (name && (sensitive.test(name) || (credentialHeader.test(name) && ts.isPropertyAssignment(node) &&
-              ts.isStringLiteralLike(node.initializer)))) report(file, 'SECRET_REVIEW', line);
+          if (name && ts.isPropertyAssignment(node) && credentialExpression(
+              credentialHeader.test(name) ? ['headers', name] : [name], node.initializer)) report(file, 'SECRET_REVIEW', line);
           if (entry && name === 'localFormName') {
             const value = ts.isPropertyAssignment(node) ? node.initializer : ts.isShorthandPropertyAssignment(node) ? node.name : undefined;
             lookups.push({ file, line, kind: 'form', id: value && literalText(value) });
@@ -368,7 +386,7 @@ export function discover(root: string, inputs: Input[], report: Report, base = f
           paths, replacedPaths: replacements.get(key), target, registration: forms ? 'FormConfigExports' : valid ? 'registerRedboxConfig' : undefined });
       }
       visitValues(exported, (parts, value) => {
-        if (credentialPath(parts) || credentialUrl(value)) report(file, 'SECRET_REVIEW');
+        if (credentialPath(parts, value) || credentialUrl(value)) report(file, 'SECRET_REVIEW');
         if (['recordValidation.mode', 'enforceFormWritePolicy', 'appmode.refreshConfiguredDefinitions'].some(key => parts.join('.').endsWith(key))) {
           report(file, 'POLICY_CHOICE', 1, parts.join('.'));
         }

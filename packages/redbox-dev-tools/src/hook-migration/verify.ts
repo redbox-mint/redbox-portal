@@ -9,7 +9,7 @@ import { isExactVersion } from '../templates/hook-archetype';
 import { checkSummary, reviewed } from './apply';
 import { Blocked, blockers, convert, verifyConfig, Runtime, verifyForms } from './convert';
 import { hash, inventory, readJson, safePath } from './files';
-import { credentialPath, credentialUrl, sensitive } from './static-config';
+import { credentialPath, credentialUrl, urlLiteral, visitValues } from './static-config';
 import { lockPath } from './transaction';
 
 function npm(cwd: string, args: string[], project?: string) {
@@ -33,22 +33,25 @@ function npm(cwd: string, args: string[], project?: string) {
 // exports without evaluating any JavaScript from the target package.
 function checkPackedConfig(name: string, source: string) {
   const module = /^dist\/config\/([^/]+)\.js$/.exec(name);
-  if (!module) return;
+  if (!/\.[cm]?js$/i.test(name)) return;
   function inspect(node: ts.Node, keys: string[]) {
     if (ts.isPropertyAssignment(node)) {
       const key = ts.isComputedPropertyName(node.name) ? node.name.expression : node.name;
-      if (!ts.isIdentifier(key) && !ts.isStringLiteralLike(key) && !ts.isNumericLiteral(key))
+      if (module && !ts.isIdentifier(key) && !ts.isStringLiteralLike(key) && !ts.isNumericLiteral(key))
         throw new Blocked('PACKAGE_CONFIG_REVIEW ' + name);
-      keys = [...keys, key.text];
-      if (credentialPath(keys)) throw new Blocked('PACKAGE_SECRET_REVIEW ' + name);
+      if (ts.isIdentifier(key) || ts.isStringLiteralLike(key) || ts.isNumericLiteral(key)) keys = [...keys, key.text];
+      inspect(node.initializer, keys);
+      return;
     }
-    if (ts.isStringLiteralLike(node)) {
-      if (credentialUrl(node.text)) throw new Blocked('PACKAGE_SECRET_REVIEW ' + name);
-      if (node.text.includes('<%')) throw new Blocked('LEGACY_TEMPLATE_REVIEW ' + name);
-    }
+    const literal = ts.isNumericLiteral(node) ? node.text : urlLiteral(node);
+    if (credentialUrl(literal) || credentialPath(keys, literal)) throw new Blocked('PACKAGE_SECRET_REVIEW ' + name);
+    if (module && literal?.includes('<%')) throw new Blocked('LEGACY_TEMPLATE_REVIEW ' + name);
     ts.forEachChild(node, child => inspect(child, keys));
   }
-  inspect(ts.createSourceFile(name, source, ts.ScriptTarget.Latest, false, ts.ScriptKind.JS), [module[1]]);
+  inspect(
+    ts.createSourceFile(name, source, ts.ScriptTarget.Latest, false, ts.ScriptKind.JS),
+    module ? [module[1]] : []
+  );
 }
 
 function packedFiles(root: string) {
@@ -67,11 +70,16 @@ function packedFiles(root: string) {
     // Scan every shipped extension, including source maps and custom assets.
     const source = fs.readFileSync(safePath(path.join(root, name)), 'utf8');
     checkPackedConfig(name, source);
+    if (name.endsWith('.json')) {
+      visitValues(JSON.parse(source), (keys, value) => {
+        if (credentialUrl(value) || credentialPath(keys, value)) throw new Blocked('PACKAGE_SECRET_REVIEW ' + name);
+      });
+    }
     if (
-      credentialUrl(source) ||
+      (!/\.(?:[cm]?js|json)$/i.test(name) && source.split(/\r?\n/).some(credentialUrl)) ||
       /BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY/.test(source) ||
-      [...source.matchAll(/["']?([\w.-]{1,120})["']?\s*[:=]\s*["']([^"'\n]+)["']/g)].some(([, key]) =>
-        sensitive.test(key)
+      [...source.matchAll(/["']?([\w.-]{1,120})["']?\s*[:=]\s*["']([^"'\n]+)["']/g)].some(([, key, value]) =>
+        credentialPath([key], value)
       )
     ) {
       throw new Blocked('PACKAGE_SECRET_REVIEW ' + name);
