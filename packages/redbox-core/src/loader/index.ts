@@ -524,7 +524,7 @@ export async function findAndRegisterHooks(appPath: string): Promise<HookRegistr
                     }
                     log.verbose(`Registered ${Object.keys(models).length} models from ${depName}`);
                 } else {
-                    log.warn(`Hook ${depName} has 'hasModels: true' but no 'registerRedboxModels' function`);
+                    log.error(`Hook ${depName} has 'hasModels: true' but no 'registerRedboxModels' function`);
                 }
             }
 
@@ -538,7 +538,7 @@ export async function findAndRegisterHooks(appPath: string): Promise<HookRegistr
                     Object.assign(hookPolicies, policies);
                     log.verbose(`Registered ${Object.keys(policies).length} policies from ${depName}`);
                 } else {
-                    log.warn(`Hook ${depName} has 'hasPolicies: true' but no 'registerRedboxPolicies' function`);
+                    log.error(`Hook ${depName} has 'hasPolicies: true' but no 'registerRedboxPolicies' function`);
                 }
             }
 
@@ -551,7 +551,7 @@ export async function findAndRegisterHooks(appPath: string): Promise<HookRegistr
                     hookBootstraps.push({ name: depName, module: depName });
                     log.verbose(`Registered bootstrap from ${depName}`);
                 } else {
-                    log.warn(`Hook ${depName} has 'hasBootstrap: true' but no 'registerRedboxBootstrap' function`);
+                    log.error(`Hook ${depName} has 'hasBootstrap: true' but no 'registerRedboxBootstrap' function`);
                 }
             }
 
@@ -564,7 +564,7 @@ export async function findAndRegisterHooks(appPath: string): Promise<HookRegistr
                     hookMigrations.push({ name: depName, module: depName });
                     log.verbose(`Registered migrations from ${depName}`);
                 } else {
-                    log.warn(`Hook ${depName} has 'hasMigrations: true' but no 'registerRedboxMigrations' function`);
+                    log.error(`Hook ${depName} has 'hasMigrations: true' but no 'registerRedboxMigrations' function`);
                 }
             }
 
@@ -577,7 +577,7 @@ export async function findAndRegisterHooks(appPath: string): Promise<HookRegistr
                     hookApiRoutes.push({ name: depName, module: depName });
                     log.verbose(`Registered api routes from ${depName}`);
                 } else {
-                    log.warn(`Hook ${depName} has 'hasApiRoutes: true' but no 'registerHookApiRoutes' function`);
+                    log.error(`Hook ${depName} has 'hasApiRoutes: true' but no 'registerHookApiRoutes' function`);
                 }
             }
 
@@ -593,7 +593,7 @@ export async function findAndRegisterHooks(appPath: string): Promise<HookRegistr
                     }
                     log.verbose(`Registered ${Object.keys(services).length} services from ${depName}`);
                 } else {
-                    log.warn(`Hook ${depName} has 'hasServices: true' but no 'registerRedboxServices' function`);
+                    log.error(`Hook ${depName} has 'hasServices: true' but no 'registerRedboxServices' function`);
                 }
             }
 
@@ -603,6 +603,10 @@ export async function findAndRegisterHooks(appPath: string): Promise<HookRegistr
                     registerRedboxControllers?: () => Record<string, unknown>;
                     registerRedboxWebserviceControllers?: () => Record<string, unknown>;
                 };
+                if (typeof hookModule.registerRedboxControllers !== 'function' &&
+                    typeof hookModule.registerRedboxWebserviceControllers !== 'function') {
+                    log.error(`Hook ${depName} has 'hasControllers: true' but neither 'registerRedboxControllers' nor 'registerRedboxWebserviceControllers' is a function`);
+                }
                 if (typeof hookModule.registerRedboxControllers === 'function') {
                     const controllers = hookModule.registerRedboxControllers();
                     for (const controllerName of Object.keys(controllers)) {
@@ -633,7 +637,7 @@ export async function findAndRegisterHooks(appPath: string): Promise<HookRegistr
                     }
                     log.verbose(`Registered ${Object.keys(formConfigs).length} form configs from ${depName}`);
                 } else {
-                    log.warn(`Hook ${depName} has 'hasFormConfigs: true' but no 'registerRedboxFormConfigs' function`);
+                    log.error(`Hook ${depName} has 'hasFormConfigs: true' but no 'registerRedboxFormConfigs' function`);
                 }
             }
         } catch (err) {
@@ -1123,7 +1127,7 @@ export async function findAndRegisterHookConfigs(appPath: string): Promise<HookC
                     hookConfigs.push({ name: depName, module: depName });
                     log.verbose(`Registered config from ${depName}`);
                 } else {
-                    log.warn(`Hook ${depName} has 'hasConfig: true' but no 'registerRedboxConfig' function`);
+                    log.error(`Hook ${depName} has 'hasConfig: true' but no 'registerRedboxConfig' function`);
                 }
             }
         } catch (err) {
