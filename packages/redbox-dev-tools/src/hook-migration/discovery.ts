@@ -5,12 +5,12 @@ import { literalText, memberPath, resolveLiteral } from './bindings';
 import { isBuiltin } from 'node:module';
 import { Input, hash, readJson } from './files';
 import { inspect, labels, formGraph, ModuleInfo } from './scanner';
-import { Config, dictionary, literals, mergeV4, object, resolveLocal, sensitive, visitValues } from './static-config';
+import { Config, Value, dictionary, literals, mergeV4, object, resolveLocal, sensitive, visitValues } from './static-config';
 import { findForbiddenHookDeps } from '../hook-dependencies';
 import { isExactVersion } from '../templates/hook-archetype';
 
-export interface Finding { file: string; code: string; line: number; subject?: string }
-export type Report = (file: string, code: string, line?: number, subject?: string) => void;
+export interface Finding { file: string; code: string; line: number; subject?: string; scope?: string[] }
+export type Report = (file: string, code: string, line?: number, subject?: string, scope?: string[]) => void;
 export interface Contribution {
   file: string;
   line: number;
@@ -19,6 +19,7 @@ export interface Contribution {
   subject: string;
   target?: string;
   registration?: string;
+  paths?: string[][];
   dependencies: string[];
 }
 
@@ -47,6 +48,23 @@ function groupFor(file: string) {
   if (/^(api|typescript)\/|^index\./.test(file)) return 'code';
   if (/package.*json$|Dockerfile|compose|^\./.test(file)) return 'packaging';
   return 'unclassified';
+}
+
+// A workflow, record type or form is registered by ID. Other configuration
+// can share an output module as long as its written paths do not overlap.
+function exportPaths(key: string, value: Value) {
+  if (object(value) && ['recordtype', 'workflow', 'dashboardtype', 'dashboardview', 'forms'].includes(key)) {
+    return Object.keys(value).filter(id => !id.startsWith('_')).map(id => key === 'forms' ? ['form', 'forms', id] : [key, id]);
+  }
+  const paths: string[][] = [];
+  visitValues(value, (parts, child) => {
+    if (key === 'form' && parts[0] === 'forms' && parts.length >= 2) {
+      if (parts.length === 2) paths.push([key, ...parts]);
+    } else if (!object(child) && !parts.some(part => /^\d+$/.test(part))) {
+      if (!parts.some(p => p.startsWith('_'))) paths.push([key, ...parts]);
+    }
+  });
+  return paths;
 }
 
 export function discover(root: string, inputs: Input[], report: Report, base = false) {
@@ -88,7 +106,7 @@ export function discover(root: string, inputs: Input[], report: Report, base = f
   const entryFile = base ? undefined : (readJson(path.join(root, 'package.json')).main ?? 'index.js').replace(/^\.\//, '');
   const mutations = new Map<string, Set<number>>();
   const imports = new Map<string, Set<string>>();
-  const defaults = ['form-config', 'config'];
+  const defaults = base ? ['config'] : ['form-config', 'config'];
   const directories: string[] = [];
   let explicitMerge = false;
   const config = dictionary();
@@ -102,6 +120,7 @@ export function discover(root: string, inputs: Input[], report: Report, base = f
     const group = file === entryFile ? 'code' : groupFor(file);
     const info = modules.get(file);
     const refs = new Set<string>();
+    const portalMerges = new Set<string>();
     const before = contributions.length;
     function add(subject: string, line = 1, endLine = line, target?: string, registration?: string) {
       contributions.push({ file, group, subject, line, endLine, target, registration, dependencies: [] });
@@ -145,6 +164,22 @@ export function discover(root: string, inputs: Input[], report: Report, base = f
             add('call.' + action, line, end);
             if (action === 'mergeHookConfig') {
               // mergeHookConfig(hookName, configMap, config_dirs, branded_dirs, dontMergeFields)
+              const call = node.expression;
+              if (ts.isPropertyAccessExpression(call) || ts.isElementAccessExpression(call)) {
+                let receiver = resolveLiteral(call.expression);
+                // Legacy hooks also declare the service with var at module scope.
+                if (ts.isIdentifier(receiver)) {
+                  const name = receiver.text;
+                  const declaration = ast.statements.filter(ts.isVariableStatement)
+                    .flatMap(s => [...s.declarationList.declarations]).find(d => d.name.getText() === name);
+                  if (declaration?.initializer) receiver = declaration.initializer;
+                }
+                if (ts.isCallExpression(receiver) && receiver.expression.getText() === 'require' && receiver.arguments[0]) {
+                  const ref = literalText(receiver.arguments[0]);
+                  if (ref && /^(?:\.\.\/)+api\/services\/ConfigService(?:\.js)?$/.test(ref) &&
+                      path.posix.join(path.posix.dirname(file), ref).startsWith('../')) portalMerges.add(ref);
+                }
+              }
               explicitMerge = true;
               const arg = node.arguments[2] && resolveLiteral(node.arguments[2]);
               if (!arg || arg.getText() === 'undefined') directories.push(...defaults);
@@ -201,7 +236,7 @@ export function discover(root: string, inputs: Input[], report: Report, base = f
             const children = imports.get(file) ?? new Set<string>();
             children.add(child);
             imports.set(file, children);
-          } else report(file, 'UNRESOLVED_IMPORT', 1, /^[\w./-]+$/.test(ref) ? ref : undefined);
+          } else if (!portalMerges.has(ref)) report(file, 'UNRESOLVED_IMPORT', 1, /^[\w./-]+$/.test(ref) ? ref : undefined);
         } else if (!isBuiltin(ref) && !packages.has(ref.split('/').slice(0, ref.startsWith('@') ? 2 : 1).join('/'))) {
           report(file, 'UNDECLARED_IMPORT', 1, /^[\w@./-]+$/.test(ref) ? ref : undefined);
         }
@@ -212,14 +247,16 @@ export function discover(root: string, inputs: Input[], report: Report, base = f
   }
   if (!explicitMerge) directories.push(...defaults);
   for (const file of files) {
-    if (!/^config\/(local|env\/[^/]+)\.(?:[cm]?js|json)$/.test(file)) continue;
+    if (!/^config\/(local|env\/.+)\.(?:[cm]?js|json)$/.test(file)) continue;
     const value = load(file);
     if (object(value)) environment.set(file, value);
   }
   for (const dir of directories) {
     // inventory() already visits sorted directory entries depth first, as walkDirSync did in v4.
     for (const file of files) {
-      if (!file.startsWith(dir + '/') || (base && file.startsWith('config/env/'))) continue;
+      if (!file.startsWith(dir + '/')) continue;
+      if (base && (/^config\/(?:env|locales)\//.test(file) || environment.has(file) ||
+          !/\.(?:js|json)$/.test(file) || file.split('/').some(part => part.startsWith('.')))) continue;
       order.push(file);
       const info = modules.get(file);
       if (!info && !file.endsWith('.json')) { report(file, 'UNSUPPORTED_CONFIG'); continue; }
@@ -235,7 +272,7 @@ export function discover(root: string, inputs: Input[], report: Report, base = f
         const target = forms ? 'src/form-config/index.ts' : valid ? 'src/config/' + key + '.ts' : undefined;
         const entry = contributions.find(c => c.file === file)!;
         contributions.push({ ...entry, group: 'config', subject: key, endLine: info ? info.ast.getLineAndCharacterOfPosition(info.ast.end).line + 1 : 1,
-          target, registration: forms ? 'FormConfigExports' : valid ? 'registerRedboxConfig' : undefined });
+          paths: exportPaths(key, exported[key]), target, registration: forms ? 'FormConfigExports' : valid ? 'registerRedboxConfig' : undefined });
       }
       visitValues(exported, (parts, value) => {
         if (['recordValidation.mode', 'enforceFormWritePolicy', 'appmode.refreshConfiguredDefinitions'].some(key => parts.join('.').endsWith(key))) {
@@ -269,7 +306,7 @@ export function discover(root: string, inputs: Input[], report: Report, base = f
       if (!id.startsWith('_') && !graph.targets.has(id)) graph.targets.set(id, new Set([file]));
     }
   }
-  return { contributions, dependencies, config, order, graph, layers, environment, production };
+  return { contributions, dependencies, config, order, graph, layers, environment, imports, entryFile };
 }
 
 export function fieldsOf(config: Config) {
@@ -299,33 +336,41 @@ export function fieldsOf(config: Config) {
   return fields;
 }
 
-export function checkReferences(config: Config, target: string, destinations: Input[], report: Report) {
+export function checkReferences(config: Config, target: string, destinations: Input[], report: Report, owned: Config) {
+  // V4 generated this form at runtime. The v5 core registry ships it directly.
+  const builtInForms = new Set(['generated-view-only', 'party-1.0-draft']);
+  if (object(owned.recordtype)) for (const id of Object.keys(owned.recordtype)) {
+    if (id.startsWith('_')) continue;
+    const record = object(config.recordtype) && config.recordtype[id];
+    if (!object(record) || typeof record.packageType !== 'string') report('config', 'MISSING_V4_DEFINITION', 1, id, ['recordtype', id]);
+    if (!object(config.workflow) || !config.workflow[id]) report('config', 'MISSING_V4_WORKFLOW', 1, id, ['recordtype', id]);
+  }
   const forms = object(config.form) ? config.form.forms : config.forms;
   if (object(config.workflow)) for (const id of Object.keys(config.workflow)) {
-    if (!object(config.recordtype) || !object(config.recordtype[id])) report('config', 'MISSING_V4_RECORDTYPE', 1, id);
+    if (!object(config.recordtype) || !object(config.recordtype[id])) report('config', 'MISSING_V4_RECORDTYPE', 1, id, ['workflow', id]);
   }
   visitValues(config, (keys, value) => {
     if (typeof value !== 'string') return;
     const key = keys.at(-1)!;
-    if (keys[0] === 'workflow' && ['form', 'formId', 'formName'].includes(key) && (!object(forms) || !(value in forms))) {
-      report('config', 'MISSING_V4_FORM', 1, value);
+    if (keys[0] === 'workflow' && ['form', 'formId', 'formName'].includes(key) && !builtInForms.has(value) && (!object(forms) || !(value in forms))) {
+      report('config', 'MISSING_V4_FORM', 1, value, keys);
     }
     if (key !== 'function' && key !== 'fnName') return;
     const match = /(?:^|\.)([\w$]+)\.([\w$]+)$/.exec(value);
-    if (!match) { report('config', 'DYNAMIC_REFERENCE', 1, keys.join('.')); return; }
+    if (!match) { report('config', 'DYNAMIC_REFERENCE', 1, keys.join('.'), keys); return; }
     const [, service, method] = match;
     const identity = service.toLowerCase();
     const local = destinations.find(i => i.hash && i.file.toLowerCase() === 'src/api/services/' + identity + '.ts');
     const registered = fs.readdirSync(path.join(coreRoot, 'services')).find(name => name.toLowerCase() === identity + '.js');
     if (!local && !registered) {
-      report('config', key === 'function' ? 'MISSING_TRIGGER' : 'MISSING_JOB', 1, service + '.' + method);
+      report('config', key === 'function' ? 'MISSING_TRIGGER' : 'MISSING_JOB', 1, service + '.' + method, keys);
       return;
     }
     const file = local ? path.join(target, local.file) : path.join(coreRoot, 'services', registered!);
     const code = fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : '';
     const exported = /_exportedMethods\s*=\s*\[([^\]]*)\]/.exec(code)?.[1] ?? '';
     if (!exported.split(/['"]/).includes(method) && !(code.includes('PopulateExportedMethods') && code.includes(method + '('))) {
-      report('config', key === 'function' ? 'MISSING_TRIGGER' : 'MISSING_JOB', 1, service + '.' + method);
+      report('config', key === 'function' ? 'MISSING_TRIGGER' : 'MISSING_JOB', 1, service + '.' + method, keys);
     }
   });
 }

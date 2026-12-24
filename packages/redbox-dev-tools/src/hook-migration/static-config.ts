@@ -2,7 +2,7 @@ import * as ts from 'typescript';
 import * as path from 'node:path';
 import { ModuleInfo } from './scanner';
 import { hash, readJson } from './files';
-import { literalText } from './bindings';
+import { literalText, memberPath } from './bindings';
 import { toPath } from 'lodash';
 
 export type Value = string | number | boolean | null | undefined | Value[] | Config;
@@ -35,7 +35,11 @@ export function literals(root: string, files: Set<string>, modules: Map<string, 
     if (!modules.has(file)) return undefined;
     const ast = modules.get(file)!.ast;
     const bindings = new Map<string, Value>();
-    let result: Value = dictionary();
+    const initial = dictionary();
+    const commonJS = dictionary();
+    commonJS.exports = initial;
+    bindings.set('module', commonJS);
+    bindings.set('exports', initial);
     function evaluate(node: ts.Expression): Value {
       if (ts.isParenthesizedExpression(node) || ts.isAsExpression(node)) return evaluate(node.expression);
       if (ts.isStringLiteralLike(node)) return node.text;
@@ -67,27 +71,49 @@ export function literals(root: string, files: Set<string>, modules: Map<string, 
       }
       return undefined;
     }
+    // Model only unconditional writes through known references. Keep aliases pointing
+    // at the same object, including the original exports after module.exports changes.
+    const handled = new Set<ts.Node>();
+    const unresolved = (node: ts.Node) => issue(file, 'DYNAMIC_WRITE', ast.getLineAndCharacterOfPosition(node.getStart()).line + 1);
+    function assign(left: ts.Expression, value: Value) {
+      if (ts.isIdentifier(left) && bindings.has(left.text) && left.text !== 'module') {
+        bindings.set(left.text, value);
+        return true;
+      }
+      if (!ts.isPropertyAccessExpression(left) && !ts.isElementAccessExpression(left)) return false;
+      const key = ts.isPropertyAccessExpression(left) ? left.name.text : literalText(left.argumentExpression);
+      const parent = evaluate(left.expression);
+      if (key === undefined || unsafe.has(key) || !parent || typeof parent !== 'object') return false;
+      if (Array.isArray(parent) && (!/^(0|[1-9]\d*)$/.test(key) || Number(key) > parent.length)) return false;
+      let cyclic = false;
+      visitValues(value, (_, child) => { if (child === parent) cyclic = true; });
+      if (cyclic) return false;
+      (parent as Config)[key] = value;
+      return true;
+    }
     for (const stmt of ast.statements) {
       if (ts.isVariableStatement(stmt)) for (const decl of stmt.declarationList.declarations) {
-        if (ts.isIdentifier(decl.name) && decl.initializer) bindings.set(decl.name.text, evaluate(decl.initializer));
+        if (ts.isIdentifier(decl.name)) bindings.set(decl.name.text, decl.initializer && evaluate(decl.initializer));
       }
       if (!ts.isExpressionStatement(stmt) || !ts.isBinaryExpression(stmt.expression)) continue;
       const { left, right, operatorToken } = stmt.expression;
-      if (operatorToken.kind !== ts.SyntaxKind.EqualsToken) continue;
-      const match = /^(?:module\.)?exports((?:\.[\w$]+)*)$/.exec(left.getText());
-      if (!match) continue;
-      if (!match[1]) result = evaluate(right);
-      else if (object(result)) {
-        const parts = match[1].slice(1).split('.');
-        if (parts.some(key => unsafe.has(key))) continue;
-        let dest: Config = result;
-        for (const key of parts.slice(0, -1)) {
-          if (!object(dest[key])) dest[key] = dictionary();
-          dest = dest[key] as Config;
-        }
-        dest[parts.at(-1)!] = evaluate(right);
-      }
+      if (operatorToken.kind === ts.SyntaxKind.EqualsToken && assign(left, evaluate(right))) handled.add(stmt.expression);
     }
+    function checkWrites(node: ts.Node) {
+      if (ts.isBinaryExpression(node) && node.operatorToken.kind >= ts.SyntaxKind.FirstAssignment &&
+          node.operatorToken.kind <= ts.SyntaxKind.LastAssignment && !handled.has(node)) unresolved(node);
+      if (ts.isDeleteExpression(node) || ts.isPostfixUnaryExpression(node) ||
+          (ts.isPrefixUnaryExpression(node) && [ts.SyntaxKind.PlusPlusToken, ts.SyntaxKind.MinusMinusToken].includes(node.operator))) unresolved(node);
+      if (ts.isCallExpression(node)) {
+        const method = memberPath(node.expression).at(-1);
+        if (method && /^(push|pop|shift|unshift|splice|sort|reverse|copyWithin|fill|set|unset|merge|assign|defineProperty|defineProperties)$/.test(method)) {
+          unresolved(node);
+        }
+      }
+      ts.forEachChild(node, checkWrites);
+    }
+    checkWrites(ast);
+    const result = commonJS.exports;
     cache.set(file, result);
     return result;
   }

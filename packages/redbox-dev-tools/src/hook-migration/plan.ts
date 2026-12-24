@@ -3,7 +3,7 @@ import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { toPath } from 'lodash';
 import { z } from 'zod';
-import { checkReferences, discover, fieldsOf, Finding, registryKeys, registryVersion, Report } from './discovery';
+import { checkReferences, Contribution, discover, fieldsOf, Finding, registryKeys, registryVersion, Report } from './discovery';
 import { hash, inventory, json, readJson, safePath, separate } from './files';
 import { comparison, dictionary, lookup, mergeV4, visitValues } from './static-config';
 import { isExactVersion, renderArchetype, resolveHookVersions, starterFile, starterHashes } from '../templates/hook-archetype';
@@ -51,6 +51,57 @@ function portalRelease(root: string, snapshot?: string): string | undefined {
   return typeof version === 'string' && version.startsWith('4.') && isExactVersion(version) ? version : undefined;
 }
 
+function portalImage(dockerfile: string) {
+  const versions = new Set<string>();
+  for (const line of dockerfile.replace(/\\\r?\n/g, ' ').split(/\r?\n/)) {
+    const image = /^\s*FROM\s+(?:--platform=\S+\s+)?(\S+)/i.exec(line)?.[1];
+    if (!image || !/redbox/i.test(image)) continue;
+    const tag = /:v?([\d]+\.[\d]+\.[\d]+(?:-[\w.-]+)?)(?:@sha256:[a-f0-9]+)?$/i.exec(image)?.[1];
+    if (!tag) return undefined;
+    versions.add(tag);
+  }
+  return versions.size === 1 ? [...versions][0] : undefined;
+}
+
+function overlaps(a: string[], b: string[]) {
+  return a.slice(0, Math.min(a.length, b.length)).every((part, i) => part === b[i]);
+}
+
+function dependenciesOf(file: string, imports: Map<string, Set<string>>) {
+  const seen = new Set<string>();
+  const pending = [file];
+  while (pending.length) {
+    const next = pending.pop()!;
+    if (seen.has(next)) continue;
+    seen.add(next);
+    pending.push(...(imports.get(next) ?? []));
+  }
+  return seen;
+}
+
+function collisions(items: Contribution[]) {
+  const groups = new Map<string, Set<string>>();
+  const byTarget = new Map<string, Contribution[]>();
+  for (const item of items) {
+    if (!item.target) continue;
+    const siblings = byTarget.get(item.target) ?? [];
+    for (const sibling of siblings) {
+      if (item.file === sibling.file) continue;
+      for (const left of item.paths ?? []) for (const right of sibling.paths ?? []) {
+        if (!overlaps(left, right)) continue;
+        const id = JSON.stringify(left.length <= right.length ? left : right);
+        const files = groups.get(id) ?? new Set<string>();
+        files.add(item.file);
+        files.add(sibling.file);
+        groups.set(id, files);
+      }
+    }
+    siblings.push(item);
+    byTarget.set(item.target, siblings);
+  }
+  return groups;
+}
+
 export function planMigration(options: PlanOptions) {
   const from = safePath(options.from), to = safePath(options.to), out = safePath(options.out);
   const base = options.v4Base && safePath(options.v4Base);
@@ -69,7 +120,7 @@ export function planMigration(options: PlanOptions) {
   if (!coreVersion || !isExactVersion(coreVersion)) throw Error('Expected exact target core version');
   const versions = resolveHookVersions(coreVersion);
   const findings: Finding[] = [];
-  const report: Report = (file, code, line = 1, subject) => findings.push({ file, code, line, subject });
+  const report: Report = (file, code, line = 1, subject, scope) => findings.push({ file, code, line, subject, scope });
   if (target.devDependencies?.['@researchdatabox/redbox-dev-tools'] !== versions.redboxDevToolsVersion) report('package.json', 'TEMPLATE_VERSION_UNKNOWN');
   if (registryVersion !== coreVersion) report('package.json', 'CORE_REGISTRY_VERSION_MISMATCH');
   if (source.sails.hookName && source.sails.hookName !== target.sails.hookName) report('package.json', 'HOOK_NAME_CHANGE');
@@ -78,6 +129,17 @@ export function planMigration(options: PlanOptions) {
   const recorded = destinations.some(i => i.file === starterFile && i.hash) ? readJson(path.join(to, starterFile)) : undefined;
   const data = discover(from, inputs, report);
   const effective = dictionary();
+  const formDependencies = new Map<string, Set<string>>();
+  function collectFormDependencies(source: typeof data, prefix: string) {
+    for (const [id, providers] of source.graph.targets) {
+      const files = formDependencies.get(id) ?? new Set<string>();
+      for (const provider of providers) {
+        for (const dependency of dependenciesOf(provider, source.imports)) files.add(prefix + dependency);
+      }
+      formDependencies.set(id, files);
+    }
+  }
+  collectFormDependencies(data, '');
   let baseHash: string | undefined;
   let baseVersion: string | undefined;
   if (base) {
@@ -85,16 +147,17 @@ export function planMigration(options: PlanOptions) {
     baseHash = hash(json(baseInputs));
     baseVersion = portalRelease(base, options.v4BaseVersion);
     const docker = inputs.find(i => i.file === 'Dockerfile' && i.hash);
-    const image = docker && /FROM\s+[^\s]*redbox[^\s]*:v?(\d+\.\d+\.\d+(?:-[\w.-]+)?)/i.exec(fs.readFileSync(path.join(from, docker.file), 'utf8'))?.[1];
+    const image = docker && portalImage(fs.readFileSync(path.join(from, docker.file), 'utf8'));
     if (!baseVersion || !/^4\./.test(baseVersion) || image !== baseVersion) report('Dockerfile', image && baseVersion ? 'BASE_VERSION_MISMATCH' : 'BASE_VERSION_UNKNOWN');
     const legacy = discover(base, baseInputs, (file, code, line, subject) => report('base/' + file, code, line, subject), true);
     if (image === baseVersion && baseVersion?.startsWith('4.')) {
+      collectFormDependencies(legacy, 'base/');
       mergeV4(effective, legacy.config);
       for (const [file, override] of legacy.environment) {
         visitValues(override, (keys, value) => {
           if (value && typeof value === 'object') return;
           const current = lookup(data.config, keys);
-          if (current !== undefined) report('base/' + file, 'OVERRIDE_FLIPPED', 1, keys.join('.'));
+          if (current !== undefined) report('base/' + file, 'OVERRIDE_FLIPPED', 1, keys.join('.'), keys);
         });
       }
     }
@@ -104,7 +167,7 @@ export function planMigration(options: PlanOptions) {
     if (!/^sails_[\w]+$/.test(name)) throw Error('Expected sails_* names only, without values');
     const parts = name.slice(6).split('__').join('.').toLowerCase();
     visitValues(data.config, keys => {
-      if (keys.join('.').toLowerCase() === parts) report('config', 'OVERRIDE_FLIPPED', 1, keys.join('.'));
+      if (keys.join('.').toLowerCase() === parts) report('config', 'OVERRIDE_FLIPPED', 1, keys.join('.'), keys);
     });
   }
   // Replay the individual files against the base. Directives have already been consumed in data.config.
@@ -113,7 +176,7 @@ export function planMigration(options: PlanOptions) {
     const current = lookup(effective, toPath(finding.subject!));
     if (current === undefined) report(finding.file, 'MISSING_V4_DEPENDENCY', finding.line, finding.subject);
   }
-  checkReferences(effective, to, destinations, report);
+  checkReferences(effective, to, destinations, report, data.config);
   const registrations = Array.from(data.graph.targets, ([id, files]) => {
     const dependencies = new Set<string>();
     const pending = [...files];
@@ -153,27 +216,42 @@ export function planMigration(options: PlanOptions) {
     if (conflict) report(file, 'DESTINATION_CONFLICT');
     operations.push({ file, action: conflict ? 'conflict' : 'create', group: file.startsWith('src/form-config/') ? 'forms' : 'config' });
   }
-  const competitors = new Map<string, Set<string>>();
-  for (const item of data.contributions) if (item.target) {
-    const files = competitors.get(item.target) ?? new Set<string>();
-    files.add(item.file);
-    competitors.set(item.target, files);
+  const competitors = collisions(data.contributions);
+  for (const id of competitors.keys()) {
+    const scope: string[] = JSON.parse(id);
+    report('config', 'COLLISION_REVIEW', 1, scope.join('.'), scope);
   }
-  for (const [target, files] of competitors) if (files.size > 1) report(target, 'COLLISION_REVIEW');
   const occurrences = new Map<string, number>();
   const contributions = data.contributions.map((item, order) => {
     const identity = json([item.file, item.subject]);
     const occurrence = occurrences.get(identity) ?? 0;
     occurrences.set(identity, occurrence + 1);
     const id = hash(identity + occurrence).slice(0, 20);
+    const related = dependenciesOf(item.file, data.imports);
+    const includeForm = (id: string) => {
+      for (const dep of formDependencies.get(id) ?? []) related.add(dep);
+    };
+    for (const [root, id, form] of item.paths ?? []) {
+      if (root === 'form' && id === 'forms') includeForm(form);
+      if (root === 'workflow' || root === 'recordtype') {
+        visitValues(lookup(effective, ['workflow', id]), (keys, value) => {
+          if (typeof value === 'string' && ['form', 'formId', 'formName'].includes(keys.at(-1)!)) includeForm(value);
+        });
+      }
+    }
     const reasons = findings.filter(f => {
+      if (f.scope) return item.paths?.some(parts => overlaps(parts, f.scope!));
       if (f.file === item.file || f.file === item.target) return true;
-      if (!['config', 'forms'].includes(item.group)) return false;
-      if (f.code === 'OVERRIDE_FLIPPED') return f.subject?.split('.')[0] === item.subject;
-      if (f.file === 'config' || f.code.startsWith('BASE_') || f.code === 'FORM_TARGET_UNKNOWN') return true;
-      return data.production.has(f.file) && /^(?:DYNAMIC_|MISSING_|UNRESOLVED_|UNDECLARED_IMPORT|UNSUPPORTED_CONFIG|CUSTOM_MERGE_REVIEW|MERGE_ORDER_UNKNOWN|parse|dynamicRequire)/.test(f.code);
+      if (!item.registration) return false;
+      if (f.code.startsWith('BASE_')) return true;
+      if (f.file === data.entryFile && ['CUSTOM_MERGE_REVIEW', 'MERGE_ORDER_UNKNOWN'].includes(f.code)) return true;
+      if (f.code === 'FORM_TARGET_UNKNOWN') {
+        if (f.file === data.entryFile) return ['form', 'forms', 'workflow'].includes(item.subject);
+        return related.has(f.file);
+      }
+      return related.has(f.file) && /^(?:DYNAMIC_|MISSING_|UNRESOLVED_|UNDECLARED_IMPORT|UNSUPPORTED_CONFIG|parse|dynamicRequire|SECRET_REVIEW)/.test(f.code);
     }).map(f => f.code);
-    return { ...item, id, order, evidence: hash(json([fingerprint, item])), reasons,
+    return { ...item, id, order, evidence: hash(json([fingerprint, item])), reasons: [...new Set(reasons)],
       action: reasons.length ? 'review' : item.target ? 'propose' : 'manual review',
       check: item.registration ? 'Compare effective registration with v4' : 'Verify retained behaviour' };
   });
@@ -193,10 +271,13 @@ export function planMigration(options: PlanOptions) {
       throw Error('Decision does not match inventory');
     }
     if (choice.action === 'select') {
-      const group = item.target && competitors.get(item.target);
-      if (!item.target || !group || group.size < 2 || !group.has(choice.source)) throw Error('No matching collision');
-      if (winners.has(item.target) && winners.get(item.target) !== choice.source) throw Error('Contradictory collision decisions');
-      winners.set(item.target, choice.source);
+      const groups = [...competitors].filter(([key, files]) => files.has(item.file) && files.has(choice.source) &&
+        item.paths?.some(parts => overlaps(parts, JSON.parse(key))));
+      if (!groups.length) throw Error('No matching collision');
+      for (const [key] of groups) {
+        if (winners.has(key) && winners.get(key) !== choice.source) throw Error('Contradictory collision decisions');
+        winners.set(key, choice.source);
+      }
     }
     const stale = item.evidence !== evidence;
     if (stale) report(item.file, 'STALE_DECISION', item.line);

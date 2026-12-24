@@ -264,4 +264,93 @@ describe('migrate-hook plan', function () {
     save(choices);
     assert.equal(planMigration(options()).plan.decisions.length, 2);
   });
+
+  it('tracks bracket writes, assigned hooks and unresolved conditional writes through aliases', () => {
+    write('old/index.js', 'module.exports = {};');
+    write('old/legacy-form-config/draft.js', `
+      const replacement={class:'TextField', definition:{name:'replacement'}};
+      module.exports={fields:[{name:'old'}]};
+      module.exports.fields[0] = replacement;`);
+    write('old/config/rdmp-recordtype.js', `
+      const rdmp={packageType:'rdmp'};
+      rdmp.hooks=[{function:'RemovedService.trigger'}];
+      exports.recordtype={rdmp};`);
+    const { plan } = planMigration(options());
+    assert.deepEqual(plan.fields.filter(f => f.form === 'draft').map(f => f.path), ['replacement']);
+    assert(plan.findings.some(f => f.code === 'MISSING_TRIGGER' && f.subject === 'RemovedService.trigger'));
+    assert(plan.contributions.find(c => c.subject === 'recordtype')!.reasons.includes('MISSING_TRIGGER'));
+    fs.appendFileSync(file('old/legacy-form-config/draft.js'), 'const alias=module.exports; if(active) alias.fields[index]=extra;');
+    const item = planMigration(options()).plan.contributions.find(c => c.subject === 'form')!;
+    assert.equal(item.action, 'review');
+    assert(item.reasons.includes('DYNAMIC_WRITE'));
+  });
+
+  it('requires inherited record type and workflow evidence for a searchFilter patch', () => {
+    write('old/index.js', 'module.exports = {};');
+    write('old/config/rdmp-workflow.js', 'exports.workflow={};');
+    write('old/config/rdmp-recordtype.js', 'exports.recordtype={rdmp:{searchFilters:[]}};');
+    const record = () => planMigration(options()).plan.contributions.find(c => c.subject === 'recordtype')!;
+    const missing = record();
+    assert(missing.reasons.includes('MISSING_V4_DEFINITION'));
+    assert(missing.reasons.includes('MISSING_V4_WORKFLOW'));
+    assert.equal(missing.action, 'review');
+    write('base/config/inherited.js', "exports.recordtype={rdmp:{packageType:'rdmp'}}; exports.workflow={rdmp:{draft:{config:{form:'generated-view-only'}}}};");
+    assert.equal(record().action, 'propose');
+    assert(!planMigration(options()).plan.findings.some(f => f.code === 'MISSING_V4_FORM'));
+  });
+
+  it('loads Sails config roots separately from locales, form dependencies and environment directories', () => {
+    write('old/index.js', 'module.exports = {};');
+    write('old/config/settings.js', 'exports.appmode={bootstrapAlways:true};');
+    write('base/config/locales/en.json', '{"Welcome":"Hello","A brand new app.":"test"}');
+    write('base/form-config/sample.js', "module.exports={fields:[{class:'TextField',definition:{name:'test'}}]};");
+    write('base/config/form.js', "exports.form={forms:{sample:require('../form-config/sample')}};");
+    write('base/config/env/production/appmode.js', 'exports.appmode={bootstrapAlways:false};');
+    const { plan } = planMigration(options());
+    assert(plan.knownConfig['form.forms.sample.fields.0.class']);
+    for (const key of ['Welcome', 'A brand new app.', 'fields.0.class']) assert(!plan.knownConfig[key]);
+    assert(plan.findings.some(f => f.code === 'OVERRIDE_FLIPPED' && f.file === 'base/config/env/production/appmode.js'));
+    assert(plan.contributions.find(c => c.subject === 'appmode')!.reasons.includes('OVERRIDE_FLIPPED'));
+  });
+
+  it('isolates unrelated base form mutations from a standalone appmode proposal', () => {
+    write('old/index.js', 'module.exports={};');
+    write('old/config/settings.js', 'exports.appmode={bootstrapAlways:false};');
+    write('base/config/form.js', "exports.form={forms:{sample:require('../form-config/sample')}};");
+    write('base/form-config/sample.js', 'const form={fields:[]}; form.fields.push(extra); module.exports=form;');
+    const { plan } = planMigration(options());
+    assert(plan.findings.some(f => f.code === 'FORM_TARGET_UNKNOWN' && f.file.startsWith('base/')));
+    assert.equal(plan.contributions.find(c => c.subject === 'appmode')!.action, 'propose');
+    write('old/config/rdmp-workflow.js', "exports.workflow={rdmp:[{form:'sample'}]};");
+    const updated = planMigration(options()).plan;
+    assert(updated.contributions.find(c => c.subject === 'workflow')!.reasons.includes('FORM_TARGET_UNKNOWN'));
+    assert.equal(updated.contributions.find(c => c.subject === 'appmode')!.action, 'propose');
+  });
+
+  it('aggregates disjoint registrations and rejects a winner across independent workflow IDs', () => {
+    write('old/config/other.js', 'exports.workflow={dataRecord:[]};');
+    const { plan } = planMigration(options());
+    assert(!plan.findings.some(f => f.code === 'COLLISION_REVIEW'));
+    const { id, evidence } = plan.contributions.find(c => c.subject === 'workflow')!;
+    write('review/decisions.json', JSON.stringify({ version: 1, decisions: [
+      { id, evidence, choice: { action: 'select', source: 'config/other.js' } },
+    ] }));
+    assert.throws(() => planMigration(options()), /collision/);
+  });
+
+  it('recognises the legacy portal ConfigService merge only for the expected service receiver', () => {
+    write('old/index.js', `var svc=require('../../api/services/ConfigService');
+      svc.mergeHookConfig('client',sails.config); require('../../api/services/OtherService');`);
+    const { plan } = planMigration(options());
+    assert.deepEqual(plan.findings.filter(f => f.code === 'UNRESOLVED_IMPORT').map(f => f.subject), ['../../api/services/OtherService']);
+    write('old/index.js', "const svc=require('../../api/services/ConfigService'); other.mergeHookConfig('client');");
+    assert(planMigration(options()).plan.findings.some(f => f.code === 'UNRESOLVED_IMPORT'));
+  });
+
+  it('checks only active Dockerfile instructions and rejects conflicting portal images', () => {
+    write('old/Dockerfile', '# FROM example/redbox-portal:4.6.1\nFROM example/redbox-portal:4.5.1');
+    assert(planMigration(options()).plan.findings.some(f => f.code === 'BASE_VERSION_MISMATCH'));
+    write('old/Dockerfile', 'FROM --platform=linux/amd64 example/redbox-portal:4.6.1 AS build\nFROM example/redbox-portal:4.5.1');
+    assert(planMigration(options()).plan.findings.some(f => f.code === 'BASE_VERSION_UNKNOWN'));
+  });
 });
