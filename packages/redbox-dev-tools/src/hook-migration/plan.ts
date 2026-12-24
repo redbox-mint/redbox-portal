@@ -4,7 +4,7 @@ import * as path from 'node:path';
 import { toPath } from 'lodash';
 import { z } from 'zod';
 import { builtInForms, checkReferences, Contribution, discover, fieldsOf, Finding, registryKeys, registryVersion, Report } from './discovery';
-import { transitionForms } from './references';
+import { hasStage, transitionForms } from './references';
 import { hash, inventory, json, readJson, safePath, separate } from './files';
 import { comparison, dictionary, lookup, mergeV4, object, visitValues } from './static-config';
 import { isExactVersion, renderArchetype, resolveHookVersions, starterFile, starterHashes } from '../templates/hook-archetype';
@@ -196,6 +196,12 @@ export function planMigration(options: PlanOptions) {
     if (current === undefined) report(finding.file, 'MISSING_V4_DEPENDENCY', finding.line, finding.subject);
   }
   checkReferences(effective, to, destinations, report, data.config);
+  const owners = new Map<string, Set<string>>();
+  function own(form: string, owner: string) {
+    const types = owners.get(form) ?? new Set<string>();
+    types.add(owner);
+    owners.set(form, types);
+  }
   const required = new Map<string, string[]>();
   const ownedTypes = new Set<string>();
   for (const registry of [data.config.recordtype, data.config.workflow]) {
@@ -204,6 +210,7 @@ export function planMigration(options: PlanOptions) {
   visitValues(effective.workflow, (keys, value) => {
     if (typeof value !== 'string' || !['form', 'formId', 'formName'].includes(keys.at(-1)!)) return;
     if (!ownedTypes.has(keys[0]) && !data.graph.targets.has(value)) return;
+    own(value, keys[0]);
     const steps = required.get(value) ?? [];
     steps.push(keys.slice(0, -1).join('.'));
     required.set(value, steps);
@@ -211,6 +218,7 @@ export function planMigration(options: PlanOptions) {
   const transitions = new Map<string, Set<string>>();
   transitionForms(effective, (owner, form, path) => {
     if (!ownedTypes.has(owner)) return;
+    own(form, owner);
     const forms = transitions.get(owner) ?? new Set<string>();
     forms.add(form);
     transitions.set(owner, forms);
@@ -241,6 +249,15 @@ export function planMigration(options: PlanOptions) {
   }
   const registeredIds = new Set(registrations.map(r => r.id));
   const fields = fieldsOf(effective).filter(field => registeredIds.has(field.form));
+  for (const { form, targetStep } of fields) {
+    if (!targetStep) continue;
+    for (const owner of owners.get(form) ?? []) {
+      if (hasStage(lookup(effective, ['workflow', owner]), targetStep)) continue;
+      for (const scope of [['form', 'forms', form], ['workflow', owner], ['recordtype', owner]]) {
+        report('config', 'MISSING_V4_STAGE', 1, targetStep, scope);
+      }
+    }
+  }
   const fingerprint = hash(json({ versions, registryVersion, inputs, destinations, baseHash, baseVersion, envNames }));
   const targets = new Set(data.contributions.map(c => c.target).filter((t): t is string => !!t));
   // The standard registry imports the example draft. Always update both sides
@@ -302,6 +319,11 @@ export function planMigration(options: PlanOptions) {
     }
     const reasons = findings.filter(f => {
       if (f.scope) {
+        if (f.code === 'DYNAMIC_WRITE') {
+          if (!data.production.has(f.file)) return false;
+          if (!f.scope.length) return !!item.registration;
+          if (['form', 'forms'].includes(f.scope[0])) return ['form', 'forms', 'workflow', 'recordtype'].includes(item.subject);
+        }
         if (f.code === 'OVERRIDE_FLIPPED' && item.replacedPaths?.some(parts => overlaps(parts, f.scope!))) return true;
         return item.paths?.some(parts => overlaps(parts, f.scope!));
       }

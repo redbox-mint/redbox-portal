@@ -2,7 +2,8 @@ import * as ts from 'typescript';
 import * as path from 'node:path';
 import { ModuleInfo } from './scanner';
 import { hash, readJson } from './files';
-import { literalText, memberPath } from './bindings';
+import { literalText } from './bindings';
+import { writesOf } from './writes';
 import { merge, toPath } from 'lodash';
 
 export type Value = string | number | boolean | null | undefined | Value[] | Config;
@@ -133,35 +134,11 @@ export function literals(root: string, files: Set<string>, modules: Map<string, 
       const { left, right, operatorToken } = stmt.expression;
       if (operatorToken.kind === ts.SyntaxKind.EqualsToken && assign(left, evaluate(right))) handled.add(stmt.expression);
     }
-    function referencesBinding(node: ts.Expression): boolean {
-      if (ts.isIdentifier(node)) return bindings.has(node.text);
-      if (ts.isPropertyAccessExpression(node) || ts.isElementAccessExpression(node) ||
-          ts.isParenthesizedExpression(node) || ts.isAsExpression(node) || ts.isSpreadElement(node)) {
-        return referencesBinding(node.expression);
-      }
-      if (ts.isArrayLiteralExpression(node)) return node.elements.some(referencesBinding);
-      if (ts.isObjectLiteralExpression(node)) return node.properties.some(p =>
-        ts.isPropertyAssignment(p) ? referencesBinding(p.initializer) :
-          ts.isShorthandPropertyAssignment(p) ? referencesBinding(p.name) :
-            ts.isSpreadAssignment(p) && referencesBinding(p.expression));
-      return ts.isCallExpression(node) && node.expression.getText() === 'require';
+    for (const write of writesOf(ast)) {
+      if (handled.has(write.node)) continue;
+      if (!ts.isCallExpression(write.node) || write.mutator || write.imports.size || write.config.size ||
+          [...write.names].some(name => bindings.has(name))) unresolved(write.node);
     }
-    function checkWrites(node: ts.Node) {
-      if (ts.isBinaryExpression(node) && node.operatorToken.kind >= ts.SyntaxKind.FirstAssignment &&
-          node.operatorToken.kind <= ts.SyntaxKind.LastAssignment && !handled.has(node)) unresolved(node);
-      if (ts.isDeleteExpression(node) || ts.isPostfixUnaryExpression(node) ||
-          (ts.isPrefixUnaryExpression(node) && [ts.SyntaxKind.PlusPlusToken, ts.SyntaxKind.MinusMinusToken].includes(node.operator))) unresolved(node);
-      if (ts.isCallExpression(node)) {
-        const method = memberPath(node.expression).at(-1);
-        const pure = ['require', 'Array.isArray', 'Object.keys', '_.cloneDeep', '_.concat', '_.clone', '_.get', '_.has'].includes(node.expression.getText());
-        const mutator = method && /^(push|pop|shift|unshift|splice|sort|reverse|copyWithin|fill|set|unset|merge|mergeWith|remove|assign|defineProperty|defineProperties)$/.test(method);
-        const receiver = ts.isPropertyAccessExpression(node.expression) || ts.isElementAccessExpression(node.expression)
-          ? node.expression.expression : undefined;
-        if (!pure && (mutator || node.arguments.some(referencesBinding) || (receiver && referencesBinding(receiver)))) unresolved(node);
-      }
-      ts.forEachChild(node, checkWrites);
-    }
-    checkWrites(ast);
     const result = commonJS.exports;
     cache.set(file, result);
     return result;

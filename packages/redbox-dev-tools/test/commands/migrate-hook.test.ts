@@ -486,9 +486,8 @@ describe('migrate-hook plan', function () {
         write('old/index.js', start + reassignment + '_.merge(draft,patch);');
         const { plan } = planMigration(options());
         assert(plan.contributions.find(c => c.subject === 'form')!.reasons.includes('DYNAMIC_WRITE'));
-        const finding = plan.findings.find(f => f.file === 'index.js' && f.code === 'DYNAMIC_WRITE');
-        assert(finding);
-        assert.equal(finding.subject, reassignment ? undefined : 'legacy-form-config/draft.js');
+        const sources = plan.findings.filter(f => f.file === 'index.js' && f.code === 'DYNAMIC_WRITE').map(f => f.subject);
+        assert.deepEqual(sources, reassignment ? ['legacy-form-config/draft.js', 'legacy-form-config/review.js'] : ['legacy-form-config/draft.js']);
       }
     });
   }
@@ -572,5 +571,58 @@ describe('migrate-hook plan', function () {
     ]};`);
     const { plan } = planMigration(options());
     assert.deepEqual(plan.fields.filter(f => f.form === 'draft').map(f => f.path), ['group','title']);
+  });
+
+  for (const edit of [
+    'const [title]=header; title.definition.name="clientTitle"',
+    'const [{definition: nested}]=header; nested.count++',
+    'let items=header; if (flag) items=[]; items.push(extra)',
+    'var title; [title]=header; delete title.definition.required',
+    'const [first]=header; helper({field:first})',
+    'for (const {definition} of header) definition.name="clientTitle"',
+  ]) {
+    it('follows possible shared roots through ' + edit, () => {
+      write('old/index.js', "require('./startup/patch');");
+      write('old/startup/patch.js', "const header=require('../legacy-form-config/header');" + edit);
+      write('old/legacy-form-config/header.js', "module.exports=[{definition:{name:'title'}}];");
+      write('old/legacy-form-config/draft.js', "module.exports={fields:require('./header')};");
+      const { plan } = planMigration(options());
+      assert(plan.findings.some(f => f.file === 'startup/patch.js' && f.code === 'DYNAMIC_WRITE' && f.subject === 'legacy-form-config/header.js'));
+      assert(plan.contributions.find(c => c.subject === 'form')!.reasons.includes('DYNAMIC_WRITE'));
+    });
+  }
+
+  it('blocks a post-merge deletion on the live form registry', () => {
+    write('old/index.js', "ConfigService.mergeHookConfig('client', sails.config); delete sails.config.form.forms.draft.fields[0].definition.required;");
+    const { plan } = planMigration(options());
+    for (const subject of ['form', 'workflow']) {
+      assert(plan.contributions.find(c => c.subject === subject)!.reasons.includes('DYNAMIC_WRITE'));
+    }
+    assert(!plan.contributions.find(c => c.subject === 'appmode')!.reasons.includes('DYNAMIC_WRITE'));
+  });
+
+  it('validates a shared footer button against each owning workflow', () => {
+    write('old/index.js', 'module.exports={};');
+    write('old/legacy-form-config/draft.js', "module.exports={fields:[{definition:{fields:[{class:'SaveButton',definition:{targetStep:'queued'}}]}}]};");
+    write('old/config/rdmp-workflow.js', "exports.workflow={rdmp:{draft:{starting:true,form:'draft'}},other:{draft:{form:'draft'},queued:{form:'review'}}};");
+    const { plan } = planMigration(options());
+    assert(plan.contributions.find(c => c.subject === 'form')!.reasons.includes('MISSING_V4_STAGE'));
+    assert(plan.contributions.find(c => c.subject === 'workflow')!.reasons.includes('MISSING_V4_STAGE'));
+    assert(plan.findings.some(f => f.subject === 'queued' && f.scope?.[1] === 'rdmp'));
+    assert(!plan.findings.some(f => f.subject === 'queued' && f.scope?.[1] === 'other'));
+    write('base/config/queued.js', "exports.workflow={rdmp:{queued:{form:'review'}}};");
+    assert(!planMigration(options()).plan.findings.some(f => f.subject === 'queued'));
+  });
+
+  it('keeps conditional validators separate from unconditional rules', () => {
+    write('old/legacy-form-config/draft.js', `module.exports={fields:[
+      {definition:{name:'contributor',activeValidators:{email:['required','email']}}},
+      {definition:{name:'date',requiredIfHasValue:['startDate','endDate'],validators:['date']}}
+    ]};`);
+    const fields = planMigration(options()).plan.fields.filter(f => f.form === 'draft');
+    assert.deepEqual(fields[0].activeValidators, {email:['required','email']});
+    assert.deepEqual(fields[0].validators, []);
+    assert.deepEqual(fields[1].requiredIfHasValue, ['startDate','endDate']);
+    assert.deepEqual(fields[1].validators, ['date']);
   });
 });

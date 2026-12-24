@@ -26,9 +26,6 @@ function writtenNames(scope: ts.Node): Set<string> {
   return names;
 }
 
-export function ambiguousBinding(node: ts.Identifier) {
-  return writtenNames(node.getSourceFile()).has(node.text);
-}
 
 // Follow lexical aliases only when they have a single known initializer.
 export function resolveLiteral(node: ts.Expression, seen = new Set<ts.Node>()): ts.Expression {

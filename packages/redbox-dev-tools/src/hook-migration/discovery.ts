@@ -1,7 +1,8 @@
 import * as ts from 'typescript';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
-import { ambiguousBinding, literalText, memberPath, resolveLiteral } from './bindings';
+import { writesOf } from './writes';
+import { literalText, memberPath, resolveLiteral } from './bindings';
 import { checkRegistryReferences } from './references';
 import { isBuiltin } from 'node:module';
 import { Input, hash, readJson } from './files';
@@ -156,22 +157,16 @@ export function discover(root: string, inputs: Input[], report: Report, base = f
         lines.add(line);
         mutations.set(file, lines);
       }
-      function importedWrite(expression: ts.Expression, line: number) {
-        let source = resolveLiteral(expression);
-        const seen = new Set<ts.Expression>();
-        while (ts.isPropertyAccessExpression(source) || ts.isElementAccessExpression(source)) {
-          if (seen.has(source)) return;
-          seen.add(source);
-          source = resolveLiteral(source.expression);
+      for (const write of writesOf(ast)) {
+        const line = lineAt(write.node.getStart());
+        if (write.fields) mutation(line);
+        for (const ref of write.imports) {
+          const child = ref.startsWith('.') && resolveLocal(files, file, ref);
+          if (child) report(file, 'DYNAMIC_WRITE', line, child);
         }
-        if (ts.isIdentifier(source) && ambiguousBinding(source)) {
-          if (entry) report(file, 'DYNAMIC_WRITE', line);
-          return;
+        for (const key of write.config) {
+          report(file, 'DYNAMIC_WRITE', line, undefined, key ? [key] : []);
         }
-        if (!ts.isCallExpression(source) || source.expression.getText() !== 'require' || !source.arguments[0]) return;
-        const ref = literalText(source.arguments[0]);
-        const child = ref?.startsWith('.') && resolveLocal(files, file, ref);
-        if (child) report(file, 'DYNAMIC_WRITE', line, child);
       }
       function visit(node: ts.Node) {
         const line = lineAt(node.getStart());
@@ -188,19 +183,6 @@ export function discover(root: string, inputs: Input[], report: Report, base = f
           }
           const parts = memberPath(node.expression);
           const method = parts.at(-1);
-          if (method !== 'require' && method !== 'mergeHookConfig') {
-            const fieldPath = (keys: (string | undefined)[]) => keys.some(key => key === 'forms' || key === 'fields');
-            if (fieldPath(parts) || node.arguments.some(arg => fieldPath(memberPath(arg))) ||
-                (node.arguments[1] && /\b(forms|fields)\b/.test(literalText(node.arguments[1]) ?? ''))) mutation(line);
-          }
-          // Imported objects are shared by all consumers through the CommonJS cache.
-          // Both passing a fragment and invoking its methods can change registrations.
-          if (!['require', 'Array.isArray', 'Object.keys', '_.clone', '_.cloneDeep', '_.concat', '_.get', '_.has'].includes(callee) && method !== 'mergeHookConfig') {
-            for (const arg of node.arguments) importedWrite(arg, line);
-            if (ts.isPropertyAccessExpression(node.expression) || ts.isElementAccessExpression(node.expression)) {
-              importedWrite(node.expression.expression, line);
-            }
-          }
           if (entry) {
             const action = method && /^[a-zA-Z0-9_]+$/.test(method) ? method : 'dynamic';
             add('call.' + action, line, end);
@@ -235,15 +217,10 @@ export function discover(root: string, inputs: Input[], report: Report, base = f
           }
         }
         if (ts.isBinaryExpression(node) && node.operatorToken.kind >= ts.SyntaxKind.FirstAssignment && node.operatorToken.kind <= ts.SyntaxKind.LastAssignment) {
-          if (!ts.isIdentifier(node.left)) importedWrite(node.left, line);
           const keys = memberPath(node.left);
           if (entry) add('assignment', line, end);
-          if (keys.some(key => key === 'forms' || key === 'fields') && !['exports', 'module'].includes(keys[0] ?? '')) mutation(line);
           if (keys.some(key => key && sensitive.test(key))) report(file, 'SECRET_REVIEW', line);
         }
-        if (ts.isDeleteExpression(node)) importedWrite(node.expression, line);
-        if ((ts.isPrefixUnaryExpression(node) || ts.isPostfixUnaryExpression(node)) &&
-            [ts.SyntaxKind.PlusPlusToken, ts.SyntaxKind.MinusMinusToken].includes(node.operator)) importedWrite(node.operand, line);
         if (ts.isPropertyAssignment(node) || ts.isShorthandPropertyAssignment(node) || ts.isMethodDeclaration(node)) {
           const name = ts.isComputedPropertyName(node.name) ? literalText(node.name.expression) : node.name.getText().replace(/^['"]|['"]$/g, '');
           if (name && sensitive.test(name)) report(file, 'SECRET_REVIEW', line);
@@ -355,6 +332,7 @@ export function discover(root: string, inputs: Input[], report: Report, base = f
 
 export function fieldsOf(config: Config) {
   const fields: { form: string; path?: string; component?: string; shape: string; validators: string[];
+    activeValidators?: Record<string, string[]>; requiredIfHasValue?: string[]; targetStep?: string;
     options?: string; mapping: string }[] = [];
   const forms = object(config.form) ? config.form.forms : config.forms;
   function walk(form: string, controls: Value) {
@@ -368,12 +346,18 @@ export function fieldsOf(config: Config) {
       const name = definition.name ?? definition.path ?? definition.fieldName;
       const component = typeof field.class === 'string' ? field.class : undefined;
       const validators = definition.validators ?? definition.validation ?? field.validators;
-      const rules = Array.isArray(validators) ? validators.map(v => object(v) && typeof v.name === 'string' ? v.name : 'pending')
+      const rules = Array.isArray(validators) ? validators.map(v => typeof v === 'string' ? v : object(v) && typeof v.name === 'string' ? v.name : 'pending')
         : object(validators) ? Object.keys(validators) : [];
       if (definition.required === true && !rules.includes('required')) rules.push('required');
       fields.push({ form, path: typeof name === 'string' ? name : undefined, component,
         shape: component?.startsWith('Repeatable') ? 'array' : /^(TextField|TextArea)$/.test(component ?? '') ? 'string' : 'unknown',
         validators: rules,
+        activeValidators: object(definition.activeValidators) ? Object.fromEntries(
+          Object.entries(definition.activeValidators).map(([scope, names]) => [scope,
+            Array.isArray(names) ? names.map(name => typeof name === 'string' ? name : 'pending') : ['pending']])) : undefined,
+        requiredIfHasValue: Array.isArray(definition.requiredIfHasValue)
+          ? definition.requiredIfHasValue.map(name => typeof name === 'string' ? name : 'pending') : undefined,
+        targetStep: typeof definition.targetStep === 'string' ? definition.targetStep : undefined,
         options: Array.isArray(definition.options) ? hash(JSON.stringify(definition.options)) : undefined, mapping: 'pending' });
       // Event mappings also have a fields property, but contain binding names.
       walk(form, definition.fields ?? field.fields);
