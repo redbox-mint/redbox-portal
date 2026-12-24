@@ -607,11 +607,11 @@ function serviceMethods(file: string) {
   return methods;
 }
 
-export function checkReferences(config: Config, target: string, destinations: Input[], report: Report, owned: Config) {
+export function checkReferences(config: Config, target: string, destinations: Input[], report: Report, owned: Config, edge?: import('./references').RegistryEdge) {
   const methods = new Map<string, Set<string>>();
   checkDefinitions(config, owned, report);
   checkArrayEntries(config, report);
-  checkRegistryReferences(config, builtInForms, report);
+  checkRegistryReferences(config, builtInForms, report, edge);
   visitValues(config, (keys, value) => {
     if (typeof value !== 'string') return;
     const key = keys.at(-1)!;

@@ -433,6 +433,77 @@ describe('migrate-hook publication', function () {
     }
   });
 
+  it('follows dashboard query filters to the inherited type, workflow and both forms', async () => {
+    for (const name of ['rdmp-recordtype', 'rdmp-workflow', 'form'])
+      fs.renameSync(file('old/config/' + name + '.js'), file('base/config/' + name + '.js'));
+    fs.renameSync(file('old/legacy-form-config'), file('base/form-config'));
+    const forms = file('base/config/form.js');
+    fs.writeFileSync(forms, fs.readFileSync(forms, 'utf8').replace('legacy-form-config', 'form-config'));
+    fs.writeFileSync(
+      file('base/config/dashboard.js'),
+      "exports.dashboardtype={standard:{formatRules:{filterBy:{},filterWorkflowStepsBy:[],queryFilters:{rdmp:[{filterType:'text',filterFields:[{name:'Title',path:'metadata.title'}]}]}}}};"
+    );
+    fs.writeFileSync(
+      file('old/config/dashboard.js'),
+      "exports.dashboardtype={standard:{formatRules:{queryFilters:{rdmp:[{filterFields:[{name:'Plan title'}]}]}}}};"
+    );
+    const result = plan();
+    assert.deepEqual(result.registrations.map(r => r.id).sort(), ['draft', 'review']);
+    await apply(planFile(), false, false);
+    const { config } = await convert(reviewed(planFile()).review);
+    const core = require('@researchdatabox/redbox-core');
+    const merged = verifyConfig(core, reviewed(planFile()).review, config);
+    const actual = core.convertLegacyDashboardConfiguration({
+      recordTypes: Object.keys(merged.recordtype).map(name => ({
+        name,
+        steps: Object.keys(merged.workflow[name]).map(name => ({ name })),
+      })),
+      dashboardTypes: [{ name: 'standard', ...merged.dashboardtype.standard }],
+      views: {},
+      overrides: null,
+    });
+    assert.equal(actual.targets.length, 2);
+    assert(JSON.stringify(actual.data).includes('Plan title'));
+  });
+
+  it('retains reverse workspace dependencies by persisted name and verifies the list service', async () => {
+    fs.writeFileSync(
+      file('base/config/workspace.js'),
+      "exports.workspacetype={local:{name:'rdmp',label:'Site',subtitle:'Plans',description:'Data',logo:'logo.png'}};"
+    );
+    const core = require('@researchdatabox/redbox-core');
+    const service = core.WorkspaceTypesService.Services.WorkspaceTypes.prototype;
+    const list = sinon.spy(service, 'get');
+    plan();
+    await apply(planFile(), false, false);
+    assert(list.called);
+    assert.match(fs.readFileSync(file('new/src/config/workspacetype.ts'), 'utf8'), /"label": "Site"/);
+    list.restore();
+    sinon.stub(service, 'get').returns(require('rxjs').of([]));
+    await assert.rejects(convert(reviewed(planFile()).review), /BOOTSTRAP_REVIEW workspacetype/);
+  });
+
+  it('excludes untouched sibling credentials but rejects inherited secrets in emitted entries', async () => {
+    fs.writeFileSync(
+      file('base/config/auth.js'),
+      "exports.auth={default:{local:{default:{adminPw:'sensitive-value'}}}};"
+    );
+    fs.writeFileSync(file('old/config/auth.js'), "exports.auth={default:{local:{postLoginRedir:'portal/home'}}};");
+    plan();
+    await apply(planFile(), false, false);
+    const source = fs.readFileSync(file('new/src/config/brandingConfigurationDefaults.ts'), 'utf8');
+    assert.match(source, /portal\/home/);
+    assert(!source.includes('sensitive-value'));
+    fs.writeFileSync(
+      file('base/config/worker.js'),
+      "exports.agendaQueue={jobs:[{name:'site',fnName:'solrsearchservice.solrAddOrUpdate',options:{password:'sensitive-value'}}]};"
+    );
+    fs.writeFileSync(file('old/config/worker.js'), 'exports.agendaQueue={jobs:[{options:{concurrency:2}}]};');
+    plan();
+    await assert.rejects(apply(planFile(), false, false), /UNSAFE_CONFIGURATION|SECRET_REVIEW/);
+    assert(!fs.existsSync(file('new/src/config/agendaQueue.ts')));
+  });
+
   it('retains the workspace type, starting workflow and replaced form through the core service', async () => {
     for (const name of ['rdmp-recordtype', 'rdmp-workflow'])
       fs.renameSync(file('old/config/' + name + '.js'), file('base/config/' + name + '.js'));
@@ -950,6 +1021,23 @@ describe('migrate-hook publication', function () {
     plan();
     await apply(planFile(), false, false);
     for (const spy of [dashboard, workflow, form, email]) assert(spy.called);
+  });
+
+  it('follows form lookup aliases to inherited database queries without shipping unrelated entries', async () => {
+    fs.writeFileSync(
+      file('base/config/query.js'),
+      `exports.namedQuery={records:{collectionName:'record',mongoQuery:{},queryParams:{title:{type:'string'}},resultObjectMapping:{title:'<%= record.metadata.title %>'}},unused:{collectionName:'record'}};
+      exports.vocab={queries:{clientRecords:{querySource:'database',databaseQuery:{queryName:'records'},queryField:{type:'text',property:'title'}}}};`
+    );
+    fs.writeFileSync(
+      file('old/legacy-form-config/title.js'),
+      "module.exports={class:'VocabField',definition:{name:'title',sourceType:'query',vocabQueryId:'clientRecords'}};"
+    );
+    plan();
+    await apply(planFile(), false, false);
+    const { config } = await convert(reviewed(planFile()).review);
+    assert.deepEqual(Object.keys((config.namedQuery as any).queries), ['records']);
+    assert.equal((config.vocab as any).queries.clientRecords.databaseQuery.queryName, 'records');
   });
 
   it('renders simple record templates and resolves hook-owned database lookups', async () => {

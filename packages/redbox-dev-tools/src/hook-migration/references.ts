@@ -83,7 +83,9 @@ export function hasStage(workflow: Value, id: string) {
     object(stage) && (Array.isArray(workflow) ? stage.name === id : name === id));
 }
 
-export function checkRegistryReferences(config: Config, builtIns: Set<string>, report: Report) {
+export type RegistryEdge = (keys: string[], registry: string, id: string) => void;
+
+export function checkRegistryReferences(config: Config, builtIns: Set<string>, report: Report, edge?: RegistryEdge) {
   const forms = object(config.form) ? config.form.forms : config.forms;
   visitValues(config, (keys, value) => {
     for (const rule of rules) {
@@ -96,6 +98,7 @@ export function checkRegistryReferences(config: Config, builtIns: Set<string>, r
           typeof lookup(config, keys.slice(0, 3).concat('recordTypeFilterBy')) === 'string') continue;
       const id = rule.key ? keys.at(-1) : value;
       if (typeof id !== 'string' || !id || (rule.key && id.startsWith('_'))) continue;
+      if (rule.registry !== 'stage' && rule.registry !== 'config') edge?.(keys, rule.registry, id);
       let exists: boolean;
       switch (rule.registry) {
         case 'config': {
@@ -117,6 +120,9 @@ export function checkRegistryReferences(config: Config, builtIns: Set<string>, r
             : rule.record === 'dashboard' ? lookup(config, keys.slice(0, 3).concat('recordTypeFilterBy'))
             : rule.record === 'view' ? lookup(config, keys.slice(0, -1).concat('sourceRecordType')) ??
               lookup(config, keys.slice(0, 2).concat('sourceRecordType')) : undefined;
+          if (typeof type === 'string') edge?.(keys, 'workflow', type);
+          else if (object(config.workflow)) for (const [owner, stages] of Object.entries(config.workflow))
+            if (hasStage(stages, id)) edge?.(keys, 'workflow', owner);
           exists = typeof type === 'string' ? hasStage(lookup(config, ['workflow', type]), id)
             : object(config.workflow) && Object.values(config.workflow).some(workflow => hasStage(workflow, id));
           break;

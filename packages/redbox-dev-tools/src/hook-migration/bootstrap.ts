@@ -1,4 +1,5 @@
 import { verifyPathRules } from './path-rules';
+import { isEqual } from 'lodash';
 import { firstValueFrom, of } from 'rxjs';
 import type { Review, Runtime } from './convert';
 import type { Config } from './static-config';
@@ -31,7 +32,8 @@ function persistence(model: Definition) {
     created,
     rows,
     destroy: () => query(Promise.resolve([])),
-    find: () => query(Promise.resolve([])),
+    find: (criteria: Row = {}) =>
+      query(Promise.resolve(rows.filter(row => Object.entries(criteria).every(([key, value]) => row[key] === value)))),
     findOne: (criteria: Row) =>
       query(Promise.resolve(rows.find(row => Object.entries(criteria).every(([key, value]) => row[key] === value)))),
     create(values: Row) {
@@ -57,6 +59,34 @@ function persistence(model: Definition) {
       );
     },
   };
+}
+
+// Compare the actual dashboard targets and rendered configuration. A
+// successful conversion with no workflow targets can silently lose filters.
+function dashboardResult(core: Runtime, review: Review, source: Record<string, any>) {
+  const selected = (registry: string) =>
+    Object.keys(review.owned[registry] ?? {}).filter(id => Object.hasOwn(source[registry] ?? {}, id));
+  const recordTypes = selected('recordtype').map(name => ({
+    name,
+    steps: Object.entries(source.workflow?.[name] ?? {}).map(([stage, raw]) => {
+      const step = raw as Record<string, any>;
+      return {
+        name: stage,
+        hidden: step.hidden,
+        displayIndex: step.config?.displayIndex,
+        table: step.config?.dashboard?.table,
+      };
+    }),
+  }));
+  const dashboardTypes = selected('dashboardtype').map(name => ({ ...source.dashboardtype[name], name }));
+  const views = Object.fromEntries(selected('dashboardview').map(name => [name, source.dashboardview[name]]));
+  const { targets, data } = core.convertLegacyDashboardConfiguration({
+    recordTypes,
+    dashboardTypes,
+    views,
+    overrides: null,
+  });
+  return { targets, data };
 }
 
 let running = false;
@@ -202,13 +232,36 @@ export async function verifyBootstrap(
       const types = stores.get('RecordType')!.rows.map(row => ({ name: String(row.name), id: String(row.id) }));
       await new core.WorkflowStepsService.Services.WorkflowSteps().bootstrap(types);
     }
+    if (config.dashboardtype || config.dashboardview) {
+      scope = 'dashboard targets';
+      if (!isEqual(dashboardResult(core, review, review.effective), dashboardResult(core, review, merged)))
+        throw new Blocked('DASHBOARD_PARITY');
+    }
     if (config.dashboardtype) {
       scope = 'dashboardtype';
       await new core.DashboardTypesService.Services.DashboardTypes().bootstrap(brand);
     }
     if (config.workspacetype) {
       scope = 'workspacetype';
-      await firstValueFrom(new core.WorkspaceTypesService.Services.WorkspaceTypes().bootstrap(brand));
+      const service = new core.WorkspaceTypesService.Services.WorkspaceTypes();
+      await firstValueFrom(service.bootstrap(brand));
+      const entries = await firstValueFrom(service.get(brand));
+      const expected = Object.keys(review.owned.workspacetype ?? {}).map(
+        id => (review.effective.workspacetype as Config)[id] as Config
+      );
+      if (
+        entries.length !== expected.length ||
+        expected.some(definition => {
+          const matches = entries.filter(entry => entry.name === definition.name);
+          return (
+            matches.length !== 1 ||
+            ['label', 'subtitle', 'description', 'logo', 'externallyProvisioned'].some(
+              key => matches[0][key] !== definition[key]
+            )
+          );
+        })
+      )
+        throw new Blocked('WORKSPACE_PARITY');
     }
     if ((config.auth as Config | undefined)?.roles !== undefined) {
       scope = 'auth.roles';
@@ -222,9 +275,11 @@ export async function verifyBootstrap(
       const service = new core.FormsService.Services.Forms();
       Object.defineProperty(service, 'getFormConfigRegistry', { value: () => forms });
       await service.bootstrapConfiguredForms(brand.id, []);
-      for (const [id, stages] of Object.entries(settings.workflow)) {
+      for (const id of Object.keys(settings.workflow)) {
         scope = 'starting form ' + id;
-        const start = Object.values(stages as Record<string, any>).find(step => step.starting);
+        const start = Object.values((review.effective.workflow as Config)[id] as Record<string, any>).find(
+          step => step.starting
+        );
         const form = await firstValueFrom(service.getFormByStartingWorkflowStep(brand, id, true));
         if (!form || form.name !== start?.config.form) throw new Blocked('UNREACHABLE_FORM ' + id);
       }

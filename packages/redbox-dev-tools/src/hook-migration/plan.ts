@@ -1,3 +1,4 @@
+import { registryGraph } from './registry-graph';
 import { configMoves } from './config-moves';
 import { examples, loadManifest, registryFiles } from './manifest';
 import { spawnSync } from 'node:child_process';
@@ -230,7 +231,7 @@ export function planMigration(options: PlanOptions) {
     snapshot = legacy;
     accesses.push(...legacy.accesses.map(a => ({ ...a, file: 'base/' + a.file })));
     if (image === baseVersion && baseVersion?.startsWith('4.')) {
-      if (retainForms) collectFormDependencies(legacy, 'base/');
+      collectFormDependencies(legacy, 'base/');
       for (const item of legacy.contributions) {
         if (registryRoots.has(item.subject)) {
           registrySources.push({ ...item, file: 'base/' + item.file });
@@ -332,16 +333,24 @@ export function planMigration(options: PlanOptions) {
       if (registry === 'workflow' && id && !Object.hasOwn(ownedWorkflows, id)) ownedWorkflows[id] = dictionary();
     }
   }
-  checkReferences(effective, to, destinations, report, { ...effective, ...data.config, recordtype: recordTypes, workflow: ownedWorkflows });
+  const inventoryFields = fieldsOf(effective);
+  const graph = registryGraph(data.config, effective, inventoryFields, replacements);
+  checkReferences(effective, to, destinations, report, { ...effective, ...data.config, recordtype: recordTypes, workflow: ownedWorkflows }, graph.reference);
+  // Seed the graph from the final replay. The scanner also records forms
+  // deleted by later layers, which are evidence rather than active roots.
+  const localForms = lookup(data.config, ['form', 'forms']) ?? data.config.forms;
+  graph.includeForms([...Object.keys(localForms ?? {}), ...required.keys()]);
+  for (const id of graph.ids('form')) required.set(id, []);
+
   const owners = new Map<string, Set<string>>();
   function own(form: string, owner: string) {
     const types = owners.get(form) ?? new Set<string>();
     types.add(owner);
     owners.set(form, types);
   }
-  const ownedTypes = new Set<string>();
+  const ownedTypes = new Set(graph.ids('recordtype'));
   for (const registry of [recordTypes, ownedWorkflows]) {
-    if (retainForms && object(registry)) for (const name of Object.keys(registry)) ownedTypes.add(name);
+    if ((!data.staticEntry || !Object.keys(data.config).length) && object(registry)) for (const name of Object.keys(registry)) ownedTypes.add(name);
   }
   const workflowSteps = new Map<string, string[]>();
   visitValues(effective.workflow, (keys, value) => {
@@ -352,6 +361,9 @@ export function planMigration(options: PlanOptions) {
     steps.push(keys.slice(0, -1).join('.'));
     workflowSteps.set(value, steps);
   });
+  for (const id of inheritedProviders.keys()) {
+    if (!required.has(id) && (!retainForms || owners.has(id))) inheritedProviders.delete(id);
+  }
   const transitions = new Map<string, Set<string>>();
   transitionForms(effective, (owner, form, path) => {
     if (!ownedTypes.has(owner)) return;
@@ -431,7 +443,6 @@ export function planMigration(options: PlanOptions) {
   if (typeof defaultForm === 'string' && !required.has(defaultForm)) required.set(defaultForm, []);
   // Follow only structural field links reachable from a selected form.
   // Set iteration visits newly added IDs once, including cyclic references.
-  const inventoryFields = fieldsOf(effective);
   const links = new Map<string, Set<string>>();
   for (const field of inventoryFields) {
     for (const [key, id] of Object.entries(field.references ?? {})) {
@@ -530,26 +541,15 @@ export function planMigration(options: PlanOptions) {
       report('config', code, 1, scope[2], ['recordtype', owner]);
     }
   }
-  // Empty v5 type registries require both sides of every retained form's
-  // workflow. WorkspaceTypesService identifies its record type by name.
-  const requiredTypes = new Set([...Object.keys(data.config.recordtype ?? {}), ...Object.keys(data.config.workflow ?? {})]);
-  for (const id of registeredIds) for (const owner of owners.get(id) ?? []) requiredTypes.add(owner);
-  for (const id of Object.keys(data.config.workspacetype ?? {})) {
-    const name = lookup(effective, ['workspacetype', id, 'name']);
-    if (typeof name === 'string') requiredTypes.add(name);
-  }
-  for (const field of fields) for (const [key, id] of Object.entries(field.references ?? {}))
-    if (fieldReferences[key as keyof typeof fieldReferences] === 'recordtype') requiredTypes.add(id);
-  const owned = structuredClone(data.config);
+  graph.includeForms(registeredIds);
+  const requiredTypes = new Set(graph.ids('recordtype'));
+  const owned = graph.definitions();
   for (const id of requiredTypes) for (const registry of ['recordtype', 'workflow']) {
-    const value = lookup(effective, [registry, id]);
-    if (!object(value) && !(registry === 'workflow' && Array.isArray(value))) {
+    if (lookup(effective, [registry, id]) === undefined)
       report('config', 'MISSING_V4_' + registry.toUpperCase(), 1, id, [registry, id]);
-      continue;
-    }
-    const entries = owned[registry] ??= dictionary();
-    if (object(entries)) entries[id] = value;
   }
+  for (const id of graph.ids('workspacetype')) if (!object(lookup(effective, ['workspacetype', id])))
+    report('config', 'MISSING_V4_WORKSPACETYPE', 1, id, ['recordtype', id]);
   const collisionsWithSeeds = reviewLookups(effective, fields, owners, from, inputs, report);
   for (const { form, targetStep, references } of fields) {
     for (const [key, id] of Object.entries(references ?? {})) {
@@ -611,7 +611,7 @@ export function planMigration(options: PlanOptions) {
     }
   }
   const targets = new Set(data.contributions.map(c => c.target).filter((t): t is string => !!t));
-  for (const key of ['recordtype', 'workflow']) if (object(owned[key])) targets.add('src/config/' + key + '.ts');
+  for (const key of registryRoots) if (!Object.hasOwn(data.config, key) && object(owned[key])) targets.add('src/config/' + key + '.ts');
   for (const [sourcePath, destinations] of Object.entries(configMoves)) {
     const parts = sourcePath.split('.');
     if (!destinations || !object(data.config[parts[0]]) || lookup(data.config, parts) === undefined) continue;
@@ -818,6 +818,10 @@ export function planMigration(options: PlanOptions) {
   }
   for (const finding of findings) {
     if (finding.code === 'OVERRIDE_FLIPPED') continue;
+    // File-level matches include untouched sibling defaults. Conversion
+    // checks the projected values and emitted forms before publication.
+    if (finding.code === 'SECRET_REVIEW' && (finding.file.startsWith('base/') ||
+        (finding.file === 'config' && finding.scope && !relevant(finding.scope)))) finding.informational = true;
     if (finding.file.startsWith('base/') && !baseDependencies.has(finding.file) &&
         !Object.hasOwn(owned, path.basename(finding.file, path.extname(finding.file)))) finding.informational = true;
     if (finding.file === 'config' && finding.scope && !relevant(finding.scope) &&
