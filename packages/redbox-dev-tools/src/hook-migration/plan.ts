@@ -204,7 +204,8 @@ export function planMigration(options: PlanOptions) {
   // Replay the individual files against the base. Directives have already been consumed in data.config.
   for (const layer of data.layers) mergeV4(effective, layer);
   const required = new Map<string, string[]>();
-  let unresolvedFormRead = false;
+  let unresolvedFormRead = findings.some(f => data.production.has(f.file) &&
+    ['FORM_TARGET_UNKNOWN', 'dynamicRequire', 'parse'].includes(f.code));
   for (const access of accesses) {
     const { file, line } = access;
     const keys: string[] = [];
@@ -218,6 +219,8 @@ export function planMigration(options: PlanOptions) {
         else keys.push(...toPath(part.lodash));
       }
     }
+    if (data.production.has(file) && (dynamic || access.write) &&
+        (!keys.length || keys[0] === 'form' || keys[0] === 'forms' || keys[0] === 'workflow')) unresolvedFormRead = true;
     if (access.write) {
       report(file, 'DYNAMIC_WRITE', line, undefined, keys.slice(0, 1));
       continue;
@@ -273,15 +276,42 @@ export function planMigration(options: PlanOptions) {
     required.set(form, steps);
   });
   const effectiveForms = object(effective.form) ? effective.form.forms : effective.forms;
-  for (const { file, line, id } of data.formLookups) {
+  function requireForm(file: string, line: number, id: string) {
+    if (!required.has(id)) required.set(id, []);
+    if (!builtInForms.has(id) && !object(lookup(effectiveForms, [id]))) report(file, 'MISSING_V4_FORM', line, id);
+  }
+  for (const { file, line, kind, id, stage } of data.lookups) {
     if (!data.production.has(file)) continue;
-    if (!id) {
+    if (!id || (kind === 'stage' && !stage)) {
       unresolvedFormRead = true;
       report(file, 'FORM_TARGET_UNKNOWN', line);
       continue;
     }
-    if (!required.has(id)) required.set(id, []);
-    if (!builtInForms.has(id) && !object(lookup(effectiveForms, [id]))) report(file, 'MISSING_V4_FORM', line, id);
+    if (kind === 'form') {
+      requireForm(file, line, id);
+      continue;
+    }
+    if (!object(lookup(effective.recordtype, [id]))) report(file, 'MISSING_V4_RECORDTYPE', line, id);
+    if (kind === 'recordtype') continue;
+    const workflow = lookup(effective.workflow, [id]);
+    const steps = workflow && typeof workflow === 'object' ? Object.entries(workflow).filter(([name, step]) =>
+      object(step) && (kind === 'starting' ? step.starting === true :
+        kind === 'stage' ? (Array.isArray(workflow) ? step.name : name) === stage : true)) : [];
+    if (!steps.length || (kind === 'starting' && steps.length !== 1)) {
+      unresolvedFormRead = true;
+      const code = kind === 'stage' ? 'MISSING_V4_STAGE' : kind === 'workflow' ? 'MISSING_V4_WORKFLOW'
+        : steps.length ? 'MULTIPLE_V4_STARTING_STEPS' : 'MISSING_V4_STARTING_STEP';
+      report(file, code, line, stage ?? id);
+      continue;
+    }
+    for (const [, step] of steps) {
+      const form = lookup(step, ['config', 'form']) ?? lookup(step, ['form']);
+      if (typeof form === 'string' && form) requireForm(file, line, form);
+      else {
+        unresolvedFormRead = true;
+        report(file, 'FORM_TARGET_UNKNOWN', line, id);
+      }
+    }
   }
   visitValues(data.config.routes, (keys, value) => {
     if (keys.length === 3 && keys[1] === 'locals' && keys[2] === 'localFormName' && typeof value === 'string' &&
@@ -305,7 +335,6 @@ export function planMigration(options: PlanOptions) {
   const dropped = new Set<string>();
   function includeLinkedForms() {
     for (const id of selected) for (const target of links.get(id) ?? []) {
-      if (dropped.has(target)) throw Error('Cannot drop a referenced form');
       selected.add(target);
       if (!required.has(target)) required.set(target, []);
     }
@@ -328,9 +357,12 @@ export function planMigration(options: PlanOptions) {
   for (const item of retention) {
     const choice = parsed.data.decisions.find(d => d.id === item.id);
     if (choice?.choice.action === 'drop-form' && choice.evidence === item.evidence) {
-      if (item.referenced || unresolvedFormRead) throw Error('Cannot drop a referenced or unresolved form');
-      dropped.add(item.form);
-      continue;
+      if (item.referenced || unresolvedFormRead || [...links.values()].some(ids => ids.has(item.form))) {
+        report('config', 'FORM_DROP_REVIEW', 1, item.form);
+      } else {
+        dropped.add(item.form);
+        continue;
+      }
     }
     if (item.referenced) continue;
     if (inheritedProviders.has(item.form)) {
@@ -365,6 +397,14 @@ export function planMigration(options: PlanOptions) {
     }
     registrations.push({ id, files: [...files, ...inherited], core,
       dependencies: [...(formDependencies.get(id) ?? [])], steps: required.get(id) ?? [] });
+  }
+  // Contexts are optional lookups keyed by the current record's form.
+  // Only a reachable, unresolved form can invalidate a context mapping.
+  const contexts = lookup(effective, ['jsonld', 'contexts']);
+  if (object(contexts) && lookup(effective, ['jsonld', 'addJsonLdContext']) !== false) {
+    for (const { id } of unresolvedRegistrations) {
+      if (Object.hasOwn(contexts, id)) report('config', 'MISSING_V4_FORM', 1, id, ['jsonld', 'contexts', id]);
+    }
   }
   const registeredIds = new Set(registrations.map(r => r.id));
   const fields = inventoryFields.filter(field => registeredIds.has(field.form));
@@ -504,7 +544,7 @@ export function planMigration(options: PlanOptions) {
       seen.add(id);
       const stale = retained.evidence !== evidence;
       if (stale) report('config', 'STALE_DECISION', 1, retained.form);
-      return { id, action: choice.action, stale };
+      return { id, action: choice.action, stale, review: !stale && !dropped.has(retained.form) };
     }
     const item = contributions.find(c => c.id === id);
     if (!item || seen.has(id)) throw Error('Unknown or duplicate contribution');
@@ -542,6 +582,7 @@ export function planMigration(options: PlanOptions) {
   const guide = ['# Review decisions', 'Copy the contribution id and evidence from plan.json. Choose one action.',
     'Use map with a core key, select with a competing source path, manual with an existing target path, or exclude with a reason.',
     'Inherited forms and the starter draft are retained by default. To drop an unused form, copy its retention id and evidence from plan.json and set choice.action to drop-form with a reason.',
+    'FORM_DROP_REVIEW keeps the form registered. Resolve pending production lookups before requesting removal.',
     'Decisions cannot waive verification. Recheck stale evidence before resubmitting.',
     'For field rules use overrides/<formId>.json in the migrate-form-config format.',
     'For FORM_TARGET_UNKNOWN, manually port affected forms and check field order and role access for each step.',

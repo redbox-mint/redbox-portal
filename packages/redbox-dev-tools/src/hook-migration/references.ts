@@ -37,8 +37,6 @@ const references: Reference[] = [
   { path: 'recordtype.*.workflowGuards.saves.*', registry: 'stage', record: 'owner', key: true },
   { path: 'recordtype.*.workflowGuards.transitions.*', registry: 'stage', record: 'owner', key: true },
   { path: 'recordtype.*.workflowGuards.transitions.*.*', registry: 'stage', record: 'owner', key: true },
-  // RecordsService indexes JSON-LD contexts by metaMetadata.form.
-  { path: 'jsonld.contexts.*', registry: 'form', key: true },
   { path: 'routes.*.locals.localFormName', registry: 'form' },
   { path: 'form.defaultForm', registry: 'form' },
 ];
@@ -90,7 +88,6 @@ export function checkRegistryReferences(config: Config, builtIns: Set<string>, r
   visitValues(config, (keys, value) => {
     for (const rule of rules) {
       if (!matches(rule.parts, keys)) continue;
-      if (rule.path === 'jsonld.contexts.*' && lookup(config, ['jsonld', 'addJsonLdContext']) === false) continue;
       if (rule.parts.at(-1) === 'compareFieldValue' &&
           lookup(config, [...keys.slice(0, -3), 'groupBy']) !== 'groupedByRecordType') continue;
       // DashboardLegacyConversion uses the page slug for queryFilters, but

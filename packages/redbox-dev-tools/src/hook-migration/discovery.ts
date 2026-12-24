@@ -71,6 +71,19 @@ function exportPaths(key: string, value: Value) {
   return paths;
 }
 
+// v4.6.1 service signatures. WorkflowStepsService normally receives a
+// record model, so a nonliteral owner must stay unresolved.
+type ServiceLookup = { kind: 'form' | 'recordtype' | 'starting' | 'stage' | 'workflow'; index: number; stage?: number };
+const serviceLookups = new Map<string, ServiceLookup>([
+  ['formsservice.getFormByName', { kind: 'form', index: 0 }],
+  ['formsservice.getForm', { kind: 'form', index: 1 }],
+  ['formsservice.getFormByStartingWorkflowStep', { kind: 'starting', index: 1 }],
+  ['recordtypesservice.get', { kind: 'recordtype', index: 1 }],
+  ['workflowstepsservice.get', { kind: 'stage', index: 0, stage: 1 }],
+  ['workflowstepsservice.getFirst', { kind: 'starting', index: 0 }],
+  ['workflowstepsservice.getAllForRecordType', { kind: 'workflow', index: 0 }],
+]);
+
 export function discover(root: string, inputs: Input[], report: Report, base = false) {
   const files = new Set(inputs.filter(i => i.hash).map(i => i.file));
   const modules = new Map<string, ModuleInfo>();
@@ -123,7 +136,7 @@ export function discover(root: string, inputs: Input[], report: Report, base = f
   }
   const load = literals(root, files, modules, report);
   const entryFile = base ? undefined : (readJson(path.join(root, 'package.json')).main ?? 'index.js').replace(/^\.\//, '');
-  const formLookups: { file: string; line: number; id?: string }[] = [];
+  const lookups: { file: string; line: number; kind: ServiceLookup['kind']; id?: string; stage?: string }[] = [];
   const accesses: { file: string; line: number; path: ConfigPath; write?: boolean }[] = [];
   const mutations = new Map<string, Set<number>>();
   const imports = new Map<string, Set<string>>();
@@ -188,9 +201,20 @@ export function discover(root: string, inputs: Input[], report: Report, base = f
           }
           const parts = memberPath(node.expression);
           const method = parts.at(-1);
-          if (parts.at(-2)?.toLowerCase() === 'formsservice' && (method === 'getFormByName' || method === 'getForm')) {
-            const arg = node.arguments[method === 'getForm' ? 1 : 0];
-            formLookups.push({ file, line, id: arg && literalText(arg) });
+          const service = parts.at(-2)?.toLowerCase();
+          const rule = serviceLookups.get(service + '.' + method);
+          if (rule) {
+            const arg = node.arguments[rule.index];
+            const step = rule.stage === undefined ? undefined : node.arguments[rule.stage];
+            lookups.push({ file, line, kind: rule.kind, id: arg && literalText(arg), stage: step && literalText(step) });
+          } else if (service === 'formsservice' || service === 'workflowstepsservice' ||
+              ['getFormByName', 'getFormByStartingWorkflowStep'].includes(method ?? '') ||
+              (parts[0] === 'sails' && parts[1] === 'services' && parts.includes(undefined)) ||
+              node.arguments.some(arg => {
+                const path = memberPath(arg).join('.').toLowerCase();
+                return /^(?:sails|sails\.services|(?:sails\.services\.)?(?:formsservice|workflowstepsservice))$/.test(path);
+              })) {
+            lookups.push({ file, line, kind: 'form' });
           }
           if (entry) {
             const action = method && /^[a-zA-Z0-9_]+$/.test(method) ? method : 'dynamic';
@@ -235,6 +259,10 @@ export function discover(root: string, inputs: Input[], report: Report, base = f
         if (ts.isPropertyAssignment(node) || ts.isShorthandPropertyAssignment(node) || ts.isMethodDeclaration(node)) {
           const name = ts.isComputedPropertyName(node.name) ? literalText(node.name.expression) : node.name.getText().replace(/^['"]|['"]$/g, '');
           if (name && sensitive.test(name)) report(file, 'SECRET_REVIEW', line);
+          if (entry && name === 'localFormName') {
+            const value = ts.isPropertyAssignment(node) ? node.initializer : ts.isShorthandPropertyAssignment(node) ? node.name : undefined;
+            lookups.push({ file, line, kind: 'form', id: value && literalText(value) });
+          }
           if (entry && name && ['configure', 'initialize', 'defaults', 'routes'].includes(name)) add(name, line, end);
         }
         if (ts.isIdentifier(node) && destructuredLeaves(ast).has(node)) dependency(node, line);
@@ -339,7 +367,7 @@ export function discover(root: string, inputs: Input[], report: Report, base = f
       if (!id.startsWith('_') && !graph.targets.has(id)) graph.targets.set(id, new Set([file]));
     }
   }
-  return { accesses, formLookups, contributions, dependencies, config, order, graph, layers, environment, imports, entryFile, production };
+  return { accesses, lookups, contributions, dependencies, config, order, graph, layers, environment, imports, entryFile, production };
 }
 
 export function fieldsOf(config: Config) {
@@ -489,6 +517,10 @@ export function checkReferences(config: Config, target: string, destinations: In
     if (!match) { report('config', 'DYNAMIC_REFERENCE', 1, keys.join('.'), keys); return; }
     const [, service, method] = match;
     const identity = service.toLowerCase();
+    if (value.startsWith('sails.services.') && value !== 'sails.services.' + identity + '.' + method) {
+      report('config', 'MISSING_TRIGGER', 1, service + '.' + method, keys);
+      return;
+    }
     const local = destinations.find(i => i.hash && i.file.toLowerCase() === 'src/api/services/' + identity + '.ts');
     const registered = fs.readdirSync(path.join(coreRoot, 'services')).find(name => name.toLowerCase() === identity + '.js');
     if (!local && !registered) {

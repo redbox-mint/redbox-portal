@@ -476,7 +476,7 @@ describe('migrate-hook plan', function () {
     assert.deepEqual(plan.findings.filter(f => f.code === 'MISSING_V4_STAGE').map(f => f.subject).sort(),
       ['absent-stage','other-stage','unknownSave','unknownTransition']);
     assert(plan.findings.some(f => f.code === 'MISSING_V4_FORM' && f.subject === 'missing-default'));
-    assert(plan.findings.some(f => f.code === 'MISSING_V4_FORM' && f.subject === 'missing-form'));
+    assert(!plan.findings.some(f => f.code === 'MISSING_V4_FORM' && f.subject === 'missing-form'));
     assert(!plan.findings.some(f => f.code === 'MISSING_V4_RECORDTYPE' && ['workspace','dmp'].includes(f.subject!)));
   });
 
@@ -959,10 +959,79 @@ describe('migrate-hook plan', function () {
     assert(!JSON.stringify(reports).includes('demo-sentinel'));
   });
 
-  it('ignores JSON-LD contexts only when context injection is disabled', () => {
-    write('old/config/context.js', "exports.jsonld={addJsonLdContext:false,contexts:{'default-1.0-active':{},'default-1.0-retired':{}}};");
-    assert(!planMigration(options()).plan.findings.some(f => f.code === 'MISSING_V4_FORM'));
-    write('old/config/context.js', "exports.jsonld={addJsonLdContext:true,contexts:{'default-1.0-active':{}}};");
-    assert(planMigration(options()).plan.findings.some(f => f.code === 'MISSING_V4_FORM' && f.subject === 'default-1.0-active'));
+  it('requires only reachable missing forms for enabled JSON-LD contexts', () => {
+    const context = (enabled: boolean) => write('old/config/context.js', `exports.jsonld={addJsonLdContext:${enabled},contexts:{'default-1.0-active':{},'default-1.0-retired':{}}};`);
+    const missing = () => planMigration(options()).plan.findings.filter(f => f.code === 'MISSING_V4_FORM' && f.scope?.[0] === 'jsonld');
+    context(true);
+    assert.deepEqual(missing(), []);
+    write('old/index.js', "FormsService.getFormByName('default-1.0-active',true);");
+    assert.deepEqual(missing().map(f => f.subject), ['default-1.0-active']);
+    context(false);
+    assert.deepEqual(missing(), []);
   });
+
+  function dropDraft() {
+    const { id, evidence } = planMigration(options()).plan.retention.find(r => r.form === 'default-1.0-draft')!;
+    write('review/decisions.json', JSON.stringify({version:1, decisions:[{id,evidence,choice:{action:'drop-form',reason:'unused'}}]}));
+    return planMigration(options()).plan;
+  }
+
+  for (const call of [
+    "FormsService.getFormByStartingWorkflowStep(brand,'rdmp',true)",
+    "WorkflowStepsService.get('rdmp','draft')",
+    "WorkflowStepsService.getFirst('rdmp')",
+  ]) {
+    it('resolves the registered form reached by ' + call, () => {
+      write('old/index.js', call);
+      write('old/config/rdmp-workflow.js', 'exports.workflow={};');
+      write('old/config/rdmp-recordtype.js', 'exports.recordtype={};');
+      write('base/config/stock.js', `exports.recordtype={rdmp:{packageType:'rdmp'}};
+        exports.workflow={rdmp:{draft:{starting:true,config:{form:'default-1.0-draft'}}}};
+        exports.form={forms:{'default-1.0-draft':{fields:[]}}};`);
+      const plan = dropDraft();
+      assert(plan.retention.some(r => r.form === 'default-1.0-draft' && r.referenced));
+      assert(plan.findings.some(f => f.code === 'FORM_DROP_REVIEW'));
+      assert(plan.registrations.some(r => r.id === 'default-1.0-draft'));
+    });
+  }
+
+  it('reports missing record types, starting steps and named steps at service calls', () => {
+    write('old/index.js', `RecordTypesService.get(brand,'absent');
+      FormsService.getFormByStartingWorkflowStep(brand,'rdmp',true);
+      WorkflowStepsService.get('rdmp','missing');`);
+    const findings = planMigration(options()).plan.findings.filter(f => f.file === 'index.js');
+    assert(findings.some(f => f.code === 'MISSING_V4_RECORDTYPE' && f.subject === 'absent'));
+    assert(findings.some(f => f.code === 'MISSING_V4_STARTING_STEP' && f.subject === 'rdmp'));
+    assert(findings.some(f => f.code === 'MISSING_V4_STAGE' && f.subject === 'missing'));
+  });
+
+  for (const position of ['before','after']) {
+    it('discovers hook routes.' + position + ' form names', () => {
+      write('old/index.js', `module.exports=function(){return {routes:{${position}:{'get /edit':{locals:{localFormName:'default-1.0-draft'}}}}}};`);
+      const plan = planMigration(options()).plan;
+      assert(plan.retention.some(r => r.form === 'default-1.0-draft' && r.referenced));
+      assert(plan.findings.some(f => f.code === 'MISSING_V4_FORM' && f.file === 'index.js'));
+    });
+  }
+
+  it('distinguishes explicit Sails service keys from global names', () => {
+    write('old/config/rdmp-recordtype.js', `exports.recordtype={rdmp:{hooks:[
+      {function:'sails.services.RDMPService.assignPermissions'},
+      {function:'sails.services.rdmpservice.assignPermissions'},
+      {function:'RDMPService.assignPermissions'}
+    ]}};`);
+    const findings = planMigration(options()).plan.findings.filter(f => f.code === 'MISSING_TRIGGER');
+    assert.deepEqual(findings.map(f => f.scope), [['recordtype','rdmp','hooks','0','function']]);
+  });
+
+  for (const read of ['FormsService.getFormByStartingWorkflowStep(brand,type,true)', 'sails.config[key]', 'sails.services[service].getFormByName(name)', 'helper(sails.config)', 'helper(sails)', 'helper(FormsService)']) {
+    it('keeps a drop decision under review for ' + read, () => {
+      write('old/index.js', read);
+      write('base/config/stock.js', "exports.form={forms:{'default-1.0-draft':{fields:[]}}};");
+      const plan = dropDraft();
+      assert(plan.findings.some(f => f.code === 'FORM_DROP_REVIEW'));
+      assert(plan.registrations.some(r => r.id === 'default-1.0-draft'));
+      assert.notEqual(plan.operations.find(o => o.file.endsWith('default-1.0-draft.ts'))!.action, 'remove');
+    });
+  }
 });
