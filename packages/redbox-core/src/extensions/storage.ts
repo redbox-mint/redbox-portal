@@ -48,3 +48,19 @@ import type { Services as StorageManagerServices } from '../services/StorageMana
 import type { Forms } from '../forms/Forms';
 export type StorageDisks = Pick<StorageManagerServices.StorageManager, 'disk' | 'stagingDisk'>;
 export type StorageFormReader = Pick<Forms, 'getFormByName'>;
+
+export { assertRelatedDisplayBatchAllowed } from '../related-records/normalize-display-writes';
+export { normalizeRelatedReferences } from '../related-records/references';
+export { withoutRuntimeRecordProperties } from '../related-records/runtime-record';
+export { isRecordFilterFieldPath, type RecordQueryOptions, type RecordRelationQuery,
+  type RecordRelationQueryResult, type FigshareArticleScope } from '../StorageService';
+export { figshareArticleReference } from '../services/figshare-v2/binding-identity';
+export { QueueBoundaryUnavailable, mongoQueueRecords, type QueueAccess as FigshareQueueAccess, type QueueRead as FigshareQueueRead } from '../services/figshare-v2/owned-queue-mongo';
+export { MongoFigshareAdminPreviewStore, type FigshareAdminPreviewStore } from '../services/figshare-v2/admin-preview-store';
+export { isGridQueryError } from '../record-graphql/catalogue';
+export { MongoRecordCollectionProvider } from '../record-graphql/mongo';
+export type { GridStorageRequest } from '../record-graphql/grid-types';
+export { MongoReportingProvider } from '../reporting/mongo';
+export { ReportingError, type ReportingPrincipal } from '../reporting/types';
+export type { MongoReportingQuery } from '../reporting/query';
+export type { runtimeReportingRegistry } from '../reporting/runtime';

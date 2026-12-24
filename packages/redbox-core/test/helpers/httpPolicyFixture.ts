@@ -4,7 +4,33 @@ import { createHttpPolicies, type HttpPolicyInput } from '../../src/http/express
 import type { AuthenticatedActor } from '../../src/http/express/identity';
 
 /** Local ports for exercising the actual Express policy chain, with observable HTTP output. */
-export function httpPolicyFixture() {
+interface PolicyFixture {
+  brand: { id: string; name: string };
+  actor: AuthenticatedActor;
+  input: HttpPolicyInput;
+  req: Request;
+  res: Response;
+  response: {
+    status: sinon.SinonStub;
+    json: sinon.SinonStub;
+    end: sinon.SinonStub;
+    redirect: sinon.SinonStub;
+    type: sinon.SinonStub;
+    setHeader: sinon.SinonSpy;
+    set: sinon.SinonSpy;
+  };
+  headers: Record<string, string>;
+  next: sinon.SinonStub;
+  run(...names: string[]): Promise<void>;
+  getBrand: sinon.SinonStub;
+  authenticate: sinon.SinonStub;
+  getRulesFromPath: sinon.SinonStub;
+  canRead: sinon.SinonStub;
+  emitRequestFailure: sinon.SinonStub;
+  defaultUnauthenticatedRole: sinon.SinonStub;
+}
+
+export function httpPolicyFixture(): PolicyFixture {
   const brand = { id: 'brand-1', name: 'default' };
   const actor: AuthenticatedActor = {
     id: 'user-1',

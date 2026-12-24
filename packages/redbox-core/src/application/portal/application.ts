@@ -1,3 +1,29 @@
+import { initializeOwnedGenerationProvenancePersistence } from '../../persistence/generation-provenance/runtime';
+import { portalGenerationLaunch } from './generationLaunch';
+import { portalGenerationBootstrap } from './generationBootstrap';
+import { portalGenerationProfiles } from './generationProfiles';
+import { portalGenerationModels } from './generationModels';
+import { portalGenerationWorker } from './generationWorker';
+import { initializeOwnedGenerationProfilePersistence } from '../../persistence/generation-profile/runtime';
+import { initializeOwnedGenerationModelPersistence } from '../../persistence/generation-model/runtime';
+import { initializeOwnedKnowledgePersistence } from '../../persistence/knowledge/runtime';
+import { portalGenerationExpiry } from './generationExpiry';
+import { initializeOwnedGenerationRunPersistence } from '../../persistence/generation-run/runtime';
+import { portalExports } from './exports';
+import { initializeOwnedExportJobPersistence } from '../../persistence/export-job/runtime';
+import { portalMaintenanceJobs } from './maintenanceJobs';
+import { initializeOwnedSavedGridPersistence } from '../../persistence/saved-grid/runtime';
+import { initializeOwnedEmailPersistence } from '../../persistence/email/runtime';
+import { initializeOwnedBrandingPersistence } from '../../persistence/branding/runtime';
+import { initializeOwnedVocabularyPersistence } from '../../persistence/vocabulary/runtime';
+import { initializeOwnedIdentityPersistence } from '../../persistence/identity/runtime';
+import { initializeOwnedFigsharePersistence } from '../../persistence/figshare/runtime';
+import { initializeOwnedSiemPersistence } from '../../persistence/siem/runtime';
+import { initializeOwnedHarvestPersistence } from '../../persistence/harvest/runtime';
+import { initializeOwnedProgressPersistence } from '../../persistence/progress/runtime';
+import { initializeOwnedConfigurationPersistence } from '../../persistence/configuration/runtime';
+import { initializeOwnedReferencePersistence } from '../../persistence/reference/runtime';
+import { initializeOwnedMigrationPersistence } from '../../persistence/migration/runtime';
 import { integrationModule } from '../../extensions/integrationModule';
 import path from 'node:path';
 import { retainHttpRequestFollowup } from '../../middleware/requestLifetime';
@@ -11,8 +37,8 @@ import { loadPortalConfiguration } from '../../configuration/portal';
 import { ConfigModelRegistry, type ConfigModelInfo } from '../../configuration/ConfigModelRegistry';
 import type { PersistenceOwner } from '../../persistence/owner';
 import * as persistence from '../../persistence/runtime';
-import { initializeCachePersistence } from '../../persistence/cache/runtime';
-import { initializeStoragePersistence } from '../../persistence/storage/runtime';
+import { initializeOwnedCachePersistence } from '../../persistence/cache/runtime';
+import { initializeOwnedStoragePersistence } from '../../persistence/storage/owned';
 import { prepareSelectedPersistenceIndexes, type StorageIndexPreparation } from '../../persistence/maintenance';
 import {
   loadInstalledExtensionProviders,
@@ -99,7 +125,7 @@ export async function createPortalApplication(options: PortalApplicationOptions)
     env: options.env ?? process.env,
     argv: options.argv,
   });
-  const owner: PersistenceOwner = { config, log: options.log };
+  const owner = { config, log: options.log } satisfies PersistenceOwner;
   const models = new ConfigModelRegistry();
   const forms: Record<string, unknown> = { ...coreForms };
   for (const provider of installed.providers) {
@@ -180,7 +206,19 @@ export async function createPortalApplication(options: PortalApplicationOptions)
   function resolveHook(name: string): unknown {
     return lookup(recordOperations, name, 'record operation');
   }
+  const expiry = portalGenerationExpiry(owner);
+  const generationModels = portalGenerationModels(owner, data, options.env ?? process.env);
+  const backgroundExports = portalExports(owner, config, data);
   const jobs: Record<string, AgendaJobHandler> = {
+    ...backgroundExports.jobs,
+    ...expiry.jobs,
+    ...portalGenerationWorker(owner, data, options.env ?? process.env),
+    ...portalMaintenanceJobs({
+      harvest: () => data.harvest.get(),
+      records: () => data.records.get(),
+      vocabulary: () => providers.figshareVocabulary.get(),
+      logos: () => data.reference.logos.get(),
+    }),
     'solrsearchservice.solrAddOrUpdate': async job => {
       await data.search
         .get()
@@ -241,6 +279,7 @@ export async function createPortalApplication(options: PortalApplicationOptions)
   for (const job of Object.values(config.agendaQueue.jobs))
     if (!Object.hasOwn(jobs, job.fnName)) throw new Error('Unregistered Agenda operation: ' + job.fnName);
   const plans = [...data.modules, ...providers.modules];
+  const ownedRoutes = portalOwnedHttpRoutes(config);
   const resolved = resolveExtensions(
     [
       {
@@ -251,7 +290,7 @@ export async function createPortalApplication(options: PortalApplicationOptions)
       ...installed.providers,
     ],
     installed.hookLoadPriority,
-    portalOwnedHttpRoutes(config)
+    ownedRoutes
   );
   const storage = resolved.modules.find(item => item.declaration.name === 'storage');
   if (!storage) throw new Error('Select an installed storage extension.');
@@ -386,23 +425,31 @@ export async function createPortalApplication(options: PortalApplicationOptions)
       if (!report.ready)
         throw new Error('Persistence indexes are not ready. Run explicit persistence:indexes maintenance.');
       for (const initialize of [
-        initializeCachePersistence,
-        persistence.initializeMigrationPersistence,
-        persistence.initializeReferencePersistence,
-        persistence.initializeConfigurationPersistence,
-        persistence.initializeProgressPersistence,
-        persistence.initializeHarvestPersistence,
-        persistence.initializeSiemPersistence,
-        persistence.initializeFigsharePersistence,
+        initializeOwnedCachePersistence,
+        initializeOwnedMigrationPersistence,
+        initializeOwnedReferencePersistence,
+        initializeOwnedConfigurationPersistence,
+        initializeOwnedProgressPersistence,
+        initializeOwnedHarvestPersistence,
+        initializeOwnedSiemPersistence,
+        initializeOwnedFigsharePersistence,
         (selectedOwner: PersistenceOwner) =>
-          persistence.initializeIdentityPersistence(selectedOwner, {
+          initializeOwnedIdentityPersistence(selectedOwner, {
             assignPendingAccess: user =>
               data.users.get().findAndAssignAccessToRecords(String(user.email), String(user.id)),
           }),
-        persistence.initializeVocabularyPersistence,
-        persistence.initializeBrandingPersistence,
+        initializeOwnedVocabularyPersistence,
+        initializeOwnedBrandingPersistence,
+        initializeOwnedEmailPersistence,
+        initializeOwnedSavedGridPersistence,
+        initializeOwnedExportJobPersistence,
+        initializeOwnedGenerationRunPersistence,
+        initializeOwnedGenerationProvenancePersistence,
+        initializeOwnedGenerationProfilePersistence,
+        initializeOwnedGenerationModelPersistence,
+        initializeOwnedKnowledgePersistence,
         (selectedOwner: PersistenceOwner) =>
-          initializeStoragePersistence(selectedOwner, {
+          initializeOwnedStoragePersistence(selectedOwner, {
             log: options.log,
             emitAccessEvent: entry => providers.security.get().emitFromAttachmentAudit({ ...entry }),
             retainFollowup: work => retainHttpRequestFollowup(owner, retainFollowup(work)),
@@ -419,11 +466,20 @@ export async function createPortalApplication(options: PortalApplicationOptions)
     coreBootstrap: data.reference.bootstrap,
     extensionBootstrap,
     postBootstrap: [
+      { name: 'generation-retention', run: expiry.bootstrap },
       ...data.reference.postBootstrap,
+      { name: 'generation-bootstrap', run: portalGenerationBootstrap(owner, data, generationModels, options.appPath) },
+      { name: 'background-exports', run: () => backgroundExports.service.init() },
       { name: 'figshare-vocabulary', run: () => providers.figshareVocabulary.get().bootstrapData() },
       ...(options.postBootstrap ?? []),
     ],
   });
+  // Resolution already verified the canonical path and method of each named replacement.
+  const separateHeads = new Set(ownedRoutes.filter(route => route.separateHead).map(route => route.name));
+  const deferHead: RequestHandler = (req, _res, next) => {
+    if (req.method === 'HEAD') next('route');
+    else next();
+  };
   let handlerInstances: Map<string, RequestHandler> | undefined;
   return {
     application,
@@ -434,6 +490,10 @@ export async function createPortalApplication(options: PortalApplicationOptions)
     models,
     resolved,
     jobs,
+    generationLaunch: portalGenerationLaunch(owner, data, options.env ?? process.env, config.server.rootContext, undefined, retainFollowup),
+    generationModels,
+    generationProfiles: portalGenerationProfiles(owner, data, generationModels),
+    backgroundExports: backgroundExports.service,
     resolveHook,
     preflight,
     log: options.log,
@@ -462,6 +522,7 @@ export async function createPortalApplication(options: PortalApplicationOptions)
           const boundPolicy = route.access === 'public' ? undefined : policy(route.access);
           router[route.method](
             route.path,
+            ...(separateHeads.has(route.name) ? [deferHead] : []),
             ...(boundPolicy
               ? [
                   httpAction(async (req, res, next) => {

@@ -1,4 +1,4 @@
-import { fixtureCreate, fixturePatchOne } from '../../helpers/persistenceFixtures';
+import { fixtureCreate, fixturePatchOne, fixtureRemove, fixtureRows } from '../../helpers/persistenceFixtures';
 /* eslint-disable no-unused-expressions */
 const chai = require('chai');
 
@@ -33,6 +33,12 @@ async function expectValidationRejection(promise, pattern) {
 }
 
 describe('BrandingConfig Model (semantic variables whitelist)', () => {
+  let originalIds;
+  before(async () => { originalIds = (await fixtureRows('BrandingConfig', {})).map(brand => brand.id); });
+  after(async () => {
+    await fixtureRemove('BrandingConfig', { id: { nin: originalIds } });
+    await BrandingService.loadAvailableBrands(null).toPromise();
+  });
   it('creates with empty variables map (defaults)', async () => {
     const created = await fixtureCreate("BrandingConfig", { name: 'tenant-a', variables: {} });
     expect(created.variables).to.deep.equal({});

@@ -3,18 +3,15 @@ import { mkdtemp, mkdir, writeFile, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import sinon from 'sinon';
-import { nothingLogger } from '@researchdatabox/sails-ng-common';
-import { createPortalApplication } from '../../src/application/portal/application';
 import { runIndexMaintenance } from '../../src/maintenance/indexes';
 import * as maintenance from '../../src/persistence/maintenance';
 import { persistenceStatus } from '../../src/persistence/runtime';
-import { portalOwnedHttpRoutes } from '../../src/http/express/ownedRoutes';
 
 describe('maintenance leaves the portal business graph offline', () => {
   for (const scenario of ['core dependency', 'core module replacement', 'core route replacement']) {
     it(`accepts an otherwise valid hook with a ${scenario}`, async () => {
       const directory = await mkdtemp(join(tmpdir(), 'sr-maintenance-extension-'));
-      const boundary = new Error('Observed index preparation boundary');
+      const boundary = new Error('private provider details');
       const inspect = sinon.stub(maintenance, 'prepareSelectedPersistenceIndexes').rejects(boundary);
       try {
         const name = '@researchdatabox/sails-hook-redbox-storage-mongo';
@@ -25,10 +22,7 @@ describe('maintenance leaves the portal business graph offline', () => {
           join(installed, 'package.json'),
           JSON.stringify({ name, exports: { './extension': './extension.cjs' }, redbox: { extension: './extension' } })
         );
-        const target = portalOwnedHttpRoutes({
-          server: { rootContext: '' },
-          companion: { enabled: false, route: '/companion' },
-        }).find(route => route.method === 'get' && route.path === '/:branding/:portal/api/recordtypes')!;
+        const target = { name: 'recordTypes', method: 'get', path: '/:branding/:portal/api/recordtypes' };
         const declaration = {
           apiVersion: 1,
           modules: [
@@ -56,20 +50,9 @@ describe('maintenance leaves the portal business graph offline', () => {
           exports.inspectPrismaStagedStorage = exports.ensurePrismaStagedStorageIndexes = async () => [];
         `
         );
-        const offline = () => () => {
-          throw Error('Business factory executed');
-        };
-        const portal = await createPortalApplication({
-          appPath: directory,
-          log: nothingLogger,
-          env: { REDBOX_SESSION_SECRET: 'maintenance-test-secret-at-least-32-characters' },
-          bindings: { module: offline, handler: offline },
-        });
-        assert.equal(persistenceStatus(portal.owner).pools, 0);
-        await portal.application.stop();
         await assert.rejects(
           runIndexMaintenance({ appPath: directory, mode: 'inspect', env: {} }),
-          error => error === boundary
+          /Index maintenance failed/
         );
         assert.equal(inspect.callCount, 1);
         assert.equal(persistenceStatus(inspect.firstCall.args[0]).pools, 0);

@@ -1,3 +1,4 @@
+import { denialResponses } from './responses';
 import { schemaProblem } from '../../api-routes/schemaDelivery';
 import type { Request, RequestHandler } from 'express';
 import type { ApiRouteDefinition } from '../../api-routes/types';
@@ -81,7 +82,8 @@ export function bindHttpPolicies(
 ): RequestHandler[] {
   return names.map(name => {
     if (name === false)
-      return (_req, res) => {
+      return (req, res) => {
+        if (denialResponses.has(req)) return denialResponses.get(req)!();
         res.status(403).end();
       };
     const policy = policies[name];
@@ -123,6 +125,7 @@ export function createHttpPolicies(input: HttpPolicyInput): Readonly<Record<stri
       }
       const json = req.get('content-type')?.includes('application/json') === true;
       if (schema || actor || json) await input.emitRequestFailure(req, 'authorization.failure', 'AuthorizationPolicy');
+      if (denialResponses.has(req)) return denialResponses.get(req)!();
       if (schema) {
         res
           .set({
@@ -154,6 +157,7 @@ export function createHttpPolicies(input: HttpPolicyInput): Readonly<Record<stri
     brandingandportal: async (req, res, next) => {
       const { branding, portal } = req.params;
       const missing = () => {
+        if (denialResponses.has(req)) return denialResponses.get(req)!();
         if (typeof req.route?.path === 'string' && req.route.path.includes('/api/records/schemas/'))
           res
             .set({ 'Cache-Control': RECORD_SCHEMA_RESPONSE_CACHE_CONTROL, Vary: RECORD_SCHEMA_RESPONSE_VARY })

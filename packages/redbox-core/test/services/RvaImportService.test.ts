@@ -1,6 +1,4 @@
-const collaborators: any = {};
-let environment: any;
-import { repositoryFixtures } from '../helpers/repositoryFixtures';
+import { repositoryFixtures, scopeRepositoryFixtures } from '../helpers/repositoryFixtures';
 import {stubVocabularyPersistence} from '../fixtures/vocabulary-stubs';
 import assert from 'node:assert/strict';
 import {createSinonStubLogger} from "../logger.test";
@@ -13,17 +11,21 @@ import { ResourcesApi, ServicesApi } from '@researchdatabox/rva-registry-openapi
 import { Services as RvaImportServiceModule } from '../../src/services/RvaImportService';
 
 describe('RvaImportService', () => {
+  scopeRepositoryFixtures('Vocabulary');
+  let lodashDescriptor: PropertyDescriptor | undefined;
   let service: any;
   let createStub: sinon.SinonStub;
   let conceptTreeStub: sinon.SinonStub;
   let getVocabularyByIdStub: sinon.SinonStub;
 
   beforeEach(() => {
+    lodashDescriptor = Object.getOwnPropertyDescriptor(global, '_');
+    Object.defineProperty(global, '_', { configurable: true, writable: true, value: lodash });
     stubVocabularyPersistence();
     createStub = sinon.stub().resolves({ id: 'v1', name: 'Imported' });
-    environment = {
+    (global as any).sails = {
       config: { vocab: { rva: { baseUrl: 'https://example.org/rva' } }, auth: { defaultBrand: 'default' } },
-      collaborators: {
+      services: {
         vocabularyservice: {
           create: createStub,
           upsertEntries: sinon.stub().resolves({ created: 1, updated: 2, skipped: 0 })
@@ -36,7 +38,7 @@ describe('RvaImportService', () => {
       findOne: sinon.stub().resolves({ id: 'v1', source: 'rva', sourceId: '1', name: 'Existing' }),
       updateOne: sinon.stub().returns({ set: sinon.stub().resolves() }),
     };
-    collaborators.VocabularyService = environment.collaborators.vocabularyservice;
+    (global as any).VocabularyService = (global as any).sails.services.vocabularyservice;
 
     getVocabularyByIdStub = sinon.stub(ResourcesApi.prototype, 'getVocabularyById');
     getVocabularyByIdStub.onCall(0).resolves({
@@ -57,16 +59,15 @@ describe('RvaImportService', () => {
       }
     } as unknown as Awaited<ReturnType<ServicesApi['search']>>);
 
-    service = new RvaImportServiceModule.RvaImport({ repository: require('../../src/persistence/vocabulary/runtime').getVocabularyRepositories(),
-      get vocabulary() { return collaborators.VocabularyService; }, log: environment.log,
-      baseUrl: () => environment.config.vocab.rva.baseUrl, defaultBrand: () => environment.config.auth.defaultBrand });
+    service = new RvaImportServiceModule.RvaImport();
   });
 
   afterEach(() => {
     sinon.restore();
-    delete repositoryFixtures.Vocabulary;
-    delete collaborators.VocabularyService;
-    delete collaborators._;
+    delete (global as any).VocabularyService;
+    delete (global as any).sails;
+    if (lodashDescriptor) Object.defineProperty(global, '_', lodashDescriptor);
+    else Reflect.deleteProperty(global, '_');
   });
 
   it('imports an RVA vocabulary', async () => {
@@ -118,7 +119,7 @@ describe('RvaImportService', () => {
       return { created: 1, updated: 0, skipped: 0 };
     });
     const update = sinon.stub().callsFake(async () => { writes.push('metadata'); throw failure; });
-    const vocabularyService = collaborators.VocabularyService;
+    const vocabularyService = Reflect.get(globalThis, 'VocabularyService');
     Reflect.set(vocabularyService, 'upsertEntries', upsert);
     const vocabulary = Reflect.get(repositoryFixtures, 'Vocabulary');
     Reflect.set(vocabulary, 'updateOne', () => ({ set: update }));
@@ -127,18 +128,33 @@ describe('RvaImportService', () => {
     });
     expect(writes).to.deep.equal(['entries', 'metadata']);
     sinon.assert.calledOnce(upsert);
-    sinon.assert.calledWithExactly(environment.log.error,
-      'RVA sync failed after entry upsert; retry may be required.');
-    sinon.assert.notCalled(environment.log.warn);
+    sinon.assert.calledWithExactly(Reflect.get(globalThis, 'sails').log.error,
+      'RVA sync failed after entry upsert; retry may be required.', failure);
+    sinon.assert.notCalled(Reflect.get(globalThis, 'sails').log.warn);
   });
 
   it('propagates an upsert failure before attempting the metadata write', async () => {
     const failure = new Error('entry upsert failed');
     const upsert = sinon.stub().rejects(failure);
-    Reflect.set(collaborators.VocabularyService, 'upsertEntries', upsert);
+    Reflect.set(Reflect.get(globalThis, 'VocabularyService'), 'upsertEntries', upsert);
     const vocabulary = Reflect.get(repositoryFixtures, 'Vocabulary');
     await assert.rejects(service.syncRvaVocabulary('v1'), error => error === failure);
     sinon.assert.notCalled(vocabulary.updateOne);
+  });
+
+  it('sets lastSyncedAt only after entries succeed and retains the previous timestamp on failures', async () => {
+    const updater = repositoryFixtures.Vocabulary.updateOne;
+    const upsert = (global as any).VocabularyService.upsertEntries;
+    await service.syncRvaVocabulary('v1');
+    expect(upsert.calledBefore(updater)).to.equal(true);
+    const saved = updater.firstCall.returnValue.set.firstCall.args[0];
+    expect(Number.isFinite(Date.parse(saved.lastSyncedAt))).to.equal(true);
+    updater.resetHistory();
+    upsert.rejects(new Error('entry sync failed'));
+    let failure: unknown;
+    try { await service.syncRvaVocabulary('v1'); } catch (error) { failure = error; }
+    expect(failure).to.exist;
+    expect(updater.called).to.equal(false);
   });
 
   it('imports an RVA vocabulary from an RVA URL', async () => {

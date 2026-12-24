@@ -1,3 +1,22 @@
+import { request as httpRequest } from 'node:http';
+import { stat } from 'node:fs/promises';
+import { ApplicationRuntime } from '../../src/application';
+import { ExpressHost } from '../../src/http/express';
+import express from 'express';
+import { mountStaticPageArtifacts } from '../../src/http/express/pageAssets';
+import { pageResponseHeaders, type PageHeaderInput } from '../../src/http/express/pageHeaders';
+import lodash from 'lodash';
+import { PathRules } from '../../src/authorization/PathRules';
+import assert from 'node:assert/strict';
+import ejs from 'ejs';
+import { readFile } from 'node:fs/promises';
+import { isImmutableAssetPath } from '../../src/http/express/pageHeaders';
+import { ownedHttpDeclarations } from '../../src/http/express/apiManifest';
+import { portalOwnedHttpRoutes } from '../../src/http/express/ownedRoutes';
+import { registerCoreApiRoutes } from '../../src/api-routes/route-registry';
+import { testAuthorizedEmailRoute, testIntegrationConnectionRoute } from '../../src/api-routes/groups/appconfig';
+import { updateFigshareSourceRoute } from '../../src/api-routes/groups/figshare-source-update';
+import { pageRoutes } from '../../src/http/express/pages';
 import { expect } from 'chai';
 import { mkdtemp, mkdir, writeFile, symlink, rm, cp } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -99,7 +118,7 @@ describe('Installed page artifacts', () => {
         lang: 'en',
         _csrf: 'token',
         menu: { items: [] },
-        req: { isAuthenticated: () => false, query: {}, originalUrl: '/institution/default/rdmp/home', session: {} },
+        req: { path: '/', isAuthenticated: () => false, query: {}, originalUrl: '/institution/default/rdmp/home', session: {} },
       };
       Object.assign(
         locals,
@@ -142,9 +161,451 @@ describe('Installed page artifacts', () => {
         pageCsp({ configuration: csp, pathname: '/home', appUrl: 'https://localhost', environment: 'production' })!
           .nonce
       ).not.to.equal(policy.nonce);
+
+      for (const prefix of ['', '/portal']) {
+        const publicBase = prefix + '/default/rdmp';
+        const brand = { id: 'scope', name: 'default' };
+        const role = { id: 'reader' };
+        const rules = new PathRules(async () => [
+          { path: '/default/rdmp/api/report-config', role, branding: brand, can_read: true },
+          { path: '/default/rdmp/admin/named-query', role, branding: brand, can_read: false },
+          { path: '/default/rdmp/api/named-query', role, branding: brand, can_update: true },
+        ]);
+        await rules.loadRules();
+        for (const enabled of [false, true]) {
+          const settings = {
+            systemMessage: { enabled, title: 'Scoped title', message: 'Scoped notice' },
+            webAnalytics: { enabled, provider: 'googleAnalytics', trackingId: 'TEST-ID' },
+          };
+          const scoped = pageLocals({
+            root: prefix, origin: 'https://example.invalid', brand, portal: 'rdmp', settings, config: {},
+            pathRules: rules, typeface: null, faviconUrl: '', t: key => key, param: () => undefined,
+            bundleHash: () => '', hasRole: () => false,
+          }, locals);
+          const user = { username: 'fixture', roles: [role] };
+          assert(scoped.NamedQueryEditorService.canCreate(brand, 'rdmp', user));
+          assert(!scoped.NamedQueryEditorService.canCreate(brand, 'rdmp', { ...user, roles: [] }));
+          const canRead = (path: string) => {
+            const matched = scoped.PathRulesService!.getRulesFromPath(publicBase + path, brand);
+            assert(matched);
+            return scoped.PathRulesService!.canRead(matched, user.roles, brand.name);
+          };
+          assert(canRead('/api/report-config'));
+          assert(!canRead('/admin/named-query'));
+          assert.deepEqual(scoped.sails.config.brandingAware('other'), {});
+          const request = {
+            ...locals.req, path: publicBase + '/admin', originalUrl: publicBase + '/admin?keep=yes',
+            protocol: 'https', get: () => 'example.invalid', session: { branding: brand.name, portal: 'rdmp' },
+          };
+          for (const host of ['sails', 'express']) {
+            const context: Record<string, any> = {
+              ...locals, ...scoped, req: request, adminSidebar: { sections: [], footerLinks: [] },
+              availableLanguages: enabled ? [{ code: 'en' }, { code: 'fr' }] : [{ code: 'en' }],
+            };
+            if (host === 'sails') {
+              delete context.pageClientConfiguration;
+              delete context.page;
+              context._ = lodash;
+              context.sails.config = { ...context.sails.config, appPath: dir, i18n: { next: { init: {} } },
+                mint: {}, vocab: {}, record: { transfer: {}, search: {} }, api: {} };
+              context.ViewUtilsService = { resolvePartialPath: (name: string) => name };
+            }
+            const render = (name: string) => files.render(files.view(name.replace(/^\//, ''), 'default', 'rdmp')!, context);
+            context.partial = context.superPartial = render;
+            const login = render('user/login');
+            assert.deepEqual(login.match(/href=['"][^'"]*\/user\/begin_oidc['"]/g), ["href='" + prefix + "/user/begin_oidc'"]);
+            assert.deepEqual(login.match(/src=['"][^'"]*\/images\/Openid_connect_logo\.png['"]/g), ["src='" + prefix + "/images/Openid_connect_logo.png'"]);
+            assert.ok(login.includes("src='" + prefix + "/images/aaf_service_223x54.png'"));
+            assert.match(login, /<local-auth(?:\s|>)/);
+            const sidebar = render('admin/layout/sidebar');
+            assert.match(sidebar, /rb-admin-sidebar-home[^>]*aria-current="page"/);
+            assert(render('layout/logo').includes('rb-admin-site-logo'));
+            for (const error of ['403', '500']) {
+              context.body = render(error);
+              const result = render('layout');
+              assert(result.includes(context.body));
+              assert.equal(result.includes('Scoped notice'), enabled);
+              assert.equal(result.includes('TEST-ID'), enabled);
+              assert.equal(result.includes(publicBase + '/admin?keep=yes&amp;lng=fr'), enabled);
+            }
+          }
+        }
+      }
       await files.close();
     } finally {
       await rm(dir, { recursive: true, force: true });
     }
+  });
+});
+
+describe('Shared record editor and branding templates', () => {
+  const root = path.resolve(__dirname, '../../../..');
+  const views = path.join(root, 'views');
+  const assets = path.join(root, 'assets');
+  const base = '/context/default/default';
+  const req = { query: { returnTo: 'parties' }, path: base + '/admin/parties' };
+  for (const host of ['Sails', 'Express']) {
+    it(host + ' preserves the party link, loading image, client order and versioned editor assets', async () => {
+      const pages = new PageArtifacts([views], [assets]);
+      const filename = path.join(views, 'default/default/record/edit.ejs');
+      const editor = {
+        req, recordType: 'party', oid: 'test', formName: 'edit', rdmp: '', lang: 'en',
+        branding: 'default', portal: 'default', contentSecurityPolicyNonce: 'editor-nonce',
+      };
+      const bundleHash = (_app: string, prefix: string) => '-' + prefix + '12345678';
+      const locals = host === 'Sails' ? {
+        BrandingService: { getRootContext: () => '/context', getBrandAndPortalPath: () => base },
+        TranslationService: { t: (key: string) => key }, CacheService: { getNgAppFileHash: bundleHash },
+      } : pageLocals({
+        root: '/context', origin: 'https://example.invalid', brand: { name: 'default' }, portal: 'default',
+        settings: {}, config: {}, typeface: null, faviconUrl: '', param: () => undefined, hasRole: () => false,
+        t: key => key, bundleHash,
+      }, editor);
+      try {
+        await pages.initialize();
+        const render = async (returnTo: string) => {
+          const input = { ...editor, ...locals, req: { ...req, query: { returnTo } } };
+          return host === 'Sails' ? ejs.render(await readFile(filename, 'utf8'), input, { filename }) : pages.render(filename, input);
+        };
+        const html = await render('parties');
+        assert(html.includes(base + '/admin/parties'));
+        assert(!(await render('other')).includes(base + '/admin/parties'));
+        assert(html.includes('/context/images/loading.svg'));
+        assert(html.includes('data-redbox-root="/context"'));
+        assert(html.includes('ngCspNonce="editor-nonce"'));
+        assert.equal(html.match(/nonce="editor-nonce"/g)?.length, 2);
+        const script = html.indexOf(base + '/js/');
+        assert(script >= 0 && script < html.indexOf('12345678.js'));
+        assert(html.includes('12345678.css'));
+      } finally { await pages.close(); }
+    });
+    it(host + ' inlines only the default logo and keeps custom logo delivery', async () => {
+      const pages = new PageArtifacts([views], [assets]);
+      const filename = path.join(views, 'default/default/layout/logo.ejs');
+      try {
+        await pages.initialize();
+        const render = async (custom: boolean) => {
+          const brand = { name: 'default', logo: custom ? { hash: 'custom' } : undefined };
+          const server = { req, adminInitialStyles: true, lang: 'en' };
+          const locals = host === 'Sails' ? {
+            sails: { config: { static_assets: { logoName: 'logo.svg' } } },
+            BrandingService: { getBrandAndPortalPath: () => base, getBrandNameFromReq: () => brand.name, getBrand: () => brand },
+            TranslationService: { t: (key: string) => key },
+          } : pageLocals({
+            root: '/context', origin: 'https://example.invalid', brand, portal: 'default', settings: {}, config: {},
+            typeface: null, faviconUrl: '', param: () => undefined, hasRole: () => false, t: key => key, bundleHash: () => '',
+          }, server);
+          const input = { ...server, ...locals };
+          return host === 'Sails' ? ejs.render(await readFile(filename, 'utf8'), input, { filename }) : pages.render(filename, input);
+        };
+        const inline = await render(false);
+        assert.match(inline, /<svg/);
+        assert.match(inline, /rb-default-logo-/);
+        const custom = await render(true);
+        assert.doesNotMatch(custom, /<svg/);
+        assert(custom.includes(base + '/'));
+      } finally { await pages.close(); }
+    });
+  }
+
+  it('recognises the current admin stylesheet and the complete administration page inventory', async () => {
+    const folder = await mkdtemp(path.join(tmpdir(), 'page-styles-'));
+    try {
+      const name = 'admin-initial.abcdef012345.min.css';
+      await mkdir(path.join(folder, 'default/default/styles'), { recursive: true });
+      await writeFile(path.join(folder, 'default/default/styles', name), '');
+      assert.equal(new PageArtifacts([views], [folder]).adminStylesheet(), name);
+      assert(isImmutableAssetPath('/default/default/styles/' + name));
+      assert(!isImmutableAssetPath('/default/default/styles/admin-initial.min.css'));
+      assert.equal(pageRoutes.length, 41);
+      for (const suffix of ['parties', 'integrations/figshare/sync', 'api-docs/reference', 'ai-models', 'ai-profiles', 'email-templates', 'data-grids']) {
+        const routes = pageRoutes.filter(route => route.path.endsWith('/admin/' + suffix));
+        assert.equal(routes.length, 1);
+        assert.equal(routes[0].method, 'get');
+      }
+    } finally { await rm(folder, { recursive: true, force: true }); }
+  });
+});
+
+describe('Current route ownership', () => {
+  it('expands each declared method once and retains the configured mount', () => {
+    const routes = portalOwnedHttpRoutes({ server: { rootContext: '/context' }, companion: { enabled: true, route: '/uploads' } });
+    const keys = routes.map(route => route.method + ' ' + route.path);
+    assert.equal(new Set(keys).size, keys.length);
+    for (const page of pageRoutes) {
+      const matching = routes.filter(route => route.path.endsWith(page.path));
+      assert(matching.length > 0, page.action);
+    }
+  });
+
+  it('uses current contract declarations for configuration and vocabulary writes', () => {
+    const active = registerCoreApiRoutes();
+    for (const expected of [testIntegrationConnectionRoute, testAuthorizedEmailRoute, updateFigshareSourceRoute]) {
+      const matches = active.filter(route => route.controller === expected.controller && route.action === expected.action);
+      assert.equal(matches.length, 1);
+      assert.equal(matches[0].method, expected.method);
+      assert.equal(matches[0].path, expected.path);
+      assert.equal(matches[0].csrf, true);
+      const owners = ownedHttpDeclarations.filter(route => route.method === expected.method && route.path === expected.path);
+      assert.equal(owners.length, 1);
+      assert.equal(owners[0].controller, expected.controller);
+      assert.equal(owners[0].action, expected.action);
+      assert('csrf' in owners[0]);
+      assert.equal(owners[0].csrf, true);
+      assert.equal(expected.csrf, true);
+    }
+  });
+});
+
+describe('Static page artifact delivery', () => {
+  const request = require('supertest');
+  const stable = '/tenant/site/index.bundle.js';
+  const stylesheet = '/tenant/site/styles.css';
+  const hashed = '/angular/demo/browser/main-ABCDEFG2.js';
+  const epoch = new Date(0).toUTCString();
+
+  async function withAssets(check: (files: PageArtifacts, root: string, lower: string) => Promise<void>) {
+    const dir = await mkdtemp(path.join(tmpdir(), 'page-delivery-'));
+    try {
+      const root = path.join(dir, 'override');
+      const lower = path.join(dir, 'installed');
+      for (const base of [root, lower]) {
+        await mkdir(path.join(base, 'angular/demo/browser'), { recursive: true });
+      }
+      await mkdir(path.join(lower, 'default/default'), { recursive: true });
+      await writeFile(path.join(lower, 'default/default/index.bundle.js'), 'first');
+      await writeFile(path.join(lower, 'default/default/styles.css'), 'body {}');
+      await writeFile(path.join(lower, 'angular/demo/browser/main-ABCDEFG2.js'), 'hashed');
+      const files = new PageArtifacts([lower], [root, lower]);
+      try {
+        await check(files, root, lower);
+      } finally {
+        await files.close();
+      }
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  }
+
+  function mounted(files: PageArtifacts, input: PageHeaderInput, prefix = '/') {
+    const server = express();
+    const router = express.Router();
+    router.use(pageResponseHeaders(input));
+    router.use((_req, res, next) => {
+      res.cookie('early', 'one');
+      const writeHead = res.writeHead;
+      res.writeHead = function (...args: Parameters<typeof writeHead>) {
+        res.cookie('deferred', 'two');
+        return Reflect.apply(writeHead, res, args);
+      } as typeof writeHead;
+      next();
+    });
+    mountStaticPageArtifacts(router, files, input);
+    router.get('/ordinary', (_req, res) => { res.status(200).end(); });
+    router.use((_req, res) => { res.status(404).end(); });
+    server.use(prefix, router);
+    return request(server);
+  }
+
+  function revalidates(headers: { 'cache-control': string; expires: string; pragma: string; 'x-content-type-options': string; 'set-cookie': string[] }, excluded = false) {
+    assert.equal(headers['cache-control'], excluded ? 'no-cache, no-store' : 'no-cache');
+    assert.equal(headers.expires, epoch);
+    assert.equal(headers.pragma, 'no-cache');
+    assert.equal(headers['x-content-type-options'], 'nosniff');
+    assert.equal(headers['set-cookie'].length, 2);
+    assert.match(headers['set-cookie'][0], /^early=/);
+    assert.match(headers['set-cookie'][1], /^deferred=/);
+  }
+
+  it('revalidates stable branded scripts and styles for GET and HEAD at either mount', async () => {
+    await withAssets(async files => {
+      for (const prefix of ['', '/portal']) {
+        for (const sessionMaxAgeMs of [undefined, 60000]) {
+          const client = mounted(files, { sessionMaxAgeMs, publicUrl: 'https://example.invalid' }, prefix || '/');
+          for (const url of [stable, stylesheet]) {
+            const get = await client.get(prefix + url).expect(200);
+            revalidates(get.headers);
+            assert.equal(get.headers['cross-origin-opener-policy'], 'same-origin-allow-popups');
+            const head = await client.head(prefix + url).expect(200);
+            revalidates(head.headers);
+            assert.equal(head.headers.etag, get.headers.etag);
+            assert.equal(head.text, undefined);
+          }
+        }
+      }
+    });
+  });
+
+  it('returns 304 only while the installed bytes at the stable URL are unchanged', async () => {
+    await withAssets(async (files, _root, lower) => {
+      const client = mounted(files, { publicUrl: 'http://example.invalid' });
+      const first = await client.get(stable).expect(200);
+      assert.equal(first.text, 'first');
+      assert(first.headers.etag);
+      assert.equal(first.headers['cross-origin-opener-policy'], undefined);
+      const conditional = () => client.get(stable).set('If-None-Match', first.headers.etag);
+      const same = await conditional().expect(304);
+      assert.equal(same.headers['cache-control'], 'no-cache');
+      await writeFile(path.join(lower, 'default/default/index.bundle.js'), 'replacement');
+      const changed = await conditional().expect(200);
+      revalidates(changed.headers);
+      assert.equal(changed.text, 'replacement');
+      assert.notEqual(changed.headers.etag, first.headers.etag);
+    });
+  });
+
+  it('keeps immutable GET and HEAD public without early or deferred cookies', async () => {
+    await withAssets(async files => {
+      const client = mounted(files, {}, '/portal');
+      for (const method of ['get', 'head']) {
+        const result = await client[method]('/portal' + hashed).expect(200);
+        assert.equal(result.headers['cache-control'], 'public, max-age=31536000, immutable');
+        assert(Date.parse(result.headers.expires) > Date.now());
+        assert.equal(result.headers.pragma, undefined);
+        assert.equal(result.headers['set-cookie'], undefined);
+        assert.equal(result.headers['x-content-type-options'], 'nosniff');
+      }
+    });
+  });
+
+  it('prioritizes explicit exclusions over immutable names even at nonpositive session ages', async () => {
+    await withAssets(async files => {
+      for (const sessionMaxAgeMs of [undefined, 0, -1]) {
+        const client = mounted(files, { sessionMaxAgeMs, noCache: ['.js'] });
+        for (const url of [stable, hashed]) {
+          revalidates((await client.get(url).expect(200)).headers, true);
+          revalidates((await client.head(url).expect(200)).headers, true);
+        }
+      }
+    });
+  });
+
+  it('leaves unresolved files, other methods and ordinary pages under the dynamic policy', async () => {
+    await withAssets(async files => {
+      const client = mounted(files, { sessionMaxAgeMs: 60000, noCache: ['/private'] });
+      const missing = hashed.replace('ABCDEFG2', 'ABCDEFG3');
+      for (const response of [
+        await client.get(missing).expect(404),
+        await client.post(hashed).expect(404),
+        await client.get('/ordinary').expect(200)
+      ]) {
+        assert.equal(response.headers['cache-control'], 'max-age=60, private');
+        assert.equal(response.headers['set-cookie'].length, 2);
+      }
+      const excluded = await client.get('/private').expect(404);
+      assert.equal(excluded.headers['cache-control'], 'no-cache, no-store');
+      assert.equal(excluded.headers.expires, epoch);
+    });
+  });
+
+  it('resolves only deliverable bundle kinds across ordered roots and sibling candidates', async () => {
+    await withAssets(async (files, root, lower) => {
+      const upper = path.join(root, 'angular/demo/browser');
+      const base = path.join(lower, 'angular/demo/browser');
+      await writeFile(path.join(upper, 'main-A.css'), 'wrong');
+      await mkdir(path.join(upper, 'main-B.js'));
+      const outside = path.join(path.dirname(root), 'outside.js');
+      await writeFile(outside, 'outside');
+      await symlink(outside, path.join(upper, 'main-C.js'));
+      assert.equal(files.bundleHash('demo', 'main'), 'ABCDEFG2');
+      await writeFile(path.join(upper, 'main-Z.js'), 'override');
+      assert.equal(files.bundleHash('demo', 'main', '-', '.js'), '-Z.js');
+      await writeFile(path.join(upper, 'styles-A.js'), 'wrong');
+      await writeFile(path.join(base, 'styles-B.css'), 'styles');
+      assert.equal(files.bundleHash('demo', 'styles'), 'B');
+      for (const prefix of ['polyfills', 'scripts', 'chunk']) {
+        await writeFile(path.join(upper, prefix + '-A.css'), 'wrong');
+        assert.equal(files.bundleHash('demo', prefix), '');
+        await writeFile(path.join(base, prefix + '-B.js'), 'valid');
+        assert.equal(files.bundleHash('demo', prefix), 'B');
+      }
+      await writeFile(path.join(upper, 'custom-X.css'), 'other');
+      assert.equal(files.bundleHash('demo', 'custom'), 'X');
+      assert.equal(files.bundleHash('demo', 'absent', '[', ']', true), '[]');
+      assert.equal(files.bundleHash('demo', 'absent', '[', ']'), '');
+    });
+  });
+
+  it('revalidates resolved files on ExpressHost without enabling automatic JSON tags', async () => {
+    await withAssets(async (files, _root, lower) => {
+      const application = new ApplicationRuntime({ config: {}, log: { warn() {} } });
+      const host = new ExpressHost(application, {
+        hostname: '127.0.0.1',
+        port: 0,
+        prepare: async router => {
+          router.get('/ordinary', (_req, res) => { res.json({ ok: true }); });
+          router.use((req, res, next) => {
+            if (req.path === stylesheet) res.set('ETag', '"owner"');
+            next();
+          });
+          mountStaticPageArtifacts(router, files, {});
+        }
+      });
+      try {
+        await host.initialize();
+        await host.activate();
+        const address = host.address();
+        assert(address);
+        const read = (method: 'GET' | 'HEAD', url: string, headers: Record<string, string> = {}) =>
+          new Promise<{ status: number | undefined; headers: import('node:http').IncomingHttpHeaders; body: string }>(
+            (resolve, reject) => {
+              const req = httpRequest({ hostname: '127.0.0.1', port: address.port, path: url, method, headers, agent: false }, res => {
+                const chunks: Buffer[] = [];
+                res.on('data', (chunk: Buffer) => chunks.push(chunk));
+                res.once('error', reject);
+                res.once('end', () => resolve({
+                  status: res.statusCode, headers: res.headers, body: Buffer.concat(chunks).toString()
+                }));
+              });
+              req.once('error', reject);
+              req.end();
+            }
+          );
+        const file = path.join(lower, 'default/default/index.bundle.js');
+        const expected = async () => {
+          const info = await stat(file);
+          return `W/"${info.size.toString(16)}-${info.mtime.getTime().toString(16)}"`;
+        };
+        const tag = await expected();
+        const first = await read('GET', stable);
+        assert.equal(first.status, 200);
+        assert.equal(first.body, 'first');
+        assert.equal(first.headers.etag, tag);
+        const head = await read('HEAD', stable);
+        assert.equal(head.status, 200);
+        assert.equal(head.headers.etag, tag);
+        assert.equal(head.body, '');
+        const modified = first.headers['last-modified'];
+        assert(modified);
+        for (const method of ['GET', 'HEAD'] as const) {
+          const match = await read(method, stable, { 'If-None-Match': tag });
+          assert.equal(match.status, 304);
+          assert.equal(match.headers.etag, tag);
+          assert.equal(match.body, '');
+          const dated = await read(method, stable, { 'If-Modified-Since': modified });
+          assert.equal(dated.status, 304);
+          assert.equal(dated.body, '');
+        }
+        const stale = await read('GET', stable, { 'If-None-Match': '"stale"' });
+        assert.equal(stale.status, 200);
+        assert.equal(stale.body, 'first');
+        assert.equal(stale.headers.etag, tag);
+        await writeFile(file, 'different length');
+        const changed = await read('GET', stable, { 'If-None-Match': tag });
+        assert.equal(changed.status, 200);
+        assert.equal(changed.body, 'different length');
+        assert.notEqual(changed.headers.etag, tag);
+        assert.equal(changed.headers.etag, await expected());
+        const owned = await read('GET', stylesheet);
+        assert.equal(owned.status, 200);
+        assert.equal(owned.headers.etag, '"owner"');
+        const ordinary = await read('GET', '/ordinary');
+        assert.equal(ordinary.status, 200);
+        assert.deepEqual(JSON.parse(ordinary.body), { ok: true });
+        assert.equal(ordinary.headers.etag, undefined);
+      } finally {
+        await host.stop();
+      }
+    });
   });
 });

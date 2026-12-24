@@ -153,15 +153,11 @@ before(async function () {
   names.FigshareVocabularyService.input.configuration = figshareConfiguration.resolveFigshareVocabularyConfig;
   names.RecordSchemaService.dependencies.getConfig = () => fixtureConfig.recordSchema;
   portal.owner.config = fixtureConfig;
-  const { getCacheEntryRepository, getBrandingRepository, getStorageRepositories, mongoDatabase } = require('@researchdatabox/redbox-core');
+  const { getCacheEntryRepository } = require(path.join(coreRoot, 'persistence/cache/runtime.js'));
+  const { getStorageRepositories } = require(path.join(coreRoot, 'persistence/storage/runtime.js'));
   const { Services: Cache } = require(path.join(coreRoot, 'services/CacheService.js'));
   names.CacheService = new Cache.Cache({ entries: () => getCacheEntryRepository(portal.owner), config: fixtureConfig, log });
-  const { Services: Logos } = require(path.join(coreRoot, 'branding/BrandingLogo.js'));
-  names.BrandingLogoService = new Logos.BrandingLogo({
-    repository: getBrandingRepository(portal.owner), disk: () => data.disks.get().primaryDisk(),
-    legacyDatabase: () => mongoDatabase(portal.owner, 'mongodb'),
-    sanitize: ref.sanitizer.get().sanitize.bind(ref.sanitizer.get()), config: fixtureConfig.branding, log,
-  });
+  names.BrandingLogoService = ref.logos.get();
   const { Services: Contrast } = require(path.join(coreRoot, 'services/ContrastService.js'));
   names.ContrastService = new Contrast.Contrast(log);
   const { Services: Templates } = require(path.join(coreRoot, 'pages/Templates.js'));
@@ -195,12 +191,17 @@ before(async function () {
 });
 after(async function () {
   this.timeout(120000);
-  if (fixture.services?.BrandingLogoService) await fixture.services.BrandingLogoService.close();
-  fixture.services?.CacheService?.cache?.close();
-  if (portal) {
-    await portal.host.stop();
-    assert.equal(persistenceStatus(portal.owner).pools, 0);
-    console.log('Express integration owner drained:', JSON.stringify(persistenceStatus(portal.owner)));
+  try {
+    try {
+      fixture.services?.CacheService?.cache?.close();
+    } finally {
+      if (portal) {
+        await portal.host.stop();
+        assert.equal(persistenceStatus(portal.owner).pools, 0);
+        console.log('Express integration owner drained:', JSON.stringify(persistenceStatus(portal.owner)));
+      }
+    }
+  } finally {
+    for (const key of Object.keys(fixture)) delete fixture[key];
   }
-  for (const key of Object.keys(fixture)) delete fixture[key];
 });

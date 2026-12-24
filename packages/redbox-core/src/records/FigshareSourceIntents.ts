@@ -30,7 +30,7 @@ function figshareHookPolicies(
   event: string,
   phase: string,
   warnedRepeatedHooks: Set<string>,
-  log: ILogger
+  input: { log: ILogger }
 ): FigshareHookPolicy[] {
   const hooks: unknown = _.get(recordType, `hooks.${event}.${phase}`, []);
   if (!Array.isArray(hooks)) return [];
@@ -63,7 +63,7 @@ function figshareHookPolicies(
       !warnedRepeatedHooks.has(site)
     ) {
       warnedRepeatedHooks.add(site);
-      log.warn(
+      input.log.warn(
         `Figshare hook ${site} is configured ${count} times; set options.policyId on each so reordering cannot exchange their queued work`
       );
     }
@@ -108,7 +108,7 @@ export class FigshareSourceIntents {
           event,
           phase,
           this.warnedRepeatedHooks,
-          this.input.log
+          this.input
         )) {
           configured = true;
           const sourceCondition = String(options.triggerCondition ?? '');
@@ -146,7 +146,7 @@ export class FigshareSourceIntents {
           event,
           phase,
           this.warnedRepeatedHooks,
-          this.input.log
+          this.input
         )) {
           if (
             !policies.some(

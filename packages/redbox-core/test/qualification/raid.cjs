@@ -1,3 +1,4 @@
+const { cleanup, listen, closeServer } = require('./provider-cleanup.cjs');
 const assert = require('node:assert/strict');
 const { test } = require('node:test');
 const { createServer } = require('node:http');
@@ -8,19 +9,21 @@ const { Services: Audits } = require('../../dist/queries/IntegrationAudits');
 const { ApplicationRuntime } = require('../../dist/application');
 const { AgendaQueue, prepareAgendaIndexes } = require('../../dist/queues');
 const { agendaQueueDefaultJobs } = require('../../dist/config/agendaQueueJobs');
-const storageHook = require('@researchdatabox/sails-hook-redbox-storage-mongo/extension');
+const { openStorage } = require('./provider-storage.cjs');
 const runtime = require('../../dist/persistence/runtime');
 
 test(
   'owned RAiD uses isolated OAuth caches, actual HTTP and durable retry scheduling',
   { timeout: 30000 },
   async () => {
-    assert.equal(process.version, 'v26.12.1');
+    assert.equal(process.version, 'v26.14.0');
     assert.equal(global.sails, undefined);
     const url = process.env.SR_RAID_MONGO_URL;
     assert(url, 'SR_RAID_MONGO_URL is required; qualification cannot skip');
     assert.equal(new URL(url).pathname, '/sr_p7_raid');
-    const native = await new MongoClient(url).connect();
+    assert(['127.0.0.1', '[::1]', 'localhost'].includes(new URL(url).hostname));
+    let storage, audits, empty = false;
+    const native = new MongoClient(url);
     const owner = { config: { datastores: { mongodb: { url }, redboxStorage: { url } } }, log };
     let app,
       failure = false,
@@ -49,26 +52,17 @@ test(
         );
       }
     });
-    await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
     try {
+      await native.connect();
+      await listen(server);
       assert.equal((await native.db().listCollections().toArray()).length, 0);
-      await runtime.initializePersistence(owner);
-      await storageHook.ensurePrismaStagedStorageIndexes(owner);
+      empty = true;
+      storage = await openStorage(url);
+      runtime.initializeOwnedPersistence(owner);
+      assert.equal(owner.config.beforeShutdown, undefined);
       const unexpected = () => {
         throw new Error('Unexpected unused collaborator');
       };
-      const storage = storageHook.createMongoStorageModule({
-        owner,
-        collaborators: {
-          log,
-          recordTypes: { get: unexpected },
-          forms: { getFormByName: unexpected },
-          disks: {},
-          translate: key => key,
-          exportMaxRecords: () => 100,
-        },
-      });
-      await storage.initialize();
       const config = {
         enabled: true,
         connection: {
@@ -99,8 +93,8 @@ test(
       await prepareAgendaIndexes(owner, queueConfig.options, 'ensure');
       let raid;
       const queue = new AgendaQueue({ owner, config: queueConfig, log, handler: () => job => raid.mintRetryJob(job) });
-      const audits = new Audits.IntegrationAuditService({
-        storage: storage.storage,
+      audits = new Audits.IntegrationAuditService({
+        storage,
         log,
         environment: 'integrationtest',
         enqueue: async () => {},
@@ -131,8 +125,7 @@ test(
           create: () => ({
             initialize: async () => {},
             close: async () => {
-              raid.close();
-              other.close();
+              await cleanup(() => raid.close(), () => other.close());
             },
           }),
         },
@@ -178,17 +171,27 @@ test(
         )
       );
       await app.stop();
+      await storage.close();
       assert.equal(app.status().persistence.ready, false);
       assert.equal(global.sails, undefined);
       assert(!Object.keys(require.cache).some(file => /[/\\](CoreBase|CoreService|compat[/\\]sails[/\\])/.test(file)));
       console.log(JSON.stringify({ oauthRequests, mintRequests, auditRows, durableRetries: 1, actorRetained: true }));
+    } catch {
+      throw new Error('Provider qualification failed');
     } finally {
-      await app?.stop();
-      await runtime.cleanupPersistence(owner);
-      server.closeAllConnections();
-      await new Promise(resolve => server.close(resolve));
-      await native.db().dropDatabase();
-      await native.close();
+      await cleanup(
+        () => app?.stop(),
+        () => audits?.drain(),
+        () => audits?.close(),
+        () => assert.equal(owner.config.beforeShutdown, undefined),
+        () => runtime.cleanupPersistence(owner),
+        () => assert.equal(runtime.persistenceStatus(owner).pools, 0),
+        () => storage?.close(),
+        () => server.closeAllConnections(),
+        () => closeServer(server),
+        () => empty && native.db().dropDatabase(),
+        () => native.close(),
+      );
     }
   }
 );

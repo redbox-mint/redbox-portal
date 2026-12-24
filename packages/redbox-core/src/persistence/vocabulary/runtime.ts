@@ -1,8 +1,9 @@
+import type { PersistenceOwner } from '../owner';
 import type { VocabularyRepositories } from './VocabularyRepositories';
 import { definePersistenceGroup } from '../groupRuntime';
 import { prismaDatabase } from '../runtime';
 
-const group = definePersistenceGroup<VocabularyRepositories>('vocabulary', async app => {
+const group = definePersistenceGroup<VocabularyRepositories, PersistenceOwner>('vocabulary', async app => {
   const { inspectVocabularyPersistence } = require('./preflight') as typeof import('./preflight');
   const { requirePersistenceIndex } = require('../indexes') as typeof import('../indexes');
   (await inspectVocabularyPersistence(app)).forEach(requirePersistenceIndex);
@@ -18,3 +19,5 @@ const group = definePersistenceGroup<VocabularyRepositories>('vocabulary', async
 
 export const initializeVocabularyPersistence = group.initialize;
 export const getVocabularyRepositories = group.get;
+
+export const initializeOwnedVocabularyPersistence = group.initializeOwned;

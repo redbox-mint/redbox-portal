@@ -16,13 +16,13 @@ import type { createFigshareAudit } from './audit';
 export interface FigshareWorkerInput {
   readonly records: Pick<
     Records.Records,
-    'getMeta' | 'getFigshareIntentStorage' | 'hasEditAccess' | 'setRecordFields' | 'updateMetaInternal'
+    'getMeta' | 'getFigshareIntentStorage' | 'hasViewAccess' | 'hasEditAccess' | 'setRecordFields' | 'updateMetaInternal'
   >;
   brandById(id: string): BrandingModel | undefined;
   user(name: string): Promise<UserModel | null | undefined>;
   recordType(brand: BrandingModel, name: string): Promise<RecordTypeModel | null | undefined>;
   workflowStep(type: RecordTypeModel, name: string): Promise<WorkflowDefinition | null | undefined>;
-  readonly queue: Pick<AgendaQueue, 'now'>;
+  readonly queue: Pick<AgendaQueue, 'scheduleUnique' | 'now'>;
   readonly configuration: ReturnType<typeof createFigshareConfiguration>['resolveFigsharePublishingConfig'];
   readonly context: ReturnType<typeof createFigshareContext>['createRunContext'];
   readonly assets: ReturnType<typeof createFigshareManagedAssets>;
@@ -38,5 +38,8 @@ export interface FigshareAdminInput extends Pick<
   FigshareWorkerInput,
   'records' | 'brandById' | 'user' | 'configuration' | 'context' | 'log' | 'store' | 'work'
 > {
+  brandByName(name: string): BrandingModel | undefined;
+  availableBrands(): string[];
+  brandConfiguration(name: string): unknown;
   administrator(roles: UserModel['roles']): unknown;
 }

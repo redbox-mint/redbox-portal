@@ -43,18 +43,22 @@ export function installLocalAuthentication(input: IdentityProvidersInput): void 
 export function installAafAuthentication(input: IdentityProvidersInput): void {
   if (!input.config.active?.includes('aaf')) return;
   const options = input.config.aaf?.opts ?? {};
-  const strategyOptions = {
+  const key = options?.secretOrKey;
+  if (!(typeof key === 'string' && key.length > 0) && !Buffer.isBuffer(key)) {
+    throw new TypeError('AAF requires a verification key');
+  }
+  const strategyOptions: StrategyOptionsWithRequest = {
     issuer: 'https://rapid.aaf.edu.au',
     ...options,
+    secretOrKey: key,
     passReqToCallback: true,
     jwtFromRequest: ExtractJwt.fromBodyField('assertion'),
     jsonWebTokenOptions: {
-      issuer: 'https://rapid.aaf.edu.au',
       ignoreNotBefore: true,
       clockTolerance: 120,
       ...(options.jsonWebTokenOptions as object | undefined),
     },
-  } as StrategyOptionsWithRequest;
+  };
   input.passport.use(
     'aaf-jwt',
     new JwtStrategy(strategyOptions, (req: Request, payload: AnyRecord, done) => {

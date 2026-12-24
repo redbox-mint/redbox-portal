@@ -1,3 +1,4 @@
+import { type QueryErrorTypes, verifiedQueryCaller, queryRefusal, sendQueryRefusal } from './queryContext';
 import type { Router, RequestHandler } from 'express';
 import type { ILogger } from '@researchdatabox/sails-ng-common';
 import { toBoolean } from '@researchdatabox/sails-ng-common';
@@ -29,6 +30,7 @@ export const formVocabularyRoutes = [
   { method: 'get' as const, path: '/:branding/:portal/user/find', controller: 'UserController', action: 'find' },
 ];
 export interface FormVocabularyHttpInput {
+  readonly queryErrors: QueryErrorTypes;
   readonly vocabulary: Pick<
     Vocabulary.VocabularyService,
     'getByIdOrSlug' | 'getEntries' | 'getChildren' | 'expandPaths'
@@ -131,13 +133,15 @@ export function mountFormVocabularyRoutes(router: Router, input: FormVocabularyH
               break;
             }
             case 'getRecords':
+              const lookupBrand = Object.assign(new BrandingModel(), brand);
               data = await input.lookups.findRecords(
                 text(req.params.queryId),
-                Object.assign(new BrandingModel(), brand),
+                lookupBrand,
                 text(q.search),
                 integer(q.start, 0),
                 integer(q.rows, 25, 1),
-                user
+                user,
+                verifiedQueryCaller(req, lookupBrand, portal, user)
               );
               break;
             case 'externalEntries': {
@@ -176,6 +180,10 @@ export function mountFormVocabularyRoutes(router: Router, input: FormVocabularyH
           }
           res.set(apiNoCacheHeaders).json(apiVersion(req) === '2.0' ? { data, meta } : data);
         } catch (error) {
+          if (route.action === 'getRecords') {
+            const refusal = queryRefusal(error, input.queryErrors);
+            if (refusal) return sendQueryRefusal(req, res, refusal.status, { code: refusal.code });
+          }
           input.log.error('Form vocabulary lookup failed');
           const known = new Set([
             'query-vocab-not-configured',

@@ -69,14 +69,14 @@ const {
   httpErrorHandler,
 } = require('@researchdatabox/redbox-core/http/express');
 const {
-  initializeReferencePersistence,
+  initializeOwnedReferencePersistence,
   getReferenceRepositories,
 } = require('../../../dist/persistence/reference/runtime');
 const {
-  initializeIdentityPersistence,
+  initializeOwnedIdentityPersistence,
   getIdentityRepositories,
 } = require('../../../dist/persistence/identity/runtime');
-const { initializeBrandingPersistence, getBrandingRepository } = require('../../../dist/persistence/branding/runtime');
+const { initializeOwnedBrandingPersistence, getBrandingRepository } = require('../../../dist/persistence/branding/runtime');
 const { persistenceStatus } = require('../../../dist/persistence/runtime');
 const { nothingLogger } = require('@researchdatabox/sails-ng-common');
 assert.deepEqual(
@@ -95,15 +95,15 @@ assert.equal(global.sails, undefined);
   const application = new ApplicationRuntime(owner, [
     {
       name: 'reference',
-      create: () => ({ initialize: () => initializeReferencePersistence(owner), close: async () => {} }),
+      create: () => ({ initialize: () => initializeOwnedReferencePersistence(owner), close: async () => {} }),
     },
     {
       name: 'identity',
-      create: () => ({ initialize: () => initializeIdentityPersistence(owner), close: async () => {} }),
+      create: () => ({ initialize: () => initializeOwnedIdentityPersistence(owner), close: async () => {} }),
     },
     {
       name: 'branding',
-      create: () => ({ initialize: () => initializeBrandingPersistence(owner), close: async () => {} }),
+      create: () => ({ initialize: () => initializeOwnedBrandingPersistence(owner), close: async () => {} }),
     },
     {
       name: 'recordTypes',

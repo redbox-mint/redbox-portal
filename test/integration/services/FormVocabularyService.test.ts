@@ -1,4 +1,5 @@
-const { portalFixture: fixture } = require("../../helpers/portalFixture.cjs");
+import assert from 'node:assert/strict';
+import type { SearchService } from '@researchdatabox/redbox-core';
 import sinon from 'sinon';
 
 const runLiveIntegrationTests = process.env.RUN_LIVE_INTEGRATION_TESTS === 'true';
@@ -38,7 +39,7 @@ describe('The FormVocabularyService', function () {
       ]
     };
 
-    const queryParamMap = fixture.services.FormVocabularyService.buildNamedQueryParamMap(queryConfig, 'test', user);
+    const queryParamMap = FormVocabularyService.buildNamedQueryParamMap(queryConfig, 'test', user);
     expect(queryParamMap).to.be.an('object');
     expect(queryParamMap).to.have.property('userEmail');
     expect(queryParamMap.userEmail).to.equal(user.email);
@@ -48,7 +49,7 @@ describe('The FormVocabularyService', function () {
     done();
   });
 
-  it('Build a solr query that includes both the search string and logged in user attributes', function (done) {
+  it('Build a solr query that includes both the search string and logged in user attributes', async function () {
     const user = {
       id: 1,
       username: 'testuser',
@@ -56,9 +57,12 @@ describe('The FormVocabularyService', function () {
       roles: ['Guest', 'Researcher', 'Admin']
     };
 
+    const queryId = 'integration-solr-parameters';
+    const searchCore = 'integration-search-core';
     const queryConfig = {
-      querySource: 'solr',
+      querySource: 'solr' as const,
       searchQuery: {
+        searchCore,
         baseQuery: 'metaMetadata_type:rdmp'
       },
       queryField: {
@@ -77,28 +81,43 @@ describe('The FormVocabularyService', function () {
       ]
     };
     const brand = {
+      ...BrandingService.getDefault(),
       id: '1'
     };
 
-    const solrQuery = (fixture.services.FormVocabularyService as any).buildSolrParams(brand, 'test', queryConfig, 1, 1, 'json', user);
-    expect(solrQuery).to.be.instanceOf(URLSearchParams);
-    expect(solrQuery.get('q')).to.equal('metaMetadata_type:rdmp');
-    expect(solrQuery.get('sort')).to.equal('date_object_modified desc');
-    expect(solrQuery.get('version')).to.equal('2.2');
-    expect(solrQuery.get('start')).to.equal('1');
-    expect(solrQuery.get('rows')).to.equal('1');
-    expect(solrQuery.get('wt')).to.equal('json');
-    expect(solrQuery.getAll('fq')).to.deep.equal([
-      'metaMetadata_brandId:1',
-      'title:test*',
-      'userEmail:test@redboxresearchdata.com.au',
-      'userRole:Guest,Researcher,Admin'
-    ]);
-    done();
+    const vocab = sails.config.vocab;
+    const previousQueries = vocab.queries;
+    const search = sails.services[sails.config.search.serviceName] as Pick<SearchService, 'searchAdvanced'>;
+    const searchAdvanced = sinon.stub(search, 'searchAdvanced').resolves({});
+    try {
+      vocab.queries = { ...previousQueries, [queryId]: queryConfig };
+      await FormVocabularyService.findRecords(queryId, brand, 'test', 1, 1, user);
+      sinon.assert.calledOnce(searchAdvanced);
+      const [core, recordType, solrQuery] = searchAdvanced.firstCall.args;
+      assert.equal(core, searchCore);
+      assert.equal(recordType, '');
+      assert.ok(solrQuery instanceof URLSearchParams);
+      expect(solrQuery).to.be.instanceOf(URLSearchParams);
+      expect(solrQuery.get('q')).to.equal('metaMetadata_type:rdmp');
+      expect(solrQuery.get('sort')).to.equal('date_object_modified desc');
+      expect(solrQuery.get('version')).to.equal('2.2');
+      expect(solrQuery.get('start')).to.equal('1');
+      expect(solrQuery.get('rows')).to.equal('1');
+      expect(solrQuery.get('wt')).to.equal('json');
+      expect(solrQuery.getAll('fq')).to.deep.equal([
+        'metaMetadata_brandId:1',
+        'title:test*',
+        'userEmail:test@redboxresearchdata.com.au',
+        'userRole:Guest,Researcher,Admin'
+      ]);
+    } finally {
+      searchAdvanced.restore();
+      vocab.queries = previousQueries;
+    }
   });
 
   it('resolves dataciteDois to DoiService.lookupDataciteDois and returns service lookup results in the required format', async function () {
-    const brand = fixture.services.BrandingService.getDefault();
+    const brand = BrandingService.getDefault();
     const expectedResponse = {
       data: [
         {
@@ -121,9 +140,9 @@ describe('The FormVocabularyService', function () {
       }
     };
 
-    lookupStub = sinon.stub(fixture.services.DOIService, 'lookupDataciteDois').resolves(expectedResponse);
+    lookupStub = sinon.stub(sails.services.doiservice, 'lookupDataciteDois').resolves(expectedResponse);
 
-    const response = await fixture.services.FormVocabularyService.findInServiceLookup('dataciteDois', {
+    const response = await FormVocabularyService.findInServiceLookup('dataciteDois', {
       search: 'climate data',
       start: 0,
       rows: 25,
@@ -181,8 +200,8 @@ describe('The FormVocabularyService', function () {
       this.skip();
     }
 
-    const brand = fixture.services.BrandingService.getDefault();
-    const response = await fixture.services.FormVocabularyService.findInServiceLookup('dataciteDois', {
+    const brand = BrandingService.getDefault();
+    const response = await FormVocabularyService.findInServiceLookup('dataciteDois', {
       search: '10.5438/0014',
       start: 0,
       rows: 10,

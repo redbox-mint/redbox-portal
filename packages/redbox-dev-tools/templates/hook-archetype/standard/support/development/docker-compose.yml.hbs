@@ -51,13 +51,19 @@ services:
       node --enable-source-maps --inspect=0.0.0.0:9876 app.js;"
     depends_on:
       mongodb:
-        condition: service_started
+        condition: service_healthy
       solr:
         condition: service_started
       minio:
         condition: service_healthy
 
   mongodb:
+    healthcheck:
+      test: ['CMD', 'mongosh', '--host', 'mongodb', '--quiet', '--eval', 'quit(db.adminCommand({ping: 1}).ok ? 0 : 1)']
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 30s
     image: mongo:9.0.4@sha256:dc28ed5a9d0fc616903c3f463bb1e53b92b49f441721b91926e87d90bf957ce8
     networks:
       main:

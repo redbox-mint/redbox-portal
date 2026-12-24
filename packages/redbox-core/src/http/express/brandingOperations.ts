@@ -16,7 +16,7 @@ const api = brandingApiRoutes.filter(r => !['uploadFace', 'logo', 'favicon'].inc
 export const brandingOperationRoutes = [
   ...api,
   ...api
-    .filter(r => r.action !== 'history')
+    .filter(r => r.path.includes('/api/') && r.action !== 'history')
     .map(r => ({
       ...r,
       path: r.path.replace('/api/branding/', '/app/branding/'),
@@ -30,8 +30,13 @@ export const brandingOperationRoutes = [
   },
 ];
 export interface BrandingOperationsHttpInput {
+  /** Owner resolves only its configured, bounded assets. No request path reaches the loader. */
+  defaultImage(kind: 'logo' | 'favicon'): Promise<{ buffer: Buffer; contentType: string }>;
   readonly branding: Pick<
     Branding.Branding,
+    | 'resetDraft'
+    | 'draftImage'
+    | 'previewImage'
     | 'getAdminState'
     | 'listVersions'
     | 'saveDraft'
@@ -93,6 +98,26 @@ export function mountBrandingOperationRoutes(router: Router, input: BrandingOper
         try {
           let data: unknown;
           switch (route.action) {
+            case 'resetDraft':
+              data = await input.branding.resetDraft({ branding, expectedVersion, expectedDraftRevision });
+              break;
+            case 'draftImage': {
+              const kind = validated.params.kind;
+              if (kind !== 'logo' && kind !== 'favicon') {
+                res.sendStatus(400);
+                return;
+              }
+              const { preview } = validated.query;
+              const selected = preview !== undefined
+                ? await input.branding.previewImage(branding, portal ?? '', String(preview), kind)
+                : validated.query.default === 'true'
+                  ? null
+                  : await input.branding.draftImage(branding, kind);
+              const image = selected ?? await input.defaultImage(kind);
+              res.set('Cache-Control', 'no-store').set('X-Content-Type-Options', 'nosniff');
+              res.contentType(image.contentType).send(image.buffer);
+              return;
+            }
             case 'config':
               data = await input.branding.getAdminState(branding);
               break;

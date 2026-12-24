@@ -1,5 +1,6 @@
+import { stat } from 'node:fs/promises';
 import path from 'node:path';
-import { applyPageHeaders, isImmutableAssetPath, type PageHeaderInput } from './pageHeaders';
+import { applyPageHeaders, type PageHeaderInput } from './pageHeaders';
 import type { Router, RequestHandler, Response } from 'express';
 import type { TemplateCompileInput } from '@researchdatabox/sails-ng-common';
 import { buildKeyString } from '@researchdatabox/sails-ng-common';
@@ -139,7 +140,7 @@ export function mountStaticPageArtifacts(
       next();
       return;
     }
-    if (isImmutableAssetPath(req.path)) {
+    if (applyPageHeaders(req, res, headers, true)) {
       // A public immutable artifact must never replay session cookies from an
       // upstream middleware or a deferred express-session response save.
       res.removeHeader('Set-Cookie');
@@ -148,8 +149,12 @@ export function mountStaticPageArtifacts(
         return name.toLowerCase() === 'set-cookie' ? this : setHeader.call(this, name, value);
       };
     }
-    applyPageHeaders(req, res, headers, true);
     res.set('X-Content-Type-Options', 'nosniff');
+    // ExpressHost disables automatic ETags. Only the resolved file owns this validator.
+    if (!res.hasHeader('ETag')) {
+      const { size, mtime } = await stat(file);
+      res.set('ETag', `W/"${size.toString(16)}-${mtime.getTime().toString(16)}"`);
+    }
     await sendPageArtifact(res, file);
   });
   // Register after owned dynamic routes. Static files never shadow auth or API handlers.

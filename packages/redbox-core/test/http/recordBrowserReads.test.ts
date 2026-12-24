@@ -41,12 +41,16 @@ describe('Owned browser record reads', function () {
       expect(f.forms.buildClientFormConfig.called).to.equal(false);
     });
     it(`refuses deleted metadata without current permission (${version})`, async function () {
+      const oid = 'deleted-oid';
       f.storage.getTombstone.resolves({
+        redboxOid: oid,
         revision: 3,
-        deletedRecordMetadata: { ...record(), authorization: {}, metadata: { secret: 'private-deleted-value' } },
+        deletedRecordMetadata: { ...record(), redboxOid: oid, authorization: {}, metadata: { secret: 'private-deleted-value' } },
       });
-      const response = await f.request(base + '/record/delete/deleted-oid?apiVersion=' + version);
+      const response = await f.request(base + '/record/delete/' + oid + '?apiVersion=' + version);
       expect(response.status).to.equal(403);
+      expect(f.storage.getTombstone.calledOnceWithExactly(sinon.match({ id: f.brand.id }), oid)).to.equal(true);
+      expect(f.storage.getMeta.called).to.equal(false);
       expect(response.text).not.to.include('private-deleted-value');
       expect(f.forms.getFormByName.called).to.equal(false);
     });
@@ -150,5 +154,40 @@ describe('Owned browser record reads', function () {
     expect(args[5]).to.equal('default');
     expect(args[7].brand.id).to.equal('brand-1');
     expect(args[7].user.username).to.equal('alice');
+  });
+
+  it('forces view projection for an editor and scopes the effective form to the current brand', async function () {
+    const visibleForm = {
+      name: 'safe-view',
+      componentDefinitions: [
+        {
+          name: 'title',
+          constraints: { allowModes: ['view', 'edit'] },
+          component: { class: 'SimpleInputComponent' },
+          model: { class: 'SimpleInputModel', config: {} },
+        },
+      ],
+    };
+    const source = prepareProjection();
+    const before = structuredClone(source);
+    const presented = { ...source, metadata: { title: 'visible', hidden: 'restricted' } };
+    f.getConsumerView.resolves(presented);
+    f.forms.getFormByName.returns(of({ configuration: visibleForm }));
+    f.forms.buildClientFormConfig.resolves(visibleForm);
+    f.authenticate.resolves({ ...f.actor, roles: [
+      ...f.actor.roles, { ...f.actor.roles[0], brandId: 'other', name: 'foreign' },
+    ] });
+    const response = await f.request(base + '/record/metadata/representative-data-record' + '?consumerView=true');
+    expect(response.status).to.equal(200);
+    expect(response.body).to.deep.equal({ title: 'visible' });
+    expect(source).to.deep.equal(before);
+    const args = f.forms.buildClientFormConfig.firstCall.args;
+    expect(args[1]).to.equal('view');
+    expect(args[2]).to.deep.equal(f.actor.roles.map(role => role.name));
+    expect(args[7].record).to.equal(presented);
+    expect(args[7].brand.id).to.equal(f.brand.id);
+    expect(args[7].user.id).to.equal(f.actor.id);
+    expect(f.contextVariables.evaluateContextVariables.firstCall.args[1]).to.equal(presented);
+    expect(f.forms.getFormByName.firstCall.args[1]).to.equal(true);
   });
 });

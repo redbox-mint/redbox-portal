@@ -1,5 +1,8 @@
-import { prismaModelRow } from '@researchdatabox/redbox-core';
+import { storageLifetime } from './FigshareStorage';
+import { metTriggerCondition, prismaModelRow } from '@researchdatabox/redbox-core/extensions/storage';
 import type { RecordDocuments } from './RecordDocuments';
+import { MongoRecordCollectionProvider, type GridStorageRequest } from '@researchdatabox/redbox-core/extensions/storage';
+import { MongoReportingProvider, type runtimeReportingRegistry, ReportingError, type ReportingPrincipal, type MongoReportingQuery } from '@researchdatabox/redbox-core/extensions/storage';
 import { firstValueFrom, Observable, of } from 'rxjs';
 import { mergeMap } from 'rxjs';
 import { randomUUID } from 'crypto';
@@ -22,11 +25,15 @@ import stream = require('node:stream');
 import { pipeline } from 'node:stream/promises';
 import { Transform, transforms } from 'json2csv';
 import {
+assertRelatedDisplayBatchAllowed,
+normalizeRelatedReferences,
+withoutRuntimeRecordProperties,
+type SavedRevisionHookWork,
+  isRecordFilterFieldPath, type RecordQueryOptions, type RecordRelationQuery, type RecordRelationQueryResult,
   PersistenceError,
   registerPersistenceResource,
   writeGridFSStream,
   ownGridFSDownload,
-  Services as services,
   StorageManagerService as StorageManagerServiceTypes,
   DatastreamService,
   StorageService,
@@ -63,7 +70,7 @@ import {
   type RecordStorageMutationOptions,
   type StorageMutationNonApplicationReason,
   type StorageServiceCapabilities,
-} from '@researchdatabox/redbox-core';
+} from '@researchdatabox/redbox-core/extensions/storage';
 import type {
   RecordSchemaArtifactInput,
   RecordSchemaArtifactModel,
@@ -73,9 +80,9 @@ import type {
   RecordSchemaReferenceInput,
   RecordSchemaReferenceModel,
   RecordSchemaReferenceQuery,
-} from '@researchdatabox/redbox-core';
-import { ExportJSONTransformer } from '@researchdatabox/redbox-core';
-import { normalizeRecordRelations, NormalizedRecordRelation } from '@researchdatabox/redbox-core';
+} from '@researchdatabox/redbox-core/extensions/storage';
+import { ExportJSONTransformer } from '@researchdatabox/redbox-core/extensions/storage';
+import { normalizeRecordRelations, NormalizedRecordRelation } from '@researchdatabox/redbox-core/extensions/storage';
 import { RECORD_SCHEMA_REFERENCE_KEY_PATTERN } from './schemaConstants';
 import {
   RECORD_SCHEMA_REFERENCE_QUERY_LIMIT_MAX,
@@ -93,6 +100,7 @@ import {
 
 const { flatten } = transforms;
 const UTF8_BOM = '\uFEFF';
+const SAVED_REVISION_HOOK_RECOVERY_GRACE_MS = 5 * 60_000;
 
 const CSV_DANGEROUS_PREFIX = /^[=+\-@\t\r\n]/;
 function sanitizeCsvCell(value: unknown): unknown {
@@ -120,8 +128,7 @@ function sanitizeCsvRecord(record: Record<string, unknown>): Record<string, unkn
   return sanitized;
 }
 
-declare const sails: Sails.Application;
-declare const _: typeof import('lodash');
+import _ from 'lodash';
 type JsonMap = Record<string, unknown>;
 type StorageRecord = RecordModel;
 type MongoRecordDocument = Document;
@@ -282,6 +289,10 @@ type RelatedRecordsContext = {
 import {
   prismaDatabase,
   mongoDatabase,
+  figshareArticleReference,
+  mongoQueueRecords,
+  type FigshareQueueRead,
+  type FigshareArticleScope,
   prismaModelFilter,
   assertJsonValue,
   storageAuditFields,
@@ -289,12 +300,11 @@ import {
   persistenceStringTimestamps,
   requirePersistenceIndex,
   prismaRecordSnapshot,
-} from '@researchdatabox/redbox-core';
-import type { StoragePrismaClient } from '@researchdatabox/redbox-core';
+} from '@researchdatabox/redbox-core/extensions/storage';
+import type { StoragePrismaClient } from '@researchdatabox/redbox-core/extensions/storage';
 import { prismaSchemaDocuments } from './PrismaSchemaDocuments';
 import { prismaRecordDocuments } from './PrismaRecordDocuments';
 import { inspectPrismaStagedStorage } from './preflight';
-import { storageOperations } from './StoragePersistence';
 function auditDocument(collection: 'recordaudit' | 'integrationaudit', payload: object): Document {
   const fields = storageAuditFields(collection);
   const input: Document = { ...payload };
@@ -341,7 +351,15 @@ const derived = (intent: Document, saves: Document[]): Document => ({
   pending: saves.length > 0,
 });
 
-export class PrismaStorage extends services.Core.Service implements StorageService, DatastreamService {
+export class StorageQueryValidationError extends TypeError {}
+
+export type StorageOwner = Parameters<typeof registerPersistenceResource>[0];
+export interface StoragePorts extends Omit<import('../collaborators').StorageCollaborators, 'exportMaxRecords'> {
+  readonly exportMaxRecords: number;
+  readonly reportingRegistry?: typeof runtimeReportingRegistry;
+}
+
+export class PrismaStorage implements StorageService, DatastreamService {
   gridFsBucket!: mongodb.GridFSBucket;
 
   recordCol!: RecordDocuments;
@@ -352,7 +370,7 @@ export class PrismaStorage extends services.Core.Service implements StorageServi
 
   protected _requiredIndicesReady = false;
 
-  private readonly binaryApp: Sails.Application;
+  private readonly binaryApp: StorageOwner;
 
   private binaryRegistered = false;
 
@@ -361,8 +379,10 @@ export class PrismaStorage extends services.Core.Service implements StorageServi
   private binaryActive = new Set<Promise<unknown>>();
 
   protected async prepareGridFs(): Promise<void> {
+    // Failed acquisition must leave the resource name available for a staged retry.
+    const bucket = new mongodb.GridFSBucket(await this.gridFsDatabase());
     if (!this.binaryRegistered) {
-      registerPersistenceResource(this.binaryApp ?? sails, 'storage-gridfs', {
+      registerPersistenceResource(this.binaryApp, 'storage-gridfs', {
         drain: async () => {
           this.binaryClosing = true;
           while (this.binaryActive.size) await Promise.allSettled(this.binaryActive);
@@ -378,7 +398,7 @@ export class PrismaStorage extends services.Core.Service implements StorageServi
     }
     // The BSON 7 bucket must use its own driver Db, never the BSON 6 ORM manager.
     // Record metadata uses the selected document owner independently of bytes.
-    this.gridFsBucket = new mongodb.GridFSBucket(await this.gridFsDatabase());
+    this.gridFsBucket = bucket;
   }
 
   private binaryOperation<T>(operation: () => Promise<T>): Promise<T> {
@@ -395,12 +415,10 @@ export class PrismaStorage extends services.Core.Service implements StorageServi
     return pending;
   }
 
-  protected _exportedMethods: string[] = [...storageOperations];
+  protected logHeader = 'MongoStorageService::';
 
-  constructor(app?: Sails.Application) {
-    super();
-    this.binaryApp = app ?? sails;
-    this.logHeader = 'MongoStorageService::';
+  constructor(app: StorageOwner, private readonly ports: StoragePorts) {
+    this.binaryApp = app;
   }
 
   private getUuid(): string {
@@ -467,7 +485,7 @@ export class PrismaStorage extends services.Core.Service implements StorageServi
       typeof requireRevision !== 'boolean' ||
       (expectedRevision === undefined ? requireRevision : !isRecordRevision(expectedRevision))
     ) {
-      sails.log.error(
+      this.ports.log.error(
         `${this.logHeader} refusing a mutation for oid ${response.oid}: the supplied revision precondition is invalid`
       );
       this.notApplied(response, 'capability-unavailable', 'A valid record revision is required');
@@ -592,7 +610,7 @@ export class PrismaStorage extends services.Core.Service implements StorageServi
       if (!current || current.active || current.tombstone) return;
       await identities.deleteOne({ redboxOid: oid, incarnationId });
     } catch {
-      sails.log.error(`${this.logHeader} record_identity_reservation_release_failed`, {
+      this.ports.log.error(`${this.logHeader} record_identity_reservation_release_failed`, {
         event: 'record_identity_reservation_release_failed',
         outcome: 'unknown',
       });
@@ -753,6 +771,16 @@ export class PrismaStorage extends services.Core.Service implements StorageServi
     return 'not-found';
   }
 
+  public async executeRecordCollection(request: GridStorageRequest) {
+    return new MongoRecordCollectionProvider((await this.gridFsDatabase()).collection<MongoRecordDocument>('record')).executeRecordCollection(request);
+  }
+
+  /** Reporting capability: accepts only the public DSL and a mandatory server-side principal. */
+  public async executeReporting(principal: ReportingPrincipal, query: MongoReportingQuery) {
+    if (!this.ports.reportingRegistry) throw new ReportingError('UNAVAILABLE');
+    const provider = new MongoReportingProvider((await this.gridFsDatabase()).collection<MongoRecordDocument>('record'), this.ports.reportingRegistry);
+    return provider.executeReporting(principal, query);
+  }
   private recordSchemaSuccess<TData>(data: TData): StorageServiceResponse<TData> {
     const response = new StorageServiceResponse<TData>();
     response.success = true;
@@ -771,7 +799,7 @@ export class PrismaStorage extends services.Core.Service implements StorageServi
     response.message = message;
     response.details = { code };
     const errorType = error instanceof Error ? error.name : typeof error;
-    sails.log.error(`${this.logHeader} ${action} failed (${code}; ${errorType})`);
+    this.ports.log.error(`${this.logHeader} ${action} failed (${code}; ${errorType})`);
     return response;
   }
 
@@ -792,7 +820,7 @@ export class PrismaStorage extends services.Core.Service implements StorageServi
       throw error;
     }
     const errorType = error instanceof Error ? error.name : typeof error;
-    sails.log.error(`${this.logHeader} ${action} failed (${errorType})`);
+    this.ports.log.error(`${this.logHeader} ${action} failed (${errorType})`);
     throw new RecordSchemaPersistenceError(
       RECORD_SCHEMA_STORAGE_CODES.STORAGE_FAILED,
       'Record schema storage read failed.'
@@ -883,7 +911,7 @@ export class PrismaStorage extends services.Core.Service implements StorageServi
       return document ? artifactModelFromDocument(document) : null;
     } catch (error) {
       const errorType = error instanceof Error ? error.name : typeof error;
-      sails.log.error(`${this.logHeader} getRecordSchemaArtifact failed (${errorType})`);
+      this.ports.log.error(`${this.logHeader} getRecordSchemaArtifact failed (${errorType})`);
       throw new RecordSchemaPersistenceError(
         RECORD_SCHEMA_STORAGE_CODES.STORAGE_FAILED,
         'Record schema artifact read failed.'
@@ -1212,7 +1240,7 @@ export class PrismaStorage extends services.Core.Service implements StorageServi
     _user?: unknown,
     options?: RecordStorageMutationOptions
   ): Promise<StorageMutationResponse> {
-    sails.log.verbose(`${this.logHeader} create() -> Begin`);
+    this.ports.log.verbose(`${this.logHeader} create() -> Begin`);
     // RecordsService may pre-assign the OID so attachment journal rows can
     // be prepared before the primary metadata commit. Preserve it when
     // supplied, while retaining the historical generated-OID behavior.
@@ -1225,12 +1253,19 @@ export class PrismaStorage extends services.Core.Service implements StorageServi
     if (precondition && (precondition.requireRevision || precondition.expectedRevision !== undefined)) {
       return this.notApplied(response, 'lifecycle-conflict', 'Record creation does not accept an existing revision');
     }
-    const serverRecord = _.cloneDeep(record);
+    const serverRecord = withoutRuntimeRecordProperties(record);
     // The storage boundary owns creation revision regardless of anything a
     // request candidate supplied.
     serverRecord.revision = INITIAL_RECORD_REVISION;
     serverRecord.recordVersion = 1;
     delete serverRecord.figshareSyncIntent;
+    if (options?.savedRevisionHookIntent) {
+      serverRecord.savedRevisionHookIntent = {
+        ...options.savedRevisionHookIntent,
+        revision: INITIAL_RECORD_REVISION,
+        dispatchAfter: Date.now() + SAVED_REVISION_HOOK_RECOVERY_GRACE_MS,
+      };
+    }
     if (options?.figshareIntent) {
       const { saveToken, readiness, intents } = options.figshareIntent;
       const requestedAt = new Date().toISOString();
@@ -1271,16 +1306,16 @@ export class PrismaStorage extends services.Core.Service implements StorageServi
     serverRecord.lastSaveDate = now;
 
     try {
-      sails.log.verbose(`${this.logHeader} Saving to DB...`);
+      this.ports.log.verbose(`${this.logHeader} Saving to DB...`);
       await records.insertOne(serverRecord);
       this.committed(response, serverRecord, 'updated');
-      sails.log.verbose(`${this.logHeader} Record created...`);
+      this.ports.log.verbose(`${this.logHeader} Record created...`);
     } catch (err) {
       if (this.isDuplicateKeyError(err)) {
         // Another writer owns this OID's state, so its ledger row is correct.
         return this.notApplied(response, 'lifecycle-conflict', 'The record OID already exists');
       }
-      sails.log.error(`${this.logHeader} record_create_outcome_unknown`, {
+      this.ports.log.error(`${this.logHeader} record_create_outcome_unknown`, {
         event: 'record_create_outcome_unknown',
         error_type: err instanceof Error ? err.name : 'unknown',
       });
@@ -1301,7 +1336,7 @@ export class PrismaStorage extends services.Core.Service implements StorageServi
       this.unknownMutation(response, 'Record creation could not be confirmed');
       return response;
     }
-    sails.log.verbose(`${this.logHeader} create() -> End`);
+    this.ports.log.verbose(`${this.logHeader} create() -> End`);
     return response;
   }
 
@@ -1328,7 +1363,7 @@ export class PrismaStorage extends services.Core.Service implements StorageServi
       );
     }
 
-    const candidate = _.cloneDeep(record);
+    const candidate = withoutRuntimeRecordProperties(record);
     // Identity, creation, and revision are owned by storage, never by the
     // candidate; lastSaveDate is reissued with the committing write.
     for (const field of [
@@ -1347,7 +1382,7 @@ export class PrismaStorage extends services.Core.Service implements StorageServi
     }
 
     if (this.unsafeCandidateField(candidate) !== undefined) {
-      sails.log.error(`${this.logHeader} refusing an update for oid ${oid}: unsupported candidate field name`);
+      this.ports.log.error(`${this.logHeader} refusing an update for oid ${oid}: unsupported candidate field name`);
       return this.notApplied(response, 'capability-unavailable', 'Record candidate contains an unsupported field');
     }
 
@@ -1368,8 +1403,8 @@ export class PrismaStorage extends services.Core.Service implements StorageServi
       classify: () => this.classifyActiveNoMatch(brand, oid, expectedRevision),
       expectedRevision,
       onDispatchError: err => {
-        sails.log.error(`${this.logHeader} updateMeta() failed for oid ${oid}: ${this.getErrorMessage(err)}`);
-        sails.log.error(
+        this.ports.log.error(`${this.logHeader} updateMeta() failed for oid ${oid}: ${this.getErrorMessage(err)}`);
+        this.ports.log.error(
           `${this.logHeader} Failed to save update to MongoDB: ${JSON.stringify({
             error: err,
             response,
@@ -1409,7 +1444,7 @@ export class PrismaStorage extends services.Core.Service implements StorageServi
     try {
       return this.notApplied(response, await classify());
     } catch (err) {
-      sails.log.error(
+      this.ports.log.error(
         `${this.logHeader} could not classify a certified no-match for oid ${response.oid}: ` +
           this.getErrorMessage(err)
       );
@@ -1577,7 +1612,7 @@ export class PrismaStorage extends services.Core.Service implements StorageServi
     for (const field of ['_id', 'id', 'redboxOid', 'revision', 'incarnationId', 'dateDeleted'])
       _.unset(candidate, field);
     if (this.unsafeCandidateField(candidate) !== undefined) {
-      sails.log.error(`${this.logHeader} refusing a tombstone update for oid ${oid}: unsupported candidate field`);
+      this.ports.log.error(`${this.logHeader} refusing a tombstone update for oid ${oid}: unsupported candidate field`);
       return this.notApplied(response, 'capability-unavailable', 'Tombstone candidate contains an unsupported field');
     }
     if (!isDeletedRecordLifecycleState(candidate.lifecycleState)) {
@@ -1856,13 +1891,52 @@ export class PrismaStorage extends services.Core.Service implements StorageServi
     )) as unknown as DeletedRecordModel[];
   }
 
+  private lifetime?: ReturnType<typeof storageLifetime>;
+
+  /** @internal Shared by the guard and all the facades of this owner. */
+  public storageLifetime(app = this.binaryApp) {
+    if (app !== this.binaryApp) throw new PersistenceError('lifecycle', 'Storage belongs to another application.');
+    return (this.lifetime ??= storageLifetime(this.binaryApp));
+  }
+
+  public getFigshareAdminPreviewStore() {
+    return this.storageLifetime().previews;
+  }
+
+  public async figshareQueueRecords(request: FigshareQueueRead) {
+    const records = await mongoDatabase(this.binaryApp, 'redboxStorage');
+    const sync = await mongoDatabase(this.binaryApp, 'mongodb');
+    // Logical datastore names can resolve to distinct handles on the same pool.
+    const joined = records.client === sync.client && records.databaseName === sync.databaseName;
+    return mongoQueueRecords(records.collection('record'), request, joined ? records : sync, this.ports.queueAccess);
+  }
+
   public async scanFigshareRecords(afterOid: string, limit: number): Promise<RecordModel[]> {
     return this.recordCol.list<RecordModel>({ redboxOid: { $gt: afterOid } }, { sort: { redboxOid: 1 }, limit: limit });
   }
 
   public async findFigshareArticleRecords(path: string, articleId: string): Promise<RecordModel[]> {
     assertRecordFieldPaths({ [path]: articleId }, [path]);
-    return this.recordCol.list<RecordModel>({ [path]: { $in: [articleId, Number(articleId)] } });
+    const db = await mongoDatabase(this.binaryApp, 'redboxStorage');
+    return db.collection('record').find<RecordModel>(figshareArticleReference(path, articleId)).toArray();
+  }
+
+  public async hasFigshareArticleReference(
+    articleId: string,
+    exceptOid: string,
+    scopes: readonly FigshareArticleScope[]
+  ): Promise<boolean> {
+    const clauses = scopes.map(scope => {
+      assertRecordFieldPaths({ [scope.path]: articleId }, [scope.path]);
+      const brand = 'brandId' in scope ? scope.brandId : { $nin: scope.excludeBrandIds };
+      return { $and: [{ 'metaMetadata.brandId': brand }, figshareArticleReference(scope.path, articleId)] };
+    });
+    const db = await mongoDatabase(this.binaryApp, 'redboxStorage');
+    const match = await db.collection('record').findOne(
+      { redboxOid: { $ne: exceptOid }, $or: clauses },
+      { projection: { _id: 1 }, maxTimeMS: 5000 }
+    );
+    return match !== null;
   }
 
   public async setRecordFields(
@@ -1885,7 +1959,41 @@ export class PrismaStorage extends services.Core.Service implements StorageServi
     );
     return { updated: result != null, recordVersion: result?.recordVersion };
   }
+  public async pendingSavedRevisionHooks(limit: number, afterOid: string): Promise<SavedRevisionHookWork[]> {
+    const rows = await (await this.gridFsDatabase()).collection('record').find({
+      redboxOid: { $gt: afterOid },
+      'savedRevisionHookIntent.token': { $exists: true },
+      // Old intents had no initialising window. An abandoned save becomes
+      // eligible after the grace period so a restart cannot lose its work.
+      $or: [
+        { 'savedRevisionHookIntent.dispatchAfter': { $lte: Date.now() } },
+        { 'savedRevisionHookIntent.dispatchAfter': { $exists: false } },
+      ],
+    }, { projection: { redboxOid: 1, 'metaMetadata.brandId': 1, savedRevisionHookIntent: 1 } })
+      .sort({ redboxOid: 1 }).limit(limit).toArray();
+    return rows.map(row => ({
+      oid: String(row.redboxOid),
+      brandId: String(row.metaMetadata?.brandId ?? ''),
+      revision: row.savedRevisionHookIntent.revision,
+      intent: row.savedRevisionHookIntent,
+    }));
+  }
 
+  public async markSavedRevisionHooksReady(oid: string, token: string, revision: number): Promise<boolean> {
+    const result = await (await this.gridFsDatabase()).collection('record').updateOne({
+      redboxOid: oid, revision, 'savedRevisionHookIntent.token': token,
+    }, { $set: { 'savedRevisionHookIntent.revision': revision, 'savedRevisionHookIntent.dispatchAfter': 0 } });
+    return result.matchedCount === 1;
+  }
+
+  public async acknowledgeSavedRevisionHooks(work: SavedRevisionHookWork): Promise<void> {
+    await (await this.gridFsDatabase()).collection('record').updateOne({
+      redboxOid: work.oid,
+      'metaMetadata.brandId': work.brandId,
+      'savedRevisionHookIntent.token': work.intent.token,
+      'savedRevisionHookIntent.revision': work.revision,
+    }, { $unset: { savedRevisionHookIntent: '' } });
+  }
   public async pendingFigshareIntents(limit: number, afterOid = ''): Promise<RecordModel[]> {
     return this.recordCol.list<RecordModel>(
       {
@@ -1906,10 +2014,12 @@ export class PrismaStorage extends services.Core.Service implements StorageServi
   }
 
   public async createBatch(type: string, data: JsonMap[], harvestIdFldName: string): Promise<StorageMutationResponse> {
+    await assertRelatedDisplayBatchAllowed(type, data);
     const response = new StorageMutationResponse();
     let notAppliedCount = 0;
     let unknownCount = 0;
-    for (const [rowIndex, dataItem] of data.entries()) {
+    for (const [rowIndex, inputItem] of data.entries()) {
+      const dataItem = withoutRuntimeRecordProperties(inputItem);
       dataItem.harvestId = _.get(dataItem, harvestIdFldName, '');
       _.set(dataItem, 'metaMetadata.type', type);
       try {
@@ -1919,20 +2029,20 @@ export class PrismaStorage extends services.Core.Service implements StorageServi
         }
         if (rowResponse.applicationState === 'not-applied') {
           notAppliedCount += 1;
-          sails.log.error(`${this.logHeader} createBatch row was not applied`, {
+          this.ports.log.error(`${this.logHeader} createBatch row was not applied`, {
             event: 'record_batch_create_row_not_applied',
             row_index: rowIndex,
           });
           continue;
         }
         unknownCount += 1;
-        sails.log.error(`${this.logHeader} createBatch row outcome is unknown`, {
+        this.ports.log.error(`${this.logHeader} createBatch row outcome is unknown`, {
           event: 'record_batch_create_row_unknown',
           row_index: rowIndex,
         });
       } catch {
         unknownCount += 1;
-        sails.log.error(`${this.logHeader} createBatch row outcome is unknown`, {
+        this.ports.log.error(`${this.logHeader} createBatch row outcome is unknown`, {
           event: 'record_batch_create_row_unknown',
           row_index: rowIndex,
         });
@@ -1956,6 +2066,112 @@ export class PrismaStorage extends services.Core.Service implements StorageServi
       'capability-unavailable',
       'Permission rewrites require the authoritative RecordsService mutation pipeline'
     );
+  }
+
+  public async findRecordsByRelation(query: RecordRelationQuery): Promise<RecordRelationQueryResult> {
+    const { context, recordType, foreignField, values, limit } = query ?? ({} as RecordRelationQuery);
+    if (
+      !context?.brand?.id ||
+      !context.user?.username ||
+      !Array.isArray(context.user.roles) ||
+      !recordType ||
+      !foreignField ||
+      !Array.isArray(values) ||
+      values.some(value => typeof value !== 'string' || !value.trim()) ||
+      !Number.isSafeInteger(limit) ||
+      limit < 1 ||
+      limit > 1000
+    ) {
+      throw new StorageQueryValidationError('Invalid authorized relation query.');
+    }
+    if (values.length === 0) return { records: [], complete: true, overflow: false };
+    const collection = (await this.gridFsDatabase()).collection<MongoRecordDocument>('record');
+    if (!collection) throw new Error('Native relation reads are unavailable.');
+    const matching: JsonMap = {};
+    const tokens = _.toPath(foreignField);
+    if (tokens.some(token => token.includes('.') || token.startsWith('$') || /^(0|[1-9]\d*)$/.test(token))) {
+      // Mongo dotted selectors cannot represent literal keys and make numeric
+      // tokens ambiguous on arrays. Walk Lodash tokens,
+      // retaining any-element matching except where an explicit index selects
+      // one element. Numeric object keys still use exact field lookup.
+      const matches = (input: unknown, remaining: string[]): unknown => {
+        if (remaining.length && /^(0|[1-9]\d*)$/.test(remaining[0])) {
+          const index = Number(remaining[0]);
+          return matches(
+            {
+              $cond: [
+                { $isArray: input },
+                // BSON arrays cannot reach indexes beyond Mongo's signed int range.
+                index <= 2147483647 ? { $arrayElemAt: [input, index] } : null,
+                {
+                  $cond: [
+                    { $eq: [{ $type: input }, 'object'] },
+                    { $getField: { field: { $literal: remaining[0] }, input } },
+                    null,
+                  ],
+                },
+              ],
+            },
+            remaining.slice(1)
+          );
+        }
+        return {
+          $anyElementTrue: {
+            $map: {
+              input: { $cond: [{ $isArray: input }, input, [input]] },
+              as: 'item',
+              in: remaining.length
+                ? {
+                    $cond: [
+                      { $eq: [{ $type: '$$item' }, 'object'] },
+                      matches(
+                        { $getField: { field: { $literal: remaining[0] }, input: '$$item' } },
+                        remaining.slice(1)
+                      ),
+                      false,
+                    ],
+                  }
+                : { $in: ['$$item', { $literal: [...values] }] },
+            },
+          },
+        };
+      };
+      matching.$expr = matches('$$ROOT', tokens);
+    } else {
+      matching[tokens.join('.')] = { $in: [...values] };
+    }
+    const criteria = {
+      $and: [
+        matching,
+        { 'metaMetadata.type': recordType, 'metaMetadata.brandId': context.brand.id },
+        this.buildRecordReadPermissions(context.user.username, context.user.roles, context.brand),
+      ],
+    };
+    const found = await collection
+      .find(criteria as Filter<MongoRecordDocument>)
+      .sort({ redboxOid: 1 })
+      .limit(limit + 1)
+      .maxTimeMS(10_000)
+      .toArray();
+    const overflow = found.length > limit;
+    const records = found.slice(0, limit);
+    if (foreignField === 'redboxOid') {
+      const order = new Map(values.map((value, index) => [value, index]));
+      records.sort((left, right) => order.get(left.redboxOid) - order.get(right.redboxOid));
+    }
+    return { records: records as unknown as RecordModel[], complete: !overflow, overflow };
+  }
+
+  private buildRecordReadPermissions(username: string, roles: RoleModel[], brand: BrandingModel) {
+    const roleNames = this.getRoleNames(roles, brand);
+    return {
+      $or: [
+        { 'authorization.view': username },
+        { 'authorization.edit': username },
+        { 'authorization.editRoles': { $in: roleNames } },
+        { 'authorization.viewRoles': { $in: roleNames } },
+      ],
+    };
   }
 
   public async getRelatedRecords(
@@ -2017,10 +2233,10 @@ export class PrismaStorage extends services.Core.Service implements StorageServi
       return mappingContext;
     }
 
-    const recordType = await firstValueFrom(RecordTypesService.get(brand, currentRecordTypeName));
+    const recordType = await firstValueFrom(this.ports.recordTypes.get(brand, currentRecordTypeName));
     const relatedTo = normalizeRecordRelations(currentRecordTypeName, _.get(recordType, 'relatedTo', []));
     if (_.isEmpty(relatedTo)) {
-      sails.log.verbose(`${this.logHeader} RecordType has no relationships: ${currentRecordTypeName}`);
+      this.ports.log.verbose(`${this.logHeader} RecordType has no relationships: ${currentRecordTypeName}`);
       return mappingContext;
     }
 
@@ -2038,8 +2254,8 @@ export class PrismaStorage extends services.Core.Service implements StorageServi
       }
       mappingContext.visitedTraversalKeys.add(traversalKey);
 
-      sails.log.verbose(`${this.logHeader} Processing relationship:`);
-      sails.log.verbose(JSON.stringify(relationship));
+      this.ports.log.verbose(`${this.logHeader} Processing relationship:`);
+      this.ports.log.verbose(JSON.stringify(relationship));
 
       const localValues = this.extractRelationshipLocalValues(record, relationship);
       if (_.isEmpty(localValues)) {
@@ -2047,12 +2263,12 @@ export class PrismaStorage extends services.Core.Service implements StorageServi
       }
 
       const criteria = this.buildRelationshipCriteria(relationship, localValues);
-      sails.log.verbose(`${this.logHeader} Finding related records criteria:`);
-      sails.log.verbose(JSON.stringify(criteria));
+      this.ports.log.verbose(`${this.logHeader} Finding related records criteria:`);
+      this.ports.log.verbose(JSON.stringify(criteria));
 
       const relatedRecords = await this.findRelatedRecords(relationship, criteria);
-      sails.log.verbose(`${this.logHeader} Got related records:`);
-      sails.log.verbose(JSON.stringify(relatedRecords));
+      this.ports.log.verbose(`${this.logHeader} Got related records:`);
+      this.ports.log.verbose(JSON.stringify(relatedRecords));
 
       for (const relatedRecord of relatedRecords as JsonMap[]) {
         const edge = this.buildRelationshipEdge(relationship, currentRecordTypeName, normalizedOid, relatedRecord);
@@ -2118,6 +2334,11 @@ export class PrismaStorage extends services.Core.Service implements StorageServi
       relationship.localField === 'redboxOid' ? record.redboxOid : undefined
     );
     const values = Array.isArray(rawValue) ? rawValue : [rawValue];
+    if (relationship.oidProperty) {
+      const references = normalizeRelatedReferences(rawValue, relationship.oidProperty);
+      if (references.invalidIndices.length) throw new Error('Invalid relationship object reference.');
+      return references.values;
+    }
     return values.map(value => String(value ?? '').trim()).filter(value => value !== '');
   }
 
@@ -2172,7 +2393,7 @@ export class PrismaStorage extends services.Core.Service implements StorageServi
   }
 
   public async updateNotificationLog(oid: string, record: JsonMap, options: JsonMap): Promise<unknown> {
-    if (super.metTriggerCondition(oid, record, options) == 'true') {
+    if (metTriggerCondition(oid, record, options) == 'true') {
       if (_.get(options, 'saveRecord', false)) {
         return this.notApplied(
           this.createMutationResponse(oid),
@@ -2180,7 +2401,7 @@ export class PrismaStorage extends services.Core.Service implements StorageServi
           'Notification writes require the authoritative RecordsService mutation pipeline'
         );
       }
-      sails.log.verbose(`${this.logHeader} Updating notification log for oid: ${oid}`);
+      this.ports.log.verbose(`${this.logHeader} Updating notification log for oid: ${oid}`);
       const logName = _.get(options, 'logName', null);
       if (logName) {
         let log = _.get(record, logName, null);
@@ -2196,14 +2417,14 @@ export class PrismaStorage extends services.Core.Service implements StorageServi
       if (updateFlagName) {
         _.set(record, updateFlagName, _.get(options, 'flagVal', null));
       }
-      sails.log.verbose(`======== Notification log updates =========`);
-      sails.log.verbose(JSON.stringify(record));
-      sails.log.verbose(`======== End update =========`);
+      this.ports.log.verbose(`======== Notification log updates =========`);
+      this.ports.log.verbose(JSON.stringify(record));
+      this.ports.log.verbose(`======== End update =========`);
     } else {
-      sails.log.verbose(
+      this.ports.log.verbose(
         `Notification log name: '${options.name}', for oid: ${oid}, not running, condition not met: ${options.triggerCondition}`
       );
-      sails.log.verbose(JSON.stringify(record));
+      this.ports.log.verbose(JSON.stringify(record));
     }
     return record;
   }
@@ -2308,11 +2529,20 @@ export class PrismaStorage extends services.Core.Service implements StorageServi
     filterFields = undefined,
     filterString = undefined,
     filterMode: string = 'regex',
-    secondarySort = undefined
+    secondarySort = undefined,
+    deletionFilters: { deletedWithin?: string; deletedBy?: string } = {}
   ) {
     const query = {
       'deletedRecordMetadata.metaMetadata.brandId': brand.id,
     };
+    if (deletionFilters.deletedWithin && deletionFilters.deletedWithin !== 'any') {
+      if (!['7', '30'].includes(deletionFilters.deletedWithin)) throw new StorageQueryValidationError('Invalid deletion period');
+      query['dateDeleted'] = { $gte: new Date(Date.now() - Number(deletionFilters.deletedWithin) * 86400000).toISOString() };
+    }
+    if (deletionFilters.deletedBy) {
+      query['deletedBy.brandId'] = String(brand.id);
+      query['deletedBy.username'] = deletionFilters.deletedBy;
+    }
     const directSortFields = ['_id', 'redboxOid', 'dateDeleted', 'deletedRecordMetadata'];
     const sortAliases = new Map([
       ['title', 'deletedRecordMetadata.metadata.title'],
@@ -2364,14 +2594,15 @@ export class PrismaStorage extends services.Core.Service implements StorageServi
     }
     if (!_.isEmpty(filterString) && !_.isEmpty(filterFields)) {
       const escapedFilterString = this.escapeRegExp(filterString);
-      sails.log.verbose('escapedFilterString ' + escapedFilterString);
+      this.ports.log.verbose('escapedFilterString ' + escapedFilterString);
       for (const filterField of filterFields) {
+        const storedField = filterField === 'title' ? 'deletedRecordMetadata.metadata.title' : filterField;
         const filterQuery = {};
         if (filterMode == 'equal') {
-          filterQuery[filterField] = filterString;
+          filterQuery[storedField] = filterString;
         } else if (filterMode == 'regex') {
-          filterQuery[filterField] = new RegExp(`.*${escapedFilterString}.*`);
-          sails.log.verbose(filterQuery);
+          filterQuery[storedField] = new RegExp(`.*${escapedFilterString}.*`, 'i');
+          this.ports.log.verbose(filterQuery);
         }
         andArray.push(filterQuery);
       }
@@ -2379,8 +2610,8 @@ export class PrismaStorage extends services.Core.Service implements StorageServi
 
     query['$and'] = andArray;
 
-    sails.log.verbose(`Query: ${JSON.stringify(query)}`);
-    sails.log.verbose(`Options: ${JSON.stringify(options)}`);
+    this.ports.log.verbose(`Query: ${JSON.stringify(query)}`);
+    this.ports.log.verbose(`Options: ${JSON.stringify(options)}`);
     const { items, totalItems } = await this.runDeletedRecordQuery('record', query, options);
     const response = new StorageServiceResponse();
     response.success = true;
@@ -2403,21 +2634,73 @@ export class PrismaStorage extends services.Core.Service implements StorageServi
     filterFields = undefined,
     filterString = undefined,
     filterMode = undefined,
-    secondarySort = undefined
+    secondarySort = undefined,
+    queryOptions?: RecordQueryOptions
   ) {
     if (_.isUndefined(filterMode) || _.isNull(filterMode) || _.isEmpty(filterMode)) {
       filterMode = 'regex';
     }
+    // Legacy callers pass a one-element array; never accept query operators as paths.
+    const mode = Array.isArray(filterMode) && filterMode.length === 1 ? filterMode[0] : filterMode;
+    if (!['regex', 'equal', 'all', 'any'].includes(mode)) throw new StorageQueryValidationError('Invalid filter mode');
+    if (
+      filterFields != null &&
+      (!Array.isArray(filterFields) || filterFields.length > 20 || !filterFields.every(isRecordFilterFieldPath))
+    ) {
+      throw new StorageQueryValidationError('Invalid filter fields');
+    }
+    if (
+      queryOptions !== undefined &&
+      (!queryOptions ||
+        typeof queryOptions !== 'object' ||
+        Array.isArray(queryOptions) ||
+        Object.keys(queryOptions).some(key => !['anyOf', 'afterOid', 'count', 'authorization'].includes(key)) ||
+        (queryOptions.count !== undefined && typeof queryOptions.count !== 'boolean') ||
+        (queryOptions.authorization !== undefined && queryOptions.authorization !== 'record-view') ||
+        (queryOptions.afterOid !== undefined &&
+          queryOptions.afterOid !== null &&
+          (typeof queryOptions.afterOid !== 'string' || queryOptions.afterOid.length > 1024)) ||
+        (queryOptions.anyOf !== undefined &&
+          (!Array.isArray(queryOptions.anyOf) ||
+            queryOptions.anyOf.length > 20 ||
+            queryOptions.anyOf.some(
+              term =>
+                !term ||
+                typeof term !== 'object' ||
+                Object.keys(term).some(key => !['field', 'value', 'match'].includes(key)) ||
+                !isRecordFilterFieldPath(term.field) ||
+                !['contains', 'exact'].includes(term.match) ||
+                typeof term.value !== 'string' ||
+                term.value.length > 1024
+            ))))
+    )
+      throw new StorageQueryValidationError('Invalid record query options');
+    if (filterString != null && (typeof filterString !== 'string' || filterString.length > 1024))
+      throw new StorageQueryValidationError('Invalid filter');
     const query = {
       'metaMetadata.brandId': brand.id,
     };
-    const options = {
+    const options: FindOptions = {
       limit: _.toNumber(rows),
       skip: _.toNumber(start),
       sort: this.getRecordSort(sort, secondarySort),
     };
 
-    const roleNames = this.getRoleNames(roles, brand);
+    const cursorBatch = queryOptions?.afterOid !== undefined;
+    if (cursorBatch) {
+      if (!Number.isSafeInteger(rows) || rows < 1 || rows > 100 || start !== 0) {
+        throw new StorageQueryValidationError('OID cursor batches require zero offset and 1 to 100 rows');
+      }
+      query['redboxOid'] = { $type: 'string', $gt: queryOptions.afterOid ?? '' };
+      options.sort = { redboxOid: 1 };
+      options.collation = { locale: 'simple' };
+      options.projection = { _id: 0 };
+      options.maxTimeMS = 5000;
+    }
+    const roleNames =
+      queryOptions?.authorization === 'record-view'
+        ? (brand.roles ?? []).filter(role => roles.some(held => held.id === role.id)).map(role => role.name)
+        : this.getRoleNames(roles, brand);
     const andArray = [];
     const permissions = {
       $or: [
@@ -2427,7 +2710,23 @@ export class PrismaStorage extends services.Core.Service implements StorageServi
         { 'authorization.viewRoles': { $in: roleNames } },
       ],
     };
-    andArray.push(permissions);
+    if (queryOptions?.authorization === 'record-view') {
+      // The legacy flat representation applies only without nested authorization.
+      andArray.push({
+        $or: [
+          permissions,
+          {
+            authorization: null,
+            $or: [
+              { authorization_view: username },
+              { authorization_edit: username },
+              { authorization_editRoles: { $in: roleNames } },
+              { authorization_viewRoles: { $in: roleNames } },
+            ],
+          },
+        ],
+      });
+    } else andArray.push(permissions);
     if (_.isArray(recordType)) {
       if (recordType.length > 1) {
         const typeArray = [];
@@ -2464,23 +2763,32 @@ export class PrismaStorage extends services.Core.Service implements StorageServi
       query['workflow.stage'] = workflowState;
     }
     if (!_.isEmpty(filterString) && !_.isEmpty(filterFields)) {
-      const escapedFilterString = this.escapeRegExp(filterString);
-      sails.log.verbose('escapedFilterString ' + escapedFilterString);
-      for (const filterField of filterFields) {
-        if (filterMode == 'equal') {
-          query[filterField] = filterString;
-        } else if (filterMode == 'regex') {
-          query[filterField] = new RegExp(`.*${escapedFilterString}.*`, 'i');
-        }
+      const value = mode === 'equal' ? filterString : new RegExp(this.escapeRegExp(filterString), 'i');
+      if (mode === 'any') {
+        // Keep search OR separate from the type and authorization OR clauses.
+        andArray.push({ $or: filterFields.map(field => ({ [field]: value })) });
+      } else {
+        // Field filters must narrow, never replace, brand/type/workflow scope.
+        for (const field of filterFields) andArray.push({ [field]: value });
       }
     }
 
+    if (queryOptions?.anyOf?.length) {
+      andArray.push({
+        $or: queryOptions.anyOf.map(term => ({
+          [term.field]: term.match === 'exact' ? term.value : new RegExp(this.escapeRegExp(term.value), 'i'),
+        })),
+      });
+    }
     query['$and'] = andArray;
 
-    sails.log.verbose(query);
-    sails.log.verbose(`Query: ${JSON.stringify(query)}`);
-    sails.log.verbose(`Options: ${JSON.stringify(options)}`);
-    const { items, totalItems } = await this.runRecordQuery('record', query, options);
+    this.ports.log.verbose(query);
+    this.ports.log.verbose(`Query: ${JSON.stringify(query)}`);
+    this.ports.log.verbose(`Options: ${JSON.stringify(options)}`);
+    const { items, totalItems } =
+      queryOptions?.count === false
+        ? await this.runRecordQuery('record', query, options, false)
+        : await this.runRecordQuery('record', query, options);
     const response = new StorageServiceResponse();
     response.success = true;
     response.items = items;
@@ -2492,10 +2800,13 @@ export class PrismaStorage extends services.Core.Service implements StorageServi
     return string.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
   }
 
-  protected async runRecordQuery(colName, query, options) {
+  protected async runRecordQuery(colName, query, options, includeCount = true) {
     return {
-      items: await this.recordCol.list(query, { ...options }),
-      totalItems: await this.recordCol.count(query),
+      // Cursor reads require simple collation, physical projection and a server deadline.
+      items: options.maxTimeMS
+        ? await (await this.gridFsDatabase()).collection('record').find(query, options).toArray()
+        : await this.recordCol.list(query, { ...options }),
+      totalItems: includeCount ? await this.recordCol.count(query) : 0,
     };
   }
 
@@ -2506,14 +2817,21 @@ export class PrismaStorage extends services.Core.Service implements StorageServi
     };
   }
 
-  private async *fetchAllRecords(query, options, stringifyJSON: boolean = false) {
+  private async *fetchAllRecords(query, options, stringifyJSON: boolean = false, checkpoint?: () => Promise<void>, cancelled = () => false) {
     let skip = 0;
     const limit = options.limit;
     options.skip = skip;
+    if (cancelled()) return;
+    await checkpoint?.();
+    if (cancelled()) return;
     let result = await this.recordCol.list(query, { ...options });
 
     while (result.length > 0) {
+      if (cancelled()) return;
+      await checkpoint?.();
+      if (cancelled()) return;
       for (const record of result) {
+        if (cancelled()) return;
         if (stringifyJSON) {
           yield JSON.stringify(record);
         } else {
@@ -2522,11 +2840,14 @@ export class PrismaStorage extends services.Core.Service implements StorageServi
       }
       skip = skip + limit;
       options.skip = skip;
+      if (cancelled()) return;
+      await checkpoint?.();
+      if (cancelled()) return;
       result = await this.recordCol.list(query, { ...options });
     }
   }
 
-  public exportAllPlans(username, roles, brand, format, modBefore, modAfter, recType): stream.Readable {
+  public exportAllPlans(username, roles, brand, format, modBefore, modAfter, recType, checkpoint?: () => Promise<void>): stream.Readable {
     const andArray = [];
     const query = {
       'metaMetadata.brandId': brand.id,
@@ -2543,7 +2864,7 @@ export class PrismaStorage extends services.Core.Service implements StorageServi
     };
     andArray.push(permissions);
     const options = {
-      limit: _.toNumber(sails.config.record.export.maxRecords),
+      limit: _.toNumber(this.ports.exportMaxRecords),
       sort: this.getRecordSort(),
     };
     if (!_.isEmpty(modAfter)) {
@@ -2561,66 +2882,77 @@ export class PrismaStorage extends services.Core.Service implements StorageServi
       });
     }
     query['$and'] = andArray;
-    sails.log.verbose(`Query: ${JSON.stringify(query)}`);
-    sails.log.verbose(`Options: ${JSON.stringify(options)}`);
-    if (format == 'csv') {
-      // CSV needs the complete column set before the header row, but streaming json2csv derives
-      // its columns from the first record only, dropping fields that appear in later records.
-      // Stream the export in two passes over Mongo, both bounded to a single page of records in
-      // memory: pass 1 collects the union of flattened column keys, pass 2 streams the CSV with
-      // that full field set so every record's columns are represented.
-      const passThrough = new stream.PassThrough();
-      (async () => {
+    const passThrough = new stream.PassThrough();
+    const isCancelled = () => passThrough.destroyed;
+    // A destroyed pipeline may settle while the iterator still awaits a database page.
+    // Queue return behind next and retain that barrier for the storage owner.
+    const produce = async () => {
+      if (isCancelled()) return;
+      if (format !== 'csv') {
+        const records = this.fetchAllRecords(query, options, true, checkpoint, isCancelled);
         try {
-          // The client (e.g. the HTTP response) can disconnect mid-export; once the returned
-          // PassThrough is destroyed there is no point continuing to page Mongo, so both passes
-          // bail out when it is no longer writable.
-          const isCancelled = () => passThrough.destroyed;
-          const fields = await this.collectCsvFields(query, options, isCancelled);
-          if (isCancelled()) {
-            return;
-          }
-          if (_.isEmpty(fields)) {
-            // No matching records means no columns to derive a header from; emit an empty file
-            // deterministically rather than relying on json2csv's empty-fields behaviour.
-            passThrough.end();
-            return;
-          }
-          // Populated CSVs retain a UTF-8 BOM so spreadsheet apps detect their encoding correctly.
-          passThrough.write(UTF8_BOM);
-          const sanitize = new stream.Transform({
-            objectMode: true,
-            transform(record: Record<string, unknown>, _encoding, callback) {
-              callback(null, sanitizeCsvRecord(record));
-            },
-          });
-          const json2csv = new Transform({ fields, transforms: [flatten()] }, { objectMode: true });
           await pipeline(
-            stream.Readable.from(this.fetchAllRecords(query, { ...options })),
-            sanitize,
-            json2csv,
+            stream.Readable.from(records),
+            new ExportJSONTransformer(recType, modBefore, modAfter),
             passThrough
           );
-        } catch (err) {
-          sails.log.error(`${this.logHeader} Failed to export records as CSV:`);
-          sails.log.error(err);
-          passThrough.destroy(err as Error);
+        } finally {
+          await records.return();
         }
-      })();
-      return passThrough;
-    }
+        return;
+      }
 
-    const jsonTransformer = new ExportJSONTransformer(recType, modBefore, modAfter);
-    return stream.Readable.from(this.fetchAllRecords(query, options, true)).pipe(jsonTransformer);
+      // Later pages can introduce columns, so discover the full header before writing any CSV rows.
+      const fields = await this.collectCsvFields(query, options, undefined, checkpoint, isCancelled);
+      if (isCancelled()) {
+        return;
+      }
+      if (_.isEmpty(fields)) {
+        // No matching records means no columns to derive a header from; emit an empty file
+        // deterministically rather than relying on json2csv's empty-fields behaviour.
+        passThrough.end();
+        return;
+      }
+      // Populated CSVs retain a UTF-8 BOM so spreadsheet apps detect their encoding correctly.
+      passThrough.write(UTF8_BOM);
+      const sanitize = new stream.Transform({
+        objectMode: true,
+        transform(record: Record<string, unknown>, _encoding, callback) {
+          callback(null, sanitizeCsvRecord(record));
+        },
+      });
+      const json2csv = new Transform({ fields, transforms: [flatten()] }, { objectMode: true });
+
+      const records = this.fetchAllRecords(query, { ...options }, false, checkpoint, isCancelled);
+      try {
+        await pipeline(stream.Readable.from(records), sanitize, json2csv, passThrough);
+      } finally {
+        await records.return();
+      }
+    };
+
+    const exportSettled = Promise.resolve().then(produce).catch((error: unknown) => {
+      passThrough.destroy(error instanceof Error ? error : new Error('Export failed'));
+    });
+    return Object.assign(passThrough, { exportSettled });
   }
 
-  private async collectCsvFields(query, options, isCancelled: () => boolean = () => false): Promise<string[]> {
+  // First export pass: iterate every matching record and accumulate the union of flattened column
+  // keys (first-seen order) so the CSV header covers every record. A clone of options is used
+  // because fetchAllRecords mutates options.skip while paging.
+  private async collectCsvFields(
+    query,
+    options,
+    cancelRow: () => boolean = () => false,
+    checkpoint?: () => Promise<void>,
+    disconnected = () => false
+  ): Promise<string[]> {
     const flattener = flatten();
     const fields = new Set<string>();
-    for await (const record of this.fetchAllRecords(query, { ...options })) {
+    for await (const record of this.fetchAllRecords(query, { ...options }, false, checkpoint, disconnected)) {
       // Stop paging Mongo if the consumer has disconnected so cancelled exports don't keep
       // scanning every matching record.
-      if (isCancelled()) {
+      if (disconnected() || cancelRow()) {
         break;
       }
       for (const field of Object.keys(flattener(record))) {
@@ -2635,8 +2967,9 @@ export class PrismaStorage extends services.Core.Service implements StorageServi
 
     for (let i = 0; i < roles.length; i++) {
       const role = roles[i];
-      if (role.branding == brand.id) {
-        roleNames.push(roles[i].name);
+      const brandingId = typeof role.branding === 'object' ? role.branding?.id : role.branding;
+      if (brandingId != null && String(brandingId) === String(brand.id)) {
+        roleNames.push(role.name);
       }
     }
 
@@ -2649,13 +2982,13 @@ export class PrismaStorage extends services.Core.Service implements StorageServi
     let hasFailure = false;
     for (const fileId of fileIds) {
       try {
-        await this.addDatastream(oid, fileId, StorageManagerService.stagingDisk());
+        await this.addDatastream(oid, fileId, this.ports.disks.stagingDisk());
         const successMessage = `Successfully uploaded: ${JSON.stringify(fileId)}`;
         response.message = _.isEmpty(response.message) ? successMessage : `${response.message}\n${successMessage}`;
       } catch (err) {
         hasFailure = true;
-        sails.log.error(`${this.logHeader} Failed to upload datastream for oid '${oid}':`);
-        sails.log.error(err);
+        this.ports.log.error(`${this.logHeader} Failed to upload datastream for oid '${oid}':`);
+        this.ports.log.error(err);
         const failureMessage = `Failed to upload: ${JSON.stringify(fileId)}, error is:\n${this.getErrorMessage(err)}`;
         response.message = _.isEmpty(response.message) ? failureMessage : `${response.message}\n${failureMessage}`;
       }
@@ -2673,7 +3006,7 @@ export class PrismaStorage extends services.Core.Service implements StorageServi
   ): Observable<Promise<unknown>[]> {
     let stagingDisk: StorageManagerServiceTypes.Services.IDisk;
     if (typeof fileRoot === 'string') {
-      stagingDisk = StorageManagerService.disk(fileRoot);
+      stagingDisk = this.ports.disks.disk(fileRoot);
     } else if (fileRoot && typeof fileRoot.getStream === 'function') {
       stagingDisk = fileRoot as StorageManagerServiceTypes.Services.IDisk;
     } else {
@@ -2681,7 +3014,7 @@ export class PrismaStorage extends services.Core.Service implements StorageServi
         `${this.logHeader} updateDatastream requires fileRoot to be a disk name or an IDisk instance with getStream()`
       );
     }
-    return FormsService.getFormByName(record.metaMetadata.form, true, record.metaMetadata.brandId).pipe(
+    return this.ports.forms.getFormByName(record.metaMetadata.form, true, record.metaMetadata.brandId).pipe(
       mergeMap(form => {
         const formConfig = form;
         const attachmentFields = _.get(
@@ -2731,24 +3064,24 @@ export class PrismaStorage extends services.Core.Service implements StorageServi
     const fileRes = await this.getFileWithName(fileName).toArray();
     if (!_.isEmpty(fileRes)) {
       const fileDoc = fileRes[0];
-      sails.log.verbose(`${this.logHeader} removeDatastream() -> Deleting:`);
-      sails.log.verbose(JSON.stringify(fileDoc));
+      this.ports.log.verbose(`${this.logHeader} removeDatastream() -> Deleting:`);
+      this.ports.log.verbose(JSON.stringify(fileDoc));
       try {
         await this.gridFsBucket.delete(fileDoc._id);
       } catch (err) {
-        sails.log.error(`Error deleting: ${fileDoc._id}`);
-        sails.log.error(JSON.stringify(err));
+        this.ports.log.error(`Error deleting: ${fileDoc._id}`);
+        this.ports.log.error(JSON.stringify(err));
       }
-      sails.log.verbose(`${this.logHeader} removeDatastream() -> Delete successful.`);
+      this.ports.log.verbose(`${this.logHeader} removeDatastream() -> Delete successful.`);
     } else {
-      sails.log.verbose(`${this.logHeader} removeDatastream() -> File not found: ${fileName}`);
+      this.ports.log.verbose(`${this.logHeader} removeDatastream() -> File not found: ${fileName}`);
     }
   }
 
   public async removeStagedDatastream(fileId: string): Promise<void> {
     const normalizedFileId = normalizeAttachmentStagingFileId(fileId);
     if (!normalizedFileId) throw new Error('Invalid staged attachment identity.');
-    const stagingDisk = StorageManagerService.stagingDisk();
+    const stagingDisk = this.ports.disks.stagingDisk();
     if (await stagingDisk.exists(normalizedFileId)) {
       await stagingDisk.delete(normalizedFileId);
     }
@@ -2764,15 +3097,15 @@ export class PrismaStorage extends services.Core.Service implements StorageServi
     stagingDisk?: StorageManagerServiceTypes.Services.IDisk
   ) {
     const fileId = datastream.fileId;
-    sails.log.verbose(`${this.logHeader} addDatastream() -> Meta: ${fileId}`);
-    sails.log.verbose(JSON.stringify(datastream));
+    this.ports.log.verbose(`${this.logHeader} addDatastream() -> Meta: ${fileId}`);
+    this.ports.log.verbose(JSON.stringify(datastream));
     const metadata = _.merge(datastream.metadata, { redboxOid: oid });
     const fileName = `${oid}/${fileId}`;
-    sails.log.verbose(`${this.logHeader} addDatastream() -> Adding: ${fileName}`);
-    const effectiveStagingDisk = stagingDisk ?? StorageManagerService.stagingDisk();
+    this.ports.log.verbose(`${this.logHeader} addDatastream() -> Adding: ${fileName}`);
+    const effectiveStagingDisk = stagingDisk ?? this.ports.disks.stagingDisk();
     const readable = await effectiveStagingDisk.getStream(fileId);
     await this.streamFileToBucket(readable, fileName, metadata);
-    sails.log.verbose(`${this.logHeader} addDatastream() -> Successfully added: ${fileName}`);
+    this.ports.log.verbose(`${this.logHeader} addDatastream() -> Successfully added: ${fileName}`);
   }
 
   private async streamFileToBucket(readable: NodeJS.ReadableStream, fileName: string, metadata: unknown) {
@@ -2824,7 +3157,7 @@ export class PrismaStorage extends services.Core.Service implements StorageServi
     const fileName = `${oid}/${fileId}`;
     const fileRes = await this.getFileWithName(fileName).toArray();
     if (_.isArray(fileRes) && fileRes.length === 0) {
-      throw new Error(TranslationService.t('attachment-not-found'));
+      throw new Error(this.ports.translate('attachment-not-found'));
     }
     const response = new Attachment() as Attachment & DatastreamContent;
     const readstream = this.gridFsBucket.openDownloadStreamByName(fileName);
@@ -2841,8 +3174,8 @@ export class PrismaStorage extends services.Core.Service implements StorageServi
         const fileName = `${oid}/${fileId}`;
         query = { filename: fileName };
       }
-      sails.log.verbose(`${this.logHeader} listDatastreams() -> Listing attachments of oid: ${oid}`);
-      sails.log.verbose(JSON.stringify(query));
+      this.ports.log.verbose(`${this.logHeader} listDatastreams() -> Listing attachments of oid: ${oid}`);
+      this.ports.log.verbose(JSON.stringify(query));
       return (await this.gridFsBucket.find(query, {}).toArray()) as unknown as Record<string, unknown>[];
     });
   }
@@ -3088,8 +3421,8 @@ export class PrismaStorage extends services.Core.Service implements StorageServi
     this.recordIdentityCol = prismaRecordDocuments(client, 'recordidentity');
     await this.prepareGridFs();
     this._requiredIndicesReady = true;
-    this.binaryApp.emit('hook:redbox:storage:ready');
-    this.binaryApp.emit('hook:redbox:datastream:ready');
+    if (!this.ports && 'emit' in this.binaryApp && typeof this.binaryApp.emit === 'function') this.binaryApp.emit('hook:redbox:storage:ready');
+    if (!this.ports && 'emit' in this.binaryApp && typeof this.binaryApp.emit === 'function') this.binaryApp.emit('hook:redbox:datastream:ready');
   }
 
   private auditModel(name: 'recordaudit' | 'integrationaudit') {
@@ -3115,8 +3448,44 @@ export class PrismaStorage extends services.Core.Service implements StorageServi
     return response;
   }
 
-  public createRecordAudit(audit: RecordAuditModel): Promise<StorageServiceResponse> {
-    return this.appendAudit('recordaudit', this.sanitizeRecordAudit(audit));
+  public async createRecordAudit(audit: RecordAuditModel): Promise<StorageServiceResponse> {
+    const response = new StorageServiceResponse();
+    const auditId = audit.auditId;
+    if (auditId !== undefined && (typeof auditId !== 'string' || !/^[a-f0-9]{24}$/.test(auditId))) {
+      response.retryable = false;
+      response.message = 'Invalid record audit ID';
+      return response;
+    }
+    if (typeof audit.action !== 'string' || typeof audit.redboxOid !== 'string') {
+      response.retryable = false;
+      response.message = 'Invalid new record audit';
+      return response;
+    }
+    const _id = new mongodb.ObjectId(auditId);
+    const payload = this.sanitizeRecordAudit(audit);
+    try {
+      const collection = (await this.gridFsDatabase()).collection('recordaudit');
+      try {
+        await collection.insertOne({ ...auditDocument('recordaudit', payload), _id });
+      } catch (error) {
+        if (!auditId || ![11000, 'E_UNIQUE'].includes(error?.code)) throw error;
+        const existing = await collection.findOne({ _id }, {projection: {redboxOid: 1, action: 1, occurredAt: 1}});
+        if (!existing) throw error;
+        if (existing.redboxOid !== payload.redboxOid || existing.action !== payload.action || (existing.occurredAt ?? '') !== (payload.occurredAt ?? '')) {
+          response.retryable = false;
+          response.message = 'Record audit ID conflict';
+          return response;
+        }
+      }
+      response.oid = _id.toHexString();
+      response.success = true;
+    } catch (error) {
+      if ((error instanceof PersistenceError && error.code === 'storage-validation') || [error, error?.raw, error?.cause].some(failure =>
+        [121, 10334, 17419, 'E_VALIDATION', 'E_INVALID_NEW_RECORD'].includes(failure?.code) ||
+        ['BSONError', 'BSONVersionError'].includes(failure?.name))) response.retryable = false;
+      response.message = response.retryable === false ? 'Invalid audit document' : 'Audit append has an unknown outcome. Reconcile before retrying.';
+    }
+    return response;
   }
 
   public createIntegrationAudit(audit: IntegrationAuditModel): Promise<StorageServiceResponse> {
@@ -3182,7 +3551,7 @@ export class PrismaStorage extends services.Core.Service implements StorageServi
     candidate: Document,
     options?: RecordStorageMutationOptions
   ): Promise<unknown> {
-    if (!options?.figshareIntent)
+    if (!options?.figshareIntent && !options?.savedRevisionHookIntent)
       return collection.findOneAndUpdate(selector, {
         $set: { ...candidate, lastSaveDate: new Date().toISOString() },
         $inc: { revision: 1, recordVersion: 1 },
@@ -3195,7 +3564,7 @@ export class PrismaStorage extends services.Core.Service implements StorageServi
       const prior = current.figshareSyncIntent ?? {};
       const intent = options.figshareIntent;
       const requestedAt = new Date().toISOString();
-      const next = derived({ ...intent, generation: (prior.generation ?? 0) + 1, pending: true, requestedAt }, [
+      const next = intent && derived({ ...intent, generation: (prior.generation ?? 0) + 1, pending: true, requestedAt }, [
         ...savesOf(prior),
         { saveToken: intent.saveToken, readiness: intent.readiness, requestedAt, intents: intent.intents },
       ]);
@@ -3215,7 +3584,10 @@ export class PrismaStorage extends services.Core.Service implements StorageServi
           $set: {
             ...candidate,
             lastSaveDate: requestedAt,
-            figshareSyncIntent: next,
+            ...(next ? { figshareSyncIntent: next } : {}),
+            ...(options.savedRevisionHookIntent ? { savedRevisionHookIntent: {
+              ...options.savedRevisionHookIntent, dispatchAfter: Date.now() + SAVED_REVISION_HOOK_RECOVERY_GRACE_MS, revision: (current.revision ?? INITIAL_RECORD_REVISION) + 1,
+            } } : {}),
             revision: (current.revision ?? INITIAL_RECORD_REVISION) + 1,
             recordVersion: (current.recordVersion ?? 0) + 1,
           },
@@ -3319,7 +3691,7 @@ export class PrismaStorage extends services.Core.Service implements StorageServi
   }
 
   protected async findRelatedRecords(
-    relationship: import('@researchdatabox/redbox-core').NormalizedRecordRelation,
+    relationship: import('@researchdatabox/redbox-core/extensions/storage').NormalizedRecordRelation,
     criteria: Document
   ): Promise<Document[]> {
     return this.recordCol.list(criteria, {

@@ -37,7 +37,7 @@ describe('query reads and creation ownership', () => {
     const createDefinition = sinon.stub().callsFake(async value => value);
     const service = new Workflows.WorkflowSteps({
       config: { appmode: {}, workflow: { dataset: { draft: { config, starting: true } } } },
-      references: { workflows: { listAll: sinon.stub().resolves([]), createDefinition } },
+      references: { workflows: { listForRecordTypes: sinon.stub().resolves([]), createDefinition } },
       log: createSinonStubLogger(sinon),
       initialiseDashboardSettings: sinon.stub().resolves(),
     } as any);
@@ -55,7 +55,7 @@ describe('query reads and creation ownership', () => {
         const createDefinition = fails ? sinon.stub().rejects(failure) : sinon.stub().resolves(row);
         const log = createSinonStubLogger(sinon);
         const dashboards = sinon.stub().resolves();
-        const observable =
+        const observable: import('rxjs').Observable<unknown> =
           kind === 'report'
             ? new Reports.Reports({ reports: { createDefinition }, log } as any).create(
                 { id: 'brand' } as any,

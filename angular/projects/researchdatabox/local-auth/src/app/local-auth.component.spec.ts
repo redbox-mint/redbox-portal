@@ -89,7 +89,10 @@ describe('LocalAuthComponent', () => {
     fixture.detectChanges();
     // test init
     await app.waitForInit();
+    fixture.detectChanges();
     expect(app.form).toBeTruthy();
+    expect(fixture.nativeElement.querySelector('#username')).toBeTruthy();
+    expect(fixture.nativeElement.querySelector('#password')).toBeTruthy();
     // test login message 
     app.form.setValue({'username': '', 'password': ''});
     expect(app.loginMessage).toEqual('Please provide a username.');

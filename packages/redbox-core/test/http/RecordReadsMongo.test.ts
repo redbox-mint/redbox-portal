@@ -35,7 +35,17 @@ describe('owned record reads exports and schemas on Mongo HTTP', () => {
   after(async () => {
     await f?.close();
   });
-  async function read(route: string, headers: Record<string, string> = f.headers) {
+  async function read(route: string, headers?: Record<string, string>) {
+    if (!headers && route.startsWith('/listDeletedRecords')) {
+      const login = await fetch(f.url + '/__test/login', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ username: 'pilot-admin', password: 'pilot-password' }),
+      });
+      if (login.status !== 200) throw new Error('Browser fixture login failed');
+      await login.json();
+      headers = { Cookie: login.headers.get('set-cookie')!.split(';')[0] };
+    }
+    headers ??= f.headers;
     const response = await fetch(f.url + '/default/rdmp' + route, { headers, redirect: 'manual' });
     const text = await response.text();
     return { response, body: text ? JSON.parse(text) : {} };

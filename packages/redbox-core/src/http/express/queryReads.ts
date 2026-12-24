@@ -1,15 +1,20 @@
+import { assistanceHeaders, type QueryErrorTypes, verifiedQueryCaller, queryRefusal, sendQueryRefusal } from './queryContext';
+import { boundedJsonBytes, NAMED_QUERY_PREVIEW_LIMITS, NamedQueryAssistanceError } from '../../utilities/NamedQueryPreview';
+import type { GraphqlReportError } from '../../services/reports/graphql';
+import type { FieldDescriptionError } from '../../services/FieldDescriptionsService';
+import { userFromActor } from './actors';
+import type { namedQueryExplorerSources } from '../../services/named-query/explorer-links';
 import { RequestChronicleHelper } from '../../utilities/RequestChronicle';
 import { ReportConfig } from '../../model/config/ReportConfig';
 import type { RequestHandler, Router } from 'express';
 import type { PoliciesConfig } from '../../config/policies.config';
 import type { Services as NamedQueries } from '../../queries/NamedQueries';
-import { Services as Reports, type ReportConfigDto } from '../../queries/Reports';
+import type { Services as Reports, ReportConfigDto } from '../../queries/Reports';
 import type { HarvestHistory } from '../../queries/HarvestHistory';
 import type { SiemReads } from '../../queries/SiemReads';
 import { AuditReadError, type RecordAuditViews } from '../../queries/RecordAuditViews';
 import type { SolrReads } from '../../queries/SolrReads';
 import type { RecordTypes } from '../../recordTypes';
-import { UserModel } from '../../model/storage/UserModel';
 import { BrandingModel } from '../../model/storage/BrandingModel';
 import { ListAPIResponse } from '../../model/ListAPIResponse';
 import { IntegrationAuditParams } from '../../IntegrationAuditParams';
@@ -26,25 +31,23 @@ import { validateApiRouteRequest } from '../../api-routes/validation';
 import type { ApiRouteDefinition } from '../../api-routes/types';
 import { bindHttpPolicies, requestContext, resolveEffectivePolicies } from './policies';
 import { httpAction, singleHttpResult, recordHttpFailure } from './middleware';
-import { sendApiData, sendApiErrors, sendApiValidationErrors } from './responses';
+import { apiVersion, sendApiData, sendApiErrors, sendApiValidationErrors } from './responses';
 import type { createHttpCsrf } from './csrf';
 
+const graphqlRows: typeof import('../../services/named-query/graphql-execution').GRAPHQL_NAMED_QUERY_ROWS = 25;
 const reportReads = reportsApiRoutes.filter(
-  r => r.action !== 'executeNamedQuery' && (r.method === 'get' || r.action === 'previewConfig')
+  r => ['listConfigs', 'getConfig', 'previewConfig', 'validateConfig', 'get', 'getResults', 'downloadCSV'].includes(r.action)
 );
 export const queryReadRoutes = [
   executeNamedQueryRoute,
   ...reportReads,
-  ...reportReads.map(r => ({ ...r, path: r.path.replace('/api/', '/admin/'), controller: 'ReportController' })),
-  ...namedQueryApiRoutes.filter(r => r.method === 'get'),
-  ...harvestRunApiRoutes,
+  ...reportReads.filter(r => r.controller !== 'ReportController' && r.action !== 'validateConfig').map(r => ({ ...r, path: r.path.replace('/api/', '/admin/'), controller: 'ReportController' })),
+  ...namedQueryApiRoutes.filter(r => ['listQueries', 'getCollections', 'getQuery'].includes(r.action)),
+  ...harvestRunApiRoutes.filter(r => ['listRuns', 'getRun', 'listRunEvents', 'getStatistics', 'listRunChunks'].includes(r.action)),
   ...siemApiRoutes.filter(r => r.method === 'get'),
   searchRecordsRoute,
   ...integrationAuditApiRoutes,
   ...[
-    ['/admin/getReport', 'ReportController', 'get'],
-    ['/admin/getReportResults', 'ReportController', 'getResults'],
-    ['/admin/downloadReportCSV', 'ReportController', 'downloadCSV'],
     ['/record/viewAudit/:oid/audit', 'RecordAuditController', 'audit'],
     ['/record/viewAudit/:oid/permissions', 'RecordAuditController', 'permissions'],
     ['/record/viewAudit/:oid/integration-audit', 'RecordAuditController', 'integrationAudit'],
@@ -65,15 +68,20 @@ export const queryReadRoutes = [
   })),
 ];
 export interface QueryReadHttpInput {
+  readonly queryErrors: QueryErrorTypes;
+  readonly graphqlReportError: typeof GraphqlReportError;
+  readonly fieldDescriptionError: typeof FieldDescriptionError;
+  readonly explorerSources: typeof namedQueryExplorerSources;
   readonly queries: Pick<
     NamedQueries.NamedQueryService,
-    'list' | 'getSupportedCollections' | 'getNamedQueryConfig' | 'performNamedQueryFromConfig'
+    'list' | 'getSupportedCollections' | 'getNamedQueryConfig' | 'performNamedQueryFromConfig' | 'getUsage'
   >;
+  readonly reportConfigError: typeof Reports.ReportConfigServiceError;
   readonly reports: Pick<
     Reports.Reports,
-    'get' | 'getReportDto' | 'getResults' | 'getCSVResult' | 'listConfigs' | 'getConfig' | 'previewConfig'
+    'get' | 'getReportDto' | 'getResults' | 'getCSVResult' | 'listConfigs' | 'getConfig' | 'previewConfig' | 'validateConfig'
   >;
-  readonly harvest: Pick<HarvestHistory, 'listRuns' | 'getRun' | 'runExists' | 'listRunEvents'>;
+  readonly harvest: Pick<HarvestHistory, 'listRuns' | 'getRun' | 'runExists' | 'listRunEvents' | 'getStatistics' | 'listRunChunks'>;
   readonly siem: Pick<SiemReads, 'queryEvents' | 'getDeliveryStatus'>;
   readonly audit: Pick<
     RecordAuditViews,
@@ -91,11 +99,11 @@ class QueryInputError extends Error {
   public readonly status = 400;
 }
 /** Only domain-owned validation/refusal errors carry public diagnostics. */
-function queryFailure(error: unknown): { status: number; message: string } {
+function queryFailure(error: unknown, reportConfigError: typeof Reports.ReportConfigServiceError): { status: number; message: string } {
   if (
     (error instanceof QueryInputError ||
       error instanceof AuditReadError ||
-      error instanceof Reports.ReportConfigServiceError) &&
+      reportConfigError && error instanceof reportConfigError) &&
     Number.isInteger(error.status) &&
     error.status >= 400 &&
     error.status < 500
@@ -129,7 +137,9 @@ export function mountQueryReadRoutes(router: Router, input: QueryReadHttpInput):
       ...(route.method === 'post' ? [route.path.includes('/api/') ? input.csrf.apiProtect : input.csrf.protect] : []),
       httpAction(async (req, res) => {
         const browserReport = route.controller === 'ReportController';
+        const assistance = route.action === 'previewConfig' || route.action === 'validateConfig';
         try {
+          let params: Record<string, unknown> = req.params;
           let query: Record<string, unknown> = req.query;
           let body: unknown = req.body;
           if ('request' in route) {
@@ -138,17 +148,13 @@ export function mountQueryReadRoutes(router: Router, input: QueryReadHttpInput):
               sendApiValidationErrors(req, res, validated.issues);
               return;
             }
+            params = validated.params;
             query = validated.query;
             body = validated.body;
           }
           // Reject structured values before they reach query paths, dates, or report templates.
           const scalar = (name: string, fallback = '') => {
-            // POST preview filters historically use path > body > query.
-            const previewBody =
-              route.action === 'previewConfig' && body && typeof body === 'object' && !Array.isArray(body)
-                ? (body as Record<string, unknown>)[name]
-                : undefined;
-            const value = req.params[name] ?? previewBody ?? query[name] ?? fallback;
+            const value = params[name] ?? query[name] ?? fallback;
             if (typeof value !== 'string' || [...value].some(character => character.charCodeAt(0) < 32))
               throw new QueryInputError('Invalid parameter: ' + name);
             return value;
@@ -158,25 +164,20 @@ export function mountQueryReadRoutes(router: Router, input: QueryReadHttpInput):
             integer(query.page, 1);
             integer(query.pageSize, 20);
           }
-          const parameters = { param: (name: string) => scalar(name) || undefined };
+          const parameters = {
+            param: (name: string) => route.action === 'previewConfig'
+              ? req.query[name] as string | undefined
+              : scalar(name) || undefined,
+          };
           const { brand: snapshot, actor, portal } = requestContext(req);
           if (!actor) {
             sendApiErrors(req, res, 403, [{ detail: 'view-error-no-permissions' }]);
             return;
           }
           const brand = Object.assign(new BrandingModel(), snapshot);
-          const user = Object.assign(new UserModel(), {
-            ...actor,
-            type: actor.type ?? '',
-            name: actor.name ?? '',
-            email: actor.email ?? '',
-            roles: actor.roles.map(r => ({
-              id: r.id,
-              branding: Object.assign(new BrandingModel(), { id: r.brandId }),
-              name: r.name ?? '',
-              users: [],
-            })),
-          });
+          const user = userFromActor(actor);
+          const caller = verifiedQueryCaller(req, brand, portal, { ...user });
+          const scope = { brandId: String(brand.id), portal };
           let result: unknown;
           switch (route.action) {
             case 'listConfigs':
@@ -194,8 +195,13 @@ export function mountQueryReadRoutes(router: Router, input: QueryReadHttpInput):
                 return;
               }
               break;
+            case 'validateConfig':
+              result = await input.reports.validateConfig(brand, portal, { brand, user }, body);
+              break;
             case 'previewConfig':
-              result = await input.reports.previewConfig(brand, body as ReportConfigDto, parameters);
+              result = await input.reports.previewConfig(brand, body as ReportConfigDto, parameters, {
+                portal, caller: { brand, user }, graphqlCaller: caller,
+              });
               break;
             case 'get': {
               const report = await input.reports.get(brand, scalar('name'));
@@ -203,7 +209,7 @@ export function mountQueryReadRoutes(router: Router, input: QueryReadHttpInput):
                 sendApiErrors(req, res, 404, [{ title: 'Report not found' }]);
                 return;
               }
-              result = input.reports.getReportDto(Object.assign(new ReportConfig(), report));
+              result = await input.reports.getReportDto(Object.assign(new ReportConfig(), report), brand);
               break;
             }
             case 'getResults': {
@@ -212,7 +218,7 @@ export function mountQueryReadRoutes(router: Router, input: QueryReadHttpInput):
               const chronicle = RequestChronicleHelper.existing(req);
               chronicle?.addInfo({ reportName: scalar('name'), reportPagingStart: start, reportPagingRows: rows });
               try {
-                const found = await input.reports.getResults(brand, scalar('name'), parameters, start, rows);
+                const found = await input.reports.getResults(brand, scalar('name'), parameters, start, rows, user, caller);
                 result = found ? { ...found, success: true } : { status: false, message: null };
                 if (found)
                   chronicle?.addInfo({
@@ -226,14 +232,16 @@ export function mountQueryReadRoutes(router: Router, input: QueryReadHttpInput):
                   });
               } catch (error) {
                 if (error instanceof QueryInputError) throw error;
+                if ((input.graphqlReportError && error instanceof input.graphqlReportError) ||
+                    queryRefusal(error, input.queryErrors, true)) throw error;
                 recordHttpFailure(req, undefined, 'Report result query failed');
-                result = { status: false, message: queryFailure(error).message };
+                result = { status: false, message: queryFailure(error, input.reportConfigError).message };
               }
               break;
             }
             case 'downloadCSV': {
               RequestChronicleHelper.existing(req)?.addInfo({ reportName: scalar('name') });
-              const csv = await input.reports.getCSVResult(brand, scalar('name'), parameters);
+              const csv = await input.reports.getCSVResult(brand, scalar('name'), parameters, 0, undefined, user, caller);
               res
                 .attachment(scalar('name') + '.csv')
                 .type('text/csv')
@@ -246,28 +254,41 @@ export function mountQueryReadRoutes(router: Router, input: QueryReadHttpInput):
                 sendApiErrors(req, res, 400, [{ title: 'Named query not found' }]);
                 return;
               }
+              const graphql = config.source === 'graphql';
               result = await input.queries.performNamedQueryFromConfig(
                 config,
                 { ...query },
                 brand,
-                integer(query.start, 0, 0),
-                integer(query.rows, 10, 1, 100)
+                graphql ? Number(query.start || 0) : integer(query.start, 0, 0),
+                graphql ? Number(query.rows || graphqlRows) : integer(query.rows, 10, 1, 100),
+                user, undefined, caller
               );
               break;
             }
-            case 'listQueries':
-              result = await input.queries.list(brand);
+            case 'listQueries': {
+              const queries = await input.explorerSources(scope, await input.queries.list(brand));
+              const usage = await input.queries.getUsage(brand);
+              result = queries.map(query => ({ ...query, usedBy: usage[query.name] ?? [] }));
               break;
+            }
             case 'getCollections':
               result = input.queries.getSupportedCollections();
               break;
-            case 'getQuery':
-              result = await input.queries.getNamedQueryConfig(brand, scalar('name'));
-              if (!result) {
+            case 'getQuery': {
+              const saved = await input.queries.getNamedQueryConfig(brand, scalar('name'));
+              if (!saved) {
                 sendApiErrors(req, res, 404, [{ detail: `Named query '${scalar('name')}' not found` }]);
                 return;
               }
+              const usage = await input.queries.getUsage(brand);
+              const [enriched] = await input.explorerSources(scope, [saved]);
+              result = { ...enriched, usedBy: usage[scalar('name')] ?? [] };
               break;
+            }
+            case 'getStatistics':
+              result = await input.harvest.getStatistics(brand);
+              break;
+            case 'listRunChunks':
             case 'listRuns':
             case 'listRunEvents': {
               const page = integer(query.page, 1);
@@ -275,7 +296,7 @@ export function mountQueryReadRoutes(router: Router, input: QueryReadHttpInput):
               const dateFrom = date(query.dateFrom, 'dateFrom');
               const dateTo = date(query.dateTo, 'dateTo');
               if (dateFrom && dateTo && dateFrom > dateTo) throw new QueryInputError('dateFrom must precede dateTo.');
-              if (route.action === 'listRunEvents' && !(await input.harvest.runExists(brand, scalar('id')))) {
+              if (route.action !== 'listRuns' && !(await input.harvest.runExists(brand, scalar('id')))) {
                 sendApiErrors(req, res, 404, [{ detail: 'Harvest run not found.' }]);
                 return;
               }
@@ -283,6 +304,8 @@ export function mountQueryReadRoutes(router: Router, input: QueryReadHttpInput):
               const found =
                 route.action === 'listRuns'
                   ? await input.harvest.listRuns(brand, args)
+                  : route.action === 'listRunChunks'
+                    ? await input.harvest.listRunChunks(brand, scalar('id'), { page, pageSize })
                   : await input.harvest.listRunEvents(brand, scalar('id'), args);
               result = Object.assign(new ListAPIResponse(), {
                 summary: { numFound: found.total, page, start: (page - 1) * pageSize },
@@ -396,10 +419,33 @@ export function mountQueryReadRoutes(router: Router, input: QueryReadHttpInput):
               throw new Error('Unbound query read: ' + route.action);
           }
           // The SIEM controller shares getConfig's name with report configuration.
+          if (assistance) {
+            const limit = NAMED_QUERY_PREVIEW_LIMITS.responseBytes;
+            if (!browserReport && boundedJsonBytes({ data: result }, limit) > limit) throw new NamedQueryAssistanceError('RESPONSE_LIMIT', 413);
+            res.set(assistanceHeaders).json(apiVersion(req) === '2.0' ? { data: result, meta: {} } : result);
+            return;
+          }
           sendApiData(req, res, result);
         } catch (error) {
           if (browserReport) recordHttpFailure(req, undefined, 'Report request failed');
-          const { status, message } = queryFailure(error);
+          const execution = route.action === 'executeNamedQuery';
+          if (execution || assistance || route.action === 'getResults' || route.action === 'downloadCSV') {
+            const failure = !execution && input.graphqlReportError && error instanceof input.graphqlReportError
+              ? error : queryRefusal(error, input.queryErrors, !execution);
+            if (failure && !execution && !assistance && !(error instanceof Error && 'status' in error))
+              return sendApiData(req, res, { status: false, message: failure.code });
+            if (failure) return sendQueryRefusal(req, res, failure.status, { code: failure.code });
+          }
+          if (assistance) {
+            if (error instanceof NamedQueryAssistanceError)
+              return sendQueryRefusal(req, res, error.status, { code: error.code });
+            if (input.fieldDescriptionError && error instanceof input.fieldDescriptionError)
+              return sendQueryRefusal(req, res, error.code === 'FORBIDDEN' ? 403 : 400, { code: error.code });
+            if (input.reportConfigError && error instanceof input.reportConfigError)
+              return sendQueryRefusal(req, res, error.status, { code: 'INVALID_REPORT' });
+            return sendQueryRefusal(req, res, 500, { code: 'ASSISTANCE_UNAVAILABLE' });
+          }
+          const { status, message } = queryFailure(error, input.reportConfigError);
           if (browserReport)
             sendApiData(req, res, { status: false, message }, route.action === 'downloadCSV' ? 200 : status);
           else sendApiErrors(req, res, status, [{ detail: message }]);

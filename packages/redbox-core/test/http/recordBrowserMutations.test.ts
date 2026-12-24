@@ -152,6 +152,10 @@ describe('Owned browser record mutations', function () {
     expect(result.oid).to.equal('record-1');
     expect(result.concurrency?.revision).to.equal(4);
     expect(f.forms.buildClientFormConfig.firstCall.args[1]).to.equal('view');
+    const formArgs = f.forms.buildClientFormConfig.firstCall.args;
+    expect(formArgs[7].record).to.equal(f.record);
+    expect(formArgs[7].brand.id).to.equal(f.brand.id);
+    expect(formArgs[7].user.id).to.equal(f.actor.id);
     expect(response.text).not.to.include('must-not-return');
     f.records.hasEditAccess.returns(true);
     f.records.hasViewAccess.returns(false);

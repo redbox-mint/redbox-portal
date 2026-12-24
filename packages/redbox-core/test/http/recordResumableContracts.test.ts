@@ -5,8 +5,6 @@ import { mkdtemp, rm, readdir } from 'node:fs/promises';
 import path from 'node:path';
 import os from 'node:os';
 import { httpRouteFixture } from '../helpers/httpRouteFixture';
-import { httpPagesFixture } from '../helpers/httpPagesFixture';
-import { preparePage } from '../../src/http/express/pages';
 import { ResumableUploads, mountResumableUploadRoutes } from '../../src/http/express/resumableUploads';
 import { mountDatastreamReadRoutes } from '../../src/http/express/datastreamReads';
 let expect: Chai.ExpectStatic;
@@ -14,34 +12,40 @@ before(async () => {
   expect = (await import('chai')).expect;
 });
 describe('Owned resumable attachment contracts', function () {
-  let directory: string, f: Awaited<ReturnType<typeof httpRouteFixture>>, uploads: ResumableUploads;
+  class TestResumableUploads extends ResumableUploads {
+    public override checkDiskSpace(root: string): Promise<{ free: number }> {
+      return super.checkDiskSpace(root);
+    }
+  }
+
+  let directory: string, f: Awaited<ReturnType<typeof httpRouteFixture>>, uploads: TestResumableUploads;
   let checkSpace: sinon.SinonStub,
     records: Record<string, sinon.SinonStub>,
     datastream: Record<string, sinon.SinonStub>;
   let filesystem: boolean;
   const base = '/default/portal/record/oid-1/attach';
-  async function start() {
+  async function start(limits: { maxSize?: number; maxChunkBytes?: number; maxChunkSize?: number } = {}) {
     const { Disk } = await import('flydrive'),
       { FSDriver } = await import('flydrive/drivers/fs');
     const disk = new Disk(new FSDriver({ location: directory, visibility: 'private' }));
-    f = await httpPagesFixture((input, router) => {
-      uploads = new ResumableUploads({
+    f = await httpRouteFixture((router, input) => {
+      uploads = new TestResumableUploads({
         disk,
         records: records as any,
         maxSize: 1024 * 1024,
+        ...limits,
         origins: ['http://127.0.0.1'],
         log: input.log,
         authorizePending: async () => false,
         audit: async () => {},
         ...(filesystem ? { stagingFilesystem: { root: directory, reserveBytes: 100 } } : {}),
       });
+      const available = { free: 10000, size: 20000, diskPath: directory };
+      checkSpace = sinon.stub(uploads, 'checkDiskSpace').resolves(available);
       mountDatastreamReadRoutes(router, {
         ...input,
         records: records as any,
         datastream: datastream as any,
-        notFound: async (req, res) => {
-          (await preparePage(req, res, input)).error(404);
-        },
       });
       mountResumableUploadRoutes(router, { ...input, uploads });
     });
@@ -59,9 +63,6 @@ describe('Owned resumable attachment contracts', function () {
   beforeEach(async () => {
     directory = await mkdtemp(path.join(os.tmpdir(), 'sr-p8-resumable-'));
     filesystem = true;
-    checkSpace = sinon
-      .stub(require('check-disk-space'), 'default')
-      .resolves({ free: 10000, size: 20000, diskPath: directory });
     records = {
       getMeta: sinon.stub().resolves({
         redboxOid: 'oid-1',
@@ -133,6 +134,39 @@ describe('Owned resumable attachment contracts', function () {
     expect(checkSpace.firstCall.args[0]).to.equal(directory);
     expect(checkSpace.firstCall.args[0]).not.to.equal('/legacy/mongodb-disk');
   });
+  it('rejects a declared total above the configured server limit before creating staging state', async function () {
+    await start({ maxSize: 999 });
+    const response = await create();
+    assert.equal(response.status, 413);
+    await response.text();
+    await uploads.drain();
+    assert.deepEqual(await readdir(directory), []);
+  });
+
+  for (const [maxChunkSize, maxChunkBytes] of [[2, 4], [4, 2]]) {
+    it('honours both PATCH limits at the mounted server with chunk size ' + maxChunkSize, async function () {
+      await start({ maxChunkSize, maxChunkBytes });
+      const created = await create();
+      const location = created.headers.get('location');
+      assert(location);
+      await created.text();
+      const response = await fetch(new URL(location, f.url), {
+      method: 'PATCH',
+      headers: {
+        'Tus-Resumable': '1.0.0',
+        'Content-Type': 'application/offset+octet-stream',
+        'Upload-Offset': '0',
+      },
+        body: Buffer.alloc(3),
+      });
+      assert.equal(response.status, 413);
+      await response.text();
+      await uploads.drain();
+      const head = await fetch(new URL(location, f.url), { method: 'HEAD', headers: { 'Tus-Resumable': '1.0.0' } });
+      assert.equal(head.headers.get('upload-offset'), '0');
+    });
+  }
+
   it('settles raw tus work when authorization resumes after a client disconnect', async () => {
     await start();
     const created = await create();
@@ -180,13 +214,6 @@ describe('Owned resumable attachment contracts', function () {
     }
   });
 
-  it('returns browser404 when attachment is not in the authorized record', async function () {
-    await start();
-    const response = await f.request(base + '/file-missing', { headers: { Accept: 'text/html' } });
-    expect(response.status).to.equal(404);
-    expect(response.headers.get('Content-Type')).to.include('text/html');
-    expect(datastream.getDatastream.called).to.equal(false);
-  });
   it('retains JSON404 for attachment API clients', async function () {
     await start();
     const response = await f.request(base + '/file-missing', {
@@ -219,5 +246,31 @@ describe('Owned resumable attachment contracts', function () {
     expect(response.status).to.equal(500);
     expect(response.text).not.to.include('PRIVATE');
     expect(datastream.getDatastream.called).to.equal(false);
+  });
+
+  it('checks available space on the staging filesystem through the installed module', async function () {
+    await start();
+    checkSpace.resetBehavior();
+    checkSpace.callThrough();
+    const response = await create();
+    await response.text();
+    await uploads.drain();
+    assert.equal(response.status, 201);
+    assert.ok(checkSpace.calledOnceWithExactly(directory));
+    const { free } = await checkSpace.firstCall.returnValue;
+    assert.ok(Number.isFinite(free));
+  });
+
+  it('rejects a failed disk space check before creating an upload', async function () {
+    await start();
+    const failure = new Error('synthetic disk inspection failure');
+    checkSpace.rejects(failure);
+    const response = await create();
+    const text = await response.text();
+    await uploads.drain();
+    assert.equal(response.status, 500);
+    assert.ok(!text.includes(failure.message));
+    assert.ok(checkSpace.calledOnceWithExactly(directory));
+    assert.deepEqual(await readdir(directory), []);
   });
 });

@@ -1,14 +1,15 @@
-import { agendaQueueDefaultJobs } from '../config/agendaQueueJobs';
+import { createAgendaJobs } from '../config/agendaQueueJobs';
 import { agendaQueueDefaultOptions } from '../config/agendaQueueDefaults';
 import type { StorageIndexPreparation } from '../persistence/maintenance';
 import { loadInstalledExtensionProviders, resolveExtensions } from '../extensions/resolution';
 import {
-  loadStartupConfiguration,
   deploymentSchema,
   deploymentDefaults,
   deploymentEnvironmentInputs,
   convertLegacyEnvironment,
-} from '../configuration';
+} from '../configuration/deployment';
+import { loadStartupConfiguration } from '../configuration/loading';
+import { ownOptions } from '../configuration/resolution';
 import { assertPersistenceConfiguration } from '../persistence/selection';
 import { prepareSelectedPersistenceIndexes } from '../persistence/maintenance';
 import { cleanupPersistence, persistenceStatus } from '../persistence/runtime';
@@ -26,6 +27,18 @@ export interface IndexMaintenanceOptions {
 
 /** Standalone selected persistence. Never constructs ApplicationRuntime or business factories. */
 export async function runIndexMaintenance(options: IndexMaintenanceOptions) {
+  return prepareIndexes(options).catch(() => {
+    throw new Error('Index maintenance failed. Check deployment configuration, storage provider and database access.');
+  });
+}
+
+async function prepareIndexes(request: IndexMaintenanceOptions) {
+  // Capture the operation and deployment targets before loading any extension code.
+  const options = ownOptions(request, 'maintenance');
+  const { mode } = options;
+  if (mode !== 'inspect' && mode !== 'ensure') throw new Error('Invalid index maintenance mode.');
+  const files = ownOptions(options.files ?? {}, 'maintenance files');
+  const env = convertLegacyEnvironment(options.env ?? process.env);
   const installed = await loadInstalledExtensionProviders(options.appPath);
   // Only these startup sections are consumed by maintenance. Forms, provider auth,
   // views, domain configuration and executable work remain offline declarations.
@@ -56,28 +69,32 @@ export async function runIndexMaintenance(options: IndexMaintenanceOptions) {
     );
   const config = await loadStartupConfiguration({
     schema: deploymentSchema,
+    executablePaths: [
+      'agendaQueue.jobs.RecordsService-RecoverRecordAudit.options.backoff',
+      'agendaQueue.jobs.RecordsService-ReconcilePostCommitSave.options.backoff',
+    ],
     core: {
       source: 'core',
       values: {
         ...deploymentDefaults(options.environment).values,
         // Match the portal's offline job catalog, including jobs explicitly
         // bound to Mongo when the deployment's default backend is SQS.
-        agendaQueue: { options: agendaQueueDefaultOptions, jobs: agendaQueueDefaultJobs },
+        agendaQueue: { options: agendaQueueDefaultOptions, jobs: createAgendaJobs() },
       },
     },
     extensions: resolved,
-    files: options.files,
-    env: convertLegacyEnvironment(options.env ?? process.env),
+    files,
+    env,
     environmentInputs: deploymentEnvironmentInputs,
   });
   if (config.storage.serviceName !== 'mongostorageservice')
     throw new Error('Index maintenance requires the selected Mongo storage configuration.');
-  const hook = installed.entrypoints.get(storage.provider)!;
-  if (!storagePreflight(hook)) throw new Error('Selected Mongo storage preflight exports are unavailable.');
+  const hook = installed.entrypoints.get(storage.provider);
+  if (!hook || !storagePreflight(hook)) throw new Error('Selected Mongo storage preflight exports are unavailable.');
   const owner: PersistenceOwner = { config, log: { warn() {} } };
   let report;
   try {
-    report = await prepareSelectedPersistenceIndexes(owner, options.mode, {
+    report = await prepareSelectedPersistenceIndexes(owner, mode, {
       storage: hook,
       session: config.redboxSession,
       agenda: selectedAgendaMongoOptions(config.agendaQueue),
