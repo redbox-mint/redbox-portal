@@ -5,6 +5,7 @@ import { toPath } from 'lodash';
 import { z } from 'zod';
 import { builtInForms, checkReferences, Contribution, discover, fieldsOf, Finding, keyedRegistries, registryRoots, registryKeys, registryVersion, Report } from './discovery';
 import { checkArrayOverlays } from './array-overlays';
+import { stockRegistries } from './stock-registries';
 import { stockArrays } from './stock-arrays';
 import { seeds } from './seed-inventory';
 import { reviewLookups, seedTarget } from './lookup-review';
@@ -139,6 +140,7 @@ export function planMigration(options: PlanOptions) {
   // A replacement can shadow an environment value even when the resulting
   // object no longer contains that descendant. Preserve the owning export.
   const replacements = data.contributions.flatMap(item => item.replacedPaths ?? []);
+  const replaced = (keys: string[]) => replacements.some(path => path.length <= keys.length && overlaps(path, keys));
   function checkOverride(file: string, keys: string[]) {
     if (!keys.length) return;
     const matches = (path: string[]) => path.length <= keys.length &&
@@ -159,8 +161,22 @@ export function planMigration(options: PlanOptions) {
   function collectFormDependencies(source: typeof data, prefix: string) {
     for (const [id, providers] of source.graph.targets) {
       if (prefix) {
-        const local = lookup(data.config, ['form', 'forms', id]) ?? lookup(data.config, ['forms', id]);
-        if (object(local) && Array.isArray(local.fields)) continue;
+        const scope = ['form', 'forms', id];
+        if (replaced(scope)) continue;
+        const local = lookup(data.config, scope) ?? lookup(data.config, ['forms', id]);
+        if (local !== undefined) {
+          // A replacement fields array leaves sibling metadata in place.
+          // Retain the original provider if any of its leaves survive.
+          const original = lookup(source.config, scope) ?? lookup(source.config, ['forms', id]);
+          let inherited = false;
+          visitValues(original, (keys, value) => {
+            if (inherited || !keys.length || (value && typeof value === 'object' && Object.keys(value).length)) return;
+            if (replaced([...scope, ...keys])) return;
+            if (keys[0] === 'fields' && object(local) && Object.hasOwn(local, 'fields')) return;
+            if (lookup(local, keys) === undefined) inherited = true;
+          });
+          if (!inherited) continue;
+        }
         inheritedProviders.set(id, [...providers].map(file => prefix + file));
       }
       const files = formDependencies.get(id) ?? new Set<string>();
@@ -215,6 +231,18 @@ export function planMigration(options: PlanOptions) {
         const scope = [...path, id];
         if (!item.paths?.some(parts => parts.length >= scope.length && overlaps(parts, scope))) item.paths?.push(scope);
       }
+    }
+  }
+  // A whole sub-key replacement (notably fields) still merges the rest
+  // of a stock definition. Require the original ID before replaying layers.
+  for (const [registry, ids] of Object.entries(stockRegistries)) {
+    const path = registry.split('.');
+    for (const id of ids) {
+      const scope = [...path, id];
+      const local = lookup(data.config, scope) ?? (registry === 'form.forms' ? lookup(data.config, ['forms', id]) : undefined);
+      if (local === undefined || replaced(scope)) continue;
+      const original = lookup(effective, scope) ?? (registry === 'form.forms' ? lookup(effective, ['forms', id]) : undefined);
+      if (!original || typeof original !== 'object') report('config', 'MISSING_V4_STOCK_BASE', 1, id, scope);
     }
   }
   // A matching snapshot supplies the original arrays. Paths absent from
@@ -386,7 +414,7 @@ export function planMigration(options: PlanOptions) {
     }
   }
   includeLinkedForms();
-  const fingerprint = hash(json({ versions, registryVersion, seeds, stockArrays, inputs, destinations, baseHash, baseVersion, envNames }));
+  const fingerprint = hash(json({ versions, registryVersion, seeds, stockArrays, stockRegistries, inputs, destinations, baseHash, baseVersion, envNames }));
   const exists = fs.existsSync(decisionPath);
   if (!exists && options.decisions) throw Error('Missing decisions file');
   const parsed = schema.safeParse(exists ? readJson(decisionPath) : empty);
@@ -438,10 +466,10 @@ export function planMigration(options: PlanOptions) {
     if (!present && !required.has(id) && !core) continue;
     const definition = object(effectiveForms) ? effectiveForms[id] : undefined;
     if (!core && (!object(definition) || !Array.isArray(definition.fields))) {
-      unresolvedRegistrations.push({ id, files: [...files, ...inherited], steps: required.get(id) ?? [] });
+      unresolvedRegistrations.push({ id, files: [...inherited, ...files], steps: required.get(id) ?? [] });
       continue;
     }
-    registrations.push({ id, files: [...files, ...inherited], core,
+    registrations.push({ id, files: [...inherited, ...files], core,
       dependencies: [...(formDependencies.get(id) ?? [])], steps: required.get(id) ?? [] });
   }
   // Contexts are optional lookups keyed by the current record's form.
@@ -640,7 +668,8 @@ export function planMigration(options: PlanOptions) {
     }
     for (const item of contributions) {
       if (item.paths?.some(parts => overlaps(parts, candidate.scope))) {
-        for (const reason of item.reasons) reasons.add(reason);
+        // Stock evidence is per ID and was checked against its scope above.
+        for (const reason of item.reasons) if (reason !== 'MISSING_V4_STOCK_BASE') reasons.add(reason);
       }
     }
     if (operations.some(op => op.file === target && op.action === 'conflict')) reasons.add('DESTINATION_CONFLICT');
@@ -700,6 +729,7 @@ export function planMigration(options: PlanOptions) {
     'Decisions cannot waive verification. Recheck stale evidence before resubmitting.',
     'For field rules use overrides/<formId>.json in the migrate-form-config format.',
     'For FORM_TARGET_UNKNOWN, manually port affected forms and check field order and role access for each step.',
+    'For MISSING_V4_STOCK_BASE, supply the matching --v4-base definition or review a complete manual replacement. Replacing fields retains other form properties.',
     'For MISSING_V4_ARRAY_BASE, supply the matching --v4-base array or review a complete manual replacement. Index merges retain omitted options and later entries.',
     'For MISSING_V4_DEPENDENCY, supply a matching --v4-base or identify a complete manual replacement.',
     'For OVERRIDE_FLIPPED, review the deployment override and select the intended value in the manual target.',

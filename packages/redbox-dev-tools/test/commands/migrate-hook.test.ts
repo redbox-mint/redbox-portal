@@ -1201,8 +1201,10 @@ describe('migrate-hook plan', function () {
   it('resolves database vocabularies against the bundled named query definition', () => {
     write('old/config/vocab.js', "exports.vocab={queries:{rdmp:{querySource:'database',databaseQuery:{queryName:'listRDMPRecords'},queryField:{type:'text',property:'title'}}}};");
     write('old/legacy-form-config/draft.js', "module.exports={fields:[{class:'VocabField',definition:{sourceType:'query',vocabQueryId:'rdmp'}}]};");
-    const { plan } = planMigration(options());
-    assert.deepEqual(plan.configRegistrations.find(r => r.registry === 'vocab.queries')!.reasons, []);
+    const reasons = () => planMigration(options()).plan.configRegistrations.find(r => r.registry === 'vocab.queries')!.reasons;
+    assert.deepEqual(reasons(), ['MISSING_V4_STOCK_BASE']);
+    fs.copyFileSync(file('old/config/vocab.js'), file('base/config/vocab.js'));
+    assert.deepEqual(reasons(), []);
   });
 
   for (const key of ['apiKey','client_secret','access%54oken','adminPw']) {
@@ -1385,5 +1387,51 @@ describe('migrate-hook plan', function () {
       const { plan } = planMigration({ ...options(), v4Base });
       assert(!plan.findings.some(f => f.code === 'MISSING_V4_ARRAY_BASE'));
     }
+  });
+
+  it('retains inherited stock form metadata, providers and workflow associations after fields replacement', () => {
+    write('old/index.js', 'module.exports={};');
+    write('old/config/form.js', `exports.form={forms:{'default-1.0-draft':{fields:[
+      {class:'RelatedFileUpload',definition:{name:'licences_agreements'}}]}}};`);
+    const id = 'default-1.0-draft';
+    for (const v4Base of [undefined, file('base')]) {
+      const { plan } = planMigration({ ...options(), v4Base });
+      const item = plan.contributions.find(c => c.subject === 'form')!;
+      assert.equal(item.action, 'review');
+      assert(item.reasons.includes('MISSING_V4_STOCK_BASE'));
+    }
+    write('base/config/form.js', "exports.form={forms:{'default-1.0-draft':require('../form-config/draft')}};");
+    write('base/form-config/draft.js', `module.exports={type:'rdmp',skipValidationOnSave:false,
+      messages:{saving:['Saving']},attachmentFields:['licences_agreements'],fields:[{class:'TextField',definition:{name:'old'}}]};`);
+    write('base/config/workflow.js', `exports.workflow={rdmp:{draft:{config:{form:'${id}'}}},
+      consolidated:{draft:{config:{form:'${id}'}}}};`);
+    write('old/config/rdmp-workflow.js', 'exports.workflow={};');
+    const { plan } = planMigration(options());
+    const registration = plan.registrations.find(r => r.id === id)!;
+    assert.deepEqual(registration.files, ['base/form-config/draft.js','config/form.js']);
+    assert(registration.dependencies.includes('base/form-config/draft.js'));
+    assert.deepEqual(registration.steps.sort(), ['consolidated.draft.config','rdmp.draft.config']);
+    assert.deepEqual(plan.fields.filter(f => f.form === id).map(f => f.path), ['licences_agreements']);
+    for (const key of ['type','skipValidationOnSave','messages.saving.0','attachmentFields.0']) {
+      assert(plan.knownConfig['form.forms.' + id + '.' + key], key);
+    }
+    assert(!plan.contributions.find(c => c.subject === 'form')!.reasons.includes('MISSING_V4_STOCK_BASE'));
+  });
+
+  it('scopes stock evidence to the patched ID and exempts declared whole-definition replacements', () => {
+    write('old/index.js', 'module.exports={};');
+    write('old/config/form.js', "exports.form={forms:{client:{fields:[]}}};");
+    write('old/config/rdmp-workflow.js', 'exports.workflow={};');
+    write('old/config/rdmp-recordtype.js', "exports.recordtype={rdmp:{packageType:'rdmp'},client:{packageType:'client'}};");
+    write('old/config/vocab.js', "exports.vocab={queries:{party:{resultObjectMapping:{label:'name'}}}};");
+    const read = () => planMigration({ ...options(), v4Base: undefined }).plan;
+    const plan = read();
+    assert.deepEqual(plan.findings.filter(f => f.code === 'MISSING_V4_STOCK_BASE').map(f => f.scope),
+      [['recordtype','rdmp'],['vocab','queries','party']]);
+    assert(!plan.configRegistrations.find(c => c.id === 'client')!.reasons.includes('MISSING_V4_STOCK_BASE'));
+    write('old/config/rdmp-recordtype.js', "exports.recordtype={_dontMerge:['rdmp'],rdmp:{packageType:'rdmp'}};");
+    const reasons = read().contributions.find(c => c.subject === 'recordtype')!.reasons;
+    assert(!reasons.includes('MISSING_V4_STOCK_BASE'));
+    assert(reasons.includes('MERGE_DIRECTIVE'));
   });
 });
