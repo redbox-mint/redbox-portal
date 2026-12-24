@@ -141,10 +141,6 @@ export function planMigration(options: PlanOptions) {
     description: target.description, coreVersion }));
   const recorded = destinations.some(i => i.file === starterFile && i.hash) ? readJson(path.join(to, starterFile)) : undefined;
   const data = discover(from, inputs, report);
-  const entry = fs.readFileSync(safePath(path.join(from, data.entryFile!)), 'utf8').trim();
-  // Only an empty entry point or the isolated, conventional merge is static.
-  const staticEntry = /^(?:module\.exports\s*=\s*\{\s*\}|ConfigService\.mergeHookConfig\(\s*['"][\w@./-]+['"]\s*,\s*sails\.config\s*\))?\s*;?$/.test(entry);
-
   const accesses = [...data.accesses];
   const effective = dictionary();
   // A replacement can shadow an environment value even when the resulting
@@ -753,7 +749,7 @@ export function planMigration(options: PlanOptions) {
     if (stale) report(item.file, 'STALE_DECISION', item.line);
     return { id, action: choice.action, stale };
   });
-  if (!staticEntry) report(data.entryFile!, 'UNSUPPORTED_ENTRY');
+  if (!data.staticEntry) report(data.entryFile!, 'UNSUPPORTED_ENTRY');
   if (!/^[\w@./-]+$/.test(hookName)) report('package.json', 'INVALID_HOOK_NAME');
   for (const input of inputs) if (input.excluded === 'symlink or special file') report(input.file, 'UNSAFE_SOURCE');
   // Hash ownership, excluding the back-reference to the preceding plan.

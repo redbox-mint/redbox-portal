@@ -119,6 +119,30 @@ function credentialExpression(keys: string[], expression: ts.Expression, seen = 
   return credentialPath(keys, urlLiteral(value) ?? literalText(value));
 }
 
+// Consume only calls identified by the same traversal that determines merge
+// order. Comments are trivia and only leading string statements are directives.
+function staticEntryPoint(ast: ts.SourceFile, merges: Set<ts.CallExpression>) {
+  if ((ast as ts.SourceFile & { parseDiagnostics: ts.Diagnostic[] }).parseDiagnostics.length) return false;
+  let prologue = true, exported = false, merged = false;
+  for (const statement of ast.statements) {
+    if (ts.isEmptyStatement(statement)) continue;
+    if (!ts.isExpressionStatement(statement)) return false;
+    const expression = statement.expression;
+    if (prologue && ts.isStringLiteral(expression)) continue;
+    prologue = false;
+    if (!exported && ts.isBinaryExpression(expression) && expression.operatorToken.kind === ts.SyntaxKind.EqualsToken &&
+        ts.isPropertyAccessExpression(expression.left) && !expression.left.questionDotToken &&
+        ts.isIdentifier(expression.left.expression) && expression.left.expression.text === 'module' &&
+        expression.left.name.text === 'exports' && ts.isObjectLiteralExpression(expression.right) &&
+        !expression.right.properties.length) {
+      exported = true;
+    } else if (!merged && ts.isCallExpression(expression) && merges.has(expression)) {
+      merged = true;
+    } else return false;
+  }
+  return true;
+}
+
 export function discover(root: string, inputs: Input[], report: Report, base = false) {
   const files = new Set(inputs.filter(i => i.hash).map(i => i.file));
   const modules = new Map<string, ModuleInfo>();
@@ -188,6 +212,7 @@ export function discover(root: string, inputs: Input[], report: Report, base = f
   const defaults = base ? ['config'] : ['form-config', 'config'];
   const directories: string[] = [];
   let explicitMerge = false;
+  const staticMerges = new Set<ts.CallExpression>();
   const config = dictionary();
   const keys = new Set(registryKeys());
   const order: string[] = [];
@@ -284,6 +309,17 @@ export function discover(root: string, inputs: Input[], report: Report, base = f
                 if (dirs && dirs.every((d): d is string => !!d && /^[\w-]+(?:\/[\w-]+)*$/.test(d))) directories.push(...dirs);
                 else report(file, 'MERGE_ORDER_UNKNOWN', line);
               }
+              // v4.6.1 defaults the map to sails.config. Custom branding and
+              // merge policies, aliases and executable arguments need review.
+              const map = node.arguments[1];
+              const staticMap = !map || (ts.isIdentifier(map) && map.text === 'undefined') ||
+                (ts.isPropertyAccessExpression(map) && !map.questionDotToken && ts.isIdentifier(map.expression) &&
+                 map.expression.text === 'sails' && map.name.text === 'config');
+              if (ts.isPropertyAccessExpression(call) && !call.questionDotToken && !node.questionDotToken &&
+                  ts.isIdentifier(call.expression) && call.expression.text === 'ConfigService' &&
+                  first && ts.isStringLiteralLike(first) && /^[\w@./-]+$/.test(first.text) && staticMap &&
+                  node.arguments.length <= 3 && (!arg || (ts.isIdentifier(arg) && arg.text === 'undefined') ||
+                    (ts.isArrayLiteralExpression(arg) && arg.elements.every(ts.isStringLiteralLike)))) staticMerges.add(node);
               if (node.arguments[4]) report(file, 'CUSTOM_MERGE_REVIEW', line);
             }
             if (action === 'after') {
@@ -419,7 +455,9 @@ export function discover(root: string, inputs: Input[], report: Report, base = f
       if (!id.startsWith('_') && !graph.targets.has(id)) graph.targets.set(id, new Set([file]));
     }
   }
-  return { accesses, lookups, contributions, dependencies, config, order, graph, layers, environment, imports, entryFile, production };
+  const entryAst = entryFile && modules.get(entryFile)?.ast;
+  const staticEntry = !!entryAst && staticEntryPoint(entryAst, staticMerges);
+  return { staticEntry, accesses, lookups, contributions, dependencies, config, order, graph, layers, environment, imports, entryFile, production };
 }
 
 export function fieldsOf(config: Config) {

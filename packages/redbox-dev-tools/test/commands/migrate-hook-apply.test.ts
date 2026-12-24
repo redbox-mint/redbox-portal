@@ -41,6 +41,50 @@ describe('migrate-hook publication', function () {
     fs.rmSync(root, { recursive: true, force: true });
   });
 
+  it('uses the discovered static entry statements for both planning and apply', async () => {
+    const expected = plan().mergeOrder;
+    for (const source of [
+      "// client config\nConfigService.mergeHookConfig('client', sails.config);",
+      "'use strict'; /* config */ ConfigService.mergeHookConfig('client', sails.config);",
+      "ConfigService.mergeHookConfig('client');",
+      "'use strict'; 'another directive'; ConfigService /* static */ .mergeHookConfig('client', undefined); module.exports = {};",
+      "ConfigService.mergeHookConfig('client', sails.config, ['form-config', 'config']);",
+      '/* empty hook */ module.exports = { /* no lifecycle */ };',
+      '// intentionally empty',
+    ]) {
+      fs.writeFileSync(file('old/index.js'), source);
+      const result = plan();
+      assert(!result.findings.some(f => f.code === 'UNSUPPORTED_ENTRY'), source);
+      assert.deepEqual(result.mergeOrder, expected);
+      await apply(planFile(), false, false);
+      assert(fs.existsSync(file('new/src/config/recordtype.ts')));
+    }
+  });
+
+  it('keeps uncertain or executable entry statements blocked', async () => {
+    for (const source of [
+      "other.mergeHookConfig('client');",
+      'ConfigService.mergeHookConfig(name);',
+      "ConfigService.mergeHookConfig('client', another.config);",
+      "ConfigService.mergeHookConfig('client', sails.config, getDirs());",
+      "ConfigService.mergeHookConfig('client', sails.config, [], ['custom']);",
+      "ConfigService.mergeHookConfig?.('client');",
+      "if (enabled) ConfigService.mergeHookConfig('client');",
+      "ConfigService.mergeHookConfig('client'); ConfigService.mergeHookConfig('client');",
+      "ConfigService.mergeHookConfig('client'); doWork();",
+      "'use strict'; module.exports = { initialize() {} };",
+      "ConfigService.mergeHookConfig('client'",
+    ]) {
+      fs.writeFileSync(file('old/index.js'), source);
+      assert(
+        plan().findings.some(f => f.code === 'UNSUPPORTED_ENTRY'),
+        source
+      );
+      await assert.rejects(apply(planFile(), false, false), /UNSUPPORTED_ENTRY/);
+      assert(!fs.existsSync(file('review/manifest.json')));
+    }
+  });
+
   it('links transitions, removes examples, repeats unchanged and protects edited output', async () => {
     const before = inventory(file('old'));
     const reviewedPlan = plan();
