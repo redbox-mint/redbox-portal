@@ -3,7 +3,7 @@ import { TemplateFormConfigVisitor } from './template.visitor';
 import { verifyMigrationTemplates, MigrationTemplateVisitor } from './migration-verification';
 import fs from 'fs';
 import {
-  FormConfigFrame, FormModesConfig,
+  FormConfigFrame, FormModesConfig, TypeaheadInputPermissiveFieldComponentConfigOutline,
   formValidatorsSharedDefinitions,
   ILogger, PropertiesHelper, QuestionTreeFieldComponentConfigFrame, ReusableFormDefinitions
 } from '@researchdatabox/sails-ng-common';
@@ -27,6 +27,8 @@ export interface MigrationVerificationOptions {
 
 function checkOfflineReferences(form: FormConfigFrame, inventory: NonNullable<MigrationVerificationOptions['offline']>) {
   const seen = new WeakSet<object>();
+  const configurationErrors: string[] = [];
+  const inventoryErrors: string[] = [];
   function visit(definition: unknown) {
     if (!definition || typeof definition !== 'object' || seen.has(definition)) return;
     seen.add(definition);
@@ -35,18 +37,25 @@ function checkOfflineReferences(form: FormConfigFrame, inventory: NonNullable<Mi
     const component = definition.component;
     if (!component || typeof component !== 'object' || !('config' in component)) return;
     const value = component.config;
+    const typeahead = 'class' in component && component.class === 'TypeaheadInputComponent';
+    if (typeahead) {
+      const errors = ValidatorFormConfigVisitor.typeaheadConfigurationErrors(
+        value as TypeaheadInputPermissiveFieldComponentConfigOutline | undefined
+      );
+      const name = 'name' in definition ? String(definition.name) : 'typeahead';
+      for (const error of errors) configurationErrors.push(`${name}: ${error.class}`);
+    }
     if (!value || typeof value !== 'object') return;
     const sourceType = 'sourceType' in value ? value.sourceType : undefined;
-    const typeahead = 'class' in component && component.class === 'TypeaheadInputComponent';
     const vocabRef = 'vocabRef' in value ? value.vocabRef : undefined;
     // Named-query typeaheads can carry a domain label in vocabRef. Only
     // vocabulary-backed typeaheads depend on a local vocabulary.
     if (sourceType === 'namedQuery') {
       const id = 'queryId' in value && typeof value.queryId === 'string' ? value.queryId.trim() : '';
-      if (!id || !inventory.queryIds.has(id)) throw new Error(`Unknown named query: ${id}`);
+      if (!inventory.queryIds.has(id)) inventoryErrors.push(`Unknown named query: ${id}`);
     } else if (sourceType === 'vocabulary' || (!typeahead && vocabRef)) {
       const id = typeof vocabRef === 'string' ? vocabRef.trim() : '';
-      if (!id || !inventory.vocabRefs.has(id)) throw new Error(`Unknown vocabulary: ${id}`);
+      if (!inventory.vocabRefs.has(id)) inventoryErrors.push(`Unknown vocabulary: ${id}`);
     }
     // Model defaults and static option values can also carry sourceType.
     // Follow only slots that contain form component definitions.
@@ -58,6 +67,8 @@ function checkOfflineReferences(form: FormConfigFrame, inventory: NonNullable<Mi
     }
   }
   visit(form.componentDefinitions);
+  if (configurationErrors.length) throw new Error(`Invalid component configuration: ${configurationErrors.join('; ')}`);
+  if (inventoryErrors.length) throw new Error(inventoryErrors.join('; '));
 }
 
 export async function migrateFormConfigVerify(

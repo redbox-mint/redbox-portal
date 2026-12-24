@@ -974,12 +974,9 @@ export class ValidatorFormConfigVisitor extends FormConfigVisitor {
 
   /* Typeahead Input */
 
-  async visitTypeaheadInputFieldComponentDefinition(
-    item: TypeaheadInputFieldComponentDefinitionOutline
-  ): Promise<void> {
-    if (this.requiredCheckboxVocabs) return;
+  /** Shared by record validation and offline checks of unpopulated form definitions. */
+  static typeaheadConfigurationErrors(config: TypeaheadInputPermissiveFieldComponentConfigOutline | undefined) {
     const configErrors: FormValidatorSummaryErrors['errors'] = [];
-    const config = item.config as TypeaheadInputPermissiveFieldComponentConfigOutline | undefined;
     const sourceType = String(config?.sourceType ?? '');
 
     if (!sourceType || !['static', 'vocabulary', 'namedQuery', 'external', 'service'].includes(sourceType)) {
@@ -1011,7 +1008,7 @@ export class ValidatorFormConfigVisitor extends FormConfigVisitor {
         params: { sourceType },
       });
     }
-    const serviceId = String((config as Record<string, unknown> | undefined)?.['serviceId'] ?? '').trim();
+    const serviceId = String(config?.serviceId ?? '').trim();
     if (sourceType === 'service' && !serviceId) {
       configErrors.push({
         class: 'typeaheadServiceId',
@@ -1034,6 +1031,14 @@ export class ValidatorFormConfigVisitor extends FormConfigVisitor {
       });
     }
 
+    return configErrors;
+  }
+
+  async visitTypeaheadInputFieldComponentDefinition(
+    item: TypeaheadInputFieldComponentDefinitionOutline
+  ): Promise<void> {
+    if (this.requiredCheckboxVocabs) return;
+    const configErrors = ValidatorFormConfigVisitor.typeaheadConfigurationErrors(item.config);
     if (configErrors.length > 0) {
       this.validationErrors.push({
         id: String(

@@ -78,7 +78,7 @@ describe('offline form configuration verification', () => {
     offline.queryIds.clear();
     await assert.rejects(migrateFormConfigVerify(form, logger, { offline }), /Unknown named query: ror-search/);
     Object.assign(config, { queryId: '   ' });
-    await assert.rejects(migrateFormConfigVerify(form, logger, { offline }), /Unknown named query/);
+    await assert.rejects(migrateFormConfigVerify(form, logger, { offline }), /typeaheadQueryId/);
   });
 
   it('accepts a JSON named-query typeahead without runtime globals and warns that compatibility is unverified', async () => {
@@ -102,6 +102,32 @@ describe('offline form configuration verification', () => {
     }
   });
 
+  for (const [sourceType, error] of [
+    ['static', 'typeaheadStaticOptions'],
+    ['vocabulary', 'typeaheadVocabRef'],
+    ['query', 'typeaheadQueryId'],
+    ['service', 'typeaheadServiceId'],
+    ['external', 'typeaheadProvider'],
+  ]) {
+    it(`reports the component validator error for an incomplete migrated ${sourceType} source`, async () => {
+      const migrated = await new MigrationV4ToV5FormConfigVisitor(logger).start({
+        data: { name: 'incomplete', fields: [{
+          class: 'VocabField', compClass: 'VocabFieldComponent',
+          definition: { name: 'party', sourceType, ...(sourceType === 'static' ? { options: [] } : {}) },
+        }] },
+      });
+      const offline = { vocabRefs: new Set<string>(), queryIds: new Set<string>() };
+      await assert.rejects(migrateFormConfigVerify(migrated, logger, { offline }), new RegExp(error));
+    });
+  }
+
+  it('reports all typeahead configuration failures before inventory errors', async () => {
+    const form = frame();
+    Object.assign(form.componentDefinitions[0].component.config!, { queryId: '', multiSelect: true });
+    const offline = { vocabRefs: new Set<string>(), queryIds: new Set<string>() };
+    await assert.rejects(migrateFormConfigVerify(form, logger, { offline }), /typeaheadQueryId.*typeaheadMultiSelect/);
+  });
+
   it('requires a nonempty known vocabulary for migrated typeaheads', async () => {
     const offline = { vocabRefs: new Set<string>(), queryIds: new Set<string>() };
     for (const vocabRef of [undefined, '   ', 'people']) {
@@ -111,7 +137,7 @@ describe('offline form configuration verification', () => {
           definition: { name: 'party', sourceType: 'vocabulary', vocabRef },
         }] },
       });
-      await assert.rejects(migrateFormConfigVerify(migrated, logger, { offline }), /Unknown vocabulary/);
+      await assert.rejects(migrateFormConfigVerify(migrated, logger, { offline }), vocabRef === 'people' ? /Unknown vocabulary/ : /typeaheadVocabRef/);
       if (vocabRef === 'people') {
         offline.vocabRefs.add('people');
         await migrateFormConfigVerify(migrated, logger, { offline });
