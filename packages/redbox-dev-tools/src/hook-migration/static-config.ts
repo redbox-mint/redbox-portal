@@ -183,8 +183,13 @@ export function mergeV4(base: Config, source: Config, replaced?: (path: string[]
     }
     const dest = object(old) ? old : dictionary();
     if (next === deletion && Array.isArray(deletion._delete)) {
-      for (const name of deletion._delete) if (typeof name === 'string') {
-        const parts = Object.hasOwn(dest, name) ? [name] : toPath(name);
+      for (const name of deletion._delete) {
+        // ConfigService passes each entry directly to _.unset. Array elements
+        // are literal keys, including numeric indices and dotted form IDs.
+        const parts = typeof name === 'string' ? (Object.hasOwn(dest, name) ? [name] : toPath(name))
+          : Array.isArray(name) && name.every(k => typeof k === 'string' || typeof k === 'number')
+            ? name.map(String) : [];
+        if (!parts.length || parts.some(part => unsafe.has(part))) continue;
         replaced?.([...path, ...parts]);
         const parent = lookup(dest, parts.slice(0, -1));
         const key = parts.at(-1);
@@ -202,7 +207,7 @@ export function mergeV4(base: Config, source: Config, replaced?: (path: string[]
   merge(base, source, []);
 }
 
-export const sensitive = /password|secret|token|api[_-]?key|^pass$|credential|private[_-]?key/i;
+export const sensitive = /password|secret|token|(?:api|private|access)[_-]?key|(?:pw|pwd|pass|passphrase)$|credential/i;
 export function comparison(config: Config) {
   const known: Record<string, string> = Object.create(null);
   visitValues(config, (keys, value) => {

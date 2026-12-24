@@ -131,7 +131,9 @@ export function discover(root: string, inputs: Input[], report: Report, base = f
       for (const match of source.matchAll(/(?:^|\s)((?:@[\w.-]+\/)?(?:redbox|sails)-hook-[\w.-]+)/gm)) {
         report(file, 'COMPANION_REVIEW', 1, match[1]);
       }
-      if (/["']?(?:api[_-]?key|apiToken|password|client_secret|pass)["']?\s*[:=]/i.test(source)) report(file, 'SECRET_REVIEW');
+      for (const match of source.matchAll(/([\w.-]+)["']?\s*[:=]/g)) {
+        if (sensitive.test(match[1])) { report(file, 'SECRET_REVIEW'); break; }
+      }
     }
   }
   const load = literals(root, files, modules, report);

@@ -167,6 +167,7 @@ export function planMigration(options: PlanOptions) {
     }
   }
   collectFormDependencies(data, '');
+  const registrySources: Contribution[] = [];
   let baseHash: string | undefined;
   let baseVersion: string | undefined;
   if (base) {
@@ -180,6 +181,11 @@ export function planMigration(options: PlanOptions) {
     accesses.push(...legacy.accesses.map(a => ({ ...a, file: 'base/' + a.file })));
     if (image === baseVersion && baseVersion?.startsWith('4.')) {
       collectFormDependencies(legacy, 'base/');
+      for (const item of legacy.contributions) {
+        if (item.subject === 'recordtype' || item.subject === 'workflow') {
+          registrySources.push({ ...item, file: 'base/' + item.file });
+        }
+      }
       mergeV4(effective, legacy.config);
       for (const [file, override] of legacy.environment) {
         visitValues(override, (keys, value) => {
@@ -238,13 +244,16 @@ export function planMigration(options: PlanOptions) {
   }
   // A directive can be the only mention of an inherited workflow. Its ID
   // disappears from the merged hook layer, but still owns the affected forms.
-  const ownedWorkflows = Object.assign(dictionary(), data.config.workflow);
+  // v5 starts with empty record type and workflow registries. Validate all
+  // retained definitions, including ones mentioned only by the portal.
+  const ownedWorkflows = Object.assign(dictionary(), effective.workflow, data.config.workflow);
+  const recordTypes = Object.assign(dictionary(), effective.recordtype, data.config.recordtype);
   for (const item of data.contributions) {
     for (const [registry, id] of item.paths ?? []) {
       if (registry === 'workflow' && id && !Object.hasOwn(ownedWorkflows, id)) ownedWorkflows[id] = dictionary();
     }
   }
-  checkReferences(effective, to, destinations, report, { ...data.config, workflow: ownedWorkflows });
+  checkReferences(effective, to, destinations, report, { ...data.config, recordtype: recordTypes, workflow: ownedWorkflows });
   const owners = new Map<string, Set<string>>();
   function own(form: string, owner: string) {
     const types = owners.get(form) ?? new Set<string>();
@@ -252,7 +261,7 @@ export function planMigration(options: PlanOptions) {
     owners.set(form, types);
   }
   const ownedTypes = new Set<string>();
-  for (const registry of [data.config.recordtype, ownedWorkflows]) {
+  for (const registry of [recordTypes, ownedWorkflows]) {
     if (object(registry)) for (const name of Object.keys(registry)) ownedTypes.add(name);
   }
   const workflowSteps = new Map<string, string[]>();
@@ -434,7 +443,29 @@ export function planMigration(options: PlanOptions) {
       }
     }
   }
+  // One proposal per effective ID. Keep the ordered source layers together
+  // so a partial hook override cannot replace the inherited definition.
+  registrySources.push(...data.contributions);
+  const configCandidates = [];
+  for (const registry of ['recordtype', 'workflow'] as const) {
+    const definitions = effective[registry];
+    if (!object(definitions)) continue;
+    for (const id of Object.keys(definitions)) {
+      if (id.startsWith('_')) continue;
+      const files = registrySources.filter(item => item.paths?.some(p => p[0] === registry && p[1] === id)).map(item => item.file);
+      const forms = new Set([...owners].filter(([, types]) => types.has(id)).map(([form]) => form));
+      for (const form of forms) for (const dep of links.get(form) ?? []) forms.add(dep);
+      const consumers = data.lookups.filter(call => data.production.has(call.file) && call.kind !== 'form' &&
+        call.id === id && (registry === 'recordtype' || call.kind !== 'recordtype'))
+        .map(({ file, line, kind }) => ({ file, line, kind }));
+      const target = 'src/config/' + registry + '.ts';
+      const counterpart = registry === 'recordtype' ? 'workflow' : 'recordtype';
+      configCandidates.push({ registry, id, target, files, consumers, forms: [...forms], counterpart,
+        registration: 'registerRedboxConfig', inherited: files.some(file => file.startsWith('base/')) });
+    }
+  }
   const targets = new Set(data.contributions.map(c => c.target).filter((t): t is string => !!t));
+  for (const registration of configCandidates) targets.add(registration.target);
   // The standard registry imports the example draft. Always update both sides
   // together, even when all required forms were inherited from the v4 portal.
   const registryFile = 'src/form-config/index.ts';
@@ -534,6 +565,22 @@ export function planMigration(options: PlanOptions) {
       action: reasons.length ? 'review' : item.target ? 'propose' : 'manual review',
       check: item.registration ? 'Compare effective registration with v4' : 'Verify retained behaviour' };
   });
+  const configRegistrations = configCandidates.map(candidate => {
+    const { id, registry, counterpart, files, target } = candidate;
+    const reasons = new Set<string>();
+    for (const finding of findings) {
+      const scope = finding.scope;
+      if (scope && [registry, counterpart].includes(scope[0]) && scope[1] === id) reasons.add(finding.code);
+      if (files.includes(finding.file) && /^(DYNAMIC_|MISSING_|SECRET_REVIEW|UNRESOLVED_)/.test(finding.code)) reasons.add(finding.code);
+    }
+    for (const item of contributions) {
+      if (item.paths?.some(parts => parts[0] === registry && parts[1] === id)) {
+        for (const reason of item.reasons) reasons.add(reason);
+      }
+    }
+    if (operations.some(op => op.file === target && op.action === 'conflict')) reasons.add('DESTINATION_CONFLICT');
+    return { ...candidate, action: reasons.size ? 'review' : 'propose', reasons: [...reasons] };
+  });
   const seen = new Set<string>();
   const registry = registryKeys().filter(k => !['form', 'datastores', 'bootstrap'].includes(k));
   const winners = new Map<string, string>();
@@ -568,13 +615,15 @@ export function planMigration(options: PlanOptions) {
   });
   const plan = { version: 1, registryVersion, identity: { name: source.name, hookName: source.sails.hookName ?? source.name }, ...versions, from, to, out, base, baseHash, baseVersion, envNames, fingerprint,
     decisionHash: hash(json(parsed.data)), decisions, inputs, destinations, contributions, operations,
-    findings, fields, retention, registrations, unresolvedRegistrations, dependencies: data.dependencies, mergeOrder: data.order,
+    findings, fields, retention, registrations, configRegistrations, unresolvedRegistrations, dependencies: data.dependencies, mergeOrder: data.order,
     knownConfig: comparison(effective), status: { hook: 'untested', data: 'untested', readiness: 'untested' } };
   const markdown = ['# Static hook migration plan', '', 'Hook, data and readiness checks remain untested.',
     'Review base dependencies and secrets first, then resolve config, form and runtime findings.',
     ...findings.map(f => '- ' + f.code + ' ' + f.file + ':' + f.line + ' ' + (f.subject ?? '')),
     '## Proposed files', ...operations.map(o => '- ' + o.group + ' ' + o.action + ' ' + o.file),
     '## Contributions', ...contributions.map(c => '- ' + c.id + ' ' + c.file + ':' + c.line + ' ' + c.subject + ' ' + c.action + ' ' + (c.registration ?? '')),
+    '## Record type and workflow registrations', ...configRegistrations.map(r =>
+      '- ' + r.action + ' ' + r.registry + ' ' + r.id + ' → ' + r.target + ' from ' + r.files.join(', ')),
     '## Registered forms', ...registrations.map(r => '- ' + r.id + ' ' + r.dependencies.join(', ') + ' ' + r.steps.join(', ')),
     '## Unresolved form registrations', ...unresolvedRegistrations.map(r => '- ' + r.id + ' ' + r.steps.join(', ')),
     '## Pending field mappings', ...fields.map(f => '- ' + f.form + ' ' + (f.path ?? 'unknown') + ' ' + f.shape),

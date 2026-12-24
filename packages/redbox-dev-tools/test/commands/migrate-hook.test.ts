@@ -749,7 +749,7 @@ describe('migrate-hook plan', function () {
     assert(form.reasons.includes('MISSING_V4_RECORDTYPE'));
     assert(form.reasons.includes('MISSING_V4_FORM'));
     assert(!plan.findings.some(f => f.subject === 'ignore'));
-    write('base/config/parent.js', "exports.recordtype={parentType:{packageType:'parent'}};exports.form={forms:{parentForm:{fields:[]}}};");
+    write('base/config/parent.js', "exports.recordtype={parentType:{packageType:'parent'}};exports.workflow={parentType:[{name:'draft',starting:true,form:'parentForm'}]};exports.form={forms:{parentForm:{fields:[]}}};");
     assert(!planMigration(options()).plan.findings.some(f => ['parentType','parentForm'].includes(f.subject!)));
   });
 
@@ -1034,4 +1034,49 @@ describe('migrate-hook plan', function () {
       assert.notEqual(plan.operations.find(o => o.file.endsWith('default-1.0-draft.ts'))!.action, 'remove');
     });
   }
+
+  for (const call of ["RecordTypesService.get(brand,'rdmp')", "FormsService.getFormByStartingWorkflowStep(brand,'rdmp',true)", '']) {
+    it('proposes matching inherited registry definitions and forms for ' + (call || 'a record type patch'), () => {
+      write('old/index.js', call || 'module.exports={};');
+      write('old/config/rdmp-recordtype.js', call ? 'exports.recordtype={};' : 'exports.recordtype={rdmp:{searchable:true}};');
+      write('old/config/rdmp-workflow.js', 'exports.workflow={};');
+      write('base/config/recordtype.js', "exports.recordtype={rdmp:{packageType:'rdmp'},other:{packageType:'other'}};");
+      write('base/config/workflow.js', `exports.workflow={rdmp:{draft:{starting:true,config:{form:'stock',
+        workflow:{stage:'draft',stageLabel:'Draft'},authorization:{viewRoles:[],editRoles:[]}}}}};`);
+      write('base/config/stock.js', "exports.form={forms:{stock:{fields:[]}}};");
+      const { plan } = planMigration(options());
+      for (const registry of ['recordtype','workflow']) {
+        const item = plan.configRegistrations.find(r => r.registry === registry && r.id === 'rdmp')!;
+        assert.equal(item.action, 'propose');
+        assert.equal(item.registration, 'registerRedboxConfig');
+        assert(item.files.includes('base/config/' + registry + '.js'));
+        assert.deepEqual(item.forms, ['stock']);
+        assert(plan.operations.some(o => o.file === 'src/config/' + registry + '.ts' && o.action === 'create'));
+        if (call && (registry === 'recordtype' || call.startsWith('FormsService'))) assert.equal(item.consumers[0].file, 'index.js');
+        if (!call && registry === 'recordtype') assert(item.files.includes('config/rdmp-recordtype.js'));
+      }
+      assert(plan.registrations.some(r => r.id === 'stock'));
+      assert(plan.configRegistrations.some(r => r.id === 'other' && r.reasons.includes('MISSING_V4_WORKFLOW')));
+    });
+  }
+
+  it('applies lodash array deletion paths with literal dotted IDs and numeric indexes', () => {
+    write('base/config/stock.js', `exports.form={forms:{'stock.1':{fields:[
+      {definition:{required:true}},{definition:{required:true,name:'keep'}}
+    ]}}};`);
+    write('old/config/patch.js', "exports.form={_delete:[['forms','stock.1','fields',1,'definition','required']]};");
+    const { plan } = planMigration(options());
+    assert(plan.knownConfig['form.forms.stock.1.fields.0.definition.required']);
+    assert(!plan.knownConfig['form.forms.stock.1.fields.1.definition.required']);
+    assert(plan.knownConfig['form.forms.stock.1.fields.1.definition.name']);
+  });
+
+  it('excludes v4 password suffixes and credential subtrees from knownConfig', () => {
+    write('old/config/auth.js', `exports.auth={default:{local:{default:{adminPw:'sentinel',smtpPass:'sentinel',
+      dbPwd:'sentinel',apiKey:'sentinel',clientSecret:'sentinel',credentials:{id:'sentinel'},token:'sentinel',enabled:true}}}};`);
+    const { plan, reports } = planMigration(options());
+    assert.deepEqual(Object.keys(plan.knownConfig).filter(key => key.startsWith('auth.')), ['auth.default.local.default.enabled']);
+    assert(plan.findings.some(f => f.code === 'SECRET_REVIEW' && f.file === 'config/auth.js'));
+    assert(!JSON.stringify(reports).includes('sentinel'));
+  });
 });
