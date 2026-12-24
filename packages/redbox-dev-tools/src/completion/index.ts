@@ -8,7 +8,7 @@ type CompletionSpec = {
 
 function getCompletionSpec(): CompletionSpec {
   const globalOptions = ['--root', '--core-types-root', '--angular-root', '--dry-run', '-h', '--help', '-V', '--version'];
-  const topLevelCommands = ['init', 'check', 'migrate-hook-dependencies', 'generate', 'g', 'install-skills', 'skills', 'migrate-form-config', 'migrate-audit', 'completion', 'help'];
+  const topLevelCommands = ['init', 'check', 'migrate-hook-dependencies', 'generate', 'g', 'install-skills', 'skills', 'migrate-form-config', 'migrate-audit', 'migrate-hook', 'completion', 'help'];
   const generateCommands = ['controller', 'service', 'method', 'angular-app', 'angular-service', 'form-component', 'form-field', 'migration', 'model'];
 
   const commandOptions: Record<string, string[]> = {
@@ -16,7 +16,8 @@ function getCompletionSpec(): CompletionSpec {
     'migrate-form-config': ['-i', '--input', '-o', '--output', '--format', '--report-json', '--report-md', '--overrides', '--helpers', '--accept-weakened-validation'],
     'check': [],
     'completion': [],
-    'init': ['--core-version'],
+    'init': ['--core-version', '--directory', '--hook-name'],
+    'migrate-hook': ['plan', '--from', '--to', '--out', '--env-names', '--decisions', '--v4-base', '--json', '--dry-run'],
     'install-skills': [],
     'migrate-hook-dependencies': [],
     'skills': [],
@@ -31,7 +32,7 @@ function getCompletionSpec(): CompletionSpec {
     'generate model': ['--identity', '--attrs', '--belongs-to', '--has-many']
   };
 
-  const fileValueOptions = ['--root', '--core-types-root', '--angular-root', '--input', '--output', '--output-json', '--output-md', '--report-json', '--report-md', '--overrides', '--file'];
+  const fileValueOptions = ['--directory', '--from', '--to', '--out', '--decisions', '--env-names', '--v4-base', '--root', '--core-types-root', '--angular-root', '--input', '--output', '--output-json', '--output-md', '--report-json', '--report-md', '--overrides', '--file'];
   return { globalOptions, topLevelCommands, generateCommands, commandOptions, fileValueOptions };
 }
 
@@ -88,7 +89,8 @@ _redbox_dev_tools_completion() {
     "migrate-form-config") opts="${spec.commandOptions['migrate-form-config'].join(' ')}" ;;
     "check") opts="" ;;
     "completion") opts="" ;;
-    "init") opts="--core-version" ;;
+    "init") opts="${spec.commandOptions.init.join(' ')}" ;;
+    "migrate-hook") opts="${spec.commandOptions['migrate-hook'].join(' ')}" ;;
     "install-skills") opts="" ;;
     "migrate-hook-dependencies") opts="" ;;
     "skills") opts="" ;;
@@ -131,7 +133,13 @@ function generateFishCompletion(): string {
     lines.push(`complete -c $__rbhk_cmd -n "__fish_seen_subcommand_from generate g; and __fish_use_subcommand" -a "${sub}"`);
   }
 
-  lines.push('complete -c $__rbhk_cmd -n "__fish_seen_subcommand_from init" -l core-version -r');
+  for (const command of ['init', 'migrate-hook']) {
+    for (const option of spec.commandOptions[command]) {
+      const flag = option.startsWith('--') ? '-l ' + option.slice(2) : '-a ' + option;
+      const value = ['plan', '--dry-run', '--json'].includes(option) ? '' : ' -r';
+      lines.push(`complete -c $__rbhk_cmd -n "__fish_seen_subcommand_from ${command}" ${flag}${value}`);
+    }
+  }
   for (const option of ['redact', 'output-json', 'output-md']) {
     lines.push(`complete -c $__rbhk_cmd -n "__fish_seen_subcommand_from migrate-audit" -l ${option}${option === 'redact' ? '' : ' -r'}`);
   }
@@ -180,7 +188,7 @@ Register-ArgumentCompleter -Native -CommandName redbox-dev-tools -ScriptBlock {
   param($wordToComplete, $commandAst, $cursorPosition)
   $tokens = $commandAst.CommandElements | ForEach-Object { $_.Extent.Text }
   $global = @('--root','--core-types-root','--angular-root','--dry-run','-h','--help','-V','--version')
-  $top = @('init','check','migrate-hook-dependencies','generate','g','install-skills','skills','migrate-form-config','migrate-audit','completion','help')
+  $top = @('init','check','migrate-hook-dependencies','generate','g','install-skills','skills','migrate-form-config','migrate-audit','migrate-hook','completion','help')
   $generateSub = @('controller','service','method','angular-app','angular-service','form-component','form-field','migration','model')
 
   if ($tokens.Count -le 2) {
@@ -216,7 +224,8 @@ Register-ArgumentCompleter -Native -CommandName redbox-dev-tools -ScriptBlock {
   }
 
   $opts = switch ($tokens[1]) {
-    'init' { @('--core-version') }
+    'init' { @('--core-version','--directory','--hook-name') }
+    'migrate-hook' { @('${getCompletionSpec().commandOptions['migrate-hook'].join("','")}') }
     'migrate-audit' { @('--redact','--output-json','--output-md') }
     'migrate-form-config' { @('${getCompletionSpec().commandOptions['migrate-form-config'].join("','")}') }
     'completion' { @('bash','zsh','fish','powershell','pwsh') }

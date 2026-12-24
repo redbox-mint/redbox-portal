@@ -369,3 +369,30 @@ See the main [ReDBox Portal repository](https://github.com/redbox-mint/redbox-po
 ## License
 
 ISC
+
+### Static v4 hook discovery
+
+Use sibling directories. The destination may be new, empty or a Git worktree
+containing only Git metadata. For example, from a checkout where core uses a
+placeholder version, supply the exact published version you intend to target.
+
+```sh
+redbox-dev-tools init sails-hook-example --hook-name example --directory ./v5 --core-version "$CORE_VERSION"
+redbox-dev-tools migrate-hook plan --from ./v4 --to ./v5 --out ./review
+```
+
+For a history-preserving branch, first run
+`git -C ./v4 worktree add --no-checkout -b feature/v5-refactor ../v5 HEAD`.
+Review the staged deletions before committing. The CLI leaves Git metadata alone.
+
+Use `--v4-base ./portal-v4` for inherited definitions and `--env-names ./names.txt`
+for whitespace-separated variable names such as `sails_appmode__refreshConfiguredDefinitions`.
+Keep values out of that file. Use `--dry-run --json` for stdout only.
+
+Read the private review directory's plan.md and decisions.md. Copy a contribution's
+id and evidence into decisions.json with its choice, then rerun the same command.
+Use `--decisions <path>` to read a separate file. A successful plan exits 0 even
+with findings. Invalid inputs and I/O errors exit 1. Planning uses literal
+CommonJS exports and fingerprints of known values. Runtime expressions, dynamic
+patches and compiled registrations still need verification. This command only
+plans changes. Keep the review directory outside both hooks and out of Git.

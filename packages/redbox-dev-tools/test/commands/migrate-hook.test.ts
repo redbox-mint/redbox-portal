@@ -1,0 +1,149 @@
+import { strict as assert } from 'node:assert';
+import { spawnSync } from 'node:child_process';
+import * as fs from 'node:fs';
+import * as path from 'node:path';
+import * as os from 'node:os';
+import { planMigration } from '../../src/hook-migration/plan';
+import { comparison } from '../../src/hook-migration/static-config';
+import { generateHookArchetype } from '../../src/templates/hook-archetype';
+import { inventory, publish } from '../../src/hook-migration/files';
+
+describe('migrate-hook plan', function () {
+  this.timeout(30000);
+  let root: string;
+  const file = (name: string) => path.join(root, name);
+  function write(name: string, source: string) {
+    fs.mkdirSync(path.dirname(file(name)), { recursive: true });
+    fs.writeFileSync(file(name), source);
+  }
+  function cli(...args: string[]) {
+    return spawnSync(process.execPath, ['-r', require.resolve('ts-node/register'), path.resolve(__dirname, '../../src/cli.ts'), ...args],
+      { cwd: root, encoding: 'utf8', timeout: 20000, env: { ...process.env, TS_NODE_TRANSPILE_ONLY: 'true',
+        TS_NODE_PROJECT: path.resolve(__dirname, '../../tsconfig.json') } });
+  }
+  const options = () => ({ from: file('old'), to: file('new'), out: file('review'), v4Base: file('base'), envNames: file('names') });
+  const args = ['migrate-hook', 'plan', '--from', 'old', '--to', 'new', '--out', 'review', '--json'];
+  beforeEach(() => {
+    root = fs.mkdtempSync(path.join(os.tmpdir(), 'hook-plan-'));
+    write('old/package.json', '{"name":"@org/client","sails":{"isHook":true,"hookName":"client"},"dependencies":{"request":"^1.0.0"}}');
+    write('old/index.js', "require('fs').writeFileSync('executed',''); throw Error('private');\n" +
+      'module.exports = { initialize() { sails.config.form.forms[id].fields.push(extra); } };');
+    write('old/Dockerfile', 'FROM example/redbox-portal:4.6.1');
+    write('old/config/rdmp-recordtype.js', "exports.recordtype = { rdmp: { recordValidation: {mode:'enforce'}, hooks:[{triggerConfiguration:{function:'VocabService.removed'}}] } };");
+    write('old/config/rdmp-workflow.js', "exports.workflow = { rdmp: [{name:'draft',form:'draft',transitionRoles:['researcher']},{name:'review',form:'review'}] };");
+    write('old/config/form.js', "const draft = require('../legacy-form-config/draft'); exports.form = { forms: {draft, review:require('../legacy-form-config/review')} };");
+    for (const id of ['draft', 'review']) write('old/legacy-form-config/' + id + '.js', "module.exports = { fields:[require('./shared')] };");
+    write('old/legacy-form-config/shared.js', "module.exports = {class:'TextField',definition:{name:'title',validators:{required:true}}};");
+    write('old/config/settings.js', "exports.appmode = {_delete:['obsolete'],_dontMerge:['rules'],refreshConfiguredDefinitions:true,nested:{rules:['new']}}; exports.customer={enabled:true,APIToken:'privateToken'};");
+    write('old/test/test.js', "require('missing');");
+    write('old/assets/logo.png', 'asset');
+    write('old/.env', 'privateToken');
+    write('old/node_modules/lib/index.js', 'throw Error()');
+    write('names', 'sails_appmode__refreshConfiguredDefinitions');
+    write('base/package.json', '{"version":"4.6.1"}');
+    write('base/config/defaults.js', "exports.appmode = {obsolete:true,nested:{rules:['old','extra']}}; exports.form = {forms:{draft:{fields:[{},{}]}}};");
+    generateHookArchetype({ cwd: file('new'), packageName: '@org/client', hookName: 'client', coreVersion: '5.1.2', recordStarter: true });
+  });
+  afterEach(() => fs.rmSync(root, { recursive: true, force: true }));
+
+  it('walks explicitly selected config directories and handles independent first directives', () => {
+    write('old/index.js', "ConfigService.mergeHookConfig('client', sails.config, ['extras', 'overrides']);");
+    write('old/extras/nested/first.js', "exports.appmode={obsolete:true}; exports.workflow={nested:{rules:['one','two']}};");
+    write('old/overrides/last.js', "exports.appmode={_delete:['obsolete']}; exports.workflow={_dontMerge:['rules'],nested:{rules:['only']}};");
+    const { plan } = planMigration({ ...options(), v4Base: undefined });
+    assert.deepEqual(plan.mergeOrder, ['extras/nested/first.js', 'overrides/last.js']);
+    assert.deepEqual(plan.knownConfig, comparison({ workflow: { nested: { rules: ['only'] } } }));
+  });
+
+  // Static subset captured with the v4.6.1 ConfigService merge and directory walk.
+  it('plans without executing hooks and matches the captured static configuration', () => {
+    write('new/src/api/services/ExampleService.ts', 'throw Error("privateToken")');
+    const before = ['old', 'new'].map(dir => inventory(file(dir)));
+    const result = cli(...args, '--v4-base', 'base', '--env-names', 'names');
+    assert.equal(result.status, 0, result.stderr);
+    const plan = JSON.parse(result.stdout);
+    assert.deepEqual(plan.knownConfig, { ...comparison(JSON.parse(fs.readFileSync(path.join(__dirname, '../resources/hook-migration/captured-v4.json'), 'utf8'))) });
+    assert.equal(fs.existsSync(file('executed')), false);
+    assert.deepEqual(['old', 'new'].map(dir => inventory(file(dir))), before);
+    assert.deepEqual(plan.inputs, before[0]);
+    for (const input of plan.inputs) assert(input.excluded || plan.contributions.some((c: any) => c.file === input.file));
+    for (const code of ['FORM_TARGET_UNKNOWN', 'NON_CORE_KEY', 'MISSING_TRIGGER', 'MODIFIED_STARTER', 'OVERRIDE_FLIPPED', 'SECRET_REVIEW', 'VERSION_REQUIRED']) {
+      assert(plan.findings.some((f: any) => f.code === code), code);
+    }
+    assert.deepEqual(plan.fields.map((f: any) => [f.form, f.path, f.shape]), [['draft','title','string'],['review','title','string']]);
+    assert.equal(plan.registrations.length, 2);
+    for (const registration of plan.registrations) {
+      assert(registration.dependencies.includes('legacy-form-config/shared.js'));
+      assert.equal(registration.steps.length, 1);
+    }
+    for (const name of fs.readdirSync(file('review'))) {
+      const report = file('review/' + name);
+      assert.equal(fs.statSync(report).mode & 0o777, 0o600);
+      assert(!fs.readFileSync(report, 'utf8').includes('privateToken'));
+    }
+  });
+
+  it('supports dry runs and flags unresolved inherited forms and mismatched base versions', () => {
+    write('old/config/inherited.js', 'exports.dashboardtype = sails.config.dashboardtype.inherited;');
+    write('old/config/extra.js', "exports.workflow={other:[{form:'external'}]}");
+    write('base/package.json', '{"version":"4.5.0"}');
+    const result = cli(...args, '--dry-run', '--v4-base', 'base');
+    assert.equal(result.status, 0, result.stderr);
+    assert.match(result.stdout, /MISSING_V4_FORM/);
+    assert.match(result.stdout, /MISSING_V4_DEPENDENCY/);
+    assert.match(result.stdout, /BASE_VERSION_MISMATCH/);
+    assert(!fs.existsSync(file('review')));
+  });
+
+  it('preserves Git pointers and rejects populated init destinations', () => {
+    write('worktree/.git', 'gitdir: ../metadata');
+    const init = ['init', 'sails-hook-sample', '--directory', 'worktree', '--core-version', '5.1.2', '--hook-name', 'custom'];
+    assert.equal(cli(...init).status, 0);
+    assert.equal(fs.readFileSync(file('worktree/.git'), 'utf8'), 'gitdir: ../metadata');
+    assert.equal(JSON.parse(fs.readFileSync(file('worktree/package.json'), 'utf8')).sails.hookName, 'custom');
+    assert.equal(cli(...init).status, 1);
+    assert.equal(cli(...init, '--force').status, 1);
+  });
+
+  it('rejects unsafe roots, symlink reports, environment values and unknown decisions', () => {
+    assert.throws(() => planMigration({ ...options(), out: file('old/review') }), /overlap/);
+    fs.symlinkSync(file('new'), file('alias'));
+    assert.throws(() => planMigration({ ...options(), out: file('alias/sub') }), /Symlink/);
+    write('review/decisions.json', '{"version":1,"decisions":[]}');
+    fs.symlinkSync(file('old/index.js'), file('review/plan.md'));
+    assert.throws(() => publish(file('review'), planMigration(options()).reports), /Symlink/);
+    write('names', 'sails_password=privateToken');
+    assert.throws(() => planMigration(options()), /names only/);
+    write('names', '');
+    write('review/decisions.json', JSON.stringify({ version: 1, decisions: [{ id: 'unknown', evidence: 'a'.repeat(64), choice: { action: 'exclude', reason: 'obsolete' } }] }));
+    assert.throws(() => planMigration(options()), /Unknown/);
+  });
+
+  it('checks the rendered starter even if a fingerprint was edited and protects unknown targets', () => {
+    const service = 'src/api/services/ExampleService.ts';
+    write('new/' + service, '/* hand edited */');
+    const starter = JSON.parse(fs.readFileSync(file('new/.redbox-starter.json'), 'utf8'));
+    starter.files[service] = inventory(file('new')).find(i => i.file === service)!.hash;
+    write('new/.redbox-starter.json', JSON.stringify(starter));
+    write('new/src/config/workflow.ts', '/* owned */');
+    write('base/config/env/production.js', 'exports.appmode = {refreshConfiguredDefinitions:false};');
+    const { plan } = planMigration(options());
+    for (const name of [service, 'src/config/workflow.ts']) {
+      assert.equal(plan.operations.find(o => o.file === name)?.action, 'conflict');
+    }
+    assert(plan.findings.some(f => f.code === 'OVERRIDE_FLIPPED' && f.file === 'base/config/env/production.js'));
+  });
+
+  it('preserves reviewed choices and invalidates stale evidence', () => {
+    const first = planMigration(options());
+    const { id, evidence } = first.plan.contributions[0];
+    const decisions = JSON.stringify({ version: 1, decisions: [{ id, evidence, choice: { action: 'exclude', reason: 'obsolete' } }] });
+    write('review/decisions.json', decisions);
+    const second = planMigration(options());
+    assert.equal(second.plan.decisions[0].stale, false);
+    publish(file('review'), second.reports);
+    assert.equal(fs.readFileSync(file('review/decisions.json'), 'utf8'), decisions);
+    write('old/assets/logo.png', 'changed');
+    assert.equal(planMigration(options()).plan.decisions[0].stale, true);
+  });
+});

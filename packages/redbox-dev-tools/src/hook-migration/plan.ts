@@ -1,0 +1,192 @@
+import * as fs from 'node:fs';
+import * as path from 'node:path';
+import { z } from 'zod';
+import { checkReferences, discover, fieldsOf, Finding, registryKeys, registryVersion, Report } from './discovery';
+import { hash, inventory, json, readJson, safePath, separate } from './files';
+import { comparison, dictionary, object, mergeV4, visitValues, Value } from './static-config';
+import { isExactVersion, renderArchetype, resolveHookVersions, starterFile, starterHashes } from '../templates/hook-archetype';
+
+export interface PlanOptions {
+  from: string; to: string; out: string; v4Base?: string; envNames?: string; decisions?: string;
+}
+
+const decision = z.strictObject({
+  id: z.string(), evidence: z.string().regex(/^[a-f0-9]{64}$/),
+  choice: z.discriminatedUnion('action', [
+    z.strictObject({ action: z.literal('map'), key: z.string() }),
+    z.strictObject({ action: z.literal('select'), source: z.string() }),
+    z.strictObject({ action: z.literal('manual'), target: z.string() }),
+    z.strictObject({ action: z.literal('exclude'), reason: z.string().trim().min(1) }),
+  ]),
+});
+const schema = z.strictObject({ version: z.literal(1), decisions: z.array(decision) });
+const empty = { version: 1, decisions: [] };
+
+function hook(root: string) {
+  const pkg = readJson(path.join(root, 'package.json'));
+  if (pkg?.sails?.isHook !== true || typeof pkg.name !== 'string' || !pkg.name ||
+      (pkg.sails.hookName !== undefined && typeof pkg.sails.hookName !== 'string')) throw Error('Invalid hook package');
+  return pkg;
+}
+
+export function planMigration(options: PlanOptions) {
+  const from = safePath(options.from), to = safePath(options.to), out = safePath(options.out);
+  const base = options.v4Base && safePath(options.v4Base);
+  const roots = [from, to, ...(base ? [base] : [])];
+  separate(...roots, out);
+  const decisionPath = safePath(options.decisions ?? path.join(out, 'decisions.json'));
+  const envPath = options.envNames && safePath(options.envNames);
+  const outputs = ['plan.json', 'plan.md', 'decisions.schema.json', 'decisions.md'].map(name => path.join(out, name));
+  separate(...roots, decisionPath, ...outputs, ...(envPath ? [envPath] : []));
+  const source = hook(from), target = hook(to);
+  const inputs = inventory(from), destinations = inventory(to);
+  if (source.name !== target.name || !inputs.some(i => i.hash && i.file === (source.main ?? 'index.js').replace(/^\.\//, ''))
+      || target.main !== 'dist/index.js' || !destinations.some(i => i.hash && i.file === 'src/index.ts')) throw Error('Hook identity or layout mismatch');
+  const coreVersion = target.devDependencies?.['@researchdatabox/redbox-core'];
+  if (!coreVersion || !isExactVersion(coreVersion)) throw Error('Expected exact target core version');
+  const versions = resolveHookVersions(coreVersion);
+  const findings: Finding[] = [];
+  const report: Report = (file, code, line = 1, subject) => findings.push({ file, code, line, subject });
+  if (target.devDependencies?.['@researchdatabox/redbox-dev-tools'] !== versions.redboxDevToolsVersion) report('package.json', 'TEMPLATE_VERSION_UNKNOWN');
+  if (registryVersion !== coreVersion) report('package.json', 'CORE_REGISTRY_VERSION_MISMATCH');
+  if (source.sails.hookName && source.sails.hookName !== target.sails.hookName) report('package.json', 'HOOK_NAME_CHANGE');
+  const expected = starterHashes(renderArchetype({ cwd: to, packageName: target.name, hookName: target.sails.hookName,
+    description: target.description, coreVersion }));
+  const recorded = destinations.some(i => i.file === starterFile && i.hash) ? readJson(path.join(to, starterFile)) : undefined;
+  const data = discover(from, inputs, report);
+  const effective = dictionary();
+  let baseHash: string | undefined;
+  let baseVersion: string | undefined;
+  if (base) {
+    const baseInputs = inventory(base);
+    baseHash = hash(json(baseInputs));
+    baseVersion = readJson(path.join(base, 'package.json')).version;
+    const docker = inputs.find(i => i.file === 'Dockerfile' && i.hash);
+    const image = docker && /FROM\s+[^\s]*redbox[^\s]*:v?(\d+\.\d+\.\d+(?:-[\w.-]+)?)/i.exec(fs.readFileSync(path.join(from, docker.file), 'utf8'))?.[1];
+    if (!baseVersion || !/^4\./.test(baseVersion) || image !== baseVersion) report('Dockerfile', image ? 'BASE_VERSION_MISMATCH' : 'BASE_VERSION_UNKNOWN');
+    const legacy = discover(base, baseInputs, (file, code, line, subject) => report('base/' + file, code, line, subject), true);
+    if (image === baseVersion && baseVersion?.startsWith('4.')) {
+      mergeV4(effective, legacy.config);
+      for (const [file, override] of legacy.environment) {
+        visitValues(override, (keys, value) => {
+          if (value && typeof value === 'object') return;
+          let current: Value = data.config;
+          for (const key of keys) current = object(current) ? current[key] : undefined;
+          if (current !== undefined) report('base/' + file, 'OVERRIDE_FLIPPED', 1, keys.join('.'));
+        });
+      }
+    }
+  }
+  const envNames = envPath ? fs.readFileSync(envPath, 'utf8').split(/\s+/).filter(Boolean) : [];
+  for (const name of envNames) {
+    if (!/^sails_[\w]+$/.test(name)) throw Error('Expected sails_* names only, without values');
+    const parts = name.slice(6).split('__').join('.').toLowerCase();
+    visitValues(data.config, keys => {
+      if (keys.join('.').toLowerCase() === parts) report('config', 'OVERRIDE_FLIPPED', 1, keys.join('.'));
+    });
+  }
+  // Replay the individual files against the base. Directives have already been consumed in data.config.
+  for (const layer of data.layers) mergeV4(effective, layer);
+  for (const finding of findings.filter(f => f.code === 'V4_DEPENDENCY')) {
+    let current: Value = effective;
+    for (const key of finding.subject!.split('.')) current = object(current) ? current[key] : undefined;
+    if (current === undefined) report(finding.file, 'MISSING_V4_DEPENDENCY', finding.line, finding.subject);
+  }
+  checkReferences(effective, to, destinations, report);
+  const registrations = Array.from(data.graph.targets, ([id, files]) => {
+    const dependencies = new Set<string>();
+    const pending = [...files];
+    while (pending.length) {
+      const file = pending.pop()!;
+      if (dependencies.has(file)) continue;
+      dependencies.add(file);
+      pending.push(...(data.graph.edges.get(file) ?? []));
+    }
+    const steps: string[] = [];
+    visitValues(effective.workflow, (keys, value) => {
+      if (value === id && ['form', 'formId', 'formName'].includes(keys.at(-1)!)) steps.push(keys.slice(0, -1).join('.'));
+    });
+    return { id, files: [...files], dependencies: [...dependencies], steps };
+  });
+  const fields = fieldsOf(effective);
+  const fingerprint = hash(json({ versions, registryVersion, inputs, destinations, baseHash, envNames }));
+  const targets = new Set(data.contributions.map(c => c.target).filter((t): t is string => !!t));
+  const trustedVersion = target.devDependencies?.['@researchdatabox/redbox-dev-tools'] === versions.redboxDevToolsVersion &&
+    (!recorded || (recorded.redboxDevToolsVersion === versions.redboxDevToolsVersion && recorded.redboxCoreVersion === coreVersion));
+  const operations = destinations.map(item => {
+    const starter = Object.hasOwn(expected, item.file);
+    const modified = starter && (!trustedVersion || expected[item.file] !== item.hash || (recorded && recorded.files?.[item.file] !== expected[item.file]));
+    const example = /Example(Service|Controller)|default-1\.0-draft/.test(item.file);
+    const registration = /^(src\/(index|api\/(services|controllers)\/index)|test\/(unit\/index|integration\/hook-registration)\.test)\.ts$/.test(item.file);
+    if (modified) report(item.file, 'MODIFIED_STARTER');
+    if (item.excluded === 'symlink or special file') report(item.file, 'UNSAFE_DESTINATION');
+    if (!starter && targets.has(item.file)) report(item.file, 'DESTINATION_CONFLICT');
+    const action = item.excluded === 'symlink or special file' || modified || (!starter && targets.has(item.file)) ? 'conflict'
+      : example && starter ? 'remove' : registration || targets.has(item.file) ? 'replace' : 'unchanged';
+    return { file: item.file, action, group: item.file.split('/')[0] };
+  });
+  for (const file of targets) {
+    if (destinations.some(i => i.file === file)) continue;
+    const conflict = destinations.some(i => file.startsWith(i.file + '/') ||
+      i.file.normalize('NFC').toLowerCase() === file.normalize('NFC').toLowerCase());
+    if (conflict) report(file, 'DESTINATION_CONFLICT');
+    operations.push({ file, action: conflict ? 'conflict' : 'create', group: file.startsWith('src/form-config/') ? 'forms' : 'config' });
+  }
+  const occurrences = new Map<string, number>();
+  const contributions = data.contributions.map((item, order) => {
+    const identity = json([item.file, item.subject]);
+    const occurrence = occurrences.get(identity) ?? 0;
+    occurrences.set(identity, occurrence + 1);
+    const id = hash(identity + occurrence).slice(0, 20);
+    const reasons = findings.filter(f => f.file === item.file || f.file === item.target ||
+      (['config', 'forms'].includes(item.group) && (f.file === 'config' || f.code.startsWith('BASE_') || f.code === 'FORM_TARGET_UNKNOWN'))).map(f => f.code);
+    return { ...item, id, order, evidence: hash(json([fingerprint, item])), reasons,
+      action: reasons.length ? 'review' : item.target ? 'propose' : 'manual review',
+      check: item.registration ? 'Compare effective registration with v4' : 'Verify retained behaviour' };
+  });
+  const exists = fs.existsSync(decisionPath);
+  if (!exists && options.decisions) throw Error('Missing decisions file');
+  const parsed = schema.safeParse(exists ? readJson(decisionPath) : empty);
+  if (!parsed.success) throw Error('Invalid decisions file');
+  const seen = new Set<string>();
+  const registry = registryKeys().filter(k => !['form', 'datastores', 'bootstrap'].includes(k));
+  const decisions = parsed.data.decisions.map(({ id, evidence, choice }) => {
+    const item = contributions.find(c => c.id === id);
+    if (!item || seen.has(id)) throw Error('Unknown or duplicate contribution');
+    seen.add(id);
+    if ((choice.action === 'map' && (item.group !== 'config' || !registry.includes(choice.key))) ||
+        (choice.action === 'manual' && !destinations.some(i => i.hash && i.file === choice.target)) ||
+        (choice.action === 'select' && (!item.target || !contributions.some(c => c.target === item.target && c.file === choice.source)))) {
+      throw Error('Decision does not match inventory');
+    }
+    const stale = item.evidence !== evidence;
+    if (stale) report(item.file, 'STALE_DECISION', item.line);
+    return { id, action: choice.action, stale };
+  });
+  const plan = { version: 1, registryVersion, identity: { name: source.name, hookName: source.sails.hookName ?? source.name }, ...versions, from, to, out, base, baseHash, baseVersion, envNames, fingerprint,
+    decisionHash: hash(json(parsed.data)), decisions, inputs, destinations, contributions, operations,
+    findings, fields, registrations, dependencies: data.dependencies, mergeOrder: data.order,
+    knownConfig: comparison(effective), status: { hook: 'untested', data: 'untested', readiness: 'untested' } };
+  const markdown = ['# Static hook migration plan', '', 'Hook, data and readiness checks remain untested.',
+    'Review base dependencies and secrets first, then resolve config, form and runtime findings.',
+    ...findings.map(f => '- ' + f.code + ' ' + f.file + ':' + f.line + ' ' + (f.subject ?? '')),
+    '## Proposed files', ...operations.map(o => '- ' + o.group + ' ' + o.action + ' ' + o.file),
+    '## Contributions', ...contributions.map(c => '- ' + c.id + ' ' + c.file + ':' + c.line + ' ' + c.subject + ' ' + c.action + ' ' + (c.registration ?? '')),
+    '## Registered forms', ...registrations.map(r => '- ' + r.id + ' ' + r.dependencies.join(', ') + ' ' + r.steps.join(', ')),
+    '## Pending field mappings', ...fields.map(f => '- ' + f.form + ' ' + (f.path ?? 'unknown') + ' ' + f.shape),
+    'Edit decisions.json and rerun migrate-hook plan with the same arguments.', ''].join('\n');
+  const guide = ['# Review decisions', 'Copy the contribution id and evidence from plan.json. Choose one action.',
+    'Use map with a core key, select with a competing source path, manual with an existing target path, or exclude with a reason.',
+    'Decisions cannot waive verification. Recheck stale evidence before resubmitting.',
+    'For field rules use overrides/<formId>.json in the migrate-form-config format.',
+    'For FORM_TARGET_UNKNOWN, manually port affected forms and check field order and role access for each step.',
+    'For MISSING_V4_DEPENDENCY, supply a matching --v4-base or identify a complete manual replacement.',
+    'For OVERRIDE_FLIPPED, review the deployment override and select the intended value in the manual target.',
+    'For MISSING_TRIGGER, port the service method and verify its exported registration before saving records.',
+    'For MODIFIED_STARTER, compare the destination with the scaffold and retain customer changes.',
+    'Example decision with a manual target', json({ id: contributions[0].id, evidence: contributions[0].evidence,
+      choice: { action: 'manual', target: 'src/index.ts' } }),
+    'Available config keys', registry.join(', '), ''].join('\n');
+  return { plan, markdown, reports: { 'plan.json': json(plan), 'plan.md': markdown,
+    'decisions.schema.json': json(z.toJSONSchema(schema)), 'decisions.md': guide, ...(!exists ? { 'decisions.json': json(empty) } : {}) } };
+}

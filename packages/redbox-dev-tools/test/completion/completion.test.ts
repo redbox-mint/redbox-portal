@@ -6,7 +6,7 @@ describe('completion scripts', () => {
   for (const shell of ['bash', 'zsh', 'fish', 'powershell']) {
     it('offers form migration flags in ' + shell, () => {
       const script = completionModule.generateCompletionScript(shell);
-      expect(script).to.include('core-version');
+      for (const option of ['core-version', 'directory', 'hook-name', 'migrate-hook', 'v4-base', 'env-names']) expect(script).to.include(option);
       const lines = script.split('\n').filter((line: string) => line.includes('migrate-form-config')).join('\n');
       for (const flag of ['report-json', 'report-md', 'overrides', 'helpers', 'accept-weakened-validation']) {
         expect(lines).to.include((shell === 'fish' ? '-l ' : '--') + flag);

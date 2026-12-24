@@ -1,5 +1,7 @@
 import { spawnSync } from 'child_process';
 import { Command } from 'commander';
+import { registerHookMigration } from './commands/migrate-hook';
+import { initDirectory } from './hook-migration/files';
 import { registerAudit } from './commands/migrate-audit';
 import * as fs from 'fs';
 import * as path from 'path';
@@ -63,17 +65,19 @@ registerSyncTranslationCommand(program);
 program
   .command('init [name]')
   .description('Initialize a new ReDBox hook project from the standard archetype')
+  .option('--directory <path>', 'Create in an empty directory or Git worktree')
+  .option('--hook-name <name>', 'Independent Sails hook name')
   .option('--template <template>', 'Archetype template name', 'standard')
   .option('--description <description>', 'Project description')
   .option('--core-version <version>', 'Exact published redbox-core version')
   .option('--force', 'Overwrite existing archetype files', false)
-  .action((name: string | undefined, options: { coreVersion?: string; template: string; description?: string; force?: boolean }) => {
+  .action((name: string | undefined, options: { directory?: string; hookName?: string; coreVersion?: string; template: string; description?: string; force?: boolean }) => {
     if (options.template !== 'standard') {
       console.error(`❌ Unsupported template: ${options.template}. Supported templates: standard`);
       process.exit(1);
     }
 
-    const cwd = process.cwd();
+    const cwd = initDirectory(options.directory, options.force);
     const packageName = name || path.basename(cwd);
 
     console.log(`🚀 Initializing ReDBox hook archetype for ${packageName}...\n`);
@@ -81,6 +85,8 @@ program
     const result = generateHookArchetype({
       cwd,
       packageName,
+      hookName: options.hookName,
+      recordStarter: !options.force,
       description: options.description,
       force: options.force,
       templateName: options.template,
@@ -481,4 +487,5 @@ generate
   });
 
 registerAudit(program);
+registerHookMigration(program);
 program.parse();

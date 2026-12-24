@@ -9,6 +9,7 @@ export interface HookArchetypeOptions {
   packageName: string;
   description?: string;
   force?: boolean;
+  recordStarter?: boolean;
   templateName?: string;
   coreVersion?: string;
   hookName?: string;
@@ -237,8 +238,7 @@ function buildTemplateContext(options: HookArchetypeOptions): HookTemplateContex
   };
 }
 
-export function generateHookArchetype(options: HookArchetypeOptions): HookArchetypeResult {
-  const force = options.force ?? false;
+export function renderArchetype(options: HookArchetypeOptions) {
   const templateName = options.templateName ?? 'standard';
   const templateRoot = getTemplateRoot(templateName);
 
@@ -248,26 +248,36 @@ export function generateHookArchetype(options: HookArchetypeOptions): HookArchet
 
   const context = buildTemplateContext(options);
   const templateFiles = walkTemplateFiles(templateRoot);
+  return new Map(templateFiles.map(file => [
+    toOutputRelativePath(templateRoot, file),
+    file.endsWith('.hbs') ? Buffer.from(renderTemplate(file, context)) : fs.readFileSync(file),
+  ]));
+}
+
+export const starterFile = '.redbox-starter.json';
+
+export function starterHashes(files: Map<string, Buffer>) {
+  return Object.fromEntries(Array.from(files, ([file, bytes]) =>
+    [file, createHash('sha256').update(bytes).digest('hex')]));
+}
+
+export function generateHookArchetype(options: HookArchetypeOptions): HookArchetypeResult {
+  const files = renderArchetype(options);
   const created: string[] = [];
   const skipped: string[] = [];
-
-  for (const templateFile of templateFiles) {
-    const relativePath = toOutputRelativePath(templateRoot, templateFile);
+  if (options.recordStarter) {
+    files.set(starterFile, Buffer.from(JSON.stringify({
+      ...resolveHookVersions(options.coreVersion), files: starterHashes(files),
+    }, null, 2) + '\n'));
+  }
+  for (const [relativePath, bytes] of files) {
     const outputPath = path.join(options.cwd, relativePath);
-    const alreadyExists = fs.existsSync(outputPath);
-
-    if (alreadyExists && !force) {
+    if (fs.existsSync(outputPath) && !options.force) {
       skipped.push(relativePath);
       continue;
     }
-
     fs.mkdirSync(path.dirname(outputPath), { recursive: true });
-
-    if (templateFile.endsWith('.hbs')) {
-      fs.writeFileSync(outputPath, renderTemplate(templateFile, context));
-    } else {
-      fs.copyFileSync(templateFile, outputPath);
-    }
+    fs.writeFileSync(outputPath, bytes, { flag: options.force ? 'w' : 'wx' });
 
     if (shouldMarkExecutable(relativePath)) {
       fs.chmodSync(outputPath, 0o755);

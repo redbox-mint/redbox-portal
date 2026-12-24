@@ -1,0 +1,22 @@
+{
+  "recordtype": {
+    "rdmp": {
+      "recordValidation": { "mode": "enforce" },
+      "hooks": [{ "triggerConfiguration": { "function": "VocabService.removed" } }]
+    }
+  },
+  "workflow": {
+    "rdmp": [
+      { "name": "draft", "form": "draft", "transitionRoles": ["researcher"] },
+      { "name": "review", "form": "review" }
+    ]
+  },
+  "form": {
+    "forms": {
+      "draft": { "fields": [{ "class": "TextField", "definition": { "name": "title", "validators": { "required": true } } }] },
+      "review": { "fields": [{ "class": "TextField", "definition": { "name": "title", "validators": { "required": true } } }] }
+    }
+  },
+  "appmode": { "refreshConfiguredDefinitions": true, "nested": { "rules": ["new"] } },
+  "customer": { "enabled": true }
+}
