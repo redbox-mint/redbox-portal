@@ -12,7 +12,8 @@ interface Write {
 }
 
 const cache = new WeakMap<ts.SourceFile, Write[]>();
-const pure = new Set(['require', 'Array.isArray', 'Object.keys', '_.cloneDeep', '_.concat', '_.clone', '_.get', '_.has']);
+export const configReaders = new Set(['_.get', '_.has', '_.result']);
+const pure = new Set(['require', 'Array.isArray', 'Object.keys', '_.cloneDeep', '_.concat', '_.clone', ...configReaders]);
 
 // Index every possible source before resolving writes. Branches, destructuring
 // and aliases can share a root even when no single literal initializer exists.

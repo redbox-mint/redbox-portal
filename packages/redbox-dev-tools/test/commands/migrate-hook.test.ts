@@ -684,4 +684,52 @@ describe('migrate-hook plan', function () {
       assert(plan.contributions.find(c => c.subject === 'emailnotification')!.reasons.includes('OVERRIDE_FLIPPED'));
     });
   }
+
+  it('requires an owning workflow for a standalone form with a submission target', () => {
+    write('old/index.js', 'module.exports={};');
+    write('old/config/form.js', "exports.form={forms:{publication:{fields:[{class:'SaveButton',definition:{targetStep:'queued'}}]}}};");
+    const { plan } = planMigration({ ...options(), v4Base: undefined });
+    assert.deepEqual(plan.registrations.find(r => r.id === 'publication')!.steps, []);
+    assert(plan.contributions.find(c => c.subject === 'form')!.reasons.includes('MISSING_V4_WORKFLOW'));
+    assert(plan.findings.some(f => f.code === 'MISSING_V4_WORKFLOW' && f.subject === 'publication'));
+    write('base/config/owner.js', "exports.workflow={publication:{draft:{form:'publication'},queued:{form:'publication'}}};");
+    assert(!planMigration(options()).plan.findings.some(f => f.subject === 'publication' && f.code === 'MISSING_V4_WORKFLOW'));
+  });
+
+  it('checks record type grouping in dashboards and consolidated workflow overrides only', () => {
+    write('old/config/rdmp-workflow.js', `exports.workflow={consolidated:{consolidated:{config:{dashboard:{table:{
+      formatRules:{groupBy:'groupedByRecordType',sortGroupBy:[
+        {compareFieldValue:'rdmp'},{compareFieldValue:'dataRecord'},{compareFieldValue:'dataPublication'}
+      ]}
+    }}}}}};`);
+    write('old/config/dashboard.js', `exports.dashboardtype={
+      standard:{formatRules:{groupBy:'groupedByRecordType',sortGroupBy:[{compareFieldValue:'party'}]}},
+      relationships:{formatRules:{groupBy:'groupedByRelationships',sortGroupBy:[{compareFieldValue:'relationship'}]}}
+    };`);
+    const { plan } = planMigration(options());
+    const missing = plan.findings.filter(f => f.code === 'MISSING_V4_RECORDTYPE' && f.scope?.includes('sortGroupBy'));
+    assert.deepEqual(missing.map(f => f.subject).sort(), ['dataPublication','dataRecord','party']);
+    for (const subject of ['workflow', 'dashboardtype']) {
+      assert(plan.contributions.find(c => c.subject === subject)!.reasons.includes('MISSING_V4_RECORDTYPE'));
+    }
+  });
+
+  for (const reader of ['get', 'has', 'result']) {
+    it('checks literal string and array config dependencies through _.' + reader, () => {
+      write('old/index.js', `
+        const root=sails.config, path=['auth','default','literal.key'];
+        _.${reader}(sails.config,'auth.default.oidc');
+        _.${reader}(root,path);
+        _.${reader}(sails.config.auth,['default','missing']);
+        _.${reader}(sails.config,unknown);
+      `);
+      const read = () => planMigration(options()).plan.findings.filter(f => f.file === 'index.js');
+      const missing = () => read().filter(f => f.code === 'MISSING_V4_DEPENDENCY').map(f => f.subject);
+      assert.deepEqual(missing(), ['auth.default.oidc','auth.default["literal.key"]','auth.default.missing']);
+      write('base/config/auth.js', "exports.auth={default:{oidc:false,'literal.key':true}};");
+      assert.deepEqual(missing(), ['auth.default.missing']);
+      assert(read().some(f => f.code === 'DYNAMIC_V4_DEPENDENCY'));
+      assert(!read().some(f => f.code === 'DYNAMIC_WRITE'));
+    });
+  }
 });

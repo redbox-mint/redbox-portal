@@ -1,7 +1,8 @@
 import * as ts from 'typescript';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
-import { writesOf } from './writes';
+import { toPath } from 'lodash';
+import { configReaders, writesOf } from './writes';
 import { literalText, memberPath, resolveLiteral } from './bindings';
 import { checkRegistryReferences } from './references';
 import { isBuiltin } from 'node:module';
@@ -168,6 +169,17 @@ export function discover(root: string, inputs: Input[], report: Report, base = f
           report(file, 'DYNAMIC_WRITE', line, undefined, key ? [key] : []);
         }
       }
+      function dependency(root: ts.Expression, line: number, suffix: (string | undefined)[] = []) {
+        const [global, config, ...prefix] = memberPath(root);
+        if (global !== 'sails' || config !== 'config') return;
+        const keys = [...prefix, ...suffix];
+        if (!keys.length) return;
+        if (keys.includes(undefined)) report(file, 'DYNAMIC_V4_DEPENDENCY', line);
+        else {
+          const subject = keys.map((key, index) => /^[\w$-]+$/.test(key!) ? (index ? '.' : '') + key : '[' + JSON.stringify(key) + ']').join('');
+          report(file, 'V4_DEPENDENCY', line, subject);
+        }
+      }
       function visit(node: ts.Node) {
         const line = lineAt(node.getStart());
         const end = lineAt(node.end);
@@ -177,6 +189,12 @@ export function discover(root: string, inputs: Input[], report: Report, base = f
         if (ts.isCallExpression(node)) {
           const callee = node.expression.getText();
           const first = node.arguments[0];
+          if (configReaders.has(callee) && first && node.arguments[1]) {
+            const arg = resolveLiteral(node.arguments[1]);
+            const keys = ts.isArrayLiteralExpression(arg) && !writesOf(ast).some(write => write.arrays.has(arg))
+              ? arg.elements.map(literalText) : ts.isStringLiteralLike(arg) ? toPath(arg.text) : [undefined];
+            dependency(first, line, keys);
+          }
           if ((callee === 'require' || callee === 'import') && first) {
             const ref = literalText(first);
             if (ref) refs.add(ref);
@@ -228,14 +246,9 @@ export function discover(root: string, inputs: Input[], report: Report, base = f
         }
         if ((ts.isPropertyAccessExpression(node) || ts.isElementAccessExpression(node)) &&
             !((ts.isPropertyAccessExpression(node.parent) || ts.isElementAccessExpression(node.parent)) && node.parent.expression === node)) {
-          const [global, config, ...keys] = memberPath(node);
-          if (global === 'sails' && config === 'config' && keys.length) {
-            if (keys.includes(undefined)) report(file, 'DYNAMIC_V4_DEPENDENCY', line);
-            else {
-              const subject = keys.map((key, index) => /^[\w$-]+$/.test(key!) ? (index ? '.' : '') + key : '[' + JSON.stringify(key) + ']').join('');
-              report(file, 'V4_DEPENDENCY', line, subject);
-            }
-          }
+          const parent = node.parent;
+          if (!(ts.isCallExpression(parent) && parent.arguments[0] === node && parent.arguments[1] &&
+              configReaders.has(parent.expression.getText()))) dependency(node, line);
         }
         if (entry && ts.isStatement(node) && !ts.isBlock(node) && !ts.isExpressionStatement(node)) {
           add(ts.SyntaxKind[node.kind], line, end);

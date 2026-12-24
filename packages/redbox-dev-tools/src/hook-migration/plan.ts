@@ -253,7 +253,12 @@ export function planMigration(options: PlanOptions) {
   const fields = fieldsOf(effective).filter(field => registeredIds.has(field.form));
   for (const { form, targetStep } of fields) {
     if (!targetStep) continue;
-    for (const owner of owners.get(form) ?? []) {
+    const workflows = owners.get(form);
+    if (!workflows?.size) {
+      report('config', 'MISSING_V4_WORKFLOW', 1, form, ['form', 'forms', form]);
+      continue;
+    }
+    for (const owner of workflows) {
       if (hasStage(lookup(effective, ['workflow', owner]), targetStep)) continue;
       for (const scope of [['form', 'forms', form], ['workflow', owner], ['recordtype', owner]]) {
         report('config', 'MISSING_V4_STAGE', 1, targetStep, scope);

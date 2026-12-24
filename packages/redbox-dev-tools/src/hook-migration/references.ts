@@ -19,6 +19,8 @@ const references: Reference[] = [
   { path: 'recordSchema.integrationPins.*.recordType', registry: 'recordtype' },
   { path: 'adminDashboard.*', registry: 'recordtype', key: true },
   // raid.mapping is indexed by mapping profile, which can differ from a record type.
+  { path: 'dashboardtype.*.formatRules.sortGroupBy.*.compareFieldValue', registry: 'recordtype' },
+  { path: 'workflow.*.*.**.formatRules.sortGroupBy.*.compareFieldValue', registry: 'recordtype' },
   { path: 'dashboardtype.*.formatRules.recordTypeFilterBy', registry: 'recordtype' },
   { path: 'dashboardtype.*.formatRules.queryFilters.*', registry: 'recordtype', key: true },
   { path: 'dashboardtype.*.formatRules.hideWorkflowStepTitleForRecordType.*', registry: 'recordtype' },
@@ -68,6 +70,8 @@ export function checkRegistryReferences(config: Config, builtIns: Set<string>, r
   visitValues(config, (keys, value) => {
     for (const rule of rules) {
       if (!matches(rule.parts, keys)) continue;
+      if (rule.parts.at(-1) === 'compareFieldValue' &&
+          lookup(config, [...keys.slice(0, -3), 'groupBy']) !== 'groupedByRecordType') continue;
       // DashboardLegacyConversion uses the page slug for queryFilters, but
       // recordTypeFilterBy (checked separately) for the actual lookup.
       if (rule.path === 'dashboardtype.*.formatRules.queryFilters.*' &&
