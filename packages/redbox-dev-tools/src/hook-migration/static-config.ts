@@ -295,6 +295,9 @@ export function mergeV4(base: Config, source: Config, replaced?: (path: string[]
     return dest;
   }
   merge(base, source, []);
+  // Expose the actual directive owners, since v4 consumes only the first
+  // namespace carrying each marker in a CommonJS export.
+  return { custom, deletion };
 }
 
 export const sensitive = /password|secret|token|(?:api|private|access|subscription)[_-]?key|(?:pw|pwd|pass|passphrase)$|credential/i;

@@ -2,7 +2,7 @@ import { verifyPathRules } from './path-rules';
 import { isEqual } from 'lodash';
 import { firstValueFrom, of } from 'rxjs';
 import type { Review, Runtime } from './convert';
-import type { Config } from './static-config';
+import { Config, lookup } from './static-config';
 
 export class Blocked extends Error {}
 
@@ -34,8 +34,12 @@ function persistence(model: Definition) {
     destroy: () => query(Promise.resolve([])),
     find: (criteria: Row = {}) =>
       query(Promise.resolve(rows.filter(row => Object.entries(criteria).every(([key, value]) => row[key] === value)))),
-    findOne: (criteria: Row) =>
-      query(Promise.resolve(rows.find(row => Object.entries(criteria).every(([key, value]) => row[key] === value)))),
+    findOne: (criteria: Row) => {
+      const where = (criteria.where ?? criteria) as Row;
+      return query(
+        Promise.resolve(rows.find(row => Object.entries(where).every(([key, value]) => row[key] === value)))
+      );
+    },
     create(values: Row) {
       const row = { ...values };
       return query(
@@ -86,11 +90,24 @@ function dashboardResult(core: Runtime, review: Review, source: Record<string, a
     profiles.add('workspace');
   const dashboardTypes = [...profiles].map(name => ({ ...source.dashboardtype[name], name }));
   const views = Object.fromEntries(selected('dashboardview').map(name => [name, source.dashboardview[name]]));
+  const defaults = source.brandingConfigurationDefaults?.dashboardTableConfig;
+  const selectedOverrides = (group: string, ids: string[]) =>
+    Object.fromEntries(
+      ids.filter(id => Object.hasOwn(defaults?.[group] ?? {}, id)).map(id => [id, defaults[group][id]])
+    );
   const { targets, data } = core.convertLegacyDashboardConfiguration({
     recordTypes,
     dashboardTypes,
     views,
-    overrides: null,
+    overrides: defaults
+      ? {
+          recordTypes: selectedOverrides(
+            'recordTypes',
+            recordTypes.map(type => type.name)
+          ),
+          views: selectedOverrides('views', Object.keys(views)),
+        }
+      : null,
   });
   return { targets, data };
 }
@@ -120,6 +137,7 @@ export async function verifyBootstrap(
     // CoreBase otherwise installs a namespace logger that writes to stdout
     // after the CLI has printed its JSON result. Use the scoped log below.
     log: {},
+    adminDashboard: merged.adminDashboard,
     appmode: { ...merged.appmode, bootstrapAlways: false, refreshConfiguredDefinitions: false },
     recordtype: select('recordtype'),
     workflow: select('workflow'),
@@ -237,6 +255,43 @@ export async function verifyBootstrap(
       scope = 'workflow';
       const types = stores.get('RecordType')!.rows.map(row => ({ name: String(row.name), id: String(row.id) }));
       await new core.WorkflowStepsService.Services.WorkflowSteps().bootstrap(types);
+      // The package root also exports a type-only RecordsService interface.
+      const module = Reflect.get(
+        core,
+        'RecordsService'
+      ) as typeof import('@researchdatabox/redbox-core/dist/services/RecordsService');
+      const records = new module.Services.Records();
+      for (const [id, stages] of Object.entries(settings.workflow))
+        for (const [name, step] of Object.entries(stages as Row)) {
+          scope = 'jsonld ' + id + '.' + name;
+          const form = lookup(review.effective, ['workflow', id, name, 'config', 'form']);
+          if (typeof form !== 'string') throw new Blocked('WORKFLOW_FORM_REVIEW');
+          const previous = { previous: 'urn:previous' };
+          const expected =
+            lookup(review.effective, ['jsonld', 'addJsonLdContext']) === false
+              ? previous
+              : lookup(review.effective, ['jsonld', 'contexts', form]);
+          const record = { metaMetadata: {} as Row, metadata: { '@context': previous } as Row, authorization: {} };
+          records.transitionWorkflowStepMetadata(record, step);
+          if (record.metaMetadata.form !== form || !isEqual(record.metadata['@context'], expected))
+            throw new Blocked('JSONLD_PARITY');
+        }
+    }
+    if (config.adminDashboard || review.owned.adminDashboard) {
+      scope = 'adminDashboard';
+      install('RecordTypesService', new core.RecordTypesService.Services.RecordTypes());
+      const dashboards = new core.DashboardTypesService.Services.DashboardTypes();
+      for (const id of Object.keys(settings.recordtype)) {
+        const actual = await dashboards.getRecordTypeDashboardConfig(brand, id);
+        const saved = settings.adminDashboard;
+        try {
+          settings.adminDashboard = review.effective.adminDashboard ?? {};
+          const expected = await dashboards.getRecordTypeDashboardConfig(brand, id);
+          if (!actual || !isEqual(actual, expected)) throw new Blocked('ADMIN_DASHBOARD_PARITY');
+        } finally {
+          settings.adminDashboard = saved;
+        }
+      }
     }
     if (config.recordtype || config.workflow || config.dashboardtype || config.dashboardview) {
       scope = 'dashboard targets';

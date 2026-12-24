@@ -434,6 +434,98 @@ describe('migrate-hook publication', function () {
     }
   });
 
+  it('retains enabled form contexts and checks every stage using the records service', async () => {
+    const contexts = {
+      draft: { title: 'urn:title' },
+      review: { description: 'urn:description' },
+      other: { legacy: 'urn:unused' },
+    };
+    const source = file('base/config/jsonld.js');
+    fs.writeFileSync(source, 'exports.jsonld=' + JSON.stringify({ addJsonLdContext: true, contexts }) + ';');
+    plan();
+    await apply(planFile(), false, false);
+    const core = require('@researchdatabox/redbox-core');
+    const { review } = reviewed(planFile());
+    const { config, emitted } = await convert(review);
+    const merged = verifyConfig(core, review, config);
+    assert.deepEqual(merged.jsonld.contexts, { draft: contexts.draft, review: contexts.review });
+    const read = sinon.spy(core.RecordsService.Services.Records.prototype, 'transitionWorkflowStepMetadata');
+    await verifyBootstrap(core, review, config, merged, emitted);
+    assert.deepEqual(
+      read.getCalls().map(call => call.args[0].metadata['@context']),
+      [contexts.draft, contexts.review]
+    );
+    delete merged.jsonld.contexts.review;
+    await assert.rejects(verifyBootstrap(core, review, config, merged, emitted), /BOOTSTRAP_REVIEW jsonld rdmp.review/);
+    fs.writeFileSync(source, 'exports.jsonld=' + JSON.stringify({ addJsonLdContext: false, contexts }) + ';');
+    plan();
+    await apply(planFile(), false, false);
+    assert.deepEqual((await convert(reviewed(planFile()).review)).config.jsonld, { addJsonLdContext: false });
+  });
+
+  it('links inherited admin dashboards and stage-specific dashboard defaults to their record type', async () => {
+    fs.writeFileSync(
+      file('base/config/admin.js'),
+      `exports.adminDashboard={rdmp:{titleKey:'site-title'},unused:{titleKey:'unused'}};
+      exports.brandingConfigurationDefaults={dashboardTableConfig:{recordTypes:{rdmp:{steps:{review:{dashboardType:'local'}}}}}};
+      exports.dashboardtype={local:{formatRules:{filterBy:{},filterWorkflowStepsBy:[]},tableConfig:{}}};`
+    );
+    plan();
+    await apply(planFile(), false, false);
+    const { review } = reviewed(planFile());
+    const { config, emitted } = await convert(review);
+    const core = require('@researchdatabox/redbox-core');
+    const merged = verifyConfig(core, review, config);
+    assert.deepEqual(config.adminDashboard, { rdmp: { titleKey: 'site-title' } });
+    assert.equal(
+      merged.brandingConfigurationDefaults.dashboardTableConfig.recordTypes.rdmp.steps.review.dashboardType,
+      'local'
+    );
+    assert(merged.dashboardtype.local);
+    await assert.rejects(
+      verifyBootstrap(core, review, config, { ...merged, adminDashboard: {} }, emitted),
+      /BOOTSTRAP_REVIEW adminDashboard/
+    );
+  });
+
+  it('accepts consumed form merge directives and blocks unresolved markers or unsupported defaults', async () => {
+    const source = file('old/config/form.js');
+    const original = fs.readFileSync(source, 'utf8');
+    fs.writeFileSync(
+      file('base/config/form.js'),
+      "exports.form={forms:{review:{messages:{saveSuccess:['Old saved message']},fields:[]}}};"
+    );
+    const patch = (directive: string) =>
+      fs.writeFileSync(source, original.replace('exports.form = {', 'exports.form = { ' + directive + ','));
+    for (const directive of ["_dontMerge:['review']", "_dontMerge:'review'", "_delete:['forms.review.messages']"]) {
+      patch(directive);
+      assert(!plan().findings.some(f => f.code === 'FORM_DEFAULTS_REVIEW'));
+      await apply(planFile(), false, false);
+      assert(!fs.readFileSync(file('new/src/form-config/review.ts'), 'utf8').includes('Old saved message'));
+    }
+    // v4 consumes only the first _dontMerge owner in each export.
+    patch("_dontMerge:['review']");
+    fs.writeFileSync(
+      source,
+      "exports.appmode={_dontMerge:['custom'],custom:true};\n" + fs.readFileSync(source, 'utf8')
+    );
+    assert(plan().findings.some(f => f.code === 'FORM_DEFAULTS_REVIEW'));
+    await assert.rejects(apply(planFile(), false, false), /FORM_DEFAULTS_REVIEW/);
+    for (const directive of [
+      "defaultForm:'draft'",
+      "_dontMerge:['absent']",
+      "_delete:'forms.review.messages'",
+      "_delete:['forms.__proto__']",
+    ]) {
+      patch(directive);
+      assert(
+        plan().findings.some(f => f.code === 'FORM_DEFAULTS_REVIEW'),
+        directive
+      );
+      await assert.rejects(apply(planFile(), false, false), /FORM_DEFAULTS_REVIEW/);
+    }
+  });
+
   it('preserves inherited standard dashboard filters on every migrated stage and verifies fallback use', async () => {
     const filters = [
       { filterType: 'text', filterFields: [{ name: 'Contributor', path: 'metadata.contributor_ci.text_full_name' }] },

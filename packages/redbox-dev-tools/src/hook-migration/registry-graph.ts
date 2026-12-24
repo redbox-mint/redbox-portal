@@ -49,6 +49,26 @@ export function registryGraph(
     )
       connect(node('recordtype', id), node('workspacetype', id));
   }
+  if (lookup(effective, ['jsonld', 'addJsonLdContext']) !== false)
+    for (const id of Object.keys(lookup(effective, ['jsonld', 'contexts']) ?? {}))
+      connect(node('form', id), node('jsonld.contexts', id));
+  for (const id of Object.keys(effective.adminDashboard ?? {}))
+    connect(node('recordtype', id), node('adminDashboard', id), true);
+  // DashboardConfigService falls back to these branding defaults when
+  // the brand has no persisted dashboardTableConfig AppConfig row.
+  for (const [group, owner] of [
+    ['recordTypes', 'recordtype'],
+    ['views', 'dashboardview'],
+  ]) {
+    const registry = 'brandingConfigurationDefaults.dashboardTableConfig.' + group;
+    for (const [id, entry] of Object.entries(lookup(effective, registry.split('.')) ?? {})) {
+      connect(node(owner, id), node(registry, id), true);
+      for (const override of [lookup(entry, ['default']), ...Object.values(lookup(entry, ['steps']) ?? {})]) {
+        const profile = lookup(override, ['dashboardType']);
+        if (typeof profile === 'string') connect(node(registry, id), node('profile', profile));
+      }
+    }
+  }
   const sources: Record<string, string> = {
     namedQuery: 'vocab.queries',
     external: 'vocab.external',
@@ -92,6 +112,10 @@ export function registryGraph(
         }
         parent[id] = value;
       }
+    if ((object(owned.jsonld) || ids('form').length) && lookup(effective, ['jsonld', 'addJsonLdContext']) === false) {
+      const jsonld = (owned.jsonld ??= dictionary());
+      if (object(jsonld)) jsonld.addJsonLdContext = false;
+    }
     for (const id of ids('profile')) {
       const profiles = (owned.dashboardtype ??= dictionary());
       if (object(profiles)) profiles[id] = lookup(effective, ['dashboardtype', id]);

@@ -65,6 +65,8 @@ function groupFor(file: string, directories: string[]) {
 // BrandingService reads persisted BrandingConfig rows, not config.branding.
 export const keyedRegistries = [
   'recordtype', 'workflow', 'dashboardtype', 'dashboardview', 'workspacetype',
+  'adminDashboard', 'brandingConfigurationDefaults.dashboardTableConfig.recordTypes',
+  'brandingConfigurationDefaults.dashboardTableConfig.views',
   'action', 'namedQuery', 'reports', 'jsonld.contexts', 'vocab.nonAnds',
   'vocab.queries', 'vocab.external', 'vocab.services',
 ] as const;
@@ -77,11 +79,13 @@ function exportPaths(key: string, value: Value) {
   if (object(value) && (key === 'forms' || keyedRegistries.some(name => name === key))) {
     return Object.keys(value).filter(id => !id.startsWith('_')).map(id => key === 'forms' ? ['form', 'forms', id] : [key, id]);
   }
+  const nested = keyedRegistries.filter(name => name.startsWith(key + '.')).map(name => name.split('.').slice(1));
+  if (key === 'form') nested.push(['forms']);
   const paths: string[][] = [];
   visitValues(value, (parts, child) => {
-    if (parts.length >= 2 && ((key === 'form' && parts[0] === 'forms') ||
-        keyedRegistries.some(name => name === key + '.' + parts[0]))) {
-      if (parts.length === 2) paths.push([key, ...parts]);
+    const registry = nested.find(prefix => parts.length > prefix.length && prefix.every((part, i) => parts[i] === part));
+    if (registry) {
+      if (parts.length === registry.length + 1) paths.push([key, ...parts]);
     } else if (!object(child) && !parts.some(part => /^\d+$/.test(part))) {
       if (!parts.some(p => p.startsWith('_'))) paths.push([key, ...parts]);
     }
@@ -404,7 +408,7 @@ export function discover(root: string, inputs: Input[], report: Report, base = f
       const exported = load(file);
       if (!object(exported) || !Object.keys(exported).length) { report(file, 'DYNAMIC_EXPORT'); continue; }
       const replacements = new Map<string, string[][]>();
-      mergeV4(config, exported, parts => {
+      const consumed = mergeV4(config, exported, parts => {
         const paths = replacements.get(parts[0]) ?? [];
         paths.push(parts);
         replacements.set(parts[0], paths);
@@ -413,8 +417,23 @@ export function discover(root: string, inputs: Input[], report: Report, base = f
         const valid = keys.has(key) && !['form', 'datastores', 'bootstrap'].includes(key);
         const forms = key === 'form' || key === 'forms';
         if (!valid && !forms && !base) report(file, 'NON_CORE_KEY', 1, key);
-        if (forms && object(exported[key]) && key === 'form' && Object.keys(exported[key]).some(k => k !== 'forms')) {
-          report(file, 'FORM_DEFAULTS_REVIEW');
+        if (key === 'form' && object(exported.form)) {
+          const form = exported.form;
+          for (const name of Object.keys(form)) {
+            if (name === 'forms') continue;
+            const entries = form[name];
+            const validKey = (value: Value) => typeof value === 'string' && !!value &&
+              !['__proto__', 'prototype', 'constructor'].includes(value);
+            if (name === '_dontMerge' && form === consumed.custom &&
+                (Array.isArray(entries) ? entries : [entries]).every(value => validKey(value) &&
+                  replacements.get(key)?.some(path => path.at(-1) === value))) continue;
+            if (name === '_delete' && form === consumed.deletion && Array.isArray(entries) &&
+                entries.every(value => {
+                  const parts = typeof value === 'string' ? toPath(value) : Array.isArray(value) ? value : [];
+                  return parts[0] === 'forms' && parts.every(part => validKey(part) || (typeof part === 'number' && Number.isSafeInteger(part)));
+                })) continue;
+            report(file, 'FORM_DEFAULTS_REVIEW');
+          }
         }
         const target = forms ? 'src/form-config/index.ts' : valid ? 'src/config/' + key + '.ts' : undefined;
         const paths = exportPaths(key, exported[key]);
