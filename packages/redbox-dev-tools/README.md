@@ -466,7 +466,7 @@ Test actual save permissions and production startup separately.
 | `auth.default` | `brandingConfigurationDefaults.auth` | Read via `ConfigService.getBrand` |
 | `namedQuery.<id>` | `namedQuery.queries.<id>` | Inspect the query registry and render supported mappings |
 | `record.customFields` | `record.contextVariables` | Evaluate sample request and record values with `ContextVariableUtils` |
-| `record.attachments.stageDir` | `record.attachments.file.directory` | Check the effective file store and upload directory |
+| `record.attachments.stageDir` | `record.attachments.file.directory` and `storage.disks.<stagingDisk>.config.root` | Check the selected filesystem disk through `StorageManagerService` and compare both directories |
 | `views.engine` | `views.extension` | Check the merged EJS extension. Other engines need review |
 
 `NO_V5_READER` identifies a stock setting without a confirmed v5 reader.
@@ -484,6 +484,11 @@ do not test filesystem permissions or migrate existing attachments.
 * For `SECRET_REVIEW`, remove credentials from configuration and URLs before
   migration. External vocabulary provider options are sent as URL parameters,
   so keep API keys out of those options too. Use private deployment configuration.
+* For `STAGING_DISK_REVIEW`, check that the staging disk exists, uses the
+  filesystem driver and is separate from the primary disk.
+* For `FORM_LOOKUP_REVIEW`, inspect bracketed record references. The converter
+  renders supported metadata and workflow links with a sample record through
+  the v5 client form service. Other references require manual conversion.
 * For `LEGACY_TEMPLATE_REVIEW`, port remaining lodash or EJS templates manually.
   Dashboard templates containing `<%` cannot be published as Handlebars.
 * For `NAMED_QUERY_TEMPLATE_REVIEW`, inspect each mapping and parameter template.

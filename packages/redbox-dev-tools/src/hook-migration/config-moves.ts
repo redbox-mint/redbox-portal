@@ -5,7 +5,7 @@ export const configMoves = {
   'auth.default': 'brandingConfigurationDefaults.auth',
   namedQuery: 'namedQuery.queries',
   'record.customFields': 'record.contextVariables',
-  'record.attachments.stageDir': 'record.attachments.file.directory',
+  'record.attachments.stageDir': ['record.attachments.file.directory', 'storage.disks.$stagingDisk.config.root'],
   'views.engine': 'views.extension',
   'record.mongodbDisk': null,
   'record.helpEmail': null,

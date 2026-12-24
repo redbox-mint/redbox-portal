@@ -219,11 +219,17 @@ describe('migrate-hook publication', function () {
   it('permits OIDC endpoint metadata and blocks credential values and credential-bearing endpoints', async () => {
     const write = (props: string) =>
       fs.writeFileSync(file('old/config/oidc.js'), 'exports.auth={default:{oidc:{opts:{' + props + '}}}};');
-    write("token_endpoint:'https://login.example/token',token_endpoint_auth_method:'client_secret_post'");
+    write(
+      "token_endpoint:'https://login.example/token',token_endpoint_auth_method:'client_secret_post',id_token_signed_response_alg:'RS256',id_token_encrypted_response_alg:'RSA-OAEP-256',id_token_encrypted_response_enc:'A256GCM',token_endpoint_auth_signing_alg:'PS256'"
+    );
     plan();
     await apply(planFile(), false, false);
     for (const props of [
       "client_secret:'FAKE'",
+      "id_token_signed_response_alg:'FAKE'",
+      "id_token_encrypted_response_enc:'FAKE'",
+      "token_endpoint_auth_signing_alg:'FAKE'",
+      "access_token:'RS256'",
       "token_endpoint:'https://login.example/token?key=FAKE'",
       "token_endpoint_auth_method:'FAKE'",
       "token_endpoint:'FAKE'",
@@ -253,6 +259,7 @@ describe('migrate-hook publication', function () {
     const record = read('record');
     assert(!Object.hasOwn(record, 'customFields'));
     assert.equal(record.contextVariables['@campus'].field, 'campus');
+    assert.equal(read('storage').disks.staging.config.root, '/client/staging');
     assert.deepEqual(record.attachments, { file: { directory: '/client/staging' }, path: '/client/upload' });
     assert.deepEqual(read('views'), { extension: 'ejs' });
     assert(spy.called);
@@ -267,11 +274,102 @@ describe('migrate-hook publication', function () {
     );
   });
 
+  it('configures the selected staging disk and checks both v5 readers', async () => {
+    const directory = file('uploads');
+    const storage = { stagingDisk: 'incoming', disks: { incoming: { driver: 'fs' } } };
+    fs.writeFileSync(
+      file('old/config/uploads.js'),
+      'exports.record=' +
+        JSON.stringify({ attachments: { stageDir: directory } }) +
+        ';exports.storage=' +
+        JSON.stringify(storage) +
+        ';'
+    );
+    assert(plan().operations.some(item => item.file === 'src/config/storage.ts' && item.action === 'create'));
+    await apply(planFile(), false, false);
+    const read = (name: string) =>
+      JSON.parse(fs.readFileSync(file('new/src/config/' + name + '.ts'), 'utf8').slice('export default '.length, -2));
+    const record = read('record');
+    const moved = read('storage');
+    assert.equal(moved.disks.incoming.config.root, directory);
+    const core = require('@researchdatabox/redbox-core');
+    const { review } = reviewed(planFile());
+    assert.throws(
+      () =>
+        verifyConfig(core, review, {
+          record,
+          storage: { ...storage, disks: { incoming: { driver: 'fs', config: { root: '/wrong' } } } },
+        }),
+      /STAGING_DISK_REVIEW/
+    );
+    const config = verifyConfig(core, review, { record, storage: moved });
+    fs.mkdirSync(directory);
+    fs.writeFileSync(path.join(directory, 'sample-upload'), 'probe');
+    const previous = Object.getOwnPropertyDescriptors(globalThis);
+    try {
+      const manager = new core.StorageManagerService.Services.StorageManager();
+      Object.assign(globalThis, {
+        sails: { config, log: require('@researchdatabox/sails-ng-common').consoleLogger },
+        StorageManagerService: manager,
+      });
+      await manager.processDynamicImports();
+      await manager.bootstrap();
+      assert(await manager.stagingDisk().exists('sample-upload'));
+      const service = new core.StandardDatastreamService.Services.StandardDatastream();
+      assert(await service.stagingDatastreamExists('sample-upload'));
+    } finally {
+      for (const key of ['sails', 'StorageManagerService']) {
+        const descriptor = Reflect.get(previous, key);
+        if (descriptor) Object.defineProperty(globalThis, key, descriptor);
+        else Reflect.deleteProperty(globalThis, key);
+      }
+    }
+  });
+
+  it('renders the v4 associated-RDMP anchor through the v5 client form service', async () => {
+    const anchor = {
+      class: 'AnchorOrButton',
+      viewOnly: true,
+      definition: {
+        label: '@dmp-associated-rdmp-link',
+        value: '/@branding/@portal/record/view/@metadata[rdmp.oid]',
+        cssClasses: 'btn',
+        controlType: 'anchor',
+        visible: '@metadata[rdmp.oid]',
+        skip: '@metadata[rdmp.oid]',
+      },
+      variableSubstitutionFields: ['value', 'visible'],
+    };
+    fs.writeFileSync(file('old/legacy-form-config/title.js'), 'module.exports=' + JSON.stringify(anchor) + ';');
+    const core = require('@researchdatabox/redbox-core');
+    const spy = sinon.spy(core.FormsService.Services.Forms.prototype, 'buildClientFormConfig');
+    plan();
+    await apply(planFile(), false, false);
+    assert(spy.called);
+    const output = fs.readFileSync(file('new/src/form-config/draft.ts'), 'utf8');
+    assert.match(output, /formData.rdmp.oid/);
+    assert(!output.includes('@metadata['));
+    anchor.definition.value = '/@branding/@portal/record/edit/@oid?rdmp=@metadata[rdmpOid]';
+    fs.writeFileSync(file('old/legacy-form-config/title.js'), 'module.exports=' + JSON.stringify(anchor) + ';');
+    plan();
+    await apply(planFile(), false, false);
+    assert.match(fs.readFileSync(file('new/src/form-config/draft.ts'), 'utf8'), /formData.rdmpOid/);
+    anchor.definition.value = '/@branding/@portal/record/view/@record[private.value]';
+    fs.writeFileSync(file('old/legacy-form-config/title.js'), 'module.exports=' + JSON.stringify(anchor) + ';');
+    plan();
+    await assert.rejects(apply(planFile(), false, false), /FORM_LOOKUP_REVIEW/);
+  });
+
   it('blocks unread stock settings and conflicting or incompatible destinations', async () => {
     for (const [source, code] of [
       ["record={mongodbDisk:'/old'}", /NO_V5_READER/],
       ["record={attachments:{stageDir:'/stage',file:{directory:'/new'}}}", /CONFIG_MOVE_CONFLICT/],
       ["record={attachments:{store:'s3',stageDir:'/stage'}}", /UPLOAD_DIRECTORY_REVIEW/],
+      [
+        "record={attachments:{stageDir:'/stage'}};exports.storage={disks:{staging:{driver:'s3'}}}",
+        /STAGING_DISK_REVIEW/,
+      ],
+      ["record={attachments:{stageDir:'/stage'}};exports.storage={stagingDisk:'primary'}", /STAGING_DISK_REVIEW/],
       ['vocab={clientCacheExpiry:42}', /NO_V5_READER/],
     ] as const) {
       fs.writeFileSync(file('old/config/legacy.js'), 'exports.' + source + ';');

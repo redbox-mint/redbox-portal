@@ -214,6 +214,12 @@ export const credentialHeader = /^(?:(?:proxy[-_]?)?authorization|(?:set[-_]?)?c
 // Never exempt a credential merely because its key has a metadata suffix.
 function oauthMetadata(key: string, value: Value) {
   if (typeof value !== 'string') return false;
+  if (/_(?:signed_response_alg|signing_alg)$/i.test(key))
+    return /^(?:none|(?:HS|RS|ES|PS)(?:256|384|512)|EdDSA|ES256K)$/.test(value);
+  if (/_encrypted_response_alg$/i.test(key))
+    return /^(?:RSA1_5|RSA-OAEP(?:-256|-384|-512)?|A(?:128|192|256)(?:GCM)?KW|dir|ECDH-ES(?:\+A(?:128|192|256)KW)?|PBES2-HS(?:256\+A128|384\+A192|512\+A256)KW)$/.test(value);
+  if (/_encrypted_response_enc$/i.test(key))
+    return /^(?:A(?:128|192|256)GCM|A(?:128CBC-HS256|192CBC-HS384|256CBC-HS512))$/.test(value);
   if (/_(?:endpoint|uri)$/i.test(key)) {
     try {
       const url = new URL(value);

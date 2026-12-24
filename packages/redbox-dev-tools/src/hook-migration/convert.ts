@@ -1,4 +1,5 @@
 import * as path from 'node:path';
+import Handlebars from 'handlebars';
 import { isEqual, merge, set, uniqWith } from 'lodash';
 import type { MigratedWorkflowForm, MigrationOverrides } from '@researchdatabox/redbox-core';
 import { assertJsonSafe } from '../commands/form-config';
@@ -65,6 +66,95 @@ export function effectiveConfig(core: Runtime, config: Config) {
   return result;
 }
 
+const legacyLookup = /@(?:metadata|record)\s*\[/;
+const anchorLookup = /\{\{((?:formData|workflow)(?:\.[a-zA-Z_][\w]*)+)\}\}/g;
+
+// ContentComponent's template context exposes formData and workflow. The
+// v4 visitor quotes bracketed paths inside concat, which makes them literal.
+function migrateAnchors(form: Config) {
+  visitValues(form, (_, config) => {
+    if (!object(config) || typeof config.template !== 'string' || !object(config.content)) return;
+    const href = config.content.href;
+    if (typeof href !== 'string' || !legacyLookup.test(href)) return;
+    if (
+      !href.startsWith('/@branding/@portal/') ||
+      /[{}"<>\\]/.test(href) ||
+      !config.template.startsWith('<a href="{{concat ')
+    )
+      throw new Blocked('FORM_LOOKUP_REVIEW');
+    const mapped = href
+      .replace(/@(branding|portal|oid)\b/g, '{{$1}}')
+      .replace(/@(metadata|record)\[([a-zA-Z_]\w*(?:\.[a-zA-Z_]\w*)*)\]/g, (_, source, path: string) => {
+        if (
+          path.split('.').some(k => Object.hasOwn(Object.prototype, k) || k === 'prototype') ||
+          (source === 'record' && !path.startsWith('workflow.'))
+        )
+          throw new Blocked('FORM_LOOKUP_REVIEW');
+        return '{{' + (source === 'metadata' ? 'formData.' : '') + path + '}}';
+      });
+    config.template = config.template.replace(/^<a href="\{\{concat [^{}]+\}\}"/, () => '<a href="' + mapped + '"');
+    config.content.href = mapped;
+  });
+  visitValues(form, (_, value) => {
+    if (typeof value === 'string' && legacyLookup.test(value)) throw new Blocked('FORM_LOOKUP_REVIEW');
+  });
+}
+
+async function verifyAnchors(core: Runtime, form: MigratedWorkflowForm['form'], merged: Record<string, any>) {
+  const expected = new Map<string, string>();
+  const context = { branding: 'default', portal: 'rdmp', oid: 'record-id', formData: {}, workflow: {} };
+  visitValues(form as unknown as Config, (_, config) => {
+    if (!object(config) || !object(config.content) || typeof config.content.href !== 'string') return;
+    const href = config.content.href;
+    if (!href.startsWith('/{{branding}}/{{portal}}/')) return;
+    const rendered = href
+      .replace(anchorLookup, (_, path: string) => {
+        const sample = 'sample-' + path.replaceAll('.', '-');
+        set(context, path, sample);
+        return sample;
+      })
+      .replaceAll('{{branding}}', 'default')
+      .replaceAll('{{portal}}', 'rdmp')
+      .replaceAll('{{oid}}', 'record-id');
+    expected.set(href, rendered);
+  });
+  if (!expected.size) return;
+  const service = new core.FormsService.Services.Forms();
+  const client = await service.buildClientFormConfig(
+    structuredClone(form),
+    'view',
+    ['Researcher', 'Admin', 'Librarians'],
+    context.formData,
+    merged.reusableFormDefinitions,
+    'default',
+    {},
+    undefined,
+    false,
+    true,
+    { hydrateVocabulary: false }
+  );
+  const handlebars = Handlebars.create();
+  handlebars.registerHelper('t', (key: string) => key);
+  visitValues(client as unknown as Config, (_, config) => {
+    if (
+      !object(config) ||
+      !object(config.content) ||
+      typeof config.content.href !== 'string' ||
+      typeof config.template !== 'string'
+    )
+      return;
+    const href = config.content.href;
+    const wanted = expected.get(href);
+    if (!wanted) return;
+    const html = handlebars.compile(config.template)({ ...context, content: config.content });
+    // Only substitutions are escaped by Handlebars. Probe values are URL-safe,
+    // and literal query separators such as '=' must remain unchanged.
+    if (!html.includes('href="' + wanted + '"')) throw new Blocked('FORM_LOOKUP_REVIEW');
+    expected.delete(href);
+  });
+  if (expected.size) throw new Blocked('FORM_LOOKUP_REVIEW');
+}
+
 export async function verifyForms(
   core: Runtime,
   forms: Record<string, MigratedWorkflowForm['form']>,
@@ -78,11 +168,13 @@ export async function verifyForms(
   );
   for (const [id, form] of Object.entries(forms)) {
     try {
+      await verifyAnchors(core, form, merged);
       await core.migrateFormConfigVerify(form, consoleLogger, {
         offline,
         reusableFormDefs: merged.reusableFormDefinitions,
       });
-    } catch {
+    } catch (error) {
+      if (error instanceof Blocked) throw error;
       throw new Blocked('FORM_VERIFICATION ' + id);
     }
   }
@@ -137,7 +229,7 @@ function matchesLeaves(actual: unknown, expected: unknown): boolean {
 
 // Only relocate explicit, audited paths. Do not allow a legacy value to
 // overwrite an independently supplied v5 value or invalidate a merge directive.
-function moveSettings(config: Config, review: Review) {
+function moveSettings(config: Config, review: Review, core: Runtime) {
   for (const [source, target] of Object.entries(configMoves)) {
     const parts = source.split('.');
     const value = lookup(config, parts);
@@ -149,20 +241,36 @@ function moveSettings(config: Config, review: Review) {
       if (lookup(review.owned, parts) !== undefined) throw new Blocked('NO_V5_READER ' + source);
       // An unrelated v4 base setting must not be copied into the hook.
     } else {
-      const dest = target.split('.');
-      if (lookup(config, dest) !== undefined) throw new Blocked('CONFIG_MOVE_CONFLICT ' + source);
       if (source === 'views.engine' && value !== 'ejs') throw new Blocked('VIEW_ENGINE_REVIEW');
       if (source === 'record.customFields' && !object(value)) throw new Blocked('CONTEXT_VARIABLE_REVIEW');
       if (source === 'record.attachments.stageDir' && (typeof value !== 'string' || !value.trim()))
         throw new Blocked('UPLOAD_DIRECTORY_REVIEW');
+    }
+    const destinations = typeof target === 'string' ? [target] : (target ?? []);
+    const paths = destinations.map(destination => {
+      const dest = destination.split('.').map(part => {
+        if (part !== '$stagingDisk') return part;
+        const storage = effectiveConfig(core, config.storage ? { storage: config.storage } : {}).storage;
+        const name = storage.stagingDisk ?? 'staging';
+        if (
+          typeof name !== 'string' ||
+          !name ||
+          ['__proto__', 'constructor', 'prototype', storage.primaryDisk ?? 'primary'].includes(name) ||
+          storage.disks?.[name]?.driver !== 'fs'
+        )
+          throw new Blocked('STAGING_DISK_REVIEW');
+        return name;
+      });
+      if (lookup(config, dest) !== undefined) throw new Blocked('CONFIG_MOVE_CONFLICT ' + source);
       for (let i = 1; i < dest.length; i++) {
         const parent = lookup(config, dest.slice(0, i));
         if (parent !== undefined && !object(parent)) throw new Blocked('CONFIG_MOVE_CONFLICT ' + source);
       }
-    }
+      return dest;
+    });
     const parent = lookup(config, parts.slice(0, -1)) as Config;
     delete parent[parts.at(-1)!];
-    if (target) set(config, target.split('.'), value);
+    for (const dest of paths) set(config, dest, value);
   }
 }
 
@@ -214,7 +322,7 @@ function configOf(review: Review, core: Runtime) {
       throw new Blocked('BRAND_AUTH_REVIEW');
     if (Object.hasOwn(auth, 'default') && !object(auth.default)) throw new Blocked('BRAND_AUTH_REVIEW');
   }
-  moveSettings(config, review);
+  moveSettings(config, review, core);
   // A service in the scaffold (notably ExampleService) is not a runtime
   // provider. Resolve only methods actually exported by the core registry.
   visitValues(config, (keys, value) => {
@@ -321,7 +429,8 @@ export function verifyConfig(core: Runtime, review: Review, config: Config) {
   for (const key of new Set(Object.keys(configMoves).map(path => path.split('.')[0])))
     if (key !== 'auth' && key !== 'namedQuery' && object(config[key]))
       projected[key] = structuredClone(review.effective[key]);
-  moveSettings(projected, review);
+  if (object(review.owned.storage)) projected.storage = structuredClone(review.effective.storage);
+  moveSettings(projected, review, core);
   if (object(review.owned.record)) {
     const fields = lookup(review.effective, ['record', 'customFields']);
     if (object(fields)) verifyContext(core, merged, fields);
@@ -330,6 +439,10 @@ export function verifyConfig(core: Runtime, review: Review, config: Config) {
       const attachments = merged.record.attachments;
       if ((attachments.store ?? 'file') !== 'file' || attachments.file?.directory !== stage)
         throw new Blocked('UPLOAD_DIRECTORY_REVIEW');
+      const disk = withConfig(merged, () =>
+        new core.StorageManagerService.Services.StorageManager().getStagingDiskConfig()
+      );
+      if (disk.driver !== 'fs' || disk.config.root !== stage) throw new Blocked('STAGING_DISK_REVIEW');
     }
   }
   for (const key of Object.keys(config)) {
@@ -444,6 +557,7 @@ export async function convert(review: Review) {
     if (gap) throw new Blocked('RULE_REVIEW ' + id + ' ' + gap.id);
     assertJsonSafe(form, records);
     emitted[id] = JSON.parse(json(form));
+    migrateAnchors(emitted[id] as unknown as Config);
     const source = core.emitMigration(emitted[id], true);
     files.set('src/form-config/' + id + '.ts', source);
     summary.push({
