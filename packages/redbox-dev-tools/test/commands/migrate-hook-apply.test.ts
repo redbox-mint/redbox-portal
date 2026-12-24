@@ -629,6 +629,7 @@ describe('migrate-hook publication', function () {
       { ...field, type: 'text_en' }
     );
     assert.deepEqual(fields[0], core.Config.solr.cores.default.schema['add-field'][0]);
+    fs.writeFileSync(file('base/config/search.js'), schema({ ...field, name: 'legacy_custom' }));
     fs.writeFileSync(file('old/config/search.js'), schema({ name: 'redbox_acl2_view', type: 'text_en' }));
     plan();
     await assert.rejects(apply(planFile(), false, false), /BOOTSTRAP_REVIEW solr.schema/);
@@ -1201,6 +1202,23 @@ describe('migrate-hook publication', function () {
     );
     plan();
     await assert.rejects(apply(planFile(), true, false), /MISSING_V4_RECORDTYPE|MISSING_V4_WORKFLOW/);
+  });
+
+  it('blocks positional schema edits that leave a superseded v4 identity in v5 stock', async () => {
+    for (const [key, original, patch] of [
+      ['add-copy-field', { source: '*', dest: 'full_text' }, [{ source: 'title' }]],
+      ['add-copy-field', { source: '*', dest: 'full_text' }, [{ dest: 'text_title' }]],
+      ['add-field', { name: 'full_text', type: 'text_general', indexed: true, stored: false, multiValued: true }, [{ name: 'site_text' }]],
+      ['add-dynamic-field', { name: 'date_*', type: 'pdate', indexed: true, stored: true }, [{ name: 'campus_date_*' }]],
+    ] as const) {
+      const schema = (entries: object) =>
+        'exports.solr=' + JSON.stringify({ cores: { default: { schema: { [key]: entries } } } }) + ';';
+      fs.writeFileSync(file('base/config/search.js'), schema([original]));
+      fs.writeFileSync(file('old/config/search.js'), schema(patch));
+      plan();
+      await assert.rejects(apply(planFile(), false, false), /SOLR_SCHEMA_REVIEW/);
+      assert(!fs.existsSync(file('new/src/config/solr.ts')));
+    }
   });
 
   it('matches copy fields by source and destination, preserving v5 entries and rejecting ACL writes', async () => {

@@ -13,7 +13,7 @@ export function migrationTargets(review: Review, core: Runtime) {
 }
 
 export function projectTargets(
-  review: { owned: Config; effective: Config; touchedArrays: Map<string, Set<number>> },
+  review: { baseSolr: Value; owned: Config; effective: Config; touchedArrays: Map<string, Set<number>> },
   defaults: Config
 ) {
   function project(patch: Value, path: string[]): Value {
@@ -62,6 +62,17 @@ export function projectTargets(
           const position = index < 0 ? next++ : index;
           while (result.length <= position) result.push({});
           result[position] = structuredClone(entry);
+        }
+        // A positional rename or truncation removes a v4 identity. The
+        // v5 projection cannot remove it from stock. Compare the full replay
+        // so a rule moved to another index is still accounted for.
+        const original = lookup(review.baseSolr, path.slice(1));
+        if (original !== undefined) {
+          if (!Array.isArray(original)) throw new Blocked('SOLR_SCHEMA_REVIEW ' + key);
+          for (const entry of original) {
+            const id = identity(entry);
+            if (positions.has(id) && !seen.has(id)) throw new Blocked('SOLR_SCHEMA_REVIEW ' + key);
+          }
         }
         return result;
       }

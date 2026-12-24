@@ -299,6 +299,7 @@ export function planMigration(options: PlanOptions) {
     checkArrayOverlays(data.config, image, replacements, report);
   }
   // Capture the matching v4 snapshot before mergeV4 applies hook edits by index.
+  const baseSolr = structuredClone(effective.solr);
   const baseJobs = structuredClone(lookup(effective, ['agendaQueue', 'jobs']));
   const baseRules = structuredClone(lookup(effective, ['auth', 'rules']));
   // Replay the individual files against the base. Directives have already been consumed in data.config.
@@ -594,7 +595,7 @@ export function planMigration(options: PlanOptions) {
     // unrelated siblings. Explicit replacements still own their subtree.
     let projected: Config = {};
     try {
-      projected = projectTargets({ owned, effective, touchedArrays }, { solr } as unknown as Config);
+      projected = projectTargets({ owned, effective, touchedArrays, baseSolr }, { solr } as unknown as Config);
     } catch (error) {
       if (!(error instanceof Blocked)) throw error;
       report('config', error.message.split(' ')[0]);
@@ -984,6 +985,6 @@ export function planMigration(options: PlanOptions) {
     'Example decision with a manual target', json({ id: contributions[0].id, evidence: contributions[0].evidence,
       choice: { action: 'manual', target: 'src/index.ts' } }),
     'Available config keys', registry.join(', '), ''].join('\n');
-  return { plan, markdown, production: data.production, bootstrapSeeds, touchedArrays, baseJobs, baseRules, ineffectiveDirectives, effective, owned, choices: parsed.data.decisions, reports: { 'plan.json': json(plan), 'plan.md': markdown,
+  return { plan, markdown, production: data.production, bootstrapSeeds, touchedArrays, baseSolr, baseJobs, baseRules, ineffectiveDirectives, effective, owned, choices: parsed.data.decisions, reports: { 'plan.json': json(plan), 'plan.md': markdown,
     'decisions.schema.json': json(z.toJSONSchema(schema)), 'decisions.md': guide, ...(!exists ? { 'decisions.json': json(empty) } : {}) } };
 }
