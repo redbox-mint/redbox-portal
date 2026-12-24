@@ -14,7 +14,7 @@ import { Config, Value, credentialHeader, credentialUrl, credentialPath, provide
 import { findForbiddenHookDeps } from '../hook-dependencies';
 import { isExactVersion } from '../templates/hook-archetype';
 
-export interface Finding { file: string; code: string; line: number; subject?: string; scope?: string[] }
+export interface Finding { informational?: boolean; file: string; code: string; line: number; subject?: string; scope?: string[] }
 export type Report = (file: string, code: string, line?: number, subject?: string, scope?: string[]) => void;
 export interface Contribution {
   file: string;

@@ -26,11 +26,14 @@ function query<T>(result: Promise<T>) {
 
 function persistence(model: Definition) {
   const created = new Set<string>();
+  const rows: Row[] = [];
   return {
     created,
+    rows,
     destroy: () => query(Promise.resolve([])),
     find: () => query(Promise.resolve([])),
-    findOne: () => query(Promise.resolve(undefined)),
+    findOne: (criteria: Row) =>
+      query(Promise.resolve(rows.find(row => Object.entries(criteria).every(([key, value]) => row[key] === value)))),
     create(values: Row) {
       const row = { ...values };
       return query(
@@ -44,7 +47,9 @@ function persistence(model: Definition) {
           const accept = (error?: Error) => {
             if (error) return reject(error);
             created.add(String(row.name));
-            resolve({ ...row, id: String(created.size) });
+            const saved = { ...row, id: String(created.size) };
+            rows.push(saved);
+            resolve(saved);
           };
           if (model.beforeCreate) model.beforeCreate(row, accept);
           else accept();
@@ -194,7 +199,7 @@ export async function verifyBootstrap(
     }
     if (config.workflow) {
       scope = 'workflow';
-      const types = Object.keys(settings.workflow).map(name => ({ name, id: name }));
+      const types = stores.get('RecordType')!.rows.map(row => ({ name: String(row.name), id: String(row.id) }));
       await new core.WorkflowStepsService.Services.WorkflowSteps().bootstrap(types);
     }
     if (config.dashboardtype) {
@@ -217,6 +222,12 @@ export async function verifyBootstrap(
       const service = new core.FormsService.Services.Forms();
       Object.defineProperty(service, 'getFormConfigRegistry', { value: () => forms });
       await service.bootstrapConfiguredForms(brand.id, []);
+      for (const [id, stages] of Object.entries(settings.workflow)) {
+        scope = 'starting form ' + id;
+        const start = Object.values(stages as Record<string, any>).find(step => step.starting);
+        const form = await firstValueFrom(service.getFormByStartingWorkflowStep(brand, id, true));
+        if (!form || form.name !== start?.config.form) throw new Blocked('UNREACHABLE_FORM ' + id);
+      }
     }
     if (config.emailnotification) {
       scope = 'emailnotification';

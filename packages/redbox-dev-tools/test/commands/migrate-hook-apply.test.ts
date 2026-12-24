@@ -433,11 +433,76 @@ describe('migrate-hook publication', function () {
     }
   });
 
-  it('blocks a record type whose required workflow exists only in the v4 snapshot', async () => {
-    fs.renameSync(file('old/config/rdmp-workflow.js'), file('base/config/rdmp-workflow.js'));
+  it('retains the workspace type, starting workflow and replaced form through the core service', async () => {
+    for (const name of ['rdmp-recordtype', 'rdmp-workflow'])
+      fs.renameSync(file('old/config/' + name + '.js'), file('base/config/' + name + '.js'));
+    fs.writeFileSync(
+      file('base/config/workspace.js'),
+      "exports.workspacetype={site:{name:'rdmp',label:'Plan',subtitle:'Plans',description:'Data',logo:'logo.png'}};exports.form={forms:{draft:{fields:[]}}};"
+    );
+    fs.writeFileSync(file('old/config/workspace.js'), "exports.workspacetype={site:{label:'Site'}};");
+    const service = require('@researchdatabox/redbox-core').FormsService.Services.Forms.prototype;
+    const read = sinon.spy(service, 'getFormByStartingWorkflowStep');
+    const result = plan();
+    for (const registry of ['recordtype', 'workflow'])
+      assert(result.operations.some(op => op.file === 'src/config/' + registry + '.ts' && op.action === 'create'));
+    await apply(planFile(), false, false);
+    assert.equal(read.firstCall.args[1], 'rdmp');
+    read.restore();
+    sinon.stub(service, 'getFormByStartingWorkflowStep').returns(require('rxjs').of(null));
+    await assert.rejects(convert(reviewed(planFile()).review), /BOOTSTRAP_REVIEW starting form rdmp/);
+  });
+
+  it('keeps unrelated snapshot diagnostics informational and still blocks missing dependencies', async () => {
+    fs.unlinkSync(file('old/legacy-form-config/title.js'));
+    for (const name of ['rdmp-recordtype', 'rdmp-workflow', 'form', 'settings'])
+      fs.unlinkSync(file('old/config/' + name + '.js'));
+    fs.writeFileSync(
+      file('base/config/stock.js'),
+      "exports.namedQuery={listRDMPRecords:{collectionName:'record'}};exports.vocab={queries:{bad:{}}};exports.auth={password:'sample'};exports.form={forms:{unused:{fields:[]}}};exports.workflow={unused:{}};"
+    );
+    fs.writeFileSync(
+      file('base/config/queue.js'),
+      "exports.agendaQueue={jobs:[{name:'site',fnName:'solrsearchservice.solrAddOrUpdate'}]};"
+    );
+    const source = file('old/config/site.js');
+    for (const [code, scoped] of [
+      ['exports.record={maxUploadSize:2097152};', false],
+      ['exports.agendaQueue={jobs:[{options:{concurrency:4}}]};', true],
+    ] as const) {
+      fs.writeFileSync(source, code);
+      const result = plan();
+      assert(result.findings.some(f => f.informational && f.code === 'SECRET_REVIEW'));
+      assert.equal(result.registrations.length, 0);
+      assert(!result.operations.some(op => op.action === 'conflict'));
+      await apply(planFile(), scoped, false);
+    }
+    fs.writeFileSync(
+      source,
+      "exports.workspacetype={site:{name:'missing',label:'Site',subtitle:'S',description:'Data',logo:'logo.png'}};"
+    );
     plan();
-    await assert.rejects(apply(planFile(), false, false), /MISSING_WORKFLOW_STAGE rdmp/);
-    assert(!fs.existsSync(file('review/manifest.json')));
+    await assert.rejects(apply(planFile(), true, false), /MISSING_V4_RECORDTYPE|MISSING_V4_WORKFLOW/);
+  });
+
+  it('matches copy fields by source and destination, preserving v5 entries and rejecting ACL writes', async () => {
+    const core = require('@researchdatabox/redbox-core');
+    const stock = core.Config.solr.cores.default.schema['add-copy-field'];
+    const schema = (entries: object[]) =>
+      'exports.solr=' + JSON.stringify({ cores: { default: { schema: { 'add-copy-field': entries } } } }) + ';';
+    fs.writeFileSync(file('base/config/search.js'), schema([stock[1], stock[0]]));
+    const source = file('old/config/search.js');
+    const extra = { source: 'grant_number_name', dest: 'text_title' };
+    fs.writeFileSync(source, schema([{}, {}, extra]));
+    plan();
+    await apply(planFile(), false, false);
+    const { review } = reviewed(planFile());
+    const { config } = await convert(review);
+    const merged = verifyConfig(core, review, config);
+    assert.deepEqual(merged.solr.cores.default.schema['add-copy-field'], [...stock, extra]);
+    fs.writeFileSync(source, schema([{}, {}, { ...extra, dest: 'redbox_acl2_view' }]));
+    plan();
+    await assert.rejects(apply(planFile(), false, false), /BOOTSTRAP_REVIEW solr.schema/);
   });
 
   it('allows OIDC URLs to replace empty placeholders and protects populated defaults', async () => {

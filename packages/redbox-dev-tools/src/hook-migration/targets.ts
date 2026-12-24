@@ -25,20 +25,30 @@ export function migrationTargets(review: Review, core: Runtime) {
         return structuredClone(target.slice(0, patch.length));
       }
       if (path[0] === 'solr' && path[3] === 'schema') {
-        if (!schemaLists.has(path[4])) throw new Blocked('SOLR_SCHEMA_REVIEW ' + key);
+        const copy = path[4] === 'add-copy-field';
+        if (!copy && !schemaLists.has(path[4])) throw new Blocked('SOLR_SCHEMA_REVIEW ' + key);
         const stock = lookup(defaults, path) ?? [];
         if (!Array.isArray(stock)) throw new Blocked('SOLR_SCHEMA_REVIEW ' + key);
         // The loader merges by index. Empty objects skip untouched v5
         // entries, including the ACL fields prepended since v4.
         const result: Config[] = [];
         let next = stock.length;
+        function identity(item: Value) {
+          if (!object(item)) throw new Blocked('SOLR_SCHEMA_REVIEW ' + key);
+          const parts = copy ? [item.source, item.dest] : [item.name];
+          if (parts.some(part => typeof part !== 'string' || !part.trim()))
+            throw new Blocked('SOLR_SCHEMA_REVIEW ' + key);
+          return JSON.stringify(parts);
+        }
+        const positions = new Map(stock.map((item, index) => [identity(item), index]));
+        if (positions.size !== stock.length) throw new Blocked('SOLR_SCHEMA_REVIEW ' + key);
         const seen = new Set<string>();
         for (const [i, entry] of target.entries()) {
-          if (!object(entry) || typeof entry.name !== 'string' || !entry.name || seen.has(entry.name))
-            throw new Blocked('SOLR_SCHEMA_REVIEW ' + key);
-          seen.add(entry.name);
+          const id = identity(entry);
+          if (!object(entry) || seen.has(id)) throw new Blocked('SOLR_SCHEMA_REVIEW ' + key);
+          seen.add(id);
           if (i >= patch.length) continue;
-          const index = stock.findIndex(item => object(item) && item.name === entry.name);
+          const index = positions.get(id) ?? -1;
           const position = index < 0 ? next++ : index;
           while (result.length <= position) result.push({});
           result[position] = structuredClone(entry);

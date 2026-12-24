@@ -162,6 +162,9 @@ export function planMigration(options: PlanOptions) {
   const recorded = destinations.some(i => i.file === starterFile && i.hash) ? readJson(path.join(to, starterFile)) : undefined;
   const data = discover(from, inputs, report);
   const accesses = [...data.accesses];
+  const retainForms = !data.staticEntry || !Object.keys(data.config).length || data.graph.targets.size > 0 ||
+    data.lookups.length > 0 || ['form', 'forms', 'recordtype', 'workflow', 'workspacetype', 'routes'].some(key => Object.hasOwn(data.config, key));
+  let snapshot: typeof data | undefined;
   const effective = dictionary();
   // A replacement can shadow an environment value even when the resulting
   // object no longer contains that descendant. Preserve the owning export.
@@ -224,9 +227,10 @@ export function planMigration(options: PlanOptions) {
     baseVersion = portalRelease(base, options.v4BaseVersion);
     if (!baseVersion || !/^4\./.test(baseVersion) || image !== baseVersion) report('Dockerfile', image && baseVersion ? 'BASE_VERSION_MISMATCH' : 'BASE_VERSION_UNKNOWN');
     const legacy = discover(base, baseInputs, (file, code, line, subject) => report('base/' + file, code, line, subject), true);
+    snapshot = legacy;
     accesses.push(...legacy.accesses.map(a => ({ ...a, file: 'base/' + a.file })));
     if (image === baseVersion && baseVersion?.startsWith('4.')) {
-      collectFormDependencies(legacy, 'base/');
+      if (retainForms) collectFormDependencies(legacy, 'base/');
       for (const item of legacy.contributions) {
         if (registryRoots.has(item.subject)) {
           registrySources.push({ ...item, file: 'base/' + item.file });
@@ -337,7 +341,7 @@ export function planMigration(options: PlanOptions) {
   }
   const ownedTypes = new Set<string>();
   for (const registry of [recordTypes, ownedWorkflows]) {
-    if (object(registry)) for (const name of Object.keys(registry)) ownedTypes.add(name);
+    if (retainForms && object(registry)) for (const name of Object.keys(registry)) ownedTypes.add(name);
   }
   const workflowSteps = new Map<string, string[]>();
   visitValues(effective.workflow, (keys, value) => {
@@ -526,6 +530,26 @@ export function planMigration(options: PlanOptions) {
       report('config', code, 1, scope[2], ['recordtype', owner]);
     }
   }
+  // Empty v5 type registries require both sides of every retained form's
+  // workflow. WorkspaceTypesService identifies its record type by name.
+  const requiredTypes = new Set([...Object.keys(data.config.recordtype ?? {}), ...Object.keys(data.config.workflow ?? {})]);
+  for (const id of registeredIds) for (const owner of owners.get(id) ?? []) requiredTypes.add(owner);
+  for (const id of Object.keys(data.config.workspacetype ?? {})) {
+    const name = lookup(effective, ['workspacetype', id, 'name']);
+    if (typeof name === 'string') requiredTypes.add(name);
+  }
+  for (const field of fields) for (const [key, id] of Object.entries(field.references ?? {}))
+    if (fieldReferences[key as keyof typeof fieldReferences] === 'recordtype') requiredTypes.add(id);
+  const owned = structuredClone(data.config);
+  for (const id of requiredTypes) for (const registry of ['recordtype', 'workflow']) {
+    const value = lookup(effective, [registry, id]);
+    if (!object(value) && !(registry === 'workflow' && Array.isArray(value))) {
+      report('config', 'MISSING_V4_' + registry.toUpperCase(), 1, id, [registry, id]);
+      continue;
+    }
+    const entries = owned[registry] ??= dictionary();
+    if (object(entries)) entries[id] = value;
+  }
   const collisionsWithSeeds = reviewLookups(effective, fields, owners, from, inputs, report);
   for (const { form, targetStep, references } of fields) {
     for (const [key, id] of Object.entries(references ?? {})) {
@@ -568,7 +592,7 @@ export function planMigration(options: PlanOptions) {
       .map(({ file, line, kind }) => ({ file, line, kind }));
     // ReportsService.bootstrapData reads JSON files. There is no reports config shim.
     const seed = seedTarget(registry, id);
-    if (seed) {
+    if (seed && (lookup(owned, scope) !== undefined || consumers.length)) {
       report('config', 'BOOTSTRAP_SEED_COLLISION', 1, seed, scope);
       collisionsWithSeeds.add(seed);
     }
@@ -587,6 +611,7 @@ export function planMigration(options: PlanOptions) {
     }
   }
   const targets = new Set(data.contributions.map(c => c.target).filter((t): t is string => !!t));
+  for (const key of ['recordtype', 'workflow']) if (object(owned[key])) targets.add('src/config/' + key + '.ts');
   for (const [sourcePath, destinations] of Object.entries(configMoves)) {
     const parts = sourcePath.split('.');
     if (!destinations || !object(data.config[parts[0]]) || lookup(data.config, parts) === undefined) continue;
@@ -771,6 +796,34 @@ export function planMigration(options: PlanOptions) {
   if (!data.staticEntry) report(data.entryFile!, 'UNSUPPORTED_ENTRY');
   if (!/^[\w@./-]+$/.test(hookName)) report('package.json', 'INVALID_HOOK_NAME');
   for (const input of inputs) if (input.excluded === 'symlink or special file') report(input.file, 'UNSAFE_SOURCE');
+  // Keep snapshot evidence in the report. Only providers of selected
+  // definitions, their imports and relevant environment overrides block.
+  const baseDependencies = new Set<string>();
+  const relevant = (scope: string[]) => {
+    if (!scope.length) return true;
+    if (scope[0] === 'form' && scope[1] === 'forms') return selected.has(scope[2]);
+    if (scope[0] === 'forms') return selected.has(scope[1]);
+    if (['recordtype','workflow'].includes(scope[0]) && scope[1]) return requiredTypes.has(scope[1]);
+    if (replacements.some(path => overlaps(path, scope))) return true;
+    if (lookup(owned, scope) !== undefined) return true;
+    return keyedRegistries.some(registry => {
+      const parts = registry.split('.');
+      return scope.length > parts.length && overlaps(parts, scope) && lookup(owned, scope.slice(0,parts.length+1)) !== undefined;
+    });
+  };
+  for (const registration of registrations) for (const file of registration.dependencies) baseDependencies.add(file);
+  if (snapshot) for (const item of snapshot.contributions) {
+    if (!item.paths?.some(relevant) && !Object.hasOwn(owned, item.subject)) continue;
+    for (const file of dependenciesOf(item.file, snapshot.imports)) baseDependencies.add('base/' + file);
+  }
+  for (const finding of findings) {
+    if (finding.code === 'OVERRIDE_FLIPPED') continue;
+    if (finding.file.startsWith('base/') && !baseDependencies.has(finding.file) &&
+        !Object.hasOwn(owned, path.basename(finding.file, path.extname(finding.file)))) finding.informational = true;
+    if (finding.file === 'config' && finding.scope && !relevant(finding.scope) &&
+        lookup(effective, [finding.scope[0]]) !== undefined && !Object.hasOwn(data.config, finding.scope[0]))
+      finding.informational = true;
+  }
   // Hash ownership, excluding the back-reference to the preceding plan.
   const manifestHash = hash(json(manifest ? { ...manifest, planHash: undefined } : null));
   const plan = { version: 2, destinationHash, decisionPath, envPath, snapshot: options.v4BaseVersion, overrides,
@@ -782,7 +835,7 @@ export function planMigration(options: PlanOptions) {
     'Review base dependencies and secrets first, then resolve config, form and runtime findings.',
     'The config group publishes configuration, forms, package metadata, registrations and their tests together.',
     'Custom code, runtime comparisons, existing records and operational readiness remain unverified.',
-    ...findings.map(f => '- ' + f.code + ' ' + f.file + ':' + f.line + ' ' + (f.subject ?? '')),
+    ...findings.map(f => '- ' + (f.informational ? '[stock only] ' : '') + f.code + ' ' + f.file + ':' + f.line + ' ' + (f.subject ?? '')),
     '## Proposed files', ...operations.map(o => '- ' + o.group + ' ' + o.action + ' ' + o.file),
     '## Contributions', ...contributions.map(c => '- ' + c.id + ' ' + c.file + ':' + c.line + ' ' + c.subject + ' ' + c.action + ' ' + (c.registration ?? '')),
     '## Configuration registrations', ...configRegistrations.map(r =>
@@ -814,6 +867,6 @@ export function planMigration(options: PlanOptions) {
     'Example decision with a manual target', json({ id: contributions[0].id, evidence: contributions[0].evidence,
       choice: { action: 'manual', target: 'src/index.ts' } }),
     'Available config keys', registry.join(', '), ''].join('\n');
-  return { plan, markdown, production: data.production, baseRules, effective, owned: data.config, choices: parsed.data.decisions, reports: { 'plan.json': json(plan), 'plan.md': markdown,
+  return { plan, markdown, production: data.production, baseRules, effective, owned, choices: parsed.data.decisions, reports: { 'plan.json': json(plan), 'plan.md': markdown,
     'decisions.schema.json': json(z.toJSONSchema(schema)), 'decisions.md': guide, ...(!exists ? { 'decisions.json': json(empty) } : {}) } };
 }

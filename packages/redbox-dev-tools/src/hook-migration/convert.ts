@@ -40,6 +40,7 @@ export function blockers({ plan, choices, production }: Review, scoped: boolean)
   const issues = plan.findings
     .filter(
       f =>
+        !f.informational &&
         !informational.includes(f.code) &&
         !(scoped && independent.has(f.file) && !f.scope && !['SECRET_REVIEW', 'UNSAFE_SOURCE'].includes(f.code))
     )
