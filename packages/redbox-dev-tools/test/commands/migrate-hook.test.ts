@@ -732,4 +732,62 @@ describe('migrate-hook plan', function () {
       assert(!read().some(f => f.code === 'DYNAMIC_WRITE'));
     });
   }
+
+  it('retains selector references and checks them against the effective registries', () => {
+    write('old/index.js', 'module.exports={};');
+    write('old/config/form.js', `exports.form={forms:{selector:{fields:[{definition:{fields:[
+      {class:'RelatedObjectSelector',definition:{name:'parent',recordType:'parentType',formId:'parentForm',
+        subscribe:{event:{recordType:'ignore'}}}}
+    ]}}]}}};`);
+    const { plan } = planMigration({ ...options(), v4Base: undefined });
+    const selector = plan.fields.find(f => f.component === 'RelatedObjectSelector')!;
+    assert.equal(selector.recordType, 'parentType');
+    assert.equal(selector.references?.formId, 'parentForm');
+    const form = plan.contributions.find(c => c.subject === 'form')!;
+    assert(form.reasons.includes('MISSING_V4_RECORDTYPE'));
+    assert(form.reasons.includes('MISSING_V4_FORM'));
+    assert(!plan.findings.some(f => f.subject === 'ignore'));
+    write('base/config/parent.js', "exports.recordtype={parentType:{packageType:'parent'}};exports.form={forms:{parentForm:{fields:[]}}};");
+    assert(!planMigration(options()).plan.findings.some(f => ['parentType','parentForm'].includes(f.subject!)));
+  });
+
+  it('uses destructured config paths for direct and lodash reads', () => {
+    write('old/index.js', `
+      const {form}=sails.config;
+      const {config:{auth:authentication}}=sails;
+      const alias=authentication;
+      function read(){ return form.forms['default-1.0-draft']; }
+      _.get(alias,'default.oidc');
+      _.has(form.forms,['draft']);
+      _.result(authentication,['default','saml']);
+    `);
+    const missing = () => planMigration(options()).plan.findings.filter(f => f.code === 'MISSING_V4_DEPENDENCY').map(f => f.subject);
+    assert.deepEqual(missing(), ['form.forms["default-1.0-draft"]','auth.default.oidc','auth.default.saml']);
+    write('base/config/refs.js', "exports.form={forms:{'default-1.0-draft':{fields:[]}}};exports.auth={default:{oidc:false,saml:true}};");
+    assert.deepEqual(missing(), []);
+  });
+
+  for (const edit of ["_delete:['publication.queued']", "_dontMerge:['publication'],publication:{draft:{starting:true,form:'submission'}}"]) {
+    it('checks inherited submission targets affected by ' + edit, () => {
+      write('old/index.js', 'module.exports={};');
+      write('base/config/publication.js', `
+        exports.recordtype={publication:{packageType:'publication'}};
+        exports.workflow={publication:{draft:{starting:true,form:'submission'},queued:{form:'queue'}}};
+        exports.form={forms:{submission:{fields:[{class:'SaveButton',definition:{targetStep:'queued'}}]},queue:{fields:[]}}};`);
+      write('old/config/rdmp-workflow.js', 'exports.workflow={' + edit + '};');
+      const { plan } = planMigration(options());
+      assert(plan.registrations.some(r => r.id === 'submission'));
+      assert(plan.findings.some(f => f.subject === 'queued' && f.code === 'MISSING_V4_STAGE'));
+      assert(plan.contributions.find(c => c.subject === 'workflow')!.reasons.includes('MISSING_V4_STAGE'));
+    });
+  }
+
+  it('attributes inherited workflows omitted by whole-registry replacement', () => {
+    write('old/index.js', 'module.exports={};');
+    write('base/config/workflow.js', "exports.workflow={publication:{draft:{starting:true,form:'draft'}}};");
+    write('old/config/rdmp-workflow.js', "exports.workflow={_dontMerge:['workflow']};");
+    const { plan } = planMigration(options());
+    assert(plan.findings.some(f => f.code === 'MISSING_V4_WORKFLOW' && f.subject === 'publication'));
+    assert(plan.contributions.find(c => c.subject === 'workflow')!.reasons.includes('MISSING_V4_WORKFLOW'));
+  });
 });

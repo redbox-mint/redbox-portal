@@ -4,7 +4,7 @@ import * as path from 'node:path';
 import { toPath } from 'lodash';
 import { z } from 'zod';
 import { builtInForms, checkReferences, Contribution, discover, fieldsOf, Finding, registryKeys, registryVersion, Report } from './discovery';
-import { hasStage, transitionForms } from './references';
+import { fieldReferences, hasStage, transitionForms } from './references';
 import { hash, inventory, json, readJson, safePath, separate } from './files';
 import { comparison, dictionary, lookup, mergeV4, object, visitValues } from './static-config';
 import { isExactVersion, renderArchetype, resolveHookVersions, starterFile, starterHashes } from '../templates/hook-archetype';
@@ -191,13 +191,28 @@ export function planMigration(options: PlanOptions) {
     if (!/^sails_[\w]+$/.test(name)) throw Error('Expected sails_* names only, without values');
     checkOverride('config', name.slice(6).split('__'));
   }
+  // Replacing the entire registry also affects IDs omitted from the hook.
+  if (object(effective.workflow)) for (const item of data.contributions) {
+    if (!item.replacedPaths?.some(parts => parts.length === 1 && parts[0] === 'workflow')) continue;
+    for (const id of Object.keys(effective.workflow)) {
+      if (!item.paths?.some(parts => parts[1] === id)) item.paths?.push(['workflow', id]);
+    }
+  }
   // Replay the individual files against the base. Directives have already been consumed in data.config.
   for (const layer of data.layers) mergeV4(effective, layer);
   for (const finding of findings.filter(f => f.code === 'V4_DEPENDENCY')) {
     const current = lookup(effective, toPath(finding.subject!));
     if (current === undefined) report(finding.file, 'MISSING_V4_DEPENDENCY', finding.line, finding.subject);
   }
-  checkReferences(effective, to, destinations, report, data.config);
+  // A directive can be the only mention of an inherited workflow. Its ID
+  // disappears from the merged hook layer, but still owns the affected forms.
+  const ownedWorkflows = Object.assign(dictionary(), data.config.workflow);
+  for (const item of data.contributions) {
+    for (const [registry, id] of item.paths ?? []) {
+      if (registry === 'workflow' && id && !Object.hasOwn(ownedWorkflows, id)) ownedWorkflows[id] = dictionary();
+    }
+  }
+  checkReferences(effective, to, destinations, report, { ...data.config, workflow: ownedWorkflows });
   const owners = new Map<string, Set<string>>();
   function own(form: string, owner: string) {
     const types = owners.get(form) ?? new Set<string>();
@@ -206,7 +221,7 @@ export function planMigration(options: PlanOptions) {
   }
   const required = new Map<string, string[]>();
   const ownedTypes = new Set<string>();
-  for (const registry of [data.config.recordtype, data.config.workflow]) {
+  for (const registry of [data.config.recordtype, ownedWorkflows]) {
     if (object(registry)) for (const name of Object.keys(registry)) ownedTypes.add(name);
   }
   visitValues(effective.workflow, (keys, value) => {
@@ -251,7 +266,19 @@ export function planMigration(options: PlanOptions) {
   }
   const registeredIds = new Set(registrations.map(r => r.id));
   const fields = fieldsOf(effective).filter(field => registeredIds.has(field.form));
-  for (const { form, targetStep } of fields) {
+  for (const { form, targetStep, references } of fields) {
+    for (const [key, id] of Object.entries(references ?? {})) {
+      const registry = fieldReferences[key as keyof typeof fieldReferences];
+      const present = registry === 'recordtype' ? object(lookup(effective.recordtype, [id]))
+        : builtInForms.has(id) || object(lookup(effectiveForms, [id]));
+      if (present) continue;
+      const code = 'MISSING_V4_' + registry.toUpperCase();
+      report('config', code, 1, id, ['form', 'forms', form]);
+      for (const owner of owners.get(form) ?? []) {
+        report('config', code, 1, id, ['workflow', owner]);
+        report('config', code, 1, id, ['recordtype', owner]);
+      }
+    }
     if (!targetStep) continue;
     const workflows = owners.get(form);
     if (!workflows?.size) {

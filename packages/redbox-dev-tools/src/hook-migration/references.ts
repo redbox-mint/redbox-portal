@@ -43,6 +43,22 @@ for (const prefix of ['workflow.*.*', 'workflow.*.*.config']) {
   for (const key of ['form', 'formId', 'formName']) references.push({ path: prefix + '.' + key, registry: 'form' });
 }
 
+// Field references are read only from structural controls. Event bindings can
+// contain similarly named keys that do not select a record type or a form.
+export const fieldReferences = {
+  recordType: 'recordtype', sourceRecordType: 'recordtype', targetRecordType: 'recordtype',
+  form: 'form', formId: 'form', formName: 'form', targetForm: 'form',
+} as const;
+
+export function fieldLinks(definition: Config) {
+  const links: Partial<Record<keyof typeof fieldReferences, string>> = {};
+  for (const key of Object.keys(fieldReferences) as (keyof typeof fieldReferences)[]) {
+    const value = definition[key];
+    if (typeof value === 'string' && value) links[key] = value;
+  }
+  return links;
+}
+
 const rules = references.map(rule => ({ ...rule, parts: rule.path.split('.') }));
 
 function matches(parts: string[], keys: string[]) {

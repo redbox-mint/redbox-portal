@@ -11,14 +11,21 @@ interface Write {
   mutator: boolean;
 }
 
-const cache = new WeakMap<ts.SourceFile, Write[]>();
+type ConfigPath = (string | undefined)[];
+interface Analysis {
+  writes: Write[];
+  configPaths: (expr: ts.Expression) => ConfigPath[];
+}
+const cache = new WeakMap<ts.SourceFile, Analysis>();
+export function writesOf(ast: ts.SourceFile) { return analyze(ast).writes; }
+export function configPaths(expr: ts.Expression) { return analyze(expr.getSourceFile()).configPaths(expr); }
 export const configReaders = new Set(['_.get', '_.has', '_.result']);
 const pure = new Set(['require', 'Array.isArray', 'Object.keys', '_.cloneDeep', '_.concat', '_.clone', ...configReaders]);
 
 // Index every possible source before resolving writes. Branches, destructuring
 // and aliases can share a root even when no single literal initializer exists.
 // Union possible bindings conservatively rather than executing control flow.
-export function writesOf(ast: ts.SourceFile) {
+function analyze(ast: ts.SourceFile): Analysis {
   const cached = cache.get(ast);
   if (cached) return cached;
   const sources = new Map<string, { value: ts.Expression; path: string[] }[]>();
@@ -48,25 +55,44 @@ export function writesOf(ast: ts.SourceFile) {
       }
     } else if (ts.isSpreadElement(name)) bind(name.expression, value, path);
   }
-  function record(node: ts.Node, targets: ts.Expression[], mutator = false, fields = false) {
-    const write: Write = { node, arrays: new Set(), names: new Set(), imports: new Set(), config: new Set(), fields, mutator };
-    writes.push(write);
-    // Only the first two segments are needed to identify sails.config's registry.
+  // Resolve the same property paths for both readers and writers. Only writes
+  // need to follow objects passed through calls or embedded in containers.
+  function resolve(targets: ts.Expression[], write?: Write) {
+    const pathsFound: ConfigPath[] = [];
     const seen = new Map<ts.Node, Set<string>>();
-    function trace(expr: ts.Expression, path: string[] = []) {
-      const key = JSON.stringify(path.slice(0, 2));
+    const active = new Set<ts.Expression>();
+    function trace(expr: ts.Expression, path: ConfigPath = []) {
+      if (active.has(expr)) return;
+      active.add(expr);
+      follow(expr, path);
+      active.delete(expr);
+    }
+    function follow(expr: ts.Expression, path: ConfigPath = []) {
+      const key = JSON.stringify(write ? path.slice(0, 2) : path);
       const paths = seen.get(expr) ?? new Set<string>();
       if (paths.has(key)) return;
       paths.add(key);
       seen.set(expr, paths);
       if (ts.isIdentifier(expr)) {
-        if (expr.text === 'sails' && path[0] === 'config') write.config.add(path[1] ?? '');
-        write.names.add(expr.text);
+        if (expr.text === 'sails' && path[0] === 'config') {
+          pathsFound.push(path.slice(1));
+          write?.config.add(path[1] ?? '');
+        }
+        write?.names.add(expr.text);
         for (const source of sources.get(expr.text) ?? []) trace(source.value, [...source.path, ...path]);
       } else if (ts.isPropertyAccessExpression(expr) || ts.isElementAccessExpression(expr)) {
-        const part = ts.isPropertyAccessExpression(expr) ? expr.name.text : literalText(expr.argumentExpression) ?? '';
+        const part = ts.isPropertyAccessExpression(expr) ? expr.name.text : literalText(expr.argumentExpression);
         trace(expr.expression, [part, ...path]);
-      } else if (ts.isCallExpression(expr)) {
+      } else if (ts.isConditionalExpression(expr)) {
+        trace(expr.whenTrue, path);
+        trace(expr.whenFalse, path);
+      } else if (ts.isBinaryExpression(expr)) {
+        trace(expr.left, path);
+        trace(expr.right, path);
+      } else if (ts.isParenthesizedExpression(expr) || ts.isAsExpression(expr) || ts.isNonNullExpression(expr) ||
+          ts.isSpreadElement(expr) || ts.isAwaitExpression(expr)) trace(expr.expression, path);
+      else if (!write) return;
+      else if (ts.isCallExpression(expr)) {
         if (expr.expression.getText() === 'require' && expr.arguments[0]) {
           const ref = literalText(expr.arguments[0]);
           if (ref) write.imports.add(ref);
@@ -74,12 +100,6 @@ export function writesOf(ast: ts.SourceFile) {
           expr.arguments.forEach(arg => trace(arg));
           if (ts.isPropertyAccessExpression(expr.expression) || ts.isElementAccessExpression(expr.expression)) trace(expr.expression.expression);
         }
-      } else if (ts.isConditionalExpression(expr)) {
-        trace(expr.whenTrue, path);
-        trace(expr.whenFalse, path);
-      } else if (ts.isBinaryExpression(expr)) {
-        trace(expr.left, path);
-        trace(expr.right, path);
       } else if (ts.isArrayLiteralExpression(expr)) {
         write.arrays.add(expr);
         expr.elements.forEach(item => trace(item));
@@ -89,16 +109,20 @@ export function writesOf(ast: ts.SourceFile) {
           if (ts.isShorthandPropertyAssignment(p)) trace(p.name);
           if (ts.isSpreadAssignment(p)) trace(p.expression);
         }
-      } else if (ts.isParenthesizedExpression(expr) || ts.isAsExpression(expr) || ts.isNonNullExpression(expr) ||
-          ts.isSpreadElement(expr) || ts.isAwaitExpression(expr)) trace(expr.expression, path);
-      else if (ts.isStringLiteralLike(expr) && ts.isImportDeclaration(expr.parent)) write.imports.add(expr.text);
+      } else if (ts.isStringLiteralLike(expr) && ts.isImportDeclaration(expr.parent)) write.imports.add(expr.text);
     }
+    for (const target of targets) trace(target);
+    return pathsFound;
+  }
+  function record(node: ts.Node, targets: ts.Expression[], mutator = false, fields = false) {
+    const write: Write = { node, arrays: new Set(), names: new Set(), imports: new Set(), config: new Set(), fields, mutator };
+    writes.push(write);
     pending.push(() => {
       for (const target of targets) {
         const parts = memberPath(target);
         if (!['module', 'exports'].includes(parts[0] ?? '') && parts.some(k => k === 'forms' || k === 'fields')) write.fields = true;
-        trace(target);
       }
+      resolve(targets, write);
     });
   }
   // Destructuring rebinds local names. Only member targets write through
@@ -147,6 +171,7 @@ export function writesOf(ast: ts.SourceFile) {
   }
   visit(ast);
   pending.forEach(resolve => resolve());
-  cache.set(ast, writes);
-  return writes;
+  const analysis: Analysis = { writes, configPaths: expr => resolve([expr]) };
+  cache.set(ast, analysis);
+  return analysis;
 }

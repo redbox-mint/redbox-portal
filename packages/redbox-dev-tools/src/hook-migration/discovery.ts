@@ -2,9 +2,9 @@ import * as ts from 'typescript';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { toPath } from 'lodash';
-import { configReaders, writesOf } from './writes';
+import { configPaths, configReaders, writesOf } from './writes';
 import { literalText, memberPath, resolveLiteral } from './bindings';
-import { checkRegistryReferences } from './references';
+import { checkRegistryReferences, fieldLinks } from './references';
 import { isBuiltin } from 'node:module';
 import { Input, hash, readJson } from './files';
 import { inspect, labels, formGraph, ModuleInfo } from './scanner';
@@ -170,14 +170,14 @@ export function discover(root: string, inputs: Input[], report: Report, base = f
         }
       }
       function dependency(root: ts.Expression, line: number, suffix: (string | undefined)[] = []) {
-        const [global, config, ...prefix] = memberPath(root);
-        if (global !== 'sails' || config !== 'config') return;
-        const keys = [...prefix, ...suffix];
-        if (!keys.length) return;
-        if (keys.includes(undefined)) report(file, 'DYNAMIC_V4_DEPENDENCY', line);
-        else {
-          const subject = keys.map((key, index) => /^[\w$-]+$/.test(key!) ? (index ? '.' : '') + key : '[' + JSON.stringify(key) + ']').join('');
-          report(file, 'V4_DEPENDENCY', line, subject);
+        for (const prefix of configPaths(root)) {
+          const keys = [...prefix, ...suffix];
+          if (!keys.length) continue;
+          if (keys.includes(undefined)) report(file, 'DYNAMIC_V4_DEPENDENCY', line);
+          else {
+            const subject = keys.map((key, index) => /^[\w$-]+$/.test(key!) ? (index ? '.' : '') + key : '[' + JSON.stringify(key) + ']').join('');
+            report(file, 'V4_DEPENDENCY', line, subject);
+          }
         }
       }
       function visit(node: ts.Node) {
@@ -305,9 +305,13 @@ export function discover(root: string, inputs: Input[], report: Report, base = f
           report(file, 'FORM_DEFAULTS_REVIEW');
         }
         const target = forms ? 'src/form-config/index.ts' : valid ? 'src/config/' + key + '.ts' : undefined;
+        const paths = exportPaths(key, exported[key]);
+        if (key === 'workflow') for (const [, id] of replacements.get(key) ?? []) {
+          if (id && !paths.some(parts => parts[1] === id)) paths.push([key, id]);
+        }
         const entry = contributions.find(c => c.file === file)!;
         contributions.push({ ...entry, group: 'config', subject: key, endLine: info ? info.ast.getLineAndCharacterOfPosition(info.ast.end).line + 1 : 1,
-          paths: exportPaths(key, exported[key]), replacedPaths: replacements.get(key), target, registration: forms ? 'FormConfigExports' : valid ? 'registerRedboxConfig' : undefined });
+          paths, replacedPaths: replacements.get(key), target, registration: forms ? 'FormConfigExports' : valid ? 'registerRedboxConfig' : undefined });
       }
       visitValues(exported, (parts, value) => {
         if (['recordValidation.mode', 'enforceFormWritePolicy', 'appmode.refreshConfiguredDefinitions'].some(key => parts.join('.').endsWith(key))) {
@@ -345,6 +349,7 @@ export function discover(root: string, inputs: Input[], report: Report, base = f
 
 export function fieldsOf(config: Config) {
   const fields: { form: string; path?: string; component?: string; shape: string; validators: string[];
+    recordType?: string; references?: ReturnType<typeof fieldLinks>;
     activeValidators?: Record<string, string[]>; requiredIfHasValue?: string[]; targetStep?: string;
     options?: string; mapping: string }[] = [];
   const forms = object(config.form) ? config.form.forms : config.forms;
@@ -362,7 +367,9 @@ export function fieldsOf(config: Config) {
       const rules = Array.isArray(validators) ? validators.map(v => typeof v === 'string' ? v : object(v) && typeof v.name === 'string' ? v.name : 'pending')
         : object(validators) ? Object.keys(validators) : [];
       if (definition.required === true && !rules.includes('required')) rules.push('required');
-      fields.push({ form, path: typeof name === 'string' ? name : undefined, component,
+      const references = fieldLinks(definition);
+      fields.push({ form, recordType: references.recordType, references: Object.keys(references).length ? references : undefined,
+        path: typeof name === 'string' ? name : undefined, component,
         shape: component?.startsWith('Repeatable') ? 'array' : /^(TextField|TextArea)$/.test(component ?? '') ? 'string' : 'unknown',
         validators: rules,
         activeValidators: object(definition.activeValidators) ? Object.fromEntries(
