@@ -1,6 +1,6 @@
 import { verifyPathRules } from './path-rules';
 import { firstValueFrom, of } from 'rxjs';
-import type { Runtime } from './convert';
+import type { Review, Runtime } from './convert';
 import type { Config } from './static-config';
 
 export class Blocked extends Error {}
@@ -59,7 +59,13 @@ let running = false;
 // Exercise fresh-install service validation and model callbacks on the actual
 // merged registrations. Never load bootstrap files, open a datastore, or run
 // hook code while the temporary Sails globals are installed.
-export async function verifyBootstrap(core: Runtime, config: Config, merged: Record<string, any>, forms: Row) {
+export async function verifyBootstrap(
+  core: Runtime,
+  baseRules: Review['baseRules'],
+  config: Config,
+  merged: Record<string, any>,
+  forms: Row
+) {
   if (running) throw new Blocked('BOOTSTRAP_BUSY');
   const models = Object.fromEntries(Object.values(core.WaterlineModels).map(model => [model.identity, model]));
   const select = (key: string) =>
@@ -114,9 +120,10 @@ export async function verifyBootstrap(core: Runtime, config: Config, merged: Rec
     const rules = (config.auth as Config | undefined)?.rules;
     if (rules !== undefined) {
       scope = 'auth.rules';
-      if (!Array.isArray(rules)) throw Error('Invalid rules');
+      if (!Array.isArray(rules) || (baseRules !== undefined && !Array.isArray(baseRules))) throw Error('Invalid rules');
       await verifyPathRules(
         core,
+        (baseRules ?? []) as unknown as typeof core.Config.auth.rules,
         rules as unknown as typeof core.Config.auth.rules,
         merged.auth.rules,
         merged.auth.roles.map((role: { name: string }) => role.name),

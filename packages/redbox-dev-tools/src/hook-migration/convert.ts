@@ -50,6 +50,8 @@ export function blockers({ plan, choices, production }: Review, scoped: boolean)
     ...plan.registrations.flatMap(r => r.dependencies),
     'package.json',
     'Dockerfile',
+    '.nvmrc',
+    'package-lock.json',
   ]);
   for (const c of plan.contributions) {
     if (covered.has(c.file)) continue;
@@ -533,7 +535,7 @@ export async function convert(review: Review) {
   }
   if (forms.size) files.set('src/form-config/_helpers.ts', core.migrationHelperSource);
   await verifyForms(core, emitted, merged);
-  await verifyBootstrap(core, config, merged, emitted);
+  await verifyBootstrap(core, review.baseRules, config, merged, emitted);
   visitValues({ config, forms: emitted } as unknown as Config, (keys, value) => {
     if (legacyTemplate(keys.slice(1), value)) throw new Blocked('LEGACY_TEMPLATE_REVIEW');
     if (

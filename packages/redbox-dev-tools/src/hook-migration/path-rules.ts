@@ -61,12 +61,14 @@ function probes(patterns: Pattern[]) {
 
 export async function verifyPathRules(
   core: Runtime,
+  baseline: Grant[],
   expected: Grant[],
   actual: Grant[],
   roles: string[],
   brand: Brand,
   install: (key: string, value: unknown) => void
 ) {
+  const stock = baseline.map(pattern);
   const legacy = expected.map(pattern);
   const current = actual.map(pattern);
   if (!legacy.length || !roles.length || [...legacy, ...current].some(({ rule }) => !roles.includes(rule.role)))
@@ -90,20 +92,32 @@ export async function verifyPathRules(
   const service = new core.PathRulesService.Services.PathRules();
   await firstValueFrom(service.loadRules());
   let conflict = false;
-  for (const path of probes([...legacy, ...current])) {
+  for (const path of probes([...stock, ...legacy, ...current])) {
     const segments = path.slice(1).split('/');
-    const matches = legacy.filter(
-      ({ parts, wildcard }) =>
-        (parts.length === segments.length || (wildcard && segments.length > parts.length)) &&
-        parts.every((part, i) => part.startsWith(':') || part === segments[i])
-    );
-    if (!matches.length) continue; // v5-only routes retain their core policy
+    const matching = (patterns: Pattern[]) =>
+      patterns.filter(
+        ({ parts, wildcard }) =>
+          (parts.length === segments.length || (wildcard && segments.length > parts.length)) &&
+          parts.every((part, i) => part.startsWith(':') || part === segments[i])
+      );
+    const matches = matching(legacy);
+    const before = matching(stock);
+    if (!matches.length && !before.length) continue;
+    if (!matches.length) throw Error('Removed protected path');
     const candidates = service.getRulesFromPath(path, brand);
     if (!candidates) throw Error('Unprotected path');
     for (const role of roles) {
       const grants = matches.filter(({ rule }) => rule.role === role);
       const write = grants.some(({ rule }) => rule.can_update === true);
       const read = write || grants.some(({ rule }) => rule.can_read === true);
+      // Compare only hook-owned changes. A newly protected path changes
+      // access for every role because v4 allows requests with no matching rule.
+      if (before.length) {
+        const original = before.filter(({ rule }) => rule.role === role);
+        const wasWrite = original.some(({ rule }) => rule.can_update === true);
+        const wasRead = wasWrite || original.some(({ rule }) => rule.can_read === true);
+        if (read === wasRead && write === wasWrite) continue;
+      }
       const user = [{ id: role }];
       const v5Read = service.canRead(candidates, user, brand.name);
       const v5Write = service.canWrite(candidates, user, brand.name);

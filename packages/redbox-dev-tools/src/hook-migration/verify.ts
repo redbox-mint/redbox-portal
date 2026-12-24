@@ -221,7 +221,7 @@ export async function verify(file: string, scoped: boolean, integration: boolean
     const core: Runtime = require('@researchdatabox/redbox-core');
     const merged = verifyConfig(core, review, config);
     await verifyForms(core, forms, merged);
-    await verifyBootstrap(core, config, merged, forms);
+    await verifyBootstrap(core, review.baseRules, config, merged, forms);
     verifyPackage(to, build);
     if (integration) {
       const project = 'migration-' + randomUUID();

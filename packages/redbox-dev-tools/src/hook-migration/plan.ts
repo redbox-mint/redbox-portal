@@ -137,8 +137,28 @@ export function planMigration(options: PlanOptions) {
   if (registryVersion !== coreVersion) report('package.json', 'CORE_REGISTRY_VERSION_MISMATCH');
   const hookName = source.sails.hookName || implicitHookName(source.name);
   if (hookName !== (target.sails.hookName || implicitHookName(target.name))) report('package.json', 'HOOK_NAME_CHANGE');
-  const expected = starterHashes(renderArchetype({ cwd: to, packageName: target.name, hookName: target.sails.hookName,
-    description: target.description, coreVersion }));
+  const scaffold = renderArchetype({ cwd: to, packageName: target.name, hookName: target.sails.hookName,
+    description: target.description, coreVersion });
+  const expected = starterHashes(scaffold);
+  if (inputs.some(i => i.file === '.nvmrc' && i.hash)) {
+    const version = fs.readFileSync(path.join(from, '.nvmrc'), 'utf8').trim().replace(/^v/, '');
+    if (!version || version !== scaffold.get('.nvmrc')?.toString().trim().replace(/^v/, '')) report('.nvmrc', 'NODE_VERSION_REVIEW');
+  }
+  if (inputs.some(i => i.file === 'package-lock.json' && i.hash)) {
+    // npm install in the new scaffold resolves its own pinned dependencies.
+    // Only a dependency-free lock matching the old manifest is disposable.
+    const lock = readJson(path.join(from, 'package-lock.json'));
+    const root = lock?.packages?.[''];
+    const empty = (value: unknown) => value === undefined ||
+      (value !== null && typeof value === 'object' && !Array.isArray(value) && Object.keys(value).length === 0);
+    const sections = ['dependencies', 'devDependencies', 'optionalDependencies', 'peerDependencies'];
+    const matches = (item: typeof source) => item?.name === source.name && item.version === source.version &&
+      sections.every(key => empty(item[key]));
+    if (!matches(lock) || !sections.every(key => empty(source[key])) ||
+        !(lock.lockfileVersion === 1 && !lock.packages ||
+          ([2, 3].includes(lock.lockfileVersion) && matches(root) && Object.keys(lock.packages).length === 1)))
+      report('package-lock.json', 'LOCKFILE_REVIEW');
+  }
   const recorded = destinations.some(i => i.file === starterFile && i.hash) ? readJson(path.join(to, starterFile)) : undefined;
   const data = discover(from, inputs, report);
   const accesses = [...data.accesses];
@@ -256,6 +276,8 @@ export function planMigration(options: PlanOptions) {
   if (!baseVersion?.startsWith('4.') || image !== baseVersion) {
     checkArrayOverlays(data.config, image, replacements, report);
   }
+  // Capture the matching v4 snapshot before mergeV4 applies hook edits by index.
+  const baseRules = structuredClone(lookup(effective, ['auth', 'rules']));
   // Replay the individual files against the base. Directives have already been consumed in data.config.
   for (const layer of data.layers) mergeV4(effective, layer);
   // An endpoint and its options can come from different merged layers.
@@ -795,6 +817,6 @@ export function planMigration(options: PlanOptions) {
     'Example decision with a manual target', json({ id: contributions[0].id, evidence: contributions[0].evidence,
       choice: { action: 'manual', target: 'src/index.ts' } }),
     'Available config keys', registry.join(', '), ''].join('\n');
-  return { plan, markdown, production: data.production, effective, owned: data.config, choices: parsed.data.decisions, reports: { 'plan.json': json(plan), 'plan.md': markdown,
+  return { plan, markdown, production: data.production, baseRules, effective, owned: data.config, choices: parsed.data.decisions, reports: { 'plan.json': json(plan), 'plan.md': markdown,
     'decisions.schema.json': json(z.toJSONSchema(schema)), 'decisions.md': guide, ...(!exists ? { 'decisions.json': json(empty) } : {}) } };
 }

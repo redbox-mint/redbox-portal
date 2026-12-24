@@ -237,7 +237,6 @@ export function discover(root: string, inputs: Input[], report: Report, base = f
     function add(subject: string, line = 1, endLine = line, target?: string, registration?: string) {
       contributions.push({ file, group, subject, line, endLine, target, registration, dependencies: [] });
     }
-    if (file === '.nvmrc' && fs.readFileSync(path.join(root, file), 'utf8').trim().replace(/^v/, '').split('.')[0] !== '24') report(file, 'NODE_VERSION_REVIEW');
     if (file.startsWith('views/emailTemplates/')) add('email template');
     if (/^(?:assets\/)?locales\//.test(file)) add('legacy translation');
     if (group === 'unclassified') report(file, 'UNCLASSIFIED_FILE');

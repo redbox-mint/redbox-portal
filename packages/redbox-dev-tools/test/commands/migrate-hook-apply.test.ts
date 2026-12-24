@@ -785,6 +785,59 @@ describe('migrate-hook publication', function () {
     assert(fs.existsSync(file('new/src/api/controllers/ExampleController.ts')));
   });
 
+  it('compares only hook changes against all 34 v4.6.1 stock path rules', async () => {
+    const rules = readJson(path.join(__dirname, '../resources/hook-migration/v4.6.1-auth-rules.json'));
+    assert.equal(rules.length, 34);
+    fs.writeFileSync(file('base/config/auth.js'), 'exports.auth=' + JSON.stringify({ rules }) + ';');
+    const extra = { role: 'Researcher', path: '/:branding/:portal/client(/*)', can_read: true };
+    for (const auth of [{ loginPath: 'client/login' }, { rules }, { rules: [...rules, extra] }]) {
+      fs.writeFileSync(file('old/config/auth.js'), 'exports.auth=' + JSON.stringify(auth) + ';');
+      plan();
+      await apply(planFile(), true, false);
+    }
+    const changed = rules.map((rule: { path: string }) =>
+      rule.path.endsWith('/user/find(/*)') ? { ...rule, role: 'Librarians' } : rule
+    );
+    fs.writeFileSync(file('old/config/auth.js'), 'exports.auth=' + JSON.stringify({ rules: changed }) + ';');
+    plan();
+    await assert.rejects(apply(planFile(), true, false), /BOOTSTRAP_REVIEW auth.rules/);
+  });
+
+  it('covers matching scaffold Node and empty npm lock metadata, blocking version and dependency drift', async () => {
+    const install = spawnSync(
+      'npm',
+      ['install', '--package-lock-only', '--ignore-scripts', '--offline', '--no-audit'],
+      {
+        cwd: file('old'),
+        encoding: 'utf8',
+        timeout: 20000,
+        env: { ...process.env, npm_config_cache: file('cache') },
+      }
+    );
+    assert.equal(install.status, 0, install.stderr);
+    const pin = fs.readFileSync(file('new/.nvmrc'), 'utf8');
+    fs.writeFileSync(file('old/.nvmrc'), pin);
+    const lock = file('old/package-lock.json');
+    const original = readJson(lock);
+    plan();
+    await apply(planFile(), true, false);
+    assert.equal(fs.readFileSync(file('new/.nvmrc'), 'utf8'), pin);
+    assert(!fs.existsSync(file('new/package-lock.json')));
+    assert.deepEqual(readJson(lock), original);
+    fs.writeFileSync(file('old/.nvmrc'), '24.0.0');
+    plan();
+    await assert.rejects(apply(planFile(), true, false), /NODE_VERSION_REVIEW/);
+    fs.writeFileSync(file('old/.nvmrc'), pin);
+    for (const changed of [
+      { ...original, version: '2.0.0' },
+      { ...original, packages: { ...original.packages, 'node_modules/extra': { version: '1.0.0' } } },
+    ]) {
+      fs.writeFileSync(lock, json(changed));
+      plan();
+      await assert.rejects(apply(planFile(), true, false), /LOCKFILE_REVIEW/);
+    }
+  });
+
   it('blocks inherited read and write grants absent from the effective v4 policy', async () => {
     const userFind = '/:branding/:portal/user/find(/*)';
     const base = { path: userFind, role: 'Researcher', can_read: true };

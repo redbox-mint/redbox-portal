@@ -489,9 +489,15 @@ do not test filesystem permissions or migrate existing attachments.
   also flags long, high-entropy query values on external URLs, even under
   unfamiliar names. Runtime placeholders, UUIDs and structured search expressions
   are excluded from entropy scoring. Use private deployment configuration for secrets.
+* The scaffold supplies its own Node pin. For `NODE_VERSION_REVIEW`, check the
+  exact version in the source `.nvmrc` against the scaffold. An empty npm lock
+  matching the legacy manifest stays in the v4 tree. Running `npm install`
+  in v5 generates the target lock from its own dependencies. For
+  `LOCKFILE_REVIEW`, inspect dependency entries and package version drift.
 * For `BOOTSTRAP_REVIEW auth.rules`, compare the effective v4 grants with the
-  inherited v5 policy. Verification checks read and write decisions for each
-  role on matching paths. Resolve conflicting grants before publishing.
+  inherited v5 policy. Verification checks read and write decisions changed by
+  the hook relative to the matching v4 base snapshot. For newly protected
+  paths it checks every role. Resolve conflicting grants before publishing.
   Replacing the whole list can remove protections for new v5 routes. Existing
   database rules still require a separate upgrade review.
 * For `BOOTSTRAP_REVIEW`, inspect the reported seed in the merged configuration.
