@@ -125,26 +125,41 @@ describe('PathRulesService', function() {
       } }));
     });
 
-    for (const state of ['missing', 'disabled']) {
-      it(`preserves a ${state} Librarian record grant through migration and bootstrap`, async function() {
-        const migration = require('../../../../api/migrations/20261224T000000-core-path-rules');
-        const recordPath = rows[0].path;
-        if (state === 'missing') rows.shift();
-        else rows[0].can_update = false;
-        const roles = [librarian, researcher];
-        const models = {
-          role: { find: async () => roles.map(role => ({ ...role, branding: brand.id })) },
-          pathrule: {
-            find: async () => rows.map(row => ({ ...row, role: row.role.id, branding: brand.id })),
-            create: async (row: { role: string }) => rows.push({ ...row, branding: brand, role: roles.find(role => role.id === row.role) }),
-          },
-        };
-        await migration.up({ context: { models } });
-        await firstValueFrom(service.bootstrap(null, roles));
-        expect(rows.some(row => row.role.id === librarian.id && row.path === metadataPath)).to.equal(false);
-        const records = rows.filter(row => row.role.id === librarian.id && row.path === recordPath);
-        expect(records.map(row => row.can_update)).to.deep.equal(state === 'missing' ? [] : [false]);
-      });
+    const states = ['missing', 'disabled', 'custom', 'enabled'];
+    for (const record of states) {
+      for (const metadata of states) {
+        it(`preserves bootstrap evidence with ${record} Librarian record and ${metadata} Researcher metadata grants`, async function() {
+          const migration = require('../../../../api/migrations/20261224T000000-core-path-rules');
+          const recordPath = rows[0].path;
+          const roles = [librarian, researcher];
+          rows = rows.flatMap((row, index) => {
+            const state = index === 0 ? record : metadata;
+            if (state === 'missing') return [];
+            if (state === 'disabled') row.can_update = false;
+            if (state === 'custom') row.custom = 'operator policy';
+            return [row];
+          });
+          // This is an upgrade even when neither grant existed.
+          rows.push({ path: '/unrelated', branding: brand, role: researcher, can_read: true });
+          const evidence = () => rows.filter(row => row.path === metadataPath ||
+            (row.role.id === librarian.id && row.path === recordPath));
+          const before = structuredClone(evidence());
+          const models = {
+            role: { find: async () => roles.map(role => ({ ...role, branding: brand.id })) },
+            pathrule: {
+              find: async () => rows.map(row => ({ ...row, role: row.role.id, branding: brand.id })),
+              create: async (row: { role: string }) => rows.push({ ...row, branding: brand, role: roles.find(role => role.id === row.role) }),
+            },
+          };
+          await migration.up({ context: { models } });
+          expect(evidence()).to.deep.equal(before);
+          await firstValueFrom(service.bootstrap(null, roles));
+          if (record === 'enabled' && metadata === 'enabled') {
+            before.push({ path: metadataPath, branding: brand, role: librarian, can_update: true });
+          }
+          expect(evidence()).to.deep.equal(before);
+        });
+      }
     }
 
     it('repairs the stock upgrade once and reloads authorization without changing existing rules', async function() {

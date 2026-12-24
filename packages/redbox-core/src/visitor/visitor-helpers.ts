@@ -30,8 +30,10 @@ function checkOfflineReferences(form: FormConfigFrame, inventory: NonNullable<Mi
   function visit(value: unknown) {
     if (!value || typeof value !== 'object' || seen.has(value)) return;
     seen.add(value);
-    if ('vocabRef' in value && value.vocabRef && !inventory.vocabRefs.has(String(value.vocabRef))) {
-      throw new Error(`Unknown vocabulary: ${value.vocabRef}`);
+    const vocabRef = 'vocabRef' in value ? value.vocabRef : undefined;
+    if (vocabRef || ('sourceType' in value && value.sourceType === 'vocabulary')) {
+      const id = typeof vocabRef === 'string' ? vocabRef.trim() : '';
+      if (!id || !inventory.vocabRefs.has(id)) throw new Error(`Unknown vocabulary: ${id}`);
     }
     if ('sourceType' in value && value.sourceType === 'namedQuery') {
       const id = 'queryId' in value ? String(value.queryId ?? '').trim() : '';

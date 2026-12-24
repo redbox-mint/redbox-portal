@@ -70,6 +70,23 @@ describe('offline form configuration verification', () => {
     assert.equal(result.componentDefinitions[0].component.class, 'TypeaheadInputComponent');
     assert.ok(warnings.some(message => message.includes('compatibility is unverified in offline config tooling')));
   });
+  it('requires a nonempty known vocabulary for migrated typeaheads', async () => {
+    const offline = { vocabRefs: new Set<string>(), queryIds: new Set<string>() };
+    for (const vocabRef of [undefined, '   ', 'people']) {
+      const migrated = await new MigrationV4ToV5FormConfigVisitor(logger).start({
+        data: { name: 'v4-vocabulary', fields: [{
+          class: 'VocabField', compClass: 'VocabFieldComponent',
+          definition: { name: 'party', sourceType: 'vocabulary', vocabRef },
+        }] },
+      });
+      await assert.rejects(migrateFormConfigVerify(migrated, logger, { offline }), /Unknown vocabulary/);
+      if (vocabRef === 'people') {
+        offline.vocabRefs.add('people');
+        await migrateFormConfigVerify(migrated, logger, { offline });
+      }
+    }
+  });
+
   it('verifies the real v4 query-vocabulary migration without runtime globals', async () => {
     const migrated = await new MigrationV4ToV5FormConfigVisitor(logger).start({
       data: {

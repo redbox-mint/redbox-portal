@@ -15,10 +15,11 @@ module.exports = {
       if (!branding) continue;
       for (const rule of auth.rules) {
         if (rule.role !== name) continue;
-        // Bootstrap requires an existing record grant before repairing the
-        // Librarian metadata policy. Preserve its evidence of operator intent.
-        if (name === 'Librarians' && (rule.path === '/:branding/:portal/record(/*)' ||
-            rule.path === '/:branding/:portal/recordmeta(/*)')) continue;
+        // Leave all evidence used by repairLibrarianMetadataDefault untouched.
+        // Even a different role's metadata grant changes the bootstrap decision.
+        const path = normalizeRulePath(rule.path);
+        if (path.includes('recordmeta') || (name === 'Librarians' &&
+            (path === '/:branding/:portal/record(/*)' || (!rule.can_read && !rule.can_update)))) continue;
         const key = keyFor(branding, id, rule.path);
         if (keys.has(key)) continue;
         await pathrule.create({ ...rule, branding, role: id });
