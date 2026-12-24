@@ -3,12 +3,13 @@ import { randomUUID } from 'node:crypto';
 import * as path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { isEqual } from 'lodash';
+import * as ts from 'typescript';
 import { checkHookDependencies } from '../hook-dependencies';
 import { isExactVersion } from '../templates/hook-archetype';
 import { checkSummary, reviewed } from './apply';
 import { Blocked, blockers, convert, verifyConfig, Runtime, verifyForms } from './convert';
 import { hash, inventory, readJson, safePath } from './files';
-import { credentialUrl, sensitive } from './static-config';
+import { credentialPath, credentialUrl, sensitive } from './static-config';
 import { lockPath } from './transaction';
 
 function npm(cwd: string, args: string[], project?: string) {
@@ -28,6 +29,28 @@ function npm(cwd: string, args: string[], project?: string) {
   return result.stdout;
 }
 
+// Decode escaped property names and values in both named and default
+// exports without evaluating any JavaScript from the target package.
+function checkPackedConfig(name: string, source: string) {
+  const module = /^dist\/config\/([^/]+)\.js$/.exec(name);
+  if (!module) return;
+  function inspect(node: ts.Node, keys: string[]) {
+    if (ts.isPropertyAssignment(node)) {
+      const key = ts.isComputedPropertyName(node.name) ? node.name.expression : node.name;
+      if (!ts.isIdentifier(key) && !ts.isStringLiteralLike(key) && !ts.isNumericLiteral(key))
+        throw new Blocked('PACKAGE_CONFIG_REVIEW ' + name);
+      keys = [...keys, key.text];
+      if (credentialPath(keys)) throw new Blocked('PACKAGE_SECRET_REVIEW ' + name);
+    }
+    if (ts.isStringLiteralLike(node)) {
+      if (credentialUrl(node.text)) throw new Blocked('PACKAGE_SECRET_REVIEW ' + name);
+      if (node.text.includes('<%')) throw new Blocked('LEGACY_TEMPLATE_REVIEW ' + name);
+    }
+    ts.forEachChild(node, child => inspect(child, keys));
+  }
+  inspect(ts.createSourceFile(name, source, ts.ScriptTarget.Latest, false, ts.ScriptKind.JS), [module[1]]);
+}
+
 function packedFiles(root: string) {
   const [pack] = JSON.parse(npm(root, ['pack', '--dry-run', '--ignore-scripts', '--json']));
   const names: string[] = pack.files.map((entry: { path: string }) => entry.path);
@@ -43,6 +66,7 @@ function packedFiles(root: string) {
   for (const name of names) {
     // Scan every shipped extension, including source maps and custom assets.
     const source = fs.readFileSync(safePath(path.join(root, name)), 'utf8');
+    checkPackedConfig(name, source);
     if (
       credentialUrl(source) ||
       /BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY/.test(source) ||

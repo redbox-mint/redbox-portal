@@ -6,7 +6,7 @@ import { migrateHookDependencyContract } from '../hook-dependencies';
 import { hash, json, readJson } from './files';
 import { planMigration } from './plan';
 import { seeds } from './seed-inventory';
-import { Config, dictionary, lookup, object, visitValues, sensitive, credentialUrl, headerPath } from './static-config';
+import { Config, dictionary, lookup, object, visitValues, credentialUrl, credentialPath } from './static-config';
 
 export type Review = ReturnType<typeof planMigration>;
 export type Runtime = typeof import('@researchdatabox/redbox-core');
@@ -331,10 +331,11 @@ export async function convert(review: Review) {
   if (forms.size) files.set('src/form-config/_helpers.ts', core.migrationHelperSource);
   await verifyForms(core, emitted, merged);
   visitValues({ config, forms: emitted } as unknown as Config, (keys, value) => {
+    if (typeof value === 'string' && value.includes('<%')) throw new Blocked('LEGACY_TEMPLATE_REVIEW');
     if (
       credentialUrl(value) ||
-      headerPath(keys) ||
-      keys.some(k => sensitive.test(k) || ['__proto__', 'constructor', 'prototype'].includes(k))
+      credentialPath(keys) ||
+      keys.some(k => ['__proto__', 'constructor', 'prototype'].includes(k))
     ) {
       throw new Blocked('UNSAFE_CONFIGURATION');
     }

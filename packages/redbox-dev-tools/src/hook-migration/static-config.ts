@@ -28,7 +28,7 @@ export function literals(root: string, files: Set<string>, modules: Map<string, 
       const value = readJson(path.join(root, file));
       visitValues(value, (keys, child) => {
         if (unsafe.has(keys.at(-1)!)) throw Error('Unsafe JSON configuration key');
-        if (credentialUrl(child) || headerPath(keys)) issue(file, 'SECRET_REVIEW', 1);
+        if (credentialUrl(child) || credentialPath(keys)) issue(file, 'SECRET_REVIEW', 1);
         if (object(child)) Object.setPrototypeOf(child, null);
       });
       cache.set(file, value);
@@ -210,24 +210,35 @@ export function mergeV4(base: Config, source: Config, replaced?: (path: string[]
 
 export const sensitive = /password|secret|token|(?:api|private|access)[_-]?key|(?:pw|pwd|pass|passphrase)$|credential/i;
 export const credentialHeader = /^(?:(?:proxy[-_]?)?authorization|(?:set[-_]?)?cookie2?|x[-_]?api[-_]?key)$/i;
+function sensitiveParameter(key: string) {
+  return sensitive.test(key) || /^(?:key|sig|signature|x-amz-signature|x-goog-signature)$/i.test(key);
+}
+
 // Workflow authorization contains role lists, not HTTP credentials.
-export function headerPath(keys: string[]) {
-  return keys.some((key, i) => i > 0 && /headers$/i.test(keys[i - 1]) && credentialHeader.test(key));
+export function credentialPath(keys: string[]) {
+  return keys.some((key, i) => sensitive.test(key) ||
+    (i > 0 && /headers$/i.test(keys[i - 1]) && credentialHeader.test(key)) ||
+    // External vocabulary options become URL parameters. Other config uses
+    // ordinary "key" fields for identifiers.
+    (i >= 4 && keys[i - 4] === 'vocab' && keys[i - 3] === 'external' &&
+      keys[i - 1] === 'options' && sensitiveParameter(key)));
 }
 // URLSearchParams decodes escaped parameter names before applying the same
 // credential policy used for object keys. Never include the URL in diagnostics.
 export function credentialUrl(value: Value) {
   if (typeof value !== 'string') return false;
   if (/[a-z][a-z0-9+.\-]*:\/\/[^\s/?#@:]*:[^\s/?#@]+@/i.test(value)) return true;
-  for (const match of value.matchAll(/\?([^\s#"'<>]+)/g)) {
-    for (const key of new URLSearchParams(match[1]).keys()) if (sensitive.test(key) || /^(?:key|sig|signature|x-amz-signature|x-goog-signature)$/i.test(key)) return true;
+  // A template expression can contain whitespace even inside a URL.
+  const normalized = value.replace(/\$\{[^{}]*\}/g, expression => expression.replace(/\s/g, ''));
+  for (const match of normalized.matchAll(/\?([^\s#"'<>]+)/g)) {
+    for (const key of new URLSearchParams(match[1]).keys()) if (sensitiveParameter(key)) return true;
   }
   return false;
 }
 export function comparison(config: Config) {
   const known: Record<string, string> = Object.create(null);
   visitValues(config, (keys, value) => {
-    if (value !== undefined && (!value || typeof value !== 'object') && !credentialUrl(value) && !headerPath(keys) && !keys.some(k => sensitive.test(k))) {
+    if (value !== undefined && (!value || typeof value !== 'object') && !credentialUrl(value) && !credentialPath(keys)) {
       known[keys.join('.')] = hash(JSON.stringify(value));
     }
   });

@@ -92,7 +92,7 @@ describe('migrate-hook publication', function () {
     fs.writeFileSync(file('new/assets/client.pem'), 'private');
     assert.throws(check, /PACKAGE_CONTENTS/);
     fs.unlinkSync(file('new/assets/client.pem'));
-    fs.writeFileSync(file('new/assets/places.txt'), 'https://places/?input=${query}&key=FAKE');
+    fs.writeFileSync(file('new/assets/places.txt'), 'https://places/?input=${ query }&key=FAKE');
     assert.throws(check, /PACKAGE_SECRET_REVIEW/);
     fs.unlinkSync(file('new/assets/places.txt'));
     fs.mkdirSync(file('new/dist'));
@@ -102,6 +102,19 @@ describe('migrate-hook publication', function () {
     fs.writeFileSync(file('new/dist/index.js'), 'edited');
     assert.throws(check, /STALE_DIST/);
     assert.equal(fs.readFileSync(file('new/dist/index.js'), 'utf8'), 'edited');
+  });
+
+  it('scans provider options and escaped nested keys in packed configuration', () => {
+    fs.cpSync(file('new'), file('clean'), { recursive: true });
+    fs.mkdirSync(file('new/dist/config'), { recursive: true });
+    for (const source of [
+      'exports.default = {external:{places:{options:{key:"FAKE"}}}};',
+      'exports.default = {external:{places:{options:{signature:"FAKE"}}}};',
+      'exports.default = {nested:[{"api\\u004bey":"FAKE"}]};',
+    ]) {
+      fs.writeFileSync(file('new/dist/config/vocab.js'), source);
+      assert.throws(() => verifyPackage(file('new'), file('clean')), /PACKAGE_SECRET_REVIEW/);
+    }
   });
 
   it('registers legacy queries at the loader read path and rejects direct keys', async () => {
@@ -120,11 +133,33 @@ describe('migrate-hook publication', function () {
   it('blocks URL credentials before publishing and redacts the plan', async () => {
     fs.writeFileSync(
       file('old/config/places.js'),
-      "exports.vocab={external:{places:{method:'get',url:'https://places/?input=${query}&key=FAKE'}}};"
+      "exports.vocab={external:{places:{method:'get',url:'https://places/?input=${ query }&key=FAKE'}}};"
     );
     assert(!JSON.stringify(plan()).includes('FAKE'));
     await assert.rejects(apply(planFile(), false, false), /SECRET_REVIEW/);
     assert(!fs.existsSync(file('new/src/config/vocab.ts')));
+  });
+
+  it('blocks credential-bearing external provider options during discovery', async () => {
+    fs.writeFileSync(
+      file('old/config/places.js'),
+      "exports.vocab={external:{places:{method:'get',url:'https://places/',options:{key:'FAKE'}}}};"
+    );
+    const result = plan();
+    assert(result.findings.some(f => f.code === 'SECRET_REVIEW' && f.file === 'config/places.js'));
+    assert(!result.knownConfig['vocab.external.places.options.key']);
+    await assert.rejects(apply(planFile(), false, false), /SECRET_REVIEW/);
+    assert(!fs.existsSync(file('new/src/config/vocab.ts')));
+  });
+
+  it('blocks unconverted dashboard templates before publication', async () => {
+    fs.writeFileSync(
+      file('old/config/dashboard.js'),
+      "exports.dashboardtype={client:{formatRules:{filterBy:{}},tableConfig:{rowTemplate:'<%= metadata.title %>'}}};"
+    );
+    plan();
+    await assert.rejects(apply(planFile(), false, false), /LEGACY_TEMPLATE_REVIEW/);
+    assert(!fs.existsSync(file('new/src/config/dashboardtype.ts')));
   });
 
   it('renders simple record templates and resolves hook-owned database lookups', async () => {

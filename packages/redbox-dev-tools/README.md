@@ -462,7 +462,10 @@ Test actual save permissions and production startup separately.
 #### Troubleshooting and history
 
 * For `SECRET_REVIEW`, remove credentials from configuration and URLs before
-  migration. Supply them through private deployment configuration.
+  migration. External vocabulary provider options are sent as URL parameters,
+  so keep API keys out of those options too. Use private deployment configuration.
+* For `LEGACY_TEMPLATE_REVIEW`, port remaining lodash or EJS templates manually.
+  Dashboard templates containing `<%` cannot be published as Handlebars.
 * For `NAMED_QUERY_TEMPLATE_REVIEW`, inspect each mapping and parameter template.
   Simple paths such as `<%= record.metadata.title %>` become Handlebars expressions.
   Functions and other executable expressions need manual conversion.
