@@ -2,6 +2,14 @@ import type { Command } from 'commander';
 import type { PlanOptions } from '../hook-migration/plan';
 import { publish } from '../hook-migration/files';
 
+// Core imports can log after the command resolves. Keep the original writer
+// for the result alone and route diagnostics to stderr until the CLI exits.
+function resultWriter(json?: boolean) {
+  const write = process.stdout.write.bind(process.stdout);
+  if (json) process.stdout.write = process.stderr.write.bind(process.stderr);
+  return write;
+}
+
 export function registerHookMigration(program: Command) {
   const migration = program.command('migrate-hook').description('Plan, apply and verify a static v4 hook migration');
   migration
@@ -16,11 +24,12 @@ export function registerHookMigration(program: Command) {
     .option('--env-names <path>', 'Whitespace-separated sails_* names only')
     .option('--json', 'Print the plan as JSON')
     .action((options: PlanOptions & { json?: boolean }) => {
+      const write = resultWriter(options.json);
       try {
         const { planMigration }: typeof import('../hook-migration/plan') = require('../hook-migration/plan');
         const result = planMigration(options);
         if (!program.opts().dryRun) publish(result.plan.out, result.reports);
-        process.stdout.write(options.json ? result.reports['plan.json'] : result.markdown);
+        write(options.json ? result.reports['plan.json'] : result.markdown);
       } catch (error) {
         console.error(error instanceof Error ? error.message : 'Planning failed');
         process.exitCode = 1;
@@ -41,6 +50,7 @@ export function registerHookMigration(program: Command) {
       .option('--only <groups...>', 'Select the config group (includes linked forms and packaging)')
       .option('--json', 'Print machine-readable check status')
       .action(async (options: { plan: string; only?: string[]; json?: boolean; integration?: boolean }) => {
+        const write = resultWriter(options.json);
         const { Blocked }: typeof import('../hook-migration/convert') = require('../hook-migration/convert');
         const dryRun = !!program.opts().dryRun;
         const result = {
@@ -92,7 +102,7 @@ export function registerHookMigration(program: Command) {
         } finally {
           Object.assign(console, original);
         }
-        process.stdout.write(
+        write(
           options.json
             ? JSON.stringify(result) + '\n'
             : Object.entries(result)

@@ -597,7 +597,7 @@ describe('migrate-hook publication', function () {
     }
   });
 
-  it('applies stock Mongo storage with the packed CLI and only its declared dependencies', function () {
+  it('applies stock Mongo storage with the packed CLI and keeps plan, apply and verify stdout valid JSON', function () {
     this.timeout(120000);
     const tools = path.resolve(__dirname, '../..');
     const install = file('isolated');
@@ -631,11 +631,31 @@ describe('migrate-hook publication', function () {
       const packed = Module.createRequire(__dirname + '/package/dist/cli.js');
       require('node:assert').throws(() => packed.resolve('@researchdatabox/sails-hook-redbox-storage-mongo'), /Cannot find module/);
       packed('./hook-migration/discovery').registryVersion = '5.1.2';
+      process.once('beforeExit', () => {
+        console.log('late log');
+        console.info('late info');
+        console.debug('late debug');
+        process.stdout.write('late write');
+      });
     `);
     fs.writeFileSync(file('old/config/storage.js'), "module.exports.storage={serviceName:'mongostorageservice'};");
     const cli = ['-r', file('isolate.cjs'), 'node_modules/.bin/redbox-dev-tools', 'migrate-hook'];
-    run(process.execPath, [...cli, 'plan', '--from', file('old'), '--to', file('new'), '--out', file('review'), '--v4-base', file('base')]);
-    run(process.execPath, [...cli, 'apply', '--plan', planFile()]);
+    function jsonCommand(args: string[], status = 0) {
+      const result = spawnSync(process.execPath, [...cli, ...args, '--json'], { cwd: install, encoding: 'utf8', timeout: 45000 });
+      assert.equal(result.status, status, result.stderr + result.stdout);
+      const output = JSON.parse(result.stdout);
+      for (const message of ['late log', 'late info', 'late debug', 'late write']) assert(result.stderr.includes(message));
+      return output;
+    }
+    const planned = jsonCommand(['plan', '--from', file('old'), '--to', file('new'), '--out', file('review'), '--v4-base', file('base')]);
+    assert.deepEqual(planned, readJson(planFile()));
+    assert.deepEqual(jsonCommand(['apply', '--plan', planFile()]).applied, ['config']);
+    // The isolated scaffold has no installed dependencies. Even a blocked
+    // verification must produce one complete, machine-readable result.
+    const verified = jsonCommand(['verify', '--plan', planFile()], 2);
+    assert.equal(verified.operation, 'verify');
+    assert.equal(verified.hook, 'failed');
+    assert.match(verified.issues[0], /Install @researchdatabox/);
     assert.match(fs.readFileSync(file('new/src/config/storage.ts'), 'utf8'), /mongostorageservice/);
   });
 
