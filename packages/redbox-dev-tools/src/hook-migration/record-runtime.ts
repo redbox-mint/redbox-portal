@@ -150,7 +150,8 @@ export function missingOperations(
   steps: Record<string, any>,
   forms: Record<string, any>,
   typeOperations: Record<string, any>,
-  cases: RuntimeSamples['cases']
+  cases: RuntimeSamples['cases'],
+  transitions?: Record<string, Record<string, unknown>>
 ) {
   const probes = cases.filter(c => c.type === type);
   const missing = new Set<string>();
@@ -164,6 +165,9 @@ export function missingOperations(
       requireProbe(from, value.config.operation || undefined, value.config.targetStep || undefined);
     for (const child of Object.values(value)) buttons(child, from);
   }
+  for (const [from, targets] of Object.entries(transitions ?? {}))
+    for (const to of Object.keys(targets))
+      if (!probes.some(c => c.from === from && c.to === to)) requireProbe(from, undefined, to);
   const declared = new Set<string>();
   for (const [step, stage] of Object.entries(steps)) {
     const form = forms[stage.config?.form];

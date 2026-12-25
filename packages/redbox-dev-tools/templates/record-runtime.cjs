@@ -53,6 +53,9 @@ async function coverage({ records, cases }) {
     const definition = await firstValueFrom(RecordTypesService.get(brand, type));
     const steps = await firstValueFrom(WorkflowStepsService.getAllForRecordTypeIncludingHidden(definition));
     assert(steps.length);
+    const guards = definition.workflowGuards?.transitions;
+    for (const [from, targets] of Object.entries(guards ?? {}))
+      for (const to of Object.keys(targets)) assert(probes.some(p => p.from === from && p.to === to));
     for (const step of steps) {
       const from = step.name;
       assert.equal(!!step.starting, !!sails.config.workflow[type][from].starting);
@@ -86,12 +89,13 @@ async function coverage({ records, cases }) {
           if (!declared[name]?.allowedTargetSteps?.length) assert(sources.some(p => p.operation === name && !p.to));
         }
       }
-      // An unrestricted operation on a single-step type has no other
-      // source step. Discovery alone does not exclude self-transitions.
-      if (steps.length === 1) continue;
+      // Core discovery checks target policies, but has no source guard map.
+      // A base save with unrestricted targets does not declare a reverse edge.
+      if (!steps.some(source => source.name !== from && (!guards || guards[source.name]?.[from]))) continue;
       const transitions = await discover('transition', from);
       const incoming = probes.filter(p => p.to === from);
-      for (const op of transitions) assert(incoming.some(p => p.operation === op.name));
+      for (const op of transitions)
+        if (declared[op.name]?.allowedTargetSteps?.includes(from)) assert(incoming.some(p => p.operation === op.name));
       for (const p of incoming) {
         if (!p.operation) continue;
         assert(transitions.some(op => op.name === p.operation));
@@ -104,27 +108,42 @@ async function coverage({ records, cases }) {
   }
 }
 
-function browser(brand, type, user, body, { operation, to }, oid) {
+async function browser(brand, type, user, body, { operation, to }, oid) {
   const { Controllers } = require('@researchdatabox/redbox-core/dist/controllers/RecordController');
   const controller = Object.create(Controllers.Record.prototype);
   controller.recordsService = RecordsService;
   controller.getApiVersion = () => '2.0';
-  const params = oid ? { oid } : { recordType: type };
-  const query = { ...(operation ? { operation } : {}), ...(to ? { targetStep: to } : {}) };
-  const req = {
-    body: structuredClone(body),
-    user,
-    session: { branding: brand.name },
-    headers: {},
-    params,
-    query,
-    param: key => params[key] ?? query[key],
+  const call = (method, params, query, headers = {}) =>
+    new Promise((resolve, reject) => {
+      const req = {
+        body: method === 'getForm' ? {} : structuredClone(body),
+        user,
+        session: { branding: brand.name, portal: 'main' },
+        options: { locals: { portal: 'main' } },
+        headers,
+        params,
+        query,
+        param: key => params[key] ?? query[key],
+      };
+      controller.sendResp = (_req, _res, envelope) => resolve(envelope);
+      Promise.resolve(controller[method](req, {})).catch(reject);
+    });
+  const opened = await call('getForm', { name: type, oid }, { edit: 'true', rowEdits: 'true' });
+  const { formFingerprint, entityTag, formName } = opened.meta ?? {};
+  const headers = {
+    ...(formFingerprint ? { 'x-redbox-form-fingerprint': formFingerprint } : {}),
+    ...(entityTag ? { 'if-match': entityTag } : {}),
   };
-  // create() returns before createInternal finishes. Await the response itself.
-  return new Promise((resolve, reject) => {
-    controller.sendResp = (_req, _res, envelope) => resolve(envelope);
-    Promise.resolve(oid ? controller.update(req, {}) : controller.create(req, {})).catch(reject);
-  });
+  return call(
+    oid ? 'update' : 'create',
+    oid ? { oid } : { recordType: type },
+    {
+      ...(oid ? { formSave: 'true', formName } : {}),
+      ...(operation ? { operation } : {}),
+      ...(to ? { targetStep: to } : {}),
+    },
+    headers
+  );
 }
 
 async function validation(candidate, from, write, role) {
@@ -265,7 +284,10 @@ async function exerciseProbes({ records, cases }) {
         const other = actor(denied);
         const canEdit = RecordsService.hasEditAccess(brand, other, other.roles, await read());
         const response = await save(other, metadata);
-        if (write.operation || write.to || (!operation && !to) || !canEdit) assert.equal(response.status, 403);
+        const guard = definition.workflowGuards?.saves?.[from] ?? true;
+        const maySave = guard === true || guard.roles.includes(denied);
+        if (write.operation || write.to || (!operation && !to) || !canEdit || !maySave)
+          assert.equal(response.status, 403);
         else saved(response);
         await check(from);
         const rejected = await save(user, { ...metadata, [invalid]: '' });

@@ -7,6 +7,29 @@ const path = require('node:path');
 async function inside() {
   const { lift, exercise, exerciseProbes, diagnose } = require('./runtime.cjs');
   await lift();
+  // Run the current migration verifier against this portal's native datastore.
+  const { verifyResults } = require('./proof-core/loader/ConsumerResults');
+  const db = sails.models.record.getDatastore().manager;
+  const branding = String(BrandingService.getDefault().id);
+  const { query } = require('./data-record-v4.json');
+  query.queryParams.title.required = true;
+  const row = {
+    ...query,
+    branding,
+    name: 'listDRRecords',
+    sort: '',
+    ...Object.fromEntries(['queryParams', 'mongoQuery', 'resultObjectMapping'].map(k => [k, JSON.stringify(query[k])])),
+  };
+  const to = ['dataRecord', 'draft', 'dataRecord-1.0-draft'];
+  await db.collection('queryproof').insertOne({
+    redboxOid: 'required-title',
+    metadata: { title: 'Synthetic' },
+    workflow: { stage: to[1] },
+    metaMetadata: { type: to[0], brandId: branding, form: to[2] },
+    dateCreated: '2020-01-01T00:00:00.000Z',
+    lastSaveDate: '2020-01-01T00:00:00.000Z',
+  });
+  await verifyResults(db, 'queryproof', row, row, [], [{ to, from: to, moves: [] }], db.collection('priorproof'));
   const probe = {
     type: 'rdmp',
     from: 'draft',
@@ -49,7 +72,35 @@ async function inside() {
   for (const r of shared.filter(r => r.type === 'single'))
     r.snapshot.authorization = { editRoles: ['Researcher', 'Admin'], viewRoles: ['Researcher', 'Admin'] };
   await assert.rejects(exercise({ records: shared, cases: [...cases, approve] }));
-  await exercise({ records: shared, cases: [...cases, approve, create] });
+  const all = { records: shared, cases: [...cases, approve, create, { ...probe, to: undefined, operation: 'save' }] };
+  const transitions = { draft: { review: true }, review: { final: true } };
+  await RecordType.update({ name: 'rdmp' }).set({
+    workflowGuards: { transitions, initialStages: ['draft', 'review'] },
+  });
+  await RecordType.update({ name: 'single' }).set({ concurrentModification: { mode: 'strict' } });
+  await exercise(all);
+  await RecordType.update({ name: 'single' }).set({ workflowGuards: { saves: { draft: { roles: ['Admin'] } } } });
+  await exerciseProbes({ records: shared, cases: [approve] });
+  await RecordType.update({ name: 'single' }).set({
+    workflowGuards: {},
+    concurrentModification: { mode: 'last-write-wins' },
+  });
+  await RecordType.update({ name: 'rdmp' }).set({
+    workflowGuards: { transitions: { ...transitions, review: { final: true, draft: { roles: ['Admin'] } } } },
+  });
+  await assert.rejects(exercise(all), /probes.some/);
+  const reverse = {
+    ...probe,
+    from: 'review',
+    to: 'draft',
+    operation: undefined,
+    allowed: 'Admin',
+    denied: 'Researcher',
+  };
+  const editors = structuredClone(shared);
+  for (const r of editors.filter(r => r.step === 'review'))
+    r.snapshot.authorization = { editRoles: ['Researcher', 'Admin'], viewRoles: ['Researcher', 'Admin'] };
+  await exercise({ records: editors, cases: [...all.cases, reverse] });
   await RecordType.update({ name: 'rdmp' }).set({ workflowGuards: { initialStages: ['draft'] } });
   await assert.rejects(exerciseProbes({ records, cases: [probe] }), e => e.actual === 403 && e.expected === 'saved');
   await RecordType.update({ name: 'rdmp' }).set({ workflowGuards: { initialStages: ['draft', 'review'] } });
@@ -163,6 +214,7 @@ if (process.argv[2] === 'prepare') {
   t.enforceFormWritePolicy = true;
   for (const form of [draft, review]) form.metadataWritePolicy = { reserved: { readOnly: true } };
   for (const form of [draft, review]) for (const op of Object.values(form.validationOperations ?? {})) delete op.roles;
+  draft.validationOperations = { save: { enabledValidationGroups: ['all'] } };
   const final = JSON.parse(JSON.stringify(review).replaceAll('review', 'final'));
   const single = {
     ...draft,
@@ -198,11 +250,34 @@ else {
   const runtime = require('../../dist/hook-migration/record-runtime');
   try {
     fs.copyFileSync(path.resolve(__dirname, '../../templates/record-runtime.cjs'), path.join(root, 'runtime.cjs'));
+    fs.copyFileSync(require.resolve('./data-record-v4.json'), path.join(root, 'data-record-v4.json'));
+    fs.mkdirSync(path.join(root, 'loader'));
+    fs.mkdirSync(path.join(root, 'services'));
+    for (const name of ['NamedQueryService', 'ReportsService'])
+      fs.writeFileSync(
+        path.join(root, 'services', name + '.js'),
+        "module.exports = require('@researchdatabox/redbox-core/dist/services/" + name + "');"
+      );
+    for (const name of [
+      'ConsumerResults',
+      'ConsumerPaths',
+      'ConsumerOutput',
+      'V4ReportRenderer',
+      'V4NamedQuery',
+      'V4Waterline',
+      'LegacyTemplate',
+    ])
+      fs.copyFileSync(
+        require.resolve('@researchdatabox/redbox-core/dist/loader/' + name),
+        path.join(root, 'loader', name + '.js')
+      );
     fs.copyFileSync(__filename, path.join(root, 'proof.cjs'));
     fs.writeFileSync(
       path.join(root, 'Dockerfile'),
       `FROM ${image}
-COPY runtime.cjs proof.cjs ./
+COPY runtime.cjs proof.cjs data-record-v4.json ./
+COPY loader ./proof-core/loader
+COPY services ./proof-core/services
 RUN node proof.cjs prepare && LOAD_DEFAULT_FORMS=false NODE_ENV=production node -e "require('@researchdatabox/redbox-core').generateAllShims(process.cwd(),{forceRegenerate:true}).then(()=>process.exit(0)).catch(()=>process.exit(1))"
 `
     );

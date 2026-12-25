@@ -340,6 +340,12 @@ describe('runtime operation coverage', () => {
     assert.equal(missingOperations('rdmp', steps, linked, {}, [draft]).length, 1);
     assert.deepEqual(missingOperations('rdmp', steps, linked, {}, [submit]), []);
   });
+  it('requires guarded pairs even without a button or named operation', () => {
+    const guards = { draft: { review: true }, review: { draft: { roles: ['Admin'] } } };
+    const reverse = { ...review, to: 'draft', operation: undefined };
+    assert.equal(missingOperations('rdmp', steps, forms, {}, [draft, review], guards).length, 1);
+    assert.deepEqual(missingOperations('rdmp', steps, forms, {}, [draft, review, reverse], guards), []);
+  });
   it('accepts an update-only probe and stock dotted form IDs', () => {
     const update = { ...draft, to: undefined, operation: 'update' };
     assert.deepEqual(missingOperations('rdmp', { draft: steps.draft }, { draft: {} }, {}, [update]), []);
@@ -366,8 +372,8 @@ describe('runtime operation coverage', () => {
   it('uses the browser entry points for all saves, including first-save transitions', () => {
     const source = readFileSync(join(__dirname, '../../templates/record-runtime.cjs'), 'utf8');
     assert.doesNotMatch(source, /RecordsService\.(?:create|updateMeta)\(/);
-    assert.match(source, /controller\.create\(/);
-    assert.match(source, /controller\.update\(/);
+    assert.match(source, /'getForm'/);
+    assert.match(source, /oid \? 'update' : 'create'/);
     assert.match(source, /targetStep: to/);
   });
 });

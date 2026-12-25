@@ -527,6 +527,10 @@ Use `"actorSource":"creator"` or `"actorSource":"firstEditor"` in a probe to
 give its isolated allowed actor each sample's `metaMetadata.createdBy` or
 first `authorization.edit` username. Missing identities fail verification.
 The rehearsal calls the browser controller for creates, updates and transitions.
+Before each mutation it opens the form and sends the returned fingerprint and
+entity tag. Offline bootstrap cannot establish native MongoDB index readiness
+for source-configured strict concurrency and blocks with `BOOTSTRAP_REVIEW recordtype`.
+Persisted strict policies are checked by the lifted portal.
 On a starting form it submits each button both before and after the first save.
 Check that the destination is an allowed initial stage when creating directly
 there. A restricted operation needs a denied role outside its role list even
@@ -757,6 +761,9 @@ The probe requires an active starting-step sample. It checks creation, no-edit s
 outcomes. Successful transitions include the configured destination JSON-LD
 context when enabled. No-edit saves require exact equality. The probe first checks that clearing the selected text field passes the
 target schema. The server must then return a blocking validation error.
+Include each source and destination pair declared in `workflowGuards.transitions`.
+Omit `operation` for an unnamed transition. Save guards apply independently
+of edit access on ordinary saves.
 Supply a probe for each source step with its own editor and locked field, and one for every linked transition and each named save operation.
 The shape report lists uncovered operations in `missingProbes`. Provide active
 and deleted samples at each probe's source step. To exercise an update without
@@ -947,7 +954,9 @@ do not test filesystem permissions or migrate existing attachments.
   the search contract before retrying. Search values stay out of diagnostics.
   Inspect omitted reports for `${...}` or `<%= ... %>` and review the query's
   type, package, form and stage together. Confirm a populated record matches
-  each affected brand and context with the query's default parameters.
+  each affected brand and context with the query's default parameters or
+  a complete set of required filters. Verification binds required values from
+  the same restored row when testing optional filters.
   For `UNKNOWN_POPULATED_FIELD` inspect the private export locally. The
   migration leaves that document unchanged. Resume after resolving the rule.
 * For `RECORD_PORTAL_BUILD_FAILED` check the image and package versions.

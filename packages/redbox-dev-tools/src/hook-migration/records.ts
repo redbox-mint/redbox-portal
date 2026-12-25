@@ -477,7 +477,8 @@ export async function recordEvidence(
           merged.workflow[type],
           forms,
           merged.recordtype?.[type]?.recordValidation?.operations,
-          runtime.cases
+          runtime.cases,
+          merged.recordtype?.[type]?.workflowGuards?.transitions
         )
       );
     }
