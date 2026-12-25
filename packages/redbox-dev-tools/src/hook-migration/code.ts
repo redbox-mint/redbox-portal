@@ -1,4 +1,4 @@
-import { asyncBootstrap, defaultExport, credentialInCode, implemented, publicMethods } from './port-checks';
+import { asyncLifecycle, defaultExport, credentialInCode, implemented, publicMethods } from './port-checks';
 import * as ts from 'typescript';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
@@ -225,7 +225,7 @@ export function planCode(
       }
       if (
         !exp ||
-        (kind === 'Bootstrap' && !asyncBootstrap(exp)) ||
+        (kind === 'Bootstrap' && !asyncLifecycle(exp, 0)) ||
         (['Services', 'Controllers', 'WebserviceControllers'].includes(kind) && !provider.methods.length) ||
         (kind === 'Models' && (!ts.isObjectLiteralExpression(exp) || !exp.properties.length)) ||
         (['Policies', 'Helper'].includes(kind) && !implemented(exp))
@@ -282,7 +282,7 @@ export function planCode(
       );
       if (credentialInCode(source)) report(port, 'SECRET_REVIEW');
       const exp = defaultExport(source);
-      if (!exp || !implemented(exp)) report(port, 'PORT_EXPORT_REVIEW');
+      if (!exp || !asyncLifecycle(exp, 1) || !implemented(exp)) report(port, 'PORT_EXPORT_REVIEW');
       providers.push({
         file: entry,
         target: port,

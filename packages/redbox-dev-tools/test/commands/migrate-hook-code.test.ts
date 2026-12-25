@@ -1,3 +1,5 @@
+import * as ts from 'typescript';
+import { publicMethods } from '../../src/hook-migration/port-checks';
 import { verifyServiceRuntime } from '../../src/hook-migration/service-runtime';
 import { strict as assert } from 'node:assert';
 import * as fs from 'node:fs';
@@ -218,6 +220,10 @@ describe('migrate-hook code and lifecycle', function () {
     write('old/' + source, 'module.exports={run(id){return {id, info:{...id}}}};');
     for (const dir of ['clean', 'actual']) write(dir + '/package.json', json({ name: 'sample', version: '1.0.0' }));
     for (const expression of [
+      "'Basic ' + Buffer.from('client:private-value').toString('base64')",
+      "btoa('client:private-value')",
+      "encodeURIComponent(process.env.KEY ?? 'private-value')",
+      "`Basic ${btoa('private-value')}`",
       "process.env.CLIENT_API_KEY || 'private-value'",
       "process.env.CLIENT_API_KEY ?? 'private-value'",
       "enabled ? sails.config.token : 'private-value'",
@@ -232,7 +238,7 @@ describe('migrate-hook code and lifecycle', function () {
       assert.throws(() => verifyPackage(file('actual'), file('clean')), /PACKAGE_SECRET_REVIEW/);
     }
     const body =
-      "function headers(token){ return {headers:{Authorization:'Bearer ' + process.env.CLIENT_API_KEY,'x-api-key':token},apiKey:sails.config.apiKey}; }";
+      "function headers(token){ return {headers:{Authorization:'Bearer ' + process.env.CLIENT_API_KEY,'x-api-key':encodeURIComponent(token),'Proxy-Authorization':'Basic ' + Buffer.from(token).toString('base64')},apiKey:sails.config.apiKey}; }";
     write(
       'new/' + target,
       body.replace('token)', 'token:string)') + ' export default {run(){return headers(process.env.X!)}};'
@@ -241,6 +247,63 @@ describe('migrate-hook code and lifecycle', function () {
     await apply(saved(), false, false);
     for (const dir of ['clean', 'actual']) write(dir + '/dist/index.js', body);
     verifyPackage(file('actual'), file('clean'));
+  });
+
+  it('reads the actual v4.6.1 service module and only the selected namespace export list', () => {
+    const read = (text: string) => publicMethods(ts.createSourceFile('service.ts', text, ts.ScriptTarget.Latest, true));
+    // Unmodified typescript/api/services/AsynchsService.ts at tag v4.6.1.
+    const stock = fs.readFileSync(
+      path.join(__dirname, '../resources/hook-migration/v4.6.1-AsynchsService.ts.txt'),
+      'utf8'
+    );
+    assert.deepEqual(read(stock), ['start', 'update', 'finish', 'get']);
+    const source = `export namespace Services {
+      export class Other { protected _exportedMethods=['ignored']; }
+      export class Client {protected _exportedMethods=['score']; public score(n:number){return n*2}
+        public exports(){return {score:this.score.bind(this)}}}
+    }
+    export const ClientService = new Services.Client().exports(); module.exports=ClientService;`;
+    assert.deepEqual(read(source), ['score']);
+    assert.equal(read(source.replace("['score']", 'dynamicList')), undefined);
+    assert.equal(read(source.replace('new Services.Client', 'new Services.Unknown')), undefined);
+  });
+
+  it('excludes non-public helpers but retains explicitly exported method names', async () => {
+    const source = 'typescript/api/services/ClientService.ts';
+    const target = 'src/ports/client.ts';
+    write(
+      'old/' + source,
+      `export class ClientService {
+      protected _exportedMethods=['score','other'];
+      public score(n:number){return this.normalize(n)}
+      private normalize(n:number){return n*2}
+      protected internal(){return true}
+      static factory(){return new ClientService()}
+      protected other(){return 3}
+    }`
+    );
+    write('new/' + target, 'export default {score(n:number){return n*2}}');
+    reviewPorts({ [source]: target });
+    await assert.rejects(apply(saved(), false, false), /PORT_METHOD_REVIEW/);
+    write('new/' + target, 'export default {score(n:number){return n*2},other(){return 3}}');
+    reviewPorts({ [source]: target });
+    await apply(saved(), false, false);
+  });
+
+  it('rejects callback and synchronous initializer ports before publication', async () => {
+    write(
+      'old/index.js',
+      "module.exports=function(sails){return {initialize(done){sails.after(['hook:orm:loaded'],done)}}}"
+    );
+    for (const fn of [
+      'async function initialize(sails:any,done:()=>void){done()}',
+      '(sails:any)=>{sails.ready=true}',
+      'async (...args:any[])=>args[1]()',
+    ]) {
+      write('new/src/ports/init.ts', 'export default ' + fn);
+      reviewPorts({ 'index.js': 'src/ports/init.ts' });
+      await assert.rejects(apply(saved(), false, false), /PORT_EXPORT_REVIEW/);
+    }
   });
 
   it('requires async zero-argument bootstrap and supports default declarations', async () => {

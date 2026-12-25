@@ -550,7 +550,7 @@ you trust. The compiled hook and tests execute during verification.
   for bare triggers. Verification loads the service shims through Sails.
 * A single `initialize` containing only a literal `sails.after` wait on
   supported built-in hooks (orm, http, policies, views or services) accepts
-  a manual default async function receiving Sails. Nested waits remain blocked. Port the work inside
+  a default async function receiving only Sails and returning `Promise<void>`. Nested waits remain blocked. Port the work inside
   the callback. The generated initializer waits before calling the port.
   Review custom companion dependencies, cycles and multi-phase startup separately.
 * Use literal method and path entries in `config/routes.js` and explicit

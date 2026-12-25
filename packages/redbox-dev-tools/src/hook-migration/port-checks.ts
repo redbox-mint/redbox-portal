@@ -1,4 +1,4 @@
-import { literalText, resolveLiteral } from './bindings';
+import { literalText, memberPath, resolveLiteral } from './bindings';
 import * as ts from 'typescript';
 import { credentialHeader, credentialPath } from './static-config';
 
@@ -15,6 +15,24 @@ export function credentialExpression(keys: string[], expression: ts.Expression, 
     return credentialPath(header ? ['headers', key] : keys, part);
   };
   const check = (child: ts.Expression) => credentialExpression(keys, child, seen);
+  // Inspect encoder payloads without treating encoding labels as secrets.
+  if (ts.isCallExpression(value)) {
+    const callee = memberPath(value.expression).join('.');
+    if (
+      [
+        'Buffer.from',
+        'btoa',
+        'encodeURIComponent',
+        'encodeURI',
+        'window.btoa',
+        'globalThis.btoa',
+        'globalThis.encodeURIComponent',
+      ].includes(callee)
+    )
+      return !!value.arguments[0] && check(value.arguments[0]);
+    if (ts.isPropertyAccessExpression(value.expression) && value.expression.name.text === 'toString')
+      return check(value.expression.expression);
+  }
   if (header && ts.isArrayLiteralExpression(value)) return value.elements.some(check);
   if (ts.isConditionalExpression(value)) return check(value.whenTrue) || check(value.whenFalse);
   if (ts.isBinaryExpression(value)) {
@@ -41,11 +59,12 @@ export function defaultExport(source: ts.SourceFile) {
   }
 }
 
-export function asyncBootstrap(node: ts.Node) {
+export function asyncLifecycle(node: ts.Node, arity: 0 | 1) {
   return (
     (ts.isArrowFunction(node) || ts.isFunctionExpression(node) || ts.isFunctionDeclaration(node)) &&
     !node.asteriskToken &&
-    node.parameters.length === 0 &&
+    node.parameters.length === arity &&
+    !node.parameters.some(p => p.dotDotDotToken || p.initializer || p.questionToken) &&
     node.modifiers?.some(m => m.kind === ts.SyntaxKind.AsyncKeyword) &&
     !!node.body
   );
@@ -120,6 +139,15 @@ export function publicMethods(ast: ts.SourceFile) {
   let uncertain = false;
   function visit(node: ts.Node) {
     if (
+      (ts.isMethodDeclaration(node) || ts.isPropertyDeclaration(node)) &&
+      node.name.getText() !== '_exportedMethods' &&
+      (ts.isPrivateIdentifier(node.name) ||
+        node.modifiers?.some(m =>
+          [ts.SyntaxKind.PrivateKeyword, ts.SyntaxKind.ProtectedKeyword, ts.SyntaxKind.StaticKeyword].includes(m.kind)
+        ))
+    )
+      return;
+    if (
       ts.isMethodDeclaration(node) ||
       ts.isPropertyAssignment(node) ||
       ts.isPropertyDeclaration(node) ||
@@ -163,7 +191,41 @@ export function publicMethods(ast: ts.SourceFile) {
     const target = resolveLiteral(value);
     if (ts.isObjectLiteralExpression(target)) target.properties.forEach(visit);
     else if (ts.isClassExpression(target)) target.members.forEach(visit);
-    else uncertain = true;
+    else if (
+      ts.isCallExpression(target) &&
+      !target.arguments.length &&
+      ts.isPropertyAccessExpression(target.expression) &&
+      target.expression.name.text === 'exports' &&
+      ts.isNewExpression(target.expression.expression)
+    ) {
+      // v4 core service factories expose the explicit list, not the class's
+      // exports() adapter or other helpers. Resolve only the constructed class.
+      const constructor = target.expression.expression.expression;
+      if (!ts.isPropertyAccessExpression(constructor) || constructor.expression.getText() !== 'Services') {
+        uncertain = true;
+        return;
+      }
+      const classes = ast.statements.flatMap(statement =>
+        ts.isModuleDeclaration(statement) &&
+        statement.name.text === 'Services' &&
+        statement.modifiers?.some(m => m.kind === ts.SyntaxKind.ExportKeyword) &&
+        statement.body &&
+        ts.isModuleBlock(statement.body)
+          ? statement.body.statements
+              .filter(ts.isClassDeclaration)
+              .filter(
+                cls =>
+                  cls.name?.text === constructor.name.text &&
+                  cls.modifiers?.some(m => m.kind === ts.SyntaxKind.ExportKeyword)
+              )
+          : []
+      );
+      const lists = classes.flatMap(cls =>
+        cls.members.filter(ts.isPropertyDeclaration).filter(prop => prop.name.getText() === '_exportedMethods')
+      );
+      if (classes.length !== 1 || lists.length !== 1) uncertain = true;
+      else visit(lists[0]);
+    } else uncertain = true;
   }
   for (const statement of ast.statements) {
     if (ts.isExportAssignment(statement)) exported(statement.expression);

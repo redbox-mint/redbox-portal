@@ -54,14 +54,14 @@ export function registrations(providers: Provider[], pkg: string) {
     tests.push("    assert.equal(typeof hook.registerRedboxBootstrap(), 'function');");
   }
   const init = providers.find(p => p.kind === 'Initialize');
-  if (init)
+  if (init) {
+    declarations.push('import initializePort from ' + JSON.stringify('./' + init.target.slice(4, -3)) + ';');
     options.push(
       'initialize: async (sails) => { await new Promise<void>(resolve => sails.after(' +
         JSON.stringify(init.events) +
-        ', resolve)); await ' +
-        load(init) +
-        '(sails); }'
+        ', resolve)); const started: Promise<void> = initializePort(sails); await started; }'
     );
+  }
   return { options, extra, declarations, flags, tests };
 }
 
