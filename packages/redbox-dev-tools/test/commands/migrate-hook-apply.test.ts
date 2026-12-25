@@ -191,6 +191,44 @@ describe('migrate-hook publication', function () {
     await apply(planFile(), false, false);
   });
 
+  it('tracks destructured CommonJS policies and nested JSON upload limits through publication', async () => {
+    inheritWorkflow();
+    fs.unlinkSync(file('old/config/settings.js'));
+    fs.mkdirSync(file('old/data'));
+    fs.writeFileSync(file('old/data/policies.js'), "exports.defaultPolicies=['noCache','checkAuth'];");
+    fs.writeFileSync(file('old/data/limits.json'), '{"uploads":{"sizes":[1,209715200],"enabled":false}}');
+    fs.writeFileSync(file('old/config/site.js'), `
+      const { defaultPolicies } = require('../data/policies');
+      const { uploads: { sizes: [, limit, fallback = 60], enabled: active = true },
+        session: { age = 7200 } = {} } = require('../data/limits.json');
+      exports.policies={RecordController:{delete:[...defaultPolicies,'isAuthenticated']}};
+      exports.record={maxUploadSize:limit};
+      exports.redboxSession={cookie:{maxAge:age}};
+      exports.appmode={active,fallback};
+    `);
+    const result = plan();
+    assert.deepEqual(result.configDependencies.sort(), ['data/limits.json', 'data/policies.js']);
+    assert(!result.findings.some(f => ['DYNAMIC_VALUE', 'UNCLASSIFIED_FILE'].includes(f.code)));
+    await apply(planFile(), false, false);
+    const { config } = await convert(reviewed(planFile()).review);
+    assert.deepEqual(config.record, { maxUploadSize: 209715200 });
+    assert.deepEqual(config.redboxSession, { cookie: { maxAge: 7200 } });
+    assert.deepEqual(config.appmode, { active: false, fallback: 60 });
+    assert.deepEqual(config.policies, { RecordController: { delete: ['noCache', 'checkAuth', 'isAuthenticated'] } });
+  });
+
+  it('keeps destructuring defaults from masking unresolved inputs or unsafe keys', async () => {
+    const source = file('old/config/site.js');
+    for (const decl of [
+      '{limit=42}={limit:process.env.LIMIT}', '{limit=42}=readLimits()', '[limit=42]=[readLimit()]',
+      '{limit=readLimit()}={}', '{constructor:limit=42}={}', '{toString:limit=42}={}', '{[key]:limit=42}={}',
+    ]) {
+      fs.writeFileSync(source, 'const ' + decl + ';exports.record={maxUploadSize:limit};');
+      assert(plan().findings.some(f => f.code === 'DYNAMIC_VALUE'), decl);
+      await assert.rejects(apply(planFile(), true, false), /DYNAMIC_VALUE/);
+    }
+  });
+
   it('expands nested literal spreads in order and blocks dynamic spread operands', async () => {
     const source = file('old/config/site.js');
     fs.writeFileSync(source, `

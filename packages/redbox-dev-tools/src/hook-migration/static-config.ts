@@ -255,6 +255,34 @@ export function literals(root: string, files: Set<string>, modules: Map<string, 
         if (lookup(target[index], [left.name.text]) === expected) target.splice(index, 1);
       }
     }
+    function bind(name: ts.BindingName, source: Value) {
+      if (ts.isIdentifier(name)) {
+        bindings.set(name.text, source);
+        return;
+      }
+      const array = ts.isArrayBindingPattern(name);
+      if (!source || typeof source !== 'object' || array !== Array.isArray(source)) {
+        literalModule = false;
+        return;
+      }
+      for (const [index, element] of name.elements.entries()) {
+        if (ts.isOmittedExpression(element)) continue;
+        const property = element.propertyName ?? element.name;
+        const key = array ? String(index) :
+          ts.isIdentifier(property) || ts.isStringLiteralLike(property) || ts.isNumericLiteral(property)
+            ? property.text : undefined;
+        if (element.dotDotDotToken || key === undefined || unsafe.has(key) ||
+            (!Object.hasOwn(source, key) && Object.hasOwn(Object.prototype, key))) {
+          literalModule = false;
+          continue;
+        }
+        // An own undefined is also the evaluator's marker for an unresolved
+        // expression. Never hide it behind a default intended for missing data.
+        const value = element.initializer && !Object.hasOwn(source, key)
+          ? evaluate(element.initializer) : lookup(source, [key]);
+        bind(element.name, value);
+      }
+    }
     for (const stmt of ast.statements) {
       if (ts.isVariableStatement(stmt)) {
         for (const decl of stmt.declarationList.declarations) {
@@ -266,8 +294,7 @@ export function literals(root: string, files: Set<string>, modules: Map<string, 
             params.set(decl.name.text, new URLSearchParams());
             continue;
           }
-          if (ts.isIdentifier(decl.name)) bindings.set(decl.name.text, decl.initializer && evaluate(decl.initializer));
-          else literalModule = false;
+          bind(decl.name, decl.initializer && evaluate(decl.initializer));
         }
         continue;
       }
