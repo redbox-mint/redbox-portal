@@ -178,6 +178,40 @@ describe('migrate-hook publication', function () {
     await assert.rejects(apply(planFile(), false, false), /UNSUPPORTED_CODE/);
   });
 
+  it('expands the stock v4.6.1 policy lists for inherited controller rules', async () => {
+    fs.copyFileSync(path.join(__dirname, '../resources/hook-migration/v4.6.1-policies.js'), file('base/config/policies.js'));
+    fs.writeFileSync(file('old/config/policies.js'), `exports.policies={
+      UserController:{'*':false}, RenderViewController:{render:false}, DynamicAssetController:{'*':false}
+    };`);
+    const result = plan();
+    assert(!result.findings.some(f => f.file === 'base/config/policies.js' && f.code.startsWith('DYNAMIC_')));
+    const { review } = reviewed(planFile());
+    assert.deepEqual((review.effective.policies as any)['webservice/RecordController']['*'],
+      ['noCache', 'brandingAndPortal', 'checkBrandingValid', 'setLang', 'prepWs', 'isWebServiceAuthenticated', 'checkAuth']);
+    await apply(planFile(), false, false);
+  });
+
+  it('expands nested literal spreads in order and blocks dynamic spread operands', async () => {
+    const source = file('old/config/site.js');
+    fs.writeFileSync(source, `
+      const checks=['checkAuth'];
+      const chain=['noCache', ...checks];
+      const defaults={delete:true,create:[...chain,'setLang']};
+      const rules={...defaults, delete:false};
+      exports.policies={RecordController:{...rules}};
+    `);
+    plan();
+    const { review } = reviewed(planFile());
+    assert.deepEqual(Object.entries((review.effective.policies as any).RecordController),
+      [['delete', false], ['create', ['noCache', 'checkAuth', 'setLang']]]);
+    await apply(planFile(), false, false);
+    for (const expr of ["{...unknownRules(),delete:false}", "{delete:['noCache',...process.env.POLICIES]}"]) {
+      fs.writeFileSync(source, 'exports.policies={RecordController:' + expr + '};');
+      plan();
+      await assert.rejects(apply(planFile(), false, false), /DYNAMIC_PROPERTY|DYNAMIC_VALUE/);
+    }
+  });
+
   it('moves the verified vocabulary policy target and checks both route and controller exports', async () => {
     const source = file('old/config/policies.js');
     fs.writeFileSync(source, "exports.policies={VocabController:{getRecords:'isAuthenticated'},DynamicAssetController:{get:'checkAuth'}};");
@@ -1409,7 +1443,7 @@ describe('migrate-hook publication', function () {
   it('scopes dynamic builder and invalid provider findings to the inherited entry', async () => {
     fs.writeFileSync(
       file('base/config/vocab.js'),
-      "const params=new URLSearchParams();params.set('rows','7');module.exports.vocab={external:{'geo.names':{method:'get',url:`https://example.org/?${params.toString()}`}},queries:{bad:{querySource:'solr'}}};"
+      "const params=new URLSearchParams();params.set('rows',process.env.ROWS);module.exports.vocab={external:{'geo.names':{method:'get',url:`https://example.org/?${params.toString()}`}},queries:{bad:{querySource:'solr'}}};"
     );
     const fileName = file('old/config/places.js');
     fs.writeFileSync(

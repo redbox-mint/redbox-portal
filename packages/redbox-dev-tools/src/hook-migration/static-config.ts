@@ -54,6 +54,25 @@ function builderScopes(ast: ts.SourceFile, node: ts.Node): string[][] {
   return ambiguous ? [] : paths;
 }
 
+// Only model an unshadowed URLSearchParams whose entire mutation history
+// consists of top-level set calls. Aliases or conditional edits are ambiguous.
+function staticParams(ast: ts.SourceFile, name: ts.Identifier) {
+  function allowed(node: ts.Node): boolean {
+    if (ts.isIdentifier(node) && node.text === 'URLSearchParams' &&
+        !(ts.isNewExpression(node.parent) && node.parent.expression === node)) return false;
+    if (ts.isIdentifier(node) && node !== name && node.text === name.text) {
+      const access = node.parent;
+      if (!ts.isPropertyAccessExpression(access) || access.expression !== node ||
+          !ts.isCallExpression(access.parent) || access.parent.expression !== access) return false;
+      const call = access.parent;
+      if (access.name.text === 'toString') return !call.arguments.length;
+      return access.name.text === 'set' && ts.isExpressionStatement(call.parent) && call.parent.parent === ast;
+    }
+    return !ts.forEachChild(node, child => !allowed(child) || undefined);
+  }
+  return allowed(ast);
+}
+
 // Deliberately small CommonJS subset. No loader, VM, property getters or hook-provided functions.
 export function literals(root: string, files: Set<string>, modules: Map<string, ModuleInfo>, issue: (file: string, code: string, line: number, subject?: string, scope?: string[]) => void,
     resolved = new Map<string, Set<string>>()) {
@@ -76,6 +95,7 @@ export function literals(root: string, files: Set<string>, modules: Map<string, 
     if (!modules.has(file)) return undefined;
     const ast = modules.get(file)!.ast;
     const bindings = new Map<string, Value>();
+    const params = new Map<string, URLSearchParams>();
     const initial = dictionary();
     const commonJS = dictionary();
     commonJS.exports = initial;
@@ -92,6 +112,15 @@ export function literals(root: string, files: Set<string>, modules: Map<string, 
     function decode(node: ts.Expression): Value {
       if (ts.isParenthesizedExpression(node) || ts.isAsExpression(node)) return evaluate(node.expression);
       if (ts.isStringLiteralLike(node)) return node.text;
+      if (ts.isTemplateExpression(node)) {
+        let text = node.head.text;
+        for (const span of node.templateSpans) {
+          const part = evaluate(span.expression);
+          if (typeof part !== 'string') return undefined;
+          text += part + span.literal.text;
+        }
+        return text;
+      }
       if (ts.isNumericLiteral(node)) {
         const value = Number(node.text);
         return Number.isFinite(value) ? value : undefined;
@@ -114,16 +143,29 @@ export function literals(root: string, files: Set<string>, modules: Map<string, 
       if (ts.isArrayLiteralExpression(node)) {
         // Leave elisions absent so visits and positional merges skip them.
         // An actual expression that cannot be decoded remains an own undefined.
-        const items = new Array<Value>(node.elements.length);
-        node.elements.forEach((item, index) => {
-          if (!ts.isOmittedExpression(item)) items[index] = evaluate(item);
-        });
+        const items: Value[] = [];
+        for (const item of node.elements) {
+          if (ts.isOmittedExpression(item)) items.length++;
+          else if (ts.isSpreadElement(item)) {
+            const source = evaluate(item.expression);
+            if (!Array.isArray(source)) return undefined;
+            for (const child of source) items.push(child);
+          } else items.push(evaluate(item));
+        }
         return items;
       }
       if (ts.isObjectLiteralExpression(node)) {
         const value = dictionary();
         for (const item of node.properties) {
-          if ((ts.isPropertyAssignment(item) || ts.isShorthandPropertyAssignment(item))
+          if (ts.isSpreadAssignment(item)) {
+            const source = evaluate(item.expression);
+            if (object(source)) {
+              Object.assign(value, source);
+              continue;
+            }
+            literalModule = false;
+            issue(file, 'DYNAMIC_PROPERTY', ast.getLineAndCharacterOfPosition(item.getStart()).line + 1);
+          } else if ((ts.isPropertyAssignment(item) || ts.isShorthandPropertyAssignment(item))
               && (ts.isIdentifier(item.name) || ts.isStringLiteralLike(item.name) || ts.isNumericLiteral(item.name)) && !unsafe.has(item.name.text)) {
             value[item.name.text] = evaluate(ts.isPropertyAssignment(item) ? item.initializer : item.name);
           } else issue(file, 'DYNAMIC_PROPERTY', ast.getLineAndCharacterOfPosition(item.getStart()).line + 1);
@@ -134,6 +176,9 @@ export function literals(root: string, files: Set<string>, modules: Map<string, 
         const key = ts.isPropertyAccessExpression(node) ? node.name.text : literalText(node.argumentExpression);
         return key === undefined ? undefined : lookup(evaluate(node.expression), [key]);
       }
+      if (ts.isCallExpression(node) && ts.isPropertyAccessExpression(node.expression) &&
+          ts.isIdentifier(node.expression.expression) && node.expression.name.text === 'toString' && !node.arguments.length)
+        return params.get(node.expression.expression.text)?.toString();
       // The publication forms use lodash to assemble tabs and snapshot each
       // variant. Only operate on already decoded data, never on a hook function.
       if (ts.isCallExpression(node) && node.expression.getText() === '_.concat') {
@@ -213,6 +258,14 @@ export function literals(root: string, files: Set<string>, modules: Map<string, 
     for (const stmt of ast.statements) {
       if (ts.isVariableStatement(stmt)) {
         for (const decl of stmt.declarationList.declarations) {
+          // Model the stock GeoNames builder with our own parameter list.
+          // Never call constructors or methods from the source module.
+          if (ts.isIdentifier(decl.name) && decl.initializer && ts.isNewExpression(decl.initializer) &&
+              decl.initializer.expression.getText() === 'URLSearchParams' && !bindings.has('URLSearchParams') &&
+              !decl.initializer.arguments?.length && (stmt.declarationList.flags & ts.NodeFlags.Const) && staticParams(ast, decl.name)) {
+            params.set(decl.name.text, new URLSearchParams());
+            continue;
+          }
           if (ts.isIdentifier(decl.name)) bindings.set(decl.name.text, decl.initializer && evaluate(decl.initializer));
           else literalModule = false;
         }
@@ -221,6 +274,22 @@ export function literals(root: string, files: Set<string>, modules: Map<string, 
       if (!ts.isExpressionStatement(stmt)) { literalModule = false; continue; }
       if (ts.isStringLiteralLike(stmt.expression)) continue;
       if (!ts.isBinaryExpression(stmt.expression)) {
+        const call = stmt.expression;
+        if (ts.isCallExpression(call) && ts.isPropertyAccessExpression(call.expression) &&
+            ts.isIdentifier(call.expression.expression)) {
+          const name = call.expression.expression.text;
+          const builder = params.get(name);
+          if (builder) {
+            const [key, value] = call.arguments.map(evaluate);
+            if (call.expression.name.text === 'set' && call.arguments.length === 2 &&
+                typeof key === 'string' && typeof value === 'string') {
+              builder.set(key, value);
+              handled.add(call);
+              continue;
+            }
+            params.delete(name);
+          }
+        }
         literalModule = false;
         if (ts.isCallExpression(stmt.expression)) modelEdit(stmt.expression);
         continue;

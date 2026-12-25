@@ -53,9 +53,12 @@ describe('migrate-hook plan', function () {
     fs.mkdirSync(file('stock'));
     assert.equal(spawnSync('tar', ['-x', '-C', file('stock')], { input: archive.stdout }).status, 0);
     const findings = new Set<string>();
-    discover(file('stock'), inventory(file('stock')), (name, code, line) => {
+    const stock = discover(file('stock'), inventory(file('stock')), (name, code, line) => {
+      if (name === 'config/vocab.js') assert(!code.startsWith('DYNAMIC_'), code);
       if (code === 'SECRET_REVIEW') findings.add(name.slice(7) + ':' + (line ?? 1));
     }, true);
+    const countries = (stock.config.vocab as any).external.geonamesCountries.url;
+    assert.equal(countries, 'https://geonames.redboxresearchdata.com.au/select?q=basic_name%3A${query}*&timeAllowed=1000&rows=7&fq=feature_class%3AA+AND+feature_code%3ACOUNTRY');
     // Real literal credentials remain review items, even in the stock distribution.
     assert.deepEqual([...findings].sort(), [
       'auth.js:1','auth.js:213','datacite.js:1','datacite.js:3','emailnotification.js:1','emailnotification.js:15','env/acceptance.js:40','env/acceptance.js:50',
