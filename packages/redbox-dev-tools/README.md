@@ -523,6 +523,11 @@ Renames require a destination package type and workflow stage label. The
 migration applies the configured workflow fields and preserves the stored
 JSON-LD `@context`. Include the original `authorization` in private samples
 for representative edit checks. Without it the probe uses step defaults.
+Use `"actorSource":"creator"` or `"actorSource":"firstEditor"` in a probe to
+give its isolated allowed actor each sample's `metaMetadata.createdBy` or
+first `authorization.edit` username. Missing identities fail verification.
+For named saves, the denied role can have ordinary edit access. The operation
+itself must refuse the save and leave the record metadata unchanged.
 Changes apply across brands sharing these definitions. Review every secondary
 brand separately and provision its forms, rules and workflow before use.
 The disposable runtime check exercises the default brand only.
@@ -534,7 +539,10 @@ namedquery), the exact persisted `key` (brand ID, underscore, name), `field`
 (columns for reports, mongoQuery, queryParams or resultObjectMapping for named queries),
 `source` and `target` (bare keys of an approved move), and `before` and `after`
 (lowercase SHA-256 of UTF-8 `JSON.stringify(row[field])` before and after
-substituting the complete metadata path). Only exact digest matches update.
+substituting the complete metadata path). For result mappings, also convert
+each legacy interpolation such as `<%= record.metadata.title %>` to plain-text
+`{{{record.metadata.title}}}` before computing the destination digest.
+Unsupported expressions block migration. Only exact digest matches update.
 Missing rows rely on fresh bootstrap seeds. The variables-file migration fills
 missing default-brand palette entries and preserves administrator changes.
 Review custom CSS, unpublished drafts and unsupported query rewrites manually.
@@ -548,7 +556,8 @@ Add `--diagnostic-shadow` to `verify --integration --records samples`
 with the same probes for a diagnostic rehearsal. The isolated portal switches
 its validation policies to shadow and evaluates the supplied records without
 saving them. It reports per-operation rejection counts by rule, grouping
-unrecognised validators under `blocking-validator`. Diagnostics always exit 2.
+unrecognised validators under `blocking-validator`. Missing source steps appear in `missingProbes`.
+Diagnostics skip those samples and count them under `uncovered`. Diagnostics always exit 2.
 Repeat without that flag with enforce enabled for every required operation.
 Restore the backup for rollback.
 

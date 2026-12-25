@@ -108,6 +108,7 @@ export function registerHookMigration(program: Command) {
                   unresolved: evidence.unresolved,
                   malformed: evidence.malformed,
                   unmapped: evidence.unmapped,
+                  missingProbes: evidence.missingProbes,
                 });
                 if (evidence.shadow) {
                   process.exitCode = 2;

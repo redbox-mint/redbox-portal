@@ -15,6 +15,7 @@ const scenarios = z
       from: key,
       to: key.optional(),
       operation: key.optional(),
+      actorSource: z.enum(['creator', 'firstEditor']).optional(),
       allowed: key,
       denied: key,
       locked: key,
@@ -123,6 +124,7 @@ export function runRecordPortal(build: string, samples: RuntimeSamples, entrypoi
                 'regex',
                 'blocking-validator',
                 'unresolved',
+                'uncovered',
               ]),
               count: z.number().int().positive(),
             })

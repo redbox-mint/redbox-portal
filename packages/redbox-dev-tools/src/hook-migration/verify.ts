@@ -182,7 +182,7 @@ export function verifyPackage(to: string, build: string, modules: string[] = [],
 }
 
 export async function verify(file: string, scoped: boolean | 'presentation', integration: boolean, records?: string, scenarios?: string, diagnosticShadow = false) {
-  let shadow;
+  let shadow: ReturnType<typeof runRecordPortal> = undefined;
   let evidence;
   const { review, manifest, applied } = reviewed(file);
   const { plan } = review;
@@ -285,11 +285,15 @@ export async function verify(file: string, scoped: boolean | 'presentation', int
     const summary = readJson(path.join(out, 'summary.json'));
     if (!isEqual(summary.forms, JSON.parse(JSON.stringify(expected.summary)))) throw new Blocked('STALE_SUMMARY');
     const probes = scenarios ?? path.join(out, 'record-scenarios.json');
-    const runtime: RuntimeSamples | undefined = integration && records && (scenarios || fs.existsSync(probes))
-      ? { cases: readScenarios(probes), records: [], diagnosticShadow } : undefined;
+    const runtime: RuntimeSamples | undefined = integration && records && (diagnosticShadow || scenarios || fs.existsSync(probes))
+      ? { cases: scenarios || fs.existsSync(probes) ? readScenarios(probes) : [], records: [], diagnosticShadow } : undefined;
     evidence = await recordEvidence(core, plan, expected.summary, forms, merged, records, false, runtime);
-    if (runtime && (!evidence.blocked || (diagnosticShadow && runtime.records.length)))
-      shadow = runRecordPortal(build, runtime);
+    if (runtime && diagnosticShadow) {
+      const covered = runtime.records.filter(r => runtime.cases.some(c => c.type === r.type && c.from === r.step));
+      const skipped = runtime.records.length - covered.length;
+      shadow = covered.length ? runRecordPortal(build, { ...runtime, records: covered }) : [];
+      if (skipped) shadow?.push({ operation: 'update', rule: 'uncovered', count: skipped });
+    } else if (runtime && !evidence.blocked) runRecordPortal(build, runtime);
     if (integration && !records) {
       const project = 'migration-' + randomUUID();
       try {

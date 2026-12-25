@@ -44,6 +44,16 @@ async function inside() {
       metadata: r.metadata,
     };
   await exercise({ records, cases });
+  const owned = structuredClone(records);
+  for (const r of owned) r.snapshot.authorization = { edit: ['legacyuser'], view: ['legacyuser'], editRoles: [] };
+  await exercise({ records: owned, cases: [{ ...probe, actorSource: 'creator' }] });
+  const shared = structuredClone(records);
+  for (const r of shared)
+    r.snapshot.authorization = { editRoles: ['Researcher', 'Admin'], viewRoles: ['Researcher', 'Admin'] };
+  await exercise({
+    records: shared,
+    cases: [{ ...cases.at(-1), operation: 'approve', allowed: 'Admin', denied: 'Researcher' }],
+  });
   const mixed = structuredClone(records);
   for (const r of mixed.filter(r => r.step === 'review'))
     r.snapshot.authorization = { editRoles: ['Admin'], viewRoles: ['Admin'] };
@@ -92,7 +102,8 @@ async function inside() {
   await assert.rejects(exercise({ records, cases: [probe] }), e => e.actual === 'not-saved' && e.expected === 'saved');
   const bad = structuredClone(records);
   bad[0].snapshot.metadata.title = '';
-  const counts = await diagnose({ records: bad, cases });
+  const counts = await diagnose({ records: bad, cases: cases.filter(c => c.from !== 'final') });
+  assert(counts.some(row => row.rule === 'uncovered' && row.count === 2));
   assert(counts.some(row => row.operation === 'update' && row.count > 0));
   assert(!JSON.stringify(counts).includes('Synthetic'));
   return counts;
@@ -116,7 +127,10 @@ if (process.argv[2] === 'prepare') {
   const single = {
     ...draft,
     name: 'dataRecord-1.0-draft',
-    validationOperations: { update: { enabledValidationGroups: ['all'], allowedTargetSteps: [] } },
+    validationOperations: {
+      approve: { roles: ['Admin'], enabledValidationGroups: ['all'], allowedTargetSteps: [] },
+      update: { roles: ['Researcher'], enabledValidationGroups: ['all'], allowedTargetSteps: [] },
+    },
     componentDefinitions: draft.componentDefinitions.slice(0, 1),
   };
   review.componentDefinitions.push(

@@ -43,8 +43,8 @@ async function exercise({ records, cases }) {
     const definition = await firstValueFrom(RecordTypesService.get(brand, type));
     assert.equal(definition.definitionSettings.enforceFormWritePolicy, true);
     const target = to ? await firstValueFrom(WorkflowStepsService.get(definition, to)) : undefined;
-    const user = actor(allowed);
-    assert(user.roles[0] && actor(denied).roles[0]);
+    const creator = actor(allowed);
+    assert(creator.roles[0] && actor(denied).roles[0]);
     const samples = records.filter(r => r.type === type && r.step === from);
     assert(samples.length);
     if (sails.config.workflow[type][from].starting) {
@@ -62,7 +62,7 @@ async function exercise({ records, cases }) {
       });
       assert.equal(createCheck.mode, 'enforce');
       assert.equal(createCheck.shouldBlock, false);
-      const created = await RecordsService.create(brand, fresh, definition, user, true, true);
+      const created = await RecordsService.create(brand, fresh, definition, creator, true, true);
       assert.equal(created.outcome, 'saved');
       const persisted = await RecordsService.getMeta(String(created.oid));
       const expected = { ...starting.snapshot.metadata };
@@ -77,6 +77,19 @@ async function exercise({ records, cases }) {
       const rule = form.configuration.metadataWritePolicy?.[locked];
       assert(rule?.readOnly || (rule?.editRoles && !rule.editRoles.includes(allowed)));
       const snapshot = isolated(sample, brand, step);
+      const user = actor(allowed);
+      // Only the isolated in-memory actor takes on the reviewed record identity.
+      if (scenario.actorSource) {
+        const editors = snapshot.authorization?.edit;
+        const username =
+          scenario.actorSource === 'creator'
+            ? snapshot.metaMetadata.createdBy
+            : Array.isArray(editors)
+              ? editors[0]
+              : undefined;
+        assert(typeof username === 'string' && username.trim());
+        user.username = username;
+      }
       const oid = snapshot.redboxOid;
       const model = sample.deleted ? sails.models.deletedrecord : sails.models.record;
       if (sample.deleted) {
@@ -125,14 +138,8 @@ async function exercise({ records, cases }) {
       await check(sample.step);
 
       if (!to) {
-        const original = await read();
-        for (const [role, expected] of [
-          [allowed, true],
-          [denied, false],
-        ]) {
-          const who = actor(role);
-          assert.equal(RecordsService.hasEditAccess(brand, who, who.roles, original), expected);
-        }
+        const other = actor(denied);
+        if (!operation) assert.equal(RecordsService.hasEditAccess(brand, other, other.roles, await read()), false);
         await resolve(allowed, false, false, true);
         await resolve(allowed, false, true, true);
         const ctx = createRecordSaveContext({
@@ -140,6 +147,22 @@ async function exercise({ records, cases }) {
           routeFamily: 'internal',
           validationOperation: operation,
         });
+        if (operation) {
+          await resolve(denied, false, false, true);
+          const deniedSave = await RecordsService.updateMeta(
+            brand,
+            oid,
+            await read(),
+            other,
+            true,
+            true,
+            {},
+            undefined,
+            ctx
+          );
+          assert.equal(deniedSave.outcome, 'not-saved');
+          await check(from);
+        }
         for (const bad of [true, false]) {
           const candidate = await read();
           if (bad) candidate.metadata[invalid] = '';
@@ -167,7 +190,7 @@ async function exercise({ records, cases }) {
           brand,
           oid,
           candidate,
-          actor(role),
+          role === allowed ? user : actor(role),
           true,
           true,
           target,
@@ -195,6 +218,11 @@ async function diagnose({ records, cases }) {
   for (const record of records) {
     const { type, step } = record;
     const probes = cases.filter(c => c.type === type && c.from === step);
+    if (!probes.length) {
+      const key = JSON.stringify(['update', 'uncovered']);
+      counts.set(key, (counts.get(key) ?? 0) + 1);
+      continue;
+    }
     const operations = [
       { operation: 'update', allowed: probes[0].allowed, unnamed: true },
       ...probes.filter(c => c.operation),

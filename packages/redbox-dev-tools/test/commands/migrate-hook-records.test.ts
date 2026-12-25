@@ -269,7 +269,16 @@ describe('reviewed upgrade constraints', () => {
     try {
       writeFileSync(file, JSON.stringify([probe]));
       assert.deepEqual(readScenarios(file), [probe]);
-      for (const extra of [{ locked: '__proto__' }, { url: 'PRIVATE_SENTINEL' }, { invalid: 'token' }]) {
+      for (const actorSource of ['creator', 'firstEditor']) {
+        writeFileSync(file, JSON.stringify([{ ...probe, actorSource }]));
+        assert.equal(readScenarios(file)[0].actorSource, actorSource);
+      }
+      for (const extra of [
+        { actorSource: 'PRIVATE_SENTINEL' },
+        { locked: '__proto__' },
+        { url: 'PRIVATE_SENTINEL' },
+        { invalid: 'token' },
+      ]) {
         writeFileSync(file, JSON.stringify([{ ...probe, ...extra }]));
         assert.throws(
           () => readScenarios(file),
@@ -336,7 +345,7 @@ describe('runtime operation coverage', () => {
   it('enables both trigger phases for every create and update path', () => {
     const source = readFileSync(join(__dirname, '../../templates/record-runtime.cjs'), 'utf8');
     const calls = [...source.matchAll(/RecordsService\.(?:create|updateMeta)\(([^;]+?)\);/g)];
-    assert.equal(calls.length, 4);
+    assert.equal(calls.length, 5);
     for (const call of calls) assert.match(call[1], /true,\s*true/);
   });
 });

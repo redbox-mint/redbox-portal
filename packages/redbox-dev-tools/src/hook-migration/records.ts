@@ -472,15 +472,14 @@ export async function recordEvidence(
         )
       );
     }
-    unresolved += missingProbes.length;
+
     for (const rule of rules) {
       const [type, step] = rule.to;
-      if (
-        !runtime.cases.some(c => c.type === type && c.from === step) ||
-        !runtime.records.some(r => r.type === type && r.step === step)
-      )
-        unresolved++;
+      if (!runtime.cases.some(c => c.type === type && c.from === step))
+        missingProbes.push(JSON.stringify([type, step, 'source-step']));
+      if (!runtime.records.some(r => r.type === type && r.step === step)) unresolved++;
     }
+    unresolved += missingProbes.length;
     for (const test of runtime.cases) {
       const samples = runtime.records.filter(r => r.type === test.type && r.step === test.from);
       const validate = structuralChecks.get(json([test.type, test.to ?? test.from]));
@@ -542,6 +541,7 @@ export async function recordEvidence(
   return {
     name,
     rules,
+    missingProbes,
     runtimeRequested: !!runtime,
     unresolved,
     structural,
