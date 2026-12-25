@@ -526,7 +526,11 @@ for representative edit checks. Without it the probe uses step defaults.
 Use `"actorSource":"creator"` or `"actorSource":"firstEditor"` in a probe to
 give its isolated allowed actor each sample's `metaMetadata.createdBy` or
 first `authorization.edit` username. Missing identities fail verification.
-The rehearsal calls the browser controller for updates and transitions.
+The rehearsal calls the browser controller for creates, updates and transitions.
+On a starting form it submits each button both before and after the first save.
+Check that the destination is an allowed initial stage when creating directly
+there. A restricted operation needs a denied role outside its role list even
+if record edit access would already refuse that actor.
 A denied role may lack record edit access or be excluded by the operation.
 The controller must refuse the save and leave metadata unchanged.
 Changes apply across brands sharing these definitions. Review every secondary
@@ -757,7 +761,7 @@ Supply a probe for each source step with its own editor and locked field, and on
 The shape report lists uncovered operations in `missingProbes`. Provide active
 and deleted samples at each probe's source step. To exercise an update without
 a transition, omit `to`. Omit `operation` for an ordinary save. Supply the
-exact name for a named save, including `"operation":"update"` when declared. This also works for a single-step workflow. The verifier checks
+exact name for a named save, including `"operation":"create"` and `"operation":"update"` when declared. This also works for a single-step workflow. The verifier checks
 edit access for both roles and exercises the business rule on the same step.
 All create, update and transition probes run pre-save and post-save triggers
 inside the isolated portal. A shadow result blocks verification even when
@@ -947,7 +951,7 @@ do not test filesystem permissions or migrate existing attachments.
   For `UNKNOWN_POPULATED_FIELD` inspect the private export locally. The
   migration leaves that document unchanged. Resume after resolving the rule.
 * For `RECORD_PORTAL_BUILD_FAILED` check the image and package versions.
-  For `RECORD_PORTAL_RUN_FAILED` check each role, form policy, operation and
+  For `RECORD_PORTAL_RUN_FAILED` check initial stages, role restrictions, form policy, operations discovered on persisted forms and
   validation mode on a synthetic fixture. Container output is suppressed to
   protect record values. Missing probes and incomplete coverage block sign-off.
 * For `RECORD_REVIEW`, inspect the named shape report. Match the type and stage

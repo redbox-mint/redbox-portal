@@ -5,7 +5,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 
 async function inside() {
-  const { lift, exercise, diagnose } = require('./runtime.cjs');
+  const { lift, exercise, exerciseProbes, diagnose } = require('./runtime.cjs');
   await lift();
   const probe = {
     type: 'rdmp',
@@ -43,21 +43,52 @@ async function inside() {
       workflow: { stage: r.step },
       metadata: r.metadata,
     };
-  await exercise({ records, cases });
+  const create = { ...cases.at(-1), operation: 'create' };
+  const approve = { ...create, operation: 'approve', allowed: 'Admin', denied: 'Researcher' };
+  const shared = structuredClone(records);
+  for (const r of shared.filter(r => r.type === 'single'))
+    r.snapshot.authorization = { editRoles: ['Researcher', 'Admin'], viewRoles: ['Researcher', 'Admin'] };
+  await assert.rejects(exercise({ records: shared, cases: [...cases, approve] }));
+  await exercise({ records: shared, cases: [...cases, approve, create] });
+  await RecordType.update({ name: 'rdmp' }).set({ workflowGuards: { initialStages: ['draft'] } });
+  await assert.rejects(exerciseProbes({ records, cases: [probe] }), e => e.actual === 403 && e.expected === 'saved');
+  await RecordType.update({ name: 'rdmp' }).set({ workflowGuards: { initialStages: ['draft', 'review'] } });
+  await RecordType.update({ name: 'single' }).set({
+    recordValidation: { mode: 'enforce', operations: { create: { mode: 'shadow' } } },
+  });
+  await assert.rejects(
+    exerciseProbes({ records, cases: [create] }),
+    e => e.actual === 'shadow' && e.expected === 'enforce'
+  );
+  await RecordType.update({ name: 'single' }).set({ recordValidation: { mode: 'enforce' } });
   const owned = structuredClone(records);
   for (const r of owned) r.snapshot.authorization = { edit: ['legacyuser'], view: ['legacyuser'], editRoles: [] };
-  await exercise({ records: owned, cases: [{ ...probe, actorSource: 'creator' }] });
-  const shared = structuredClone(records);
-  for (const r of shared)
-    r.snapshot.authorization = { editRoles: ['Researcher', 'Admin'], viewRoles: ['Researcher', 'Admin'] };
-  await exercise({
-    records: shared,
-    cases: [{ ...cases.at(-1), operation: 'approve', allowed: 'Admin', denied: 'Researcher' }],
-  });
+  await exerciseProbes({ records: owned, cases: [{ ...probe, actorSource: 'creator' }] });
+  const original = RecordValidationService.resolve;
+  let roleDenials = 0;
+  RecordValidationService.resolve = async function (input) {
+    const result = await original.call(this, input);
+    if (
+      input.writeKind === 'update' &&
+      input.validationOperation === 'approve' &&
+      input.actor.roles.includes('Researcher') &&
+      result.shouldBlock
+    )
+      roleDenials++;
+    return result;
+  };
+  try {
+    const editorOnly = structuredClone(shared.filter(r => r.type === 'single'));
+    for (const r of editorOnly) r.snapshot.authorization.editRoles = ['Admin'];
+    await exerciseProbes({ records: editorOnly, cases: [approve] });
+    assert(roleDenials > 0);
+  } finally {
+    RecordValidationService.resolve = original;
+  }
   const mixed = structuredClone(records);
   for (const r of mixed.filter(r => r.step === 'review'))
     r.snapshot.authorization = { editRoles: ['Admin'], viewRoles: ['Admin'] };
-  await exercise({
+  await exerciseProbes({
     records: mixed,
     cases: [probe, { ...probe, from: 'review', to: undefined, operation: undefined, allowed: 'Admin' }],
   });
@@ -65,20 +96,20 @@ async function inside() {
     recordValidation: { mode: 'enforce', operations: { update: { mode: 'shadow' } } },
   });
   await assert.rejects(
-    exercise({ records, cases: [cases.at(-1)] }),
+    exerciseProbes({ records, cases: [cases.at(-1)] }),
     e => e.actual === 'shadow' && e.expected === 'enforce'
   );
   const restricted = structuredClone(records);
   restricted[0].snapshot.authorization = { editRoles: ['Admin'], viewRoles: ['Researcher'] };
   await assert.rejects(
-    exercise({ records: restricted, cases: [probe] }),
+    exerciseProbes({ records: restricted, cases: [probe] }),
     e => e.actual === 403 && e.expected === 'saved'
   );
   await RecordType.update({ name: 'rdmp' }).set({
     recordValidation: { mode: 'enforce', operations: { 'submit-final': { mode: 'shadow' } } },
   });
   await assert.rejects(
-    exercise({ records, cases: [cases[1]] }),
+    exerciseProbes({ records, cases: [cases[1]] }),
     e => e.actual === 'shadow' && e.expected === 'enforce'
   );
   await RecordType.update({ name: 'rdmp' }).set({
@@ -99,9 +130,17 @@ async function inside() {
       },
     },
   });
-  await assert.rejects(exercise({ records, cases: [probe] }), e => e.actual === 'not-saved' && e.expected === 'saved');
+  await assert.rejects(
+    exerciseProbes({ records, cases: [probe] }),
+    e => e.actual === 'not-saved' && e.expected === 'saved'
+  );
   const bad = structuredClone(records);
   bad[0].snapshot.metadata.title = '';
+  const unresolved = await diagnose({
+    records: records.filter(r => r.type === 'single'),
+    cases: [{ ...approve, allowed: 'Researcher' }],
+  });
+  assert(unresolved.some(row => row.rule === 'unresolved' && row.operation === 'approve'));
   const counts = await diagnose({ records: bad, cases: cases.filter(c => c.from !== 'final') });
   assert(counts.some(row => row.rule === 'uncovered' && row.count === 2));
   assert(counts.some(row => row.operation === 'update' && row.count > 0));
@@ -129,6 +168,7 @@ if (process.argv[2] === 'prepare') {
     ...draft,
     name: 'dataRecord-1.0-draft',
     validationOperations: {
+      create: { enabledValidationGroups: ['all'] },
       approve: { roles: ['Admin'], enabledValidationGroups: ['all'], allowedTargetSteps: [] },
       update: { enabledValidationGroups: ['all'], allowedTargetSteps: [] },
     },

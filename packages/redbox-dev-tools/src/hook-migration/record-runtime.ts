@@ -154,14 +154,14 @@ export function missingOperations(
 ) {
   const probes = cases.filter(c => c.type === type);
   const missing = new Set<string>();
-  function requireProbe(from: string | undefined, operation: string, to?: string) {
+  function requireProbe(from: string | undefined, operation: string | undefined, to?: string) {
     if (!probes.some(c => (!from || c.from === from) && c.to === to && c.operation === operation))
       missing.add(JSON.stringify([type, from, operation, to]));
   }
   function buttons(value: any, from: string) {
     if (!value || typeof value !== 'object') return;
-    if (value.class === 'SaveButtonComponent' && value.config?.operation)
-      requireProbe(from, value.config.operation, value.config.targetStep || undefined);
+    if (value.class === 'SaveButtonComponent' && (value.config?.operation || value.config?.targetStep))
+      requireProbe(from, value.config.operation || undefined, value.config.targetStep || undefined);
     for (const child of Object.values(value)) buttons(child, from);
   }
   const declared = new Set<string>();
@@ -174,7 +174,7 @@ export function missingOperations(
         declared.add(operation);
         if (rule.allowedTargetSteps?.length) {
           for (const target of rule.allowedTargetSteps) requireProbe(undefined, operation, target);
-        } else if (operation !== 'create') {
+        } else {
           // A workflow override can refine the destination form's transition.
           if (form?.validationOperations?.[operation]?.allowedTargetSteps?.length) continue;
           requireProbe(step, operation);
@@ -184,8 +184,7 @@ export function missingOperations(
   for (const [operation, rule] of Object.entries(typeOperations ?? {})) {
     if (rule.allowedTargetSteps?.length)
       for (const target of rule.allowedTargetSteps) requireProbe(undefined, operation, target);
-    else if (!declared.has(operation) && operation !== 'create')
-      for (const step of Object.keys(steps)) requireProbe(step, operation);
+    else if (!declared.has(operation)) for (const step of Object.keys(steps)) requireProbe(step, operation);
   }
   return [...missing];
 }

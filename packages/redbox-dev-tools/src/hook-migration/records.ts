@@ -498,7 +498,6 @@ export async function recordEvidence(
         !validate ||
         test.allowed === test.denied ||
         test.from === test.to ||
-        (test.to && !test.operation) ||
         test.invalid === test.locked ||
         samples.some(
           r =>

@@ -319,6 +319,27 @@ describe('runtime operation coverage', () => {
     assert.deepEqual(missingOperations('rdmp', steps, forms, {}, [draft, review]), []);
     assert.match(JSON.stringify(missingOperations('rdmp', steps, forms, { publish: {} }, [draft, review])), /publish/);
   });
+  it('requires explicit create coverage independently of a named update', () => {
+    const update = { ...draft, to: undefined, operation: 'update' };
+    const starting = { draft: { ...steps.draft, starting: true } };
+    const create = { create: { mode: 'shadow' } };
+    for (const missing of [
+      missingOperations('rdmp', starting, { draft: {} }, create, [update]),
+      missingOperations('rdmp', starting, { draft: { validationOperations: create } }, {}, [update]),
+    ])
+      assert.match(JSON.stringify(missing), /create/);
+    assert.deepEqual(
+      missingOperations('rdmp', starting, { draft: {} }, create, [{ ...update, operation: 'create' }]),
+      []
+    );
+  });
+  it('requires an unnamed target submission when the button omits its operation', () => {
+    const submit = { ...draft, operation: undefined };
+    const componentDefinitions = [{ class: 'SaveButtonComponent', config: { targetStep: submit.to } }];
+    const linked = { draft: { componentDefinitions } };
+    assert.equal(missingOperations('rdmp', steps, linked, {}, [draft]).length, 1);
+    assert.deepEqual(missingOperations('rdmp', steps, linked, {}, [submit]), []);
+  });
   it('accepts an update-only probe and stock dotted form IDs', () => {
     const update = { ...draft, to: undefined, operation: 'update' };
     assert.deepEqual(missingOperations('rdmp', { draft: steps.draft }, { draft: {} }, {}, [update]), []);
@@ -342,13 +363,12 @@ describe('runtime operation coverage', () => {
       }).success
     );
   });
-  it('enables both trigger phases for every create and update path', () => {
+  it('uses the browser entry points for all saves, including first-save transitions', () => {
     const source = readFileSync(join(__dirname, '../../templates/record-runtime.cjs'), 'utf8');
-    const calls = [...source.matchAll(/RecordsService\.(?:create|updateMeta)\(([^;]+?)\);/g)];
-    assert.equal(calls.length, 1);
-    assert.match(source, /controller\.stepTo\(/);
+    assert.doesNotMatch(source, /RecordsService\.(?:create|updateMeta)\(/);
+    assert.match(source, /controller\.create\(/);
     assert.match(source, /controller\.update\(/);
-    for (const call of calls) assert.match(call[1], /true,\s*true/);
+    assert.match(source, /targetStep: to/);
   });
 });
 
