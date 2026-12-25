@@ -18,7 +18,7 @@ export const upgradeSchema = z.strictObject({
     z.strictObject({
       model: z.enum(['report', 'namedquery']),
       key: identifier,
-      field: z.enum(['columns', 'resultObjectMapping', 'mongoQuery']),
+      field: z.enum(['columns', 'resultObjectMapping', 'mongoQuery', 'queryParams']),
       source: identifier,
       target: identifier,
       before: digest,

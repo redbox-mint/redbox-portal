@@ -3,7 +3,7 @@ const assert = require('node:assert/strict');
 const { createHash } = require('node:crypto');
 const { buffer } = require('node:stream/consumers');
 const { GridFSBucket, MongoClient } = require('mongodb');
-const { migrationSource } = require('../../dist/hook-migration/upgrade');
+const { migrationSource, upgradeSchema } = require('../../dist/hook-migration/upgrade');
 const ts = require('typescript');
 const digest = value => createHash('sha256').update(value).digest('hex');
 
@@ -65,27 +65,38 @@ module.exports = async function proof(client, docker, id, checksum) {
   for (const model of ['report', 'namedquery']) {
     const key = brand._id + '_example';
     const field = model === 'report' ? 'columns' : 'resultObjectMapping';
-    const value = model === 'report' ? [{ property: 'metadata.oldTitle' }] : '{{metadata.oldTitle}}';
+    const value =
+      model === 'report'
+        ? [{ property: 'metadata.oldTitle' }]
+        : JSON.stringify({ title: '{{record.metadata.oldTitle}}' });
     await source.collection(model).insertOne({
       name: 'example',
       key,
       branding: brand._id,
       ...(model === 'report'
         ? { title: 'Report', filter: {} }
-        : { mongoQuery: '{}', queryParams: '{}', collectionName: 'record' }),
+        : {
+            mongoQuery: JSON.stringify({ 'metadata.oldTitle': '{{title}}' }),
+            queryParams: JSON.stringify({ title: { field: 'metadata.oldTitle' } }),
+            collectionName: 'record',
+          }),
       [field]: value,
     });
-    const old = JSON.stringify(value);
-    consumers.push({
-      model,
-      key,
-      field,
-      source: 'oldTitle',
-      target: 'title',
-      before: digest(old),
-      after: digest(old.replace('oldTitle', 'title')),
-    });
+    const row = await source.collection(model).findOne({ key });
+    for (const column of model === 'report' ? [field] : [field, 'mongoQuery', 'queryParams']) {
+      const old = JSON.stringify(row[column]);
+      consumers.push({
+        model,
+        key,
+        field: column,
+        source: 'oldTitle',
+        target: 'title',
+        before: digest(old),
+        after: digest(old.replace('oldTitle', 'title')),
+      });
+    }
   }
+  upgradeSchema.parse({ fingerprint: 'a'.repeat(64), contexts: [], consumers });
   for (const name of ['redbox-storage', 'redbox-portal']) {
     docker('exec', id, 'mongodump', '--quiet', '--db', name, '--out', '/tmp/snapshot');
     docker(

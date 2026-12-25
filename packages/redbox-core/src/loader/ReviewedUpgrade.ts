@@ -12,7 +12,7 @@ export interface UpgradeRule {
 export interface ConsumerPatch {
   model: 'report' | 'namedquery';
   key: string;
-  field: 'columns' | 'resultObjectMapping' | 'mongoQuery';
+  field: 'columns' | 'resultObjectMapping' | 'mongoQuery' | 'queryParams';
   before: string;
   after: string;
   source: string;
@@ -82,8 +82,8 @@ async function patchConsumer(db: Db, patch: ConsumerPatch) {
   if (!old) throw Error('CONSUMER_REVIEW');
   if (digest(old) === patch.after) return;
   const next = old.replace(
-    new RegExp('(?<![\\w.])metadata\\.' + patch.source + '(?![\\w-])', 'g'),
-    'metadata.' + patch.target
+    new RegExp('(?<![\\w.])((?:record\\.)?metadata)\\.' + patch.source + '(?![\\w-])', 'g'),
+    '$1.' + patch.target
   );
   if (digest(old) !== patch.before || digest(next) !== patch.after || old === next) throw Error('CONSUMER_REVIEW');
   const result = await collection.updateOne(
