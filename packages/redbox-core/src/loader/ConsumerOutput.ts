@@ -1,8 +1,9 @@
 import { escapeExpression } from 'handlebars';
-import { get, isEqual, set } from 'lodash';
+import { get, isEqual, set, template as lodashTemplate } from 'lodash';
 import { DateTime } from 'luxon';
 import type { Db, Document } from 'mongodb';
 import { renderTemplate, safeField } from './LegacyTemplate';
+import { runV4Report, type Compiler } from './V4ReportRenderer';
 import type { ConsumerPatch } from './ReviewedUpgrade';
 
 function check(ok: unknown): asserts ok {
@@ -21,10 +22,13 @@ export function reportPath(expression: string, move?: Move) {
   return parts.join('.');
 }
 
-function interpolate(input: string, value: (field: string) => string, move?: Move) {
+function interpolate(input: string, value: (field: string, expression: string) => string, move?: Move) {
   return input.replace(
     /\$\{\s*([^{}]+?)\s*\}|<%=\s*([^%]+?)\s*%>|\{\{\{\s*([\w.]+)\s*\}\}\}|\{\{\s*([\w.]+)\s*\}\}/g,
-    (_, direct, lodash, raw, current) => value(reportPath(direct ?? lodash ?? raw ?? current, move))
+    (_, direct, lodash, raw, current) => {
+      const expression = direct ?? lodash ?? raw ?? current;
+      return value(reportPath(expression, move), expression);
+    }
   );
 }
 
@@ -44,13 +48,34 @@ export function reportTemplate(input: string, plain: boolean, move?: Move) {
   );
 }
 
-function legacy(input: string, row: Document, display = false) {
+// The pinned renderers supply their actual data imports. Compile only generated
+// lookups with lodash, never a persisted expression. Literal markup stays literal.
+const compileV4: Compiler = (input, display) => {
+  reportTemplate(input, !display);
   const date = reportDate(input);
-  if (date) return DateTime.fromISO(get(row, date.field)).toFormat(date.format);
-  return interpolate(input, field => {
-    const text = String(get(row, field) ?? '');
-    return display ? escapeExpression(text) : text;
-  });
+  const code = date
+    ? `<%= DateTime.fromISO(get(data, "${date.field}")).toFormat("${date.format}") %>`
+    : interpolate(input, (field, expression) => {
+        const lookup = expression.startsWith('_.get(') ? `get(data, "${field}")` : 'data.' + field;
+        return display ? '<%= escapeDisplay(' + lookup + ') %>' : '<%= ' + lookup + ' %>';
+      });
+  return ({ imports: { data } }) =>
+    lodashTemplate(code, {
+      imports: { data, DateTime, get, escapeDisplay: escapeExpression },
+      interpolate: /<%=([\s\S]+?)%>/g,
+      escape: null,
+      evaluate: null,
+    });
+};
+
+export function renderV4Report(report: Document, row: Document, options: Document) {
+  return runV4Report(report, row, options, compileV4);
+}
+
+export function originalMapping(input: string, { source, target }: Move) {
+  return input.replace(/(?<![\w.])record\.metadata\.([\w-]+)/g, (match, key) =>
+    key === target ? 'record.metadata.' + source : match
+  );
 }
 
 export function parsed(value: unknown): Document {
@@ -129,8 +154,14 @@ export async function verifyConsumerOutput(
     check(safeField(key) && typeof template === 'string');
     renderTemplate(template, { plain: true });
     // After an interrupted run the mapping column may already be converted.
-    const input = template.replaceAll('record.metadata.' + target, 'record.metadata.' + source);
-    set(mapped, key, input.startsWith('record.') ? get({ record }, input) : legacy(input, { record }));
+    const input = originalMapping(template, patch);
+    set(
+      mapped,
+      key,
+      input.startsWith('record.')
+        ? get({ record }, input)
+        : interpolate(input, field => String(get({ record }, field) ?? ''))
+    );
   }
   const before = {
     ...row,
@@ -143,19 +174,11 @@ export async function verifyConsumerOutput(
   const titleReport = { columns: [{ property: 'title' }] };
   check(renderer.getDataRows(titleReport, [row], options)[0][0] === before.title);
   for (const report of reports) {
-    const expected = report.before.columns.map((column: Document) => {
-      const template = column.exportTemplate || column.template;
-      return template
-        ? legacy(template, { ...before, optTemplateData: options })
-        : get(before, reportPath(column.property));
-    });
-    for (const [index, column] of report.before.columns.entries()) {
-      if (column.template) {
-        const display = renderer.getColValue(row, report.after.columns[index], options, undefined, true);
-        check(display === legacy(column.template, { ...before, optTemplateData: options }, true));
-      }
+    const expected = renderV4Report(report.before, before, options);
+    for (const [index, column] of report.after.columns.entries()) {
+      check(isEqual(renderer.getColValue(row, column, options, undefined, true), expected.display[index]));
     }
     const [actual] = renderer.getDataRows(report.after, [row], options);
-    check(isEqual(actual, expected));
+    check(isEqual(actual, expected.csv));
   }
 }

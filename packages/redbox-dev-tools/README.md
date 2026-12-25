@@ -552,9 +552,11 @@ use the v5 `formatDate` helper. Unsupported expressions block migration.
 
 Before writing these columns, the migration runs the proposed database query
 on one populated record in the restored brand. It compares the mapped result,
-display templates and CSV cells with the supported v4 expressions for that
-record. A missing sample, unsupported relation or GraphQL query, mismatched
-output or digest blocks the update. Review one field move per query group.
+display templates and CSV cells against the pinned v4.6.1 report service and
+record-table methods in an isolated context. Those methods supply the column,
+selected value and multivalue iteration. Only allowlisted lookups and stock
+date expressions can run. A renderer failure, missing sample, unsupported
+relation or GraphQL query, mismatched output or digest blocks the update. Review one field move per query group.
 Record transforms may already have run when a consumer check blocks.
 Missing rows rely on fresh bootstrap seeds. The variables-file migration fills
 missing default-brand palette entries and preserves administrator changes.

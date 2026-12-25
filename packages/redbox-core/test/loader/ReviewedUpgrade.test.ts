@@ -105,3 +105,60 @@ describe('reviewed upgrades', () => {
     assert.throws(() => transformReviewedRecord({ ...input, workflow: {} }, [rule]), /UNREVIEWED_RECORD_CONTEXT/);
   });
 });
+
+describe('v4.6.1 report renderer', () => {
+  const { renderV4Report, originalMapping } = require('../../src/loader/ConsumerOutput');
+  const { Reports } = require('../../src/services/ReportsService').Services;
+  const stock = require('./report-columns-v4.json');
+  const date = '2020-01-01T00:00:00.000Z';
+  const person = { text_full_name: 'Investigator' };
+  const row = {
+    oid: 'one',
+    title: "O'Brien & Land",
+    dateCreated: date,
+    lastSaveDate: date,
+    metadata: {
+      contributor_ci: person,
+      contributor_data_manager: person,
+      embargoUntil: date,
+      name: 'Example',
+      email: 'a@example.invalid',
+      username: 'example',
+      type: 'test',
+      lastLogin: date,
+    },
+  };
+  const options = { brandingAndPortalUrl: 'https://example.invalid' };
+  for (const name of Object.keys(stock))
+    it('compares both stock output paths for ' + name, () => {
+      const columns = stock[name];
+      const expected = renderV4Report({ columns }, row, options);
+      const converted = columns.map((c: any) => ({
+        ...c,
+        template: c.template && reportTemplate(c.template, false),
+        exportTemplate: c.exportTemplate && reportTemplate(c.exportTemplate, true),
+      }));
+      const service = new Reports();
+      assert.deepEqual(service.getDataRows({ columns: converted }, [row], options)[0], expected.csv);
+      assert.deepEqual(
+        converted.map((c: any) => service.getColValue(row, c, options, undefined, true)),
+        expected.display
+      );
+    });
+  it('blocks unsupported expressions and missing multivalue collections', () => {
+    for (const col of [
+      { property: 'title', template: '<% throw Error() %>' },
+      { property: 'metadata.absent', multivalue: true },
+    ])
+      assert.throws(() => renderV4Report({ columns: [col] }, row, options));
+  });
+  for (const source of ['contactName', 'projectContact'])
+    it('restores ' + source + ' without changing sibling paths', () => {
+      const move = { source, target: 'contact' };
+      assert.equal(
+        originalMapping('{{record.metadata.contact.name}} {{record.metadata.contactEmail}}', move),
+        '{{record.metadata.' + source + '.name}} {{record.metadata.contactEmail}}'
+      );
+      assert.equal(originalMapping('record.metadata.contactEmail', move), 'record.metadata.contactEmail');
+    });
+});

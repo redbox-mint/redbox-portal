@@ -309,6 +309,13 @@ async function dataRecordReport(db, portal, branding, models) {
   const columns = [
     ...report.columns,
     { label: 'Title', property: 'title', template: '<%= data.title %>' },
+    { label: 'Value', property: 'metadata.description', exportTemplate: '${data.recordTableMeta.val}' },
+    { label: 'People', property: 'metadata.people', multivalue: true, template: '${data.recordTableMeta.val.name}; ' },
+    {
+      label: 'Description',
+      property: 'metadata.description',
+      template: '${data.recordTableMeta.col.label} - ${data.metadata.description}',
+    },
     ...templates.map(template => ({
       label: 'Description',
       property: 'metadata.description',
@@ -321,25 +328,23 @@ async function dataRecordReport(db, portal, branding, models) {
   await db.collection('record').insertOne({
     metaMetadata: { brandId: String(branding), type: context[0], form: context[2] },
     workflow: { stage: context[1] },
-    metadata: { title: "O'Brien", description: 'Water & Land' },
+    metadata: { title: "O'Brien", description: 'Water & Land', people: [{ name: 'Alice' }, { name: 'Bob' }] },
     redboxOid: 'data-record',
     dateCreated: '2020-01-01T00:00:00.000Z',
     lastSaveDate: '2020-01-01T00:00:00.000Z',
   });
-  const after = columns.map(c =>
-    c.property === 'metadata.description'
-      ? {
-          ...c,
-          property: 'metadata.summary',
-          template: '{{metadata.summary}}',
-          exportTemplate: '{{{metadata.summary}}}',
-        }
-      : {
-          ...c,
-          ...(c.template ? { template: reportTemplate(c.template, false) } : {}),
-          ...(c.exportTemplate ? { exportTemplate: reportTemplate(c.exportTemplate, true) } : {}),
-        }
-  );
+  const after = columns.map(c => {
+    if (c.property !== 'metadata.description')
+      return {
+        ...c,
+        ...(c.template ? { template: reportTemplate(c.template, false) } : {}),
+        ...(c.exportTemplate ? { exportTemplate: reportTemplate(c.exportTemplate, true) } : {}),
+      };
+    const property = 'metadata.summary';
+    if (c.label === 'Value') return { ...c, property, exportTemplate: '{{{recordTableMeta.val}}}' };
+    if (!c.exportTemplate) return { ...c, property, template: '{{recordTableMeta.col.label}} - {{metadata.summary}}' };
+    return { ...c, property, template: '{{metadata.summary}}', exportTemplate: '{{{metadata.summary}}}' };
+  });
   const move = { source: 'description', target: 'summary' };
   const patch = {
     model: 'report',
@@ -349,7 +354,9 @@ async function dataRecordReport(db, portal, branding, models) {
     before: digest(JSON.stringify(columns)),
     after: digest(JSON.stringify(after)),
   };
-  const rules = [{ from: context, to: context, known: ['title', 'summary'], moves: [{ ...move, shape: 'string' }] }];
+  const rules = [
+    { from: context, to: context, known: ['title', 'summary', 'people'], moves: [{ ...move, shape: 'string' }] },
+  ];
   const generated = compile(
     migrationSource({ identity: { name: 'fixture' }, upgrade: { consumers: [patch] } }, rules).source
   );

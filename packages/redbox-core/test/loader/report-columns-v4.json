@@ -1,0 +1,229 @@
+{
+  "rdmpRecords": [
+    {
+      "label": "Id",
+      "property": "oid",
+      "hide": true
+    },
+    {
+      "label": "Title",
+      "property": "title",
+      "template": "<a href='${ data.optTemplateData.brandingAndPortalUrl }/record/view/${ data.oid }'>${ data.title }</a>",
+      "exportTemplate": "${data.title}"
+    },
+    {
+      "label": "External URL",
+      "property": "reportExternalURL",
+      "exportTemplate": "${ data.optTemplateData.brandingAndPortalUrl }/record/view/${ data.oid }",
+      "hide": true
+    },
+    {
+      "label": "Date Modified",
+      "property": "lastSaveDate",
+      "template": "${ DateTime.fromISO(data.lastSaveDate).toFormat('dd/MM/yyyy hh:mm a') }"
+    },
+    {
+      "label": "Date Created",
+      "property": "dateCreated",
+      "template": "${ DateTime.fromISO(data.dateCreated).toFormat('dd/MM/yyyy hh:mm a') }"
+    },
+    {
+      "label": "Chief Investigator",
+      "property": "metadata.contributor_ci.text_full_name",
+      "template": "${ _.get(data, 'metadata.contributor_ci', '')}"
+    },
+    {
+      "label": "Data Manager",
+      "property": "metadata.contributor_data_manager.text_full_name",
+      "template": "${ _.get(data, 'metadata.contributor_data_manager', '') }"
+    }
+  ],
+  "dataRecords": [
+    {
+      "label": "Id",
+      "property": "oid",
+      "hide": true
+    },
+    {
+      "label": "Title",
+      "property": "title",
+      "template": "<a href='${ data.optTemplateData.brandingAndPortalUrl }/record/view/${ data.oid }'>${ data.title }</a>",
+      "exportTemplate": "${data.title}"
+    },
+    {
+      "label": "External URL",
+      "property": "reportExternalURL",
+      "exportTemplate": "${ data.optTemplateData.brandingAndPortalUrl }/record/view/${ data.oid }",
+      "hide": true
+    },
+    {
+      "label": "Date Modified",
+      "property": "lastSaveDate",
+      "template": "${ DateTime.fromISO(data.lastSaveDate).toFormat('dd/MM/yyyy hh:mm a') }"
+    },
+    {
+      "label": "Date Created",
+      "property": "dateCreated",
+      "template": "${ DateTime.fromISO(data.dateCreated).toFormat('dd/MM/yyyy hh:mm a') }"
+    },
+    {
+      "label": "Chief Investigator",
+      "property": "metadata.contributor_ci.text_full_name",
+      "template": "${ _.get(data, 'metadata.contributor_ci.text_full_name', '')}"
+    },
+    {
+      "label": "Data Manager",
+      "property": "metadata.contributor_data_manager.text_full_name",
+      "template": "${ _.get(data, 'metadata.contributor_data_manager.text_full_name', '') }"
+    }
+  ],
+  "dataPublications": [
+    {
+      "label": "Id",
+      "property": "oid",
+      "hide": true
+    },
+    {
+      "label": "Title",
+      "property": "title",
+      "template": "<a href='${ data.optTemplateData.brandingAndPortalUrl }/record/view/${ data.oid }'>${ data.title }</a>",
+      "exportTemplate": "${data.title}"
+    },
+    {
+      "label": "External URL",
+      "property": "reportExternalURL",
+      "exportTemplate": "${ data.optTemplateData.brandingAndPortalUrl }/record/view/${ data.oid }",
+      "hide": true
+    },
+    {
+      "label": "Date Modified",
+      "property": "lastSaveDate",
+      "template": "${ DateTime.fromISO(data.lastSaveDate).toFormat('dd/MM/yyyy hh:mm a') }"
+    },
+    {
+      "label": "Date Created",
+      "property": "dateCreated",
+      "template": "${ DateTime.fromISO(data.dateCreated).toFormat('dd/MM/yyyy hh:mm a') }"
+    },
+    {
+      "label": "Chief Investigator",
+      "property": "metadata.contributor_ci.text_full_name",
+      "template": "${ _.get(data, 'metadata.contributor_ci.text_full_name', '')}"
+    },
+    {
+      "label": "Data Manager",
+      "property": "metadata.contributor_data_manager.text_full_name",
+      "template": "${ _.get(data, 'metadata.contributor_data_manager.text_full_name', '') }"
+    }
+  ],
+  "embargoedDataPublications": [
+    {
+      "label": "Id",
+      "property": "oid",
+      "hide": true
+    },
+    {
+      "label": "Title",
+      "property": "title",
+      "template": "<a href='${ data.optTemplateData.brandingAndPortalUrl }/record/view/${ data.oid }'>${ data.title }</a>",
+      "exportTemplate": "${data.title}"
+    },
+    {
+      "label": "External URL",
+      "property": "reportExternalURL",
+      "exportTemplate": "${ data.optTemplateData.brandingAndPortalUrl }/record/view/${ data.oid }",
+      "hide": true
+    },
+    {
+      "label": "Date Modified",
+      "property": "lastSaveDate",
+      "template": "${ DateTime.fromISO(data.lastSaveDate).toFormat('dd/MM/yyyy hh:mm a') }"
+    },
+    {
+      "label": "Embargoed Until",
+      "property": "metadata.embargoUntil",
+      "template": "${ DateTime.fromISO(data.metadata.embargoUntil).toFormat('dd/MM/yyyy') }"
+    },
+    {
+      "label": "Chief Investigator",
+      "property": "metadata.contributor_ci.text_full_name",
+      "template": "${ _.get(data, 'metadata.contributor_ci.text_full_name', '')}"
+    },
+    {
+      "label": "Data Manager",
+      "property": "metadata.contributor_data_manager.text_full_name",
+      "template": "${ _.get(data, 'metadata.contributor_data_manager.text_full_name', '') }"
+    }
+  ],
+  "workspaces": [
+    {
+      "label": "Id",
+      "property": "oid",
+      "hide": true
+    },
+    {
+      "label": "Title",
+      "property": "title",
+      "template": "<a href='${ data.optTemplateData.brandingAndPortalUrl }/record/view/${ data.oid }'>${ data.title }</a>",
+      "exportTemplate": "${data.title}"
+    },
+    {
+      "label": "External URL",
+      "property": "reportExternalURL",
+      "exportTemplate": "${ data.optTemplateData.brandingAndPortalUrl }/record/view/${ data.oid }",
+      "hide": true
+    },
+    {
+      "label": "Date Modified",
+      "property": "lastSaveDate",
+      "template": "${ DateTime.fromISO(data.lastSaveDate).toFormat('dd/MM/yyyy hh:mm a') }"
+    },
+    {
+      "label": "Date Created",
+      "property": "dateCreated",
+      "template": "${ DateTime.fromISO(data.dateCreated).toFormat('dd/MM/yyyy hh:mm a') }"
+    },
+    {
+      "label": "Chief Investigator",
+      "property": "metadata.contributor_ci.text_full_name",
+      "template": "${ _.get(data, 'metadata.contributor_ci.text_full_name', '')}"
+    },
+    {
+      "label": "Data Manager",
+      "property": "metadata.contributor_data_manager.text_full_name",
+      "template": "${ _.get(data, 'metadata.contributor_data_manager.text_full_name', '') }"
+    }
+  ],
+  "user": [
+    {
+      "label": "Name",
+      "property": "name",
+      "template": "${ _.get(data, 'metadata.name', '')}"
+    },
+    {
+      "label": "Email",
+      "property": "oid",
+      "template": "${ _.get(data, 'metadata.email', '')}"
+    },
+    {
+      "label": "Username",
+      "property": "title",
+      "template": "${ _.get(data, 'metadata.username', '') }"
+    },
+    {
+      "label": "User Type",
+      "property": "userType",
+      "template": "${ _.get(data, 'metadata.type', '') }"
+    },
+    {
+      "label": "Date Last Login",
+      "property": "lastLogin",
+      "template": "${ DateTime.fromISO(_.get(data, 'metadata.lastLogin', '')).toFormat('dd/MM/yyyy hh:mm a') }"
+    },
+    {
+      "label": "Date Created",
+      "property": "dateCreated",
+      "template": "${ DateTime.fromISO(data.dateCreated).toFormat('dd/MM/yyyy hh:mm a') }"
+    }
+  ]
+}
