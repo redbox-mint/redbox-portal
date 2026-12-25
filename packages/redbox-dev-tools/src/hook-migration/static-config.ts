@@ -78,6 +78,7 @@ export function literals(root: string, files: Set<string>, modules: Map<string, 
     resolved = new Map<string, Set<string>>()) {
   const cache = new Map<string, Value>();
   const complete = new Set<string>();
+  const localAssignments = new WeakSet<ts.Node>();
   // The evaluator also uses undefined for unknown expressions. Record only
   // proven undefined slots so defaults cannot conceal a dynamic initializer.
   const definedMissing = new WeakMap<object, Set<string>>();
@@ -217,6 +218,7 @@ export function literals(root: string, files: Set<string>, modules: Map<string, 
           const child = resolveLocal(files, file, ref, root, manifests);
           if (child && node.arguments.length === 1) {
             const value = load(child);
+            visitValues(value, (_, part) => { if (part && typeof part === 'object') imported.add(part); });
             if (complete.has(child)) {
               const dependencies = resolved.get(file) ?? new Set<string>();
               dependencies.add(child);
@@ -232,6 +234,7 @@ export function literals(root: string, files: Set<string>, modules: Map<string, 
     // Model only unconditional writes through known references. Keep aliases pointing
     // at the same object, including the original exports after module.exports changes.
     const handled = new Set<ts.Node>();
+    const imported = new WeakSet<object>();
     const unresolved = (node: ts.Node) => {
       const line = ast.getLineAndCharacterOfPosition(node.getStart()).line + 1;
       const paths = builderScopes(ast, node);
@@ -251,6 +254,7 @@ export function literals(root: string, files: Set<string>, modules: Map<string, 
       let cyclic = false;
       visitValues(value, (_, child) => { if (child === parent) cyclic = true; });
       if (cyclic) return false;
+      if (imported.has(parent)) return false;
       markMissing(parent, key, false);
       (parent as Config)[key] = value;
       return true;
@@ -395,7 +399,13 @@ export function literals(root: string, files: Set<string>, modules: Map<string, 
         continue;
       }
       const { left, right, operatorToken } = expression;
-      if (operatorToken.kind === ts.SyntaxKind.EqualsToken && bind(left, evaluate(right), false)) handled.add(expression);
+      if (operatorToken.kind === ts.SyntaxKind.EqualsToken) {
+        const value = evaluate(right);
+        if (bind(left, value, false)) {
+          handled.add(expression);
+          if (value !== undefined) localAssignments.add(expression);
+        } else literalModule = false;
+      }
       else literalModule = false;
     }
     for (const write of writesOf(ast)) {
@@ -408,7 +418,7 @@ export function literals(root: string, files: Set<string>, modules: Map<string, 
     cache.set(file, result);
     return result;
   }
-  return Object.assign(load, { complete });
+  return Object.assign(load, { complete, localAssignments });
 }
 
 export function lookup(value: Value, keys: string[]): Value {

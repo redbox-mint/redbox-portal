@@ -237,7 +237,6 @@ export function discover(root: string, inputs: Input[], report: Report, base = f
   const entryFile = base ? undefined : (readJson(path.join(root, 'package.json')).main ?? 'index.js').replace(/^\.\//, '');
   const lookups: { file: string; line: number; kind: ServiceLookup['kind']; id?: string; stage?: string }[] = [];
   const accesses: { file: string; line: number; path: ConfigPath; write?: boolean }[] = [];
-  const mutations = new Map<string, Set<number>>();
   const imports = new Map<string, Set<string>>();
   const defaults = base ? ['config'] : ['form-config', 'config'];
   const directories: string[] = [];
@@ -272,14 +271,8 @@ export function discover(root: string, inputs: Input[], report: Report, base = f
       const { ast } = info;
       const lineAt = (pos: number) => ast.getLineAndCharacterOfPosition(pos).line + 1;
       const entry = file === entryFile;
-      function mutation(line: number) {
-        const lines = mutations.get(file) ?? new Set<number>();
-        lines.add(line);
-        mutations.set(file, lines);
-      }
       for (const write of writesOf(ast)) {
         const line = lineAt(write.node.getStart());
-        if (write.fields) mutation(line);
         for (const ref of write.imports) {
           const child = ref.startsWith('.') && resolveLocal(files, file, ref, root);
           if (child) report(file, 'DYNAMIC_WRITE', line, child);
@@ -498,7 +491,11 @@ export function discover(root: string, inputs: Input[], report: Report, base = f
     const file = pending.pop()!;
     if (production.has(file)) continue;
     production.add(file);
-    for (const line of mutations.get(file) ?? []) report(file, 'FORM_TARGET_UNKNOWN', line);
+    const ast = modules.get(file)?.ast;
+    if (ast) for (const write of writesOf(ast)) {
+      if (write.fields && !load.localAssignments.has(write.node))
+        report(file, 'FORM_TARGET_UNKNOWN', ast.getLineAndCharacterOfPosition(write.node.getStart()).line + 1);
+    }
     pending.push(...(imports.get(file) ?? []));
   }
   // JSON and forwarded exports may have no registration syntax in this module.

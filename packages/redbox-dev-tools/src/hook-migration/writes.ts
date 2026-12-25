@@ -145,12 +145,28 @@ function analyze(ast: ts.SourceFile): Analysis {
         }
       } else if (ts.isArrayLiteralExpression(expr)) {
         write.arrays.add(expr);
-        expr.elements.forEach(item => trace(item));
+        if (!sharedValue(path)) return;
+        // A spread can change every subsequent index. Keep possible matches
+        // after it, but never follow siblings of a known literal index.
+        const [index, ...tail] = path;
+        let shifted = false;
+        for (const [i, item] of expr.elements.entries()) {
+          if (ts.isSpreadElement(item)) {
+            if (typeof index === 'string' && Number(index) < i && !shifted) break;
+            trace(item.expression, path.length ? [undefined, ...tail] : []);
+            shifted = true;
+          } else if (shifted || typeof index !== 'string' || index === String(i)) trace(item, tail);
+        }
       } else if (ts.isObjectLiteralExpression(expr)) {
-        for (const p of expr.properties) {
-          if (ts.isPropertyAssignment(p)) trace(p.initializer);
-          if (ts.isShorthandPropertyAssignment(p)) trace(p.name);
-          if (ts.isSpreadAssignment(p) && sharedValue(path)) trace(p.expression, path);
+        if (!sharedValue(path)) return;
+        const [key, ...tail] = path;
+        for (const p of [...expr.properties].reverse()) {
+          if (ts.isSpreadAssignment(p)) { trace(p.expression, path); continue; }
+          if (!ts.isPropertyAssignment(p) && !ts.isShorthandPropertyAssignment(p)) continue;
+          const name = property(p.name);
+          if (typeof key === 'string' && name && name !== key) continue;
+          trace(ts.isPropertyAssignment(p) ? p.initializer : p.name, tail);
+          if (name && name === key) break;
         }
       } else if (ts.isStringLiteralLike(expr) && ts.isImportDeclaration(expr.parent)) write.imports.add(expr.text);
     }

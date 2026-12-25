@@ -217,6 +217,47 @@ describe('migrate-hook publication', function () {
     assert.deepEqual(config.policies, { RecordController: { delete: ['noCache', 'checkAuth', 'isAuthenticated'] } });
   });
 
+  it('tracks only the written path in local containers with imported children', async () => {
+    inheritWorkflow();
+    fs.writeFileSync(file('old/mail.json'), '{"host":"smtp.example.org","port":25}');
+    fs.writeFileSync(file('old/list.json'), '[{"size":20},30]');
+    const source = file('old/config/site.js');
+    const setup = `
+      const settings={serverOptions:require('../mail.json'),local:{size:1}};
+      const chain=[...require('../list.json')];
+      settings.from='info@example.edu';
+      settings.local.size=42;
+      chain[2]='isAuthenticated';
+    `;
+    fs.writeFileSync(source, setup + `
+      exports.emailnotification={settings:{serverOptions:settings.serverOptions,from:settings.from}};
+      exports.record={maxUploadSize:settings.local.size};
+    `);
+    assert(!plan().findings.some(f => f.code === 'DYNAMIC_WRITE'));
+    await apply(planFile(), false, false);
+    for (const edit of ['settings.serverOptions.port=587;', 'chain[0].size=42;',
+      'settings.local.mail=settings.serverOptions;settings.local.mail.port=587;']) {
+      fs.writeFileSync(source, setup + edit + 'exports.record={maxUploadSize:42};');
+      assert(plan().findings.some(f => f.code === 'DYNAMIC_WRITE'), edit);
+    }
+  });
+
+  it('publishes decoded local form assignments and rejects shared or dynamic targets', async () => {
+    const source = file('old/config/form.js');
+    const original = fs.readFileSync(source, 'utf8');
+    const local = original.replace(/draft: (.*),/, 'draft,').replace('exports.form', `
+      const draft={};
+      draft.fields=[title,{class:'SaveButton',definition:{name:'submit',targetStep:'review'}}];
+      exports.form`);
+    fs.writeFileSync(source, local);
+    assert(!plan().findings.some(f => ['FORM_TARGET_UNKNOWN', 'FORM_REGISTRY_CONFLICT'].includes(f.code)));
+    await apply(planFile(), false, false);
+    for (const target of ['title', 'getDraft()']) {
+      fs.writeFileSync(source, local.replace('draft={}', 'draft=' + target));
+      assert(plan().findings.some(f => f.code === 'FORM_TARGET_UNKNOWN'), target);
+    }
+  });
+
   it('keeps writes to rest bindings local while tracking shared nested objects', async () => {
     inheritWorkflow();
     fs.writeFileSync(file('old/mail.json'), JSON.stringify({
