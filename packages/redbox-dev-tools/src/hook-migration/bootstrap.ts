@@ -1,3 +1,4 @@
+import { verifyStaticAssets } from './static-assets';
 import { checkDashboardRow, checkMappings, presentationConfig, renderTemplate } from './renderers';
 import { seeds } from './seed-inventory';
 import { basename } from 'node:path';
@@ -221,6 +222,8 @@ export async function verifyBootstrap(
         },
       },
     });
+    scope = 'static assets';
+    verifyStaticAssets(core, review.presentation.files, settings);
     if (lookup(config, ['vocab', 'queries'])) {
       scope = 'vocab.queries';
       checkMappings(core, Object.fromEntries(Object.keys(lookup(config, ['vocab','queries']) ?? {})

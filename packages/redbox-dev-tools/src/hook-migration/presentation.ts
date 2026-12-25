@@ -197,7 +197,7 @@ export function resources(
         const target = file.replace(/(?:-branding)?\.css$/, '-branding.css');
         add(file, target, text);
         links.push(
-          '<link rel="stylesheet" href="<%= BrandingService.getBrandAndPortalPath(req) %>/' + target.slice(7) + '">'
+          '<link rel="stylesheet" href="<%= BrandingService.getRootContext() %>/' + target.slice(7) + '">'
         );
       } else if (email.test(file.replace(/\.ejs$/, '.hbs'))) {
         add(file, file.replace(/\.ejs$/, '.hbs'), renderTemplate(text, { email: true }));

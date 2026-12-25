@@ -174,6 +174,46 @@ describe('migrate-hook presentation', function () {
     await verify(planFile(), false, false);
   });
 
+  it('serves rendered stylesheet links and copied images and fonts through portal middleware', async () => {
+    const core = require('@researchdatabox/redbox-core');
+    const express = require('express');
+    const request = require('supertest');
+    const css = '.site { color: #123456; }';
+    const image = Buffer.from('89504e470d0a1a0aff', 'hex');
+    const font = Buffer.from('774f463200', 'hex');
+    write('assets/styles/client.css', css);
+    write('assets/images/site/client.png', image);
+    write('assets/fonts/client.woff2', font);
+    plan();
+    await apply(planFile(), false, false);
+    const appPath = file('portal');
+    const publicDir = file('portal/.tmp/public');
+    fs.cpSync(file('new/assets'), publicDir, { recursive: true });
+    const saved = ['sails', '_'].map(key => [key, Object.getOwnPropertyDescriptor(globalThis, key)] as const);
+    try {
+      const { middleware } = core.Config.http;
+      for (const rootContext of ['', 'redbox']) {
+        const config = { ...core.Config, appPath, http: { ...core.Config.http, rootContext } };
+        Object.assign(globalThis, { _: require('lodash'), sails: { config, services: {}, log: console } });
+        const app = express();
+        const prefix = rootContext ? '/' + rootContext : '';
+        app.use(prefix || '/', middleware.hookStaticAssets, middleware.brandingAndPortalAwareStaticRouter, express.static(publicDir));
+        const html = require('ejs').render(fs.readFileSync(file('new/views/default/default/layout/head-extra.ejs'), 'utf8'),
+          { BrandingService: new core.BrandingService.Services.Branding(), req: { params: { branding: 'default', portal: 'default' } } });
+        const href = html.match(/href="([^"]+)"/)[1];
+        assert.equal(href, prefix + '/styles/client-branding.css');
+        await request(app).get(href).expect(200, css);
+        await request(app).get(prefix + '/images/site/client.png').expect(200, image);
+        await request(app).get(prefix + '/fonts/client.woff2').expect(200, font);
+      }
+    } finally {
+      for (const [key, desc] of saved) {
+        if (desc) Object.defineProperty(globalThis, key, desc);
+        else Reflect.deleteProperty(globalThis, key);
+      }
+    }
+  });
+
   it('keeps core keys, binary assets, CSS and separate test vocabularies through re-planning', async () => {
     write('locales/en/translation.csv', 'Key,Message\r\nclient,"Hello, client"\r\n');
     write('assets/styles/client.css', '.client { color: var(--rb-primary, #234); }');

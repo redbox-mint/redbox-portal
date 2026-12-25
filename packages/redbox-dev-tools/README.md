@@ -493,7 +493,11 @@ redbox-dev-tools migrate-hook verify --plan review/plan.json
 
 Check `views/emailTemplates/welcome.hbs` for `{{name}}` and the English
 translation file for both the core keys and `client-greeting`. The stylesheet
-loads after the portal theme through `layout/head-extra.ejs`. Core-mount
+loads after the portal theme through `layout/head-extra.ejs`. Styles, images
+and fonts are served directly under the portal root context. For example,
+a portal mounted at `/redbox` serves `assets/styles/client-branding.css` at
+`/redbox/styles/client-branding.css`. Verification checks the generated links
+and asset bytes against the Docker public directory layout. Core-mount
 development copies read-only core views first and overlays hook views at startup.
 Restart after changing views.
 
