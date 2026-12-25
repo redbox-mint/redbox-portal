@@ -317,7 +317,8 @@ export namespace Services {
           };
           let defaultMetadata: Record<string, unknown> = {};
           if (!_.isEmpty(resultObjectMapping)) {
-            const resultMetadata = _.cloneDeep(resultObjectMapping);
+            // Starting with dotted keys makes lodash treat them as literal own properties.
+            const resultMetadata: Record<string, unknown> = {};
             _.forOwn(resultObjectMapping, function (value: unknown, key: string) {
               _.set(resultMetadata, key, that.runTemplate(value as string, variables));
             });

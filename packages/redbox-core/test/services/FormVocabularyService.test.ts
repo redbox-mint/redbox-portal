@@ -533,6 +533,20 @@ describe('FormVocabularyService', function () {
   });
 
   describe('getResultObjectMappings', function () {
+    it('returns nested metadata for dotted typeahead mappings', function () {
+      const config = { resultObjectMapping: {
+        'metadata.fullName': '<%= record.name %>',
+        'metadata.email': 'record.email',
+        'metadata.orcid': 'record.orcid'
+      } };
+      const records = [{ name: 'A', email: 'a@example.org', orcid: '123' }];
+      for (const source of [{ records }, { response: { docs: records } }]) {
+        expect(FormVocabularyService.getResultObjectMappings(source, config)).to.deep.equal([
+          { metadata: { fullName: 'A', email: 'a@example.org', orcid: '123' } }
+        ]);
+      }
+    });
+
     it('should map results using template', function () {
       const results = { records: [{ title: 'Title 1' }] };
       const config = {
