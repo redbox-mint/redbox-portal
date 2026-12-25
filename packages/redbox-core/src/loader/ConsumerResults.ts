@@ -127,7 +127,9 @@ export async function verifyResults(
   service.updateChronicle = () => {};
   for (const row of [original, query]) checkQueryDefinition(row);
   for (const rule of rules) validateConsumer(query, original, rule);
-  const uncovered = new Set(rules);
+  // Optional fields can occur on different rows, pages or parameter combinations.
+  // Even a context without moves needs at least one matching record.
+  const uncovered = new Map(rules.map(rule => [rule, new Set(rule.moves.map(move => move.target))]));
   const config = readNamedQueryConfig(query);
   const legacy = await legacyQuery(records, originals, original);
   const priorSort = typeof original.sort === 'string' ? JSON.parse(original.sort || '[]') : original.sort;
@@ -202,15 +204,13 @@ export async function verifyResults(
         if (!report) {
           const doc = raw.get(row.oid);
           if (!projected && (!doc || !isEqual(doc.metadata, row.metadata))) throw Error('CONSUMER_REVIEW');
-          for (const rule of uncovered) {
+          for (const [rule, fields] of uncovered) {
             const [type, stage, form] = rule.to;
-            if (
-              doc?.metaMetadata.type === type &&
-              doc.workflow.stage === stage &&
-              doc.metaMetadata.form === form &&
-              rule.moves.every(move => doc.metadata[move.target] != null && doc.metadata[move.target] !== '')
-            )
-              uncovered.delete(rule);
+            if (doc?.metaMetadata.type !== type || doc.workflow.stage !== stage || doc.metaMetadata.form !== form)
+              continue;
+            for (const field of fields)
+              if (doc.metadata[field] != null && doc.metadata[field] !== '') fields.delete(field);
+            if (!fields.size) uncovered.delete(rule);
           }
         }
         for (const pair of selected ? [selected] : reports) compareCells(renderer, pair, before, row, differences);
