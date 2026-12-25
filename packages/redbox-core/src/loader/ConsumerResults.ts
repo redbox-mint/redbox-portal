@@ -146,44 +146,46 @@ export async function verifyResults(
     await compare(bound);
     for (const report of reports) for (const direction of ['asc', 'desc']) await compare(bound, report, direction);
   }
-  await verifySet({});
-  // Probe the distinct search terms in the restored contexts, including
-  // shorter terms whose case differs from a substring of another title.
-  for (const [key, param] of Object.entries(config.queryParams as Document)) {
-    const search = param.queryType === 'contains';
+  const params = Object.entries(config.queryParams as Document);
+  for (const [, param] of params)
     if (!/^[a-zA-Z_]\w*(?:\.[a-zA-Z_]\w*)*$/.test(param.path)) throw Error();
-    const populated = { [param.path]: { $exists: true, $nin: [null, ''] } };
+  const required = params.filter(([, param]) => param.required === true);
+  if (!required.length) await verifySet({});
+  // Bind required filters together from a single matching row. Independent
+  // samples can create impossible combinations and silently compare empty pages.
+  const probes = params.filter(([, param]) => param.required !== true).map(entry => [...required, entry]);
+  if (required.length) probes.unshift(required);
+  for (const fields of probes) {
     const terms = records.aggregate(
       [
         {
           $match: {
-            $and: [
-              {
-                'metaMetadata.brandId': brand.id,
-                $or: rules.map(({ to }) => ({
-                  'metaMetadata.type': to[0],
-                  'workflow.stage': to[1],
-                  'metaMetadata.form': to[2],
-                })),
-              },
-              populated,
-            ],
+            'metaMetadata.brandId': brand.id,
+            $or: rules.map(({ to }) => ({
+              'metaMetadata.type': to[0],
+              'workflow.stage': to[1],
+              'metaMetadata.form': to[2],
+            })),
+            $and: fields.map(([, param]) => ({ [param.path]: { $exists: true, $nin: [null, ''] } })),
           },
         },
-        ...(search ? [] : [{ $sort: { _id: 1 } }, { $limit: 1 }]),
-        { $group: { _id: '$' + param.path } },
+        ...(required.length || fields[0][1].queryType === 'contains' ? [] : [{ $sort: { _id: 1 } }, { $limit: 1 }]),
+        { $group: { _id: fields.map(([, param]) => '$' + param.path) } },
       ],
       { allowDiskUse: true, collation: { locale: 'simple' } }
     );
     for await (const term of terms) {
-      let value = term._id;
-      if (!['string', 'number', 'boolean'].includes(typeof value)) throw Error();
-      if (param.type === 'date' && param.format === 'days') {
-        const delta = Date.parse(value) - Date.now();
-        if (!Number.isFinite(delta)) throw Error();
-        value = String(Math.ceil(delta / 86400000));
-      }
-      await verifySet({ [key]: value });
+      const bound = fields.map(([key, param], index) => {
+        let value = term._id[index];
+        if (!['string', 'number', 'boolean'].includes(typeof value)) throw Error();
+        if (param.type === 'date' && param.format === 'days') {
+          const delta = Date.parse(value) - Date.now();
+          if (!Number.isFinite(delta)) throw Error();
+          value = String(Math.ceil(delta / 86400000));
+        }
+        return [key, value];
+      });
+      await verifySet(Object.fromEntries(bound));
     }
   }
   if (uncovered.size) throw Error('CONSUMER_REVIEW');

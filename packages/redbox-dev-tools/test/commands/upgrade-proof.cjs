@@ -355,7 +355,8 @@ module.exports = async function proof(client, docker, id, checksum) {
 
 // v4.6.1 listDRRecords returns the whole metadata object, without RDMP aliases.
 async function dataRecordReport(db, portal, branding, models) {
-  const { query, report } = require('./data-record-v4.json');
+  const { query, report } = structuredClone(require('./data-record-v4.json'));
+  query.queryParams.title.required = true;
   const { reportTemplate } = require('@researchdatabox/redbox-core/dist/loader/ConsumerOutput');
   const { queryName } = report.databaseQuery;
   await portal.collection('namedquery').insertOne({
