@@ -241,7 +241,11 @@ export function planMigration(options: PlanOptions) {
   const registrySources: Contribution[] = [];
   let baseHash: string | undefined;
   let baseVersion: string | undefined;
-  for (const file of developmentFiles) findings.push({ file, line: 1, code: 'NON_PRODUCTION_ENV', informational: true });
+  // Scope belongs to the source, regardless of which scanner reported it.
+  // A deployment input also loaded by the hook retains production severity.
+  const developmentOnly = new Set(developmentFiles.filter(file =>
+    !data.production.has(file) && !data.configDependencies.includes(file)));
+  for (const file of developmentOnly) report(file, 'NON_PRODUCTION_ENV');
   for (const { file, name } of imageEnv) overridesToCheck.push({ file, keys: name.slice(6).split('__') });
   const imageSettings = imageEnv.map(({ file, name }) => ({ file, name }));
   const imageHash = hash(json(imageEnv));
@@ -757,6 +761,10 @@ export function planMigration(options: PlanOptions) {
   }
   const trustedVersion = target.devDependencies?.['@researchdatabox/redbox-dev-tools'] === versions.redboxDevToolsVersion &&
     (!recorded || (recorded.redboxDevToolsVersion === versions.redboxDevToolsVersion && recorded.redboxCoreVersion === coreVersion));
+  // Classify source diagnostics before checking similarly named destination files.
+  for (const finding of findings) {
+    if (developmentOnly.has(finding.file)) finding.informational = true;
+  }
   const operations = destinations.map(item => {
     if (Object.hasOwn(generated, item.file)) {
       const previous = generated[item.file];
@@ -834,6 +842,7 @@ export function planMigration(options: PlanOptions) {
       }
     }
     const reasons = findings.filter(f => {
+      if (f.informational) return false;
       if (f.scope) {
         if (f.code === 'DYNAMIC_WRITE') {
           if (!data.production.has(f.file)) return false;
@@ -866,6 +875,7 @@ export function planMigration(options: PlanOptions) {
     const reasons = new Set<string>();
     if (candidate.registry === 'reports') reasons.add('REPORT_BOOTSTRAP_REVIEW');
     for (const finding of findings) {
+      if (finding.informational) continue;
       const scope = finding.scope;
       if (scope && (overlaps(scope, candidate.scope) || (counterpart && scope[0] === counterpart && scope[1] === id))) reasons.add(finding.code);
       if (!scope && files.includes(finding.file) && /^(DYNAMIC_|MISSING_|SECRET_REVIEW|UNRESOLVED_|MERGE_DIRECTIVE)/.test(finding.code)) reasons.add(finding.code);
@@ -986,7 +996,7 @@ export function planMigration(options: PlanOptions) {
     'Review base dependencies and secrets first, then resolve config, form and runtime findings.',
     'The config group publishes configuration, forms, package metadata, registrations and their tests together.',
     'Custom code, runtime comparisons, existing records and operational readiness remain unverified.',
-    ...findings.map(f => '- ' + (f.code === 'NON_PRODUCTION_ENV' ? '[development] ' : f.informational ? '[stock only] ' : '') + f.code + ' ' + f.file + ':' + f.line + ' ' + (f.subject ?? '')),
+    ...findings.map(f => '- ' + (f.informational && developmentOnly.has(f.file) ? '[development] ' : f.informational ? '[stock only] ' : '') + f.code + ' ' + f.file + ':' + f.line + ' ' + (f.subject ?? '')),
     '## Image settings', ...imageSettings.map(item => '- ' + item.file + ' ' + item.name),
     '## Proposed files', ...operations.map(o => '- ' + o.group + ' ' + o.action + ' ' + o.file),
     '## Contributions', ...contributions.map(c => '- ' + c.id + ' ' + c.file + ':' + c.line + ' ' + c.subject + ' ' + c.action + ' ' + (c.registration ?? '')),

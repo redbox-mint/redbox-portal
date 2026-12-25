@@ -263,6 +263,42 @@ describe('migrate-hook publication', function () {
     await apply(planFile(), true, false);
   });
 
+  it('keeps stock v4.6.1 development and integration deployment diagnostics informational and redacted', async () => {
+    const sources = ['development', 'integration-testing'].map(scope => {
+      const dir = 'support/' + scope;
+      fs.mkdirSync(file('old/' + dir), { recursive: true });
+      const name = dir + '/docker-compose.yml';
+      fs.copyFileSync(path.join(__dirname, '../resources/hook-migration/v4.6.1-' + scope + '-compose.yml'), file('old/' + name));
+      return name;
+    });
+    const docker = 'support/development/Dockerfile';
+    fs.writeFileSync(file('old/' + docker), 'FROM node:24\nRUN npm install sails-hook-redbox-pdfgen\n');
+    const result = plan();
+    assert.deepEqual(result.imageSettings, []);
+    const markdown = fs.readFileSync(file('review/plan.md'), 'utf8');
+    for (const source of [...sources, docker]) {
+      const code = source === docker ? 'COMPANION_REVIEW' : 'SECRET_REVIEW';
+      const diagnostics = result.findings.filter(f => f.file === source);
+      assert(diagnostics.some(f => f.code === code));
+      assert(diagnostics.every(f => f.informational));
+      assert(markdown.includes('[development] ' + code + ' ' + source));
+      const contents = fs.readFileSync(file('old/' + source), 'utf8');
+      for (const [, secret] of contents.matchAll(/__(?:apiKey|token)=([^\s]+)/g))
+        assert(!(markdown + JSON.stringify(result)).includes(secret));
+    }
+    await apply(planFile(), true, false);
+  });
+
+  it('keeps production deployment secrets and companion installs blocking in config-only scope', async () => {
+    fs.writeFileSync(file('old/compose.yml'), 'services:\n  portal:\n    environment:\n      SMTP_PASSWORD: privateValue\n');
+    fs.appendFileSync(file('old/Dockerfile'), 'RUN npm install sails-hook-redbox-pdfgen\n');
+    const result = plan();
+    for (const code of ['SECRET_REVIEW', 'COMPANION_REVIEW'])
+      assert(result.findings.some(f => f.code === code && !f.informational));
+    assert(!JSON.stringify(result).includes('privateValue'));
+    await assert.rejects(apply(planFile(), true, false), /SECRET_REVIEW|COMPANION_REVIEW/);
+  });
+
   it('reports development and test deployment inputs without baking them into the image', async () => {
     fs.mkdirSync(file('old/support/development'), { recursive: true });
     fs.writeFileSync(file('old/support/development/docker-compose.yml'),

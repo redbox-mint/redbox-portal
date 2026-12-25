@@ -1,0 +1,55 @@
+# v4.6.1 support/integration-testing/docker-compose.yml with credential values replaced.
+version: '3.1'
+networks:
+  main:
+services:
+  redboxportal:
+    image: qcifengineering/redbox-portal:latest
+    ports:
+       - "1500:1500"
+    volumes:
+       - "../../:/opt/redbox-portal"
+       - "../../.tmp/attachments:/attachments"
+    expose:
+       - "1500"
+    environment:
+      - NODE_ENV=integrationtest
+      - PORT=1500
+      - sails_redbox__apiKey=fixtureCredentialValue
+      - sails_record__baseUrl_redbox=http://redbox:9000/redbox
+      - sails_record__baseUrl_mint=http://203.101.226.160/mint
+      # - sails_log__level=verbose
+      - sails_auth__default__local__default__token=fixtureCredentialValue
+      - sails_security__csrf=false
+    networks:
+     main:
+       aliases:
+         - rbportal
+    entrypoint: /bin/bash -c "cd /opt/redbox-portal && node app.js"
+  mongodb:
+    image: mvertes/alpine-mongo:latest
+    networks:
+      main:
+        aliases:
+          - mongodb
+    ports:
+       - "27017:27017"
+  solr:
+    image: solr:8.6.3
+    expose:
+      - "8983"
+    ports:
+      - "8983:8983"
+    environment:
+      - SOLR_HOME=/var/solr/data
+    # volumes:
+      # Please do before: sudo chown 8983:8983 /mnt/data/solr
+      # - "/mnt/data/solr:/var/solr/data"
+    networks:
+      main:
+       aliases:
+         - solr
+    entrypoint:
+      - docker-entrypoint.sh
+      - solr-precreate
+      - redbox
